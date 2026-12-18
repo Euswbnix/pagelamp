@@ -9,11 +9,13 @@
 //! - French dates, day first ("le mardi 8 septembre 2026", "1er déc."): month names and their
 //!   abbreviations, with or without accents. "mars" counts in lower case only (in English text
 //!   "4 Mars" is about the planet);
+//! - as spreadsheets write them ("14-Sep", "14-Sep-2026", "Sep-14");
 //! - ISO dates ("2026-09-08", "2026/09/08");
 //! - Chinese dates ("9月8日", "2026年9月8日", "9月8日（周二）");
 //! - numeric dates "9/22" or "22/9" (optionally "/2026" or "/26"): only when unambiguous (one
 //!   part is above 12), or when the same material has an unambiguous numeric date that fixes
-//!   the order (`numeric_order`). "9/8" alone is rejected.
+//!   the order (`numeric_order`). "9/8" alone is rejected; "24/7" is a date only in a material
+//!   that writes the day first.
 //! - ranges: "Oct 26–30", "Oct 26 - Nov 1", "October 26 to November 1", "Mon Oct 26 – Fri Oct
 //!   30", "10月26日至30日", "Dec. 10-22, 2026" (a trailing year applies to both ends), and
 //!   ranges that name the month once, at the end ("the 26th to the 30th of October", "26–30
@@ -119,6 +121,20 @@ static FRENCH: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
+/// "14-Sep", "Mon 14-Sep-2026".
+static DASHED_DAY_FIRST: LazyLock<Regex> = LazyLock::new(|| {
+    regex(&format!(
+        r"(?i)(?-u:\b)(?:(?P<wd>{WEEKDAY})\s*,?\s+)?(?P<day>\d{{1,2}})-(?P<mon>{MONTH}|{FRENCH_MONTH})(?:-(?P<year>\d{{4}}|\d{{2}}))?(?-u:\b)"
+    ))
+});
+
+/// "Sep-14", "Sep-14-2026".
+static DASHED_MONTH_FIRST: LazyLock<Regex> = LazyLock::new(|| {
+    regex(&format!(
+        r"(?i)(?-u:\b)(?:(?P<wd>{WEEKDAY})\s*,?\s+)?(?P<mon>{MONTH})-(?P<day>\d{{1,2}})(?:-(?P<year>\d{{4}}))?(?-u:\b)"
+    ))
+});
+
 /// "2026-09-08", "2026/09/08".
 static ISO: LazyLock<Regex> = LazyLock::new(|| {
     regex(r"(?-u:\b)(?P<year>\d{4})[-/](?P<mon>\d{1,2})[-/](?P<day>\d{1,2})(?-u:\b)")
@@ -183,13 +199,27 @@ static NAMED_WEEK: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-/// What may come before "26 – 30 October" with spaces around the dash, where any other word
-/// may be numbered by the 26 ("Essay 2 – 14 September").
+/// What may come before "26 – 30 October"; any other word may be numbered by the 26 ("Essay 2
+/// – 14 September", "Case 3–14 October").
 static BEFORE_DAYS: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)(?:[^\w\s#]|(?-u:\b)(?:from|between|on|the|held|dates?|period|break|recess|holidays?|exams|examinations|closed|du|le|entre|examens|cong[ée]s?))\s*$",
+        r"(?i)(?:[^\w\s#]|(?-u:\b)(?:from|between|on|of|the|is|are|be|runs?|held|dates?|period|breaks?|recess|vacations?|holidays?|off|thanksgiving|easter|christmas|no\s+(?:class(?:es)?|lectures?|teaching)|exams|examinations|closed|du|le|entre|est|examens|cong[ée]s?|vacances|rel[âa]che))\s*$",
     )
 });
+
+/// Days from the first to the last of a week written as a range: Monday to Friday, or to the
+/// weekend. A number this near before a date is hardly a lecture's or a case's.
+const WEEKS_SPAN: std::ops::RangeInclusive<u32> = 4..=6;
+
+/// After a number: it is a time, not a day ("28 September 10:00", "10.30", "10 am", "14 h").
+static TIME_AFTER: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?i)^(?:[:.]\d{2}(?-u:\b)|\s*(?:[ap]\.?m(?-u:\b)|h(?:\d{2})?(?-u:\b)|uhr(?-u:\b)))")
+});
+
+/// Two-digit years a date may be written with ("28 Sep 26").
+const SHORT_YEARS: std::ops::RangeInclusive<u32> = 20..=40;
+/// A number above this that opens a line is hardly its week's.
+const LAST_ROW_NUMBER: u32 = 16;
 
 /// How far before a date its range's first day may start, in bytes.
 const FIRST_DAY_REACH: usize = 48;
@@ -253,6 +283,9 @@ pub fn numeric_order(material: &str) -> Option<NumericOrder> {
         let (Some(a), Some(b)) = (number(&captures, "a"), number(&captures, "b")) else {
             continue;
         };
+        if is_round_the_clock(&captures) {
+            continue;
+        }
         match (a, b) {
             (1..=12, 13..=31) => month_first = true,
             (13..=31, 1..=12) => day_first = true,
@@ -264,6 +297,12 @@ pub fn numeric_order(material: &str) -> Option<NumericOrder> {
         (false, true) => Some(NumericOrder::DayFirst),
         _ => None,
     }
+}
+
+/// "24/7", which is a date only where the day comes first.
+fn is_round_the_clock(numeric: &Captures<'_>) -> bool {
+    let is = |name: &str, value: u32| number(numeric, name) == Some(value);
+    is("a", 24) && is("b", 7) && numeric.name("year").is_none()
 }
 
 /// Every date and date range in `text` (normalised first; ranges point into the normalised
@@ -280,6 +319,13 @@ pub fn find_dates(text: &str, order: Option<NumericOrder>) -> Vec<DateMention> {
     for captures in FRENCH.captures_iter(&text) {
         found.extend(month_name_date(&captures));
     }
+    for pattern in [&*DASHED_DAY_FIRST, &*DASHED_MONTH_FIRST] {
+        for captures in pattern.captures_iter(&text) {
+            found.extend(month_name_date(&captures));
+        }
+    }
+    // "September 10:00" names no day.
+    found.retain(|m| !is_time(&text, m));
     for captures in ISO.captures_iter(&text) {
         found.extend(simple_date(&captures, DateForm::Iso, None));
     }
@@ -290,7 +336,9 @@ pub fn find_dates(text: &str, order: Option<NumericOrder>) -> Vec<DateMention> {
         found.extend(simple_date(&captures, DateForm::Chinese, weekday));
     }
     for captures in NUMERIC.captures_iter(&text) {
-        found.extend(numeric_date(&captures, order));
+        if order == Some(NumericOrder::DayFirst) || !is_round_the_clock(&captures) {
+            found.extend(numeric_date(&captures, order));
+        }
     }
     // Overlapping matches: keep the earliest-starting (the longest on a tie); month names
     // that can go with the number on either side of them, as `month_name_readings` says.
@@ -316,6 +364,47 @@ pub fn find_dates(text: &str, order: Option<NumericOrder>) -> Vec<DateMention> {
     }
     kept.extend(month_name_readings(&text, run));
     join_ranges(&text, kept)
+}
+
+/// Whether the number after the month is a time.
+fn is_time(text: &str, mention: &DateMention) -> bool {
+    !day_comes_first(&text[mention.range.clone()])
+        && TIME_AFTER.is_match(&text[mention.range.end..])
+}
+
+/// "28 Sep 26", "Monday 8 September 10 …": the number before the month is the day, so the one
+/// after it is the year, or nothing of the date's. Told by a weekday before it, or by a number
+/// that can be a year; not after a word that numbers things ("Lecture 3 Sept 26"), nor where
+/// the first number may be a schedule row's ("3 Sept 26 Topic").
+fn day_then_year(text: &str, first: &DateMention, second: &DateMention) -> Option<DateMention> {
+    let names_day = |m: &DateMention| m.start.weekday.is_some();
+    if !day_comes_first(&text[first.range.clone()]) || names_day(second) {
+        return None;
+    }
+    let number = second.start.day;
+    let short_year = SHORT_YEARS.contains(&number) && second.start.year.is_none();
+    if !names_day(first) {
+        let before = &text[..first.range.start];
+        let opens_line = before
+            .lines()
+            .next_back()
+            .is_none_or(|line| before.ends_with('\n') || !line.chars().any(char::is_alphanumeric));
+        let after = text[second.range.end..].trim_start();
+        let may_be_row = opens_line
+            && first.start.day <= LAST_ROW_NUMBER
+            && !after.starts_with([':', '–', '—', '-']);
+        // "First class: 8 Sep 26" numbers no class.
+        let numbered = NUMBERING_WORD.is_match(before) && !before.trim_end().ends_with(':');
+        if !short_year || may_be_row || numbered {
+            return None;
+        }
+    }
+    let mut date = first.clone();
+    if short_year && date.start.year.is_none() {
+        date.start.year = i32::try_from(2000 + number).ok();
+        date.range.end = second.range.end;
+    }
+    Some(date)
 }
 
 /// The dates in a run of matches that overlap one another, each a month name with the number
@@ -346,6 +435,13 @@ fn month_name_readings(text: &str, run: Vec<DateMention>) -> Vec<DateMention> {
         let overlap = |pair: &[DateMention]| pair[1].range.start < pair[0].range.end;
         let length = 1 + rest.windows(2).take_while(|pair| overlap(pair)).count();
         let (chain, next) = rest.split_at(length);
+        if let [first, second] = chain
+            && let Some(date) = day_then_year(text, first, second)
+        {
+            out.push(date);
+            rest = next;
+            continue;
+        }
         let days_first = day_first(&chain[0]) && day_first(&chain[length - 1]);
         let same_way = chain
             .iter()
@@ -433,9 +529,9 @@ fn join_ranges(text: &str, mentions: Vec<DateMention>) -> Vec<DateMention> {
 
 /// The first day of a range that names its month once, at its end, and where it starts:
 /// "26–30 October", "the 26th to the 30th of October". `from`: where the date before ends.
-/// A number that may count weeks, lectures or chapters is no day: one right after a numbering
-/// word, or before a spaced dash one that opens the line or follows any other word (a table
-/// row: "3 – 14 September").
+/// A number that may count weeks, lectures or cases is no day: one right after a word that isn't
+/// about days off or a period ("Case 3–14 October"; but "21–25 October" is a week wherever it
+/// stands), or before a spaced dash one that opens the line (a table row: "3 – 14 September").
 fn first_day(text: &str, from: usize, last: &DateMention) -> Option<(PartialDate, usize)> {
     if last.form != DateForm::MonthName || !day_comes_first(&text[last.range.clone()]) {
         return None;
@@ -470,7 +566,12 @@ fn first_day(text: &str, from: usize, last: &DateMention) -> Option<(PartialDate
             .rev()
             .take_while(|c| *c != '\n')
             .all(|c| !c.is_alphanumeric());
-        if spaced_dash && (opens_the_row || !(named_week || BEFORE_DAYS.is_match(before))) {
+        let dash = captures.name("dash").is_some();
+        let about_days = named_week || BEFORE_DAYS.is_match(before);
+        let is_week = WEEKS_SPAN.contains(&(last.start.day - number));
+        if spaced_dash && (opens_the_row || !about_days)
+            || dash && !(opens_the_row || about_days || is_week)
+        {
             return None;
         }
     }
@@ -481,11 +582,13 @@ fn first_day(text: &str, from: usize, last: &DateMention) -> Option<(PartialDate
 
 /// "30 October" rather than "October 30".
 fn day_comes_first(date: &str) -> bool {
-    [&*DAY_FIRST, &*FRENCH].iter().any(|pattern| {
-        pattern
-            .find(date)
-            .is_some_and(|m| m.start() == 0 && m.end() == date.len())
-    })
+    [&*DAY_FIRST, &*FRENCH, &*DASHED_DAY_FIRST]
+        .iter()
+        .any(|pattern| {
+            pattern
+                .find(date)
+                .is_some_and(|m| m.start() == 0 && m.end() == date.len())
+        })
 }
 
 /// True when `end` can close a range starting at `start` (ignoring missing years).
@@ -509,7 +612,8 @@ fn month_name_date(captures: &Captures<'_>) -> Option<DateMention> {
     let year = captures
         .name("year")
         .filter(|_| !ends_sentence)
-        .and_then(|m| m.as_str().parse().ok());
+        .and_then(|m| m.as_str().parse().ok())
+        .map(|year: i32| if year < 100 { 2000 + year } else { year });
     let weekday = captures
         .name("wd")
         .or_else(|| captures.name("wd2"))
@@ -887,6 +991,78 @@ mod tests {
     }
 
     #[test]
+    fn a_time_after_a_date_is_no_day() {
+        for (text, month, day) in [
+            ("Monday 28 September 10:00", 9, 28),
+            ("28 September 10.30 Hall B", 9, 28),
+            ("8 December 2 pm", 12, 8),
+            ("le 8 décembre 14 h", 12, 8),
+            ("Monday 28 September 10 students", 9, 28),
+            ("Lecture 3 Sept 10", 9, 10),
+            ("3 Sept 10 Topic", 9, 10),
+        ] {
+            assert_eq!(found(text, None), [((month, day), None)], "{text}");
+        }
+        assert_eq!(found("September 10:00", None), []);
+    }
+
+    #[test]
+    fn a_year_of_two_digits_after_a_day_first_date() {
+        for (text, month, day) in [
+            ("First class: 28 Sep 26", 9, 28),
+            ("Tue 8 Sep 26, first class", 9, 8),
+            ("8 Sep 26: first class", 9, 8),
+            ("First class: 8 Sep 26", 9, 8),
+            ("28 Sep 26 first class", 9, 28),
+        ] {
+            let dates = find_dates(text, None);
+            assert_eq!(dates.len(), 1, "{text}");
+            assert_eq!(dates[0].start.year, Some(2026), "{text}");
+            assert_eq!(
+                (dates[0].start.month, dates[0].start.day),
+                (month, day),
+                "{text}"
+            );
+        }
+        // A lecture's or a schedule row's number.
+        for text in ["Lecture 3 Sept 26", "3 Sept 26 Topic"] {
+            assert_eq!(found(text, None), [((9, 26), None)], "{text}");
+            assert_eq!(find_dates(text, None)[0].start.year, None, "{text}");
+        }
+    }
+
+    #[test]
+    fn dates_as_spreadsheets_write_them() {
+        for (text, year) in [
+            ("1 | 14-Sep | Intro", None),
+            ("14-Sep-2026", Some(2026)),
+            ("14-Sep-26", Some(2026)),
+            ("Sep-14", None),
+            ("Mon 14-Sep", None),
+        ] {
+            assert_eq!(found(text, None), [((9, 14), None)], "{text}");
+            assert_eq!(find_dates(text, None)[0].start.year, year, "{text}");
+        }
+        // A dash between two dates is a range's.
+        assert_eq!(found("Oct 26-Nov 1", None), [((10, 26), Some((11, 1)))]);
+        assert_eq!(found("8 Sep-10 Oct", None), [((9, 8), Some((10, 10)))]);
+        assert_eq!(found("Week 3-Sept 14", None), [((9, 14), None)]);
+    }
+
+    #[test]
+    fn around_the_clock_is_no_date() {
+        assert_eq!(numeric_order("Help 24/7. First class 9/1."), None);
+        let order = numeric_order("Help 24/7. First class 9/1, last class 12/15.");
+        assert_eq!(order, Some(NumericOrder::MonthFirst));
+        let dates = found("Help 24/7. First class 9/1.", order);
+        assert_eq!(dates, [((9, 1), None)]);
+        // 24 July, where the day comes first.
+        let order = numeric_order("Week 1: 24/7. Week 2: 31/7.");
+        assert_eq!(order, Some(NumericOrder::DayFirst));
+        assert_eq!(found("Week 1: 24/7", order), [((7, 24), None)]);
+    }
+
+    #[test]
     fn iso_and_chinese_dates() {
         assert_eq!(found("Exam: 2026-12-15", None), [((12, 15), None)]);
         assert_eq!(found("2026/09/08", None), [((9, 8), None)]);
@@ -1067,6 +1243,8 @@ mod tests {
             "Day 1–14 September",
             "9:00-10:00, 14 September",
             "Room 3.12 – 14 September",
+            "Case 3–14 September",
+            "Debate 1-14 September",
         ] {
             assert_eq!(found(text, None), [((9, 14), None)], "{text}");
         }
@@ -1079,9 +1257,17 @@ mod tests {
         ] {
             assert_eq!(found(text, None), [((12, 10), Some((12, 22)))], "{text}");
         }
+        for text in [
+            "Break: 26 – 30 October",
+            "Relâche 26–30 octobre",
+            "Midterm vacation 26–30 October",
+            "Kinship 26–30 October",
+        ] {
+            assert_eq!(found(text, None), reading_week, "{text}");
+        }
         assert_eq!(
-            found("Break: 26 – 30 October", None),
-            [((10, 26), Some((10, 30)))]
+            found("Thanksgiving 25–27 November", None),
+            [((11, 25), Some((11, 27)))]
         );
         // The days don't go backwards, and a date before isn't taken twice.
         assert_eq!(
