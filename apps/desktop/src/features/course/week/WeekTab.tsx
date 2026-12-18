@@ -16,7 +16,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
-import { outsideWeekViews } from "@/lib/phase";
+import { folderNotFound, outsideWeekViews } from "@/lib/phase";
 import { paths } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 import { NotReadSection } from "../notRead/NotReadSection";
@@ -129,7 +129,9 @@ function WeekView({
             noCurrentWeek === "inactive" ||
             noCurrentWeek === "upcoming" ? (
               <>
-                {t(`week.note.no_current_week.${noCurrentWeek}`)}
+                {t(
+                  `week.note.no_current_week.${folderNotFound(lifecycle) ? "folder_not_found" : noCurrentWeek}`,
+                )}
                 {/* Only when there is a week to pick: a site with no week-numbered material has none. */}
                 {data.available_weeks.length > 0 ? (
                   <> {t("week.note.no_current_week.pick_week")}</>

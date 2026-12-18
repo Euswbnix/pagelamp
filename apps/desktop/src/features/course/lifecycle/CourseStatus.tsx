@@ -2,6 +2,7 @@ import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import type { CourseLifecycle } from "@/api/types";
 import { formatIsoDate } from "@/lib/format";
+import { folderNotFound } from "@/lib/phase";
 import { EvidenceList } from "../timeline/EvidenceList";
 import { KeepCurrentControl } from "./KeepCurrentControl";
 
@@ -20,6 +21,7 @@ export function CourseStatus({
   const headingId = useId();
   const date = (iso: string) => formatIsoDate(iso, i18n.language);
   const kept = !!lifecycle.kept_current_until;
+  const missing = folderNotFound(lifecycle);
   const evidence = kept
     ? lifecycle.evidence_items.filter((item) => item.code !== "kept_current")
     : lifecycle.evidence_items;
@@ -38,14 +40,18 @@ export function CourseStatus({
           {t("status.title")}
         </h3>
         <p className="text-sm">
-          <span className="font-medium">{t(`status.state.${lifecycle.state}`)}</span>
+          <span className="font-medium">
+            {missing ? t("phase.folderNotFound") : t(`status.state.${lifecycle.state}`)}
+          </span>
           {facts.length > 0 ? (
             <span className="text-muted-foreground"> · {facts.join(" · ")}</span>
           ) : null}
         </p>
         {/* When the student kept the course current, the control below says so instead. */}
         {kept ? null : (
-          <p className="text-sm text-muted-foreground">{t(`status.hint.${lifecycle.state}`)}</p>
+          <p className="text-sm text-muted-foreground">
+            {t(`status.hint.${missing ? "folder_not_found" : lifecycle.state}`)}
+          </p>
         )}
       </div>
       {evidence.length > 0 ? (

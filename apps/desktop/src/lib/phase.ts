@@ -12,6 +12,7 @@ export type PhaseLabel =
   | { kind: "examsAfter"; week: number }
   | { kind: "exams" }
   | { kind: "ended" }
+  | { kind: "folderNotFound" }
   | { kind: "inactive" }
   | { kind: "startsOn"; date: string }
   | { kind: "notStarted" }
@@ -30,9 +31,21 @@ export function outsideWeekViews(timeline: CourseTimeline, lifecycle: CourseLife
   );
 }
 
+/**
+ * The course is a folder that isn't there right now: kept with the ended courses, though nothing
+ * says that it is over.
+ */
+export function folderNotFound(lifecycle: CourseLifecycle): boolean {
+  return (
+    lifecycle.state === "ended" &&
+    lifecycle.evidence_items.some((item) => item.code === "folder_not_found")
+  );
+}
+
 export function describePhase(timeline: CourseTimeline, lifecycle?: CourseLifecycle): PhaseLabel {
   const week = timeline.current_week ?? null;
   if (lifecycle && outsideWeekViews(timeline, lifecycle)) {
+    if (folderNotFound(lifecycle)) return { kind: "folderNotFound" };
     if (lifecycle.state === "ended") return { kind: "ended" };
     if (lifecycle.state === "inactive") return { kind: "inactive" };
     const start = lifecycle.starts_on ?? timeline.starts_on ?? null;

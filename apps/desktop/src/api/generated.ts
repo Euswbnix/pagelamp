@@ -688,6 +688,7 @@ export type EvidenceCode =
   | "lms_concluded"
   | "lms_completed"
   | "no_longer_listed"
+  | "folder_not_found"
   | "exams_over"
   | "course_end_passed"
   | "dates_ended"
@@ -1843,8 +1844,9 @@ export interface Course {
   ai_policy_note?: string | null;
   code?: string | null;
   /**
-   * False when the LMS no longer lists the course as active (e.g. the term ended). Such
-   * courses are kept with all their data; only the student removes them.
+   * False when the LMS no longer lists the course as active (e.g. the term ended), or a
+   * course's folder isn't there. Such a course is kept, with all its data (a folder course:
+   * with all its settings, if it has any); only the student removes it.
    */
   enrollment_active: boolean;
   external_id: string;

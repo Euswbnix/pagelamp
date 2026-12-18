@@ -1,6 +1,7 @@
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { createMockApi } from "@/api/mock";
+import { ev } from "@/api/mock/calendar";
 import { renderRoute } from "@/test/render";
 import { DEMO099, openCourse } from "./testing";
 
@@ -129,5 +130,34 @@ describe("a course with no current week: the course card", () => {
     expect(
       within(current).getByText("Set the first day of classes to fix this"),
     ).toBeInTheDocument();
+  });
+});
+
+// Kept like an ended course (calendar design §5.1), though nothing says that it is over.
+describe("a course whose folder can't be found", () => {
+  it("says so instead of calling the course finished", async () => {
+    const api = createMockApi({ latencyMs: 0 });
+    const real = api.courseOverview.bind(api);
+    vi.spyOn(api, "courseOverview").mockImplementation(async (course) => {
+      const overview = await real(course);
+      return {
+        ...overview,
+        lifecycle: { ...overview.lifecycle, evidence_items: [ev("folder_not_found")] },
+      };
+    });
+    const { user } = await openCourse(DEMO099, { api });
+    const status = statusList();
+    expect(within(status).getByText("Folder not found")).toBeInTheDocument();
+    expect(within(status).queryByText("Ended")).toBeNull();
+    expect(within(status).getByTitle(/folder can't be found right now/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/^This course's folder can't be found right now, so its materials/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/This course is over/)).toBeNull();
+
+    await user.click(screen.getByRole("tab", { name: "Timeline" }));
+    const panel = screen.getByRole("tabpanel", { name: "Timeline" });
+    expect(within(panel).getByText(/Your settings for it are kept\./)).toBeInTheDocument();
+    expect(within(panel).queryByText(/looks finished/)).toBeNull();
   });
 });

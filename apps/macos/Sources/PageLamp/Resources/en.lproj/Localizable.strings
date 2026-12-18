@@ -360,6 +360,7 @@
 "calendar.evidence.exams_over" = "By your dates, the course ended %1$@";
 "calendar.evidence.folder_dates" = "The course folder's dates are used: %1$@ to %2$@";
 "calendar.evidence.folder_dates_no_end" = "The course folder's start date is used: %1$@";
+"calendar.evidence.folder_not_found" = "This course's folder can't be found right now";
 "calendar.evidence.in_break" = "%1$@: %2$@ – %3$@";
 "calendar.evidence.institution_calendar" = "The university's calendar for session %1$@ is used: %2$@ to %3$@";
 "calendar.evidence.institution_calendar_missing" = "The school calendar in this version has no dates for session %1$@: only its months bound the course";
@@ -480,6 +481,7 @@
 "calendar.origin.scan" = "Found in the syllabus by PageLamp, confirmed by you";
 "calendar.origin.user" = "Set by you";
 "calendar.pastBadge.ended" = "This course looks finished.";
+"calendar.pastBadge.folder_not_found" = "This course's folder can't be found right now.";
 "calendar.pastBadge.inactive" = "Nothing has happened in this course for a long time.";
 "calendar.phase.break" = "%1$@";
 "calendar.phase.breakAfter" = "%1$@ (after week %2$@)";
@@ -487,6 +489,7 @@
 "calendar.phase.ended" = "Ended";
 "calendar.phase.exams" = "Exams";
 "calendar.phase.examsAfter" = "Exams (after week %1$@)";
+"calendar.phase.folderNotFound" = "Folder not found";
 "calendar.phase.notStarted" = "Not started yet";
 "calendar.phase.startsOn" = "Starts %1$@";
 "calendar.phase.teaching" = "Week %1$@";
@@ -513,6 +516,7 @@
 "calendar.status.hint.current" = "Classes are running.";
 "calendar.status.hint.ended" = "This course looks finished. It's listed under Past courses; its deadlines are still listed.";
 "calendar.status.hint.finishing" = "Classes are over, but exams or other events are still coming up.";
+"calendar.status.hint.folder_not_found" = "This course's folder isn't in your course folder right now, so its materials aren't here. Your settings for it are kept.";
 "calendar.status.hint.inactive" = "Nothing has happened in this course for a long time, and it has no dates. It's listed under Past courses.";
 "calendar.status.hint.unknown" = "We can't tell yet whether this course is running.";
 "calendar.status.hint.upcoming" = "Classes haven't started yet.";
@@ -640,7 +644,7 @@
 "common.nav.settings" = "Settings";
 "common.nav.sources" = "Sources & sync";
 "common.pastCourse.badge" = "Past course";
-"common.pastCourse.hint" = "Canvas no longer lists this course as active. Its data is kept.";
+"common.pastCourse.hint" = "Canvas no longer lists this course as active, or its folder can't be found right now. What you set for it is kept.";
 "common.policy.allowed_with_citation" = "Allowed with citation";
 "common.policy.description.allowed_with_citation" = "AI can be used for assessed work if you cite or disclose it.";
 "common.policy.description.learning_aid" = "AI can help you understand the material, but not produce graded work.";
@@ -906,6 +910,7 @@
 "course.week.note.current_week_unknown" = "We couldn't work out which week this course is in, so these are the materials from the last 14 days.";
 "course.week.note.exam_period" = "Classes are over, so there's no teaching week. These are the materials from the last 14 days.";
 "course.week.note.no_current_week.ended" = "This course is over, so it has no current week.";
+"course.week.note.no_current_week.folder_not_found" = "This course's folder can't be found right now, so its materials aren't here.";
 "course.week.note.no_current_week.inactive" = "Nothing has happened in this course for a long time, so it has no current week.";
 "course.week.note.no_current_week.pick_week" = "Pick a week above to see its materials.";
 "course.week.note.no_current_week.upcoming" = "This course hasn't started yet, so it has no current week.";

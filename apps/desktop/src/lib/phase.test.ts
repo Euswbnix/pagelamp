@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { type CalendarFields, calendarFields, lifecycle, resolution } from "@/api/mock/calendar";
+import {
+  type CalendarFields,
+  calendarFields,
+  ev,
+  lifecycle,
+  resolution,
+} from "@/api/mock/calendar";
 import type { CourseTimeline } from "@/api/types";
 import { describePhase, formatShortDate, outsideWeekViews } from "./phase";
 
@@ -32,6 +38,17 @@ describe("describePhase with the lifecycle", () => {
     expect(
       describePhase(timeline({ phase: "exam_period" }), lifecycle({ state: "ended" })),
     ).toEqual({ kind: "ended" });
+  });
+
+  it("names a course whose folder is missing by that, not as ended", () => {
+    const evidence_items = [ev("folder_not_found")];
+    const missing = lifecycle({ state: "ended", evidence_items });
+    expect(describePhase(timeline({ phase: "teaching" }), missing)).toEqual({
+      kind: "folderNotFound",
+    });
+    // Kept current by the student: it has its week, and only the evidence says it.
+    const kept = lifecycle({ state: "current", evidence_items });
+    expect(describePhase(timeline({ phase: "teaching" }, 4), kept)).toMatchObject({ week: 4 });
   });
 
   it("says when an upcoming course starts, from the lifecycle or the timeline", () => {

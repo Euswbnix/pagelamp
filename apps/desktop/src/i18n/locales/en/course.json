@@ -73,6 +73,7 @@
       "break": "It's a break week. These are the materials of the week before it.",
       "no_current_week": {
         "ended": "This course is over, so it has no current week.",
+        "folder_not_found": "This course's folder can't be found right now, so its materials aren't here.",
         "inactive": "Nothing has happened in this course for a long time, so it has no current week.",
         "upcoming": "This course hasn't started yet, so it has no current week.",
         "pick_week": "Pick a week above to see its materials."

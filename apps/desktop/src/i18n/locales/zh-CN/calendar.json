@@ -7,6 +7,7 @@
     "examsAfter": "考试期（第 {{week}} 周之后）",
     "exams": "考试期",
     "ended": "已结课",
+    "folderNotFound": "找不到文件夹",
     "startsOn": "{{date}} 开课",
     "notStarted": "尚未开课",
     "unknown": "周次未知"
@@ -104,6 +105,7 @@
       "current": "正在上课。",
       "finishing": "课已经上完，但还有考试或其他安排。",
       "ended": "这门课看起来已经结束，已归入“往期课程”；它的截止日期仍会列出。",
+      "folder_not_found": "课程文件夹里现在找不到这门课的文件夹，所以这里没有它的资料。你为它做的设置都还保留着。",
       "inactive": "这门课很久没有动静，也没有日期。它会列在“往期课程”里。",
       "unknown": "暂时判断不出这门课是否在进行。"
     },
@@ -206,6 +208,7 @@
   },
   "pastBadge": {
     "ended": "这门课看起来已经结束。",
+    "folder_not_found": "现在找不到这门课的文件夹。",
     "inactive": "这门课很久没有动静了。"
   },
   "evidence": {
@@ -276,6 +279,7 @@
     "lms_concluded": "Canvas 显示这门课已结束（concluded）",
     "lms_completed": "Canvas 已将这门课标为完成（completed）",
     "no_longer_listed": "Canvas 不再把这门课列为进行中",
+    "folder_not_found": "现在找不到这门课的文件夹",
     "exams_over": "按你设置的日期，这门课已于 {{date}} 结束",
     "course_end_passed": "根据{{source}}，这门课已于 {{end}} 结束",
     "dates_ended": "按课程日期，这门课已于 {{date}} 结束",
