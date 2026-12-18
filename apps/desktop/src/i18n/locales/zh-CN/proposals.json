@@ -135,6 +135,8 @@
       "course_ai_turned_off": "这门课的资料已关闭 AI 访问，所以 AI 不会读取它的教学大纲。扫描和日期表单仍然可用。",
       "course_hidden": "这门课已隐藏，所以 AI 不会读取它的教学大纲。",
       "no_readable_materials": "还没有可读取的课程大纲或课程安排。请下载大纲文件，或在下面勾选一份资料。",
+      "material_sharing_unanswered": "请先在这门课的“AI 使用规定”标签页中回答：它的资料可不可以分享给云端 AI。本机上的模型、扫描和日期表单不需要这个回答。",
+      "material_sharing_not_sure": "你不确定这门课的资料可不可以分享给云端 AI。确认之后，请在它的“AI 使用规定”标签页中回答。本机上的模型、扫描和日期表单仍然可用。",
       "material_sharing_not_allowed": "你说过这门课不允许把资料分享给云端 AI。本机上的模型、扫描和日期表单仍然可用。",
       "source_choices_unreadable": "{{product}} 读不出你排除了哪些资料，所以什么都不会读取。请重新勾选要读取的资料。",
       "no_model_chosen": "请在“设置 → AI 模型”中设置用于读取教学大纲的 AI。"

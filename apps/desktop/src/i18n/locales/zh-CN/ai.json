@@ -283,6 +283,8 @@
     "course_ai_turned_off": "你已经为这门课的资料关闭了 AI。",
     "course_hidden": "这门课已被隐藏。",
     "no_readable_materials": "这一周没有 {{product}} 能读取的资料。",
+    "material_sharing_unanswered": "你还没有回答这门课的资料可不可以分享给 AI 服务，所以不会发送任何内容。请在这门课的“AI 使用规定”标签页中回答。",
+    "material_sharing_not_sure": "你不确定这门课的资料可不可以分享给 AI 服务，所以不会发送任何内容。确认之后，请在这门课的“AI 使用规定”标签页中回答。",
     "material_sharing_not_allowed": "你表示这门课的资料不能分享给 AI 服务，所以没有发送任何内容。",
     "source_choices_unreadable": "{{product}} 读不出你排除了这门课的哪些资料，所以没有发送任何内容。",
     "coding_plan_key": "这个密钥属于编程订阅，{{product}} 不能使用。",

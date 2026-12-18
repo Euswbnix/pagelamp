@@ -283,6 +283,8 @@
     "course_ai_turned_off": "You turned AI off for this course's materials.",
     "course_hidden": "This course is hidden.",
     "no_readable_materials": "This week has no materials {{product}} can read.",
+    "material_sharing_unanswered": "You haven't said yet whether this course's materials may be shared with AI services, so nothing is sent. Answer on the course's “AI policy” tab.",
+    "material_sharing_not_sure": "You weren't sure whether this course's materials may be shared with AI services, so nothing is sent. Once you know, answer on the course's “AI policy” tab.",
     "material_sharing_not_allowed": "You said this course's materials may not be shared with AI services, so nothing was sent.",
     "source_choices_unreadable": "{{product}} can't read which of this course's materials you left out, so nothing was sent.",
     "coding_plan_key": "This key is from a coding plan, which {{product}} can't use.",

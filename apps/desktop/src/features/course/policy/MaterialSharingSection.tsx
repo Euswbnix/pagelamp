@@ -29,8 +29,8 @@ const SAVE_AFTER_MS = 600;
 
 /**
  * Question (b) (design §4.1, D37): may this course's materials be shared with an AI service?
- * Separate from the AI-use rule above it. Not answered and "not sure" still send, with a one-time
- * reminder; "not allowed" never reaches a cloud service. The facade enforces it; this only
+ * Separate from the AI-use rule above it. Only "allowed" lets material text go to a cloud service:
+ * not answered and "not sure" hold it back like "not allowed". The facade enforces it; this only
  * records the answer. Neutral styling throughout: an answer is never an error.
  */
 export function MaterialSharingSection({ course }: { course: Course }) {

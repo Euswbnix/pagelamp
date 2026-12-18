@@ -1,12 +1,15 @@
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { createMockApi } from "@/api/mock";
 import { DEMO101, DEMO205, openCourse } from "../testing";
 
 const QUESTION = "Can this course's materials (slides, notes) be shared with an AI service?";
 
 describe("question (b): sharing materials with AI services", () => {
   it("starts unanswered, says what happens meanwhile, and saves an answer", async () => {
-    const { user, api } = await openCourse(DEMO101, { query: "tab=policy" });
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0 });
+    await api.setCourseMaterialSharing(DEMO101, "unanswered");
+    const { user } = await openCourse(DEMO101, { query: "tab=policy", api });
     const save = vi.spyOn(api, "setCourseMaterialSharing");
     const group = await screen.findByRole("radiogroup", { name: QUESTION });
     const radios = within(group).getAllByRole("radio");

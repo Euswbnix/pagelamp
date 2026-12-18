@@ -135,6 +135,8 @@
       "course_ai_turned_off": "AI access to this course's materials is off, so AI doesn't read its syllabus. The scan and the dates form still work.",
       "course_hidden": "This course is hidden, so AI doesn't read its syllabus.",
       "no_readable_materials": "There's no readable outline or schedule yet. Download the outline file, or tick a material below.",
+      "material_sharing_unanswered": "Say first whether this course's materials may be shared with a cloud AI, on its “AI policy” tab. A model on this computer, the scan and the dates form work without that.",
+      "material_sharing_not_sure": "You weren't sure whether this course's materials may be shared with a cloud AI. Once you know, answer on its “AI policy” tab. A model on this computer, the scan and the dates form still work.",
       "material_sharing_not_allowed": "You said this course doesn't allow sharing its materials with a cloud AI. A model on this computer, the scan and the dates form still work.",
       "source_choices_unreadable": "{{product}} can't read which materials you left out, so nothing is read. Tick the ones to read.",
       "no_model_chosen": "Set up AI to read syllabi in Settings → AI models."

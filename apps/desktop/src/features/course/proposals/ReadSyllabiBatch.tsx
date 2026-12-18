@@ -2,7 +2,7 @@ import { CircleAlert, CircleCheck, CircleMinus, FileSearch } from "lucide-react"
 import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { type EstimateRequest, materialSharing } from "@/api/ai";
+import type { EstimateRequest } from "@/api/ai";
 import { useCostEstimate } from "@/api/ai-queries";
 import { useAcceptPassingProposals, useSyllabusReadingOffers } from "@/api/proposalQueries";
 import { useCourses } from "@/api/queries";
@@ -10,14 +10,12 @@ import type { CalendarRunOutcome, CourseSummary } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { GenerateButton, GenerateSteps } from "@/features/ai/GenerateButton";
-import { MaterialSharingReminder } from "@/features/ai/MaterialSharingNotices";
 import { useAiErrorText } from "@/features/ai/useAiErrorText";
 import { paths } from "@/lib/routes";
 import { useApiErrorText } from "@/lib/useApiErrorText";
 import { translateWithText } from "../timeline/evidence";
 import { useBlockText } from "./blockText";
 import { type BatchState, useCalendarBatch } from "./useCalendarBatch";
-import { useCloseAnsweredReminders } from "./useCalendarReading";
 
 /**
  * "Read syllabi for N courses" on the Courses page (calendar design §7.3): the courses the facade
@@ -33,19 +31,13 @@ export function ReadSyllabiBatch() {
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const byId = new Map((courses.data ?? []).map((c) => [c.course.id, c]));
-  const { state, reminders, settle } = batch;
-  // Question (b) answered outside the app meanwhile for a course: its reminder is done.
-  useCloseAnsweredReminders(
-    new Map((courses.data ?? []).map((c) => [c.course.id, materialSharing(c.course)])),
-    courses.dataUpdatedAt,
-  );
+  const { state } = batch;
 
   const ids = offers.data?.map((o) => o.course_id) ?? [];
   const request: EstimateRequest | null =
     ids.length > 0 ? { feature: "course_calendar", courses: ids } : null;
   const estimate = useCostEstimate(request);
-  // A reminder still to answer keeps the card.
-  const quiet = state.phase === "idle" && reminders.length === 0;
+  const quiet = state.phase === "idle";
   if (quiet && ids.length === 0) return null;
   // §7.12: no model, no nagging on the home screen (each Timeline tab says how to set it up).
   if (quiet && estimate.data?.would_block === "no_model_chosen") return null;
@@ -85,22 +77,6 @@ export function ReadSyllabiBatch() {
           />
         ) : null}
         <BatchFailure state={state} />
-        {reminders.map((r) => (
-          <MaterialSharingReminder
-            key={r.courseId}
-            courseId={r.courseId}
-            courseName={courseLabel(byId, r.courseId)}
-            service={r.service}
-            onClose={() => {
-              settle(r.courseId);
-              // Not to the page: back to the card, from where the next one is a Tab away; to the
-              // page's main region when the card went with it.
-              requestAnimationFrame(() =>
-                (heading.current ?? document.getElementById("main"))?.focus(),
-              );
-            }}
-          />
-        ))}
       </CardContent>
     </Card>
   );

@@ -2,36 +2,28 @@ import { ScanSearch } from "lucide-react";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { type EstimateRequest, materialSharing } from "@/api/ai";
+import type { EstimateRequest } from "@/api/ai";
 import { useCostEstimate } from "@/api/ai-queries";
 import { useCourseCalendar, useScanCourseCalendar } from "@/api/proposalQueries";
-import { useCourseOverview } from "@/api/queries";
 import type { Course } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { GenerateButton, GenerateSteps } from "@/features/ai/GenerateButton";
-import {
-  MaterialSharingReminder,
-  SharingNotAllowedNotice,
-} from "@/features/ai/MaterialSharingNotices";
+import { SharingNotAllowedNotice } from "@/features/ai/MaterialSharingNotices";
 import { useAiErrorText } from "@/features/ai/useAiErrorText";
 import { paths } from "@/lib/routes";
 import { useApiErrorText } from "@/lib/useApiErrorText";
 import { translateWithText } from "../timeline/evidence";
 import { COURSE_BLOCKS, useBlockText } from "./blockText";
-import {
-  type ReadingState,
-  useCalendarReading,
-  useCloseAnsweredReminders,
-} from "./useCalendarReading";
+import { type ReadingState, useCalendarReading } from "./useCalendarReading";
 
 /** The "Read with AI" heading: where the stale banner's "Read the syllabus again" goes. */
 export const READ_SYLLABUS_HEADING = "read-syllabus-heading";
 
 /**
  * The two ways to read dates from the candidates (calendar design §7.2, §7.3): the scan (no
- * model, nothing sent) and "Read the syllabus with AI" with its cost, the gate's reasons, the
- * progress with Stop, and the question (b) reminder after a course's first cloud run. Both only
- * propose: the proposal card at the top of the tab is where the student decides.
+ * model, nothing sent) and "Read the syllabus with AI" with its cost, the gate's reasons and the
+ * progress with Stop. Both only propose: the proposal card at the top of the tab is where the
+ * student decides.
  */
 export function ReadSyllabus({ course }: { course: Course }) {
   const { t } = useTranslation("proposals");
@@ -47,14 +39,7 @@ export function ReadSyllabus({ course }: { course: Course }) {
   const sharingNotAllowed = estimate.data?.would_block === "material_sharing_not_allowed";
   // §7.12: without a model the button says so and leads to Settings, nothing more.
   const noModel = estimate.data?.would_block === "no_model_chosen";
-  const { state, reminder, settle } = reading;
-  // Question (b) answered outside the app meanwhile: the reminder is done. (The page's own read of
-  // the course, with when it was read.)
-  const overview = useCourseOverview(course.id);
-  useCloseAnsweredReminders(
-    new Map(overview.data ? [[course.id, materialSharing(overview.data.course)]] : []),
-    overview.dataUpdatedAt,
-  );
+  const { state } = reading;
 
   return (
     <div className="space-y-6">
@@ -91,18 +76,6 @@ export function ReadSyllabus({ course }: { course: Course }) {
           )}
         </GenerateSteps>
         <ReadingOutcome state={state} />
-        {reminder ? (
-          <MaterialSharingReminder
-            courseId={course.id}
-            courseName={name}
-            service={reminder.service}
-            onClose={() => {
-              settle();
-              // Not to the page: back to the section.
-              requestAnimationFrame(() => document.getElementById(READ_SYLLABUS_HEADING)?.focus());
-            }}
-          />
-        ) : null}
       </section>
     </div>
   );

@@ -482,6 +482,8 @@ function demo101(now: Date): MockCourse {
     policyNote:
       "Syllabus §5: AI tools may be used to review and understand material, not to write graded work.",
     hidden: false,
+    // So that the "ai-*" scenarios show a model's own states, not question (b) before them.
+    materialSharing: "allowed",
     termStartDays: -23,
     week: 4,
     confidence: "high",

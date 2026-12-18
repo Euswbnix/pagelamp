@@ -5,7 +5,6 @@
 
 import { calendarToInput } from "@/lib/calendarInput";
 import type { BackendRef, BlockReason, GenEvent, ModelChoice } from "../ai";
-import { materialSharing } from "../ai";
 import type { PageLampApi } from "../client";
 import { ApiError } from "../errors";
 import type {
@@ -80,7 +79,7 @@ export function createProposalsMock(deps: {
   findCourse: (courseId: string) => MockCourse;
   /** One step of a run (the mock's sync step; 0 in tests). */
   step: () => Promise<void>;
-  /** What stops every reading of a course whose own state allows one (the AI mock's). */
+  /** What stops every reading of a course that could be read (the AI mock's). */
   readingBlock: (courseId: string) => BlockReason | null;
   /** The model chosen for syllabus reading now; an ApiError `blocked` without one. */
   readingModel: () => Promise<MockAiRun>;
@@ -105,8 +104,6 @@ export function createProposalsMock(deps: {
   let nextId = 1;
   /** Generation and batch ids the student stopped (cancel_generation). */
   const cancelled = new Set<string>();
-  /** Courses whose first cloud run already showed the question (b) reminder (D37, D49). */
-  const reminded = new Set<string>();
   /** The readings running now, by generation id, and the batches. */
   const running = new Map<string, { courseId: string; cloud: boolean; codex: boolean }>();
   const runningBatches = new Set<string>();
@@ -196,9 +193,8 @@ export function createProposalsMock(deps: {
       proposals: state.proposals,
       status: statusOf(state),
       candidates,
-      // In the facade's order (reading_block): nothing to read is said last, unlike in the
-      // estimate, which says it before what stops every run.
-      blocked: courseBlock(c) ?? deps.readingBlock(c.course.id) ?? unreadable(candidates),
+      // In the facade's order (reading_block): what no model could read first.
+      blocked: blockedOf(c, candidates) ?? deps.readingBlock(c.course.id),
       sources_unreadable: false,
     };
   }
@@ -346,7 +342,6 @@ export function createProposalsMock(deps: {
       low_quality: false,
       passing: true,
       ai_label: null,
-      sharing_reminder: false,
       resulting_week_today: 4,
       resulting_phase: "teaching",
       changes: [],
@@ -369,7 +364,7 @@ export function createProposalsMock(deps: {
     if (fitted) {
       const outline = addMaterial(fitted, "Course outline", "syllabus", 8);
       const schedule = addMaterial(fitted, "Lecture schedule", "page", 5);
-      const base = proposal(fitted, "ai", outline, { ai_label: aiLabel, sharing_reminder: true });
+      const base = proposal(fitted, "ai", outline, { ai_label: aiLabel });
       // The outline and the schedule page disagree about the first class (V9), and the exam
       // period starts before the last class in one of them (V7): the student chooses.
       const first = base.dates[0];
@@ -548,12 +543,12 @@ export function createProposalsMock(deps: {
       const gate = () => deps.readingGate(courseId, choice, overrideBudget);
       if (asksServer) {
         // Asking the server here where the model runs: a stop then ends the reading before
-        // anything was sent (nothing to remind of), and so does one before it has started
-        // (whatever the gate says of it). Elsewhere it starts at once, like the facade.
+        // anything was sent, and so does one before it has started (whatever the gate says of
+        // it). Elsewhere it starts at once, like the facade.
         await deps.step();
         if (stopped()) throw stop();
-        // The facade's gate comes once that is known: "not allowed" answered meanwhile doesn't
-        // stop the reading (`stopCourse`), it blocks it here.
+        // The facade's gate comes once that is known: an answer other than "allowed" given
+        // meanwhile doesn't stop the reading (`stopCourse`), it blocks it here.
         await gate().catch((error) => {
           throw stopped() ? stop() : error;
         });
@@ -564,21 +559,9 @@ export function createProposalsMock(deps: {
       const codex = choice.backend.kind === "codex";
       running.set(generationId, { courseId, cloud: !run.on_device, codex });
       onEvent({ type: "started", generation_id: generationId, ...run });
-      // Once it started, however it ends (like the facade's last step): the course's first
-      // cloud run with question (b) unanswered or "not sure" (D37 option 2), by the answer
-      // stored then (one given meanwhile counts), is claimed and said; a reading whose provider
+      // Once it started, however it ends (like the facade's last step): a reading whose provider
       // went meanwhile keeps nothing; else the run's own end.
-      let reminder = false;
       const end = async (outcome: ApiError | null): Promise<void> => {
-        const answer = materialSharing(c.course);
-        reminder =
-          !run.on_device &&
-          (answer === "unanswered" || answer === "not_sure") &&
-          !reminded.has(courseId);
-        if (reminder) {
-          reminded.add(courseId);
-          onEvent({ type: "notice", code: "material_sharing_reminder" });
-        }
         if (!(await deps.backendExists(choice.backend))) {
           throw new ApiError(
             "cancelled",
@@ -614,7 +597,6 @@ export function createProposalsMock(deps: {
           model: run.model,
           created_at: now().toISOString(),
         },
-        sharing_reminder: reminder,
         created_at: now().toISOString(),
       });
       state.proposals = [...state.proposals.filter((p) => p.origin !== "ai"), made];
@@ -694,7 +676,7 @@ export function createProposalsMock(deps: {
 
   /**
    * A course's AI settings changed: its readings stop (the facade's stop_course_runs).
-   * `cloudOnly` (answered "not allowed"): only those that send to the cloud.
+   * `cloudOnly` (an answer other than "allowed"): only those that send to the cloud.
    */
   function stopCourse(courseId: string, cloudOnly: boolean) {
     for (const [id, r] of running) {
@@ -709,7 +691,7 @@ export function createProposalsMock(deps: {
 
   /**
    * "Remove all AI data", as the facade does it (also when a key stays): the AI calendars not
-   * accepted go, and so do the reminders' claims. Returns how many proposals went.
+   * accepted go. Returns how many proposals went.
    */
   function forgetAi(): number {
     let removed = 0;
@@ -722,7 +704,6 @@ export function createProposalsMock(deps: {
         sync(c);
       }
     }
-    reminded.clear();
     return removed;
   }
 

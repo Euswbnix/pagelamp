@@ -7,7 +7,7 @@ import { createMockApi } from "@/api/mock";
 import { DEMO101, DEMO205 } from "@/features/course/testing";
 import { renderWithProviders } from "@/test/render";
 import { GenerateButton } from "./GenerateButton";
-import { MaterialSharingReminder, SharingNotAllowedNotice } from "./MaterialSharingNotices";
+import { SharingNotAllowedNotice } from "./MaterialSharingNotices";
 
 const reading = (course: string): EstimateRequest => ({
   feature: "course_calendar",
@@ -140,28 +140,6 @@ describe("≈ $x before Generate", () => {
 });
 
 describe("question (b) notices", () => {
-  it("reminds once, without blocking, and records the answer given inline", async () => {
-    const onClose = vi.fn();
-    const { user, api } = renderWithProviders(
-      <MaterialSharingReminder
-        courseId={DEMO101}
-        courseName="DEMO101"
-        service="OpenAI"
-        onClose={onClose}
-      />,
-    );
-    const save = vi.spyOn(api, "setCourseMaterialSharing");
-    expect(
-      screen.getByRole("heading", {
-        name: "Check whether your instructor allows sharing course materials with AI services",
-      }),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/sent text from DEMO101's materials to OpenAI/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Yes, it's allowed" }));
-    expect(save).toHaveBeenCalledWith(DEMO101, "allowed");
-    await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
-  });
-
   it("offers what still works when sharing isn't allowed", async () => {
     const onUseLocal = vi.fn();
     const { user } = renderWithProviders(
