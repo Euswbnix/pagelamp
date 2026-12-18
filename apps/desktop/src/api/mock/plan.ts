@@ -2,7 +2,7 @@
 // the run's stages (Stop between them), a draft laid out like the scheduler's (study days only, at
 // most 4 h a day, the rest unscheduled), and accepting and ticking the saved plan.
 
-import type { GenEvent } from "../ai";
+import type { BackendRef, GenEvent } from "../ai";
 import type { PageLampApi } from "../client";
 import { ApiError } from "../errors";
 import type {
@@ -18,6 +18,7 @@ import type { MockActivity } from "./activity";
 import type { MockGatedRun } from "./ai";
 import { isoOf } from "./calendar";
 import type { MockCourse, MockDb } from "./fixtures";
+import { notKept } from "./notKept";
 
 type PlanApi = Pick<
   PageLampApi,
@@ -57,14 +58,21 @@ export function createPlanMock(deps: {
    * `blocked` (`no_course_to_plan` after `no_model_chosen`, as the facade).
    */
   gate: (courses: string[], horizonDays: number, overrideBudget: boolean) => Promise<MockGatedRun>;
+  /** Whether the run's backend is still set up (its provider can go while it runs). */
+  backendExists: (backend: BackendRef) => Promise<boolean>;
   /** The courses the plan covers (`planCourses` in the mock's index). */
   planCourses: (wanted: readonly string[]) => MockCourse[];
-}): PlanApi & { cancel: (generationId: string) => void; forget: () => number } {
+}): PlanApi & {
+  cancel: (generationId: string) => void;
+  codexRuns: () => boolean;
+  forget: () => number;
+} {
   const { db, now, respond } = deps;
   const drafts = new Map<string, GeneratedStudyPlan>();
   const accepted = new Set<string>();
   const cancelled = new Set<string>();
-  const running = new Set<string>();
+  /** The runs going on, by generation id: whether Codex writes it. */
+  const running = new Map<string, boolean>();
 
   async function write(
     request: StudyPlanRequest,
@@ -83,12 +91,22 @@ export function createPlanMock(deps: {
     if (daysOff.size >= 7) throw new ApiError("invalid", "Leave at least one study day.");
     const wanted = request.courses ?? [];
     const run = await deps.gate(wanted, horizon, request.override_budget ?? false);
+    running.set(generationId, run.backend.kind === "codex");
     const courses = deps.planCourses(wanted);
     const stop = () => {
       if (cancelled.has(generationId)) {
         onEvent({ type: "finished", ok: false });
         throw new ApiError("cancelled", "The plan was stopped.");
       }
+    };
+    // Its provider went while it ran: nothing it brought back is kept, however it ends (the
+    // facade's last store step). A Stop or "Remove all AI data" meanwhile counts too.
+    const kept = async () => {
+      if (!(await deps.backendExists(run.backend))) {
+        onEvent({ type: "finished", ok: false });
+        throw notKept("the study plan was written");
+      }
+      stop();
     };
     // Who it runs on, nothing else of the gate's answer.
     const { backend_label, model, on_device } = run;
@@ -98,12 +116,14 @@ export function createPlanMock(deps: {
       await deps.step();
       stop();
       if (stage === "waiting_for_model" && run.failure) {
+        await kept();
         onEvent({ type: "finished", ok: false });
         throw run.failure;
       }
     }
     const usage = { input_tokens: 9_800, cached_input_tokens: 0, output_tokens: 1_600 };
     onEvent({ type: "usage", usage });
+    await kept();
     onEvent({ type: "finished", ok: true });
 
     const today = now();
@@ -186,7 +206,7 @@ export function createPlanMock(deps: {
     planLimits: () => respond({ ...LIMITS }),
     generateStudyPlan: async (request, generationId, onEvent) => {
       if (running.has(generationId)) throw new ApiError("busy", "This plan is being written.");
-      running.add(generationId);
+      running.set(generationId, false);
       try {
         return await deps.activity.during("generation", { generation_id: generationId }, () =>
           write(request, generationId, onEvent),
@@ -233,11 +253,12 @@ export function createPlanMock(deps: {
     cancel: (generationId) => {
       if (running.has(generationId)) cancelled.add(generationId);
     },
+    codexRuns: () => [...running.values()].some(Boolean),
     // "Remove all AI data", as the facade's store does it: the drafts go, accepted ones too; the
     // plan in use stays, with its label, no longer linked to its draft. How many drafts went.
     forget: () => {
       // Runs going on stop and keep nothing, as the facade's cancel_all.
-      for (const id of running) cancelled.add(id);
+      for (const id of running.keys()) cancelled.add(id);
       const removed = drafts.size;
       drafts.clear();
       accepted.clear();

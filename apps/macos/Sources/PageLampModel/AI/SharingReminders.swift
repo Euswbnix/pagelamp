@@ -6,6 +6,7 @@
 
 import Foundation
 import Observation
+import PageLampKit
 
 @Observable @MainActor
 public final class SharingReminders {
@@ -13,6 +14,9 @@ public final class SharingReminders {
     public struct Pending: Equatable, Sendable {
         /// Where the course's text went (the run's service).
         public var service: String
+        /// The course's answer when the reminder was said, read after that: another answer since
+        /// closes it.
+        public var seen: MaterialSharing?
 
         public init(service: String) {
             self.service = service
@@ -26,6 +30,11 @@ public final class SharingReminders {
 
     public func add(_ courseId: String, service: String) {
         pending[courseId] = Pending(service: service)
+    }
+
+    /// The answer the reminder was said with, read after it was said (kept once).
+    public func see(_ courseId: String, _ answer: MaterialSharing) {
+        if pending[courseId]?.seen == nil { pending[courseId]?.seen = answer }
     }
 
     /// Answered or dismissed (anywhere): gone everywhere.

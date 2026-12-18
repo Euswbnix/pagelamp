@@ -664,14 +664,50 @@ describe("Settings → Weekly note", () => {
       ),
     );
     second.unmount();
-    // Without Ollama's list (it doesn't list the model), the estimate decides: not free here.
-    vi.spyOn(api, "listModels").mockResolvedValue([]);
+    // Without Ollama's list, the estimate decides: not free here.
+    vi.spyOn(api, "listModels").mockRejectedValue(new ApiError("model", "Not running."));
     renderRoute("/settings", { api });
     await waitFor(async () =>
       expect(await prepareSwitch()).toHaveAccessibleDescription(
         "With Ollama · gpt-oss:120b-cloud, which may run in the cloud (no cost estimate).",
       ),
     );
+  });
+
+  it("takes a model that Ollama's list doesn't have for the cloud, though the estimate is free", async () => {
+    const api = mockApi({ scenario: "ai-local" });
+    // Removed from Ollama since the estimate was made (by the list before).
+    expect((await api.estimateGeneration({ feature: "weekly_note" })).micro_usd_upper).toBe(0);
+    vi.spyOn(api, "listModels").mockResolvedValue([]);
+    renderRoute("/settings", { api });
+    await waitFor(async () =>
+      expect(await prepareSwitch()).toHaveAccessibleDescription(
+        "With Ollama · qwen3.5:9b, which may run in the cloud (no cost estimate).",
+      ),
+    );
+  });
+
+  it("follows a change of the note's model on the same page: paused without one", async () => {
+    const api = mockApi();
+    await api.setPrepareWeeklyNoteOnMonday(true);
+    const { user } = renderRoute("/settings", { api });
+    const toggle = await prepareSwitch();
+    await waitFor(() => expect(toggle).toHaveAccessibleDescription(/each Monday/));
+    await user.click(await screen.findByRole("combobox", { name: "Model for Weekly notes" }));
+    await user.click(await screen.findByRole("option", { name: "Not set" }));
+    await waitFor(() => expect(toggle).toHaveAccessibleDescription(/^Paused: /));
+    expect(toggle).toBeChecked();
+  });
+
+  it("is offered once the note's first model is chosen on the same page", async () => {
+    const api = mockApi();
+    await api.setFeatureModel("weekly_note", null);
+    const { user } = renderRoute("/settings", { api });
+    const model = await screen.findByRole("combobox", { name: "Model for Weekly notes" });
+    expect(screen.queryByRole("switch", { name: /^Prepare my weekly note/ })).toBeNull();
+    await user.click(model);
+    await user.click(await screen.findByRole("option", { name: /gpt-6-luna/ }));
+    expect(await prepareSwitch()).not.toBeChecked();
   });
 
   it("says a model here is on this computer in a week with nothing to write about", async () => {

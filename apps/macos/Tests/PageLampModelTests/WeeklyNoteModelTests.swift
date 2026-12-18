@@ -177,6 +177,26 @@ private struct HeldStatus: ForwardingService {
     }
 }
 
+/// Says when a backend is asked for its models.
+private struct AskedForLists: ForwardingService {
+    let base: any PageLampService
+    let asked: @MainActor @Sendable () -> Void
+
+    func listModels(backend: BackendRef) async throws(PageLampFailure) -> [ModelInfo] {
+        await asked()
+        return try await base.listModels(backend: backend)
+    }
+}
+
+/// What Settings says of Monday's note at each `note()`.
+@MainActor
+private final class SeenCosts {
+    weak var ai: AiSettingsModel?
+    var costs: [AiSettingsModel.NoteCost?] = []
+
+    func note() { costs.append(ai?.noteCost) }
+}
+
 /// Settings ▸ AI without some answers: no model lists (the server here isn't running), and the
 /// note's server with (or without) a note about its cloud models.
 private struct NoModelLists: ForwardingService {
@@ -957,6 +977,28 @@ struct WeeklyNoteSettingsTests {
         await ai.load()
         #expect(ai.choice(for: .weeklyNote) != nil)
         return ai.noteCost
+    }
+
+    @Test("a model chosen in another app: nothing says where it runs until something about it is read")
+    func costAfterAChoiceElsewhere() async throws {
+        let base = mock(.aiLocal, time: TestTime())
+        let seen = SeenCosts()
+        let ai = AiSettingsModel(
+            service: AskedForLists(base: NoModelLists(base: base)) { seen.note() },
+            clock: { TestClock.now }, calendar: TestClock.calendar
+        )
+        seen.ai = ai
+        await ai.load()
+        #expect(ai.noteCost?.onDevice == true)
+        try await base.setFeatureModel(
+            feature: .weeklyNote,
+            choice: ModelChoice(backend: .provider(providerId: "ollama"), model: "gpt-oss:120b-cloud", effort: .lowest)
+        )
+        seen.costs = []
+        await ai.load()
+        // While the server here was asked for its models.
+        #expect(!seen.costs.isEmpty && seen.costs.allSatisfy { $0 == nil })
+        #expect(ai.noteCost?.throughLocal == true)
     }
 
     @Test("without the model's facts: on this computer when the estimate is free here, in the cloud when it has no price")

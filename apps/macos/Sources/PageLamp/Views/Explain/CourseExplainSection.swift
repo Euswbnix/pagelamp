@@ -95,9 +95,7 @@ private struct ExplainContent: View {
         }
         .task(id: week) { await explain.load(week: week) }
         // Question (b) answered elsewhere (another app, the CLI): the reminder is done.
-        .onChange(of: summary.course.materialSharing, initial: true) {
-            explain.settleIfAnswered(summary)
-        }
+        .task(id: summary.course.materialSharing) { await explain.settleIfAnswered() }
         // Include It and Write Again are priced for the explanation on screen.
         .onChange(of: "\(explain.shown(week: week)?.meta.generationId ?? "")|\(week.map(String.init) ?? "")", initial: true) {
             explain.prepare(for: explain.shown(week: week), week: week)

@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { GenEvent } from "../ai";
+import type { PageLampApi } from "../client";
 import { createMockApi } from ".";
 
 const NOW = new Date(2026, 8, 29, 10, 0); // Tuesday 2026-09-29
 const COURSE = "canvas:canvas.demo.test/course/205"; // "proposals": week 4 has one material
 const FITTED = "canvas:canvas.demo.test/course/332";
+const READABLE = "folder:demo-courses/course/DEMO101";
 const UNLABELLED = "canvas:canvas.demo.test/course/240";
 
 const options = { latencyMs: 0, syncStepMs: 0, now: () => NOW, scenario: "proposals" as const };
@@ -56,6 +58,34 @@ describe("mock “Remove all AI data”, as the facade's store does it", () => {
     await expect(api.acceptStudyPlan("plan-1")).rejects.toMatchObject({ kind: "not_found" });
   });
 
+  it("is refused while Codex writes, whatever the feature: nothing stops, nothing goes", async () => {
+    const runs = {
+      explanation: (api: PageLampApi, on: (e: GenEvent) => void) =>
+        api.explainWeek(READABLE, null, "run-1", {}, on),
+      note: (api: PageLampApi, on: (e: GenEvent) => void) => api.writeWeeklyNote("run-1", {}, on),
+      plan: (api: PageLampApi, on: (e: GenEvent) => void) => api.generateStudyPlan({}, "run-1", on),
+    };
+    for (const [kind, start] of Object.entries(runs)) {
+      const api = createMockApi({ ...options, syncStepMs: 20, scenario: "codex-plus" });
+      let begun = () => {};
+      const started = new Promise<void>((resolve) => {
+        begun = resolve;
+      });
+      const run = start(api, (e) => {
+        if (e.type === "started") begun();
+      });
+      await started;
+      await expect(api.removeAllAiData(), kind).rejects.toMatchObject({
+        kind: "busy",
+        message: expect.stringMatching(/^Codex is in use/),
+      });
+      expect((await run).meta.generation_id).toBe("run-1");
+      expect((await api.codexStatus()).login.state).toBe("chatgpt");
+      await api.removeAllAiData();
+      expect((await api.codexStatus()).login.state).toBe("signed_out");
+    }
+  });
+
   it("stops the calendar readings going on, a batch's next courses too", async () => {
     const proposals = async (api: ReturnType<typeof createMockApi>) =>
       (await api.courseCalendar(UNLABELLED)).proposals.map((p) => p.origin);
@@ -92,5 +122,55 @@ describe("mock “Remove all AI data”, as the facade's store does it", () => {
       { course_id: UNLABELLED, passing: false, blocked: null, error: "cancelled" },
     ]);
     expect(await proposals(all)).toEqual(["scan"]);
+  });
+});
+
+describe("mock: a provider removed while its run goes on", () => {
+  it("keeps nothing the run brought back, but the reminder counts", async () => {
+    // "ai-errors": the provider fails each run, which says nothing once it's gone.
+    const cases = [
+      { scenario: "proposals", course: COURSE, week: 4, read: true },
+      { scenario: "ai-errors", course: READABLE, week: null, read: false },
+    ] as const;
+    for (const { scenario, course, week, read } of cases) {
+      const api = createMockApi({ ...options, syncStepMs: 20, scenario });
+      const choice = (await api.aiStatus()).features.find((f) => f.choice)?.choice;
+      if (choice?.backend.kind !== "provider") throw new Error("no provider");
+      if (!read) await api.acknowledgeUnpricedModel(choice.backend, choice.model);
+      const events = new Map<string, GenEvent[]>();
+      let begun = () => {};
+      const started = new Promise<void>((resolve) => {
+        begun = resolve;
+      });
+      const on = (id: string) => (e: GenEvent) => {
+        events.set(id, [...(events.get(id) ?? []), e]);
+        if ([...events.keys()].filter((run) => types(run).includes("started")).length === 3)
+          begun();
+      };
+      const types = (id: string) => (events.get(id) ?? []).map((e) => e.type);
+      const runs = [
+        api.explainWeek(course, week, "ex-1", {}, on("ex-1")),
+        api.writeWeeklyNote("note-1", {}, on("note-1")),
+        api.generateStudyPlan({}, "plan-1", on("plan-1")),
+      ];
+      const settled = Promise.allSettled(runs);
+      await started;
+      await api.removeModelProvider(choice.backend.provider_id);
+      for (const result of await settled) {
+        expect(result).toMatchObject({
+          status: "rejected",
+          reason: { kind: "cancelled", message: expect.stringMatching(/wasn't kept\.$/) },
+        });
+      }
+      for (const id of ["ex-1", "note-1", "plan-1"]) {
+        // With an answer: read to the end, not stopped.
+        expect(types(id).includes("usage")).toBe(read);
+        expect(events.get(id)?.at(-1)).toEqual({ type: "finished", ok: false });
+      }
+      expect(types("ex-1")).toContain("notice");
+      expect(await api.savedExplanations(course, week)).toEqual([]);
+      expect(await api.weeklyNotes()).toEqual([]);
+      await expect(api.acceptStudyPlan("plan-1")).rejects.toMatchObject({ kind: "not_found" });
+    }
   });
 });

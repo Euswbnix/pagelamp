@@ -393,14 +393,17 @@ impl App {
         // sent (or was sending) its material text reminds once, however it ends, by the answer
         // stored then (the student may have answered while the model wrote), claimed in the
         // run's last store step. Also when its provider went meanwhile (the reminder isn't the
-        // provider's data); the run then keeps nothing else.
-        let claim = |store: &Store| -> pagelamp_core::Result<bool> {
-            let sharing = store
-                .get_course(&course.id)?
-                .map_or(course.material_sharing, |now| now.material_sharing);
-            Ok(sent.load(Ordering::Relaxed)
-                && reminds_about_sharing(destination, sharing)
-                && store.claim_sharing_reminder(&course.id, Utc::now())?)
+        // provider's data); the run then keeps nothing else. None: the course was deleted while
+        // the model wrote, and nothing of it is kept, the reminder included.
+        let claim = |store: &Store| -> pagelamp_core::Result<Option<bool>> {
+            let Some(now) = store.get_course(&course.id)? else {
+                return Ok(None);
+            };
+            Ok(Some(
+                sent.load(Ordering::Relaxed)
+                    && reminds_about_sharing(destination, now.material_sharing)
+                    && store.claim_sharing_reminder(&course.id, Utc::now())?,
+            ))
         };
         let remind = |reminded: bool| {
             if reminded {
@@ -429,6 +432,28 @@ impl App {
             error_kind: error_kind.map(str::to_string),
             week_starts_on: week_starts,
         };
+        // A run without an explanation to keep: an error here says why not even the run is kept.
+        let record_without = |status, kind: Option<&str>| -> Result<()> {
+            let ended = self.write_store()?.in_transaction(|store| {
+                let Some(reminded) = claim(store)? else {
+                    return Ok(None);
+                };
+                if provider_gone(store, &choice.backend)? {
+                    return Ok(Some((reminded, false)));
+                }
+                store.record_generation(&record(status, None, kind))?;
+                Ok(Some((reminded, true)))
+            })?;
+            let Some((reminded, kept)) = ended else {
+                return Err(AppError::cancelled());
+            };
+            remind(reminded);
+            if kept {
+                Ok(())
+            } else {
+                Err(not_kept(EXPLAINING))
+            }
+        };
         let run = match run {
             Ok(run) => run,
             Err(err) => {
@@ -439,16 +464,8 @@ impl App {
                         err.model_error.map(|kind| kind.as_str()),
                     ),
                 };
-                let (reminded, kept) = self.write_store()?.in_transaction(|store| {
-                    let reminded = claim(store)?;
-                    if provider_gone(store, &choice.backend)? {
-                        return Ok((reminded, false));
-                    }
-                    store.record_generation(&record(status, None, kind))?;
-                    Ok((reminded, true))
-                })?;
-                remind(reminded);
-                return Err(if kept { err } else { not_kept(EXPLAINING) });
+                record_without(status, kind)?;
+                return Err(err);
             }
         };
         on_event(GenEvent::Stage {
@@ -461,22 +478,7 @@ impl App {
             .and_then(|answer| ground(answer, &context));
         let Some((sections, check_questions, dropped_citations)) = grounded else {
             let bad = ModelErrorKind::BadOutput;
-            let (reminded, kept) = self.write_store()?.in_transaction(|store| {
-                let reminded = claim(store)?;
-                if provider_gone(store, &choice.backend)? {
-                    return Ok((reminded, false));
-                }
-                store.record_generation(&record(
-                    GenerationStatus::Failed,
-                    None,
-                    Some(bad.as_str()),
-                ))?;
-                Ok((reminded, true))
-            })?;
-            remind(reminded);
-            if !kept {
-                return Err(not_kept(EXPLAINING));
-            }
+            record_without(GenerationStatus::Failed, Some(bad.as_str()))?;
             return Err(AppError {
                 model_error: Some(bad),
                 ..AppError::new(
@@ -485,10 +487,12 @@ impl App {
                 )
             });
         };
-        let (reminded, explanation) = self.write_store()?.in_transaction(|store| {
-            let sharing_reminder = claim(store)?;
+        let ended = self.write_store()?.in_transaction(|store| {
+            let Some(sharing_reminder) = claim(store)? else {
+                return Ok(None);
+            };
             if provider_gone(store, &choice.backend)? {
-                return Ok((sharing_reminder, None));
+                return Ok(Some((sharing_reminder, None)));
             }
             let explanation = WeeklyExplanation {
                 meta: GenerationMeta {
@@ -519,8 +523,11 @@ impl App {
                 serde_json::to_string(&explanation).ok(),
                 None,
             ))?;
-            Ok((sharing_reminder, Some(explanation)))
+            Ok(Some((sharing_reminder, Some(explanation))))
         })?;
+        let Some((reminded, explanation)) = ended else {
+            return Err(AppError::cancelled());
+        };
         remind(reminded);
         explanation.ok_or_else(|| not_kept(EXPLAINING))
     }

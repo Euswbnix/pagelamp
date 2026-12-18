@@ -52,10 +52,11 @@ export function WeeklyNoteSettingsSection() {
 /**
  * The note's model, and what each Monday's note costs, or that it runs on this computer: where
  * the model runs, not the server's kind. A server here may run a model in the cloud (an Ollama
- * cloud model, any model of a custom server), so its models say so by their own facts, else by
- * the estimate's "free". A week with nothing to write about has no estimate: then only a server
- * that never uses the cloud (LM Studio has no note about it) is known to run it here, and
- * nothing is said of any other.
+ * cloud model, any model of a custom server), so its models say so by their own facts; a model
+ * its list doesn't have counts as the cloud, as a run counts it. Without the list, the estimate's
+ * "free" says it. A week with nothing to write about has no estimate: then only a server that
+ * never uses the cloud (LM Studio has no note about it) is known to run it here, and nothing is
+ * said of any other.
  */
 function CostLine() {
   const { t, i18n } = useTranslation("weeklyNote");
@@ -80,7 +81,8 @@ function CostLine() {
     else if (!backend.cloud_disclosure) here = true;
     // The list may still say it: nothing for a moment, rather than the cloud and then not.
     else if (models.isPending || weekEmpty || !estimate.data) return null;
-    else here = upper === 0;
+    // (The estimate may still be by an older list than one that answered without the model.)
+    else here = !models.data && upper === 0;
     return t(here ? "settings.costLocal" : "settings.costCloudViaLocal", names);
   }
   if (weekEmpty) return t("settings.costWeekEmpty", names);

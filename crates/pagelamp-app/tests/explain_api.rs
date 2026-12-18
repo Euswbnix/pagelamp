@@ -1300,3 +1300,72 @@ async fn an_explanation_whose_provider_went_keeps_nothing_but_reminds() {
         assert!(row.is_none(), "{n}: {row:?}");
     }
 }
+
+/// An explanation whose course was deleted while it ran (here, with its source, or by another
+/// PageLamp process) ends cancelled, whatever the model answers: nothing of the course is kept,
+/// not even that its reminder was said.
+#[tokio::test]
+async fn an_explanation_whose_course_went_keeps_nothing_and_claims_nothing() {
+    let unusable = json!({ "sections": [], "check_questions": [] });
+    // (what goes meanwhile, the model's answer, after how long)
+    for (n, (gone, reply, delay)) in [
+        ("source", answer(&explanation()), 30_000),
+        ("course", answer(&explanation()), 30_000),
+        ("elsewhere", answer(&explanation()), 1_000),
+        ("elsewhere", answer(&unusable), 1_000),
+        ("elsewhere", ResponseTemplate::new(401), 1_000),
+        ("provider and source", answer(&explanation()), 30_000),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let temp = tempfile::tempdir().unwrap();
+        let (app, _) = app_with_courses(temp.path());
+        let server = with_cloud_model(&app, reply.set_delay(Duration::from_millis(delay))).await;
+        let (events, on_event) = collect();
+        let id = format!("explain-no-course-{n}");
+        let task = {
+            let app = app.clone();
+            let id = id.clone();
+            tokio::spawn(async move {
+                app.explain_week("DEMO101", Some(3), &id, ExplainOptions::default(), on_event)
+                    .await
+            })
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while chat_requests(&server).await.is_empty() {
+            assert!(Instant::now() < deadline, "the run never reached the model");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let store = Store::open(&app.db_path()).unwrap();
+        match gone {
+            "source" => app.remove_source(SOURCE).unwrap(),
+            "course" => {
+                let options = pagelamp_app::RemoveOptions {
+                    reason: None,
+                    keep_downloaded_files: true,
+                    purge_now: true,
+                    delete_pre_update_backup: false,
+                };
+                app.remove_courses(vec!["DEMO101".into()], options)
+                    .await
+                    .unwrap();
+            }
+            "elsewhere" => store.remove_source(SOURCE).unwrap(),
+            _ => {
+                app.remove_model_provider("ollama").unwrap();
+                app.remove_source(SOURCE).unwrap();
+            }
+        }
+        let err = tokio::time::timeout(Duration::from_secs(10), task)
+            .await
+            .expect(gone)
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(err.kind, AppErrorKind::Cancelled, "{n} {gone}: {err:?}");
+        assert!(!reminded(&events), "{n} {gone}");
+        assert!(store.generation(&id).unwrap().is_none(), "{n} {gone}");
+        let unclaimed = store.claim_sharing_reminder(&course_id("101"), Utc::now());
+        assert!(unclaimed.unwrap(), "{n} {gone}: the reminder was claimed");
+    }
+}

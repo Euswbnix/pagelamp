@@ -249,7 +249,10 @@ public final class ExplainModel {
                 remindedBy = fresh.meta.generationId
             }
         }
-        if let remindedOf { reminders.add(courseId, service: remindedOf) }
+        if let remindedOf {
+            reminders.add(courseId, service: remindedOf)
+            if let answer = await storedSharing() { reminders.see(courseId, answer) }
+        }
         // Usage, the budget and the saved list changed, whatever the end (a stopped run is billed).
         await refresh(week: week)
     }
@@ -321,13 +324,19 @@ public final class ExplainModel {
         reminders.settle(courseId)
     }
 
-    /// The course read again with question (b) answered (in another app, or the CLI): the
-    /// reminder is done. "Not sure" leaves it, as the Tauri app does.
-    public func settleIfAnswered(_ summary: CourseSummary) {
-        let answer = summary.course.materialSharing
-        if answer == .allowed || answer == .notAllowed {
+    /// Closes the question once the course has been answered elsewhere (another app, the CLI): a
+    /// decided answer, or one other than it was said with, as the Tauri app does. The answer is
+    /// read anew: what the page read before may be older than the reminder.
+    public func settleIfAnswered() async {
+        guard sharingQuestion != nil, let answer = await storedSharing(), let question = sharingQuestion else { return }
+        if answer == .allowed || answer == .notAllowed || (question.seen ?? answer) != answer {
             reminders.settle(courseId)
         }
+    }
+
+    /// The course's answer to question (b) as stored now; nil when it can't be read.
+    private func storedSharing() async -> MaterialSharing? {
+        try? await service.courseOverview(course: courseId).course.materialSharing
     }
 
     /// Saves the student's answer; the question closes. The caller reads the course again (its

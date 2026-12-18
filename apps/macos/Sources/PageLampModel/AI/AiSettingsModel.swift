@@ -112,8 +112,12 @@ public final class AiSettingsModel {
     public func refreshStatus() async {
         do throws(PageLampFailure) {
             let status = try await service.aiStatus()
+            let before = choice(for: .weeklyNote)
             self.status = status
             statusFailure = nil
+            // The estimate was the model's before (chosen here or in another app): it says nothing
+            // about where this one runs.
+            if choice(for: .weeklyNote) != before { noteEstimate = nil }
             await loadModels(for: status.backends.filter(Self.isUsable))
         } catch {
             statusFailure = error
@@ -381,8 +385,6 @@ public final class AiSettingsModel {
         forgetTest(feature)
         do throws(PageLampFailure) {
             try await service.setFeatureModel(feature: feature, choice: choice)
-            // The estimate was the model's before: it says nothing about where this one runs.
-            if feature == .weeklyNote { noteEstimate = nil }
             await refreshStatus()
         } catch {
             modelChoiceFailures[feature] = error

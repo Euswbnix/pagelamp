@@ -55,10 +55,9 @@ private struct FailsAfterStart: ForwardingService {
     }
 }
 
-/// Says the question (b) reminder, then waits at the gate before the run goes on and ends.
+/// Says the question (b) reminder, then goes on with the base's run (a mock's waits at its gate).
 private struct HeldAfterReminder: ForwardingService {
     let base: any PageLampService
-    let gate: SyncStepGate
 
     func explainWeek(
         course: String, week: UInt32?, generationId: String, options: ExplainOptions, observer: any GenObserver
@@ -67,9 +66,6 @@ private struct HeldAfterReminder: ForwardingService {
             generationId: generationId, backendLabel: "Demo Cloud", model: "demo-model", onDevice: false
         ))
         observer.onEvent(event: .notice(code: .materialSharingReminder))
-        // The reminder has been read once this stage shows.
-        observer.onEvent(event: .stage(stage: .repairing))
-        // The mock's run waits at the gate.
         return try await base.explainWeek(course: course, week: week, generationId: generationId, options: options, observer: observer)
     }
 }
@@ -340,13 +336,14 @@ struct ExplainModelTests {
     @Test("the question waits for the run's end, then shows with its explanation")
     func sharingWaitsForTheEnd() async throws {
         let gate = SyncStepGate()
-        let service = HeldAfterReminder(base: mock(.aiKey, gate: gate), gate: gate)
+        let service = HeldAfterReminder(base: mock(.aiKey, gate: gate))
         let summary = try await course(service, "DEMO101")
         let (explain, week) = await model(service, summary)
         let run = Task { await explain.generate(week: week, uiLanguage: "en") }
         _ = await gate.held()
+        // The mock's first stage comes after the reminder, and stays while its run is held.
         #expect(await eventually {
-            if case .running(let progress) = explain.run.phase { progress.stage == .repairing } else { false }
+            if case .running(let progress) = explain.run.phase { progress.stage == .buildingContext } else { false }
         })
         #expect(explain.sharingQuestion == nil)
         await gate.open()
@@ -382,20 +379,20 @@ struct ExplainModelTests {
         #expect(explain.sharingQuestion?.service == "Demo Cloud")
     }
 
-    @Test("an answer given elsewhere closes the question; \"not sure\" leaves it")
-    func sharingAnsweredElsewhere() async throws {
+    @Test("an answer given elsewhere closes the question, \"not sure\" too; the one it was said with leaves it", arguments: [
+        (MaterialSharing.unanswered, MaterialSharing.notSure), (.notSure, .unanswered), (.notSure, .notAllowed),
+    ])
+    func sharingAnsweredElsewhere(said: MaterialSharing, later: MaterialSharing) async throws {
         let service = mock(.aiKey)
-        let reminders = SharingReminders()
+        // The page's course is older than the answer the reminder is said with.
         let summary = try await course(service, "DEMO101")
-        reminders.add(summary.course.id, service: "OpenAI")
-        let explain = ExplainModel(courseId: summary.course.id, service: service, reminders: reminders, debounce: .zero)
-        explain.settleIfAnswered(summary)
-        #expect(explain.sharingQuestion != nil)
-        try await service.setCourseMaterialSharing(course: summary.course.id, answer: .notSure)
-        explain.settleIfAnswered(try await course(service, "DEMO101"))
-        #expect(explain.sharingQuestion != nil)
-        try await service.setCourseMaterialSharing(course: summary.course.id, answer: .notAllowed)
-        explain.settleIfAnswered(try await course(service, "DEMO101"))
+        try await service.setCourseMaterialSharing(course: summary.course.id, answer: said)
+        let (explain, week) = await model(service, summary)
+        await explain.generate(week: week, uiLanguage: "en")
+        await explain.settleIfAnswered()
+        #expect(explain.sharingQuestion?.seen == said)
+        try await service.setCourseMaterialSharing(course: summary.course.id, answer: later)
+        await explain.settleIfAnswered()
         #expect(explain.sharingQuestion == nil)
     }
 
