@@ -9,6 +9,7 @@ import {
   type AiBackendStatus,
   type AiFeature,
   type AiStatus,
+  awaitsSharingAnswer,
   type BackendRef,
   type BlockReason,
   backendKey,
@@ -148,10 +149,8 @@ function workload(req: EstimateRequest): { input: number; output: number } {
   }
 }
 
-/** Left out only until the student answers question (b) (the facade's awaits_sharing_answer). */
-function awaitsAnswer({ reason }: HeldCourse): boolean {
-  return reason === "material_sharing_unanswered" || reason === "material_sharing_not_sure";
-}
+/** Left out only until the student answers question (b). */
+const awaitsAnswer = ({ reason }: HeldCourse) => awaitsSharingAnswer(reason);
 
 /** "Test" failed at the model: a report, not an error (like the facade). */
 function failedProbe(error: ModelErrorKind): ProbeReport {
@@ -228,8 +227,14 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
     case "ai-key":
     case "ai-budget":
     case "ai-unpriced":
-    // Calendar proposals (F3): an API key, so "Read the syllabus with AI" can run in the demo.
-    case "proposals": {
+    // Calendar proposals (F3): an API key, so "Read the syllabus with AI" can run in the demo, and
+    // its sharing question can be asked.
+    case "proposals":
+    case "sharing-unanswered":
+    case "sharing-not-sure":
+    case "sharing-not-allowed":
+    case "sharing-allowed":
+    case "sharing-batch": {
       record("openai", "openai", "https://api.openai.com/v1", openaiKey);
       acknowledged.set("provider:openai", presetOf("openai").data_policy.version);
       route("openai", "gpt-6-luna");

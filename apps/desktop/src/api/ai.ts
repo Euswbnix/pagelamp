@@ -150,6 +150,21 @@ export function materialSharing(course: Course): MaterialSharing {
   return (course as CourseWithSharing).material_sharing ?? "unanswered";
 }
 
+/**
+ * The reasons that only wait for question (b) (Rust's `awaits_sharing_answer`): the student can
+ * lift them by answering, so a screen asks instead of refusing.
+ */
+export type AwaitsSharingAnswer = Extract<
+  BlockReason,
+  "material_sharing_unanswered" | "material_sharing_not_sure"
+>;
+
+export function awaitsSharingAnswer(
+  reason: BlockReason | null | undefined,
+): reason is AwaitsSharingAnswer {
+  return reason === "material_sharing_unanswered" || reason === "material_sharing_not_sure";
+}
+
 // ----- helpers ------------------------------------------------------------------------------------
 
 /** Same backend? (BackendRef is a tagged union, so compare by value.) */

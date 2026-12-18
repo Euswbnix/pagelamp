@@ -14,6 +14,57 @@ async function allow(api: ReturnType<typeof createMockApi>, ...courses: string[]
   for (const id of courses) await api.setCourseMaterialSharing(id, "allowed");
 }
 
+describe("the mock's sharing scenarios", () => {
+  it.each([
+    ["sharing-unanswered", "material_sharing_unanswered"],
+    ["sharing-not-sure", "material_sharing_not_sure"],
+    ["sharing-not-allowed", "material_sharing_not_allowed"],
+    ["sharing-allowed", null],
+  ] as const)("%s holds every course for its answer, and reads none", async (scenario, reason) => {
+    const api = createMockApi({ ...fast, scenario });
+    const offers = (await api.syllabusReadingOffers()).map((o) => o.course_id);
+    expect(offers).toEqual([FITTED, UNLABELLED]);
+    const estimate = await api.estimateGeneration({ feature: "course_calendar", courses: offers });
+    expect(estimate).toMatchObject({
+      would_block: reason,
+      courses: reason ? 0 : 2,
+      held: reason ? offers.map((course_id) => ({ course_id, reason })) : [],
+      awaiting_answer: reason === null || reason === "material_sharing_not_allowed" ? 0 : 2,
+    });
+    for (const id of offers) {
+      const view = await api.courseCalendar(id);
+      expect(view.blocked ?? null).toBe(reason);
+      // What would be sent is listed before anything is answered.
+      expect(view.candidates.filter((c) => c.included && c.has_text)).toHaveLength(2);
+      const events: GenEvent[] = [];
+      const run = api.readCourseCalendar(id, `run-${id}`, { override_budget: false }, (e) =>
+        events.push(e),
+      );
+      if (reason) {
+        await expect(run).rejects.toMatchObject({ blocked: reason });
+        // It puts the text together, as the facade does, and sends none of it.
+        expect(events.map((e) => e.type)).not.toContain("started");
+      } else {
+        await expect(run).resolves.toMatchObject({ course_id: id });
+        expect(events.map((e) => e.type)).toContain("started");
+      }
+    }
+  });
+
+  it("sharing-batch holds some courses and reads the rest", async () => {
+    const api = createMockApi({ ...fast, scenario: "sharing-batch" });
+    const offers = (await api.syllabusReadingOffers()).map((o) => o.course_id);
+    expect(offers).toHaveLength(5);
+    const estimate = await api.estimateGeneration({ feature: "course_calendar", courses: offers });
+    expect(estimate).toMatchObject({ would_block: null, courses: 2, awaiting_answer: 2 });
+    expect(estimate.held.map((h) => h.reason).sort()).toEqual([
+      "material_sharing_not_allowed",
+      "material_sharing_not_sure",
+      "material_sharing_unanswered",
+    ]);
+  });
+});
+
 describe("mock calendar proposals", () => {
   it("shows an AI proposal with a conflict and alternatives, and the candidates", async () => {
     const api = createMockApi(fast);

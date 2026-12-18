@@ -25,7 +25,13 @@ import type {
 import { aiMaterialsState } from "../types";
 import type { MockActivity } from "./activity";
 import { addDays, dayFrom, isoOf, mondayFrom } from "./calendar";
-import { type MockCourse, type MockDb, type MockScenario, material } from "./fixtures";
+import {
+  isSharingScenario,
+  type MockCourse,
+  type MockDb,
+  type MockScenario,
+  material,
+} from "./fixtures";
 
 type ProposalsApi = Pick<
   PageLampApi,
@@ -481,6 +487,15 @@ export function createProposalsMock(deps: {
         changed_materials: [outline.title],
       };
       sync(legacy);
+    }
+  }
+
+  if (isSharingScenario(deps.scenario)) {
+    // Every current course has an outline and a schedule to read, and no dates from them yet.
+    for (const c of db.courses) {
+      if (c.lifecycle.group === "past") continue;
+      addMaterial(c, "Course outline", "syllabus", 8);
+      addMaterial(c, "Lecture schedule", "page", 5);
     }
   }
 
