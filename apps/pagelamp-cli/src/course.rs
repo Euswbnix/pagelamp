@@ -2,10 +2,10 @@
 //! `removed`, `restore`, `purge`, `forget`): course weeks, phases, the Past group and removal (docs/design/v0.3-course-calendar.md §7.13). Every default and grouping comes
 //! from the facade; this module only renders.
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, TimeZone};
 use pagelamp_app::{App, ApplySkipReason, RemoveOptions, RestoreFailure, TombstoneState};
 use pagelamp_core::model::{
-    CalendarOrigin, Confidence, CourseGroup, CourseLifecycle, CoursePhase, CourseTimeline,
+    AiLabel, CalendarOrigin, Confidence, CourseGroup, CourseLifecycle, CoursePhase, CourseTimeline,
     EvidenceCode, EvidenceItem, LifecycleState, TermAnchorSource,
 };
 use pagelamp_core::term::session::parse_uoft_session;
@@ -92,6 +92,16 @@ pub fn list(app: &App, groups: Groups, evidence: bool, json: bool) -> anyhow::Re
         );
     }
     Ok(())
+}
+
+/// Which model read a course's dates, and on which day on the student's clock (`zone`).
+fn read_by<Z: TimeZone>(label: &AiLabel, zone: &Z) -> String {
+    format!(
+        "read by {} · {} on {}, confirmed by you",
+        label.backend_label,
+        label.model,
+        label.created_at.with_timezone(zone).date_naive()
+    )
 }
 
 /// One course line: name, week or phase, next deadline, AI policy and access.
@@ -219,12 +229,7 @@ pub fn timeline(app: &App, course: &str, json: bool) -> anyhow::Result<()> {
     );
     println!("  Dates:     {}", dates_used(timeline));
     if let Some(label) = &timeline.term.ai_label {
-        println!(
-            "             read by {} · {} on {}, confirmed by you",
-            label.backend_label,
-            label.model,
-            label.created_at.format("%Y-%m-%d")
-        );
+        println!("             {}", read_by(label, &chrono::Local));
     }
     for rejected in &timeline.term.not_used {
         let span = match (rejected.start, rejected.end) {
@@ -598,4 +603,37 @@ pub async fn purge(
         println!("The pre-update backup couldn't be deleted; it is still in the data folder.");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use pagelamp_core::dates::{local_to_utc, time_zone};
+
+    use super::*;
+
+    #[test]
+    fn dates_read_by_a_model_name_the_students_own_day() {
+        let evening = NaiveDate::from_ymd_opt(2026, 9, 29).unwrap();
+        for zone in [
+            "America/Toronto",
+            "Pacific/Kiritimati",
+            "Pacific/Pago_Pago",
+            "UTC",
+        ] {
+            let zone = time_zone(zone).unwrap();
+            for (hour, minute) in [(0, 10), (23, 50)] {
+                let time = evening.and_hms_opt(hour, minute, 0).unwrap();
+                let label = AiLabel {
+                    backend_label: "Demo".into(),
+                    model: "demo-1".into(),
+                    created_at: local_to_utc(time, &zone).unwrap(),
+                };
+                assert_eq!(
+                    read_by(&label, &zone),
+                    "read by Demo · demo-1 on 2026-09-29, confirmed by you",
+                    "{zone} {hour}:{minute}"
+                );
+            }
+        }
+    }
 }

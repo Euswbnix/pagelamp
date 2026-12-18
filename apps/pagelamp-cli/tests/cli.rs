@@ -883,6 +883,67 @@ fn sync_auto_sets_the_setting_and_status_shows_it() {
     }
 }
 
+/// The next deadline in `pagelamp courses` is named by the student's own day, whatever the day
+/// is in UTC then. (On Windows the time zone can't be set for one process.)
+#[cfg(unix)]
+#[test]
+fn the_next_deadline_is_on_the_students_own_day() {
+    use chrono::{DateTime, TimeDelta, Utc};
+    use pagelamp_core::model::{Event, EventKind};
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let courses = temp.path().join("Courses");
+    demo_courses(&courses);
+    ok(&pagelamp(
+        &home,
+        &["folder", "add", courses.to_str().unwrap()],
+    ));
+    ok(&pagelamp(&home, &["sync"]));
+    let store = pagelamp_core::Store::open(&home.join("pagelamp.db")).unwrap();
+    let course = store
+        .list_courses(true)
+        .unwrap()
+        .into_iter()
+        .find(|c| c.code.as_deref() == Some("DEMO101"))
+        .unwrap();
+    let day = Utc::now().date_naive() + TimeDelta::days(5);
+    // (Zones as POSIX rules, whose sign is the other way round, so that no time zone database
+    // is needed.)
+    for (zone, offset) in [
+        ("EST5", "-05:00"),
+        ("<+14>-14", "+14:00"),
+        ("<-11>11", "-11:00"),
+        ("UTC0", "+00:00"),
+    ] {
+        for time in ["00:05", "23:59"] {
+            let due = DateTime::parse_from_rfc3339(&format!("{day}T{time}:00{offset}")).unwrap();
+            let event = Event {
+                id: format!("{}/event/1", course.source_id),
+                source_id: course.source_id.clone(),
+                course_id: Some(course.id.clone()),
+                kind: EventKind::AssignmentDue,
+                title: "Essay plan".into(),
+                starts_at: None,
+                ends_at: None,
+                due_at: Some(due.to_utc()),
+                url: None,
+                updated_at: Utc::now(),
+                course_hint: None,
+            };
+            store.replace_events(&course.source_id, &[event]).unwrap();
+            let output = base_command(&home)
+                .env("TZ", zone)
+                .args(["courses", "--all"])
+                .output()
+                .unwrap();
+            let listed = ok(&output);
+            let next = format!("next: Essay plan {}", day.format("%b %-d"));
+            assert!(listed.contains(&next), "{zone} {time}: {next}\n{listed}");
+        }
+    }
+}
+
 #[test]
 fn courses_are_grouped_by_lifecycle_with_timeline_and_keep() {
     use chrono::{Datelike, Local, TimeDelta};

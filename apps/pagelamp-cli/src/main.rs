@@ -32,7 +32,8 @@ use serde::Serialize;
 #[derive(Parser)]
 #[command(name = brand::CLI_NAME, version, about = brand::TAGLINE)]
 struct Cli {
-    /// Print machine-readable JSON instead of text (where supported).
+    /// Print machine-readable JSON instead of text (where supported). Times in it are in UTC,
+    /// as their "Z" says; the text output gives your local time.
     #[arg(long, global = true)]
     json: bool,
     /// Show detailed diagnostics (e.g. every Canvas request) on stderr and in the log file;
