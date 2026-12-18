@@ -2535,8 +2535,9 @@ fn weeks_table_full_year() {
                                                                                           "1 M | (7) | 9 H  | 12 H | (13) | 14 M | 14 M | 15 H | (18) | 19 M | 20 H | 26 M | 27 M | 31 M | 31 M"),
             ("student 09-08 to 12-08",       year(own_dates(Some(start), Some("2026-12-08")), PLAIN),
                                                                                           "1 H | (7) | 9 H  | 12 H | Fin  | Fin  | End  | End  | End  | End  | End  | End  | End | End | End"),
+            // (No telling from here whether the fall's slides came early: 14 may be 13 a week early.)
             ("student from 01-11, numbers go on", year(own_dates(Some("2027-01-11"), None), PLAIN),
-                                                                                          "Upc | Upc | Upc  | Upc  | Upc  | 1 M  | 14 M | 15 M | (18) | 19 M | 20 H | 26 H | Fin | Fin | End"),
+                                                                                          "Upc | Upc | Upc  | Upc  | Upc  | 1 M  | 14 M | 15 M | (18) | 19 M | 20 M | 26 M | Fin | Fin | End"),
             ("student from 01-11, from 1",   year(own_dates(Some("2027-01-11"), None), january(1)),
                                                                                           "Upc | Upc | Upc  | Upc  | Upc  | 1 M  | 1 M  | 2 H  | (5)  | 6 M  | 7 H  | 13 H | Fin | Fin | End"),
         ],
@@ -2556,6 +2557,7 @@ fn posts_that_can_be_read_two_ways_never_make_a_week_sure() {
     let late = [(1, "09-14"), (2, "09-21"), (3, "09-28"), (4, "10-05"), (5, "10-13"), (6, "10-19")];
     let early = [(2, "09-10"), (3, "09-17"), (4, "09-24"), (5, "10-01"), (6, "10-08"), (7, "10-15")];
     let on_thursdays = [(1, "09-08"), (2, "09-10"), (3, "09-17"), (4, "09-24"), (5, "10-01"), (6, "10-08"), (7, "10-15"), (8, "10-22"), (9, "11-05"), (10, "11-12"), (11, "11-19"), (12, "11-26")];
+    let thirteen_weeks = [&on_thursdays[..], &[(13, "12-03")]].concat();
     let from_january = [(1, "01-13"), (2, "01-20"), (3, "01-27"), (4, "02-03"), (5, "02-10")];
     let bulk = |weeks: u32| (1..=weeks).map(|week| (week, "09-02")).collect::<Vec<_>>();
     let (bulk_7, bulk_12) = (bulk(7), bulk(12));
@@ -2582,10 +2584,16 @@ fn posts_that_can_be_read_two_ways_never_make_a_week_sure() {
         // The posts of January come on time after a fall of Thursdays before: 14 on time is also
         // 13 a week early.
         ("on time in January, not before",      YEAR, &on_thursdays, vec![(14, "01-11"), (15, "01-18"), (16, "01-25")],            "01-25", "16 M"),
-        ("on time in January, goes on from 12", YEAR, &on_thursdays, vec![(13, "01-13"), (14, "01-20"), (15, "01-27")],            "01-27", "15 H"),
+        ("on time in January, goes on from 12", YEAR, &on_thursdays, vec![(13, "01-13"), (14, "01-20"), (15, "01-27")],            "01-27", "15 M"),
         ("January's first slides in the winter break",
                                                 YEAR, &whole_fall, vec![(14, "01-07"), (15, "01-14"), (16, "01-21"), (17, "01-28")], "01-28", "16 M"),
         ("the same, from 13",                   YEAR, &whole_fall, vec![(13, "01-07"), (14, "01-14"), (15, "01-21")],              "01-21", "15 M"),
+        ("13 in the fall's last week, 14 on time or early",
+                                                YEAR, &thirteen_weeks, vec![(14, "01-14"), (15, "01-21"), (16, "01-28")],          "01-28", "16 M"),
+        ("the same, after February's break",    YEAR, &thirteen_weeks, vec![(14, "01-14"), (15, "01-21"), (16, "01-28"), (17, "02-04"), (18, "02-11"), (19, "02-25"), (20, "03-04")],
+                                                                                                                                   "03-04", "20 M"),
+        ("13 in the fall's last week and again, a week early",
+                                                YEAR, &thirteen_weeks, vec![(13, "01-07"), (14, "01-14"), (15, "01-21")],          "01-21", "15 M"),
         ("the fall's last slides in the exams", YEAR, &whole_fall, vec![(13, "12-11"), (14, "01-13"), (15, "01-20")],              "01-20", "15 H"),
         ("week 8 is the break, then two late posts",
                                                 FALL, &on_time,    vec![(9, "11-04"), (10, "11-11"), (11, "11-23"), (12, "11-30")], "11-30", "13 M"),

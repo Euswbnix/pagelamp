@@ -447,6 +447,7 @@ pub(crate) fn follow_numbering(
     let mut half_moved = 0;
     let mut first_half_moved = 0;
     let mut in_second_half = false;
+    let mut start_doubtful = false;
     // How the posts usually stand to the professor's own numbers (1: a week early).
     let mut habit: Option<i64> = None;
     let mut reached: Option<u32> = None;
@@ -468,6 +469,7 @@ pub(crate) fn follow_numbering(
                 AGREEING_MOVED
             };
             doubtful = start.doubtful;
+            start_doubtful = doubtful;
             if fitting(&start.offsets, at) >= AGREEING {
                 habit = Some(start.usually);
             }
@@ -535,7 +537,8 @@ pub(crate) fn follow_numbering(
             }
         }
         let settled = settled(&offsets, at, needed);
-        result.open = doubtful || !settled;
+        // (A second half that may have started at another number stays unsure after its break.)
+        result.open = doubtful || start_doubtful || !settled;
         if !settled && earlier_posts > 0 {
             result.open_from = result.open_from.or(Some(stretch.from));
         }
@@ -730,9 +733,10 @@ fn second_half_start(
     } else {
         best
     };
-    // Without a look at how the posts stood before, a start one lower fits as well, a week
-    // early; and so it does when January has material for the week before.
-    if own == Some(first - 1) && (habit.is_none() || own_named) {
+    // Posts that stand another way than in the first half fit another start just as well, in the
+    // old way; so does a start one lower, each post a week early, when January has material for
+    // the week before, or when there is no telling how the posts stood.
+    if usually != steady || names(first - 1, true) || own == Some(first - 1) && habit.is_none() {
         doubtful = true;
     }
     HalfStart {
