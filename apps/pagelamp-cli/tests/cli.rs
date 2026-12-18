@@ -660,7 +660,8 @@ fn canvas_urls_with_a_path_are_rejected_before_any_network_use() {
 fn a_finished_course_shows_its_lifecycle_not_a_week() {
     use chrono::{Datelike, Local, TimeDelta, Utc};
     use pagelamp_core::model::{
-        CourseUpsert, LmsCourseInfo, MaterialKind, MaterialUpsert, SourceKind, SourceRecord,
+        CourseUpsert, Event, EventKind, LmsCourseInfo, MaterialKind, MaterialUpsert, SourceKind,
+        SourceRecord,
     };
     use pagelamp_core::store::Store;
 
@@ -713,6 +714,19 @@ fn a_finished_course_shows_its_lifecycle_not_a_week() {
             "Week 3 notes",
             3,
         ),
+        // Its dates are over, but it has an event ahead (below).
+        (
+            SOURCE,
+            "555",
+            "LATE555",
+            LmsCourseInfo {
+                course_start: Some(today - TimeDelta::days(150)),
+                course_end: Some(today - TimeDelta::days(60)),
+                ..LmsCourseInfo::default()
+            },
+            "Week 1 notes",
+            148,
+        ),
         // Named for a later session, with a file left from an earlier year.
         (
             UOFT,
@@ -754,6 +768,24 @@ fn a_finished_course_shows_its_lifecycle_not_a_week() {
             })
             .unwrap();
     }
+    store
+        .replace_events(
+            SOURCE,
+            &[Event {
+                id: format!("{SOURCE}/assignment/late"),
+                source_id: SOURCE.into(),
+                course_id: Some(format!("{SOURCE}/course/555")),
+                kind: EventKind::AssignmentDue,
+                title: "Deferred report".into(),
+                starts_at: None,
+                ends_at: None,
+                due_at: Some(Utc::now() + TimeDelta::days(5)),
+                url: None,
+                updated_at: Utc::now(),
+                course_hint: None,
+            }],
+        )
+        .unwrap();
     drop(store);
 
     let all = ok(&pagelamp(&home, &["courses", "--all"]));
@@ -765,6 +797,7 @@ fn a_finished_course_shows_its_lifecycle_not_a_week() {
     for (code, label) in [
         ("OLD909", "inactive"),
         ("DONE777", "ended"),
+        ("LATE555", "finishing"),
         ("DEM210H7", "starts "),
     ] {
         assert!(line(code).contains(label), "{}", line(code));
@@ -788,6 +821,7 @@ fn a_finished_course_shows_its_lifecycle_not_a_week() {
         [
             ("210", "upcoming", &Value::Null),
             ("777", "ended", &Value::Null),
+            ("555", "finishing", &Value::Null),
             ("909", "inactive", &Value::Null),
         ]
     );

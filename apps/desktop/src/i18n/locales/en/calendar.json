@@ -102,7 +102,7 @@
     "hint": {
       "upcoming": "Classes haven't started yet.",
       "current": "Classes are running.",
-      "finishing": "Classes are over, but exams or other events are still coming up.",
+      "finishing": "Classes are over. It stays with your current courses while it has exams, other events or new posts.",
       "ended": "This course looks finished. It's listed under Past courses; its deadlines are still listed.",
       "inactive": "Nothing has happened in this course for a long time, and it has no dates. It's listed under Past courses.",
       "unknown": "We can't tell yet whether this course is running."

@@ -169,6 +169,10 @@ pub fn week_label(timeline: &CourseTimeline, lifecycle: &CourseLifecycle) -> Str
             Some(after) => format!("exams (after week {after})"),
             None => "exams".to_string(),
         },
+        // Past its dates, but still with the current courses.
+        CoursePhase::Ended if lifecycle.state == LifecycleState::Finishing => {
+            "finishing".to_string()
+        }
         CoursePhase::Ended => "ended".to_string(),
         CoursePhase::NotStarted => starts(),
     }

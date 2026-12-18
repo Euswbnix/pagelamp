@@ -512,7 +512,7 @@
 "calendar.signal.recent_materials" = "recent materials";
 "calendar.status.hint.current" = "Classes are running.";
 "calendar.status.hint.ended" = "This course looks finished. It's listed under Past courses; its deadlines are still listed.";
-"calendar.status.hint.finishing" = "Classes are over, but exams or other events are still coming up.";
+"calendar.status.hint.finishing" = "Classes are over. It stays with your current courses while it has exams, other events or new posts.";
 "calendar.status.hint.inactive" = "Nothing has happened in this course for a long time, and it has no dates. It's listed under Past courses.";
 "calendar.status.hint.unknown" = "We can't tell yet whether this course is running.";
 "calendar.status.hint.upcoming" = "Classes haven't started yet.";
