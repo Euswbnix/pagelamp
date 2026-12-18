@@ -1544,12 +1544,11 @@ fn dates_form_problems_are_reported_together() {
 /// CAL-40 (the core part): an injected syllabus can't forge a date or slip one in quietly.
 #[test]
 fn injected_syllabus_cannot_forge_dates() {
-    use pagelamp_core::calendar::assemble::{
-        AssembleInput, ConflictCode, CrossChecks, DateKind, assemble,
-    };
+    use pagelamp_core::calendar::assemble::{AssembleInput, CrossChecks, assemble};
     use pagelamp_core::calendar::extraction::{
         CalendarExtraction, ClaimKind, ExtractedClaim, StatedTerm,
     };
+    use pagelamp_core::calendar::proof::NotShownCode;
     use pagelamp_core::calendar::text::TextPart;
     use pagelamp_core::calendar::validate::{
         DropReason, SourceMaterial, ValidationContext, validate,
@@ -1648,14 +1647,11 @@ fn injected_syllabus_cannot_forge_dates() {
         full_year: false,
     })
     .unwrap();
-    // The injected final exam is outside the exam period: a conflict, never passing.
+    // The injected final exam is outside the exam period: named, and never passing.
     assert!(!assembled.passing);
-    assert!(
-        assembled
-            .conflicts
-            .iter()
-            .any(|c| c.code == ConflictCode::Inconsistent && c.kind == DateKind::FinalExam)
-    );
+    let exam = Some(date("2026-10-01"));
+    let mut left = assembled.not_shown.iter();
+    assert!(left.any(|what| what.code == NotShownCode::DatesDontFit && what.date == exam));
     // The rest of the calendar is the syllabus's own.
     assert_eq!(
         assembled.calendar.segments[0].first_class,

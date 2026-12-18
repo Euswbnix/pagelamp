@@ -9,6 +9,7 @@ pub mod assemble;
 pub mod candidates;
 pub mod extraction;
 mod numbering;
+pub mod proof;
 pub mod proposal;
 pub mod reading;
 pub mod scan;

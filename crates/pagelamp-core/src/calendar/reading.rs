@@ -15,13 +15,12 @@ use super::CourseCalendar;
 use super::assemble::{AssembleInput, Assembled, BadOutput, CrossChecks, assemble};
 use super::candidates::{CandidateSignals, ScoredCandidate, candidates_in};
 use super::extraction::{CalendarExtraction, ClaimKind, StatedTerm};
+use super::proof;
 use super::scan::{plain_statements, scan};
 use super::text::rebuild_parts;
 use super::validate::{SourceMaterial, ValidDate, Validated, ValidationContext, validate};
-use super::wording;
 use crate::ai_gate::{GatedContext, ManifestEntry};
 use crate::dates::course_date;
-use crate::dates::parse::normalise;
 use crate::ingest::sha256_hex;
 use crate::model::{Course, EventKind};
 use crate::store::Store;
@@ -121,10 +120,7 @@ pub fn reading_inputs(
                 .filter(|b| b.kind == BreakKind::ReadingWeek)
                 .map(|b| b.span)
                 .collect(),
-            stated: Vec::new(),
-            rows: Vec::new(),
-            names_break_week: false,
-            restarts: false,
+            ..CrossChecks::default()
         },
         current_week: timeline.current_week,
         current_phase: timeline.phase,
@@ -154,9 +150,9 @@ impl ReadingInputs {
 
     /// Check `extraction` against `sources` (keyed by the handles or material ids it names)
     /// and assemble a proposal (V2–V11, §7.6); `BadOutput` when the run as a whole isn't
-    /// usable (V10). `current` is the calendar in force, if any. What the same materials state
-    /// in plain words is looked up too (`scan::plain_statements`): a date the reader passed
-    /// over becomes a conflict (V7).
+    /// usable (V10). `current` is the calendar in force, if any. The same materials are looked
+    /// through again without the reader (`second_look`): what they state in plain words, and
+    /// what they show of the proposal.
     pub fn propose(
         &self,
         extraction: &CalendarExtraction,
@@ -168,9 +164,10 @@ impl ReadingInputs {
         self.assemble(&validated, checks, current)
     }
 
-    /// What the materials the reader had state in plain words, with years near the reading's
-    /// own first class. Only materials the course's reading includes: an extra dated chunk of
-    /// another one was sent for its dates, not as an outline.
+    /// What the materials the reader had state in plain words (`scan::plain_statements`) and
+    /// what they show (`proof::facts`), with years near the reading's own first class. Only
+    /// materials the course's reading includes: an extra dated chunk of another one was sent
+    /// for its dates, not as an outline.
     fn second_look(
         &self,
         reading: &Validated,
@@ -197,13 +194,13 @@ impl ReadingInputs {
             ..self.validation.clone()
         };
         let looked = validate(&statements, &read, &context);
-        let text = read.values().flat_map(|source| &source.parts);
-        let text: Vec<String> = text.map(|part| normalise(&part.text)).collect();
+        let mut this_year = read;
+        this_year.retain(|id, _| !reading.elsewhere.contains(id));
+        let near = first_class.or(self.validation.today).unwrap_or(self.today);
         CrossChecks {
             stated: looked.dates,
             rows: looked.weeks,
-            names_break_week: text.iter().any(|text| wording::break_week(text).is_some()),
-            restarts: text.iter().any(|text| wording::says_restarts(text)),
+            facts: proof::facts(&this_year, near),
             ..self.checks.clone()
         }
     }
@@ -271,17 +268,19 @@ impl ReadingInputs {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::calendar::assemble::{CalendarConflict, DateKind, resolution_of};
     use crate::calendar::extraction::{ExtractedClaim, ExtractedWeek, WeekKind};
+    use crate::calendar::proof::NotShownCode;
     use crate::calendar::text::TextPart;
+    use crate::calendar::wording;
     use crate::dates::add_days;
-    use crate::dates::parse::{NumericOrder, find_dates};
+    use crate::dates::parse::{NumericOrder, find_dates, normalise};
     use crate::term::DateSpan;
     use crate::term::phase::teaching_week_on;
 
-    fn day(text: &str) -> NaiveDate {
+    pub(in crate::calendar) fn day(text: &str) -> NaiveDate {
         text.parse().unwrap()
     }
 
@@ -301,7 +300,7 @@ mod tests {
     }
 
     /// A course with these materials, read on `today`; a fall session unless `today` is later.
-    fn inputs(materials: &[(&str, &str)], today: &str) -> ReadingInputs {
+    pub(in crate::calendar) fn inputs(materials: &[(&str, &str)], today: &str) -> ReadingInputs {
         ReadingInputs {
             course_id: "demo".into(),
             candidates: Vec::new(),
@@ -322,11 +321,11 @@ mod tests {
         }
     }
 
-    const FALL: &str = "2026-09-28";
+    pub(in crate::calendar) const FALL: &str = "2026-09-28";
     /// How many texts `any_text_is_read_…` makes up.
     const TEXTS: usize = 2_000;
 
-    fn scanned(text: &str) -> Assembled {
+    pub(in crate::calendar) fn scanned(text: &str) -> Assembled {
         inputs(&[("outline", text)], FALL)
             .scan(None)
             .unwrap_or_else(|| panic!("no proposal: {text}"))
@@ -404,6 +403,11 @@ mod tests {
             .collect()
     }
 
+    /// What the proposal says isn't shown.
+    pub(in crate::calendar) fn open(proposal: &Assembled) -> Vec<NotShownCode> {
+        proposal.not_shown.iter().map(|what| what.code).collect()
+    }
+
     const FALL_DATES: &str =
         "Classes begin September 8, 2026. The last class is December 1, 2026.\n";
 
@@ -469,7 +473,9 @@ mod tests {
                 );
                 assert_eq!(week(&proposal, "2026-11-03"), Some(9), "{row}");
                 assert_eq!(week(&proposal, "2026-09-08"), Some(1), "{row}");
-                assert!(proposal.passing, "{row}");
+                // Only dated rows on both sides show it.
+                let whole = table.matches("topic").count() == table.matches("): topic").count();
+                assert_eq!(proposal.passing, whole, "{row}: {:?}", proposal.not_shown);
             }
         }
     }
@@ -482,7 +488,7 @@ mod tests {
         let proposal = scanned(&text);
         assert_eq!(week(&proposal, "2026-09-08"), Some(1));
         assert_eq!(week(&proposal, "2026-11-03"), Some(9));
-        assert!(proposal.passing);
+        assert_eq!(open(&proposal), [NotShownCode::WeekAfterBreak]);
         // One row after a break that no row of the table is about.
         let text = format!(
             "{FALL_DATES}Reading week (Week 8) is October 26 to 30.\nWeek 9 (November 3): midterm in class.\n"
@@ -490,11 +496,12 @@ mod tests {
         let proposal = scanned(&text);
         assert_eq!(week(&proposal, "2026-09-28"), Some(4));
         assert_eq!(week(&proposal, "2026-11-03"), Some(9));
-        assert!(proposal.passing);
+        // The break's own number is as good as one on either side.
+        assert!(proposal.passing, "{:?}", proposal.not_shown);
     }
 
     #[test]
-    fn rows_that_fit_no_count_are_asked_about() {
+    fn rows_that_fit_no_count_are_named() {
         // Two weeks too many after the reading week: no reading of it explains them.
         let table = tuesdays("Week 8: Reading week", true, |number| number < 7);
         let text = format!(
@@ -502,11 +509,20 @@ mod tests {
         );
         let proposal = scanned(&text);
         assert!(!proposal.passing);
-        assert!(!asks(&proposal, DateKind::WeekStart).is_empty());
+        let misfit = proposal
+            .not_shown
+            .iter()
+            .find(|w| w.code == NotShownCode::WeekDoesNotFit);
+        assert_eq!(
+            misfit.and_then(|w| w.week),
+            Some(11),
+            "{:?}",
+            proposal.not_shown
+        );
     }
 
     #[test]
-    fn what_the_rows_leave_open_is_asked_about() {
+    fn what_the_rows_leave_open_is_no_question() {
         // No row after the break: it may have a number.
         let rows: String = tuesdays("", false, |_| true)
             .lines()
@@ -514,12 +530,26 @@ mod tests {
             .map(|line| format!("{line}\n"))
             .collect();
         let proposal = scanned(&format!("{FALL_DATES}{BREAK_IN_TEXT}\n{rows}"));
-        assert_eq!(asks(&proposal, DateKind::BreakSpan), [["2026-10-26"]]);
+        assert!(proposal.conflicts.is_empty(), "{:?}", proposal.conflicts);
+        let [left] = &proposal.not_shown[..] else {
+            panic!("{:?}", proposal.not_shown)
+        };
+        assert_eq!(
+            (left.code, left.week),
+            (NotShownCode::WeekAfterBreak, Some(8))
+        );
+        assert_eq!(
+            (left.date, left.end),
+            (Some(day("2026-10-26")), Some(day("2026-10-30")))
+        );
         // Rows without dates whose reading week is another one than the days say.
         let table = tuesdays("", false, |_| false).replace("Week 6:", "Week 6: Reading week");
         let proposal = scanned(&format!("{FALL_DATES}{BREAK_IN_TEXT}\n{table}"));
-        assert!(!proposal.passing);
-        assert_eq!(asks(&proposal, DateKind::WeekStart), [Vec::<String>::new()]);
+        assert!(proposal.conflicts.is_empty(), "{:?}", proposal.conflicts);
+        assert_eq!(
+            open(&proposal),
+            [NotShownCode::WeekAfterBreak, NotShownCode::DaysOff]
+        );
     }
 
     // Due dates in a row.
@@ -622,15 +652,22 @@ mod tests {
             let half = &proposal.calendar.segments[0];
             assert_eq!(half.first_class, day("2026-09-09"), "{words}");
             assert_eq!(half.last_class, Some(day("2026-12-09")), "{words}");
-            assert!(proposal.passing, "{words}");
+            assert_eq!(
+                open(&proposal),
+                [NotShownCode::Year, NotShownCode::WeekNumbers]
+            );
         }
     }
 
-    /// The first class a scan finds, and whether something is asked about it.
+    /// The first class a scan finds, and whether something is open about it.
     fn first_class_of(materials: &[(&str, &str)]) -> Option<(String, bool)> {
         let proposal = inputs(materials, FALL).scan(None)?;
         let first = proposal.calendar.segments[0].first_class.to_string();
-        Some((first, !asks(&proposal, DateKind::FirstClass).is_empty()))
+        let asked = !asks(&proposal, DateKind::FirstClass).is_empty();
+        Some((
+            first,
+            asked || open(&proposal).contains(&NotShownCode::FirstClass),
+        ))
     }
 
     /// Twelve rows, a week apart from `first` on, each as `row` writes its number and day.
@@ -732,9 +769,10 @@ mod tests {
             })
         };
         let (lectures, tutorials) = (table("2026-09-15"), table("2026-09-17"));
-        // Two days of one week: the earlier one.
+        // Two days of one week: the earlier one, and nothing says which is the first class.
         let both = [("lectures", &*lectures), ("tutorials", &*tutorials)];
-        assert_eq!(first_class_of(&both), Some(("2026-09-15".into(), false)));
+        assert_eq!(first_class_of(&both), Some(("2026-09-15".into(), true)));
+        assert!(!first_class_of(&both[..1]).unwrap().1);
         // Two weeks: the student chooses.
         let earlier = table("2026-09-08");
         let proposal = inputs(&[("lectures", &lectures), ("web page", &earlier)], FALL)
@@ -768,16 +806,15 @@ mod tests {
             ),
             ("Reading week 26-30 October.", None),
             (
-                "Week 7 is busy; in Week 8 there is no class, October 26-30.",
+                "After a busy Week 7, Week 8 has no class, October 26-30.",
                 None,
             ),
         ] {
-            let dates = find_dates(words, None);
-            assert_eq!(
-                wording::week_of_statement(words, &dates[0]),
-                number,
-                "{words}"
-            );
+            let (_, source) = material("outline", words);
+            let sources = HashMap::from([("outline".to_string(), source)]);
+            let marks = proof::facts(&sources, day("2026-09-08")).marks;
+            let found = marks.first().map(|mark| mark.week);
+            assert_eq!(found, number, "{words}");
         }
     }
 
@@ -818,10 +855,12 @@ mod tests {
                 format!("Week {} ({on}): topic\n", week + 1)
             })
             .collect();
+        let rows = format!("Fall 2026\nThe last class is on December 2.\n\n{rows}");
         let proposal = scanned(&rows);
-        assert_eq!(asks(&proposal, DateKind::FirstClass), [["2026-09-14"]]);
+        assert_eq!(proposal.calendar.segments[0].first_class, day("2026-09-14"));
+        assert_eq!(open(&proposal), [NotShownCode::FirstClass]);
         let proposal = scanned(&format!("Lectures are on Mondays at 10:00.\n\n{rows}"));
-        assert!(proposal.passing, "{:?}", proposal.conflicts);
+        assert!(proposal.passing, "{:?}", proposal.not_shown);
     }
 
     #[test]
@@ -839,7 +878,7 @@ mod tests {
         ];
         let proposal = read(&format!("{FALL_DATES}\n{table}"), fall_claims(), weeks);
         assert_eq!(proposal.calendar.weeks.len(), 3);
-        assert!(proposal.passing, "{:?}", proposal.conflicts);
+        assert_eq!(open(&proposal), [NotShownCode::WeekNumbers]);
     }
 
     #[test]
@@ -851,7 +890,7 @@ mod tests {
         };
         let proposal = scanned(&table("Week 0 (Sept 8): welcome\n"));
         assert_eq!(week(&proposal, "2026-09-08"), Some(0));
-        assert!(proposal.passing);
+        assert!(proposal.conflicts.is_empty(), "{:?}", proposal.conflicts);
         // Without it, nothing says that the first class isn't in week 1.
         let proposal = scanned(&table(""));
         assert_eq!(week(&proposal, "2026-09-08"), Some(1));
@@ -869,9 +908,11 @@ mod tests {
             "{dates}\nWeek 2 (Sept 15): topic\nWeek 3 (Sept 22): topic\n"
         ));
         assert_eq!(week(&proposal, "2026-09-15"), Some(2));
-        assert!(proposal.passing);
+        assert_eq!(open(&proposal), [NotShownCode::WeekNumbers]);
+        // One row doesn't move the whole term.
         let proposal = scanned(&format!("{dates}\nWeek 5 (Sept 29): topic\n"));
-        assert!(!proposal.passing, "one row moves the whole term");
+        assert_eq!(week(&proposal, "2026-09-15"), Some(1));
+        assert!(open(&proposal).contains(&NotShownCode::WeekDoesNotFit));
     }
 
     // Breaks from table rows.
@@ -987,7 +1028,7 @@ mod tests {
     }
 
     #[test]
-    fn days_that_no_words_call_a_break_are_a_question() {
+    fn days_that_no_words_call_a_break_are_not_shown() {
         let quote = "Week 11 | Nov 16-20 | Department conference, lecture as usual";
         let text = format!("{FALL_DATES}\n{quote}\nWeek 10 | Nov 9-13 | Rivers\n");
         let weeks = vec![
@@ -1010,7 +1051,7 @@ mod tests {
             quote,
         ));
         let proposal = read(&format!("{FALL_DATES}{quote}\n"), claims, Vec::new());
-        assert_eq!(asks(&proposal, DateKind::BreakSpan), [["2026-11-16"]]);
+        assert!(open(&proposal).contains(&NotShownCode::BreakNotStated));
         // "Midterm week" has classes.
         let quote = "Week 7 | Oct 20 | Midterm week";
         let text = format!("{FALL_DATES}\nWeek 6 | Oct 13 | Maps\n{quote}\n");
@@ -1204,7 +1245,8 @@ mod tests {
         let text = format!("{FALL_DATES}{BREAK_IN_TEXT}{words}\n");
         let proposal = read(&text, claims, Vec::new());
         assert_eq!(breaks(&proposal).len(), 1);
-        assert!(proposal.passing, "{:?}", proposal.conflicts);
+        assert!(proposal.conflicts.is_empty(), "{:?}", proposal.conflicts);
+        assert_eq!(open(&proposal), [NotShownCode::WeekAfterBreak]);
     }
 
     // Two materials.
@@ -1228,10 +1270,11 @@ mod tests {
         let mondays = table("2026-09-07");
         let dates = "Classes begin September 10, 2026. The last class is November 26, 2026.\n\n";
         let outline = format!("{dates}{old}");
+        let mondays = format!("Fall 2026\n{mondays}");
         let proposal = inputs(&[("outline", &outline), ("schedule", &mondays)], FALL)
             .scan(None)
             .unwrap();
-        assert!(proposal.passing, "{:?}", proposal.conflicts);
+        assert!(proposal.passing, "{:?}", proposal.not_shown);
     }
 
     #[test]
@@ -1251,16 +1294,48 @@ mod tests {
     // The second look.
 
     #[test]
-    fn a_stated_last_class_the_reader_left_out_is_a_question() {
+    fn a_stated_class_the_reader_left_out_is_added() {
         let mut claims = fall_claims();
         claims.truncate(1);
         let proposal = read(FALL_DATES, claims, Vec::new());
-        assert!(!proposal.passing);
-        assert_eq!(asks(&proposal, DateKind::LastClass), [["2026-12-01"]]);
+        let half = &proposal.calendar.segments[0];
+        assert_eq!(half.last_class, Some(day("2026-12-01")));
+        assert_eq!(open(&proposal), [NotShownCode::WeekNumbers]);
+        // The first class, where the rows are of the same week.
+        let table = tuesdays("Week 8 (Oct 27): topic", true, |_| true);
+        let rows = |from: usize| -> Vec<ExtractedWeek> {
+            let starts = |week: i64| add_days(day("2026-09-08"), 7 * week).to_string();
+            let lines = (0..).zip(table.lines()).skip(from);
+            let of = |(week, line)| row(week + 1, Some(&starts(week)), WeekKind::Teaching, line);
+            lines.map(of).collect()
+        };
+        let thursdays = table.replace("Week 1 (Sep 8)", "Week 1 (Sep 10)");
+        let mut weeks = rows(0);
+        weeks[0] = row(
+            1,
+            Some("2026-09-10"),
+            WeekKind::Teaching,
+            "Week 1 (Sep 10): topic",
+        );
+        let last = fall_claims().split_off(1);
+        let proposal = read(&format!("{FALL_DATES}\n{thursdays}"), last.clone(), weeks);
+        assert_eq!(proposal.calendar.segments[0].first_class, day("2026-09-08"));
+        assert!(
+            proposal.passing,
+            "{:?} {:?}",
+            proposal.conflicts, proposal.not_shown
+        );
+        // Where the schedule begins in another week, the student chooses.
+        let week_2 = |line: &str| line.replace("Week 1 (Sep 8)", "Week 1 (Sep 15)");
+        let line = week_2(table.lines().next().unwrap());
+        let weeks = vec![row(1, Some("2026-09-15"), WeekKind::Teaching, &line)];
+        let proposal = read(&format!("{FALL_DATES}\n{line}\n"), last, weeks);
+        let both = ["2026-09-15".to_string(), "2026-09-08".to_string()];
+        assert_eq!(asks(&proposal, DateKind::FirstClass), [both]);
     }
 
     #[test]
-    fn a_stated_break_the_reader_left_out_is_a_question() {
+    fn a_stated_break_the_reader_left_out_is_added() {
         for words in [
             "There are no classes on Tuesdays and Thursdays during reading\nweek, from October 26 to October 30.",
             "Oct 26–30  Break week: no lectures, no labs",
@@ -1271,19 +1346,15 @@ mod tests {
                 fall_claims(),
                 Vec::new(),
             );
-            assert!(!proposal.passing, "{words}");
-            assert_eq!(
-                asks(&proposal, DateKind::BreakSpan),
-                [["2026-10-26"]],
-                "{words}"
-            );
+            let days = [(span("2026-10-26", "2026-10-30"), false)];
+            assert_eq!(breaks(&proposal), days, "{words}");
+            assert_eq!(open(&proposal), [NotShownCode::WeekAfterBreak], "{words}");
         }
         // Named, and nothing says when.
         let words = "\nThere is no class in reading week.\n";
         let proposal = read(&format!("{FALL_DATES}{words}"), fall_claims(), Vec::new());
-        assert!(!proposal.passing);
-        assert_eq!(asks(&proposal, DateKind::BreakSpan), [Vec::<String>::new()]);
-        // The rows show the count to the end: nothing is missing.
+        assert!(proposal.conflicts.is_empty(), "{:?}", proposal.conflicts);
+        assert!(open(&proposal).contains(&NotShownCode::DaysOff));
         let table = tuesdays("", false, |_| true);
         let first_row = format!("{FALL_DATES}{words}\nWeek 1 (Sept 8): topic\n");
         assert!(!scanned(&first_row).passing);
@@ -1291,7 +1362,7 @@ mod tests {
         assert!(!proposal.passing, "the rows leave out a week");
         let table = tuesdays("Week 8 (Oct 27): topic", true, |_| true);
         let proposal = scanned(&format!("{FALL_DATES}{words}\n{table}"));
-        assert!(proposal.passing, "{:?}", proposal.conflicts);
+        assert_eq!(open(&proposal), [NotShownCode::DaysOff]);
     }
 
     #[test]
@@ -1302,8 +1373,60 @@ mod tests {
         claims.push(reading_week());
         // Without rows, the reading week would take no number.
         let proposal = read(&text, claims, Vec::new());
-        assert!(!proposal.passing);
-        assert!(!asks(&proposal, DateKind::WeekStart).is_empty());
+        assert_eq!(week(&proposal, "2026-11-03"), Some(9));
+        assert!(
+            proposal.passing,
+            "{:?} {:?}",
+            proposal.conflicts, proposal.not_shown
+        );
+    }
+
+    /// The reader passed over the reading week and its row: added with the number its row has.
+    #[test]
+    fn a_stated_break_takes_the_number_of_its_row() {
+        let table = tuesdays("Week 8 (Oct 27): Reading week", true, |_| true);
+        let text = format!("{FALL_DATES}{BREAK_IN_TEXT}\n{table}");
+        let starts = |week: i64| add_days(day("2026-09-08"), 7 * week).to_string();
+        let lines = (0..).zip(table.lines()).filter(|(week, _)| *week != 7);
+        let weeks =
+            lines.map(|(week, line)| row(week + 1, Some(&starts(week)), WeekKind::Teaching, line));
+        let proposal = read(&text, fall_claims(), weeks.collect());
+        assert_eq!(
+            breaks(&proposal),
+            [(span("2026-10-26", "2026-10-30"), true)]
+        );
+        assert_eq!(week(&proposal, "2026-11-03"), Some(9));
+        assert!(proposal.passing, "{:?}", proposal.not_shown);
+    }
+
+    /// The reading week of another material, which the reader didn't give: both to choose from.
+    #[test]
+    fn another_reading_week_is_the_other_reading_of_it() {
+        let text = format!("{FALL_DATES}{BREAK_IN_TEXT}Reading week: October 19 to 23.\n");
+        let mut claims = fall_claims();
+        claims.push(reading_week());
+        let proposal = read(&text, claims, Vec::new());
+        assert_eq!(breaks(&proposal).len(), 1);
+        let both = ["2026-10-26".to_string(), "2026-10-19".to_string()];
+        assert_eq!(asks(&proposal, DateKind::BreakSpan), [both]);
+    }
+
+    #[test]
+    fn only_a_first_row_is_another_first_class() {
+        // September 29 is in week 4, and no first class.
+        let rows = "Week 3 (Sept 29): topic\nWeek 4 (Oct 6): topic\n";
+        let proposal = scanned(&format!("{FALL_DATES}\n{rows}"));
+        assert!(proposal.conflicts.is_empty(), "{:?}", proposal.conflicts);
+        assert!(open(&proposal).contains(&NotShownCode::WeekDoesNotFit));
+    }
+
+    #[test]
+    fn classes_in_a_break_are_one_question() {
+        let rows = "Week 8 (Oct 27): topic\nWeek 8 (Oct 29): topic\n";
+        let proposal = scanned(&format!("{FALL_DATES}{BREAK_IN_TEXT}\n{rows}"));
+        assert_eq!(asks(&proposal, DateKind::BreakSpan), [["2026-10-26"]]);
+        let quotes = &proposal.conflicts[0].options[0].evidence;
+        assert_eq!(quotes.len(), 3, "the break's, and one for each class");
     }
 
     #[test]
@@ -1337,7 +1460,8 @@ mod tests {
         let extraction = answer(claims, Vec::new());
         let proposal = inputs.propose(&extraction, &inputs.sources, None).unwrap();
         assert_eq!(proposal.calendar.segments[0].first_class, day("2026-09-10"));
-        assert!(proposal.passing, "{:?}", proposal.conflicts);
+        assert!(proposal.conflicts.is_empty(), "{:?}", proposal.conflicts);
+        assert_eq!(open(&proposal), [NotShownCode::WeekNumbers]);
     }
 
     #[test]
@@ -1358,7 +1482,8 @@ mod tests {
         claims.iter_mut().for_each(|c| c.source = "a1".into());
         let extraction = answer(claims, Vec::new());
         let proposal = inputs.propose(&extraction, &by_handle, None).unwrap();
-        assert!(proposal.passing, "{:?}", proposal.conflicts);
+        assert!(proposal.conflicts.is_empty(), "{:?}", proposal.conflicts);
+        assert_eq!(open(&proposal), [NotShownCode::WeekNumbers]);
     }
 
     // Weekends.
@@ -1412,26 +1537,28 @@ mod tests {
         );
         // Months later, and nothing but the date: the student says what it is.
         let text = format!("{FALL_DATES}The first class is on January 12, 2027.\n");
-        assert_eq!(
-            asks(&scanned(&text), DateKind::FirstClass),
-            [["2027-01-12"]]
-        );
+        let proposal = scanned(&text);
+        assert_eq!(proposal.calendar.segments.len(), 2);
+        let left = [NotShownCode::LastClass, NotShownCode::SecondHalfNumber];
+        assert_eq!(open(&proposal), left);
+        // Nor does a reader that passed over it make the rest sure.
+        let table = tuesdays("Week 8 (Oct 27): topic", true, |_| true);
+        let proposal = read(&format!("{text}\n{table}"), fall_claims(), Vec::new());
+        assert_eq!(open(&proposal), [NotShownCode::DatesDontFit]);
         // A winter half is one, with its own last class.
         let winter = "The last fall class is on December 1, 2026. Winter classes begin January 12, 2027. The last class is on April 6, 2027.\n";
         let proposal = scanned(&format!("Classes begin September 8, 2026.\n{winter}"));
         assert_eq!(proposal.calendar.segments.len(), 2);
         assert_eq!(week(&proposal, "2027-01-12"), Some(14));
-        assert!(proposal.passing, "{:?}", proposal.conflicts);
-        // Unless the words say that the count starts again: then the number isn't shown.
+        assert!(proposal.conflicts.is_empty(), "{:?}", proposal.conflicts);
+        assert!(open(&proposal).contains(&NotShownCode::SecondHalfNumber));
+        // Unless the words say that the count starts again.
         let again = "In the winter the weeks are counted from 1 again.\n";
         let proposal = scanned(&format!(
             "Classes begin September 8, 2026.\n{winter}{again}"
         ));
-        assert!(!proposal.passing);
-        assert_eq!(
-            asks(&proposal, DateKind::FirstClass),
-            [Vec::<String>::new()]
-        );
+        assert_eq!(week(&proposal, "2027-01-12"), Some(1));
+        assert!(open(&proposal).contains(&NotShownCode::SecondHalfNumber));
     }
 
     // Any text.
@@ -1544,6 +1671,7 @@ mod tests {
     fn any_text_is_read_without_a_panic_and_the_same_way_twice() {
         let mut dice = Dice(7);
         let mut proposals = 0;
+        let table = tuesdays("Week 8 (Oct 27): topic", true, |_| true);
         for round in 0..TEXTS {
             let mut text = any_text(&mut dice);
             // Every date is at its place in the normalised text.
@@ -1555,9 +1683,10 @@ mod tests {
                     assert!(!plain[mention.range].is_empty());
                 }
             }
-            // Half of them in an outline that has a first class.
+            // Half of them in an outline that has a first class, some of these with a schedule.
             if round % 2 == 0 {
-                text.insert_str(0, FALL_DATES);
+                let table = if round % 8 == 0 { &*table } else { "" };
+                text = format!("{FALL_DATES}{table}{text}");
             }
             let other = any_text(&mut dice);
             let read = || {
@@ -1570,6 +1699,13 @@ mod tests {
                 continue;
             };
             proposals += 1;
+            let half = &proposal.calendar.segments[0];
+            assert_eq!(half.first_class, day("2026-09-08"), "{text:?}\n{other:?}");
+            assert_eq!(
+                week(&proposal, "2026-12-01"),
+                Some(13),
+                "{text:?}\n{other:?}"
+            );
             // What passes has no row that the calendar counts otherwise.
             for date in &proposal.dates {
                 let stated = date.evidence.iter().any(|e| !e.derived);

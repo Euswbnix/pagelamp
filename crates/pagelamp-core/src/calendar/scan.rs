@@ -623,7 +623,8 @@ mod tests {
     use chrono::NaiveDate;
 
     use super::*;
-    use crate::calendar::assemble::{AssembleInput, CrossChecks, DateKind, assemble};
+    use crate::calendar::assemble::{AssembleInput, Assembled, CrossChecks, DateKind, assemble};
+    use crate::calendar::proof::{NotShownCode, facts};
     use crate::calendar::text::TextPart;
     use crate::calendar::validate::{ValidationContext, validate};
     use crate::term::{BreakKind, CoursePhase};
@@ -731,15 +732,15 @@ mod tests {
     }
 
     /// Scan → validate → assemble.
-    fn calendar_of(
-        sources: &HashMap<String, SourceMaterial>,
-        today: NaiveDate,
-    ) -> crate::calendar::assemble::Assembled {
+    fn calendar_of(sources: &HashMap<String, SourceMaterial>, today: NaiveDate) -> Assembled {
         let extraction = scan(sources);
         let validated = validate(&extraction, sources, &context());
         assemble(&AssembleInput {
             validated: &validated,
-            checks: CrossChecks::default(),
+            checks: CrossChecks {
+                facts: facts(sources, date(2026, 9, 8)),
+                ..CrossChecks::default()
+            },
             current: None,
             current_week: None,
             current_phase: CoursePhase::Unknown,
@@ -747,6 +748,10 @@ mod tests {
             full_year: false,
         })
         .unwrap_or_else(|_| panic!("bad output: {extraction:#?} {validated:#?}"))
+    }
+
+    fn open(a: &Assembled) -> Vec<NotShownCode> {
+        a.not_shown.iter().map(|what| what.code).collect()
     }
 
     const OUTLINE: &str = "DEM332H5 Demo Methods — Fall 2026\n\
@@ -784,7 +789,9 @@ mod tests {
         );
         let kinds: Vec<BreakKind> = a.calendar.breaks.iter().map(|b| b.kind).collect();
         assert_eq!(kinds, [BreakKind::Holiday, BreakKind::ReadingWeek]);
-        assert!(a.passing, "{:?}", a.conflicts);
+        assert!(a.conflicts.is_empty(), "{:?}", a.conflicts);
+        // Nothing but the week numbers is open: the outline has none.
+        assert_eq!(open(&a), [NotShownCode::WeekAfterBreak]);
         assert_eq!(a.resulting_phase, CoursePhase::Break);
     }
 
@@ -865,10 +872,11 @@ mod tests {
                 .iter()
                 .any(|d| d.kind == DateKind::WeekStart && d.week == Some(8))
         );
-        assert!(a.passing, "{:?}", a.conflicts);
+        assert_eq!(open(&a), [NotShownCode::Year, NotShownCode::LastClass]);
         // Numbers that the dates don't bear out: September 8 is week 1, October 26 week 8.
         let sources = HashMap::from([text("schedule", &body.replace("Week 8", "Week 7"))]);
-        assert!(!calendar_of(&sources, date(2026, 9, 28)).passing);
+        let a = calendar_of(&sources, date(2026, 9, 28));
+        assert!(open(&a).contains(&NotShownCode::WeekDoesNotFit));
     }
 
     #[test]
