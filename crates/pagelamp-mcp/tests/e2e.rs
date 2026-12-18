@@ -299,6 +299,61 @@ async fn tools_prompts_and_server_info_come_from_the_contract() {
 
 // ----- tools ----------------------------------------------------------------------------------
 
+/// An AI app of the 2026-07-28 protocol may probe the server with `server/discover`, give up
+/// waiting (the first start after an update upgrades the database) and cancel the probe. The
+/// server answers what comes next instead of ending the connection.
+#[tokio::test]
+async fn a_cancelled_probe_does_not_end_the_connection() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let temp = tempfile::tempdir().unwrap();
+    let db = fixture(temp.path());
+    let (server_io, client_io) = tokio::io::duplex(256 * 1024);
+    let server = tokio::spawn(async move {
+        let running = PageLampServer::new(db).serve(server_io).await.unwrap();
+        let _ = running.waiting().await;
+    });
+    let (read, mut write) = tokio::io::split(client_io);
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {"name": "demo", "version": "1"},
+        "io.modelcontextprotocol/clientCapabilities": {},
+    });
+    for message in [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {"_meta": meta}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": meta}}),
+    ] {
+        write
+            .write_all(format!("{message}\n").as_bytes())
+            .await
+            .unwrap();
+    }
+    let mut lines = BufReader::new(read).lines();
+    let tools = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        loop {
+            let line = lines
+                .next_line()
+                .await
+                .unwrap()
+                .expect("the server ended the connection");
+            let answer: Value = serde_json::from_str(&line).unwrap();
+            if answer["id"] == 2 {
+                return answer;
+            }
+        }
+    })
+    .await
+    .expect("no answer to tools/list");
+    assert!(
+        tools["result"]["tools"]
+            .as_array()
+            .is_some_and(|tools| !tools.is_empty()),
+        "{tools}"
+    );
+    drop((lines, write));
+    server.await.unwrap();
+}
+
 #[tokio::test]
 async fn course_listing_overview_and_week() {
     let temp = tempfile::tempdir().unwrap();
