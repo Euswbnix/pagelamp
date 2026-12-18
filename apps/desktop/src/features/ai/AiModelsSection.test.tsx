@@ -221,7 +221,7 @@ describe("Settings → AI models", () => {
   it("shows a server's note of its cloud models apart from its own, and turns them on", async () => {
     // Ollama's own note is read; one feature now uses a model it runs in the cloud.
     const mock = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-local" });
-    await mock.setFeatureModel("weekly_explanation", {
+    await mock.setFeatureModel("course_calendar", {
       backend: { kind: "provider", provider_id: "ollama" },
       model: "gpt-oss:120b-cloud",
       effort: "lowest",
@@ -280,6 +280,50 @@ describe("Settings → AI models", () => {
     await user.click(within(sheet).getByRole("button", { name: "Turn on Ollama" }));
     expect(await within(section).findByText("Added")).toBeInTheDocument();
     expect(within(section).getByText("Stays on this computer · free")).toBeInTheDocument();
+  });
+
+  it("says what question (b) changes in the notes about the cloud, not in an on-device one", async () => {
+    const CLOUD_RULE =
+      "The text of a course's materials isn't sent if you answered “No, it's not allowed” for the " +
+      "course. If you haven't answered, or aren't sure, it is sent, and PageLamp then reminds you, " +
+      "once per course, to check.";
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-local" });
+    await api.addModelProvider("openai", null, "sk-demo-typed-key-7Qx2");
+    await api.setFeatureModel("course_calendar", {
+      backend: { kind: "provider", provider_id: "ollama" },
+      model: "gpt-oss:120b-cloud",
+      effort: "lowest",
+    });
+    const { user } = renderRoute("/settings", { api });
+    const section = await aiSection();
+    async function note(provider: string, button: string, title: string) {
+      const row = (await within(section).findByRole("heading", { name: provider })).closest("li");
+      if (!row) throw new Error(`no ${provider} row`);
+      await user.click(await within(row).findByRole("button", { name: button }));
+      const sheet = await screen.findByRole("dialog", { name: title });
+      const text = sheet.textContent ?? "";
+      // What is sent, and what is never sent, is in each.
+      expect(text).toContain("Never from a course marked “No AI” or with AI access turned off.");
+      const rule = within(sheet).queryByText(CLOUD_RULE);
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      return { text, rule };
+    }
+
+    const own = await note("Ollama", "What's shared", "Before PageLamp uses Ollama");
+    expect(own.rule).toBeNull();
+    expect(own.text).toContain("It goes to Ollama on this computer and doesn't leave it.");
+    // Nothing of a cloud service, of the answer that only such a service goes by, or of a reminder.
+    expect(own.text).not.toMatch(/cloud|not allowed|haven't answered|reminds/);
+
+    const cloudModels = await note(
+      "Ollama",
+      "Allow its cloud models",
+      "Before PageLamp uses cloud models through Ollama",
+    );
+    expect(cloudModels.rule).not.toBeNull();
+    const service = await note("OpenAI", "Review and turn on", "Before PageLamp uses OpenAI");
+    expect(service.rule).not.toBeNull();
   });
 
   it("asks again when what a service receives changed", async () => {
@@ -376,17 +420,41 @@ describe("Settings → AI models", () => {
     await waitFor(() => expect(within(row).queryByRole("button", { name: /key/ })).toBeNull());
   });
 
+  it("offers a model only for what this build does, whatever else is routed", async () => {
+    const api = createMockApi({ latencyMs: 0, scenario: "ai-key" });
+    const status = await api.aiStatus();
+    const choice = status.features[0]?.choice;
+    // As a status of every feature would have them, routed by a build that runs them.
+    vi.spyOn(api, "aiStatus").mockResolvedValue({
+      ...status,
+      features: (
+        ["study_plan", "weekly_explanation", "weekly_note", "course_calendar"] as const
+      ).map((feature) => ({ feature, choice })),
+    });
+    renderRoute("/settings", { api });
+    const section = await aiSection();
+    const heading = await within(section).findByRole("heading", { name: "Which model does what" });
+    const features = heading.closest("section");
+    if (!features) throw new Error("no features");
+    const models = within(features).getAllByRole("combobox", { name: /^Model for / });
+    expect(models.map((m) => m.getAttribute("aria-label"))).toEqual([
+      "Model for Reading course calendars",
+    ]);
+  });
+
   it("chooses and tests a model per feature", async () => {
     const { user } = renderRoute("/settings", { scenario: "ai-key" });
     const section = await aiSection();
-    const plans = await within(section).findByRole("combobox", { name: "Model for Study plans" });
-    expect(plans).toHaveTextContent("gpt-6-luna");
-    const row = plans.closest("li");
-    if (!row) throw new Error("no study plan row");
+    const model = await within(section).findByRole("combobox", {
+      name: "Model for Reading course calendars",
+    });
+    expect(model).toHaveTextContent("gpt-6-luna");
+    const row = model.closest("li");
+    if (!row) throw new Error("no calendar row");
     await user.click(within(row).getByRole("button", { name: "Test" }));
     expect(await within(row).findByText("Works, answered in 0.9 s")).toBeInTheDocument();
 
-    await user.click(plans);
+    await user.click(model);
     await user.click(await screen.findByRole("option", { name: /gpt-6-preview-0929/ }));
     expect(await within(row).findByText(/has no price for gpt-6-preview-0929/)).toBeInTheDocument();
   });
@@ -408,7 +476,7 @@ describe("Settings → AI models", () => {
     const section = await aiSection();
     expect(await within(section).findByText(/Couldn't load the models from/)).toBeInTheDocument();
     const row = (
-      await within(section).findByRole("combobox", { name: "Model for Study plans" })
+      await within(section).findByRole("combobox", { name: "Model for Reading course calendars" })
     ).closest("li");
     if (!row) throw new Error("no row");
     await user.click(within(row).getByRole("button", { name: "Test" }));

@@ -194,6 +194,7 @@ nonisolated enum L10nKeys {
         "ai.disclosure.sent.cloudViaLocal",
         "ai.disclosure.sent.codex",
         "ai.disclosure.sent.heading",
+        "ai.disclosure.sent.materialTextCloud",
         "ai.disclosure.sent.material_text",
         "ai.disclosure.sent.onDevice",
         "ai.disclosure.sent.structure",

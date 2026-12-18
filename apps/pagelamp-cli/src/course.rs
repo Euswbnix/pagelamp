@@ -412,7 +412,7 @@ pub async fn calendar(
                         anyhow::bail!(
                             "blocked: {} — {}",
                             reason.as_str(),
-                            crate::text::block_reason(reason)
+                            crate::text::reading_block_reason(reason)
                         );
                     }
                     return Err(err.into());

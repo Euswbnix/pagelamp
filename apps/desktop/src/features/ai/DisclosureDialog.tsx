@@ -259,6 +259,11 @@ function DisclosureBody({
               <li key={kind}>{t(`disclosure.sent.${kind}`)}</li>
             ))}
           </ul>
+          {/* Question (b) is about cloud services: a model on this computer reads every course
+              its own settings allow, and nobody is reminded. */}
+          {facts.sends.includes("material_text") && !facts.on_device ? (
+            <p>{t("disclosure.sent.materialTextCloud")}</p>
+          ) : null}
           <p>
             {facts.on_device
               ? t("disclosure.sent.onDevice", { name: who })

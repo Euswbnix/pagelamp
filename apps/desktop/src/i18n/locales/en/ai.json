@@ -1,7 +1,7 @@
 {
   "settings": {
     "title": "AI models",
-    "description": "Let {{product}} write study plans and explanations with a model you choose. Nothing is sent to an AI service until you set one up and read what it receives.",
+    "description": "Let {{product}} read course dates from your syllabi with a model you choose. Nothing is sent to an AI service until you set one up and read what it receives.",
     "empty": "No model set up yet. Add an API key, or use a model on this computer.",
     "loadFailed": "Couldn't load the AI settings.",
     "addKey": "Add an API key",
@@ -39,7 +39,7 @@
       "key_missing": "The key is missing from your keychain. Replace it to use this service again.",
       "server_not_running": "The model server isn't running.",
       "model_missing": "A model you chose is no longer offered. Choose another below.",
-      "disclosure_changed": "What this service receives has changed since you last read it.",
+      "disclosure_changed": "The note about this service has changed since you last read it.",
       "not_signed_in": "Codex isn't signed in to ChatGPT. Sign in to use your plan.",
       "runtime_missing": "Codex isn't installed. Download it to use your ChatGPT plan."
     },
@@ -89,18 +89,19 @@
     "changed": "This changed since you last read it.",
     "gai": {
       "heading": "{{product}} uses generative AI",
-      "body": "When you ask for a study plan or an explanation, {{product}} writes it with a generative AI model. Everything it writes is labelled AI-generated, with the service, the model and the date."
+      "body": "When you ask {{product}} to read a syllabus with AI, a generative AI model finds the course's dates in it. The dates it proposes are labelled AI-generated, with the service, the model and the date of the reading."
     },
     "sent": {
       "heading": "What is sent, and to whom",
-      "structure": "Course structure: titles, dates, deadlines and week numbers.",
-      "material_text": "Text from your course materials (slides, notes), for explanations and course calendars, only from courses whose rules allow it.",
+      "structure": "Course structure: the course's name and term dates, and the titles, dates and week numbers of its modules, materials and class events (which can include some deadlines).",
+      "material_text": "Text from your course materials, to read course calendars: the materials most likely to hold the dates (such as the syllabus, files it links to, the schedule, course information, the course home page, “Start here” modules and up to two announcements) and any you add, in full as far as they fit, plus passages with dates from other materials. Never from a course marked “No AI” or with AI access turned off.",
+      "materialTextCloud": "The text of a course's materials isn't sent if you answered “No, it's not allowed” for the course. If you haven't answered, or aren't sure, it is sent, and {{product}} then reminds you, once per course, to check.",
       "cloud": "It goes to {{name}} and is handled under {{name}}'s terms.",
       "onDevice": "It goes to {{name}} on this computer and doesn't leave it.",
       "terms": "Read {{name}}'s terms",
       "codex": "It goes to {{name}} through Codex, signed in with your ChatGPT account, and is handled under {{name}}'s terms and your ChatGPT settings.",
-      "cloudViaLocal": "{{name}} runs on this computer, but {{product}} can't confirm that this model does: {{name}} may pass what {{product}} sends it on to a cloud service (Ollama does this for its cloud models). The materials of courses you answered “No, it's not allowed” for are never sent to it.",
-      "cloudModels": "{{name}} runs on this computer, but {{product}} can't confirm that each of its models does: {{name}} may pass what {{product}} sends it on to a cloud service (Ollama does this for its cloud models). The materials of courses you answered “No, it's not allowed” for are never sent to it."
+      "cloudViaLocal": "{{name}} runs on this computer, but {{product}} can't confirm that this model does: {{name}} may pass what {{product}} sends it on to a cloud service (Ollama does this for its cloud models). The text of the materials of courses you answered “No, it's not allowed” for is never sent to it.",
+      "cloudModels": "{{name}} runs on this computer, but {{product}} can't confirm that each of its models does: {{name}} may pass what {{product}} sends it on to a cloud service (Ollama does this for its cloud models). The text of the materials of courses you answered “No, it's not allowed” for is never sent to it."
     },
     "training": {
       "heading": "Training and storage",
@@ -183,7 +184,7 @@
   },
   "features": {
     "title": "Which model does what",
-    "hint": "A small, cheap model is enough for plans and notes. Explanations read your materials and do better with a stronger one.",
+    "hint": "A small, cheap model is enough to read a syllabus: every date it finds is checked against the course's own words.",
     "name": {
       "study_plan": "Study plans",
       "weekly_explanation": "Weekly explanations",
@@ -325,7 +326,7 @@
     "optionHint": {
       "allowed": "{{product}} may send text from this course's materials to the AI service you chose.",
       "not_sure": "{{product}} still sends material text; each result notes where it went.",
-      "not_allowed": "{{product}} never sends this course's materials to a cloud service. A model on this computer still works."
+      "not_allowed": "{{product}} never sends the text of this course's materials to a cloud service. A model on this computer still works."
     },
     "unanswered": "Not answered yet. The first time {{product}} sends this course's materials to an AI service, it reminds you to check.",
     "saved": "Answer saved",
