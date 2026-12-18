@@ -177,7 +177,6 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
     let term = &resolved.resolution;
     let timeline = input.timeline;
     let phase = timeline.phase;
-    let tz = resolved.tz;
     let last_activity = resolved.last_activity;
     let days_quiet = last_activity.map(|last| days_between(last, today));
     let quiet_for = |days: i64| days_quiet.is_none_or(|quiet| quiet > days);
@@ -185,7 +184,7 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
         .events
         .iter()
         .filter(|event| event.kind != EventKind::Other)
-        .filter_map(|event| event.when().map(|when| (course_date(when, tz), event)))
+        .filter_map(|event| Some((course_date(event.when()?, resolved.event_tz), event)))
         .filter(|(day, _)| *day >= today && days_between(today, *day) <= NEXT_EVENT_DAYS)
         .min_by_key(|(day, _)| *day);
     let starts_on = timeline
