@@ -3605,6 +3605,23 @@ fn an_end_soon_after_the_student_s_start() {
         "course_end_passed"
     );
 
+    // The same of a folder that is missing now: that nothing was posted isn't known.
+    let mut missing = Case::new(
+        course("folder:demo", "DEMO101", "Demo"),
+        CourseTermData {
+            synced_term_start: Some(date("2026-09-08")),
+            synced_term_end: Some(date("2026-12-08")),
+            user_term_start: Some(date("2026-11-16")),
+            ..CourseTermData::default()
+        },
+    );
+    missing.confirmed = true;
+    assert!(missing.lifecycle("2027-01-20").suggest_removal);
+    missing.course.enrollment_active = false;
+    let gone = missing.lifecycle("2027-01-20");
+    assert_eq!(lifecycle_codes(&gone), ["folder_not_found"]);
+    assert!(!gone.suggest_removal);
+
     // The LMS's range isn't what is too short.
     let t = late.timeline("2026-11-25");
     let not_used = t.term.not_used.iter().find(|r| r.end_only);

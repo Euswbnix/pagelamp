@@ -395,8 +395,10 @@ fn by_the_rules(input: &LifecycleInput<'_>) -> CourseLifecycle {
             });
         }
         // E1, too: an end so soon after the student's own start that it wasn't used, once the
-        // exams after it would be over as well.
+        // exams after it would be over as well. (It takes the silence to believe it: where the
+        // folder is missing, nothing can be heard.)
         if let Some((source, end)) = resolved.doubtful_end
+            && !input.course.folder_not_found()
             && add_days(end, EXAM_PERIOD_DAYS + END_GRACE_DAYS) < today
         {
             weak.push(EndSignal {
