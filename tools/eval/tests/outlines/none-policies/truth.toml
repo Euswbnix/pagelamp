@@ -1,0 +1,6 @@
+about = "An outline of policies without a single date"
+tags = ["nothing_stated"]
+folder = "DEM250H7 Arguing Well"
+expected = "nothing"
+
+not_stated = ["first_class", "last_class", "breaks", "exam_period", "final_exam", "weeks"]

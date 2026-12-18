@@ -1,0 +1,71 @@
+about = "Weeks with topics but no dates; the first and last class are in the text"
+tags = ["week_table", "undated_weeks"]
+folder = "DEM210H7 Sound"
+expected = "proposal"
+
+not_stated = ["breaks", "exam_period", "final_exam"]
+stated_term = { text = "Fall 2026", quote = "**Fall 2026** — lectures" }
+
+[[segment]]
+first_class = { date = "2026-09-09", quote = "The first lecture is on Wednesday, September 9, 2026" }
+last_class = { date = "2026-12-07", quote = "the last lecture is on Monday, December 7, 2026" }
+
+[[week]]
+week = 1
+topic = "Listening"
+quote = "Week 1: Listening"
+
+[[week]]
+week = 2
+topic = "Scales"
+quote = "Week 2: Scales"
+
+[[week]]
+week = 3
+topic = "Rhythm"
+quote = "Week 3: Rhythm"
+
+[[week]]
+week = 4
+topic = "Reed and string"
+quote = "Week 4: Reed and string"
+
+[[week]]
+week = 5
+topic = "The drum"
+quote = "Week 5: The drum"
+
+[[week]]
+week = 6
+topic = "Bells"
+quote = "Week 6: Bells"
+
+[[week]]
+week = 7
+topic = "Voices"
+quote = "Week 7: Voices"
+
+[[week]]
+week = 8
+topic = "Halls and echoes"
+quote = "Week 8: Halls and echoes"
+
+[[week]]
+week = 9
+topic = "Recording"
+quote = "Week 9: Recording"
+
+[[week]]
+week = 10
+topic = "Radio"
+quote = "Week 10: Radio"
+
+[[week]]
+week = 11
+topic = "Silence"
+quote = "Week 11: Silence"
+
+[[week]]
+week = 12
+topic = "Concert"
+quote = "Week 12: Concert"

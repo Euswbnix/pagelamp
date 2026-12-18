@@ -1,0 +1,18 @@
+about = "No year in the outline and no dates from the folder: only \"Fall 2026\" tells"
+tags = ["prose", "no_year"]
+folder = "DEM222H7 Glass"
+expected = "proposal"
+
+not_stated = ["exam_period", "final_exam", "weeks"]
+known_limit = "\"from the 26th to the 30th of October\" names the month once, at the end, which PageLamp can't read as a range"
+stated_term = { text = "Fall 2026", quote = "Course information for Fall 2026" }
+
+[[segment]]
+first_class = { date = "2026-09-14", quote = "Lectures start on the 14th of September" }
+last_class = { date = "2026-12-09", quote = "stop on the 9th of December" }
+
+[[break]]
+label = "Fall study break"
+start = "2026-10-26"
+end = "2026-10-30"
+quote = "from the\n26th to the 30th of October"
