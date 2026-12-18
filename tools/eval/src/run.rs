@@ -1,0 +1,828 @@
+//! The readings: every outline by every model, `repeats` times, until the cost ceiling.
+//!
+//! - Each reading gets a data folder of its own (`course`), so no reading sees another's
+//!   proposal, and the facade's ledger holds that reading alone.
+//! - The ceiling covers everything `runs.jsonl` holds. Before a reading, what was spent plus the
+//!   reading's estimate (an upper bound) must fit, else the evaluation stops there. A reading
+//!   that may have been billed without PageLamp recording its tokens counts at its estimate.
+//! - Records are written as they come, so an evaluation that stopped goes on with `--resume`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use anyhow::{Context, Result, anyhow, bail};
+use chrono::{SubsecRound, TimeDelta, Utc};
+use pagelamp_app::ai::{
+    BackendRef, CostEstimate, EstimateRequest, GenEvent, GenNoticeCode, GenStage, ModelChoice,
+    prompts,
+};
+use pagelamp_app::{App, AppError, AppErrorKind, ReadCalendarOptions};
+use pagelamp_core::ai::{AiFeature, BlockReason, Effort, ModelErrorKind, ProviderRow, UsageRecord};
+use pagelamp_core::model::CalendarOrigin;
+use pagelamp_core::store::Store;
+use pagelamp_core::views::AsOf;
+use pagelamp_llm::catalog::{self, Prices, cost_micro_usd};
+use pagelamp_llm::request::Usage;
+use pagelamp_llm::{check_base_url, is_loopback, profile};
+
+use crate::course::Course;
+use crate::key::{EvalKey, EvalSecrets};
+use crate::record::{Estimate, Outcome, PricedBy, RunRecord, SCAN, UsageCounts};
+use crate::truth::Fixture;
+
+/// The file the records go to, in the output folder.
+pub const RUNS_FILE: &str = "runs.jsonl";
+
+/// This many failed calls in a row (busy, offline, too slow) end the evaluation.
+const MAX_FAILURES_IN_A_ROW: u32 = 5;
+
+/// What to run.
+#[derive(Clone, Debug)]
+pub struct Settings {
+    pub preset: String,
+    pub models: Vec<String>,
+    pub effort: Effort,
+    pub repeats: u32,
+    pub ceiling_micro_usd: u64,
+    /// Prices of models PageLamp's table doesn't have (`--price`).
+    pub prices: BTreeMap<String, Prices>,
+    /// The provider's address, for presets that have none or let it be changed, and for a mock
+    /// server on this computer.
+    pub base_url: Option<String>,
+    /// A mock server answers.
+    pub rehearsal: bool,
+    pub out: PathBuf,
+    /// Go on with the records already in `out`.
+    pub resume: bool,
+}
+
+/// How the evaluation ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Summary {
+    pub readings: u32,
+    pub charged_micro_usd: u64,
+    /// Why it ended before every reading was made.
+    pub stopped: Option<String>,
+}
+
+/// Make every reading that isn't recorded yet. `say` gets a line per reading.
+pub async fn run(
+    settings: &Settings,
+    fixtures: &[Fixture],
+    key: Arc<EvalKey>,
+    say: &(dyn Fn(&str) + Send + Sync),
+) -> Result<Summary> {
+    let today = AsOf::now_local().today;
+    if let Some(fixture) = fixtures.iter().find(|f| !f.readable_on(today)) {
+        bail!(
+            "{} can't be read on {today}: its dates are too far away, so PageLamp would drop \
+             them whatever the model answers (see \"When to run it\" in tools/eval/README.md)",
+            fixture.id
+        );
+    }
+    let mut log = RunLog::open(settings, &key)?;
+    for fixture in fixtures {
+        if !log.has_scan(fixture) {
+            let record = scan(settings, fixture).await?;
+            log.append(record, &key)?;
+        }
+    }
+    let secrets = Arc::new(EvalSecrets(key.clone()));
+    let provider = connect(settings, &key).await?;
+    let mut summary = Summary {
+        readings: 0,
+        charged_micro_usd: log.charged(),
+        stopped: None,
+    };
+    let total = settings.repeats as usize * fixtures.len() * settings.models.len();
+    let mut number = 0;
+    let mut given_up: BTreeSet<&str> = BTreeSet::new();
+    let mut failures = 0;
+    // Models side by side: an evaluation that stops early still compares them fairly.
+    for repeat in 1..=settings.repeats {
+        for fixture in fixtures {
+            for model in &settings.models {
+                number += 1;
+                if given_up.contains(model.as_str()) || log.has(settings, fixture, model, repeat) {
+                    continue;
+                }
+                let course = Course::prepare(fixture, secrets.clone()).await?;
+                let reading = Reading::set_up(settings, &course, &provider, model)?;
+                let estimate = reading.estimate()?;
+                let upper = estimate.micro_usd.ok_or_else(|| no_price(model))?;
+                if summary.charged_micro_usd.saturating_add(upper) > settings.ceiling_micro_usd {
+                    summary.stopped = Some(format!(
+                        "the next reading ({} by {model}) may cost up to {}, and {} of the {} \
+                         ceiling is used",
+                        fixture.id,
+                        dollars(upper),
+                        dollars(summary.charged_micro_usd),
+                        dollars(settings.ceiling_micro_usd),
+                    ));
+                    return Ok(summary);
+                }
+                let record = reading.read(fixture, repeat, estimate).await?;
+                summary.readings += 1;
+                summary.charged_micro_usd += record.charged_micro_usd;
+                say(&format!(
+                    "[{number}/{total}] {model} · {} · {} · {:.1} s · {} ({} in all)",
+                    fixture.id,
+                    record.outcome.code(),
+                    record.latency_ms as f64 / 1000.0,
+                    dollars(record.charged_micro_usd),
+                    dollars(summary.charged_micro_usd),
+                ));
+                let outcome = record.outcome.clone();
+                log.append(record, &key)?;
+                let Outcome::Error { code, message } = outcome else {
+                    failures = 0;
+                    continue;
+                };
+                say(&format!("  {message}"));
+                match code.as_str() {
+                    "auth_rejected" | "billing_or_quota" => {
+                        summary.stopped = Some(format!("the provider refused the key ({code})"));
+                        return Ok(summary);
+                    }
+                    // The same for every outline.
+                    "model_not_found" | "invalid_request" | "unsupported" => {
+                        say(&format!("  {model} is left out from here on"));
+                        given_up.insert(model);
+                        summary.stopped = Some(format!("{model} was left out ({code})"));
+                    }
+                    _ => {
+                        failures += 1;
+                        if failures >= MAX_FAILURES_IN_A_ROW {
+                            summary.stopped =
+                                Some(format!("{failures} calls failed in a row ({code})"));
+                            return Ok(summary);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(summary)
+}
+
+/// One model's part of a planned evaluation (no key, no network).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+    pub model: String,
+    pub readings: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    /// An upper bound, like each reading's estimate; `None` without a price.
+    pub micro_usd: Option<u64>,
+}
+
+/// What PageLamp estimates for the whole evaluation, per model.
+pub async fn plan(settings: &Settings, fixtures: &[Fixture]) -> Result<Vec<Plan>> {
+    let provider = provider_row(settings)?;
+    let secrets = Arc::new(EvalSecrets(Arc::new(EvalKey::default())));
+    let repeats = u64::from(settings.repeats);
+    let mut plans: Vec<Plan> = settings
+        .models
+        .iter()
+        .map(|model| Plan {
+            model: model.clone(),
+            readings: 0,
+            input_tokens: 0,
+            output_tokens: 0,
+            micro_usd: Some(0),
+        })
+        .collect();
+    for fixture in fixtures {
+        let course = Course::prepare(fixture, secrets.clone()).await?;
+        insert_provider(&course.app, &provider)?;
+        for plan in &mut plans {
+            let estimate = Reading::route(settings, &course, &provider, &plan.model)?.estimate()?;
+            plan.readings += repeats;
+            plan.input_tokens += repeats * estimate.input_tokens;
+            plan.output_tokens += repeats * estimate.output_tokens;
+            plan.micro_usd = plan
+                .micro_usd
+                .zip(estimate.micro_usd)
+                .map(|(sum, one)| sum + repeats * one);
+        }
+    }
+    Ok(plans)
+}
+
+/// "$0.0123".
+pub fn dollars(micro_usd: u64) -> String {
+    let usd = micro_usd as f64 / 1_000_000.0;
+    if usd < 1.0 {
+        format!("${usd:.4}")
+    } else {
+        format!("${usd:.2}")
+    }
+}
+
+fn no_price(model: &str) -> anyhow::Error {
+    anyhow!(
+        "PageLamp's price table doesn't have {model}, so the ceiling can't be kept. Give its \
+         price with --price {model}=<input>/<output> (US dollars per million tokens)."
+    )
+}
+
+// ----- the provider ----------------------------------------------------------------------------
+
+/// The provider the readings use, checked once: its free model list accepts the key and names
+/// every model.
+async fn connect(settings: &Settings, key: &Arc<EvalKey>) -> Result<ProviderRow> {
+    let temp = tempfile::tempdir()?;
+    let secrets = Arc::new(EvalSecrets(key.clone()));
+    let app = App::open_at_with_secrets(temp.path().join("data"), secrets)?;
+    let row = if has_fixed_address(&settings.preset)? && settings.base_url.is_some() {
+        // A mock of a provider whose address can't be changed in PageLamp.
+        let row = provider_row(settings)?;
+        insert_provider(&app, &row)?;
+        row
+    } else {
+        let record = app
+            .add_model_provider(&settings.preset, settings.base_url.as_deref(), key.expose())
+            .await
+            .map_err(|err| plain(&err))?;
+        Store::open(&app.db_path())?
+            .model_provider(&record.provider_id)?
+            .context("the provider was just added")?
+    };
+    let listed = app
+        .list_models(&backend(&row))
+        .await
+        .map_err(|err| plain(&err))?;
+    for model in &settings.models {
+        // Some ids are listed with their date only ("…-20251001").
+        let known = listed
+            .iter()
+            .any(|m| m.id == *model || m.id.strip_prefix(model).is_some_and(is_version));
+        if !known {
+            bail!(
+                "{} doesn't list {model}; it lists: {}",
+                row.label,
+                listed
+                    .iter()
+                    .map(|m| m.id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+    }
+    Ok(row)
+}
+
+/// "-20251001" or ":latest" after a model id.
+fn is_version(rest: &str) -> bool {
+    rest == ":latest"
+        || rest
+            .strip_prefix('-')
+            .is_some_and(|date| date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn has_fixed_address(preset: &str) -> Result<bool> {
+    let preset = profile::preset(preset)
+        .ok_or_else(|| anyhow!("there is no provider preset named {preset}"))?;
+    Ok(!preset.base_url_editable)
+}
+
+/// The provider's row as PageLamp would store it. A provider with a fixed address may only be
+/// replaced by a server on this computer: the key never goes to another host.
+fn provider_row(settings: &Settings) -> Result<ProviderRow> {
+    let preset = profile::preset(&settings.preset)
+        .ok_or_else(|| anyhow!("there is no provider preset named {}", settings.preset))?;
+    let url = match (&settings.base_url, &preset.base_url) {
+        (Some(url), _) => {
+            let url = check_base_url(url).context("--base-url")?;
+            if !preset.base_url_editable && !is_loopback(&url) {
+                bail!(
+                    "{} has a fixed address: --base-url may only name a server on this computer",
+                    preset.display_name
+                );
+            }
+            url
+        }
+        (None, Some(url)) => url.clone(),
+        (None, None) => bail!("{} needs --base-url", preset.display_name),
+    };
+    Ok(ProviderRow {
+        id: settings.preset.clone(),
+        preset: settings.preset.clone(),
+        label: preset.display_name.clone(),
+        wire: preset.wire.as_str().to_string(),
+        base_url: url.as_str().trim_end_matches('/').to_string(),
+        created_at: Utc::now().trunc_subsecs(0),
+        last_probe_json: None,
+    })
+}
+
+fn insert_provider(app: &App, row: &ProviderRow) -> Result<()> {
+    Ok(Store::open(&app.db_path())?.insert_model_provider(row)?)
+}
+
+fn backend(row: &ProviderRow) -> BackendRef {
+    BackendRef::Provider {
+        provider_id: row.id.clone(),
+    }
+}
+
+fn plain(err: &AppError) -> anyhow::Error {
+    anyhow!("{}", err.message)
+}
+
+// ----- one reading -----------------------------------------------------------------------------
+
+/// One outline about to be read by one model.
+struct Reading<'a> {
+    settings: &'a Settings,
+    course: &'a Course,
+    model: &'a str,
+}
+
+impl<'a> Reading<'a> {
+    /// What a student does once: the provider added, the model chosen for syllabus reading, its
+    /// note accepted, a budget set.
+    fn set_up(
+        settings: &'a Settings,
+        course: &'a Course,
+        provider: &ProviderRow,
+        model: &'a str,
+    ) -> Result<Reading<'a>> {
+        insert_provider(&course.app, provider)?;
+        let reading = Reading::route(settings, course, provider, model)?;
+        let app = &course.app;
+        let backend = backend(provider);
+        for runs_here in [true, false] {
+            let (facts, acknowledged) = app.model_disclosure(&backend, runs_here)?;
+            if !acknowledged {
+                app.acknowledge_model_disclosure(&backend, runs_here, facts.version)?;
+            }
+        }
+        app.set_monthly_budget(Some(settings.ceiling_micro_usd))?;
+        let would_block = reading.facade_estimate()?.would_block;
+        if would_block == Some(BlockReason::PriceUnknownNotAcknowledged) {
+            app.acknowledge_unpriced_model(&backend, model)?;
+        }
+        Ok(reading)
+    }
+
+    /// Choose `model` for syllabus reading.
+    fn route(
+        settings: &'a Settings,
+        course: &'a Course,
+        provider: &ProviderRow,
+        model: &'a str,
+    ) -> Result<Reading<'a>> {
+        course.app.set_feature_model(
+            AiFeature::CourseCalendar,
+            Some(ModelChoice {
+                backend: backend(provider),
+                model: model.to_string(),
+                effort: settings.effort,
+            }),
+        )?;
+        Ok(Reading {
+            settings,
+            course,
+            model,
+        })
+    }
+
+    fn facade_estimate(&self) -> Result<CostEstimate> {
+        Ok(self
+            .course
+            .app
+            .estimate_generation(&EstimateRequest::CourseCalendar {
+                courses: vec![self.course.course_id.clone()],
+            })?)
+    }
+
+    /// PageLamp's estimate; its tokens are priced here where the facade has no price.
+    fn estimate(&self) -> Result<Estimate> {
+        let facade = self.facade_estimate()?;
+        let output_tokens = facade.max_output_tokens + facade.reasoning_allowance;
+        let (micro_usd, priced_by) = match (facade.micro_usd_upper, self.prices(0)) {
+            (Some(upper), _) => (Some(upper), PricedBy::Pagelamp),
+            (None, Some((_, priced_by))) => {
+                let cost = |input: u64| {
+                    let usage = Usage {
+                        input_uncached: input,
+                        output: output_tokens,
+                        ..Usage::default()
+                    };
+                    self.cost(&usage).unwrap_or(0)
+                };
+                // As `pagelamp_llm::estimate` counts a possible repair call.
+                let repair = if facade.repair_possible {
+                    cost(facade.input_tokens + facade.max_output_tokens)
+                } else {
+                    0
+                };
+                (Some(cost(facade.input_tokens) + repair), priced_by)
+            }
+            (None, None) => (None, PricedBy::Nothing),
+        };
+        Ok(Estimate {
+            input_tokens: facade.input_tokens,
+            output_tokens,
+            micro_usd,
+            priced_by,
+        })
+    }
+
+    /// The model's prices for a prompt of `input_tokens`: PageLamp's table, else `--price`.
+    fn prices(&self, input_tokens: u64) -> Option<(Prices, PricedBy)> {
+        match catalog::lookup(&self.settings.preset, self.model) {
+            Some(entry) => Some((entry.prices(input_tokens), PricedBy::Table)),
+            None => {
+                let prices = self.settings.prices.get(self.model)?;
+                Some((*prices, PricedBy::CommandLine))
+            }
+        }
+    }
+
+    fn cost(&self, usage: &Usage) -> Option<u64> {
+        let input = usage.input_uncached + usage.cache_read + usage.cache_write;
+        let (prices, _) = self.prices(input)?;
+        Some(cost_micro_usd(prices, usage))
+    }
+
+    /// Read the outline through the facade, and note what it left behind.
+    async fn read(&self, fixture: &Fixture, repeat: u32, estimate: Estimate) -> Result<RunRecord> {
+        let app = &self.course.app;
+        let generation_id = format!("eval-{}-{repeat}", fixture.id);
+        let events: Mutex<Vec<GenEvent>> = Mutex::new(Vec::new());
+        let started_at = Utc::now();
+        let today = AsOf::now_local().today;
+        let clock = Instant::now();
+        let result = app
+            .read_course_calendar(
+                &self.course.course_id,
+                &generation_id,
+                ReadCalendarOptions::default(),
+                |event| {
+                    let mut events = events.lock().unwrap_or_else(|e| e.into_inner());
+                    events.push(event);
+                },
+            )
+            .await;
+        let latency_ms = u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let events = events.into_inner().unwrap_or_else(|e| e.into_inner());
+
+        let store = Store::open(&app.db_path())?;
+        let hour = TimeDelta::hours(1);
+        let ledger = store.ai_usage_between(started_at - hour, Utc::now() + hour)?;
+        let ledger = ledger.last();
+        let outcome = outcome_of(result.as_ref().err(), ledger, estimate.output_tokens);
+        let cost = ledger.filter(|row| has_tokens(row)).and_then(|row| {
+            row.micro_usd.or_else(|| {
+                self.cost(&Usage {
+                    input_uncached: row.input_uncached,
+                    cache_read: row.cache_read,
+                    cache_write: row.cache_write,
+                    output: row.output,
+                    ..Usage::default()
+                })
+            })
+        });
+        let started = events
+            .iter()
+            .any(|event| matches!(event, GenEvent::Started { .. }));
+        let charged = match cost {
+            Some(cost) => cost,
+            None if started && may_be_billed(&outcome) => estimate.micro_usd.unwrap_or(0),
+            None => 0,
+        };
+        let answer = store
+            .generation(&generation_id)?
+            .and_then(|row| row.output_json)
+            .and_then(|json| serde_json::from_str(&json).ok());
+        let proposal = result.ok();
+        let model_reported = proposal
+            .as_ref()
+            .and_then(|p| p.ai_label.as_ref())
+            .map(|label| label.model.clone());
+        Ok(RunRecord {
+            model: self.model.to_string(),
+            model_reported,
+            repeat,
+            outcome,
+            notices: notices(&events),
+            latency_ms,
+            proposal: proposal.map(Into::into),
+            answer,
+            estimate: Some(estimate),
+            usage: ledger.map(|row| UsageCounts {
+                input_tokens: row.input_uncached + row.cache_read + row.cache_write,
+                output_tokens: row.output,
+                reasoning_tokens: row.reasoning,
+                micro_usd: row.micro_usd,
+            }),
+            cost_micro_usd: cost,
+            charged_micro_usd: charged,
+            started_at,
+            today,
+            ..blank(self.settings, fixture)
+        })
+    }
+}
+
+/// A record with everything but the reading itself.
+fn blank(settings: &Settings, fixture: &Fixture) -> RunRecord {
+    RunRecord {
+        outline: fixture.id.clone(),
+        outline_hash: fixture.outline_hash(),
+        preset: settings.preset.clone(),
+        model: String::new(),
+        model_reported: None,
+        effort: settings.effort,
+        rehearsal: settings.rehearsal,
+        repeat: 1,
+        started_at: Utc::now(),
+        today: AsOf::now_local().today,
+        prompt_version: prompts::PROMPT_VERSION,
+        pagelamp_version: env!("CARGO_PKG_VERSION").to_string(),
+        outcome: Outcome::NoDates,
+        notices: Vec::new(),
+        latency_ms: 0,
+        proposal: None,
+        answer: None,
+        estimate: None,
+        usage: None,
+        cost_micro_usd: None,
+        charged_micro_usd: 0,
+    }
+}
+
+/// PageLamp's own scan of the outline (it runs with every sync), for comparison.
+async fn scan(settings: &Settings, fixture: &Fixture) -> Result<RunRecord> {
+    let secrets = Arc::new(EvalSecrets(Arc::new(EvalKey::default())));
+    let course = Course::prepare(fixture, secrets).await?;
+    let view = course.app.course_calendar(&course.course_id)?;
+    let proposal = view
+        .proposals
+        .into_iter()
+        .find(|p| p.origin == CalendarOrigin::Scan);
+    Ok(RunRecord {
+        preset: "pagelamp".into(),
+        model: SCAN.into(),
+        effort: Effort::Lowest,
+        outcome: match proposal {
+            Some(_) => Outcome::Proposal,
+            None => Outcome::NoDates,
+        },
+        proposal: proposal.map(Into::into),
+        ..blank(settings, fixture)
+    })
+}
+
+/// How a reading ended, from the facade's error and the ledger's row. PageLamp reports an
+/// unusable answer as `bad_output` whatever the reason; the ledger tells a wrong format (the
+/// call counts as failed) and an answer that used every output token from the rest.
+fn outcome_of(err: Option<&AppError>, ledger: Option<&UsageRecord>, max_output: u64) -> Outcome {
+    let Some(err) = err else {
+        return Outcome::Proposal;
+    };
+    if let Some(reason) = err.blocked {
+        return Outcome::Blocked {
+            code: reason.as_str().to_string(),
+        };
+    }
+    if err.model_error == Some(ModelErrorKind::BadOutput) {
+        return match ledger {
+            Some(row) if row.outcome == "ok" && row.output >= max_output => Outcome::CutOff,
+            Some(row) if row.outcome == "ok" => Outcome::NoDates,
+            _ => Outcome::BadFormat,
+        };
+    }
+    let code = match (err.model_error, err.kind) {
+        (Some(kind), _) => kind.as_str().to_string(),
+        (None, AppErrorKind::Cancelled) => "cancelled".to_string(),
+        (None, _) => "internal".to_string(),
+    };
+    Outcome::Error {
+        code,
+        message: err.message.clone(),
+    }
+}
+
+/// Whether a reading without recorded tokens may still be on the bill. Refused requests aren't;
+/// anything that may have broken off, or whose answer PageLamp threw away, might be.
+fn may_be_billed(outcome: &Outcome) -> bool {
+    match outcome {
+        Outcome::Blocked { .. } => false,
+        Outcome::Error { code, .. } => !matches!(
+            code.as_str(),
+            "auth_rejected"
+                | "billing_or_quota"
+                | "rate_limited"
+                | "invalid_request"
+                | "model_not_found"
+                | "context_too_long"
+        ),
+        _ => true,
+    }
+}
+
+fn has_tokens(row: &UsageRecord) -> bool {
+    row.input_uncached + row.cache_read + row.cache_write + row.output > 0
+}
+
+fn notices(events: &[GenEvent]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            GenEvent::Notice {
+                code: GenNoticeCode::JsonFallback,
+            } => Some("json_fallback".to_string()),
+            GenEvent::Stage {
+                stage: GenStage::Repairing,
+            } => Some("repairing".to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+// ----- the records -----------------------------------------------------------------------------
+
+/// The records of an output folder, kept in `runs.jsonl`.
+struct RunLog {
+    path: PathBuf,
+    records: Vec<RunRecord>,
+}
+
+impl RunLog {
+    fn open(settings: &Settings, key: &EvalKey) -> Result<RunLog> {
+        std::fs::create_dir_all(&settings.out)
+            .with_context(|| format!("could not make {}", settings.out.display()))?;
+        let path = settings.out.join(RUNS_FILE);
+        let records = if path.exists() {
+            if !settings.resume {
+                bail!(
+                    "{} has results already: go on with --resume, or choose another folder",
+                    key.redact(&settings.out.display().to_string())
+                );
+            }
+            read_records(&settings.out)?
+        } else {
+            Vec::new()
+        };
+        if records.iter().any(|r| r.rehearsal != settings.rehearsal) {
+            bail!("rehearsals and real readings can't share an output folder");
+        }
+        Ok(RunLog { path, records })
+    }
+
+    fn charged(&self) -> u64 {
+        self.records.iter().map(|r| r.charged_micro_usd).sum()
+    }
+
+    fn has_scan(&self, fixture: &Fixture) -> bool {
+        let hash = fixture.outline_hash();
+        self.records
+            .iter()
+            .any(|r| r.model == SCAN && r.outline == fixture.id && r.outline_hash == hash)
+    }
+
+    /// Whether this reading is done: it gave an answer, or PageLamp itself refuses it.
+    fn has(&self, settings: &Settings, fixture: &Fixture, model: &str, repeat: u32) -> bool {
+        let hash = fixture.outline_hash();
+        self.records.iter().any(|r| {
+            (r.preset.as_str(), r.model.as_str()) == (settings.preset.as_str(), model)
+                && (r.effort, r.repeat) == (settings.effort, repeat)
+                && r.outline == fixture.id
+                && r.outline_hash == hash
+                && !matches!(r.outcome, Outcome::Error { .. })
+        })
+    }
+
+    fn append(&mut self, record: RunRecord, key: &EvalKey) -> Result<()> {
+        let line = key.redact(&serde_json::to_string(&record)?);
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)?;
+        writeln!(file, "{line}")?;
+        self.records.push(record);
+        Ok(())
+    }
+}
+
+/// Every record of an output folder, in the order they were made.
+pub fn read_records(out: &Path) -> Result<Vec<RunRecord>> {
+    let path = out.join(RUNS_FILE);
+    let text = std::fs::read_to_string(&path)
+        .with_context(|| format!("could not read {}", path.display()))?;
+    text.lines()
+        .enumerate()
+        .map(|(index, line)| {
+            serde_json::from_str(line).with_context(|| format!("{RUNS_FILE}, line {}", index + 1))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(outcome: &str, output: u64) -> UsageRecord {
+        UsageRecord {
+            at: Utc::now(),
+            backend: "provider:anthropic".into(),
+            model: "demo-model".into(),
+            feature: AiFeature::CourseCalendar,
+            input_uncached: 900,
+            cache_read: 0,
+            cache_write: 0,
+            output,
+            reasoning: None,
+            micro_usd: None,
+            cost_basis: "unpriced".into(),
+            estimated: false,
+            outcome: outcome.into(),
+        }
+    }
+
+    fn model_error(kind: ModelErrorKind) -> AppError {
+        AppError {
+            model_error: Some(kind),
+            ..AppError::new(AppErrorKind::Model, "demo")
+        }
+    }
+
+    #[test]
+    fn an_unusable_answer_is_told_apart_by_the_ledger() {
+        let bad = model_error(ModelErrorKind::BadOutput);
+        let of = |row: UsageRecord| outcome_of(Some(&bad), Some(&row), 4000);
+        assert_eq!(of(row("ok", 310)), Outcome::NoDates);
+        assert_eq!(of(row("ok", 4000)), Outcome::CutOff);
+        assert_eq!(of(row("failed", 0)), Outcome::BadFormat);
+        assert_eq!(outcome_of(None, None, 4000), Outcome::Proposal);
+        let blocked = AppError::blocked(BlockReason::BudgetReached, "demo");
+        assert_eq!(
+            outcome_of(Some(&blocked), None, 4000).code(),
+            "blocked:budget_reached"
+        );
+        let busy = model_error(ModelErrorKind::Overloaded);
+        assert_eq!(
+            outcome_of(Some(&busy), Some(&row("failed", 0)), 4000).code(),
+            "error:overloaded"
+        );
+    }
+
+    /// A reading whose tokens PageLamp didn't record counts against the ceiling unless the
+    /// provider refused it.
+    #[test]
+    fn only_refused_requests_are_certainly_free() {
+        let error = |code: &str| Outcome::Error {
+            code: code.into(),
+            message: String::new(),
+        };
+        for free in ["auth_rejected", "rate_limited", "invalid_request"] {
+            assert!(!may_be_billed(&error(free)), "{free}");
+        }
+        for unsure in ["network", "timeout", "overloaded", "internal"] {
+            assert!(may_be_billed(&error(unsure)), "{unsure}");
+        }
+        assert!(may_be_billed(&Outcome::BadFormat));
+        assert!(!may_be_billed(&Outcome::Blocked {
+            code: "no_readable_materials".into()
+        }));
+    }
+
+    #[test]
+    fn a_mock_may_replace_a_fixed_address_only_on_this_computer() {
+        let mut settings = Settings {
+            preset: "anthropic".into(),
+            models: vec!["demo-model".into()],
+            effort: Effort::Lowest,
+            repeats: 1,
+            ceiling_micro_usd: 1,
+            prices: BTreeMap::new(),
+            base_url: Some("https://api.example.com".into()),
+            rehearsal: false,
+            out: PathBuf::new(),
+            resume: false,
+        };
+        assert!(provider_row(&settings).is_err());
+        settings.base_url = Some("http://127.0.0.1:9".into());
+        assert_eq!(
+            provider_row(&settings).unwrap().base_url,
+            "http://127.0.0.1:9"
+        );
+        settings.base_url = None;
+        assert_eq!(
+            provider_row(&settings).unwrap().base_url,
+            "https://api.anthropic.com"
+        );
+    }
+
+    #[test]
+    fn dated_ids_of_a_model_are_the_model() {
+        assert!(is_version("-20251001") && is_version(":latest"));
+        assert!(!is_version("-5") && !is_version("") && !is_version("-2025100x"));
+    }
+}

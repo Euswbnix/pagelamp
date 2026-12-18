@@ -3737,6 +3737,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "pagelamp-eval"
+version = "0.3.0-alpha.1"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "pagelamp-app",
+ "pagelamp-core",
+ "pagelamp-llm",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml 0.9.12+spec-1.1.0",
+ "wiremock",
+]
+
+[[package]]
 name = "pagelamp-extract"
 version = "0.3.0-alpha.1"
 dependencies = [
