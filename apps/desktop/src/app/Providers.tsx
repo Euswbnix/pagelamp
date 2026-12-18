@@ -13,7 +13,10 @@ import { usePreferences } from "./usePreferences";
 export function createQueryClient() {
   return new QueryClient({
     defaultOptions: {
+      // Every call goes to this computer, not the network: being offline must not pause one.
+      mutations: { networkMode: "always" },
       queries: {
+        networkMode: "always",
         // Local data: no need to hammer the backend when the window regains focus.
         refetchOnWindowFocus: false,
         // One retry for transient failures; "not found" won't change, so show it right away.

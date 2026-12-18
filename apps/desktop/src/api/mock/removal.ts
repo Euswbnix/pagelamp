@@ -11,6 +11,7 @@ import type {
   RemovalPreviewItem,
   RemovalReason,
   RemovedCourse,
+  RestoreOutcome,
   SourceKind,
 } from "../types";
 import { addDays, isoOf, keptCurrent } from "./calendar";
@@ -44,7 +45,12 @@ const DAY_MS = 86_400_000;
 const ACCESS_RESTRICTED = ["DEM101", "DEM150"];
 const restricted = (code: string | null | undefined) =>
   ACCESS_RESTRICTED.some((prefix) => code?.startsWith(prefix));
-const MB = 1024 * 1024;
+/** What the mock's every downloaded file takes on disk. */
+export const DOWNLOAD_BYTES = Math.round(1.6 * 1024 * 1024);
+
+/** The files of a Canvas course that are in its folder of downloads. */
+export const downloadedFiles = (c: MockCourse) =>
+  c.materials.filter((m) => m.kind === "file" && m.text_status === "ok");
 
 export function createLifecycleMock(deps: {
   db: MockDb;
@@ -99,10 +105,9 @@ export function createLifecycleMock(deps: {
 
   function previewItem(c: MockCourse): RemovalPreviewItem {
     const kind = sourceKind(c.course.source_id);
-    const downloaded =
-      kind === "canvas"
-        ? c.materials.filter((m) => m.kind === "file" && m.text_status === "ok")
-        : [];
+    // The facade counts every file in the course's folder of downloads, also the student's own.
+    // The mock has no folder: only the materials' files.
+    const downloaded = kind === "canvas" ? downloadedFiles(c) : [];
     const lifecycle = lifecycleOf(c);
     return {
       course_id: c.course.id,
@@ -112,7 +117,8 @@ export function createLifecycleMock(deps: {
       lifecycle,
       materials: c.materials.length,
       downloaded_files: downloaded.length,
-      downloaded_bytes: downloaded.length * Math.round(1.6 * MB),
+      downloaded_bytes: downloaded.length * DOWNLOAD_BYTES,
+      shared_folders: [],
       deadlines: c.deadlines.length,
       generated_items: 0,
       custom_settings:
@@ -256,6 +262,8 @@ export function createLifecycleMock(deps: {
         return {
           removed: records,
           purged_now: options.purge_now,
+          not_set_aside: [],
+          failed: [],
           backup_deleted: backupDeleted,
           backup_failed: false,
         };
@@ -264,15 +272,25 @@ export function createLifecycleMock(deps: {
     removedCourses: () => respond(() => removed.map((r) => r.record)),
 
     restoreCourse: (removedId) =>
-      respond(() => {
+      respond((): RestoreOutcome => {
         busyCheck();
         const entry = findRemoved(removedId);
         const { record } = entry;
+        // Files that wait for the Trash are cleared away first. The mock's Trash refuses them
+        // again, so they are kept under another name.
+        const filesKept = record.files_pending;
+        record.files_pending = false;
         // A purged course, or a restore that didn't finish, comes back by syncing its source.
         const synced = record.state !== "pending";
         if (synced && restricted(record.code)) {
           // Canvas restricts access to this one: a sync can't bring it back.
-          return { restored: false, course_id: null, failure: "access_restricted" as const };
+          record.state = "purged";
+          return {
+            restored: false,
+            course_id: null,
+            failure: "access_restricted",
+            files_kept: filesKept,
+          };
         }
         const course = entry.course;
         if (synced) {
@@ -285,7 +303,12 @@ export function createLifecycleMock(deps: {
         }
         db.courses.push(course);
         removed.splice(removed.indexOf(entry), 1);
-        return { restored: true, course_id: course.course.id, failure: null };
+        return {
+          restored: true,
+          course_id: course.course.id,
+          failure: null,
+          files_kept: filesKept,
+        };
       }, 400),
 
     purgeRemovedCourses: (removedIds, permanentIfNoTrash) =>
@@ -306,6 +329,7 @@ export function createLifecycleMock(deps: {
             );
         const purged: string[] = [];
         const filesPending: string[] = [];
+        const deletedPermanently: string[] = [];
         let backupDeleted = false;
         for (const r of targets) {
           if (r.record.state === "pending") {
@@ -322,12 +346,18 @@ export function createLifecycleMock(deps: {
           }
           // The mock's Trash keeps failing for a course whose move already failed: only "Delete
           // permanently" (permanentIfNoTrash) clears it.
-          if (r.record.files_pending && permanentIfNoTrash) r.record.files_pending = false;
+          if (r.record.files_pending && permanentIfNoTrash) {
+            r.record.files_pending = false;
+            deletedPermanently.push(r.record.removed_id);
+          }
           if (r.record.files_pending) filesPending.push(r.record.removed_id);
         }
         return {
           purged,
           files_pending: filesPending,
+          not_set_aside: [],
+          failed: [],
+          deleted_permanently: deletedPermanently,
           backup_deleted: backupDeleted,
           backup_failed: false,
         };

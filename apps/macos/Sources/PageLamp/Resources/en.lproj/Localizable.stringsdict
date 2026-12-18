@@ -643,6 +643,22 @@
 			<string>%1$ld dates were left out because they couldn't be checked against the materials:</string>
 		</dict>
 	</dict>
+	<key>removal.banner.body</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Its deadlines are still listed. Remove it from PageLamp to stop syncing it and free up space.</string>
+			<key>other</key>
+			<string>Their deadlines are still listed. Remove them from PageLamp to stop syncing them and free up space.</string>
+		</dict>
+	</dict>
 	<key>removal.banner.title</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -702,9 +718,9 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>one</key>
-			<string>Your own settings for %1$ld course (AI policy, dates)</string>
+			<string>Your own settings for %1$ld course (AI policy, dates), so restoring brings them back.</string>
 			<key>other</key>
-			<string>Your own settings for %1$ld courses (AI policy, dates)</string>
+			<string>Your own settings for %1$ld courses (AI policy, dates), so restoring brings them back.</string>
 		</dict>
 	</dict>
 	<key>removal.dialog.deadlines</key>
@@ -734,9 +750,9 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>one</key>
-			<string>%1$ld downloaded file (%2$@)</string>
+			<string>%1$ld file in the download folder (%2$@), including any you put there yourself</string>
 			<key>other</key>
-			<string>%1$ld downloaded files (%2$@)</string>
+			<string>%1$ld files in the download folder (%2$@), including any you put there yourself</string>
 		</dict>
 	</dict>
 	<key>removal.dialog.generated</key>
@@ -769,6 +785,22 @@
 			<string>%1$ld material</string>
 			<key>other</key>
 			<string>%1$ld materials</string>
+		</dict>
+	</dict>
+	<key>removal.dialog.sharedFolders</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>The download folder %1$@, as long as a course of another source uses it. A removed course still counts until its data is deleted.</string>
+			<key>other</key>
+			<string>The download folders %1$@, as long as courses of another source use them. A removed course still counts until its data is deleted.</string>
 		</dict>
 	</dict>
 	<key>removal.removed.count</key>
@@ -913,6 +945,54 @@
 			<string>%1$ld warning</string>
 			<key>other</key>
 			<string>%1$ld warnings</string>
+		</dict>
+	</dict>
+	<key>sources.remove.foldersCounted</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>The download folders of its courses go to the Trash with everything in them: %1$ld file (%2$@), including any you put there yourself.</string>
+			<key>other</key>
+			<string>The download folders of its courses go to the Trash with everything in them: %1$ld files (%2$@), including any you put there yourself.</string>
+		</dict>
+	</dict>
+	<key>sources.remove.linked</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$@ is a link to a folder somewhere else. It stays as it is, with the files there.</string>
+			<key>other</key>
+			<string>%1$@ are links to folders somewhere else. They stay as they are, with the files there.</string>
+		</dict>
+	</dict>
+	<key>sources.remove.shared</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>The folder %1$@ stays where it is as long as a course of another source uses it. A removed course still counts until its data is deleted.</string>
+			<key>other</key>
+			<string>The folders %1$@ stay where they are as long as courses of another source use them. A removed course still counts until its data is deleted.</string>
 		</dict>
 	</dict>
 </dict>

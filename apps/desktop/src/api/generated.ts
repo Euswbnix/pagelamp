@@ -150,6 +150,14 @@ export type BlockReason =
   | "price_unknown_not_acknowledged"
   | "weekly_run_cap_reached";
 /**
+ * Where a folder of downloads is after its source was removed.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "FolderOutcome".
+ */
+export type FolderOutcome =
+  "in_trash" | "kept" | "not_moved" | "unreadable" | "link" | "shared" | "not_copied";
+/**
  * What kind of failure happened; UIs branch on this, never on `message`.
  *
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
@@ -792,7 +800,8 @@ export type TombstoneState = "pending" | "purged" | "restoring";
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
  * via the `definition` "RestoreFailure".
  */
-export type RestoreFailure = ("offline" | "other") | "not_listed" | "access_restricted";
+export type RestoreFailure =
+  ("offline" | "other") | "not_listed" | "access_restricted" | "files_not_moved";
 /**
  * The answer to a removal suggestion.
  *
@@ -996,6 +1005,8 @@ export interface PageLampAppTypes {
   snooze_kind: SnoozeKind;
   source_error_kind: SourceErrorKind;
   source_record: SourceRecord;
+  source_removal: SourceRemoval;
+  source_removal_preview: SourceRemovalPreview;
   source_sync_result: SourceSyncResult;
   startup_tasks: StartupTasks;
   stored_study_plan: StoredStudyPlan;
@@ -1186,6 +1197,10 @@ export interface AppError {
    * Why a model call was refused (kind `blocked`).
    */
   blocked?: BlockReason | null;
+  /**
+   * A source that couldn't be removed: its folders of downloads that aren't where they were.
+   */
+  folders?: SourceFolder[];
   kind: AppErrorKind;
   /**
    * User-presentable; never contains a secret.
@@ -1202,6 +1217,22 @@ export interface AppError {
 }
 /**
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "SourceFolder".
+ */
+export interface SourceFolder {
+  /**
+   * Its name in the data folder's `files/` before the removal; for a copy of what the student
+   * keeps out of a shared folder, the copy's name.
+   */
+  name: string;
+  outcome: FolderOutcome;
+  /**
+   * Where it is now; None in the Trash.
+   */
+  path?: string | null;
+}
+/**
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
  * via the `definition` "AppStatus".
  */
 export interface AppStatus {
@@ -1209,6 +1240,11 @@ export interface AppStatus {
    * How often PageLamp syncs by itself while it runs.
    */
   auto_sync: "off" | "daily" | "twice_daily";
+  /**
+   * The pre-update backup was to go with a removed course, and deleting it failed: it is
+   * still in the data folder. Tried again at each start and each sync.
+   */
+  backup_deletion_failed: boolean;
   counts: StoreCounts;
   data_dir: string;
   db_path: string;
@@ -2766,13 +2802,29 @@ export interface PurgeReport {
    */
   backup_deleted: boolean;
   /**
-   * Deleting the pre-update backup failed (the purge went ahead).
+   * Deleting the pre-update backup failed (the purge went ahead). Tried again at each start and
+   * each sync.
    */
   backup_failed: boolean;
   /**
-   * `removed_id`s whose files couldn't be moved to the Trash (kept; retried later).
+   * `removed_id`s whose files the Trash didn't take, deleted for good (`permanent_if_no_trash`).
+   */
+  deleted_permanently: string[];
+  /**
+   * `removed_id`s not purged because of another error (the database is busy or the disk is
+   * full, say).
+   */
+  failed: string[];
+  /**
+   * `removed_id`s whose files couldn't be moved to the Trash, or not all of them (kept; tried
+   * again at each sync).
    */
   files_pending: string[];
+  /**
+   * `removed_id`s not purged: the files to keep couldn't be set aside (one may be open).
+   * Tried again at each sync, like `failed`.
+   */
+  not_set_aside: string[];
   /**
    * `removed_id`s purged now.
    */
@@ -2832,8 +2884,17 @@ export interface RemovalPreviewItem {
    * The student changed the course's settings (AI policy, access, dates…).
    */
   custom_settings: boolean;
+  /**
+   * The course's own deadlines. A calendar feed's events aren't deleted with it.
+   */
   deadlines: number;
   downloaded_bytes: number;
+  /**
+   * The files in the course's folders of downloads, which go to the Trash (or are kept): all
+   * that are on disk there, so also the student's own, and copies of files that Canvas no
+   * longer lists. Not those that stay where they are: in a folder that another source's
+   * course uses too, or behind a link the student put in place of the folder.
+   */
   downloaded_files: number;
   generated_items: number;
   lifecycle: CourseLifecycle;
@@ -2844,6 +2905,13 @@ export interface RemovalPreviewItem {
    * A folder course: its files are never touched.
    */
   own_folder_untouched: boolean;
+  /**
+   * Names of the course's folders that stay where they are, as long as another source's course
+   * uses them. Their files aren't in the count above. (A removed course that keeps its files
+   * counts too. Any other one counts as going: a folder it shares is in the count above, and
+   * goes when the data of both is deleted.)
+   */
+  shared_folders: string[];
   source_kind: SourceKind;
 }
 /**
@@ -2856,9 +2924,15 @@ export interface RemovalReport {
    */
   backup_deleted: boolean;
   /**
-   * Deleting the pre-update backup failed (the courses are removed all the same).
+   * Deleting the pre-update backup failed (the courses are removed all the same). It is tried
+   * again at each sync.
    */
   backup_failed: boolean;
+  failed: string[];
+  /**
+   * As in `PurgeReport`: removed, but their data isn't deleted yet (`purge_now`).
+   */
+  not_set_aside: string[];
   purged_now: boolean;
   removed: RemovedCourse[];
 }
@@ -2938,6 +3012,12 @@ export interface RemoveOptions {
 export interface RestoreOutcome {
   course_id?: string | null;
   failure?: RestoreFailure | null;
+  /**
+   * Files of the course were still in its folder (they waited for the Trash, which failed
+   * again, or the student had put them back from there). They are kept in the data folder, in
+   * a folder whose name ends in "(kept)".
+   */
+  files_kept: boolean;
   restored: boolean;
 }
 /**
@@ -3009,6 +3089,49 @@ export interface SessionCourse {
    * What counts the course's weeks now (lent dates included).
    */
   week_one_monday?: string | null;
+}
+/**
+ * What `remove_source` did with the downloads.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "SourceRemoval".
+ */
+export interface SourceRemoval {
+  /**
+   * The pre-update backup was to go as well and couldn't be deleted; each start and each sync
+   * tries again.
+   */
+  backup_left: boolean;
+  /**
+   * Every folder of downloads its courses had, by name. Empty for a folder or calendar source.
+   */
+  folders: SourceFolder[];
+  /**
+   * Its token or feed link is still in the keychain: it couldn't be deleted there.
+   */
+  secret_left: boolean;
+}
+/**
+ * What the question before removing a source says about its downloads.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "SourceRemovalPreview".
+ */
+export interface SourceRemovalPreview {
+  downloaded_bytes: number;
+  /**
+   * All the files in the folders that go to the Trash, the student's own too.
+   */
+  downloaded_files: number;
+  /**
+   * Names of folders that are links, which are left as they are.
+   */
+  linked_folders: string[];
+  /**
+   * Names of folders that stay as long as another source's course uses them (`Shared`). Files
+   * in them that the student keeps for a removed course are copied.
+   */
+  shared_folders: string[];
 }
 /**
  * Outcome of syncing one source. A failing source is `ok: false` (not an `Err`), so
