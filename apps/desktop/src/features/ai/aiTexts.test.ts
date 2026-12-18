@@ -3,9 +3,14 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AI_FEATURES, type AiFeature } from "@/api/ai";
+import type { CandidateReason } from "@/api/generated";
 import en from "@/i18n/locales/en/ai.json";
+import enConnect from "@/i18n/locales/en/connect.json";
+import enSettings from "@/i18n/locales/en/settings.json";
 import enUpdates from "@/i18n/locales/en/updates.json";
 import zh from "@/i18n/locales/zh-CN/ai.json";
+import zhConnect from "@/i18n/locales/zh-CN/connect.json";
+import zhSettings from "@/i18n/locales/zh-CN/settings.json";
 import zhUpdates from "@/i18n/locales/zh-CN/updates.json";
 
 // What the AI settings and the disclosure say is what this build does: one list of features
@@ -14,9 +19,15 @@ import zhUpdates from "@/i18n/locales/zh-CN/updates.json";
 
 // Vitest runs from apps/desktop (vite.config.ts).
 const facadeSrc = join(process.cwd(), "../../crates/pagelamp-app/src");
+const candidatesRs = join(process.cwd(), "../../crates/pagelamp-core/src/calendar/candidates.rs");
 const cliTexts = join(process.cwd(), "../pagelamp-cli/src/text.rs");
 const TEXTS = { en, "zh-CN": zh };
+const CONNECT = { en: enConnect, "zh-CN": zhConnect };
+const SETTINGS = { en: enSettings, "zh-CN": zhSettings };
 const UPDATES = { en: enUpdates, "zh-CN": zhUpdates };
+
+/** A Rust variant as serde names it: StudyPlan → study_plan. */
+const snake = (variant: string) => variant.replace(/\B[A-Z]/g, "_$&").toLowerCase();
 
 /** How a text names each feature (a Record, so a feature added in Rust fails to compile here). */
 const NAMES: Record<AiFeature, RegExp> = {
@@ -29,8 +40,35 @@ const FEATURES = Object.keys(NAMES) as AiFeature[];
 /** The features that send the text of course materials (the others, their structure only). */
 const SEND_TEXT: readonly AiFeature[] = ["weekly_explanation", "course_calendar"];
 
+/**
+ * How the note names each kind of material a syllabus reading sends in full (a Record, so a kind
+ * added in Rust fails to compile here until the note names it).
+ */
+const SOURCES: Record<CandidateReason, { en: RegExp; "zh-CN": RegExp }> = {
+  syllabus: { en: /the syllabus,/, "zh-CN": /课程大纲、/ },
+  linked_from_syllabus: { en: /files it links to/, "zh-CN": /大纲链接到的文件/ },
+  // An outline is the syllabus by another name, and so is the one a course.toml names.
+  title_outline: { en: /the syllabus,/, "zh-CN": /课程大纲、/ },
+  named_in_course_toml: { en: /the syllabus,/, "zh-CN": /课程大纲、/ },
+  title_schedule: { en: /the schedule/, "zh-CN": /课程安排/ },
+  title_info: { en: /course information/, "zh-CN": /课程信息/ },
+  front_page: { en: /the course home page/, "zh-CN": /课程主页/ },
+  start_module: { en: /“Start here” modules/, "zh-CN": /“从这里开始”模块/ },
+  announcement: { en: /up to two announcements/, "zh-CN": /最多两条公告/ },
+  student_added: { en: /any you add/, "zh-CN": /你添加的资料/ },
+};
+
 describe("the features this build has", () => {
-  it("are those the facade runs a model for", () => {
+  it("are the facade's list, and those it runs a model for", () => {
+    const list = /^pub const AI_FEATURES: &\[AiFeature\] = &\[([^\]]*)\];/m.exec(
+      readFileSync(join(facadeSrc, "ai/mod.rs"), "utf8"),
+    )?.[1];
+    const listed = [...(list ?? "").matchAll(/AiFeature::(\w+)/g)].map(([, name]) =>
+      snake(name ?? ""),
+    );
+    // In the same order: the CLI's and the app's lists look alike.
+    expect(listed).toEqual([...AI_FEATURES]);
+
     const run = new Set<string>();
     for (const file of readdirSync(facadeSrc, { recursive: true, encoding: "utf8" })) {
       if (!file.endsWith(".rs")) continue;
@@ -38,8 +76,7 @@ describe("the features this build has", () => {
       for (const [, name] of source.matchAll(
         /\bRunRequest \{[^}]*?\bfeature: AiFeature::(\w+),/g,
       )) {
-        // StudyPlan → study_plan, as serde names it.
-        if (name) run.add(name.replace(/\B[A-Z]/g, "_$&").toLowerCase());
+        if (name) run.add(snake(name));
       }
     }
     expect([...AI_FEATURES].sort()).toEqual([...run].sort());
@@ -53,6 +90,8 @@ describe("the features this build has", () => {
       "features.hint": ai.features.hint,
       "disclosure.gai.body": ai.disclosure.gai.body,
       "disclosure.sent.material_text": ai.disclosure.sent.material_text,
+      "settings.privacy.aiProvider": SETTINGS[lang].privacy.aiProvider,
+      "connect.howItWorks.local": CONNECT[lang].howItWorks.local,
       "updates.availableAfterGeneration": install.availableAfterGeneration,
       "updates.heldGeneration": install.heldGeneration,
     };
@@ -64,13 +103,19 @@ describe("the features this build has", () => {
         expect({ feature, named }).toEqual({ feature, named: [] });
         continue;
       }
-      // The disclosure names every feature it covers, and what each sends; an update waits for
-      // any of them to finish.
+      // The disclosure names every feature it covers, and what each sends; what says when course
+      // text leaves this computer names each that sends it; an update waits for any to finish.
       const needed = [
         "disclosure.gai.body",
         "updates.availableAfterGeneration",
         "updates.heldGeneration",
-        ...(SEND_TEXT.includes(feature) ? ["disclosure.sent.material_text"] : []),
+        ...(SEND_TEXT.includes(feature)
+          ? [
+              "disclosure.sent.material_text",
+              "settings.privacy.aiProvider",
+              "connect.howItWorks.local",
+            ]
+          : []),
       ];
       expect({ feature, missing: needed.filter((key) => !named.includes(key)) }).toEqual({
         feature,
@@ -88,6 +133,44 @@ describe("the features this build has", () => {
   });
 });
 
+describe("what the note says a syllabus reading sends", () => {
+  it.each(["en", "zh-CN"] as const)("names every kind of material it takes (%s)", (lang) => {
+    const rust = readFileSync(candidatesRs, "utf8");
+    const body = /^pub enum CandidateReason \{([\s\S]*?)^\}/m.exec(rust)?.[1] ?? "";
+    const variants = [...body.matchAll(/^ {4}(\w+),/gm)].map(([, name]) => snake(name ?? ""));
+    expect(variants.sort()).toEqual(Object.keys(SOURCES).sort());
+    // "up to two announcements"
+    expect(/^pub const MAX_ANNOUNCEMENTS: usize = (\d+);/m.exec(rust)?.[1]).toBe("2");
+
+    const text = TEXTS[lang].disclosure.sent.material_text;
+    const unnamed = Object.entries(SOURCES).filter(([, name]) => !name[lang].test(text));
+    expect(unnamed.map(([reason]) => reason)).toEqual([]);
+  });
+
+  it("says they go in full, and only dated passages of the others", () => {
+    expect(en.disclosure.sent.material_text).toMatch(
+      / in full as far as they fit, plus passages with dates from other materials\. /,
+    );
+    expect(zh.disclosure.sent.material_text).toMatch(
+      /在篇幅允许的范围内全文发送；其他资料只发送带日期的段落。/,
+    );
+  });
+
+  it("says what stops it, and that no answer doesn't", () => {
+    // The gate (ai_gate's calendar_context): the course's policy and AI access, for every model;
+    // "not allowed", for one in the cloud. Anything else is sent, with one reminder (D37).
+    expect(en.disclosure.sent.material_text).toMatch(
+      / Never from a course marked “No AI” or with AI access turned off, and not to a cloud service if you answered “No, it's not allowed” for the course\. If you haven't answered, or aren't sure, it is sent to a cloud service too, and {{product}} then reminds you, once per course, to check\.$/,
+    );
+    expect(zh.disclosure.sent.material_text).toMatch(
+      /。标为“禁止使用 AI”或已关闭 AI 读取资料的课程，绝不会发送；你回答“不可以”的课程，不会发给云端服务。如果你还没有回答，或回答了“不确定”，也会发给云端服务，之后 {{product}} 会提醒你确认，每门课只提醒一次。$/,
+    );
+    // The same words as the choices it refers to.
+    expect(en.sharing.option.not_allowed).toBe("No, it's not allowed");
+    expect(zh.sharing.option).toMatchObject({ not_allowed: "不可以", not_sure: "不确定" });
+  });
+});
+
 describe("the disclosure's wording", () => {
   it("asks again when it changes: DISCLOSURE_WORDING_VERSION moves with the paragraphs", () => {
     const rust = readFileSync(join(facadeSrc, "ai/mod.rs"), "utf8");
@@ -101,8 +184,18 @@ describe("the disclosure's wording", () => {
     // old ones is asked again), then both values here.
     expect({ version, sha256 }).toEqual({
       version: 2,
-      sha256: "1a6270e993c570edfe29ee7191c139692a47610aacb44786f740f4dad56fa7e2",
+      sha256: "c58ef37c6042c7200a7505b2eeeceba5997980dae742cae8dd66b45ea727d5c2",
     });
+  });
+
+  it("says the note changed when it did, not what the service receives", () => {
+    // A new wording version asks again although the same is sent as before.
+    expect(en.backend.problem.disclosure_changed).toBe(
+      "The note about this service has changed since you last read it.",
+    );
+    expect(zh.backend.problem.disclosure_changed).toBe(
+      "自你上次查看以来，关于这个服务的说明有了变化。",
+    );
   });
 
   it("promises only that a not-allowed course's material text stays here", () => {

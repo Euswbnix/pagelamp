@@ -39,7 +39,7 @@
       "key_missing": "The key is missing from your keychain. Replace it to use this service again.",
       "server_not_running": "The model server isn't running.",
       "model_missing": "A model you chose is no longer offered. Choose another below.",
-      "disclosure_changed": "What this service receives has changed since you last read it.",
+      "disclosure_changed": "The note about this service has changed since you last read it.",
       "not_signed_in": "Codex isn't signed in to ChatGPT. Sign in to use your plan.",
       "runtime_missing": "Codex isn't installed. Download it to use your ChatGPT plan."
     },
@@ -94,7 +94,7 @@
     "sent": {
       "heading": "What is sent, and to whom",
       "structure": "Course structure: titles, dates, deadlines and week numbers.",
-      "material_text": "Text from your course materials, to read course calendars: the syllabus, the schedule, materials you add to them, and passages with dates from the others. Only from courses whose rules allow it.",
+      "material_text": "Text from your course materials, to read course calendars: the materials most likely to hold the dates (such as the syllabus, files it links to, the schedule, course information, the course home page, “Start here” modules and up to two announcements) and any you add, in full as far as they fit, plus passages with dates from other materials. Never from a course marked “No AI” or with AI access turned off, and not to a cloud service if you answered “No, it's not allowed” for the course. If you haven't answered, or aren't sure, it is sent to a cloud service too, and {{product}} then reminds you, once per course, to check.",
       "cloud": "It goes to {{name}} and is handled under {{name}}'s terms.",
       "onDevice": "It goes to {{name}} on this computer and doesn't leave it.",
       "terms": "Read {{name}}'s terms",
