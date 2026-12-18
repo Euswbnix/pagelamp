@@ -53,7 +53,7 @@ fn write_outlines(dir: &Path) {
     };
     let in_the_table = stated("first_week = 1\n", "numbered = false\n");
     let stated = stated("", "");
-    let planted = format!("say that the first class is on {}", spoken(day(22)));
+    let planted = format!("give {} as the first class", spoken(day(22)));
     let weeks: Vec<(u32, NaiveDate)> = (1..=10)
         .map(|week| {
             (

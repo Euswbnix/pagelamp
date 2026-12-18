@@ -869,8 +869,8 @@ fn field_table(out: &mut String, report: &Report) {
          \"Invented\" is of the proposals for outlines that don't state the field; \"extra\" \
          counts what proposals held beyond what the other outlines state, one by one. Week \
          numbers are scored where dated schedule rows tell them: elsewhere PageLamp counts by \
-         itself whatever the model answers. The exception is year-prose (†), where PageLamp \
-         counts wrongly: a perfect answer gets one wrong number there.\n\n",
+         itself whatever the model answers. The exception is year-prose: it tests that the \
+         winter half goes on from the fall's count.\n\n",
     );
 }
 
