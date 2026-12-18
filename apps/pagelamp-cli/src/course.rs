@@ -3,13 +3,17 @@
 //! from the facade; this module only renders.
 
 use chrono::NaiveDate;
-use pagelamp_app::{App, ApplySkipReason, RemoveOptions, RestoreFailure, TombstoneState};
+use pagelamp_app::{
+    App, ApplySkipReason, PurgeReport, RemovalPreviewItem, RemoveOptions, RestoreFailure,
+    TombstoneState,
+};
 use pagelamp_core::model::{
-    CalendarOrigin, Confidence, CourseGroup, CourseLifecycle, CoursePhase, CourseTimeline,
-    EvidenceCode, EvidenceItem, LifecycleState, TermAnchorSource,
+    AiLabel, AiMaterialsState, CalendarOrigin, Confidence, Course, CourseGroup, CourseLifecycle,
+    CoursePhase, CourseTimeline, EvidenceCode, EvidenceItem, LifecycleState, SourceKind,
+    TermAnchorSource,
 };
 use pagelamp_core::term::session::parse_uoft_session;
-use pagelamp_core::views::CourseSummary;
+use pagelamp_core::views::{AsOf, CourseSummary, Deadline};
 
 use crate::{ai_materials, confidence, print_json};
 
@@ -49,6 +53,7 @@ pub fn list(app: &App, groups: Groups, evidence: bool, json: bool) -> anyhow::Re
         );
         return Ok(());
     }
+    let at = AsOf::now_local();
     for (group, title) in [
         (CourseGroup::Current, "Current"),
         (CourseGroup::Upcoming, "Upcoming"),
@@ -67,7 +72,10 @@ pub fn list(app: &App, groups: Groups, evidence: bool, json: bool) -> anyhow::Re
         }
         println!("{title} ({})", in_group.len());
         for summary in in_group {
-            println!("  {}", line(summary));
+            println!("  {}", line(summary, &at));
+            if let Some(reason) = turned_off_for(&summary.course, &summary.ai_access_off_for) {
+                println!("      {reason}");
+            }
             if evidence {
                 for text in summary
                     .timeline
@@ -94,29 +102,49 @@ pub fn list(app: &App, groups: Groups, evidence: bool, json: bool) -> anyhow::Re
     Ok(())
 }
 
+/// Which model read a course's dates, and on which day on the student's clock.
+fn read_by(label: &AiLabel, at: &AsOf) -> String {
+    format!(
+        "read by {} · {} on {}, confirmed by you",
+        label.backend_label,
+        label.model,
+        at.local_date(label.created_at)
+    )
+}
+
+/// "next: Problem Set 1 Sep 29": the day on the student's clock, the one a sync stored it by.
+fn next_due(deadline: &Deadline, at: &AsOf) -> Option<String> {
+    let day = at.local_date(deadline.event.when()?);
+    Some(format!(
+        "next: {} {}",
+        deadline.event.title,
+        day.format("%b %-d")
+    ))
+}
+
 /// One course line: name, week or phase, next deadline, AI policy and access.
-fn line(summary: &CourseSummary) -> String {
+fn line(summary: &CourseSummary, at: &AsOf) -> String {
     let course = &summary.course;
     let next = summary
         .next_deadline
         .as_ref()
-        .and_then(|d| {
-            d.event.when().map(|w| {
-                format!(
-                    "  next: {} {}",
-                    d.event.title,
-                    w.with_timezone(&chrono::Local).format("%b %-d")
-                )
-            })
-        })
+        .and_then(|deadline| next_due(deadline, at))
+        .map(|next| format!("  {next}"))
         .unwrap_or_default();
     format!(
-        "{:<40} {:<22} ai_policy={:<21} ai_materials={:<18}{}{}{}",
+        "{:<40} {:<22} ai_policy={:<21} ai_materials={:<18}{}{}{}{}",
         course.display_name(),
         week_label(&summary.timeline, &summary.lifecycle),
         course.ai_policy.as_str(),
         ai_materials(summary.ai_materials),
         next,
+        // (Kept current by the student it has its week; that its folder is missing is said too.)
+        if summary.lifecycle.folder_not_found() && summary.lifecycle.state != LifecycleState::Ended
+        {
+            "  [folder not found]"
+        } else {
+            ""
+        },
         if course.hidden { "  [hidden]" } else { "" },
         // An automatic sync found it; no full sync has read its modules and materials yet.
         if summary.structure_pending {
@@ -127,15 +155,40 @@ fn line(summary: &CourseSummary) -> String {
     )
 }
 
+/// Why AI access is off, when a folder sync turned it off: for the files of `courses`. (With the
+/// policy "No AI" turning it on would change nothing.)
+fn turned_off_for(course: &Course, courses: &[String]) -> Option<String> {
+    let off = course.ai_materials() == AiMaterialsState::TurnedOff;
+    (off && !courses.is_empty()).then(|| {
+        format!(
+            "AI access was turned off by a sync: files of {}, which your AI app wasn't allowed to \
+             read, were in this course's folder. `{} course ai-access \"{}\" on` turns it on again.",
+            courses.join(", "),
+            pagelamp_core::brand::CLI_NAME,
+            course.name
+        )
+    })
+}
+
+/// The lifecycle's state in words: "ended", "current"…, or "folder not found".
+fn state_name(lifecycle: &CourseLifecycle) -> &'static str {
+    if lifecycle.state == LifecycleState::Ended && lifecycle.folder_not_found() {
+        "folder not found"
+    } else {
+        lifecycle.state.as_str()
+    }
+}
+
 /// "week 4 (medium)", "reading week", "exams (after week 12)", "ended", "starts 2027-01-11"…
-/// A course that is over, inactive or hasn't started has no week: its lifecycle says which.
+/// A course that is over, inactive or hasn't started has no week: its lifecycle says which. A
+/// course whose folder is missing is kept like one that ended, but nothing says that it did.
 pub fn week_label(timeline: &CourseTimeline, lifecycle: &CourseLifecycle) -> String {
     let starts = || match lifecycle.starts_on {
         Some(start) => format!("starts {start}"),
         None => "not started".to_string(),
     };
     match lifecycle.state {
-        LifecycleState::Ended => return "ended".to_string(),
+        LifecycleState::Ended => return state_name(lifecycle).to_string(),
         LifecycleState::Inactive => return "inactive".to_string(),
         // (With a week: the student's own dates put an upcoming course in one; it is shown.)
         LifecycleState::Upcoming if timeline.current_week.is_none() => return starts(),
@@ -209,7 +262,7 @@ pub fn timeline(app: &App, course: &str, json: bool) -> anyhow::Result<()> {
     );
     println!(
         "  Lifecycle: {} ({}){}",
-        lifecycle.state.as_str(),
+        state_name(lifecycle),
         confidence(lifecycle.confidence),
         if lifecycle.suggest_removal {
             " — suggested for removal"
@@ -217,14 +270,12 @@ pub fn timeline(app: &App, course: &str, json: bool) -> anyhow::Result<()> {
             ""
         }
     );
+    if let Some(reason) = turned_off_for(&overview.course, &overview.ai_access_off_for) {
+        println!("  AI app:    {reason}");
+    }
     println!("  Dates:     {}", dates_used(timeline));
     if let Some(label) = &timeline.term.ai_label {
-        println!(
-            "             read by {} · {} on {}, confirmed by you",
-            label.backend_label,
-            label.model,
-            label.created_at.format("%Y-%m-%d")
-        );
+        println!("             {}", read_by(label, &AsOf::now_local()));
     }
     for rejected in &timeline.term.not_used {
         let span = match (rejected.start, rejected.end) {
@@ -330,7 +381,7 @@ pub fn keep(
         None => println!(
             "{} is back to its own dates ({}).",
             course.display_name(),
-            lifecycle.state.as_str()
+            state_name(&lifecycle)
         ),
     }
     Ok(())
@@ -450,6 +501,70 @@ pub fn copy_dates(
     Ok(())
 }
 
+/// `--now` or a purge, where the files to keep couldn't get their own folder.
+const NOT_SET_ASIDE: &str = "Its data isn't deleted yet: the files to keep couldn't be set aside. \
+     Close any that are open, then run `course purge <id>` again.";
+/// The same after any other error.
+const NOT_DELETED: &str =
+    "Its data isn't deleted yet because of an unexpected error. Run `course purge <id>` again.";
+pub const BACKUP_FAILED: &str = "The pre-update backup couldn't be deleted. It is still in the data \
+     folder; PageLamp tries again at each start and each sync.";
+
+/// "in 1 day", "in 3 days"; a removal that is due already waits for the next sync.
+fn when_deleted(days: u32) -> String {
+    match days {
+        0 => "at the next sync".to_string(),
+        1 => "in 1 day".to_string(),
+        days => format!("in {days} days"),
+    }
+}
+
+/// What removing one course would take and keep (`course remove --dry-run`).
+fn preview_lines(item: &RemovalPreviewItem, keep_files: bool) -> Vec<String> {
+    let label = item.code.as_deref().unwrap_or(&item.name);
+    let mut lines = vec![format!(
+        "{label} — {} materials, {} deadlines",
+        item.materials, item.deadlines
+    )];
+    let counted = item.uncounted_folders.is_empty();
+    if item.downloaded_files > 0 || !counted {
+        let where_to = match keep_files {
+            true => "stay in the data folder's files/, in a folder ending in \"(kept)\"",
+            false => "go to the Trash (--keep-files keeps them)",
+        };
+        lines.push(format!(
+            "  {}{} files ({} KB) in its download folder, with any of your own there, {where_to}",
+            if counted { "" } else { "At least " },
+            item.downloaded_files,
+            item.downloaded_bytes.div_ceil(1024)
+        ));
+    }
+    for folder in &item.uncounted_folders {
+        lines.push(format!(
+            "  Not everything in the folder {folder} could be read, so there may be more files."
+        ));
+    }
+    for folder in &item.shared_folders {
+        lines.push(format!(
+            "  Its folder {folder} stays as long as a course of another source uses it (a \
+             removed course does until its data is deleted)."
+        ));
+    }
+    if item.own_folder_untouched {
+        lines.push("  Your folder isn't changed; PageLamp stops reading it.".into());
+    }
+    if item.custom_settings {
+        lines.push("  Your settings for it are kept for a restore.".into());
+    }
+    if item.cannot_sync_again {
+        lines.push(
+            "  It can't be synced again: Canvas no longer lists it, or restricts access to it."
+                .into(),
+        );
+    }
+    lines
+}
+
 /// `pagelamp course remove <courses…> [--dry-run] [--now] [--keep-files] [--delete-backup]`
 pub async fn remove(
     app: &App,
@@ -464,31 +579,14 @@ pub async fn remove(
             return print_json(&preview);
         }
         for item in &preview.items {
-            let label = item.code.as_deref().unwrap_or(&item.name);
-            println!(
-                "{label} — {} materials, {} deadlines",
-                item.materials, item.deadlines
-            );
-            if item.downloaded_files > 0 {
-                println!(
-                    "  {} downloaded files ({} KB) go to the Trash (--keep-files keeps them)",
-                    item.downloaded_files,
-                    item.downloaded_bytes.div_ceil(1024)
-                );
-            }
-            if item.own_folder_untouched {
-                println!("  Your folder isn't changed; PageLamp stops reading it.");
-            }
-            if item.custom_settings {
-                println!("  Your settings for it are kept for a restore.");
-            }
-            if item.cannot_sync_again {
-                println!("  Canvas restricts this course: it can't be synced again.");
+            for line in preview_lines(item, options.keep_downloaded_files) {
+                println!("{line}");
             }
         }
         if let Some(backup) = &preview.backup {
             println!(
-                "The pre-update backup ({} days old) still holds their text{}.",
+                "The pre-update backup ({} days old) is a copy of PageLamp's whole database from \
+                 before that update, with these courses if they were in PageLamp then{}.",
                 backup.age_days,
                 if backup.delete_by_default {
                     "; consider --delete-backup"
@@ -507,20 +605,32 @@ pub async fn remove(
         let label = removed.code.as_deref().unwrap_or(&removed.name);
         match removed.purge_in_days {
             Some(days) if !report.purged_now => println!(
-                "Removed {label}. Its data is deleted in {days} days; undo with `{} course restore \"{}\"`.",
+                "Removed {label}. Its data is deleted {}; undo with `{} course restore \"{}\"`.",
+                when_deleted(days),
                 pagelamp_core::brand::CLI_NAME,
                 removed.removed_id
             ),
-            _ => println!("Deleted {label}. Restoring it means syncing it again."),
+            _ if report.not_set_aside.contains(&removed.removed_id) => {
+                println!("Removed {label}. {NOT_SET_ASIDE}")
+            }
+            _ if report.failed.contains(&removed.removed_id) => {
+                println!("Removed {label}. {NOT_DELETED}")
+            }
+            _ => println!(
+                "Deleted {label}. Restoring it means syncing it again, if its source still lists it."
+            ),
         }
         if removed.files_pending {
-            println!("  Its downloaded files couldn't be moved to the Trash; they are kept.");
+            println!(
+                "  Its downloaded files couldn't be moved to the Trash; PageLamp tries again at \
+                 each sync."
+            );
         }
     }
     if report.backup_deleted {
         println!("The pre-update backup was deleted.");
     } else if report.backup_failed {
-        println!("The pre-update backup couldn't be deleted; it is still in the data folder.");
+        println!("{BACKUP_FAILED}");
     }
     Ok(())
 }
@@ -538,17 +648,32 @@ pub fn removed(app: &App, json: bool) -> anyhow::Result<()> {
         let label = course.code.as_deref().unwrap_or(&course.name);
         let state = match (course.state, course.purge_in_days) {
             (TombstoneState::Pending, Some(days)) => {
-                format!("deleted in {days} days (undo possible)")
+                format!("data deleted {} (undo possible)", when_deleted(days))
             }
-            (TombstoneState::Restoring, _) => "being restored".to_string(),
-            _ => "deleted; restoring means syncing again".to_string(),
+            (TombstoneState::Restoring, _) => {
+                "being restored, or the restore was interrupted".to_string()
+            }
+            _ => "deleted; restoring means syncing again, if its source still lists it".to_string(),
         };
         let files = if course.files_pending {
             "; downloaded files wait for the Trash"
+        } else if course.keep_files && course.source_kind == SourceKind::Canvas {
+            match course.state {
+                TombstoneState::Pending if course.purge_in_days == Some(0) => {
+                    "; any downloaded files will be kept (close any that are open)"
+                }
+                TombstoneState::Pending => "; any downloaded files will be kept",
+                _ => {
+                    "; any downloaded files were kept in the data folder's files/, in a folder ending in \"(kept)\""
+                }
+            }
         } else {
             ""
         };
         println!("{label} — {state}{files}  [{}]", course.removed_id);
+    }
+    if app.status()?.backup_deletion_failed {
+        println!("{BACKUP_FAILED}");
     }
     Ok(())
 }
@@ -561,14 +686,30 @@ pub async fn restore(app: &App, removed_id: &str, json: bool) -> anyhow::Result<
     }
     match (outcome.restored, outcome.failure) {
         (true, _) => println!("Restored."),
-        (false, Some(RestoreFailure::Offline)) => println!("Not restored: you seem to be offline."),
+        (false, Some(RestoreFailure::Offline)) => println!(
+            "Not restored: Canvas couldn't be reached. Check your internet connection, or try \
+             again later."
+        ),
         (false, Some(RestoreFailure::AccessRestricted)) => {
             println!("Not restored: Canvas restricts access to this course.")
         }
         (false, Some(RestoreFailure::NotListed)) => {
-            println!("Not restored: Canvas no longer lists this course.")
+            println!("Not restored: its source no longer lists this course.")
         }
+        (false, Some(RestoreFailure::FilesNotMoved)) => println!(
+            "Not restored: its downloaded files couldn't be moved. Close any that are open, then \
+             try again."
+        ),
         (false, _) => println!("Not restored: the sync didn't bring it back."),
+    }
+    for warning in &outcome.warnings {
+        println!("  - {warning}");
+    }
+    if outcome.files_kept {
+        println!(
+            "Files that were still in its folder are kept in the data folder's files/, in a folder \
+             ending in \"(kept)\"."
+        );
     }
     Ok(())
 }
@@ -585,17 +726,186 @@ pub async fn purge(
     if json {
         return print_json(&report);
     }
-    println!("Deleted {} course(s).", report.purged.len());
-    if !report.files_pending.is_empty() {
-        println!(
-            "{} course(s)' downloaded files couldn't be moved to the Trash and are kept (--permanent deletes them).",
-            report.files_pending.len()
-        );
-    }
-    if report.backup_deleted {
-        println!("The pre-update backup was deleted.");
-    } else if report.backup_failed {
-        println!("The pre-update backup couldn't be deleted; it is still in the data folder.");
+    for line in purge_lines(&report, permanent) {
+        println!("{line}");
     }
     Ok(())
+}
+
+fn purge_lines(report: &PurgeReport, permanent: bool) -> Vec<String> {
+    let files_pending = match permanent {
+        true => {
+            "not all of the downloaded files could be deleted. Close any that are open, then try again."
+        }
+        false => {
+            "the downloaded files couldn't be moved to the Trash; PageLamp tries again at each sync (--permanent deletes them for good, with any of your own in that folder)."
+        }
+    };
+    let mut lines: Vec<String> = [
+        (&report.not_set_aside, NOT_SET_ASIDE),
+        (&report.failed, NOT_DELETED),
+        (
+            &report.deleted_permanently,
+            "the downloaded files were deleted permanently.",
+        ),
+        (
+            &report.moved_to_trash,
+            "the downloaded files are in the Trash now.",
+        ),
+        (&report.files_pending, files_pending),
+    ]
+    .iter()
+    .filter(|(ids, _)| !ids.is_empty())
+    .map(|(ids, text)| format!("{}: {text}", ids.join(", ")))
+    .collect();
+    // "Deleted 0" only when there is nothing else to say: a course's data can be gone already, and
+    // only its files waited.
+    if !report.purged.is_empty() || lines.is_empty() {
+        lines.insert(0, format!("Deleted {} course(s).", report.purged.len()));
+    }
+    if report.backup_deleted {
+        lines.push("The pre-update backup was deleted.".into());
+    } else if report.backup_failed {
+        lines.push(BACKUP_FAILED.into());
+    }
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use pagelamp_core::dates::{local_to_utc, time_zone};
+    use pagelamp_core::model::{Event, EventKind};
+
+    use super::*;
+
+    /// The CLI shows a day on the clock it was stored by (`AsOf`), not by chrono's `Local`,
+    /// which a `TZ` variable can set to another zone.
+    #[test]
+    fn days_are_the_students_own() {
+        let day = NaiveDate::from_ymd_opt(2026, 9, 29).unwrap();
+        for zone in [
+            "America/Toronto",
+            "Pacific/Kiritimati",
+            "Pacific/Pago_Pago",
+            "UTC",
+        ] {
+            let tz = time_zone(zone).unwrap();
+            let at = AsOf {
+                tz: Some(tz),
+                ..AsOf::now_local()
+            };
+            for (hour, minute) in [(0, 10), (23, 50)] {
+                let time = day.and_hms_opt(hour, minute, 0).unwrap();
+                let instant = local_to_utc(time, &tz).unwrap();
+                let label = AiLabel {
+                    backend_label: "Demo".into(),
+                    model: "demo-1".into(),
+                    created_at: instant,
+                };
+                assert_eq!(
+                    read_by(&label, &at),
+                    "read by Demo · demo-1 on 2026-09-29, confirmed by you",
+                    "{zone} {hour}:{minute}"
+                );
+                let deadline = Deadline {
+                    event: Event {
+                        id: "demo/event/1".into(),
+                        source_id: "demo".into(),
+                        course_id: None,
+                        kind: EventKind::AssignmentDue,
+                        title: "Problem Set 1".into(),
+                        starts_at: None,
+                        ends_at: None,
+                        due_at: Some(instant),
+                        url: None,
+                        updated_at: instant,
+                        course_hint: None,
+                    },
+                    course_code: None,
+                    course_name: None,
+                };
+                let next = next_due(&deadline, &at);
+                assert_eq!(
+                    next.as_deref(),
+                    Some("next: Problem Set 1 Sep 29"),
+                    "{zone}"
+                );
+            }
+        }
+    }
+
+    fn item(files: u32, uncounted: &[&str]) -> RemovalPreviewItem {
+        serde_json::from_value(serde_json::json!({
+            "course_id": "canvas:lms.example.edu/course/101",
+            "code": "DEMO101",
+            "name": "Demo Methods",
+            "source_kind": "canvas",
+            "lifecycle": {
+                "state": "current", "group": "current", "confidence": "high",
+                "evidence_items": [], "suggest_removal": false, "reviewed": false,
+            },
+            "materials": 2,
+            "downloaded_files": files,
+            "downloaded_bytes": 2048,
+            "uncounted_folders": uncounted,
+            "shared_folders": [],
+            "deadlines": 1,
+            "generated_items": 0,
+            "custom_settings": false,
+            "own_folder_untouched": false,
+            "cannot_sync_again": !uncounted.is_empty(),
+            "lost_after_purge": [],
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_preview_says_when_its_count_is_not_complete() {
+        let trash = "in its download folder, with any of your own there, go to the Trash \
+                     (--keep-files keeps them)";
+        let head = "DEMO101 — 2 materials, 1 deadlines".to_string();
+        assert_eq!(
+            preview_lines(&item(3, &[]), false),
+            [head.clone(), format!("  3 files (2 KB) {trash}")]
+        );
+        assert_eq!(
+            preview_lines(&item(0, &[]), false),
+            std::slice::from_ref(&head)
+        );
+        let unread = "  Not everything in the folder DEMO101-101 could be read, so there may be \
+                      more files.";
+        let gone = "  It can't be synced again: Canvas no longer lists it, or restricts access \
+                    to it.";
+        for files in [3, 0] {
+            assert_eq!(
+                preview_lines(&item(files, &["DEMO101-101"]), false),
+                [
+                    head.clone(),
+                    format!("  At least {files} files (2 KB) {trash}"),
+                    unread.into(),
+                    gone.into()
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn a_purge_says_what_became_of_files_alone() {
+        let ids = || vec!["demo/1".to_string()];
+        let lines = |report: PurgeReport| purge_lines(&report, false);
+        assert_eq!(lines(PurgeReport::default()), ["Deleted 0 course(s)."]);
+        let trashed = PurgeReport {
+            moved_to_trash: ids(),
+            ..PurgeReport::default()
+        };
+        let in_trash = "demo/1: the downloaded files are in the Trash now.";
+        assert_eq!(lines(trashed.clone()), [in_trash]);
+        assert_eq!(
+            lines(PurgeReport {
+                purged: vec!["demo/2".into()],
+                ..trashed
+            }),
+            ["Deleted 1 course(s).", in_trash]
+        );
+    }
 }

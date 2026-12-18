@@ -1,6 +1,7 @@
 import {
   Archive,
   BookOpenText,
+  CalendarCheck,
   CalendarRange,
   FolderSync,
   type LucideIcon,
@@ -15,6 +16,7 @@ export const TOPIC_ICON: Record<WhatsNewTopic, LucideIcon> = {
   auto_sync: FolderSync,
   canvas_coverage: BookOpenText,
   course_removal: Archive,
+  term_dates: CalendarCheck,
 };
 
 /** Every WhatsNewTopic value this build knows. */

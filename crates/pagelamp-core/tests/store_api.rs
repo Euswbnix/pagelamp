@@ -1220,6 +1220,16 @@ fn calendar_events_go_to_the_visible_course_when_a_hidden_one_has_the_same_code(
         course_for_hint("DEMO101 F LEC0101", &courses).map(|c| c.id.as_str()),
         Some(course_id("101").as_str())
     );
+    // Not hidden, but no longer listed (or its folder is missing): this year's still wins.
+    store.set_course_hidden(&course_id("999"), false).unwrap();
+    store
+        .mark_enrollment_active(SOURCE, &[course_id("101")])
+        .unwrap();
+    let courses = store.list_courses(true).unwrap();
+    assert_eq!(
+        course_for_hint("DEMO101 F LEC0101", &courses).map(|c| c.id.as_str()),
+        Some(course_id("101").as_str())
+    );
 
     let mut quiz = event("ev-quiz", FEED, None, "Quiz 1");
     quiz.due_at = Some(ts("2026-10-01T10:00:00Z"));
@@ -2009,4 +2019,53 @@ fn enrollment_is_marked_without_deleting_anything() {
             .unwrap()
             .enrollment_active
     );
+}
+
+// ----- downloads ----------------------------------------------------------------------------
+
+/// A file uploaded in place of another has its folder and its name in Canvas, and is told from
+/// one that is merely called the same by the other one being gone.
+#[test]
+fn a_download_replaces_the_file_of_its_folder_and_name_that_is_gone() {
+    use pagelamp_core::downloads::{self, Download};
+
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_source(&source(SOURCE, SourceKind::Canvas, "Demo"))
+        .unwrap();
+    store
+        .upsert_course(&course("101", Some("DEMO101"), "Demo"))
+        .unwrap();
+    let course = course_id("101");
+    let download = |folder: Option<&str>, name: &str| Download {
+        sha256: "00".into(),
+        path: format!("/demo/files/{name}"),
+        folder: folder.map(str::to_string),
+        name: Some(name.to_string()),
+    };
+    for (id, folder, name) in [
+        ("gone", Some("900"), "slides.pdf"),
+        ("still-there", Some("900"), "slides.pdf"),
+        ("other-folder", Some("901"), "slides.pdf"),
+        ("other-name", Some("900"), "notes.pdf"),
+        ("no-folder", None, "slides.pdf"),
+    ] {
+        downloads::record(&store, &course, id, &download(folder, name)).unwrap();
+    }
+    store
+        .upsert_material(&material("still-there", &course, "slides"))
+        .unwrap();
+    let replaced = |id: &str, new: &Download| -> Vec<String> {
+        let replaced = downloads::replaced_by(&store, &course, id, new).unwrap();
+        replaced.into_iter().map(|(id, _)| id).collect()
+    };
+    let new = download(Some("900"), "slides.pdf");
+    assert_eq!(replaced("new", &new), ["gone"]);
+    assert!(replaced("gone", &new).is_empty(), "never itself");
+    // Without a folder nothing is known of where the file was.
+    assert!(replaced("new", &download(None, "slides.pdf")).is_empty());
+
+    downloads::forget(&store, &course, "gone").unwrap();
+    assert!(replaced("new", &new).is_empty());
+    assert_eq!(downloads::read(&store, &course).unwrap().len(), 4);
 }

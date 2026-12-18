@@ -7,6 +7,7 @@
     "examsAfter": "Exams (after week {{week}})",
     "exams": "Exams",
     "ended": "Ended",
+    "folderNotFound": "Folder not found",
     "startsOn": "Starts {{date}}",
     "notStarted": "Not started yet",
     "unknown": "Week unknown"
@@ -104,6 +105,7 @@
       "current": "Classes are running.",
       "finishing": "Classes are over, but exams or other events are still coming up.",
       "ended": "This course looks finished. It's listed under Past courses; its deadlines are still listed.",
+      "folder_not_found": "This course's folder isn't in your course folder right now, so its materials aren't here. Your settings for it are kept.",
       "inactive": "Nothing has happened in this course for a long time, and it has no dates. It's listed under Past courses.",
       "unknown": "We can't tell yet whether this course is running."
     },
@@ -197,8 +199,8 @@
     "current": "Current",
     "upcoming": "Upcoming",
     "past": "Past courses ({{count}})",
-    "pastHint": "Courses whose dates have passed. Their deadlines are still listed; \"I'm still taking this\" moves one back.",
-    "noCurrent": "No current courses. Finished ones are under Past courses."
+    "pastHint": "Courses that look finished, and ones whose folder can't be found right now. Their deadlines are still listed; \"I'm still taking this\" moves one back.",
+    "noCurrent": "No current courses. Those that look finished, or whose folder can't be found right now, are under Past courses."
   },
   "card": {
     "setDates": "Set the first day of classes to fix this",
@@ -206,6 +208,7 @@
   },
   "pastBadge": {
     "ended": "This course looks finished.",
+    "folder_not_found": "This course's folder can't be found right now.",
     "inactive": "Nothing has happened in this course for a long time."
   },
   "evidence": {
@@ -276,6 +279,7 @@
     "lms_concluded": "Canvas says this course is concluded",
     "lms_completed": "Canvas marks this course as completed",
     "no_longer_listed": "Canvas no longer lists this course as active",
+    "folder_not_found": "This course's folder can't be found right now",
     "exams_over": "By your dates, the course ended {{date}}",
     "course_end_passed": "The course ended {{end}}, according to {{source}}",
     "dates_ended": "By the course dates, it ended {{date}}",

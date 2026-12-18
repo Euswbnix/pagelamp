@@ -6,11 +6,14 @@
 //! that don't reach a source are tested.
 
 use std::fs::OpenOptions;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use chrono::{NaiveDate, Utc};
-use pagelamp_app::{App, AppError, AppErrorKind, McpClient, McpNoteCode, SyncEvent, SyncRequest};
+use pagelamp_app::trash::FileTrash;
+use pagelamp_app::{
+    App, AppError, AppErrorKind, FolderOutcome, McpClient, McpNoteCode, SyncEvent, SyncRequest,
+};
 use pagelamp_core::model::*;
 use pagelamp_core::secrets::{MemorySecrets, SecretBackend};
 use pagelamp_core::source::SourceError;
@@ -20,7 +23,18 @@ use serde_json::json;
 fn app_in(dir: &Path) -> (App, Arc<MemorySecrets>) {
     let secrets = Arc::new(MemorySecrets::new());
     let app = App::open_at_with_secrets(dir.join("data"), secrets.clone()).unwrap();
+    app.set_trash(Arc::new(Bin(dir.join("bin"))));
     (app, secrets)
+}
+
+/// A Trash of the test's own: never this computer's.
+struct Bin(PathBuf);
+
+impl FileTrash for Bin {
+    fn trash(&self, path: &Path) -> Result<(), String> {
+        std::fs::create_dir_all(&self.0).unwrap();
+        std::fs::rename(path, self.0.join(path.file_name().unwrap())).map_err(|e| e.to_string())
+    }
 }
 
 fn date(text: &str) -> NaiveDate {
@@ -193,7 +207,7 @@ fn remove_source_deletes_rows_and_secret() {
         kind(app.remove_source("canvas:nope")),
         AppErrorKind::NotFound
     );
-    // Downloaded copies of both courses (DEMO303 is hidden) go too; other dirs stay.
+    // Downloaded copies of both courses (DEMO303 is hidden) go to the Trash; other dirs stay.
     let files = app.data_dir().join("files");
     for dir in ["DEMO101-101", "DEMO303-303", "OTHER-9"] {
         std::fs::create_dir_all(files.join(dir)).unwrap();
@@ -239,7 +253,7 @@ fn remove_source_deletes_rows_and_secret() {
     );
     drop(lock);
 
-    app.remove_source("canvas:lms.example.edu").unwrap();
+    let removal = app.remove_source("canvas:lms.example.edu").unwrap();
     assert!(app.list_sources().unwrap().is_empty());
     let store = Store::open(&app.db_path()).unwrap();
     assert_eq!(pagelamp_core::coverage::read(&store, demo).unwrap(), None);
@@ -251,8 +265,21 @@ fn remove_source_deletes_rows_and_secret() {
     );
     assert!(app.list_courses().unwrap().is_empty());
     assert_eq!(secrets.get("canvas:lms.example.edu").unwrap(), None);
-    assert!(!files.join("DEMO101-101").exists());
-    assert!(!files.join("DEMO303-303").exists());
+    for (folder, name) in removal.folders.iter().zip(["DEMO101-101", "DEMO303-303"]) {
+        assert_eq!(
+            (folder.name.as_str(), folder.outcome, &folder.path),
+            (name, FolderOutcome::InTrash, &None)
+        );
+        assert!(!files.join(name).exists());
+        assert!(
+            temp.path()
+                .join("bin")
+                .join(name)
+                .join("1-slides.txt")
+                .is_file()
+        );
+    }
+    assert_eq!(removal.folders.len(), 2);
     assert!(files.join("OTHER-9/1-slides.txt").is_file());
 }
 
@@ -312,8 +339,10 @@ fn removal_cleans_old_download_dirs_and_skips_files_links_and_shared_dirs() {
     std::fs::write(files.join("demo101-101/1-other.txt"), "other").unwrap();
     drop(store);
 
-    app.remove_source("canvas:lms.example.edu").unwrap();
+    let removal = app.remove_source("canvas:lms.example.edu").unwrap();
     assert!(!files.join("OLD101-101").exists(), "old code dir removed");
+    let folders: Vec<_> = removal.folders.iter().map(|f| f.outcome).collect();
+    assert_eq!(folders, [FolderOutcome::InTrash, FolderOutcome::Shared]);
     assert!(
         files.join("DEMO303-303").is_file(),
         "a stray file is left alone"
@@ -325,7 +354,7 @@ fn removal_cleans_old_download_dirs_and_skips_files_links_and_shared_dirs() {
 }
 
 #[test]
-fn removal_deletes_the_course_under_any_older_code_unless_another_source_has_that_id() {
+fn removal_takes_the_course_under_any_older_code_unless_another_source_has_that_id() {
     let temp = tempfile::tempdir().unwrap();
     let (app, _) = app_in(temp.path());
     seed(&app);
@@ -365,7 +394,20 @@ fn removal_deletes_the_course_under_any_older_code_unless_another_source_has_tha
         .unwrap();
     drop(store);
 
-    app.remove_source("canvas:lms.example.edu").unwrap();
+    let removal = app.remove_source("canvas:lms.example.edu").unwrap();
+    // The one that stays is named: nobody else would say whose it was.
+    let names: Vec<_> = removal
+        .folders
+        .iter()
+        .map(|f| (f.name.as_str(), f.outcome))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("ANCIENT101-101", FolderOutcome::InTrash),
+            ("OLD303-303", FolderOutcome::Shared)
+        ]
+    );
     assert!(
         !files.join("ANCIENT101-101").exists(),
         "older code of course 101"
@@ -383,7 +425,7 @@ fn removal_deletes_the_course_under_any_older_code_unless_another_source_has_tha
 
 #[cfg(unix)]
 #[test]
-fn removal_deletes_a_linked_download_dir_but_not_its_target() {
+fn removal_leaves_a_linked_download_dir_and_its_target() {
     let temp = tempfile::tempdir().unwrap();
     let (app, _) = app_in(temp.path());
     seed(&app);
@@ -392,9 +434,111 @@ fn removal_deletes_a_linked_download_dir_but_not_its_target() {
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::write(outside.join("keep.txt"), "keep").unwrap();
     std::os::unix::fs::symlink(&outside, files.join("DEMO101-101")).unwrap();
-    app.remove_source("canvas:lms.example.edu").unwrap();
-    assert!(std::fs::symlink_metadata(files.join("DEMO101-101")).is_err());
+    let link = files.join("DEMO101-101");
+    let preview = app
+        .source_removal_preview("canvas:lms.example.edu")
+        .unwrap();
+    assert_eq!(preview.linked_folders, ["DEMO101-101"]);
+    assert_eq!((preview.downloaded_files, preview.downloaded_bytes), (0, 0));
+
+    let removal = app.remove_source("canvas:lms.example.edu").unwrap();
+    assert_eq!(removal.folders.len(), 1);
+    assert_eq!(removal.folders[0].outcome, FolderOutcome::Link);
+    assert_eq!(removal.folders[0].path, Some(link.display().to_string()));
+    assert_eq!(std::fs::read_link(&link).unwrap(), outside);
     assert!(outside.join("keep.txt").is_file());
+}
+
+/// A keychain that refuses to delete.
+struct Locked(MemorySecrets);
+
+impl SecretBackend for Locked {
+    fn get(&self, source_id: &str) -> pagelamp_core::Result<Option<String>> {
+        self.0.get(source_id)
+    }
+    fn set(&self, source_id: &str, secret: &str) -> pagelamp_core::Result<()> {
+        self.0.set(source_id, secret)
+    }
+    fn delete(&self, _: &str) -> pagelamp_core::Result<()> {
+        Err(pagelamp_core::Error::Secret(
+            "the keychain is locked".into(),
+        ))
+    }
+}
+
+/// Once the source is gone, its removal has worked: what is left over is part of the answer, next
+/// to where the folders are. The next start tries the backup again: without a source nothing syncs.
+#[test]
+fn a_removed_source_says_what_is_left_of_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = App::open_at_with_secrets(
+        temp.path().join("data"),
+        Arc::new(Locked(MemorySecrets::new())),
+    )
+    .unwrap();
+    app.set_trash(Arc::new(Bin(temp.path().join("bin"))));
+    seed(&app);
+    let dir = app.data_dir().join("files/DEMO101-101");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("mine.txt"), "my own").unwrap();
+    // A folder of that name can't be deleted as a file.
+    let backup = format!("{}.v2.bak", app.db_path().display());
+    std::fs::create_dir_all(&backup).unwrap();
+    let removal = app.remove_source("canvas:lms.example.edu").unwrap();
+    let lines: Vec<String> = removal.folders.iter().map(ToString::to_string).collect();
+    assert_eq!(lines, ["DEMO101-101: in the Trash"]);
+    assert!(removal.secret_left && removal.backup_left);
+    assert!(app.list_sources().unwrap().is_empty());
+    assert!(app.status().unwrap().backup_deletion_failed);
+    std::fs::remove_dir(&backup).unwrap();
+    std::fs::write(&backup, "from before").unwrap();
+    let before = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let file = std::fs::File::options().write(true).open(&backup).unwrap();
+    file.set_modified(before).unwrap();
+    let app =
+        App::open_at_with_secrets(app.data_dir().to_path_buf(), Arc::new(MemorySecrets::new()))
+            .unwrap();
+    assert!(!Path::new(&backup).exists());
+    assert!(!app.status().unwrap().backup_deletion_failed);
+}
+
+/// The last source takes the pre-update backup with it, also when the app quits before it got that
+/// far (here while the keychain is asked): the next start does it.
+#[test]
+fn the_backup_goes_with_the_last_source_after_a_quit_too() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = App::open_at_with_secrets(
+        temp.path().join("data"),
+        Arc::new(NoDelete(MemorySecrets::new())),
+    )
+    .unwrap();
+    app.set_trash(Arc::new(Bin(temp.path().join("bin"))));
+    let canvas = |id: &str| SourceRecord {
+        id: id.into(),
+        kind: SourceKind::Canvas,
+        label: "Demo Canvas".into(),
+        config: json!({ "base_url": "https://lms.example.edu" }),
+        last_synced_at: None,
+        last_error: None,
+        last_error_kind: None,
+    };
+    let store = Store::open(&app.db_path()).unwrap();
+    let sources = ["canvas:lms.example.edu", "canvas:lms2.example.edu"];
+    for id in sources {
+        store.upsert_source(&canvas(id)).unwrap();
+    }
+    let backup = std::path::PathBuf::from(format!("{}.v2.bak", app.db_path().display()));
+    std::fs::write(&backup, "from before").unwrap();
+    let before = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let file = std::fs::File::options().write(true).open(&backup).unwrap();
+    file.set_modified(before).unwrap();
+    for (id, stays) in sources.into_iter().zip([true, false]) {
+        let quit = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.remove_source(id)));
+        assert!(quit.is_err() && backup.exists());
+        App::open_at_with_secrets(app.data_dir().to_path_buf(), Arc::new(MemorySecrets::new()))
+            .unwrap();
+        assert_eq!(backup.exists(), stays, "{id}");
+    }
 }
 
 /// Secrets that must never be deleted (folder sources have none).

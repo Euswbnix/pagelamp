@@ -17,9 +17,23 @@
 //!   still see them. Hidden files/dirs (".*") and `course.toml/json` are skipped.
 //! - ids are derived from the path relative to root, so renaming the root folder is harmless:
 //!   course `<source>/course/<dir>`, module `<source>/module/<dir>/<subdir>`, material
-//!   `<source>/file/<dir>/<relative path with '/'>`.
+//!   `<source>/file/<dir>/<relative path with '/'>`. (`<dir>` as it was first spelt: a change of
+//!   letter case keeps the ids.)
 //! - A folder that cannot be read never causes pruning (warning instead).
-//! - Symlinks are not followed.
+//! - Symlinks are not followed. One directly in the root that leads to a folder, or nowhere, is
+//!   named in a warning.
+//!
+//! What a missing course folder means (`course_folders`; calendar design §5.1):
+//! - A course in which the student set anything is never deleted: its row stays, with
+//!   `enrollment_active = false`, without modules and materials, until its folder is back, the
+//!   student removes it, or nothing the student set is left. Other courses are pruned.
+//! - A root without any course folder, or with an entry that can't be judged, changes nothing.
+//! - One course gone, one folder new, clearly the same course: the course gets the new name and
+//!   ids, and keeps what the student set. Nothing else is guessed.
+//! - A course to which files move from one the AI app may not read is closed to it (`ai_access`
+//!   off) before any of their text is stored; a new folder also by a copy of such a file.
+//!
+//! Each of these is said in the sync's warnings.
 //!
 //! ## iCal source (`ical:<id>`)
 //! The feed URL (e.g. Canvas Calendar → "Calendar Feed") is a secret stored in the keychain.
@@ -42,6 +56,7 @@
 //! Offline fallback: if the fetch fails, keep existing events and return an error so the
 //! caller records `last_error`.
 
+mod course_folders;
 mod folder;
 mod ical;
 
@@ -71,8 +86,9 @@ pub struct IcalSyncReport {
 }
 
 /// Sync a course-folder root into the store under `source_id` (row must exist).
-/// Prunes courses/materials that disappeared from disk. `default_term_start` is the
-/// source-level fallback (`config.term_start`) for courses without their own course.toml/json.
+/// Prunes materials that disappeared from disk, and courses as the crate docs say (never one in
+/// which the student set anything). `default_term_start` is the source-level fallback
+/// (`config.term_start`) for courses without their own course.toml/json.
 /// Files are read with `extractor` (`ingest::Extractor`; one per sync).
 ///
 /// Blocking (walks the disk, extracts text): async callers run it inside `spawn_blocking`

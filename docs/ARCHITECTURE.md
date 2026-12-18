@@ -26,7 +26,7 @@ work for Brightspace/Moodle schools too). UI English-first, zh-CN second.
                         pagelamp mcp       pagelamp mcp     pagelamp mcp
                                │   read-only, per-request connection (WAL)
                                ▼
-   pagelamp sync ───►  <data_dir>/pagelamp.db  (+ <data_dir>/files/ cache)
+   pagelamp sync ───►  <data_dir>/pagelamp.db  (+ <data_dir>/files/ downloads)
    (CLI or desktop app,        ▲   single writer, advisory sync.lock
     the only network user)     │
    Canvas API (GET only) ──────┤
@@ -42,7 +42,7 @@ Rust workspace:
 | `crates/pagelamp-extract` | PDF/PPTX/DOCX/ipynb/HTML/text extraction + chunking | backend |
 | `crates/pagelamp-canvas` | read-only Canvas sync (personal token) | backend |
 | `crates/pagelamp-local` | folder source + iCal source | backend |
-| `crates/pagelamp-mcp` | rmcp 3.4 stdio server: tools + prompts | backend |
+| `crates/pagelamp-mcp` | rmcp stdio server: tools + prompts | backend |
 | `crates/pagelamp-app` | **the facade** used by CLI and desktop app | backend |
 | `apps/pagelamp-cli` | `pagelamp` binary | backend |
 | `apps/desktop` (+ `src-tauri`) | Tauri 2 + React desktop shell | frontend |
@@ -66,10 +66,13 @@ Rust workspace:
    out beforehand, and the sync reports them when they happen: the first read of a course's Home
    page, and a link that uses an old address of such a page. What a sync didn't read is recorded
    per course with a reason (`core::coverage`) and given to the student and the AI app. An
-   automatic run never downloads files. The MCP server
-   never touches the network (Canvas API Policy §3(i) restricts access to Canvas APIs through MCP
-   servers that Instructure hasn't approved; our understanding is that this rules out Canvas access
-   from the MCP server, so all Canvas access happens in sync).
+   automatic run never downloads files. No sync deletes a file in `files/` for good: the folder is
+   open to the student. When a file has a new version, its old copy goes to the system Trash only if
+   it still is what PageLamp downloaded (`core::downloads`); any other is kept beside the new one
+   (`pagelamp_canvas::copies`). The MCP server never touches the network (Canvas API Policy §3(i)
+   restricts access to Canvas APIs through MCP servers that Instructure hasn't approved; our
+   understanding is that this rules out Canvas access from the MCP server, so all Canvas access
+   happens in sync).
 2. **Personal token = personal use.** Instructure: asking other users to manually generate a token
    for your app violates the API Policy. UI and CLI must say so when adding a Canvas source; the
    folder + calendar-feed path is the shareable one. Tokens expire (the maximum is set per school/role and shown by Canvas, e.g. 90 days at some schools; Instructure caps student-only users at 30) — surface
@@ -126,7 +129,8 @@ impl App {
     pub async fn add_canvas_source(&self, base_url: &str, token: &str) -> Result<SourceRecord>; // validates token
     pub fn add_folder_source(&self, path: &Path, term_start: Option<NaiveDate>, label: Option<&str>) -> Result<SourceRecord>;
     pub async fn add_ical_source(&self, feed_url: &str, label: Option<&str>) -> Result<SourceRecord>; // validates by fetching
-    pub fn remove_source(&self, source_id: &str) -> Result<()>;  // rows + its secret (none for folders) + Canvas downloads; Busy during a sync
+    pub fn source_removal_preview(&self, source_id: &str) -> Result<SourceRemovalPreview>; // files on disk in its download folders
+    pub fn remove_source(&self, source_id: &str) -> Result<SourceRemoval>;  // Canvas downloads to the Trash (where each folder is), then rows + its secret (none for folders); Busy during a sync
     /// Replace an expired/revoked Canvas token or a changed feed URL WITHOUT removing the
     /// source (remove cascades to courses + user overrides). Validates exactly like add_*,
     /// then overwrites the keychain entry and clears last_error/last_error_kind.

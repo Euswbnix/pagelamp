@@ -238,7 +238,7 @@ All screens: `.searchable(placement: .toolbar)` [M2]. Every item is also a menu 
 | Shell | `status()`, `list_courses()`, `last_crash()` | `clear_last_crash()` |
 | This Week | `this_week(…)` (§13 #2); until then `list_deadlines(nil, 7, 0)` + `latest_study_plan()` + `list_courses()` with `thisWeek.ts` grouping ported (M1 only) | `sync_all` |
 | Course | `course_overview`, `week_materials(course, week)`, `list_deadlines(course, 14, 0)` and `(course, 0, 7)` | `set_course_policy`, `set_course_ai_access`, `set_course_term`, `set_course_hidden`, `download_course_files` |
-| Sources | `list_sources()`, `status()` | `sync_all`, `sync_source`, `add_folder_source`, `add_ical_source`, `add_canvas_source`, `update_source_secret`, `remove_source` |
+| Sources | `list_sources()`, `status()`, `source_removal_preview` (the question before a removal) | `sync_all`, `sync_source`, `add_folder_source`, `add_ical_source`, `add_canvas_source`, `update_source_secret`, `remove_source` |
 | Connect | `mcp_client_configs(url)`, `mcp_launch(url)`, `doctor().mcp_clients` (which clients are *configured*) | none: never writes AI-app configs |
 | Settings | `status()`, `doctor()` (version if the DB is down), `diagnostic_report()`, `logs_dir()`, `list_courses()` | `set_course_ai_access` |
 | Search | `search(query, nil, 50)` | — |
@@ -621,9 +621,11 @@ W6c Replace Token · W6d Remove confirmation · W6e Download confirmation
 ├──────────────────────────────────────────────────────────┤
 │        ▪ trash      Remove Demo Canvas?                  │
 │  This removes the source and everything synced from it:  │
-│  its courses, the course files you downloaded, your      │
-│  AI-policy and term settings for those courses, and its  │
-│  stored access token. Nothing in Canvas changes.         │
+│  its courses, your AI-policy and term settings for those │
+│  courses, and its stored access token. Nothing in Canvas │
+│  changes. The download folders of its courses go to the  │
+│  Trash with everything in them: 12 files (34 MB),        │
+│  including any you put there yourself. …                 │
 │           [ Remove Source ]   [ Cancel ]                 │
 ├──────────────────────────────────────────────────────────┤
 │      ▪ arrow.down.circle  Download this course's files?  │
@@ -636,7 +638,7 @@ W6c Replace Token · W6d Remove confirmation · W6e Download confirmation
 ```
 
 - **Replace** (`update_source_secret`): `.defaultFocus` on the field; **Replace** is the default; success → capsule "Token replaced for Demo Canvas" + fused **Sync Now**.
-- **Remove:** `.confirmationDialog` + `.dialogIcon(Image(systemName: "trash"))`, body per kind (`sources.remove.description.*`), `Button(role: .destructive)`, and Cancel with `.keyboardShortcut(.defaultAction)` so Return never removes [verify; fallback `.alert` with Cancel default].
+- **Remove:** `.confirmationDialog` + `.dialogIcon(Image(systemName: "trash"))`, body per kind (`sources.remove.description.*`; for Canvas also `sources.remove.folders` or, once `source_removal_preview` answers, `foldersCounted`, `shared`, `linked`, then `kept`), `Button(role: .destructive)`, and Cancel with `.keyboardShortcut(.defaultAction)` so Return never removes [verify; fallback `.alert` with Cancel default]. When the answer (`SourceRemoval`) has folders or says what is left, a sheet shows it until the student closes it: `sources.remove.resultTitle`, `foldersNow` with one `outcome.*` line per folder, `secretLeft.*`, `removal.toast.backupFailed`.
 
 ### 3.4 Connect your AI app [M1; running check, copy variants, access popover M2]
 

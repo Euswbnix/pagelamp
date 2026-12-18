@@ -78,7 +78,8 @@ impl<R: Read + Seek> Package<R> {
 
         let mut lowercase_names = HashMap::new();
         for index in 0..archive.len() {
-            if let Some(name) = archive.name_for_index(index) {
+            // A name that can't be decoded isn't one of the (ASCII) parts read here.
+            if let Some(Ok(name)) = archive.name_for_index(index) {
                 lowercase_names
                     .entry(name.to_ascii_lowercase())
                     .or_insert(index);
@@ -92,9 +93,12 @@ impl<R: Read + Seek> Package<R> {
         })
     }
 
-    /// Names of all parts in the package.
+    /// Names of all parts in the package, without those that can't be decoded.
     pub(crate) fn part_names(&self) -> Vec<String> {
-        self.archive.file_names().map(str::to_string).collect()
+        self.archive
+            .file_names()
+            .filter_map(|name| Some(name.ok()?.into_owned()))
+            .collect()
     }
 
     /// Read a part as text. `Ok(None)` if the part does not exist.
@@ -138,13 +142,16 @@ impl<R: Read + Seek> Package<R> {
     }
 
     /// Index of the part called `name`: exact match first, then case-insensitive (part
-    /// names are case-insensitive in the Open Packaging Conventions).
+    /// names are case-insensitive in the Open Packaging Conventions). Not `index_for_name`: on a
+    /// miss it decodes every name in the archive, and a presentation asks for many parts.
     fn find(&self, name: &str) -> Option<usize> {
-        self.archive.index_for_name(name).or_else(|| {
-            self.lowercase_names
-                .get(&name.to_ascii_lowercase())
-                .copied()
-        })
+        self.archive
+            .index_for_name_raw(name.as_bytes())
+            .or_else(|| {
+                self.lowercase_names
+                    .get(&name.to_ascii_lowercase())
+                    .copied()
+            })
     }
 }
 
@@ -431,7 +438,8 @@ mod tests {
     #[test]
     fn lying_size_header_is_caught_while_reading() {
         // Deflate 5,000 bytes, then patch both size headers to claim 10 bytes: the cheap
-        // declared-size check passes, so only the capped read can catch the real size.
+        // declared-size check passes. `zip` (from 9.0.1) stops at the claimed size; `read_capped`
+        // would at the limit.
         let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated);
@@ -448,11 +456,12 @@ mod tests {
         bytes[central + 24..central + 28].copy_from_slice(&claimed); // same, central copy
 
         let mut package = open(bytes, &small_limits()).unwrap();
-        let error = package.read_text("liar.xml").unwrap_err();
+        let result = package.read_text("liar.xml");
         assert!(
-            matches!(&error, ExtractError::Failed(m) if m.contains("too large")),
-            "{error}"
+            matches!(&result, Err(ExtractError::Failed(m)) if m.contains("declared uncompressed size")),
+            "{result:?}"
         );
+        assert_eq!(kind_of(&result), Some(FailureKind::Malformed));
     }
 
     /// Wraps a reader and counts the bytes read through it.
