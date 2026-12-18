@@ -642,7 +642,10 @@ export function createProposalsMock(deps: {
       }),
   } satisfies Pick<ProposalsApi, "readCourseCalendar" | "readCourseCalendars" | "cancelGeneration">;
 
-  /** A batch reading: one course after another until done, or until one ends as cancelled. */
+  /**
+   * A batch reading: one course after another until done or stopped by its own id. A course whose
+   * own reading was stopped (its settings changed) is only one outcome, like in the facade.
+   */
   async function readBatch(
     courseIds: string[],
     batchId: string,
@@ -676,9 +679,6 @@ export function createProposalsMock(deps: {
         }
         outcomes.push(outcome);
         onEvent({ type: "course_finished", outcome });
-        // Like the facade: any reading that ends as cancelled ends the batch (its course answered
-        // "not allowed", its provider removed), not only a stop of the batch itself.
-        if (outcome.error === "cancelled") break;
       }
     } finally {
       runningBatches.delete(batchId);
@@ -734,7 +734,10 @@ export function createProposalsMock(deps: {
         const c = findCourse(courseId);
         const state = stateOf(courseId);
         for (const id of include) state.choices.set(id, true);
+        const removed = exclude.some((id) => state.choices.get(id) !== false);
         for (const id of exclude) state.choices.set(id, false);
+        // A running reading sends what was just removed (the facade's stop_calendar_readings).
+        if (removed) stopCourse(courseId, false);
         return candidatesOf(c);
       }),
 

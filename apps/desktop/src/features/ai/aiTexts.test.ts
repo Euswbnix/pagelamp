@@ -42,8 +42,8 @@ const FEATURES = Object.keys(NAMES) as AiFeature[];
 const SEND_TEXT: readonly AiFeature[] = ["weekly_explanation", "course_calendar"];
 
 /**
- * How the note names each kind of material a syllabus reading sends in full (a Record, so a kind
- * added in Rust fails to compile here until the note names it).
+ * How the note names each kind of material a syllabus reading sends, in full but for the last (a
+ * Record, so a kind added in Rust fails to compile here until the note names it).
  */
 const SOURCES: Record<CandidateReason, { en: RegExp; "zh-CN": RegExp }> = {
   syllabus: { en: /the syllabus,/, "zh-CN": /课程大纲、/ },
@@ -57,6 +57,11 @@ const SOURCES: Record<CandidateReason, { en: RegExp; "zh-CN": RegExp }> = {
   start_module: { en: /“Start here” modules/, "zh-CN": /“从这里开始”模块/ },
   announcement: { en: /up to two announcements/, "zh-CN": /最多两条公告/ },
   student_added: { en: /any you add/, "zh-CN": /你添加的资料/ },
+  // Only those passages of them.
+  dated_parts: {
+    en: /plus passages with dates from other materials/,
+    "zh-CN": /其他资料只发送带日期的段落/,
+  },
 };
 
 /**
