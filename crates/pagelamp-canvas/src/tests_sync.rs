@@ -932,10 +932,20 @@ async fn link_addresses_are_stored_without_access_parameters() {
 async fn an_all_day_planner_event_keeps_its_date() {
     let f = Fixture::new().await;
     f.standard().await;
-    // Day and midnight in course 101's time zone (Toronto).
-    let toronto = pagelamp_core::dates::time_zone("America/Toronto").unwrap();
+    // A course where the day starts earliest: its midnight is the day before nearly everywhere
+    // else, so only the course's own time zone says which day it is.
+    let zone = pagelamp_core::dates::time_zone("Pacific/Kiritimati").unwrap();
     let day = Utc::now().date_naive() + TimeDelta::days(10);
-    let midnight = pagelamp_core::dates::local_to_utc(day.into(), &toronto).unwrap();
+    let midnight = pagelamp_core::dates::local_to_utc(day.into(), &zone).unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/courses"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"id": 101, "name": "Intro to Demo Studies", "course_code": "DEMO101",
+             "time_zone": zone.name()}
+        ])))
+        .with_priority(1)
+        .mount(&f.canvas)
+        .await;
     Mock::given(method("GET"))
         .and(path("/api/v1/planner/items"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([

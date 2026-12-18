@@ -122,6 +122,46 @@ mod tests {
         );
     }
 
+    /// A wall-clock time in the hour a change to summer time skips, or in the one that comes
+    /// twice in autumn, is still an instant; the end of a day is in that day in every zone.
+    #[test]
+    fn wall_clock_times_on_the_days_the_clocks_change() {
+        let toronto = time_zone("America/Toronto").unwrap();
+        let instant = |day: NaiveDate, hour: u32, minute: u32| {
+            local_to_utc(day.and_hms_opt(hour, minute, 0).unwrap(), &toronto)
+        };
+        // 2027-03-14: 02:00 → 03:00. 02:30 isn't there; 03:30 is used.
+        let spring = date(2027, 3, 14);
+        assert_eq!(instant(spring, 1, 30), Some(at("2027-03-14T06:30:00Z")));
+        assert_eq!(instant(spring, 2, 30), Some(at("2027-03-14T07:30:00Z")));
+        assert_eq!(instant(spring, 3, 30), Some(at("2027-03-14T07:30:00Z")));
+        // 2026-11-01: 02:00 → 01:00. 01:30 comes twice; the first is used.
+        let autumn = date(2026, 11, 1);
+        assert_eq!(instant(autumn, 1, 30), Some(at("2026-11-01T05:30:00Z")));
+        assert_eq!(instant(autumn, 2, 30), Some(at("2026-11-01T07:30:00Z")));
+
+        // (Santiago changes at midnight: that day's last hour comes twice, or its first is
+        // missing.)
+        for zone in [
+            "America/Toronto",
+            "Pacific/Kiritimati",
+            "Pacific/Pago_Pago",
+            "UTC",
+            "America/Santiago",
+        ] {
+            let tz = time_zone(zone).unwrap();
+            for offset in 0..366 {
+                let day = add_days(date(2026, 9, 1), offset);
+                let end = end_of_day(day, &tz);
+                assert_eq!(
+                    course_datetime(end, Some(tz)),
+                    day.and_hms_opt(23, 59, 59).unwrap(),
+                    "{zone}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn unknown_time_zone_names_are_none() {
         assert!(time_zone("Mars/Olympus_Mons").is_none());

@@ -58,9 +58,10 @@ impl AsOf {
     /// Current instant; `today` and `tz` in the machine's time zone.
     ///
     /// Both come from the operating system's zone setting (`iana-time-zone`: CoreFoundation on
-    /// macOS, `/etc/localtime` on Linux, the Windows API), never from a `TZ` environment
-    /// variable, so the desktop app and every `pagelamp mcp` an AI app starts (possibly with
-    /// its own environment) compute the same `today` and the same course dates. Only when the
+    /// macOS, `/etc/localtime` on Linux, the Windows API), not from chrono's reading of a `TZ`
+    /// environment variable, so the desktop app and every `pagelamp mcp` an AI app starts
+    /// (possibly with its own environment) compute the same `today` and the same course dates.
+    /// (On macOS the system itself lets a `TZ` that names a zone win.) Only when the
     /// system zone can't be determined does `today` fall back to chrono's `Local`.
     pub fn now_local() -> Self {
         let now: DateTime<Utc> = Utc::now();
