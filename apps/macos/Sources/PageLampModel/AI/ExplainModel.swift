@@ -331,6 +331,9 @@ public final class ExplainModel {
         guard sharingQuestion != nil, let answer = await storedSharing(), let question = sharingQuestion else { return }
         if answer == .allowed || answer == .notAllowed || (question.seen ?? answer) != answer {
             reminders.settle(courseId)
+        } else {
+            // Not read when it was said: this is the answer it was said with, as far as known.
+            reminders.see(courseId, answer)
         }
     }
 

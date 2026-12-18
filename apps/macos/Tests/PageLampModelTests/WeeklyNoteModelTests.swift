@@ -197,31 +197,38 @@ private final class SeenCosts {
     func note() { costs.append(ai?.noteCost) }
 }
 
-/// Settings ▸ AI without some answers: no model lists (the server here isn't running), and the
-/// note's server with (or without) a note about its cloud models.
+/// No model lists: the server here isn't running.
 private struct NoModelLists: ForwardingService {
     let base: any PageLampService
-    var cloudNote = true
 
     func listModels(backend: BackendRef) async throws(PageLampFailure) -> [ModelInfo] {
         throw PageLampFailure(kind: .model, message: "Not running.", modelError: .network)
     }
+}
+
+/// A server here comes with a note about its cloud models, except LM Studio (the facade's rule; the
+/// mock has no such notes).
+private struct CloudNotes: ForwardingService {
+    let base: any PageLampService
 
     func aiStatus() async throws(PageLampFailure) -> AiStatus {
         let status = try await base.aiStatus()
+        let studios = status.providers.filter { $0.preset == "lm_studio" }
+            .map { BackendRef.provider(providerId: $0.providerId) }
         return AiStatus(
-            backends: status.backends.map { $0.kind == .local ? withCloudNote($0) : $0 },
+            backends: status.backends.map {
+                $0.kind == .local && !studios.contains($0.backend) ? withNote($0) : $0
+            },
             providers: status.providers, features: status.features, budget: status.budget,
             chatgptPlanOffered: status.chatgptPlanOffered
         )
     }
 
-    private func withCloudNote(_ server: AiBackendStatus) -> AiBackendStatus {
+    private func withNote(_ server: AiBackendStatus) -> AiBackendStatus {
         AiBackendStatus(
             backend: server.backend, label: server.label, kind: server.kind, state: server.state,
             problems: server.problems, disclosure: server.disclosure,
-            disclosureAcknowledged: server.disclosureAcknowledged,
-            cloudDisclosure: cloudNote ? server.disclosure : nil,
+            disclosureAcknowledged: server.disclosureAcknowledged, cloudDisclosure: server.disclosure,
             cloudDisclosureAcknowledged: server.cloudDisclosureAcknowledged
         )
     }
@@ -240,6 +247,16 @@ private struct TaggedModels: ForwardingService {
                 suggestedFor: model.suggestedFor
             )
         }
+    }
+}
+
+/// A server's lists as `edit` leaves them (a model removed from Ollama, or pulled since).
+private struct EditedLists: ForwardingService {
+    let base: any PageLampService
+    let edit: @MainActor @Sendable ([ModelInfo]) -> [ModelInfo]
+
+    func listModels(backend: BackendRef) async throws(PageLampFailure) -> [ModelInfo] {
+        await edit(try await base.listModels(backend: backend))
     }
 }
 
@@ -993,7 +1010,7 @@ struct WeeklyNoteSettingsTests {
     }
 
     func cost(_ service: any PageLampService) async -> AiSettingsModel.NoteCost? {
-        let ai = AiSettingsModel(service: service, clock: { TestClock.now }, calendar: TestClock.calendar)
+        let ai = AiSettingsModel(service: CloudNotes(base: service), clock: { TestClock.now }, calendar: TestClock.calendar)
         await ai.load()
         #expect(ai.choice(for: .weeklyNote) != nil)
         return ai.noteCost
@@ -1004,7 +1021,7 @@ struct WeeklyNoteSettingsTests {
         let base = mock(.aiLocal, time: TestTime())
         let seen = SeenCosts()
         let ai = AiSettingsModel(
-            service: AskedForLists(base: NoModelLists(base: base)) { seen.note() },
+            service: AskedForLists(base: NoModelLists(base: CloudNotes(base: base))) { seen.note() },
             clock: { TestClock.now }, calendar: TestClock.calendar
         )
         seen.ai = ai
@@ -1046,9 +1063,71 @@ struct WeeklyNoteSettingsTests {
         )
         #expect(try await base.estimateGeneration(request: .weeklyNote).wouldBlock == .nothingToWrite)
         #expect(await cost(NoModelLists(base: base)) == nil)
-        #expect(await cost(NoModelLists(base: base, cloudNote: false))?.onDevice == true)
         // Its list says it, under either name.
         #expect(await cost(base)?.onDevice == true)
         #expect(await cost(TaggedModels(base: base))?.onDevice == true)
+        // A list without the model: the cloud, as a run counts it, except with LM Studio.
+        let removed = EditedLists(base: base) { $0.filter { $0.id != "qwen3.5:9b" } }
+        #expect(await cost(removed)?.throughLocal == true)
+        let studio = try await base.addModelProvider(preset: "lm_studio", baseUrl: nil, apiKey: nil)
+        try await base.setFeatureModel(
+            feature: .weeklyNote,
+            choice: ModelChoice(backend: .provider(providerId: studio.providerId), model: "qwen3.5-4b", effort: .lowest)
+        )
+        #expect(await cost(EditedLists(base: base) { _ in [] })?.onDevice == true)
+        #expect(await cost(NoModelLists(base: base))?.onDevice == true)
+    }
+
+    @Test("a model removed from Ollama: its new list says so at once, whatever the older estimate says")
+    func costOfARemovedModel() async throws {
+        let base = mock(.aiLocal, time: TestTime())
+        _ = try await base.addModelProvider(preset: "openai", baseUrl: nil, apiKey: "sk-demo-key-7731")
+        let seen = SeenCosts()
+        var removed = false
+        let ai = AiSettingsModel(
+            service: AskedForLists(
+                base: EditedLists(base: CloudNotes(base: base)) { list in list.filter { !removed || $0.id != "qwen3.5:9b" } }
+            ) { seen.note() },
+            clock: { TestClock.now }, calendar: TestClock.calendar
+        )
+        seen.ai = ai
+        await ai.load()
+        #expect(ai.noteCost?.onDevice == true && ai.noteEstimate?.microUsdUpper == 0)
+        removed = true
+        seen.costs = []
+        await ai.load()
+        // While OpenAI was asked for its models, after Ollama had answered.
+        #expect(seen.costs.count == 2 && seen.costs.last??.throughLocal == true)
+        #expect(ai.noteCost?.throughLocal == true)
+    }
+
+    @Test("a model pulled and chosen in another app in an empty week: the list from before says nothing about it")
+    func costOfANewModelInAnEmptyWeek() async throws {
+        let base = mock(.empty, time: TestTime())
+        let added = try await base.addModelProvider(preset: "ollama", baseUrl: nil, apiKey: nil)
+        let ollama = BackendRef.provider(providerId: added.providerId)
+        func choose(_ model: String) async throws {
+            try await base.setFeatureModel(
+                feature: .weeklyNote, choice: ModelChoice(backend: ollama, model: model, effort: .lowest)
+            )
+        }
+        try await choose("qwen3.5:9b")
+        let seen = SeenCosts()
+        var pulled = false
+        let ai = AiSettingsModel(
+            service: AskedForLists(
+                base: EditedLists(base: CloudNotes(base: base)) { list in list.filter { pulled || $0.id != "gemma4:12b" } }
+            ) { seen.note() },
+            clock: { TestClock.now }, calendar: TestClock.calendar
+        )
+        seen.ai = ai
+        await ai.load()
+        #expect(ai.noteCost?.onDevice == true && ai.noteWeekEmpty)
+        pulled = true
+        try await choose("gemma4:12b")
+        seen.costs = []
+        await ai.load()
+        #expect(!seen.costs.isEmpty && seen.costs.allSatisfy { $0 == nil })
+        #expect(ai.noteCost?.onDevice == true)
     }
 }

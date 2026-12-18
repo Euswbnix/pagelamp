@@ -70,6 +70,38 @@ private struct HeldAfterReminder: ForwardingService {
     }
 }
 
+/// The first read of a course after `explainWeek` fails (the answer a reminder was said with).
+private actor FailsOneRead {
+    private var due = false
+
+    func arm() { due = true }
+
+    func take() -> Bool {
+        defer { due = false }
+        return due
+    }
+}
+
+private struct UnreadAfterRun: ForwardingService {
+    let base: any PageLampService
+    let failure = FailsOneRead()
+
+    func explainWeek(
+        course: String, week: UInt32?, generationId: String, options: ExplainOptions, observer: any GenObserver
+    ) async throws(PageLampFailure) -> WeeklyExplanation {
+        let explanation = try await base.explainWeek(
+            course: course, week: week, generationId: generationId, options: options, observer: observer
+        )
+        await failure.arm()
+        return explanation
+    }
+
+    func courseOverview(course: String) async throws(PageLampFailure) -> CourseOverview {
+        if await failure.take() { throw PageLampFailure(kind: .internal, message: "database is locked") }
+        return try await base.courseOverview(course: course)
+    }
+}
+
 /// ICU's narrow and no-break spaces ("10:05\u{202F}AM") as plain spaces.
 private func plain(_ value: String) -> String {
     value.replacingOccurrences(of: "\u{202F}", with: " ").replacingOccurrences(of: "\u{00A0}", with: " ")
@@ -354,14 +386,25 @@ struct ExplainModelTests {
 
     @Test("another data source starts with no questions, and a run of the one before can't add one")
     func sharingPerDataSource() async throws {
-        let (model, _) = makeModel(scenario: .aiKey)
-        let before = model.sharingReminders
+        let gate = SyncStepGate()
+        let (app, _) = makeModel(scenario: .aiKey, gate: gate) { HeldAfterReminder(base: $0) }
+        let before = app.sharingReminders
         before.add("demo", service: "OpenAI")
-        await model.useMock(.aiLocal)
-        #expect(model.sharingReminders !== before && model.sharingReminders.pending.isEmpty)
-        // The old run's late notice goes to the old store.
-        before.add("late", service: "OpenAI")
-        #expect(model.sharingReminders.pending.isEmpty)
+        // The course page's section: its questions are the app's.
+        let summary = try await course(app.service, "DEMO101")
+        let explain = CourseDetailModel(courseId: summary.course.id).explainModel(using: app)
+        await explain.load(week: 4)
+        await explain.estimate.settle()
+        let run = Task { await explain.generate(week: 4, uiLanguage: "en") }
+        _ = await gate.held()
+        #expect(await eventually { explain.run.isRunning })
+        await app.useMock(.aiLocal)
+        #expect(app.sharingReminders !== before && app.sharingReminders.pending.isEmpty)
+        await gate.open()
+        await run.value
+        // The old run's question went to the old data source's.
+        #expect(Set(before.pending.keys) == ["demo", summary.course.id])
+        #expect(app.sharingReminders.pending.isEmpty)
     }
 
     @Test("a run that fails after it started asks too, with the service it went to")
@@ -392,6 +435,21 @@ struct ExplainModelTests {
         await explain.settleIfAnswered()
         #expect(explain.sharingQuestion?.seen == said)
         try await service.setCourseMaterialSharing(course: summary.course.id, answer: later)
+        await explain.settleIfAnswered()
+        #expect(explain.sharingQuestion == nil)
+    }
+
+    @Test("the answer a reminder was said with, not readable then, is the one read next")
+    func sharingAnswerReadLater() async throws {
+        let service = UnreadAfterRun(base: mock(.aiKey))
+        let summary = try await course(service, "DEMO101")
+        let (explain, week) = await model(service, summary)
+        await explain.generate(week: week, uiLanguage: "en")
+        #expect(explain.sharingQuestion != nil && explain.sharingQuestion?.seen == nil)
+        // The section shows again.
+        await explain.settleIfAnswered()
+        #expect(explain.sharingQuestion?.seen == .unanswered)
+        try await service.setCourseMaterialSharing(course: summary.course.id, answer: .notSure)
         await explain.settleIfAnswered()
         #expect(explain.sharingQuestion == nil)
     }

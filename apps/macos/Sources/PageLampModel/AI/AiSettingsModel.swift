@@ -116,8 +116,11 @@ public final class AiSettingsModel {
             self.status = status
             statusFailure = nil
             // The estimate was the model's before (chosen here or in another app): it says nothing
-            // about where this one runs.
-            if choice(for: .weeklyNote) != before { noteEstimate = nil }
+            // about where this one runs, nor does its word that the week is empty.
+            if choice(for: .weeklyNote) != before {
+                noteEstimate = nil
+                noteWeekEmpty = false
+            }
             await loadModels(for: status.backends.filter(Self.isUsable))
         } catch {
             statusFailure = error
@@ -175,14 +178,19 @@ public final class AiSettingsModel {
 
     /// Whether the note's model runs on this computer; nil when nothing says (no line then). A
     /// server here may run a model in the cloud (an Ollama cloud model, any model of a custom
-    /// server), so the model's facts say it; without them, an estimate that is free here; without
-    /// one (a week with nothing to write about), only a server that never uses the cloud (LM
-    /// Studio has no note about it). The Tauri app's rule.
+    /// server), so the model's facts say it. Without them: a server that never uses the cloud (LM
+    /// Studio has no note about it) runs it here; a model its server's list doesn't have counts as
+    /// the cloud, as a run counts it; without the list, an estimate that is free is here. The Tauri
+    /// app's rule.
     private func noteOnDevice(_ backend: AiBackendStatus) -> Bool? {
         guard backend.kind == .local else { return false }
         if let facts = chosenModel(for: .weeklyNote) { return facts.onDevice }
-        if let noteEstimate { return noteEstimate.microUsdUpper == 0 }
-        return backend.cloudDisclosure == nil ? true : nil
+        if backend.cloudDisclosure == nil { return true }
+        // The estimate is asked after the lists. Before it has come for this model (just chosen in
+        // another app), the list may be older than the choice, and says nothing about it.
+        guard noteEstimate != nil || noteWeekEmpty else { return nil }
+        if models[AiCodes.key(backend.backend)] != nil { return false }
+        return noteEstimate.map { $0.microUsdUpper == 0 }
     }
 
     /// Monday's note's model and cost; nil without a model for the note, or when nothing says
