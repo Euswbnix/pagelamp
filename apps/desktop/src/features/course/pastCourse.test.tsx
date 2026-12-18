@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createMockApi } from "@/api/mock";
 import { ev } from "@/api/mock/calendar";
 import { renderRoute } from "@/test/render";
-import { DEMO099, openCourse } from "./testing";
+import { DEMO099, DEMO101, openCourse } from "./testing";
 
 // A course that is over, inactive or not started has no current week (the facade clears it).
 // The screens say where it stands from its lifecycle, never "Week unknown".
@@ -159,5 +159,33 @@ describe("a course whose folder can't be found", () => {
     const panel = screen.getByRole("tabpanel", { name: "Timeline" });
     expect(within(panel).getByText(/Your settings for it are kept\./)).toBeInTheDocument();
     expect(within(panel).queryByText(/looks finished/)).toBeNull();
+  });
+
+  it("says why the week is empty when the student keeps the course current", async () => {
+    const api = createMockApi({ latencyMs: 0 });
+    const real = api.courseOverview.bind(api);
+    vi.spyOn(api, "courseOverview").mockImplementation(async (course) => {
+      const overview = await real(course);
+      return {
+        ...overview,
+        lifecycle: { ...overview.lifecycle, evidence_items: [ev("folder_not_found")] },
+      };
+    });
+    const week = api.weekMaterials.bind(api);
+    vi.spyOn(api, "weekMaterials").mockImplementation(async (...args) => ({
+      ...(await week(...args)),
+      materials: [],
+      modules: [],
+      note: "The course's folder can't be found right now.",
+      note_kind: "no_materials_this_week",
+    }));
+    await openCourse(DEMO101, { api });
+    expect(await screen.findByText("No materials found for week 4")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "This course's folder can't be found right now, so its materials aren't here.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/^Materials show up here/)).toBeNull();
   });
 });

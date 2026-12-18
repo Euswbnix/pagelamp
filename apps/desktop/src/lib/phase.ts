@@ -31,15 +31,18 @@ export function outsideWeekViews(timeline: CourseTimeline, lifecycle: CourseLife
   );
 }
 
+/** The course is a folder that isn't there right now, so its materials aren't here. */
+export function hasNoFolder(lifecycle: CourseLifecycle): boolean {
+  return lifecycle.evidence_items.some((item) => item.code === "folder_not_found");
+}
+
 /**
- * The course is a folder that isn't there right now: kept with the ended courses, though nothing
- * says that it is over.
+ * Such a course is kept with the ended ones, though nothing says that it is over: say that its
+ * folder is missing instead. (Kept current by the student it has its week, and the missing
+ * folder is said next to it.)
  */
 export function folderNotFound(lifecycle: CourseLifecycle): boolean {
-  return (
-    lifecycle.state === "ended" &&
-    lifecycle.evidence_items.some((item) => item.code === "folder_not_found")
-  );
+  return lifecycle.state === "ended" && hasNoFolder(lifecycle);
 }
 
 export function describePhase(timeline: CourseTimeline, lifecycle?: CourseLifecycle): PhaseLabel {

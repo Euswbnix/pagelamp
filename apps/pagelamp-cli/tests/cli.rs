@@ -761,6 +761,13 @@ fn a_course_whose_folder_is_gone_is_listed_as_not_found() {
     );
     assert!(!timeline.contains("suggested for removal"), "{timeline}");
 
+    // Kept current by the student, it is listed with its week, and still says it.
+    ok(&pagelamp(&home, &["course", "keep", "DEMO101"]));
+    let current = ok(&pagelamp(&home, &["courses"]));
+    let line = |code: &str| current.lines().find(|l| l.contains(code)).unwrap();
+    assert!(line("DEMO101").contains("[folder not found]"), "{current}");
+    assert!(!line("DEMO202").contains("folder not found"), "{current}");
+
     ok(&pagelamp(&home, &["course", "remove", "DEMO101", "--now"]));
     ok(&pagelamp(&home, &["sync"]));
     let list = json_out(&pagelamp(&home, &["--json", "courses", "--all"]));

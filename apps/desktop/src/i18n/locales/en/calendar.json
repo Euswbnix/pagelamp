@@ -199,8 +199,8 @@
     "current": "Current",
     "upcoming": "Upcoming",
     "past": "Past courses ({{count}})",
-    "pastHint": "Courses whose dates have passed. Their deadlines are still listed; \"I'm still taking this\" moves one back.",
-    "noCurrent": "No current courses. Finished ones are under Past courses."
+    "pastHint": "Courses that look finished, and ones whose folder can't be found right now. Their deadlines are still listed; \"I'm still taking this\" moves one back.",
+    "noCurrent": "No current courses. Those that look finished, or whose folder can't be found right now, are under Past courses."
   },
   "card": {
     "setDates": "Set the first day of classes to fix this",

@@ -12,7 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { KeepCurrentCardButton } from "@/features/course/lifecycle/KeepCurrentCardButton";
 import { formatIsoDate } from "@/lib/format";
 import { deadlinesReadSince } from "@/lib/freshness";
-import { folderNotFound } from "@/lib/phase";
+import { folderNotFound, hasNoFolder } from "@/lib/phase";
 import { paths } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 import { deadlineTime } from "./lib/thisWeek";
@@ -92,6 +92,13 @@ export function CourseCard({ summary, sourceError, headingLevel = "h3" }: Course
       </div>
 
       <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        {/* Kept current by the student it has its week; that its folder is missing is said here. */}
+        {hasNoFolder(lifecycle) && !folderNotFound(lifecycle) ? (
+          <span className="inline-flex items-center gap-1.5 text-foreground">
+            <TriangleAlert className="size-3.5 text-warning" aria-hidden />
+            {tcal("phase.folderNotFound")}
+          </span>
+        ) : null}
         {weekUnknown ? <span>{tcal("card.setDates")}</span> : null}
         {lifecycle.kept_current_until ? (
           <span>

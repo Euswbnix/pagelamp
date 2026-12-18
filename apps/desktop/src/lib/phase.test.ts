@@ -7,7 +7,7 @@ import {
   resolution,
 } from "@/api/mock/calendar";
 import type { CourseTimeline } from "@/api/types";
-import { describePhase, formatShortDate, outsideWeekViews } from "./phase";
+import { describePhase, formatShortDate, hasNoFolder, outsideWeekViews } from "./phase";
 
 function timeline(
   fields: Partial<CalendarFields> & Pick<CalendarFields, "phase">,
@@ -46,9 +46,11 @@ describe("describePhase with the lifecycle", () => {
     expect(describePhase(timeline({ phase: "teaching" }), missing)).toEqual({
       kind: "folderNotFound",
     });
-    // Kept current by the student: it has its week, and only the evidence says it.
+    // Kept current by the student it has its week; that the folder is missing is said apart.
     const kept = lifecycle({ state: "current", evidence_items });
     expect(describePhase(timeline({ phase: "teaching" }, 4), kept)).toMatchObject({ week: 4 });
+    expect([missing, kept].map(hasNoFolder)).toEqual([true, true]);
+    expect(hasNoFolder(lifecycle({ state: "ended" }))).toBe(false);
   });
 
   it("says when an upcoming course starts, from the lifecycle or the timeline", () => {
