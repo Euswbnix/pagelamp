@@ -243,6 +243,14 @@ impl App {
         request: RunRequest<'_>,
         on_event: &(dyn Fn(GenEvent) + Send + Sync),
     ) -> Result<RunOutcome> {
+        // The one door every feature's prompt goes out through: text the gate cleared for a
+        // model on this computer never reaches a cloud model by a mix-up.
+        if !request.prompt.may_go_to(request.destination) {
+            return Err(AppError::new(
+                AppErrorKind::Internal,
+                "This prompt was made for a model on this computer: nothing was sent.",
+            ));
+        }
         let cancel = request.cancel.clone();
         match &request.choice.backend {
             BackendRef::Codex => {
@@ -278,9 +286,9 @@ impl App {
     }
 
     /// The course's AI settings changed, or it was removed (after that is stored): stop this
-    /// process's runs that read it. `cloud_only` (question (b) became "not allowed"): only those
-    /// sending to a cloud model; a run whose destination isn't known yet meets the new answer at
-    /// its gate.
+    /// process's runs that read it. `cloud_only` (question (b) is no longer "allowed"): only
+    /// those sending to a cloud model; a run whose destination isn't known yet meets the new
+    /// answer at its gate.
     pub(crate) fn stop_course_runs(&self, course_id: &str, cloud_only: bool) -> usize {
         self.state.runs.cancel_course(course_id, cloud_only)
     }
@@ -482,7 +490,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_course_s_runs_stop_together_and_not_allowed_stops_only_cloud_runs() {
+    fn a_course_s_runs_stop_together_and_question_b_stops_only_cloud_runs() {
         let runs = Runs::default();
         let mut tokens = Vec::new();
         let mut guards = Vec::new();
@@ -557,5 +565,101 @@ mod tests {
     fn run_folders_are_safe_names() {
         assert_eq!(run_folder_name("7f3a-b2_c"), "gen-7f3a-b2_c");
         assert_eq!(run_folder_name("../../etc"), "gen-------etc");
+    }
+
+    /// A prompt built for a model on this computer holds text nobody allowed for the cloud: no
+    /// backend gets it as a cloud run, whatever a feature passes along.
+    #[tokio::test]
+    async fn a_prompt_for_a_model_here_is_never_sent_to_a_cloud_model() {
+        use pagelamp_core::ai_gate::{ContextBudget, assemble, week_context};
+        use pagelamp_core::model::*;
+        use pagelamp_core::secrets::MemorySecrets;
+        use pagelamp_core::views::AsOf;
+        use std::sync::Arc;
+
+        let temp = tempfile::tempdir().unwrap();
+        let app =
+            App::open_at_with_secrets(temp.path().into(), Arc::new(MemorySecrets::new())).unwrap();
+        let store = app.write_store().unwrap();
+        let (course, material) = ("folder:demo/course/DEMO101", "folder:demo/material/notes");
+        store
+            .upsert_source(&SourceRecord {
+                id: "folder:demo".into(),
+                kind: SourceKind::Folder,
+                label: "Demo".into(),
+                config: serde_json::json!({}),
+                last_synced_at: None,
+                last_error: None,
+                last_error_kind: None,
+            })
+            .unwrap();
+        store
+            .upsert_course(&CourseUpsert {
+                id: course.into(),
+                source_id: "folder:demo".into(),
+                external_id: "DEMO101".into(),
+                code: None,
+                name: "Demo".into(),
+                term_start: None,
+                term_end: None,
+                url: None,
+                syllabus_text: None,
+                lms: Default::default(),
+            })
+            .unwrap();
+        store
+            .upsert_material(&MaterialUpsert {
+                id: material.into(),
+                course_id: course.into(),
+                module_id: None,
+                kind: MaterialKind::File,
+                title: "Notes".into(),
+                url: None,
+                local_path: None,
+                mime: None,
+                published_at: None,
+                week_hint: Some(3),
+            })
+            .unwrap();
+        store
+            .set_text_state(material, TextStatus::Ok, None, Some("hash"))
+            .unwrap();
+        let chunk = Chunk {
+            material_id: material.into(),
+            ord: 0,
+            locator: None,
+            text: "Stomata open in light.".into(),
+        };
+        store.replace_chunks(material, &[chunk]).unwrap();
+        let budget = ContextBudget { max_chars: 1_000 };
+        let here = Destination::OnDevice;
+        let context =
+            week_context(&store, course, Some(3), AsOf::now_local(), here, budget).unwrap();
+        drop(store);
+        let choice = ModelChoice {
+            backend: BackendRef::ClaudeCode,
+            model: "any".into(),
+            effort: pagelamp_core::ai::Effort::Lowest,
+        };
+        let cancel = CancellationToken::new();
+        for (destination, kind) in [
+            (Destination::Cloud, AppErrorKind::Internal),
+            // Past the door: this backend isn't in the build.
+            (Destination::OnDevice, AppErrorKind::Blocked),
+        ] {
+            let request = RunRequest {
+                generation_id: "gen-1",
+                cancel: &cancel,
+                may_send: Arc::new(|| true),
+                feature: AiFeature::CourseCalendar,
+                choice: &choice,
+                destination,
+                prompt: assemble("Explain.", &context, None),
+                output: OutputSpec::Text,
+                max_output_tokens: 10,
+            };
+            let err = app.run_model(request, &|_| {}).await.unwrap_err();
+            assert_eq!(err.kind, kind, "{destination:?}");
+        }
     }
 }

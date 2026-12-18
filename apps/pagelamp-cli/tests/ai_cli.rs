@@ -218,8 +218,8 @@ fn status_presets_budget_and_usage_without_a_provider() {
     assert!(failed(&pagelamp(&home, &estimate)).contains("Choose at least one course."));
     let mut one = estimate.to_vec();
     one.extend(["--course", "DEMO101"]);
-    let blocked = failed(&pagelamp(&home, &one));
-    assert!(blocked.contains("blocked: no_model_chosen"), "{blocked}");
+    let unknown = failed(&pagelamp(&home, &one));
+    assert!(unknown.contains("no course matches 'DEMO101'"), "{unknown}");
     assert!(failed(&pagelamp(&home, &["ai", "add", "nope"])).contains("unknown provider type"));
     // Nothing to remove without a provider; --all asks first (and can't, when piped).
     assert!(failed(&pagelamp(&home, &["ai", "remove", "openai"])).contains("no model provider"));
@@ -299,6 +299,7 @@ fn a_local_server_is_added_tested_chosen_and_removed() {
     assert!(ok(&pagelamp(&home, &estimate)).starts_with("Free ("));
     let sharing = pagelamp(&home, &["course", "sharing", "DEMO101", "not-allowed"]);
     assert!(stderr(&sharing).contains("won't send this course's material text"));
+    assert!(stderr(&sharing).contains("Models on this computer"));
     ok(&sharing);
     assert!(ok(&pagelamp(&home, &estimate)).starts_with("Free ("));
 
@@ -309,7 +310,7 @@ fn a_local_server_is_added_tested_chosen_and_removed() {
 }
 
 #[test]
-fn a_not_allowed_course_is_blocked_for_a_cloud_model_from_the_cli() {
+fn only_an_allowed_course_is_read_by_a_cloud_model_from_the_cli() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().join("home");
     synced_demo_course_with_syllabus(&home, &temp.path().join("Courses"));
@@ -352,16 +353,26 @@ fn a_not_allowed_course_is_blocked_for_a_cloud_model_from_the_cli() {
         "--course",
         "DEMO101",
     ];
-    assert!(ok(&pagelamp(&home, &estimate)).starts_with("Price unknown ("));
-    ok(&pagelamp(
-        &home,
-        &["course", "sharing", "DEMO101", "not_allowed"],
-    ));
-    let blocked = failed(&pagelamp(&home, &estimate));
-    assert!(
-        blocked.contains("blocked: material_sharing_not_allowed"),
-        "{blocked}"
-    );
+    // Every answer but "allowed" holds it, with the exact command that answers.
+    let answer = |answer: &str| pagelamp(&home, &["course", "sharing", "DEMO101", answer]);
+    for (given, reason) in [
+        (None, "material_sharing_unanswered"),
+        (Some("not-sure"), "material_sharing_not_sure"),
+        (Some("not_allowed"), "material_sharing_not_allowed"),
+    ] {
+        if let Some(given) = given {
+            ok(&answer(given));
+        }
+        let blocked = failed(&pagelamp(&home, &estimate));
+        assert!(
+            blocked.contains(&format!("blocked: {reason} — ")),
+            "{blocked}"
+        );
+        assert!(
+            blocked.contains("`pagelamp course sharing DEMO101 allowed`"),
+            "{blocked}"
+        );
+    }
     let mut json = vec!["--json"];
     json.extend(estimate);
     let output = pagelamp(&home, &json);
@@ -369,11 +380,42 @@ fn a_not_allowed_course_is_blocked_for_a_cloud_model_from_the_cli() {
     let body: Value = serde_json::from_str(&stdout(&output)).unwrap();
     assert_eq!(body["would_block"], "material_sharing_not_allowed");
     assert_eq!(body["input_tokens"], 0, "nothing would be sent");
+    assert_eq!(body["awaiting_answer"], 0);
+    let allowed = answer("allowed");
+    ok(&allowed);
+    assert!(stderr(&allowed).contains("may send this course's material text to the cloud model"));
+    assert!(ok(&pagelamp(&home, &estimate)).starts_with("Price unknown ("));
+}
+
+/// `course sharing` without an answer says what was answered and, in a sentence each, what the
+/// answers do. It never waits for one on the terminal.
+#[test]
+fn course_sharing_says_what_each_answer_does() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    synced_demo_course_with_syllabus(&home, &temp.path().join("Courses"));
+    let show = || ok(&pagelamp(&home, &["course", "sharing", "DEMO101"]));
+    let shown = show();
+    assert!(shown.contains("be shared with an AI service? not answered yet."));
+    for line in [
+        "  allowed      PageLamp may send",
+        "  not-sure     PageLamp holds",
+        "  not-allowed  PageLamp won't send",
+        "Answer with `pagelamp course sharing DEMO101 allowed`",
+        "`pagelamp course calendar DEMO101` lists what",
+    ] {
+        assert!(shown.contains(line), "{line} in {shown}");
+    }
     ok(&pagelamp(
         &home,
         &["course", "sharing", "DEMO101", "not-sure"],
     ));
-    ok(&pagelamp(&home, &estimate));
+    assert!(show().contains("be shared with an AI service? not-sure."));
+    let wire = json_out(&pagelamp(
+        &home,
+        &["--json", "course", "sharing", "DEMO101"],
+    ));
+    assert_eq!(wire["material_sharing"], "not_sure");
 }
 
 /// A build that doesn't offer the ChatGPT plan (`CHATGPT_PLAN_OFFERED`): `ai codex …` refuses
@@ -441,7 +483,8 @@ fn a_cloud_model_behind_a_local_server_is_disclosed_as_such() {
     );
     assert!(
         shown.contains(
-            "The material text of courses you answered not-allowed for is never sent to it."
+            "for its cloud models). The text of a course's materials is only sent once you \
+             answered allowed for the course (`pagelamp course sharing`)."
         ),
         "{shown}"
     );
@@ -465,8 +508,8 @@ fn a_cloud_model_behind_a_local_server_is_disclosed_as_such() {
     // Unchecked, PageLamp doesn't know where it runs: the promise holds for the cloud case.
     assert!(
         unchecked.contains(
-            "If it runs this model in the cloud, the material text of courses you answered \
-             not-allowed for is never sent to it."
+            "If it runs this model in the cloud, the text of a course's materials is only sent \
+             once you answered allowed for the course (`pagelamp course sharing`)."
         ),
         "{unchecked}"
     );
@@ -507,35 +550,6 @@ fn a_cloud_model_behind_a_local_server_is_disclosed_as_such() {
     );
 }
 
-/// A syllabus reading that sent a course's materials to a model in the cloud and then failed
-/// still gives the one-time sharing reminder, before its error.
-#[test]
-fn a_failed_cloud_reading_reminds_before_its_error() {
-    let temp = tempfile::tempdir().unwrap();
-    let home = temp.path().join("home");
-    synced_demo_course_with_syllabus(&home, &temp.path().join("Courses"));
-    let url = local_model_server();
-    let added = json_out(&pagelamp(
-        &home,
-        &["--json", "ai", "add", "ollama", "--base-url", &url],
-    ));
-    let id = added["provider_id"].as_str().unwrap().to_string();
-    ok(&pagelamp(
-        &home,
-        &["ai", "use", "course-calendar", &id, "big-model", "--yes"],
-    ));
-    // The stand-in answers a chat in a format Ollama doesn't use: the reading fails.
-    let read = pagelamp(&home, &["course", "calendar", "DEMO101", "--read"]);
-    let message = failed(&read);
-    let reminder = message
-        .find("went to a cloud AI service, or was on its way")
-        .unwrap_or_else(|| panic!("{message}"));
-    let error = message
-        .find("error: ")
-        .unwrap_or_else(|| panic!("{message}"));
-    assert!(reminder < error, "{message}");
-}
-
 /// DEMO101 with a syllabus that states its dates, and DEMO202 with slides only.
 fn synced_syllabus_courses(home: &Path, root: &Path, syllabus: &str) {
     for (file, text) in [
@@ -552,8 +566,9 @@ fn synced_syllabus_courses(home: &Path, root: &Path, syllabus: &str) {
 
 /// CAL-44 from the command line: `course calendar --read` says why a course can't be read and
 /// sends nothing: a prohibited, turned-off or hidden course whichever model is chosen (one on this
-/// computer too, D17), a "not allowed" one with a model in the cloud, a course with nothing to
-/// read. Once it is allowed, the same command reads it.
+/// computer too, D17), a course with nothing to read, and with a model in the cloud one whose
+/// sharing isn't answered "allowed" (with the command that answers). Once it is, the same
+/// command reads it.
 #[test]
 fn blocked_calendar_readings_say_why_and_send_nothing() {
     let temp = tempfile::tempdir().unwrap();
@@ -605,19 +620,61 @@ fn blocked_calendar_readings_say_why_and_send_nothing() {
         course(&["show", "DEMO101"]);
         blocked("DEMO202", "no_readable_materials");
     }
-    // `big-model` runs in the cloud.
+    // `big-model` runs in the cloud, and nobody has answered for the course yet.
+    let answers = "`pagelamp course sharing DEMO101 allowed`";
+    let lists = "`pagelamp course calendar DEMO101` lists what a reading would send";
+    for (given, reason) in [
+        (None, "material_sharing_unanswered"),
+        (Some("not-sure"), "material_sharing_not_sure"),
+    ] {
+        if let Some(given) = given {
+            course(&["sharing", "DEMO101", given]);
+        }
+        blocked("DEMO101", reason);
+        let message = failed(&read("DEMO101"));
+        assert!(
+            message.contains(answers) && message.contains(lists),
+            "{message}"
+        );
+        // Where the commands point: the materials, and the same two commands.
+        let shown = ok(&pagelamp(&home, &["course", "calendar", "DEMO101"]));
+        assert!(shown.contains("  [read] Syllabus.md"), "{shown}");
+        assert!(
+            shown.contains(&format!("not now ({reason}): ")) && shown.contains(answers),
+            "{shown}"
+        );
+    }
     course(&["sharing", "DEMO101", "not-allowed"]);
     blocked("DEMO101", "material_sharing_not_allowed");
     assert!(chats.lock().unwrap().is_empty());
 
-    // "Not sure" goes ahead (the stand-in's answer is no use, so the reading fails).
+    // Several courses: what is counted, and what the others need.
     course(&["sharing", "DEMO101", "not-sure"]);
+    let estimate = pagelamp(
+        &home,
+        &[
+            "ai",
+            "estimate",
+            "--feature",
+            "course-calendar",
+            "--course",
+            "DEMO202",
+            "--course",
+            "DEMO101",
+        ],
+    );
+    let shown = stdout(&estimate);
+    assert!(
+        shown.contains("Counts 0 of 2 courses; 1 waits for your answer. Not read:"),
+        "{shown}"
+    );
+    assert!(shown.contains("DEMO202") && shown.contains(answers));
+    assert!(failed(&estimate).contains("blocked: material_sharing_not_sure — "));
+
+    // Allowed, it goes ahead (the stand-in's answer is no use, so the reading fails).
+    course(&["sharing", "DEMO101", "allowed"]);
     let message = failed(&read("DEMO101"));
     assert!(!message.contains("blocked"), "{message}");
-    assert!(
-        message.contains("went to a cloud AI service, or was on its way"),
-        "{message}"
-    );
     let sent = chats.lock().unwrap();
     assert!(
         !sent.is_empty()
@@ -664,7 +721,7 @@ fn the_calendar_lists_every_material_a_reading_uses() {
 }
 
 /// Source choices that can't be read: the list and the scan say so, also when AI reading is
-/// blocked for another reason (or not set up at all).
+/// blocked for another reason first.
 #[test]
 fn unreadable_source_choices_are_said_with_the_list_and_the_scan() {
     let temp = tempfile::tempdir().unwrap();
@@ -680,8 +737,21 @@ fn unreadable_source_choices_are_said_with_the_list_and_the_scan() {
         .execute("UPDATE courses SET calendar_sources = 'no list'", [])
         .unwrap();
     let shown = show();
+    assert_eq!(shown.matches(said).count(), 1, "{shown}");
+    assert!(
+        shown.contains("not now (source_choices_unreadable)"),
+        "{shown}"
+    );
+    ok(&pagelamp(
+        &home,
+        &["course", "policy", "DEMO101", "prohibited"],
+    ));
+    let shown = show();
     assert!(shown.contains(said), "{shown}");
-    assert!(shown.contains("not now (no_model_chosen)"), "{shown}");
+    assert!(
+        shown.contains("not now (course_policy_prohibited): "),
+        "{shown}"
+    );
     let scan = ["course", "calendar", "DEMO101", "--scan"];
     let scanned = ok(&pagelamp(&home, &scan));
     assert!(scanned.contains("The scan had nothing to read."));

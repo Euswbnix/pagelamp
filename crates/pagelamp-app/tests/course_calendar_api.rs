@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use chrono::{Local, NaiveDate, SubsecRound, TimeDelta, Utc};
 use pagelamp_app::ai::{
-    BackendRef, BackendState, CostBasis, CostKind, EstimateRequest, GenEvent, GenNoticeCode,
-    GenStage, ModelChoice, RetentionFact,
+    BackendRef, BackendState, CostBasis, CostEstimate, CostKind, EstimateRequest, GenEvent,
+    GenStage, HeldCourse, ModelChoice, RetentionFact,
 };
 use pagelamp_app::{
     ActivityItem, ActivityKind, App, AppErrorKind, CalendarBatchEvent, ReadCalendarOptions,
@@ -555,7 +555,6 @@ async fn a_model_reads_the_syllabus_into_a_proposal_the_student_accepts() {
         ("Ollama", "local-model")
     );
     assert!(label.on_device);
-    assert!(!proposal.sharing_reminder, "nothing left this computer");
     let first = &proposal.dates[0].evidence[0];
     assert_eq!(first.quote.as_deref(), Some(first_class_words().as_str()));
 
@@ -881,17 +880,68 @@ async fn changing_a_course_s_ai_settings_stops_its_reading() {
         assert_eq!(err.kind, AppErrorKind::Cancelled, "{id}");
         undo(&app);
     }
-    // Question (b) turning "not allowed" stops cloud runs only: this model is on this computer.
+    // Question (b) stops cloud runs only: this model is on this computer, so no answer does.
     slow(Duration::from_millis(1500)).await;
     let task = read("gen-local");
     wait_for_request(&server).await;
-    app.set_course_material_sharing("DEMO101", MaterialSharing::NotAllowed)
-        .unwrap();
+    for answer in MaterialSharing::ALL {
+        app.set_course_material_sharing("DEMO101", answer).unwrap();
+    }
     let proposal = tokio::time::timeout(Duration::from_secs(10), task)
         .await
         .unwrap()
         .unwrap();
     assert!(proposal.is_ok(), "{proposal:?}");
+}
+
+/// Taking "allowed" back, whatever the new answer, stops the course's reading with a cloud
+/// model at once: a retry or a repair would send the text again. Saying "allowed" once more, or
+/// answering for another course, stops nothing.
+#[tokio::test]
+async fn leaving_allowed_stops_a_cloud_reading() {
+    for (index, (answer_now, reason)) in HELD.into_iter().enumerate() {
+        let temp = tempfile::tempdir().unwrap();
+        let app = app_with_courses(temp.path());
+        let server = with_cloud_model(&app).await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(answer(&good_extraction()).set_delay(Duration::from_secs(30)))
+            .mount(&server)
+            .await;
+        let task = {
+            let app = app.clone();
+            tokio::spawn(async move {
+                app.read_course_calendar("DEMO101", "gen-1", ReadCalendarOptions::default(), |_| {})
+                    .await
+            })
+        };
+        wait_for_request(&server).await;
+        app.set_course_material_sharing("DEMO101", MaterialSharing::Allowed)
+            .unwrap();
+        app.set_course_material_sharing("DEMO202", MaterialSharing::NotSure)
+            .unwrap();
+        app.set_course_material_sharing("DEMO202", MaterialSharing::NotAllowed)
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!task.is_finished(), "{answer_now:?}");
+
+        app.set_course_material_sharing("DEMO101", answer_now)
+            .unwrap();
+        let err = tokio::time::timeout(Duration::from_secs(10), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(err.kind, AppErrorKind::Cancelled, "{answer_now:?}");
+        assert_eq!(chats(&server).await.len(), 1, "{answer_now:?}");
+        // From then on it is held, like a course that never was allowed.
+        let err = app
+            .read_course_calendar("DEMO101", "gen-2", ReadCalendarOptions::default(), |_| {})
+            .await
+            .unwrap_err();
+        assert_eq!(err.blocked, Some(reason), "{index}");
+        assert_eq!(chats(&server).await.len(), 1, "{answer_now:?}");
+    }
 }
 
 /// Removing a course, or its whole source, while the model is being asked stops the reading: a
@@ -944,13 +994,12 @@ async fn removing_a_course_or_its_source_stops_its_reading() {
 }
 
 /// What happens to a reading whose answer is there, before its proposal is stored (`change` runs
-/// on the "validating" stage): its result, whether the sharing reminder was given, the stored
-/// run's status, how many usage rows and proposals there are.
+/// on the "validating" stage): its result, the stored run's status, how many usage rows and
+/// proposals there are.
 async fn changed_before_the_last_step(
     change: impl Fn(&App) + Send + Sync,
 ) -> (
     std::result::Result<(), AppErrorKind>,
-    bool,
     Option<GenerationStatus>,
     usize,
     usize,
@@ -963,24 +1012,20 @@ async fn changed_before_the_last_step(
         .respond_with(answer(&good_extraction()))
         .mount(&server)
         .await;
-    let reminded = std::sync::atomic::AtomicBool::new(false);
     let changed = std::sync::atomic::AtomicBool::new(false);
+    let validating = GenEvent::Stage {
+        stage: GenStage::Validating,
+    };
     let result = app
         .read_course_calendar(
             "DEMO101",
             "gen-1",
             ReadCalendarOptions::default(),
-            |event| match event {
-                GenEvent::Stage {
-                    stage: GenStage::Validating,
-                } => {
+            |event| {
+                if event == validating {
                     change(&app);
                     changed.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
-                GenEvent::Notice {
-                    code: GenNoticeCode::MaterialSharingReminder,
-                } => reminded.store(true, std::sync::atomic::Ordering::Relaxed),
-                _ => {}
             },
         )
         .await;
@@ -992,7 +1037,6 @@ async fn changed_before_the_last_step(
     );
     (
         result.map(|_| ()).map_err(|err| err.kind),
-        reminded.into_inner(),
         store.generation("gen-1").unwrap().map(|run| run.status),
         store.ai_usage_between(from, to).unwrap().len(),
         store.calendar_proposals(&course_id("101")).unwrap().len(),
@@ -1002,18 +1046,13 @@ async fn changed_before_the_last_step(
 /// A source unticked after the model's answer came, but before its proposal is stored: the
 /// reading ends as stopped and leaves no proposal that quotes the source, also when the change
 /// came from another process (which can't stop this one's reading). The text did go out, so the
-/// usage row and the sharing reminder stay. Ticking a source at that moment changes nothing.
+/// usage row stays. Ticking a source at that moment changes nothing.
 #[tokio::test]
 async fn a_source_unticked_before_the_last_step_gives_no_proposal() {
     let outline = format!("{SOURCE}/file/outline");
     let schedule = format!("{SOURCE}/file/schedule");
-    let stopped = (
-        Err(AppErrorKind::Cancelled),
-        true,
-        Some(GenerationStatus::Cancelled),
-        1,
-        0,
-    );
+    let status = Some(GenerationStatus::Cancelled);
+    let stopped = (Err(AppErrorKind::Cancelled), status, 1, 0);
     let ended = changed_before_the_last_step(|app| {
         app.set_calendar_sources("DEMO101", vec![], vec![outline.clone()])
             .unwrap();
@@ -1044,10 +1083,10 @@ async fn a_source_unticked_before_the_last_step_gives_no_proposal() {
             )
             .unwrap();
     });
-    let kept = (Ok(()), true, Some(GenerationStatus::Accepted), 1, 1);
+    let kept = (Ok(()), Some(GenerationStatus::Accepted), 1, 1);
     assert_eq!(ended.await, kept);
 
-    // The course deleted by another process: nothing is kept, not even that it reminded.
+    // The course deleted by another process: nothing is kept.
     let ended = changed_before_the_last_step(|app| {
         let store = Store::open(&app.db_path()).unwrap();
         let (id, now) = (course_id("101"), Utc::now());
@@ -1055,15 +1094,51 @@ async fn a_source_unticked_before_the_last_step_gives_no_proposal() {
         store.remove_course(&id, other, true, false, now).unwrap();
         store.purge_course(&id, now, false).unwrap();
     });
-    let nothing = (Err(AppErrorKind::Cancelled), false, None, 1, 0);
+    let nothing = (Err(AppErrorKind::Cancelled), None, 1, 0);
     assert_eq!(ended.await, nothing);
 }
 
 /// What another process may store while this one reads (it can't stop this one's readings).
 type Elsewhere = fn(&Store);
 
-/// What closes DEMO101 to the model.
-const CLOSES_THE_COURSE: [(&str, Elsewhere); 5] = [
+/// Another process changes DEMO101's answer to question (b).
+fn answered(store: &Store, answer: MaterialSharing) {
+    store
+        .set_course_material_sharing(&course_id("101"), answer)
+        .unwrap()
+}
+
+/// Every answer but "allowed": what it says when a cloud model would read the course.
+const HELD: [(MaterialSharing, BlockReason); 3] = [
+    (
+        MaterialSharing::Unanswered,
+        BlockReason::MaterialSharingUnanswered,
+    ),
+    (
+        MaterialSharing::NotSure,
+        BlockReason::MaterialSharingNotSure,
+    ),
+    (
+        MaterialSharing::NotAllowed,
+        BlockReason::MaterialSharingNotAllowed,
+    ),
+];
+
+/// The same changes made by another process; they close DEMO101 to a cloud model only.
+const LEAVES_ALLOWED: [(&str, Elsewhere); 3] = [
+    ("unanswered", |store| {
+        answered(store, MaterialSharing::Unanswered)
+    }),
+    ("not sure", |store| {
+        answered(store, MaterialSharing::NotSure)
+    }),
+    ("not allowed", |store| {
+        answered(store, MaterialSharing::NotAllowed)
+    }),
+];
+
+/// What closes DEMO101 to any model.
+const CLOSES_THE_COURSE: [(&str, Elsewhere); 4] = [
     ("prohibited", |store| {
         store
             .set_course_policy(&course_id("101"), AiPolicy::Prohibited, None)
@@ -1083,39 +1158,30 @@ const CLOSES_THE_COURSE: [(&str, Elsewhere); 5] = [
             .remove_course(&course_id("101"), other, true, false, Utc::now())
             .unwrap();
     }),
-    ("sharing not allowed", |store| {
-        store
-            .set_course_material_sharing(&course_id("101"), MaterialSharing::NotAllowed)
-            .unwrap()
-    }),
 ];
 
 /// The gate is asked once more before a proposal is stored, whatever closed the course and
 /// whichever process did.
 #[tokio::test]
 async fn a_course_closed_before_the_last_step_gets_no_proposal() {
-    for (name, close) in CLOSES_THE_COURSE {
+    for (name, close) in CLOSES_THE_COURSE.into_iter().chain(LEAVES_ALLOWED) {
         let ended = changed_before_the_last_step(|app| {
             close(&Store::open(&app.db_path()).unwrap());
         })
         .await;
-        // (The reminder is for a question still open.)
-        let reminded = name != "sharing not allowed";
         let status = Some(GenerationStatus::Cancelled);
-        let stopped = (Err(AppErrorKind::Cancelled), reminded, status, 1, 0);
+        let stopped = (Err(AppErrorKind::Cancelled), status, 1, 0);
         assert_eq!(ended, stopped, "{name}");
     }
 }
 
-/// Closed between the gate and the first request: nothing is sent, so there is nothing to remind
-/// the student of either.
+/// Closed between the gate and the first request: nothing is sent.
 #[tokio::test]
 async fn a_course_closed_before_the_first_request_sends_nothing() {
-    for (name, close) in CLOSES_THE_COURSE {
+    for (name, close) in CLOSES_THE_COURSE.into_iter().chain(LEAVES_ALLOWED) {
         let temp = tempfile::tempdir().unwrap();
         let app = app_with_courses(temp.path());
         let server = with_cloud_model(&app).await;
-        let events = Arc::new(Mutex::new(Vec::new()));
         let result = app
             .read_course_calendar(
                 "DEMO101",
@@ -1125,16 +1191,11 @@ async fn a_course_closed_before_the_first_request_sends_nothing() {
                     if matches!(event, GenEvent::Started { .. }) {
                         close(&Store::open(&app.db_path()).unwrap());
                     }
-                    events.lock().unwrap().push(event);
                 },
             )
             .await;
         assert_eq!(result.unwrap_err().kind, AppErrorKind::Cancelled, "{name}");
         assert!(chats(&server).await.is_empty(), "{name}");
-        let reminded = GenEvent::Notice {
-            code: GenNoticeCode::MaterialSharingReminder,
-        };
-        assert!(!events.lock().unwrap().contains(&reminded), "{name}");
     }
 }
 
@@ -1197,17 +1258,17 @@ async fn a_retry_asks_the_gate_again() {
             store.purge_course(&id, now, false).unwrap();
         }),
     ];
-    for (name, change) in CLOSES_THE_COURSE.into_iter().chain(others) {
+    let closes = CLOSES_THE_COURSE.into_iter().chain(LEAVES_ALLOWED);
+    for (name, change) in closes.chain(others) {
         let ended = changed_before_a_retry(true, change).await;
         assert_eq!(ended, stopped, "{name}");
     }
     // Nothing changed, or an answer that is about the cloud with a model on this computer.
-    let (_, not_allowed) = CLOSES_THE_COURSE[4];
     assert_eq!(changed_before_a_retry(true, |_| {}).await, (Ok(()), 2));
-    assert_eq!(
-        changed_before_a_retry(false, not_allowed).await,
-        (Ok(()), 2)
-    );
+    for (name, answer) in LEAVES_ALLOWED {
+        let ended = changed_before_a_retry(false, answer).await;
+        assert_eq!(ended, (Ok(()), 2), "{name}");
+    }
 }
 
 /// Two sources unticked at the same moment, while a sync holds the database: both stay out.
@@ -1809,11 +1870,11 @@ fn saving_or_accepting_a_calendar_ends_the_copied_mark() {
 }
 
 /// A model that the server on this computer runs in the cloud (Ollama's `remote_host`) never
-/// gets the material text of a course whose sharing answer is not-allowed: the run decides where
+/// gets the material text of a course whose sharing answer isn't "allowed": the run decides where
 /// the model runs from the server's own list, right before it builds the context, and says why
 /// it can't read. The same model run on this computer does read it.
 #[tokio::test]
-async fn a_cloud_model_through_a_local_server_never_gets_a_not_allowed_course() {
+async fn a_cloud_model_through_a_local_server_never_gets_a_course_that_isnt_allowed() {
     let temp = tempfile::tempdir().unwrap();
     let app = app_with_courses(temp.path());
     let cloud = tags(json!([{ "name": "local-model", "remote_host": "https://ollama.com:443" }]));
@@ -1823,20 +1884,20 @@ async fn a_cloud_model_through_a_local_server_never_gets_a_not_allowed_course() 
         .respond_with(answer(&good_extraction()))
         .mount(&server)
         .await;
-    app.set_course_material_sharing("DEMO101", MaterialSharing::NotAllowed)
-        .unwrap();
-    let err = app
-        .read_course_calendar(
-            "DEMO101",
-            "gen-cloud",
-            ReadCalendarOptions::default(),
-            |_| {},
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(err.blocked, Some(BlockReason::MaterialSharingNotAllowed));
-    let requests = server.received_requests().await.unwrap();
-    assert!(requests.iter().all(|r| r.url.path() != "/api/chat"));
+    for (answer, reason) in HELD {
+        app.set_course_material_sharing("DEMO101", answer).unwrap();
+        let err = app
+            .read_course_calendar(
+                "DEMO101",
+                "gen-cloud",
+                ReadCalendarOptions::default(),
+                |_| {},
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.blocked, Some(reason));
+    }
+    assert!(chats(&server).await.is_empty());
 
     server.reset().await;
     Mock::given(method("GET"))
@@ -1876,15 +1937,13 @@ async fn a_model_the_local_server_cant_vouch_for_counts_as_the_cloud() {
             .respond_with(answer(&good_extraction()))
             .mount(&server)
             .await;
-        app.set_course_material_sharing("DEMO101", MaterialSharing::NotAllowed)
-            .unwrap();
+        // Nobody has answered for the course yet.
         let err = app
             .read_course_calendar("DEMO101", "gen-1", ReadCalendarOptions::default(), |_| {})
             .await
             .unwrap_err();
-        assert_eq!(err.blocked, Some(BlockReason::MaterialSharingNotAllowed));
-        let requests = server.received_requests().await.unwrap();
-        assert!(requests.iter().all(|r| r.url.path() != "/api/chat"));
+        assert_eq!(err.blocked, Some(BlockReason::MaterialSharingUnanswered));
+        assert!(chats(&server).await.is_empty());
     }
 }
 
@@ -2056,65 +2115,6 @@ async fn a_list_that_arrives_after_its_provider_went_isn_t_kept() {
     );
 }
 
-/// The one reminder for a course whose sharing answer is open follows the first reading that
-/// sent its materials to the cloud, also one that failed or whose answer had no checkable
-/// dates: a later reading doesn't remind again.
-#[tokio::test]
-async fn a_cloud_reading_that_fails_after_sending_still_reminds() {
-    let unsupported = json!({
-        "stated_term": {"text": null, "quote": null, "source": null},
-        "claims": [claim("first_class", day(-6), "Classes begin whenever you like.", "c1")],
-        "weeks": [],
-        "not_found": []
-    });
-    let rejected = ResponseTemplate::new(401).set_body_json(json!({"error": "unauthorized"}));
-    for failure in [rejected, answer(&unsupported)] {
-        let temp = tempfile::tempdir().unwrap();
-        let app = app_with_courses(temp.path());
-        let cloud =
-            || tags(json!([{ "name": "local-model", "remote_host": "https://ollama.com:443" }]));
-        let server = with_local_model_listing(&app, cloud()).await;
-        let backend = BackendRef::Provider {
-            provider_id: "ollama".into(),
-        };
-        acknowledge_cloud_note(&app, &backend).await;
-        app.acknowledge_unpriced_model(&backend, "local-model")
-            .unwrap();
-        Mock::given(method("POST"))
-            .and(path("/api/chat"))
-            .respond_with(failure)
-            .mount(&server)
-            .await;
-        let (events, on_event) = collect();
-        app.read_course_calendar("DEMO101", "gen-1", ReadCalendarOptions::default(), on_event)
-            .await
-            .unwrap_err();
-        assert!(events.lock().unwrap().iter().any(|e| matches!(
-            e,
-            GenEvent::Notice {
-                code: GenNoticeCode::MaterialSharingReminder
-            }
-        )));
-
-        server.reset().await;
-        Mock::given(method("GET"))
-            .and(path("/api/tags"))
-            .respond_with(cloud())
-            .mount(&server)
-            .await;
-        Mock::given(method("POST"))
-            .and(path("/api/chat"))
-            .respond_with(answer(&good_extraction()))
-            .mount(&server)
-            .await;
-        let proposal = app
-            .read_course_calendar("DEMO101", "gen-2", ReadCalendarOptions::default(), |_| {})
-            .await
-            .unwrap();
-        assert!(!proposal.sharing_reminder, "reminded once already");
-    }
-}
-
 /// Usage lines older than 13 months go when a run is recorded and at each sync, and so do
 /// proposals dismissed more than 30 days ago, with the runs that wrote them.
 #[tokio::test]
@@ -2248,30 +2248,21 @@ async fn removing_all_ai_data_stops_a_reading_and_keeps_nothing_of_it() {
     assert_eq!(kept(&app, "gen-there"), (0, false, 0));
 }
 
-/// A cloud reading that sent a course's materials still gives the reminder when its provider
-/// is removed while it waits: the answer isn't kept, but the reminder isn't the provider's.
+/// A reading whose provider is removed while it waits keeps nothing of the answer.
 #[tokio::test]
-async fn a_reading_whose_provider_went_still_reminds() {
+async fn a_reading_whose_provider_went_keeps_nothing() {
     let temp = tempfile::tempdir().unwrap();
     let app = app_with_courses(temp.path());
-    let cloud = tags(json!([{ "name": "local-model", "remote_host": "https://ollama.com:443" }]));
-    let server = with_local_model_listing(&app, cloud).await;
-    let backend = BackendRef::Provider {
-        provider_id: "ollama".into(),
-    };
-    acknowledge_cloud_note(&app, &backend).await;
-    app.acknowledge_unpriced_model(&backend, "local-model")
-        .unwrap();
+    let server = with_cloud_model(&app).await;
     Mock::given(method("POST"))
         .and(path("/api/chat"))
         .respond_with(answer(&good_extraction()).set_delay(Duration::from_millis(1500)))
         .mount(&server)
         .await;
-    let (events, on_event) = collect();
     let reading = {
         let app = app.clone();
         tokio::spawn(async move {
-            app.read_course_calendar("DEMO101", "gen-1", ReadCalendarOptions::default(), on_event)
+            app.read_course_calendar("DEMO101", "gen-1", ReadCalendarOptions::default(), |_| {})
                 .await
         })
     };
@@ -2280,53 +2271,7 @@ async fn a_reading_whose_provider_went_still_reminds() {
     let err = reading.await.unwrap().unwrap_err();
     assert_eq!(err.kind, AppErrorKind::Cancelled);
     assert!(err.message.contains("wasn't kept"), "{}", err.message);
-    assert!(events.lock().unwrap().iter().any(|e| matches!(
-        e,
-        GenEvent::Notice {
-            code: GenNoticeCode::MaterialSharingReminder
-        }
-    )));
     assert!(app.course_calendar("DEMO101").unwrap().proposals.is_empty());
-}
-
-/// The reminder follows the answer as it is when the reading ends: a student who answers
-/// "allowed" while the model reads isn't asked to answer again.
-#[tokio::test]
-async fn an_answer_given_during_a_reading_isn_t_asked_for_again() {
-    let temp = tempfile::tempdir().unwrap();
-    let app = app_with_courses(temp.path());
-    let cloud = tags(json!([{ "name": "local-model", "remote_host": "https://ollama.com:443" }]));
-    let server = with_local_model_listing(&app, cloud).await;
-    let backend = BackendRef::Provider {
-        provider_id: "ollama".into(),
-    };
-    acknowledge_cloud_note(&app, &backend).await;
-    app.acknowledge_unpriced_model(&backend, "local-model")
-        .unwrap();
-    Mock::given(method("POST"))
-        .and(path("/api/chat"))
-        .respond_with(answer(&good_extraction()).set_delay(Duration::from_millis(1500)))
-        .mount(&server)
-        .await;
-    let (events, on_event) = collect();
-    let reading = {
-        let app = app.clone();
-        tokio::spawn(async move {
-            app.read_course_calendar("DEMO101", "gen-1", ReadCalendarOptions::default(), on_event)
-                .await
-        })
-    };
-    wait_for_request(&server).await;
-    app.set_course_material_sharing("DEMO101", MaterialSharing::Allowed)
-        .unwrap();
-    let proposal = reading.await.unwrap().unwrap();
-    assert!(!proposal.sharing_reminder);
-    assert!(!events.lock().unwrap().iter().any(|e| matches!(
-        e,
-        GenEvent::Notice {
-            code: GenNoticeCode::MaterialSharingReminder
-        }
-    )));
 }
 
 /// The same data folder opened again (its courses are there already).
@@ -2389,7 +2334,8 @@ async fn a_cloud_model_through_a_local_server_is_labelled_and_billed_as_the_clou
 
 const OLLAMA_CLOUD: &str = "https://ollama.com:443";
 
-/// The Ollama mock lists its model as one it runs in the cloud; its notes are accepted.
+/// The Ollama mock lists its model as one it runs in the cloud; its notes are accepted, and
+/// DEMO101's materials may be shared.
 async fn with_cloud_model(app: &App) -> MockServer {
     let cloud = tags(json!([{ "name": "local-model", "remote_host": OLLAMA_CLOUD }]));
     let server = with_local_model_listing(app, cloud).await;
@@ -2399,6 +2345,10 @@ async fn with_cloud_model(app: &App) -> MockServer {
     acknowledge_cloud_note(app, &backend).await;
     app.acknowledge_unpriced_model(&backend, "local-model")
         .unwrap();
+    app.set_course_material_sharing("DEMO101", MaterialSharing::Allowed)
+        .unwrap();
+    // The estimate and the view know where the model runs from this list.
+    app.list_models(&backend).await.unwrap();
     server
 }
 
@@ -2633,9 +2583,9 @@ async fn no_syllabus_course_still_resolves() {
 }
 
 /// CAL-44 `calendar_gate_matrix` (the facade, which every app and the CLI call): a prohibited,
-/// turned-off or hidden course is never read, by a model on this computer either (D17); a course
-/// answered "not allowed" not by one in the cloud; "unanswered" and "not sure" go ahead with the
-/// one reminder. Every other way to the same answer agrees: the batch, the estimate and the view.
+/// turned-off or hidden course is never read, by a model on this computer either (D17); a model
+/// in the cloud reads only a course answered "allowed", and each other answer says why (D37).
+/// Every other way to the same answer agrees: the batch, the estimate and the view.
 #[tokio::test]
 async fn calendar_gate_matrix() {
     for cloud in [false, true] {
@@ -2652,31 +2602,19 @@ async fn calendar_gate_matrix() {
                 .respond_with(answer(&good_extraction()))
                 .mount(&server)
                 .await;
-            let not_allowed = cloud && sharing == MaterialSharing::NotAllowed;
+            let held = HELD.iter().find(|(answer, _)| *answer == sharing);
             for (course, expected) in [
                 ("DEMO303", Some(BlockReason::CourseHidden)),
                 ("DEMO404", Some(BlockReason::CoursePolicyProhibited)),
                 ("DEMO505", Some(BlockReason::CourseAiTurnedOff)),
-                (
-                    "DEMO101",
-                    not_allowed.then_some(BlockReason::MaterialSharingNotAllowed),
-                ),
+                ("DEMO202", Some(BlockReason::NoReadableMaterials)),
+                ("DEMO101", held.filter(|_| cloud).map(|(_, reason)| *reason)),
             ] {
                 let case = format!("{course} {sharing:?} cloud: {cloud}");
                 app.set_course_material_sharing(course, sharing).unwrap();
-                let (events, on_event) = collect();
                 let result = app
-                    .read_course_calendar(course, course, ReadCalendarOptions::default(), on_event)
+                    .read_course_calendar(course, course, ReadCalendarOptions::default(), |_| {})
                     .await;
-                let reminded = events.lock().unwrap().iter().any(|e| {
-                    matches!(
-                        e,
-                        GenEvent::Notice {
-                            code: GenNoticeCode::MaterialSharingReminder
-                        }
-                    )
-                });
-                // The estimate and the view know where the model runs from the run's list.
                 let estimate = app
                     .estimate_generation(&EstimateRequest::CourseCalendar {
                         courses: vec![course.into()],
@@ -2689,14 +2627,9 @@ async fn calendar_gate_matrix() {
                     "{case}"
                 );
                 let Some(expected) = expected else {
-                    let proposal = result.unwrap_or_else(|err| panic!("{case}: {err:?}"));
-                    let open = matches!(
-                        sharing,
-                        MaterialSharing::Unanswered | MaterialSharing::NotSure
-                    );
-                    assert_eq!(proposal.sharing_reminder, cloud && open, "{case}");
-                    assert_eq!(reminded, cloud && open, "{case}");
+                    result.unwrap_or_else(|err| panic!("{case}: {err:?}"));
                     assert_eq!(chats(&server).await.len(), 1, "{case}");
+                    assert_eq!((estimate.courses, estimate.held), (1, vec![]), "{case}");
                     continue;
                 };
                 let err = result.unwrap_err();
@@ -2705,8 +2638,7 @@ async fn calendar_gate_matrix() {
                     (AppErrorKind::Blocked, Some(expected)),
                     "{case}"
                 );
-                assert!(!reminded, "{case}: nothing was sent");
-                assert_eq!(estimate.input_tokens, 0, "{case}");
+                assert_eq!((estimate.courses, estimate.input_tokens), (0, 0), "{case}");
                 let outcomes = app
                     .read_course_calendars(
                         vec![course.into()],
@@ -2723,6 +2655,288 @@ async fn calendar_gate_matrix() {
             }
         }
     }
+}
+
+/// With several things in the way, the student hears first what they can do next: the course's
+/// own state and its materials, then the model, then the question about the course, then the
+/// model's note and price. The view, the estimate and a reading say the same, and only once
+/// nothing is left is anything sent.
+#[tokio::test]
+async fn the_reasons_come_in_the_order_they_can_be_settled() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/tags"))
+        .respond_with(tags(
+            json!([{ "name": "local-model", "remote_host": OLLAMA_CLOUD }]),
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(answer(&good_extraction()))
+        .mount(&server)
+        .await;
+    let backend = BackendRef::Provider {
+        provider_id: "ollama".into(),
+    };
+    app.set_course_hidden("DEMO101", true).unwrap();
+    app.set_course_policy("DEMO101", AiPolicy::Prohibited, None)
+        .unwrap();
+    app.set_course_ai_access("DEMO101", false).unwrap();
+    let choices = |json: &str| {
+        rusqlite::Connection::open(app.db_path())
+            .unwrap()
+            .execute(
+                "UPDATE courses SET calendar_sources = ?2 WHERE id = ?1",
+                [&course_id("101"), json],
+            )
+            .unwrap()
+    };
+    choices(r#"{"outline": "no"}"#);
+    let says = async |expected: Option<BlockReason>| {
+        assert_eq!(app.course_calendar("DEMO101").unwrap().blocked, expected);
+        assert_eq!(estimated(&app, &["DEMO101"]).would_block, expected);
+        let read = app
+            .read_course_calendar("DEMO101", "gen-1", ReadCalendarOptions::default(), |_| {})
+            .await;
+        assert_eq!(read.err().and_then(|err| err.blocked), expected);
+        let sent = usize::from(expected.is_none());
+        assert_eq!(chats(&server).await.len(), sent, "{expected:?}");
+    };
+
+    says(Some(BlockReason::CourseHidden)).await;
+    app.set_course_hidden("DEMO101", false).unwrap();
+    says(Some(BlockReason::CoursePolicyProhibited)).await;
+    app.set_course_policy("DEMO101", AiPolicy::Unknown, None)
+        .unwrap();
+    says(Some(BlockReason::CourseAiTurnedOff)).await;
+    app.set_course_ai_access("DEMO101", true).unwrap();
+    says(Some(BlockReason::SourceChoicesUnreadable)).await;
+    choices(&format!(
+        r#"{{"{SOURCE}/file/outline": false, "{SOURCE}/syllabus/101": false}}"#
+    ));
+    says(Some(BlockReason::NoReadableMaterials)).await;
+    choices("{}");
+    // Whether the question matters depends on where the model runs.
+    says(Some(BlockReason::NoModelChosen)).await;
+    with_ollama_at(&app, &server.uri());
+    app.list_models(&backend).await.unwrap();
+    for (answer, reason) in HELD {
+        app.set_course_material_sharing("DEMO101", answer).unwrap();
+        says(Some(reason)).await;
+    }
+    app.set_course_material_sharing("DEMO101", MaterialSharing::Allowed)
+        .unwrap();
+    says(Some(BlockReason::DisclosureNotAcknowledged)).await;
+    acknowledge_cloud_note(&app, &backend).await;
+    says(Some(BlockReason::PriceUnknownNotAcknowledged)).await;
+    app.acknowledge_unpriced_model(&backend, "local-model")
+        .unwrap();
+    says(None).await;
+}
+
+fn estimated(app: &App, courses: &[&str]) -> CostEstimate {
+    app.estimate_generation(&EstimateRequest::CourseCalendar {
+        courses: courses.iter().map(|course| course.to_string()).collect(),
+    })
+    .unwrap()
+}
+
+fn held(course: &str, reason: BlockReason) -> HeldCourse {
+    HeldCourse {
+        course_id: course_id(course),
+        reason,
+    }
+}
+
+/// A batch with a cloud model reads the courses answered "allowed" and goes on past the others,
+/// each with its reason. The estimate before it counts the same courses, names the others, and
+/// says how many only wait for an answer.
+#[tokio::test]
+async fn a_batch_goes_on_past_courses_that_wait_for_an_answer() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let store = Store::open(&app.db_path()).unwrap();
+    for external in ["202", "303", "404"] {
+        let syllabus = format!(
+            "{} {} Canary{external}. {}",
+            first_class_words(),
+            last_class_words(),
+            "Office hours are posted on the course page every week. ".repeat(4)
+        );
+        let id = format!("syllabus/{external}");
+        add_material(
+            &store,
+            external,
+            &id,
+            MaterialKind::Syllabus,
+            "Syllabus",
+            &syllabus,
+        );
+    }
+    app.set_course_hidden("DEMO303", false).unwrap();
+    app.set_course_policy("DEMO404", AiPolicy::Unknown, None)
+        .unwrap();
+    let courses = ["DEMO505", "DEMO303", "DEMO202", "DEMO404", "DEMO101"];
+    // Without a model only what no model could read is known.
+    let before = estimated(&app, &courses);
+    assert_eq!(before.would_block, Some(BlockReason::NoModelChosen));
+    assert_eq!((before.courses, before.awaiting_answer), (0, 0));
+    let off = held("505", BlockReason::CourseAiTurnedOff);
+    assert_eq!(before.held, std::slice::from_ref(&off));
+    assert_eq!(
+        estimated(&app, &["DEMO505"]).would_block,
+        Some(BlockReason::CourseAiTurnedOff)
+    );
+
+    let server = with_cloud_model(&app).await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(answer(&good_extraction()))
+        .mount(&server)
+        .await;
+    app.set_course_material_sharing("DEMO303", MaterialSharing::NotSure)
+        .unwrap();
+    app.set_course_material_sharing("DEMO202", MaterialSharing::Allowed)
+        .unwrap();
+    app.set_course_material_sharing("DEMO101", MaterialSharing::NotAllowed)
+        .unwrap();
+    let estimate = estimated(&app, &courses);
+    let left_out = vec![
+        off.clone(),
+        held("303", BlockReason::MaterialSharingNotSure),
+        held("404", BlockReason::MaterialSharingUnanswered),
+        held("101", BlockReason::MaterialSharingNotAllowed),
+    ];
+    assert_eq!(estimate.held, left_out);
+    assert_eq!(
+        (
+            estimate.would_block,
+            estimate.courses,
+            estimate.awaiting_answer
+        ),
+        (None, 1, 2)
+    );
+    let alone = estimated(&app, &["DEMO202"]);
+    assert!(alone.input_tokens > 0 && alone.held.is_empty());
+    assert_eq!(
+        (estimate.input_tokens, estimate.max_output_tokens),
+        (alone.input_tokens, alone.max_output_tokens)
+    );
+
+    let outcomes = app
+        .read_course_calendars(
+            courses.map(String::from).to_vec(),
+            "batch",
+            ReadCalendarOptions::default(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+    let blocked: Vec<HeldCourse> = outcomes
+        .iter()
+        .filter_map(|o| {
+            Some(HeldCourse {
+                course_id: o.course_id.clone(),
+                reason: o.blocked?,
+            })
+        })
+        .collect();
+    assert_eq!(blocked, left_out);
+    assert_eq!(outcomes.len(), 5);
+    assert_eq!(outcomes[2].course_id, course_id("202"));
+    assert!(outcomes[2].proposal_id.is_some(), "{outcomes:?}");
+    let sent = chats(&server).await;
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].contains("Canary202"));
+
+    // None left to read: what stops the batch is the question that can still be answered.
+    for (others, reason) in [
+        (
+            vec!["DEMO505", "DEMO101", "DEMO404"],
+            BlockReason::MaterialSharingUnanswered,
+        ),
+        (vec!["DEMO505", "DEMO101"], BlockReason::CourseAiTurnedOff),
+    ] {
+        let estimate = estimated(&app, &others);
+        assert_eq!(estimate.would_block, Some(reason), "{others:?}");
+        assert_eq!((estimate.courses, estimate.input_tokens), (0, 0));
+        assert_eq!(estimate.held.len(), others.len());
+    }
+}
+
+/// What would be sent is shown before the student answers, so that they can decide by looking
+/// at it: the same list whatever the answer, with every material a reading sends once it is
+/// "allowed". Looking sends nothing.
+#[tokio::test]
+async fn what_would_be_sent_is_listed_before_the_answer() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    // One that gives only its dated passage is listed too.
+    add_material(
+        &Store::open(&app.db_path()).unwrap(),
+        "101",
+        "file/lecture",
+        MaterialKind::File,
+        "Lecture 4",
+        &format!("Midterm review: {}.", spoken(day(20))),
+    );
+    let server = with_cloud_model(&app).await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(answer(&good_extraction()))
+        .mount(&server)
+        .await;
+    let listed = app.course_calendar("DEMO101").unwrap().candidates;
+    let would_send: Vec<(String, String)> = listed
+        .iter()
+        .filter(|c| c.included)
+        .map(|c| (c.material_id.clone(), c.title.clone()))
+        .collect();
+    assert_eq!(would_send.len(), 3, "{listed:?}");
+    for (answer, reason) in HELD {
+        app.set_course_material_sharing("DEMO101", answer).unwrap();
+        let view = app.course_calendar("DEMO101").unwrap();
+        assert_eq!(view.blocked, Some(reason));
+        assert_eq!(view.candidates, listed, "{answer:?}");
+        assert_eq!(app.calendar_candidates("DEMO101").unwrap(), listed);
+        // The student can still take a material out before answering.
+        let lecture = format!("{SOURCE}/file/lecture");
+        let fewer = app
+            .set_calendar_sources("DEMO101", vec![], vec![lecture.clone()])
+            .unwrap();
+        assert_eq!(fewer.iter().filter(|c| c.included).count(), 2);
+        app.set_calendar_sources("DEMO101", vec![lecture], vec![])
+            .unwrap();
+    }
+    assert!(chats(&server).await.is_empty());
+
+    app.set_course_material_sharing("DEMO101", MaterialSharing::Allowed)
+        .unwrap();
+    let proposal = app
+        .read_course_calendar("DEMO101", "gen-1", ReadCalendarOptions::default(), |_| {})
+        .await
+        .unwrap();
+    let sent = chats(&server).await.remove(0);
+    for (_, title) in &would_send {
+        assert!(sent.contains(title), "{title}");
+    }
+    let row = Store::open(&app.db_path())
+        .unwrap()
+        .calendar_row(proposal.id)
+        .unwrap()
+        .unwrap();
+    let mut sent: Vec<&str> = row
+        .manifest
+        .iter()
+        .map(|m| m.material_id.as_str())
+        .collect();
+    let mut shown: Vec<&str> = would_send.iter().map(|(id, _)| id.as_str()).collect();
+    sent.sort_unstable();
+    shown.sort_unstable();
+    assert_eq!(sent, shown);
 }
 
 /// CAL-48 `scan_works_on_prohibited_course`: the scan is local, not AI, so it proposes dates for a

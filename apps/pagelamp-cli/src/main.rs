@@ -330,21 +330,25 @@ enum CourseCommand {
         /// on: your AI app may read the material text; off: titles and dates only.
         access: OnOff,
     },
-    /// May this course's materials be shared with an AI service? (Only not-allowed keeps
-    /// material text from cloud models PageLamp runs; your own AI app is unaffected.)
+    /// May this course's materials be shared with an AI service? PageLamp sends their text to a
+    /// cloud model only after you answer allowed; your own AI app is unaffected. Without an
+    /// answer: shows what you answered and what each answer does.
     Sharing {
         /// The course's code, name or id.
         course: String,
         /// Your answer, e.g. from the syllabus.
-        answer: SharingArg,
+        answer: Option<SharingArg>,
     },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
 enum SharingArg {
+    /// PageLamp may send the material text to the cloud model you chose, when you ask it to.
     Allowed,
+    /// Held back like not-allowed, until you know and answer allowed.
     #[value(alias = "not_sure")]
     NotSure,
+    /// No material text goes to a cloud model PageLamp runs.
     #[value(alias = "not_allowed")]
     NotAllowed,
 }
@@ -767,9 +771,13 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     app.set_course_ai_access(&course, matches!(access, OnOff::On))?
                 }
                 CourseCommand::Sharing { course, answer } => {
-                    app.set_course_material_sharing(&course, answer.into())?;
-                    if matches!(answer, SharingArg::NotAllowed) && !json {
-                        eprintln!("{}", text::sharing_not_allowed_note());
+                    let Some(answer) = answer.map(MaterialSharing::from) else {
+                        return course::sharing(&app, &course, json);
+                    };
+                    app.set_course_material_sharing(&course, answer)?;
+                    if !json {
+                        let meaning = text::sharing_meaning(answer);
+                        eprintln!("{meaning} {}", text::SHARING_SCOPE);
                     }
                 }
             }

@@ -205,6 +205,8 @@ async fn the_estimate_counts_tokens_and_the_weekly_cap_stops_runs() {
         course: "DEMO101".into(),
         week: Some(3),
     };
+    app.set_course_material_sharing("DEMO101", MaterialSharing::Allowed)
+        .unwrap();
     let first = app.estimate_generation(&request).unwrap();
     assert_eq!(
         first.would_block,
@@ -218,13 +220,27 @@ async fn the_estimate_counts_tokens_and_the_weekly_cap_stops_runs() {
         .unwrap();
     assert_eq!(app.estimate_generation(&request).unwrap().would_block, None);
     // Question (b): Codex runs in OpenAI's cloud.
-    app.set_course_material_sharing("DEMO101", MaterialSharing::NotAllowed)
-        .unwrap();
-    assert_eq!(
-        app.estimate_generation(&request).unwrap().would_block,
-        Some(BlockReason::MaterialSharingNotAllowed)
-    );
-    app.set_course_material_sharing("DEMO101", MaterialSharing::NotSure)
+    for (answer, reason) in [
+        (
+            MaterialSharing::Unanswered,
+            BlockReason::MaterialSharingUnanswered,
+        ),
+        (
+            MaterialSharing::NotSure,
+            BlockReason::MaterialSharingNotSure,
+        ),
+        (
+            MaterialSharing::NotAllowed,
+            BlockReason::MaterialSharingNotAllowed,
+        ),
+    ] {
+        app.set_course_material_sharing("DEMO101", answer).unwrap();
+        assert_eq!(
+            app.estimate_generation(&request).unwrap().would_block,
+            Some(reason)
+        );
+    }
+    app.set_course_material_sharing("DEMO101", MaterialSharing::Allowed)
         .unwrap();
 
     // The weekly cap (default 40) counts Codex runs since Monday.

@@ -92,8 +92,6 @@ pub struct CalendarChecks {
     pub passing: bool,
     /// V8 found disagreement: once accepted, the calendar counts weeks at Medium.
     pub disagrees_with_notes: bool,
-    /// Show the one-time question (b) reminder with this proposal (D37 option 2).
-    pub sharing_reminder: bool,
     /// Today's week and phase once accepted, and what accepting changes, as computed when the
     /// proposal was made.
     pub resulting_week_today: Option<u32>,
@@ -702,7 +700,6 @@ mod tests {
             dates: Vec::new(),
             checks: CalendarChecks {
                 passing: true,
-                sharing_reminder: origin == CalendarOrigin::Ai,
                 ..CalendarChecks::default()
             },
             manifest: vec![ManifestEntry {
@@ -842,7 +839,6 @@ mod tests {
         let ai = store.calendar_row(ai).unwrap().unwrap();
         assert_eq!(ai.state, CalendarState::Proposed);
         assert_eq!(ai.provenance.unwrap().model, "gpt-6-luna");
-        assert!(ai.checks.sharing_reminder);
         assert_eq!(ai.manifest[0].chunk_ords, [0, 1]);
         assert!(store.accepted_calendar(COURSE).unwrap().is_none());
     }
@@ -1157,6 +1153,41 @@ mod tests {
         assert_eq!(
             store.calendar_staleness(&user).unwrap(),
             Staleness::default()
+        );
+    }
+
+    /// The question (b) reminder of earlier builds: what they stored about it is ignored.
+    #[test]
+    fn a_proposal_stored_with_the_old_sharing_reminder_reads_back() {
+        let store = demo_store();
+        let row = proposal(CalendarOrigin::Ai, "2026-09-08", "print-1");
+        let id = store
+            .insert_calendar_proposal(&row, at("2026-09-21"))
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE course_calendars
+                 SET checks_json = json_set(checks_json, '$.sharing_reminder', json('true'))",
+                [],
+            )
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT INTO reminders_shown (id, shown_at) VALUES (?1, ?2)",
+                params![
+                    format!("material_sharing:{COURSE}"),
+                    ts_text(at("2026-09-21"))
+                ],
+            )
+            .unwrap();
+        let stored = store.calendar_row(id).unwrap().unwrap();
+        assert_eq!(stored.checks, row.checks);
+        assert_eq!(
+            store.get_course(COURSE).unwrap().unwrap().material_sharing,
+            crate::ai::MaterialSharing::Unanswered,
+            "a reminder shown is no answer"
         );
     }
 
