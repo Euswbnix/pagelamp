@@ -4,8 +4,9 @@ import type { PageLampApi } from "@/api/client";
 import { ApiError } from "@/api/errors";
 import { createMockApi } from "@/api/mock";
 import { addDays } from "@/api/mock/calendar";
-import type { CourseDatesInput } from "@/api/types";
+import type { CourseDatesInput, TermResolution } from "@/api/types";
 import i18n from "@/i18n";
+import { keepLegacyDates } from "@/test/legacyDates";
 import { openCourse } from "../testing";
 
 // The dates form v2 (behind DATES_V2_UI, which is on in tests). Courses of the uoft-fall and
@@ -155,6 +156,219 @@ const others = () => screen.findByRole("group", { name: "Also use these dates in
 const otherCourse = async (name: RegExp) => within(await others()).getByRole("checkbox", { name });
 const saveButton = () => screen.getByRole("button", { name: "Save dates" });
 
+/** The term of `courseId` as another resolver would say it, until dates are saved there. */
+function resolvedAs(api: PageLampApi, courseId: string, patch: Partial<TermResolution>) {
+  const overview = api.courseOverview;
+  vi.spyOn(api, "courseOverview").mockImplementation(async (id) => {
+    const real = await overview(id);
+    if (id !== courseId || real.timeline.term.own_calendar) return real;
+    const term = { ...real.timeline.term, ...patch };
+    return { ...real, timeline: { ...real.timeline, term } };
+  });
+}
+
+/** What the school's calendar gives a fall course: both days, a reading week and the exams. */
+const SCHOOL: Partial<TermResolution> = {
+  anchor: "institution_calendar",
+  week_one_monday: "2026-09-07",
+  teaching: [{ first_class: "2026-09-08", last_class: "2026-12-08", first_week_number: 1 }],
+  breaks: [
+    {
+      kind: "reading_week",
+      span: { start: "2026-10-26", end: "2026-10-30" },
+      numbered: false,
+      label: "Reading week",
+    },
+  ],
+  exams_end: "2026-12-22",
+};
+
+const FILLED_IN = "Filled in with the dates PageLamp is using now.";
+const ONLY_DATES =
+  "Other courses of this term. Only the first and last day of classes you saved go along, not breaks or an end of exams. Untick any you want to leave as they are.";
+const WHOLE_CALENDAR =
+  "Other courses of this term. The breaks, the week numbers and the end of exams go along. Untick any you want to leave as they are.";
+
+describe("course dates form v2 — the student's own dates are in the fields", () => {
+  const fields = (form: HTMLElement) => ({
+    first: within(form).getByLabelText("First day of classes"),
+    last: within(form).getByLabelText("Last day of classes (optional)"),
+    exams: within(form).getByLabelText("End of exams (optional)"),
+  });
+
+  it("shows a last day saved alone before the school's, and keeps it on Save", async () => {
+    const api = fallTerm();
+    await api.setCourseTerm(FITTED, null, "2026-12-04");
+    resolvedAs(api, FITTED, SCHOOL);
+    const { user, form } = await openOver(api, FITTED);
+    const { first, last, exams } = fields(form);
+    expect(first).toHaveValue("2026-09-08");
+    expect(last).toHaveValue("2026-12-04");
+    expect(exams).toHaveValue("2026-12-22");
+    expect(within(form).getByRole("group", { name: "Break 1" })).toBeInTheDocument();
+    // The first day, the break and the exams are PageLamp's.
+    expect(within(form).getByText(FILLED_IN)).toBeInTheDocument();
+    const setDates = vi.spyOn(api, "setCourseDates");
+    await user.click(within(form).getByRole("button", { name: "Remove break 1" }));
+    await user.click(saveButton());
+    await screen.findByText("Saved, and used in 1 other course");
+    expect(setDates).toHaveBeenCalledWith(
+      FITTED,
+      expect.objectContaining({ last_class: "2026-12-04" }),
+    );
+    expect((await termOf(api, UNLABELLED)).teaching[0]?.last_class).toBe("2026-12-04");
+  });
+
+  it("shows a last day saved alone where PageLamp has no dates", async () => {
+    const api = fallTerm();
+    await api.setCourseTerm(UNLABELLED, null, "2026-12-04");
+    resolvedAs(api, UNLABELLED, { anchor: "none", week_one_monday: null, teaching: [] });
+    const { user, form } = await openOver(api, UNLABELLED);
+    const { first, last } = fields(form);
+    expect(first).toHaveValue("");
+    expect(last).toHaveValue("2026-12-04");
+    expect(within(form).queryByText(FILLED_IN)).toBeNull();
+    const setDates = vi.spyOn(api, "setCourseDates");
+    await user.type(first, "2026-09-08");
+    await user.click(saveButton());
+    await screen.findByText(/^Saved, and used in/);
+    expect(setDates).toHaveBeenCalledWith(
+      UNLABELLED,
+      expect.objectContaining({ first_class: "2026-09-08", last_class: "2026-12-04" }),
+    );
+  });
+
+  it("shows a 0.1 last day PageLamp set aside, so an unchanged Save confirms what is shown", async () => {
+    const api = fallTerm();
+    await keepLegacyDates(api, FITTED, { start: "2026-09-08", end: "2026-09-20" });
+    resolvedAs(api, FITTED, SCHOOL);
+    const { user, form } = await openOver(api, FITTED);
+    const { first, last, exams } = fields(form);
+    expect(first).toHaveValue("2026-09-08");
+    expect(last).toHaveValue("2026-09-20");
+    // The school's other dates don't fit that end: they aren't offered as if they did.
+    expect(exams).toHaveValue("");
+    expect(within(form).getByText("No breaks added.")).toBeInTheDocument();
+    await others();
+    await user.click(saveButton());
+    await screen.findByText("Saved, and used in 1 other course");
+    expect(await termOf(api, UNLABELLED)).toMatchObject({
+      student_start: "2026-09-08",
+      student_end: "2026-09-20",
+    });
+  });
+
+  it("confirms no 0.1 dates out of order, which 0.1 didn't check", async () => {
+    const api = fallTerm();
+    await keepLegacyDates(api, FITTED, { start: "2026-12-04", end: "2026-09-08" });
+    resolvedAs(api, FITTED, {});
+    const { user, form } = await openOver(api, FITTED);
+    await others();
+    const calls = [vi.spyOn(api, "confirmCourseDates"), vi.spyOn(api, "applyCourseDatesTo")];
+    await user.click(saveButton());
+    expect(within(form).getByRole("alert")).toHaveTextContent(/^These dates are out of order\./);
+    for (const call of calls) expect(call).not.toHaveBeenCalled();
+  });
+
+  it("puts a last day of a full-year course in the part it ends", async () => {
+    const year: Partial<TermResolution> = {
+      teaching: [
+        { first_class: "2026-09-08", last_class: "2026-12-04", first_week_number: 1 },
+        { first_class: "2027-01-11", last_class: "2027-04-09", first_week_number: 14 },
+      ],
+      breaks: [],
+      exams_end: null,
+    };
+    for (const [end, parts] of [
+      ["2027-04-02", ["2026-12-04", "2027-04-02"]],
+      ["2026-12-01", ["2026-12-01"]],
+    ] as const) {
+      const api = fallTerm();
+      await api.setCourseTerm(FITTED, null, end);
+      resolvedAs(api, FITTED, year);
+      const { form, unmount } = await openOver(api, FITTED);
+      const shown = within(form).getAllByLabelText(/^Last day of classes/);
+      expect(shown.map((input) => (input as HTMLInputElement).value)).toEqual(parts);
+      unmount();
+    }
+  });
+
+  it("says which dates go along: two of them, or a whole calendar once one is saved", async () => {
+    const api = fallTerm();
+    await api.setCourseTerm(FITTED, "2026-09-08", null);
+    resolvedAs(api, FITTED, SCHOOL);
+    const { user, form } = await openOver(api, FITTED);
+    const group = await others();
+    // The fields show the school's break and exams: these aren't what Save gives now.
+    expect(fields(form).exams).toHaveValue("2026-12-22");
+    expect(within(group).getByText(ONLY_DATES)).toBeInTheDocument();
+    expect(within(group).queryByText(WHOLE_CALENDAR)).toBeNull();
+    await user.clear(fields(form).exams);
+    expect(within(group).getByText(WHOLE_CALENDAR)).toBeInTheDocument();
+    expect(within(group).queryByText(ONLY_DATES)).toBeNull();
+    // Saved: a calendar now, which goes along whole without a change too.
+    await user.click(saveButton());
+    await screen.findByText("Saved, and used in 1 other course");
+    expect(within(await others()).getByText(WHOLE_CALENDAR)).toBeInTheDocument();
+  });
+});
+
+describe("course dates form v2 — a calendar PageLamp isn't sure about", () => {
+  const IN_DOUBT =
+    "PageLamp isn't sure about this calendar, so the weeks of the courses it is copied to will be estimates too. Check the dates first.";
+  const COPY_IN_DOUBT =
+    "PageLamp isn't sure about these dates, which were copied from another course. If they're right for this one, save them.";
+  /** DEM205's calendar is in force there, and its syllabus changed since. */
+  const stale = () => createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
+
+  it("says so before copying it, until the dates are saved here", async () => {
+    const api = stale();
+    const { user } = await openOver(api, LEGACY);
+    const group = await others();
+    expect(within(group).getByText(IN_DOUBT)).toBeInTheDocument();
+    // Saved here with a change, the dates are the student's own word: no doubt to give along.
+    const form = screen.getByRole("form", { name: "Course dates" });
+    const exams = within(form).getByLabelText("End of exams (optional)");
+    await user.clear(exams);
+    expect(within(group).queryByText(IN_DOUBT)).toBeNull();
+    await user.click(saveButton());
+    await screen.findByText(/^(Saved, and used in|Course dates saved)/);
+    await waitFor(() => expect(screen.queryByText(IN_DOUBT)).toBeNull());
+  });
+
+  it("lets the copy be saved as it is, which settles it", async () => {
+    const api = stale();
+    await api.applyCourseDatesTo(LEGACY, [UNLABELLED]);
+    expect((await termOf(api, UNLABELLED)).anchor_confidence).toBe("medium");
+    const { user, form } = await openOver(api, UNLABELLED);
+    expect(within(form).getByText(COPY_IN_DOUBT)).toBeInTheDocument();
+    for (const box of within(await others()).getAllByRole("checkbox", { checked: true })) {
+      await user.click(box);
+    }
+    expect(screen.queryByText(IN_DOUBT)).toBeNull();
+    expect(saveButton()).toHaveAttribute("aria-disabled", "false");
+    await user.click(saveButton());
+    await screen.findByText("Course dates saved");
+    expect(await termOf(api, UNLABELLED)).toMatchObject({
+      anchor_confidence: "high",
+      copied_calendar: false,
+    });
+    expect(within(form).queryByText(COPY_IN_DOUBT)).toBeNull();
+    // Nothing left to say about them.
+    await waitFor(() => expect(saveButton()).toHaveAttribute("aria-disabled", "true"));
+  });
+
+  it("asks nothing about a copy of a calendar nobody doubts", async () => {
+    const api = fallTerm();
+    await api.setCourseDates(FITTED, CALENDAR);
+    await api.applyCourseDatesTo(FITTED, [UNLABELLED]);
+    const { form } = await openOver(api, UNLABELLED);
+    await others();
+    expect(within(form).queryByText(COPY_IN_DOUBT)).toBeNull();
+    expect(screen.queryByText(IN_DOUBT)).toBeNull();
+  });
+});
+
 describe("course dates form v2 — also use these dates in", () => {
   it("offers the other courses, and says that breaks, week numbers and exams go along", async () => {
     await openForm(FITTED, "uoft-fall");
@@ -246,9 +460,7 @@ describe("course dates form v2 — also use these dates in", () => {
   it("gives on a last day of classes kept alone from version 0.1, once confirmed", async () => {
     // A last day is no anchor of its own, but it is the student's: to give on, and to clear.
     const api = fallTerm();
-    await api.restoreCourseDates([
-      { course_id: FITTED, start: null, end: "2026-12-04", legacy: true, copied_from: null },
-    ]);
+    await keepLegacyDates(api, FITTED, { start: null, end: "2026-12-04" });
     const overview = api.courseOverview;
     vi.spyOn(api, "courseOverview").mockImplementation(async (courseId) => {
       const real = await overview(courseId);
@@ -333,6 +545,27 @@ describe("course dates form v2 — also use these dates in", () => {
     // Every field as the copy gave it: the calendar comes back by its id.
     expect(restore).toHaveBeenCalledWith(report.replaced);
     expect((await api.courseOverview(UNLABELLED)).timeline).toEqual(before);
+  });
+
+  it("leaves a course whose dates changed since as it is on Undo, and says so", async () => {
+    const api = fallTerm();
+    await api.setCourseDates(FITTED, CALENDAR);
+    const { user } = await openOver(api, FITTED);
+    await user.click(await otherCourse(/DEM205H5/));
+    expect(await otherCourse(/DEM240H5/)).toBeChecked();
+    await user.click(saveButton());
+    await screen.findByText("Saved, and used in 2 other courses");
+    // Meanwhile, dates of its own are saved in one of them.
+    await api.setCourseTerm(UNLABELLED, "2026-09-21", null);
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(
+      await screen.findByText(
+        /^Left as it is: DEM240H5[^.]*\. Its dates changed since they were copied there\.$/,
+      ),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("1 other course is back as it was")).toBeInTheDocument();
+    expect((await termOf(api, UNLABELLED)).student_start).toBe("2026-09-21");
+    expect((await termOf(api, LEGACY)).own_calendar).toBe(false);
   });
 
   it("ticks a course again that Undo emptied", async () => {
@@ -518,6 +751,119 @@ describe("course dates form v2 — Week 0", () => {
       exams_end: null,
     });
   });
+
+  it("goes back to that number when Week 0 is ticked and unticked", async () => {
+    const api = fallTerm();
+    await api.setCourseDates(FITTED, { ...CALENDAR, first_week_number: 3 });
+    const { user } = await openOver(api, FITTED);
+    for (const box of within(await others()).getAllByRole("checkbox", { checked: true })) {
+      await user.click(box);
+    }
+    await user.click(screen.getByRole("button", { name: "More options" }));
+    await user.click(weekZero() as HTMLElement);
+    expect(saveButton()).toHaveAttribute("aria-disabled", "false");
+    await user.click(weekZero() as HTMLElement);
+    // As it was: nothing to save.
+    expect(saveButton()).toHaveAttribute("aria-disabled", "true");
+  });
+});
+
+describe("course dates form v2 — the second part's week numbers", () => {
+  /** A full-year course: after the first part's 13 weeks, the second one starts at `number`. */
+  const year = (number: number | null, restart = false): CourseDatesInput => ({
+    ...CALENDAR,
+    first_week_number: 1,
+    exams_end: null,
+    second_segment: {
+      first_class: "2027-01-11",
+      last_class: "2027-04-09",
+      restart_numbering: restart,
+      first_week_number: number,
+    },
+  });
+  const sent = (setDates: { mock: { lastCall?: unknown[] } }) =>
+    (setDates.mock.lastCall as [string, CourseDatesInput])[1].second_segment;
+  const typeIn = async (user: Awaited<ReturnType<typeof openOver>>["user"], label: string) => {
+    const [field] = screen.getAllByLabelText(label);
+    if (!field) throw new Error(label);
+    await user.clear(field);
+    return field;
+  };
+
+  it("stay as they came when something else changes", async () => {
+    const api = fallTerm();
+    // Continuing would give 13 (12 numbered weeks before it).
+    await api.setCourseDates(FITTED, year(12));
+    const { user } = await openOver(api, FITTED);
+    const setDates = vi.spyOn(api, "setCourseDates");
+    await user.type(await typeIn(user, "End of exams (optional)"), "2027-04-23");
+    await user.click(saveButton());
+    await screen.findByText(/^Saved, and used in/);
+    expect(sent(setDates)).toMatchObject({ restart_numbering: false, first_week_number: 12 });
+    expect((await termOf(api, FITTED)).teaching[1]?.first_week_number).toBe(12);
+  });
+
+  it("follow the choice once it is changed, and come back with it", async () => {
+    const api = fallTerm();
+    await api.setCourseDates(FITTED, year(12));
+    const { user } = await openOver(api, FITTED);
+    for (const box of within(await others()).getAllByRole("checkbox", { checked: true })) {
+      await user.click(box);
+    }
+    const setDates = vi.spyOn(api, "setCourseDates");
+    const restart = screen.getByRole("radio", { name: "Start again at week 1" });
+    const goOn = screen.getByRole("radio", { name: "Continue from the first part" });
+    expect(goOn).toBeChecked();
+    await user.click(restart);
+    expect(saveButton()).toHaveAttribute("aria-disabled", "false");
+    await user.click(goOn);
+    expect(saveButton()).toHaveAttribute("aria-disabled", "true");
+    await user.click(restart);
+    await user.click(saveButton());
+    await screen.findByText("Course dates saved");
+    expect(sent(setDates)).toMatchObject({ restart_numbering: true, first_week_number: null });
+    expect((await termOf(api, FITTED)).teaching[1]?.first_week_number).toBe(1);
+  });
+
+  it("continue from the first part's weeks when those change", async () => {
+    const changes: [
+      string,
+      (user: Awaited<ReturnType<typeof openOver>>["user"]) => Promise<void>,
+    ][] = [
+      [
+        "its last day",
+        async (user) => user.type(await typeIn(user, "Last day of classes"), "2026-11-27"),
+      ],
+      [
+        "a break in it",
+        async (user) => user.click(screen.getByRole("button", { name: "Remove break 1" })),
+      ],
+    ];
+    for (const [what, change] of changes) {
+      const api = fallTerm();
+      await api.setCourseDates(FITTED, year(12));
+      const { user, unmount } = await openOver(api, FITTED);
+      const setDates = vi.spyOn(api, "setCourseDates");
+      await change(user);
+      await user.click(saveButton());
+      await waitFor(() => expect(setDates, what).toHaveBeenCalled());
+      expect(sent(setDates), what).toMatchObject({ first_week_number: null });
+      unmount();
+    }
+  });
+
+  it("say that they start again at Week 0 where they do", async () => {
+    const api = fallTerm();
+    await api.setCourseDates(FITTED, year(0, true));
+    const { user } = await openOver(api, FITTED);
+    expect(screen.getByRole("radio", { name: "Start again at Week 0" })).toBeChecked();
+    const setDates = vi.spyOn(api, "setCourseDates");
+    // The first part's days are nothing to a numbering of its own.
+    await user.type(await typeIn(user, "Last day of classes"), "2026-11-27");
+    await user.click(saveButton());
+    await screen.findByText(/^Saved, and used in/);
+    expect(sent(setDates)).toMatchObject({ restart_numbering: true, first_week_number: 0 });
+  });
 });
 
 describe("course dates form v2 — what goes wrong", () => {
@@ -598,6 +944,64 @@ describe("course dates form v2 — what goes wrong", () => {
     // Nothing the facade said: no details.
     expect(f.queryByRole("button", { name: /^Technical details/ })).toBeNull();
     await user.type(first, "2026-09-08");
+    expect(f.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([
+    [
+      "the second part's first day",
+      { first: "2026-09-08", last: "2026-12-04", secondLast: "2027-04-09" },
+      "Set the first day of the second part, or untick the second part.",
+      ["Second part", "First day of classes"],
+    ],
+    [
+      "the first part's last day, with a second part",
+      { first: "2026-09-08", secondFirst: "2027-01-11", secondLast: "2027-04-09" },
+      "Set the last day of classes of the first part: the second part comes after it.",
+      [null, "Last day of classes"],
+    ],
+    [
+      "the last day, with an end of exams",
+      { first: "2026-09-08", exams: "2026-12-22" },
+      "Set the last day of classes too: the end of exams comes after it.",
+      [null, "Last day of classes (optional)"],
+    ],
+    [
+      "the second part's last day, with an end of exams",
+      { first: "2026-09-08", last: "2026-12-04", secondFirst: "2027-01-11", exams: "2027-04-23" },
+      "Set the last day of classes too: the end of exams comes after it.",
+      ["Second part", "Last day of classes (optional)"],
+    ],
+  ] as const)("asks for %s before sending anything, in that field", async (_, dates, text, at) => {
+    const { user, api, form } = await openForm(UNLABELLED, "uoft-fall");
+    const calls = [vi.spyOn(api, "setCourseDates"), vi.spyOn(api, "applyCourseDatesTo")];
+    const f = within(form);
+    const values: Record<string, string | undefined> = dates;
+    const fill = async (label: RegExp, value: string | undefined, scope = f, index = 0) => {
+      if (value) await user.type(scope.getAllByLabelText(label)[index] as HTMLElement, value);
+    };
+    await fill(/^First day of classes/, values.first);
+    await fill(/^Last day of classes/, values.last);
+    await fill(/^End of exams/, values.exams);
+    if (values.secondFirst || values.secondLast) {
+      await user.click(f.getByRole("checkbox", { name: /has a second part/ }));
+      const second = within(f.getByRole("group", { name: "Second part" }));
+      await fill(/^First day of classes/, values.secondFirst, second);
+      await fill(/^Last day of classes/, values.secondLast, second);
+    }
+    await user.click(saveButton());
+    expect(f.getByRole("alert")).toHaveTextContent(text);
+    const [group, label] = at;
+    const scope = group ? within(f.getByRole("group", { name: group })) : f;
+    const field = scope.getAllByLabelText(label)[0] as HTMLElement;
+    expect(field).toHaveFocus();
+    expect(field).toHaveAccessibleDescription(text);
+    // That field's alone.
+    expect(form.querySelectorAll('input[aria-invalid="true"]')).toHaveLength(1);
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    for (const call of calls) expect(call).not.toHaveBeenCalled();
+    // Filled in, the message is gone.
+    await user.type(field, "2027-01-12");
     expect(f.queryByRole("alert")).toBeNull();
   });
 

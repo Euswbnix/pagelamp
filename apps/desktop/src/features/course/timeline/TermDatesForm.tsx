@@ -24,6 +24,10 @@ import { SameSessionCourses, useApplyToSession, useSameSession } from "./SameSes
  * A course with a calendar of its own (accepted, or saved with the dates form v2) counts its
  * weeks from that calendar, which this form can't change: it shows the calendar's first and
  * last day of classes, read-only, says where the calendar is changed, and offers no Save.
+ *
+ * A calendar copied from another course isn't the course's own: its two dates can be changed,
+ * saved and cleared here like any. The form can't show the copy's breaks and end of exams, so it
+ * says that Save replaces the whole copy with the two dates shown, and any Save does just that.
  */
 export function TermDatesForm({
   course,
@@ -47,22 +51,29 @@ export function TermDatesForm({
   };
   const { term } = timeline;
   // From the course's own timeline, so the form never waits for the session listing to know.
-  const ownCalendar = term.own_calendar;
+  const copied = term.own_calendar && !!term.copied_calendar;
+  const ownCalendar = term.own_calendar && !copied;
   const session = useSameSession(course.id, { ownCalendar });
-  const own = { start: term.student_start ?? null, end: term.student_end ?? null };
-  // With a calendar of its own, the calendar's days of classes (the term dates there only
-  // mirror its span, which can end with the exams).
+  // With a calendar in force, its own or a copied one, the calendar's days of classes (the term
+  // dates there only mirror its span, which can end with the exams).
+  const calendarDays = {
+    start: term.teaching[0]?.first_class ?? null,
+    end: term.teaching.at(-1)?.last_class ?? null,
+  };
+  // A copy's are the student's, as shown: an untouched field is saved as it is.
+  const own = copied
+    ? calendarDays
+    : { start: term.student_start ?? null, end: term.student_end ?? null };
   const initial = ownCalendar
-    ? {
-        start: term.teaching[0]?.first_class ?? "",
-        end: term.teaching.at(-1)?.last_class ?? "",
-      }
+    ? { start: calendarDays.start ?? "", end: calendarDays.end ?? "" }
     : {
-        start: own.start ?? term.teaching[0]?.first_class ?? term.week_one_monday ?? "",
-        end: own.end ?? term.teaching.at(-1)?.last_class ?? "",
+        start: own.start ?? calendarDays.start ?? term.week_one_monday ?? "",
+        end: own.end ?? calendarDays.end ?? "",
       };
   const prefilled =
     !ownCalendar && ((!own.start && !!initial.start) || (!own.end && !!initial.end));
+  // A copy PageLamp isn't sure about: saving its dates as they are is the student's word.
+  const copyInDoubt = copied && term.anchor_confidence !== "high";
   const [start, setStart] = useState(initial.start);
   const [end, setEnd] = useState(initial.end);
   const mutation = useSetCourseTerm();
@@ -115,7 +126,7 @@ export function TermDatesForm({
   // What goes to the courses ticked: this course's own dates once saved (none: nothing to give).
   const applying = session.ticked.length > 0 && !!(dates.start || dates.end);
   // Without a change, Save gives the dates the student already has here to the courses ticked.
-  const canSave = changed || applying;
+  const canSave = changed || applying || copyInDoubt;
   // Read-only, nothing is saved here: no message of an earlier save stays.
   const errorKind = ownCalendar
     ? null
@@ -140,7 +151,8 @@ export function TermDatesForm({
 
   // Saved here, then given to the courses ticked; one toast says what happened to both.
   async function saveAndApply() {
-    const saving = changed || unconfirmed;
+    // Over a copy always: the others get the two dates shown, not the calendar behind them.
+    const saving = changed || unconfirmed || copied;
     setApplyPending(true);
     try {
       if (saving) await mutation.mutateAsync({ courseId: course.id, ...dates });
@@ -202,6 +214,12 @@ export function TermDatesForm({
           <>
             {prefilled ? (
               <p className="text-sm text-muted-foreground">{t("form.prefilled")}</p>
+            ) : null}
+            {copyInDoubt ? (
+              <p className="text-sm text-muted-foreground">{t("form.copyInDoubt")}</p>
+            ) : null}
+            {copied ? (
+              <p className="text-sm text-muted-foreground">{t("form.copiedCalendar")}</p>
             ) : null}
             <p className="text-sm text-muted-foreground">{t("form.breaksNote")}</p>
           </>

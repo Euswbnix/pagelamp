@@ -163,6 +163,22 @@
 			<string>Not used in %1$@: they aren't among your courses any more.</string>
 		</dict>
 	</dict>
+	<key>calendar.sameSession.undoLeft</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Left as it is: %1$@. Its dates changed since they were copied there.</string>
+			<key>other</key>
+			<string>Left as they are: %1$@. Their dates changed since they were copied there.</string>
+		</dict>
+	</dict>
 	<key>calendar.sameSession.undone</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
