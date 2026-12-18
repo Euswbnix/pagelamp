@@ -88,9 +88,9 @@ public struct NoteText: Sendable {
 
     /// The Monday opt-in's cost line: "With Ollama · qwen3.5:9b, on this computer." (a model on
     /// this computer, as its facts say), "…, which may run in the cloud (no cost estimate)." for a
-    /// server here that runs it elsewhere, "…, counted toward your monthly budget (no price for
-    /// this model)." without a price, "… (what it costs depends on the week)." in a week with
-    /// nothing to write about, else "…: ≈ $0.01 at most each Monday, …"; nil without an amount.
+    /// server here that runs it elsewhere, that nothing can be estimated and nothing counts toward
+    /// the budget without a price, "… (what it costs depends on the week)." in a week with nothing
+    /// to write about, else "…: ≈ $0.01 at most each Monday, …"; nil without an amount.
     public func mondayCost(_ cost: AiSettingsModel.NoteCost) -> String? {
         let names = ["backend": cost.backend, "model": cost.model]
         if cost.onDevice { return l10n("weeklyNote.settings.costLocal", names) }

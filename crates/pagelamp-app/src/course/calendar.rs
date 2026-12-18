@@ -1077,7 +1077,8 @@ fn block_message(reason: BlockReason) -> &'static str {
         BlockReason::WeeklyRunCapReached => "This week's ChatGPT-plan runs are used up.",
         BlockReason::BudgetReached => "This would go past your monthly AI budget.",
         BlockReason::PriceUnknownNotAcknowledged => {
-            "This model has no known price: confirm that the budget can't be enforced for it."
+            "This model has no known price, so its cost doesn't count toward your monthly budget: \
+             confirm to use it."
         }
         _ => "Reading the syllabus with AI isn't available right now.",
     }

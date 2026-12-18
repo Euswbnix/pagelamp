@@ -56,7 +56,8 @@ export function WeeklyNoteSettingsSection() {
  * its list doesn't have counts as the cloud, as a run counts it. Without the list, the estimate's
  * "free" says it. A week with nothing to write about has no estimate: then only a server that
  * never uses the cloud (LM Studio has no note about it) is known to run it here, and nothing is
- * said of any other.
+ * said of any other. A model without a price never counts toward the budget: in such a week the
+ * model's own facts say so.
  */
 function CostLine() {
   const { t, i18n } = useTranslation("weeklyNote");
@@ -68,14 +69,14 @@ function CostLine() {
     ? status.data?.backends.find((b) => backendKey(b.backend) === backendKey(choice.backend))
     : undefined;
   const local = backend?.kind === "local";
-  const models = useModels(local && choice ? choice.backend : null);
+  // A week with nothing to write about has no estimate: no amount, and nothing about the price.
+  const weekEmpty = estimate.data?.would_block === "nothing_to_write";
+  const models = useModels(choice && (local || weekEmpty) ? choice.backend : null);
   if (!choice || !backend) return null;
   const names = { backend: backend.label, model: choice.model };
   const upper = estimate.data?.micro_usd_upper ?? null;
-  // A week with nothing to write about has no estimate: no amount, and no "no price" either.
-  const weekEmpty = estimate.data?.would_block === "nothing_to_write";
+  const listed = models.data?.find((m) => sameModel(m.id, choice.model));
   if (local) {
-    const listed = models.data?.find((m) => sameModel(m.id, choice.model));
     let here: boolean;
     if (listed) here = listed.on_device;
     else if (!backend.cloud_disclosure) here = true;
@@ -85,7 +86,13 @@ function CostLine() {
     else here = !models.data && upper === 0;
     return t(here ? "settings.costLocal" : "settings.costCloudViaLocal", names);
   }
-  if (weekEmpty) return t("settings.costWeekEmpty", names);
+  if (weekEmpty) {
+    if (models.isPending) return null;
+    return t(
+      listed?.price_known === false ? "settings.costUnpriced" : "settings.costWeekEmpty",
+      names,
+    );
+  }
   if (upper === null) {
     return estimate.data ? t("settings.costUnpriced", names) : null;
   }

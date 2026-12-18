@@ -54,7 +54,7 @@
 "ai.blocked.no_model_chosen" = "Choose a model for this in Settings → AI models.";
 "ai.blocked.no_readable_materials" = "No materials PageLamp can read.";
 "ai.blocked.nothing_to_write" = "There's nothing to write about this week yet: no active course, no deadline in the next 7 days and no study plan item.";
-"ai.blocked.price_unknown_not_acknowledged" = "PageLamp has no price for this model. Confirm to use it without a budget.";
+"ai.blocked.price_unknown_not_acknowledged" = "PageLamp has no price for this model, so its cost doesn't count toward your monthly budget. Confirm to use it.";
 "ai.blocked.source_choices_unreadable" = "PageLamp can't read which of this course's materials you left out, so nothing was sent.";
 "ai.blocked.weekly_run_cap_reached" = "You've reached this week's run limit.";
 "ai.budget.amount" = "Budget in US dollars";
@@ -209,7 +209,7 @@
 "ai.estimate.readDisclosure" = "Read it now";
 "ai.estimate.upTo" = "≈ %1$@ at most";
 "ai.estimate.useUnpriced" = "Use it anyway";
-"ai.estimate.useUnpricedHint" = "Your budget isn't enforced for this model. Its runs are still counted in tokens.";
+"ai.estimate.useUnpricedHint" = "Its cost can't be estimated and doesn't count toward your monthly budget. Its runs are still counted in tokens.";
 "ai.features.badge.cloud" = "may run in the cloud";
 "ai.features.badge.noPrice" = "no price";
 "ai.features.badge.onDevice" = "on this computer";
@@ -227,7 +227,7 @@
 "ai.features.name.study_plan" = "Study plans";
 "ai.features.name.weekly_explanation" = "Weekly explanations";
 "ai.features.name.weekly_note" = "Weekly notes";
-"ai.features.noPriceNote" = "PageLamp has no price for %1$@, so your budget can't be enforced for it. You'll be asked to confirm before its first run.";
+"ai.features.noPriceNote" = "PageLamp has no price for %1$@, so its cost can't be estimated and doesn't count toward your monthly budget. You'll be asked to confirm before its first run.";
 "ai.features.notSet" = "Not set";
 "ai.features.saved" = "Saved";
 "ai.features.test" = "Test";
@@ -2027,7 +2027,7 @@
 "weeklyNote.settings.costCloudViaLocal" = "With %1$@ · %2$@, which may run in the cloud (no cost estimate).";
 "weeklyNote.settings.costKey" = "With %1$@ · %2$@: %3$@ each Monday, counted toward your monthly budget.";
 "weeklyNote.settings.costLocal" = "With %1$@ · %2$@, on this computer.";
-"weeklyNote.settings.costUnpriced" = "With %1$@ · %2$@, counted toward your monthly budget (no price for this model).";
+"weeklyNote.settings.costUnpriced" = "With %1$@ · %2$@. PageLamp has no price for this model, so its cost can't be estimated and doesn't count toward your monthly budget.";
 "weeklyNote.settings.costWeekEmpty" = "With %1$@ · %2$@, counted toward your monthly budget (what it costs depends on the week).";
 "weeklyNote.settings.paused" = "Paused: the weekly note's model is no longer an API key or a model on this computer.";
 "weeklyNote.settings.prepare" = "Prepare my weekly note when I open PageLamp on Monday";

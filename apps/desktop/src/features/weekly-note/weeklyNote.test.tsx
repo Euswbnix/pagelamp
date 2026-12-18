@@ -26,14 +26,14 @@ async function writeButton(name = "Write my weekly note") {
 }
 
 /** OpenAI with a key, its disclosure read, chosen for the weekly note. */
-async function withNoteModel(api: ReturnType<typeof createMockApi>) {
+async function withNoteModel(api: ReturnType<typeof createMockApi>, model = "gpt-5.4-mini") {
   const openai = { kind: "provider", provider_id: "openai" } as const;
   await api.addModelProvider("openai", null, "sk-demo-key-7731");
   const version = (await api.aiStatus()).backends[0]?.disclosure.version ?? 0;
   await api.acknowledgeAiDisclosure(openai, version);
   await api.setFeatureModel("weekly_note", {
     backend: openai,
-    model: "gpt-5.4-mini",
+    model,
     effort: "lowest",
   });
 }
@@ -642,6 +642,24 @@ describe("Settings → Weekly note", () => {
       ),
     );
   });
+
+  it.each([
+    ["in a week with something to write about", "demo"],
+    ["in one with nothing", "all-past"],
+  ] as const)(
+    "says that nothing counts toward the budget for a model without a price, %s",
+    async (_, scenario) => {
+      const api = mockApi({ scenario });
+      await withNoteModel(api, "gpt-6-preview-0929");
+      renderRoute("/settings", { api });
+      const toggle = await prepareSwitch();
+      await waitFor(() =>
+        expect(toggle).toHaveAccessibleDescription(
+          "With OpenAI · gpt-6-preview-0929. PageLamp has no price for this model, so its cost can't be estimated and doesn't count toward your monthly budget.",
+        ),
+      );
+    },
+  );
 
   it("says a model Ollama runs here is on this computer, and one it runs in the cloud isn't", async () => {
     const api = mockApi({ scenario: "ai-local" });

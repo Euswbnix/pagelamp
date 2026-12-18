@@ -311,7 +311,7 @@ describe("a model that a server on this computer may run in the cloud", () => {
     const unpriced = await screen.findByRole("button", { name: "Use it anyway" });
     await vi.waitFor(() => expect(unpriced).toHaveFocus());
     expect(unpriced).toHaveAccessibleDescription(
-      "Your budget isn't enforced for this model. Its runs are still counted in tokens.",
+      "Its cost can't be estimated and doesn't count toward your monthly budget. Its runs are still counted in tokens.",
     );
     expect(screen.getByText("May run in the cloud; no cost estimate")).toBeInTheDocument();
     expect(generate()).toHaveAttribute("aria-disabled", "true");
