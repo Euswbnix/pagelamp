@@ -106,6 +106,10 @@ On the main branch for the next pre-release; in no release yet.
   course (its dates, its AI-use policy, whether it is hidden) and other settings were only saved
   once the computer was online again, and not at all if you quit the app before that; a page you
   hadn't opened yet kept loading.
+- With an HTTP proxy set on your computer, PageLamp asks a calendar feed or a Canvas that runs on
+  the computer itself directly. Their secret address or token used to go to the proxy without
+  encryption, unless the proxy was set to leave this computer out. Feeds and Canvas sites on the
+  internet aren't affected. A model server on this computer (`pagelamp ai`) is reached directly too.
 - If you stop a sync while it reads a file it has just downloaded, the next full sync reads that
   file, without downloading it again. A new file used to count as not downloaded then, and a new
   version of a file kept the old text.

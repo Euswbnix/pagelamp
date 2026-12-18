@@ -1,5 +1,5 @@
-//! The HTTP rules of every model call: HTTPS unless loopback, no redirects, an honest
-//! User-Agent, keys in sensitive headers only.
+//! The HTTP rules of every model call: HTTPS unless loopback, no proxy to loopback, no
+//! redirects, an honest User-Agent, keys in sensitive headers only.
 
 use std::net::IpAddr;
 use std::time::Duration;
@@ -72,9 +72,16 @@ pub(crate) fn join_path(base: &Url, path: &str) -> Url {
     url
 }
 
-/// The shared client: no redirects (a key must never follow one), `User-Agent: PageLamp/<v>`.
-pub(crate) fn build_client() -> Result<reqwest::Client, ModelError> {
-    reqwest::Client::builder()
+/// The client for a provider at `base_url`: no redirects (a key must never follow one),
+/// `User-Agent: PageLamp/<v>`. A server on this computer is reached directly: an HTTP proxy
+/// (the environment's, or the system's in the desktop app) would carry its prompts and its key
+/// off this computer.
+pub(crate) fn build_client(base_url: &Url) -> Result<reqwest::Client, ModelError> {
+    let mut builder = reqwest::Client::builder();
+    if is_loopback(base_url) {
+        builder = builder.no_proxy();
+    }
+    builder
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(format!(
             "{}/{}",
