@@ -1225,3 +1225,79 @@ fn courses_whose_dates_disagree_name_each_other() {
     );
     assert!(!three.contains("same session, puts week 1"), "{three}");
 }
+
+/// The student's clock: the same moment with the offset of their zone at that moment, on both
+/// sides of a change to or from summer time, and the day their calendar shows.
+#[test]
+fn a_moment_is_shown_on_the_students_clock() {
+    let shown = |zone: &str, instant: &str| {
+        let at = AsOf {
+            tz: pagelamp_core::dates::time_zone(zone),
+            ..at()
+        };
+        assert!(at.tz.is_some(), "{zone}");
+        let instant = chrono::DateTime::parse_from_rfc3339(instant).unwrap();
+        let local = at.local(instant.to_utc());
+        assert_eq!(local, instant, "{zone}: the same moment");
+        assert_eq!(local.date_naive(), at.local_date(instant.to_utc()));
+        local.to_rfc3339()
+    };
+    for (zone, instant, local) in [
+        (
+            "America/Toronto",
+            "2026-09-30T03:59:00Z",
+            "2026-09-29T23:59:00-04:00",
+        ),
+        (
+            "Pacific/Kiritimati",
+            "2026-09-29T10:30:00Z",
+            "2026-09-30T00:30:00+14:00",
+        ),
+        (
+            "Pacific/Pago_Pago",
+            "2026-09-30T10:59:00Z",
+            "2026-09-29T23:59:00-11:00",
+        ),
+        ("UTC", "2026-09-30T03:59:00Z", "2026-09-30T03:59:00+00:00"),
+        // The night summer time ends (2026-11-01, 02:00 → 01:00): 01:30 comes twice, and the
+        // evenings before and after have different offsets.
+        (
+            "America/Toronto",
+            "2026-11-01T03:59:00Z",
+            "2026-10-31T23:59:00-04:00",
+        ),
+        (
+            "America/Toronto",
+            "2026-11-01T05:30:00Z",
+            "2026-11-01T01:30:00-04:00",
+        ),
+        (
+            "America/Toronto",
+            "2026-11-01T06:30:00Z",
+            "2026-11-01T01:30:00-05:00",
+        ),
+        (
+            "America/Toronto",
+            "2026-11-02T04:59:00Z",
+            "2026-11-01T23:59:00-05:00",
+        ),
+        // The night it starts (2027-03-14, 02:00 → 03:00).
+        (
+            "America/Toronto",
+            "2027-03-14T04:59:00Z",
+            "2027-03-13T23:59:00-05:00",
+        ),
+        (
+            "America/Toronto",
+            "2027-03-14T07:00:00Z",
+            "2027-03-14T03:00:00-04:00",
+        ),
+        (
+            "America/Toronto",
+            "2027-03-15T03:59:00Z",
+            "2027-03-14T23:59:00-04:00",
+        ),
+    ] {
+        assert_eq!(shown(zone, instant), local, "{zone} {instant}");
+    }
+}
