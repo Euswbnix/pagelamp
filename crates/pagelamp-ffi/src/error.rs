@@ -61,12 +61,15 @@ pub enum PageLampError {
 
 impl From<AppError> for PageLampError {
     fn from(err: AppError) -> Self {
+        // With a line for each of its `folders`.
+        let message = err.to_string();
         let AppError {
             kind,
-            message,
+            message: _,
             blocked,
             model_error,
             retry_after_secs,
+            folders: _,
         } = err;
         // Exhaustive on purpose: a new `AppErrorKind` must be mapped here.
         match kind {

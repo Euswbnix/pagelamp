@@ -245,6 +245,8 @@ evidence_codes! {
     LmsCompleted = "lms_completed",
     /// The LMS no longer lists the course as active.
     NoLongerListed = "no_longer_listed",
+    /// A folder course whose folder isn't there at the moment. It is kept with its settings.
+    FolderNotFound = "folder_not_found",
     /// `date`: the exams of the student's dates ended on `date`.
     ExamsOver = "exams_over",
     /// `date`: classes ended on `date` by the dates used, which have no end of exams.
@@ -714,6 +716,9 @@ fn english(item: &EvidenceItem) -> String {
         EvidenceCode::LmsConcluded => "the LMS says the course is concluded".to_string(),
         EvidenceCode::LmsCompleted => "the LMS marks the course completed".to_string(),
         EvidenceCode::NoLongerListed => "the LMS no longer lists the course as active".to_string(),
+        EvidenceCode::FolderNotFound => "the course's folder can't be found right now; its \
+                                         settings are kept"
+            .to_string(),
         EvidenceCode::ExamsOver => format!("your course dates ended on {}", p("date")),
         EvidenceCode::ClassesEnded => {
             format!("by the dates used, classes ended on {}", p("date"))

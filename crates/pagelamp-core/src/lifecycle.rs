@@ -128,6 +128,14 @@ impl CourseLifecycle {
             kept_current_until: None,
         }
     }
+
+    /// The course is a folder that isn't there right now (`Course::folder_not_found`): Ended
+    /// like a course the LMS no longer lists, but nothing says that the course itself is over.
+    pub fn folder_not_found(&self) -> bool {
+        self.evidence_items
+            .iter()
+            .any(|item| item.code == EvidenceCode::FolderNotFound.as_str())
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -170,7 +178,38 @@ struct EndSignal {
 
 /// The course's lifecycle on `input.today` (design §8.1; the first matching rule decides, and
 /// an Ended result of rules 2–3b becomes Finishing while a course event is ahead).
+///
+/// A course whose folder is missing (§5.1) is Ended whatever the rules say, unless the student
+/// keeps it current: without its materials it has no week, even with deadlines ahead. But a
+/// missing folder is no sign that the course is over: it is suggested for removal only when the
+/// rules say so without it, and only then their evidence is given.
 pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
+    let mut lifecycle = by_the_rules(input);
+    if !input.course.folder_not_found() {
+        return lifecycle;
+    }
+    let missing = EvidenceItem::new(EvidenceCode::FolderNotFound);
+    if lifecycle.kept_current_until.is_some() {
+        lifecycle.evidence_items.push(missing);
+        return lifecycle;
+    }
+    if lifecycle.state == LifecycleState::Ended {
+        // (What was posted in it isn't known any more.)
+        let activity = [EvidenceCode::QuietSince, EvidenceCode::NoActivity].map(|c| c.as_str());
+        lifecycle
+            .evidence_items
+            .retain(|item| !activity.contains(&item.code.as_str()));
+    } else {
+        lifecycle.evidence_items.clear();
+        lifecycle.since = None;
+        lifecycle.suggest_removal = false;
+    }
+    lifecycle.evidence_items.insert(0, missing);
+    lifecycle.set(LifecycleState::Ended, Confidence::High);
+    lifecycle
+}
+
+fn by_the_rules(input: &LifecycleInput<'_>) -> CourseLifecycle {
     let today = input.today;
     let data = input.data;
     let resolved = input.resolved;
@@ -279,7 +318,7 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
             since: None,
         });
     }
-    if !input.course.enrollment_active {
+    if !input.course.enrollment_active && !input.course.folder_not_found() {
         strong.push(EndSignal {
             item: EvidenceItem::new(EvidenceCode::NoLongerListed),
             since: None,

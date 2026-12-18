@@ -274,10 +274,19 @@ pub struct Course {
     /// itself; the student's own AI app over MCP is unaffected.
     pub material_sharing: crate::ai::MaterialSharing,
     pub hidden: bool,
-    /// False when the LMS no longer lists the course as active (e.g. the term ended). Such
-    /// courses are kept with all their data; only the student removes them.
+    /// False when the LMS no longer lists the course as active (e.g. the term ended), or a
+    /// course's folder isn't there. Such a course is kept, with all its data (a folder course:
+    /// with all its settings, if it has any); only the student removes it.
     pub enrollment_active: bool,
     pub updated_at: Timestamp,
+}
+
+impl Course {
+    /// The course is a folder that isn't in the course folder right now. It is kept for what
+    /// the student set, without its materials; nothing says that the course is over.
+    pub fn folder_not_found(&self) -> bool {
+        !self.enrollment_active && self.source_id.starts_with("folder:")
+    }
 }
 
 /// Origin of a course's effective term dates.
@@ -300,7 +309,7 @@ pub enum TermSource {
 #[serde(rename_all = "snake_case")]
 pub enum AiMaterialsState {
     Readable,
-    /// The student switched AI access off for this course.
+    /// AI access is off for this course: the student's switch, or a folder sync turned it off.
     TurnedOff,
     /// The student marked the course `ai_policy = prohibited` (wins over the switch).
     WithheldByPolicy,
@@ -597,7 +606,8 @@ pub struct Event {
 /// The course that a source's course text (e.g. the iCal "[DEMO101H1 F LEC0101]" suffix)
 /// refers to: the course whose code is a prefix of the text, case-insensitive with spaces
 /// ignored. The longest code wins ("DEMO1011" over "DEMO101"); between equally long codes a
-/// visible course wins over a hidden one (e.g. last year's folder of the same course).
+/// visible course wins over a hidden one (e.g. last year's folder of the same course), then
+/// one that is still listed, or whose folder is there.
 pub fn course_for_hint<'a>(hint: &str, courses: &'a [Course]) -> Option<&'a Course> {
     let target = squash(hint);
     courses
@@ -606,7 +616,7 @@ pub fn course_for_hint<'a>(hint: &str, courses: &'a [Course]) -> Option<&'a Cour
             let code = squash(course.code.as_deref()?);
             (!code.is_empty() && target.starts_with(&code)).then_some((code.len(), course))
         })
-        .max_by_key(|(len, course)| (*len, !course.hidden))
+        .max_by_key(|(len, course)| (*len, !course.hidden, course.enrollment_active))
         .map(|(_, course)| course)
 }
 

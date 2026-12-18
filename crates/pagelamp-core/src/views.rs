@@ -117,6 +117,11 @@ pub struct CourseSummary {
     pub course: Course,
     /// Effective AI access to this course's material text (`Course::ai_materials`).
     pub ai_materials: AiMaterialsState,
+    /// Why AI access is off, if a folder sync turned it off and not the student: the names of the
+    /// courses the AI app may not read whose files were in this course's folder. Only for views
+    /// that show hidden courses too (the student's own): the AI app never gets these names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ai_access_off_for: Vec<String>,
     pub timeline: CourseTimeline,
     /// Upcoming / current / finishing / ended, the Past group and removal suggestions.
     pub lifecycle: CourseLifecycle,
@@ -240,6 +245,9 @@ pub struct CourseOverview {
     pub course: Course,
     /// Effective AI access to this course's material text (`Course::ai_materials`).
     pub ai_materials: AiMaterialsState,
+    /// Why a folder sync turned AI access off (`CourseSummary`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ai_access_off_for: Vec<String>,
     pub timeline: CourseTimeline,
     pub lifecycle: CourseLifecycle,
     pub current_modules: Vec<Module>,
@@ -417,6 +425,7 @@ pub fn list_courses(store: &Store, include_hidden: bool, at: AsOf) -> Result<Vec
         courses.push((course, data));
     }
     let lends = SessionLends::of(&courses, at, include_hidden);
+    let closed_text = store.closed_text_record()?;
     let mut summaries = Vec::new();
     for (course, data) in courses {
         if course.hidden && !include_hidden {
@@ -450,6 +459,11 @@ pub fn list_courses(store: &Store, include_hidden: bool, at: AsOf) -> Result<Vec
         let synced = sources.info(&course);
         summaries.push(CourseSummary {
             ai_materials,
+            ai_access_off_for: if include_hidden {
+                store.closed_for_names(&course, &closed_text)?
+            } else {
+                Vec::new()
+            },
             timeline,
             lifecycle,
             counts,
@@ -585,6 +599,11 @@ pub fn course_overview(
         .count();
     Ok(CourseOverview {
         ai_materials: course.ai_materials(),
+        ai_access_off_for: if include_hidden {
+            store.closed_for_names(&course, &store.closed_text_record()?)?
+        } else {
+            Vec::new()
+        },
         timeline,
         lifecycle,
         current_modules,
@@ -698,6 +717,7 @@ pub(crate) fn week_materials_with(
         }
     };
     let note = note_kind.map(|kind| match kind {
+        _ if course.folder_not_found() => folder_not_found_note(),
         // The real reason: such a course may be inside its term dates, or have none.
         WeekNoteKind::OutsideTerm if no_current_week => no_current_week_note(),
         _ => week_note_text(kind, shown_week),
@@ -929,8 +949,8 @@ pub fn list_materials(
 /// Chunks starting at `from_chunk` until adding the next chunk would exceed `max_chars`
 /// (clamped to `MIN_READ_CHARS..=MAX_READ_CHARS`). When the first chunk alone is longer, it
 /// is returned cut to `max_chars` characters with `truncated = true`, so the limit always
-/// holds. Materials of hidden courses → `NotFound`. For a course whose material text is not
-/// readable (rule 8) no chunks are returned.
+/// holds. Materials of hidden and removed courses → `NotFound`. For a course whose material text
+/// is not readable (rule 8) no chunks are returned.
 pub fn read_material(
     store: &Store,
     material_id: &str,
@@ -939,6 +959,10 @@ pub fn read_material(
 ) -> Result<MaterialText> {
     let not_found = || Error::NotFound(format!("material '{material_id}'"));
     let material = store.get_material(material_id)?.ok_or_else(not_found)?;
+    // Before the course: a restore's end puts the student's settings back as it deletes this.
+    if store.tombstone(&material.course_id)?.is_some() {
+        return Err(not_found());
+    }
     let course = store
         .get_course(&material.course_id)?
         .filter(|c| !c.hidden)
@@ -1576,6 +1600,13 @@ fn no_current_week_note() -> String {
         "The course is over, inactive or hasn't started, so it has no current week; showing \
          materials published in the last {RECENT_DAYS} days."
     )
+}
+
+/// The note of a course whose folder is missing, whatever week was asked for.
+fn folder_not_found_note() -> String {
+    "The course's folder can't be found right now, so its materials aren't here. That doesn't \
+     mean that the course is over."
+        .to_string()
 }
 
 /// English text for `WeekMaterials.note` (UIs localise from `note_kind`).
