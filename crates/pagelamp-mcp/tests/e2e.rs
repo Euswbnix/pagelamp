@@ -7,6 +7,7 @@ use chrono::{Datelike, Local, TimeDelta, Utc};
 use pagelamp_core::brand;
 use pagelamp_core::model::*;
 use pagelamp_core::store::Store;
+use pagelamp_core::views::AsOf;
 use pagelamp_mcp::{PageLampServer, text};
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, CallToolResult, GetPromptRequestParams};
@@ -159,9 +160,13 @@ fn fixture(dir: &Path) -> PathBuf {
 type Client = RunningService<RoleClient, ()>;
 
 async fn connect(db: PathBuf) -> Client {
+    connect_to(PageLampServer::new(db)).await
+}
+
+async fn connect_to(server: PageLampServer) -> Client {
     let (server_io, client_io) = tokio::io::duplex(256 * 1024);
     tokio::spawn(async move {
-        let running = PageLampServer::new(db).serve(server_io).await.unwrap();
+        let running = server.serve(server_io).await.unwrap();
         let _ = running.waiting().await;
     });
     ().serve(client_io).await.unwrap()
@@ -530,7 +535,9 @@ async fn study_plans_round_trip_and_are_validated() {
     assert_eq!(saved["items"], 1);
     let stored = text_of(&call(&client, "get_study_plan", json!({})).await);
     let (preface, rest) = stored.split_once("\n<study_plan>\n").unwrap();
+    let (preface, now) = preface.split_once('\n').unwrap();
     assert_eq!(preface, text::PLAN_PREFACE);
+    assert!(now.starts_with("Today is "), "{now}");
     let inner = rest.strip_suffix("\n</study_plan>").unwrap();
     let stored: Value = serde_json::from_str(inner).unwrap();
     assert_eq!(stored["plan"]["items"][0]["title"], "Review week 3");
@@ -959,11 +966,12 @@ async fn sync_status_reports_automatic_sync_and_what_each_source_needs() {
     for structure_pending in [true, false] {
         let read_at = Some(Utc::now());
         for (materials, deadlines) in [(None, None), (read_at, None), (None, read_at)] {
-            texts.push(text::data_as_of(text::DataAsOf {
+            let as_of = text::DataAsOf {
                 materials,
                 deadlines,
                 structure_pending,
-            }));
+            };
+            texts.push(text::data_as_of(as_of, AsOf::now_local()));
         }
     }
     for worst in [
@@ -997,17 +1005,23 @@ async fn read_tools_carry_one_data_as_of_line() {
     let db = fixture(temp.path());
     let synced = "2026-09-28T14:03:00Z".parse().unwrap();
     set(&db, |s| s.record_sync(SOURCE, synced, None).unwrap());
-    let line = "Data as of 2026-09-28 14:03 UTC (the last sync of this course's source).";
+    // On the clock of a student in Toronto (see tests/local_times.rs for other zones).
+    let toronto = || AsOf {
+        tz: pagelamp_core::dates::time_zone("America/Toronto"),
+        ..AsOf::now_local()
+    };
+    let line = "Data as of 2026-09-28 10:03 UTC-04:00 (the last sync of this course's source).";
     let as_of = |materials, deadlines| {
-        text::data_as_of(text::DataAsOf {
+        let as_of = text::DataAsOf {
             materials,
             deadlines,
             structure_pending: false,
-        })
+        };
+        text::data_as_of(as_of, toronto())
     };
     assert_eq!(as_of(Some(synced), None), line);
     assert_eq!(as_of(Some(synced), Some(synced)), line);
-    let client = connect(db.clone()).await;
+    let client = connect_to(PageLampServer::new(db.clone()).with_clock(toronto)).await;
     let overview = json_of(&call(&client, "course_overview", json!({"course": "DEMO101"})).await);
     assert_eq!(overview["data_as_of"], line);
     let week = json_of(&call(&client, "week_materials", json!({"course": "DEMO101"})).await);
@@ -1036,13 +1050,13 @@ async fn read_tools_carry_one_data_as_of_line() {
     let mut light = LightSync::default();
     light.synced_at.insert(SOURCE.to_string(), read_at);
     set(&db, |s| s.set_setting(LIGHT_SYNC_KEY, &light).unwrap());
-    let two = "Materials as of 2026-09-28 14:03 UTC (the last full sync of this course's \
-               source); deadlines and announcements as of 2026-09-29 02:10 UTC.";
+    let two = "Materials as of 2026-09-28 10:03 UTC-04:00 (the last full sync of this course's \
+               source); deadlines and announcements as of 2026-09-28 22:10 UTC-04:00.";
     assert_eq!(as_of(Some(synced), Some(read_at)), two);
     assert_eq!(
         as_of(None, Some(read_at)),
         "This course's source has never finished a full sync; deadlines and announcements as \
-         of 2026-09-29 02:10 UTC."
+         of 2026-09-28 22:10 UTC-04:00."
     );
     let overview = json_of(&call(&client, "course_overview", json!({"course": "DEMO101"})).await);
     assert_eq!(overview["data_as_of"], two);
@@ -1057,21 +1071,21 @@ async fn read_tools_carry_one_data_as_of_line() {
     };
     assert_eq!(
         row(&list, "DEMO101")["last_synced_at"],
-        "2026-09-28T14:03:00Z"
+        "2026-09-28T10:03:00-04:00"
     );
     assert_eq!(
         row(&list, "DEMO101")["deadlines_synced_at"],
-        "2026-09-29T02:10:00Z"
+        "2026-09-28T22:10:00-04:00"
     );
     assert!(row(&list, "DEMO101").get("structure_pending").is_none());
     let status = json_of(&call(&client, "sync_status", json!({})).await);
     assert_eq!(
         status["sources"][0]["last_synced_at"],
-        "2026-09-28T14:03:00Z"
+        "2026-09-28T10:03:00-04:00"
     );
     assert_eq!(
         status["sources"][0]["deadlines_synced_at"],
-        "2026-09-29T02:10:00Z"
+        "2026-09-28T22:10:00-04:00"
     );
     assert!(text::sync_status_description().contains("deadlines_synced_at"));
 
@@ -1101,7 +1115,7 @@ async fn read_tools_carry_one_data_as_of_line() {
         s.set_setting(LIGHT_SYNC_KEY, &light).unwrap();
     });
     let unread = "This course's modules and materials haven't been read yet; deadlines and \
-                  announcements as of 2026-09-29 02:10 UTC.";
+                  announcements as of 2026-09-28 22:10 UTC-04:00.";
     assert!(text::structure_pending().ends_with(text::NEVER_SYNC_FOR_THE_STUDENT));
     assert!(text::structure_pending().contains("missing here, not empty"));
     let list = json_of(&call(&client, "list_courses", json!({})).await);
@@ -1177,7 +1191,7 @@ async fn read_tools_carry_one_data_as_of_line() {
     let overview = json_of(&call(&client, "course_overview", json!({"course": "DEMO101"})).await);
     assert_eq!(
         overview["data_as_of"],
-        "Data as of 2026-09-29 09:00 UTC (the last sync of this course's source)."
+        "Data as of 2026-09-29 05:00 UTC-04:00 (the last sync of this course's source)."
     );
     assert!(overview.get("structure_pending").is_none());
     let status = json_of(&call(&client, "sync_status", json!({})).await);
