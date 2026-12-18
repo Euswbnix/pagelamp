@@ -32,7 +32,7 @@ use super::extraction::{ClaimKind, WeekKind};
 use super::validate::{
     DateEvidence, DropCount, DropReason, MAX_TOPIC_CHARS, ValidDate, ValidWeek, Validated,
 };
-use super::{CalendarWeek, CourseCalendar};
+use super::{CalendarWeek, CourseCalendar, number_after};
 use crate::dates::{add_days, days_between, monday_of, week_one_monday};
 use crate::model::Confidence;
 use crate::term::evidence::EvidenceParam;
@@ -1014,16 +1014,7 @@ fn second_half_number(
     if let Some(number) = weeks.iter().filter(|w| w.run > 0).map(|w| w.week).min() {
         return number;
     }
-    let term = TermResolution {
-        teaching: vec![first_half.clone()],
-        breaks: breaks.to_vec(),
-        ..TermResolution::default()
-    };
-    let last_week = first_half
-        .last_class
-        .and_then(|last| teaching_week_on(&term, last))
-        .unwrap_or(0);
-    last_week + 1
+    number_after(first_half, breaks)
 }
 
 /// The table's rows in date order, or none when the dated rows break V7 (week numbers

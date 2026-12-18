@@ -276,23 +276,7 @@ pub fn calendar_from_dates(draft: &DatesDraft) -> Result<CourseCalendar, Vec<Dat
     if let Some(second) = &draft.second_segment
         && !second.restart_numbering
     {
-        // Only breaks inside the first half count (the gap between the halves is the break
-        // between them, not part of the first half's numbering).
-        let first_last = segments[0].last_class;
-        let first_only = TermResolution {
-            teaching: vec![segments[0].clone()],
-            breaks: breaks
-                .iter()
-                .filter(|b| first_last.is_some_and(|last| b.span.end <= last))
-                .cloned()
-                .collect(),
-            ..TermResolution::default()
-        };
-        let last_week = segments[0]
-            .last_class
-            .and_then(|last| teaching_week_on(&first_only, last))
-            .unwrap_or(0);
-        segments[1].first_week_number = last_week + 1;
+        segments[1].first_week_number = number_after(&segments[0], &breaks);
     }
     Ok(CourseCalendar {
         segments,
@@ -301,6 +285,25 @@ pub fn calendar_from_dates(draft: &DatesDraft) -> Result<CourseCalendar, Vec<Dat
         final_exam_on: None,
         weeks: Vec::new(),
     })
+}
+
+/// The number a second half's first week gets when the numbers go on from `first_half`. Only
+/// breaks inside the first half count (the gap between the halves is the break between them, not
+/// part of the first half's numbering).
+pub(crate) fn number_after(first_half: &TeachingSegment, breaks: &[CalendarBreak]) -> u32 {
+    let last_week = first_half.last_class.and_then(|last| {
+        let first_only = TermResolution {
+            teaching: vec![first_half.clone()],
+            breaks: breaks
+                .iter()
+                .filter(|b| b.span.end <= last)
+                .cloned()
+                .collect(),
+            ..TermResolution::default()
+        };
+        teaching_week_on(&first_only, last)
+    });
+    last_week.unwrap_or(0) + 1
 }
 
 /// Monday-to-Friday days inside `span`.
@@ -344,6 +347,33 @@ mod tests {
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+
+    /// The winter half's number: a reading week without a number of its own isn't counted, and a
+    /// break that runs past the fall's last class changes nothing.
+    #[test]
+    fn the_numbers_go_on_after_the_first_half() {
+        let fall = TeachingSegment {
+            first_class: date(2026, 9, 8),
+            last_class: Some(date(2026, 12, 8)),
+            first_week_number: 1,
+        };
+        let pause = |start, end, numbered| CalendarBreak {
+            kind: BreakKind::Other,
+            span: DateSpan { start, end },
+            numbered,
+            label: String::new(),
+        };
+        let (october, january) = (date(2026, 10, 26), date(2027, 1, 8));
+        let reading_week = |numbered| pause(october, date(2026, 10, 30), numbered);
+        for (breaks, number) in [
+            (vec![], 15),
+            (vec![reading_week(false)], 14),
+            (vec![reading_week(true)], 15),
+            (vec![pause(date(2026, 12, 7), january, false)], 15),
+        ] {
+            assert_eq!(number_after(&fall, &breaks), number, "{breaks:?}");
+        }
     }
 
     #[test]
