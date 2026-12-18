@@ -631,7 +631,48 @@ fn blocked_calendar_readings_say_why_and_send_nothing() {
         "{message}"
     );
     let sent = chats.lock().unwrap();
-    assert!(!sent.is_empty() && sent.iter().all(|s| s.contains("Classes begin")));
+    assert!(
+        !sent.is_empty()
+            && sent
+                .iter()
+                .all(|s| s.contains("The last day of classes is"))
+    );
+}
+
+/// `course calendar` lists every material a reading uses: those it reads, and lecture notes of
+/// which AI gets only the passages with dates. Notes without any aren't in the list.
+#[test]
+fn the_calendar_lists_every_material_a_reading_uses() {
+    let temp = tempfile::tempdir().unwrap();
+    let (home, root) = (temp.path().join("home"), temp.path().join("Courses"));
+    for (file, text) in [
+        ("Lecture 1.md", "# Lecture 1\n\nMidterm: October 14.\n"),
+        ("Lecture 2.md", "# Lecture 2\n\nSampling methods.\n"),
+    ] {
+        let file = root.join("DEMO101 Intro to Demo Studies/Week 1").join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, text).unwrap();
+    }
+    synced_syllabus_courses(
+        &home,
+        &root,
+        "# Syllabus\n\nOffice hours are on Tuesdays.\n",
+    );
+    let shown = ok(&pagelamp(&home, &["course", "calendar", "DEMO101"]));
+    let listed: Vec<&str> = shown
+        .lines()
+        .skip_while(|line| *line != "Materials a reading uses:")
+        .skip(1)
+        .take_while(|line| line.starts_with("  ["))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            "  [read] Syllabus.md",
+            "  [only its passages with dates, by AI] Lecture 1.md"
+        ],
+        "{shown}"
+    );
 }
 
 /// The canary check of the model-access design §4.4 for a reading over HTTP, with the real
@@ -642,7 +683,12 @@ fn blocked_calendar_readings_say_why_and_send_nothing() {
 fn a_syllabus_reading_leaves_no_course_text_in_files_or_logs() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().join("home");
-    let quote = "Classes begin September 8, 2026 (quotecanary).";
+    // Dates follow today: without term dates, a reading only takes dates near it.
+    let first_class = chrono::Local::now().date_naive() - chrono::TimeDelta::days(13);
+    let quote = format!(
+        "Classes begin {} (quotecanary).",
+        first_class.format("%B %-d, %Y")
+    );
     synced_syllabus_courses(
         &home,
         &temp.path().join("Courses"),
@@ -650,7 +696,7 @@ fn a_syllabus_reading_leaves_no_course_text_in_files_or_logs() {
     );
     let extraction = serde_json::json!({
         "stated_term": { "text": null, "quote": null, "source": null },
-        "claims": [{ "kind": "first_class", "date": "2026-09-08", "end_date": null,
+        "claims": [{ "kind": "first_class", "date": first_class.to_string(), "end_date": null,
                      "label": "", "quote": quote, "source": "c1" }],
         "weeks": [],
         "not_found": ["last_class"]

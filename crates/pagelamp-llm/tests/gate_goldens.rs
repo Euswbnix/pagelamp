@@ -131,15 +131,26 @@ fn reading(store: &Store, code: &str) -> Result<GatedContext, GateError> {
     )
 }
 
+/// What no request may carry of the other courses: text of one that isn't readable, and anything
+/// of the hidden one, its name included.
+fn check_other_courses(wire: &str, body: &str) {
+    for trace in [
+        "withheldcanary",
+        "turnedoffcanary",
+        "hiddencanary",
+        "DEMO404",
+    ] {
+        assert!(!body.contains(trace), "{wire}: {trace} in {body}");
+    }
+}
+
 /// What a syllabus reading's request must and must not carry: the outline's text, wrapped as
 /// data; nothing of another course; with `removed`, nothing of the slides the student removed.
 fn check_reading(wire: &str, body: &str, removed: bool) {
     assert!(body.contains("<course_material id="), "{wire}: {body}");
     assert!(body.contains("Classes begin September 8"), "{wire}: {body}");
     assert!(body.contains("readablecanary"), "{wire}: {body}");
-    for canary in ["withheldcanary", "turnedoffcanary", "hiddencanary"] {
-        assert!(!body.contains(canary), "{wire}: {canary} in {body}");
-    }
+    check_other_courses(wire, body);
     for trace in ["removedcanary", "Reading week", "Quokka"] {
         assert_eq!(body.contains(trace), !removed, "{wire}: {trace} in {body}");
     }
@@ -194,16 +205,12 @@ fn no_wire_ever_sends_text_of_a_course_that_is_not_readable() {
     let text = OutputSpec::Text;
     for (wire, body) in bodies(&assemble("Explain the week.", &week, None), &text) {
         assert!(body.contains("readablecanary"), "{wire}: {body}");
-        assert!(
-            !body.contains("withheldcanary") && !body.contains("turnedoffcanary"),
-            "{wire}"
-        );
+        check_other_courses(&wire, &body);
     }
     let plan = plan_context(&store, &PlanScope::default(), at).unwrap();
     for (wire, body) in bodies(&assemble("Plan the week.", &plan, None), &text) {
-        for canary in ["readablecanary", "withheldcanary", "turnedoffcanary"] {
-            assert!(!body.contains(canary), "{wire}: {canary} in {body}");
-        }
+        assert!(!body.contains("readablecanary"), "{wire}: {body}");
+        check_other_courses(&wire, &body);
         // Structure is there: the withheld course's material titles, not its text.
         assert!(body.contains("DEMO303 Demo Studies"), "{wire}");
     }
@@ -316,9 +323,6 @@ async fn codex_stdin_never_carries_text_of_a_course_that_is_not_readable() {
     check_reading("codex", &stdins[2], false);
     check_reading("codex", &stdins[3], true);
     for stdin in &stdins {
-        assert!(
-            !stdin.contains("withheldcanary") && !stdin.contains("turnedoffcanary"),
-            "{stdin}"
-        );
+        check_other_courses("codex", stdin);
     }
 }
