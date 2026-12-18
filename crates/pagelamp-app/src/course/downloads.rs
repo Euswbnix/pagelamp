@@ -11,7 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use pagelamp_core::removal::{SetAside, Tombstone, TombstoneState};
 use pagelamp_core::store::Store;
@@ -57,6 +57,8 @@ pub(crate) fn course_downloads(
 /// The folders that each course in the database uses under `files/`, read once for a question
 /// about several courses.
 pub(crate) struct Owners {
+    /// `files/`, and its canonical path where that differs (`below`).
+    roots: Vec<PathBuf>,
     courses: HashMap<String, Uses>,
     /// `<CODE>-<id>` of each removed course whose data is deleted (by course id): its files can
     /// still wait there for the Trash, or be there again because the student put them back.
@@ -66,8 +68,8 @@ pub(crate) struct Owners {
 struct Uses {
     source_id: String,
     claim: Claim,
-    /// Its materials' files.
-    files: Vec<PathBuf>,
+    /// Its materials' files under `files/` (`below`).
+    files: Vec<String>,
 }
 
 /// The folders that are a course's, or those of several.
@@ -99,15 +101,22 @@ impl Claim {
 
 impl Owners {
     pub(crate) fn read(store: &Store, files_dir: &Path) -> Result<Owners> {
+        // A folder source stores canonical paths (`\\?\C:\…` on Windows).
+        let mut roots = vec![files_dir.to_path_buf()];
+        roots.extend(
+            files_dir
+                .canonicalize()
+                .ok()
+                .filter(|path| path != files_dir),
+        );
         let uses = store.list_all_courses()?.into_iter().map(|course| {
-            let files: Vec<PathBuf> = store
+            let (folders, files): (Vec<String>, Vec<String>) = store
                 .list_materials(&course.id)?
-                .into_iter()
-                .filter_map(|m| m.local_path.map(PathBuf::from))
-                .collect();
+                .iter()
+                .filter_map(|m| below(&roots, Path::new(m.local_path.as_deref()?)))
+                .unzip();
             let mut claim = Claim::of(files_dir, course.code.as_deref(), &course.external_id);
-            let used = files.iter().filter_map(|file| folder_of(files_dir, file));
-            claim.folders.extend(used);
+            claim.folders.extend(folders);
             let uses = Uses {
                 source_id: course.source_id,
                 claim,
@@ -125,7 +134,11 @@ impl Owners {
                 (t.course_id, folder)
             })
             .collect();
-        Ok(Owners { courses, gone })
+        Ok(Owners {
+            roots,
+            courses,
+            gone,
+        })
     }
 
     /// What the Canvas course `id` has under `files_dir`: its own `<CODE>-<id>` folder, the
@@ -163,30 +176,30 @@ impl Owners {
     /// another course lists and this one doesn't. Also copies of files that Canvas no longer
     /// lists, and the student's own: which course they were for, nothing says.
     fn files_to_keep(&self, id: &str, shared: &[PathBuf]) -> io::Result<Vec<SharedFile>> {
-        let key = |file: &Path| crate::fold_name(&file.to_string_lossy());
         let listed = |own: bool| {
             let uses = self
                 .courses
                 .iter()
                 .filter(move |(other, _)| (*other == id) == own);
-            uses.flat_map(|(_, uses)| uses.files.iter().map(|file| key(file)))
-                .collect::<HashSet<String>>()
+            uses.flat_map(|(_, uses)| &uses.files)
+                .collect::<HashSet<&String>>()
         };
         let (own, others) = (listed(true), listed(false));
         let mut files = Vec::new();
         for folder in shared {
-            walk(folder, &mut |entry, _| {
+            let mut keep = |entry: &std::fs::DirEntry, _: &std::fs::Metadata| {
                 let path = entry.path();
-                let file = key(&path);
-                if entry.file_type()?.is_file() && (own.contains(&file) || !others.contains(&file))
-                {
+                let others_only = below(&self.roots, &path)
+                    .is_some_and(|(_, file)| others.contains(&file) && !own.contains(&file));
+                if entry.file_type()?.is_file() && !others_only {
                     files.push(SharedFile {
                         folder: folder.clone(),
                         path,
                     });
                 }
                 Ok(())
-            })?;
+            };
+            walk(folder, &mut keep, &mut Err)?;
         }
         Ok(files)
     }
@@ -275,21 +288,35 @@ pub(crate) fn keeps_files(tombstone: &Tombstone) -> bool {
     tombstone.keep_files || (tombstone.state != TombstoneState::Pending && !tombstone.files_pending)
 }
 
-/// Call `file` for everything in `folder` and below it that isn't a folder, with its metadata.
-/// Links are never followed, but `folder` itself may be one.
+/// Call `file` for everything in `folder` and below it that isn't a folder, with its metadata, and
+/// `problem` for what can't be read (an error it returns ends the walk). Links are never followed,
+/// but `folder` itself may be one.
 fn walk(
     folder: &Path,
     file: &mut dyn FnMut(&std::fs::DirEntry, &std::fs::Metadata) -> io::Result<()>,
+    problem: &mut dyn FnMut(io::Error) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut left = vec![folder.to_path_buf()];
     while let Some(folder) = left.pop() {
-        for entry in std::fs::read_dir(folder)? {
-            let entry = entry?;
-            let meta = entry.metadata()?;
-            if meta.is_dir() {
-                left.push(entry.path());
-            } else {
-                file(&entry, &meta)?;
+        let entries = match std::fs::read_dir(folder) {
+            Ok(entries) => entries,
+            Err(err) => {
+                problem(err)?;
+                continue;
+            }
+        };
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(err) => {
+                    problem(err)?;
+                    break;
+                }
+            };
+            match entry.metadata() {
+                Ok(meta) if meta.is_dir() => left.push(entry.path()),
+                Ok(meta) => file(&entry, &meta)?,
+                Err(err) => problem(err)?,
             }
         }
     }
@@ -353,23 +380,45 @@ impl CourseDownloads {
         self.shared.sort();
     }
 
-    /// How many files `folders` hold, with everything below them, and their size: what goes to
-    /// the Trash or is kept. Also files PageLamp didn't put there. Not what the system adds by
-    /// itself, nor anything behind a link.
-    pub(crate) fn count(&self) -> Result<(u32, u64)> {
-        let (mut files, mut bytes) = (0u32, 0u64);
+    /// What `folders` hold, with everything below them: what goes to the Trash or is kept. Also
+    /// files PageLamp didn't put there. Not what the system adds by itself, nor anything behind a
+    /// link. What can't be read doesn't stop the count, nor does it stop the removal, which moves
+    /// each folder whole.
+    pub(crate) fn count(&self) -> Count {
+        let mut count = Count::default();
         for folder in &self.folders {
-            walk(folder, &mut |entry, meta| {
-                if !SYSTEM_FILES.iter().any(|name| entry.file_name() == *name) {
-                    files = files.saturating_add(1);
-                    bytes = bytes.saturating_add(meta.len());
-                }
-                Ok(())
-            })
-            .map_err(|err| unreadable(&err))?;
+            let mut unread = false;
+            // (Neither closure ends the walk.)
+            let _ = walk(
+                folder,
+                &mut |entry, meta| {
+                    if !SYSTEM_FILES.iter().any(|name| entry.file_name() == *name) {
+                        count.files = count.files.saturating_add(1);
+                        count.bytes = count.bytes.saturating_add(meta.len());
+                    }
+                    Ok(())
+                },
+                // (Gone since its folder was read: nothing to count.)
+                &mut |err| {
+                    unread |= err.kind() != io::ErrorKind::NotFound;
+                    Ok(())
+                },
+            );
+            if unread {
+                count.uncounted.extend(names(std::slice::from_ref(folder)));
+            }
         }
-        Ok((files, bytes))
+        count
     }
+}
+
+/// `CourseDownloads::count`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Count {
+    pub files: u32,
+    pub bytes: u64,
+    /// Names of the folders in which something couldn't be read, so that there may be more.
+    pub uncounted: Vec<String>,
 }
 
 /// What the Finder and the Explorer leave in a folder that was opened.
@@ -383,8 +432,17 @@ fn own_folder(files_dir: &Path, code: Option<&str>, external_id: &str) -> String
     ))
 }
 
-fn folder_of(files_dir: &Path, file: &Path) -> Option<String> {
-    crate::download_dir_of(files_dir, file).map(|dir| crate::dir_key(&dir))
+/// Where `file` is below one of `roots`, as the file system compares names (`fold_name`): the folder
+/// directly under the root that it is in, at any depth, and its whole path from there. Nothing for
+/// a path with `..`, which could lead anywhere.
+fn below(roots: &[PathBuf], file: &Path) -> Option<(String, String)> {
+    let path = roots.iter().find_map(|root| file.strip_prefix(root).ok())?;
+    let names = path.components().map(|part| match part {
+        Component::Normal(name) => Some(crate::fold_name(&name.to_string_lossy())),
+        _ => None,
+    });
+    let names = names.collect::<Option<Vec<String>>>()?;
+    (names.len() > 1).then(|| (names[0].clone(), names.join("/")))
 }
 
 fn suffix(external_id: &str) -> String {

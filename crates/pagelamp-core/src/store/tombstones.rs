@@ -17,6 +17,7 @@
 //! - The tombstone matches `(source_id, external_id)`; a sync skips `pending` and `purged` ones.
 
 use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
 
 use chrono::Duration;
 use rusqlite::{Row, params};
@@ -274,8 +275,18 @@ impl Store {
         self.setting_or_absent(BACKUP_DELETION_KEY)
     }
 
-    /// Ask for the pre-update backup to be deleted, note that a try failed, or (`None`) that it
-    /// is done.
+    /// Ask for the pre-update backup that is there now to be deleted. (One made while the clock was
+    /// ahead has a later time than `now`, and it is the one the student means.)
+    pub fn ask_backup_deletion(&self, now: Timestamp) -> Result<()> {
+        let db = self.conn.path().filter(|path| !path.is_empty());
+        let made_at = db.and_then(|db| super::newest_database_backup(Path::new(db)));
+        self.set_backup_deletion(Some(&BackupDeletion {
+            requested_at: made_at.map_or(now, |made_at| now.max(made_at.into())),
+            failed: false,
+        }))
+    }
+
+    /// Record that request, note that a try failed, or (`None`) that it is done.
     pub fn set_backup_deletion(&self, deletion: Option<&BackupDeletion>) -> Result<()> {
         match deletion {
             Some(deletion) => self.set_setting(BACKUP_DELETION_KEY, deletion),
@@ -323,10 +334,7 @@ impl Store {
             let tombstone = self.require_tombstone(course_id)?;
             self.record_set_aside(course_id, &[])?;
             if tombstone.delete_backup {
-                self.set_backup_deletion(Some(&BackupDeletion {
-                    requested_at: now,
-                    failed: false,
-                }))?;
+                self.ask_backup_deletion(now)?;
             }
             self.conn.execute(
                 "DELETE FROM events WHERE course_id = ?1 AND source_id = ?2",
@@ -368,6 +376,18 @@ impl Store {
         expect_changed(changed, "removed course", course_id)
     }
 
+    /// The LMS restricts the removed course by date now, which a restore that can't bring it back
+    /// says. Nothing to note for a course that wasn't removed.
+    pub fn mark_removed_course_restricted(&self, course_id: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE course_tombstones
+             SET settings_json = json_set(settings_json, '$.access_restricted', json('true'))
+             WHERE course_id = ?1 AND json_valid(settings_json)",
+            [course_id],
+        )?;
+        Ok(())
+    }
+
     /// Whether the downloaded files still wait for the Trash (cleared only once every folder
     /// is handled).
     pub fn set_tombstone_files_pending(&self, course_id: &str, pending: bool) -> Result<()> {
@@ -378,7 +398,8 @@ impl Store {
         expect_changed(changed, "removed course", course_id)
     }
 
-    /// Forget a tombstone (the next sync brings the course back).
+    /// Forget a tombstone, with the student's settings in it (the next sync brings the course back
+    /// if its source still lists it).
     pub fn delete_tombstone(&self, course_id: &str) -> Result<()> {
         let changed = self.conn.execute(
             "DELETE FROM course_tombstones WHERE course_id = ?1",

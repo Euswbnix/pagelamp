@@ -3,7 +3,10 @@
 //! from the facade; this module only renders.
 
 use chrono::NaiveDate;
-use pagelamp_app::{App, ApplySkipReason, RemoveOptions, RestoreFailure, TombstoneState};
+use pagelamp_app::{
+    App, ApplySkipReason, PurgeReport, RemovalPreviewItem, RemoveOptions, RestoreFailure,
+    TombstoneState,
+};
 use pagelamp_core::model::{
     CalendarOrigin, Confidence, CourseGroup, CourseLifecycle, CoursePhase, CourseTimeline,
     EvidenceCode, EvidenceItem, LifecycleState, SourceKind, TermAnchorSource,
@@ -468,6 +471,52 @@ fn when_deleted(days: u32) -> String {
     }
 }
 
+/// What removing one course would take and keep (`course remove --dry-run`).
+fn preview_lines(item: &RemovalPreviewItem, keep_files: bool) -> Vec<String> {
+    let label = item.code.as_deref().unwrap_or(&item.name);
+    let mut lines = vec![format!(
+        "{label} — {} materials, {} deadlines",
+        item.materials, item.deadlines
+    )];
+    let counted = item.uncounted_folders.is_empty();
+    if item.downloaded_files > 0 || !counted {
+        let where_to = match keep_files {
+            true => "stay in the data folder's files/, in a folder ending in \"(kept)\"",
+            false => "go to the Trash (--keep-files keeps them)",
+        };
+        lines.push(format!(
+            "  {}{} files ({} KB) in its download folder, with any of your own there, {where_to}",
+            if counted { "" } else { "At least " },
+            item.downloaded_files,
+            item.downloaded_bytes.div_ceil(1024)
+        ));
+    }
+    for folder in &item.uncounted_folders {
+        lines.push(format!(
+            "  Not everything in the folder {folder} could be read, so there may be more files."
+        ));
+    }
+    for folder in &item.shared_folders {
+        lines.push(format!(
+            "  Its folder {folder} stays as long as a course of another source uses it (a \
+             removed course does until its data is deleted)."
+        ));
+    }
+    if item.own_folder_untouched {
+        lines.push("  Your folder isn't changed; PageLamp stops reading it.".into());
+    }
+    if item.custom_settings {
+        lines.push("  Your settings for it are kept for a restore.".into());
+    }
+    if item.cannot_sync_again {
+        lines.push(
+            "  It can't be synced again: Canvas no longer lists it, or restricts access to it."
+                .into(),
+        );
+    }
+    lines
+}
+
 /// `pagelamp course remove <courses…> [--dry-run] [--now] [--keep-files] [--delete-backup]`
 pub async fn remove(
     app: &App,
@@ -482,36 +531,8 @@ pub async fn remove(
             return print_json(&preview);
         }
         for item in &preview.items {
-            let label = item.code.as_deref().unwrap_or(&item.name);
-            println!(
-                "{label} — {} materials, {} deadlines",
-                item.materials, item.deadlines
-            );
-            if item.downloaded_files > 0 {
-                let where_to = match options.keep_downloaded_files {
-                    true => "stay in the data folder's files/, in a folder ending in \"(kept)\"",
-                    false => "go to the Trash (--keep-files keeps them)",
-                };
-                println!(
-                    "  {} files ({} KB) in its download folder, with any of your own there, {where_to}",
-                    item.downloaded_files,
-                    item.downloaded_bytes.div_ceil(1024)
-                );
-            }
-            for folder in &item.shared_folders {
-                println!(
-                    "  Its folder {folder} stays as long as a course of another source uses it (a \
-                     removed course does until its data is deleted)."
-                );
-            }
-            if item.own_folder_untouched {
-                println!("  Your folder isn't changed; PageLamp stops reading it.");
-            }
-            if item.custom_settings {
-                println!("  Your settings for it are kept for a restore.");
-            }
-            if item.cannot_sync_again {
-                println!("  Canvas restricts this course: it can't be synced again.");
+            for line in preview_lines(item, options.keep_downloaded_files) {
+                println!("{line}");
             }
         }
         if let Some(backup) = &preview.backup {
@@ -547,7 +568,9 @@ pub async fn remove(
             _ if report.failed.contains(&removed.removed_id) => {
                 println!("Removed {label}. {NOT_DELETED}")
             }
-            _ => println!("Deleted {label}. Restoring it means syncing it again."),
+            _ => println!(
+                "Deleted {label}. Restoring it means syncing it again, if its source still lists it."
+            ),
         }
         if removed.files_pending {
             println!(
@@ -582,7 +605,7 @@ pub fn removed(app: &App, json: bool) -> anyhow::Result<()> {
             (TombstoneState::Restoring, _) => {
                 "being restored, or the restore was interrupted".to_string()
             }
-            _ => "deleted; restoring means syncing again".to_string(),
+            _ => "deleted; restoring means syncing again, if its source still lists it".to_string(),
         };
         let files = if course.files_pending {
             "; downloaded files wait for the Trash"
@@ -652,35 +675,127 @@ pub async fn purge(
     if json {
         return print_json(&report);
     }
-    println!("Deleted {} course(s).", report.purged.len());
-    if !report.not_set_aside.is_empty() {
-        println!("{}: {NOT_SET_ASIDE}", report.not_set_aside.join(", "));
-    }
-    if !report.failed.is_empty() {
-        println!("{}: {NOT_DELETED}", report.failed.join(", "));
-    }
-    if !report.deleted_permanently.is_empty() {
-        println!(
-            "{}: the downloaded files were deleted permanently.",
-            report.deleted_permanently.join(", ")
-        );
-    }
-    if !report.files_pending.is_empty() {
-        let ids = report.files_pending.join(", ");
-        println!(
-            "{ids}: {}",
-            match permanent {
-                true =>
-                    "not all of the downloaded files could be deleted. Close any that are open, then try again.",
-                false =>
-                    "the downloaded files couldn't be moved to the Trash; PageLamp tries again at each sync (--permanent deletes them for good, with any of your own in that folder).",
-            }
-        );
-    }
-    if report.backup_deleted {
-        println!("The pre-update backup was deleted.");
-    } else if report.backup_failed {
-        println!("{BACKUP_FAILED}");
+    for line in purge_lines(&report, permanent) {
+        println!("{line}");
     }
     Ok(())
+}
+
+fn purge_lines(report: &PurgeReport, permanent: bool) -> Vec<String> {
+    let files_pending = match permanent {
+        true => {
+            "not all of the downloaded files could be deleted. Close any that are open, then try again."
+        }
+        false => {
+            "the downloaded files couldn't be moved to the Trash; PageLamp tries again at each sync (--permanent deletes them for good, with any of your own in that folder)."
+        }
+    };
+    let mut lines: Vec<String> = [
+        (&report.not_set_aside, NOT_SET_ASIDE),
+        (&report.failed, NOT_DELETED),
+        (
+            &report.deleted_permanently,
+            "the downloaded files were deleted permanently.",
+        ),
+        (
+            &report.moved_to_trash,
+            "the downloaded files are in the Trash now.",
+        ),
+        (&report.files_pending, files_pending),
+    ]
+    .iter()
+    .filter(|(ids, _)| !ids.is_empty())
+    .map(|(ids, text)| format!("{}: {text}", ids.join(", ")))
+    .collect();
+    // "Deleted 0" only when there is nothing else to say: a course's data can be gone already, and
+    // only its files waited.
+    if !report.purged.is_empty() || lines.is_empty() {
+        lines.insert(0, format!("Deleted {} course(s).", report.purged.len()));
+    }
+    if report.backup_deleted {
+        lines.push("The pre-update backup was deleted.".into());
+    } else if report.backup_failed {
+        lines.push(BACKUP_FAILED.into());
+    }
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(files: u32, uncounted: &[&str]) -> RemovalPreviewItem {
+        serde_json::from_value(serde_json::json!({
+            "course_id": "canvas:lms.example.edu/course/101",
+            "code": "DEMO101",
+            "name": "Demo Methods",
+            "source_kind": "canvas",
+            "lifecycle": {
+                "state": "current", "group": "current", "confidence": "high",
+                "evidence_items": [], "suggest_removal": false, "reviewed": false,
+            },
+            "materials": 2,
+            "downloaded_files": files,
+            "downloaded_bytes": 2048,
+            "uncounted_folders": uncounted,
+            "shared_folders": [],
+            "deadlines": 1,
+            "generated_items": 0,
+            "custom_settings": false,
+            "own_folder_untouched": false,
+            "cannot_sync_again": !uncounted.is_empty(),
+            "lost_after_purge": [],
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_preview_says_when_its_count_is_not_complete() {
+        let trash = "in its download folder, with any of your own there, go to the Trash \
+                     (--keep-files keeps them)";
+        let head = "DEMO101 — 2 materials, 1 deadlines".to_string();
+        assert_eq!(
+            preview_lines(&item(3, &[]), false),
+            [head.clone(), format!("  3 files (2 KB) {trash}")]
+        );
+        assert_eq!(
+            preview_lines(&item(0, &[]), false),
+            std::slice::from_ref(&head)
+        );
+        let unread = "  Not everything in the folder DEMO101-101 could be read, so there may be \
+                      more files.";
+        let gone = "  It can't be synced again: Canvas no longer lists it, or restricts access \
+                    to it.";
+        for files in [3, 0] {
+            assert_eq!(
+                preview_lines(&item(files, &["DEMO101-101"]), false),
+                [
+                    head.clone(),
+                    format!("  At least {files} files (2 KB) {trash}"),
+                    unread.into(),
+                    gone.into()
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn a_purge_says_what_became_of_files_alone() {
+        let ids = || vec!["demo/1".to_string()];
+        let lines = |report: PurgeReport| purge_lines(&report, false);
+        assert_eq!(lines(PurgeReport::default()), ["Deleted 0 course(s)."]);
+        let trashed = PurgeReport {
+            moved_to_trash: ids(),
+            ..PurgeReport::default()
+        };
+        let in_trash = "demo/1: the downloaded files are in the Trash now.";
+        assert_eq!(lines(trashed.clone()), [in_trash]);
+        assert_eq!(
+            lines(PurgeReport {
+                purged: vec!["demo/2".into()],
+                ..trashed
+            }),
+            ["Deleted 1 course(s).", in_trash]
+        );
+    }
 }

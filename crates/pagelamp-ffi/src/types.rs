@@ -1707,6 +1707,8 @@ pub struct RemovalPreviewItem {
     pub downloaded_files: u32,
     pub downloaded_bytes: u64,
     #[uniffi(default)]
+    pub uncounted_folders: Vec<String>,
+    #[uniffi(default)]
     pub shared_folders: Vec<String>,
     pub deadlines: u32,
     pub generated_items: u32,
@@ -1753,6 +1755,8 @@ pub struct SourceRemoval {
 pub struct SourceRemovalPreview {
     pub downloaded_files: u32,
     pub downloaded_bytes: u64,
+    #[uniffi(default)]
+    pub uncounted_folders: Vec<String>,
     pub shared_folders: Vec<String>,
     pub linked_folders: Vec<String>,
 }
@@ -1832,6 +1836,8 @@ pub struct PurgeReport {
     pub failed: Vec<String>,
     #[uniffi(default)]
     pub deleted_permanently: Vec<String>,
+    #[uniffi(default)]
+    pub moved_to_trash: Vec<String>,
     #[uniffi(default)]
     pub backup_deleted: bool,
     #[uniffi(default)]

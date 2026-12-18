@@ -237,9 +237,11 @@ enum CourseCommand {
         #[arg(long)]
         delete_backup: bool,
     },
-    /// Removed courses: undo within 7 days, restore by syncing again after that.
+    /// Removed courses: undo within 7 days; after that, restoring means syncing again, if the
+    /// source still lists the course.
     Removed,
-    /// Undo a removal, or bring a purged course back by syncing its source.
+    /// Undo a removal, or bring a purged course back by syncing its source, if that still lists
+    /// the course.
     Restore {
         /// The removed course's id (see `course removed`).
         removed_id: String,
@@ -254,9 +256,10 @@ enum CourseCommand {
         #[arg(long)]
         permanent: bool,
     },
-    /// Forget a purged course: the next sync brings it back. If there are files in a Canvas
-    /// course's download folder, they are kept in the data folder's files/, in a folder ending in
-    /// "(kept)", or where they are if a course of another source uses that folder.
+    /// Forget a purged course, with your settings for it (AI policy, AI access, dates, hidden): if
+    /// its source still lists it, the next sync adds it back with default settings. If there are
+    /// files in a Canvas course's download folder, they are kept in the data folder's files/, in a
+    /// folder ending in "(kept)", or where they are if a course of another source uses that folder.
     Forget {
         /// The removed course's id (see `course removed`).
         removed_id: String,

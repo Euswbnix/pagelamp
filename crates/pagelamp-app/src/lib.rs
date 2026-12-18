@@ -70,7 +70,6 @@ use pagelamp_core::model::{
     StoredStudyPlan, TermSource, Timestamp,
 };
 use pagelamp_core::paths;
-use pagelamp_core::removal::BackupDeletion;
 use pagelamp_core::secrets::{KeychainSecrets, SecretBackend};
 pub use pagelamp_core::source::SyncStage;
 use pagelamp_core::source::{CourseSyncSummary, SourceError};
@@ -808,7 +807,6 @@ impl App {
         // hold their ids (course ids start with the source's): they go with the source row, in
         // one transaction.
         let prefix = format!("{source_id}/");
-        let now = Utc::now();
         store.in_transaction(|store| {
             pagelamp_core::coverage::remove_for_source(store, source_id)?;
             pagelamp_core::term::forget_dates_records(store, |id| id.starts_with(&prefix))?;
@@ -820,10 +818,7 @@ impl App {
             // The pre-update backup holds course text too, so it also goes with the last source.
             // Asked for here, so that a quit before it is deleted doesn't leave it for good.
             if wants_backup_gone || store.list_sources()?.is_empty() {
-                store.set_backup_deletion(Some(&BackupDeletion {
-                    requested_at: now,
-                    failed: false,
-                }))?;
+                store.ask_backup_deletion(Utc::now())?;
             }
             Ok(())
         })?;
@@ -848,21 +843,6 @@ impl App {
         if let Err(err) = self.delete_requested_backup(store) {
             tracing::warn!("could not delete the pre-update backup: {:?}", err.kind);
             removal.backup_left = true;
-        }
-        // (With the last source also one whose date is later than now, as after a wrong clock.)
-        if store.list_sources().is_ok_and(|left| left.is_empty())
-            && let Err(err) = pagelamp_core::store::delete_database_backups(&self.db_path())
-        {
-            tracing::warn!("could not delete the pre-update backup: {err}");
-            removal.backup_left = true;
-            // The next start or sync tries again.
-            let asked = store.set_backup_deletion(Some(&BackupDeletion {
-                requested_at: Utc::now(),
-                failed: true,
-            }));
-            if let Err(err) = asked {
-                tracing::warn!("could not note that the backup is to be deleted: {err}");
-            }
         }
     }
 
@@ -1135,22 +1115,6 @@ impl App {
 }
 
 // ----- facade helpers ---------------------------------------------------------------------------
-
-/// Whether `dir` can be a download directory: a direct child of `files_dir` whose name is a
-/// plain name (never `..` or `.`, which would reach `files_dir` itself or the data folder).
-pub(crate) fn is_download_dir(files_dir: &Path, dir: &Path) -> bool {
-    dir.parent() == Some(files_dir)
-        && matches!(
-            dir.components().next_back(),
-            Some(std::path::Component::Normal(_))
-        )
-}
-
-/// The download directory a material's local copy is in (see `is_download_dir`).
-pub(crate) fn download_dir_of(files_dir: &Path, local_path: &Path) -> Option<PathBuf> {
-    let dir = local_path.parent()?;
-    is_download_dir(files_dir, dir).then(|| dir.to_path_buf())
-}
 
 /// A download directory's name as the file system compares it: case-insensitive, NFC.
 pub(crate) fn dir_key(dir: &Path) -> String {

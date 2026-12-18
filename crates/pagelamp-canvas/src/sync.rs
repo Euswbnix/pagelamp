@@ -688,8 +688,8 @@ impl<T: CanvasTransport> Syncer<'_, T> {
             .collect();
         let mark_enrollment = listing.complete();
         // Listed but restricted by date: never upserted (`map::course`), so only the flag of
-        // an existing row is recorded (calendar design §5 S2: such a course can't be synced
-        // again once removed).
+        // an existing row, or of a removed course, is recorded (calendar design §5 S2: such a
+        // course can't be synced again once removed).
         let restricted: Vec<String> = listing
             .items
             .iter()
@@ -725,8 +725,12 @@ impl<T: CanvasTransport> Syncer<'_, T> {
             }
             for course in &restricted {
                 match store.set_course_access_restricted(course, true) {
-                    // A course never seen with its full fields has no row: nothing to mark.
-                    Ok(()) | Err(pagelamp_core::Error::NotFound(_)) => {}
+                    Ok(()) => {}
+                    // No row: it was removed (then a restore says why it doesn't come back), or
+                    // never seen with its full fields (nothing to mark).
+                    Err(pagelamp_core::Error::NotFound(_)) => {
+                        store.mark_removed_course_restricted(course)?;
+                    }
                     Err(err) => return Err(err),
                 }
             }

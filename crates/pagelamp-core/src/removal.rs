@@ -105,8 +105,8 @@ pub struct CourseSettings {
     /// record written before these were kept has `None`: it comes back as `restored`.
     pub calendar_origin: Option<CalendarOrigin>,
     pub calendar_fingerprint: Option<String>,
-    /// Canvas listed the course as restricted by date when it was removed: a sync can't bring
-    /// it back (a restore says so).
+    /// Canvas listed the course as restricted by date, when it was removed or at a sync since
+    /// then: a sync can't bring it back (a restore says so).
     pub access_restricted: bool,
 }
 
@@ -147,8 +147,9 @@ pub const BACKUP_DELETION_KEY: &str = "removal.delete_backup";
 /// The pre-update backup is to be deleted, tried again until it is (`BACKUP_DELETION_KEY`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackupDeletion {
-    /// When the data of the course was purged. A backup made later (by another update) isn't
-    /// the one the student meant: it stays.
+    /// When the data of the course was purged, or the time of the backup there was then if that is
+    /// later (the clock was ahead). One made after it (by another update) isn't the one the
+    /// student meant: it stays.
     pub requested_at: Timestamp,
     /// The last try failed.
     #[serde(default)]

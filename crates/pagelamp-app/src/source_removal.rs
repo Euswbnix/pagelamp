@@ -124,6 +124,8 @@ pub struct SourceRemovalPreview {
     /// All the files in the folders that go to the Trash, the student's own too.
     pub downloaded_files: u32,
     pub downloaded_bytes: u64,
+    /// Names of those folders in which something couldn't be read, so that there may be more files.
+    pub uncounted_folders: Vec<String>,
     /// Names of folders that stay as long as another source's course uses them (`Shared`). Files
     /// in them that the student keeps for a removed course are copied.
     pub shared_folders: Vec<String>,
@@ -161,10 +163,11 @@ impl App {
                 found.add_shared(kept.shared);
             }
         }
-        let (downloaded_files, downloaded_bytes) = found.count()?;
+        let count = found.count();
         Ok(SourceRemovalPreview {
-            downloaded_files,
-            downloaded_bytes,
+            downloaded_files: count.files,
+            downloaded_bytes: count.bytes,
+            uncounted_folders: count.uncounted,
             shared_folders: downloads::names(&found.shared),
             linked_folders: downloads::names(&found.links),
         })

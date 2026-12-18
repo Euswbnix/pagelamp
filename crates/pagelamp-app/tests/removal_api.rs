@@ -3219,3 +3219,355 @@ async fn a_renamed_folder_on_a_disk_that_is_away_isn_t_forgotten() {
     assert!(f.app.restore_course(id).await.unwrap().restored);
     assert!(f.downloads.join("slides.txt").exists());
 }
+
+/// A calendar feed with one event of DEMO101, on `f`'s app: the feed's source.
+async fn demo_feed(f: &Fixture, server: &wiremock::MockServer) -> String {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    let feed = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Demo//EN\r\nBEGIN:VEVENT\r\n\
+                UID:ps1\r\nDTSTART:20300930T035900Z\r\nDTEND:20300930T035900Z\r\n\
+                SUMMARY:Problem Set 1 [DEMO101 F LEC0101]\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    Mock::given(method("GET"))
+        .and(path("/feed.ics"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(feed))
+        .mount(server)
+        .await;
+    let url = format!("{}/feed.ics", server.uri());
+    f.app.add_ical_source(&url, None).await.unwrap().id
+}
+
+/// A feed read while the course was removed leaves its deadlines without a course. Both ways back
+/// link them again, without another sync.
+#[tokio::test]
+async fn a_course_that_comes_back_has_its_feed_s_deadlines() {
+    for options in [options(), purge_now()] {
+        let server = wiremock::MockServer::start().await;
+        let f = fixture().await;
+        let feed = demo_feed(&f, &server).await;
+        let sync = || f.app.sync_source(&feed, SyncRequest::default(), |_| {});
+        let deadlines = || {
+            let listed = f.app.list_deadlines(Some("DEMO101"), 365 * 10, 0).unwrap();
+            listed.len()
+        };
+        assert!(sync().await.unwrap().ok);
+        assert_eq!(deadlines(), 1);
+        let later = !options.purge_now;
+        let report = f.app.remove_courses(vec!["DEMO101".into()], options);
+        let id = report.await.unwrap().removed[0].removed_id.clone();
+        assert!(sync().await.unwrap().ok);
+        assert!(f.app.restore_course(&id).await.unwrap().restored);
+        assert_eq!(deadlines(), 1, "undone: {later}");
+    }
+}
+
+/// Between a restore's sync and its end, or after a quit there, the course has its text again but
+/// not yet the student's settings: nothing of it is found or read until it has them.
+#[tokio::test]
+async fn a_course_being_restored_is_not_searched_before_it_has_its_settings() {
+    use pagelamp_core::views;
+    for (policy, found) in [(AiPolicy::Prohibited, 0), (AiPolicy::Unknown, 1)] {
+        let f = fixture().await;
+        f.app.set_course_policy("DEMO101", policy, None).unwrap();
+        let report = f.app.remove_courses(vec!["DEMO101".into()], purge_now());
+        let id = report.await.unwrap().removed[0].removed_id.clone();
+        let store = Store::open(&f.app.db_path()).unwrap();
+        // The sync of a restore, and then a quit.
+        store
+            .set_tombstone_state(&id, TombstoneState::Restoring)
+            .unwrap();
+        let courses = f.temp.path().join("Courses");
+        let extractor = pagelamp_core::ingest::Extractor::default();
+        pagelamp_local::sync_folder(
+            &store,
+            &f.folder_source,
+            &courses,
+            None,
+            &extractor,
+            &|_| {},
+        )
+        .unwrap();
+        let material = store.list_materials(&id).unwrap()[0].id.clone();
+        let hits = || {
+            let hits = views::search_for_ai(&store, "photosynthesis", None, 5).unwrap();
+            (
+                hits.hits.len(),
+                store.search("photosynthesis", None, 5).unwrap().len(),
+            )
+        };
+        let read = || views::read_material(&store, &material, 0, 1000);
+        assert_eq!(hits(), (0, 0));
+        assert!(matches!(
+            read().unwrap_err(),
+            pagelamp_core::Error::NotFound(_)
+        ));
+        assert!(f.app.restore_course(&id).await.unwrap().restored);
+        assert_eq!(hits(), (found, 1));
+        assert_eq!(read().unwrap().chunks.len(), found);
+    }
+}
+
+/// Once Canvas has left a course out of its list, or restricts it, a sync can't bring it back. A
+/// folder's course comes back from the folder.
+#[tokio::test]
+async fn the_preview_says_which_course_cant_be_synced_again() {
+    let f = fixture().await;
+    let cannot_sync = || {
+        let courses = vec!["DEMO101".into(), "DEMO303".into()];
+        let preview = f.app.removal_preview(courses).unwrap();
+        preview.items.iter().for_each(|item| {
+            let whole = item.lost_after_purge.contains(&LostAfterPurge::WholeCourse);
+            assert_eq!(whole, item.cannot_sync_again);
+        });
+        [0, 1].map(|n| preview.items[n].cannot_sync_again)
+    };
+    let store = Store::open(&f.app.db_path()).unwrap();
+    assert_eq!(cannot_sync(), [false, false]);
+    for source in [CANVAS, &f.folder_source] {
+        store.mark_enrollment_active(source, &[]).unwrap();
+    }
+    assert_eq!(cannot_sync(), [false, true]);
+    let id = format!("{CANVAS}/course/303");
+    store
+        .mark_enrollment_active(CANVAS, std::slice::from_ref(&id))
+        .unwrap();
+    assert_eq!(cannot_sync(), [false, false]);
+    store.set_course_access_restricted(&id, true).unwrap();
+    assert_eq!(cannot_sync(), [false, true]);
+}
+
+/// Canvas still lists the course, but restricts it since it was removed: that is why it doesn't
+/// come back.
+#[tokio::test]
+async fn a_restore_says_that_canvas_restricts_the_course_by_now() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    let canvas = empty_canvas().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/courses"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!([{"id": 404, "access_restricted_by_date": true}])),
+        )
+        .with_priority(1)
+        .mount(&canvas)
+        .await;
+    // (Canvas's course ids start with the source's, which is its address.)
+    let source = pagelamp_canvas::source_id(&canvas.uri());
+    let f = fixture().await;
+    add_canvas_course(&f.app, &source, "404", "DEMO404");
+    let store = Store::open(&f.app.db_path()).unwrap();
+    let mut record = store.get_source(&source).unwrap().unwrap();
+    record.config = json!({ "base_url": canvas.uri() });
+    store.upsert_source(&record).unwrap();
+    f.secrets.set(&source, "demo-token-not-real").unwrap();
+    let report = f.app.remove_courses(vec!["DEMO404".into()], purge_now());
+    let id = report.await.unwrap().removed[0].removed_id.clone();
+    let outcome = f.app.restore_course(&id).await.unwrap();
+    assert_eq!(
+        (outcome.restored, outcome.failure),
+        (false, Some(pagelamp_app::RestoreFailure::AccessRestricted))
+    );
+    assert_eq!(
+        f.app.removed_courses().unwrap()[0].state,
+        TombstoneState::Purged
+    );
+}
+
+/// A folder that can't be read whole is named, for its course. Its files go all the same, and no
+/// other course waits for it.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_preview_names_a_folder_it_cant_count() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture().await;
+    let other = add_canvas_course(&f.app, CANVAS, "404", "DEMO404");
+    let mode = |path: &Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let locked = f.downloads.join("week 3");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::write(locked.join("mine.txt"), "my own").unwrap();
+    mode(&locked, 0o000);
+    let both = || vec!["DEMO303".to_string(), "DEMO404".to_string()];
+    let counted = |courses: Vec<String>| {
+        let preview = f.app.removal_preview(courses).unwrap();
+        let items = preview.items.into_iter();
+        items
+            .map(|item| (item.downloaded_files, item.uncounted_folders))
+            .collect::<Vec<_>>()
+    };
+    let name = vec!["DEMO303-303".to_string()];
+    assert_eq!(counted(both()), [(1, name.clone()), (1, vec![])]);
+    let preview = f.app.source_removal_preview(CANVAS).unwrap();
+    assert_eq!(
+        (preview.downloaded_files, preview.uncounted_folders),
+        (2, name)
+    );
+
+    // The folder of all downloads: each Canvas course says so, and a folder's course has none.
+    let files = paths::files_dir_in(f.app.data_dir());
+    mode(&files, 0o311);
+    let all = [both(), vec!["DEMO101".into()]].concat();
+    let unread = (0, vec!["files".to_string()]);
+    assert_eq!(counted(all), [unread.clone(), unread, (0, vec![])]);
+    mode(&files, 0o755);
+
+    let report = f.app.remove_courses(both(), purge_now()).await.unwrap();
+    assert!(report.failed.is_empty() && report.removed.iter().all(|r| !r.files_pending));
+    assert_eq!(moved(&f.trash), [f.downloads.clone(), other]);
+    // (So that the test's folder can be deleted.)
+    for n in 0..2 {
+        let locked = f.trash.bin.join(format!("{n}/week 3"));
+        if locked.exists() {
+            mode(&locked, 0o755);
+        }
+    }
+}
+
+/// `files/` itself is a course folder source. Its path there can be spelled in another way: on
+/// Windows always, and wherever `files/` is reached through a link.
+async fn downloads_as_course_folders(f: &Fixture) {
+    let files = paths::files_dir_in(f.app.data_dir());
+    let source = f.app.add_folder_source(&files, None, None).unwrap();
+    let sync = f
+        .app
+        .sync_source(&source.id, SyncRequest::default(), |_| {});
+    assert!(sync.await.unwrap().ok);
+}
+
+/// The folder of the Canvas course, with its file at `file` there, is named as shared by both
+/// questions, and stays when the course is removed or its source is.
+async fn assert_downloads_shared(file: &str, prepare: impl Fn(&Fixture)) {
+    for with_source in [false, true] {
+        let f = fixture().await;
+        prepare(&f);
+        downloads_as_course_folders(&f).await;
+        let id = format!("{CANVAS}/course/303");
+        let preview = f.app.removal_preview(vec![id.clone()]).unwrap();
+        assert_eq!(preview.items[0].shared_folders, ["DEMO303-303"]);
+        assert_eq!(preview.items[0].downloaded_files, 0);
+        let preview = f.app.source_removal_preview(CANVAS).unwrap();
+        assert_eq!(preview.shared_folders, ["DEMO303-303"]);
+        if with_source {
+            let removal = f.app.remove_source(CANVAS).unwrap();
+            assert_eq!(outcomes(&removal), [("DEMO303-303", FolderOutcome::Shared)]);
+        } else {
+            let report = f.app.remove_courses(vec![id], purge_now()).await.unwrap();
+            assert_eq!(report.removed[0].state, TombstoneState::Purged);
+        }
+        assert!(f.downloads.join(file).exists(), "{with_source}");
+        assert!(moved(&f.trash).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_folder_source_on_the_downloads_shares_their_folders() {
+    assert_downloads_shared("slides.txt", |_| ()).await;
+}
+
+#[tokio::test]
+async fn a_folder_source_s_files_in_a_subfolder_share_the_folder_too() {
+    assert_downloads_shared("Week 1/slides.txt", |f| {
+        std::fs::create_dir(f.downloads.join("Week 1")).unwrap();
+        let file = |name| f.downloads.join(name);
+        std::fs::rename(file("slides.txt"), file("Week 1/slides.txt")).unwrap();
+    })
+    .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folder_source_shares_the_downloads_through_a_link_too() {
+    assert_downloads_shared("slides.txt", |f| {
+        let files = paths::files_dir_in(f.app.data_dir());
+        let disk = f.temp.path().join("disk");
+        std::fs::rename(&files, &disk).unwrap();
+        std::os::unix::fs::symlink(&disk, &files).unwrap();
+    })
+    .await;
+}
+
+/// The files another source's course has in a shared folder aren't copied as this one's, however
+/// their paths are spelled.
+#[tokio::test]
+async fn kept_files_leave_a_folder_source_s_own_out() {
+    let f = fixture().await;
+    downloads_as_course_folders(&f).await;
+    std::fs::write(f.downloads.join("mine.txt"), "my own").unwrap();
+    let store = Store::open(&f.app.db_path()).unwrap();
+    store
+        .conn()
+        .execute(
+            "DELETE FROM materials WHERE course_id = ?1",
+            [format!("{CANVAS}/course/303")],
+        )
+        .unwrap();
+    f.app
+        .remove_courses(vec![format!("{CANVAS}/course/303")], keep_now())
+        .await
+        .unwrap();
+    let copy = f.downloads.with_file_name("DEMO303-303 (kept)");
+    assert!(copy.join("mine.txt").exists());
+    assert!(!copy.join("slides.txt").exists());
+}
+
+/// The clock was ahead when the backup was made. It is the one the student means, and it goes,
+/// with a course and with the last source.
+#[tokio::test]
+async fn a_backup_from_a_clock_that_was_ahead_goes_too() {
+    let tomorrow = std::time::SystemTime::now() + std::time::Duration::from_secs(24 * 3600);
+    for with_source in [false, true] {
+        let f = fixture().await;
+        let backup = PathBuf::from(format!("{}.v3.bak", f.app.db_path().display()));
+        std::fs::write(&backup, "old database").unwrap();
+        let file = std::fs::File::options().write(true).open(&backup).unwrap();
+        file.set_modified(tomorrow).unwrap();
+        drop(file);
+        if with_source {
+            f.app.remove_source(CANVAS).unwrap();
+            assert!(backup.exists());
+            let removal = f.app.remove_source(&f.folder_source).unwrap();
+            assert!(!removal.backup_left);
+        } else {
+            let options = RemoveOptions {
+                delete_pre_update_backup: true,
+                ..purge_now()
+            };
+            let report = f.app.remove_courses(vec!["DEMO101".into()], options);
+            assert!(report.await.unwrap().backup_deleted);
+        }
+        assert!(!backup.exists(), "{with_source}");
+    }
+}
+
+/// The Trash takes the files that waited: the report says so, as the course's data went before. It
+/// is asked first, also when they may be deleted for good.
+#[tokio::test]
+async fn a_purge_says_which_waiting_files_the_trash_took() {
+    for permanent in [false, true] {
+        let f = fixture().await;
+        f.trash.fail.store(true, Ordering::SeqCst);
+        let report = f.app.remove_courses(vec!["DEMO303".into()], purge_now());
+        let id = report.await.unwrap().removed[0].removed_id.clone();
+        let purge = || {
+            f.app
+                .purge_removed_courses(Some(vec![id.clone()]), permanent)
+        };
+        if !permanent {
+            assert!(purge().await.unwrap().moved_to_trash.is_empty());
+        }
+        f.trash.fail.store(false, Ordering::SeqCst);
+        let report = purge().await.unwrap();
+        assert_eq!(report.moved_to_trash, std::slice::from_ref(&id));
+        assert!(report.purged.is_empty() && report.deleted_permanently.is_empty());
+        // Nothing waits any more.
+        assert!(purge().await.unwrap().moved_to_trash.is_empty());
+
+        let report = f.app.remove_courses(vec!["DEMO101".into()], options());
+        let id = report.await.unwrap().removed[0].removed_id.clone();
+        let purge = f.app.purge_removed_courses(Some(vec![id.clone()]), false);
+        let report = purge.await.unwrap();
+        assert_eq!(report.purged, [id]);
+        assert!(report.moved_to_trash.is_empty(), "not a course's purge");
+    }
+}

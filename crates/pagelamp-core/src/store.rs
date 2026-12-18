@@ -1781,7 +1781,9 @@ impl Store {
 
     /// Full-text search over chunks. `query` is free text from a user/AI: it must be
     /// sanitised into a safe FTS5 MATCH expression (quote each term, OR them; never pass
-    /// raw user syntax to MATCH). Hidden courses excluded. Ordered by bm25, then limited.
+    /// raw user syntax to MATCH). Hidden and removed courses excluded: one that a restore is
+    /// bringing back has its text again before it has the student's settings (no AI, say).
+    /// Ordered by bm25, then limited.
     ///
     /// A query without any letters/digits returns no hits (not an error). `limit` is
     /// clamped to 1..=`MAX_SEARCH_LIMIT`.
@@ -1832,6 +1834,7 @@ impl Store {
              JOIN courses c ON c.id = m.course_id
              WHERE chunks_fts MATCH ?1
                AND c.hidden = 0
+               AND c.id NOT IN (SELECT course_id FROM course_tombstones)
                AND (?2 IS NULL OR c.id = ?2)
                AND (?4 = 0 OR (c.ai_access = 1 AND c.ai_policy <> 'prohibited'))
              ORDER BY score, ch.id
@@ -2154,6 +2157,17 @@ pub fn database_backup(db: &Path) -> Option<DatabaseBackup> {
 /// many files were removed.
 pub fn delete_database_backups(db: &Path) -> std::io::Result<usize> {
     delete_backups_where(db, |_| true)
+}
+
+/// When the newest of them was made, by its file's time.
+pub(crate) fn newest_database_backup(db: &Path) -> Option<SystemTime> {
+    let backups = backups_where(db, |_| true).unwrap_or_default();
+    let made_at = |path: &PathBuf| {
+        std::fs::symlink_metadata(path)
+            .and_then(|m| m.modified())
+            .ok()
+    };
+    backups.iter().filter_map(made_at).max()
 }
 
 /// The same for the ones made by `before`: a later update's backup stays.

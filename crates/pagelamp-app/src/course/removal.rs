@@ -43,7 +43,7 @@ pub enum LostAfterPurge {
     OldAnnouncements,
     /// Files the course may lock after it ends.
     LockedFiles,
-    /// The LMS restricts the course by date: it can't be synced again at all.
+    /// The LMS no longer lists the course, or restricts it by date: it can't be synced again at all.
     WholeCourse,
     /// Downloading the files again counts as viewing them in the LMS.
     RedownloadCountsAsViewing,
@@ -74,6 +74,11 @@ pub struct RemovalPreviewItem {
     /// course uses too, or behind a link the student put in place of the folder.
     pub downloaded_files: u32,
     pub downloaded_bytes: u64,
+    /// Names of those folders in which something couldn't be read, so that there may be more files:
+    /// the count says "at least". They go or are kept whole all the same. `files` when the folder of
+    /// all downloads can't be read (it may be on a disk that isn't connected): the course can be
+    /// removed, and its data is deleted once that folder can be read again.
+    pub uncounted_folders: Vec<String>,
     /// Names of the course's folders that stay where they are, as long as another source's course
     /// uses them. Their files aren't in the count above. (A removed course that keeps its files
     /// counts too. Any other one counts as going: a folder it shares is in the count above, and
@@ -86,7 +91,7 @@ pub struct RemovalPreviewItem {
     pub custom_settings: bool,
     /// A folder course: its files are never touched.
     pub own_folder_untouched: bool,
-    /// The LMS restricts the course by date, so it can't be synced again.
+    /// The LMS no longer lists the course, or restricts it by date, so it can't be synced again.
     pub cannot_sync_again: bool,
     pub lost_after_purge: Vec<LostAfterPurge>,
 }
@@ -188,6 +193,9 @@ pub struct PurgeReport {
     pub failed: Vec<String>,
     /// `removed_id`s whose files the Trash didn't take, deleted for good (`permanent_if_no_trash`).
     pub deleted_permanently: Vec<String>,
+    /// `removed_id`s whose data was deleted before and whose files, which waited for the Trash, are
+    /// there now (also with `permanent_if_no_trash`: the Trash comes first).
+    pub moved_to_trash: Vec<String>,
     /// A purged course asked for the pre-update backup to go, and it did.
     pub backup_deleted: bool,
     /// Deleting the pre-update backup failed (the purge went ahead). Tried again at each start and
@@ -233,20 +241,29 @@ impl App {
                 .ok_or_else(|| AppError::new(AppErrorKind::NotFound, "course not found"))?;
             let source = self.source(&course.source_id)?;
             let materials = store.list_materials(&course.id)?;
-            let mut found = match source.kind {
+            let found = match source.kind {
                 SourceKind::Canvas => owners.downloads_of(
                     &files_dir,
                     &course.id,
                     course.code.as_deref(),
                     &course.external_id,
                     &going,
-                )?,
-                SourceKind::Folder | SourceKind::Ical => Default::default(),
+                ),
+                SourceKind::Folder | SourceKind::Ical => Ok(Default::default()),
             };
+            // No answer about its folders doesn't hold the courses up: removing one reads none of
+            // them, and its purge waits until `files/` can be read.
+            let unread = found.is_err();
+            let mut found = found.unwrap_or_default();
             found
                 .folders
                 .retain(|folder| counted.insert(folder.clone()));
-            let (downloaded_files, downloaded_bytes) = found.count()?;
+            let mut count = found.count();
+            if unread {
+                count
+                    .uncounted
+                    .extend(downloads::names(std::slice::from_ref(&files_dir)));
+            }
             let deadlines = store
                 .list_events(
                     DateTime::<Utc>::MIN_UTC,
@@ -260,13 +277,16 @@ impl App {
                 .course_term_data(&course.id)?
                 .and_then(|data| data.lms.access_restricted)
                 == Some(true);
+            // A restore syncs from the LMS's list of courses, as far as the last sync knows it.
+            let cannot_sync_again =
+                source.kind == SourceKind::Canvas && (restricted || !course.enrollment_active);
             let lost_after_purge = match source.kind {
                 SourceKind::Canvas => {
                     let mut lost = vec![
                         LostAfterPurge::OldAnnouncements,
                         LostAfterPurge::LockedFiles,
                     ];
-                    if restricted {
+                    if cannot_sync_again {
                         lost.push(LostAfterPurge::WholeCourse);
                     }
                     // (Also files behind a link or in a folder that stays: they come back as not
@@ -288,14 +308,15 @@ impl App {
                 source_kind: source.kind,
                 lifecycle: summary.lifecycle.clone(),
                 materials: u32::try_from(materials.len()).unwrap_or(u32::MAX),
-                downloaded_files,
-                downloaded_bytes,
+                downloaded_files: count.files,
+                downloaded_bytes: count.bytes,
+                uncounted_folders: count.uncounted,
                 shared_folders: downloads::names(&found.shared),
                 deadlines: u32::try_from(deadlines).unwrap_or(u32::MAX),
                 generated_items: store.course_generation_count(&course.id)?,
                 custom_settings: store.course_settings(&course.id)?.customised(),
                 own_folder_untouched: source.kind == SourceKind::Folder,
-                cannot_sync_again: restricted,
+                cannot_sync_again,
                 lost_after_purge,
             });
         }
@@ -423,6 +444,7 @@ impl App {
                 return Ok(not_restored(RestoreFailure::FilesNotMoved));
             }
             store.in_transaction(|store| store.undo_removal(removed_id))?;
+            relink_events(&store);
             return Ok(RestoreOutcome {
                 restored: true,
                 course_id: Some(tombstone.course_id),
@@ -473,7 +495,11 @@ impl App {
         }
         let failure = if result.error_kind == Some(SourceErrorKind::Network) {
             RestoreFailure::Offline
-        } else if tombstone.settings.access_restricted {
+        } else if store
+            .tombstone(removed_id)?
+            .is_some_and(|now| now.settings.access_restricted)
+        {
+            // (This sync may have been the first to see that.)
             RestoreFailure::AccessRestricted
         } else if !result.ok {
             RestoreFailure::Other
@@ -549,7 +575,8 @@ impl App {
         Ok(self.purge_locked(&store, targets, permanent_if_no_trash))
     }
 
-    /// Forget a purged course: the next sync brings it back. A removal that isn't purged yet
+    /// Forget a purged course, with the student's settings for it: the next sync adds it back with
+    /// default ones, if its source still lists it. A removal that isn't purged yet
     /// is undone with `restore_course` instead, and files still waiting for the Trash are
     /// moved (or deleted) first (`Invalid`). Files the student put back from there are kept
     /// (`free_folder`). `Busy` while a sync runs.
@@ -787,6 +814,8 @@ impl App {
         }
         if deleted {
             report.deleted_permanently.push(id.clone());
+        } else if purged && !waiting && !folders.is_empty() {
+            report.moved_to_trash.push(id.clone());
         }
         // Also clears a mark whose folders are gone meanwhile (e.g. deleted by hand). Where this
         // fails, the mark stays and the next purge clears it.
@@ -872,10 +901,19 @@ fn due_or_waiting(store: &Store) -> Result<Vec<Tombstone>> {
 fn settle_restore(store: &Store, removed_id: &str) -> Result<bool> {
     if store.get_course(removed_id)?.is_some() {
         store.in_transaction(|store| store.apply_restored_settings(removed_id, Utc::now()))?;
+        relink_events(store);
         Ok(true)
     } else {
         store.set_tombstone_state(removed_id, TombstoneState::Purged)?;
         Ok(false)
+    }
+}
+
+/// A course is back: a calendar feed read meanwhile left its events without a course. The course is
+/// back whatever happens here, and the next sync links them too.
+fn relink_events(store: &Store) {
+    if let Err(err) = store.relink_events() {
+        tracing::warn!(target: "pagelamp::removal", "could not link calendar events to courses: {err}");
     }
 }
 
