@@ -6,6 +6,7 @@ import Observation
 import PageLamp
 import PageLampKit
 import PageLampModel
+import Testing
 
 /// Friday 2026-09-25 10:00 in a fixed time zone (the Tauri tests' clock).
 enum TestClock {
@@ -155,8 +156,7 @@ actor ManualTimers {
                     return
                 }
                 waiters.append(Waiter(id: id, duration: duration, continuation: continuation))
-                for arrival in arrivals { arrival.resume() }
-                arrivals = []
+                wakeArrivals()
             }
         } onCancel: {
             Task { await self.cancel(id) }
@@ -173,11 +173,30 @@ actor ManualTimers {
         waiters.map(\.duration)
     }
 
-    /// Waits until a timer of `duration` is waiting.
-    func waitForTimer(_ duration: Duration) async {
+    /// Waits until a timer of `duration` is waiting. A timer that never comes fails the test after
+    /// `timeout` instead of hanging the whole run without a word.
+    func waitForTimer(
+        _ duration: Duration, timeout: Duration = .seconds(60), sourceLocation: SourceLocation = #_sourceLocation
+    ) async {
+        let clock = ContinuousClock()
+        let deadline = clock.now + timeout
+        let limit = Task {
+            try await Task.sleep(until: deadline, clock: clock)
+            self.wakeArrivals()
+        }
+        defer { limit.cancel() }
         while !waiters.contains(where: { $0.duration == duration }) {
+            guard clock.now < deadline else {
+                Issue.record("no timer of \(duration) came; waiting: \(pending)", sourceLocation: sourceLocation)
+                return
+            }
             await withCheckedContinuation { arrivals.append($0) }
         }
+    }
+
+    private func wakeArrivals() {
+        for arrival in arrivals { arrival.resume() }
+        arrivals = []
     }
 
     /// Fires the waiting timers of `duration` (every waiting timer when nil).
