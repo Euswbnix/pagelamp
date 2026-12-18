@@ -172,7 +172,8 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   in it, also files you put there yourself, unless you tick *Keep downloaded files*
   (`--keep-files`): then it stays in the data folder's `files/`, under a name that ends in `(kept)`.
   Before you confirm, the app says how many files are in the folder and where they go (so does
-  `pagelamp course remove --dry-run`). PageLamp never changes or deletes a `(kept)` folder again,
+  `pagelamp course remove --dry-run`), and names a folder in which it couldn't read everything.
+  PageLamp never changes or deletes a `(kept)` folder again,
   not even when you restore the course or remove its source; delete it yourself when you no longer
   need it.
   If the course's folder can't be renamed (for example because a file in it is open), the course's
@@ -195,8 +196,9 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   holds every course you had then, not just this one; the box is ticked by default (and `pagelamp
   course remove --dry-run` suggests `--delete-backup`) once the backup is 14 days old. A small
   record of the course stays (see the table above) until you choose *Forget* (`pagelamp course
-  forget <id>`), a restore brings the course back, or you remove its source; after *Forget*, the
-  next sync adds the course back if its source still lists it. *Restore* (`pagelamp course restore
+  forget <id>`), a restore brings the course back, or you remove its source. *Forget* deletes your
+  settings for the course too: if its source still lists it, the next sync adds it back with default
+  settings, and your AI app can read it. *Restore* (`pagelamp course restore
   <id>`) also tries to bring back a course whose data was deleted, by syncing it again, and puts
   your saved settings back; it can't if Canvas no longer lists the course or restricts access to it,
   or while Canvas can't be reached. Its files come back as not downloaded, and announcements older than a

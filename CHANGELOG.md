@@ -25,7 +25,7 @@ On the main branch for the next pre-release; in no release yet.
   syncing it again, with your saved settings; its files come back as not downloaded (not if Canvas
   no longer lists it or restricts access to it, or while Canvas can't be reached). A plain sync leaves a
   removed course out; after *Forget* (`pagelamp course forget`), the next sync adds it back, without
-  your saved settings.
+  your saved settings, if its source still lists it.
 - Courses of one school session count the same weeks. A course without dates of its own, whose term
   the school calendar (below) has no dates for (so far Summer 2027 and years other than 2026-27),
   takes week 1, and the last day of classes where that course states one, from another course of its
