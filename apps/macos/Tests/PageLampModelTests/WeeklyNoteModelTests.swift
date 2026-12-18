@@ -663,6 +663,28 @@ struct WeeklyNoteModelTests {
         note.close()
     }
 
+    /// Posted back to back (the app gets to run only after the wake), many times over: heard the
+    /// other way round even once, the sleep drops the wake's countdown.
+    @Test("a sleep and the wake after it are heard in that order: the countdown is always back")
+    func sleepThenWake() async throws {
+        let time = TestTime()
+        let timers = ManualTimers()
+        let workspace = NotificationCenter()
+        let reads = Reads()
+        let note = noteModel(CountingReads(base: mock(.aiKey, time: time), reads: reads), time: time, timers: timers, workspace: workspace)
+        note.start()
+        await timers.waitForTimer(.seconds(3600))
+        for round in 1...200 {
+            workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
+            workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+            try #require(await eventually { await timers.pending == [.seconds(60)] }, "round \(round): no countdown after the wake")
+            await timers.fire(.seconds(60))
+            try #require(await eventually { await timers.pending == [.seconds(3600)] })
+        }
+        #expect(await reads.count == 200)
+        note.close()
+    }
+
     @Test("an activation asks again after 15 minutes or on a new day, never before the launch's read")
     func activation() async throws {
         let time = TestTime()
@@ -671,8 +693,6 @@ struct WeeklyNoteModelTests {
         let service = CountingReads(base: mock(.aiKey, time: time), reads: reads)
         let note = noteModel(service, time: time, app: app)
         note.start()
-        // The observers listen once the main actor is free.
-        try await Task.sleep(for: .milliseconds(20))
         app.post(name: NSApplication.didBecomeActiveNotification, object: nil)
         try await Task.sleep(for: .milliseconds(20))
         #expect(await reads.count == 0)

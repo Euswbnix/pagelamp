@@ -84,7 +84,8 @@ public final class WeeklyNoteModel {
     /// Until then (60 s after a wake), an activation doesn't ask: the settle read does.
     @ObservationIgnored private var settleUntil: Date?
     @ObservationIgnored private var loop: Task<Void, Never>?
-    @ObservationIgnored private var observers: [Task<Void, Never>] = []
+    @ObservationIgnored private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
+    @ObservationIgnored private var listening: Task<Void, Never>?
     @ObservationIgnored private var mondayRun: Task<Void, Never>?
     @ObservationIgnored private var mondayRuns = 0
     @ObservationIgnored private var noteLoads = 0
@@ -343,31 +344,39 @@ public final class WeeklyNoteModel {
 
     // MARK: - Monday
 
+    /// What the app and the Mac report.
+    private enum Signal: Sendable {
+        case activated, sleeps, woke
+    }
+
     /// Starts asking about Monday's note: every `interval`, after a wake and on activation.
     /// Idempotent (the app calls it once at start).
     public func start() {
         guard observers.isEmpty else { return }
-        let center = notificationCenter
-        let workspace = workspaceCenter
-        observers = [
-            Task { [weak self] in
-                for await _ in center.notifications(named: NSApplication.didBecomeActiveNotification) {
-                    await self?.activated()
-                }
-            },
-            // Asleep, no countdown runs: the timers count time asleep, and an hour that ran out
-            // then would fire at the wake, before the network or a local model is up.
-            Task { [weak self] in
-                for await _ in workspace.notifications(named: NSWorkspace.willSleepNotification) {
-                    self?.pause()
-                }
-            },
-            Task { [weak self] in
-                for await _ in workspace.notifications(named: NSWorkspace.didWakeNotification) {
-                    self?.woke()
-                }
-            },
+        // One stream for all three, so they are handled in the order they were posted. A task per
+        // notification (`notifications(named:)`) can hear a wake before the sleep it ended: the
+        // sleep would then drop the countdown the wake has just started, and no hour would run
+        // until the next wake.
+        let (signals, continuation) = AsyncStream<Signal>.makeStream()
+        let heard: [(NotificationCenter, Notification.Name, Signal)] = [
+            (notificationCenter, NSApplication.didBecomeActiveNotification, .activated),
+            (workspaceCenter, NSWorkspace.willSleepNotification, .sleeps),
+            (workspaceCenter, NSWorkspace.didWakeNotification, .woke),
         ]
+        observers = heard.map { center, name, signal in
+            (center, center.addObserver(forName: name, object: nil, queue: nil) { _ in continuation.yield(signal) })
+        }
+        listening = Task { [weak self] in
+            for await signal in signals {
+                switch signal {
+                case .activated: self?.activated()
+                // Asleep, no countdown runs: the timers count time asleep, and an hour that ran out
+                // then would fire at the wake, before the network or a local model is up.
+                case .sleeps: self?.pause()
+                case .woke: self?.woke()
+                }
+            }
+        }
         if loop == nil { schedule(first: timing.interval) }
     }
 
@@ -420,12 +429,14 @@ public final class WeeklyNoteModel {
         schedule(first: timing.settle)
     }
 
-    private func activated() async {
+    private func activated() {
         guard let last = lastRead else { return }
         let now = clock()
         if let settleUntil, now < settleUntil { return }
         if now.timeIntervalSince(last) >= timing.activationGap || !calendar.isDate(now, inSameDayAs: last) {
-            await check()
+            lastRead = now
+            // In a task of its own: a slow read never holds up a sleep or a wake.
+            Task { await check() }
         }
     }
 
@@ -482,8 +493,10 @@ public final class WeeklyNoteModel {
     public func close() {
         loop?.cancel()
         loop = nil
-        observers.forEach { $0.cancel() }
+        observers.forEach { $0.center.removeObserver($0.token) }
         observers = []
+        listening?.cancel()
+        listening = nil
         mondayRun?.cancel()
     }
 }

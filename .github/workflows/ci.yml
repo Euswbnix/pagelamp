@@ -226,6 +226,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.macos_app == 'true'
     runs-on: ${{ vars.MACOS_APP_RUNNER || 'xcode-27' }}
+    # Usually 6 to 15 minutes; without a limit a hang would run for 6 hours.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Select Xcode 27
@@ -275,9 +277,25 @@ jobs:
       - name: Swift build
         working-directory: apps/macos
         run: swift build
+      # About a minute. `swift test` holds back up to 16 KB of its output until it ends, so a log cut
+      # off by a timeout misses the last results and points at the wrong tests. After 7 minutes this
+      # prints where the test process stands and ends it: the results so far come out, and a test
+      # that started but has no result is the one that hung.
       - name: Swift test
         working-directory: apps/macos
-        run: swift test
+        timeout-minutes: 10
+        run: |
+          (
+            sleep 420
+            for pid in $(pgrep -f "swiftpm-testing-helper.* $PWD/"); do
+              printf '\n%s\n' "::error::The tests hang: below, a sample of the test process, then the results so far. The tests that started and have no result are the ones to look at."
+              sample "$pid" 5 -file "$RUNNER_TEMP/hang.txt" >/dev/null 2>&1 && sed '/^Binary Images:/,$d' "$RUNNER_TEMP/hang.txt" || true
+              kill "$pid" || true
+            done
+          ) &
+          watchdog=$!
+          trap 'kill "$watchdog" $(pgrep -P "$watchdog") 2>/dev/null || true' EXIT
+          swift test
       - name: Lint (glass, generated files, string keys)
         run: apps/macos/scripts/lint.sh
       - name: Generator tests (strings, tokens)
