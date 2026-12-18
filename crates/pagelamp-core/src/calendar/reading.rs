@@ -55,8 +55,8 @@ pub fn reading_inputs(
     // The week the views show today (none for a course that is over or hasn't started). What
     // is read here may go to a model: a hidden course of the session isn't named.
     let lend = data.session_lend(store, course, at, false)?;
-    let (resolved, timeline, _) = data.state(course, at, lend.as_ref(), false);
-    let candidates = candidates_in(store, &data, &resolved, signals)?;
+    let (resolved, timeline, lifecycle) = data.state(course, at, lend.as_ref(), false);
+    let candidates = candidates_in(store, course, &data, &resolved, &lifecycle, signals)?;
     let mut sources = HashMap::new();
     let mut manifest = Vec::new();
     for scored in candidates.iter().filter(|c| c.candidate.included) {

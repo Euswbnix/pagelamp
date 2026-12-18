@@ -284,6 +284,7 @@
     "course_hidden": "这门课已被隐藏。",
     "no_readable_materials": "这一周没有 {{product}} 能读取的资料。",
     "material_sharing_not_allowed": "你表示这门课的资料不能分享给 AI 服务，所以没有发送任何内容。",
+    "source_choices_unreadable": "{{product}} 读不出你排除了这门课的哪些资料，所以没有发送任何内容。",
     "coding_plan_key": "这个密钥属于编程订阅，{{product}} 不能使用。",
     "disclosure_not_acknowledged": "先查看这个服务会收到哪些内容，然后启用它。",
     "no_model_chosen": "请在“设置 → AI 模型”中为这项功能选择模型。",

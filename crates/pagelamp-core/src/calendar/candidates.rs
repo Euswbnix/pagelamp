@@ -11,19 +11,26 @@
 //! | title: course information / info sheet | 50 |
 //! | the LMS front page | 40 |
 //! | inside a "Start here" / "Course information" style module | +20 (20 alone) |
-//! | an announcement from 21 days before teaching starts, or within 120 days of it that names a reading week, midterm, exam, schedule or week number (at most 2) | 30 |
+//! | an announcement from 21 days before teaching starts, or within 120 days of it that names a reading week, midterm, exam, schedule or week number in its text (at most 2) | 30 |
 //!
-//! - External links and assessment-looking titles (D34, `ai_gate`'s title rule) are never
-//!   candidates, unless the title names the calendar itself ("Exam schedule") or the student
-//!   adds them.
+//! - External links and assessment-looking titles (D34, `ai_gate`'s title rule; announcements
+//!   too: one titled "Midterm" takes no place) are never candidates, unless the title names the
+//!   calendar itself ("Exam schedule") or the student adds them.
 //! - At most 4 candidates with text are read: the student's own adds first, then by score.
 //!   Further ones are listed as `over_budget`. A scanned file (read, no text in it) and a file
 //!   without text are listed with that reason and take no place; a file not downloaded yet is
-//!   `downloadable` (D46).
+//!   `downloadable` (D46), except in a hidden course or one that is over or inactive
+//!   (`may_download`).
 //! - Inside a candidate, chunks are chosen by date density and calendar words until its share
 //!   of the budget is full, then kept in their original order (`select_chunks`), so a schedule
-//!   on the last pages of a long outline isn't cut off. Up to 8 chunks of other materials that
-//!   hold both a date and a calendar word are added (`extra_chunks`).
+//!   on the last pages of a long outline isn't cut off.
+//! - Next to the candidates that are read, an AI reading gets up to 8 chunks of other materials
+//!   that hold both a date and a calendar word (`dated_parts`). Those materials are listed too
+//!   (reason `dated_parts`, no place of the 4) and the student can remove them like any other.
+//!   The 8 are chosen before that, so a removal brings no other material in. Never among them:
+//!   a copy (same content hash) of a material that is listed or removed.
+//! - A removal counts for the material, and by its content once a sync no longer finds it
+//!   (`content_key`).
 //!
 //! The syllabus links, the front page and the student's choices come from schema v4
 //! (`CandidateSignals`); before that they are empty.
@@ -40,7 +47,8 @@ use super::scan;
 use crate::ai_gate::looks_like_assessment;
 use crate::dates::parse::find_dates;
 use crate::dates::{Tz, course_date, days_between};
-use crate::model::{Chunk, Course, Material, MaterialKind, TextStatus};
+use crate::lifecycle::{CourseGroup, CourseLifecycle};
+use crate::model::{AiMaterialsState, Chunk, Course, Material, MaterialKind, TextStatus};
 use crate::store::Store;
 use crate::term::ResolvedTerm;
 use crate::views::{AsOf, CourseData};
@@ -49,7 +57,7 @@ use crate::views::{AsOf, CourseData};
 pub const MAX_CANDIDATES_WITH_TEXT: usize = 4;
 /// Announcements that can be candidates.
 pub const MAX_ANNOUNCEMENTS: usize = 2;
-/// Chunks of non-candidate materials that `extra_chunks` adds.
+/// Chunks of materials that are no candidates that an AI reading gets (`dated_parts`).
 pub const MAX_EXTRA_CHUNKS: usize = 8;
 /// An LMS syllabus shorter than this is usually "see the outline PDF".
 const MIN_SYLLABUS_CHARS: usize = 200;
@@ -93,6 +101,9 @@ pub enum CandidateReason {
     NamedInCourseToml,
     /// The student added it.
     StudentAdded,
+    /// No candidate by itself: an AI reading gets only its short parts that hold a date and a
+    /// calendar word (a schedule on the first lecture's slides). The scan doesn't read it.
+    DatedParts,
 }
 
 /// Why a candidate is not read.
@@ -116,7 +127,8 @@ pub struct CalendarCandidate {
     pub title: String,
     pub kind: MaterialKind,
     pub reason: CandidateReason,
-    /// Read by the scan and the AI (after the student's own choice, if any).
+    /// Read by the scan and the AI (after the student's own choice, if any); for
+    /// `dated_parts`, the AI gets its dated parts.
     pub included: bool,
     /// The student's add (true) or remove (false), if they chose.
     pub student_choice: Option<bool>,
@@ -136,8 +148,35 @@ pub struct CandidateSignals {
     pub front_page: BTreeSet<String>,
     /// The outline a folder's `course.toml` names.
     pub named_in_course_toml: BTreeSet<String>,
-    /// The student's add (true) or remove (false), by material id.
+    /// The student's add (true) or remove (false), by material id; and a removal (false) by
+    /// content (`content_key`), for one whose material is gone.
     pub choices: BTreeMap<String, bool>,
+    /// The stored choices couldn't be read: every material counts as removed, and no model
+    /// reads any (`BlockReason::SourceChoicesUnreadable`), until the student picks again.
+    pub choices_unreadable: bool,
+}
+
+impl CandidateSignals {
+    /// The student's add (true) or remove (false) of the material, if they chose: for the
+    /// material itself, else for its content.
+    pub fn choice(&self, material_id: &str, content_hash: Option<&str>) -> Option<bool> {
+        if self.choices_unreadable {
+            return Some(false);
+        }
+        let by_content = || self.choices.get(&content_key(content_hash?)).copied();
+        self.choices.get(material_id).copied().or_else(by_content)
+    }
+
+    /// `choice` of `material`.
+    pub fn choice_of(&self, material: &Material) -> Option<bool> {
+        self.choice(&material.id, material.content_hash.as_deref())
+    }
+}
+
+/// The key of a removal by content in `CandidateSignals::choices` (no material id starts like
+/// this: they start with their source's).
+pub fn content_key(content_hash: &str) -> String {
+    format!("content:{content_hash}")
 }
 
 /// One material as scoring sees it.
@@ -215,6 +254,11 @@ fn title_signal(title: &str) -> Option<(CandidateReason, u32)> {
     }
 }
 
+/// D34 for a calendar: an assessment-looking title, unless it names the calendar itself.
+fn assessment_title(title: &str) -> bool {
+    title_signal(title).is_none() && looks_like_assessment(title)
+}
+
 /// The reason and score of one material, if it is a candidate by itself.
 fn signal(
     entry: &CandidateMaterial<'_>,
@@ -237,9 +281,7 @@ fn signal(
     if signals.named_in_course_toml.contains(id) {
         return Some((CandidateReason::NamedInCourseToml, SCORE_NAMED));
     }
-    let title = title_signal(&material.title);
-    // D34: an assessment-looking title is left out unless it names the calendar itself.
-    if title.is_none() && looks_like_assessment(&material.title) {
+    if assessment_title(&material.title) {
         return None;
     }
     let base = [
@@ -247,7 +289,7 @@ fn signal(
             .linked_from_syllabus
             .contains(id)
             .then_some((CandidateReason::LinkedFromSyllabus, SCORE_LINKED)),
-        title,
+        title_signal(&material.title),
         signals
             .front_page
             .contains(id)
@@ -268,7 +310,8 @@ fn signal(
 }
 
 /// The announcements that may be candidates: posted from 21 days before teaching starts, or
-/// within 120 days of the start and naming a calendar word; the 2 closest to the start.
+/// within 120 days of the start and naming a calendar word, without an assessment-looking title;
+/// the 2 closest to the start.
 fn announcement_ids(
     materials: &[CandidateMaterial<'_>],
     teaching_start: Option<NaiveDate>,
@@ -280,6 +323,7 @@ fn announcement_ids(
     let mut fitting: Vec<(i64, &str)> = materials
         .iter()
         .filter(|entry| entry.material.kind == MaterialKind::Announcement)
+        .filter(|entry| !assessment_title(&entry.material.title))
         .filter_map(|entry| {
             let posted = course_date(entry.material.published_at?, tz);
             let offset = days_between(start, posted);
@@ -308,7 +352,7 @@ pub fn score_candidates(
     let mut scored: Vec<ScoredCandidate> = Vec::new();
     for entry in materials {
         let material = entry.material;
-        let choice = signals.choices.get(&material.id).copied();
+        let choice = signals.choice_of(material);
         let found = signal(entry, signals, announcements.contains(material.id.as_str()));
         let (reason, score) = match (found, choice) {
             (Some(found), _) => found,
@@ -372,7 +416,8 @@ pub fn score_candidates(
     scored
 }
 
-/// The course's candidates, read from the store.
+/// The course's candidates, read from the store (without the `dated_parts` ones, which need
+/// every material's text: `course_sources`).
 pub fn course_candidates(
     store: &Store,
     course: &Course,
@@ -381,15 +426,73 @@ pub fn course_candidates(
 ) -> crate::Result<Vec<ScoredCandidate>> {
     let data = CourseData::load(store, course)?;
     let lend = data.session_lend(store, course, at, false)?;
-    let (resolved, _) = data.timeline(course, at, lend.as_ref(), false);
-    candidates_in(store, &data, &resolved, signals)
+    let (resolved, _, lifecycle) = data.state(course, at, lend.as_ref(), false);
+    candidates_in(store, course, &data, &resolved, &lifecycle, signals)
+}
+
+/// Every material an AI reading sends text of, and the candidates it doesn't read: what the
+/// student sees and picks from. The candidates, then the `dated_parts` ones (not in a course AI
+/// may not read: nothing else uses them); those that give nothing last.
+pub fn course_sources(
+    store: &Store,
+    course: &Course,
+    at: AsOf,
+    signals: &CandidateSignals,
+) -> crate::Result<Vec<ScoredCandidate>> {
+    let data = CourseData::load(store, course)?;
+    let lend = data.session_lend(store, course, at, false)?;
+    let (resolved, _, lifecycle) = data.state(course, at, lend.as_ref(), false);
+    let mut sources = candidates_in(store, course, &data, &resolved, &lifecycle, signals)?;
+    if !course.hidden && course.ai_materials() == AiMaterialsState::Readable {
+        sources.extend(dated_parts(store, &data, &sources, signals)?.listed);
+    }
+    sources.sort_by_key(|entry| !entry.candidate.included);
+    Ok(sources)
+}
+
+/// The materials that give a reading of `course` dated parts, or would if the student hadn't
+/// removed them, whether or not a candidate is read now.
+pub fn dated_part_ids(
+    store: &Store,
+    course: &Course,
+    at: AsOf,
+    signals: &CandidateSignals,
+) -> crate::Result<BTreeSet<String>> {
+    let data = CourseData::load(store, course)?;
+    let lend = data.session_lend(store, course, at, false)?;
+    let (resolved, _, lifecycle) = data.state(course, at, lend.as_ref(), false);
+    let candidates = candidates_in(store, course, &data, &resolved, &lifecycle, signals)?;
+    let parts = best_dated_parts(store, &data, &candidates, signals)?;
+    Ok(parts
+        .listed
+        .into_iter()
+        .map(|entry| entry.candidate.material_id)
+        .collect())
+}
+
+/// Whether files of `course` may be downloaded for its dates (D46): not for a hidden course, nor
+/// for one that is over or inactive (its Past group; "I'm still taking this" brings it back). An
+/// upcoming course and one whose state is unknown may: those are read too (§7.3), and an
+/// outline is what tells where they are.
+fn may_download(course: &Course, lifecycle: &CourseLifecycle) -> bool {
+    !course.hidden && lifecycle.group != CourseGroup::Past
+}
+
+/// `may_download` for a course read from the store.
+pub fn course_may_download(store: &Store, course: &Course, at: AsOf) -> crate::Result<bool> {
+    let data = CourseData::load(store, course)?;
+    let lend = data.session_lend(store, course, at, false)?;
+    let (_, _, lifecycle) = data.state(course, at, lend.as_ref(), false);
+    Ok(may_download(course, &lifecycle))
 }
 
 /// `course_candidates` over rows already loaded.
 pub(crate) fn candidates_in(
     store: &Store,
+    course: &Course,
     data: &CourseData,
     resolved: &ResolvedTerm,
+    lifecycle: &CourseLifecycle,
     signals: &CandidateSignals,
 ) -> crate::Result<Vec<ScoredCandidate>> {
     let resolution = &resolved.resolution;
@@ -432,12 +535,13 @@ pub(crate) fn candidates_in(
             names_calendar,
         });
     }
-    Ok(score_candidates(
-        &entries,
-        signals,
-        teaching_start,
-        resolved.tz,
-    ))
+    let mut candidates = score_candidates(&entries, signals, teaching_start, resolved.tz);
+    if !may_download(course, lifecycle) {
+        for scored in &mut candidates {
+            scored.candidate.downloadable = false;
+        }
+    }
+    Ok(candidates)
 }
 
 /// How much a chunk says about the calendar: its dates and calendar words.
@@ -475,15 +579,120 @@ pub struct ChunkSelection {
     pub skipped: Vec<u32>,
 }
 
-/// Up to 8 chunks of other materials that hold both a date and a calendar word (a schedule on
-/// the first lecture's slides), best first: `(material id, ord)`.
-pub fn extra_chunks<'a>(chunks: impl IntoIterator<Item = &'a Chunk>) -> Vec<(String, u32)> {
+/// The parts of materials that are no candidates that an AI reading gets (§7.1).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct DatedParts {
+    /// The materials they come from, as the student sees them listed, the removed ones too.
+    pub listed: Vec<ScoredCandidate>,
+    /// The chunks of the ones not removed, best first.
+    pub chunks: Vec<Chunk>,
+}
+
+/// The dated parts of the course's materials that aren't in `candidates` (`candidates_in`).
+/// None when no candidate is read: they only go along with a reading.
+pub(crate) fn dated_parts(
+    store: &Store,
+    data: &CourseData,
+    candidates: &[ScoredCandidate],
+    signals: &CandidateSignals,
+) -> crate::Result<DatedParts> {
+    if candidates.iter().any(|c| c.candidate.included) {
+        best_dated_parts(store, data, candidates, signals)
+    } else {
+        Ok(DatedParts::default())
+    }
+}
+
+/// The best dated parts of all materials that aren't in `candidates`, then without those of the
+/// materials the student removed: a removal takes text away and never brings in a material that
+/// wasn't listed, and taking it back gives the same parts again.
+///
+/// A material with the same content as one that is listed or removed isn't a source of its own:
+/// what the student decided for that one would otherwise come back under another id.
+fn best_dated_parts(
+    store: &Store,
+    data: &CourseData,
+    candidates: &[ScoredCandidate],
+    signals: &CandidateSignals,
+) -> crate::Result<DatedParts> {
+    let listed: BTreeSet<&str> = candidates
+        .iter()
+        .map(|c| c.candidate.material_id.as_str())
+        .collect();
+    let removed = |material: &Material| signals.choice_of(material) == Some(false);
+    let hashes = |wanted: &dyn Fn(&Material) -> bool| -> BTreeSet<&str> {
+        let wanted = data.materials.iter().filter(|m| wanted(m));
+        wanted.filter_map(|m| m.content_hash.as_deref()).collect()
+    };
+    let removed_content = hashes(&removed);
+    let mut known = hashes(&|m| listed.contains(m.id.as_str()));
+    let mut sources = Vec::new();
+    let mut chunks = Vec::new();
+    for material in &data.materials {
+        let usable = !listed.contains(material.id.as_str())
+            && material.kind != MaterialKind::ExternalLink
+            && material.text_status == TextStatus::Ok
+            && data.chunks_of(&material.id) > 0
+            && !looks_like_assessment(&material.title);
+        if !usable {
+            continue;
+        }
+        if let Some(hash) = material.content_hash.as_deref() {
+            // Of several copies, the removed one is the source.
+            let copy_of_removed = !removed(material) && removed_content.contains(hash);
+            if copy_of_removed || !known.insert(hash) {
+                continue;
+            }
+        }
+        chunks.extend(store.get_chunks(&material.id, 0, None)?);
+        sources.push(material);
+    }
+    let mut best: Vec<Chunk> = extra_chunks(&chunks).into_iter().cloned().collect();
+    sources.retain(|material| best.iter().any(|chunk| chunk.material_id == material.id));
+    let listed = sources
+        .iter()
+        .map(|material| {
+            let removed = removed(material);
+            ScoredCandidate {
+                candidate: CalendarCandidate {
+                    material_id: material.id.clone(),
+                    title: material.title.clone(),
+                    kind: material.kind,
+                    reason: CandidateReason::DatedParts,
+                    included: !removed,
+                    student_choice: signals.choice_of(material),
+                    has_text: true,
+                    downloadable: false,
+                    left_out: removed.then_some(CandidateLeftOut::ExcludedByStudent),
+                    url: material.url.clone(),
+                },
+                score: 0,
+            }
+        })
+        .collect();
+    best.retain(|chunk| {
+        sources
+            .iter()
+            .any(|material| material.id == chunk.material_id && !removed(material))
+    });
+    Ok(DatedParts {
+        listed,
+        chunks: best,
+    })
+}
+
+/// Up to 8 of `chunks` that hold both a date and a calendar word (a schedule on the first
+/// lecture's slides), best first.
+pub fn extra_chunks<'a>(chunks: impl IntoIterator<Item = &'a Chunk>) -> Vec<&'a Chunk> {
     let mut found: Vec<(usize, &Chunk)> = chunks
         .into_iter()
         .filter_map(|chunk| {
-            let dates = find_dates(&chunk.text, None).len();
             let words = calendar_words(&chunk.text);
-            (dates > 0 && words > 0).then_some((dates + 2 * words, chunk))
+            if words == 0 {
+                return None;
+            }
+            let dates = find_dates(&chunk.text, None).len();
+            (dates > 0).then_some((dates + 2 * words, chunk))
         })
         .collect();
     found.sort_by(|(a, x), (b, y)| {
@@ -494,7 +703,7 @@ pub fn extra_chunks<'a>(chunks: impl IntoIterator<Item = &'a Chunk>) -> Vec<(Str
     found
         .into_iter()
         .take(MAX_EXTRA_CHUNKS)
-        .map(|(_, chunk)| (chunk.material_id.clone(), chunk.ord))
+        .map(|(_, chunk)| chunk)
         .collect()
 }
 
@@ -753,6 +962,51 @@ mod tests {
         assert!(score_candidates(&entries, &CandidateSignals::default(), None, None).is_empty());
     }
 
+    #[test]
+    fn an_announcement_with_an_assessment_title_is_no_candidate_and_takes_no_place() {
+        let posts: Vec<Material> = [
+            ("Midterm", "2026-09-07"),
+            ("Quiz 2", "2026-09-06"),
+            ("Exam schedule", "2026-09-05"),
+            ("Midterm review session", "2026-09-04"),
+            ("Update", "2026-09-03"),
+        ]
+        .into_iter()
+        .map(|(title, posted)| {
+            let mut post = material(title, MaterialKind::Announcement, title);
+            post.published_at = Some(at(posted));
+            post
+        })
+        .collect();
+        let entries: Vec<CandidateMaterial<'_>> = posts
+            .iter()
+            .map(|post| CandidateMaterial {
+                names_calendar: true,
+                ..entry(post)
+            })
+            .collect();
+        let ids = |signals: &CandidateSignals| -> Vec<(String, CandidateReason)> {
+            score(&entries, signals)
+                .into_iter()
+                .map(|s| (s.0, s.1))
+                .collect()
+        };
+        // The two closest to the start (September 8) are assessments; the next two get in.
+        let picked = [
+            ("Exam schedule", CandidateReason::Announcement),
+            ("Midterm review session", CandidateReason::Announcement),
+        ]
+        .map(|(id, reason)| (id.to_string(), reason));
+        assert_eq!(ids(&CandidateSignals::default()), picked);
+        // The student can still add one.
+        let signals = CandidateSignals {
+            choices: [("Midterm".to_string(), true)].into(),
+            ..CandidateSignals::default()
+        };
+        let added = ("Midterm".to_string(), CandidateReason::StudentAdded);
+        assert_eq!(ids(&signals)[0], added);
+    }
+
     fn chunk(ord: u32, text: &str) -> Chunk {
         Chunk {
             material_id: "m".into(),
@@ -795,6 +1049,6 @@ mod tests {
         }
         let extra = extra_chunks(&chunks);
         assert_eq!(extra.len(), MAX_EXTRA_CHUNKS);
-        assert!(extra.iter().all(|(_, ord)| *ord != 0 && *ord != 2));
+        assert!(extra.iter().all(|chunk| chunk.ord != 0 && chunk.ord != 2));
     }
 }

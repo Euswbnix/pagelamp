@@ -525,6 +525,7 @@ impl App {
             effort: Effort::Lowest,
             output_schema: Some(&schema),
             run_id: &run_id,
+            may_send: None,
         };
         let result = {
             let _one_at_a_time = self.codex_state().runs.lock().await;
@@ -598,6 +599,7 @@ impl App {
             effort: request.choice.effort,
             output_schema: schema,
             run_id: &run_folder,
+            may_send: Some(&request.may_send),
         };
         let result = {
             let _one_at_a_time = self.codex_state().runs.lock().await;

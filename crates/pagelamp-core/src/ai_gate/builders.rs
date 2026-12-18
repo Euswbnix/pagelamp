@@ -12,6 +12,7 @@
 //!   assessments (rule 4), external links, materials without text, and whatever doesn't fit
 //!   the budget (each material gets a fair share).
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use chrono::{Duration, NaiveDate};
@@ -22,10 +23,12 @@ use super::{
 };
 use crate::ai::{BlockReason, Destination};
 use crate::calendar::candidates::{
-    CandidateLeftOut, CandidateSignals, candidates_in, extra_chunks, select_chunks,
+    CandidateLeftOut, CandidateSignals, candidates_in, dated_parts, select_chunks,
 };
 use crate::dates::course_date;
-use crate::model::{AiMaterialsState, Chunk, Course, EventKind, MaterialKind, Module, TextStatus};
+use crate::model::{
+    AiMaterialsState, Chunk, Course, EventKind, Material, MaterialKind, Module, TextStatus,
+};
 use crate::store::Store;
 use crate::term::ResolvedTerm;
 use crate::views::{self, AsOf, CourseData, MaterialView, SessionLends};
@@ -433,9 +436,20 @@ const CALENDAR_STRUCTURE_EVENTS: usize = 20;
 /// A syllabus reading's context (calendar design §7.3): gated like an explanation (visible,
 /// `readable`, question (b) allowing `destination`), then the course's candidates (§7.1), each
 /// with the chunks that say most about dates within a fair share of `budget`, up to 8 dated
-/// chunks of other materials, and a structure block (term, session window, modules, week
-/// numbers, class events) that only helps the model tell which year the materials are for.
-/// `NoReadableMaterials` when no candidate has text.
+/// chunks of other materials (`dated_parts`) in what is left of it, and a structure block
+/// (term, session window, modules, week numbers, class events) that only helps the model tell
+/// which year the materials are for. `NoReadableMaterials` when no candidate has text, or none
+/// of it fits the budget (dated chunks alone are no reading); `SourceChoicesUnreadable` when
+/// what the student removed can't be told.
+///
+/// Every material whose text is in it is one the student sees listed (`course_sources`). What
+/// is left out, and what it still gives:
+/// - a material the student removed (`signals.choices`), candidate or not: nothing at all, not
+///   even its title;
+/// - a candidate past the limit, without text or scanned: no text. The summary says why, and
+///   its title can still be in the structure block;
+/// - a copy (same content hash) that isn't listed itself: nothing at all if the original was
+///   removed, else no text either.
 pub fn calendar_context(
     store: &Store,
     course: &str,
@@ -459,11 +473,35 @@ pub fn calendar_context(
         if !course.material_sharing.allows(destination) {
             return Ok(Err(BlockReason::MaterialSharingNotAllowed));
         }
-        let data = CourseData::load(store, &course)?;
+        if signals.choices_unreadable {
+            return Ok(Err(BlockReason::SourceChoicesUnreadable));
+        }
+        let mut data = CourseData::load(store, &course)?;
         // As `course_candidates` works them out (a model never learns a hidden lender's name).
         let lend = data.session_lend(store, &course, at, false)?;
-        let (resolved, _) = data.timeline(&course, at, lend.as_ref(), false);
-        let candidates = candidates_in(store, &data, &resolved, signals)?;
+        let (resolved, _, lifecycle) = data.state(&course, at, lend.as_ref(), false);
+        let candidates = candidates_in(store, &course, &data, &resolved, &lifecycle, signals)?;
+        let parts = dated_parts(store, &data, &candidates, signals)?;
+        // From here on the student's removed materials don't exist, nor do copies of them that
+        // nothing lists: everything below that names or reads a material takes it from `data`.
+        let listed: BTreeSet<&str> = candidates
+            .iter()
+            .chain(&parts.listed)
+            .map(|c| c.candidate.material_id.as_str())
+            .collect();
+        let (removed, mut rest): (Vec<Material>, Vec<Material>) = data
+            .materials
+            .drain(..)
+            .partition(|m| signals.choice_of(m) == Some(false));
+        let removed_content: BTreeSet<&str> = removed
+            .iter()
+            .filter_map(|m| m.content_hash.as_deref())
+            .collect();
+        rest.retain(|m| {
+            let copy = m.content_hash.as_deref();
+            listed.contains(m.id.as_str()) || !copy.is_some_and(|h| removed_content.contains(h))
+        });
+        data.materials = rest;
         let mut context = GatedContext::empty();
         let mut read = Vec::new();
         for scored in &candidates {
@@ -487,30 +525,6 @@ pub fn calendar_context(
             return Ok(Err(BlockReason::NoReadableMaterials));
         }
 
-        // Dated chunks of other materials (a schedule on the first lecture's slides).
-        let read_ids: Vec<&str> = read.iter().map(|c| c.material_id.as_str()).collect();
-        let mut others = Vec::new();
-        for material in &data.materials {
-            let usable = !read_ids.contains(&material.id.as_str())
-                && material.kind != MaterialKind::ExternalLink
-                && material.text_status == TextStatus::Ok
-                && data.chunks_of(&material.id) > 0
-                && !looks_like_assessment(&material.title);
-            if usable {
-                others.extend(store.get_chunks(&material.id, 0, None)?);
-            }
-        }
-        let extras = extra_chunks(&others);
-        let extra_chars: usize = others
-            .iter()
-            .filter(|chunk| {
-                extras
-                    .iter()
-                    .any(|(id, ord)| *id == chunk.material_id && *ord == chunk.ord)
-            })
-            .map(|chunk| chunk.text.chars().count())
-            .sum();
-
         context.blocks.push(Block::Structure(calendar_structure(
             &course, &data, &resolved, at,
         )));
@@ -522,7 +536,8 @@ pub fn calendar_context(
             .iter()
             .map(|chunks| chunks.iter().map(|c| c.text.chars().count()).sum())
             .collect();
-        let shares = fair_shares(&sizes, budget.max_chars.saturating_sub(extra_chars));
+        let shares = fair_shares(&sizes, budget.max_chars);
+        let mut left_chars = budget.max_chars;
         for ((candidate, chunks), share) in read.iter().zip(&texts).zip(shares) {
             let selection = select_chunks(chunks, share);
             if selection.chosen.is_empty() {
@@ -537,40 +552,60 @@ pub fn calendar_context(
                 .materials
                 .iter()
                 .find(|m| m.id == candidate.material_id);
+            let chosen: Vec<&Chunk> = chunks
+                .iter()
+                .filter(|chunk| selection.chosen.contains(&chunk.ord))
+                .collect();
+            left_chars -= chosen.iter().map(|c| c.text.chars().count()).sum::<usize>();
             push_chunks(
                 &mut context,
                 candidate.material_id.as_str(),
                 &candidate.title,
                 candidate.url.as_deref(),
                 material.and_then(|m| m.content_hash.clone()),
-                chunks
-                    .iter()
-                    .filter(|chunk| selection.chosen.contains(&chunk.ord)),
+                chosen.into_iter(),
             );
             context.summary.materials_included += 1;
             if !selection.skipped.is_empty() {
                 context.summary.materials_trimmed += 1;
             }
         }
-        for material in &data.materials {
-            let chosen: Vec<&Chunk> = others
+        // The dated parts only go along with a candidate.
+        if context.summary.materials_included == 0 {
+            return Ok(Err(BlockReason::NoReadableMaterials));
+        }
+        // Dated parts of other materials, the best first, in what the candidates left.
+        let mut fitting: Vec<&Chunk> = Vec::new();
+        for chunk in &parts.chunks {
+            let size = chunk.text.chars().count();
+            if size <= left_chars {
+                left_chars -= size;
+                fitting.push(chunk);
+            }
+        }
+        fitting.sort_by_key(|chunk| chunk.ord);
+        for source in parts.listed.iter().filter(|s| s.candidate.included) {
+            let source = &source.candidate;
+            let chosen: Vec<&Chunk> = fitting
                 .iter()
-                .filter(|chunk| chunk.material_id == material.id)
-                .filter(|chunk| {
-                    extras
-                        .iter()
-                        .any(|(id, ord)| *id == chunk.material_id && *ord == chunk.ord)
-                })
+                .copied()
+                .filter(|chunk| chunk.material_id == source.material_id)
                 .collect();
             if chosen.is_empty() {
+                context.summary.left_out.push(LeftOutMaterial {
+                    material_id: source.material_id.clone(),
+                    title: source.title.clone(),
+                    reason: LeftOutReason::OverBudget,
+                });
                 continue;
             }
+            let material = data.materials.iter().find(|m| m.id == source.material_id);
             push_chunks(
                 &mut context,
-                &material.id,
-                &material.title,
-                material.url.as_deref(),
-                material.content_hash.clone(),
+                &source.material_id,
+                &source.title,
+                source.url.as_deref(),
+                material.and_then(|m| m.content_hash.clone()),
                 chosen.into_iter(),
             );
             context.summary.materials_included += 1;

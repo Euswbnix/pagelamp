@@ -47,12 +47,15 @@ export function useCalendarBatch() {
     .filter(([, r]) => r.batch)
     .map(([courseId, r]) => ({ courseId, service: r.service }));
   const batchId = useRef<string | null>(null);
+  /** The student pressed Stop in the running batch. */
+  const stopAsked = useRef(false);
 
   const start = useCallback(
     async (courseIds: string[], overrideBudget: boolean) => {
       if (batchId.current || courseIds.length === 0) return;
       const id = crypto.randomUUID();
       batchId.current = id;
+      stopAsked.current = false;
       const outcomes: CalendarRunOutcome[] = [];
       // Where each course's run went, for its reminder.
       const services = new Map<string, string>();
@@ -97,7 +100,11 @@ export function useCalendarBatch() {
             }
           },
         );
-        const stopped = all.some((o) => o.error === "cancelled") || all.length < courseIds.length;
+        // A course alone can end as cancelled too (its settings changed while it was read): the
+        // batch goes on to the next one, so that is no stop of the batch.
+        const stopped =
+          all.length < courseIds.length ||
+          (stopAsked.current && all.some((o) => o.error === "cancelled"));
         setState({ phase: "finished", outcomes: all, stopped });
       } catch (error) {
         setState(
@@ -116,6 +123,7 @@ export function useCalendarBatch() {
   const stop = useCallback(async () => {
     const id = batchId.current;
     if (!id) return;
+    stopAsked.current = true;
     setState((s) => (s.phase === "running" ? { ...s, stopping: true } : s));
     await api.cancelGeneration(id);
   }, [api]);
