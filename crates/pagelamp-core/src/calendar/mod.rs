@@ -86,8 +86,10 @@ pub struct CalendarInForce {
 }
 
 impl CalendarInForce {
-    /// PageLamp doubts its dates (V8 disagreement, or a quote that is gone): it counts weeks at
-    /// Medium, and so does a copy of it until the student saves the dates in that course.
+    /// PageLamp doubts its dates (a V8 disagreement found when they were proposed, or a quote
+    /// that is gone since): it counts weeks at Medium, and so does a copy made meanwhile, until
+    /// the student saves the dates in that course. What the timeline finds while it compares
+    /// recent materials with the dates is no doubt here.
     pub fn in_doubt(&self) -> bool {
         self.disagrees_with_notes || self.stale
     }

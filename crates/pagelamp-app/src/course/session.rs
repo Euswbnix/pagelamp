@@ -38,10 +38,12 @@ pub struct SessionCourses {
     /// written by something else can be. Any other calendar is copied whole.
     #[serde(default)]
     pub copy_refused: bool,
-    /// PageLamp doubts the course's calendar in force (the course's posted materials put its
-    /// weeks elsewhere, or a date it was read from is gone from the syllabus), so it counts
-    /// weeks at Medium. The doubt goes along with a copy, until the dates are saved in that
-    /// course: say so before copying.
+    /// PageLamp doubts the course's calendar in force: when it was proposed, the course's
+    /// materials put its weeks elsewhere, or a date it was read from is gone from the syllabus
+    /// since. It counts weeks at Medium, and a copy made now does too, until the dates are
+    /// saved in that course: say so before copying. (Not meant: recent materials for another
+    /// week than the dates give, which the course's timeline notices at the moment. That passes,
+    /// is said there only, and doesn't go along.)
     #[serde(default)]
     pub copy_in_doubt: bool,
 }

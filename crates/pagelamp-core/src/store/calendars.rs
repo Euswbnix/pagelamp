@@ -562,9 +562,9 @@ impl Store {
 
     /// Put a copy of `source`, the calendar in force of another course of the session, in force
     /// for `course_id`: `copied_dates` as the student's own calendar, without quotes or a
-    /// model's label. A doubt about `source` (`CalendarInForce::in_doubt`) goes along: the copy
-    /// counts weeks at Medium too, until the student saves the dates there. The calendar in
-    /// force becomes superseded.
+    /// model's label. A doubt about `source` (`CalendarInForce::in_doubt`) goes along as it is
+    /// now: the copy counts weeks at Medium too, until the student saves the dates there. The
+    /// calendar in force becomes superseded.
     pub fn copy_calendar(
         &self,
         course_id: &str,

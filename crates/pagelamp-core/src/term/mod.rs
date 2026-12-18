@@ -337,7 +337,8 @@ pub struct TermResolution {
     pub own_calendar: bool,
     /// That calendar was copied from another course of the session and not saved here since: it
     /// isn't the course's own, and any dates saved here (or copied here again) take its place.
-    /// Its confidence is that of the calendar it was copied from, until then.
+    /// Until then it counts weeks at Medium if the calendar it was copied from was in doubt
+    /// when it was copied; what becomes of that calendar later changes nothing here.
     #[serde(default)]
     pub copied_calendar: bool,
 }

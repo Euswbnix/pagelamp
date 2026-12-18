@@ -2409,7 +2409,8 @@ export interface TermResolution {
   /**
    * That calendar was copied from another course of the session and not saved here since: it
    * isn't the course's own, and any dates saved here (or copied here again) take its place.
-   * Its confidence is that of the calendar it was copied from, until then.
+   * Until then it counts weeks at Medium if the calendar it was copied from was in doubt
+   * when it was copied; what becomes of that calendar later changes nothing here.
    */
   copied_calendar?: boolean;
   exams_end?: string | null;
@@ -3260,10 +3261,12 @@ export interface SessionCourses {
    */
   campus?: number | null;
   /**
-   * PageLamp doubts the course's calendar in force (the course's posted materials put its
-   * weeks elsewhere, or a date it was read from is gone from the syllabus), so it counts
-   * weeks at Medium. The doubt goes along with a copy, until the dates are saved in that
-   * course: say so before copying.
+   * PageLamp doubts the course's calendar in force: when it was proposed, the course's
+   * materials put its weeks elsewhere, or a date it was read from is gone from the syllabus
+   * since. It counts weeks at Medium, and a copy made now does too, until the dates are
+   * saved in that course: say so before copying. (Not meant: recent materials for another
+   * week than the dates give, which the course's timeline notices at the moment. That passes,
+   * is said there only, and doesn't go along.)
    */
   copy_in_doubt?: boolean;
   /**
@@ -3688,7 +3691,8 @@ export interface TermResolution1 {
   /**
    * That calendar was copied from another course of the session and not saved here since: it
    * isn't the course's own, and any dates saved here (or copied here again) take its place.
-   * Its confidence is that of the calendar it was copied from, until then.
+   * Until then it counts weeks at Medium if the calendar it was copied from was in doubt
+   * when it was copied; what becomes of that calendar later changes nothing here.
    */
   copied_calendar?: boolean;
   exams_end?: string | null;
