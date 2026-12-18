@@ -671,6 +671,12 @@ async fn a_course_a_sync_closed_says_neither_who_nor_why() {
         .await
         .unwrap();
     answers.push(serde_json::to_string(&prompt).unwrap());
+    let tools = client.list_all_tools().await.unwrap();
+    answers.extend(
+        tools
+            .iter()
+            .map(|t| format!("{}: {:?}", t.name, t.description)),
+    );
     let turned_off = "turned off in PageLamp";
     assert!(answers[5].contains(turned_off), "{}", answers[5]);
     for answer in &answers {
@@ -726,6 +732,68 @@ async fn a_read_never_gives_out_text_stored_with_the_closing_of_its_course() {
         let answer = text_of(&call(&client, "read_material", slides).await);
         assert!(!answer.contains("closed text"), "{answer}");
         read += usize::from(answer.contains("open text"));
+    }
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    writer.join().unwrap();
+    assert!(read > 0);
+    client.cancel().await.unwrap();
+}
+
+/// A course can go while one of its files is read. The answer is the text, or that there is no
+/// such file; it never lists the other courses, the hidden one among them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_of_a_course_that_goes_meanwhile_names_no_other_course() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = fixture(temp.path());
+    let client = connect(db.clone()).await;
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let writer = std::thread::spawn({
+        let (db, done) = (db.clone(), done.clone());
+        move || {
+            let store = Store::open(&db).unwrap();
+            let add = || {
+                store
+                    .in_transaction(|store| {
+                        store.upsert_course(&CourseUpsert {
+                            id: cid("404"),
+                            source_id: SOURCE.into(),
+                            external_id: "404".into(),
+                            code: Some("DEMO404".into()),
+                            name: "Short Demo Course".into(),
+                            term_start: None,
+                            term_end: None,
+                            url: None,
+                            syllabus_text: None,
+                            lms: Default::default(),
+                        })?;
+                        store.upsert_material(&MaterialUpsert {
+                            id: mid("short"),
+                            course_id: cid("404"),
+                            module_id: None,
+                            kind: MaterialKind::File,
+                            title: "short".into(),
+                            url: None,
+                            local_path: None,
+                            mime: None,
+                            published_at: None,
+                            week_hint: None,
+                        })
+                    })
+                    .unwrap();
+            };
+            let delete = "DELETE FROM courses WHERE id = ?1";
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                add();
+                store.conn().execute(delete, [cid("404")]).unwrap();
+            }
+        }
+    });
+    let mut read = 0;
+    for _ in 0..4000 {
+        let short = json!({"material_id": mid("short")});
+        let answer = text_of(&call(&client, "read_material", short).await);
+        assert!(!answer.contains("DEMO303"), "{answer}");
+        read += usize::from(answer.contains("DEMO404"));
     }
     done.store(true, std::sync::atomic::Ordering::Relaxed);
     writer.join().unwrap();

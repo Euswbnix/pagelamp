@@ -708,12 +708,14 @@ impl PageLampServer {
         let from = args.from_chunk.unwrap_or(0);
         let result = self
             .read(move |store| {
-                // One snapshot for whether the AI app may read the course and for its text.
-                let material = store.in_read_transaction(|store| {
-                    views::read_material(store, &args.material_id, from, max_chars)
-                })?;
-                let course = store.resolve_course_with(&material.material.course_id, true)?;
-                Ok((material, data_as_of(store, &course)?))
+                // One snapshot for whether the AI app may read the course, for its text, and for
+                // the course itself: gone meanwhile, the error would name every course there is.
+                store.in_read_transaction(|store| {
+                    let id = &args.material_id;
+                    let material = views::read_material(store, id, from, max_chars)?;
+                    let course = store.resolve_course_with(&material.material.course_id, true)?;
+                    Ok((material, data_as_of(store, &course)?))
+                })
             })
             .await;
         let (material, synced) = match result {
