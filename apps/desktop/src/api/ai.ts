@@ -104,6 +104,7 @@ const BLOCK_REASON_SET: Record<BlockReason, true> = {
   course_hidden: true,
   no_readable_materials: true,
   material_sharing_not_allowed: true,
+  source_choices_unreadable: true,
   coding_plan_key: true,
   disclosure_not_acknowledged: true,
   no_model_chosen: true,

@@ -155,6 +155,7 @@ export type BlockReason =
   | "course_policy_prohibited"
   | "course_ai_turned_off"
   | "material_sharing_not_allowed"
+  | "source_choices_unreadable"
   | "coding_plan_key"
   | "budget_reached"
   | "price_unknown_not_acknowledged"
@@ -354,7 +355,8 @@ export type CandidateReason =
   | "front_page"
   | "start_module"
   | "named_in_course_toml"
-  | "student_added";
+  | "student_added"
+  | "dated_parts";
 /**
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
  * via the `definition` "BreakKind".
@@ -1547,7 +1549,8 @@ export interface CalendarCandidate {
   downloadable: boolean;
   has_text: boolean;
   /**
-   * Read by the scan and the AI (after the student's own choice, if any).
+   * Read by the scan and the AI (after the student's own choice, if any); for
+   * `dated_parts`, the AI gets its dated parts.
    */
   included: boolean;
   kind: MaterialKind;
@@ -1905,7 +1908,8 @@ export interface CourseCalendarView {
    */
   blocked?: BlockReason | null;
   /**
-   * The materials a reading would use, and why (read first, then by score).
+   * The materials a reading would use, and why: read first, then by score; every material an
+   * AI reading sends text of is here.
    */
   candidates: CalendarCandidate[];
   course_id: string;
@@ -1913,6 +1917,12 @@ export interface CourseCalendarView {
    * Pending proposals, at most one per origin.
    */
   proposals: CalendarProposal[];
+  /**
+   * What the student added and removed can't be read: every candidate counts as removed, so
+   * neither the scan nor the AI reads any until they pick again. `blocked` may name another
+   * reason that comes first (no model, the course's AI policy).
+   */
+  sources_unreadable: boolean;
   status: CalendarStatus;
 }
 /**
@@ -3391,7 +3401,7 @@ export interface StudyPlanItem {
  */
 export interface SyllabusOffer {
   /**
-   * How many candidate materials it has.
+   * How many candidate materials it has (without the `dated_parts` ones).
    */
   candidates: number;
   course_id: string;

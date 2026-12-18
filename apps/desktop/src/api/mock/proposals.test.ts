@@ -354,6 +354,15 @@ describe("mock syllabus reading: the question (b) reminder", () => {
     ["is marked “No AI”", (api, id) => api.setCoursePolicy(id, "prohibited", null)],
     ["has its AI access turned off", (api, id) => api.setCourseAiAccess(id, false)],
     ["is hidden", (api, id) => api.setCourseHidden(id, true)],
+    [
+      "has a material left out",
+      async (api, id) => {
+        const { candidates } = await api.courseCalendar(id);
+        const read = candidates.filter((c) => c.included).map((c) => c.material_id);
+        expect(read).not.toEqual([]);
+        await api.setCalendarSources(id, [], read.slice(0, 1));
+      },
+    ],
   ];
 
   it.each(STOPPING)("stops a reading, here too, when its course %s", async (_, change) => {
@@ -382,6 +391,12 @@ describe("mock syllabus reading: the question (b) reminder", () => {
     await api.setCoursePolicy(UNLABELLED, "learning_aid", null);
     await api.setCourseAiAccess(UNLABELLED, true);
     await api.setCourseHidden(UNLABELLED, false);
+    const { candidates } = await api.courseCalendar(UNLABELLED);
+    await api.setCalendarSources(
+      UNLABELLED,
+      candidates.map((c) => c.material_id),
+      [],
+    );
     expect((await run).origin).toBe("ai");
   });
 
@@ -593,14 +608,32 @@ describe("mock syllabus reading: the question (b) reminder", () => {
       "its course is answered not allowed",
       (api, id) => api.setCourseMaterialSharing(id, "not_allowed"),
     ],
-    ["its provider is removed", (api) => api.removeModelProvider("openai")],
     ...STOPPING.map(([what, change]): [string, Change] => [`its course ${what}`, change]),
-  ])("ends a batch with a reading that ends as cancelled because %s", async (_, change) => {
+  ])("goes on with a batch's next course when %s, like the facade", async (_, change) => {
     const { outcomes, started } = await batchOf2((api) => change(api, UNLABELLED));
+    expect(started).toEqual([UNLABELLED, FITTED]);
     expect(outcomes).toEqual([
       { course_id: UNLABELLED, passing: false, blocked: null, error: "cancelled" },
+      { course_id: FITTED, passing: expect.any(Boolean), proposal_id: expect.any(Number) },
     ]);
-    // The next course isn't started, like the facade.
-    expect(started).toEqual([UNLABELLED]);
+  });
+
+  it("says for a batch's next course that its provider is gone, like the facade", async () => {
+    const { outcomes } = await batchOf2((api) => api.removeModelProvider("openai"));
+    expect(outcomes).toEqual([
+      { course_id: UNLABELLED, passing: false, blocked: null, error: "cancelled" },
+      { course_id: FITTED, passing: false, blocked: "no_model_chosen", error: null },
+    ]);
+  });
+
+  it("ends a batch that is stopped itself, or with all AI data", async () => {
+    for (const stop of [
+      (api: ReturnType<typeof createMockApi>) => api.cancelGeneration("batch-1"),
+      (api: ReturnType<typeof createMockApi>) => api.removeAllAiData(),
+    ]) {
+      const { outcomes, started } = await batchOf2(stop);
+      expect(started).toEqual([UNLABELLED]);
+      expect(outcomes.map((o) => o.error)).toEqual(["cancelled"]);
+    }
   });
 });
