@@ -9,6 +9,8 @@
 //!   resolved locally, unknown ones are dropped and counted, a paragraph left without one is
 //!   dropped, and too many drops make it `bad_output`. Written in the output language (a
 //!   setting: the UI's language or the course's).
+//! - `explanation_materials`: the materials whose text an explanation by a cloud model would
+//!   send, for question (b).
 //! - `saved_explanations`: the kept explanations (5 per course and week), each marked `stale`
 //!   when its materials changed or new ones appeared that week.
 
@@ -16,7 +18,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use chrono::{SubsecRound, Utc};
-use pagelamp_core::ai::{AiFeature, BlockReason, ModelErrorKind};
+use pagelamp_core::ai::{AiFeature, BlockReason, Destination, ModelErrorKind};
 use pagelamp_core::ai_gate::{
     AnswerLanguage, ContextManifest, ContextSummary, GateError, GatedContext, LeftOutMaterial,
     assemble_in, course_block, week_changed, week_context_including,
@@ -99,6 +101,16 @@ pub struct ExplanationParagraph {
     pub citations: Vec<Citation>,
 }
 
+/// A material whose text an explanation would send (`explanation_materials`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ExplanationMaterial {
+    pub material_id: String,
+    pub title: String,
+    pub url: Option<String>,
+    /// Only its beginning: the rest is over the length limit.
+    pub in_part: bool,
+}
+
 /// A material a paragraph comes from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Citation {
@@ -154,6 +166,49 @@ impl App {
             .await;
         on_event(GenEvent::Finished { ok: result.is_ok() });
         result
+    }
+
+    /// The materials whose text a model in the cloud would get for an explanation of `week`
+    /// (default: the course's default week) with `include`: for question (b), which the student
+    /// answers by looking at them. Their titles only: nothing is sent, and it doesn't matter yet
+    /// what question (b) was answered. `Blocked` with the course's reason otherwise, or when no
+    /// material of the week can be read.
+    pub fn explanation_materials(
+        &self,
+        course: &str,
+        week: Option<u32>,
+        include: &[String],
+    ) -> Result<Vec<ExplanationMaterial>> {
+        let store = self.read_store()?;
+        // The run's own selection within the cloud's length limit. Built for a model on this
+        // computer, so it can't be sent to another (`RenderedPrompt::may_go_to`).
+        let context = match week_context_including(
+            &store,
+            course,
+            week,
+            AsOf::now_local(),
+            Destination::OnDevice,
+            explanation_budget(Destination::Cloud),
+            include,
+        ) {
+            Ok(context) => context,
+            Err(GateError::Blocked(reason)) => return Err(blocked(reason)),
+            Err(GateError::Store(err)) => return Err(err.into()),
+        };
+        let mut materials = Vec::new();
+        for entry in &context.manifest().materials {
+            let Some(material) = store.get_material(&entry.material_id)? else {
+                continue;
+            };
+            let chunks = store.chunk_count(&entry.material_id)? as usize;
+            materials.push(ExplanationMaterial {
+                material_id: material.id,
+                title: material.title,
+                url: material.url,
+                in_part: entry.chunk_ords.len() < chunks,
+            });
+        }
+        Ok(materials)
     }
 
     /// The kept explanations of `course` for `week` (`None`: every week), newest first, each

@@ -3,6 +3,7 @@
 export type {
   Citation,
   ExplainOptions,
+  ExplanationMaterial,
   ExplanationParagraph,
   ExplanationSection,
   OutputLanguage,

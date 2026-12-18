@@ -162,6 +162,7 @@ it("sends the commands and arguments the Rust side expects", async () => {
     { include: ["contract-test-material"], ui_language: "en", override_budget: false },
     onEvent,
   );
+  await api.explanationMaterials(COURSE, 4, ["contract-test-material"]);
   await api.savedExplanations(COURSE, 4);
   await api.deleteExplanation("contract-test-explanation");
   await api.aiOutputLanguage();

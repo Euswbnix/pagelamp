@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ApiError } from "../errors";
 import { createMockApi } from ".";
 
@@ -105,6 +105,25 @@ describe("mock study plans", () => {
     await api.cancelGeneration("plan-2");
     await expect(running).rejects.toMatchObject({ kind: "cancelled" });
     expect((await api.activity()).items).toEqual([]);
+  });
+
+  it("keeps nothing once one of its courses was hidden or removed meanwhile", async () => {
+    for (const leave of ["hide", "remove"] as const) {
+      const api = createMockApi({ ...fast, syncStepMs: 150 });
+      const course = (await api.listCourses())[0]?.course.id ?? "";
+      const { list, onEvent } = events();
+      const run = api.generateStudyPlan({ courses: [course], days_off: [] }, "g", onEvent);
+      const ended = expect(run).rejects.toMatchObject({ kind: "cancelled" });
+      await vi.waitFor(() => expect(list).toContain("started"), { interval: 1 });
+      if (leave === "hide") await api.setCourseHidden(course, true);
+      else
+        await api.removeCourses([course], {
+          keep_downloaded_files: false,
+          delete_pre_update_backup: false,
+          purge_now: false,
+        });
+      await ended;
+    }
   });
 
   it("is blocked without a model", async () => {

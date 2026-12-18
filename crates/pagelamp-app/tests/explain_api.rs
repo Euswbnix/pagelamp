@@ -1234,3 +1234,79 @@ async fn an_explanation_closed_before_its_first_request_sends_nothing() {
         assert!(chat_requests(&server).await.is_empty(), "{name}");
     }
 }
+
+/// The sharing question lists exactly what a cloud model would get of the week, whatever was
+/// answered so far: the materials the run selects, with the ones the student includes, and which
+/// go only in part.
+#[tokio::test]
+async fn the_materials_an_explanation_would_send_are_known_before_anything_is() {
+    let temp = tempfile::tempdir().unwrap();
+    let (app, _) = app_with_courses(temp.path());
+    let store = Store::open(&app.db_path()).unwrap();
+    let long = material(&store, "101", "long", "Week 3 reading", "Chapter 1.");
+    let half = |ord: u32| Chunk {
+        material_id: long.clone(),
+        ord,
+        locator: None,
+        text: format!("chapter{ord} ").repeat(15_000),
+    };
+    store.replace_chunks(&long, &[half(0), half(1)]).unwrap();
+
+    let listed = |course: &str, include: &[String]| {
+        app.explanation_materials(course, Some(3), include)
+            .map(|materials| {
+                let mut rows: Vec<(String, Option<String>, bool)> = materials
+                    .into_iter()
+                    .map(|m| (m.title, m.url, m.in_part))
+                    .collect();
+                rows.sort();
+                rows
+            })
+            .map_err(|err| err.blocked)
+    };
+    let url = |name: &str| Some(format!("https://lms.example.edu/files/{name}"));
+    let reading = ("Week 3 reading".to_string(), url("long"), true);
+    let slides = ("Week 3 slides".to_string(), url("slides"), false);
+    let sheet = ("Assignment 2".to_string(), url("a2"), false);
+    let without = Ok(vec![reading.clone(), slides.clone()]);
+    for answer in [
+        MaterialSharing::Unanswered,
+        MaterialSharing::NotSure,
+        MaterialSharing::NotAllowed,
+    ] {
+        answered(&store, answer);
+        assert_eq!(listed("DEMO101", &[]), without, "{answer:?}");
+    }
+    let include = [format!("{SOURCE}/file/101-a2")];
+    let with = Ok(vec![sheet, reading, slides]);
+    assert_eq!(listed("DEMO101", &include), with);
+    for (course, reason) in [
+        ("DEMO202", BlockReason::CoursePolicyProhibited),
+        ("DEMO303", BlockReason::CourseAiTurnedOff),
+        ("DEMO404", BlockReason::CourseHidden),
+        ("DEMO606", BlockReason::NoReadableMaterials),
+    ] {
+        assert_eq!(listed(course, &[]), Err(Some(reason)), "{course}");
+    }
+
+    // The run then sends those and nothing else.
+    answered(&store, MaterialSharing::Allowed);
+    let server = with_cloud_model(&app).await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(answer(&explanation()))
+        .mount(&server)
+        .await;
+    let result = app
+        .explain_week("DEMO101", Some(3), "e1", ExplainOptions::default(), |_| {})
+        .await
+        .unwrap();
+    let context = &result.meta.context;
+    assert_eq!(
+        (context.materials_included, context.materials_trimmed),
+        (2, 1)
+    );
+    let body = sent(&server, 0).await;
+    assert!(body.contains("Stomata open in light.") && body.contains("chapter0"));
+    assert!(!body.contains("chapter1") && !body.contains("guard cells"));
+}

@@ -302,7 +302,7 @@ pub async fn explain(app: &App, args: ExplainArgs, json: bool) -> anyhow::Result
     refuse_unattended_plan_run(app, AiFeature::WeeklyExplanation)?;
     let id = generation_id("explain");
     let options = ExplainOptions {
-        include: args.include,
+        include: args.include.clone(),
         // The command line speaks English.
         ui_language: Some("en".to_string()),
         override_budget: args.over_budget,
@@ -310,12 +310,34 @@ pub async fn explain(app: &App, args: ExplainArgs, json: bool) -> anyhow::Result
     let explanation = app
         .explain_week(&args.course, args.week, &id, options, progress)
         .await
-        .map_err(|err| said_of(err, &args.course))?;
+        .map_err(|err| {
+            if err.blocked.is_some_and(BlockReason::awaits_sharing_answer) {
+                would_send(app, &args);
+            }
+            said_of(err, &args.course)
+        })?;
     if json {
         return print_json(&explanation);
     }
     print_explanation(&explanation);
     Ok(())
+}
+
+/// What the student is asked about when an explanation waits for question (b): the materials
+/// whose text it would send.
+fn would_send(app: &App, args: &ExplainArgs) {
+    let Ok(materials) = app.explanation_materials(&args.course, args.week, &args.include) else {
+        return; // The reason it waits is said all the same.
+    };
+    eprintln!("This explanation would send the text of:");
+    for material in materials {
+        let part = if material.in_part {
+            " (only its beginning: the rest is over the length limit)"
+        } else {
+            ""
+        };
+        eprintln!("  - {}{part}", material.title);
+    }
 }
 
 fn print_explanation(explanation: &WeeklyExplanation) {

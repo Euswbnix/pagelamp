@@ -234,6 +234,7 @@ const MIRRORED: &[&str] = &[
     // v0.3 M3: weekly explanations
     "OutputLanguage",
     "ExplainOptions",
+    "ExplanationMaterial",
     "Citation",
     "ExplanationParagraph",
     "ExplanationSection",

@@ -4,9 +4,10 @@
 // an explanation of the week's readable materials with every paragraph cited, and the last 5 kept
 // per course and week, newest first. Like the facade: `week: null` explains the week it resolves
 // to, else the materials of the last 14 days (weeks unknown); saved(null) is every week; what
-// looks like graded work is left out unless included, and nothing brings back one over budget.
+// looks like graded work is left out unless included, and nothing brings back one over budget;
+// explanationMaterials lists what a run would send, for the sharing question.
 
-import type { GenEvent } from "../ai";
+import { type GenEvent, materialSharing } from "../ai";
 import type { PageLampApi } from "../client";
 import { ApiError } from "../errors";
 import type { WeeklyExplanation } from "../explain";
@@ -19,6 +20,7 @@ import type { MockCourse } from "./fixtures";
 type ExplainApi = Pick<
   PageLampApi,
   | "explainWeek"
+  | "explanationMaterials"
   | "savedExplanations"
   | "deleteExplanation"
   | "aiOutputLanguage"
@@ -64,18 +66,18 @@ export function looksLikeAssessment(title: string): boolean {
 }
 
 /**
- * What an explanation reads and leaves out, in pagelamp-core's order (left_out): no readable
- * text first (whatever the title says), then what looks like graded work unless included;
- * the first two readable materials fit the budget and the rest are left out for it, which
- * `include` doesn't change.
- */
-/**
  * The one left-out reason `ExplainOptions.include` brings back (the facade's
  * `LeftOutReason::includable`): a material that looks like graded work, once the student says it
  * isn't. Materials over the length limit stay out whatever `include` says.
  */
 export const INCLUDABLE_REASON: LeftOutReason = "looks_like_assessment";
 
+/**
+ * What an explanation reads and leaves out, in pagelamp-core's order (left_out): no readable
+ * text first (whatever the title says), then what looks like graded work unless included;
+ * the first two readable materials fit the budget and the rest are left out for it, which
+ * `include` doesn't change.
+ */
 export function selectMaterials(
   materials: MaterialView[],
   include: string[],
@@ -146,6 +148,17 @@ export function liftedIncludes(
   return liftedOf(selectMaterials(materials, include).read, include);
 }
 
+/** Whether an explanation of that week has nothing to read (pagelamp-core's no_readable_materials). */
+export function nothingToExplain(
+  c: MockCourse,
+  requestedWeek: number | null,
+  include: string[],
+  now: Date,
+): boolean {
+  const { materials } = explanationWeek(c, requestedWeek, now);
+  return selectMaterials(materials, include).read.length === 0;
+}
+
 function liftedOf(read: MaterialView[], include: string[]): string[] {
   return read.filter((m) => lifts(m, include)).map((m) => m.id);
 }
@@ -162,6 +175,8 @@ export function createExplainMock(deps: {
     include: string[],
     overrideBudget: boolean,
   ) => Promise<MockGatedRun>;
+  /** The courses there are now, hidden ones too (one can be removed while a run goes on). */
+  courses: () => MockCourse[];
   findCourse: (courseId: string) => MockCourse;
 }): ExplainApi & {
   cancel: (generationId: string) => void;
@@ -177,14 +192,8 @@ export function createExplainMock(deps: {
 
   const key = (courseId: string, week: number | null) => `${courseId}#${week ?? "recent"}`;
 
-  async function write(
-    courseId: string,
-    requestedWeek: number | null,
-    generationId: string,
-    include: string[],
-    overrideBudget: boolean,
-    onEvent: (event: GenEvent) => void,
-  ): Promise<WeeklyExplanation> {
+  /** What an explanation would read, or the block no model choice changes (the facade's order). */
+  function weekToRead(courseId: string, requestedWeek: number | null, include: string[]) {
     const c = deps.findCourse(courseId);
     const state = aiMaterialsState(c.course);
     if (c.course.hidden) {
@@ -207,6 +216,18 @@ export function createExplainMock(deps: {
         blocked: "no_readable_materials",
       });
     }
+    return { c, state, week, read, leftOut };
+  }
+
+  async function write(
+    courseId: string,
+    requestedWeek: number | null,
+    generationId: string,
+    include: string[],
+    overrideBudget: boolean,
+    onEvent: (event: GenEvent) => void,
+  ): Promise<WeeklyExplanation> {
+    const { c, state, week, read, leftOut } = weekToRead(courseId, requestedWeek, include);
     // Priced with what the run sends, as the facade's run checks its own prompt.
     const run = await deps.gate(c.course.id, week, liftedOf(read, include), overrideBudget);
     running.set(generationId, { courseId: c.course.id, cloud: !run.on_device });
@@ -217,6 +238,18 @@ export function createExplainMock(deps: {
     const stop = () => {
       if (cancelled.has(generationId))
         fail(new ApiError("cancelled", "The explanation was stopped."));
+    };
+    // The facade's last store step: a course that is gone, or closed to this model since, gets no
+    // explanation, however the run ends. A Stop meanwhile counts too.
+    const kept = () => {
+      const course = deps.courses().find((o) => o.course.id === c.course.id)?.course;
+      const open =
+        course &&
+        !course.hidden &&
+        aiMaterialsState(course) === "readable" &&
+        (run.on_device || materialSharing(course) === "allowed");
+      if (!open) cancelled.add(generationId);
+      stop();
     };
 
     onEvent({ type: "stage", stage: "building_context" });
@@ -236,7 +269,10 @@ export function createExplainMock(deps: {
     await deps.step();
     stop();
     // The provider fails the request once it started (the "ai-errors" endpoint).
-    if (run.failure) fail(run.failure);
+    if (run.failure) {
+      kept();
+      fail(run.failure);
+    }
     const usage = {
       input_tokens: 6_400 * read.length,
       cached_input_tokens: 0,
@@ -245,7 +281,7 @@ export function createExplainMock(deps: {
     onEvent({ type: "usage", usage });
     onEvent({ type: "stage", stage: "validating" });
     await deps.step();
-    stop();
+    kept();
     onEvent({ type: "finished", ok: true });
 
     const explanation: WeeklyExplanation = {
@@ -309,6 +345,16 @@ export function createExplainMock(deps: {
         cancelled.delete(generationId);
       }
     },
+    // Whatever was answered about sharing them: titles only, nothing is sent.
+    explanationMaterials: (courseId, week, include) =>
+      respond(() =>
+        weekToRead(courseId, week, include).read.map((m) => ({
+          material_id: m.id,
+          title: m.title,
+          url: m.url ?? null,
+          in_part: false,
+        })),
+      ),
     savedExplanations: (courseId, week) =>
       respond(() => {
         const c = deps.findCourse(courseId);

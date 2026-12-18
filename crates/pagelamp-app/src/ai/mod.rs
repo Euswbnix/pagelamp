@@ -22,8 +22,8 @@ pub(crate) use estimate::{
     calendar_budget, feature_choice, request_shape, request_shape_with_note,
 };
 pub use explain::{
-    Citation, ExplainOptions, ExplanationParagraph, ExplanationSection, OutputLanguage,
-    WeeklyExplanation,
+    Citation, ExplainOptions, ExplanationMaterial, ExplanationParagraph, ExplanationSection,
+    OutputLanguage, WeeklyExplanation,
 };
 pub use note::{MAX_FOCUS_ITEMS, NoteFocus, WeeklyNote, WeeklyNoteOptions, WeeklyNoteSettings};
 pub use plan::{

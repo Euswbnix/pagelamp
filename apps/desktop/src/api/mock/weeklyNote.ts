@@ -112,6 +112,14 @@ export function createWeeklyNoteMock(deps: {
         throw new ApiError("cancelled", "The weekly note was stopped.");
       }
     };
+    // The facade's last store step: one of its courses hidden or removed since, and nothing is
+    // kept, however the run ends. A Stop meanwhile counts too.
+    const kept = () => {
+      if (active.some((c) => c.course.hidden || !deps.courses().includes(c))) {
+        cancelled.add(generationId);
+      }
+      stop();
+    };
     onEvent({ type: "stage", stage: "building_context" });
     await deps.step();
     stop();
@@ -134,6 +142,7 @@ export function createWeeklyNoteMock(deps: {
     stop();
     // The provider fails the request once it started (the "ai-errors" endpoint).
     if (run.failure) {
+      kept();
       onEvent({ type: "finished", ok: false });
       throw run.failure;
     }
@@ -141,7 +150,7 @@ export function createWeeklyNoteMock(deps: {
     onEvent({ type: "usage", usage });
     onEvent({ type: "stage", stage: "validating" });
     await deps.step();
-    stop();
+    kept();
     onEvent({ type: "finished", ok: true });
 
     const byCourse = new Map(visible.map((c) => [c.course.id, c]));

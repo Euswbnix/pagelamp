@@ -90,6 +90,14 @@ export function createPlanMock(deps: {
         throw new ApiError("cancelled", "The plan was stopped.");
       }
     };
+    // The facade's last store step: one of its courses hidden or removed since, and nothing is
+    // kept, however the run ends. A Stop meanwhile counts too.
+    const kept = () => {
+      if (courses.some((c) => c.course.hidden || !db.courses.includes(c))) {
+        cancelled.add(generationId);
+      }
+      stop();
+    };
     // Who it runs on, nothing else of the gate's answer.
     const { backend_label, model, on_device } = run;
     onEvent({ type: "started", generation_id: generationId, backend_label, model, on_device });
@@ -98,12 +106,14 @@ export function createPlanMock(deps: {
       await deps.step();
       stop();
       if (stage === "waiting_for_model" && run.failure) {
+        kept();
         onEvent({ type: "finished", ok: false });
         throw run.failure;
       }
     }
     const usage = { input_tokens: 9_800, cached_input_tokens: 0, output_tokens: 1_600 };
     onEvent({ type: "usage", usage });
+    kept();
     onEvent({ type: "finished", ok: true });
 
     const today = now();

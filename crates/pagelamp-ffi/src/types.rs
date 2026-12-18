@@ -35,8 +35,9 @@ use pagelamp_app::ai::{
     UsageSummary,
 };
 use pagelamp_app::ai::{
-    Citation, ExplainOptions, ExplanationParagraph, ExplanationSection, NoteFocus, OutputLanguage,
-    WeeklyExplanation, WeeklyNote, WeeklyNoteOptions, WeeklyNoteSettings,
+    Citation, ExplainOptions, ExplanationMaterial, ExplanationParagraph, ExplanationSection,
+    NoteFocus, OutputLanguage, WeeklyExplanation, WeeklyNote, WeeklyNoteOptions,
+    WeeklyNoteSettings,
 };
 use pagelamp_app::diagnostics::{
     CrashReport, DoctorReport, DoctorSource, ExtractWorkerCheck, ExtractWorkerStatus,
@@ -1397,6 +1398,14 @@ pub struct ExplainOptions {
     pub ui_language: Option<String>,
     #[uniffi(default)]
     pub override_budget: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct ExplanationMaterial {
+    pub material_id: String,
+    pub title: String,
+    pub url: Option<String>,
+    pub in_part: bool,
 }
 
 #[uniffi::remote(Record)]

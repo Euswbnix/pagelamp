@@ -44,7 +44,7 @@ import {
   mockUsage,
 } from "./ai-fixtures";
 import { createMockCodex } from "./codex";
-import { liftedIncludes } from "./explain";
+import { liftedIncludes, nothingToExplain } from "./explain";
 import type { MockCourse, MockScenario } from "./fixtures";
 
 type AiApi = Pick<
@@ -866,7 +866,13 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
         return gateBlocked("no_course_to_plan");
       }
       if (req.feature === "weekly_explanation") {
-        const reason = courseBlock(req.course);
+        // Nothing to read that week comes before the sharing question: there is nothing to ask.
+        const empty = () => {
+          const { week, include } = req;
+          const course = ctx.findCourse(req.course);
+          return nothingToExplain(course, week ?? null, include ?? [], ctx.now());
+        };
+        const reason = courseBlock(req.course) ?? (empty() ? "no_readable_materials" : null);
         if (reason) return gateBlocked(reason, [{ course_id: req.course, reason }]);
       }
       if (notOffered) return gateBlocked("backend_disabled_in_this_build");

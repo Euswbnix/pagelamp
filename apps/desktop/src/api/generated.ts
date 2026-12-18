@@ -1139,6 +1139,7 @@ export interface PageLampAppTypes {
   evidence_code: EvidenceCode;
   evidence_signal: EvidenceSignal;
   explain_options: ExplainOptions;
+  explanation_material: ExplanationMaterial;
   explanation_paragraph: ExplanationParagraph;
   explanation_section: ExplanationSection;
   extract_worker_check: ExtractWorkerCheck;
@@ -2992,6 +2993,21 @@ export interface ExplainOptions {
    * The UI's language, e.g. "en" or "zh-CN" (English for any other).
    */
   ui_language?: string | null;
+}
+/**
+ * A material whose text an explanation would send (`explanation_materials`).
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "ExplanationMaterial".
+ */
+export interface ExplanationMaterial {
+  /**
+   * Only its beginning: the rest is over the length limit.
+   */
+  in_part: boolean;
+  material_id: string;
+  title: string;
+  url?: string | null;
 }
 /**
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema

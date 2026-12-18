@@ -933,7 +933,16 @@ fn only_an_allowed_course_is_explained_by_a_cloud_model() {
         if let Some(given) = given {
             ok(&pagelamp(&home, &["course", "sharing", "DEMO101", given]));
         }
-        for output in [explain(), pagelamp(&home, &estimate)] {
+        let asked = explain();
+        // What the answer is about, as long as it is open.
+        let listed = "This explanation would send the text of:\n  - Week 1 notes.md\n";
+        assert_eq!(
+            stderr(&asked).contains(listed),
+            given != Some("not-allowed"),
+            "{}",
+            stderr(&asked)
+        );
+        for output in [asked, pagelamp(&home, &estimate)] {
             let message = failed(&output);
             assert!(
                 message.contains(&format!("blocked: {reason} — ")),

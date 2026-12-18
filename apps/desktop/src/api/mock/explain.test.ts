@@ -92,6 +92,68 @@ describe("mock weekly explanations: question (b), as for a reading", () => {
       expect(await api.savedExplanations(COURSE, 4)).toEqual([]);
     },
   );
+
+  it("keeps nothing of a course removed meanwhile", async () => {
+    const api = createMockApi({ ...fast, syncStepMs: 150 });
+    await api.setCourseMaterialSharing(COURSE, "allowed");
+    const events: GenEvent[] = [];
+    const run = api.explainWeek(COURSE, 4, "ex-1", {}, (e) => events.push(e));
+    const ended = expect(run).rejects.toMatchObject({ kind: "cancelled" });
+    await once(events, "started");
+    const { removed } = await api.removeCourses([COURSE], {
+      keep_downloaded_files: false,
+      delete_pre_update_backup: false,
+      purge_now: false,
+    });
+    await ended;
+    await api.restoreCourse(removed[0]?.removed_id ?? "");
+    expect(await api.savedExplanations(COURSE, 4)).toEqual([]);
+  });
+});
+
+describe("mock weekly explanations: what would be sent", () => {
+  const DEMO101 = "folder:demo-courses/course/DEMO101"; // "ai-key": week 4 has a graded-looking one
+
+  it("lists what an explanation reads, whatever is answered, and starts nothing", async () => {
+    const api = createMockApi({ ...fast, scenario: "ai-key" });
+    const titles = async (include: string[]) =>
+      (await api.explanationMaterials(DEMO101, 4, include)).map((m) => m.title);
+    const graded = (await api.weekMaterials(DEMO101, 4)).materials.find((m) =>
+      m.title.startsWith("Assignment 4"),
+    );
+    if (!graded) throw new Error("week 4 has Assignment 4");
+    for (const answer of ["unanswered", "not_sure", "not_allowed", "allowed"] as const) {
+      await api.setCourseMaterialSharing(DEMO101, answer);
+      for (const include of [[], [graded.id]]) {
+        const listed = await titles(include);
+        expect(listed.includes(graded.title)).toBe(include.length > 0);
+        if (answer !== "allowed") continue;
+        const written = await api.explainWeek(
+          DEMO101,
+          4,
+          `e${include.length}`,
+          { include },
+          () => {},
+        );
+        expect(written.sections.map((s) => s.heading)).toEqual(listed);
+      }
+    }
+    expect((await api.activity()).items).toEqual([]);
+  });
+
+  it("is blocked with the course's reason", async () => {
+    const api = createMockApi({ ...fast, scenario: "ai-key" });
+    for (const [course, week, blocked] of [
+      ["folder:demo-courses/course/DEMO310", null, "course_policy_prohibited"],
+      ["canvas:canvas.demo.test/course/99", null, "course_hidden"],
+      ["canvas:canvas.demo.test/course/205", 4, "no_readable_materials"],
+    ] as const) {
+      await expect(api.explanationMaterials(course, week, [])).rejects.toMatchObject({
+        kind: "blocked",
+        blocked,
+      });
+    }
+  });
 });
 
 describe("the mock's left-out list, in the facade's order", () => {

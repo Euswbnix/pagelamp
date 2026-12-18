@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ApiError } from "../errors";
 import { createMockApi } from ".";
 
@@ -124,6 +124,31 @@ describe("mock weekly note", () => {
     ]);
     await run;
     expect((await api.activity()).items).toEqual([]);
+  });
+
+  it("saves nothing once one of its courses was hidden or removed meanwhile", async () => {
+    for (const leave of ["hide", "remove"] as const) {
+      const api = createMockApi({
+        ...fast,
+        syncStepMs: 150,
+        scenario: "ai-key",
+        now: () => TUESDAY,
+      });
+      const course = "folder:demo-courses/course/DEMO101";
+      const types: string[] = [];
+      const run = api.writeWeeklyNote("n-1", {}, (e) => types.push(e.type));
+      const ended = expect(run).rejects.toMatchObject({ kind: "cancelled" });
+      await vi.waitFor(() => expect(types).toContain("started"), { interval: 1 });
+      if (leave === "hide") await api.setCourseHidden(course, true);
+      else
+        await api.removeCourses([course], {
+          keep_downloaded_files: false,
+          delete_pre_update_backup: false,
+          purge_now: false,
+        });
+      await ended;
+      expect(await api.weeklyNotes()).toEqual([]);
+    }
   });
 
   it("stops a run with Stop, and saves nothing", async () => {

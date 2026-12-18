@@ -617,6 +617,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     activity,
     gate: (courseId, week, include, overrideBudget) =>
       aiGate({ feature: "weekly_explanation", course: courseId, week, include }, overrideBudget),
+    courses: () => db.courses,
     findCourse,
   });
 
@@ -1172,6 +1173,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     weeklyNoteSettings: weeklyNotes.weeklyNoteSettings,
     setPrepareWeeklyNoteOnMonday: weeklyNotes.setPrepareWeeklyNoteOnMonday,
     explainWeek: explanations.explainWeek,
+    explanationMaterials: explanations.explanationMaterials,
     savedExplanations: explanations.savedExplanations,
     deleteExplanation: explanations.deleteExplanation,
     aiOutputLanguage: explanations.aiOutputLanguage,
