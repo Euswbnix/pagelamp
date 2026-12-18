@@ -93,8 +93,9 @@ export function applyChoice(
 }
 
 /**
- * The break one of `options` is, replaced by the chosen one; a break the calendar doesn't have yet
- * is added.
+ * The break one of `options` is, replaced by the chosen one. A break the calendar doesn't have yet
+ * is added as the option says: the school's reading week, with a number if the schedule gives its
+ * week one.
  */
 function withBreak(
   input: CourseDatesInput,
@@ -119,8 +120,8 @@ function withBreak(
   });
   if (!choice) return having(others, [asked?.start]);
   const chosen = {
-    kind: asked?.kind ?? ("other" as const),
-    numbered: asked?.numbered ?? false,
+    kind: asked?.kind ?? ("reading_week" as const),
+    numbered: choice.numbered ?? asked?.numbered ?? false,
     start: choice.date,
     end: choice.end ?? choice.date,
     label: choice.label || (asked?.label ?? null),

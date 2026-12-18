@@ -90,6 +90,7 @@ export type {
   McpNoteCode,
   Module,
   NotReadable,
+  NotShown,
   ProposedDate,
   PurgeReport,
   ReadCalendarOptions,

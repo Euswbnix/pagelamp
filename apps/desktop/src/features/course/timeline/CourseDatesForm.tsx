@@ -292,10 +292,10 @@ export function CourseDatesForm({
   // Dates kept from version 0.1 the student hasn't confirmed: given to the others only once
   // confirmed here, which Save does.
   const unconfirmed = !term.student_dates_confirmed;
-  // A copied calendar PageLamp isn't sure about: saving the dates here, as they are too, is the
-  // student's word for them.
-  const copyInDoubt =
-    !edit && !!term.copied_calendar && term.own_calendar && term.anchor_confidence !== "high";
+  // A calendar PageLamp isn't sure about (read from materials that don't show all of it, or
+  // copied): saving the dates here, as they are too, is the student's word for them.
+  const inDoubt =
+    !edit && term.own_calendar && term.teaching.length > 0 && term.anchor_confidence !== "high";
   const session = useSameSession(course.id, { ownCalendar: false });
   const applyToSession = useApplyToSession(course.id, { changedInApp: true });
 
@@ -334,9 +334,9 @@ export function CourseDatesForm({
   // What goes to the courses ticked: what is saved here, or else the dates the student already
   // has (not a calendar the facade can't copy).
   const applying = !edit && session.ticked.length > 0 && (changed || (own && !session.copyRefused));
-  const canSave = changed || applying || copyInDoubt;
+  const canSave = changed || applying || inDoubt;
   // Saved as the dates form's calendar; else Save only confirms or gives on what there is.
-  const savesDates = changed || copyInDoubt;
+  const savesDates = changed || inDoubt;
   const invalid = problem !== null || saveError?.kind === "invalid";
 
   function clearErrors() {
@@ -488,8 +488,10 @@ export function CourseDatesForm({
         {!edit && isFilledIn(initial, term) ? (
           <p className="text-sm text-muted-foreground">{t("form.prefilled")}</p>
         ) : null}
-        {copyInDoubt ? (
-          <p className="text-sm text-muted-foreground">{t("form.copyInDoubt")}</p>
+        {inDoubt ? (
+          <p className="text-sm text-muted-foreground">
+            {t(term.copied_calendar ? "form.copyInDoubt" : "form.inDoubt")}
+          </p>
         ) : null}
       </div>
 
@@ -574,9 +576,8 @@ export function CourseDatesForm({
           choice={session}
           disabled={pending}
           // Two dates go along where they are all the student has and nothing is saved here; a
-          // calendar otherwise, in doubt only if this Save doesn't settle it.
+          // calendar otherwise (one in doubt is saved here first).
           hint={own && !savesDates && !term.own_calendar ? "hintDates" : "hintCalendar"}
-          inDoubt={!savesDates && session.copyInDoubt}
         />
       )}
 

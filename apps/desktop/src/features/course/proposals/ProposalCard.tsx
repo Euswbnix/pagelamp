@@ -23,6 +23,7 @@ import { useToday } from "@/lib/useToday";
 import { CourseDatesForm } from "../timeline/CourseDatesForm";
 import { CalendarStrip } from "./CalendarStrip";
 import { changeText } from "./changes";
+import { NotShownList } from "./NotShownList";
 import { QuoteCard } from "./QuoteCard";
 
 /** A choice between dates for one field: the proposal's own date first, then the others. */
@@ -44,8 +45,9 @@ const isNotice = (c: CalendarProposal["conflicts"][number]) =>
 
 /**
  * One calendar proposal (scan, AI or the student's AI app; calendar design §7.10): a picture of
- * the term, every date with the words it comes from, the choices where materials disagree or
- * dates conflict, what couldn't be checked, what accepting changes, and Accept / Edit / Dismiss.
+ * the term, every date with the words it comes from, what the materials don't show, the choices
+ * where they disagree or dates conflict, what couldn't be checked, what accepting changes, and
+ * Accept / Edit / Dismiss.
  * Proposals never take effect by themselves.
  */
 export function ProposalCard({
@@ -111,7 +113,10 @@ export function ProposalCard({
     (q) => answers[q.key] !== undefined && (q.required || answers[q.key] !== 0),
   );
 
-  /** The proposal with the student's choices applied (null = exactly as proposed). */
+  /**
+   * The proposal with the student's choices applied (null = exactly as proposed; choices that
+   * change nothing are the same to the facade).
+   */
   function edits(): CourseDatesInput | null {
     if (!chose) return null;
     let input = calendarToInput(proposal.calendar);
@@ -227,6 +232,8 @@ export function ProposalCard({
               ))}
             </ul>
           </section>
+
+          <NotShownList proposal={proposal} when={when} />
 
           {proposal.conflicts.filter(isNotice).map((c) => (
             <Alert

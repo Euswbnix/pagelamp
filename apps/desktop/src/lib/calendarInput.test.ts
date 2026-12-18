@@ -45,13 +45,20 @@ describe("the student's choice between dates", () => {
     expect(applyChoice(input, { ...ask, options: own }, null).breaks).toEqual([input.breaks[0]]);
     const other = [{ ...option("2026-09-21", "2026-09-25"), label: "Fall break" }];
     expect(applyChoice(input, { ...ask, options: other }, null)).toEqual(input);
-    expect(applyChoice(input, { ...ask, options: other }, other[0] ?? null).breaks[0]).toEqual({
-      kind: "other",
+    const added = {
+      kind: "reading_week",
       start: "2026-09-21",
       end: "2026-09-25",
       numbered: false,
       label: "Fall break",
-    });
+    };
+    expect(applyChoice(input, { ...ask, options: other }, other[0] ?? null).breaks[0]).toEqual(
+      added,
+    );
+    // The schedule gives its week a number: adding it moves no other week.
+    const counted = other.map((o) => ({ ...o, numbered: true }));
+    const { breaks } = applyChoice(input, { ...ask, options: counted }, counted[0] ?? null);
+    expect(breaks[0]).toEqual({ ...added, numbered: true });
   });
 });
 

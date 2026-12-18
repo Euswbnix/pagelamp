@@ -123,14 +123,11 @@ export function SameSessionCourses({
   choice,
   disabled = false,
   hint = "hint",
-  inDoubt = false,
 }: {
   choice: SameSessionChoice;
   disabled?: boolean;
   /** What goes along: form v2 says it (a whole calendar, or only two dates). */
   hint?: "hint" | "hintCalendar" | "hintDates";
-  /** What would be copied now is a calendar PageLamp isn't sure about. */
-  inDoubt?: boolean;
 }) {
   const { t } = useTranslation("calendar");
   if (choice.failed) {
@@ -166,9 +163,6 @@ export function SameSessionCourses({
       <p className="text-sm text-muted-foreground">
         {noneTickable ? t("sameSession.allOwnCalendar") : t(`sameSession.${hint}`)}
       </p>
-      {inDoubt && !noneTickable ? (
-        <p className="text-sm text-muted-foreground">{t("sameSession.inDoubt")}</p>
-      ) : null}
       <ul className="divide-y">
         {choice.courses.map((course) => (
           <CourseRow

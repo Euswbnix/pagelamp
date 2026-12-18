@@ -72,12 +72,6 @@ describe("calendar proposal cards", () => {
     expect(acceptButton).toHaveAttribute("aria-disabled", "true");
     expect(c.getByText("Choose a date for each question above first.")).toBeInTheDocument();
 
-    // A conflict with nothing to choose from is a notice, and doesn't hold Accept back.
-    expect(
-      c.getByText(
-        "Final exam: This date looks like it's from another year's syllabus. Check these dates, or edit them before accepting.",
-      ),
-    ).toBeInTheDocument();
     // An option from PageLamp's own evidence says so instead of quoting a material.
     expect(c.getByText(/ — from the dates PageLamp worked out$/)).toBeInTheDocument();
 
@@ -96,6 +90,35 @@ describe("calendar proposal cards", () => {
     const proposal = (await api.courseCalendar(FITTED)).accepted;
     expect(edits?.first_class).toBe(proposal?.dates[0]?.alternatives[0]?.date);
     expect(edits?.exams_end).not.toBeNull();
+    expect(await screen.findByText("Dates accepted")).toBeInTheDocument();
+  });
+
+  it("lists what the outline doesn't show, and is accepted with one click all the same", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
+    const real = api.courseCalendar.bind(api);
+    vi.spyOn(api, "courseCalendar").mockImplementation(async (id) => {
+      const view = await real(id);
+      const { not_shown } = (await real(FITTED)).proposals[0] ?? {};
+      const proposals = view.proposals.map((p) => ({ ...p, passing: false, not_shown }));
+      return { ...view, proposals };
+    });
+    const { user, section } = await openProposals(UNLABELLED, api);
+    const accept = vi.spyOn(api, "acceptCalendarProposal");
+    const c = within(within(section).getByRole("article"));
+    const compare = c.getByText("Compare these dates with your outline before you use them:");
+    const lines = within(compare.parentElement as HTMLElement).getAllByRole("listitem");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toHaveTextContent(
+      /^The outline doesn't show which week number follows the break of .* – .*\. These dates go on with week 7\.$/,
+    );
+    // Places of one kind are one line, with the words of each.
+    expect(lines[1]).toHaveTextContent(
+      /^The outline names days off that PageLamp couldn't match with these dates\..*field trip.*The lab is closed/,
+    );
+    expect(c.getByText(/the weeks count as an estimate until you save the dates/)).toBeVisible();
+    expect(c.queryByRole("radiogroup")).toBeNull();
+    await user.click(c.getByRole("button", { name: "Accept" }));
+    expect(accept).toHaveBeenCalledWith(expect.any(Number), null);
     expect(await screen.findByText("Dates accepted")).toBeInTheDocument();
   });
 

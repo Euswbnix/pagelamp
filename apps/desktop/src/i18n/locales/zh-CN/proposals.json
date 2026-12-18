@@ -47,6 +47,8 @@
       "table_dropped": "一张大部分无法核对的课程安排表（{{count}}）"
     },
     "lowQuality": "能核对上的日期很少。接受之前请仔细检查。",
+    "compare": "使用这些日期之前，请先和课程大纲核对：",
+    "compareEstimate": "如果直接接受，周数会先按估计显示，直到你在“课程日期”里自己保存这些日期。",
     "afterTitle": "接受之后",
     "after": "今天将是：{{label}}",
     "changesTitle": "会有哪些变化",
@@ -95,6 +97,26 @@
     "disagrees_with_lms_dates": "这和 Canvas 的课程日期不一致。",
     "disagrees_with_class_event": "这和你日历里的上课时间不一致。",
     "differs_from_institution_calendar": "这和学校校历不一致。"
+  },
+  "notShown": {
+    "another_year": "课程大纲里有另一年的日期。",
+    "year": "课程大纲没有写明这些日期是哪一年的。",
+    "first_class": "课程大纲没有写明 {{when}} 是第一天上课。",
+    "last_class": "课程大纲没有写明最后一天上课是哪天。",
+    "last_class_first": "课程大纲没有写明第一部分的最后一天上课是哪天。",
+    "last_class_second": "课程大纲没有写明第二部分的最后一天上课是哪天。",
+    "last_class_date": "课程大纲没有写明 {{when}} 是最后一天上课。",
+    "week_numbers": "课程大纲里同时写明周数和日期的地方太少，无法核对周数。",
+    "week_after_break": "课程大纲没有写明假期（{{when}}）之后是第几周。这里接着算作第 {{week}} 周。",
+    "after_break": "课程大纲没有写明假期（{{when}}）那一周算不算周数。",
+    "second_half_number": "课程大纲没有写明第二部分从第几周开始。这里从第 {{week}} 周算起。",
+    "break_not_stated": "课程大纲没有用文字写明 {{when}} 是假期。",
+    "days_off": "课程大纲提到了停课的日子，{{product}} 没能和这些日期对上。",
+    "week_does_not_fit": "课程大纲把 {{when}} 算在第 {{week}} 周，和这里的周数不一致。",
+    "unread_date": "课程大纲的这个地方有一个 {{product}} 读不出的日期。",
+    "date_doesnt_fit": "{{when}} 和其他日期对不上。",
+    "dates_dont_fit": "这些日期互相对不上。",
+    "notes_disagree": "这门课的其他资料里写的周数和这里不一样。"
   },
   "stale": {
     "title": "教学大纲在 {{date}} 有改动",
@@ -187,7 +209,7 @@
     "stopped_other": "已停止。有 {{count}} 门课的日期需要核对，其余的没有读取。",
     "outcome": {
       "passing": "找到了日期，全部检查都通过了",
-      "choose": "找到了日期，有些需要你来选",
+      "choose": "找到了日期，请先和课程大纲核对",
       "accepted": "日期已确认",
       "stopped": "没有读取（已停止）",
       "failed": "没能读取",

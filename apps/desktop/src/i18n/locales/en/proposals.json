@@ -47,6 +47,8 @@
       "table_dropped": "a schedule table that mostly couldn't be checked ({{count}})"
     },
     "lowQuality": "Few dates could be checked. Look at them carefully before accepting.",
+    "compare": "Compare these dates with your outline before you use them:",
+    "compareEstimate": "If you accept them as they are, the weeks count as an estimate until you save the dates yourself under “Course dates”.",
     "afterTitle": "After accepting",
     "after": "Today will be: {{label}}",
     "changesTitle": "What changes",
@@ -95,6 +97,26 @@
     "disagrees_with_lms_dates": "This disagrees with the Canvas course dates.",
     "disagrees_with_class_event": "This disagrees with the class times in your calendar.",
     "differs_from_institution_calendar": "This differs from the university's calendar."
+  },
+  "notShown": {
+    "another_year": "The outline has dates of another year.",
+    "year": "The outline doesn't show which year its dates are in.",
+    "first_class": "The outline doesn't show that {{when}} is the first class.",
+    "last_class": "The outline doesn't show when the last class is.",
+    "last_class_first": "The outline doesn't show when the last class of the first part is.",
+    "last_class_second": "The outline doesn't show when the last class of the second part is.",
+    "last_class_date": "The outline doesn't show that {{when}} is the last class.",
+    "week_numbers": "The outline doesn't show enough week numbers with their dates to check the count.",
+    "week_after_break": "The outline doesn't show which week number follows the break of {{when}}. These dates go on with week {{week}}.",
+    "after_break": "The outline doesn't show whether the break of {{when}} has a week number.",
+    "second_half_number": "The outline doesn't show which week number the second part starts with. These dates start it with week {{week}}.",
+    "break_not_stated": "The outline doesn't say in words that {{when}} is a break.",
+    "days_off": "The outline names days off that {{product}} couldn't match with these dates.",
+    "week_does_not_fit": "The outline puts {{when}} in week {{week}}, and these dates put it in another week or none.",
+    "unread_date": "The outline has a date here that {{product}} can't read.",
+    "date_doesnt_fit": "{{when}} doesn't fit the other dates.",
+    "dates_dont_fit": "These dates don't fit each other.",
+    "notes_disagree": "The course's other materials have other week numbers."
   },
   "stale": {
     "title": "The syllabus changed on {{date}}",
@@ -187,7 +209,7 @@
     "stopped_other": "Stopped. {{count}} courses have dates to check; the rest weren't read.",
     "outcome": {
       "passing": "Dates found; they passed every check",
-      "choose": "Dates found; some need your choice",
+      "choose": "Dates found; compare them with the outline first",
       "accepted": "Dates accepted",
       "stopped": "Not read (stopped)",
       "failed": "Couldn't be read",

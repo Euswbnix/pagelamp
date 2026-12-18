@@ -275,7 +275,7 @@ export interface PageLampApi {
     proposalId: number,
     edits: CourseDatesInput | null,
   ): Promise<CourseCalendarView>;
-  /** Accept several proposals that have no conflicts and aren't low quality. */
+  /** Accept several proposals whose materials show every date (`CalendarProposal.passing`). */
   acceptPassingProposals(proposalIds: number[]): Promise<CourseCalendarView[]>;
   dismissCalendarProposal(proposalId: number): Promise<void>;
   /** The courses "Read syllabi for N courses" would read (the facade decides). */
