@@ -12,7 +12,7 @@ who build PageLamp never receive your data.
 
 | Data | Where | Why |
 |---|---|---|
-| Course list, syllabuses, modules, material titles and text, announcements, deadlines and other dated items from your Canvas planner (your own planner notes and calendar events included: title, date and link), your study plan, your per-course settings (AI policy, AI access, term dates, hidden; **(v0.3)** that you are still taking a course PageLamp counts as past; **(next)** your answer about whether the course's materials may be shared with AI services, and which course of the same session its dates were copied from) | a SQLite database in your data folder (macOS `~/Library/Application Support/dev.PageLamp.PageLamp`, Windows `%APPDATA%\PageLamp\PageLamp\data`, Linux `$XDG_DATA_HOME/pagelamp`, or `PAGELAMP_HOME`) | so your AI app can answer questions about your courses |
+| Course list, syllabuses, modules, material titles and text, announcements, deadlines and other dated items from your Canvas planner (your own planner notes and calendar events included: title, date and link), your study plan, your per-course settings (AI policy, AI access, term dates, hidden; **(v0.3)** that you are still taking a course PageLamp counts as past; **(next)** your answer about whether the course's materials may be shared with AI services, which course of the same session its dates were copied from, and which of its materials you added to or left out of the ones its syllabus is read from; for one you left out that is gone since, a fingerprint of its content (a hash), so that the same file under another name stays out) | a SQLite database in your data folder (macOS `~/Library/Application Support/dev.PageLamp.PageLamp`, Windows `%APPDATA%\PageLamp\PageLamp\data`, Linux `$XDG_DATA_HOME/pagelamp`, or `PAGELAMP_HOME`) | so your AI app can answer questions about your courses |
 | Your sources: the Canvas address and the name Canvas shows for your account, a course folder's full path, when each source last synced and its last error | the same database (and, **(v0.3)**, its backup); PageLamp doesn't give the name or the path to your AI app | to show "Connected as …" and each source's state |
 | Files you ask PageLamp to download from Canvas | the `files/` folder next to the database | so their text can be indexed |
 | Canvas access token, calendar-feed link | your operating system's keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service) — never in the database, logs or AI output | to sync on your behalf |
@@ -20,7 +20,7 @@ who build PageLamp never receive your data.
 | **(v0.3)** Your automatic sync setting, and when PageLamp last synced or tried to | the same database | to know when the next sync is due |
 | **(v0.3)** For each Canvas course, a list of what PageLamp didn't read and why: the title Canvas shows for the item (a tab, a module item, a page or a file), its link and a reason; and which pages and files the texts it read link to (addresses only, never a link's words) | the same database; deleted when you remove the source | to tell you and your AI app what isn't in PageLamp, and to avoid reading a page again just to follow its links |
 | **(v0.3)** A backup of the database, made before an update changes its format | `pagelamp.db.v<N>.bak` next to the database (on macOS and Linux its permissions let only your account read it); only the newest is kept, and it is deleted when you remove your last source | so a failed update can be undone. It holds the same course data as the database |
-| **(next)** For each course you removed: its name and code, its ID at its source (the Canvas course ID or the folder's name) and which source it came from, why and when you removed it, when its data is to be or was deleted, your choices for deleting it, whether its downloaded files still wait for the Trash, whether Canvas restricts access to it by date, and your settings for it (AI policy and its note, AI access, your answer about sharing its materials with AI services, whether it was hidden, the dates you set (and that you confirmed them), that you are still taking it (and until when), and its calendar's dates (and where they came from) without break labels or week topics); no material text | the same database, until you undo the removal, a restore brings the course back, you run `pagelamp course forget`, or you remove its source | so a sync doesn't add the course back, and restoring it brings your settings back |
+| **(next)** For each course you removed: its name and code, its ID at its source (the Canvas course ID or the folder's name) and which source it came from, why and when you removed it, when its data is to be or was deleted, your choices for deleting it, whether its downloaded files still wait for the Trash, whether Canvas restricts access to it by date, and your settings for it (AI policy and its note, AI access, your answer about sharing its materials with AI services, whether it was hidden, the dates you set (and that you confirmed them), that you are still taking it (and until when), its calendar's dates (and where they came from) without break labels or week topics, and which of its materials you added to or left out of the ones its syllabus is read from: their IDs at their source, for a course folder the file's path in it, and the fingerprints of left-out ones that were gone); no material text | the same database, until you undo the removal, a restore brings the course back, you run `pagelamp course forget`, or you remove its source | so a sync doesn't add the course back, and restoring it brings your settings back |
 | **(next)** The model providers you add (their kind, name and address, when you added them and the result of their last test), which model each of PageLamp's AI features would use and how hard it thinks, your monthly AI budget, for each provider which version of PageLamp's note on its use of your data you accepted, and when (a server on this computer has a second note, for models it may run in the cloud), the models without a known price you accepted, which servers on this computer you added without a key, and for Ollama on this computer the models it last listed and whether each runs on this computer | the same database | to use the providers you set up the way you chose |
 | **(next)** API keys for model providers | your operating system's keychain, like your Canvas token — never in the database, logs or AI output | to reach the provider on your behalf |
 | **(next)** What PageLamp's AI features wrote for you, with its label (provider, model, date) and which materials were sent (their ids, never their text) | the same database; only the latest few of each kind are kept, and a calendar proposal you dismissed for 30 days (it goes at the next calendar proposal, dismissal or sync after that) | so you can read it again and see where it came from |
@@ -80,19 +80,26 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   - With a model on this computer (for example Ollama or LM Studio), it stays on your computer —
     unless you set the model's address to another computer, which then receives it, or the model
     server (such as Ollama) runs that model in the cloud (`pagelamp ai models` marks it "cloud")
-    and passes it on there. The materials of a course you answered `not-allowed` for never go to
-    such a model. Before each reading, PageLamp asks Ollama for its list of models: a model it
-    marks as in the cloud or doesn't list, or an answer that isn't a usable list, counts as in the
-    cloud. If Ollama doesn't answer (not running, too slow), the reading stops and nothing is sent.
+    and passes it on there. The material text of a course you answered `not-allowed` for never
+    goes to such a model. Before each reading, PageLamp asks Ollama for its list of models: a model
+    it marks as in the cloud or doesn't list, or an answer that isn't a usable list, counts as in
+    the cloud. If Ollama doesn't answer (not running, too slow), the reading stops and nothing is
+    sent.
     PageLamp trusts that the LM Studio preset's address is LM Studio on this computer, which runs
     its models here. Any other server on this computer (`custom`) can't tell PageLamp where it
     runs a model, so its models count as in the cloud.
-  - A syllabus reading sends the text of the course materials it reads. No model gets the materials
-    of a course whose AI access you turned off or whose AI policy is "No AI", and a model in the
-    cloud doesn't get them if you answered `not-allowed` with `pagelamp course sharing`. If you
-    haven't answered, or answered `not-sure`, PageLamp reminds you once per course (again after
-    `pagelamp ai remove --all`), after the first reading that sent that course's materials to a
-    model in the cloud, or was sending them when it stopped or failed.
+  - A syllabus reading sends the text of the course materials it reads (the ones most likely to hold
+    the dates and those you add, as far as they fit, and passages with dates from others), each with
+    the material's title and, when known, where in it the text is (such as the page). With it go the
+    course's name, today's date, its term and session with their dates, the names and unlock dates
+    of its modules, the titles and posting dates of its week-numbered materials (also ones whose
+    text it doesn't read), and the titles and dates of its class events (these can include a
+    deadline that PageLamp doesn't recognize as an assignment, a quiz or an exam). No model gets the
+    material text of a course whose AI access you turned off or whose AI policy is "No AI", and a
+    model in the cloud doesn't get it if you answered `not-allowed` with `pagelamp course sharing`.
+    If you haven't answered, or answered `not-sure`, PageLamp reminds you once per course (again
+    after `pagelamp ai remove --all`), after the first reading that sent that course's material text
+    to a model in the cloud, or was sending it when it stopped or failed.
 - **(v0.3) Update check:** once a day PageLamp downloads a small file from GitHub to see whether
   there's a new version. GitHub sees your IP address and your PageLamp version, as with any
   download; nothing about your courses is sent. The request carries only `User-Agent:
@@ -153,8 +160,8 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   back (`pagelamp course removed` lists removed courses and their ids). After that, at the next
   sync (or with `pagelamp course purge`), PageLamp deletes the course's data: its modules,
   materials and announcements with their text and search index, the deadlines synced with it, its
-  calendar, and what PageLamp's AI features wrote for that course alone (such as explanations and
-  calendar proposals). Calendar-feed events linked to it only lose that link, and your study plan
+  calendar, and what PageLamp's AI features wrote for that course alone (its calendar
+  proposals). Calendar-feed events linked to it only lose that link, and your study plan
   keeps its items for the course, hidden while PageLamp remembers the removal. For Canvas courses,
   the files you downloaded go to the system Trash (the Recycle Bin on Windows) unless you add
   `--keep-files`; if that fails, they stay where they are and PageLamp tries again at each sync.
@@ -201,7 +208,7 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
 ## AI disclosure
 
 PageLamp does not generate content itself in v0.1.0 or v0.3.0-alpha.1. **(next)** It can also
-write with a model you choose (for example, reading a syllabus for the course's dates): what it
+write with a model you choose (for now, reading a syllabus for the course's dates): what it
 writes is labelled AI-generated, with the provider, the model and the date, and a syllabus reading
 is a proposal you check before accepting it. Text your AI app produces is AI-generated by that
 app. PageLamp tells your AI app to cite course sources, tutor rather than produce graded work,

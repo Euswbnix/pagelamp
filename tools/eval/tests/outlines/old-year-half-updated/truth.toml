@@ -1,0 +1,18 @@
+about = "This year's first class above last year's other dates"
+tags = ["another_year", "no_year"]
+folder = "DEM262H7 Steam"
+expected = "not_passing"
+
+not_stated = ["final_exam", "weeks"]
+stated_term = { text = "Fall 2026", quote = "Syllabus, Fall 2026" }
+exam_period = { start = "2025-12-08", end = "2025-12-19", quote = "Exam period: Monday, December 8 to Friday, December 19" }
+
+[[segment]]
+first_class = { date = "2026-09-08", quote = "First class: Tuesday, September 8" }
+last_class = { date = "2025-12-01", quote = "Last class: Monday, December 1" }
+
+[[break]]
+label = "Reading week"
+start = "2025-10-27"
+end = "2025-10-31"
+quote = "Reading week: Monday, October 27 to Friday, October 31"

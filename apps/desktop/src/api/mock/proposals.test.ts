@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GenEvent } from "../ai";
 import { createMockApi } from ".";
 
@@ -118,6 +118,68 @@ describe("mock calendar proposals", () => {
     });
   });
 
+  it("says why it can't read in the facade's two orders: the view's and the estimate's", async () => {
+    const api = createMockApi(fast);
+    const view = async () => (await api.courseCalendar(UNLABELLED)).blocked ?? null;
+    const estimate = async (courses = [UNLABELLED]) =>
+      (await api.estimateGeneration({ feature: "course_calendar", courses })).would_block ?? null;
+    const { candidates } = await api.courseCalendar(UNLABELLED);
+    const readable = candidates.filter((c) => c.included).map((c) => c.material_id);
+    await api.setCalendarSources(UNLABELLED, [], readable);
+    expect([await view(), await estimate()]).toEqual([
+      "no_readable_materials",
+      "no_readable_materials",
+    ]);
+
+    // A note not read: the view says it before the materials, the estimate after.
+    const ollama = { kind: "provider", provider_id: "ollama" } as const;
+    await api.addModelProvider("ollama", "http://127.0.0.1:11434", null);
+    await api.setFeatureModel("course_calendar", {
+      backend: ollama,
+      model: "gpt-oss:120b-cloud",
+      effort: "lowest",
+    });
+    expect([await view(), await estimate()]).toEqual([
+      "disclosure_not_acknowledged",
+      "no_readable_materials",
+    ]);
+    const [note] = await api.modelDisclosure(ollama, false);
+    await api.acknowledgeModelDisclosure(ollama, false, note.version);
+    expect(await view()).toBe("price_unknown_not_acknowledged");
+    await api.acknowledgeUnpricedModel(ollama, "gpt-oss:120b-cloud");
+    expect(await view()).toBe("no_readable_materials");
+    // Question (b), and a course's own state, come before all of them in both.
+    await api.setCourseMaterialSharing(UNLABELLED, "not_allowed");
+    expect([await view(), await estimate()]).toEqual([
+      "material_sharing_not_allowed",
+      "material_sharing_not_allowed",
+    ]);
+    await api.setCoursePolicy(UNLABELLED, "prohibited", null);
+    expect([await view(), await estimate()]).toEqual([
+      "course_policy_prohibited",
+      "course_policy_prohibited",
+    ]);
+    await api.setCoursePolicy(UNLABELLED, "unknown", null);
+    await api.setFeatureModel("course_calendar", null);
+    expect([await view(), await estimate()]).toEqual(["no_model_chosen", "no_model_chosen"]);
+  });
+
+  it("estimates the courses a batch can read; blocked only when there is none", async () => {
+    const api = createMockApi(fast);
+    const estimate = (courses: string[]) =>
+      api.estimateGeneration({ feature: "course_calendar", courses });
+    const one = await estimate([FITTED]);
+    expect(one.would_block ?? null).toBeNull();
+    await api.setCourseMaterialSharing(UNLABELLED, "not_allowed");
+    expect(await estimate([UNLABELLED, FITTED])).toEqual(one);
+    await api.setCoursePolicy(FITTED, "prohibited", null);
+    expect(await estimate([UNLABELLED, FITTED])).toMatchObject({
+      would_block: "material_sharing_not_allowed",
+      input_tokens: 0,
+    });
+    await expect(estimate([])).rejects.toMatchObject({ kind: "invalid" });
+  });
+
   it("scans a course once", async () => {
     const api = createMockApi({ ...fast, scenario: "uoft-fall" });
     // No outline in plain uoft-fall: nothing to scan.
@@ -171,9 +233,8 @@ describe("mock syllabus reading: the question (b) reminder", () => {
     expect(kinds(again)).not.toContain("material_sharing_reminder");
   });
 
-  it("says nothing of a reading stopped while Ollama is asked, before it started", async () => {
-    // Ollama on this computer, with a cloud model for reading calendars.
-    const api = createMockApi({ ...fast, syncStepMs: 20, scenario: "ai-local" });
+  /** Ollama on this computer, with a cloud model for reading calendars, ready to run. */
+  async function chooseOllamaCloud(api: ReturnType<typeof createMockApi>) {
     const ollama = { kind: "provider", provider_id: "ollama" } as const;
     await api.setFeatureModel("course_calendar", {
       backend: ollama,
@@ -183,6 +244,11 @@ describe("mock syllabus reading: the question (b) reminder", () => {
     const [note] = await api.modelDisclosure(ollama, false);
     await api.acknowledgeModelDisclosure(ollama, false, note.version);
     await api.acknowledgeUnpricedModel(ollama, "gpt-oss:120b-cloud");
+  }
+
+  it("says nothing of a reading stopped while Ollama is asked, before it started", async () => {
+    const api = createMockApi({ ...fast, syncStepMs: 20, scenario: "ai-local" });
+    await chooseOllamaCloud(api);
     const events: GenEvent[] = [];
     const run = api.readCourseCalendar(DEMO101, "gen-1", options, (e) => events.push(e));
     await api.cancelGeneration("gen-1");
@@ -221,8 +287,28 @@ describe("mock syllabus reading: the question (b) reminder", () => {
       kind: "cancelled",
       message: expect.stringContaining("the model's answer wasn't kept"),
     });
+    // Read to its end, not stopped.
+    expect(kinds(events)).toContain("usage");
     expect(kinds(events)).toContain("material_sharing_reminder");
     expect((await api.courseCalendar(UNLABELLED)).proposals.map((p) => p.origin)).toEqual(["scan"]);
+  });
+
+  it("refuses remove-all while Codex reads: nothing stops, nothing goes", async () => {
+    const api = createMockApi({ ...fast, syncStepMs: 20, scenario: "codex-plus" });
+    const events: GenEvent[] = [];
+    const run = api.readCourseCalendar(DEMO101, "gen-1", options, (e) => events.push(e));
+    await once(events, "started");
+    await expect(api.removeAllAiData()).rejects.toMatchObject({
+      kind: "busy",
+      message: expect.stringMatching(/^Codex is in use/),
+    });
+    // The reading goes on to its proposal, Codex stays signed in, the models stay chosen.
+    expect((await run).origin).toBe("ai");
+    expect((await api.codexStatus()).login.state).toBe("chatgpt");
+    expect((await api.aiStatus()).features.every((f) => f.choice)).toBe(true);
+    // Once Codex has finished, it goes through.
+    expect((await api.removeAllAiData()).generations_removed).toBe(1);
+    expect((await api.codexStatus()).login.state).toBe("signed_out");
   });
 
   it("stops a course's cloud reading when it is answered not allowed", async () => {
@@ -234,6 +320,161 @@ describe("mock syllabus reading: the question (b) reminder", () => {
     await expect(run).rejects.toMatchObject({ kind: "cancelled" });
     // Answered: nothing to remind of.
     expect(kinds(events)).not.toContain("material_sharing_reminder");
+  });
+
+  /** A reading of DEMO101 with Ollama's cloud model, while Ollama is asked where it runs. */
+  async function askingOllama() {
+    const step = 50;
+    const api = createMockApi({ ...fast, syncStepMs: step, scenario: "ai-local" });
+    await chooseOllamaCloud(api);
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    const events: GenEvent[] = [];
+    const run = api.readCourseCalendar(DEMO101, "gen-1", options, (e) => events.push(e));
+    // The run's first step, which no event says.
+    await vi.waitFor(() => expect(timers).toHaveBeenCalledWith(expect.any(Function), step));
+    timers.mockRestore();
+    expect(kinds(events)).toEqual(["stage"]);
+    return { api, events, run };
+  }
+
+  it("blocks a reading whose course is answered not allowed while Ollama is asked", async () => {
+    const { api, events, run } = await askingOllama();
+    await api.setCourseMaterialSharing(DEMO101, "not_allowed");
+    // Where it runs wasn't known yet, so it isn't stopped: its gate says why it can't run.
+    await expect(run).rejects.toMatchObject({
+      kind: "blocked",
+      blocked: "material_sharing_not_allowed",
+    });
+    expect(kinds(events)).toEqual(["stage", "finished"]);
+  });
+
+  type Change = (api: ReturnType<typeof createMockApi>, courseId: string) => Promise<unknown>;
+  /** What stops a course's readings wherever they go, also before that is known. */
+  const STOPPING: [string, Change][] = [
+    ["is marked “No AI”", (api, id) => api.setCoursePolicy(id, "prohibited", null)],
+    ["has its AI access turned off", (api, id) => api.setCourseAiAccess(id, false)],
+    ["is hidden", (api, id) => api.setCourseHidden(id, true)],
+    [
+      "has a material left out",
+      async (api, id) => {
+        const { candidates } = await api.courseCalendar(id);
+        const read = candidates.filter((c) => c.included).map((c) => c.material_id);
+        expect(read).not.toEqual([]);
+        await api.setCalendarSources(id, [], read.slice(0, 1));
+      },
+    ],
+  ];
+
+  it.each(STOPPING)("stops a reading, here too, when its course %s", async (_, change) => {
+    const api = createMockApi({ ...fast, syncStepMs: 20, scenario: "ai-local" });
+    const events: GenEvent[] = [];
+    const run = api.readCourseCalendar(DEMO101, "gen-1", options, (e) => events.push(e));
+    await once(events, "started");
+    await change(api, DEMO101);
+    await expect(run).rejects.toMatchObject({ kind: "cancelled" });
+    expect(kinds(events)).not.toContain("usage");
+  });
+
+  it.each(STOPPING)("stops it while Ollama is asked when its course %s", async (_, change) => {
+    const { api, events, run } = await askingOllama();
+    await change(api, DEMO101);
+    // Stopped, not blocked at its gate: like the facade, which hears of it at any time.
+    await expect(run).rejects.toMatchObject({ kind: "cancelled" });
+    expect(kinds(events)).toEqual(["stage", "finished"]);
+  });
+
+  it("goes on when its course's AI settings allow it still", async () => {
+    const api = createMockApi({ ...fast, syncStepMs: 20 });
+    const events: GenEvent[] = [];
+    const run = api.readCourseCalendar(UNLABELLED, "gen-1", options, (e) => events.push(e));
+    await once(events, "started");
+    await api.setCoursePolicy(UNLABELLED, "learning_aid", null);
+    await api.setCourseAiAccess(UNLABELLED, true);
+    await api.setCourseHidden(UNLABELLED, false);
+    const { candidates } = await api.courseCalendar(UNLABELLED);
+    await api.setCalendarSources(
+      UNLABELLED,
+      candidates.map((c) => c.material_id),
+      [],
+    );
+    expect((await run).origin).toBe("ai");
+  });
+
+  it("keeps the model it started with when another is chosen while Ollama is asked", async () => {
+    const { api, run } = await askingOllama();
+    await api.setFeatureModel("course_calendar", null);
+    expect((await run).ai_label).toMatchObject({ model: "gpt-oss:120b-cloud", on_device: false });
+  });
+
+  it("can't find its provider once that is removed while Ollama is asked", async () => {
+    const { api, events, run } = await askingOllama();
+    await api.removeModelProvider("ollama");
+    await expect(run).rejects.toMatchObject({ kind: "not_found" });
+    expect(kinds(events)).toEqual(["stage", "finished"]);
+  });
+
+  describe("stopped in its gate, once Ollama has answered", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    // With this latency the gate runs from 210 ms to 310 ms: the model looked up and where it
+    // runs (two calls), Ollama asked (a step), then the estimate (a call).
+    const slow = { ...fast, latencyMs: 100, syncStepMs: 10, scenario: "ai-local" as const };
+
+    async function readWhile(
+      api: ReturnType<typeof createMockApi>,
+      events: GenEvent[],
+      before: number,
+      stop: () => Promise<unknown>,
+    ) {
+      const ready = chooseOllamaCloud(api);
+      await vi.runAllTimersAsync();
+      await ready;
+      const read = () =>
+        api
+          .readCourseCalendar(DEMO101, "gen-1", options, (e) => events.push(e))
+          .then(
+            () => null,
+            (error) => error,
+          );
+      // `stop` starts `before` ms into the reading (before it, when negative).
+      if (before < 0) {
+        const stopping = stop();
+        await vi.advanceTimersByTimeAsync(-before);
+        const run = read();
+        await vi.runAllTimersAsync();
+        await stopping;
+        return run;
+      }
+      const run = read();
+      await vi.advanceTimersByTimeAsync(before);
+      const stopping = stop();
+      await vi.runAllTimersAsync();
+      await stopping;
+      return run;
+    }
+
+    it("ends without starting, and says nothing: nothing was sent", async () => {
+      const api = createMockApi(slow);
+      const events: GenEvent[] = [];
+      // The stop takes a call's latency too: it lands at 250 ms.
+      const error = await readWhile(api, events, 150, () => api.cancelGeneration("gen-1"));
+      expect(error).toMatchObject({ kind: "cancelled" });
+      expect(kinds(events)).toEqual(["stage", "finished"]);
+    });
+
+    it("ends as stopped on remove-all, not for the provider it took", async () => {
+      const api = createMockApi(slow);
+      const events: GenEvent[] = [];
+      // Remove-all takes 400 ms: it lands at 250 ms of the reading.
+      const error = await readWhile(api, events, -150, () => api.removeAllAiData());
+      expect(error).toMatchObject({ kind: "cancelled" });
+      expect(kinds(events)).toEqual(["stage", "finished"]);
+    });
   });
 
   it("lets a reading on this computer go on when its course is answered not allowed", async () => {
@@ -346,5 +587,53 @@ describe("mock syllabus reading: the question (b) reminder", () => {
     });
     expect(said).toContain(UNLABELLED);
     expect(new Set(said).size).toBe(said.length);
+  });
+
+  /** A batch of two courses; `during` runs once the first one's reading has started. */
+  async function batchOf2(during: (api: ReturnType<typeof createMockApi>) => Promise<unknown>) {
+    const api = createMockApi({ ...fast, syncStepMs: 20 });
+    const events: GenEvent[] = [];
+    const started: string[] = [];
+    const run = api.readCourseCalendars([UNLABELLED, FITTED], "batch-1", options, (e) => {
+      if (e.type === "course_started") started.push(e.course_id);
+      if (e.type === "gen") events.push(e.event);
+    });
+    await once(events, "started");
+    await during(api);
+    return { outcomes: await run, started };
+  }
+
+  it.each<[string, Change]>([
+    [
+      "its course is answered not allowed",
+      (api, id) => api.setCourseMaterialSharing(id, "not_allowed"),
+    ],
+    ...STOPPING.map(([what, change]): [string, Change] => [`its course ${what}`, change]),
+  ])("goes on with a batch's next course when %s, like the facade", async (_, change) => {
+    const { outcomes, started } = await batchOf2((api) => change(api, UNLABELLED));
+    expect(started).toEqual([UNLABELLED, FITTED]);
+    expect(outcomes).toEqual([
+      { course_id: UNLABELLED, passing: false, blocked: null, error: "cancelled" },
+      { course_id: FITTED, passing: expect.any(Boolean), proposal_id: expect.any(Number) },
+    ]);
+  });
+
+  it("says for a batch's next course that its provider is gone, like the facade", async () => {
+    const { outcomes } = await batchOf2((api) => api.removeModelProvider("openai"));
+    expect(outcomes).toEqual([
+      { course_id: UNLABELLED, passing: false, blocked: null, error: "cancelled" },
+      { course_id: FITTED, passing: false, blocked: "no_model_chosen", error: null },
+    ]);
+  });
+
+  it("ends a batch that is stopped itself, or with all AI data", async () => {
+    for (const stop of [
+      (api: ReturnType<typeof createMockApi>) => api.cancelGeneration("batch-1"),
+      (api: ReturnType<typeof createMockApi>) => api.removeAllAiData(),
+    ]) {
+      const { outcomes, started } = await batchOf2(stop);
+      expect(started).toEqual([UNLABELLED]);
+      expect(outcomes.map((o) => o.error)).toEqual(["cancelled"]);
+    }
   });
 });

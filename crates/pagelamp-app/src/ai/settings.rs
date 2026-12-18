@@ -8,7 +8,7 @@ use pagelamp_core::model::Timestamp;
 use pagelamp_core::store::Store;
 use serde::{Deserialize, Serialize};
 
-use super::{BackendRef, DEFAULT_MONTHLY_BUDGET_MICRO_USD, ModelChoice};
+use super::{AI_FEATURES, BackendRef, DEFAULT_MONTHLY_BUDGET_MICRO_USD, ModelChoice};
 use crate::Result;
 
 /// Which model each feature uses.
@@ -92,6 +92,14 @@ pub(crate) struct OutdatedSeen {
 
 pub(crate) fn routing(store: &Store) -> pagelamp_core::Result<Routing> {
     Ok(store.setting(ROUTING)?.unwrap_or_default())
+}
+
+/// The routing a status goes by: only the features this build runs (`AI_FEATURES`). A model
+/// stored for another one stays stored and counts for nothing.
+pub(crate) fn routing_here(store: &Store) -> pagelamp_core::Result<Routing> {
+    let mut routing = routing(store)?;
+    routing.0.retain(|feature, _| AI_FEATURES.contains(feature));
+    Ok(routing)
 }
 
 pub(crate) fn monthly_budget(store: &Store) -> Result<Option<u64>> {

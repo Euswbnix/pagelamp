@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use chrono::{Datelike, Duration, Local, TimeZone, Utc};
-use pagelamp_core::ai::{AiFeature, Effort, ModelErrorKind};
+use pagelamp_core::ai::{Effort, ModelErrorKind};
 use pagelamp_core::ai_gate::{GatedContext, assemble};
 use pagelamp_core::paths;
 use pagelamp_llm::CancellationToken;
@@ -495,8 +495,9 @@ impl App {
                 price_known: false,
                 context_window: None,
                 reasoning_always_on: false,
-                suggested_for: AiFeature::ALL
-                    .into_iter()
+                suggested_for: super::AI_FEATURES
+                    .iter()
+                    .copied()
                     .filter(|f| pin.models.default.get(*f) == id)
                     .collect(),
             })
@@ -524,6 +525,7 @@ impl App {
             effort: Effort::Lowest,
             output_schema: Some(&schema),
             run_id: &run_id,
+            may_send: None,
         };
         let result = {
             let _one_at_a_time = self.codex_state().runs.lock().await;
@@ -597,6 +599,7 @@ impl App {
             effort: request.choice.effort,
             output_schema: schema,
             run_id: &run_folder,
+            may_send: Some(&request.may_send),
         };
         let result = {
             let _one_at_a_time = self.codex_state().runs.lock().await;
@@ -687,7 +690,7 @@ impl App {
         &self,
         store: &pagelamp_core::store::Store,
     ) -> Result<Option<super::ModeAUsage>> {
-        let chosen = settings::routing(store)?
+        let chosen = settings::routing_here(store)?
             .0
             .values()
             .any(|choice| choice.backend == super::BackendRef::Codex);

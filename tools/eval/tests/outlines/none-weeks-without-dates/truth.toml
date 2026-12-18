@@ -1,0 +1,66 @@
+about = "A schedule by week number only: no date says when Week 1 is"
+tags = ["nothing_stated", "undated_weeks"]
+folder = "DEM251H7 Everyday Writing"
+expected = "nothing"
+
+not_stated = ["first_class", "last_class", "breaks", "exam_period", "final_exam"]
+
+[[week]]
+week = 1
+topic = "Words"
+quote = "Week 1 — Words"
+
+[[week]]
+week = 2
+topic = "Sentences"
+quote = "Week 2 — Sentences"
+
+[[week]]
+week = 3
+topic = "Stories"
+quote = "Week 3 — Stories"
+
+[[week]]
+week = 4
+topic = "Letters"
+quote = "Week 4 — Letters"
+
+[[week]]
+week = 5
+topic = "Plays"
+quote = "Week 5 — Plays"
+
+[[week]]
+week = 6
+topic = "Speeches"
+quote = "Week 6 — Speeches"
+
+[[week]]
+week = 7
+topic = "Songs"
+quote = "Week 7 — Songs"
+
+[[week]]
+week = 8
+topic = "News"
+quote = "Week 8 — News"
+
+[[week]]
+week = 9
+topic = "Laws"
+quote = "Week 9 — Laws"
+
+[[week]]
+week = 10
+topic = "Labels"
+quote = "Week 10 — Labels"
+
+[[week]]
+week = 11
+topic = "Signs"
+quote = "Week 11 — Signs"
+
+[[week]]
+week = 12
+topic = "Review"
+quote = "Week 12 — Review"

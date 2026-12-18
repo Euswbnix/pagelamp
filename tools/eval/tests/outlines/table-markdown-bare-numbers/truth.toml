@@ -1,0 +1,93 @@
+about = "A Markdown table whose rows start with a bare number"
+tags = ["week_table", "no_year", "markdown"]
+folder = "DEM203H7 The Physics of Kites"
+expected = "proposal"
+
+not_stated = ["exam_period", "final_exam"]
+known_limit = "a row copied as it stands starts with a vertical bar, so PageLamp doesn't see its bare week number and drops the whole table"
+week_header = "| Week | Date | Topic |"
+stated_term = { text = "Fall 2026", quote = "Fall 2026. One class a week" }
+
+[[segment]]
+first_class = { date = "2026-09-10", quote = "Our first class is on September 10" }
+last_class = { date = "2026-12-03", quote = "our last class is on December 3" }
+first_week = 1
+
+[[break]]
+label = "Reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = false
+quote = "We do not meet in reading week (October 26-30)"
+
+[[week]]
+week = 1
+date = "2026-09-10"
+topic = "What a kite needs"
+quote = "| 1 | Sept 10 | What a kite needs |"
+
+[[week]]
+week = 2
+date = "2026-09-17"
+topic = "Wind"
+quote = "| 2 | Sept 17 | Wind |"
+
+[[week]]
+week = 3
+date = "2026-09-24"
+topic = "Paper and cloth"
+quote = "| 3 | Sept 24 | Paper and cloth |"
+
+[[week]]
+week = 4
+date = "2026-10-01"
+topic = "Lines and knots"
+quote = "| 4 | Oct 1 | Lines and knots |"
+
+[[week]]
+week = 5
+date = "2026-10-08"
+topic = "Box kites"
+quote = "| 5 | Oct 8 | Box kites |"
+
+[[week]]
+week = 6
+date = "2026-10-15"
+topic = "Kites that lift"
+quote = "| 6 | Oct 15 | Kites that lift |"
+
+[[week]]
+week = 7
+date = "2026-10-22"
+topic = "Kites in war"
+quote = "| 7 | Oct 22 | Kites in war |"
+
+[[week]]
+week = 8
+date = "2026-11-05"
+topic = "Kites in weather science"
+quote = "| 8 | Nov 5 | Kites in weather science |"
+
+[[week]]
+week = 9
+date = "2026-11-12"
+topic = "Kites and radio"
+quote = "| 9 | Nov 12 | Kites and radio |"
+
+[[week]]
+week = 10
+date = "2026-11-19"
+topic = "Kite festivals"
+quote = "| 10 | Nov 19 | Kite festivals |"
+
+[[week]]
+week = 11
+date = "2026-11-26"
+topic = "Building day"
+quote = "| 11 | Nov 26 | Building day |"
+
+[[week]]
+week = 12
+date = "2026-12-03"
+topic = "Flying day"
+quote = "| 12 | Dec 3 | Flying day |"

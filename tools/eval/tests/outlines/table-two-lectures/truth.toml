@@ -1,0 +1,92 @@
+about = "Two lectures a week; only the first line of a pair names the week"
+tags = ["week_table", "no_year"]
+folder = "DEM215H7 Weather"
+expected = "proposal"
+
+not_stated = ["final_exam"]
+stated_term = { text = "Fall 2026", quote = "DEM215H7 Weather, Fall 2026" }
+exam_period = { start = "2026-12-09", end = "2026-12-21", quote = "Exams Dec 9-21" }
+
+[[segment]]
+first_class = { date = "2026-09-08", quote = "First lecture Tue Sept 8" }
+last_class = { date = "2026-12-03", quote = "last lecture Thu Dec 3" }
+first_week = 1
+
+[[break]]
+label = "Fall break"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = false
+quote = "Fall break Oct 26-30"
+
+[[week]]
+week = 1
+date = "2026-09-08"
+topic = "Words for weather"
+quote = "Week 1 Tue Sept 8 Words for weather"
+
+[[week]]
+week = 2
+date = "2026-09-15"
+topic = "Rain"
+quote = "Week 2 Tue Sept 15 Rain"
+
+[[week]]
+week = 3
+date = "2026-09-22"
+topic = "Wind"
+quote = "Week 3 Tue Sept 22 Wind"
+
+[[week]]
+week = 4
+date = "2026-09-29"
+topic = "Snow"
+quote = "Week 4 Tue Sept 29 Snow"
+
+[[week]]
+week = 5
+date = "2026-10-06"
+topic = "Fog"
+quote = "Week 5 Tue Oct 6 Fog"
+
+[[week]]
+week = 6
+date = "2026-10-13"
+topic = "Thunder"
+quote = "Week 6 Tue Oct 13 Thunder"
+
+[[week]]
+week = 7
+date = "2026-10-20"
+topic = "Forecasts before computers"
+quote = "Week 7 Tue Oct 20 Forecasts before computers"
+
+[[week]]
+week = 8
+date = "2026-11-03"
+topic = "Heat"
+quote = "Week 8 Tue Nov 3 Heat"
+
+[[week]]
+week = 9
+date = "2026-11-10"
+topic = "Hurricanes"
+quote = "Week 9 Tue Nov 10 Hurricanes"
+
+[[week]]
+week = 10
+date = "2026-11-17"
+topic = "Climate"
+quote = "Week 10 Tue Nov 17 Climate"
+
+[[week]]
+week = 11
+date = "2026-11-24"
+topic = "Weather and war"
+quote = "Week 11 Tue Nov 24 Weather and war"
+
+[[week]]
+week = 12
+date = "2026-12-01"
+topic = "Weather in songs"
+quote = "Week 12 Tue Dec 1 Weather in songs"

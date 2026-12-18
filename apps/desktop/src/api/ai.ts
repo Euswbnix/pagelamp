@@ -81,12 +81,12 @@ export type ModelDisclosure = [facts: DisclosureFacts, acknowledged: boolean];
 
 // ----- lists in display order (typed against the generated unions) ------------------------------
 
-export const AI_FEATURES: readonly AiFeature[] = [
-  "study_plan",
-  "weekly_explanation",
-  "weekly_note",
-  "course_calendar",
-];
+/**
+ * The features this build runs a model for: the facade's `AI_FEATURES`, which `ai_status` goes by
+ * too. `AiFeature` also has those still to come: one joins both lists with the code that runs it,
+ * and the AI texts then name it (features/ai/aiTexts.test.ts checks all of it).
+ */
+export const AI_FEATURES: readonly AiFeature[] = ["course_calendar"];
 
 export const EFFORTS: readonly Effort[] = ["lowest", "low", "medium", "high"];
 
@@ -104,6 +104,7 @@ const BLOCK_REASON_SET: Record<BlockReason, true> = {
   course_hidden: true,
   no_readable_materials: true,
   material_sharing_not_allowed: true,
+  source_choices_unreadable: true,
   coding_plan_key: true,
   disclosure_not_acknowledged: true,
   no_model_chosen: true,

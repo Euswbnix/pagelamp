@@ -1255,6 +1255,7 @@ pub enum BlockReason {
     CourseHidden,
     NoReadableMaterials,
     MaterialSharingNotAllowed,
+    SourceChoicesUnreadable,
     CodingPlanKey,
     DisclosureNotAcknowledged,
     NoModelChosen,
@@ -2220,6 +2221,7 @@ pub enum CandidateReason {
     Announcement,
     NamedInCourseToml,
     StudentAdded,
+    DatedParts,
 }
 
 #[uniffi::remote(Enum)]
@@ -2252,6 +2254,8 @@ pub struct CourseCalendarView {
     pub status: CalendarStatus,
     pub candidates: Vec<CalendarCandidate>,
     pub blocked: Option<BlockReason>,
+    #[uniffi(default)]
+    pub sources_unreadable: bool,
 }
 
 #[uniffi::remote(Record)]

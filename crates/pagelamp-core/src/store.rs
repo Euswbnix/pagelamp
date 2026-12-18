@@ -1462,11 +1462,13 @@ impl Store {
         )
     }
 
-    /// Delete materials of the course whose id is not in `keep` (chunks cascade).
+    /// Delete materials of the course whose id is not in `keep` (chunks cascade). One the
+    /// student removed from the calendar readings stays removed by its content.
     /// Returns the number of deleted materials.
     pub fn prune_materials(&self, course_id: &str, keep: &[String]) -> Result<usize> {
         let keep_json = serde_json::to_string(keep)?;
         self.atomic(|| {
+            self.keep_removals_by_content(course_id, &keep_json)?;
             Ok(self.conn.execute(
                 "DELETE FROM materials
                  WHERE course_id = ?1 AND id NOT IN (SELECT value FROM json_each(?2))",

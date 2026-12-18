@@ -1,0 +1,6 @@
+about = "A stub that points somewhere else"
+tags = ["nothing_stated"]
+folder = "DEM254H7 Puppets"
+expected = "nothing"
+
+not_stated = ["first_class", "last_class", "breaks", "exam_period", "final_exam", "weeks"]

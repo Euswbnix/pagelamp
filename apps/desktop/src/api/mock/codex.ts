@@ -397,8 +397,8 @@ export function createMockCodex(options: {
     usageRows: () =>
       start.runs > 0 && start.login.state !== "signed_out"
         ? [
-            [0, codexRow("weekly_explanation", 9)],
-            [0, codexRow("study_plan", 3)],
+            [0, codexRow("course_calendar", "gpt-6-luna", 9)],
+            [0, codexRow("course_calendar", "gpt-6-sol", 3)],
           ]
         : [],
     signedIn: () => state.login.state !== "signed_out",
@@ -409,14 +409,14 @@ export function createMockCodex(options: {
   };
 }
 
-function codexRow(feature: UsageRow["feature"], runs: number): UsageRow {
+function codexRow(feature: UsageRow["feature"], model: string, runs: number): UsageRow {
   return {
     backend_label: CODEX_LABEL,
     cost_basis: "plan",
-    model: feature === "weekly_explanation" ? "gpt-6-sol" : "gpt-6-luna",
+    model,
     feature,
     runs,
-    input_tokens: runs * (feature === "weekly_explanation" ? 41_000 : 7_000),
+    input_tokens: runs * 14_000,
     output_tokens: runs * 2_600,
     reasoning_tokens: runs * 900,
     micro_usd: null,

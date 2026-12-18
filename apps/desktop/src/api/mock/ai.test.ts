@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { materialSharing } from "../ai";
-import { createMockApi } from ".";
+import { AI_FEATURES, materialSharing } from "../ai";
+import { createMockApi, MOCK_SCENARIOS } from ".";
 
 const fast = { latencyMs: 0, syncStepMs: 0 };
 const openai = { kind: "provider", provider_id: "openai" } as const;
@@ -17,7 +17,7 @@ describe("mock AI setup", () => {
     const api = createMockApi(fast);
     const status = await api.aiStatus();
     expect(status.backends).toEqual([]);
-    expect(status.features.map((f) => f.choice)).toEqual([null, null, null, null]);
+    expect(status.features.map((f) => f.choice)).toEqual(AI_FEATURES.map(() => null));
     expect(status.budget).toEqual({
       monthly_micro_usd: 5_000_000,
       spent_micro_usd: 0,
@@ -200,6 +200,22 @@ describe("mock AI setup", () => {
     expect((await api.usageSummary(null)).rows).toEqual([]);
   });
 
+  it("has usage only of the features this build runs, one row a model and feature", async () => {
+    const now = () => new Date("2026-10-14T12:00:00Z");
+    const features = new Set<string>();
+    for (const scenario of MOCK_SCENARIOS) {
+      const api = createMockApi({ ...fast, now, scenario });
+      for (const month of [null, "2026-09-01"]) {
+        const { rows } = await api.usageSummary(month);
+        for (const row of rows) features.add(row.feature);
+        const keys = rows.map((r) => `${r.backend_label}/${r.model}/${r.feature}`);
+        expect({ scenario, keys }).toEqual({ scenario, keys: [...new Set(keys)] });
+      }
+    }
+    expect(features.size).toBeGreaterThan(0);
+    expect([...features].filter((f) => !AI_FEATURES.some((feature) => feature === f))).toEqual([]);
+  });
+
   it("keeps a provider whose key the keychain won't delete, like the facade", async () => {
     const api = createMockApi({ ...fast, scenario: "ai-keychain-locked" });
     const before = await api.aiStatus();
@@ -217,7 +233,7 @@ describe("mock AI setup", () => {
     });
     const after = await api.aiStatus();
     expect(after.providers.map((p) => p.provider_id)).toEqual(["openai"]);
-    expect(after.features.map((f) => f.choice)).toEqual([null, null, null, null]);
+    expect(after.features.map((f) => f.choice)).toEqual(AI_FEATURES.map(() => null));
     // Its settings went too: its note is to be read again.
     expect(after.backends[0]).toMatchObject({
       state: "needs_disclosure",
@@ -283,7 +299,7 @@ describe("mock: a server on this computer that may run a model in the cloud", ()
   it("makes a provider off this computer ready once its note is read, also when routed", async () => {
     const api = createMockApi(fast);
     await api.addModelProvider("openai", null, "sk-demo-secret-value-9f3A");
-    await api.setFeatureModel("weekly_explanation", {
+    await api.setFeatureModel("course_calendar", {
       backend: openai,
       model: "gpt-6-luna",
       effort: "lowest",
@@ -306,7 +322,7 @@ describe("mock: a server on this computer that may run a model in the cloud", ()
 
   it("keeps the server's note and the cloud note apart, each under its own key", async () => {
     const api = createMockApi({ ...fast, scenario: "ai-local" });
-    await api.setFeatureModel("weekly_explanation", {
+    await api.setFeatureModel("course_calendar", {
       backend: OLLAMA,
       model: "gpt-oss:120b-cloud",
       effort: "lowest",
@@ -325,11 +341,28 @@ describe("mock: a server on this computer that may run a model in the cloud", ()
     expect(
       (
         await api.estimateGeneration({
-          feature: "weekly_explanation",
-          course: "folder:demo-courses/course/DEMO101",
+          feature: "course_calendar",
+          courses: ["folder:demo-courses/course/DEMO101"],
         })
       ).would_block,
     ).toBe("price_unknown_not_acknowledged");
+  });
+
+  it("ignores a model stored for a feature this build doesn't run, like the facade", async () => {
+    const other = (
+      ["study_plan", "weekly_explanation", "weekly_note", "course_calendar"] as const
+    ).find((feature) => !AI_FEATURES.includes(feature));
+    if (!other) return; // this build runs every feature
+    const api = createMockApi({ ...fast, scenario: "ai-local" });
+    await api.setFeatureModel(other, {
+      backend: OLLAMA,
+      model: "gpt-oss:120b-cloud",
+      effort: "lowest",
+    });
+    const status = await api.aiStatus();
+    expect(status.features.map((f) => f.feature)).toEqual([...AI_FEATURES]);
+    // The cloud models' note is only the other feature's to ask for.
+    expect(status.backends[0]).toMatchObject({ label: "Ollama", state: "ready", problems: [] });
   });
 
   it("clears a note's block by its version alone, like the facade (the ChatGPT plan too)", async () => {

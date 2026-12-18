@@ -65,7 +65,7 @@ async fn every_way_into_codex_refuses_when_the_plan_is_not_offered() {
     assert!(!app.ai_status().unwrap().chatgpt_plan_offered);
 
     not_offered(
-        app.set_feature_model(AiFeature::StudyPlan, Some(codex_choice())),
+        app.set_feature_model(AiFeature::CourseCalendar, Some(codex_choice())),
         "set_feature_model",
     );
     not_offered(
@@ -110,7 +110,10 @@ async fn a_stored_codex_routing_blocks_and_clean_up_still_works() {
     }
     let temp = tempfile::tempdir().unwrap();
     let app = app_in(temp.path());
-    let routing = BTreeMap::from([(AiFeature::StudyPlan, codex_choice())]);
+    let routing = BTreeMap::from([
+        (AiFeature::CourseCalendar, codex_choice()),
+        (AiFeature::StudyPlan, codex_choice()),
+    ]);
     Store::open(&app.db_path())
         .unwrap()
         .set_setting("ai.routing", &routing)
@@ -180,7 +183,7 @@ async fn the_test_setting_offers_the_plan_in_a_debug_build() {
         cfg!(debug_assertions) || CHATGPT_PLAN_OFFERED
     );
     if cfg!(debug_assertions) {
-        app.set_feature_model(AiFeature::StudyPlan, Some(codex_choice()))
+        app.set_feature_model(AiFeature::CourseCalendar, Some(codex_choice()))
             .unwrap();
         assert!(app.ai_status().unwrap().chatgpt_plan_offered);
     }

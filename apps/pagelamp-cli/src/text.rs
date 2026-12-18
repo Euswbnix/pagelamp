@@ -3,7 +3,7 @@
 
 use pagelamp_app::ApplySkipReason;
 use pagelamp_app::ai::{AdminVisibility, CostKind, DisclosureFacts, RetentionFact, TrainingFact};
-use pagelamp_core::ai::{BlockReason, ModelErrorKind};
+use pagelamp_core::ai::{AiFeature, BlockReason, ModelErrorKind};
 use pagelamp_core::brand::{CLI_NAME, PRODUCT_NAME};
 
 /// docs/ARCHITECTURE.md §3 rule 8: shown by `mcp-config` and on the first `… add`.
@@ -50,8 +50,9 @@ pub fn disclosure(facts: &DisclosureFacts, checked: bool) -> String {
     let name = &facts.recipient.name;
     let mut lines = vec![format!("What {PRODUCT_NAME} sends to {name}:")];
     lines.push(
-        "  • Your courses' titles, dates, week numbers and deadlines; for explanations and course \
-         calendars, also the text of course materials."
+        "  • Your courses' names and term dates, the titles, dates and week numbers of their \
+         modules, materials and class events (which can include some deadlines), and for course \
+         calendars the text of course materials."
             .to_string(),
     );
     lines.push(if facts.cost == CostKind::CloudViaLocal {
@@ -60,10 +61,10 @@ pub fn disclosure(facts: &DisclosureFacts, checked: bool) -> String {
              does: {name} may pass what {PRODUCT_NAME} sends it on to a cloud service (Ollama \
              does this for its cloud models). {}",
             if checked {
-                "The materials of courses you answered not-allowed for are never sent to it."
+                "The material text of courses you answered not-allowed for is never sent to it."
             } else {
-                "If it runs this model in the cloud, the materials of courses you answered \
-                 not-allowed for are never sent to it."
+                "If it runs this model in the cloud, the material text of courses you answered \
+                 not-allowed for is never sent to it."
             }
         )
     } else if facts.on_device {
@@ -180,6 +181,40 @@ pub const REMOVE_ALL_AI_DATA: &str = "Remove all AI data: providers and their ke
     that you haven't accepted, and the pre-update database backup? A calendar you accepted keeps \
     its AI label.";
 
+/// `ai use` and `ai estimate` for a feature this build doesn't run; `here`: the ones it runs.
+pub fn feature_not_here(feature: AiFeature, here: &str) -> String {
+    let name = match feature {
+        AiFeature::StudyPlan => "study plans",
+        AiFeature::WeeklyExplanation => "weekly explanations",
+        AiFeature::WeeklyNote => "weekly notes",
+        AiFeature::CourseCalendar => "syllabus reading",
+    };
+    // Not "doesn't have": study plans made by the student's own AI app are in every version.
+    format!(
+        "this version of {PRODUCT_NAME} doesn't use a model for {name} yet. AI features here: {here}."
+    )
+}
+
+/// Why a syllabus reading wouldn't start: it has no week, so "nothing to read" isn't about one.
+pub fn reading_block_reason(reason: BlockReason) -> String {
+    match reason {
+        BlockReason::NoReadableMaterials => format!(
+            "there is no readable outline or schedule (`{CLI_NAME} course calendar <course>` \
+             lists the materials a reading uses)."
+        ),
+        _ => block_reason(reason),
+    }
+}
+
+/// What the student removed from a course's syllabus readings can't be read, so a reading (the
+/// scan too) uses nothing.
+pub fn sources_unreadable() -> String {
+    format!(
+        "{PRODUCT_NAME} can't read which of this course's materials you left out, so a reading \
+         uses none of them."
+    )
+}
+
 /// Why a run wouldn't start (`BlockReason`), with the command that changes it.
 pub fn block_reason(reason: BlockReason) -> String {
     match reason {
@@ -200,6 +235,7 @@ pub fn block_reason(reason: BlockReason) -> String {
              this model runs in the cloud (`{CLI_NAME} course sharing <course> …`, or choose a \
              model on this computer)."
         ),
+        BlockReason::SourceChoicesUnreadable => sources_unreadable(),
         BlockReason::CodingPlanKey => {
             "coding-plan keys may only be used in the vendor's own coding tools.".to_string()
         }

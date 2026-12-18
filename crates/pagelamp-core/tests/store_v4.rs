@@ -528,6 +528,206 @@ fn a_restored_course_keeps_its_calendar_s_origin() {
     );
 }
 
+/// The materials the student added to or removed from a course's syllabus readings come back
+/// with it (their ids and true or false are all the record holds of them): what was removed
+/// isn't read again. Choices that can't be read stay so, rather than turn into none.
+#[test]
+fn a_restored_course_keeps_its_source_choices() {
+    use std::collections::BTreeMap;
+
+    use pagelamp_core::removal::RemovalReason;
+
+    let (_dir, path) = temp_db();
+    version_3_db(&path);
+    let store = Store::open(&path).unwrap();
+    let now = Utc.with_ymd_and_hms(2026, 10, 19, 12, 0, 0).unwrap();
+    let id = "folder:demo/course/NONE";
+    let restore = || {
+        store
+            .remove_course(id, RemovalReason::Other, false, false, now)
+            .unwrap();
+        store.purge_course(id, now, false).unwrap();
+        let kept = store.tombstone(id).unwrap().unwrap().settings;
+        store
+            .upsert_course(&CourseUpsert {
+                id: id.into(),
+                source_id: "folder:demo".into(),
+                external_id: id.into(),
+                code: Some(id.into()),
+                name: "Demo".into(),
+                term_start: None,
+                term_end: None,
+                url: None,
+                syllabus_text: None,
+                lms: Default::default(),
+            })
+            .unwrap();
+        // The row the sync made has none until the record is applied.
+        assert!(store.calendar_signals(id).unwrap().choices.is_empty());
+        store.apply_restored_settings(id, now).unwrap();
+        kept
+    };
+    let untouched = restore();
+    assert_eq!(untouched.calendar_sources, None);
+    assert!(!untouched.customised());
+
+    let choices: BTreeMap<String, bool> = [
+        ("folder:demo/file/outline.md".to_string(), false),
+        ("folder:demo/file/notes.md".to_string(), true),
+    ]
+    .into();
+    store.set_calendar_sources(id, &choices).unwrap();
+    let kept = restore();
+    assert!(kept.customised());
+    assert_eq!(
+        kept.calendar_sources.as_deref(),
+        Some(r#"{"folder:demo/file/notes.md":true,"folder:demo/file/outline.md":false}"#)
+    );
+    assert_eq!(store.calendar_signals(id).unwrap().choices, choices);
+
+    store
+        .conn()
+        .execute(
+            "UPDATE courses SET calendar_sources = '[\"outline.md\"]' WHERE id = ?1",
+            [id],
+        )
+        .unwrap();
+    restore();
+    let signals = store.calendar_signals(id).unwrap();
+    assert!(signals.choices_unreadable);
+    assert_eq!(signals.choice("folder:demo/file/new.md", None), Some(false));
+    // Choosing again makes them readable.
+    store.set_calendar_sources(id, &choices).unwrap();
+    assert!(!store.calendar_signals(id).unwrap().choices_unreadable);
+}
+
+/// What a removal record no longer tells never opens a course to AI: without a readable policy,
+/// AI access, sharing answer or hidden flag it comes back with AI access off, and without
+/// readable source choices as "all removed". Each field stands for itself, so the rest comes back.
+#[test]
+fn a_damaged_removal_record_restores_the_course_closed_to_ai() {
+    use pagelamp_core::removal::RemovalReason;
+
+    let now = Utc.with_ymd_and_hms(2026, 10, 19, 12, 0, 0).unwrap();
+    let id = "folder:demo/course/CONFIRMED";
+    // (policy, AI access, sharing answer, source choices, choices unreadable, calendar in force)
+    let restored = |damage: &str| {
+        let (_dir, path) = temp_db();
+        version_3_db(&path);
+        let store = Store::open(&path).unwrap();
+        store
+            .set_course_policy(id, AiPolicy::LearningAid, None)
+            .unwrap();
+        store.set_course_ai_access(id, true).unwrap();
+        store
+            .set_course_material_sharing(id, MaterialSharing::NotAllowed)
+            .unwrap();
+        store
+            .set_calendar_sources(id, &[("outline".to_string(), false)].into())
+            .unwrap();
+        store
+            .remove_course(id, RemovalReason::Other, false, false, now)
+            .unwrap();
+        store.purge_course(id, now, false).unwrap();
+        let set = format!("UPDATE course_tombstones SET settings_json = {damage}");
+        store.conn().execute(&set, []).unwrap();
+        store
+            .upsert_course(&CourseUpsert {
+                id: id.into(),
+                source_id: "folder:demo".into(),
+                external_id: id.into(),
+                code: Some(id.into()),
+                name: "Demo".into(),
+                term_start: None,
+                term_end: None,
+                url: None,
+                syllabus_text: None,
+                lms: Default::default(),
+            })
+            .unwrap();
+        store.apply_restored_settings(id, now).unwrap();
+        let course = store.get_course(id).unwrap().unwrap();
+        let signals = store.calendar_signals(id).unwrap();
+        (
+            course.ai_policy,
+            course.ai_access,
+            course.material_sharing,
+            signals.choices.len(),
+            signals.choices_unreadable,
+            store.accepted_calendar(id).unwrap().is_some(),
+        )
+    };
+    let (policy, sharing) = (AiPolicy::LearningAid, MaterialSharing::NotAllowed);
+    let (unknown, open) = (AiPolicy::Unknown, MaterialSharing::Unanswered);
+    for (damage, expected) in [
+        ("settings_json", (policy, true, sharing, 1, false, true)),
+        (
+            "substr(settings_json, 2)",
+            (unknown, false, open, 0, true, false),
+        ),
+        ("'[]'", (unknown, false, open, 0, true, false)),
+        ("'{}'", (unknown, false, open, 0, false, false)),
+        (
+            "json_set(settings_json, '$.ai_policy', 'later')",
+            (unknown, false, sharing, 1, false, true),
+        ),
+        (
+            "json_set(settings_json, '$.ai_access', 'off')",
+            (policy, false, sharing, 1, false, true),
+        ),
+        (
+            "json_set(settings_json, '$.material_sharing', 3)",
+            (policy, false, open, 1, false, true),
+        ),
+        (
+            "json_set(settings_json, '$.hidden', 'yes')",
+            (policy, false, sharing, 1, false, true),
+        ),
+        (
+            "json_set(settings_json, '$.calendar_sources', 3)",
+            (policy, true, sharing, 0, true, true),
+        ),
+        // The calendar says nothing about AI: only it is lost.
+        (
+            "json_set(settings_json, '$.calendar', 'later')",
+            (policy, true, sharing, 1, false, false),
+        ),
+    ] {
+        assert_eq!(restored(damage), expected, "{damage}");
+    }
+}
+
+/// Undoing a removal whose record can't say whether the course was hidden (hiding it keeps AI
+/// out) turns its AI access off; the rest is still the course's own.
+#[test]
+fn undoing_a_removal_with_a_damaged_record_keeps_ai_out() {
+    use pagelamp_core::removal::RemovalReason;
+
+    let (_dir, path) = temp_db();
+    version_3_db(&path);
+    let store = Store::open(&path).unwrap();
+    let now = Utc.with_ymd_and_hms(2026, 10, 19, 12, 0, 0).unwrap();
+    let id = "folder:demo/course/NONE";
+    store.set_course_hidden(id, true).unwrap();
+    store
+        .set_course_policy(id, AiPolicy::LearningAid, None)
+        .unwrap();
+    for (damage, ai_access, hidden) in [
+        ("settings_json", true, true),
+        ("json_set(settings_json, '$.hidden', 'yes')", false, false),
+    ] {
+        store
+            .remove_course(id, RemovalReason::Other, false, false, now)
+            .unwrap();
+        let set = format!("UPDATE course_tombstones SET settings_json = {damage}");
+        store.conn().execute(&set, []).unwrap();
+        store.undo_removal(id).unwrap();
+        let course = store.get_course(id).unwrap().unwrap();
+        assert_eq!((course.ai_access, course.hidden), (ai_access, hidden));
+        assert_eq!(course.ai_policy, AiPolicy::LearningAid);
+    }
+}
+
 /// A removal record written before the calendar's origin and fingerprint were kept brings the
 /// calendar back as `restored`.
 #[test]

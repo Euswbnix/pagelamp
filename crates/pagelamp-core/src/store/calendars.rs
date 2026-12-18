@@ -24,7 +24,7 @@ use super::{Store, TextValue, expect_changed, get_opt_value, get_value, opt_date
 use crate::Result;
 use crate::ai_gate::ManifestEntry;
 use crate::calendar::assemble::{CalendarChange, CalendarConflict, ProposedDate};
-use crate::calendar::candidates::CandidateSignals;
+use crate::calendar::candidates::{CandidateSignals, content_key};
 use crate::calendar::text::{find_quote, rebuild_parts};
 use crate::calendar::validate::DropCount;
 use crate::calendar::{CalendarInForce, CourseCalendar};
@@ -353,8 +353,11 @@ impl Store {
             )?
             .flatten();
         if let Some(text) = stored {
-            // An unreadable value is treated as no choices (it is rewritten on the next edit).
-            signals.choices = serde_json::from_str(&text).unwrap_or_default();
+            // Not "no choices": what the student removed would be read again.
+            match serde_json::from_str(&text) {
+                Ok(choices) => signals.choices = choices,
+                Err(_) => signals.choices_unreadable = true,
+            }
         }
         Ok(signals)
     }
@@ -386,7 +389,8 @@ impl Store {
         Ok(())
     }
 
-    /// The student's adds (`true`) and removes (`false`) of candidate materials.
+    /// The student's adds (`true`) and removes (`false`) of candidate materials, as in
+    /// `CandidateSignals::choices`.
     pub fn set_calendar_sources(
         &self,
         course_id: &str,
@@ -398,6 +402,33 @@ impl Store {
             params![course_id, value],
         )?;
         expect_changed(changed, "course", course_id)
+    }
+
+    /// Before materials not in `keep_json` go: the ones the student removed from the readings
+    /// are remembered by content too. The same file under a new id (renamed, moved, uploaded
+    /// twice) would be read again otherwise.
+    pub(crate) fn keep_removals_by_content(&self, course_id: &str, keep_json: &str) -> Result<()> {
+        let mut choices = self.calendar_signals(course_id)?.choices;
+        if !choices.values().any(|included| !included) {
+            return Ok(());
+        }
+        let going: Vec<(String, String)> = self.query_list(
+            "SELECT id, content_hash FROM materials
+             WHERE course_id = ?1 AND content_hash IS NOT NULL
+               AND id NOT IN (SELECT value FROM json_each(?2))",
+            [course_id, keep_json],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let before = choices.len();
+        for (id, hash) in going {
+            if choices.get(&id) == Some(&false) {
+                choices.insert(content_key(&hash), false);
+            }
+        }
+        if choices.len() != before {
+            self.set_calendar_sources(course_id, &choices)?;
+        }
+        Ok(())
     }
 
     /// Store a proposal (state `proposed`); a proposal from the same origin for the course is
