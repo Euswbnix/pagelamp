@@ -1173,6 +1173,7 @@ pub enum WhatsNewTopic {
     AutoSync,
     CanvasCoverage,
     CourseRemoval,
+    TermDates,
 }
 
 #[uniffi::remote(Record)]

@@ -1755,6 +1755,7 @@ nonisolated enum L10nKeys {
         "updates.updated.title",
         "updates.whatsNew.autoSync",
         "updates.whatsNew.done",
+        "updates.whatsNew.openCourses",
         "updates.whatsNew.since",
         "updates.whatsNew.title",
         "updates.whatsNew.topics.auto_sync.body",
@@ -1765,6 +1766,8 @@ nonisolated enum L10nKeys {
         "updates.whatsNew.topics.course_removal.title",
         "updates.whatsNew.topics.course_weeks.body",
         "updates.whatsNew.topics.course_weeks.title",
+        "updates.whatsNew.topics.term_dates.body",
+        "updates.whatsNew.topics.term_dates.title",
         "updates.whatsNew.topics.update_check.body",
         "updates.whatsNew.topics.update_check.title",
     ]
