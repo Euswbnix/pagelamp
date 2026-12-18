@@ -89,6 +89,10 @@ move.
   the same branch as its feature. A row that first ships in a later release than its
   `introduced_in` version is never shown to people upgrading from that version, so fix the
   version before tagging.
+- **The time zone rules are current.** Windows, and a Linux without zone files, use the table that
+  comes with `jiff-tzdb`; governments change their clocks at a few weeks' notice. Run
+  `cargo update jiff-tzdb@1`, regenerate the notices (`node .github/scripts/third-party-notices.mjs`)
+  and commit both if there is a newer one.
 - A rehearsal of that commit passed (next section).
 
 ## Rehearsal from main

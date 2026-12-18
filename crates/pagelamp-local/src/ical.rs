@@ -12,7 +12,7 @@ use std::time::Duration;
 use chrono::{DateTime, Local, NaiveTime, TimeZone, Utc};
 use icalendar::{CalendarDateTime, Component, DatePerhapsTime};
 use pagelamp_core::Store;
-use pagelamp_core::dates::{end_of_day, local_to_utc};
+use pagelamp_core::dates::{end_of_day, local_to_utc, time_zone};
 use pagelamp_core::ingest::sha256_hex;
 use pagelamp_core::model::{Course, Event, EventKind, course_for_hint};
 use pagelamp_core::source::{ProgressFn, SourceError, SyncProgress, SyncStage};
@@ -421,18 +421,19 @@ fn classify(summary: &str, description: &str) -> EventKind {
     }
 }
 
-/// UTC instant of a DTSTART/DTEND value. Floating times and unknown TZIDs are read as `tz`.
+/// UTC instant of a DTSTART/DTEND value. Floating times and unknown TZIDs are read as `tz`. A
+/// TZID goes through PageLamp's own time zones: their rules are current, the feed library's
+/// may not be.
 fn instant<Tz: TimeZone>(value: &DatePerhapsTime, tz: &Tz) -> Option<DateTime<Utc>> {
     match value {
         DatePerhapsTime::Date(day) => local_to_utc(day.and_time(NaiveTime::MIN), tz),
         DatePerhapsTime::DateTime(date_time) => match date_time {
             CalendarDateTime::Utc(utc) => Some(*utc),
             CalendarDateTime::Floating(naive) => local_to_utc(*naive, tz),
-            CalendarDateTime::WithTimezone {
-                date_time: naive, ..
-            } => date_time
-                .try_into_utc()
-                .or_else(|| local_to_utc(*naive, tz)),
+            CalendarDateTime::WithTimezone { date_time, tzid } => match time_zone(tzid) {
+                Some(zone) => local_to_utc(*date_time, &zone),
+                None => local_to_utc(*date_time, tz),
+            },
         },
     }
 }
@@ -587,6 +588,68 @@ mod tests {
         let event = &parse_ical(SOURCE, &ics(events), &[]).unwrap()[0];
         let shown = AsOf::now_local().local_date(event.due_at.unwrap());
         assert_eq!(shown.to_string(), "2026-10-15");
+    }
+
+    /// The clocks of British Columbia, Alberta and Manitoba weren't set back on 2026-11-01. The
+    /// instants are written out, so a zone table from before that change can't agree with
+    /// itself here.
+    #[test]
+    fn feeds_follow_the_clock_rules_in_force() {
+        let feed = |tzid: &str, day: &str| {
+            ics(&format!(
+                "BEGIN:VEVENT\r\nUID:timed\r\nDTSTART;TZID={tzid}:{day}T235900\r\n\
+                 SUMMARY:Essay due\r\nEND:VEVENT\r\n\
+                 BEGIN:VEVENT\r\nUID:floating\r\nDTSTART:{day}T235900\r\n\
+                 SUMMARY:Lab report due\r\nEND:VEVENT\r\n\
+                 BEGIN:VEVENT\r\nUID:all-day\r\nDTSTART;VALUE=DATE:{day}\r\n\
+                 SUMMARY:Problem set due\r\nEND:VEVENT\r\n"
+            ))
+        };
+        for (zone, day, last_minute) in [
+            ("America/Vancouver", "20260710", "2026-07-11T06:59"),
+            ("America/Vancouver", "20261221", "2026-12-22T06:59"),
+            ("America/Edmonton", "20261221", "2026-12-22T05:59"),
+            ("America/Winnipeg", "20261221", "2026-12-22T04:59"),
+            ("America/Toronto", "20260710", "2026-07-11T03:59"),
+            ("America/Toronto", "20261221", "2026-12-22T04:59"),
+            ("America/Halifax", "20261221", "2026-12-22T03:59"),
+        ] {
+            let tz = time_zone(zone).unwrap();
+            let due = |student: &pagelamp_core::dates::Tz, id: &str| {
+                let parsed = parse_with(SOURCE, &feed(zone, day), &[], student).unwrap();
+                let found = parsed.events.iter().find(|e| e.id.ends_with(id));
+                found.and_then(|event| event.due_at).unwrap()
+            };
+            assert_eq!(
+                due(&tz, "timed"),
+                at(&format!("{last_minute}:00Z")),
+                "{zone}"
+            );
+            assert_eq!(
+                due(&tz, "floating"),
+                at(&format!("{last_minute}:00Z")),
+                "{zone}"
+            );
+            assert_eq!(
+                due(&tz, "all-day"),
+                at(&format!("{last_minute}:59Z")),
+                "{zone}"
+            );
+            // A time with a zone is that moment wherever the student is; a date is their day.
+            let shanghai = time_zone("Asia/Shanghai").unwrap();
+            assert_eq!(
+                due(&shanghai, "timed"),
+                at(&format!("{last_minute}:00Z")),
+                "{zone}"
+            );
+        }
+        // In the hour that comes twice in autumn, the first: in the entry's own zone.
+        let events = "BEGIN:VEVENT\r\nUID:twice\r\n\
+                      DTSTART;TZID=America/Toronto:20261101T013000\r\n\
+                      SUMMARY:Night shift\r\nEND:VEVENT\r\n";
+        let shanghai = time_zone("Asia/Shanghai").unwrap();
+        let parsed = parse_with(SOURCE, &ics(events), &[], &shanghai).unwrap();
+        assert_eq!(parsed.events[0].due_at, Some(at("2026-11-01T05:30:00Z")));
     }
 
     #[test]
