@@ -51,6 +51,26 @@ On the main branch for the next pre-release; in no release yet.
   an enrollment window (so it isn't used to count weeks) and how many removed courses are still
   waiting for their purge or for their files to go to the Trash (counts only, never names).
 
+### Fixed
+- **A Canvas sync no longer deletes or overwrites your files in the download folder** (`files/` in
+  PageLamp's data folder). In v0.1.0 and v0.3.0-alpha.1, a full sync, in v0.3.0-alpha.1 also one
+  that started by itself, deleted for good every file directly in a course's folder there that
+  PageLamp didn't know: your own notes, a copy you had annotated and saved under another name, and
+  the downloaded copy of a file that had left Canvas or been locked. Downloading a new version of
+  a file also overwrote what you had written in the copy. PageLamp can't bring those files back; a
+  backup of your computer may have them. If you still use one of those versions, keep your own
+  files somewhere else. Now:
+  - A sync deletes no file there. The copy of a file that left Canvas stays on your computer
+    (PageLamp no longer lists it or uses its text).
+  - When a file you downloaded has a new version, PageLamp replaces the copy only if nobody
+    changed it since the download. Otherwise your copy is first moved aside, to a name like
+    "501-slides (my copy).pdf", and the sync tells you. PageLamp doesn't know this about files an
+    earlier version downloaded, so it keeps those too.
+  - When the file has another name in Canvas by then, the new version goes beside the old copy.
+    The old copy goes to the system Trash if it is unchanged, and stays if it isn't.
+- If you stop a sync while it reads a file it has just downloaded, the next sync reads that file.
+  It used to count as not downloaded, and had to be downloaded again.
+
 ### Upgrading from 0.3.0-alpha.1
 - The first start of this version upgrades the database to format 4. It saves a copy as
   `pagelamp.db.v3.bak` next to it first; if the copy can't be written, the upgrade still goes
