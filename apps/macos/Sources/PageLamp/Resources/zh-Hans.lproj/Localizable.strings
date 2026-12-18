@@ -164,7 +164,7 @@
 "ai.disclosure.cost.plan_credits" = "每次运行都计入你 ChatGPT 订阅的用量限额；超出订阅额度后，运行可能会消耗你的 ChatGPT 额度点数。";
 "ai.disclosure.cost.self_hosted" = "如有费用，由运行这台服务器的一方决定。";
 "ai.disclosure.freeTier.confirm" = "我知道在免费档中，发送的内容可能被用于改进 %1$@ 的产品，并可能有人工审阅。";
-"ai.disclosure.gai.body" = "当你让 PageLamp 做学习计划或讲解时，它会用生成式 AI 模型来写。它写出的每一样内容都会标注“AI 生成”，并注明服务、模型和日期。";
+"ai.disclosure.gai.body" = "当你让 PageLamp 用 AI 读取课程大纲时，生成式 AI 模型会从中找出这门课的日期。它提出的日期都会标注“AI 生成”，并注明服务、模型和读取日期。";
 "ai.disclosure.gai.heading" = "PageLamp 使用生成式 AI";
 "ai.disclosure.intro" = "下面是 PageLamp 使用这个服务时会发生的事。其中任何一项有变化，PageLamp 都会再问你一次。";
 "ai.disclosure.later" = "以后再说";
@@ -176,11 +176,11 @@
 "ai.disclosure.retention.on_device" = "不会有任何内容保存到这台电脑以外的地方。";
 "ai.disclosure.retention.provider_terms" = "%1$@ 保存发送内容的时长取决于它的条款。";
 "ai.disclosure.sent.cloud" = "这些内容会发给 %1$@，按 %1$@ 的条款处理。";
-"ai.disclosure.sent.cloudModels" = "%1$@ 在这台电脑上运行，但 PageLamp 无法确认它的每个模型都在这里运行：%1$@ 可能把 PageLamp 发给它的内容转给云端服务（Ollama 的云端模型就是这样）。你回答“不可以”的课程，其资料永远不会发给它。";
-"ai.disclosure.sent.cloudViaLocal" = "%1$@ 在这台电脑上运行，但 PageLamp 无法确认这个模型也在这里运行：%1$@ 可能把 PageLamp 发给它的内容转给云端服务（Ollama 的云端模型就是这样）。你回答“不可以”的课程，其资料永远不会发给它。";
+"ai.disclosure.sent.cloudModels" = "%1$@ 在这台电脑上运行，但 PageLamp 无法确认它的每个模型都在这里运行：%1$@ 可能把 PageLamp 发给它的内容转给云端服务（Ollama 的云端模型就是这样）。你回答“不可以”的课程，其资料的正文永远不会发给它。";
+"ai.disclosure.sent.cloudViaLocal" = "%1$@ 在这台电脑上运行，但 PageLamp 无法确认这个模型也在这里运行：%1$@ 可能把 PageLamp 发给它的内容转给云端服务（Ollama 的云端模型就是这样）。你回答“不可以”的课程，其资料的正文永远不会发给它。";
 "ai.disclosure.sent.codex" = "这些内容会通过 Codex（用你的 ChatGPT 账户登录）发给 %1$@，按 %1$@ 的条款和你的 ChatGPT 设置处理。";
 "ai.disclosure.sent.heading" = "发送什么，发给谁";
-"ai.disclosure.sent.material_text" = "课程资料（课件、笔记）中的文字，用于讲解和课程日历，而且只来自规则允许的课程。";
+"ai.disclosure.sent.material_text" = "课程资料中的文字，用于读取课程日历：课程大纲、课程安排、你添加的资料，以及其他资料中带日期的段落。只来自规则允许的课程。";
 "ai.disclosure.sent.onDevice" = "这些内容会发给这台电脑上的 %1$@，不会离开这台电脑。";
 "ai.disclosure.sent.structure" = "课程结构：标题、日期、截止时间和周次。";
 "ai.disclosure.sent.terms" = "查看 %1$@ 的条款";
@@ -216,7 +216,7 @@
 "ai.features.effortName.low" = "低";
 "ai.features.effortName.lowest" = "最低";
 "ai.features.effortName.medium" = "中";
-"ai.features.hint" = "做计划和写周记，小而便宜的模型就够了。讲解要读你的课程资料，用更强的模型效果更好。";
+"ai.features.hint" = "读取课程大纲，小而便宜的模型就够了：它找到的每个日期都会和课程原文核对。";
 "ai.features.model" = "%1$@使用的模型";
 "ai.features.modelsFailed" = "无法从 %1$@ 获取模型列表。";
 "ai.features.name.course_calendar" = "读取课程日历";
@@ -295,7 +295,7 @@
 "ai.replaceKey.title" = "更换 %1$@ 的密钥";
 "ai.settings.addKey" = "添加 API 密钥";
 "ai.settings.backendsLabel" = "你的模型";
-"ai.settings.description" = "让 PageLamp 用你选的模型来写学习计划和讲解。在你设置好一个模型、并看过它会收到哪些内容之前，不会有任何内容发给 AI 服务。";
+"ai.settings.description" = "让 PageLamp 用你选的模型从课程大纲中读取课程日期。在你设置好一个模型、并看过它会收到哪些内容之前，不会有任何内容发给 AI 服务。";
 "ai.settings.empty" = "还没有设置模型。可以添加一个 API 密钥，或者使用这台电脑上的模型。";
 "ai.settings.loadFailed" = "无法加载 AI 设置。";
 "ai.settings.title" = "AI 模型";

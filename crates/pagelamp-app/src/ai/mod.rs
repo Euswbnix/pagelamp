@@ -29,9 +29,10 @@ use pagelamp_llm::{Backend, CancellationToken, HttpDriver};
 
 use crate::{App, AppError, AppErrorKind, Result};
 
-/// Bumped whenever the fixed disclosure paragraphs (limitations and risks, ownership) change in
-/// the UIs: part of every `DisclosureFacts::version`, so the student is asked again.
-const DISCLOSURE_WORDING_VERSION: u32 = 1;
+/// Bumped whenever the fixed disclosure paragraphs (what AI is used for, what is sent, limitations
+/// and risks, ownership) change in the UIs: part of every `DisclosureFacts::version`, so the
+/// student is asked again, for each note accepted before.
+const DISCLOSURE_WORDING_VERSION: u32 = 2;
 
 /// How long `detect_local_servers` waits for a local server.
 const DETECT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -909,5 +910,63 @@ mod tests {
         assert_eq!(again.version, openai.data_policy.version);
         assert_ne!(openai.data_policy.version, gemini.data_policy.version);
         assert_ne!(openai.data_policy.version, 0);
+    }
+
+    /// Both notes of a server on this computer (its own, and its cloud models'), accepted in the
+    /// first wording: neither counts any more, and each is asked again on its own.
+    #[test]
+    fn notes_accepted_in_an_earlier_wording_are_asked_again() {
+        let first_wording = |facts: &DisclosureFacts| {
+            let mut facts = facts.clone();
+            facts.version = 0;
+            let serialized = serde_json::to_string(&facts).unwrap();
+            let digest = sha256_hex(format!("1:{serialized}").as_bytes());
+            u32::from_str_radix(&digest[..8], 16).unwrap()
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let secrets = std::sync::Arc::new(pagelamp_core::secrets::MemorySecrets::new());
+        let app = App::open_at_with_secrets(temp.path().join("data"), secrets).unwrap();
+        let backend = BackendRef::Provider {
+            provider_id: "ollama".into(),
+        };
+        let store = app.write_store().unwrap();
+        store
+            .insert_model_provider(&pagelamp_core::ai::ProviderRow {
+                id: "ollama".into(),
+                preset: "ollama".into(),
+                label: "Ollama".into(),
+                wire: "ollama_native".into(),
+                base_url: "http://127.0.0.1:11434".into(),
+                created_at: chrono::Utc::now(),
+                last_probe_json: None,
+            })
+            .unwrap();
+        let acks: std::collections::BTreeMap<String, settings::Acknowledgement> = [true, false]
+            .into_iter()
+            .map(|runs_here| {
+                let (facts, key) = app.disclosure_and_key(&backend, runs_here).unwrap();
+                let ack = settings::Acknowledgement {
+                    version: first_wording(&facts),
+                    at: chrono::Utc::now(),
+                };
+                (key, ack)
+            })
+            .collect();
+        assert_eq!(acks.len(), 2);
+        store.set_setting(settings::DISCLOSURES, &acks).unwrap();
+        drop(store);
+
+        let status = || app.ai_status().unwrap().backends.remove(0);
+        assert_eq!(status().state, BackendState::NeedsDisclosure);
+        assert_eq!(status().problems, [BackendProblem::DisclosureChanged]);
+        for runs_here in [true, false] {
+            let (facts, acknowledged) = app.model_disclosure(&backend, runs_here).unwrap();
+            assert!(!acknowledged);
+            app.acknowledge_model_disclosure(&backend, runs_here, facts.version)
+                .unwrap();
+            assert!(app.model_disclosure(&backend, runs_here).unwrap().1);
+        }
+        assert_eq!(status().state, BackendState::Ready);
+        assert_eq!(status().problems, []);
     }
 }

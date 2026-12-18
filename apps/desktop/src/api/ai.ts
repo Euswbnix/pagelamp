@@ -81,12 +81,12 @@ export type ModelDisclosure = [facts: DisclosureFacts, acknowledged: boolean];
 
 // ----- lists in display order (typed against the generated unions) ------------------------------
 
-export const AI_FEATURES: readonly AiFeature[] = [
-  "study_plan",
-  "weekly_explanation",
-  "weekly_note",
-  "course_calendar",
-];
+/**
+ * The features this build runs a model for: Settings offers a model for these only. `AiFeature`
+ * (and `ai_status`) also has those still to come: one joins this list with the code that runs it,
+ * and the AI texts then name it too (features/ai/aiTexts.test.ts checks both).
+ */
+export const AI_FEATURES: readonly AiFeature[] = ["course_calendar"];
 
 export const EFFORTS: readonly Effort[] = ["lowest", "low", "medium", "high"];
 

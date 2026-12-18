@@ -176,10 +176,10 @@ describe("a model that a server on this computer may run in the cloud", () => {
     );
     await user.click(screen.getByRole("button", { name: "Read it now" }));
     const sheet = await screen.findByRole("dialog", { name: "Before PageLamp uses Ollama" });
-    // Only their materials are withheld: what it promises, no more.
+    // Only the text of their materials is withheld: what it promises, no more.
     expect(
       within(sheet).getByText(
-        /The materials of courses you answered “No, it's not allowed” for are never sent to it\.$/,
+        /The text of the materials of courses you answered “No, it's not allowed” for is never sent to it\.$/,
       ),
     ).toBeInTheDocument();
     // Never read before: nothing changed (the server's own note was read, in its own version).

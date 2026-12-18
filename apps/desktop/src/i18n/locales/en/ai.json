@@ -1,7 +1,7 @@
 {
   "settings": {
     "title": "AI models",
-    "description": "Let {{product}} write study plans and explanations with a model you choose. Nothing is sent to an AI service until you set one up and read what it receives.",
+    "description": "Let {{product}} read course dates from your syllabi with a model you choose. Nothing is sent to an AI service until you set one up and read what it receives.",
     "empty": "No model set up yet. Add an API key, or use a model on this computer.",
     "loadFailed": "Couldn't load the AI settings.",
     "addKey": "Add an API key",
@@ -89,18 +89,18 @@
     "changed": "This changed since you last read it.",
     "gai": {
       "heading": "{{product}} uses generative AI",
-      "body": "When you ask for a study plan or an explanation, {{product}} writes it with a generative AI model. Everything it writes is labelled AI-generated, with the service, the model and the date."
+      "body": "When you ask {{product}} to read a syllabus with AI, a generative AI model finds the course's dates in it. The dates it proposes are labelled AI-generated, with the service, the model and the date of the reading."
     },
     "sent": {
       "heading": "What is sent, and to whom",
       "structure": "Course structure: titles, dates, deadlines and week numbers.",
-      "material_text": "Text from your course materials (slides, notes), for explanations and course calendars, only from courses whose rules allow it.",
+      "material_text": "Text from your course materials, to read course calendars: the syllabus, the schedule, materials you add to them, and passages with dates from the others. Only from courses whose rules allow it.",
       "cloud": "It goes to {{name}} and is handled under {{name}}'s terms.",
       "onDevice": "It goes to {{name}} on this computer and doesn't leave it.",
       "terms": "Read {{name}}'s terms",
       "codex": "It goes to {{name}} through Codex, signed in with your ChatGPT account, and is handled under {{name}}'s terms and your ChatGPT settings.",
-      "cloudViaLocal": "{{name}} runs on this computer, but {{product}} can't confirm that this model does: {{name}} may pass what {{product}} sends it on to a cloud service (Ollama does this for its cloud models). The materials of courses you answered “No, it's not allowed” for are never sent to it.",
-      "cloudModels": "{{name}} runs on this computer, but {{product}} can't confirm that each of its models does: {{name}} may pass what {{product}} sends it on to a cloud service (Ollama does this for its cloud models). The materials of courses you answered “No, it's not allowed” for are never sent to it."
+      "cloudViaLocal": "{{name}} runs on this computer, but {{product}} can't confirm that this model does: {{name}} may pass what {{product}} sends it on to a cloud service (Ollama does this for its cloud models). The text of the materials of courses you answered “No, it's not allowed” for is never sent to it.",
+      "cloudModels": "{{name}} runs on this computer, but {{product}} can't confirm that each of its models does: {{name}} may pass what {{product}} sends it on to a cloud service (Ollama does this for its cloud models). The text of the materials of courses you answered “No, it's not allowed” for is never sent to it."
     },
     "training": {
       "heading": "Training and storage",
@@ -183,7 +183,7 @@
   },
   "features": {
     "title": "Which model does what",
-    "hint": "A small, cheap model is enough for plans and notes. Explanations read your materials and do better with a stronger one.",
+    "hint": "A small, cheap model is enough to read a syllabus: every date it finds is checked against the course's own words.",
     "name": {
       "study_plan": "Study plans",
       "weekly_explanation": "Weekly explanations",
