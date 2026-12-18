@@ -130,7 +130,8 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
     a course whose AI access you turned off or whose AI policy is "No AI", and with a model in the
     cloud only for a course you answered `allowed` for: until then nothing of it is sent, and
     changing the answer stops it like a reading: nothing more is sent, and no explanation is kept
-    from it. It leaves out links to other sites, materials without readable text, materials whose
+    from it. An explanation that waits for your answer lists the materials it would send. It leaves
+    out links to other sites, materials without readable text, materials whose
     titles look like graded work (assignments, quizzes, exams…) unless you include them
     (`--include`), and whatever goes over its length limit.
   - The *Weekly note* (`pagelamp note`) sends the same kind of structure, never material text,

@@ -114,6 +114,9 @@ public protocol PageLampService: Sendable {
     /// Explains a week of `course` (nil: the default week) from its readable materials, with
     /// citations; `cancelGeneration(generationId:)` stops it.
     func explainWeek(course: String, week: UInt32?, generationId: String, options: ExplainOptions, observer: any GenObserver) async throws(PageLampFailure) -> WeeklyExplanation
+    /// The materials whose text an explanation by a model in the cloud would send (titles only:
+    /// nothing is sent), for the sharing question.
+    func explanationMaterials(course: String, week: UInt32?, include: [String]) async throws(PageLampFailure) -> [ExplanationMaterial]
     /// The saved explanations of `course` (one week, or all), newest first.
     func savedExplanations(course: String, week: UInt32?) async throws(PageLampFailure) -> [WeeklyExplanation]
     func deleteExplanation(generationId: String) async throws(PageLampFailure)

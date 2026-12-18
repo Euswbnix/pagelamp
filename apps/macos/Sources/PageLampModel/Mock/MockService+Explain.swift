@@ -13,7 +13,7 @@ extension MockService {
     /// Explanations kept per course and week (the facade keeps 5 accepted ones).
     private static let explanationsKept = 5
     /// How many readable materials fit an explanation; the others are over the length limit.
-    private static let explanationMaterials = 2
+    private static let explanationMaterialsRead = 2
     /// The pretend context: tokens per material read.
     private static let tokensPerMaterial: UInt64 = 6_400
     /// The pretend explanation's length, in tokens.
@@ -45,6 +45,16 @@ extension MockService {
         return try await writeExplanation(
             reference, week: week, generationId: generationId, options: options, observer: observer
         )
+    }
+
+    /// What an explanation would send, whatever was answered about sharing it: titles only.
+    public func explanationMaterials(
+        course reference: String, week: UInt32?, include: [String]
+    ) async throws(PageLampFailure) -> [ExplanationMaterial] {
+        await respond("explanationMaterials")
+        return try weekToRead(reference, week, include: include).read.map {
+            ExplanationMaterial(materialId: $0.id, title: $0.title, url: $0.url, inPart: false)
+        }
     }
 
     /// The kept explanations of a week (every week when nil), newest first; at the same moment,
@@ -130,12 +140,12 @@ extension MockService {
                 readable.append(material)
             }
         }
-        for material in readable.dropFirst(explanationMaterials) {
+        for material in readable.dropFirst(explanationMaterialsRead) {
             leftOut.append(LeftOutMaterial(
                 materialId: material.id, title: material.title, reason: .overBudget, includable: false
             ))
         }
-        return (Array(readable.prefix(explanationMaterials)), leftOut)
+        return (Array(readable.prefix(explanationMaterialsRead)), leftOut)
     }
 
     /// A title with a graded-work word and no study word (whole words, any case; "hw3" counts as
@@ -154,32 +164,41 @@ extension MockService {
         return assessmentWords.contains(where: has) && !studyWords.contains(where: has)
     }
 
+    /// What an explanation would read, or the block no model choice changes (the facade's order):
+    /// the course's rules, then nothing to read in the week.
+    private func weekToRead(
+        _ reference: String, _ requested: UInt32?, include: [String]
+    ) throws(PageLampFailure) -> (course: MockCourse, week: UInt32?, read: [MaterialView], leftOut: [LeftOutMaterial]) {
+        let course = db.courses[try courseIndex(reference)]
+        if course.course.hidden {
+            throw PageLampFailure(kind: .blocked, message: "The course is hidden.", blocked: .courseHidden)
+        }
+        switch Self.aiMaterials(course.course) {
+        case .readable: break
+        case .withheldByPolicy:
+            throw PageLampFailure(
+                kind: .blocked, message: "The course's AI policy withholds its materials.", blocked: .coursePolicyProhibited
+            )
+        case .turnedOff:
+            throw PageLampFailure(kind: .blocked, message: "AI access is off for this course.", blocked: .courseAiTurnedOff)
+        }
+        let (week, materials) = explanationWeek(course, requested)
+        let (read, leftOut) = Self.explanationSelection(materials, include: include)
+        guard !read.isEmpty else {
+            throw PageLampFailure(kind: .blocked, message: "No readable materials this week.", blocked: .noReadableMaterials)
+        }
+        return (course, week, read, leftOut)
+    }
+
     // MARK: - A run
 
     private func writeExplanation(
         _ reference: String, week requested: UInt32?, generationId: String, options: ExplainOptions,
         observer: any GenObserver
     ) async throws(PageLampFailure) -> WeeklyExplanation {
-        let course = db.courses[try courseIndex(reference)]
+        // Before the gate and any event.
+        let (course, week, read, leftOut) = try weekToRead(reference, requested, include: options.include)
         let id = course.course.id
-        // The course's rules, then what the week has to read: all before the gate and any event.
-        if course.course.hidden {
-            throw PageLampFailure(kind: .blocked, message: "The course is hidden.", blocked: .courseHidden)
-        }
-        let state = Self.aiMaterials(course.course)
-        if state == .withheldByPolicy {
-            throw PageLampFailure(
-                kind: .blocked, message: "The course's AI policy withholds its materials.", blocked: .coursePolicyProhibited
-            )
-        }
-        if state == .turnedOff {
-            throw PageLampFailure(kind: .blocked, message: "AI access is off for this course.", blocked: .courseAiTurnedOff)
-        }
-        let (week, materials) = explanationWeek(course, requested)
-        let (read, leftOut) = Self.explanationSelection(materials, include: options.include)
-        guard !read.isEmpty else {
-            throw PageLampFailure(kind: .blocked, message: "No readable materials this week.", blocked: .noReadableMaterials)
-        }
         // Priced with what the run sends (the facade's run checks its own prompt).
         let run = try aiRun(
             .weeklyExplanation(course: id, week: week, include: Self.liftedIncludes(read, options.include)),
@@ -188,23 +207,24 @@ extension MockService {
 
         let tokens = Self.tokensPerMaterial * UInt64(read.count)
         let summary = ContextSummary(
-            courses: [ContextCourse(courseId: id, state: state, textIncluded: true)],
+            courses: [ContextCourse(courseId: id, state: .readable, textIncluded: true)],
             materialsIncluded: UInt32(read.count), materialsTrimmed: 0, leftOut: leftOut
         )
         let usage = TokenUsage(
             inputTokens: tokens, cachedInputTokens: 0, outputTokens: Self.explanationOutputTokens, reasoningTokens: nil
         )
+        let cloudCourse = run.onDevice ? nil : id
         observer.onEvent(event: .stage(stage: .buildingContext))
-        try await explanationStep(generationId, 0, observer)
+        try await explanationStep(generationId, 0, observer, cloudCourse: cloudCourse)
         observer.onEvent(event: .context(summary: summary, inputTokens: tokens))
         observer.onEvent(event: .started(
             generationId: generationId, backendLabel: run.backendLabel, model: run.model, onDevice: run.onDevice
         ))
         observer.onEvent(event: .stage(stage: .waitingForModel))
-        try await explanationStep(generationId, 1, observer)
+        try await explanationStep(generationId, 1, observer, cloudCourse: cloudCourse)
         observer.onEvent(event: .usage(usage: usage))
         observer.onEvent(event: .stage(stage: .validating))
-        try await explanationStep(generationId, 2, observer)
+        try await explanationStep(generationId, 2, observer, cloudCourse: cloudCourse)
         observer.onEvent(event: .finished(ok: true))
 
         let explanation = WeeklyExplanation(
@@ -245,12 +265,14 @@ extension MockService {
         return explanation
     }
 
-    /// A run's step, then Stop: a run asked to stop ends here, cancelled.
+    /// A run's step, then Stop: a run asked to stop ends here, cancelled. So does one that sends
+    /// `cloudCourse`'s text to the cloud once its materials may not be shared any more.
     private func explanationStep(
-        _ generationId: String, _ step: UInt32, _ observer: any GenObserver
+        _ generationId: String, _ step: UInt32, _ observer: any GenObserver, cloudCourse: String?
     ) async throws(PageLampFailure) {
         await generationStep(generationId, step)
-        if db.features.runs.cancelled.contains(generationId) {
+        let refused = try cloudCourse.map { id throws(PageLampFailure) in try sharingGate(id) != nil } ?? false
+        if refused || db.features.runs.cancelled.contains(generationId) {
             observer.onEvent(event: .finished(ok: false))
             throw PageLampFailure(kind: .cancelled, message: "The explanation was stopped.")
         }

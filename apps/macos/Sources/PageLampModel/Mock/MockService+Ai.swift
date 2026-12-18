@@ -244,7 +244,7 @@ extension MockService {
 
     /// Question (b) for a model in the cloud: it gets the course's text only once the student
     /// answered "allowed" (design D37).
-    private func sharingGate(_ reference: String) throws(PageLampFailure) -> BlockReason? {
+    func sharingGate(_ reference: String) throws(PageLampFailure) -> BlockReason? {
         let course = db.courses[try courseIndex(reference)].course
         return switch db.features.sharing[course.id] ?? course.materialSharing {
         case .allowed: nil

@@ -14,10 +14,10 @@ struct ExplanationView: View {
     let explanation: WeeklyExplanation
     let text: ExplainText
     let deleting: Bool
-    /// "≈ $x" of Include It and Write Again, priced with what it sends (off without it, or while
-    /// running).
+    /// "≈ $x" of Include It and Write Again, priced with what it sends.
     let includeEstimate: CostEstimateModel
-    let running: Bool
+    /// Include It can be pressed (it may ask about sharing first).
+    let canInclude: Bool
     /// "Use It Anyway" on Include It's line worked: every line of the section reads again.
     let onAcknowledged: @MainActor () async -> Void
     let onInclude: () -> Void
@@ -46,7 +46,7 @@ struct ExplanationView: View {
                                 ChipFlow(spacing: PLSpace.s1) {
                                     ForEach(Array(paragraph.citations.enumerated()), id: \.offset) { _, citation in
                                         Button {
-                                            Task { await open(citation) }
+                                            Task { await openMaterial(citation.materialId, title: citation.title, url: citation.url, in: model, openURL: openURL, l10n: l10n) }
                                         } label: {
                                             // A long title gives way in the middle: the page stays.
                                             Label(text.citation(citation), systemImage: "doc.text")
@@ -170,7 +170,7 @@ struct ExplanationView: View {
                         onInclude()
                     }
                     .controlSize(.small)
-                    .disabled(!includeEstimate.canGenerate || running)
+                    .disabled(!canInclude)
                     .accessibilityHint(l10n.sentences(l10n("explain.result.includeNote"), includeEstimate.spokenHint(l10n)))
                     Text(l10n("explain.result.includeNote"))
                         .font(PLType.callout.font)
@@ -182,21 +182,20 @@ struct ExplanationView: View {
             }
         }
     }
+}
 
-    // MARK: - Opening a source
-
-    /// The material's file on this computer (an app or script is shown in Finder, never run),
-    /// else its link; neither: says so.
-    private func open(_ citation: Citation) async {
-        let path: String? = (try? await model.service.materialLocalFile(materialId: citation.materialId, purpose: .open)) ?? nil
-        if let path {
-            Links.open(.file(URL(filePath: path)), openURL: openURL)
-        } else if let link = CourseLink(citation.url) {
-            Links.open(link, openURL: openURL)
-        } else {
-            NSSound.beep()
-            AccessibilityNotification.Announcement(l10n("explain.result.notOnComputer", ["title": citation.title])).post()
-        }
+/// Opens a material named in Explain: its file on this computer (an app or script is shown in
+/// Finder, never run), else its link; neither: says so.
+@MainActor
+func openMaterial(_ materialId: String, title: String, url: String?, in model: AppModel, openURL: OpenURLAction, l10n: L10n) async {
+    let path: String? = (try? await model.service.materialLocalFile(materialId: materialId, purpose: .open)) ?? nil
+    if let path {
+        Links.open(.file(URL(filePath: path)), openURL: openURL)
+    } else if let link = CourseLink(url) {
+        Links.open(link, openURL: openURL)
+    } else {
+        NSSound.beep()
+        AccessibilityNotification.Announcement(l10n("explain.result.notOnComputer", ["title": title])).post()
     }
 }
 

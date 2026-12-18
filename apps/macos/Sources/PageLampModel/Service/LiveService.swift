@@ -267,6 +267,12 @@ public final class LiveService: PageLampService {
         try await call { try await core.explainWeek(course: course, week: week, generationId: generationId, options: options, observer: observer) }
     }
 
+    public func explanationMaterials(
+        course: String, week: UInt32?, include: [String]
+    ) async throws(PageLampFailure) -> [ExplanationMaterial] {
+        try await call { try await core.explanationMaterials(course: course, week: week, include: include) }
+    }
+
     public func savedExplanations(course: String, week: UInt32?) async throws(PageLampFailure) -> [WeeklyExplanation] {
         try await call { try await core.savedExplanations(course: course, week: week) }
     }
@@ -538,6 +544,7 @@ public struct UnavailableService: PageLampService {
     public func setModeAWeeklyCap(runs: UInt32?) async throws(PageLampFailure) { throw failure }
     public func setCodexSource(source: CodexSource) async throws(PageLampFailure) -> CodexStatus { throw failure }
     public func explainWeek(course: String, week: UInt32?, generationId: String, options: ExplainOptions, observer: any GenObserver) async throws(PageLampFailure) -> WeeklyExplanation { throw failure }
+    public func explanationMaterials(course: String, week: UInt32?, include: [String]) async throws(PageLampFailure) -> [ExplanationMaterial] { throw failure }
     public func savedExplanations(course: String, week: UInt32?) async throws(PageLampFailure) -> [WeeklyExplanation] { throw failure }
     public func deleteExplanation(generationId: String) async throws(PageLampFailure) { throw failure }
     public func aiOutputLanguage() async throws(PageLampFailure) -> OutputLanguage { throw failure }

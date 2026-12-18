@@ -123,6 +123,7 @@
   },
   "inspector": {
     "aiPolicy": "AI Policy",
+    "materialSharing": "Sharing Materials",
     "courseMaterials": "Course Materials",
     "termDates": "Term Dates",
     "course": "Course"

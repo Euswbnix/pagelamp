@@ -1188,8 +1188,11 @@
 "mac.ai.replaceKey" = "更换密钥…";
 "mac.ai.saveBudget" = "保存预算";
 "mac.ai.sharingAllowed" = "可以";
+"mac.ai.sharingChange" = "修改回答";
+"mac.ai.sharingLater" = "暂不回答，关闭";
 "mac.ai.sharingNotAllowed" = "不可以";
 "mac.ai.sharingNotSure" = "不确定";
+"mac.ai.sharingScope" = "只对这门课有效，适用于 PageLamp 自己运行的所有云端模型。你自己的 AI 应用不受影响。这个回答以后可以在检查器的“分享资料”中修改。";
 "mac.ai.turnOn" = "查看并启用…";
 "mac.ai.turnOnName" = "启用 %1$@";
 "mac.ai.useUnpriced" = "仍然使用";
@@ -1283,6 +1286,7 @@
 "mac.inspector.aiPolicy" = "AI 使用规定";
 "mac.inspector.course" = "课程";
 "mac.inspector.courseMaterials" = "课程资料";
+"mac.inspector.materialSharing" = "分享资料";
 "mac.inspector.termDates" = "学期日期";
 "mac.materialStatus.error" = "提取失败";
 "mac.materialStatus.not_downloaded" = "未下载";

@@ -72,9 +72,9 @@ enum CourseSnapshots {
             ]
             if item.inspector {
                 pages.append(SnapshotPage(name: "course-\(item.name)-inspector", width: WindowMetrics.inspectorIdeal, setup: item.setup) { model in
-                    guard let (summary, _) = await load(item, model) else { return AnyView(EmptyView()) }
+                    guard let (summary, detail) = await load(item, model) else { return AnyView(EmptyView()) }
                     // ImageRenderer can't draw a Form: the same sections in a plain stack.
-                    return AnyView(CourseInspectorForm(summary: summary, layout: .stack))
+                    return AnyView(CourseInspectorForm(summary: summary, detail: detail, layout: .stack))
                 })
             }
             return pages

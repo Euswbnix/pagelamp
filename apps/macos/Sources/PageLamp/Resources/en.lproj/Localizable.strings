@@ -1188,8 +1188,11 @@
 "mac.ai.replaceKey" = "Replace Key…";
 "mac.ai.saveBudget" = "Save Budget";
 "mac.ai.sharingAllowed" = "Yes, It's Allowed";
+"mac.ai.sharingChange" = "Change the Answer";
+"mac.ai.sharingLater" = "Close Without Answering";
 "mac.ai.sharingNotAllowed" = "No, It's Not Allowed";
 "mac.ai.sharingNotSure" = "Not Sure";
+"mac.ai.sharingScope" = "For this course, and for every cloud model PageLamp runs itself. Your own AI app isn't affected. You can change this answer in the inspector, under “Sharing Materials”.";
 "mac.ai.turnOn" = "Review and Turn On…";
 "mac.ai.turnOnName" = "Turn On %1$@";
 "mac.ai.useUnpriced" = "Use It Anyway";
@@ -1283,6 +1286,7 @@
 "mac.inspector.aiPolicy" = "AI Policy";
 "mac.inspector.course" = "Course";
 "mac.inspector.courseMaterials" = "Course Materials";
+"mac.inspector.materialSharing" = "Sharing Materials";
 "mac.inspector.termDates" = "Term Dates";
 "mac.materialStatus.error" = "Couldn't extract";
 "mac.materialStatus.not_downloaded" = "Not downloaded";

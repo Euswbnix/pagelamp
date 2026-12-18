@@ -58,6 +58,8 @@ private struct ExplainContent: View {
                         ExplainProgress(progress: progress, text: text, stopFocus: $focus) {
                             Task { await explain.stop() }
                         }
+                    } else if explain.estimate.block == .materialSharingNotAllowed {
+                        ExplainNotShared(course: summary.course) { detail.showInspector(.materialSharing, in: model) }
                     } else {
                         generate(week)
                     }
@@ -87,6 +89,9 @@ private struct ExplainContent: View {
             }
         }
         .task(id: week) { await explain.load(week: week) }
+        .sheet(item: Binding(get: { explain.question }, set: { if $0 == nil { explain.closeQuestion() } })) { question in
+            ExplainSharingQuestion(explain: explain, question: question, course: summary.course)
+        }
         // Include It and Write Again are priced for the explanation on screen.
         .onChange(of: "\(explain.shown(week: week)?.meta.generationId ?? "")|\(week.map(String.init) ?? "")", initial: true) {
             explain.prepare(for: explain.shown(week: week), week: week)
@@ -185,11 +190,19 @@ private struct ExplainContent: View {
         VStack(alignment: .leading, spacing: PLSpace.s2) {
             EstimateView(estimate: explain.estimate) { await explain.refresh(week: week) }
             Button(text.generate(week)) {
-                Task { await explain.generate(week: week, uiLanguage: model.localization) }
+                start(explain.estimate) { await explain.generate(week: week, uiLanguage: model.localization) }
             }
             .buttonStyle(.bordered)
-            .disabled(!explain.estimate.canGenerate)
+            .disabled(!explain.offers(explain.estimate))
             .accessibilityHint(explain.estimate.spokenHint(l10n))
+        }
+    }
+
+    /// A button that starts the run `line` prices, or asks first whether the course's materials may
+    /// be shared: the answer starts nothing, the button is there to be pressed again.
+    private func start(_ line: CostEstimateModel, _ run: @escaping @MainActor () async -> Void) {
+        Task {
+            if line.asksFirst { await explain.ask(line) } else { await run() }
         }
     }
 
@@ -238,10 +251,10 @@ private struct ExplainContent: View {
                     Spacer(minLength: PLSpace.s3)
                     let again = explain.againEstimate(for: shown)
                     Button(l10n("mac.explain.writeAgain")) {
-                        Task { await explain.writeAgain(shown, week: week, uiLanguage: model.localization) }
+                        start(again) { await explain.writeAgain(shown, week: week, uiLanguage: model.localization) }
                     }
                     .controlSize(.small)
-                    .disabled(!again.canGenerate || explain.run.isRunning)
+                    .disabled(!explain.offers(again))
                     .accessibilityHint(again.spokenHint(l10n))
                 }
                 // Written with materials included: Write Again sends them again, at this price
@@ -255,10 +268,12 @@ private struct ExplainContent: View {
                 text: text,
                 deleting: explain.deleting,
                 includeEstimate: explain.includeEstimate,
-                running: explain.run.isRunning,
+                canInclude: explain.offers(explain.includeEstimate),
                 onAcknowledged: { await explain.refresh(week: week) },
                 onInclude: {
-                    Task { await explain.includeAndWriteAgain(shown, week: week, uiLanguage: model.localization) }
+                    start(explain.includeEstimate) {
+                        await explain.includeAndWriteAgain(shown, week: week, uiLanguage: model.localization)
+                    }
                 },
                 onDelete: { delete(shown, week: week) }
             )

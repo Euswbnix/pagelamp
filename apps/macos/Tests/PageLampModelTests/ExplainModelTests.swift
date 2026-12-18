@@ -1,6 +1,7 @@
 // A course's Explain section: its words (in both languages), the Markdown subset, which sections
 // the picker offers, and the section's model on the mock: the week, the run and its end, what's
-// shown, Delete, the sharing question, and stopping a run the course no longer allows.
+// shown, Delete, and stopping a run the course no longer allows (the sharing question:
+// ExplainSharingTests).
 
 import Foundation
 import PageLamp
@@ -31,6 +32,13 @@ private actor Cancels {
 private struct CountingCancels: ForwardingService {
     let base: any PageLampService
     let cancels: Cancels
+    /// Answers `courseOverview` instead of `base` (an answer given elsewhere).
+    var stored: MockService?
+
+    func courseOverview(course: String) async throws(PageLampFailure) -> CourseOverview {
+        if let stored { return try await stored.courseOverview(course: course) }
+        return try await base.courseOverview(course: course)
+    }
 
     /// Counted once the cancel has reached the service (a test may then let the run go on).
     func cancelGeneration(generationId: String) async throws(PageLampFailure) {
@@ -251,13 +259,15 @@ struct ExplainModelTests {
     }
 
     /// A run of DEMO101's week held at its first step (before `started`), counting cancels.
+    /// `stored`: the course's answer read anew is this service's (the app's own run goes on as if
+    /// its facade hadn't heard of it yet).
     private func heldRun(
-        _ scenario: MockScenario
+        _ scenario: MockScenario, stored: MockService? = nil
     ) async throws -> (ExplainModel, MockService, SyncStepGate, Cancels, CourseSummary, Task<Void, Never>) {
         let gate = SyncStepGate()
         let cancels = Cancels()
         let base = mock(scenario, gate: gate)
-        let service = CountingCancels(base: base, cancels: cancels)
+        let service = CountingCancels(base: base, cancels: cancels, stored: stored)
         let summary = try await course(service, "DEMO101")
         let (explain, week) = await model(service, summary)
         let run = Task { await explain.generate(week: week, uiLanguage: "en") }
@@ -266,13 +276,15 @@ struct ExplainModelTests {
         return (explain, base, gate, cancels, summary, run)
     }
 
-    @Test("materials that may not be shared stop a cloud run once it says it goes to the cloud, not before")
-    func sharingRefused() async throws {
-        let (explain, base, gate, cancels, summary, run) = try await heldRun(.aiKey)
-        // "Not allowed" arrives (from another app) before the run has said where it goes.
-        try await base.setCourseMaterialSharing(course: summary.course.id, answer: .notAllowed)
-        let refused = try await course(base, "DEMO101")
-        #expect(refused.course.materialSharing == .notAllowed && explain.runOnDevice == nil)
+    @Test("any answer but “allowed” stops a cloud run once it says it goes to the cloud, not before",
+          arguments: [MaterialSharing.unanswered, .notSure, .notAllowed])
+    func sharingRefused(answer: MaterialSharing) async throws {
+        // The answer arrives (from another app) before the run has said where it goes.
+        let other = mock(.aiKey)
+        try await other.setCourseMaterialSharing(course: "DEMO101", answer: answer)
+        let (explain, _, gate, cancels, _, run) = try await heldRun(.aiKey, stored: other)
+        let refused = try await course(other, "DEMO101")
+        #expect(refused.course.materialSharing == answer && explain.runOnDevice == nil)
         await explain.stopIfRefused(refused)
         #expect(await cancels.count == 0)
         // `started` says the cloud: the course page checks again (its onChange of runOnDevice).
@@ -288,6 +300,23 @@ struct ExplainModelTests {
             return
         }
         #expect(explain.runOnDevice == nil)
+    }
+
+    @Test("a page with an older answer than the stored “allowed” doesn't stop the run it let start")
+    func olderAnswer() async throws {
+        let (explain, base, gate, cancels, _, run) = try await heldRun(.aiKey)
+        let old = mock(.aiKey)
+        try await old.setCourseMaterialSharing(course: "DEMO101", answer: .notSure)
+        await gate.advance()
+        _ = await gate.held()
+        #expect(await eventually { explain.runOnDevice == false })
+        await explain.stopIfRefused(try await course(old, "DEMO101"))
+        #expect(await cancels.count == 0)
+        // Hidden, or AI off, is the student's word on the course itself: at once.
+        await explain.stopIfRefused(try await course(FixtureService(base: base, aiAccessOff: true), "DEMO101"))
+        #expect(await cancels.count == 1)
+        await gate.open()
+        await run.value
     }
 
     @Test("a model on this computer goes on whatever the answer about sharing")
