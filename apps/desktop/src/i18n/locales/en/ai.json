@@ -206,7 +206,7 @@
       "suggested": "suggested"
     },
     "noPriceNote": "{{product}} has no price for {{model}}, so your budget can't be enforced for it. You'll be asked to confirm before its first run.",
-    "thinkingNote": "{{model}} always thinks before it answers, which costs more.",
+    "thinkingNote": "{{model}} may think before it answers, which costs more.",
     "cloudNote": "{{model}} may run in the cloud, not on this computer.",
     "turnOnFirst": "Turn on a model above to choose it here.",
     "test": "Test",

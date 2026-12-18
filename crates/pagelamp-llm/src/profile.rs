@@ -457,6 +457,22 @@ mod tests {
         }
     }
 
+    /// An id the vendor answers with another model behaves as that one: the note, and the room
+    /// for thinking in an estimate. (The effort stays unsent: the id takes none.)
+    #[test]
+    fn gemini_2_5_pro_thinks_as_the_model_that_answers_it() {
+        let gemini = preset("gemini").unwrap();
+        for model in ["gemini-3.8-flash", "gemini-2.5-pro"] {
+            assert!(gemini.model_quirks(model).thinking_always_on, "{model}");
+        }
+        assert!(gemini.model_quirks("gemini-2.5-pro").no_effort);
+        assert!(
+            !gemini
+                .model_quirks("gemini-2.5-flash-lite")
+                .thinking_always_on
+        );
+    }
+
     #[test]
     fn openrouter_denies_data_collection_and_names_the_app() {
         let quirks = &preset("openrouter").unwrap().quirks;

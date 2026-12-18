@@ -229,7 +229,7 @@
 "ai.features.test" = "测试";
 "ai.features.testOk" = "可以使用，%1$@ 秒内作答";
 "ai.features.testing" = "正在测试…";
-"ai.features.thinkingNote" = "%1$@ 每次回答前都会先思考，费用会更高。";
+"ai.features.thinkingNote" = "%1$@ 回答前可能会先思考，费用会更高。";
 "ai.features.title" = "各项功能用哪个模型";
 "ai.features.turnOnFirst" = "先在上面启用一个模型，才能在这里选择。";
 "ai.local.detectFailed" = "无法检查这台电脑上的模型服务。";

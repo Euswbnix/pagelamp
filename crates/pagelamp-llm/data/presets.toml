@@ -36,7 +36,7 @@ pattern = "claude-opus-5-5*"
 thinking_always_on = true
 
 # These three think unless a request turns it off, and PageLamp's requests (wire/anthropic.rs)
-# don't: the note that a model thinks before it answers, at a cost, is true of them too. The
+# don't: the note that a model may think before it answers, at a cost, is for them too. The
 # price snapshot only knows that there is a switch. Gone once the requests use it.
 [[preset.quirks.models]]
 pattern = "claude-opus-5*"
@@ -77,6 +77,12 @@ hide_models = ["*embedding*", "imagen*", "veo*", "aqa*", "*tts*", "*native-audio
 [[preset.quirks.models]]
 # Thinking can't be disabled on the 3.x Flash models.
 pattern = "gemini-3*flash*"
+thinking_always_on = true
+
+[[preset.quirks.models]]
+# Answered by gemini-3.8-flash since 2026-12-01 (its price is in the overlay for the same reason),
+# so it thinks as that one does. The snapshot still describes the retired model.
+pattern = "gemini-2.5-pro*"
 thinking_always_on = true
 
 [[preset]]

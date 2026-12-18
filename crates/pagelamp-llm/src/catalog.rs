@@ -2,9 +2,10 @@
 //! `data/models-dev.LICENSE`). Refreshed per release by `scripts/refresh-prices.mjs`; never
 //! fetched at runtime (owner decision D20). Money is integer micro-USD throughout.
 //!
-//! A price is never too low: `data/price-overlay.json` (reviewed by hand) has the higher ones the
-//! catalog doesn't know, announced for later or asked at the busiest hours, and the refresh
-//! raises the snapshot to them.
+//! The price of a provider PageLamp calls directly is never too low: `data/price-overlay.json`
+//! (reviewed by hand) has the higher ones the catalog doesn't know, announced for later or asked
+//! at the busiest hours, and the refresh raises the snapshot to them. A price of OpenRouter's is
+//! one host's: several can serve a model, so what OpenRouter bills can differ, also upwards.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -159,7 +160,7 @@ mod tests {
             cache_read: u64,
             reason: String,
             source: String,
-            /// `YYYY-MM-DD`, as `fetched()`.
+            /// `YYYY-MM-DD` in UTC, as `fetched()`.
             checked: String,
         }
         #[derive(Deserialize)]
@@ -189,7 +190,13 @@ mod tests {
             assert!(line.source.starts_with("https://"), "{name}: from where");
             // Looked at again with every refresh, also when its price stays.
             assert_eq!(line.checked.len(), fetched().len(), "{name}");
-            assert!(line.checked.as_str() >= fetched(), "{name}: check it again");
+            assert!(
+                line.checked.as_str() >= fetched(),
+                "{name}: check it again, then set `checked` to the UTC date (`date -u +%F`): \
+                 {} is before {}, the snapshot's",
+                line.checked,
+                fetched()
+            );
         }
     }
 

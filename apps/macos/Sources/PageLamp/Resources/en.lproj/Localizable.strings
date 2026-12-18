@@ -229,7 +229,7 @@
 "ai.features.test" = "Test";
 "ai.features.testOk" = "Works, answered in %1$@ s";
 "ai.features.testing" = "Testing…";
-"ai.features.thinkingNote" = "%1$@ always thinks before it answers, which costs more.";
+"ai.features.thinkingNote" = "%1$@ may think before it answers, which costs more.";
 "ai.features.title" = "Which model does what";
 "ai.features.turnOnFirst" = "Turn on a model above to choose it here.";
 "ai.local.detectFailed" = "Couldn't check for model servers on this computer.";

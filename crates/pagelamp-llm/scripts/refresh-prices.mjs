@@ -7,10 +7,11 @@
 //   node crates/pagelamp-llm/scripts/refresh-prices.mjs --from x.json
 //
 // A model of data/price-overlay.json never gets a price below the one there (a later price, or
-// the one at the busiest hours: a price PageLamp shows is never too low). That file is reviewed
-// by hand at each refresh and never written here. To help with that, the script also reads
-// OpenRouter's own public list, which has the prices that change with the hour, and prints each
-// model it lists at more than the snapshot.
+// the one at the busiest hours: the price shown for a provider PageLamp calls directly is never
+// too low). That file is reviewed by hand at each refresh and never written here. To help with
+// that, the script also reads OpenRouter's own public list, which has the prices that change with
+// the hour, and prints each model it lists at more than the snapshot. That list too has one host's
+// price per model: what OpenRouter bills can differ.
 //
 // Kept per model: prices as integer micro-USD per million tokens (base, plus the context tiers
 // that cost more above a prompt size), the context and output limits, and what its effort
@@ -116,7 +117,7 @@ for (const [source, preset] of Object.entries(PROVIDERS)) {
 
 const snapshot = {
   source: "https://models.dev/api.json (MIT licence: data/models-dev.LICENSE)",
-  fetched: new Date().toISOString().slice(0, 10),
+  fetched: new Date().toISOString().slice(0, 10), // the UTC date, as `checked` in the overlay
   unit: "micro-USD per million tokens",
   providers,
 };

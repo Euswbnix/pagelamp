@@ -1,7 +1,7 @@
 {
  "about": [
-  "Prices that prices.json must not be below: a price announced for a later date, or the one at the busiest hours, where models.dev has one price per model, today's or the lowest. A snapshot stays in use after the day it was taken, and a price PageLamp shows is never too low.",
-  "Reviewed by hand at every refresh: scripts/refresh-prices.mjs raises the snapshot to these prices and never changes this file. A line goes once models.dev has its price. Micro-USD per million tokens, as in prices.json."
+  "Prices that prices.json must not be below: a price announced for a later date, or the one at the busiest hours, where models.dev has one price per model, today's or the lowest. A snapshot stays in use after the day it was taken, and the price shown for a provider PageLamp calls directly is never too low. One of OpenRouter's is one host's price: what it bills can differ.",
+  "Reviewed by hand at every refresh: scripts/refresh-prices.mjs raises the snapshot to these prices and never changes this file. A line goes once models.dev has its price. Micro-USD per million tokens, as in prices.json. `checked` is the UTC date, as `fetched` there."
  ],
  "models": [
   {"preset": "gemini", "model": "gemini-3.8-flash", "input": 1500000, "output": 7500000, "cache_read": 150000, "reason": "the price from 2027-01-01, twice the one until then", "source": "https://ai.google.dev/gemini-api/docs/pricing", "checked": "2026-12-18"},
