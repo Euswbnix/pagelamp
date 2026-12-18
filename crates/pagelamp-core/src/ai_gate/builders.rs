@@ -12,6 +12,7 @@
 //!   assessments (rule 4), external links, materials without text, and whatever doesn't fit
 //!   the budget (each material gets a fair share).
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use chrono::{Duration, NaiveDate};
@@ -435,7 +436,13 @@ const CALENDAR_STRUCTURE_EVENTS: usize = 20;
 /// with the chunks that say most about dates within a fair share of `budget`, up to 8 dated
 /// chunks of other materials, and a structure block (term, session window, modules, week
 /// numbers, class events) that only helps the model tell which year the materials are for.
-/// `NoReadableMaterials` when no candidate has text.
+/// `NoReadableMaterials` when no candidate has text, or none of it fits the budget.
+///
+/// What is left out, and what it still gives:
+/// - a material the student removed (`signals.choices`), candidate or not: nothing at all, not
+///   even its title;
+/// - a candidate past the limit, without text or scanned: no text. The summary says why, and
+///   its title can still be in the structure block.
 pub fn calendar_context(
     store: &Store,
     course: &str,
@@ -459,11 +466,15 @@ pub fn calendar_context(
         if !course.material_sharing.allows(destination) {
             return Ok(Err(BlockReason::MaterialSharingNotAllowed));
         }
-        let data = CourseData::load(store, &course)?;
+        let mut data = CourseData::load(store, &course)?;
         // As `course_candidates` works them out (a model never learns a hidden lender's name).
         let lend = data.session_lend(store, &course, at, false)?;
         let (resolved, _) = data.timeline(&course, at, lend.as_ref(), false);
         let candidates = candidates_in(store, &data, &resolved, signals)?;
+        // From here on the student's removed materials don't exist: everything below that names
+        // or reads a material takes it from `data`.
+        data.materials
+            .retain(|m| signals.choices.get(&m.id) != Some(&false));
         let mut context = GatedContext::empty();
         let mut read = Vec::new();
         for scored in &candidates {
@@ -487,11 +498,16 @@ pub fn calendar_context(
             return Ok(Err(BlockReason::NoReadableMaterials));
         }
 
-        // Dated chunks of other materials (a schedule on the first lecture's slides).
-        let read_ids: Vec<&str> = read.iter().map(|c| c.material_id.as_str()).collect();
+        // Dated chunks of other materials (a schedule on the first lecture's slides). A
+        // candidate isn't one of them: what it gives is decided above, and the student sees it
+        // listed as read or not.
+        let candidate_ids: BTreeSet<&str> = candidates
+            .iter()
+            .map(|c| c.candidate.material_id.as_str())
+            .collect();
         let mut others = Vec::new();
         for material in &data.materials {
-            let usable = !read_ids.contains(&material.id.as_str())
+            let usable = !candidate_ids.contains(material.id.as_str())
                 && material.kind != MaterialKind::ExternalLink
                 && material.text_status == TextStatus::Ok
                 && data.chunks_of(&material.id) > 0
@@ -575,6 +591,9 @@ pub fn calendar_context(
             );
             context.summary.materials_included += 1;
             context.summary.materials_trimmed += 1;
+        }
+        if context.summary.materials_included == 0 {
+            return Ok(Err(BlockReason::NoReadableMaterials));
         }
         context.summary.courses.push(ContextCourse {
             course_id: course.id.clone(),

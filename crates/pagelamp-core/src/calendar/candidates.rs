@@ -23,7 +23,8 @@
 //! - Inside a candidate, chunks are chosen by date density and calendar words until its share
 //!   of the budget is full, then kept in their original order (`select_chunks`), so a schedule
 //!   on the last pages of a long outline isn't cut off. Up to 8 chunks of other materials that
-//!   hold both a date and a calendar word are added (`extra_chunks`).
+//!   hold both a date and a calendar word are added (`extra_chunks`): never of a candidate that
+//!   isn't read, nor of a material the student removed.
 //!
 //! The syllabus links, the front page and the student's choices come from schema v4
 //! (`CandidateSignals`); before that they are empty.

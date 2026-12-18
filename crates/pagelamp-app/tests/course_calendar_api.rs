@@ -1777,3 +1777,113 @@ async fn a_cloud_model_through_a_local_server_is_labelled_and_billed_as_the_clou
     let usage = app.usage_summary(None).unwrap();
     assert_eq!(usage.rows[0].cost_basis, CostBasis::Unpriced);
 }
+
+// ----- what a reading leaves out, and what keeps it from running (calendar design §9.6) -------
+
+/// The bodies of the chat requests `server` got.
+async fn chats(server: &MockServer) -> Vec<String> {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.url.path() == "/api/chat")
+        .map(|r| String::from_utf8(r.body).unwrap())
+        .collect()
+}
+
+/// A source the student unticked: no text, title or id of it in the request of a reading, alone
+/// or in a batch, nor in what is saved about the run, and the estimate counts exactly what is
+/// sent (as if the material weren't there).
+#[tokio::test]
+async fn an_unticked_source_never_reaches_the_model() {
+    // A candidate, and lecture slides that would only give their dated chunk.
+    let unticked = [
+        ("file/dates", "Quokka schedule", "schedulecanary"),
+        ("file/lecture", "Axolotl lecture", "lecturecanary"),
+    ];
+    let temp = tempfile::tempdir().unwrap();
+    let without = app_with_courses(&temp.path().join("without"));
+    let app = app_with_courses(&temp.path().join("unticked"));
+    for (id, title, canary) in unticked {
+        add_material(
+            &Store::open(&app.db_path()).unwrap(),
+            "101",
+            id,
+            MaterialKind::File,
+            title,
+            &format!(
+                "Midterm: {} {canary}. {}",
+                spoken(day(20)),
+                "Bring your notes. ".repeat(60)
+            ),
+        );
+    }
+    let _server = with_local_model(&without).await;
+    let server = with_local_model(&app).await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(answer(&good_extraction()))
+        .mount(&server)
+        .await;
+    let request = EstimateRequest::CourseCalendar {
+        courses: vec!["DEMO101".into()],
+    };
+    let ids = unticked.map(|(id, ..)| format!("{SOURCE}/{id}"));
+    let traces = unticked
+        .iter()
+        .flat_map(|(_, title, canary)| [*title, *canary])
+        .chain(ids.iter().map(String::as_str));
+
+    // Ticked, it is sent: the traces below would show.
+    app.read_course_calendar("DEMO101", "ticked", ReadCalendarOptions::default(), |_| {})
+        .await
+        .unwrap();
+    let ticked = chats(&server).await.remove(0);
+    for (_, title, canary) in unticked {
+        assert!(ticked.contains(title) && ticked.contains(canary));
+    }
+    let ticked = app.estimate_generation(&request).unwrap().input_tokens;
+
+    app.set_calendar_sources("DEMO101", vec![], ids.to_vec())
+        .unwrap();
+    let estimate = app.estimate_generation(&request).unwrap().input_tokens;
+    assert!(estimate < ticked, "{estimate} of {ticked}");
+    assert_eq!(
+        estimate,
+        without.estimate_generation(&request).unwrap().input_tokens
+    );
+
+    app.read_course_calendar("DEMO101", "single", ReadCalendarOptions::default(), |_| {})
+        .await
+        .unwrap();
+    let outcomes = app
+        .read_course_calendars(
+            vec!["DEMO101".into()],
+            "batch",
+            ReadCalendarOptions::default(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+    let store = Store::open(&app.db_path()).unwrap();
+    let mut kept = chats(&server).await.split_off(1);
+    assert_eq!(kept.len(), 2);
+    assert!(kept.iter().all(|sent| sent.contains("Classes begin")));
+    for id in ["single", "batch-0"] {
+        let run = store.generation(id).unwrap().unwrap();
+        let summary = run.summary_json.unwrap();
+        assert!(summary.contains("syllabus/101"), "{summary}");
+        kept.push(summary);
+    }
+    let row = store
+        .calendar_row(outcomes[0].proposal_id.unwrap())
+        .unwrap()
+        .unwrap();
+    kept.push(serde_json::to_string(&row.manifest).unwrap());
+    for kept in kept {
+        for trace in traces.clone() {
+            assert!(!kept.contains(trace), "{trace} in {kept}");
+        }
+    }
+}

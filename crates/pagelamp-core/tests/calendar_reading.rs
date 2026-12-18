@@ -1,12 +1,17 @@
 //! From a course's materials to an unsaved proposal (docs/design/v0.3-course-calendar.md
 //! §7.2–§7.6): the shared reading inputs, the deterministic scan, a model-style extraction
-//! keyed by context handles, and the proposal the facade will store. All data is synthetic.
+//! keyed by context handles, what a model's context holds and leaves out (§7.3), and the proposal
+//! the facade will store. All data is synthetic.
 
 use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDate, Utc};
+use pagelamp_core::ai::{BlockReason, Destination};
+use pagelamp_core::ai_gate::{
+    ContextBudget, GateError, GatedContext, LeftOutReason, assemble, calendar_context,
+};
 use pagelamp_core::calendar::assemble::DateKind;
-use pagelamp_core::calendar::candidates::CandidateSignals;
+use pagelamp_core::calendar::candidates::{CandidateLeftOut, CandidateSignals, course_candidates};
 use pagelamp_core::calendar::extraction::{
     CalendarExtraction, ClaimKind, ExtractedClaim, StatedTerm,
 };
@@ -309,4 +314,282 @@ fn a_model_extraction_is_checked_against_the_text_behind_its_handles() {
         not_found: vec![],
     };
     assert!(inputs.propose(&empty, &by_handle, None).is_err());
+}
+
+/// A file posted on `posted`, its text one chunk per entry of `texts`.
+fn add_posted(
+    store: &Store,
+    id: &str,
+    title: &str,
+    week: Option<u32>,
+    posted: &str,
+    texts: &[&str],
+) {
+    store
+        .upsert_material(&MaterialUpsert {
+            id: id.into(),
+            course_id: COURSE.into(),
+            module_id: None,
+            kind: MaterialKind::File,
+            title: title.into(),
+            url: None,
+            local_path: None,
+            mime: None,
+            published_at: Some(at(posted)),
+            week_hint: week,
+        })
+        .unwrap();
+    store
+        .set_text_state(id, TextStatus::Ok, None, Some("h"))
+        .unwrap();
+    let chunks: Vec<Chunk> = (0..)
+        .zip(texts)
+        .map(|(ord, text)| Chunk {
+            material_id: id.into(),
+            ord,
+            locator: Some(format!("p. {}", ord + 1)),
+            text: (*text).into(),
+        })
+        .collect();
+    store.replace_chunks(id, &chunks).unwrap();
+}
+
+fn context(store: &Store, signals: &CandidateSignals) -> GatedContext {
+    let budget = ContextBudget { max_chars: 60_000 };
+    calendar_context(store, COURSE, as_of(), Destination::Cloud, budget, signals).unwrap()
+}
+
+/// Everything that leaves with a context or is saved about it: the prompt, the summary, the
+/// manifest and where its handles point.
+fn everything_of(context: &GatedContext) -> String {
+    let citations: Vec<_> = context.citations().collect();
+    format!(
+        "{}\n{}\n{}\n{citations:?}",
+        assemble("Read the syllabus.", context, None).user_text(),
+        serde_json::to_string(context.summary()).unwrap(),
+        serde_json::to_string(context.manifest()).unwrap(),
+    )
+}
+
+/// A material the student removed gives a reading nothing: no text (its dated chunks used to come
+/// back as "chunks of other materials"), no title in the structure block, no line in the summary,
+/// no manifest entry, no handle. A removal counts for a material that is no candidate by itself
+/// too (a page the syllabus linked to when the student removed it).
+#[test]
+fn a_material_the_student_removed_gives_a_reading_nothing() {
+    let (store, course) = demo_store();
+    let schedule = "canvas:lms.example.edu/file/schedule";
+    let slides = "canvas:lms.example.edu/file/slides";
+    let other = "canvas:lms.example.edu/file/other";
+    add_posted(
+        &store,
+        schedule,
+        "Week 1 Zebrafinch schedule",
+        Some(1),
+        "2026-09-08",
+        &[
+            "Classes begin September 15, 2026 schedulecanary",
+            "Week 2 (Sept 22) morecanary",
+        ],
+    );
+    add_posted(
+        &store,
+        slides,
+        "Week 2 Quokka slides",
+        Some(2),
+        "2026-09-15",
+        &["Reading week: November 2-6, 2026 slidescanary"],
+    );
+    add_posted(
+        &store,
+        other,
+        "Week 3 Axolotl slides",
+        Some(3),
+        "2026-09-21",
+        &["Midterm: October 14, 2026 othercanary"],
+    );
+    let traces = [
+        ("schedulecanary", schedule),
+        ("morecanary", schedule),
+        ("Zebrafinch", schedule),
+        (schedule, schedule),
+        ("slidescanary", slides),
+        ("Quokka", slides),
+        (slides, slides),
+    ];
+    // Without a choice both are there: their text, title and id.
+    let all = everything_of(&context(&store, &CandidateSignals::default()));
+    for (trace, _) in traces {
+        assert!(all.contains(trace), "{trace} in {all}");
+    }
+
+    let signals = CandidateSignals {
+        choices: [(schedule.to_string(), false), (slides.to_string(), false)].into(),
+        ..CandidateSignals::default()
+    };
+    // The student still sees the candidate, as removed.
+    let candidates = course_candidates(&store, &course, as_of(), &signals).unwrap();
+    let removed = candidates
+        .iter()
+        .find(|c| c.candidate.material_id == schedule)
+        .unwrap();
+    assert_eq!(
+        removed.candidate.left_out,
+        Some(CandidateLeftOut::ExcludedByStudent)
+    );
+    let left = context(&store, &signals);
+    let sent = everything_of(&left);
+    for (trace, _) in traces {
+        assert!(!sent.contains(trace), "{trace} in {sent}");
+    }
+    // The rest is still read, the other slides' dated chunk among it.
+    for kept in ["Classes begin Tuesday", "othercanary", "Axolotl"] {
+        assert!(sent.contains(kept), "{kept} in {sent}");
+    }
+    assert_eq!(left.summary().materials_included, 3);
+
+    // Nor does the scan read it, and no quote is checked against it.
+    let inputs = reading_inputs(&store, &course, as_of(), &signals).unwrap();
+    let by_handle = inputs.sources_by_handle(&store, &left).unwrap();
+    let read = inputs.sources.keys().chain(
+        by_handle
+            .values()
+            .map(|source| &source.material_id)
+            .chain(inputs.manifest.iter().map(|entry| &entry.material_id)),
+    );
+    for id in read {
+        assert!(id != schedule && id != slides, "{id}");
+    }
+    let scanned = inputs.scan(None).unwrap();
+    assert_eq!(scanned.calendar.segments[0].first_class, date("2026-09-08"));
+    assert!(scanned.passing, "{:?}", scanned.conflicts);
+}
+
+/// A candidate the student sees as not read isn't read: past the limit, not downloaded or
+/// scanned, it gives no text, and the summary says why. Its dated chunks don't come back as
+/// "chunks of other materials"; those of a material that is no candidate do.
+#[test]
+fn a_candidate_that_is_not_read_sends_no_text_and_says_why() {
+    let (store, course) = demo_store();
+    let id = |name: &str| format!("canvas:lms.example.edu/file/{name}");
+    for part in ["a", "b"] {
+        let title = format!("Course outline {part}");
+        add_posted(
+            &store,
+            &id(part),
+            &title,
+            None,
+            "2026-09-01",
+            &["Week 1 basics"],
+        );
+    }
+    // The fifth: after the syllabus and the three outlines.
+    let dated = ["Midterm: October 14, 2026 pastlimitcanary"];
+    add_posted(
+        &store,
+        &id("info"),
+        "Course information",
+        None,
+        "2026-09-01",
+        &dated,
+    );
+    add_posted(
+        &store,
+        &id("scan"),
+        "Lecture schedule",
+        None,
+        "2026-09-01",
+        &[],
+    );
+    add_posted(
+        &store,
+        &id("remote"),
+        "Important dates",
+        None,
+        "2026-09-01",
+        &[],
+    );
+    store
+        .set_text_state(&id("remote"), TextStatus::NotDownloaded, None, None)
+        .unwrap();
+    let dated = ["Quiz week 5: October 9, 2026 slidescanary"];
+    add_posted(
+        &store,
+        &id("slides"),
+        "Lecture 1",
+        None,
+        "2026-09-08",
+        &dated,
+    );
+
+    let signals = CandidateSignals::default();
+    let shown: HashMap<String, Option<CandidateLeftOut>> =
+        course_candidates(&store, &course, as_of(), &signals)
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.candidate.material_id, c.candidate.left_out))
+            .collect();
+    let context = context(&store, &signals);
+    let summary = context.summary();
+    for (name, shown_as, reason) in [
+        (
+            "info",
+            CandidateLeftOut::OverBudget,
+            LeftOutReason::OverBudget,
+        ),
+        ("scan", CandidateLeftOut::Scanned, LeftOutReason::NoText),
+        ("remote", CandidateLeftOut::NoText, LeftOutReason::NoText),
+    ] {
+        assert_eq!(shown[&id(name)], Some(shown_as), "{name}");
+        let listed: Vec<LeftOutReason> = summary
+            .left_out
+            .iter()
+            .filter(|l| l.material_id == id(name))
+            .map(|l| l.reason)
+            .collect();
+        assert_eq!(listed, [reason], "{name}");
+        assert!(
+            context
+                .manifest()
+                .materials
+                .iter()
+                .all(|m| m.material_id != id(name)),
+            "{name}"
+        );
+    }
+    let prompt = assemble("Read the syllabus.", &context, None);
+    assert!(!prompt.user_text().contains("pastlimitcanary"));
+    assert!(prompt.user_text().contains("slidescanary"));
+    // Four candidates and the slides.
+    assert_eq!((summary.materials_included, summary.left_out.len()), (5, 3));
+
+    // The student adds it: then it is read, whole.
+    let signals = CandidateSignals {
+        choices: [(id("info"), true)].into(),
+        ..CandidateSignals::default()
+    };
+    let added = self::context(&store, &signals);
+    let prompt = assemble("Read the syllabus.", &added, None);
+    assert!(prompt.user_text().contains("pastlimitcanary"));
+}
+
+/// No candidate's text fits: nothing is sent, as when there is no text at all.
+#[test]
+fn a_budget_nothing_fits_blocks_the_reading() {
+    let (store, _) = demo_store();
+    let result = calendar_context(
+        &store,
+        COURSE,
+        as_of(),
+        Destination::Cloud,
+        ContextBudget { max_chars: 10 },
+        &CandidateSignals::default(),
+    );
+    assert!(
+        matches!(
+            result,
+            Err(GateError::Blocked(BlockReason::NoReadableMaterials))
+        ),
+        "{result:?}"
+    );
 }
