@@ -507,6 +507,8 @@ impl<'a> Reading<'a> {
     ) -> Result<RunRecord> {
         let app = &self.course.app;
         let generation_id = format!("eval-{}-{repeat}", fixture.id);
+        // What the request allows. (The estimate's output may hold an allowance for thinking too.)
+        let max_output = self.facade_estimate()?.max_output_tokens;
         let events: Mutex<Vec<GenEvent>> = Mutex::new(Vec::new());
         let started_at = Utc::now();
         let today = AsOf::now_local().today;
@@ -547,7 +549,7 @@ impl<'a> Reading<'a> {
         let ledger = store.ai_usage_between(started_at - hour, Utc::now() + hour)?;
         // (PageLamp guesses the tokens of a reading that was stopped.)
         let ledger = ledger.last().filter(|row| !row.estimated);
-        let mut outcome = outcome_of(result.as_ref().err(), ledger, estimate.output_tokens);
+        let mut outcome = outcome_of(result.as_ref().err(), ledger, max_output);
         if meter.stopped() && outcome.code() == "error:cancelled" {
             outcome = Outcome::Error {
                 code: NO_ROOM.into(),
@@ -858,10 +860,10 @@ mod tests {
         // Refused before the driver sent anything, so it never spoke of it.
         assert_eq!(last_call(&error("auth_rejected"), &meter), LastCall::Failed);
         assert_eq!(last_call(&error("timeout"), &meter), LastCall::Unknown);
-        meter.failed("timeout");
+        meter.failed("timeout", false);
         assert_eq!(last_call(&error("timeout"), &meter), LastCall::Failed);
         assert_eq!(last_call(&error(NO_ROOM), &meter), LastCall::Failed);
-        meter.failed("bad_output");
+        meter.failed("bad_output", false);
         assert_eq!(last_call(&Outcome::BadFormat, &meter), LastCall::Failed);
         assert_eq!(last_call(&Outcome::NoDates, &meter), LastCall::Answered);
     }

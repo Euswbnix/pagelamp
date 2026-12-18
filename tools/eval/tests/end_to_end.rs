@@ -466,6 +466,22 @@ async fn tries_that_broke_off_are_charged_too() {
     }
 }
 
+/// The provider's "slow down" inside an answer that had begun: the prompt was read, so it isn't
+/// free, though the same reason before an answer is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rate_limit_inside_an_answer_is_charged() {
+    let bench = Bench::new();
+    let server = answering(|_, _| mock::broken_off_with("rate_limit_error", "Slow down")).await;
+    let output = run_at(&bench, &server, "5", &["--only", "a-prose"]);
+    assert!(output.status.success(), "{}", said(&output));
+    let record = bench.records().remove(0);
+    assert_eq!(record.outcome.code(), "error:rate_limited");
+    let asked = u64::try_from(bodies(&server).await.len()).unwrap();
+    assert_eq!((asked, u64::from(record.unrecorded_calls)), (3, 3));
+    let estimate = record.estimate.unwrap().micro_usd.unwrap();
+    assert!(record.charged_micro_usd >= asked * estimate, "{record:?}");
+}
+
 /// A server that refuses the answer format is asked in a simpler one, and may then be asked for
 /// a repair. When that is refused, the first answer was still billed.
 #[tokio::test(flavor = "multi_thread")]
@@ -625,11 +641,10 @@ async fn a_model_without_a_price_isn_t_read_until_it_gets_one() {
     assert!(said(&output).contains("doesn't list"), "{}", said(&output));
 }
 
-/// Many servers of one's own take no key, and PageLamp asks for none there. A word in the place
-/// of one would be cut out of the results as if it were a key, so it is refused.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_server_on_this_computer_needs_no_key() {
-    let bench = Bench::new();
+/// A server of one's own in the Chat Completions format, with the model "demo".
+async fn custom_server(
+    answer: impl Fn(&Request) -> ResponseTemplate + Send + Sync + 'static,
+) -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/v1/models"))
@@ -638,23 +653,24 @@ async fn a_server_on_this_computer_needs_no_key() {
         ))
         .mount(&server)
         .await;
-    // It knows no answer format, and answers in prose: two calls, and a repair.
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
-        .respond_with(|request: &Request| {
-            let body: Value = serde_json::from_slice(&request.body).unwrap();
-            if body["response_format"]["type"] == "json_schema" {
-                return ResponseTemplate::new(400)
-                    .set_body_json(serde_json::json!({ "error": { "message": "unknown format" } }));
-            }
-            let piece = serde_json::json!({ "id": "demo", "model": "demo", "choices": [
-                { "index": 0, "delta": { "content": "In September." }, "finish_reason": "stop" }] });
-            ResponseTemplate::new(200)
-                .insert_header("content-type", "text/event-stream")
-                .set_body_string(format!("data: {piece}\n\ndata: [DONE]\n\n"))
-        })
+        .respond_with(answer)
         .mount(&server)
         .await;
+    server
+}
+
+/// Its answer: `content`, why it ended, and the tokens if it counts them.
+fn chat(content: &str, finish: &str, usage: Value) -> ResponseTemplate {
+    let piece = serde_json::json!({ "id": "demo", "model": "demo", "usage": usage, "choices": [
+        { "index": 0, "delta": { "content": content }, "finish_reason": finish }] });
+    ResponseTemplate::new(200)
+        .insert_header("content-type", "text/event-stream")
+        .set_body_string(format!("data: {piece}\n\ndata: [DONE]\n\n"))
+}
+
+fn run_custom(bench: &Bench, server: &MockServer, key: Option<&str>, more: &[&str]) -> Output {
     let uri = format!("{}/v1", server.uri());
     let args = [
         "run",
@@ -664,14 +680,50 @@ async fn a_server_on_this_computer_needs_no_key() {
         &uri,
         "--model",
         "demo",
-        "--price",
-        "demo=1/2",
-        "--max-usd",
-        "5",
-        "--only",
-        "a-prose",
     ];
-    let output = bench.eval(Some("none"), &args);
+    let rest = ["--price", "demo=1/2", "--max-usd", "5", "--only", "a-prose"];
+    bench.eval(key, &[&args[..], &rest, more].concat())
+}
+
+/// PageLamp allows for thinking beside the answer here, but the request doesn't: an answer that
+/// used all the request allows was cut off, and didn't find "no dates".
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cut_off_answer_is_told_from_no_dates_at_any_effort() {
+    let server = custom_server(|request| {
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        let usage = serde_json::json!({ "prompt_tokens": 900,
+                                        "completion_tokens": body["max_tokens"] });
+        chat("{\"claims\": [", "length", usage)
+    })
+    .await;
+    for effort in ["lowest", "high"] {
+        let bench = Bench::new();
+        let output = run_custom(&bench, &server, None, &["--effort", effort]);
+        assert!(output.status.success(), "{}", said(&output));
+        let record = bench.records().remove(0);
+        assert_eq!(record.outcome, Outcome::CutOff, "{effort}: {record:?}");
+        let allowed = record.usage.unwrap().output_tokens;
+        let estimated = record.estimate.unwrap().output_tokens;
+        assert_eq!(estimated > allowed, effort == "high");
+    }
+}
+
+/// Many servers of one's own take no key, and PageLamp asks for none there. A word in the place
+/// of one would be cut out of the results as if it were a key, so it is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_on_this_computer_needs_no_key() {
+    let bench = Bench::new();
+    // It knows no answer format, and answers in prose: two calls, and a repair.
+    let server = custom_server(|request| {
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        if body["response_format"]["type"] == "json_schema" {
+            return ResponseTemplate::new(400)
+                .set_body_json(serde_json::json!({ "error": { "message": "unknown format" } }));
+        }
+        chat("In September.", "stop", Value::Null)
+    })
+    .await;
+    let output = run_custom(&bench, &server, Some("none"), &[]);
     assert!(!output.status.success());
     assert!(
         said(&output).contains("fewer than 16 characters"),
@@ -680,7 +732,7 @@ async fn a_server_on_this_computer_needs_no_key() {
     );
     assert!(!bench.out().exists());
 
-    let output = bench.eval(None, &args);
+    let output = run_custom(&bench, &server, None, &[]);
     assert!(output.status.success(), "{}", said(&output));
     let record = bench.records().remove(0);
     assert_eq!(record.outcome, Outcome::BadFormat, "{record:?}");

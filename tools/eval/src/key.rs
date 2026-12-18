@@ -24,6 +24,15 @@ const MIN_KEY_CHARS: usize = 16;
 /// The fewest characters after the prefix in the keys of the providers PageLamp knows.
 const MIN_AFTER_PREFIX: usize = 35;
 
+/// Beginnings of keys that PageLamp's presets don't name. (Their hints are for display only.)
+const MORE_PREFIXES: [(&str, &str); 1] = [("gemini", "AQ.")];
+
+/// macOS's prompt for a keychain password keeps this many characters and drops the rest.
+const PROMPT_KEEPS: usize = 128;
+
+/// A provider's message may have been cut inside the key. A shorter piece isn't worth hiding.
+const MIN_PIECE_CHARS: usize = 12;
+
 /// Credentials that start like an Anthropic key and aren't one: sign-in and session tokens.
 const NOT_API_KEYS: [&str; 3] = ["sk-ant-oat", "sk-ant-ort", "sk-ant-sid"];
 
@@ -82,50 +91,68 @@ impl EvalKey {
         if preset.key_hints.is_empty() {
             return None;
         }
+        if key.len() == PROMPT_KEEPS {
+            return Some(format!(
+                "the value of {KEY_VARIABLE} has exactly {PROMPT_KEEPS} characters: macOS's prompt \
+                 cut it there. Nothing was sent. Store the key in Keychain Access instead \
+                 (tools/eval/README.md, \"Run it\")."
+            ));
+        }
         // The longest matching prefix tells the provider: "sk-ant-" isn't OpenAI's "sk-".
-        let (owner, prefix) = presets()
-            .iter()
-            .flat_map(|p| p.key_hints.iter().map(move |hint| (p, hint)))
-            .filter(|(_, hint)| key.starts_with(hint.as_str()))
-            .max_by_key(|(_, hint)| hint.len())
-            .unzip();
-        let rest = prefix.map_or("", |prefix| &key[prefix.len()..]);
-        let is_key = owner.is_some_and(|owner| owner.id == preset.id)
+        let (owner, prefix) = prefixes()
+            .filter(|(_, prefix)| key.starts_with(prefix))
+            .max_by_key(|(_, prefix)| prefix.len())
+            .unwrap_or_default();
+        let rest = &key[prefix.len()..];
+        let is_key = owner == preset.id
             && rest.len() >= MIN_AFTER_PREFIX
             && rest.bytes().all(is_key_byte)
             && !NOT_API_KEYS.iter().any(|token| key.starts_with(token));
         (!is_key).then(|| {
+            let own = prefixes().filter(|(owner, _)| *owner == preset.id);
+            let own: Vec<&str> = own.map(|(_, prefix)| prefix).collect();
             format!(
                 "the value of {KEY_VARIABLE} isn't an API key of {}: those start with {} and are \
                  long. Nothing was sent. Store the key again (tools/eval/README.md, \"Run it\").",
                 preset.display_name,
-                preset.key_hints.join(" or ")
+                own.join(" or ")
             )
         })
     }
 
-    /// `text` without the key.
+    /// `text` without the key, or what is left of it where PageLamp cut a message short ("…").
     pub fn redact(&self, text: &str) -> String {
-        match &self.0 {
-            Some(key) => text.replace(key.as_str(), REDACTED),
-            None => text.to_string(),
+        let Some(key) = &self.0 else {
+            return text.to_string();
+        };
+        let mut text = text.replace(key.as_str(), REDACTED);
+        if text.contains('…') {
+            for (end, _) in key.char_indices().skip(MIN_PIECE_CHARS) {
+                text = text.replace(&format!("{}…", &key[..end]), &format!("{REDACTED}…"));
+            }
         }
+        text
     }
 }
 
+/// How the keys of each preset start: (preset, beginning).
+fn prefixes() -> impl Iterator<Item = (&'static str, &'static str)> {
+    let hints = presets().iter().flat_map(|preset| {
+        let hints = preset.key_hints.iter();
+        hints.map(|hint| (preset.id.as_str(), hint.as_str()))
+    });
+    hints.chain(MORE_PREFIXES)
+}
+
 fn is_key_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'
+    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
 }
 
 /// Whether `text` holds what starts like a known provider's key and goes on like one.
 pub fn starts_like_a_key(text: &str) -> bool {
     let mut words = text.split(|c: char| !u8::try_from(c).is_ok_and(is_key_byte));
     words.any(|word| {
-        word.len() >= MIN_KEY_CHARS
-            && presets()
-                .iter()
-                .flat_map(|preset| &preset.key_hints)
-                .any(|hint| word.starts_with(hint.as_str()))
+        word.len() >= MIN_KEY_CHARS && prefixes().any(|(_, prefix)| word.starts_with(prefix))
     })
 }
 
@@ -206,6 +233,7 @@ mod tests {
             ("openai", "sk-proj-"),
             ("openai", "sk-"),
             ("gemini", "AIza"),
+            ("gemini", "AQ.Ab8"),
             ("openrouter", "sk-or-v1-"),
         ] {
             assert!(!problem(preset, &format!("{prefix}{long}")), "{prefix}");
@@ -223,14 +251,29 @@ mod tests {
             ("openai", "sk-or-v1-"),
             ("openrouter", "sk-proj-"),
             ("anthropic", "AIza"),
+            ("openai", "AQ.Ab8"),
             ("anthropic", "sk-ant-oat01-"),
             ("anthropic", "sk-ant-sid01-"),
         ] {
             assert!(problem(preset, &format!("{prefix}{long}")), "{prefix}");
         }
+        // The prompt cut a longer key: what is left still looks like one.
+        assert!(!problem("openai", &format!("sk-proj-{}", "a".repeat(121))));
+        assert!(problem("openai", &format!("sk-proj-{}", "a".repeat(120))));
         // A server of one's own: any key but a short one.
         assert!(!problem("custom", "any words of some length"));
         assert!(problem("custom", "none"));
+    }
+
+    /// PageLamp cuts a provider's long message, so the key in it may have lost its end.
+    #[test]
+    fn a_key_that_was_cut_short_is_cut_out_too() {
+        let key = EvalKey::new(KEY);
+        for left in MIN_PIECE_CHARS..KEY.len() {
+            let text = format!("{{\"message\":\"no such key: {}…\"}}", &KEY[..left]);
+            assert_eq!(key.redact(&text), "{\"message\":\"no such key: [key]…\"}");
+        }
+        assert_eq!(key.redact("a long message…"), "a long message…");
     }
 
     #[test]
@@ -238,6 +281,7 @@ mod tests {
         for like in [
             KEY,
             "https://api.example.com/AIza0123456789012345",
+            "AQ.Ab80123456789012",
             "a=sk-or-v1-0123456789",
         ] {
             assert!(starts_like_a_key(like), "{like}");

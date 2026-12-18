@@ -93,6 +93,36 @@ fn it_asks_the_evaluation_whether_a_key_is_needed() {
     assert!(!output.status.success());
     let said = String::from_utf8_lossy(&output.stderr);
     assert!(said.contains("--preset takes one of"), "{said}");
+    // The entry has the server's host in its name.
+    let run = [
+        "key-for",
+        "run",
+        "--model",
+        "demo",
+        "--max-usd",
+        "1",
+        "--out",
+        "o",
+    ];
+    for (preset, name) in [
+        (&["--preset", "openai"][..], "required openai\n"),
+        (
+            &[
+                "--preset",
+                "custom",
+                "--base-url",
+                "https://api.example.com/v1",
+            ],
+            "required custom-api.example.com\n",
+        ),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_pagelamp-eval"))
+            .args([&run[..], preset].concat())
+            .env_remove("PAGELAMP_EVAL_KEY")
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout), name, "{output:?}");
+    }
 }
 
 /// `security` refuses to add an entry that exists unless it may update it, and only asks for the
@@ -110,7 +140,12 @@ fn the_readme_s_command_stores_a_key_again() {
         assert!(command.ends_with(" -w"), "{command}");
         assert!(command.contains(" -s pagelamp-eval-anthropic -a pagelamp-eval "));
     }
-    assert!(WRAPPER.contains("-s \"pagelamp-eval-$preset\" -a pagelamp-eval -w"));
+    assert!(WRAPPER.contains("entry=\"pagelamp-eval-${need#* }\""));
+    assert_eq!(WRAPPER.matches("find-generic-password").count(), 2);
+    assert_eq!(
+        WRAPPER.matches("-s \"$entry\" -a pagelamp-eval -w").count(),
+        2
+    );
 }
 
 /// Cargo and every build script would inherit a key that is set before the build.

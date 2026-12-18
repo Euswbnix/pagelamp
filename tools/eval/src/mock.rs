@@ -121,7 +121,19 @@ pub fn failure(status: u16, kind: &str, message: &str) -> ResponseTemplate {
 /// An answer that breaks off while the model is still thinking: the prompt was read, and nothing
 /// of the answer came.
 pub fn broken_off() -> ResponseTemplate {
-    let events = [
+    event_stream(&while_thinking())
+}
+
+/// The same, with the provider's reason at the end. The answer's status was 200.
+pub fn broken_off_with(kind: &str, message: &str) -> ResponseTemplate {
+    let mut events = while_thinking();
+    let error = json!({ "type": kind, "message": message });
+    events.push(json!({ "type": "error", "error": error }));
+    event_stream(&events)
+}
+
+fn while_thinking() -> Vec<Value> {
+    vec![
         json!({ "type": "message_start", "message": {
             "id": "msg_rehearsal", "type": "message", "role": "assistant", "content": [],
             "model": "demo", "stop_reason": null, "stop_sequence": null,
@@ -130,8 +142,7 @@ pub fn broken_off() -> ResponseTemplate {
                 "content_block": { "type": "thinking", "thinking": "" } }),
         json!({ "type": "content_block_delta", "index": 0,
                 "delta": { "type": "thinking_delta", "thinking": "Let me see" } }),
-    ];
-    event_stream(&events)
+    ]
 }
 
 /// A whole answer with `text` in it, whatever was asked.

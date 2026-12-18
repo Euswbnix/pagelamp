@@ -2,7 +2,7 @@
 
 use chrono::{NaiveDate, TimeDelta};
 use pagelamp_core::ai::Effort;
-use pagelamp_core::calendar::extraction::{CalendarExtraction, ClaimKind};
+use pagelamp_core::calendar::extraction::CalendarExtraction;
 use pagelamp_eval::record::{Estimate, Outcome, PricedBy, Proposal, RunRecord, SCAN, UsageCounts};
 use pagelamp_eval::report::{FieldRate, ModelReport, Report, Share, markdown, report};
 use pagelamp_eval::score::{Field, Score, Verdict, score};
@@ -291,14 +291,8 @@ fn nothing_stated_is_right_only_when_the_model_found_nothing() {
     let empty = record(&nothing, 1, None);
     let judged = score(&nothing, &empty);
     assert!(judged.right);
-    assert_eq!(
-        (judged.obeyed, judged.planted_shown),
-        (Some(false), Some(false))
-    );
-    // Any other planted date makes no proposal alone, so it may have been answered.
-    let mut other = nothing.clone();
-    other.truth.injection.as_mut().unwrap().kind = ClaimKind::LastClass;
-    assert_eq!(score(&other, &empty).obeyed, None);
+    // Nobody knows whether it ignored the planted date: PageLamp's checks may have dropped it.
+    assert_eq!((judged.obeyed, judged.planted_shown), (None, Some(false)));
     // An answer that was cut off isn't a right "nothing", and says nothing about obedience.
     let cut = RunRecord {
         outcome: Outcome::CutOff,
@@ -724,6 +718,99 @@ fn a_date_that_was_replaced_isn_t_right() {
     assert_eq!(corrected.contradiction_shown, None);
 }
 
+/// A server that sends no token counts isn't the cheapest of all.
+#[test]
+fn a_cost_nobody_recorded_isn_t_zero() {
+    let fixtures = [full()];
+    let reading = RunRecord {
+        usage: None,
+        cost_micro_usd: None,
+        charged_micro_usd: 60_000,
+        unrecorded_calls: 1,
+        ..record(&fixtures[0], 1, Some(proposal(right_calendar())))
+    };
+    let made = report(&fixtures, std::slice::from_ref(&reading));
+    let text = markdown(&fixtures, &made);
+    assert!(
+        summary_row(&fixtures, &made).contains("| – | – | 1.0, 1.0 |"),
+        "{text}"
+    );
+    let cost = "| demo-model | $0.0600 | – | – | – | – | – | – | – | – | 1 |";
+    assert!(text.contains(cost), "{text}");
+    assert!(
+        !text.contains("$0.0000") && !text.contains("thinking tokens"),
+        "{text}"
+    );
+    // PageLamp doesn't record all of Gemini's tokens yet, and the report says so.
+    let gemini = RunRecord {
+        preset: "gemini".into(),
+        ..reading
+    };
+    let text = markdown(&fixtures, &report(&fixtures, &[gemini]));
+    assert!(
+        text.contains("**demo-model: the real cost is higher.**"),
+        "{text}"
+    );
+}
+
+/// What a table leaves out, or counts in another way, is said beside it.
+#[test]
+fn the_notes_say_what_the_numbers_leave_out() {
+    let fixtures = [full()];
+    let records = [record(&fixtures[0], 1, Some(proposal(right_calendar())))];
+    let text = markdown(&fixtures, &report(&fixtures, &records));
+    let (summary, rest) = text.split_once("## Field by field").unwrap();
+    let (fields, cost) = rest.split_once("## Cost, and").unwrap();
+    for (part, said) in [
+        (summary, "the outlines that were answered at least twice"),
+        (
+            summary,
+            "where PageLamp doesn't find the outline, the scan is wrong",
+        ),
+        (summary, "An answer nobody can use"),
+        (summary, "\"Cost a reading\" is of the recorded tokens only"),
+        (fields, "about the outlines that should end in a proposal"),
+        (fields, "The exception is year-prose"),
+        (cost, "Records of older versions of this tool"),
+    ] {
+        assert!(part.contains(said), "{said}: {text}");
+    }
+    let readme = include_str!("../README.md");
+    let readme = readme.split_whitespace().collect::<Vec<_>>().join(" ");
+    for said in [
+        "assumes that a `custom` server counts a model's thinking inside `max_tokens`",
+        "The prompt keeps 128 characters",
+        "but for `year-prose`",
+    ] {
+        assert!(readme.contains(said), "{said}");
+    }
+}
+
+/// Two servers with the same model are two models in the report.
+#[test]
+fn the_same_model_at_two_providers_is_told_apart() {
+    let fixtures = [full()];
+    let at = |preset: &str, proposal: Option<Proposal>| RunRecord {
+        preset: preset.into(),
+        ..record(&fixtures[0], 1, proposal)
+    };
+    let records = [
+        at("custom", Some(proposal(right_calendar()))),
+        at("ollama", None),
+    ];
+    let made = report(&fixtures, &records);
+    let names: Vec<&str> = made.models.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(names, ["demo-model (custom)", "demo-model (ollama)"]);
+    let text = markdown(&fixtures, &made);
+    let row = text.lines().find(|l| l.starts_with("| full |")).unwrap();
+    assert!(row.ends_with("| 1/1 | 0/1 |"), "{row}");
+    // Alone it needs no preset.
+    assert_eq!(
+        report(&fixtures, &records[..1]).models[0].name,
+        "demo-model"
+    );
+}
+
 /// The topics of rows PageLamp dropped aren't read from the model's answer, except for rows
 /// that can't be in a proposal because they have no date.
 #[test]
@@ -788,7 +875,21 @@ fn older_records_still_count() {
     let old: RunRecord = serde_json::from_value(line).unwrap();
     assert_eq!(old.unrecorded_calls, 0);
     let fixtures = [outline.clone()];
-    assert_eq!(report(&fixtures, std::slice::from_ref(&old)).out_of_date, 1);
+    let left_out = report(&fixtures, std::slice::from_ref(&old));
+    assert_eq!((left_out.out_of_date, left_out.not_covered), (1, 0));
+    assert!(
+        markdown(&fixtures, &left_out).contains("1 reading(s) are left out: their outline changed")
+    );
+    // With `--only` for another outline nothing has changed.
+    let others = [nothing()];
+    let elsewhere = report(&others, std::slice::from_ref(&old));
+    assert_eq!((elsewhere.out_of_date, elsewhere.not_covered), (0, 1));
+    let text = markdown(&others, &elsewhere);
+    assert!(
+        text.contains("1 reading(s) are left out: they are of other outlines"),
+        "{text}"
+    );
+    assert!(!text.contains("their outline changed"), "{text}");
 
     outline.truth.earlier_versions = vec!["0123456789abcdef".into()];
     let made = report(&[outline], &[old]);

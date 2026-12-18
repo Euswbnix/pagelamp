@@ -30,7 +30,8 @@ Measures PageLamp's AI syllabus reading against invented outlines (see tools/eva
   --max-usd <n>            stop before a call that could take the total past this
   --repeats <n>            readings of each outline by each model (default: 1)
   --effort <level>         lowest (default, what PageLamp uses), low, medium or high
-  --price <id>=<in>/<out>  US dollars per million tokens, for a model PageLamp has no price for
+  --price <id>=<in>/<out>  US dollars per million tokens, only for a model PageLamp has no
+                           price for
   --outlines <folder>      default: tools/eval/tests/outlines
   --only <id>              only this outline; repeat it for more
   --out <folder>           where runs.jsonl, report.json and report.md go
@@ -60,7 +61,8 @@ pub struct Args {
     pub outlines: PathBuf,
     pub only: BTreeSet<String>,
     pub mock: Option<Manner>,
-    /// Only say which key the command needs (`run.sh` asks before it opens the keychain).
+    /// Only say whether the command needs a key, and which (`run.sh` asks before it opens the
+    /// keychain).
     pub key_only: bool,
 }
 
@@ -92,6 +94,21 @@ impl Args {
         } else {
             KeyNeed::Required
         }
+    }
+
+    /// Which key it is: the preset, and for a server of one's own its address, so that a key
+    /// stored for one server never goes to another.
+    fn key_name(&self) -> Result<String> {
+        let settings = &self.settings;
+        if settings.preset != "custom" {
+            return Ok(settings.preset.clone());
+        }
+        let url = settings.base_url.as_deref();
+        let url = url.context("--base-url is missing: the server's address")?;
+        let url = pagelamp_llm::check_base_url(url).context("--base-url")?;
+        let host = url.host_str().context("--base-url has no host")?;
+        let port = url.port().map(|port| format!(":{port}"));
+        Ok(format!("custom-{host}{}", port.unwrap_or_default()))
     }
 }
 
@@ -213,6 +230,23 @@ pub fn parse(args: &[String]) -> Result<Args> {
     if settings.models.iter().any(|m| m == SCAN) {
         bail!("PageLamp's own scan is always in the report: no --model for it");
     }
+    // A price that isn't used must not look as if it was.
+    for model in settings
+        .prices
+        .keys()
+        .filter(|_| command != Command::Report)
+    {
+        if !settings.models.contains(model) {
+            bail!("--price names a model that no --model names");
+        }
+        if catalog::lookup(&settings.preset, model).is_some() {
+            bail!(
+                "PageLamp has its own price for {model} (of {}) and counts with that, so --price \
+                 can't replace it. If the model costs more now, lower --max-usd accordingly.",
+                catalog::fetched()
+            );
+        }
+    }
     if command == Command::Run {
         settings.ceiling_micro_usd = ceiling.context("--max-usd is missing: the cost ceiling")?;
         if parsed.mock.is_some() && settings.base_url.is_some() {
@@ -263,8 +297,8 @@ pub async fn execute(
     if args.key_only {
         say(&match args.key_need() {
             KeyNeed::None => "none".to_string(),
-            KeyNeed::Optional => format!("optional {}", args.settings.preset),
-            KeyNeed::Required => format!("required {}", args.settings.preset),
+            KeyNeed::Optional => format!("optional {}", args.key_name()?),
+            KeyNeed::Required => format!("required {}", args.key_name()?),
         });
         return Ok(());
     }
@@ -473,6 +507,47 @@ mod tests {
             truth::load(&truth::default_outlines(), &only).unwrap_err()
         );
         assert!(!err.contains("hunter2"), "{err}");
+    }
+
+    /// PageLamp's estimate and ledger count with the table's price, whatever is given here.
+    #[test]
+    fn a_price_that_would_not_be_used_is_refused() {
+        let refused = |line: &str| format!("{:#}", parse(&args(line)).unwrap_err());
+        let known = refused("estimate --model claude-opus-5-5 --price claude-opus-5-5=1/2");
+        assert!(
+            known.contains("has its own price for claude-opus-5-5"),
+            "{known}"
+        );
+        let other = refused("estimate --model demo-a --price demo-b=1/2");
+        assert!(other.contains("no --model names"), "{other}");
+        assert!(parse(&args("estimate --model demo-a --price demo-a=1/2")).is_ok());
+    }
+
+    /// One entry for every server would send the key of one to another.
+    #[test]
+    fn a_key_is_stored_for_one_server() {
+        let name = |line: &str| {
+            let line = format!("key-for run --model demo-a --max-usd 1 --out results {line}");
+            parse(&args(&line)).unwrap().key_name()
+        };
+        let custom = |url: &str| name(&format!("--preset custom --base-url {url}"));
+        for (url, expected) in [
+            ("https://api.example.com/v1", "custom-api.example.com"),
+            ("https://API.example.com/other/v1", "custom-api.example.com"),
+            ("https://host-b.example/v1", "custom-host-b.example"),
+            ("http://127.0.0.1:8080/v1", "custom-127.0.0.1:8080"),
+            ("http://127.0.0.1:9090/v1", "custom-127.0.0.1:9090"),
+        ] {
+            assert_eq!(custom(url).unwrap(), expected);
+        }
+        assert_eq!(name("").unwrap(), "anthropic");
+        assert_eq!(name("--preset openai").unwrap(), "openai");
+        // Without an address there is no key to look for.
+        assert!(name("--preset custom").is_err());
+        assert!(
+            custom("http://api.example.com/v1").is_err(),
+            "not over plain http"
+        );
     }
 
     /// What `run.sh` asks before it opens the keychain.

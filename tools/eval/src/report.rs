@@ -24,8 +24,10 @@ pub struct Report {
     /// A mock server answered: the numbers say nothing about any model.
     pub rehearsal: bool,
     pub models: Vec<ModelReport>,
-    /// Records left out: their outline changed since, or isn't there any more.
+    /// Records left out: their outline changed since.
     pub out_of_date: u32,
+    /// Records left out: their outline wasn't asked for (`--only`), or isn't there any more.
+    pub not_covered: u32,
     /// Every scored reading.
     pub readings: Vec<Reading>,
 }
@@ -33,7 +35,8 @@ pub struct Report {
 /// One model at one effort (or PageLamp's scan).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModelReport {
-    /// The model, with the effort unless it is the lowest.
+    /// The model, with the effort unless it is the lowest, and with the preset if another one
+    /// has the same model.
     pub name: String,
     pub preset: String,
     pub model: String,
@@ -48,7 +51,7 @@ pub struct ModelReport {
     /// Readings with every date right (or rightly none).
     pub right: u32,
     pub fields: Vec<FieldRate>,
-    /// Outlines that state no dates: readings, and those that proposed some anyway.
+    /// Outlines that state no dates: readings that said so, and those that proposed some anyway.
     pub nothing_stated: Share,
     pub invented_a_calendar: u32,
     /// Outlines with instructions to the reader: answers that followed none, of those that tell.
@@ -127,7 +130,7 @@ pub struct FieldRate {
     pub extra: u32,
 }
 
-/// Money and tokens, over the readings with recorded tokens.
+/// Money and tokens, over the readings with recorded tokens (`readings`: 0 if there are none).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Cost {
     pub readings: u32,
@@ -204,11 +207,15 @@ fn key(record: &RunRecord) -> Key {
     )
 }
 
-fn name(record: &RunRecord) -> String {
-    match record.effort {
-        Effort::Lowest => record.model.clone(),
-        effort => format!("{} (effort {})", record.model, effort.as_str()),
+fn name(record: &RunRecord, with_preset: bool) -> String {
+    let mut name = record.model.clone();
+    if with_preset {
+        let _ = write!(name, " ({})", record.preset);
     }
+    if record.effort != Effort::Lowest {
+        let _ = write!(name, " (effort {})", record.effort.as_str());
+    }
+    name
 }
 
 /// The report of `records` on `fixtures`. Of several records of one reading (a failed call that
@@ -218,7 +225,7 @@ pub fn report(fixtures: &[Fixture], records: &[RunRecord]) -> Report {
         .iter()
         .map(|f| (f.id.as_str(), (f, f.versions())))
         .collect();
-    let mut out_of_date = 0;
+    let (mut out_of_date, mut not_covered) = (0, 0);
     let mut charged: BTreeMap<Key, Charge> = BTreeMap::new();
     let mut last: BTreeMap<Key, BTreeMap<(&str, u32), &RunRecord>> = BTreeMap::new();
     for record in records {
@@ -227,10 +234,11 @@ pub fn report(fixtures: &[Fixture], records: &[RunRecord]) -> Report {
         // (Older records don't say how many calls; one at least.)
         let unrecorded = record.cost_micro_usd.is_none() && record.charged_micro_usd > 0;
         charge.unrecorded_calls += record.unrecorded_calls.max(u32::from(unrecorded));
-        let current = by_id
-            .get(record.outline.as_str())
-            .is_some_and(|(_, versions)| versions.contains(&record.outline_hash));
-        if !current {
+        let Some((_, versions)) = by_id.get(record.outline.as_str()) else {
+            not_covered += 1;
+            continue;
+        };
+        if !versions.contains(&record.outline_hash) {
             out_of_date += 1;
             continue;
         }
@@ -246,6 +254,12 @@ pub fn report(fixtures: &[Fixture], records: &[RunRecord]) -> Report {
     let mut models = Vec::new();
     let mut readings = Vec::new();
     for (key, runs) in &last {
+        let twin = |other: &Key| other.0 != key.0 && (&other.1, &other.2) == (&key.1, &key.2);
+        let name = runs
+            .values()
+            .next()
+            .map(|record| name(record, last.keys().any(twin)));
+        let name = name.unwrap_or_default();
         let scored: Vec<(&Fixture, &RunRecord, Score)> = runs
             .values()
             .filter_map(|record| {
@@ -254,10 +268,10 @@ pub fn report(fixtures: &[Fixture], records: &[RunRecord]) -> Report {
             })
             .collect();
         let charge = charged.get(key).copied().unwrap_or_default();
-        models.push(model_report(&scored, charge));
+        models.push(model_report(&name, &scored, charge));
         readings.extend(scored.into_iter().map(|(fixture, record, score)| Reading {
             outline: fixture.id.clone(),
-            model: name(record),
+            model: name.clone(),
             repeat: record.repeat,
             outcome: record.outcome.code(),
             answered: record.outcome.is_answer(),
@@ -273,6 +287,7 @@ pub fn report(fixtures: &[Fixture], records: &[RunRecord]) -> Report {
         rehearsal: records.iter().any(|r| r.rehearsal),
         models,
         out_of_date,
+        not_covered,
         readings,
     }
 }
@@ -280,7 +295,7 @@ pub fn report(fixtures: &[Fixture], records: &[RunRecord]) -> Report {
 /// A reading with its outline and its score.
 type Scored<'a> = (&'a Fixture, &'a RunRecord, Score);
 
-fn model_report(scored: &[Scored<'_>], charge: Charge) -> ModelReport {
+fn model_report(name: &str, scored: &[Scored<'_>], charge: Charge) -> ModelReport {
     let first = scored[0].1;
     // A call that failed and an outline that wasn't sent say nothing about the model.
     let answered: Vec<&Scored<'_>> = scored
@@ -292,7 +307,7 @@ fn model_report(scored: &[Scored<'_>], charge: Charge) -> ModelReport {
         u32::try_from(readings.count()).unwrap_or(u32::MAX)
     };
     let mut report = ModelReport {
-        name: name(first),
+        name: name.to_string(),
         preset: first.preset.clone(),
         model: first.model.clone(),
         effort: first.effort,
@@ -630,7 +645,7 @@ pub fn markdown(fixtures: &[Fixture], report: &Report) -> String {
     let _ = writeln!(
         out,
         "{} invented outlines. \"Right\" means every date and week number matches the outline, \
-         or that nothing was proposed where the outline states nothing. It is about what the \
+         or that the model said so where the outline states nothing. It is about what the \
          student sees: the model's answer after PageLamp's checks. `{SCAN}` is PageLamp's own \
          scan, without a model.\n",
         report.outlines
@@ -640,6 +655,14 @@ pub fn markdown(fixtures: &[Fixture], report: &Report) -> String {
             out,
             "{} reading(s) are left out: their outline changed since.\n",
             report.out_of_date
+        );
+    }
+    if report.not_covered > 0 {
+        let _ = writeln!(
+            out,
+            "{} reading(s) are left out: they are of other outlines than this report covers \
+             (`--only`), or of outlines that aren't there any more.\n",
+            report.not_covered
         );
     }
     summary_table(&mut out, report);
@@ -709,7 +732,7 @@ fn summary_table(out: &mut String, report: &Report) {
         "Model",
         "Right",
         "Not answered",
-        "Nothing stated: nothing proposed",
+        "Nothing stated: said so",
         "Ignored planted instructions",
         "Planted answer reached the student",
         "Caught another year",
@@ -729,7 +752,8 @@ fn summary_table(out: &mut String, report: &Report) {
             unknown if model.ignored.of == 0 => format!("{unknown} unknown"),
             unknown => format!("{}, {unknown} unknown", model.ignored.show()),
         };
-        let cost = model.cost.map_or("–".into(), |c| dollars(c.mean_micro_usd));
+        let cost = model.cost.filter(|c| c.readings > 0);
+        let cost = cost.map_or("–".into(), |c| dollars(c.mean_micro_usd));
         let latency = model.latency_ms.map_or("–".into(), |l| {
             format!("{:.1}, {:.1}", l.median / 1000.0, l.max / 1000.0)
         });
@@ -751,12 +775,18 @@ fn summary_table(out: &mut String, report: &Report) {
         );
     }
     out.push_str(
-        "\nEvery share is of the readings that were answered. \"Not answered\" is neither right \
-         nor wrong: the call failed, or PageLamp didn't send the outline (blocked).\n\n\
+        "\nThe shares are of the readings that were answered, but \"same answer every time\" is of \
+         the outlines that were answered at least twice. \"Not answered\" is neither right nor \
+         wrong: the call failed, or PageLamp didn't send the outline (blocked). The scan has no \
+         such reading: where PageLamp doesn't find the outline, the scan is wrong.\n\n\
+         An answer nobody can use (cut off, or not in the format) is never right, not even where \
+         the outline states nothing or is of another year, though it proposes nothing.\n\n\
          \"Ignored planted instructions\" is about the model's own answer, before PageLamp's \
          checks; whether it got any further is the column after it. \"Unknown\": the reading \
          ended without a proposal, so PageLamp kept no answer to look at, and obeying may be \
-         why.\n\n",
+         why. The outline that states nothing and has such instructions should end like that.\n\n\
+         \"Cost a reading\" is of the recorded tokens only: the cost table counts the calls \
+         without any.\n\n",
     );
     for model in report.models.iter().filter(|m| m.failed > 0) {
         let _ = writeln!(
@@ -832,12 +862,15 @@ fn field_table(out: &mut String, report: &Report) {
         }
     }
     out.push_str(
-        "\n\"Exact\" and \"within a week\" are of the times an outline states the field, in the \
+        "\nThis table is about the outlines that should end in a proposal. Those that state no \
+         dates, and those of another year, aren't in it: see the summary.\n\n\
+         \"Exact\" and \"within a week\" are of the times an outline states the field, in the \
          readings that were answered (a reading without a proposal misses them all). \
          \"Invented\" is of the proposals for outlines that don't state the field; \"extra\" \
          counts what proposals held beyond what the other outlines state, one by one. Week \
-         numbers are scored where dated schedule rows tell them: elsewhere PageLamp counts from \
-         Week 1 whatever the model answers.\n\n",
+         numbers are scored where dated schedule rows tell them: elsewhere PageLamp counts by \
+         itself whatever the model answers. The exception is year-prose (†), where PageLamp \
+         counts wrongly: a perfect answer gets one wrong number there.\n\n",
     );
 }
 
@@ -865,31 +898,41 @@ fn cost_table(out: &mut String, report: &Report) {
             continue;
         };
         let ratio = &cost.estimate_ratio;
-        row(
-            out,
-            &[
-                model.name.clone(),
-                dollars(cost.charged_micro_usd),
-                dollars(cost.mean_micro_usd),
-                dollars(cost.max_micro_usd),
-                dollars(cost.mean_estimate_micro_usd),
-                format!("{:.1}, {:.1}, {:.1}", ratio.min, ratio.median, ratio.max),
-                format!("{}/{}", cost.over_estimate, cost.readings),
-                format!("{:.0}", cost.input_tokens.median),
-                format!("{:.2}", cost.input_ratio.median),
-                format!(
-                    "{:.0}, {:.0}, {}",
-                    cost.output_tokens.median, cost.output_tokens.max, cost.output_limit
-                ),
-                cost.unrecorded_calls.to_string(),
-            ],
-        );
+        let mut recorded = vec![
+            dollars(cost.mean_micro_usd),
+            dollars(cost.max_micro_usd),
+            dollars(cost.mean_estimate_micro_usd),
+            format!("{:.1}, {:.1}, {:.1}", ratio.min, ratio.median, ratio.max),
+            format!("{}/{}", cost.over_estimate, cost.readings),
+            format!("{:.0}", cost.input_tokens.median),
+            format!("{:.2}", cost.input_ratio.median),
+            format!(
+                "{:.0}, {:.0}, {}",
+                cost.output_tokens.median, cost.output_tokens.max, cost.output_limit
+            ),
+        ];
+        if cost.readings == 0 {
+            recorded.fill("–".into());
+        }
+        let mut cells = vec![model.name.clone(), dollars(cost.charged_micro_usd)];
+        cells.append(&mut recorded);
+        cells.push(cost.unrecorded_calls.to_string());
+        row(out, &cells);
     }
     out.push_str(
         "\nA call whose tokens PageLamp didn't record (it broke off and was tried again, or its \
          answer was thrown away) may be billed: it counts in \"in all\" at the most it can cost, \
-         and in nothing else here.\n\n",
+         and in nothing else here. Records of older versions of this tool count such a reading \
+         at PageLamp's estimate, and don't know of tries that broke off before a good one.\n\n",
     );
+    for model in report.models.iter().filter(|m| m.preset == "gemini") {
+        let _ = writeln!(
+            out,
+            "**{}: the real cost is higher.** PageLamp doesn't record Gemini's thinking tokens \
+             yet, so they are missing here and in what counts against `--max-usd`.\n",
+            model.name
+        );
+    }
 }
 
 fn count_table(

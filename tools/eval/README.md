@@ -58,9 +58,17 @@ nobody can use. The costs in a rehearsal are pretend.
    security add-generic-password -U -s pagelamp-eval-anthropic -a pagelamp-eval -w
    ```
 
-   For another provider, put its preset's name in the place of `anthropic`. A stored value that isn't
-   one of that provider's keys is refused before anything is sent. A `custom` server on this computer
-   needs no key; one that does finds it under `pagelamp-eval-custom`.
+   For another provider, put its preset's name in the place of `anthropic`. A stored value that can't
+   be one of that provider's keys is refused before anything is sent.
+
+   For a `custom` server, put `custom-` and its host there, with the port if the address has one:
+   `pagelamp-eval-custom-api.example.com`, `pagelamp-eval-custom-127.0.0.1:8080`. So a key stored for
+   one server never goes to another. A server on this computer may go without.
+
+   The prompt keeps 128 characters and drops the rest without a word. Longer keys (OpenAI's project
+   keys are) go in with the Keychain Access app: File > New Password Item, with the same name
+   (`pagelamp-eval-openai`) and `pagelamp-eval` as the account. macOS then asks whether `security`
+   may read it.
 3. See what a run can cost at most. This needs no key and sends nothing:
 
    ```sh
@@ -99,8 +107,10 @@ tools/eval/run.sh report --out tools/eval/results/first
 ```
 
 This reads `runs.jsonl` and writes `report.md` and `report.json` again with the scoring and the truth
-files of today. It calls no model, needs no key and costs nothing. Records of older versions of the
-tool still count.
+files of today. It calls no model, needs no key and costs nothing. With `--only`, the report covers
+those outlines alone. Records of older versions of the tool still count, but their costs may be too
+low: such a record has PageLamp's estimate for a call without recorded tokens, and nothing for tries
+that broke off before a good one.
 
 A reading belongs to the text that was read: when an outline's text changes, its older readings are
 left out, and the report says how many. If the change doesn't touch the right answers, add the old
@@ -116,15 +126,17 @@ again.
   not, the run stops there. When a call fails and another one might not fit, the reading is stopped
   before it is sent. So give a little more than you expect to spend: `estimate` says how much.
 - "The most a call can cost" is the longest answer allowed, and twice PageLamp's count of the input
-  tokens. Most calls cost far less.
+  tokens. Most calls cost far less. This assumes that a `custom` server counts a model's thinking
+  inside `max_tokens`: one that bills it on top can take a run past the ceiling.
 - PageLamp doesn't record the tokens of a call that broke off or whose answer it threw away, though it
   may be billed. Each one counts at the most it can cost. Only a request that the provider refused
-  counts as free.
+  with an HTTP error counts as free, not an answer that began and then failed for the same reason.
 - The ceiling covers everything in the output folder, so going on with `--resume` counts what was
   already spent.
 - A reading that you interrupt isn't recorded, but the provider may bill it.
 - A model without a price in PageLamp's table needs `--price <id>=<input>/<output>`, in US dollars per
-  million tokens, from the provider's price page.
+  million tokens, from the provider's price page. For a model in the table the option is refused:
+  PageLamp counts with its own price. If that is too low by now, give a lower `--max-usd`.
 
 ## When to run it
 
@@ -148,5 +160,6 @@ folder would hold). Copy a similar one. Invent everything: no real course, schoo
 date needs the exact words it comes from, and everything the outline doesn't say goes under
 `not_stated`. Where a schedule gives its weeks' dates, say which week the first class is in
 (`first_week`) and whether a break has a number (`numbered`); elsewhere PageLamp counts the weeks by
-itself, and they aren't scored. `cargo test -p pagelamp-eval` checks that the words are really in the
-text PageLamp reads, and that a perfect answer would be right.
+itself, and they aren't scored (but for `year-prose`, which keeps a known limit tested). `cargo test
+-p pagelamp-eval` checks that the words are really in the text PageLamp reads, and that a perfect
+answer would be right.

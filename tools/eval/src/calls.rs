@@ -6,7 +6,8 @@
 //! of calls that ended in a usable answer only. Every other call that a provider may bill counts
 //! here at the most it can cost:
 //!
-//! - a try that failed, unless the provider refused the request (`may_be_billed`);
+//! - a try that failed, unless the provider refused the request with an HTTP status: the same
+//!   error inside an answer that had begun isn't free (`may_be_billed`);
 //! - an answer PageLamp threw away: one in the wrong format, or one whose repair failed.
 //!
 //! Room for a call and a repair is kept before a reading starts. A failed try takes some of it;
@@ -102,11 +103,12 @@ impl Meter {
         self.state().repairing = true;
     }
 
-    /// A try failed for the reason `kind` (PageLamp's code).
-    pub fn failed(&self, kind: &str) {
+    /// A try failed for the reason `kind` (PageLamp's code). `status`: the provider answered the
+    /// request itself with an HTTP error.
+    pub fn failed(&self, kind: &str, status: bool) {
         let mut state = self.state();
         state.last_failure = Some(kind.to_string());
-        if !may_be_billed(kind) {
+        if status && !may_be_billed(kind) {
             return;
         }
         let answered = if state.repairing { self.costs.first } else { 0 };
@@ -179,8 +181,8 @@ impl Meter {
     }
 }
 
-/// Whether a call that failed for the reason `kind` may still be on the bill. Refused requests
-/// aren't; anything that may have broken off might be.
+/// Whether a request that was refused for the reason `kind` may still be on the bill. (A call
+/// that broke off may be, whatever the reason: `Meter::failed`.)
 pub fn may_be_billed(kind: &str) -> bool {
     !matches!(
         kind,
@@ -241,7 +243,7 @@ impl Subscriber for DriverLog {
         if let (Some(kind), true) = (&line.kind, line.counts_tries)
             && let Some(meter) = &*watched()
         {
-            meter.failed(kind);
+            meter.failed(kind, line.status);
         }
     }
 
@@ -259,6 +261,8 @@ impl Subscriber for DriverLog {
 struct FailedTry {
     kind: Option<String>,
     counts_tries: bool,
+    /// It has an HTTP status: the request was refused, and no answer had begun.
+    status: bool,
 }
 
 impl Visit for FailedTry {
@@ -272,7 +276,12 @@ impl Visit for FailedTry {
         self.counts_tries |= field.name() == "tries";
     }
 
-    fn record_debug(&mut self, _: &Field, _: &dyn std::fmt::Debug) {}
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        // The driver logs an `Option` here.
+        if field.name() == "status" {
+            self.status = format!("{value:?}") != "None";
+        }
+    }
 }
 
 #[cfg(test)]
@@ -309,10 +318,10 @@ mod tests {
     #[test]
     fn every_try_that_broke_off_counts() {
         let meter = meter(100);
-        meter.failed("network");
-        meter.failed("overloaded");
+        meter.failed("network", false);
+        meter.failed("overloaded", true);
         assert_eq!(meter.charge(Some(4), LastCall::Answered), charge(24, 2));
-        meter.failed("timeout");
+        meter.failed("timeout", false);
         assert_eq!(meter.charge(None, LastCall::Failed), charge(30, 3));
     }
 
@@ -320,17 +329,31 @@ mod tests {
     #[test]
     fn a_refusal_is_free_but_not_what_came_before_it() {
         let refused = meter(100);
-        refused.failed("rate_limited");
+        refused.failed("rate_limited", true);
         assert_eq!(refused.charge(None, LastCall::Failed), charge(0, 0));
         let after_a_break = meter(100);
-        after_a_break.failed("network");
-        after_a_break.failed("rate_limited");
+        after_a_break.failed("network", false);
+        after_a_break.failed("rate_limited", true);
         assert_eq!(after_a_break.charge(None, LastCall::Failed), charge(10, 1));
         // The first answer came and was billed; its repair was refused.
         let repair = meter(100);
         repair.repairing();
-        repair.failed("rate_limited");
+        repair.failed("rate_limited", true);
         assert_eq!(repair.charge(None, LastCall::Failed), charge(10, 1));
+    }
+
+    /// The same reasons come up inside an answer that had begun: the prompt was read.
+    #[test]
+    fn a_refusal_without_a_status_isn_t_free() {
+        for kind in ["rate_limited", "invalid_request"] {
+            let meter = meter(100);
+            meter.failed(kind, false);
+            assert_eq!(
+                meter.charge(None, LastCall::Failed),
+                charge(10, 1),
+                "{kind}"
+            );
+        }
     }
 
     #[test]
@@ -343,7 +366,7 @@ mod tests {
         // A repair that worked: both calls are in the recorded tokens.
         assert_eq!(twice.charge(Some(7), LastCall::Answered), charge(7, 0));
         // A repair that broke off once before it worked.
-        twice.failed("network");
+        twice.failed("network", false);
         assert_eq!(twice.charge(Some(7), LastCall::Answered), charge(22, 1));
     }
 
@@ -352,9 +375,9 @@ mod tests {
         // The failed try, the next one and its repair: 10 + 10 + 15.
         for (room, stops) in [(35, false), (34, true)] {
             let meter = meter(room);
-            meter.failed("rate_limited");
+            meter.failed("rate_limited", true);
             assert!(!meter.stopped(), "a refusal takes no room");
-            meter.failed("network");
+            meter.failed("network", false);
             assert_eq!(meter.stopped(), stops, "{room}");
             // What was spent fits whatever comes back.
             assert!(meter.charge(None, LastCall::Failed).micro_usd <= room);
@@ -363,7 +386,7 @@ mod tests {
         for (room, stops) in [(40, false), (39, true)] {
             let meter = meter(room);
             meter.repairing();
-            meter.failed("timeout");
+            meter.failed("timeout", false);
             assert_eq!(meter.stopped(), stops, "{room}");
         }
     }
