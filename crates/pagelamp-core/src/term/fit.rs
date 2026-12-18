@@ -22,17 +22,18 @@
 //! Breaks aren't known here. Where the fit is compared with a term that has some,
 //! `week_one_in_term` counts the weeks the way that term does.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::LazyLock;
 
 use chrono::{Datelike, NaiveDate, Timelike, Weekday};
 use regex::Regex;
 
-use super::phase::{teaching_week_on, unnumbered_break};
+use super::phase::{materials_week_on, teaching_week_on, unnumbered_break};
 use super::resolve::MAX_YEAR_TERM_DAYS;
 use super::{DateSpan, TermResolution};
 use crate::dates::{Tz, add_days, course_datetime, days_between, monday_of, week_one_monday};
 use crate::model::{Confidence, Material, Module};
+use crate::timeline::parse_week_hint;
 
 /// More distinct weeks than this on one posting day means a bulk upload.
 pub(crate) const MAX_WEEKS_PER_DAY: usize = 4;
@@ -203,47 +204,85 @@ pub(crate) fn week_one_in_term(
     }
 }
 
-/// A week some material or module names, and the day it was posted (`None`: it has no date).
-/// Bulk uploads count here: they don't tell the week, but that the week exists.
+/// A week some material or module names, the day it was posted (`None`: it has no date) and the
+/// day that counts for (`posting_day`). Bulk uploads count here: they don't tell the week, but
+/// that the week exists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Named {
+    pub date: Option<NaiveDate>,
     pub day: Option<NaiveDate>,
     pub week: u32,
 }
 
 /// "Week 8: Reading Week" names a week without classes.
 static NO_CLASSES: LazyLock<Regex> = LazyLock::new(|| {
-    // ("Reading Week 3" is the reading of week 3.)
+    // ("Reading Week 3" is the reading of week 3, "Reading Week 26-30 October" the break.)
     Regex::new(
-        r"(?i)\b(reading|study)\s+week\s*($|[^\s\d])|\b(reading|study|fall|winter|spring|mid-?term)\s+break\b|\bno\s+class|阅读周|停课|放假",
+        r"(?ix)
+        \b(reading|study)\s+week\b\s*
+          ( $ | [^\s\d]
+          | \d{1,2}(st|nd|rd|th)?(\s*[-–—]\s*\d{1,2}(st|nd|rd|th)?)?\s*
+            (of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)
+          | (1[4-9]|2\d|3[01])\s*[-–—]\s*\d{1,2}\b )
+        | \b(reading|study|fall|winter|spring|mid-?term)\s+break\b
+        | \bno\s+(class|lecture)
+        | 阅读周 | 停课 | 放假",
     )
     .expect("valid regex")
 });
 
 /// Every week a material posted by `today`, or a module (locked ones too), names as a week with
-/// classes.
+/// classes. A file without a week in its own name has its module's or folder's, which then says
+/// whether that week has classes.
 pub(crate) fn named_weeks(
     modules: &[Module],
     materials: &[Material],
     tz: Option<Tz>,
     today: NaiveDate,
 ) -> Vec<Named> {
+    let module_names: HashMap<&str, &str> = modules
+        .iter()
+        .map(|m| (m.id.as_str(), m.name.as_str()))
+        .collect();
+    let without_classes = |m: &Material| {
+        if NO_CLASSES.is_match(&m.title) {
+            return true;
+        }
+        if parse_week_hint(&m.title).is_some() {
+            return false;
+        }
+        // The nearest folder that names a week (a folder source), else the module.
+        let folder = m.local_path.as_deref().and_then(|path| {
+            let folders = path.rsplit(['/', '\\']).skip(1);
+            folders.into_iter().find(|f| parse_week_hint(f).is_some())
+        });
+        let module = || {
+            let id = m.module_id.as_deref()?;
+            module_names.get(id).copied()
+        };
+        folder
+            .or_else(module)
+            .is_some_and(|name| NO_CLASSES.is_match(name))
+    };
     let materials = materials
         .iter()
+        .filter(|m| m.week_hint.is_some() && !without_classes(m))
         .filter(|m| {
             m.published_at
                 .is_none_or(|at| course_datetime(at, tz).date() <= today)
         })
-        .map(|m| (m.title.as_str(), m.week_hint, m.published_at));
+        .map(|m| (m.week_hint, m.published_at));
     let modules = modules
         .iter()
-        .map(|m| (m.name.as_str(), m.week_hint, m.unlock_at));
+        .filter(|m| !NO_CLASSES.is_match(&m.name))
+        .map(|m| (m.week_hint, m.unlock_at));
     materials
         .chain(modules)
-        .filter(|(title, ..)| !NO_CLASSES.is_match(title))
-        .filter_map(|(_, week, at)| {
+        .filter_map(|(week, at)| {
+            let local = at.map(|at| course_datetime(at, tz));
             Some(Named {
-                day: at.map(|at| posting_day(course_datetime(at, tz))),
+                date: local.map(|local| local.date()),
+                day: local.map(posting_day),
                 week: week?,
             })
         })
@@ -257,8 +296,8 @@ pub(crate) struct Numbering {
     pub break_numbered: bool,
     /// The second half starts at this number, and not with the one after the first half's last.
     pub second_half_from: Option<u32>,
-    /// After the latest break, or in the second half, too few materials agree with the count:
-    /// the week shown is never High.
+    /// After the latest break, or in the second half, the materials don't settle the count: too
+    /// few agree with it, or some agree on another one. The week shown is never High.
     pub open: bool,
     /// From this day on the posts say how the professor numbers, not when week 1 was.
     pub open_from: Option<NaiveDate>,
@@ -271,26 +310,50 @@ struct Stretch {
     from: NaiveDate,
     /// The second half of a full-year course starts here.
     second_half: bool,
-    /// The unnumbered breaks right before it, by their index, and the weeks they take.
+    /// The unnumbered breaks right before it, by their index, and the Mondays of their weeks.
     breaks: Vec<usize>,
-    break_weeks: i64,
+    break_weeks: Vec<NaiveDate>,
     /// The number `term` gives its first week.
     number: i64,
-    /// The posts that name a new week, by day, and named week minus counted week of each.
-    posts: Vec<Observation>,
-    offsets: Vec<i64>,
 }
 
-impl Stretch {
-    /// How many posts stand `offset` weeks from the count.
-    fn fitting(&self, offset: i64) -> usize {
-        self.offsets
-            .iter()
-            .filter(|other| **other == offset)
-            .count()
+/// The second half of a full-year course.
+#[derive(Clone, Copy, Debug)]
+struct SecondHalf {
+    /// Its place in the term's segments: the first when the course's own dates start in it.
+    index: usize,
+    monday: NaiveDate,
+    /// What is posted from this day on is for it. (The two weeks after the first half's last
+    /// class still bring the first half's last slides.)
+    posts_from: NaiveDate,
+    /// The number `term` gives its first week.
+    count: i64,
+    /// The number that week has when the first half's go on, as the school counts them.
+    goes_on: i64,
+}
+
+impl SecondHalf {
+    fn of(term: &TermResolution, joined: Option<u32>) -> Option<SecondHalf> {
+        let index = usize::from(joined.is_none());
+        let half = term.teaching.get(index)?;
+        let monday = week_one_monday(half.first_class);
+        let fall_over = term.teaching[0].last_class.filter(|_| index == 1);
+        Some(SecondHalf {
+            index,
+            monday,
+            posts_from: fall_over
+                .map_or(add_days(monday, -FALL_SLIDES_DAYS), |last| {
+                    add_days(last, FALL_SLIDES_DAYS + 1)
+                })
+                .min(monday),
+            count: i64::from(half.first_week_number),
+            goes_on: i64::from(joined.unwrap_or(half.first_week_number)),
+        })
     }
 }
 
+/// How long after the first half's last class its slides may still come.
+const FALL_SLIDES_DAYS: i64 = 14;
 /// A post this many weeks ahead of the count is a preview ("Week 12 presentations: sign up"),
 /// and says nothing about where the course is.
 const PREVIEW_WEEKS: i64 = 3;
@@ -298,38 +361,85 @@ const PREVIEW_WEEKS: i64 = 3;
 const AGREEING: usize = 2;
 const AGREEING_MOVED: usize = 3;
 
+/// The posts from `from` to `until` that name a week no earlier one had reached (`reached`, kept
+/// up to date), each with its offset: the week it names, minus the week the term counts for its
+/// day. Solutions, corrected handouts and files uploaded again name an older week. Previews are
+/// left out, `shift` being the professor's numbers minus the count.
+fn new_weeks(
+    counted: &[(Observation, i64)],
+    from: NaiveDate,
+    until: Option<NaiveDate>,
+    shift: i64,
+    reached: &mut Option<u32>,
+) -> Vec<(Observation, i64)> {
+    let mut posts = Vec::new();
+    for (o, week) in counted {
+        let offset = i64::from(o.week) - week;
+        if o.day < from
+            || until.is_some_and(|until| o.day >= until)
+            || offset - shift > PREVIEW_WEEKS
+            || reached.is_some_and(|reached| o.week <= reached)
+        {
+            continue;
+        }
+        *reached = Some(o.week);
+        posts.push((*o, offset));
+    }
+    posts
+}
+
+fn offsets_of(posts: &[(Observation, i64)]) -> Vec<i64> {
+    posts.iter().map(|(_, offset)| *offset).collect()
+}
+
+/// How many posts stand `at` weeks from the count.
+fn fitting(offsets: &[i64], at: i64) -> usize {
+    offsets.iter().filter(|offset| **offset == at).count()
+}
+
+/// Whether the posts settle the count `at` weeks from the term's: enough agree with it, twice as
+/// many as on any other one, and the latest two aren't both elsewhere.
+fn settled(offsets: &[i64], at: i64, needed: usize) -> bool {
+    let agreeing = fitting(offsets, at);
+    let others = offsets
+        .iter()
+        .filter(|offset| **offset != at)
+        .map(|offset| fitting(offsets, *offset))
+        .max()
+        .unwrap_or(0);
+    let left = offsets.len() >= 2 && offsets.iter().rev().take(2).all(|offset| *offset != at);
+    agreeing >= needed && agreeing >= 2 * others && !left
+}
+
 /// Count the weeks of `term` the way the professor does (design §6.7 rule 4). That the school's
 /// breaks have no number, and that the second half goes on after the first, is only our guess:
 ///
 /// - After a break: two posts that agree it counted give it its number, unless some material
-///   names that number ("Week 8" slides say the reading week wasn't week 8).
+///   names that number ("Week 8" slides say the reading week wasn't week 8; not those posted in
+///   the break for the break's own week).
 /// - In the second half the numbers go on from our count, go on from the professor's last one,
-///   or start at 1: the first post that fits one of the other two moves the count there. Any
-///   other start takes two posts that agree.
+///   or start at 1 (`second_half_start`).
 /// - How the posts stood to the count before ("a week early") is no difference.
 /// - Two posts that agree with the count make it sure; three, where they moved it. Until then,
-///   and where the materials name no weeks, the week is never High.
+///   where the posts disagree or can be read two ways, and where the materials name no weeks,
+///   the week is never High.
+///
+/// `joined`: the course's own dates start in the second half of a full-year course, and this is
+/// the number the school's count gives that week.
 pub(crate) fn follow_numbering(
     term: &mut TermResolution,
     observations: &[Observation],
     named: &[Named],
+    joined: Option<u32>,
     today: NaiveDate,
 ) -> Numbering {
-    let half = term
-        .teaching
-        .get(1)
-        .map(|half| (week_one_monday(half.first_class), half.first_week_number));
-    let (stretches, last_number) = stretches(term, observations, today);
-    let names_week = |week: i64, second_half: bool| {
-        named.iter().any(|named| {
-            i64::from(named.week) == week
-                && match (half, named.day) {
-                    (None, _) => true,
-                    (Some((monday, _)), Some(day)) => (day >= monday) == second_half,
-                    (Some(_), None) => !second_half,
-                }
-        })
-    };
+    let half = SecondHalf::of(term, joined);
+    // As the term counts before anything moves.
+    let counted: Vec<(Observation, i64)> = observations
+        .iter()
+        .filter_map(|o| Some((*o, i64::from(teaching_week_on(term, o.day)?))))
+        .collect();
+    let stretches = stretches(term, joined.is_some(), today);
     let mut result = Numbering::default();
     // The professor's numbers minus our count: where the posts are now, and what of it the
     // second half's first number takes.
@@ -339,127 +449,309 @@ pub(crate) fn follow_numbering(
     let mut in_second_half = false;
     // How the posts usually stand to the professor's own numbers (1: a week early).
     let mut habit: Option<i64> = None;
-    let mut posts = 0;
-    for stretch in &stretches {
-        posts += stretch.offsets.len();
-        if !stretch.second_half && stretch.breaks.is_empty() {
-            habit = usual(&stretch.offsets);
-            continue;
-        }
-        let usually = habit.unwrap_or(0);
-        let mut needed = AGREEING;
-        let mut doubtful = false;
-        if stretch.second_half
-            && let Some((_, count)) = half
-        {
+    let mut reached: Option<u32> = None;
+    let mut earlier_posts = 0;
+    for (index, stretch) in stretches.iter().enumerate() {
+        let until = stretches.get(index + 1).map(|next| next.from);
+        let (offsets, at, needed, doubtful);
+        if let Some(half) = half.as_ref().filter(|_| stretch.second_half) {
             in_second_half = true;
-            let count = i64::from(count);
-            let goes_on = count + moved;
-            // The professor's own next number, when ours is another.
-            let own = last_number
-                .or_else(|| {
-                    named
-                        .iter()
-                        .filter(|n| n.day.is_some_and(|day| day < stretch.from))
-                        .map(|n| n.week)
-                        .filter(|week| i64::from(*week) < goes_on)
-                        .max()
-                })
-                .map(|last| i64::from(last) + 1);
-            let fitting = |first: i64| stretch.fitting(first - count + usually);
-            // Most posts count from 1 (a week early or late is near enough). One alone may be a
-            // fall file uploaded again in January: then the fall has lost it.
-            let from_one: Vec<&Observation> = stretch
-                .posts
-                .iter()
-                .zip(&stretch.offsets)
-                .filter(|(_, offset)| (*offset - usually - (1 - count)).abs() <= 1)
-                .map(|(post, _)| post)
-                .collect();
-            let restarts = 2 * from_one.len() > stretch.posts.len()
-                && (from_one.len() >= AGREEING
-                    || own.is_none()
-                    || names_week(i64::from(from_one[0].week), false));
-            // Any other start two posts agree on, unless it is one of those off by a post a week
-            // early or late: near 1, a number the fall had, or the count's where its week exists.
-            let other = usual(&stretch.offsets)
-                .map(|offset| offset - usually + count)
-                .filter(|first| {
-                    *first > 2
-                        && own.is_none_or(|own| *first > own)
-                        && !(*first == goes_on + 1 && names_week(goes_on, true))
-                });
-            let mut first = goes_on;
-            for other in [own, other].into_iter().flatten() {
-                if fitting(other) > fitting(first) {
-                    first = other;
-                }
-            }
-            if restarts {
-                first = 1;
-            }
-            if first != goes_on {
-                needed = AGREEING_MOVED;
-            }
-            // Without a look at how the posts stood before, a start one lower fits as well, a
-            // week early.
-            doubtful = habit.is_none() && own == Some(first - 1);
-            moved = first - count;
+            let start = second_half_start(half, term, until, &counted, named, moved, habit);
+            moved = start.first - half.count;
             half_moved = moved;
+            reached = start.reached;
+            at = moved + start.usually;
+            // The count as it was expected takes two posts; one they chose, three.
+            needed = if start.expected {
+                AGREEING
+            } else {
+                AGREEING_MOVED
+            };
+            doubtful = start.doubtful;
+            if fitting(&start.offsets, at) >= AGREEING {
+                habit = Some(start.usually);
+            }
+            offsets = start.offsets;
         } else {
+            let posts = new_weeks(&counted, stretch.from, until, moved, &mut reached);
+            offsets = offsets_of(&posts);
+            if stretch.breaks.is_empty() {
+                habit = usual(&offsets);
+                earlier_posts += offsets.len();
+                continue;
+            }
+            let usually = habit.unwrap_or(0);
             // The number the break would take, as the professor counts.
             let number = stretch.number + moved;
-            let exists = (number..number + stretch.break_weeks)
-                .any(|number| names_week(number, in_second_half));
-            let counted = stretch.fitting(usually + moved + stretch.break_weeks);
-            if !exists && counted >= AGREEING && counted > stretch.fitting(usually + moved) {
+            let weeks = i64::try_from(stretch.break_weeks.len()).unwrap_or_default();
+            // A "Week 8" file of the break itself says that the break is week 8, where the posts
+            // come in the week they name.
+            let of_the_break = |n: &Named| {
+                let place = n
+                    .day
+                    .map(monday_of)
+                    .and_then(|monday| stretch.break_weeks.iter().position(|week| *week == monday));
+                habit.is_some_and(|usually| {
+                    place.is_some_and(|place| {
+                        i64::from(n.week) - number - i64::try_from(place).unwrap_or_default()
+                            == usually
+                    })
+                })
+            };
+            let names = |of_the_break_too: bool| {
+                named.iter().any(|n| {
+                    (number..number + weeks).contains(&i64::from(n.week))
+                        && in_half(half.as_ref(), n, in_second_half)
+                        && (of_the_break_too || !of_the_break(n))
+                })
+            };
+            let exists = names(false);
+            let (plain, with_break) = (usually + moved, usually + moved + weeks);
+            let (agree, differ) = (fitting(&offsets, with_break), fitting(&offsets, plain));
+            // (On a tie the first two posts after the break decide: later ones may come late.)
+            let first_two =
+                offsets.len() >= 2 && offsets[..2].iter().all(|offset| *offset == with_break);
+            if !exists && agree >= AGREEING && (agree > differ || agree == differ && first_two) {
                 for index in &stretch.breaks {
                     term.breaks[*index].numbered = true;
                 }
                 result.break_numbered = true;
-                moved += stretch.break_weeks;
+                moved += weeks;
                 if !in_second_half {
-                    half_moved += stretch.break_weeks;
-                    first_half_moved += stretch.break_weeks;
+                    half_moved += weeks;
+                    first_half_moved += weeks;
                 }
                 needed = AGREEING_MOVED;
+                doubtful = names(true);
             } else {
+                needed = AGREEING;
                 // Posts that used to come a week early fit here too when they come on time and
                 // the break had a number.
                 doubtful = usually > 0 && !exists;
             }
+            at = usually + moved;
+            if fitting(&offsets, at) >= AGREEING {
+                habit = habit.or(Some(0));
+            }
         }
-        let agreeing = stretch.fitting(usually + moved);
-        result.open = doubtful || agreeing < needed;
-        result.open_from =
-            (agreeing < AGREEING && posts > stretch.offsets.len()).then_some(stretch.from);
-        if agreeing >= AGREEING {
-            habit = habit.or(Some(0));
+        let settled = settled(&offsets, at, needed);
+        result.open = doubtful || !settled;
+        if !settled && earlier_posts > 0 {
+            result.open_from = result.open_from.or(Some(stretch.from));
         }
+        earlier_posts += offsets.len();
     }
-    if half_moved != 0
-        && let Some(half) = term.teaching.get_mut(1)
-        && let Ok(number) = u32::try_from(i64::from(half.first_week_number) + half_moved)
+    if let Some(half) = half
+        && half_moved != 0
+        && let Ok(number) = u32::try_from(half.count + half_moved)
         && number >= 1
     {
-        half.first_week_number = number;
-        result.second_half_from = (half_moved != first_half_moved).then_some(number);
+        term.teaching[half.index].first_week_number = number;
+        if half.index == 0 {
+            // Week 1 was before the course's own dates.
+            term.week_one_monday = None;
+        }
+    }
+    if let Some(half) = half
+        && in_second_half
+        && half_moved != first_half_moved
+    {
+        result.second_half_from = u32::try_from(half.count + half_moved).ok();
     }
     result
 }
 
-/// The stretches of `term` up to `today`, with the posts of each, and the last number posted in
-/// the first half.
-fn stretches(
+/// Whether a name belongs to the second half of a full-year course, or to its first (an undated
+/// one counts there); any name, where the course has no halves.
+fn in_half(half: Option<&SecondHalf>, named: &Named, second_half: bool) -> bool {
+    match (half.filter(|half| half.index == 1), named.day) {
+        (None, _) => true,
+        (Some(half), Some(day)) => (day >= half.posts_from) == second_half,
+        (Some(_), None) => !second_half,
+    }
+}
+
+/// How the professor numbers the second half (`second_half_start`).
+struct HalfStart {
+    /// The number of its first week.
+    first: i64,
+    /// How the posts stand to the professor's numbers there.
+    usually: i64,
+    /// `first` is what the term counted on.
+    expected: bool,
+    /// The posts fit another start as well.
+    doubtful: bool,
+    /// The posts' offsets from the term's count.
+    offsets: Vec<i64>,
+    reached: Option<u32>,
+}
+
+/// The number the second half starts at. The first post that goes on from our count or from the
+/// professor's own last number, or that starts at 1 again, decides; any other start takes two
+/// posts that agree.
+///
+/// The posts are read as they stood before (`habit`), or on time. Where two starts fit the same
+/// posts that way, the professor's own next number wins if some January material names it, else
+/// our count; the week stays unsure then.
+fn second_half_start(
+    half: &SecondHalf,
     term: &TermResolution,
-    observations: &[Observation],
-    today: NaiveDate,
-) -> (Vec<Stretch>, Option<u32>) {
+    until: Option<NaiveDate>,
+    counted: &[(Observation, i64)],
+    named: &[Named],
+    moved: i64,
+    habit: Option<i64>,
+) -> HalfStart {
+    let goes_on = half.goes_on + moved;
+    let expected = if half.index == 0 { half.count } else { goes_on };
+    let names = |week: i64, second_half: bool| {
+        named.iter().any(|n| {
+            i64::from(n.week) == week
+                && match n.day {
+                    Some(day) => (day >= half.posts_from) == second_half,
+                    None => !second_half,
+                }
+        })
+    };
+    // The professor's own next number: after the last one posted in the first half.
+    let fall = half.posts_from;
+    let last_posted = {
+        let mut reached = None;
+        new_weeks(counted, NaiveDate::MIN, Some(half.monday), 0, &mut reached);
+        // (With the slides of its last week that came right after the last class.)
+        let last_class = term.teaching[0].last_class.filter(|_| half.index == 1);
+        let last_week = last_class.and_then(|last| teaching_week_on(term, last));
+        let late = named
+            .iter()
+            .filter(|n| {
+                n.day
+                    .is_some_and(|day| day < fall && last_class.is_some_and(|last| day > last))
+            })
+            .map(|n| n.week)
+            .filter(|week| last_week.is_some_and(|last| *week <= last + 1))
+            .max();
+        reached.max(late.filter(|_| reached.is_some()))
+    };
+    let own = last_posted
+        .or_else(|| {
+            named
+                .iter()
+                .filter(|n| n.day.is_some_and(|day| day < fall))
+                .map(|n| n.week)
+                .filter(|week| i64::from(*week) < goes_on)
+                .max()
+        })
+        .map(|last| i64::from(last) + 1);
+    let steady = habit.unwrap_or(0);
+
+    // The numbers go on: posts for weeks the first half hadn't reached.
+    let mut reached = own.and_then(|own| u32::try_from(own - 1).ok());
+    let posts = new_weeks(
+        counted,
+        half.monday,
+        until,
+        goes_on - half.count,
+        &mut reached,
+    );
+    let offsets = offsets_of(&posts);
+    let at = |(first, usually): (i64, i64)| first - half.count + usually;
+    let mut readings = vec![(goes_on, steady), (goes_on, 0)];
+    readings.extend(own.into_iter().flat_map(|own| [(own, steady), (own, 0)]));
+    // (The earlier one where as many posts fit.)
+    let mut best = readings[0];
+    for reading in &readings {
+        if fitting(&offsets, at(*reading)) > fitting(&offsets, at(best)) {
+            best = *reading;
+        }
+    }
+    let twin = readings
+        .iter()
+        .copied()
+        .find(|reading| reading.0 != best.0 && at(*reading) == at(best))
+        .filter(|_| fitting(&offsets, at(best)) > 0);
+    let own_named = own.is_some_and(|own| names(own, true));
+    if let Some(twin) = twin
+        && own_named
+        && Some(best.0) != own
+    {
+        best = twin;
+    }
+    let mut doubtful = twin.is_some();
+    // Any other start two posts agree on, unless it is one of those off by a post a week early
+    // or late: near 1, a number the first half had, or the count's where its week exists.
+    if let Some(offset) = usual(&offsets)
+        && fitting(&offsets, offset) > fitting(&offsets, at(best))
+    {
+        let first = offset - steady + half.count;
+        if first > 2
+            && own.is_none_or(|own| first > own)
+            && !(first == goes_on + 1 && names(goes_on, true))
+        {
+            best = (first, steady);
+            doubtful = false;
+        }
+    }
+    let going_on = fitting(&offsets, at(best));
+
+    // They start at 1 again: more posts count from there (a week early or late is near enough).
+    // One alone may be a fall file uploaded again in January: then the fall has lost it.
+    let mut reached_again = None;
+    let again = new_weeks(
+        counted,
+        half.monday,
+        until,
+        1 - half.count,
+        &mut reached_again,
+    );
+    let from_one: Vec<u32> = again
+        .iter()
+        .filter(|(_, offset)| (offset - steady - (1 - half.count)).abs() <= 1)
+        .map(|(post, _)| post.week)
+        .collect();
+    let alone = || own.is_none() || names(1, true) && names(i64::from(from_one[0]), false);
+    if from_one.len() > going_on && (from_one.len() >= AGREEING || alone()) {
+        let offsets = offsets_of(&again);
+        let usually = if fitting(&offsets, at((1, 0))) > fitting(&offsets, at((1, steady))) {
+            0
+        } else {
+            steady
+        };
+        return HalfStart {
+            first: 1,
+            usually,
+            expected: expected == 1,
+            doubtful: false,
+            offsets,
+            reached: reached_again,
+        };
+    }
+    let (first, usually) = if going_on == 0 {
+        (expected, steady)
+    } else {
+        best
+    };
+    // Without a look at how the posts stood before, a start one lower fits as well, a week
+    // early; and so it does when January has material for the week before.
+    if own == Some(first - 1) && (habit.is_none() || own_named) {
+        doubtful = true;
+    }
+    HalfStart {
+        first,
+        usually,
+        expected: first == expected,
+        doubtful,
+        offsets,
+        reached,
+    }
+}
+
+/// The stretches of `term` up to `today`. `joined`: its first segment is the second half.
+fn stretches(term: &TermResolution, joined: bool, today: NaiveDate) -> Vec<Stretch> {
     let mut stretches: Vec<Stretch> = Vec::new();
     for (index, segment) in term.teaching.iter().enumerate() {
         let last = segment.last_class.map_or(today, |last| last.min(today));
         let mut next = Some(Stretch {
-            second_half: index > 0,
+            second_half: index > 0 || joined,
             ..Stretch::default()
         });
         let mut monday = week_one_monday(segment.first_class);
@@ -467,7 +759,7 @@ fn stretches(
             match unnumbered_break(term, monday) {
                 Some(found) => {
                     let next = next.get_or_insert_with(Stretch::default);
-                    next.break_weeks += 1;
+                    next.break_weeks.push(monday);
                     if !next.breaks.contains(&found) {
                         next.breaks.push(found);
                     }
@@ -485,58 +777,48 @@ fn stretches(
             monday = add_days(monday, 7);
         }
     }
-    // Only a post that names a week no earlier one had reached says where the course is:
-    // solutions, corrected handouts and files uploaded again name an older one. The second half
-    // starts over (January's "Week 1").
-    let second_half = term
-        .teaching
-        .get(1)
-        .map(|half| week_one_monday(half.first_class));
-    let mut reached = [None, None];
-    for o in observations {
-        let half = usize::from(second_half.is_some_and(|monday| o.day >= monday));
-        let Some(week) = teaching_week_on(term, o.day) else {
-            continue;
-        };
-        let offset = i64::from(o.week) - i64::from(week);
-        if offset > PREVIEW_WEEKS || reached[half].is_some_and(|reached| o.week <= reached) {
-            continue;
-        }
-        reached[half] = Some(o.week);
-        if let Some(stretch) = stretches.iter_mut().rev().find(|s| s.from <= o.day) {
-            stretch.posts.push(*o);
-            stretch.offsets.push(offset);
-        }
-    }
-    (stretches, reached[0])
+    stretches
 }
 
 /// How the posts usually stand to the count: the most frequent offset, at least two posts (the
 /// smaller one when two are as frequent).
 fn usual(offsets: &[i64]) -> Option<i64> {
-    let count = |offset: i64| offsets.iter().filter(|other| **other == offset).count();
     offsets
         .iter()
         .copied()
-        .filter(|offset| count(*offset) >= 2)
-        .max_by_key(|offset| (count(*offset), std::cmp::Reverse(offset.abs())))
+        .filter(|offset| fitting(offsets, *offset) >= 2)
+        .max_by_key(|offset| (fitting(offsets, *offset), std::cmp::Reverse(offset.abs())))
 }
 
-/// The latest day a new week was posted on after the last class of `term`, when at least two
-/// were: the course seems to run longer than these dates say.
+/// The latest day the first material of a new week was posted on after the last class of `term`,
+/// when there were at least two such weeks: the course seems to run longer than these dates say.
+/// New is a week later than every one named before (in this half of a full-year course: January
+/// may count from 1 again), or than the last one counted where none was.
 pub(crate) fn numbered_after(
-    observations: &[Observation],
+    named: &[Named],
     term: &TermResolution,
+    today: NaiveDate,
 ) -> Option<NaiveDate> {
     let last = term.teaching.last()?.last_class?;
-    let mut seen = BTreeSet::new();
-    let mut after = Vec::new();
-    for o in observations {
-        if seen.insert(o.week) && o.day > last {
-            after.push(o.day);
-        }
+    let half = SecondHalf::of(term, None);
+    let dated = || {
+        named
+            .iter()
+            .filter_map(|n| Some((n.date?, n.week)))
+            .filter(|(date, _)| *date <= today && half.is_none_or(|half| *date >= half.posts_from))
+    };
+    let before = dated()
+        .filter(|(date, _)| *date <= last)
+        .map(|(_, week)| week)
+        .max()
+        .or_else(|| materials_week_on(term, last))?;
+    let mut new: BTreeMap<u32, NaiveDate> = BTreeMap::new();
+    for (date, week) in dated().filter(|(date, week)| *date > last && *week > before) {
+        new.entry(week)
+            .and_modify(|first| *first = date.min(*first))
+            .or_insert(date);
     }
-    after.last().copied().filter(|_| after.len() >= 2)
+    new.values().max().copied().filter(|_| new.len() >= 2)
 }
 
 /// Step 5: per week, the earliest observation of its latest cluster.

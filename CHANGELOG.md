@@ -62,8 +62,11 @@ On the main branch for the next pre-release; in no release yet.
   during the exams or in the 21 days after them, unless Canvas says it is over. After the exams
   it is *Finishing* and says at least until when.
 - The status text of a *Finishing* course no longer says that exams or other events are still to
-  come. After its last date, a course that is *Finishing*, or that you keep as current, is called
-  that and not *Ended*.
+  come, and it keeps the day classes ended as its start. After its last date, a course that is
+  *Finishing*, or that you keep as current, is called that and not *Ended*. Where no exam dates are
+  used, the *Timeline* tab says that the end of the exam period is an estimate.
+- *Dates used* on the *Timeline* tab marks the dates that come from the university's calendar when
+  the others come from Canvas, a folder or you.
 - A file without a week number that was posted in a reading week is listed with the week before it.
 - A Word or PowerPoint file whose contents are larger than it says is refused as damaged. Small
   ones were still read before.

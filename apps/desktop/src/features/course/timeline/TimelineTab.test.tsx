@@ -22,6 +22,7 @@ const FITTED = "canvas:canvas.demo.test/course/332"; // week from the professor'
 const UNLABELLED = "canvas:canvas.demo.test/course/240"; // wide Canvas term, no week numbers
 const LEGACY = "canvas:canvas.demo.test/course/205"; // a v0.1 start date to check
 const ENDED = "canvas:canvas.demo.test/course/PHS150";
+const EXAMS = "canvas:canvas.demo.test/course/PHS140"; // classes over, no exam dates
 
 async function openTimeline(courseId: string, scenario?: "uoft-fall" | "phases") {
   const result = await openCourse(courseId, { query: "tab=timeline", scenario });
@@ -97,6 +98,18 @@ describe("Timeline tab — where this course is", () => {
     expect(start).toHaveValue(overview.timeline.term.week_one_monday);
     expect(start).not.toHaveValue(overview.course.term_start);
     expect(screen.getByText("Filled in with the dates PageLamp is using now.")).toBeInTheDocument();
+  });
+
+  it("doesn't ask for dates when only the exam dates are missing", async () => {
+    const { panel } = await openTimeline(EXAMS, "phases");
+    const card = within(panel).getByRole("region", { name: "Where this course is" });
+    expect(within(card).getByText("Exams (after week 12)")).toBeInTheDocument();
+    expect(
+      within(card).getByText(
+        "No exam dates are used here, so the end of the exam period is only an estimate.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(card).queryByText(/Setting the course dates below/)).toBeNull();
   });
 });
 

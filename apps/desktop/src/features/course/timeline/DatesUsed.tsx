@@ -1,6 +1,6 @@
 import { type ReactNode, useId } from "react";
 import { useTranslation } from "react-i18next";
-import type { TermResolution } from "@/api/types";
+import type { EvidenceCode, EvidenceItem, TermResolution } from "@/api/types";
 import { formatIsoDate } from "@/lib/format";
 import { translateWithText } from "./evidence";
 
@@ -44,13 +44,38 @@ export function useProvenance(term: TermResolution): string | null {
   }
 }
 
-/** "Dates used": the dates the resolver counts weeks from, and where they came from. */
-export function DatesUsed({ term }: { term: TermResolution }) {
+/**
+ * "Dates used": the dates the resolver counts weeks from, and where they came from. A source
+ * that gives only some of them (Canvas rarely names a break) is completed from the university's
+ * calendar, as the evidence says: those rows name it.
+ */
+export function DatesUsed({ term, evidence }: { term: TermResolution; evidence: EvidenceItem[] }) {
   const { t, i18n } = useTranslation("calendar");
   const headingId = useId();
   const span = useSpanText();
   const provenance = useProvenance(term);
   const [first, second] = term.teaching;
+  const said = (code: EvidenceCode) => evidence.find((item) => item.code === code);
+  const schoolEnd = !!said("institution_calendar") && term.anchor !== "institution_calendar";
+  const schoolBreaks = schoolEnd || !!said("institution_breaks");
+  // The student's last day alone, next to another source's week 1: the course's, or only that
+  // of the first half of a full-year course.
+  const ownEnd = !!said("student_end_used");
+  const halfEnd = said("first_half_end")?.params.find((param) => param.key === "end")?.value;
+  const calendar = schoolBreaks ? t("where.fromCalendar") : null;
+  const endNote = ownEnd ? t("where.setByYou") : schoolEnd ? calendar : null;
+  const withNotes = (value: ReactNode, ...notes: (string | null)[]) => (
+    <>
+      {value}
+      {notes.map((note) =>
+        note ? (
+          <span key={note} className="block text-muted-foreground">
+            {note}
+          </span>
+        ) : null,
+      )}
+    </>
+  );
   const hasDates = term.anchor !== "none" || !!term.week_one_monday || term.teaching.length > 0;
 
   const rows: { label: string; value: ReactNode }[] = [];
@@ -74,16 +99,29 @@ export function DatesUsed({ term }: { term: TermResolution }) {
   if (first) {
     rows.push({ label: t("where.firstClass"), value: <DateText date={first.first_class} /> });
     if (first.last_class) {
-      rows.push({ label: t("where.lastClass"), value: <DateText date={first.last_class} /> });
+      const half = halfEnd === first.last_class ? t("where.setByYou") : calendar;
+      rows.push({
+        label: t("where.lastClass"),
+        value: withNotes(<DateText date={first.last_class} />, second ? half : endNote),
+      });
     }
   }
   if (second) {
-    rows.push({ label: t("where.secondPart"), value: span(second.first_class, second.last_class) });
+    const whole = schoolEnd || !!halfEnd;
+    const start = whole || !schoolBreaks ? calendar : t("where.startFromCalendar");
+    rows.push({
+      label: t("where.secondPart"),
+      value: withNotes(
+        span(second.first_class, second.last_class),
+        start,
+        ownEnd ? t("where.endSetByYou") : null,
+      ),
+    });
   }
   if (term.breaks.length > 0) {
     rows.push({
       label: t("where.breaks"),
-      value: (
+      value: withNotes(
         <ul className="space-y-1">
           {term.breaks.map((b) => (
             <li key={`${b.span.start}-${b.kind}`}>
@@ -95,12 +133,16 @@ export function DatesUsed({ term }: { term: TermResolution }) {
               {b.label ? <span className="block text-muted-foreground">{b.label}</span> : null}
             </li>
           ))}
-        </ul>
+        </ul>,
+        calendar,
       ),
     });
   }
   if (term.exams_end) {
-    rows.push({ label: t("where.examsEnd"), value: <DateText date={term.exams_end} /> });
+    rows.push({
+      label: t("where.examsEnd"),
+      value: withNotes(<DateText date={term.exams_end} />, calendar),
+    });
   }
 
   return (

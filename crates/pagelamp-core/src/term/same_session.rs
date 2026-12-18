@@ -184,6 +184,10 @@ pub fn donor(input: &DonorInput<'_>) -> Option<Donor> {
         end,
         exams_end,
     };
+    // Dates from the second half of a full-year course don't say when the session started.
+    if resolved.joined_late {
+        return None;
+    }
     match term.anchor {
         TermAnchorSource::StudentConfirmed
             if term.anchor_origin != Some(CalendarOrigin::Legacy) =>

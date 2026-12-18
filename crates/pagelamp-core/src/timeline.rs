@@ -57,13 +57,13 @@ use std::sync::LazyLock;
 use chrono::NaiveDate;
 use regex::Regex;
 
-use crate::dates::{Tz, course_date, days_between};
+use crate::dates::{Tz, course_date, days_between, week_one_monday};
 use crate::model::{
     CalendarStatus, Confidence, CoursePhase, CourseTimeline, EvidenceCode, EvidenceItem,
     EvidenceSignal, Material, Module, TermAnchorSource, TermResolution,
 };
 use crate::term::phase::{EXAM_PERIOD_DAYS, PhaseState, phase_on, teaching_week_on};
-use crate::term::{ResolvedTerm, TermInput, resolve_term};
+use crate::term::{CalendarBreak, ResolvedTerm, TermInput, resolve_term};
 
 /// Largest week number `parse_week_hint` accepts (and the calendar may produce). A term has
 /// ~12–15 teaching weeks and a year-long course ~26; anything bigger is almost certainly a
@@ -203,7 +203,7 @@ pub fn infer_timeline(input: &TermInput<'_>, resolved: &ResolvedTerm) -> CourseT
     let today = input.today;
     let tz = resolved.tz;
     let term = &resolved.resolution;
-    let state = phase_on(
+    let mut state = phase_on(
         term,
         term.anchor_confidence,
         today,
@@ -213,6 +213,12 @@ pub fn infer_timeline(input: &TermInput<'_>, resolved: &ResolvedTerm) -> CourseT
             .student_last_class
             .filter(|_| term.teaching.is_empty()),
     );
+
+    if resolved.doubtful_end.is_some_and(|(_, end)| end < today)
+        && matches!(state.phase, CoursePhase::Teaching | CoursePhase::Break)
+    {
+        state = PhaseState::new(CoursePhase::Unknown, Confidence::Low);
+    }
 
     // Lines for `evidence` and `evidence_items`, in order: the dates, then the signals.
     let mut lines = Lines::default();
@@ -298,6 +304,7 @@ pub fn infer_timeline(input: &TermInput<'_>, resolved: &ResolvedTerm) -> CourseT
     // follows a break by itself within two weeks.)
     if calendar.is_some()
         && term.breaks.is_empty()
+        && !resolved.breaks_known
         && resolved.calendar == CalendarStatus::NoCalendar
         && term.anchor != TermAnchorSource::PublishedWeekLabels
     {
@@ -306,7 +313,7 @@ pub fn infer_timeline(input: &TermInput<'_>, resolved: &ResolvedTerm) -> CourseT
             EvidenceItem::new(EvidenceCode::BreaksUnknown),
         );
     }
-    phase_lines(term, &state, today, &mut lines);
+    phase_lines(&state, &term.breaks, today, &mut lines);
     if current_week.is_none() && state.phase == CoursePhase::Unknown {
         lines.push(
             NO_SIGNAL_NOTE.to_string(),
@@ -496,7 +503,7 @@ fn student_confidence(
 }
 
 /// Lines about the phase (outside teaching).
-fn phase_lines(term: &TermResolution, state: &PhaseState, today: NaiveDate, lines: &mut Lines) {
+fn phase_lines(state: &PhaseState, breaks: &[CalendarBreak], today: NaiveDate, lines: &mut Lines) {
     match state.phase {
         CoursePhase::NotStarted => {
             if let Some(start) = state.starts_on {
@@ -507,9 +514,7 @@ fn phase_lines(term: &TermResolution, state: &PhaseState, today: NaiveDate, line
             }
         }
         CoursePhase::ExamPeriod => {
-            let item = EvidenceItem::new(EvidenceCode::ExamPeriod)
-                .opt_date("start", state.since)
-                .opt_date("end", state.until);
+            let item = EvidenceItem::new(EvidenceCode::ExamPeriod).opt_date("end", state.until);
             lines.push(item.english(), item);
             if state.estimated {
                 let item = EvidenceItem::new(EvidenceCode::ExamPeriodEstimated)
@@ -518,15 +523,16 @@ fn phase_lines(term: &TermResolution, state: &PhaseState, today: NaiveDate, line
             }
         }
         CoursePhase::Ended => {
-            let last = term
-                .teaching
-                .last()
-                .and_then(|s| s.last_class)
-                .or(state.since);
-            if let Some(last) = last {
+            if let Some(last) = state.last_class {
+                // (Nothing ended on a day that only an estimate gives.)
+                let item = if state.estimated {
+                    EvidenceItem::new(EvidenceCode::ClassesEnded).date("date", last)
+                } else {
+                    EvidenceItem::new(EvidenceCode::EndedOn).opt_date("date", state.since)
+                };
                 lines.push(
                     format!("outside term: today ({today}) is after the term ended ({last})"),
-                    EvidenceItem::new(EvidenceCode::EndedOn).opt_date("date", state.since),
+                    item,
                 );
             }
         }
@@ -545,7 +551,7 @@ fn phase_lines(term: &TermResolution, state: &PhaseState, today: NaiveDate, line
         }
         CoursePhase::Teaching => {
             // A holiday shorter than a break week: still teaching, but no class today.
-            if let Some(holiday) = term.breaks.iter().find(|b| b.span.contains(today)) {
+            if let Some(holiday) = breaks.iter().find(|b| b.span.contains(today)) {
                 let item = EvidenceItem::new(EvidenceCode::NoClassToday).kind(holiday.kind);
                 lines.push(item.english(), item);
             }
@@ -753,6 +759,31 @@ fn calendar_signal(term: &TermResolution, week: u32, today: NaiveDate) -> WeekSi
     // A fit is made from the materials the weaker signals look at: they agree within a week
     // (last week's slides on a Monday are its own input, not a disagreement).
     let fitted = term.anchor == TermAnchorSource::PublishedWeekLabels;
+    let mut evidence = evidence;
+    let mut item = EvidenceItem::new(EvidenceCode::WeekFromDates)
+        .number("week", week)
+        .date("monday", monday);
+    // The second half of a full-year course with numbers of its own is counted from its start:
+    // it begins at 1 again, or the course's own dates begin with it (there is no week 1 then).
+    let running = term
+        .teaching
+        .iter()
+        .enumerate()
+        .rfind(|(_, s)| week_one_monday(s.first_class) <= today);
+    if let Some((index, segment)) = running
+        && (index > 0 && segment.first_week_number == 1 || term.week_one_monday.is_none())
+    {
+        let monday = week_one_monday(segment.first_class);
+        let from = segment.first_week_number;
+        evidence = format!(
+            "the second half started the week of {monday} with week {from}, so {today} is \
+             calendar week {week}"
+        );
+        item = EvidenceItem::new(EvidenceCode::WeekFromSecondHalf)
+            .number("week", week)
+            .date("monday", monday)
+            .number("from", from);
+    }
     WeekSignal {
         week,
         confidence: term.anchor_confidence,
@@ -764,9 +795,7 @@ fn calendar_signal(term: &TermResolution, week: u32, today: NaiveDate) -> WeekSi
         },
         tolerance: u32::from(fitted),
         evidence,
-        item: EvidenceItem::new(EvidenceCode::WeekFromDates)
-            .number("week", week)
-            .date("monday", monday),
+        item,
     }
 }
 

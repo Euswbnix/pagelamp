@@ -38,15 +38,18 @@ pub(crate) struct PhaseState {
     pub starts_on: Option<NaiveDate>,
     /// Exam period: the last class. Ended: the day it ended.
     pub since: Option<NaiveDate>,
-    /// Exam period: its last day; `estimated` when there is no exam date.
+    /// Exam period: its last day.
     pub until: Option<NaiveDate>,
+    /// Exam period and Ended: there is no exam date, the three weeks after the last class count.
     pub estimated: bool,
+    /// Exam period and Ended: the last day of classes.
+    pub last_class: Option<NaiveDate>,
     /// Unknown because only an old start is known: (start, weeks since).
     pub start_too_old: Option<(NaiveDate, u32)>,
 }
 
 impl PhaseState {
-    fn new(phase: CoursePhase, confidence: Confidence) -> Self {
+    pub(crate) fn new(phase: CoursePhase, confidence: Confidence) -> Self {
         PhaseState {
             phase,
             confidence,
@@ -58,6 +61,7 @@ impl PhaseState {
             since: None,
             until: None,
             estimated: false,
+            last_class: None,
             start_too_old: None,
         }
     }
@@ -84,17 +88,18 @@ pub(crate) fn phase_on(
         return match end_only {
             Some(last) if today > last => {
                 let end = add_days(last, EXAM_PERIOD_DAYS);
+                let mut state;
                 if today <= end {
-                    let mut state = PhaseState::new(CoursePhase::ExamPeriod, Confidence::Low);
+                    state = PhaseState::new(CoursePhase::ExamPeriod, Confidence::Low);
                     state.since = Some(last);
                     state.until = Some(end);
-                    state.estimated = true;
-                    state
                 } else {
-                    let mut state = PhaseState::new(CoursePhase::Ended, Confidence::Low);
+                    state = PhaseState::new(CoursePhase::Ended, Confidence::Low);
                     state.since = Some(end);
-                    state
                 }
+                state.estimated = true;
+                state.last_class = Some(last);
+                state
             }
             _ => PhaseState::new(CoursePhase::Unknown, Confidence::Low),
         };
@@ -147,10 +152,13 @@ pub(crate) fn phase_on(
             state.since = Some(last);
             state.until = Some(end);
             state.estimated = estimated;
+            state.last_class = Some(last);
             return state;
         }
         let mut state = PhaseState::new(CoursePhase::Ended, confidence);
         state.since = Some(end);
+        state.estimated = estimated;
+        state.last_class = Some(last);
         state.last_teaching_week = last_week;
         return state;
     }

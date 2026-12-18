@@ -240,20 +240,33 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
     let own_end = term
         .exams_end
         .filter(|_| resolved.calendar == CalendarStatus::Accepted)
-        .map(|end| (end, add_days(end, AFTER_EXAMS_DAYS)))
+        .map(|end| {
+            (
+                EvidenceCode::ExamsOver,
+                end,
+                add_days(end, AFTER_EXAMS_DAYS),
+            )
+        })
         .or_else(|| {
             let last = resolved.student_last_class?;
             let over = Some(add_days(last, AFTER_LAST_CLASS_DAYS)).max(after_school_exams)?;
-            Some((last, over))
+            Some((EvidenceCode::ClassesEnded, last, over))
         });
-    if let Some((end, over)) = own_end
+    if let Some((code, end, over)) = own_end
         && over < today
     {
         strong.push(EndSignal {
-            item: EvidenceItem::new(EvidenceCode::ExamsOver).date("date", end),
+            item: EvidenceItem::new(code).date("date", end),
             since: Some(end),
         });
     }
+    // The last day of classes: since when a course is finishing, whatever says so.
+    let classes_over = term
+        .teaching
+        .last()
+        .and_then(|s| s.last_class)
+        .or(resolved.student_last_class)
+        .filter(|last| *last < today);
     if data.lms.concluded == Some(true) {
         strong.push(EndSignal {
             item: EvidenceItem::new(EvidenceCode::LmsConcluded),
@@ -285,29 +298,34 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
         });
     }
     if !strong.is_empty() {
-        return ended(lifecycle, strong, Confidence::High, next_event, data, today);
+        return ended(
+            lifecycle,
+            strong,
+            Confidence::High,
+            next_event,
+            classes_over,
+            data,
+            today,
+        );
     }
 
     // After the exams (by whatever dates) a course stays for some days more, whatever else
     // points to its end: grades still come. The student's own end has its own days, above; an
     // end of exams that isn't the student's has 21. (A session window's end lies after the
     // exams already.)
-    let exams_over = timeline_end(term).filter(|_| !resolved.end_clipped);
     let grace = match own_end {
-        Some((end, over)) => Some((EvidenceCode::ExamsOver, end, over)),
-        None => {
-            exams_over.map(|end| (EvidenceCode::DatesEnded, end, add_days(end, END_GRACE_DAYS)))
-        }
+        Some((code, end, until)) => Some((EvidenceItem::new(code).date("date", end), until)),
+        None => timeline_end(term)
+            .filter(|_| !resolved.end_clipped)
+            .map(|end| (dates_over(term), add_days(end, END_GRACE_DAYS))),
     };
     if phase == CoursePhase::Ended
-        && let Some((code, end, until)) = grace
+        && let Some((item, until)) = grace
         && until >= today
     {
         lifecycle.set(LifecycleState::Finishing, timeline.phase_confidence);
-        lifecycle.since = Some(end).filter(|end| *end <= today);
-        lifecycle
-            .evidence_items
-            .push(EvidenceItem::new(code).date("date", end));
+        lifecycle.since = classes_over;
+        lifecycle.evidence_items.push(item);
         lifecycle
             .evidence_items
             .push(EvidenceItem::new(EvidenceCode::StaysUntil).date("until", until));
@@ -331,10 +349,21 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
         let mut weak: Vec<EndSignal> = Vec::new();
         // E1: an end that isn't the student's has passed.
         if phase == CoursePhase::Ended {
-            let since = timeline_end(term);
             weak.push(EndSignal {
-                item: EvidenceItem::new(EvidenceCode::DatesEnded).opt_date("date", since),
-                since,
+                item: dates_over(term),
+                since: timeline_end(term),
+            });
+        }
+        // E1, too: an end so soon after the student's own start that it wasn't used, once the
+        // exams after it would be over as well.
+        if let Some((source, end)) = resolved.doubtful_end
+            && add_days(end, EXAM_PERIOD_DAYS + END_GRACE_DAYS) < today
+        {
+            weak.push(EndSignal {
+                item: EvidenceItem::new(EvidenceCode::CourseEndPassed)
+                    .source(source)
+                    .date("end", end),
+                since: Some(end),
             });
         }
         // E2: an LMS term that isn't used, but has ended.
@@ -369,11 +398,19 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
         if !weak.is_empty() {
             if quiet_for(QUIET_DAYS) {
                 lifecycle.evidence_items.push(activity_item());
-                return ended(lifecycle, weak, Confidence::Medium, next_event, data, today);
+                return ended(
+                    lifecycle,
+                    weak,
+                    Confidence::Medium,
+                    next_event,
+                    classes_over,
+                    data,
+                    today,
+                );
             }
             // Rule 4: an end signal, but recent activity (e.g. grade announcements).
             lifecycle.set(LifecycleState::Finishing, Confidence::Medium);
-            lifecycle.since = weak.iter().filter_map(|s| s.since).min();
+            lifecycle.since = classes_over.or_else(|| weak.iter().filter_map(|s| s.since).min());
             lifecycle
                 .evidence_items
                 .extend(weak.into_iter().map(|signal| signal.item));
@@ -389,7 +426,7 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
     // Rule 4: the exam period.
     if phase == CoursePhase::ExamPeriod {
         lifecycle.set(LifecycleState::Finishing, timeline.phase_confidence);
-        lifecycle.since = term.teaching.last().and_then(|s| s.last_class);
+        lifecycle.since = classes_over;
         return finish(lifecycle, data, today);
     }
     // Rule 5: not started yet.
@@ -460,6 +497,7 @@ fn ended(
     signals: Vec<EndSignal>,
     confidence: Confidence,
     next_event: Option<(NaiveDate, &Event)>,
+    classes_over: Option<NaiveDate>,
     data: &CourseTermData,
     today: NaiveDate,
 ) -> CourseLifecycle {
@@ -470,6 +508,7 @@ fn ended(
     match next_event {
         Some((day, event)) => {
             lifecycle.set(LifecycleState::Finishing, confidence);
+            lifecycle.since = classes_over.or(lifecycle.since);
             lifecycle.evidence_items.push(
                 EvidenceItem::new(EvidenceCode::NextEvent)
                     .date("date", day)
@@ -512,6 +551,15 @@ fn timeline_end(term: &TermResolution) -> Option<NaiveDate> {
             .and_then(|s| s.last_class)
             .map(|last| add_days(last, EXAM_PERIOD_DAYS))
     })
+}
+
+/// The line for dates that are over: the end of the exams, or, without one, of the classes.
+fn dates_over(term: &TermResolution) -> EvidenceItem {
+    match term.exams_end {
+        Some(end) => EvidenceItem::new(EvidenceCode::DatesEnded).date("date", end),
+        None => EvidenceItem::new(EvidenceCode::ClassesEnded)
+            .opt_date("date", term.teaching.last().and_then(|s| s.last_class)),
+    }
 }
 
 impl CourseLifecycle {

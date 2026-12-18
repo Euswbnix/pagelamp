@@ -102,6 +102,12 @@ evidence_codes! {
     LegacyDates = "legacy_dates",
     /// `end`: only the student's last day of classes is used; week 1 comes from other dates.
     StudentEndUsed = "student_end_used",
+    /// `end`: the student's last day of classes alone lies at the end of the first half of a
+    /// full-year course, so the course goes on in January by the school's calendar.
+    FirstHalfEnd = "first_half_end",
+    /// `source`, `end`: the last day of classes comes from `source`, because the dates used
+    /// name none.
+    LastClassFrom = "last_class_from",
     /// `start`, `end?`: the LMS course's own dates are used.
     LmsCourseDates = "lms_course_dates",
     /// `term_name?`, `start`, `end?`: the LMS term's dates are used.
@@ -165,6 +171,9 @@ evidence_codes! {
     // ----- the current week -----
     /// `week`, `monday`: counted from week 1 starting `monday`.
     WeekFromDates = "week_from_dates",
+    /// `week`, `monday`, `from`: counted from the second half of a full-year course, whose first
+    /// week, the week of `monday`, is week `from`.
+    WeekFromSecondHalf = "week_from_second_half",
     /// `week`, `title`, `date`: the most recently unlocked module.
     WeekFromModuleUnlock = "week_from_module_unlock",
     /// `week`, `title`, `date`, `days`: the highest week among materials of the last `days`
@@ -209,10 +218,10 @@ evidence_codes! {
     InBreak = "in_break",
     /// `kind`: no class today (a holiday shorter than a break week; from alpha.2).
     NoClassToday = "no_class_today",
-    /// `start`, `end`: after the last class, exam period until `end`.
+    /// `end`: after the last class, exam period until `end`.
     ExamPeriod = "exam_period",
-    /// `days`: no exam dates known, so the exam period is taken as `days` days after the last
-    /// class.
+    /// `days`: no exam dates are used, so the `days` days after the last class count as the exam
+    /// period.
     ExamPeriodEstimated = "exam_period_estimated",
     /// `date`: the course ended on `date`.
     EndedOn = "ended_on",
@@ -229,8 +238,10 @@ evidence_codes! {
     LmsCompleted = "lms_completed",
     /// The LMS no longer lists the course as active.
     NoLongerListed = "no_longer_listed",
-    /// `date`: the exams (or classes) of the student's dates ended on `date`.
+    /// `date`: the exams of the student's dates ended on `date`.
     ExamsOver = "exams_over",
+    /// `date`: classes ended on `date` by the dates used, which have no end of exams.
+    ClassesEnded = "classes_ended",
     /// `source`, `end`: the course dates ended on `end`.
     CourseEndPassed = "course_end_passed",
     /// `date`: by the course dates, the course ended on `date`.
@@ -451,6 +462,16 @@ fn english(item: &EvidenceItem) -> String {
         EvidenceCode::StudentEndUsed => {
             format!("using your last day of classes ({})", p("end"))
         }
+        EvidenceCode::FirstHalfEnd => format!(
+            "your last day of classes ({}) falls before the second half of this full-year course, \
+             so it goes on in January by the school calendar",
+            p("end")
+        ),
+        EvidenceCode::LastClassFrom => format!(
+            "the last day of classes ({}) comes from {}",
+            p("end"),
+            source_name(&p("source"))
+        ),
         EvidenceCode::LmsCourseDates => {
             format!("using the course dates from the LMS ({})", span())
         }
@@ -553,6 +574,12 @@ fn english(item: &EvidenceItem) -> String {
             p("week"),
             p("monday")
         ),
+        EvidenceCode::WeekFromSecondHalf => format!(
+            "week {} counted from the second half, which started with week {} on {}",
+            p("week"),
+            p("from"),
+            p("monday")
+        ),
         EvidenceCode::WeekFromModuleUnlock => format!(
             "module '{}' unlocked {} (most recent unlock), so week {}",
             p("title"),
@@ -629,7 +656,8 @@ fn english(item: &EvidenceItem) -> String {
             p("week")
         ),
         EvidenceCode::NumberingOffset => format!(
-            "materials are numbered {} weeks off the course dates",
+            "the week numbers on the materials stand {} from the course dates: they are posted \
+             early or late, or counted differently",
             p("offset")
         ),
         EvidenceCode::BreakNumbered => "the professor's materials give the reading week a number, \
@@ -648,9 +676,10 @@ fn english(item: &EvidenceItem) -> String {
         EvidenceCode::StartsOn => format!("classes start on {}", p("date")),
         EvidenceCode::InBreak => format!("{} ({})", kind_name(&p("kind")), span()),
         EvidenceCode::NoClassToday => format!("no class today ({})", kind_name(&p("kind"))),
-        EvidenceCode::ExamPeriod => format!("after the last class: exam period ({})", span()),
+        EvidenceCode::ExamPeriod => format!("after the last class: exam period until {}", p("end")),
         EvidenceCode::ExamPeriodEstimated => format!(
-            "no exam dates known: the exam period is taken as {} days after the last class",
+            "the {} days after the last class count as the exam period; the real exam dates may \
+             differ",
             p("days")
         ),
         EvidenceCode::EndedOn => format!("the course ended on {}", p("date")),
@@ -667,6 +696,9 @@ fn english(item: &EvidenceItem) -> String {
         EvidenceCode::LmsCompleted => "the LMS marks the course completed".to_string(),
         EvidenceCode::NoLongerListed => "the LMS no longer lists the course as active".to_string(),
         EvidenceCode::ExamsOver => format!("your course dates ended on {}", p("date")),
+        EvidenceCode::ClassesEnded => {
+            format!("by the dates used, classes ended on {}", p("date"))
+        }
         EvidenceCode::CourseEndPassed => {
             format!("{} ended on {}", source_name(&p("source")), p("end"))
         }
