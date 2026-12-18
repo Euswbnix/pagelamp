@@ -1780,6 +1780,21 @@ async fn a_cloud_model_through_a_local_server_is_labelled_and_billed_as_the_clou
 
 // ----- what a reading leaves out, and what keeps it from running (calendar design §9.6) -------
 
+const OLLAMA_CLOUD: &str = "https://ollama.com:443";
+
+/// The Ollama mock lists its model as one it runs in the cloud; its notes are accepted.
+async fn with_cloud_model(app: &App) -> MockServer {
+    let cloud = tags(json!([{ "name": "local-model", "remote_host": OLLAMA_CLOUD }]));
+    let server = with_local_model_listing(app, cloud).await;
+    let backend = BackendRef::Provider {
+        provider_id: "ollama".into(),
+    };
+    acknowledge_cloud_note(app, &backend).await;
+    app.acknowledge_unpriced_model(&backend, "local-model")
+        .unwrap();
+    server
+}
+
 /// The bodies of the chat requests `server` got.
 async fn chats(server: &MockServer) -> Vec<String> {
     server
@@ -1967,6 +1982,187 @@ async fn unticking_a_source_stops_the_reading_that_sends_it() {
     );
 }
 
+/// CAL-43 `no_syllabus_course_still_resolves`: a course without a syllabus, outline or schedule
+/// has nothing for AI to read (nothing is sent), and its week still comes from its other dates.
+#[tokio::test]
+async fn no_syllabus_course_still_resolves() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let server = with_local_model(&app).await;
+    let err = app
+        .read_course_calendar("DEMO202", "gen-1", ReadCalendarOptions::default(), |_| {})
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (err.kind, err.blocked),
+        (
+            AppErrorKind::Blocked,
+            Some(BlockReason::NoReadableMaterials)
+        )
+    );
+    assert!(chats(&server).await.is_empty());
+    let estimate = app
+        .estimate_generation(&EstimateRequest::CourseCalendar {
+            courses: vec!["DEMO202".into()],
+        })
+        .unwrap();
+    assert_eq!(
+        (estimate.would_block, estimate.input_tokens),
+        (Some(BlockReason::NoReadableMaterials), 0)
+    );
+    assert!(app.scan_course_calendar("DEMO202").unwrap().is_none());
+    let view = app.course_calendar("DEMO202").unwrap();
+    assert_eq!(view.blocked, Some(BlockReason::NoReadableMaterials));
+    assert_eq!(
+        (view.status, view.candidates.len(), view.proposals.len()),
+        (CalendarStatus::NoCalendar, 0, 0)
+    );
+
+    // The resolver: teaching since the term began two weeks ago.
+    let timeline = app.course_timeline("DEMO202").unwrap();
+    assert_eq!(timeline.phase, CoursePhase::Teaching);
+    assert!(timeline.current_week.is_some());
+    assert!(timeline.term.week_one_monday.is_some());
+}
+
+/// CAL-44 `calendar_gate_matrix` (the facade, which every app and the CLI call): a prohibited,
+/// turned-off or hidden course is never read, by a model on this computer either (D17); a course
+/// answered "not allowed" not by one in the cloud; "unanswered" and "not sure" go ahead with the
+/// one reminder. Every other way to the same answer agrees: the batch, the estimate and the view.
+#[tokio::test]
+async fn calendar_gate_matrix() {
+    for cloud in [false, true] {
+        for sharing in MaterialSharing::ALL {
+            let temp = tempfile::tempdir().unwrap();
+            let app = app_with_courses(temp.path());
+            let server = if cloud {
+                with_cloud_model(&app).await
+            } else {
+                with_local_model(&app).await
+            };
+            Mock::given(method("POST"))
+                .and(path("/api/chat"))
+                .respond_with(answer(&good_extraction()))
+                .mount(&server)
+                .await;
+            let not_allowed = cloud && sharing == MaterialSharing::NotAllowed;
+            for (course, expected) in [
+                ("DEMO303", Some(BlockReason::CourseHidden)),
+                ("DEMO404", Some(BlockReason::CoursePolicyProhibited)),
+                ("DEMO505", Some(BlockReason::CourseAiTurnedOff)),
+                (
+                    "DEMO101",
+                    not_allowed.then_some(BlockReason::MaterialSharingNotAllowed),
+                ),
+            ] {
+                let case = format!("{course} {sharing:?} cloud: {cloud}");
+                app.set_course_material_sharing(course, sharing).unwrap();
+                let (events, on_event) = collect();
+                let result = app
+                    .read_course_calendar(course, course, ReadCalendarOptions::default(), on_event)
+                    .await;
+                let reminded = events.lock().unwrap().iter().any(|e| {
+                    matches!(
+                        e,
+                        GenEvent::Notice {
+                            code: GenNoticeCode::MaterialSharingReminder
+                        }
+                    )
+                });
+                // The estimate and the view know where the model runs from the run's list.
+                let estimate = app
+                    .estimate_generation(&EstimateRequest::CourseCalendar {
+                        courses: vec![course.into()],
+                    })
+                    .unwrap();
+                assert_eq!(estimate.would_block, expected, "{case}");
+                assert_eq!(
+                    app.course_calendar(course).unwrap().blocked,
+                    expected,
+                    "{case}"
+                );
+                let Some(expected) = expected else {
+                    let proposal = result.unwrap_or_else(|err| panic!("{case}: {err:?}"));
+                    let open = matches!(
+                        sharing,
+                        MaterialSharing::Unanswered | MaterialSharing::NotSure
+                    );
+                    assert_eq!(proposal.sharing_reminder, cloud && open, "{case}");
+                    assert_eq!(reminded, cloud && open, "{case}");
+                    assert_eq!(chats(&server).await.len(), 1, "{case}");
+                    continue;
+                };
+                let err = result.unwrap_err();
+                assert_eq!(
+                    (err.kind, err.blocked),
+                    (AppErrorKind::Blocked, Some(expected)),
+                    "{case}"
+                );
+                assert!(!reminded, "{case}: nothing was sent");
+                assert_eq!(estimate.input_tokens, 0, "{case}");
+                let outcomes = app
+                    .read_course_calendars(
+                        vec![course.into()],
+                        "batch",
+                        ReadCalendarOptions::default(),
+                        |_| {},
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(outcomes[0].blocked, Some(expected), "{case}");
+                assert!(chats(&server).await.is_empty(), "{case}");
+                let store = Store::open(&app.db_path()).unwrap();
+                assert!(store.generation(course).unwrap().is_none(), "{case}");
+            }
+        }
+    }
+}
+
+/// CAL-48 `scan_works_on_prohibited_course`: the scan is local, not AI, so it proposes dates for a
+/// course whose text no model may read, a turned-off and a hidden one too, and the student can
+/// accept them; nothing is sent anywhere.
+#[tokio::test]
+async fn scan_works_on_prohibited_course() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let server = with_local_model(&app).await;
+    let store = Store::open(&app.db_path()).unwrap();
+    for (external, reason) in [
+        ("404", BlockReason::CoursePolicyProhibited),
+        ("505", BlockReason::CourseAiTurnedOff),
+        ("303", BlockReason::CourseHidden),
+    ] {
+        let course = format!("DEMO{external}");
+        let dates = format!("{} {}", first_class_words(), last_class_words());
+        add_material(
+            &store,
+            external,
+            &format!("file/outline{external}"),
+            MaterialKind::File,
+            "Course outline",
+            &dates,
+        );
+        let proposal = app.scan_course_calendar(&course).unwrap().unwrap();
+        assert_eq!(
+            (proposal.origin, proposal.passing),
+            (CalendarOrigin::Scan, true),
+            "{course}"
+        );
+        let segment = &proposal.calendar.segments[0];
+        assert_eq!(
+            (segment.first_class, segment.last_class),
+            (day(-13), Some(day(70))),
+            "{course}"
+        );
+        let view = app.accept_calendar_proposal(proposal.id, None).unwrap();
+        assert_eq!(view.status, CalendarStatus::Accepted, "{course}");
+        assert_eq!(view.blocked, Some(reason), "{course}: still not for AI");
+        let timeline = app.course_timeline(&course).unwrap();
+        assert_eq!(timeline.term.anchor_origin, Some(CalendarOrigin::Scan));
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
 /// CAL-47 `outline_download_is_explicit`: the download of an outline is offered, and done, for a
 /// current course, an upcoming one and one whose state is unknown; a hidden, over or inactive
 /// course gets neither the offer nor the download (Canvas is never asked), and a removed one
@@ -2136,3 +2332,160 @@ async fn outline_download_is_explicit() {
     );
     assert_eq!(asked().await, before);
 }
+
+/// Every file under `dir`.
+fn files_under(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(files_under(&path));
+        } else {
+            files.push(path);
+        }
+    }
+    files
+}
+
+fn holds(bytes: &[u8], word: &str) -> bool {
+    String::from_utf8_lossy(bytes).contains(word)
+}
+
+/// Where `word` is in the database: `table.column`.
+fn columns_holding(db: &Path, word: &str) -> std::collections::BTreeSet<String> {
+    use rusqlite::types::ValueRef;
+    let conn = rusqlite::Connection::open(db).unwrap();
+    let tables: Vec<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let mut found = std::collections::BTreeSet::new();
+    for table in tables {
+        let mut query = conn.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
+        let names: Vec<String> = query.column_names().iter().map(|n| n.to_string()).collect();
+        let mut rows = query.query([]).unwrap();
+        while let Some(row) = rows.next().unwrap() {
+            for (index, name) in names.iter().enumerate() {
+                let bytes = match row.get_ref(index).unwrap() {
+                    ValueRef::Text(bytes) | ValueRef::Blob(bytes) => bytes,
+                    _ => continue,
+                };
+                if holds(bytes, word) {
+                    found.insert(format!("{table}.{name}"));
+                }
+            }
+        }
+    }
+    found
+}
+
+/// CAL-45 `calendar_canary` (the wire half is in pagelamp-llm's gate_goldens.rs, the logs in the
+/// CLI's tests): after readings over HTTP (one that works, one whose answer isn't usable, one the
+/// provider refuses echoing the prompt back), course text is on disk only where the design keeps
+/// it: the text index, and the words a date quotes with the proposal and the model's checked
+/// answer. The prompt is nowhere, whole or in part.
+#[tokio::test]
+async fn calendar_canary() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let quote = format!("Classes begin {} (quotecanary).", spoken(day(-13)));
+    let syllabus = format!(
+        "{quote} {} Office hours are in the plaincanary room every week, and the late policy \
+         and the grading scheme are in the outline. Bring questions to tutorials: they are the \
+         best place to practise before the tests.",
+        last_class_words()
+    );
+    add_material(
+        &Store::open(&app.db_path()).unwrap(),
+        "101",
+        "syllabus/101",
+        MaterialKind::Syllabus,
+        "Syllabus",
+        &syllabus,
+    );
+    let server = with_local_model(&app).await;
+    let mut good = good_extraction();
+    good["claims"][0]["quote"] = json!(quote);
+    let mut invented = good_extraction();
+    invented["claims"] = json!([claim(
+        "first_class",
+        day(-6),
+        "Classes begin in the plaincanary room.",
+        "c1"
+    )]);
+    let refused = ResponseTemplate::new(401).set_body_json(json!({
+        "error": "can't answer: plaincanary room <course_material id=\"c1\">"
+    }));
+    for (id, reply, expected) in [
+        ("good", answer(&good), None),
+        (
+            "invented",
+            answer(&invented),
+            Some(ModelErrorKind::BadOutput),
+        ),
+        ("refused", refused, Some(ModelErrorKind::AuthRejected)),
+    ] {
+        reset_listing(&server).await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(reply)
+            .mount(&server)
+            .await;
+        let result = app
+            .read_course_calendar("DEMO101", id, ReadCalendarOptions::default(), |_| {})
+            .await;
+        assert_eq!(
+            result.err().and_then(|err| err.model_error),
+            expected,
+            "{id}"
+        );
+        // What was sent holds both words, the wrapper and the instructions.
+        let sent = &chats(&server).await[0];
+        for part in ["quotecanary", "plaincanary"].iter().chain(&PROMPT_PARTS) {
+            assert!(sent.contains(part), "{id}: {part} in {sent}");
+        }
+    }
+
+    let db = app.db_path();
+    let index = |column: &String| column.starts_with("chunks.") || column.starts_with("chunks_fts");
+    let unquoted = columns_holding(&db, "plaincanary");
+    assert!(unquoted.contains("chunks.text"), "{unquoted:?}");
+    assert!(unquoted.iter().all(index), "{unquoted:?}");
+    let mut quoted = columns_holding(&db, "quotecanary");
+    quoted.retain(|column| !index(column));
+    let quoted: Vec<&str> = quoted.iter().map(String::as_str).collect();
+    assert_eq!(
+        quoted,
+        ["course_calendars.evidence_json", "generations.output_json"]
+    );
+    for part in PROMPT_PARTS {
+        let found = columns_holding(&db, part);
+        assert!(found.is_empty(), "{part} in {found:?}");
+    }
+
+    let files = files_under(&temp.path().join("data"));
+    assert!(files.contains(&db), "{files:?}");
+    for file in files {
+        let bytes = std::fs::read(&file).unwrap();
+        // The database's own files hold the tables above (and pages of their earlier rows).
+        let of_database = file
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with("pagelamp.db"));
+        for part in PROMPT_PARTS {
+            assert!(!holds(&bytes, part), "{part} in {}", file.display());
+        }
+        if !of_database {
+            assert!(!holds(&bytes, "quotecanary"), "{}", file.display());
+        }
+    }
+}
+
+/// What only a prompt has: the wrapper tags and the first words of the instructions.
+const PROMPT_PARTS: [&str; 3] = [
+    "<course_material",
+    "<course_structure",
+    "You read a university course's syllabus and schedule",
+];

@@ -7,6 +7,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
+use std::sync::{Arc, Mutex};
 
 use chrono::{SubsecRound, Utc};
 use pagelamp_core::ai::ProviderRow;
@@ -15,6 +16,11 @@ use serde_json::Value;
 
 /// Like `tests/cli.rs`: every location `pagelamp` could fall back to points into `home`.
 fn pagelamp(home: &Path, args: &[&str]) -> Output {
+    pagelamp_with(home, &[], args)
+}
+
+/// `pagelamp` with more environment variables.
+fn pagelamp_with(home: &Path, env: &[(&str, &Path)], args: &[&str]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_pagelamp"));
     command.env("PAGELAMP_HOME", home);
     for var in [
@@ -31,6 +37,7 @@ fn pagelamp(home: &Path, args: &[&str]) -> Output {
     for var in ["RUST_LOG", "PAGELAMP_LOG", "APPIMAGE", "APPDIR"] {
         command.env_remove(var);
     }
+    command.envs(env.iter().copied());
     // Piped stdin: `ai use` can't ask, so it needs --yes.
     let child = command
         .args(args)
@@ -89,6 +96,19 @@ fn synced_demo_course(home: &Path, root: &Path) {
 
 /// A stand-in for LM Studio: lists one model and answers every chat request with `{"ok":true}`.
 fn local_model_server() -> String {
+    local_model_server_answering(Some(r#"{"ok":true}"#)).0
+}
+
+/// `local_model_server` with another answer, or none: then it refuses every chat request with an
+/// error that repeats it. Also the bodies of the chat requests it got.
+fn local_model_server_answering(answer: Option<&str>) -> (String, Arc<Mutex<Vec<String>>>) {
+    let refuses = answer.is_none();
+    let delta = serde_json::json!({
+        "choices": [{ "delta": { "content": answer }, "finish_reason": "stop" }]
+    });
+    let chat = format!("data: {delta}\n\ndata: [DONE]\n\n");
+    let chats = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&chats);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     std::thread::spawn(move || {
@@ -113,6 +133,7 @@ fn local_model_server() -> String {
             }
             let mut body = vec![0; length];
             let _ = reader.read_exact(&mut body);
+            let mut status = "200 OK";
             let (content_type, reply) = if request_line.starts_with("GET /v1/api/tags") {
                 // As Ollama lists them: one model here, one it runs in the cloud.
                 (
@@ -127,20 +148,24 @@ fn local_model_server() -> String {
                         .to_string(),
                 )
             } else {
-                (
-                    "text/event-stream",
-                    "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"ok\\\":true}\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
-                        .to_string(),
-                )
+                let body = String::from_utf8_lossy(&body).into_owned();
+                seen.lock().unwrap().push(body.clone());
+                if refuses {
+                    status = "401 Unauthorized";
+                    let error = serde_json::json!({ "error": { "message": body } });
+                    ("application/json", error.to_string())
+                } else {
+                    ("text/event-stream", chat.clone())
+                }
             };
             let _ = write!(
                 stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
                 reply.len()
             );
         }
     });
-    format!("http://{address}/v1")
+    (format!("http://{address}/v1"), chats)
 }
 
 #[test]
@@ -521,6 +546,185 @@ fn a_failed_cloud_reading_reminds_before_its_error() {
         .find("error: ")
         .unwrap_or_else(|| panic!("{message}"));
     assert!(reminder < error, "{message}");
+}
+
+/// DEMO101 with a syllabus that states its dates, and DEMO202 with slides only.
+fn synced_syllabus_courses(home: &Path, root: &Path, syllabus: &str) {
+    for (file, text) in [
+        ("DEMO101 Intro to Demo Studies/Syllabus.md", syllabus),
+        ("DEMO202 Demo Methods/Week 1/slides.md", "Sampling methods."),
+    ] {
+        let file = root.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, text).unwrap();
+    }
+    ok(&pagelamp(home, &["folder", "add", root.to_str().unwrap()]));
+    ok(&pagelamp(home, &["sync"]));
+}
+
+/// CAL-44 from the command line: `course calendar --read` says why a course can't be read and
+/// sends nothing: a prohibited, turned-off or hidden course whichever model is chosen (one on this
+/// computer too, D17), a "not allowed" one with a model in the cloud, a course with nothing to
+/// read. Once it is allowed, the same command reads it.
+#[test]
+fn blocked_calendar_readings_say_why_and_send_nothing() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    synced_syllabus_courses(
+        &home,
+        &temp.path().join("Courses"),
+        "# Syllabus\n\nClasses begin September 8, 2026. The last day of classes is December 8, \
+         2026.\n",
+    );
+    let read = |course: &str| pagelamp(&home, &["course", "calendar", course, "--read"]);
+    let blocked = |course: &str, reason: &str| {
+        let message = failed(&read(course));
+        assert!(
+            message.contains(&format!("error: blocked: {reason} — ")),
+            "{course}, {reason}: {message}"
+        );
+        let shown = json_out(&pagelamp(&home, &["--json", "course", "calendar", course]));
+        assert_eq!(shown["blocked"], reason, "{course}");
+        let proposals = shown["proposals"].as_array().unwrap();
+        assert!(proposals.iter().all(|p| p["origin"] == "scan"), "{course}");
+    };
+    blocked("DEMO101", "no_model_chosen");
+
+    let (url, chats) = local_model_server_answering(Some(r#"{"ok":true}"#));
+    let added = json_out(&pagelamp(
+        &home,
+        &["--json", "ai", "add", "ollama", "--base-url", &url],
+    ));
+    let id = added["provider_id"].as_str().unwrap().to_string();
+    let course = |args: &[&str]| {
+        let mut command = vec!["course"];
+        command.extend(args);
+        ok(&pagelamp(&home, &command));
+    };
+    for model in ["local-model", "big-model"] {
+        ok(&pagelamp(
+            &home,
+            &["ai", "use", "course-calendar", &id, model, "--yes"],
+        ));
+        course(&["policy", "DEMO101", "prohibited"]);
+        blocked("DEMO101", "course_policy_prohibited");
+        course(&["policy", "DEMO101", "unknown"]);
+        course(&["ai-access", "DEMO101", "off"]);
+        blocked("DEMO101", "course_ai_turned_off");
+        course(&["ai-access", "DEMO101", "on"]);
+        course(&["hide", "DEMO101"]);
+        blocked("DEMO101", "course_hidden");
+        course(&["show", "DEMO101"]);
+        blocked("DEMO202", "no_readable_materials");
+    }
+    // `big-model` runs in the cloud.
+    course(&["sharing", "DEMO101", "not-allowed"]);
+    blocked("DEMO101", "material_sharing_not_allowed");
+    assert!(chats.lock().unwrap().is_empty());
+
+    // "Not sure" goes ahead (the stand-in's answer is no use, so the reading fails).
+    course(&["sharing", "DEMO101", "not-sure"]);
+    let message = failed(&read("DEMO101"));
+    assert!(!message.contains("blocked"), "{message}");
+    assert!(
+        message.contains("went to a cloud AI service, or was on its way"),
+        "{message}"
+    );
+    let sent = chats.lock().unwrap();
+    assert!(!sent.is_empty() && sent.iter().all(|s| s.contains("Classes begin")));
+}
+
+/// The canary check of the model-access design §4.4 for a reading over HTTP, with the real
+/// command at its most talkative: no course text and no part of the prompt in its logs, its
+/// temporary folder or any other file of the data folder but the database (what the database may
+/// hold is `calendar_canary` in pagelamp-app).
+#[test]
+fn a_syllabus_reading_leaves_no_course_text_in_files_or_logs() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let quote = "Classes begin September 8, 2026 (quotecanary).";
+    synced_syllabus_courses(
+        &home,
+        &temp.path().join("Courses"),
+        &format!("# Syllabus\n\n{quote}\n\nOffice hours are in the plaincanary room.\n"),
+    );
+    let extraction = serde_json::json!({
+        "stated_term": { "text": null, "quote": null, "source": null },
+        "claims": [{ "kind": "first_class", "date": "2026-09-08", "end_date": null,
+                     "label": "", "quote": quote, "source": "c1" }],
+        "weeks": [],
+        "not_found": ["last_class"]
+    });
+    let scratch = temp.path().join("tmp");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let env = [
+        ("PAGELAMP_LOG", Path::new("trace")),
+        ("TMPDIR", &scratch),
+        ("TEMP", &scratch),
+        ("TMP", &scratch),
+    ];
+    let canaries = [
+        "quotecanary",
+        "plaincanary",
+        "<course_material",
+        "You read a university course's syllabus",
+    ];
+    let answer = extraction.to_string();
+    // One reading that works, then one the server refuses, repeating what it was sent.
+    for answer in [Some(answer.as_str()), None] {
+        let (url, chats) = local_model_server_answering(answer);
+        let added = json_out(&pagelamp(
+            &home,
+            &["--json", "ai", "add", "lm_studio", "--base-url", &url],
+        ));
+        let id = added["provider_id"].as_str().unwrap().to_string();
+        ok(&pagelamp(
+            &home,
+            &["ai", "use", "course-calendar", &id, "local-model", "--yes"],
+        ));
+        let read = pagelamp_with(&home, &env, &["course", "calendar", "DEMO101", "--read"]);
+        if answer.is_some() {
+            let shown = ok(&read);
+            assert!(shown.contains("read by AI") && shown.contains("quotecanary"));
+            assert!(!shown.contains("plaincanary"), "{shown}");
+            for canary in canaries {
+                assert!(!stderr(&read).contains(canary), "{}", stderr(&read));
+            }
+        } else {
+            failed(&read);
+        }
+        let sent = chats.lock().unwrap().join("\n");
+        for canary in canaries {
+            assert!(sent.contains(canary), "{canary} in {sent}");
+        }
+    }
+
+    let mut texts = Vec::new();
+    let mut folders = vec![home.clone(), scratch];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                folders.push(path);
+            } else if !name.starts_with("pagelamp.db") {
+                let bytes = std::fs::read(&path).unwrap();
+                texts.push((name, String::from_utf8_lossy(&bytes).into_owned()));
+            }
+        }
+    }
+    // The refused run is in the log, so its text would be too.
+    assert!(
+        texts
+            .iter()
+            .any(|(name, text)| name.ends_with(".log") && text.contains("model call failed")),
+        "{texts:?}"
+    );
+    for (name, text) in texts {
+        for canary in canaries {
+            assert!(!text.contains(canary), "{canary} in {name}: {text}");
+        }
+    }
 }
 
 /// A custom server on this computer: added without a key, its models count as in the cloud,

@@ -9,7 +9,9 @@ use chrono::{DateTime, NaiveDate, Utc};
 use pagelamp_core::ai::{BlockReason, Destination};
 use pagelamp_core::ai_gate::{
     ContextBudget, GateError, GatedContext, LeftOutReason, assemble, calendar_context,
+    note_context, plan_context,
 };
+use pagelamp_core::calendar::CalendarWeek;
 use pagelamp_core::calendar::assemble::DateKind;
 use pagelamp_core::calendar::candidates::{CandidateLeftOut, CandidateSignals, course_candidates};
 use pagelamp_core::calendar::extraction::{
@@ -19,8 +21,8 @@ use pagelamp_core::calendar::proposal::NewProposal;
 use pagelamp_core::calendar::reading::reading_inputs;
 use pagelamp_core::calendar::validate::DropReason;
 use pagelamp_core::model::*;
-use pagelamp_core::store::Store;
-use pagelamp_core::views::AsOf;
+use pagelamp_core::store::{CalendarChecks, NewCalendarRow, Store};
+use pagelamp_core::views::{self, AsOf, weekly_digest};
 use serde_json::json;
 
 const SOURCE: &str = "canvas:lms.example.edu";
@@ -592,4 +594,96 @@ fn a_budget_nothing_fits_blocks_the_reading() {
         ),
         "{result:?}"
     );
+}
+
+/// CAL-46 `structure_outputs_carry_no_calendar_text` (the prompt, evidence and digest half; the
+/// MCP half is in pagelamp-mcp's e2e.rs): with an accepted scan calendar in force, break labels,
+/// week topics and quotes stay out of everything that carries structure only, for a course that
+/// withholds its text and for a readable one.
+#[test]
+fn structure_outputs_carry_no_calendar_text() {
+    let (store, course) = demo_store();
+    add_material(
+        &store,
+        SYLLABUS,
+        MaterialKind::Syllabus,
+        "Syllabus",
+        "Classes begin Tuesday, September 8, 2026 in the Quokka hall.\n\
+         Thanksgiving: October 12, 2026 (Axolotl day).\n\
+         Study break: October 26-30, 2026.\n\
+         Last day of classes: Tuesday, December 8, 2026.\n\
+         Office hours are posted on the course page. Late work loses 10% per day.",
+        "h4",
+    );
+    let texts = [
+        "Quokka",
+        "Thanksgiving",
+        "Axolotl",
+        "Study break",
+        "Zebrafinch",
+    ];
+    let inputs = reading_inputs(&store, &course, as_of(), &CandidateSignals::default()).unwrap();
+    let mut scanned = inputs.scan(None).unwrap();
+    // The scan gives no topics; a model's reading does.
+    scanned.calendar.weeks.push(CalendarWeek {
+        number: 3,
+        starts_on: date("2026-09-21"),
+        topic: Some("Zebrafinch nests".into()),
+    });
+    let id = store
+        .insert_calendar_proposal(
+            &NewCalendarRow {
+                course_id: COURSE.into(),
+                origin: CalendarOrigin::Scan,
+                calendar: scanned.calendar,
+                dates: scanned.dates,
+                checks: CalendarChecks::default(),
+                manifest: inputs.manifest.clone(),
+                fingerprint: inputs.fingerprint(),
+                provenance: None,
+            },
+            at("2026-09-21"),
+        )
+        .unwrap();
+    let accepted = store
+        .accept_calendar_proposal(id, None, at("2026-09-21"))
+        .unwrap();
+    // The calendar itself holds them: its labels, topics and quotes.
+    let calendar = serde_json::to_string(&(&accepted.calendar, &accepted.dates)).unwrap();
+    for text in texts {
+        assert!(calendar.contains(text), "{text} in {calendar}");
+    }
+
+    for policy in [AiPolicy::Prohibited, AiPolicy::Unknown] {
+        store.set_course_policy(COURSE, policy, None).unwrap();
+        let course = store.get_course(COURSE).unwrap().unwrap();
+        // Today, and in the break (its name would be the thing to show).
+        for today in ["2026-09-21", "2026-10-28"] {
+            let at = AsOf {
+                now: at(today),
+                today: date(today),
+                tz: None,
+            };
+            let timeline = views::course_timeline(&store, &course, at).unwrap();
+            assert_eq!(timeline.term.anchor_origin, Some(CalendarOrigin::Scan));
+            let plan = plan_context(&store, &Default::default(), at).unwrap();
+            let note = note_context(&store, at).unwrap();
+            let outputs = [
+                assemble("Plan.", &plan, None).user_text().to_string(),
+                assemble("Note.", &note, None).user_text().to_string(),
+                timeline.evidence.join("\n"),
+                serde_json::to_string(&timeline.evidence_items).unwrap(),
+                serde_json::to_string(&weekly_digest(&store, at).unwrap()).unwrap(),
+            ];
+            assert!(outputs[0].contains("DEMO101"), "{}", outputs[0]);
+            for output in outputs {
+                for text in texts {
+                    assert!(
+                        !output.contains(text),
+                        "{policy:?} {today}: {text} in {output}"
+                    );
+                }
+            }
+        }
+    }
 }

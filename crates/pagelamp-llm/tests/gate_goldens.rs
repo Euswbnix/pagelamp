@@ -1,10 +1,14 @@
 //! Per-wire golden test of the gate (design §4.4, M1 DoD 2): the HTTP request body each wire
 //! actually sends never contains text of a course that isn't `readable`, for an explanation
-//! context and a structure-only plan context. Synthetic DEMO courses with canary words.
+//! context, a syllabus reading's context and a structure-only plan context. Nor, in a syllabus
+//! reading, anything of a material the student removed. Synthetic DEMO courses with canary words.
 
-use pagelamp_core::ai::Destination;
-use pagelamp_core::ai::Effort;
-use pagelamp_core::ai_gate::{ContextBudget, PlanScope, assemble, plan_context, week_context};
+use pagelamp_core::ai::{BlockReason, Destination, Effort};
+use pagelamp_core::ai_gate::{
+    ContextBudget, GateError, GatedContext, PlanScope, assemble, calendar_context, plan_context,
+    week_context,
+};
+use pagelamp_core::calendar::extraction::CalendarExtraction;
 use pagelamp_core::model::*;
 use pagelamp_core::store::Store;
 use pagelamp_core::views::AsOf;
@@ -13,6 +17,8 @@ use pagelamp_llm::{GenerateRequest, HttpDriver, OutputSpec, check_base_url};
 
 const SOURCE: &str = "folder:demo";
 
+/// A course with week-3 slides, a course outline and lecture slides with a date on them, each
+/// with `canary` text.
 fn course(store: &Store, code: &str, canary: &str) -> String {
     let id = format!("{SOURCE}/course/{code}");
     store
@@ -29,35 +35,51 @@ fn course(store: &Store, code: &str, canary: &str) -> String {
             lms: Default::default(),
         })
         .unwrap();
-    let material = format!("{id}/material/slides");
-    store
-        .upsert_material(&MaterialUpsert {
-            id: material.clone(),
-            course_id: id.clone(),
-            module_id: None,
-            kind: MaterialKind::File,
-            title: "Week 3 slides".into(),
-            url: None,
-            local_path: None,
-            mime: None,
-            published_at: None,
-            week_hint: Some(3),
-        })
-        .unwrap();
-    store
-        .set_text_state(&material, TextStatus::Ok, None, Some("hash"))
-        .unwrap();
-    store
-        .replace_chunks(
-            &material,
-            &[Chunk {
-                material_id: material.clone(),
-                ord: 0,
-                locator: None,
-                text: format!("Stomata open in light. {canary}"),
-            }],
-        )
-        .unwrap();
+    for (name, title, week, text) in [
+        ("slides", "Week 3 slides", Some(3), "Stomata open in light."),
+        (
+            "outline",
+            "Course outline",
+            None,
+            "Classes begin September 8, 2026.",
+        ),
+        (
+            "removed",
+            "Week 5 Quokka slides",
+            Some(5),
+            "Reading week: October 26-30, 2026. removedcanary",
+        ),
+    ] {
+        let material = format!("{id}/material/{name}");
+        store
+            .upsert_material(&MaterialUpsert {
+                id: material.clone(),
+                course_id: id.clone(),
+                module_id: None,
+                kind: MaterialKind::File,
+                title: title.into(),
+                url: None,
+                local_path: None,
+                mime: None,
+                published_at: "2026-09-21T12:00:00Z".parse().ok(),
+                week_hint: week,
+            })
+            .unwrap();
+        store
+            .set_text_state(&material, TextStatus::Ok, None, Some("hash"))
+            .unwrap();
+        store
+            .replace_chunks(
+                &material,
+                &[Chunk {
+                    material_id: material.clone(),
+                    ord: 0,
+                    locator: None,
+                    text: format!("{text} {canary}"),
+                }],
+            )
+            .unwrap();
+    }
     id
 }
 
@@ -81,11 +103,53 @@ fn store() -> Store {
         .unwrap();
     let off = course(&store, "DEMO202", "turnedoffcanary");
     store.set_course_ai_access(&off, false).unwrap();
+    let hidden = course(&store, "DEMO404", "hiddencanary");
+    store.set_course_hidden(&hidden, true).unwrap();
     store
 }
 
-/// The body each preset's wire would send for `prompt_text`'s context.
-fn bodies(prompt: &pagelamp_core::ai_gate::RenderedPrompt) -> Vec<(String, String)> {
+/// The student removed DEMO101's dated slides from the materials a reading uses.
+fn remove_slides(store: &Store) {
+    let id = format!("{SOURCE}/course/DEMO101");
+    let choices = [(format!("{id}/material/removed"), false)].into();
+    store.set_calendar_sources(&id, &choices).unwrap();
+}
+
+/// A syllabus reading's context for `code`, as the facade builds it: with the choices stored for
+/// the course.
+fn reading(store: &Store, code: &str) -> Result<GatedContext, GateError> {
+    let signals = store
+        .calendar_signals(&format!("{SOURCE}/course/{code}"))
+        .unwrap();
+    calendar_context(
+        store,
+        code,
+        AsOf::now_local(),
+        Destination::Cloud,
+        ContextBudget { max_chars: 60_000 },
+        &signals,
+    )
+}
+
+/// What a syllabus reading's request must and must not carry: the outline's text, wrapped as
+/// data; nothing of another course; with `removed`, nothing of the slides the student removed.
+fn check_reading(wire: &str, body: &str, removed: bool) {
+    assert!(body.contains("<course_material id="), "{wire}: {body}");
+    assert!(body.contains("Classes begin September 8"), "{wire}: {body}");
+    assert!(body.contains("readablecanary"), "{wire}: {body}");
+    for canary in ["withheldcanary", "turnedoffcanary", "hiddencanary"] {
+        assert!(!body.contains(canary), "{wire}: {canary} in {body}");
+    }
+    for trace in ["removedcanary", "Reading week", "Quokka"] {
+        assert_eq!(body.contains(trace), !removed, "{wire}: {trace} in {body}");
+    }
+}
+
+/// The body each preset's wire would send for `prompt`, asking for `output`.
+fn bodies(
+    prompt: &pagelamp_core::ai_gate::RenderedPrompt,
+    output: &OutputSpec,
+) -> Vec<(String, String)> {
     [
         ("openai", "https://api.openai.com/v1", "gpt-6-luna"),
         ("anthropic", "https://api.anthropic.com", "claude-sonnet-5"),
@@ -105,7 +169,7 @@ fn bodies(prompt: &pagelamp_core::ai_gate::RenderedPrompt) -> Vec<(String, Strin
         let body = driver.request_body(&GenerateRequest {
             model: model.into(),
             prompt: prompt.clone(),
-            output: OutputSpec::Text,
+            output: output.clone(),
             effort: Effort::Lowest,
             max_output_tokens: 1000,
         });
@@ -127,7 +191,8 @@ fn no_wire_ever_sends_text_of_a_course_that_is_not_readable() {
         ContextBudget { max_chars: 100_000 },
     )
     .unwrap();
-    for (wire, body) in bodies(&assemble("Explain the week.", &week, None)) {
+    let text = OutputSpec::Text;
+    for (wire, body) in bodies(&assemble("Explain the week.", &week, None), &text) {
         assert!(body.contains("readablecanary"), "{wire}: {body}");
         assert!(
             !body.contains("withheldcanary") && !body.contains("turnedoffcanary"),
@@ -135,7 +200,7 @@ fn no_wire_ever_sends_text_of_a_course_that_is_not_readable() {
         );
     }
     let plan = plan_context(&store, &PlanScope::default(), at).unwrap();
-    for (wire, body) in bodies(&assemble("Plan the week.", &plan, None)) {
+    for (wire, body) in bodies(&assemble("Plan the week.", &plan, None), &text) {
         for canary in ["readablecanary", "withheldcanary", "turnedoffcanary"] {
             assert!(!body.contains(canary), "{wire}: {canary} in {body}");
         }
@@ -144,8 +209,38 @@ fn no_wire_ever_sends_text_of_a_course_that_is_not_readable() {
     }
 }
 
-/// The same for the ChatGPT plan (M2 DoD 1): what `codex exec` gets on stdin (the only place the
-/// prompt goes), through the test-only fake Codex that records its stdin.
+/// CAL-45 `calendar_wire_golden` (the HTTP wires; Codex's stdin is below): a syllabus reading's
+/// request carries its own course's text only, as data, and nothing of a material the student
+/// removed; a course that isn't `readable` gives no request at all.
+#[test]
+fn calendar_wire_golden() {
+    let store = store();
+    let output = OutputSpec::for_type::<CalendarExtraction>("course_calendar").unwrap();
+    for removed in [false, true] {
+        if removed {
+            remove_slides(&store);
+        }
+        let context = reading(&store, "DEMO101").unwrap();
+        let prompt = assemble("Read the syllabus.", &context, None);
+        for (wire, body) in bodies(&prompt, &output) {
+            check_reading(&wire, &body, removed);
+        }
+    }
+    for (code, expected) in [
+        ("DEMO202", BlockReason::CourseAiTurnedOff),
+        ("DEMO303", BlockReason::CoursePolicyProhibited),
+        ("DEMO404", BlockReason::CourseHidden),
+    ] {
+        match reading(&store, code) {
+            Err(GateError::Blocked(reason)) => assert_eq!(reason, expected, "{code}"),
+            other => panic!("{code}: {other:?}"),
+        }
+    }
+}
+
+/// The same for the ChatGPT plan (M2 DoD 1; CAL-45 for the syllabus reading): what `codex exec`
+/// gets on stdin (the only place the prompt goes), through the test-only fake Codex that records
+/// its stdin.
 #[tokio::test]
 async fn codex_stdin_never_carries_text_of_a_course_that_is_not_readable() {
     use pagelamp_llm::CancellationToken;
@@ -177,9 +272,17 @@ async fn codex_stdin_never_carries_text_of_a_course_that_is_not_readable() {
     )
     .unwrap();
     let plan = plan_context(&store, &PlanScope::default(), at).unwrap();
+    let calendar = reading(&store, "DEMO101").unwrap();
+    remove_slides(&store);
+    let without_slides = reading(&store, "DEMO101").unwrap();
     for (run, prompt) in [
         ("week", assemble("Explain the week.", &week, None)),
         ("plan", assemble("Plan.", &plan, None)),
+        ("calendar", assemble("Read the syllabus.", &calendar, None)),
+        (
+            "calendar-without-slides",
+            assemble("Read the syllabus.", &without_slides, None),
+        ),
     ] {
         let request = ExecRequest {
             prompt: &prompt,
@@ -203,13 +306,15 @@ async fn codex_stdin_never_carries_text_of_a_course_that_is_not_readable() {
                 .to_string()
         })
         .collect();
-    assert_eq!(stdins.len(), 2);
+    assert_eq!(stdins.len(), 4);
     assert!(stdins[0].contains("readablecanary"), "{}", stdins[0]);
     assert!(
         !stdins[1].contains("readablecanary"),
         "structure only: {}",
         stdins[1]
     );
+    check_reading("codex", &stdins[2], false);
+    check_reading("codex", &stdins[3], true);
     for stdin in &stdins {
         assert!(
             !stdin.contains("withheldcanary") && !stdin.contains("turnedoffcanary"),
