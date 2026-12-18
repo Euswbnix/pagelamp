@@ -726,13 +726,30 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     end,
                     clear,
                 } => {
-                    let (mut start, mut end) = (start, end);
-                    if !clear {
+                    if clear {
+                        app.set_course_term(&course, None, None)?;
+                    } else {
                         let before = app.course_timeline(&course)?.term;
-                        start = start.or(before.student_start);
-                        end = end.or(before.student_end);
+                        let (first, last) =
+                            (start.or(before.student_start), end.or(before.student_end));
+                        app.set_course_term(&course, first, last)?;
+                        if !json {
+                            println!("{}", text::term_dates(first, last));
+                        }
+                        // Saving confirms both, also a date of 0.1 the student never checked.
+                        if !before.student_dates_confirmed {
+                            if start.is_none()
+                                && let Some(kept) = first
+                            {
+                                eprintln!("{}", text::unchecked_date_kept("--start", kept));
+                            }
+                            if end.is_none()
+                                && let Some(kept) = last
+                            {
+                                eprintln!("{}", text::unchecked_date_kept("--end", kept));
+                            }
+                        }
                     }
-                    app.set_course_term(&course, start, end)?
                 }
                 CourseCommand::Hide { course } => app.set_course_hidden(&course, true)?,
                 CourseCommand::Show { course } => app.set_course_hidden(&course, false)?,

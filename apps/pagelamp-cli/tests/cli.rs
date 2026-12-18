@@ -6,6 +6,9 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+use pagelamp_core::paths::db_path_in;
+use pagelamp_core::store::Store;
+use pagelamp_core::term::CONFIRMED_DATES_KEY;
 use serde_json::{Value, json};
 
 fn pagelamp(home: &Path, args: &[&str]) -> Output {
@@ -625,8 +628,17 @@ fn one_date_keeps_the_other_and_a_policy_keeps_its_note() {
         (term["student_start"].clone(), term["student_end"].clone())
     };
     let term = |args: &[&str]| pagelamp(&home, &[&["course", "term", "DEMO101"], args].concat());
-    ok(&term(&["--start", "2026-09-08"]));
-    ok(&term(&["--end", "2026-12-18"]));
+    let said = ok(&term(&["--start", "2026-09-08"]));
+    assert!(said.contains("2026-09-08, last day of classes not set"));
+    let both = term(&["--end", "2026-12-18"]);
+    assert!(
+        ok(&both).contains("2026-09-08, last day of classes 2026-12-18"),
+        "the date kept is said too"
+    );
+    assert!(
+        both.stderr.is_empty(),
+        "nothing to check: the student set both"
+    );
     assert_eq!(dates(), ("2026-09-08".into(), "2026-12-18".into()));
     ok(&term(&["--start", "2026-09-09"]));
     assert_eq!(dates(), ("2026-09-09".into(), "2026-12-18".into()));
@@ -639,6 +651,26 @@ fn one_date_keeps_the_other_and_a_policy_keeps_its_note() {
     assert_eq!(dates(), (Value::Null, Value::Null));
     ok(&term(&["--end", "2026-12-18"]));
     assert_eq!(dates(), (Value::Null, "2026-12-18".into()));
+
+    // A date from 0.1 that the student never checked is confirmed with the other one: the
+    // command says so.
+    ok(&term(&["--start", "2026-01-05"]));
+    let store = Store::open(&db_path_in(&home)).unwrap();
+    let confirmed = || -> Option<Value> { store.setting(CONFIRMED_DATES_KEY).unwrap() };
+    assert!(confirmed().is_some());
+    store.remove_setting(CONFIRMED_DATES_KEY).unwrap();
+    let kept = term(&["--end", "2026-12-18"]);
+    let said = String::from_utf8_lossy(&kept.stderr).into_owned();
+    assert!(
+        said.contains("check the date that was kept, 2026-01-05") && said.contains("--start"),
+        "{said}"
+    );
+    assert_eq!(dates(), ("2026-01-05".into(), "2026-12-18".into()));
+    assert!(confirmed().is_some());
+    assert!(
+        term(&["--end", "2026-12-17"]).stderr.is_empty(),
+        "said once"
+    );
 
     let policy = |args: &[&str]| {
         ok(&pagelamp(
