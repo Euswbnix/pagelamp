@@ -42,7 +42,7 @@ Rust workspace:
 | `crates/pagelamp-extract` | PDF/PPTX/DOCX/ipynb/HTML/text extraction + chunking | backend |
 | `crates/pagelamp-canvas` | read-only Canvas sync (personal token) | backend |
 | `crates/pagelamp-local` | folder source + iCal source | backend |
-| `crates/pagelamp-mcp` | rmcp 3.4 stdio server: tools + prompts | backend |
+| `crates/pagelamp-mcp` | rmcp stdio server: tools + prompts | backend |
 | `crates/pagelamp-app` | **the facade** used by CLI and desktop app | backend |
 | `apps/pagelamp-cli` | `pagelamp` binary | backend |
 | `apps/desktop` (+ `src-tauri`) | Tauri 2 + React desktop shell | frontend |

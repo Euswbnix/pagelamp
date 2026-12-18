@@ -51,6 +51,10 @@ On the main branch for the next pre-release; in no release yet.
   an enrollment window (so it isn't used to count weeks) and how many removed courses are still
   waiting for their purge or for their files to go to the Trash (counts only, never names).
 
+### Changed
+- A Word or PowerPoint file whose contents are larger than it says is refused as damaged. Small
+  ones were still read before.
+
 ### Fixed
 - **A Canvas sync no longer deletes or overwrites your files in the download folder** (`files/` in
   PageLamp's data folder). In v0.1.0 and v0.3.0-alpha.1, a full sync, in v0.3.0-alpha.1 also one
@@ -82,6 +86,10 @@ On the main branch for the next pre-release; in no release yet.
   version of a file kept the old text.
 - If you stop a course's file download, the app says so. It used to say that there were no new
   files.
+
+### Security
+- Libraries with published security advisories are updated, among them the bundled SQLite, the
+  ZIP reader, the JSON parser and certificate checking.
 
 ### Upgrading from 0.3.0-alpha.1
 - The first start of this version upgrades the database to format 4. It saves a copy as
