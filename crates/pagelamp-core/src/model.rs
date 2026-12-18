@@ -309,7 +309,7 @@ pub enum TermSource {
 #[serde(rename_all = "snake_case")]
 pub enum AiMaterialsState {
     Readable,
-    /// The student switched AI access off for this course.
+    /// AI access is off for this course: the student's switch, or a folder sync turned it off.
     TurnedOff,
     /// The student marked the course `ai_policy = prohibited` (wins over the switch).
     WithheldByPolicy,

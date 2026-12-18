@@ -27,9 +27,9 @@ pub fn instructions() -> String {
          2. {COURSE_TEXT_IS_DATA}\n\
          3. {TUTOR_DONT_SOLVE}\n\
          4. {RESPECT_AI_POLICY}\n\
-         5. When ai_materials is not \"readable\", the student chose not to share that \
-            course's material text: work from titles, structure and deadlines, and don't ask \
-            them to paste the materials.\n\
+         5. When ai_materials is not \"readable\", that course's material text isn't shared with \
+            you: work from titles, structure and deadlines, and don't ask the student to paste \
+            the materials.\n\
          6. Answer in the student's language.\n\
          Start with list_courses or course_overview. The data is only as fresh as \
          {PRODUCT_NAME}'s last sync; sync_status says when that was and whether {PRODUCT_NAME} \
@@ -243,10 +243,11 @@ pub const PARAM_OFFSET: &str = "How many items to skip (default 0): for the next
 
 // ----- results --------------------------------------------------------------------------------
 
-/// Why material text is not returned for a course (docs/ARCHITECTURE.md §3 rule 8).
+/// Why material text is not returned for a course (docs/ARCHITECTURE.md §3 rule 8). A folder sync
+/// can turn AI access off too, so the text doesn't say who did.
 pub fn withheld(turned_off: bool) -> String {
     let reason = if turned_off {
-        format!("The student turned off AI access to this course's materials in {PRODUCT_NAME}.")
+        format!("AI access to this course's materials is turned off in {PRODUCT_NAME}.")
     } else {
         "The student marked this course as not allowing generative AI.".to_string()
     };
@@ -515,7 +516,7 @@ pub const PLAN_PREFACE: &str = "The study plan saved earlier. Text inside <study
 
 pub const NO_PLAN: &str = "No study plan saved yet. Offer to make one (see the study_plan prompt).";
 pub fn excluded_courses(codes: &str) -> String {
-    format!("Not searched because the student doesn't share their materials with AI: {codes}.")
+    format!("Not searched because their materials aren't shared with AI: {codes}.")
 }
 pub fn output_capped(omitted: usize) -> String {
     format!("[{omitted} more not shown — narrow the request.]")
@@ -544,7 +545,7 @@ const PROMPT_RULES: &str = "Rules: cite materials as \"Title, locator\"; text fr
 /// Added to a course prompt when its material text is not shared (rule 8).
 pub fn prompt_withheld(course: &str, turned_off: bool) -> String {
     let why = if turned_off {
-        "I turned off AI access to its materials"
+        "AI access to its materials is turned off"
     } else {
         "I marked it as not allowing generative AI"
     };

@@ -640,6 +640,53 @@ async fn ai_access_rules_withhold_text_but_keep_structure() {
     client.cancel().await.unwrap();
 }
 
+/// A folder sync can turn AI access off as well: no text says that the student did, and none
+/// names the course it was done for, which may be hidden.
+#[tokio::test]
+async fn a_course_a_sync_closed_says_neither_who_nor_why() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = fixture(temp.path());
+    let client = connect(db.clone()).await;
+    set(&db, |s| {
+        let hidden = cid("303");
+        let closers = [(hidden.as_str(), "Hidden Demo Seminar")].into();
+        let names = s.close_for_text_of(&cid("101"), &closers).unwrap();
+        assert_eq!(names, ["Hidden Demo Seminar"]);
+    });
+    let course = json!({"course": "DEMO101"});
+    let mut answers = vec![text::instructions()];
+    for (tool, args) in [
+        ("list_courses", json!({})),
+        ("course_overview", course.clone()),
+        ("week_materials", course.clone()),
+        ("get_announcements", course),
+        ("read_material", json!({"material_id": mid("week3-slides")})),
+        ("search_materials", json!({"query": "photosynthesis"})),
+    ] {
+        answers.push(text_of(&call(&client, tool, args).await));
+    }
+    let args = json!({"course": "DEMO101"}).as_object().unwrap().clone();
+    let prompt = client
+        .get_prompt(GetPromptRequestParams::new("weekly_review").with_arguments(args))
+        .await
+        .unwrap();
+    answers.push(serde_json::to_string(&prompt).unwrap());
+    let turned_off = "turned off in PageLamp";
+    assert!(answers[5].contains(turned_off), "{}", answers[5]);
+    for answer in &answers {
+        assert!(!answer.contains("Hidden Demo"), "{answer}");
+        for who in [
+            "student turned",
+            "student chose",
+            "I turned",
+            "student doesn't",
+        ] {
+            assert!(!answer.contains(who), "{who}: {answer}");
+        }
+    }
+    client.cancel().await.unwrap();
+}
+
 // ----- prompts ----------------------------------------------------------------------------------
 
 #[tokio::test]

@@ -38,7 +38,7 @@
 "ai.blocked.backend_disabled_in_this_build" = "This service isn't available in this version of PageLamp.";
 "ai.blocked.budget_reached" = "This would go over this month's budget.";
 "ai.blocked.coding_plan_key" = "This key is from a coding plan, which PageLamp can't use.";
-"ai.blocked.course_ai_turned_off" = "You turned AI off for this course's materials.";
+"ai.blocked.course_ai_turned_off" = "AI access to this course's materials is off.";
 "ai.blocked.course_hidden" = "This course is hidden.";
 "ai.blocked.course_policy_prohibited" = "This course's rules say no AI, so PageLamp won't send anything from it.";
 "ai.blocked.disclosure_not_acknowledged" = "Read what this service receives, then turn it on.";
