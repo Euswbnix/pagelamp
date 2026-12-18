@@ -1,7 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import { toast } from "sonner";
-import { type EstimateRequest, materialSharing } from "@/api/ai";
+import { type EstimateRequest, type MaterialSharing, materialSharing } from "@/api/ai";
+import { useCostEstimate } from "@/api/ai-queries";
 import type { WeeklyExplanation } from "@/api/explain";
 import { useWeekMaterials } from "@/api/queries";
 import type { CourseOverview } from "@/api/types";
@@ -13,11 +15,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { GenerateButton } from "@/features/ai/GenerateButton";
+import { GenerateButton, GenerateSteps } from "@/features/ai/GenerateButton";
+import { answeredSince } from "@/features/ai/lib/answeredSince";
+import { SharingNotAllowedNotice } from "@/features/ai/MaterialSharingNotices";
+import type { SharingQuestionOf } from "@/features/ai/SharingQuestion";
 import { useAiErrorText } from "@/features/ai/useAiErrorText";
 import { formatDateTime } from "@/lib/format";
+import { paths } from "@/lib/routes";
 import { useFocusOnMount } from "@/lib/useFocusOnMount";
 import { DeleteExplanation } from "./DeleteExplanation";
+import { ExplanationMaterials } from "./ExplanationMaterials";
 import { ExplanationView } from "./ExplanationView";
 import {
   type ExplainRunState,
@@ -35,7 +42,9 @@ const RECENT = "recent";
  * week. Disabled with the course's reason when its materials aren't readable. Every run starts
  * from "≈ $x" for exactly what it sends: Explain from the week's; Include from its own (the
  * explanation's include plus what the facade brings back); Regenerate of an explanation whose
- * run included materials from its own (the same include again).
+ * run included materials from its own (the same include again). With a cloud model each of them
+ * asks first whether the course's materials may be shared, until the student has said they may,
+ * and shows what it would send; starting stays a click of its own (D37).
  */
 export function ExplainTab({
   overview,
@@ -58,6 +67,8 @@ export function ExplainTab({
   const [deleted, setDeleted] = useState<ReadonlySet<string>>(new Set());
   /** Runs started: each one's estimates start again (going over the budget is per run). */
   const [runs, setRuns] = useState(0);
+  /** The answer to question (b) as this page had it when the run going on was started. */
+  const [startedWith, setStartedWith] = useState<MaterialSharing | null>(null);
   const weekLabelId = useId();
   const resultRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -75,15 +86,21 @@ export function ExplainTab({
     : overview.ai_materials !== "readable"
       ? overview.ai_materials
       : null;
-  // Hidden, AI access turned off, or sharing with AI services answered "not allowed" for a run
+  // Hidden, AI access turned off, or question (b) answered otherwise than "allowed" for a run
   // that isn't on this computer, while it goes on (from another tab): the student's choice ends
-  // it (the blocked view below has no Stop).
+  // it (the blocked view below has no Stop). An answer this page already had at the start isn't
+  // one: the run was let start by the stored answer, which the page may not have read yet.
   const running = state.phase === "running";
+  const sharing = materialSharing(course);
   const sharingRefused =
-    materialSharing(course) === "not_allowed" && running && state.onDevice === false;
+    sharing !== "allowed" && sharing !== startedWith && running && state.onDevice === false;
   useEffect(() => {
     if ((blocked || sharingRefused) && running) void stop();
   }, [blocked, sharingRefused, running, stop]);
+  // No week (weeks unknown, before or after the teaching weeks): the facade explains the
+  // materials of the last 14 days.
+  const request: EstimateRequest = { feature: "weekly_explanation", course: course.id, week };
+  const estimate = useCostEstimate(blocked ? null : request);
   if (blocked) {
     return (
       <div className="space-y-3">
@@ -110,12 +127,10 @@ export function ExplainTab({
     list[0] ??
     null;
   const weekOptions = weeks.data?.available_weeks ?? (week ? [week] : []);
-  // No week (weeks unknown, before or after the teaching weeks): the facade explains the
-  // materials of the last 14 days.
-  const request: EstimateRequest = { feature: "weekly_explanation", course: course.id, week };
   const start = (include: string[], overrideBudget = false) => {
     // One run at a time: nothing changes for a click while one goes on.
     if (running) return;
+    setStartedWith(sharing);
     setShownId(null);
     setRuns((n) => n + 1);
     void run.start(week, { overrideBudget, include, uiLanguage: i18n.language });
@@ -140,6 +155,16 @@ export function ExplainTab({
     week,
     include: ids,
   });
+  const name = course.code ?? course.name;
+  /** What the sharing question says of a run that includes `ids`. */
+  const asking = (ids: string[]): SharingQuestionOf => ({
+    courseId: course.id,
+    courseName: name,
+    materials: <ExplanationMaterials courseId={course.id} week={week} include={ids} />,
+  });
+  const sharingNotAllowed = estimate.data?.would_block === "material_sharing_not_allowed";
+  // A start held for an answer that was given since: the next step is Explain again.
+  const settled = state.phase === "failed" && answeredSince(state.error, course);
 
   return (
     <div className="space-y-6">
@@ -185,17 +210,27 @@ export function ExplainTab({
         ) : weeks.isPending || weeks.isError ? null : (
           <p className="text-sm text-muted-foreground">{t("weeksUnknown")}</p>
         )}
-        {state.phase === "running" ? (
-          <ExplainProgress state={state} onStop={() => void run.stop()} />
-        ) : (
-          <GenerateButton
-            key={keyOf(request)}
-            request={request}
-            label={week === null ? t("generateRecent") : t("generate", { week })}
-            onGenerate={({ overrideBudget }) => start([], overrideBudget)}
-          />
-        )}
-        <ExplainOutcome state={state} />
+        {/* The steps before Generate outlive a new Generate for another request (a sync moved
+            the week) and its swap for the progress. One host for this slot only: a step settled
+            here moves on to this Generate, not to Regenerate or Include below. */}
+        <GenerateSteps fallbackFocus={() => titleRef.current}>
+          {state.phase === "running" ? (
+            <ExplainProgress state={state} onStop={() => void run.stop()} />
+          ) : sharingNotAllowed ? (
+            <SharingNotAllowedNotice courseId={course.id} courseName={name}>
+              <WithoutCloud />
+            </SharingNotAllowedNotice>
+          ) : (
+            <GenerateButton
+              key={keyOf(request)}
+              request={request}
+              label={week === null ? t("generateRecent") : t("generate", { week })}
+              sharing={asking([])}
+              onGenerate={({ overrideBudget }) => start([], overrideBudget)}
+            />
+          )}
+        </GenerateSteps>
+        <ExplainOutcome state={settled ? { phase: "idle" } : state} />
       </div>
 
       {shown ? (
@@ -220,6 +255,7 @@ export function ExplainTab({
                   request={again.length > 0 ? withInclude(again) : request}
                   label={t("result.regenerate")}
                   variant="outline"
+                  sharing={asking(again)}
                   onGenerate={({ overrideBudget }) => start(again, overrideBudget)}
                 />
               )}
@@ -231,6 +267,7 @@ export function ExplainTab({
               include.length > 0 && !running
                 ? {
                     request: withInclude(include),
+                    sharing: asking(include),
                     resetKey: keyOf(withInclude(include)),
                     onInclude: ({ overrideBudget }) => start(include, overrideBudget),
                   }
@@ -297,6 +334,24 @@ export function ExplainTab({
         </section>
       ) : null}
     </div>
+  );
+}
+
+/** What still works for a course whose materials may not go to a cloud service. */
+function WithoutCloud() {
+  const { t } = useTranslation("explain");
+  return (
+    <>
+      <p>{t("withoutCloud.title")}</p>
+      <ul className="list-disc space-y-1 pl-5">
+        <li>
+          <Link to={paths.settings} className="underline underline-offset-4">
+            {t("withoutCloud.local")}
+          </Link>
+        </li>
+        <li>{t("withoutCloud.structure")}</li>
+      </ul>
+    </>
   );
 }
 

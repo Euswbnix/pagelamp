@@ -5,10 +5,13 @@ import { useApi } from "@/api/context";
 import { toApiError } from "@/api/errors";
 import type { OutputLanguage, WeeklyExplanation } from "@/api/explain";
 import { queryKeys } from "@/api/queries";
+import { useCloudReadings } from "@/stores/cloudReadings";
 
 export const explainKeys = {
   saved: (courseId: string, week: number | null) =>
     [...queryKeys.all, "explanations", courseId, week] as const,
+  materials: (courseId: string, week: number | null, include: string[]) =>
+    [...queryKeys.all, "explanation-materials", courseId, week, include] as const,
   language: () => [...queryKeys.all, "ai-output-language"] as const,
 };
 
@@ -81,6 +84,7 @@ export function useExplanation(courseId: string) {
           (event) => {
             if (event.type === "started") {
               const { backend_label, model, on_device } = event;
+              if (!on_device) useCloudReadings.getState().started(id, courseId);
               setState((s) =>
                 s.phase === "running"
                   ? { ...s, backend: backend_label, model, onDevice: on_device }
@@ -98,13 +102,12 @@ export function useExplanation(courseId: string) {
         setSent((before) => new Map(before).set(explanation.meta.generation_id, options.include));
         setState({ phase: "done", explanation });
       } catch (error) {
-        setState(
-          toApiError(error).kind === "cancelled"
-            ? { phase: "stopped" }
-            : { phase: "failed", error },
-        );
+        const stopped = toApiError(error).kind === "cancelled";
+        useCloudReadings.getState().ended(id, stopped);
+        setState(stopped ? { phase: "stopped" } : { phase: "failed", error });
       } finally {
         runId.current = null;
+        useCloudReadings.getState().ended(id);
         await client.invalidateQueries({ queryKey: queryKeys.all });
       }
     },
@@ -137,6 +140,15 @@ export function useSavedExplanations(courseId: string, week: number | null) {
     queryKey: explainKeys.saved(courseId, week),
     queryFn: () => api.savedExplanations(courseId, week),
     select: (list) => (week === null ? list.filter((e) => e.week == null) : list),
+  });
+}
+
+/** What an explanation of that week with `include` would send to a model in the cloud. */
+export function useExplanationMaterials(courseId: string, week: number | null, include: string[]) {
+  const api = useApi();
+  return useQuery({
+    queryKey: explainKeys.materials(courseId, week, include),
+    queryFn: () => api.explanationMaterials(courseId, week, include),
   });
 }
 

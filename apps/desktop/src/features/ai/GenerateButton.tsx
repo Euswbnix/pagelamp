@@ -254,17 +254,24 @@ function AskFirst({
   request,
   reason,
   label,
+  describedBy,
+  variant,
 }: {
   question: SharingQuestionOf;
   request: EstimateRequest;
   reason: AwaitsSharingAnswer;
   label: string;
-}) {
+} & Pick<GenerateButtonProps, "describedBy" | "variant">) {
   const { t } = useTranslation("ai");
   const hintId = useId();
   return (
     <div className="space-y-2">
-      <AskSharingButton question={question} request={request} aria-describedby={hintId}>
+      <AskSharingButton
+        question={question}
+        request={request}
+        variant={variant}
+        aria-describedby={[hintId, describedBy].filter(Boolean).join(" ")}
+      >
         {label}
       </AskSharingButton>
       <p id={hintId} className="text-sm text-muted-foreground">
@@ -313,6 +320,8 @@ function Generate({
         request={request}
         reason={block}
         label={label ?? t("estimate.generate")}
+        describedBy={describedBy}
+        variant={variant}
       />
     );
   }
