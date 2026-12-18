@@ -309,6 +309,54 @@ fn a_local_server_is_added_tested_chosen_and_removed() {
     assert!(ok(&pagelamp(&home, &["ai"])).contains("No model providers yet"));
 }
 
+/// "It stays on this computer" also with an HTTP proxy set: the list, the test and a reading of a
+/// course that isn't to be shared go straight to the server here. (The driver's own test, with
+/// the key: pagelamp-llm's `tests/proxy.rs`.)
+#[test]
+fn a_reading_on_this_computer_goes_past_an_http_proxy() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    synced_demo_course_with_syllabus(&home, &temp.path().join("Courses"));
+    ok(&pagelamp(
+        &home,
+        &["course", "sharing", "DEMO101", "not-allowed"],
+    ));
+    let (url, chats) = local_model_server_answering(Some(r#"{"ok":true}"#));
+    // As a proxy it gets whole addresses ("GET http://…"), which it keeps like chat requests.
+    let (proxy, through_proxy) = local_model_server_answering(None);
+    let proxy = Path::new(proxy.trim_end_matches("/v1"));
+    let mut env = vec![("NO_PROXY", Path::new("")), ("no_proxy", Path::new(""))];
+    for name in ["http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"] {
+        env.push((name, proxy));
+    }
+    let run = |args: &[&str]| pagelamp_with(&home, &env, args);
+    let added = json_out(&run(&[
+        "--json",
+        "ai",
+        "add",
+        "lm_studio",
+        "--base-url",
+        &url,
+    ]));
+    let id = added["provider_id"].as_str().unwrap();
+    assert!(ok(&run(&["ai", "models", id])).contains("local-model"));
+    ok(&run(&["ai", "test", id, "local-model"]));
+    ok(&run(&[
+        "ai",
+        "use",
+        "course-calendar",
+        id,
+        "local-model",
+        "--yes",
+    ]));
+    // (The stand-in's answer is no use, so the reading fails after it was sent.)
+    failed(&run(&["course", "calendar", "DEMO101", "--read"]));
+    let sent = chats.lock().unwrap();
+    let course_text = "The last day of classes is";
+    assert!(sent.iter().any(|s| s.contains(course_text)), "{sent:?}");
+    assert_eq!(*through_proxy.lock().unwrap(), [""; 0]);
+}
+
 #[test]
 fn only_an_allowed_course_is_read_by_a_cloud_model_from_the_cli() {
     let temp = tempfile::tempdir().unwrap();
