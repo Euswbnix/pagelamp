@@ -89,6 +89,7 @@ impl Fixture {
             download_files,
             max_file_bytes: 1024,
             files_dir: self.files.clone(),
+            trash: None,
             only_courses: Vec::new(),
             extractor: Default::default(),
             automatic: false,
@@ -1498,6 +1499,7 @@ fn sync_future_is_send() {
         download_files: false,
         max_file_bytes: 1,
         files_dir: PathBuf::from("/demo"),
+        trash: Some(crate::Trash::new(|_| Ok(()))),
         only_courses: Vec::new(),
         extractor: Default::default(),
         automatic: false,
@@ -2576,3 +2578,7 @@ async fn p_a_stopped_sync_ends_between_courses_as_cancelled() {
 // What a sync reads of a course and what it notes as not read (`cover`).
 #[path = "tests_cover.rs"]
 mod cover;
+
+// What a sync may do to the files in the download folder (`copies`).
+#[path = "tests_files.rs"]
+mod files;

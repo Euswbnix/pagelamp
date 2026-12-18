@@ -245,9 +245,10 @@ impl Store {
     /// Stage 2, the database part: delete the course's LMS events (by its own source; feed
     /// events only lose their link), the course row with everything that cascades (modules,
     /// materials, chunks and their index entries, calendars, generations), the course's
-    /// coverage record (a setting, so nothing cascades to it), compact the full-text index,
-    /// and mark the tombstone `purged`, with `files_pending` (downloaded files are left to
-    /// move) in the same transaction. `NotFound` without a tombstone.
+    /// coverage record and the record of its downloads (settings, so nothing cascades to
+    /// them), compact the full-text index, and mark the tombstone `purged`, with
+    /// `files_pending` (downloaded files are left to move) in the same transaction.
+    /// `NotFound` without a tombstone.
     pub fn purge_course(&self, course_id: &str, now: Timestamp, files_pending: bool) -> Result<()> {
         // For this connection: pages the deletes free are overwritten with zeros.
         self.conn.execute_batch("PRAGMA secure_delete = ON;")?;
@@ -262,6 +263,8 @@ impl Store {
             // What the last sync noted about the course (titles and addresses of what it
             // read and didn't) is kept in the settings table: it goes with the course.
             crate::coverage::remove(self, course_id)?;
+            // And what was downloaded for it: files kept on disk are the student's from now on.
+            crate::downloads::remove(self, course_id)?;
             // So do its entries in the dates records (confirmed, copied from or to it).
             crate::term::forget_dates_records(self, |id| id == course_id)?;
             self.forget_file_records(|id| id == course_id)?;

@@ -14,7 +14,9 @@ who build PageLamp never receive your data.
 |---|---|---|
 | Course list, syllabuses, modules, material titles and text, announcements, deadlines and other dated items from your Canvas planner (your own planner notes and calendar events included: title, date and link), your study plan, your per-course settings (AI policy, AI access, term dates, hidden; **(v0.3)** that you are still taking a course PageLamp counts as past; **(next)** your answer about whether the course's materials may be shared with AI services, and which course of the same session its dates were copied from) | a SQLite database in your data folder (macOS `~/Library/Application Support/dev.PageLamp.PageLamp`, Windows `%APPDATA%\PageLamp\PageLamp\data`, Linux `$XDG_DATA_HOME/pagelamp`, or `PAGELAMP_HOME`) | so your AI app can answer questions about your courses |
 | Your sources: the Canvas address and the name Canvas shows for your account, a course folder's full path, when each source last synced and its last error | the same database (and, **(v0.3)**, its backup); PageLamp doesn't give the name or the path to your AI app | to show "Connected as …" and each source's state |
-| Files you ask PageLamp to download from Canvas | the `files/` folder next to the database | so their text can be indexed |
+| Files you ask PageLamp to download from Canvas | the `files/` folder next to the database, one folder per course | so their text can be indexed |
+| **(next)** Your earlier copy of a downloaded file, when the file was downloaded again and you changed the copy | the same folder, beside the new one; it goes with that folder when you remove the course or the source | so that you don't lose your changes; PageLamp doesn't read this copy |
+| **(next)** For each file PageLamp downloaded: a checksum (SHA-256) of it as it came from Canvas, where it was saved, and its name and folder number in Canvas | the same database; deleted when you remove the source, or with a removed course's data | to see whether you changed the copy and which file a new upload replaces, so that a sync never replaces your changes |
 | Canvas access token, calendar-feed link | your operating system's keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service) — never in the database, logs or AI output | to sync on your behalf |
 | **(v0.3)** Your update settings, the result of the last update check, and the version you last ran | the same database | to know when the next check is due and to show "What's new" once |
 | **(v0.3)** Your automatic sync setting, and when PageLamp last synced or tried to | the same database | to know when the next sync is due |
@@ -129,11 +131,33 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   With it off, PageLamp syncs only when you press Sync. CLI: `pagelamp sync --auto off`.
 - **(v0.3) Update checks:** *Settings → Updates → Check for updates automatically*. With it off,
   PageLamp never checks on its own; *Check now* still works.
+- **Files in the download folder:** you can open the `files/` folder, write in a downloaded file or
+  put files of your own there. **v0.1.0 and v0.3.0-alpha.1 delete such files for good:** a full
+  sync deletes every file directly in a course's folder there that it doesn't know (your own
+  files, a copy you saved under another name, and the copy of a file that Canvas no longer lists),
+  and a new version of a file replaces the copy you wrote in. With those versions, keep your own
+  files and your annotated copies somewhere else. **(next)** A sync deletes none of them.
+  - When you download files again and one has a new version, the copy PageLamp downloaded before
+    goes to the system Trash if it is unchanged. If you changed it, it stays beside the new one, if
+    need be as "… (my copy)", and the sync says so. PageLamp also keeps a copy when it can't tell.
+    It can't for files an earlier version downloaded; if the instructor replaced such a file by a
+    new upload, both copies stay and the sync doesn't mention it. The same goes for any replaced
+    file while the course's Files list is hidden or can't be read.
+  - The copy of a file that Canvas no longer lists for you stays on your computer, and PageLamp
+    stops using its text. The text it already has stays in use while Canvas still names the file (a
+    locked one, for example), if PageLamp knew it only from a link, and if the course's Files list
+    is hidden or couldn't be read: PageLamp then can't tell that the file is gone.
+  - PageLamp reads a downloaded file once for each version. When it is downloaded again later,
+    PageLamp reads the fresh copy, not the one you changed. If you write in a file before it was
+    read (because the sync was stopped, or the text couldn't be read and is tried again), what you
+    wrote counts as the course's text, which your AI app can read.
 - **Remove a source** (`pagelamp sources remove <id>` or *Sources & sync → Remove*) deletes what
   was synced from it — its courses with your AI-policy and term settings for them (course folder
-  and Canvas), its deadlines and events (calendar feed), and for Canvas the course files you
-  downloaded — plus its token or feed link in the keychain. Your own course folder and anything in
-  Canvas or your LMS calendar are never changed.
+  and Canvas), its deadlines and events (calendar feed), and for Canvas the download folders of its
+  courses with everything in them — plus its token or feed link in the keychain. Those folders are
+  deleted for good, not moved to the Trash: the course files you downloaded, your changed copies
+  and any files of your own there. Copy what you want to keep somewhere else first. Your own course
+  folder and anything in Canvas or your LMS calendar are never changed.
 - **(next) Remove a course** (`pagelamp course remove <course>`; the app's screens for it are
   still turned off) takes it out of every list and your AI app at once and stops syncing it.
   Unless you add `--now`, nothing is deleted for 7 days, and `pagelamp course restore <id>` puts it
@@ -147,9 +171,10 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   `--keep-files`; if that fails, they stay where they are and PageLamp tries again at each sync.
   PageLamp deletes them for good only if you run `pagelamp course purge --permanent` after a move
   to the Trash failed, or if you remove the course's Canvas source before its data is deleted,
-  since removing a source deletes the files downloaded for it. Your own course folder and anything
-  in Canvas are never changed. `--delete-backup` also deletes the pre-update backup for good when
-  the course's data is deleted (an undo keeps it); without it the backup is kept. The backup is a
+  since removing a source deletes its courses' download folders with everything in them. Your own
+  course folder and anything in Canvas are never changed. `--delete-backup` also deletes the
+  pre-update backup for good when the course's data is deleted (an undo keeps it); without it the
+  backup is kept. The backup is a
   copy of your whole database from before the last update, so it holds every course you had then,
   not just this one; `pagelamp course remove --dry-run` suggests `--delete-backup` once the backup
   is 14 days old. A small record of the course stays (see the table above) until you run

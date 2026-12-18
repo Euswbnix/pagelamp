@@ -738,13 +738,18 @@ impl Store {
         )
     }
 
-    /// Deletes the source and (via cascade) its courses, materials, chunks, events.
+    /// Deletes the source and (via cascade) its courses, materials, chunks, events, and what
+    /// is recorded of its downloads (a setting, so nothing cascades to it).
     /// Errors: `NotFound` if there is no such source.
     pub fn remove_source(&self, id: &str) -> Result<()> {
-        let deleted = self
-            .conn
-            .execute("DELETE FROM sources WHERE id = ?1", [id])?;
-        expect_changed(deleted, "source", id)
+        self.atomic(|| {
+            let deleted = self
+                .conn
+                .execute("DELETE FROM sources WHERE id = ?1", [id])?;
+            expect_changed(deleted, "source", id)?;
+            crate::downloads::remove_for_source(self, id)?;
+            Ok(())
+        })
     }
 
     /// Record a sync attempt: `error = None` → success (sets last_synced_at, clears last_error
