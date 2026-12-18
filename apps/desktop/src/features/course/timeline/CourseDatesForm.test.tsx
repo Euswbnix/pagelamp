@@ -460,7 +460,9 @@ describe("course dates form v2 — also use these dates in", () => {
   it("gives on a last day of classes kept alone from version 0.1, once confirmed", async () => {
     // A last day is no anchor of its own, but it is the student's: to give on, and to clear.
     const api = fallTerm();
-    await keepLegacyDates(api, FITTED, { start: null, end: "2026-12-04" });
+    // After the first day PageLamp shows there, which follows today in the mock.
+    const end = await daysIn(api, FITTED, 88);
+    await keepLegacyDates(api, FITTED, { start: null, end });
     const overview = api.courseOverview;
     vi.spyOn(api, "courseOverview").mockImplementation(async (courseId) => {
       const real = await overview(courseId);
@@ -475,7 +477,7 @@ describe("course dates form v2 — also use these dates in", () => {
     await user.click(saveButton());
     expect(await screen.findByText("Saved, and used in 1 other course")).toBeInTheDocument();
     expect((await termOf(api, FITTED)).student_dates_confirmed).toBe(true);
-    expect((await termOf(api, UNLABELLED)).student_end).toBe("2026-12-04");
+    expect((await termOf(api, UNLABELLED)).student_end).toBe(end);
   });
 
   it("gives nothing when this course has no dates of the student's: a prefill isn't theirs", async () => {
