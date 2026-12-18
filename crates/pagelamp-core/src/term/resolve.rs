@@ -497,8 +497,45 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
         evidence.push(anchor_item(lower, &names));
     }
 
+    // The term as the anchor counts it: the accepted calendar's segments and breaks; the
+    // school's when its calendar is the anchor or lent the student's start its end; else one
+    // segment without breaks.
+    let counted = anchor.as_ref().map(|anchor| {
+        let (teaching, breaks, exams_end) = if let Some(in_force) = input.calendar {
+            let calendar = &in_force.calendar;
+            (
+                calendar.segments.clone(),
+                calendar.breaks.clone(),
+                calendar.exam_period.map(|period| period.end),
+            )
+        } else if let Some(term) = match anchor.source {
+            TermAnchorSource::InstitutionCalendar => school_term.clone(),
+            _ => borrowed_school.take(),
+        } {
+            (term.segments, term.breaks, term.exams_end)
+        } else {
+            (
+                vec![TeachingSegment {
+                    first_class: anchor.start,
+                    last_class: anchor.end,
+                    first_week_number: 1,
+                }],
+                Vec::new(),
+                // Lent dates bring the end of exams their course states (never breaks).
+                lent_exams_end.filter(|_| anchor.source == TermAnchorSource::SameSession),
+            )
+        };
+        TermResolution {
+            week_one_monday: Some(week_one_monday(anchor.start)),
+            teaching,
+            breaks,
+            exams_end,
+            ..TermResolution::default()
+        }
+    });
+
     // Cross-check the anchor against the lower sources.
-    if let Some(anchor) = anchor.as_mut() {
+    if let (Some(anchor), Some(counted)) = (anchor.as_mut(), &counted) {
         evidence.insert(0, anchor_item(anchor, &names));
         // Worth a line of its own: dates the student never checked, and dates of another
         // course (the week line alone wouldn't say where week 1 came from).
@@ -520,8 +557,16 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
             .skip(lower_index)
             .filter(|lower| lower.source != anchor.source);
         for lower in lower {
-            let monday = week_one_monday(lower.start);
-            let days = days_between(week_one_monday(anchor.start), monday).abs();
+            let away = |monday| days_between(week_one_monday(anchor.start), monday).abs();
+            let mut monday = week_one_monday(lower.start);
+            // The fit knows no breaks: before it counts as disagreeing, the term's own do.
+            if lower.source == TermAnchorSource::PublishedWeekLabels
+                && away(monday) >= DISAGREE_DAYS
+                && let Some(fitted) = fit::fit_in_term(&observations, counted)
+            {
+                monday = fitted.monday;
+            }
+            let days = away(monday);
             let item = if days >= DISAGREE_DAYS {
                 disagreed = true;
                 EvidenceItem::new(EvidenceCode::DatesMayBeWrong)
@@ -560,66 +605,24 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
 
     let student_dates_confirmed =
         input.dates_confirmed || (data.user_term_start.is_none() && data.user_term_end.is_none());
-    let resolution = match (&anchor, input.calendar) {
-        (Some(anchor), Some(in_force)) => TermResolution {
-            week_one_monday: Some(week_one_monday(anchor.start)),
-            teaching: in_force.calendar.segments.clone(),
-            breaks: in_force.calendar.breaks.clone(),
-            exams_end: in_force.calendar.exam_period.map(|period| period.end),
-            anchor: anchor.source,
-            anchor_confidence: anchor.confidence,
-            anchor_origin: anchor.origin,
-            ai_label: in_force.ai_label.clone(),
-            outer_frame,
-            not_used,
-            student_start: data.user_term_start,
-            student_end: data.user_term_end,
-            student_dates_confirmed,
-        },
-        (Some(anchor), None) => {
-            // The school's segments, breaks and exam period when its calendar is the anchor or
-            // lent the student's start its end.
-            let school_dates = match anchor.source {
-                TermAnchorSource::InstitutionCalendar => school_term.clone(),
-                _ => borrowed_school,
-            };
-            let (teaching, breaks, exams_end) = match school_dates {
-                Some(term) => (term.segments, term.breaks, term.exams_end),
-                None => (
-                    vec![TeachingSegment {
-                        first_class: anchor.start,
-                        last_class: anchor.end,
-                        first_week_number: 1,
-                    }],
-                    Vec::new(),
-                    // Lent dates bring the end of exams their course states (never breaks).
-                    lent_exams_end.filter(|_| anchor.source == TermAnchorSource::SameSession),
-                ),
-            };
-            TermResolution {
-                week_one_monday: Some(week_one_monday(anchor.start)),
-                teaching,
-                breaks,
-                exams_end,
-                anchor: anchor.source,
-                anchor_confidence: anchor.confidence,
-                anchor_origin: anchor.origin,
-                ai_label: None,
-                outer_frame,
-                not_used,
-                student_start: data.user_term_start,
-                student_end: data.user_term_end,
-                student_dates_confirmed,
-            }
-        }
-        (None, _) => TermResolution {
-            outer_frame,
-            not_used,
-            student_start: data.user_term_start,
-            student_end: data.user_term_end,
-            student_dates_confirmed,
-            ..TermResolution::default()
-        },
+    let resolution = TermResolution {
+        anchor: anchor
+            .as_ref()
+            .map_or(TermAnchorSource::NoAnchor, |anchor| anchor.source),
+        anchor_confidence: anchor
+            .as_ref()
+            .map_or(Confidence::Low, |anchor| anchor.confidence),
+        anchor_origin: anchor.as_ref().and_then(|anchor| anchor.origin),
+        ai_label: input
+            .calendar
+            .filter(|_| anchor.is_some())
+            .and_then(|in_force| in_force.ai_label.clone()),
+        outer_frame,
+        not_used,
+        student_start: data.user_term_start,
+        student_end: data.user_term_end,
+        student_dates_confirmed,
+        ..counted.unwrap_or_default()
     };
     let plausible_lms_start = plausible
         .iter()

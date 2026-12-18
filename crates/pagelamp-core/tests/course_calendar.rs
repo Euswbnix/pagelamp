@@ -1837,6 +1837,99 @@ fn institution_calendar_dates() {
     assert!(!codes(&empty).contains(&"institution_calendar_missing"));
 }
 
+/// Materials numbered by teaching week agree with the school's dates after the reading week too
+/// (and after the winter break of a full-year course): the fit counts every calendar week, so on
+/// its own it puts week 1 that much later.
+#[test]
+fn the_school_calendar_agrees_with_materials_after_a_break() {
+    let numbered = |code: &str, weeks: &[(u32, &str)]| {
+        let mut case = with_school(course(UOFT, code, "Demo Methods"), uoft_window_term());
+        case.materials = weeks
+            .iter()
+            .map(|(week, day)| {
+                let title = format!("Week {week} slides");
+                material(&format!("w{week}"), &title, &format!("{day}T15:00:00Z"))
+            })
+            .collect();
+        case
+    };
+    // The reading week (10-26 to 10-30) isn't numbered: 11-03 is week 8, not week 9.
+    let fall = "DEM332H5 F LEC0101 20269";
+    let right = numbered(
+        fall,
+        &[
+            (7, "2026-10-20"),
+            (8, "2026-11-03"),
+            (9, "2026-11-10"),
+            (10, "2026-11-17"),
+        ],
+    );
+    for day in [
+        "2026-10-21",
+        "2026-11-04",
+        "2026-11-11",
+        "2026-11-18",
+        "2026-12-10",
+    ] {
+        let t = right.timeline(day);
+        assert_eq!(
+            t.term.anchor,
+            TermAnchorSource::InstitutionCalendar,
+            "{day}"
+        );
+        assert_eq!(t.term.anchor_confidence, Confidence::Medium, "{day}");
+        assert!(
+            !codes(&t).contains(&"dates_may_be_wrong"),
+            "{day}: {:?}",
+            t.evidence
+        );
+    }
+    let t = right.timeline("2026-11-18");
+    assert_eq!((t.current_week, t.confidence), (Some(10), Confidence::High));
+    assert!(codes(&t).contains(&"dates_agree"));
+    // January of a full-year course: the numbers go on from week 13 after the winter break.
+    let year = numbered(
+        "DEM137Y5 Y LEC0101 20269",
+        &[(13, "2027-01-05"), (14, "2027-01-12"), (15, "2027-01-19")],
+    )
+    .timeline("2027-01-20");
+    assert_eq!(
+        (year.current_week, year.term.anchor_confidence),
+        (Some(15), Confidence::Medium)
+    );
+    assert!(
+        !codes(&year).contains(&"dates_may_be_wrong"),
+        "{:?}",
+        year.evidence
+    );
+
+    // A professor who counts the reading week too agrees with the dates as before.
+    let counted = numbered(
+        fall,
+        &[(9, "2026-11-03"), (10, "2026-11-10"), (11, "2026-11-17")],
+    )
+    .timeline("2026-11-18");
+    assert_eq!(counted.term.anchor_confidence, Confidence::Medium);
+    // Two weeks off is still said, with week 1 as the term counts it, not a week later.
+    let wrong = numbered(
+        fall,
+        &[(6, "2026-11-03"), (7, "2026-11-10"), (8, "2026-11-17")],
+    )
+    .timeline("2026-11-18");
+    assert_eq!(wrong.term.anchor_confidence, Confidence::Low);
+    let item = wrong
+        .evidence_items
+        .iter()
+        .find(|item| item.code.as_str() == "dates_may_be_wrong")
+        .expect("the disagreement is said");
+    assert_eq!(
+        item.english().matches("14 days away").count(),
+        1,
+        "{}",
+        item.english()
+    );
+}
+
 /// CAL-7, alpha.2 version: the owner's shape (a v0.1 start of 09-08, no end anywhere) takes the
 /// school's end, reading week and exam period. 12-15 is the exam period, never "Week 15", and
 /// the course ends after its exams.

@@ -18,12 +18,17 @@
 //!    deviation ≤ 14 days → Low; otherwise no fit.
 //!
 //! Known bias: a professor who posts next week's slides early makes the fit a week early.
+//!
+//! Breaks aren't known here. Where the fit is compared with a term that has some, `fit_in_term`
+//! counts the weeks the way that term does.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{Datelike, NaiveDate, Timelike, Weekday};
 
-use super::DateSpan;
+use super::phase::teaching_week_on;
+use super::resolve::MAX_YEAR_TERM_DAYS;
+use super::{DateSpan, TermResolution};
 use crate::dates::{Tz, add_days, course_datetime, days_between, monday_of};
 use crate::model::{Confidence, Material, Module};
 
@@ -132,6 +137,33 @@ pub(crate) fn fit(observations: &[Observation], frame: DateSpan) -> Option<Fit> 
         weeks: close.len(),
         confidence,
     })
+}
+
+/// The fit with its weeks counted the way `term` counts them, to compare it with that term's
+/// week 1 (`None` when too few posting days fall in a teaching week).
+///
+/// `fit` takes every calendar week for a teaching week. Once a break that isn't numbered has
+/// passed (a reading week, the gap between the halves of a full-year course), it puts week 1
+/// that much later, though the term's dates are right. Here each posting day first moves back by
+/// the breaks before it; days outside the term's teaching weeks say nothing.
+pub(crate) fn fit_in_term(observations: &[Observation], term: &TermResolution) -> Option<Fit> {
+    let week_one = term.week_one_monday?;
+    let counted: Vec<Observation> = observations
+        .iter()
+        .filter_map(|o| {
+            let week = teaching_week_on(term, o.day)?;
+            let monday = add_days(week_one, 7 * (i64::from(week) - 1));
+            Some(Observation {
+                day: add_days(o.day, -days_between(monday, monday_of(o.day))),
+                week: o.week,
+            })
+        })
+        .collect();
+    let frame = DateSpan {
+        start: add_days(week_one, -MAX_YEAR_TERM_DAYS),
+        end: add_days(week_one, MAX_YEAR_TERM_DAYS),
+    };
+    fit(&counted, frame)
 }
 
 /// Step 5: per week, the earliest observation of its latest cluster.
