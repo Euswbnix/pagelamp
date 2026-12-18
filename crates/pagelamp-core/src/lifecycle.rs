@@ -393,8 +393,10 @@ fn by_the_rules(input: &LifecycleInput<'_>) -> CourseLifecycle {
         || (term.anchor_confidence == Confidence::Low && !running);
     if weak_phase && own_end.is_none() {
         let mut weak: Vec<EndSignal> = Vec::new();
-        // E1: an end that isn't the student's has passed.
-        if phase == CoursePhase::Ended {
+        // E1: an end that isn't the student's has passed. (Where the folder is missing, an end
+        // that is only the session window's waits as in E3.)
+        let window_only = input.course.folder_not_found() && resolved.end_clipped;
+        if phase == CoursePhase::Ended && !window_only {
             weak.push(EndSignal {
                 item: dates_over(term),
                 since: timeline_end(term),

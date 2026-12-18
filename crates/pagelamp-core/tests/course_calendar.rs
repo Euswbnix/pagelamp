@@ -781,6 +781,24 @@ fn a_folder_course_that_is_not_found_says_so() {
     // (Not before 60 days after it: until then something may have been posted.)
     assert!(!session.lifecycle("2026-08-29").suggest_removal);
     assert!(session.lifecycle("2026-08-30").suggest_removal);
+    // So it is where the folder's own end lay outside that window and the window's was taken.
+    let mut outside = Case::new(session.course.clone(), session.data.clone());
+    outside.data.synced_term_start = Some(date("2026-05-04"));
+    outside.data.synced_term_end = Some(date("2026-08-14"));
+    outside.school = None;
+    for day in ["2026-07-22", "2026-08-29"] {
+        let early = outside.lifecycle(day);
+        assert!(
+            !early.suggest_removal && early.only_folder_missing(),
+            "{day}"
+        );
+    }
+    let late = outside.lifecycle("2026-08-30");
+    assert!(late.suggest_removal);
+    assert_eq!(
+        lifecycle_codes(&late),
+        ["folder_not_found", "session_ended"]
+    );
     let weak = session.lifecycle("2026-11-05");
     assert!(weak.suggest_removal);
     assert_eq!(
