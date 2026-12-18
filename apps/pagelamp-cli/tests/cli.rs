@@ -6,6 +6,9 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+use pagelamp_core::paths::db_path_in;
+use pagelamp_core::store::Store;
+use pagelamp_core::term::CONFIRMED_DATES_KEY;
 use serde_json::{Value, json};
 
 fn pagelamp(home: &Path, args: &[&str]) -> Output {
@@ -630,6 +633,205 @@ fn course_term_needs_dates_or_clear_and_report_speaks_json() {
     );
 }
 
+/// Setting one thing doesn't take back another: the other end of the term, the policy's note.
+#[test]
+fn one_date_keeps_the_other_and_a_policy_keeps_its_note() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let courses = temp.path().join("Courses");
+    demo_courses(&courses);
+    ok(&pagelamp(
+        &home,
+        &["folder", "add", courses.to_str().unwrap()],
+    ));
+    ok(&pagelamp(&home, &["sync"]));
+    let dates = || {
+        let out = json_out(&pagelamp(
+            &home,
+            &["--json", "course", "timeline", "DEMO101"],
+        ));
+        let term = &out["timeline"]["term"];
+        (term["student_start"].clone(), term["student_end"].clone())
+    };
+    let term = |args: &[&str]| pagelamp(&home, &[&["course", "term", "DEMO101"], args].concat());
+    let said = ok(&term(&["--start", "2026-09-08"]));
+    assert!(said.contains("2026-09-08, last day of classes not set"));
+    let both = term(&["--end", "2026-12-18"]);
+    assert!(
+        ok(&both).contains("2026-09-08, last day of classes 2026-12-18"),
+        "the date kept is said too"
+    );
+    assert!(
+        both.stderr.is_empty(),
+        "nothing to check: the student set both"
+    );
+    assert_eq!(dates(), ("2026-09-08".into(), "2026-12-18".into()));
+    ok(&term(&["--start", "2026-09-09"]));
+    assert_eq!(dates(), ("2026-09-09".into(), "2026-12-18".into()));
+    // The date kept is checked against the new one.
+    let wrong = term(&["--end", "2026-08-01"]);
+    assert!(!wrong.status.success());
+    assert!(String::from_utf8_lossy(&wrong.stderr).contains("2026-09-09"));
+    assert_eq!(dates(), ("2026-09-09".into(), "2026-12-18".into()));
+    ok(&term(&["--clear"]));
+    assert_eq!(dates(), (Value::Null, Value::Null));
+    ok(&term(&["--end", "2026-12-18"]));
+    assert_eq!(dates(), (Value::Null, "2026-12-18".into()));
+
+    // A date from 0.1 that the student never checked is confirmed with the other one: the
+    // command says so.
+    ok(&term(&["--start", "2026-01-05"]));
+    let store = Store::open(&db_path_in(&home)).unwrap();
+    let confirmed = || -> Option<Value> { store.setting(CONFIRMED_DATES_KEY).unwrap() };
+    assert!(confirmed().is_some());
+    store.remove_setting(CONFIRMED_DATES_KEY).unwrap();
+    let kept = term(&["--end", "2026-12-18"]);
+    let said = String::from_utf8_lossy(&kept.stderr).into_owned();
+    assert!(
+        said.contains("check the date that was kept, 2026-01-05") && said.contains("--start"),
+        "{said}"
+    );
+    assert_eq!(dates(), ("2026-01-05".into(), "2026-12-18".into()));
+    assert!(confirmed().is_some());
+    assert!(
+        term(&["--end", "2026-12-17"]).stderr.is_empty(),
+        "said once"
+    );
+
+    let policy = |args: &[&str]| {
+        ok(&pagelamp(
+            &home,
+            &[&["course", "policy", "DEMO101"], args].concat(),
+        ))
+    };
+    let saved = || {
+        let course = &json_out(&pagelamp(&home, &["--json", "courses"]))[0]["course"];
+        (
+            course["ai_policy"].clone(),
+            course["ai_policy_note"].clone(),
+        )
+    };
+    policy(&["prohibited", "--note", "syllabus p. 2"]);
+    policy(&["learning-aid"]);
+    assert_eq!(saved(), ("learning_aid".into(), "syllabus p. 2".into()));
+    policy(&["learning-aid", "--note", "said in class"]);
+    assert_eq!(saved(), ("learning_aid".into(), "said in class".into()));
+    policy(&["learning-aid", "--note", ""]);
+    assert_eq!(saved(), ("learning_aid".into(), Value::Null));
+
+    let help = ok(&pagelamp(&home, &["course", "term", "--help"]));
+    assert!(help.contains("keeps the other as you set it"), "{help}");
+    let help = ok(&pagelamp(&home, &["course", "policy", "--help"]));
+    assert!(help.contains("keeps the note it has"), "{help}");
+    assert!(help.contains("--note \"\""), "{help}");
+}
+
+/// A course whose folder is gone is still listed, as not found, with its settings; the student
+/// removes it like any other course.
+#[test]
+fn a_course_whose_folder_is_gone_is_listed_as_not_found() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let courses = temp.path().join("Courses");
+    demo_courses(&courses);
+    ok(&pagelamp(
+        &home,
+        &["folder", "add", courses.to_str().unwrap()],
+    ));
+    ok(&pagelamp(&home, &["sync"]));
+    ok(&pagelamp(
+        &home,
+        &["course", "policy", "DEMO101", "prohibited"],
+    ));
+    std::fs::remove_dir_all(courses.join("DEMO101 Intro to Demo Studies")).unwrap();
+    let synced = pagelamp(&home, &["sync"]);
+    let said = ok(&synced) + &String::from_utf8_lossy(&synced.stderr);
+    assert!(
+        said.contains("Not in the course folder any more: DEMO101 Intro"),
+        "{said}"
+    );
+    let past = ok(&pagelamp(&home, &["courses", "--past", "-v"]));
+    assert!(past.contains("folder not found"), "{past}");
+    assert!(past.contains("ai_policy=prohibited"), "{past}");
+    assert!(!past.contains("Canvas"), "{past}");
+    let timeline = ok(&pagelamp(&home, &["course", "timeline", "DEMO101"]));
+    assert!(
+        timeline.contains("Lifecycle: folder not found"),
+        "{timeline}"
+    );
+    assert!(!timeline.contains("suggested for removal"), "{timeline}");
+
+    // Kept current by the student, it is listed with its week, and still says it.
+    ok(&pagelamp(&home, &["course", "keep", "DEMO101"]));
+    let current = ok(&pagelamp(&home, &["courses"]));
+    let line = |code: &str| current.lines().find(|l| l.contains(code)).unwrap();
+    assert!(line("DEMO101").contains("[folder not found]"), "{current}");
+    assert!(!line("DEMO202").contains("folder not found"), "{current}");
+
+    ok(&pagelamp(&home, &["course", "remove", "DEMO101", "--now"]));
+    ok(&pagelamp(&home, &["sync"]));
+    let list = json_out(&pagelamp(&home, &["--json", "courses", "--all"]));
+    assert_eq!(list.as_array().unwrap().len(), 1);
+}
+
+/// A sync can turn AI access off for a course. The course lists say so for as long as it is off
+/// for that reason, and so does a restore whose sync did it.
+#[test]
+fn a_course_a_sync_closed_says_why_and_how_to_open_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let courses = temp.path().join("Courses");
+    demo_courses(&courses);
+    ok(&pagelamp(
+        &home,
+        &["folder", "add", courses.to_str().unwrap()],
+    ));
+    ok(&pagelamp(&home, &["sync"]));
+    ok(&pagelamp(&home, &["course", "ai-access", "DEMO202", "off"]));
+    write(&courses, "Archive/kinetics.md", "enzyme kinetics");
+    ok(&pagelamp(&home, &["sync"]));
+    let why = "files of DEMO202 Advanced Demo Studies, which your AI app wasn't allowed to read";
+    let open = "`pagelamp course ai-access \"Archive\" on`";
+    let said = |args: &[&str]| {
+        let out = ok(&pagelamp(&home, args));
+        (out.matches(why).count(), out.matches(open).count())
+    };
+    assert_eq!(said(&["courses"]), (1, 1));
+    assert_eq!(said(&["course", "timeline", "Archive"]), (1, 1));
+    assert_eq!(said(&["course", "timeline", "DEMO202"]), (0, 0));
+    // With "No AI" turning it on would change nothing.
+    ok(&pagelamp(
+        &home,
+        &["course", "policy", "Archive", "prohibited"],
+    ));
+    assert_eq!(said(&["courses"]), (0, 0));
+    ok(&pagelamp(
+        &home,
+        &["course", "policy", "Archive", "unknown"],
+    ));
+    assert_eq!(said(&["courses"]), (1, 1));
+    ok(&pagelamp(&home, &["course", "ai-access", "Archive", "on"]));
+    assert_eq!(said(&["courses"]), (0, 0));
+
+    // A restore: the sync it runs finds another such folder.
+    ok(&pagelamp(&home, &["course", "remove", "DEMO101", "--now"]));
+    let removed = json_out(&pagelamp(&home, &["--json", "course", "removed"]));
+    let id = removed[0]["removed_id"].as_str().unwrap();
+    write(&courses, "Copies/kinetics.md", "enzyme kinetics");
+    let restored = ok(&pagelamp(&home, &["course", "restore", id]));
+    assert!(restored.contains("Restored."), "{restored}");
+    assert!(
+        restored.contains("- Copies: AI access is off for this course now"),
+        "{restored}"
+    );
+    // Its folder is gone: nothing about Canvas.
+    ok(&pagelamp(&home, &["course", "remove", "DEMO101", "--now"]));
+    std::fs::remove_dir_all(courses.join("DEMO101 Intro to Demo Studies")).unwrap();
+    let not_there = ok(&pagelamp(&home, &["course", "restore", id]));
+    assert!(not_there.contains("Not restored"), "{not_there}");
+    assert!(!not_there.contains("Canvas"), "{not_there}");
+}
+
 #[test]
 fn help_explains_arguments_and_removal_prints_json() {
     let temp = tempfile::tempdir().unwrap();
@@ -657,6 +859,7 @@ fn help_explains_arguments_and_removal_prints_json() {
     let id = added["id"].as_str().unwrap();
     let removed = json_out(&pagelamp(&home, &["--json", "sources", "remove", id]));
     assert_eq!(removed["removed"], id);
+    assert_eq!(removed["folders"], serde_json::json!([]));
 }
 
 #[test]

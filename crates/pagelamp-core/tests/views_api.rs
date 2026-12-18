@@ -428,6 +428,40 @@ fn hidden_courses_are_reachable_only_with_include_hidden() {
 
 // ----- week_materials -------------------------------------------------------------------------
 
+/// A course whose AI access a folder sync turned off says for which courses, as they are called
+/// now. Only where the student looks: those courses can be hidden from the AI app.
+#[test]
+fn a_course_a_sync_closed_says_for_which_courses() {
+    let store = demo_store();
+    let (open, closed, gone) = (cid("101"), cid("202"), cid("gone"));
+    let closers = [
+        (closed.as_str(), "Old name"),
+        (gone.as_str(), "Gone course"),
+    ]
+    .into();
+    let said = |include_hidden: bool| {
+        let list = views::list_courses(&store, include_hidden, at()).unwrap();
+        let listed = list.into_iter().find(|c| c.course.id == open).unwrap();
+        let overview = views::course_overview(&store, &open, include_hidden, at()).unwrap();
+        assert_eq!(listed.ai_access_off_for, overview.ai_access_off_for);
+        listed.ai_access_off_for
+    };
+    assert!(said(true).is_empty());
+    assert_eq!(store.close_for_text_of(&open, &closers).unwrap().len(), 2);
+    let name_now = store.get_course(&closed).unwrap().unwrap().name;
+    let mut names = said(true);
+    names.sort();
+    let mut expected = vec!["Gone course".to_string(), name_now];
+    expected.sort();
+    assert_eq!(names, expected);
+    assert!(said(false).is_empty());
+
+    store.set_course_ai_access(&open, true).unwrap();
+    assert!(said(true).is_empty());
+    store.set_course_ai_access(&open, false).unwrap();
+    assert!(said(true).is_empty(), "the student's own choice");
+}
+
 #[test]
 fn week_materials_uses_hint_then_module_then_publish_date() {
     let store = demo_store();

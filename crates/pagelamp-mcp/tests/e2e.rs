@@ -647,6 +647,167 @@ async fn ai_access_rules_withhold_text_but_keep_structure() {
     client.cancel().await.unwrap();
 }
 
+/// A folder sync can turn AI access off as well: no text says that the student did, and none
+/// names the course it was done for, which may be hidden.
+#[tokio::test]
+async fn a_course_a_sync_closed_says_neither_who_nor_why() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = fixture(temp.path());
+    let client = connect(db.clone()).await;
+    set(&db, |s| {
+        let hidden = cid("303");
+        let closers = [(hidden.as_str(), "Hidden Demo Seminar")].into();
+        let names = s.close_for_text_of(&cid("101"), &closers).unwrap();
+        assert_eq!(names, ["Hidden Demo Seminar"]);
+    });
+    let course = json!({"course": "DEMO101"});
+    let mut answers = vec![text::instructions()];
+    for (tool, args) in [
+        ("list_courses", json!({})),
+        ("course_overview", course.clone()),
+        ("week_materials", course.clone()),
+        ("get_announcements", course),
+        ("read_material", json!({"material_id": mid("week3-slides")})),
+        ("search_materials", json!({"query": "photosynthesis"})),
+    ] {
+        answers.push(text_of(&call(&client, tool, args).await));
+    }
+    let args = json!({"course": "DEMO101"}).as_object().unwrap().clone();
+    let prompt = client
+        .get_prompt(GetPromptRequestParams::new("weekly_review").with_arguments(args))
+        .await
+        .unwrap();
+    answers.push(serde_json::to_string(&prompt).unwrap());
+    let tools = client.list_all_tools().await.unwrap();
+    answers.extend(
+        tools
+            .iter()
+            .map(|t| format!("{}: {:?}", t.name, t.description)),
+    );
+    let turned_off = "turned off in PageLamp";
+    assert!(answers[5].contains(turned_off), "{}", answers[5]);
+    for answer in &answers {
+        assert!(!answer.contains("Hidden Demo"), "{answer}");
+        for who in [
+            "student turned",
+            "student chose",
+            "I turned",
+            "student doesn't",
+        ] {
+            assert!(!answer.contains(who), "{who}: {answer}");
+        }
+    }
+    client.cancel().await.unwrap();
+}
+
+/// The text of a file and whether the AI app may read it are from the same moment: what closes
+/// a course and stores new text in one transaction never gives that text out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_never_gives_out_text_stored_with_the_closing_of_its_course() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = fixture(temp.path());
+    let client = connect(db.clone()).await;
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let writer = std::thread::spawn({
+        let (db, done) = (db.clone(), done.clone());
+        move || {
+            let store = Store::open(&db).unwrap();
+            let write = |open: bool| {
+                let chunk = Chunk {
+                    material_id: mid("week3-slides"),
+                    ord: 0,
+                    locator: None,
+                    text: if open { "open text" } else { "closed text" }.into(),
+                };
+                store
+                    .in_transaction(|store| {
+                        store.set_course_ai_access(&cid("101"), open)?;
+                        store.replace_chunks(&mid("week3-slides"), &[chunk])
+                    })
+                    .unwrap();
+            };
+            write(true);
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                write(false);
+                write(true);
+            }
+        }
+    });
+    let mut read = 0;
+    for _ in 0..2000 {
+        let slides = json!({"material_id": mid("week3-slides")});
+        let answer = text_of(&call(&client, "read_material", slides).await);
+        assert!(!answer.contains("closed text"), "{answer}");
+        read += usize::from(answer.contains("open text"));
+    }
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    writer.join().unwrap();
+    assert!(read > 0);
+    client.cancel().await.unwrap();
+}
+
+/// A course can go while one of its files is read. The answer is the text, or that there is no
+/// such file; it never lists the other courses, the hidden one among them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_of_a_course_that_goes_meanwhile_names_no_other_course() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = fixture(temp.path());
+    let client = connect(db.clone()).await;
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let writer = std::thread::spawn({
+        let (db, done) = (db.clone(), done.clone());
+        move || {
+            let store = Store::open(&db).unwrap();
+            let add = || {
+                store
+                    .in_transaction(|store| {
+                        store.upsert_course(&CourseUpsert {
+                            id: cid("404"),
+                            source_id: SOURCE.into(),
+                            external_id: "404".into(),
+                            code: Some("DEMO404".into()),
+                            name: "Short Demo Course".into(),
+                            term_start: None,
+                            term_end: None,
+                            url: None,
+                            syllabus_text: None,
+                            lms: Default::default(),
+                        })?;
+                        store.upsert_material(&MaterialUpsert {
+                            id: mid("short"),
+                            course_id: cid("404"),
+                            module_id: None,
+                            kind: MaterialKind::File,
+                            title: "short".into(),
+                            url: None,
+                            local_path: None,
+                            mime: None,
+                            published_at: None,
+                            week_hint: None,
+                        })
+                    })
+                    .unwrap();
+            };
+            let delete = "DELETE FROM courses WHERE id = ?1";
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                add();
+                store.conn().execute(delete, [cid("404")]).unwrap();
+            }
+        }
+    });
+    let mut read = 0;
+    for _ in 0..4000 {
+        let short = json!({"material_id": mid("short")});
+        let answer = text_of(&call(&client, "read_material", short).await);
+        assert!(!answer.contains("DEMO303"), "{answer}");
+        read += usize::from(answer.contains("DEMO404"));
+    }
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    writer.join().unwrap();
+    assert!(read > 0);
+    client.cancel().await.unwrap();
+}
+
 // ----- prompts ----------------------------------------------------------------------------------
 
 #[tokio::test]
@@ -1341,6 +1502,72 @@ async fn no_tool_call_touches_what_the_automatic_sync_reads() {
             .unwrap();
     }
     assert_eq!(snapshot(&db), before);
+    client.cancel().await.unwrap();
+}
+
+/// A course whose folder isn't there is kept like an ended one, but the AI app learns why it has
+/// no materials, so that it doesn't tell the student the course is over.
+#[tokio::test]
+async fn a_course_whose_folder_is_missing_says_so() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = fixture(temp.path());
+    let id = "folder:demo/course/DEM606 Field Notes";
+    set(&db, |s| {
+        s.upsert_source(&SourceRecord {
+            id: "folder:demo".into(),
+            kind: SourceKind::Folder,
+            label: "Courses".into(),
+            config: json!({}),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+        s.upsert_course(&CourseUpsert {
+            id: id.into(),
+            source_id: "folder:demo".into(),
+            external_id: "DEM606 Field Notes".into(),
+            code: Some("DEM606".into()),
+            name: "DEM606 Field Notes".into(),
+            term_start: Some(Local::now().date_naive() - TimeDelta::days(14)),
+            term_end: None,
+            url: None,
+            syllabus_text: None,
+            lms: Default::default(),
+        })
+        .unwrap();
+        s.mark_enrollment_active("folder:demo", &[]).unwrap();
+    });
+    let client = connect(db).await;
+    let list = json_of(&call(&client, "list_courses", json!({})).await);
+    for course in list["courses"].as_array().unwrap() {
+        let missing = course["code"] == "DEM606";
+        assert_eq!(course.get("folder_not_found").is_some(), missing);
+        if missing {
+            assert_eq!(course["lifecycle"], "ended");
+            assert_eq!(course["current_week"], Value::Null);
+        }
+    }
+    let overview = json_of(&call(&client, "course_overview", json!({"course": "DEM606"})).await);
+    let why = overview["folder_not_found"].as_str().unwrap();
+    assert!(why.contains("can't find this course's folder"), "{why}");
+    // Its week and its materials say the same, and nothing of a course that is over, or that
+    // there are none.
+    for args in [
+        json!({"course": "DEM606"}),
+        json!({"course": "DEM606", "week": 3}),
+    ] {
+        let week = json_of(&call(&client, "week_materials", args).await);
+        assert_eq!(week["folder_not_found"], why);
+        assert!(week.get("note").is_none(), "{week}");
+    }
+    let list = json_of(&call(&client, "list_materials", json!({"course": "DEM606"})).await);
+    assert_eq!(list["folder_not_found"], why);
+    assert!(list.get("shown").is_none(), "{list}");
+    for tool in ["course_overview", "week_materials", "list_materials"] {
+        let other = json_of(&call(&client, tool, json!({"course": "DEMO101"})).await);
+        assert!(other.get("folder_not_found").is_none(), "{tool}");
+    }
     client.cancel().await.unwrap();
 }
 

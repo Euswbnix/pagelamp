@@ -9,7 +9,6 @@ import { CopyButton } from "@/components/common/CopyButton";
 import { ErrorState } from "@/components/common/ErrorState";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { REMOVAL_UI } from "@/features/course/removal/availability";
 import { paths } from "@/lib/routes";
 import { RevealFolderButton } from "./RevealFolderButton";
 import { SettingsSection } from "./SettingsSection";
@@ -104,14 +103,12 @@ function CountList({ counts }: { counts: StoreCounts }) {
             <dd className="text-lg font-semibold tabular-nums">{number.format(counts[key])}</dd>
           </div>
         ))}
-        {REMOVAL_UI ? (
-          <div className="rounded-row bg-muted px-3 py-2">
-            <dt className="text-xs text-muted-foreground">{tr("removed.title")}</dt>
-            <dd className="text-lg font-semibold tabular-nums">
-              {number.format(counts.removed_courses)}
-            </dd>
-          </div>
-        ) : null}
+        <div className="rounded-row bg-muted px-3 py-2">
+          <dt className="text-xs text-muted-foreground">{tr("removed.title")}</dt>
+          <dd className="text-lg font-semibold tabular-nums">
+            {number.format(counts.removed_courses)}
+          </dd>
+        </div>
       </dl>
     </div>
   );

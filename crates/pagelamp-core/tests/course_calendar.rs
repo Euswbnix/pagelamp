@@ -686,6 +686,106 @@ fn past_courses_end_with_evidence() {
     assert!(case.lifecycle("2026-09-28").suggest_removal);
 }
 
+/// A course whose folder isn't there is kept the way Canvas courses are that left the enrolment
+/// list, and says which of the two it is (§5.1).
+#[test]
+fn a_folder_course_that_is_not_found_says_so() {
+    let mut case = Case::new(
+        course("folder:demo", "DEMO101", "DEMO101 Intro"),
+        CourseTermData {
+            synced_term_start: Some(date("2026-09-07")),
+            ..CourseTermData::default()
+        },
+    );
+    let there = case.lifecycle("2026-10-05");
+    assert_eq!(there.state, LifecycleState::Current);
+    assert!(!there.folder_not_found());
+
+    case.course.enrollment_active = false;
+    let gone = case.lifecycle("2026-10-05");
+    assert_eq!(
+        (gone.state, gone.confidence, gone.group),
+        (LifecycleState::Ended, Confidence::High, CourseGroup::Past)
+    );
+    assert_eq!(lifecycle_codes(&gone), ["folder_not_found"]);
+    assert!(gone.folder_not_found());
+    assert!(!gone.suggest_removal, "nothing says that it is over");
+    // A deadline ahead changes nothing: "classes are over" would be a guess, and without its
+    // folder the course has no week to show.
+    case.events = vec![event(
+        "e1",
+        EventKind::AssignmentDue,
+        "Essay",
+        "2026-10-15T16:00:00Z",
+    )];
+    let due = case.lifecycle("2026-10-05");
+    assert_eq!(
+        (due.state, due.group, due.next_event),
+        (
+            LifecycleState::Ended,
+            CourseGroup::Past,
+            Some(date("2026-10-15"))
+        )
+    );
+    assert_eq!(lifecycle_codes(&due), ["folder_not_found"]);
+    assert!(!due.suggest_removal);
+    // "I'm still taking this" keeps it current; that its folder is missing is still said.
+    case.data.keep_current_until = Some(date("2026-12-18"));
+    let kept = case.lifecycle("2026-10-05");
+    assert_eq!(kept.state, LifecycleState::Current);
+    assert_eq!(lifecycle_codes(&kept), ["kept_current", "folder_not_found"]);
+
+    // Once its dates are over too, it is suggested like any past course, and says why.
+    case.data.keep_current_until = None;
+    case.data.user_term_start = Some(date("2026-01-05"));
+    case.data.user_term_end = Some(date("2026-04-03"));
+    assert!(
+        !case.lifecycle("2026-10-05").suggest_removal,
+        "not while something is due"
+    );
+    case.events.clear();
+    let over = case.lifecycle("2026-10-05");
+    assert_eq!(over.state, LifecycleState::Ended);
+    assert!(over.suggest_removal);
+    let codes = lifecycle_codes(&over);
+    assert_eq!(codes[0], "folder_not_found");
+    assert!(codes.len() > 1, "{codes:?}");
+    // A weaker sign, the end of its session, counts with a long silence. But that nothing was
+    // posted there isn't said: its materials just aren't here.
+    let mut session = Case::new(
+        course(
+            "folder:demo",
+            "DEM300H5 F LEC0101 20265",
+            "DEM300H5 F 20265",
+        ),
+        CourseTermData {
+            institution: Some("uoft".into()),
+            ..CourseTermData::default()
+        },
+    );
+    session.course.enrollment_active = false;
+    let weak = session.lifecycle("2026-11-05");
+    assert!(weak.suggest_removal);
+    assert_eq!(
+        lifecycle_codes(&weak),
+        ["folder_not_found", "session_ended"]
+    );
+    // Without any dates nothing was posted for months only because nothing is there.
+    case.data = CourseTermData::default();
+    let unknown = case.lifecycle("2026-10-05");
+    assert_eq!(lifecycle_codes(&unknown), ["folder_not_found"]);
+    assert!(!unknown.suggest_removal);
+
+    let mut canvas = Case::new(
+        course(UOFT, "DEMO101", "Intro"),
+        canvas_term("Fall 2026", "2026-09-08", "2026-12-18"),
+    );
+    canvas.course.enrollment_active = false;
+    let ended = canvas.lifecycle("2026-10-05");
+    assert_eq!(lifecycle_codes(&ended), ["no_longer_listed"]);
+    assert!(!ended.folder_not_found());
+}
+
 /// CAL-12: the session window alone never ends a course.
 #[test]
 fn session_hint_alone_cannot_end_a_course() {

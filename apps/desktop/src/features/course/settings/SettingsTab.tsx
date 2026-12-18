@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 import type { Course, CourseLifecycle } from "@/api/types";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { REMOVAL_UI } from "../removal/availability";
 import { RemoveCourseSection } from "../removal/RemoveCourseSection";
 import { useCourseHidden } from "../useCourseHidden";
 
@@ -35,7 +34,7 @@ export function SettingsTab({ course, lifecycle }: { course: Course; lifecycle: 
           aria-describedby={ids.hideHelp}
         />
       </div>
-      {REMOVAL_UI ? <RemoveCourseSection course={course} lifecycle={lifecycle} /> : null}
+      <RemoveCourseSection course={course} lifecycle={lifecycle} />
     </section>
   );
 }
