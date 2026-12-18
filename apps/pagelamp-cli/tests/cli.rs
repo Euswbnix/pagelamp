@@ -767,6 +767,46 @@ fn a_course_whose_folder_is_gone_is_listed_as_not_found() {
     assert_eq!(list.as_array().unwrap().len(), 1);
 }
 
+/// A sync can turn AI access off for a course. The course lists say so for as long as it is off
+/// for that reason.
+#[test]
+fn a_course_a_sync_closed_says_why_and_how_to_open_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let courses = temp.path().join("Courses");
+    demo_courses(&courses);
+    ok(&pagelamp(
+        &home,
+        &["folder", "add", courses.to_str().unwrap()],
+    ));
+    ok(&pagelamp(&home, &["sync"]));
+    ok(&pagelamp(&home, &["course", "ai-access", "DEMO202", "off"]));
+    write(&courses, "Archive/kinetics.md", "enzyme kinetics");
+    ok(&pagelamp(&home, &["sync"]));
+    let why = "files of DEMO202 Advanced Demo Studies, which your AI app wasn't allowed to read";
+    let open = "`pagelamp course ai-access \"Archive\" on`";
+    let said = |args: &[&str]| {
+        let out = ok(&pagelamp(&home, args));
+        (out.matches(why).count(), out.matches(open).count())
+    };
+    assert_eq!(said(&["courses"]), (1, 1));
+    assert_eq!(said(&["course", "timeline", "Archive"]), (1, 1));
+    assert_eq!(said(&["course", "timeline", "DEMO202"]), (0, 0));
+    // With "No AI" turning it on would change nothing.
+    ok(&pagelamp(
+        &home,
+        &["course", "policy", "Archive", "prohibited"],
+    ));
+    assert_eq!(said(&["courses"]), (0, 0));
+    ok(&pagelamp(
+        &home,
+        &["course", "policy", "Archive", "unknown"],
+    ));
+    assert_eq!(said(&["courses"]), (1, 1));
+    ok(&pagelamp(&home, &["course", "ai-access", "Archive", "on"]));
+    assert_eq!(said(&["courses"]), (0, 0));
+}
+
 #[test]
 fn help_explains_arguments_and_removal_prints_json() {
     let temp = tempfile::tempdir().unwrap();

@@ -5,8 +5,8 @@
 use chrono::NaiveDate;
 use pagelamp_app::{App, ApplySkipReason, RemoveOptions, RestoreFailure, TombstoneState};
 use pagelamp_core::model::{
-    CalendarOrigin, Confidence, CourseGroup, CourseLifecycle, CoursePhase, CourseTimeline,
-    EvidenceCode, EvidenceItem, LifecycleState, TermAnchorSource,
+    AiMaterialsState, CalendarOrigin, Confidence, Course, CourseGroup, CourseLifecycle,
+    CoursePhase, CourseTimeline, EvidenceCode, EvidenceItem, LifecycleState, TermAnchorSource,
 };
 use pagelamp_core::term::session::parse_uoft_session;
 use pagelamp_core::views::CourseSummary;
@@ -68,6 +68,9 @@ pub fn list(app: &App, groups: Groups, evidence: bool, json: bool) -> anyhow::Re
         println!("{title} ({})", in_group.len());
         for summary in in_group {
             println!("  {}", line(summary));
+            if let Some(reason) = turned_off_for(&summary.course, &summary.ai_access_off_for) {
+                println!("      {reason}");
+            }
             if evidence {
                 for text in summary
                     .timeline
@@ -125,6 +128,21 @@ fn line(summary: &CourseSummary) -> String {
             ""
         }
     )
+}
+
+/// Why AI access is off, when a folder sync turned it off: for the files of `courses`. (With the
+/// policy "No AI" turning it on would change nothing.)
+fn turned_off_for(course: &Course, courses: &[String]) -> Option<String> {
+    let off = course.ai_materials() == AiMaterialsState::TurnedOff;
+    (off && !courses.is_empty()).then(|| {
+        format!(
+            "AI access was turned off by a sync: files of {}, which your AI app wasn't allowed to \
+             read, were in this course's folder. `{} course ai-access \"{}\" on` turns it on again.",
+            courses.join(", "),
+            pagelamp_core::brand::CLI_NAME,
+            course.name
+        )
+    })
 }
 
 /// The lifecycle's state in words: "ended", "current"…, or "folder not found".
@@ -227,6 +245,9 @@ pub fn timeline(app: &App, course: &str, json: bool) -> anyhow::Result<()> {
             ""
         }
     );
+    if let Some(reason) = turned_off_for(&overview.course, &overview.ai_access_off_for) {
+        println!("  AI app:    {reason}");
+    }
     println!("  Dates:     {}", dates_used(timeline));
     if let Some(label) = &timeline.term.ai_label {
         println!(

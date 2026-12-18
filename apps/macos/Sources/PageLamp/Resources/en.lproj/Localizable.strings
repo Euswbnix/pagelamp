@@ -789,6 +789,7 @@
 "course.aiAccess.note.withheld_by_policy" = "You marked this course “No AI”, so its materials aren't shared with your AI app. Change the AI policy to share them.";
 "course.aiAccess.nowOff" = "Your AI app will no longer read this course's materials";
 "course.aiAccess.nowOn" = "Your AI app can now read this course's materials";
+"course.aiAccess.offFor" = "PageLamp turned this off because files of %1$@, which your AI app wasn't allowed to read, were in this course's folder. You can turn it on again.";
 "course.aiAccess.title" = "Course materials";
 "course.backToCourses" = "All courses";
 "course.deadlines.empty.action" = "Open Sources & sync";

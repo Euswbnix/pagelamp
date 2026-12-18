@@ -3,22 +3,37 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { useSetCourseAiAccess } from "@/api/queries";
 import type { AiMaterialsState, Course } from "@/api/types";
+import { brand } from "@/brand";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useApiErrorText } from "@/lib/useApiErrorText";
+import { translateWithText } from "../timeline/evidence";
 
 /**
  * "Let my AI app read this course's materials" (docs/ARCHITECTURE.md §3 rule 8). The switch
  * stores `course.ai_access`; `state` is the backend's effective verdict, where a "No AI" policy
  * wins: the switch then shows off and can't be changed, but its stored value is kept and applies
  * again once the policy changes.
+ *
+ * A folder sync can turn it off too, for files of other courses (`offFor`) the AI app may not
+ * read: said here for as long as it is off for that reason.
  */
-export function AiAccessSection({ course, state }: { course: Course; state: AiMaterialsState }) {
-  const { t } = useTranslation("course");
+export function AiAccessSection({
+  course,
+  state,
+  offFor = [],
+}: {
+  course: Course;
+  state: AiMaterialsState;
+  offFor?: string[];
+}) {
+  const { t, i18n } = useTranslation("course");
   const errorText = useApiErrorText();
   const mutation = useSetCourseAiAccess();
-  const ids = { heading: useId(), switch: useId(), note: useId() };
+  const ids = { heading: useId(), switch: useId(), note: useId(), reason: useId() };
   const withheld = state === "withheld_by_policy";
+  const courses = new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(offFor);
+  const reason = state === "turned_off" && offFor.length > 0;
 
   async function toggle(allowed: boolean) {
     // aria-disabled (not disabled) keeps the switch focusable so its note can be read.
@@ -45,10 +60,15 @@ export function AiAccessSection({ course, state }: { course: Course; state: AiMa
           checked={!withheld && course.ai_access}
           onCheckedChange={(checked) => void toggle(checked)}
           aria-disabled={withheld || undefined}
-          aria-describedby={ids.note}
+          aria-describedby={reason ? `${ids.reason} ${ids.note}` : ids.note}
           className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
         />
       </div>
+      {reason ? (
+        <p id={ids.reason} className="text-sm">
+          {translateWithText(t, "aiAccess.offFor", { product: brand.productName }, { courses })}
+        </p>
+      ) : null}
       <p id={ids.note} className="text-sm text-muted-foreground">
         {t(`aiAccess.note.${state}`)}
       </p>

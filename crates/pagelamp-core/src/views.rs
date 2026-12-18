@@ -117,6 +117,11 @@ pub struct CourseSummary {
     pub course: Course,
     /// Effective AI access to this course's material text (`Course::ai_materials`).
     pub ai_materials: AiMaterialsState,
+    /// Why AI access is off, if a folder sync turned it off and not the student: the names of the
+    /// courses the AI app may not read whose files were in this course's folder. Only for views
+    /// that show hidden courses too (the student's own): the AI app never gets these names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ai_access_off_for: Vec<String>,
     pub timeline: CourseTimeline,
     /// Upcoming / current / finishing / ended, the Past group and removal suggestions.
     pub lifecycle: CourseLifecycle,
@@ -240,6 +245,9 @@ pub struct CourseOverview {
     pub course: Course,
     /// Effective AI access to this course's material text (`Course::ai_materials`).
     pub ai_materials: AiMaterialsState,
+    /// Why a folder sync turned AI access off (`CourseSummary`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ai_access_off_for: Vec<String>,
     pub timeline: CourseTimeline,
     pub lifecycle: CourseLifecycle,
     pub current_modules: Vec<Module>,
@@ -417,6 +425,7 @@ pub fn list_courses(store: &Store, include_hidden: bool, at: AsOf) -> Result<Vec
         courses.push((course, data));
     }
     let lends = SessionLends::of(&courses, at, include_hidden);
+    let closed_text = store.closed_text_record()?;
     let mut summaries = Vec::new();
     for (course, data) in courses {
         if course.hidden && !include_hidden {
@@ -450,6 +459,11 @@ pub fn list_courses(store: &Store, include_hidden: bool, at: AsOf) -> Result<Vec
         let synced = sources.info(&course);
         summaries.push(CourseSummary {
             ai_materials,
+            ai_access_off_for: if include_hidden {
+                store.closed_for_names(&course, &closed_text)?
+            } else {
+                Vec::new()
+            },
             timeline,
             lifecycle,
             counts,
@@ -585,6 +599,11 @@ pub fn course_overview(
         .count();
     Ok(CourseOverview {
         ai_materials: course.ai_materials(),
+        ai_access_off_for: if include_hidden {
+            store.closed_for_names(&course, &store.closed_text_record()?)?
+        } else {
+            Vec::new()
+        },
         timeline,
         lifecycle,
         current_modules,

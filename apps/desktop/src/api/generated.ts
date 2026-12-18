@@ -1778,6 +1778,10 @@ export interface SegmentInput {
  */
 export interface CourseOverview {
   /**
+   * Why a folder sync turned AI access off (`CourseSummary`).
+   */
+  ai_access_off_for?: string[];
+  /**
    * Whether an AI app may read a course's material TEXT over MCP (docs/ARCHITECTURE.md §3
    * rule 8). Computed from `Course.ai_policy` and `Course.ai_access`, never stored.
    * Structure (titles, kinds, dates, weeks, URLs, counts), deadlines and study plans are
@@ -2217,6 +2221,12 @@ export interface Deadline {
  * via the `definition` "CourseSummary".
  */
 export interface CourseSummary {
+  /**
+   * Why AI access is off, if a folder sync turned it off and not the student: the names of the
+   * courses the AI app may not read whose files were in this course's folder. Only for views
+   * that show hidden courses too (the student's own): the AI app never gets these names.
+   */
+  ai_access_off_for?: string[];
   /**
    * Whether an AI app may read a course's material TEXT over MCP (docs/ARCHITECTURE.md §3
    * rule 8). Computed from `Course.ai_policy` and `Course.ai_access`, never stored.

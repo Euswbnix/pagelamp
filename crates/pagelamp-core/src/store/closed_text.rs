@@ -147,6 +147,25 @@ impl Store {
         self.change_closed_text(course_id, |text| text.copies.extend(copies))
     }
 
+    /// The names of the courses for whose files a sync turned AI access off in `course`: as they
+    /// are called now, or as they were when they are gone. Empty when it isn't off for that.
+    pub(crate) fn closed_for_names(
+        &self,
+        course: &Course,
+        record: &ClosedTextRecord,
+    ) -> Result<Vec<String>> {
+        let Some(text) = record.get(&course.id).filter(|_| !course.ai_access) else {
+            return Ok(Vec::new());
+        };
+        text.closed_for
+            .iter()
+            .map(|(id, name)| {
+                let now = self.get_course(id)?.map(|closer| closer.name);
+                Ok(now.unwrap_or_else(|| name.clone()))
+            })
+            .collect()
+    }
+
     /// What the AI app may read of the course, without any effect on the records.
     pub(super) fn write_ai_access(&self, course_id: &str, allowed: bool) -> Result<()> {
         let changed = self.conn.execute(
