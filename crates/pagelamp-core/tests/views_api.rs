@@ -1237,6 +1237,7 @@ fn a_calendar_in_force_lends_without_confirmed_dates() {
     let store = session_store();
     let calendar = calendar_from_dates(&DatesDraft {
         first_class: date("2026-09-08"),
+        first_week_number: 1,
         last_class: Some(date("2026-12-08")),
         exams_end: Some(date("2026-12-22")),
         breaks: vec![],
@@ -1266,6 +1267,7 @@ fn a_calendar_from_week_zero_lends_nothing() {
     let store = session_store();
     let mut calendar = calendar_from_dates(&DatesDraft {
         first_class: date("2026-09-08"),
+        first_week_number: 1,
         last_class: Some(date("2026-12-08")),
         exams_end: None,
         breaks: vec![],
@@ -1301,6 +1303,7 @@ fn session_calendar(
     let mut calendar =
         pagelamp_core::calendar::calendar_from_dates(&pagelamp_core::calendar::DatesDraft {
             first_class: date("2026-09-08"),
+            first_week_number: 1,
             last_class: last_class.map(date),
             exams_end: None,
             breaks,
@@ -1462,6 +1465,7 @@ fn a_calendar_in_force_lends_its_own_ends_of_classes_and_exams() {
     let store = session_store();
     let calendar = calendar_from_dates(&DatesDraft {
         first_class: date("2026-09-08"),
+        first_week_number: 1,
         last_class: Some(date("2026-12-08")),
         exams_end: Some(date("2026-12-22")),
         breaks: vec![],
