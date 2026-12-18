@@ -81,6 +81,11 @@ On the main branch for the next pre-release; in no release yet.
     again. If only its date changed in Canvas, your copy stays as it is. If PageLamp needs a clean
     copy to read (the file was renamed, or gone from Canvas for a while, or you moved PageLamp's
     data folder), it keeps yours beside it, as above.
+- If the computer goes offline while the app is open, the app no longer waits for the internet to
+  save or show what is on this computer. In v0.1.0 and v0.3.0-alpha.1, what you changed for a
+  course (its dates, its AI-use policy, whether it is hidden) and other settings were only saved
+  once the computer was online again, and not at all if you quit the app before that; a page you
+  hadn't opened yet kept loading.
 - If you stop a sync while it reads a file it has just downloaded, the next full sync reads that
   file, without downloading it again. A new file used to count as not downloaded then, and a new
   version of a file kept the old text.
