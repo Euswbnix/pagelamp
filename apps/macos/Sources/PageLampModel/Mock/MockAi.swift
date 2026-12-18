@@ -119,7 +119,8 @@ enum MockAiFixtures {
     /// US$5 a month (decision D18).
     static let defaultBudget: UInt64 = 5_000_000
     static let features: [AiFeature] = [.studyPlan, .weeklyExplanation, .weeklyNote, .courseCalendar]
-    private static let light: [AiFeature] = [.studyPlan, .weeklyNote, .courseCalendar]
+    /// What a suggested model is suggested for, as the facade marks it (SUGGESTED_FEATURES).
+    static let suggested: [AiFeature] = [.courseCalendar]
 
     /// Keys of a coding plan (only for the vendor's own tools): refused.
     static let codingPlanHosts = [
@@ -226,27 +227,27 @@ enum MockAiFixtures {
     /// Models by preset.
     static let models: [String: [ModelInfo]] = [
         "openai": [
-            model("gpt-6-luna", context: 400_000, suggested: light),
-            model("gpt-5.4-mini", context: 400_000, suggested: [.weeklyExplanation]),
+            model("gpt-6-luna", context: 400_000, suggested: suggested),
+            model("gpt-5.4-mini", context: 400_000),
             model("gpt-6-astra", context: 1_000_000),
             model("gpt-6-preview-0929", context: 400_000),
         ],
         "anthropic": [
-            model("claude-haiku-4-5", suggested: features),
+            model("claude-haiku-4-5", suggested: suggested),
             model("claude-sonnet-5"),
             model("claude-opus-5-5", reasoning: true),
         ],
         "gemini": [
-            model("gemini-2.5-flash-lite", context: 1_000_000, suggested: light),
-            model("gemini-3.8-flash", context: 1_000_000, suggested: [.weeklyExplanation]),
+            model("gemini-2.5-flash-lite", context: 1_000_000, suggested: suggested),
+            model("gemini-3.8-flash", context: 1_000_000),
         ],
-        "openrouter": [model("openai/gpt-6-luna", suggested: features)],
+        "openrouter": [model("openai/gpt-6-luna", suggested: suggested)],
         "ollama": [
-            model("qwen3.5:9b", context: 32_768, onDevice: true, priced: true, suggested: features),
+            model("qwen3.5:9b", context: 32_768, onDevice: true, priced: true, suggested: suggested),
             model("gemma4:12b", context: 32_768, onDevice: true, priced: true),
             model("gpt-oss:120b-cloud", context: 131_072, cloud: true, priced: false),
         ],
-        "lm_studio": [model("qwen3.5-4b", context: 32_768, onDevice: true, priced: true, suggested: features)],
+        "lm_studio": [model("qwen3.5-4b", context: 32_768, onDevice: true, priced: true, suggested: suggested)],
         "custom": [model("demo-model-large", context: 128_000)],
     ]
 

@@ -2,14 +2,7 @@
 // everything else is made up: prices, model lists, versions, usage, keys. Terms links point at
 // *.demo.test, like every other mock link.
 
-import {
-  AI_FEATURES,
-  type AiFeature,
-  type DisclosureFacts,
-  type ModelInfo,
-  type ProviderPreset,
-  type UsageRow,
-} from "../ai";
+import type { AiFeature, DisclosureFacts, ModelInfo, ProviderPreset, UsageRow } from "../ai";
 import type { MockScenario } from "./fixtures";
 
 const CLOUD = ["structure", "material_text"] as const;
@@ -185,11 +178,8 @@ export const MOCK_PRICES: Record<string, readonly [number, number]> = {
   "openai/gpt-6-luna": [100_000, 400_000],
 };
 
-/**
- * What a suggested model is suggested for, as the facade marks it: the features this build runs,
- * and no model for explanations.
- */
-export const SUGGESTED: AiFeature[] = AI_FEATURES.filter((f) => f !== "weekly_explanation");
+/** What a suggested model is suggested for, as the facade marks it (SUGGESTED_FEATURES). */
+export const SUGGESTED: AiFeature[] = ["course_calendar"];
 
 function model(id: string, extra: Partial<ModelInfo> = {}): ModelInfo {
   return {

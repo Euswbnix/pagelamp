@@ -1013,15 +1013,8 @@ mod tests {
             ("openrouter", "openai/gpt-6-luna"),
         ] {
             let model = listed(preset, id);
-            // The file suggests it for these; of them, this build has those in `AI_FEATURES`.
-            let marked = [
-                AiFeature::StudyPlan,
-                AiFeature::WeeklyNote,
-                AiFeature::CourseCalendar,
-            ];
-            assert_eq!(suggested_in(&AiFeature::ALL, preset, id), marked, "{id}");
-            let here = marked.into_iter().filter(|f| AI_FEATURES.contains(f));
-            assert_eq!(model.suggested_for, here.collect::<Vec<_>>(), "{id}");
+            // Not for plans, notes or explanations, which this build runs too.
+            assert_eq!(model.suggested_for, [AiFeature::CourseCalendar], "{id}");
             assert!(model.price_known && !model.runs_in_cloud, "{id}");
         }
         assert!(listed("openai", "gpt-6-astra").suggested_for.is_empty());
@@ -1031,11 +1024,11 @@ mod tests {
     #[test]
     fn nothing_is_suggested_for_a_feature_this_build_does_not_have() {
         let luna = |features: &[AiFeature]| suggested_in(features, "openai", "gpt-6-luna");
+        assert_eq!(luna(&AiFeature::ALL), [AiFeature::CourseCalendar]);
         assert_eq!(
             luna(&[AiFeature::WeeklyExplanation, AiFeature::WeeklyNote]),
-            [AiFeature::WeeklyNote]
+            []
         );
-        assert_eq!(luna(&[]), []);
     }
 
     /// Ollama on this computer, set up without asking it anything.

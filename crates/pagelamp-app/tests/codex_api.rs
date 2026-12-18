@@ -121,13 +121,8 @@ async fn codex_runs_name_only_pinned_models_and_need_no_price() {
     let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
     assert!(ids.contains(&"gpt-6-luna"), "{ids:?}");
     let luna = models.iter().find(|m| m.id == "gpt-6-luna").unwrap();
-    // The default for every feature; marked for those this build runs, but no explanations.
-    let marked: Vec<AiFeature> = AI_FEATURES
-        .iter()
-        .copied()
-        .filter(|feature| *feature != AiFeature::WeeklyExplanation)
-        .collect();
-    assert_eq!(luna.suggested_for, marked);
+    // The default for every feature, marked for reading course calendars alone.
+    assert_eq!(luna.suggested_for, [AiFeature::CourseCalendar]);
     assert!(models.iter().all(|m| !m.on_device && !m.price_known));
 
     let err = app

@@ -26,6 +26,7 @@ use pagelamp_llm::codex::{
     self, CodexError, CodexHome, Exec, ExecRequest, InstallError, InstallEvent, Runtime, Version,
     login,
 };
+use pagelamp_llm::suggest::SUGGESTED_FEATURES;
 
 use super::settings::{self, OutdatedSeen, WeeklyCap};
 use super::{
@@ -809,14 +810,15 @@ pub(crate) fn codex_disclosure(plan: Option<ChatGptPlanType>) -> DisclosureFacts
 }
 
 /// Those of `features` (this build's, `AI_FEATURES`) that a pinned model is marked as suggested
-/// for: the ones it is the default for, except explanations. Their default does for a run, but
-/// which model is worth it there isn't measured yet, so no provider's list marks one.
+/// for: the ones it is the default for, of those any list suggests a model for
+/// (`SUGGESTED_FEATURES`). The other defaults do for a run, but which model is worth it there
+/// isn't measured yet.
 fn suggested_in(features: &[AiFeature], model: &str) -> Vec<AiFeature> {
     let defaults = &codex::pin().models.default;
     features
         .iter()
         .copied()
-        .filter(|f| *f != AiFeature::WeeklyExplanation && defaults.get(*f) == model)
+        .filter(|f| SUGGESTED_FEATURES.contains(f) && defaults.get(*f) == model)
         .collect()
 }
 
@@ -993,24 +995,20 @@ fn failure_text(kind: ModelErrorKind) -> &'static str {
 mod tests {
     use super::*;
 
-    /// The default for every feature, marked for all but explanations, and only for what this
-    /// build has.
+    /// The default for every feature, marked for reading course calendars alone, and only in a
+    /// build that has it.
     #[test]
-    fn a_pinned_model_is_suggested_for_what_it_is_the_default_for_but_explanations() {
+    fn a_pinned_model_is_suggested_for_course_calendars_alone() {
         for feature in AiFeature::ALL {
             assert_eq!(codex::pin().models.default.get(feature), "gpt-6-luna");
         }
         assert_eq!(
             suggested_in(&AiFeature::ALL, "gpt-6-luna"),
-            [
-                AiFeature::StudyPlan,
-                AiFeature::WeeklyNote,
-                AiFeature::CourseCalendar
-            ]
+            [AiFeature::CourseCalendar]
         );
         assert_eq!(
-            suggested_in(&[AiFeature::CourseCalendar], "gpt-6-luna"),
-            [AiFeature::CourseCalendar]
+            suggested_in(&[AiFeature::StudyPlan, AiFeature::WeeklyNote], "gpt-6-luna"),
+            []
         );
         assert_eq!(suggested_in(&AiFeature::ALL, "gpt-6-sol"), []);
     }

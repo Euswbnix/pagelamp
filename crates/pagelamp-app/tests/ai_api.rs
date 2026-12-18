@@ -683,7 +683,8 @@ async fn suggested_models_are_marked_in_the_live_list() {
     assert!(
         models
             .iter()
-            .all(|m| { !m.suggested_for.contains(&AiFeature::WeeklyExplanation) })
+            .flat_map(|m| &m.suggested_for)
+            .all(|feature| *feature == AiFeature::CourseCalendar)
     );
 }
 
