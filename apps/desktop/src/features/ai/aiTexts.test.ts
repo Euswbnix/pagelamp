@@ -237,7 +237,9 @@ describe("what the note says is sent", () => {
     ]) {
       const body = new RegExp(`^(?:pub )?fn ${name}\\(([\\s\\S]*?)^\\}`, "m")
         .exec(rust)?.[1]
-        ?.replace(/\/\/.*/g, "");
+        ?.replace(/\/\/.*/g, "")
+        // A string continued on the next line.
+        .replace(/\\\n\s*/g, "");
       expect(body, name).toBeDefined();
       // The lines its strings write that start with a capital: "Week {n} materials" → "Week
       // materials", "Course: {}" → "Course".
@@ -253,12 +255,13 @@ describe("what the note says is sent", () => {
     const { structure, material_text } = TEXTS[lang].disclosure.sent;
     const unnamed = Object.entries(LINES).filter(([, name]) => !name[lang].test(structure));
     expect(unnamed.map(([line]) => line)).toEqual([]);
-    // Plans and notes: the ids beside the titles, and courses no AI may read; a plan's own words.
+    // Plans and notes: the ids beside the titles, and courses whose text no AI may read, or none in
+    // the cloud; a plan's own words.
     expect(rust).toContain("[course_id: {}]");
     const plansAndNotes = {
-      en: /including those marked “No AI” or with AI access turned off, and sends {{product}}'s ids for courses and materials, which include your Canvas site's address or your folder and file names\. A study plan also sends what you ask it to focus on;/,
+      en: /whatever you answered about sharing their materials and including those marked “No AI” or with AI access turned off, and sends {{product}}'s ids for courses and materials, which include your Canvas site's address or your folder and file names\. A study plan also sends what you ask it to focus on;/,
       "zh-CN":
-        /包括标为“禁止使用 AI”或已关闭 AI 读取资料的课程，并会发送 {{product}} 给课程和资料的编号，其中含有你的 Canvas 网站地址，或你的文件夹和文件的名称。学习计划还会发送你填写的想重点准备的内容；/,
+        /不论你怎样回答资料可不可以分享，也包括标为“禁止使用 AI”或已关闭 AI 读取资料的课程，并会发送 {{product}} 给课程和资料的编号，其中含有你的 Canvas 网站地址，或你的文件夹和文件的名称。学习计划还会发送你填写的想重点准备的内容；/,
     };
     expect(structure).toMatch(plansAndNotes[lang]);
     // An explanation: one week, or the last days when the weeks aren't known; graded work only
@@ -389,7 +392,7 @@ describe("the disclosure's wording", () => {
     // old ones is asked again), then both values here.
     expect({ version, sha256 }).toEqual({
       version: 4,
-      sha256: "a76d420d2c336d3622ecd1bc6c0cd4e4fb5953f736dba0a10616a01a4264b646",
+      sha256: "56b5ea241e5ee94e20d45c62a9f70579ff0fd18e17baa9d0c320355054a60956",
     });
   });
 

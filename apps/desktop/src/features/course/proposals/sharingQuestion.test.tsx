@@ -127,7 +127,9 @@ describe("the sharing question where one syllabus is read", () => {
     expect(calls.answer.mock.calls).toEqual([[COURSE, "allowed"]]);
     expect(await answerOf(api, OTHER)).toBe("unanswered");
     expect(
-      await screen.findByText("Answer saved. PageLamp sends nothing until you start it."),
+      await screen.findByText(
+        "Answer saved. PageLamp sends none of the materials' text until you start it.",
+      ),
     ).toBeInTheDocument();
 
     // The button now starts it, with its cost; nothing has been read yet.
@@ -156,7 +158,9 @@ describe("the sharing question where one syllabus is read", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(await answerOf(api, COURSE)).toBe("not_sure");
     expect(
-      await within(section).findByText(/^You answered “Not sure”, so PageLamp sends nothing\./),
+      await within(section).findByText(
+        /^You answered “Not sure”, so PageLamp sends none of the text of this course's materials/,
+      ),
     ).toBeInTheDocument();
     const button = within(section).getByRole("button", { name: READ });
     await waitFor(() => expect(button).toHaveFocus());
@@ -605,7 +609,9 @@ describe("the sharing question where one syllabus is read", () => {
     await user.click(await within(section).findByRole("button", { name: READ }));
     const again = await screen.findByRole("dialog");
     await act(async () => finish());
-    expect(await screen.findByText(/^Answer saved\. PageLamp sends nothing/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/^Answer saved\. PageLamp sends none of the materials' text/),
+    ).toBeInTheDocument();
     expect(screen.getByRole("dialog")).toBe(again);
     // The last answer given is the one that stays.
     await user.click(within(again).getByRole("button", { name: "No, it's not allowed" }));
@@ -615,7 +621,7 @@ describe("the sharing question where one syllabus is read", () => {
 });
 
 describe("leaving yes while a reading runs", () => {
-  const STOPPED = /^The AI reading was stopped, and nothing was changed\./;
+  const STOPPED = /^The cloud model was stopped, and nothing from that run was kept\./;
   const RUNNING = /^A cloud model is reading this course's materials for PageLamp now\./;
 
   /** Started on the Timeline tab, then over to the question on the AI policy tab. */

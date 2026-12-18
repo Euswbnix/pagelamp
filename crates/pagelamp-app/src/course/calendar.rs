@@ -1026,12 +1026,12 @@ fn block_message(reason: BlockReason) -> &'static str {
         BlockReason::CourseAiTurnedOff => "AI access is turned off for this course.",
         BlockReason::NoModelChosen => "Choose a model for reading syllabi first.",
         BlockReason::MaterialSharingUnanswered => {
-            "Say first whether this course's materials may be shared with an AI service: nothing \
-             is sent before you allow it."
+            "Say first whether this course's materials may be shared with an AI service: \
+             PageLamp sends none of their text to a cloud model before you allow it."
         }
         BlockReason::MaterialSharingNotSure => {
             "You weren't sure whether this course's materials may be shared with an AI service: \
-             nothing is sent until you allow it."
+             PageLamp sends none of their text to a cloud model until you allow it."
         }
         BlockReason::MaterialSharingNotAllowed => {
             "You said this course's materials may not be shared with an AI service."

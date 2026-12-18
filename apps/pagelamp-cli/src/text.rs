@@ -254,20 +254,20 @@ pub fn block_reason(reason: BlockReason) -> String {
         }
         BlockReason::MaterialSharingUnanswered => format!(
             "you haven't said yet whether this course's materials may be shared with an AI \
-             service, and this model runs in the cloud, so nothing is sent. Check the syllabus or \
-             ask your instructor, then answer: `{CLI_NAME} course sharing <course> allowed` (or \
-             `not-allowed`). Or choose a model on this computer."
+             service, and this model runs in the cloud, so none of their text is sent. Check the \
+             syllabus or ask your instructor, then answer: `{CLI_NAME} course sharing <course> \
+             allowed` (or `not-allowed`). Or choose a model on this computer."
         ),
         BlockReason::MaterialSharingNotSure => format!(
             "you weren't sure whether this course's materials may be shared with an AI service, \
-             and this model runs in the cloud, so nothing is sent. Once you know, answer: \
-             `{CLI_NAME} course sharing <course> allowed` (or `not-allowed`). Or choose a model \
-             on this computer."
+             and this model runs in the cloud, so none of their text is sent. Once you know, \
+             answer: `{CLI_NAME} course sharing <course> allowed` (or `not-allowed`). Or choose a \
+             model on this computer."
         ),
         BlockReason::MaterialSharingNotAllowed => format!(
             "you answered that this course's materials may not be shared with an AI service, and \
-             this model runs in the cloud, so nothing is sent (`{CLI_NAME} course sharing \
-             <course> allowed` if that has changed, or choose a model on this computer)."
+             this model runs in the cloud, so none of their text is sent (`{CLI_NAME} course \
+             sharing <course> allowed` if that has changed, or choose a model on this computer)."
         ),
         BlockReason::SourceChoicesUnreadable => sources_unreadable(),
         BlockReason::CodingPlanKey => {
@@ -448,7 +448,7 @@ mod tests {
         sharing_meaning,
     };
 
-    /// Question (b)'s reasons say that nothing is sent, and the exact command that answers, with
+    /// Question (b)'s reasons say that no text is sent, and the exact command that answers, with
     /// the course as one argument; a reading that waits for it also where to see what it sends.
     #[test]
     fn what_waits_for_the_sharing_answer_names_the_commands() {
@@ -463,7 +463,11 @@ mod tests {
             let about_sharing = reason.as_str().starts_with("material_sharing_");
             for text in [&explained, &reading] {
                 assert_eq!(text.contains(&answers), about_sharing, "{text}");
-                assert_eq!(text.contains("nothing is sent"), about_sharing, "{text}");
+                assert_eq!(
+                    text.contains("none of their text is sent"),
+                    about_sharing,
+                    "{text}"
+                );
             }
             assert!(!explained.contains(&lists), "{explained}");
             assert_eq!(reading.contains(&lists), reason.awaits_sharing_answer());

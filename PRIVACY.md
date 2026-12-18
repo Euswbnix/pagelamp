@@ -120,16 +120,19 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
     with PageLamp's ids for the course and those materials, which include your Canvas site's
     address or your folder and file names. Courses whose AI access is off, whose AI policy is "No
     AI" or that you haven't answered `allowed` for are planned from this structure too, also with
-    a model in the cloud; hidden and removed courses are left out. What you type in *Anything to
-    focus on?* (`--note`, up to 500 characters) is sent with it and not kept.
+    a model in the cloud; hidden and removed courses are left out. If you hide or remove one while
+    a plan or a weekly note is being written, nothing is sent again and the result isn't kept. What
+    you type in *Anything to focus on?* (`--note`, up to 500 characters) is sent with a plan and not
+    kept.
   - *Explain a week* (`pagelamp explain <course>`) sends the text of one week of a course's
     materials (or of its last 14 days' materials when the course's weeks aren't known), with the
     course's name, the week number and the materials' titles. It never runs for a hidden course or
     a course whose AI access you turned off or whose AI policy is "No AI", and with a model in the
     cloud only for a course you answered `allowed` for: until then nothing of it is sent, and
-    changing the answer stops it like a reading. It leaves out links to other sites, materials
-    without readable text, materials whose titles look like graded work (assignments, quizzes,
-    exams…) unless you include them (`--include`), and whatever goes over its length limit.
+    changing the answer stops it like a reading: nothing more is sent, and no explanation is kept
+    from it. It leaves out links to other sites, materials without readable text, materials whose
+    titles look like graded work (assignments, quizzes, exams…) unless you include them
+    (`--include`), and whatever goes over its length limit.
   - The *Weekly note* (`pagelamp note`) sends the same kind of structure, never material text,
     whatever each course's AI settings or sharing answer: your visible, active courses (with where
     each is in its term, such as a break), the calendar items (deadlines, exams, classes) in the
