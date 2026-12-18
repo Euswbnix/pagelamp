@@ -164,7 +164,12 @@ function datesOf(s: DatesState): string {
 }
 
 /** A date missing from the fields, which the form asks for itself (`form2.<name>`). */
-type Missing = "needsFirst" | "needsFirstLast" | "needsSecondFirst" | "needsLast";
+type Missing =
+  | "needsFirst"
+  | "needsFirstLast"
+  | "needsSecondFirst"
+  | "needsLast"
+  | "needsBreakDates";
 
 /** The first date that is missing for the others to be saved, or null. */
 function missingDate(s: DatesState): Missing | null {
@@ -174,10 +179,16 @@ function missingDate(s: DatesState): Missing | null {
   // ... and is no part without its first day: it would be left out.
   if (s.hasSecond && !s.secondFirst) return "needsSecondFirst";
   if (s.examsEnd && !lastDay(s)) return "needsLast";
+  if (halfBreak(s)) return "needsBreakDates";
   return null;
 }
 
-/** Dates in order, and every break ending on or after its start (the facade checks the rest). */
+/** The first break without its first or last day. */
+function halfBreak(s: DatesState): BreakRow | undefined {
+  return s.breaks.find((b) => !b.start || !b.end);
+}
+
+/** Dates in order, and no break ending before it starts (the facade checks the rest). */
 function inOrder(s: DatesState): boolean {
   const chain = [
     s.first,
@@ -187,7 +198,7 @@ function inOrder(s: DatesState): boolean {
   ].filter(Boolean);
   const chainOk = chain.every((d, i) => i === 0 || (chain[i - 1] ?? d) <= d);
   const secondOk = !s.hasSecond || !s.last || !s.secondFirst || s.secondFirst > s.last;
-  return chainOk && secondOk && s.breaks.every((b) => b.start && b.end && b.start <= b.end);
+  return chainOk && secondOk && s.breaks.every((b) => b.start <= b.end);
 }
 
 /** `initial`: what the form was filled with, for the numbering the student left as it was. */
@@ -267,6 +278,8 @@ export function CourseDatesForm({
   };
   const mutation = useSetCourseDates();
   const confirm = useConfirmCourseDates();
+  /** The id of a date field of the break row `key`. */
+  const breakId = (key: number, field: "start" | "end") => `${ids.rows}-${key}-${field}`;
   const saveRef = useRef<HTMLButtonElement>(null);
   const addBreakRef = useRef<HTMLButtonElement>(null);
   const term = edit?.term ?? timeline.term;
@@ -350,7 +363,7 @@ export function CourseDatesForm({
       ],
     });
     // Focus the new row's first date field once it exists.
-    requestAnimationFrame(() => document.getElementById(`${ids.rows}-${key}-start`)?.focus());
+    requestAnimationFrame(() => document.getElementById(breakId(key, "start"))?.focus());
   }
 
   function removeBreak(key: number) {
@@ -402,7 +415,7 @@ export function CourseDatesForm({
     const missing = savesDates ? missingDate(state) : null;
     if (missing) {
       setProblem(missing);
-      document.getElementById(missingField[missing])?.focus();
+      document.getElementById(missingField[missing] ?? "")?.focus();
       return;
     }
     // Dates only confirmed here must be in order too: 0.1 didn't check them.
@@ -415,11 +428,13 @@ export function CourseDatesForm({
   }
 
   // A missing date is said on its own field; anything else can be any date's.
-  const missingField: Record<Missing, string> = {
+  const half = halfBreak(state);
+  const missingField: Record<Missing, string | null> = {
     needsFirst: ids.first,
     needsFirstLast: ids.last,
     needsSecondFirst: ids.secondFirst,
     needsLast: state.hasSecond ? ids.secondLast : ids.last,
+    needsBreakDates: half ? breakId(half.key, half.start ? "end" : "start") : null,
   };
   const missingId = problem && problem !== "invalid" ? missingField[problem] : null;
   const datesInvalid = invalid && !missingId;
@@ -494,7 +509,7 @@ export function CourseDatesForm({
         <Field data-invalid={datesInvalid || undefined}>
           <FieldLabel htmlFor={ids.exams}>{t("form2.exams")}</FieldLabel>
           {dateInput(ids.exams, state.examsEnd, (examsEnd) => update({ examsEnd }), {
-            min: state.secondLast || state.last,
+            min: lastDay(state) || state.last,
             hint: ids.examsHint,
           })}
           <FieldDescription id={ids.examsHint}>{t("form2.examsHint")}</FieldDescription>
@@ -514,11 +529,11 @@ export function CourseDatesForm({
           state.breaks.map((row, i) => (
             <BreakFields
               key={row.key}
-              startId={`${ids.rows}-${row.key}-start`}
+              ids={{ start: breakId(row.key, "start"), end: breakId(row.key, "end") }}
               row={row}
               index={i + 1}
-              invalid={datesInvalid}
-              describedBy={describedBy()}
+              isInvalid={isInvalid}
+              dateInput={dateInput}
               onChange={(patch) => updateBreak(row.key, patch)}
               onRemove={() => removeBreak(row.key)}
             />
@@ -655,26 +670,36 @@ function MoreOptions({ children }: { children: ReactNode }) {
   );
 }
 
+/** Whether the form marks the field with this id as wrong. */
+type IsInvalid = (id: string) => true | undefined;
+/** The form's date field, with its error marks and description. */
+type DateInput = (
+  id: string,
+  value: string,
+  onChange: (value: string) => void,
+  options?: { min?: string },
+) => ReactNode;
+
 function BreakFields({
-  startId,
+  ids: fields,
   row,
   index,
-  invalid,
-  describedBy,
+  isInvalid,
+  dateInput,
   onChange,
   onRemove,
 }: {
-  /** The id of the row's first date field, which gets the focus when the row is added. */
-  startId: string;
+  /** The ids of its two date fields: one gets the focus when the row is added or lacks that date. */
+  ids: { start: string; end: string };
   row: BreakRow;
   index: number;
-  invalid: boolean;
-  describedBy?: string;
+  isInvalid: IsInvalid;
+  dateInput: DateInput;
   onChange: (patch: Partial<BreakRow>) => void;
   onRemove: () => void;
 }) {
   const { t } = useTranslation("calendar");
-  const ids = { kind: useId(), end: useId(), label: useId(), numbered: useId() };
+  const ids = { ...fields, kind: useId(), label: useId(), numbered: useId() };
   return (
     <fieldset className="relative space-y-3 rounded-row bg-muted p-3">
       {/* The legend must be the fieldset's first child to name the group. */}
@@ -708,28 +733,13 @@ function BreakFields({
             </SelectContent>
           </Select>
         </Field>
-        <Field data-invalid={invalid || undefined}>
-          <FieldLabel htmlFor={startId}>{t("form2.breakStart")}</FieldLabel>
-          <Input
-            id={startId}
-            type="date"
-            value={row.start}
-            onChange={(event) => onChange({ start: event.target.value })}
-            aria-invalid={invalid || undefined}
-            aria-describedby={describedBy}
-          />
+        <Field data-invalid={isInvalid(ids.start)}>
+          <FieldLabel htmlFor={ids.start}>{t("form2.breakStart")}</FieldLabel>
+          {dateInput(ids.start, row.start, (start) => onChange({ start }))}
         </Field>
-        <Field data-invalid={invalid || undefined}>
+        <Field data-invalid={isInvalid(ids.end)}>
           <FieldLabel htmlFor={ids.end}>{t("form2.breakEnd")}</FieldLabel>
-          <Input
-            id={ids.end}
-            type="date"
-            value={row.end}
-            min={row.start || undefined}
-            onChange={(event) => onChange({ end: event.target.value })}
-            aria-invalid={invalid || undefined}
-            aria-describedby={describedBy}
-          />
+          {dateInput(ids.end, row.end, (end) => onChange({ end }), { min: row.start })}
         </Field>
       </div>
       <div className="grid gap-3 sm:grid-cols-2 sm:items-end">
@@ -768,14 +778,9 @@ function SecondPart({
   state: DatesState;
   /** The week a numbering of its own starts at: 1, or 0 where the dates came so. */
   restartWeek: number;
-  isInvalid: (id: string) => true | undefined;
+  isInvalid: IsInvalid;
   update: (patch: Partial<DatesState>) => void;
-  dateInput: (
-    id: string,
-    value: string,
-    onChange: (value: string) => void,
-    options?: { min?: string },
-  ) => ReactNode;
+  dateInput: DateInput;
 }) {
   const { t } = useTranslation("calendar");
   const ids = { ...fields, numbering: useId() };

@@ -1007,6 +1007,84 @@ describe("course dates form v2 — what goes wrong", () => {
     expect(f.queryByRole("alert")).toBeNull();
   });
 
+  const HALF_BREAK =
+    "Set the first and last day of this break (the same day for a one-day break), or remove it.";
+  const addBreak = async (
+    user: Awaited<ReturnType<typeof openForm>>["user"],
+    index: number,
+    { start, end }: { start?: string; end?: string },
+  ) => {
+    await user.click(screen.getByRole("button", { name: "Add a break" }));
+    const row = within(screen.getByRole("group", { name: `Break ${index}` }));
+    const days = { start: row.getByLabelText("First day"), end: row.getByLabelText("Last day") };
+    if (start) await user.type(days.start, start);
+    if (end) await user.type(days.end, end);
+    return days;
+  };
+
+  it.each([
+    ["last", { start: "2026-11-11" }, "end"],
+    ["first", { end: "2026-11-11" }, "start"],
+    ["first", {}, "start"],
+  ] as const)(
+    "asks for a break's %s day in that field (with %o), and takes a one-day break",
+    async (_, given, empty) => {
+      const { user, api, form } = await openForm(UNLABELLED, "uoft-fall");
+      const setDates = vi.spyOn(api, "setCourseDates");
+      const f = within(form);
+      await user.type(f.getByLabelText("First day of classes"), "2026-09-08");
+      await addBreak(user, 1, { start: "2026-10-12", end: "2026-10-16" });
+      const days = await addBreak(user, 2, given);
+      await user.click(saveButton());
+      expect(f.getByRole("alert")).toHaveTextContent(HALF_BREAK);
+      expect(days[empty]).toHaveFocus();
+      expect(days[empty]).toHaveAccessibleDescription(HALF_BREAK);
+      expect(days[empty]).toHaveAttribute("aria-invalid", "true");
+      expect(form.querySelectorAll('input[aria-invalid="true"]')).toHaveLength(1);
+      expect(setDates).not.toHaveBeenCalled();
+
+      for (const day of [days.start, days.end]) {
+        await user.clear(day);
+        await user.type(day, "2026-11-11");
+      }
+      expect(f.queryByRole("alert")).toBeNull();
+      await user.click(saveButton());
+      await screen.findByText(/^Saved, and used in/);
+      expect(setDates.mock.lastCall?.[1]?.breaks).toMatchObject([
+        { start: "2026-10-12", end: "2026-10-16" },
+        { start: "2026-11-11", end: "2026-11-11" },
+      ]);
+    },
+  );
+
+  it("says that no break can end before it starts", async () => {
+    const { user, api, form } = await openForm(UNLABELLED, "uoft-fall");
+    const setDates = vi.spyOn(api, "setCourseDates");
+    const f = within(form);
+    await user.type(f.getByLabelText("First day of classes"), "2026-09-08");
+    const days = await addBreak(user, 1, { start: "2026-10-16", end: "2026-10-12" });
+    await user.click(saveButton());
+    expect(f.getByRole("alert")).toHaveTextContent(
+      "These dates are out of order. Each date must come after the one before it, and no break can end before it starts.",
+    );
+    expect(days.end).toHaveAttribute("aria-invalid", "true");
+    expect(setDates).not.toHaveBeenCalled();
+  });
+
+  it("starts the end of exams after the last day shown, not a second part's unticked", async () => {
+    const { user, form } = await openForm(FULL_YEAR, "phases");
+    const f = within(form);
+    const exams = f.getByLabelText("End of exams (optional)");
+    const second = within(f.getByRole("group", { name: "Second part" }));
+    const secondLast = second.getByLabelText<HTMLInputElement>("Last day of classes (optional)");
+    expect(secondLast.value).not.toBe("");
+    expect(exams).toHaveAttribute("min", secondLast.value);
+    await user.click(f.getByRole("checkbox", { name: /has a second part/ }));
+    const last = f.getByLabelText<HTMLInputElement>("Last day of classes (optional)");
+    expect(last.value).not.toBe("");
+    expect(exams).toHaveAttribute("min", last.value);
+  });
+
   it("drops its message when the dates in force change elsewhere", async () => {
     const api = fallTerm();
     const { user, form, queryClient } = await openOver(api, FITTED);

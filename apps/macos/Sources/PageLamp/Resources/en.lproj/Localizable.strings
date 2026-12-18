@@ -452,7 +452,8 @@
 "calendar.form.breaksNote" = "Reading weeks and exam dates can't be set here yet.";
 "calendar.form.clear" = "Clear my dates";
 "calendar.form.cleared" = "Your dates were cleared";
-"calendar.form.copiedCalendar" = "These dates come from a calendar copied from another course. Saving here replaces that copy, its breaks and end of exams included, with the two dates below.";
+"calendar.form.copiedCalendar" = "These dates come from a calendar copied from another course. Saving here replaces that copy, its breaks, week numbers and end of exams included, with the two dates below.";
+"calendar.form.copiedCalendarInDoubt" = "PageLamp isn't sure about this calendar, which was copied from another course. Check that the week shown is right.";
 "calendar.form.copyInDoubt" = "PageLamp isn't sure about these dates, which were copied from another course. If they're right for this one, save them.";
 "calendar.form.description" = "If the week shown is wrong, set the first and last day of classes. Your dates come before everything else.";
 "calendar.form.end" = "Last day of classes (optional)";
@@ -478,8 +479,9 @@
 "calendar.form2.exams" = "End of exams (optional)";
 "calendar.form2.examsHint" = "Without it, the three weeks after the last day of classes count as the exam period.";
 "calendar.form2.firstPartEnd" = "Last day of classes";
-"calendar.form2.invalid" = "These dates are out of order. Each date must come after the one before it, and every break must end after it starts.";
+"calendar.form2.invalid" = "These dates are out of order. Each date must come after the one before it, and no break can end before it starts.";
 "calendar.form2.moreOptions" = "More options";
+"calendar.form2.needsBreakDates" = "Set the first and last day of this break (the same day for a one-day break), or remove it.";
 "calendar.form2.needsFirst" = "Set the first day of classes.";
 "calendar.form2.needsFirstLast" = "Set the last day of classes of the first part: the second part comes after it.";
 "calendar.form2.needsLast" = "Set the last day of classes too: the end of exams comes after it.";

@@ -154,7 +154,7 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>other</key>
-			<string>未恢复 %1$@：复制之后它们的日期又有改动，保持现状。</string>
+			<string>未恢复 %1$@：复制之后日期又有改动，保持现状。</string>
 		</dict>
 	</dict>
 	<key>calendar.sameSession.undone</key>

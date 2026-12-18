@@ -452,7 +452,8 @@
 "calendar.form.breaksNote" = "阅读周和考试日期暂时还不能在这里设置。";
 "calendar.form.clear" = "清除我的日期";
 "calendar.form.cleared" = "已清除你设置的日期";
-"calendar.form.copiedCalendar" = "这些日期来自从另一门课复制来的日历。在这里保存，会用下面的两个日期替换整份复制的日历，包括其中的假期和考试结束日期。";
+"calendar.form.copiedCalendar" = "这些日期来自从另一门课复制来的日历。在这里保存，会用下面的两个日期替换整份复制的日历，包括其中的假期、周数和考试结束日期。";
+"calendar.form.copiedCalendarInDoubt" = "PageLamp 对这份从另一门课复制来的日历没有把握。请确认显示的周数是否正确。";
 "calendar.form.copyInDoubt" = "PageLamp 对这些从另一门课复制来的日期没有把握。如果它们适合这门课，请保存。";
 "calendar.form.description" = "如果显示的周数不对，请设置第一天和最后一天上课的日期。你设置的日期优先于其他一切来源。";
 "calendar.form.end" = "最后一天上课（可不填）";
@@ -478,8 +479,9 @@
 "calendar.form2.exams" = "考试结束（可不填）";
 "calendar.form2.examsHint" = "不填的话，最后一天上课之后的三周算作考试期。";
 "calendar.form2.firstPartEnd" = "最后一天上课";
-"calendar.form2.invalid" = "这些日期顺序不对。每个日期都要在前一个之后，每个假期的结束日期要在开始日期之后。";
+"calendar.form2.invalid" = "这些日期顺序不对。每个日期都要在前一个之后，假期的结束日期不能早于开始日期。";
 "calendar.form2.moreOptions" = "更多选项";
+"calendar.form2.needsBreakDates" = "请填写这个假期的第一天和最后一天（只放一天的，两个日期相同），或者删除这个假期。";
 "calendar.form2.needsFirst" = "请填写第一天上课的日期。";
 "calendar.form2.needsFirstLast" = "请填写第一部分最后一天上课的日期，第二部分在它之后开始。";
 "calendar.form2.needsLast" = "请同时填写最后一天上课的日期，考试结束在它之后。";

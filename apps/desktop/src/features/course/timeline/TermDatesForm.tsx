@@ -72,7 +72,8 @@ export function TermDatesForm({
       };
   const prefilled =
     !ownCalendar && ((!own.start && !!initial.start) || (!own.end && !!initial.end));
-  // A copy PageLamp isn't sure about: saving its dates as they are is the student's word.
+  // A copy PageLamp isn't sure about. Nothing here asks to save it as it is: the two dates can't
+  // keep its breaks and week numbers, so without a change there is no Save for it.
   const copyInDoubt = copied && term.anchor_confidence !== "high";
   const [start, setStart] = useState(initial.start);
   const [end, setEnd] = useState(initial.end);
@@ -126,7 +127,7 @@ export function TermDatesForm({
   // What goes to the courses ticked: this course's own dates once saved (none: nothing to give).
   const applying = session.ticked.length > 0 && !!(dates.start || dates.end);
   // Without a change, Save gives the dates the student already has here to the courses ticked.
-  const canSave = changed || applying || copyInDoubt;
+  const canSave = changed || applying;
   // Read-only, nothing is saved here: no message of an earlier save stays.
   const errorKind = ownCalendar
     ? null
@@ -216,7 +217,7 @@ export function TermDatesForm({
               <p className="text-sm text-muted-foreground">{t("form.prefilled")}</p>
             ) : null}
             {copyInDoubt ? (
-              <p className="text-sm text-muted-foreground">{t("form.copyInDoubt")}</p>
+              <p className="text-sm text-muted-foreground">{t("form.copiedCalendarInDoubt")}</p>
             ) : null}
             {copied ? (
               <p className="text-sm text-muted-foreground">{t("form.copiedCalendar")}</p>

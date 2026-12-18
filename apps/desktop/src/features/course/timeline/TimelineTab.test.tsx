@@ -857,9 +857,9 @@ describe("Timeline tab — also use these dates in", () => {
       return { ...result, api, start, end, term, copy };
     }
     const REPLACES =
-      "These dates come from a calendar copied from another course. Saving here replaces that copy, its breaks and end of exams included, with the two dates below.";
+      "These dates come from a calendar copied from another course. Saving here replaces that copy, its breaks, week numbers and end of exams included, with the two dates below.";
     const IN_DOUBT =
-      "PageLamp isn't sure about these dates, which were copied from another course. If they're right for this one, save them.";
+      "PageLamp isn't sure about this calendar, which was copied from another course. Check that the week shown is right.";
     const save = () => screen.getByRole("button", { name: "Save dates" });
 
     it("can be changed, and says that a Save replaces the copy", async () => {
@@ -914,18 +914,28 @@ describe("Timeline tab — also use these dates in", () => {
       }
     });
 
-    it("says when PageLamp isn't sure about it, and saves it as it is", async () => {
+    it("says when PageLamp isn't sure about it, and offers no Save that would lose its breaks", async () => {
       // DEM205's syllabus changed since its calendar was accepted.
-      const { user, term, copy } = await openCopy("proposals", LEGACY);
+      const { user, start, term, copy } = await openCopy("proposals", LEGACY);
       expect(copy.anchor_confidence).toBe("medium");
+      expect(copy.breaks).not.toHaveLength(0);
       expect(screen.getByText(IN_DOUBT)).toBeInTheDocument();
+      expect(screen.queryByText(/save them/)).toBeNull();
       await untickOthers(user);
+      // As it is, the copy stays: its two dates alone would drop its breaks and week numbers.
+      expect(save()).toHaveAttribute("aria-disabled", "true");
+      await user.click(save());
+      expect(await term()).toEqual(copy);
+      // A date changed here is the student's word for both.
+      await user.clear(start);
+      await user.type(start, "2026-09-14");
       expect(save()).toHaveAttribute("aria-disabled", "false");
       await user.click(save());
       expect(await screen.findByText("Course dates saved")).toBeInTheDocument();
       expect(await term()).toMatchObject({
         anchor_confidence: "high",
-        student_start: copy.teaching[0]?.first_class,
+        student_start: "2026-09-14",
+        copied_calendar: false,
       });
       await waitFor(() => expect(screen.queryByText(IN_DOUBT)).toBeNull());
     });
