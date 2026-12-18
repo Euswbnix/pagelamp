@@ -1,0 +1,92 @@
+about = "An ordinary HTML week table, dates without a year, a reading week without a number"
+tags = ["week_table", "no_year"]
+folder = "DEM201H7 Soil Worlds"
+expected = "proposal"
+
+not_stated = ["final_exam"]
+week_header = "Week Date Topic"
+stated_term = { text = "Fall 2026", quote = "Fall 2026. Lectures on Tuesdays" }
+exam_period = { start = "2026-12-09", end = "2026-12-21", quote = "Final exams are held from December 9 to December 21" }
+
+[[segment]]
+first_class = { date = "2026-09-08", quote = "Classes begin on Tuesday, September 8" }
+last_class = { date = "2026-12-01", quote = "The last lecture is on December 1" }
+
+[[break]]
+label = "Reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = false
+quote = "Reading week is October 26 to 30"
+
+[[week]]
+week = 1
+date = "2026-09-08"
+topic = "What soil is made of"
+quote = "1 Sept 8 What soil is made of"
+
+[[week]]
+week = 2
+date = "2026-09-15"
+topic = "Minerals and clay"
+quote = "2 Sept 15 Minerals and clay"
+
+[[week]]
+week = 3
+date = "2026-09-22"
+topic = "Water in the ground"
+quote = "3 Sept 22 Water in the ground"
+
+[[week]]
+week = 4
+date = "2026-09-29"
+topic = "Organic matter"
+quote = "4 Sept 29 Organic matter"
+
+[[week]]
+week = 5
+date = "2026-10-06"
+topic = "Soil life"
+quote = "5 Oct 6 Soil life"
+
+[[week]]
+week = 6
+date = "2026-10-13"
+topic = "Nutrients"
+quote = "6 Oct 13 Nutrients"
+
+[[week]]
+week = 7
+date = "2026-10-20"
+topic = "Midterm review"
+quote = "7 Oct 20 Midterm review"
+
+[[week]]
+week = 8
+date = "2026-11-03"
+topic = "Erosion"
+quote = "8 Nov 3 Erosion"
+
+[[week]]
+week = 9
+date = "2026-11-10"
+topic = "Mapping soils"
+quote = "9 Nov 10 Mapping soils"
+
+[[week]]
+week = 10
+date = "2026-11-17"
+topic = "Salt and drought"
+quote = "10 Nov 17 Salt and drought"
+
+[[week]]
+week = 11
+date = "2026-11-24"
+topic = "Soils in cities"
+quote = "11 Nov 24 Soils in cities"
+
+[[week]]
+week = 12
+date = "2026-12-01"
+topic = "Looking after soil"
+quote = "12 Dec 1 Looking after soil"

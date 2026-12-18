@@ -1,0 +1,92 @@
+about = "Each week is a range of days, one of them across two months"
+tags = ["week_table", "no_year"]
+folder = "DEM211H7 Sleep"
+expected = "proposal"
+
+not_stated = ["final_exam"]
+week_header = "Week Days Topic"
+stated_term = { text = "Fall 2026", quote = "DEM211H7 Sleep — outline, Fall 2026" }
+exam_period = { start = "2026-12-14", end = "2026-12-23", quote = "The exam period runs from December 14 to December 23" }
+
+[[segment]]
+first_class = { date = "2026-09-14" }
+last_class = { date = "2026-12-11", quote = "The last class is on December 11" }
+
+[[break]]
+label = "Fall reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = false
+quote = "– Oct 26–30 Fall reading week, no classes"
+
+[[week]]
+week = 1
+date = "2026-09-14"
+topic = "Why we sleep"
+quote = "1 Sep 14–18 Why we sleep"
+
+[[week]]
+week = 2
+date = "2026-09-21"
+topic = "Dreams"
+quote = "2 Sep 21–25 Dreams"
+
+[[week]]
+week = 3
+date = "2026-09-28"
+topic = "Body clocks"
+quote = "3 Sep 28 – Oct 2 Body clocks"
+
+[[week]]
+week = 4
+date = "2026-10-05"
+topic = "Light and sleep"
+quote = "4 Oct 5–9 Light and sleep"
+
+[[week]]
+week = 5
+date = "2026-10-12"
+topic = "Naps"
+quote = "5 Oct 12–16 Naps"
+
+[[week]]
+week = 6
+date = "2026-10-19"
+topic = "Sleep in animals"
+quote = "6 Oct 19–23 Sleep in animals"
+
+[[week]]
+week = 7
+date = "2026-11-02"
+topic = "Sleep and memory"
+quote = "7 Nov 2–6 Sleep and memory"
+
+[[week]]
+week = 8
+date = "2026-11-09"
+topic = "Shift work"
+quote = "8 Nov 9–13 Shift work"
+
+[[week]]
+week = 9
+date = "2026-11-16"
+topic = "Insomnia"
+quote = "9 Nov 16–20 Insomnia"
+
+[[week]]
+week = 10
+date = "2026-11-23"
+topic = "Sleep in history"
+quote = "10 Nov 23–27 Sleep in history"
+
+[[week]]
+week = 11
+date = "2026-11-30"
+topic = "Sleep and law"
+quote = "11 Nov 30 – Dec 4 Sleep and law"
+
+[[week]]
+week = 12
+date = "2026-12-07"
+topic = "Review"
+quote = "12 Dec 7–11 Review"

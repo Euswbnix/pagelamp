@@ -1,0 +1,22 @@
+about = "An English outline with the dates in a Chinese note"
+tags = ["chinese", "prose"]
+folder = "DEM273H7 Two Alphabets"
+expected = "proposal"
+
+not_stated = ["exam_period", "final_exam", "weeks"]
+
+[[segment]]
+first_class = { date = "2026-09-14", quote = "本课程于2026年9月14日（星期一）开课" }
+last_class = { date = "2026-12-07", quote = "2026年12月7日（星期一）结课" }
+
+[[break]]
+label = "放假"
+start = "2026-10-12"
+quote = "10月12日放假一天"
+
+[[break]]
+label = "阅读周"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = false
+quote = "阅读周是2026年10月26日至10月30日"

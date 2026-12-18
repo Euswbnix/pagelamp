@@ -1,0 +1,91 @@
+about = "A PDF table whose cells each ended up on a line of their own"
+tags = ["week_table", "broken_table", "no_year"]
+folder = "DEM212H7 Noise"
+expected = "proposal"
+
+not_stated = ["exam_period", "final_exam"]
+week_header = "Week\nDate\nTopic"
+stated_term = { text = "Fall 2026", quote = "Syllabus Fall 2026" }
+
+[[segment]]
+first_class = { date = "2026-09-08", quote = "First lecture\nSept 8" }
+last_class = { date = "2026-12-01", quote = "Last lecture\nDec 1" }
+
+[[break]]
+label = "Reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = false
+quote = "Reading week, no lecture\nOct 26 - Oct 30"
+
+[[week]]
+week = 1
+date = "2026-09-08"
+topic = "What counts as noise"
+quote = "1 Sept 8 What counts as noise"
+
+[[week]]
+week = 2
+date = "2026-09-15"
+topic = "The ear"
+quote = "2 Sept 15 The ear"
+
+[[week]]
+week = 3
+date = "2026-09-22"
+topic = "Loudness"
+quote = "3 Sept 22 Loudness"
+
+[[week]]
+week = 4
+date = "2026-09-29"
+topic = "Traffic"
+quote = "4 Sept 29 Traffic"
+
+[[week]]
+week = 5
+date = "2026-10-06"
+topic = "Aircraft"
+quote = "5 Oct 6 Aircraft"
+
+[[week]]
+week = 6
+date = "2026-10-13"
+topic = "Building sites"
+quote = "6 Oct 13 Building sites"
+
+[[week]]
+week = 7
+date = "2026-10-20"
+topic = "Noise at work"
+quote = "7 Oct 20 Noise at work"
+
+[[week]]
+week = 8
+date = "2026-11-03"
+topic = "Noise and sleep"
+quote = "8 Nov 3 Noise and sleep"
+
+[[week]]
+week = 9
+date = "2026-11-10"
+topic = "Walls and windows"
+quote = "9 Nov 10 Walls and windows"
+
+[[week]]
+week = 10
+date = "2026-11-17"
+topic = "Law"
+quote = "10 Nov 17 Law"
+
+[[week]]
+week = 11
+date = "2026-11-24"
+topic = "Quiet places"
+quote = "11 Nov 24 Quiet places"
+
+[[week]]
+week = 12
+date = "2026-12-01"
+topic = "Posters"
+quote = "12 Dec 1 Posters"

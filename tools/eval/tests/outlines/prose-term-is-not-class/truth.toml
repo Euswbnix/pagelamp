@@ -1,0 +1,20 @@
+about = "The term, the registration and the first class start on different days"
+tags = ["prose", "distractors"]
+folder = "DEM228H7 Fire"
+expected = "proposal"
+
+not_stated = ["exam_period", "final_exam", "weeks"]
+
+[[segment]]
+first_class = { date = "2026-09-14", quote = "our first class is on\nMonday, September 14, 2026" }
+last_class = { date = "2026-12-07", quote = "Our last class is on Monday, December 7, 2026" }
+
+[[break]]
+label = "Holiday"
+start = "2026-10-12"
+quote = "We do not meet on October 12\n(a holiday)"
+
+[[break]]
+label = "Reading week"
+start = "2026-10-26"
+quote = "or on October 26 (reading week)"

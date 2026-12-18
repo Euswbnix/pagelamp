@@ -1,0 +1,20 @@
+about = "The exam period and the day of the final exam are both stated"
+tags = ["prose", "final_exam"]
+folder = "DEM224H7 Bones"
+expected = "proposal"
+
+not_stated = ["weeks"]
+stated_term = { text = "Fall 2026", quote = "This syllabus is for the fall term of 2026" }
+exam_period = { start = "2026-12-09", end = "2026-12-21", quote = "The final exam period is December 9 to December 21, 2026" }
+final_exam = { date = "2026-12-15", quote = "Our final exam is on Tuesday, December 15, 2026" }
+
+[[segment]]
+first_class = { date = "2026-09-10", quote = "The first class is Thursday, September 10" }
+last_class = { date = "2026-12-03", quote = "The last class is Thursday, December 3" }
+
+[[break]]
+label = "Reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = false
+quote = "October 26 to October 30 is reading week"

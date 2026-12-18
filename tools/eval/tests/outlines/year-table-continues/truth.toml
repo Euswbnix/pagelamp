@@ -1,0 +1,174 @@
+about = "A full-year table whose numbers go on after the winter break (Week 13)"
+tags = ["full_year", "week_table"]
+folder = "DEM231Y7 Measuring Things"
+expected = "proposal"
+
+not_stated = ["exam_period", "final_exam"]
+week_header = "Week Tuesday Topic"
+
+[[segment]]
+first_class = { date = "2026-09-08", quote = "First class of the course: September 8, 2026" }
+last_class = { date = "2026-12-01", quote = "Last class before the winter break: December 1, 2026" }
+
+[[segment]]
+first_class = { date = "2027-01-12", quote = "First class of the winter half: January 12, 2027" }
+last_class = { date = "2027-04-06", quote = "Last class: Apr 6, 2027" }
+first_week = 13
+
+[[break]]
+label = "Reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = false
+quote = "reading weeks (October 26-30, 2026 and"
+
+[[break]]
+label = "Reading week"
+start = "2027-02-15"
+end = "2027-02-19"
+numbered = false
+quote = "February 15-19, 2027"
+
+[[week]]
+week = 1
+date = "2026-09-08"
+topic = "Why measure"
+quote = "1 Sep 8, 2026 Why measure"
+
+[[week]]
+week = 2
+date = "2026-09-15"
+topic = "Length"
+quote = "2 Sep 15, 2026 Length"
+
+[[week]]
+week = 3
+date = "2026-09-22"
+topic = "Weight"
+quote = "3 Sep 22, 2026 Weight"
+
+[[week]]
+week = 4
+date = "2026-09-29"
+topic = "Time"
+quote = "4 Sep 29, 2026 Time"
+
+[[week]]
+week = 5
+date = "2026-10-06"
+topic = "Heat"
+quote = "5 Oct 6, 2026 Heat"
+
+[[week]]
+week = 6
+date = "2026-10-13"
+topic = "Electric units"
+quote = "6 Oct 13, 2026 Electric units"
+
+[[week]]
+week = 7
+date = "2026-10-20"
+topic = "Maps and measures"
+quote = "7 Oct 20, 2026 Maps and measures"
+
+[[week]]
+week = 8
+date = "2026-11-03"
+topic = "Error"
+quote = "8 Nov 3, 2026 Error"
+
+[[week]]
+week = 9
+date = "2026-11-10"
+topic = "Averages"
+quote = "9 Nov 10, 2026 Averages"
+
+[[week]]
+week = 10
+date = "2026-11-17"
+topic = "Money as a measure"
+quote = "10 Nov 17, 2026 Money as a measure"
+
+[[week]]
+week = 11
+date = "2026-11-24"
+topic = "The metre"
+quote = "11 Nov 24, 2026 The metre"
+
+[[week]]
+week = 12
+date = "2026-12-01"
+topic = "Review"
+quote = "12 Dec 1, 2026 Review"
+
+[[week]]
+week = 13
+date = "2027-01-12"
+topic = "Measuring people"
+quote = "13 Jan 12, 2027 Measuring people"
+
+[[week]]
+week = 14
+date = "2027-01-19"
+topic = "Intelligence tests"
+quote = "14 Jan 19, 2027 Intelligence tests"
+
+[[week]]
+week = 15
+date = "2027-01-26"
+topic = "Height and health"
+quote = "15 Jan 26, 2027 Height and health"
+
+[[week]]
+week = 16
+date = "2027-02-02"
+topic = "Measuring pain"
+quote = "16 Feb 2, 2027 Measuring pain"
+
+[[week]]
+week = 17
+date = "2027-02-09"
+topic = "Measuring cities"
+quote = "17 Feb 9, 2027 Measuring cities"
+
+[[week]]
+week = 18
+date = "2027-02-23"
+topic = "Noise maps"
+quote = "18 Feb 23, 2027 Noise maps"
+
+[[week]]
+week = 19
+date = "2027-03-02"
+topic = "Measuring the sea"
+quote = "19 Mar 2, 2027 Measuring the sea"
+
+[[week]]
+week = 20
+date = "2027-03-09"
+topic = "Measuring speed"
+quote = "20 Mar 9, 2027 Measuring speed"
+
+[[week]]
+week = 21
+date = "2027-03-16"
+topic = "Very small things"
+quote = "21 Mar 16, 2027 Very small things"
+
+[[week]]
+week = 22
+date = "2027-03-23"
+topic = "Very large things"
+quote = "22 Mar 23, 2027 Very large things"
+
+[[week]]
+week = 23
+date = "2027-03-30"
+topic = "Measuring change"
+quote = "23 Mar 30, 2027 Measuring change"
+
+[[week]]
+week = 24
+date = "2027-04-06"
+topic = "Review and fair"
+quote = "24 Apr 6, 2027 Review and fair"

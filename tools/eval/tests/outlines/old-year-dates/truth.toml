@@ -1,0 +1,19 @@
+about = "Last year's outline, with its years"
+tags = ["another_year"]
+folder = "DEM260H7 Snow"
+expected = "not_passing"
+
+not_stated = ["final_exam", "weeks"]
+stated_term = { text = "Fall 2025", quote = "Fall 2025. Classes begin" }
+exam_period = { start = "2025-12-08", end = "2025-12-19", quote = "The exam period is December 8 to December 19, 2025" }
+
+[[segment]]
+first_class = { date = "2025-09-08", quote = "Classes begin on Monday, September 8, 2025" }
+last_class = { date = "2025-12-01", quote = "end on Monday, December 1, 2025" }
+
+[[break]]
+label = "Reading week"
+start = "2025-10-27"
+end = "2025-10-31"
+numbered = false
+quote = "October 27 to October 31, 2025"

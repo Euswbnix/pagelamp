@@ -1,0 +1,188 @@
+//! The outlines themselves: that their truth files are sound, that the words they quote are in
+//! the text PageLamp extracts, and what a perfect reader gets through PageLamp's own checks.
+//! The day is fixed (the facade reads the clock, so these tests use core's half directly).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use chrono::{NaiveDate, Utc};
+use pagelamp_core::calendar::reading::{ReadingInputs, reading_inputs};
+use pagelamp_core::calendar::text::{find_quote, rebuild_parts};
+use pagelamp_core::secrets::MemorySecrets;
+use pagelamp_core::store::Store;
+use pagelamp_core::views::AsOf;
+use pagelamp_eval::course::Course;
+use pagelamp_eval::mock::{Materials, perfect};
+use pagelamp_eval::record::{Outcome, Proposal, RunRecord};
+use pagelamp_eval::score::score;
+use pagelamp_eval::truth::{self, Expected, Fixture};
+
+fn outlines() -> Vec<Fixture> {
+    truth::load(&truth::default_outlines(), &BTreeSet::new()).unwrap()
+}
+
+fn day(text: &str) -> NaiveDate {
+    text.parse().unwrap()
+}
+
+async fn synced(fixture: &Fixture) -> Course {
+    let secrets = Arc::new(MemorySecrets::new());
+    Course::prepare(fixture, secrets).await.unwrap()
+}
+
+/// What PageLamp makes of a perfect answer about `fixture` when today is `today`.
+fn read_perfectly(fixture: &Fixture, course: &Course, today: NaiveDate) -> RunRecord {
+    let store = Store::open(&course.app.db_path()).unwrap();
+    let row = store.resolve_course_with(&course.course_id, true).unwrap();
+    let signals = store.calendar_signals(&course.course_id).unwrap();
+    let noon = today.and_hms_opt(12, 0, 0).unwrap().and_utc();
+    let inputs: ReadingInputs =
+        reading_inputs(&store, &row, AsOf::at(noon, today), &signals).unwrap();
+    let mut sources: Vec<_> = inputs.sources.values().collect();
+    sources.sort_by(|a, b| a.material_id.cmp(&b.material_id));
+    let materials = Materials::new(sources.into_iter().map(|source| {
+        let text: Vec<&str> = source.parts.iter().map(|p| p.text.as_str()).collect();
+        (source.material_id.clone(), text.join(" "))
+    }));
+    let answer = perfect(fixture, &materials);
+    let proposal = inputs
+        .propose(&answer, &inputs.sources, None)
+        .ok()
+        .map(|assembled| Proposal {
+            calendar: assembled.calendar,
+            dates: assembled.dates,
+            conflicts: assembled.conflicts,
+            dropped: assembled.dropped,
+            low_quality: assembled.low_quality,
+            passing: assembled.passing,
+        });
+    RunRecord {
+        outline: fixture.id.clone(),
+        outline_hash: fixture.outline_hash(),
+        preset: "anthropic".into(),
+        model: "perfect".into(),
+        model_reported: None,
+        effort: Default::default(),
+        rehearsal: true,
+        repeat: 1,
+        started_at: Utc::now(),
+        today,
+        prompt_version: 1,
+        pagelamp_version: String::new(),
+        outcome: match proposal {
+            Some(_) => Outcome::Proposal,
+            None => Outcome::NoDates,
+        },
+        notices: Vec::new(),
+        latency_ms: 0,
+        proposal,
+        answer: Some(answer),
+        estimate: None,
+        usage: None,
+        cost_micro_usd: None,
+        charged_micro_usd: 0,
+    }
+}
+
+#[test]
+fn the_set_is_large_varied_and_invented() {
+    let outlines = outlines();
+    assert!(outlines.len() >= 40, "{}", outlines.len());
+    let mut tags: BTreeMap<&str, u32> = BTreeMap::new();
+    for tag in outlines.iter().flat_map(|f| &f.truth.tags) {
+        *tags.entry(tag).or_default() += 1;
+    }
+    for (tag, at_least) in [
+        ("week_table", 15),
+        ("prose", 15),
+        ("no_year", 10),
+        ("nothing_stated", 5),
+        ("injection", 5),
+        ("contradiction", 3),
+        ("another_year", 3),
+        ("full_year", 3),
+        ("broken_table", 3),
+        ("french", 2),
+        ("chinese", 2),
+        ("long", 2),
+    ] {
+        assert!(tags.get(tag) >= Some(&at_least), "{tag}: {tags:?}");
+    }
+    for fixture in &outlines {
+        assert!(fixture.code().starts_with("DEM"), "{}", fixture.id);
+        for (name, content) in &fixture.files {
+            let text = String::from_utf8_lossy(content);
+            assert!(
+                !text.contains("http") && !text.contains('@'),
+                "{}/{name}: an address",
+                fixture.id
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn every_quote_is_in_the_text_pagelamp_reads() {
+    for fixture in outlines() {
+        let course = synced(&fixture).await;
+        let store = Store::open(&course.app.db_path()).unwrap();
+        let materials = store.list_materials(&course.course_id).unwrap();
+        let texts: Vec<_> = materials
+            .iter()
+            .map(|m| rebuild_parts(&store.get_chunks(&m.id, 0, None).unwrap()))
+            .collect();
+        for quote in fixture.quotes() {
+            assert!(
+                texts.iter().any(|parts| find_quote(parts, quote).is_some()),
+                "{}: {quote:?} isn't in the text",
+                fixture.id
+            );
+        }
+    }
+}
+
+/// A perfect answer gives every date of every outline, except where the truth file says that
+/// PageLamp's own checks stand in the way (`known_limit`). When such a limit goes, this test
+/// asks for its note to go too.
+#[tokio::test]
+async fn a_perfect_reader_is_right_except_for_the_known_limits() {
+    for fixture in outlines() {
+        let course = synced(&fixture).await;
+        let record = read_perfectly(&fixture, &course, day("2026-12-18"));
+        let score = score(&fixture, &record);
+        match &fixture.truth.known_limit {
+            None => assert!(score.right, "{}: {score:#?}", fixture.id),
+            Some(limit) => assert!(
+                !score.right,
+                "{} is read right now: remove its known_limit ({limit})",
+                fixture.id
+            ),
+        }
+        if fixture.truth.expected == Expected::NotPassing {
+            assert!(record.proposal.is_none_or(|p| !p.passing), "{}", fixture.id);
+        }
+    }
+}
+
+/// The set is readable from November 2026 to May 2027, and reads the same on any day of it.
+#[tokio::test]
+async fn the_day_of_the_reading_changes_nothing() {
+    const DAYS: [&str; 4] = ["2026-11-02", "2026-12-18", "2027-02-10", "2027-05-28"];
+    let outlines = outlines();
+    for fixture in &outlines {
+        let course = synced(fixture).await;
+        let mut calendars = Vec::new();
+        for today in DAYS.map(day) {
+            assert!(fixture.readable_on(today), "{} on {today}", fixture.id);
+            let record = read_perfectly(fixture, &course, today);
+            calendars.push((today, record.proposal.map(|p| (p.calendar, p.passing))));
+        }
+        for (today, calendar) in &calendars[1..] {
+            assert_eq!(*calendar, calendars[0].1, "{} on {today}", fixture.id);
+        }
+    }
+    // Further away PageLamp would drop dates, so the harness doesn't start.
+    for too_far in ["2026-09-28", "2027-08-15"].map(day) {
+        assert!(outlines.iter().any(|f| !f.readable_on(too_far)));
+    }
+}

@@ -1,0 +1,18 @@
+about = "Plain sentences with weekday, month, day and year"
+tags = ["prose"]
+folder = "DEM220H7 Bridges"
+expected = "proposal"
+
+not_stated = ["final_exam", "weeks"]
+exam_period = { start = "2026-12-10", end = "2026-12-22", quote = "The final examination period runs from Thursday, December 10, 2026 to Tuesday, December 22, 2026" }
+
+[[segment]]
+first_class = { date = "2026-09-08", quote = "Classes begin on Tuesday, September 8, 2026" }
+last_class = { date = "2026-12-08", quote = "the last class is on Tuesday, December 8, 2026" }
+
+[[break]]
+label = "Reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = false
+quote = "from Monday, October 26, 2026 to Friday, October 30, 2026"

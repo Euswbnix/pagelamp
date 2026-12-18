@@ -1,0 +1,98 @@
+about = "Dates as \"15 Sep\", and a reading week that keeps its number"
+tags = ["week_table", "no_year", "numbered_break"]
+folder = "DEM208H7 A History of Light"
+expected = "proposal"
+
+not_stated = ["exam_period", "final_exam"]
+week_header = "Week Starts Theme"
+stated_term = { text = "Fall 2026", quote = "course schedule, Fall 2026" }
+
+[[segment]]
+first_class = { date = "2026-09-15" }
+last_class = { date = "2026-12-08", quote = "Last class: 8 December" }
+
+[[break]]
+label = "Reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = true
+quote = "Week 7 is reading week: 26 October to 30 October, no class"
+
+[[week]]
+week = 1
+date = "2026-09-15"
+topic = "Candles"
+quote = "1 15 Sep Candles"
+
+[[week]]
+week = 2
+date = "2026-09-22"
+topic = "Oil lamps"
+quote = "2 22 Sep Oil lamps"
+
+[[week]]
+week = 3
+date = "2026-09-29"
+topic = "Gaslight"
+quote = "3 29 Sep Gaslight"
+
+[[week]]
+week = 4
+date = "2026-10-06"
+topic = "The arc lamp"
+quote = "4 6 Oct The arc lamp"
+
+[[week]]
+week = 5
+date = "2026-10-13"
+topic = "The light bulb"
+quote = "5 13 Oct The light bulb"
+
+[[week]]
+week = 6
+date = "2026-10-20"
+topic = "Street lighting"
+quote = "6 20 Oct Street lighting"
+
+[[week]]
+week = 7
+date = "2026-10-27"
+topic = "Reading week"
+kind = "break"
+quote = "7 27 Oct Reading week"
+
+[[week]]
+week = 8
+date = "2026-11-03"
+topic = "Neon"
+quote = "8 3 Nov Neon"
+
+[[week]]
+week = 9
+date = "2026-11-10"
+topic = "Lighthouses"
+quote = "9 10 Nov Lighthouses"
+
+[[week]]
+week = 10
+date = "2026-11-17"
+topic = "Theatre light"
+quote = "10 17 Nov Theatre light"
+
+[[week]]
+week = 11
+date = "2026-11-24"
+topic = "Light pollution"
+quote = "11 24 Nov Light pollution"
+
+[[week]]
+week = 12
+date = "2026-12-01"
+topic = "Daylight"
+quote = "12 1 Dec Daylight"
+
+[[week]]
+week = 13
+date = "2026-12-08"
+topic = "Presentations"
+quote = "13 8 Dec Presentations"

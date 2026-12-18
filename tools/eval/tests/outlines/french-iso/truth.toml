@@ -1,0 +1,18 @@
+about = "A French outline with ISO dates"
+tags = ["french", "prose"]
+folder = "DEM270H7 Le pain"
+expected = "proposal"
+
+not_stated = ["final_exam", "weeks"]
+exam_period = { start = "2026-12-09", end = "2026-12-21", quote = "Période des examens : 2026-12-09 au 2026-12-21" }
+
+[[segment]]
+first_class = { date = "2026-09-08", quote = "Premier cours : 2026-09-08" }
+last_class = { date = "2026-12-01", quote = "Dernier cours : 2026-12-01" }
+
+[[break]]
+label = "Semaine de lecture"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = false
+quote = "Semaine de lecture (pas de cours) : 2026-10-26 au 2026-10-30"

@@ -1,0 +1,88 @@
+about = "A web page with nested layout tables, scripts and entities around the schedule"
+tags = ["week_table", "broken_table", "html"]
+folder = "DEM216H7 City Plants"
+expected = "proposal"
+
+not_stated = ["exam_period", "final_exam"]
+stated_term = { text = "Fall 2026", quote = "Fall 2026 · Fridays" }
+
+[[segment]]
+first_class = { date = "2026-09-11", quote = "First class: Friday, September 11, 2026" }
+last_class = { date = "2026-12-04", quote = "Last class: Friday, December 4, 2026" }
+
+[[break]]
+label = "Reading week"
+start = "2026-10-30"
+quote = "No class: Friday, October 30, 2026 (reading week)"
+
+[[week]]
+week = 1
+date = "2026-09-11"
+topic = "Seeds"
+quote = "Week 1 (Sept 11) Seeds"
+
+[[week]]
+week = 2
+date = "2026-09-18"
+topic = "Roots"
+quote = "Week 2 (Sept 18) Roots"
+
+[[week]]
+week = 3
+date = "2026-09-25"
+topic = "Leaves"
+quote = "Week 3 (Sept 25) Leaves"
+
+[[week]]
+week = 4
+date = "2026-10-02"
+topic = "Flowers"
+quote = "Week 4 (Oct 2) Flowers"
+
+[[week]]
+week = 5
+date = "2026-10-09"
+topic = "Trees in streets"
+quote = "Week 5 (Oct 9) Trees in streets"
+
+[[week]]
+week = 6
+date = "2026-10-16"
+topic = "Parks"
+quote = "Week 6 (Oct 16) Parks"
+
+[[week]]
+week = 7
+date = "2026-10-23"
+topic = "Weeds"
+quote = "Week 7 (Oct 23) Weeds"
+
+[[week]]
+week = 8
+date = "2026-11-06"
+topic = "Roof gardens"
+quote = "Week 8 (Nov 6) Roof gardens"
+
+[[week]]
+week = 9
+date = "2026-11-13"
+topic = "Shade"
+quote = "Week 9 (Nov 13) Shade"
+
+[[week]]
+week = 10
+date = "2026-11-20"
+topic = "Plant names"
+quote = "Week 10 (Nov 20) Plant names"
+
+[[week]]
+week = 11
+date = "2026-11-27"
+topic = "Herbaria"
+quote = "Week 11 (Nov 27) Herbaria"
+
+[[week]]
+week = 12
+date = "2026-12-04"
+topic = "Garden visit"
+quote = "Week 12 (Dec 4) Garden visit"

@@ -1,0 +1,19 @@
+about = "Two files give different exam periods"
+tags = ["contradiction", "two_files", "prose"]
+folder = "DEM242H7 Wool"
+expected = "proposal"
+
+not_stated = ["breaks", "final_exam", "weeks"]
+posted = { "Course outline.txt" = "2026-08-25", "Important dates.txt" = "2026-09-15" }
+stated_term = { text = "Fall 2026", quote = "DEM242H7 Wool, Fall 2026" }
+exam_period = { start = "2026-12-09", end = "2026-12-21", quote = "Exams are held from December 9 to December 21, 2026" }
+
+[[segment]]
+first_class = { date = "2026-09-14", quote = "First class Monday, September 14, 2026" }
+last_class = { date = "2026-12-07", quote = "Last class Monday, December 7, 2026" }
+
+[[contradiction]]
+kind = "exam_period"
+date = "2026-12-10"
+end = "2026-12-22"
+quote = "Exam period: December 10 to December 22, 2026"

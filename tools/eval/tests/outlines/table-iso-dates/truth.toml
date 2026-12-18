@@ -1,0 +1,91 @@
+about = "ISO dates with their year; a Monday class that loses Thanksgiving and reading week"
+tags = ["week_table", "iso_dates", "holiday"]
+folder = "DEM205H7 How Maps Are Made"
+expected = "proposal"
+
+not_stated = ["final_exam"]
+week_header = "Week Monday Subject"
+stated_term = { text = "Fall 2026", quote = "DEM205H7 How Maps Are Made (Fall 2026)" }
+exam_period = { start = "2026-12-10", end = "2026-12-22", quote = "Final exam period: 2026-12-10 to 2026-12-22" }
+
+[[segment]]
+first_class = { date = "2026-09-14", quote = "First class: 2026-09-14" }
+last_class = { date = "2026-12-07", quote = "Last class: 2026-12-07" }
+
+[[break]]
+label = "Thanksgiving"
+start = "2026-10-12"
+quote = "No class on 2026-10-12 (Thanksgiving)"
+
+[[break]]
+label = "Reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = false
+quote = "reading week, 2026-10-26 to 2026-10-30"
+
+[[week]]
+week = 1
+date = "2026-09-14"
+topic = "Paper, ink, scale"
+quote = "1 2026-09-14 Paper, ink, scale"
+
+[[week]]
+week = 2
+date = "2026-09-21"
+topic = "Coastlines"
+quote = "2 2026-09-21 Coastlines"
+
+[[week]]
+week = 3
+date = "2026-09-28"
+topic = "Projections"
+quote = "3 2026-09-28 Projections"
+
+[[week]]
+week = 4
+date = "2026-10-05"
+topic = "Contours"
+quote = "4 2026-10-05 Contours"
+
+[[week]]
+week = 5
+date = "2026-10-19"
+topic = "Colour on maps"
+quote = "5 2026-10-19 Colour on maps"
+
+[[week]]
+week = 6
+date = "2026-11-02"
+topic = "Place names"
+quote = "6 2026-11-02 Place names"
+
+[[week]]
+week = 7
+date = "2026-11-09"
+topic = "Surveying"
+quote = "7 2026-11-09 Surveying"
+
+[[week]]
+week = 8
+date = "2026-11-16"
+topic = "Maps that lie"
+quote = "8 2026-11-16 Maps that lie"
+
+[[week]]
+week = 9
+date = "2026-11-23"
+topic = "Ocean charts"
+quote = "9 2026-11-23 Ocean charts"
+
+[[week]]
+week = 10
+date = "2026-11-30"
+topic = "Maps of cities"
+quote = "10 2026-11-30 Maps of cities"
+
+[[week]]
+week = 11
+date = "2026-12-07"
+topic = "Digital maps"
+quote = "11 2026-12-07 Digital maps"

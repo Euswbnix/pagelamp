@@ -1,0 +1,91 @@
+about = "A Chinese outline with a week table"
+tags = ["chinese", "week_table", "no_year"]
+folder = "DEM272H7 茶的历史"
+expected = "proposal"
+
+not_stated = ["final_exam"]
+stated_term = { text = "2026年秋季", quote = "2026年秋季学期，每周二上课" }
+exam_period = { start = "2026-12-09", end = "2026-12-21", quote = "期末考试时间为12月9日至12月21日之间" }
+
+[[segment]]
+first_class = { date = "2026-09-08", quote = "第一次上课：9月8日（周二）" }
+last_class = { date = "2026-12-01", quote = "最后一次上课：12月1日（周二）" }
+
+[[break]]
+label = "阅读周"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = false
+quote = "阅读周：10月26日至10月30日，不上课"
+
+[[week]]
+week = 1
+date = "2026-09-08"
+topic = "茶的起源"
+quote = "第1周 9月8日 茶的起源"
+
+[[week]]
+week = 2
+date = "2026-09-15"
+topic = "茶树"
+quote = "第2周 9月15日 茶树"
+
+[[week]]
+week = 3
+date = "2026-09-22"
+topic = "采摘"
+quote = "第3周 9月22日 采摘"
+
+[[week]]
+week = 4
+date = "2026-09-29"
+topic = "绿茶"
+quote = "第4周 9月29日 绿茶"
+
+[[week]]
+week = 5
+date = "2026-10-06"
+topic = "红茶"
+quote = "第5周 10月6日 红茶"
+
+[[week]]
+week = 6
+date = "2026-10-13"
+topic = "乌龙茶"
+quote = "第6周 10月13日 乌龙茶"
+
+[[week]]
+week = 7
+date = "2026-10-20"
+topic = "茶具"
+quote = "第7周 10月20日 茶具"
+
+[[week]]
+week = 8
+date = "2026-11-03"
+topic = "茶馆"
+quote = "第8周 11月3日 茶馆"
+
+[[week]]
+week = 9
+date = "2026-11-10"
+topic = "茶与贸易"
+quote = "第9周 11月10日 茶与贸易"
+
+[[week]]
+week = 10
+date = "2026-11-17"
+topic = "茶与水"
+quote = "第10周 11月17日 茶与水"
+
+[[week]]
+week = 11
+date = "2026-11-24"
+topic = "品茶"
+quote = "第11周 11月24日 品茶"
+
+[[week]]
+week = 12
+date = "2026-12-01"
+topic = "总结"
+quote = "第12周 12月1日 总结"
