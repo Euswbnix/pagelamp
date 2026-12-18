@@ -17,11 +17,13 @@
 //!   has checked and stored the answer.
 //! - Every run that reached a backend is one `ai_usage` row: tokens and an estimated cost, or
 //!   "free" on this computer, or one run of the ChatGPT plan's weekly cap. A cancelled HTTP
-//!   run that never got its counts is recorded with estimated input tokens.
+//!   run that never got its counts is recorded with estimated input tokens; a run cancelled
+//!   before its first request (`SentFlag`) reached none, and has no row.
 //! - The store is only opened before and after the model call, never across it.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 use pagelamp_core::ai::{AiFeature, BlockReason, Destination, UsageRecord};
@@ -202,6 +204,28 @@ pub(crate) struct RunOutcome {
     pub on_device: bool,
 }
 
+/// Whether a request of a run was let go.
+pub(crate) struct SentFlag(Arc<AtomicBool>);
+
+impl SentFlag {
+    /// `may_send` for the whole run (its retries and its repair too), noted in the flag when it
+    /// lets a request go. A run that was stopped meanwhile sends nothing more either.
+    pub(crate) fn noting(may_send: MaySend, cancel: &CancellationToken) -> (MaySend, SentFlag) {
+        let sent = Arc::new(AtomicBool::new(false));
+        let (flag, cancel) = (SentFlag(Arc::clone(&sent)), cancel.clone());
+        let noting = move || {
+            let may = !cancel.is_cancelled() && may_send();
+            sent.fetch_or(may, Ordering::Relaxed);
+            may
+        };
+        (Arc::new(noting), flag)
+    }
+
+    pub(crate) fn get(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
 /// How a run's cost is known, for its usage row.
 #[derive(Clone, Copy)]
 pub(crate) enum Billing<'a> {
@@ -309,7 +333,8 @@ impl App {
         let backend_label = provider.row.label.clone();
         let profile = provider.profile.clone();
         let on_device = request.destination == Destination::OnDevice;
-        let backend = provider.backend()?.with_may_send(request.may_send);
+        let (may_send, sent) = SentFlag::noting(request.may_send, cancel);
+        let backend = provider.backend()?.with_may_send(may_send);
         let model = request.choice.model.clone();
         on_event(GenEvent::Started {
             generation_id: request.generation_id.to_string(),
@@ -380,6 +405,7 @@ impl App {
                     on_device,
                 })
             }
+            Err(LlmError::Cancelled) if !sent.get() => Err(AppError::cancelled()),
             Err(LlmError::Cancelled) => {
                 let estimated = Usage {
                     input_uncached: input_upper,

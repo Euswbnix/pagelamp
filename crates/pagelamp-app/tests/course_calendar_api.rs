@@ -993,6 +993,14 @@ async fn removing_a_course_or_its_source_stops_its_reading() {
     }
 }
 
+/// The usage rows of the runs that just ended.
+fn usage_rows(app: &App) -> Vec<pagelamp_core::ai::UsageRecord> {
+    let now = Utc::now();
+    let (from, to) = (now - TimeDelta::days(1), now + TimeDelta::days(1));
+    let store = Store::open(&app.db_path()).unwrap();
+    store.ai_usage_between(from, to).unwrap()
+}
+
 /// What happens to a reading whose answer is there, before its proposal is stored (`change` runs
 /// on the "validating" stage): its result, the stored run's status, how many usage rows and
 /// proposals there are.
@@ -1031,14 +1039,10 @@ async fn changed_before_the_last_step(
         .await;
     assert!(changed.into_inner(), "the answer never came: {result:?}");
     let store = Store::open(&app.db_path()).unwrap();
-    let (from, to) = (
-        Utc::now() - TimeDelta::days(1),
-        Utc::now() + TimeDelta::days(1),
-    );
     (
         result.map(|_| ()).map_err(|err| err.kind),
         store.generation("gen-1").unwrap().map(|run| run.status),
-        store.ai_usage_between(from, to).unwrap().len(),
+        usage_rows(&app).len(),
         store.calendar_proposals(&course_id("101")).unwrap().len(),
     )
 }
@@ -1175,36 +1179,53 @@ async fn a_course_closed_before_the_last_step_gets_no_proposal() {
     }
 }
 
-/// Closed between the gate and the first request: nothing is sent.
+/// A reading with a cloud model during which `change` happens between its gate and its first
+/// request: it ends as stopped, nothing is sent, and no run is in the usage ledger.
+async fn sends_nothing_when_changed_before_the_first_request(
+    name: &str,
+    change: impl Fn(&App) + Send + Sync,
+) {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let server = with_cloud_model(&app).await;
+    let result = app
+        .read_course_calendar(
+            "DEMO101",
+            "gen-1",
+            ReadCalendarOptions::default(),
+            |event| {
+                if matches!(event, GenEvent::Started { .. }) {
+                    change(&app);
+                }
+            },
+        )
+        .await;
+    assert_eq!(result.unwrap_err().kind, AppErrorKind::Cancelled, "{name}");
+    assert!(chats(&server).await.is_empty(), "{name}");
+    assert_eq!(usage_rows(&app), [], "{name}");
+}
+
+/// Closed or stopped between the gate and the first request: nothing is sent, nothing counted.
 #[tokio::test]
 async fn a_course_closed_before_the_first_request_sends_nothing() {
     for (name, close) in CLOSES_THE_COURSE.into_iter().chain(LEAVES_ALLOWED) {
-        let temp = tempfile::tempdir().unwrap();
-        let app = app_with_courses(temp.path());
-        let server = with_cloud_model(&app).await;
-        let result = app
-            .read_course_calendar(
-                "DEMO101",
-                "gen-1",
-                ReadCalendarOptions::default(),
-                |event| {
-                    if matches!(event, GenEvent::Started { .. }) {
-                        close(&Store::open(&app.db_path()).unwrap());
-                    }
-                },
-            )
-            .await;
-        assert_eq!(result.unwrap_err().kind, AppErrorKind::Cancelled, "{name}");
-        assert!(chats(&server).await.is_empty(), "{name}");
+        sends_nothing_when_changed_before_the_first_request(name, |app| {
+            close(&Store::open(&app.db_path()).unwrap());
+        })
+        .await;
     }
+    sends_nothing_when_changed_before_the_first_request("stopped", |app| {
+        app.cancel_generation("gen-1").unwrap();
+    })
+    .await;
 }
 
 /// A server that turns a reading away for now while another process runs `change`, then answers:
-/// how the reading ended and how many requests had its text.
+/// how the reading ended, how many requests had its text and how many usage rows there are.
 async fn changed_before_a_retry(
     cloud: bool,
     change: Elsewhere,
-) -> (std::result::Result<(), AppErrorKind>, usize) {
+) -> (std::result::Result<(), AppErrorKind>, usize, usize) {
     let temp = tempfile::tempdir().unwrap();
     let app = app_with_courses(temp.path());
     let server = if cloud {
@@ -1233,14 +1254,15 @@ async fn changed_before_a_retry(
     (
         result.map(|_| ()).map_err(|err| err.kind),
         chats(&server).await.len(),
+        usage_rows(&app).len(),
     )
 }
 
 /// No retry sends the text again once the course is closed to the model, one of the materials is
-/// removed or the provider is, also when another process did it.
+/// removed or the provider is, also when another process did it. The request that went out
+/// stays in the usage ledger (unless its provider is gone).
 #[tokio::test]
 async fn a_retry_asks_the_gate_again() {
-    let stopped = (Err(AppErrorKind::Cancelled), 1);
     let others: [(&str, Elsewhere); 3] = [
         ("source unticked", |store| {
             let outline = format!("{SOURCE}/file/outline");
@@ -1261,13 +1283,14 @@ async fn a_retry_asks_the_gate_again() {
     let closes = CLOSES_THE_COURSE.into_iter().chain(LEAVES_ALLOWED);
     for (name, change) in closes.chain(others) {
         let ended = changed_before_a_retry(true, change).await;
-        assert_eq!(ended, stopped, "{name}");
+        let kept = usize::from(name != "provider removed");
+        assert_eq!(ended, (Err(AppErrorKind::Cancelled), 1, kept), "{name}");
     }
     // Nothing changed, or an answer that is about the cloud with a model on this computer.
-    assert_eq!(changed_before_a_retry(true, |_| {}).await, (Ok(()), 2));
+    assert_eq!(changed_before_a_retry(true, |_| {}).await, (Ok(()), 2, 1));
     for (name, answer) in LEAVES_ALLOWED {
         let ended = changed_before_a_retry(false, answer).await;
-        assert_eq!(ended, (Ok(()), 2), "{name}");
+        assert_eq!(ended, (Ok(()), 2, 1), "{name}");
     }
 }
 

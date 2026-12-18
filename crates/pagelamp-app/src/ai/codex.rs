@@ -593,13 +593,14 @@ impl App {
         });
         let fallback = codex::pin().models.fallback.get(request.feature);
         let run_folder = super::run::run_folder_name(request.generation_id);
+        let (may_send, sent) = super::run::SentFlag::noting(request.may_send.clone(), cancel);
         let exec_request = ExecRequest {
             prompt: &request.prompt,
             model,
             effort: request.choice.effort,
             output_schema: schema,
             run_id: &run_folder,
-            may_send: Some(&request.may_send),
+            may_send: Some(&may_send),
         };
         let result = {
             let _one_at_a_time = self.codex_state().runs.lock().await;
@@ -639,8 +640,14 @@ impl App {
                 })
             }
             Err(err) => {
-                // Busy and a runtime that couldn't start never reached OpenAI: no run to count.
-                if !matches!(err, CodexError::Busy | CodexError::Start(_)) {
+                // Busy, a runtime that couldn't start and a run stopped before that never
+                // reached OpenAI: no run to count.
+                let never_sent = match err {
+                    CodexError::Busy | CodexError::Start(_) => true,
+                    CodexError::Cancelled => !sent.get(),
+                    _ => false,
+                };
+                if !never_sent {
                     let outcome = if matches!(err, CodexError::Cancelled) {
                         "cancelled"
                     } else {
