@@ -18,8 +18,14 @@
 //! Parts keep their locator, so a found quote can cite "p. 2".
 //!
 //! Matching form (V3): NFKC, lowercase, every run of whitespace one space, all dashes '-' and
-//! all quotation marks straight quotes.
+//! all quotation marks straight quotes. A hyphen at the end of a line either broke a word
+//! ("Decem-" / "ber 2") or belongs to it ("mid-" / "term"); a quote may write the word in one
+//! piece either way, so it is looked for in the text as it stands and in both joined forms.
 
+use std::borrow::Cow;
+use std::sync::LazyLock;
+
+use regex::Regex;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::model::Chunk;
@@ -103,30 +109,56 @@ pub struct QuoteMatch {
     pub part: Option<usize>,
 }
 
+/// How a hyphen before a line end is read when a quote is looked for.
+#[derive(Clone, Copy)]
+enum LineEnd {
+    AsWritten,
+    /// "decem- ber" is "december".
+    BrokenWord,
+    /// "mid- term" is "mid-term".
+    Hyphenated,
+}
+
+impl LineEnd {
+    const ALL: [LineEnd; 3] = [LineEnd::AsWritten, LineEnd::BrokenWord, LineEnd::Hyphenated];
+
+    /// `text` (in matching form) with the hyphens between two letters joined this way.
+    fn join(self, text: &str) -> Cow<'_, str> {
+        static HYPHEN: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"(\p{L})- (\p{L})").expect("valid regex"));
+        match self {
+            LineEnd::AsWritten => Cow::Borrowed(text),
+            LineEnd::BrokenWord => HYPHEN.replace_all(text, "$1$2"),
+            LineEnd::Hyphenated => HYPHEN.replace_all(text, "$1-$2"),
+        }
+    }
+}
+
 /// Whether `quote` is in `parts` (V3). Parts are joined by a space for quotes that span them.
 pub fn find_quote(parts: &[TextPart], quote: &str) -> Option<QuoteMatch> {
     let needle = match_form(quote);
     if needle.is_empty() {
         return None;
     }
-    if let Some(index) = parts
-        .iter()
-        .position(|part| match_form(&part.text).contains(&needle))
-    {
-        return Some(QuoteMatch { part: Some(index) });
-    }
-    let joined = parts
-        .iter()
-        .map(|part| match_form(&part.text))
-        .collect::<Vec<_>>()
-        .join(" ");
-    joined
-        .contains(&needle)
-        .then_some(QuoteMatch { part: None })
+    let texts: Vec<String> = parts.iter().map(|part| match_form(&part.text)).collect();
+    let joined = texts.join(" ");
+    LineEnd::ALL.into_iter().find_map(|form| {
+        let needle = form.join(&needle);
+        if let Some(index) = texts
+            .iter()
+            .position(|text| form.join(text).contains(needle.as_ref()))
+        {
+            return Some(QuoteMatch { part: Some(index) });
+        }
+        form.join(&joined)
+            .contains(needle.as_ref())
+            .then_some(QuoteMatch { part: None })
+    })
 }
 
-/// Where `quote` starts in the parts joined by a space, in matching-form characters (bytes of
-/// the matching form), for "is the header before the row" checks.
+/// Where `quote` starts in the parts joined by a space, for "is the header before the row"
+/// checks: how many letters and digits come before it (the same however a line-end hyphen is
+/// read).
 pub fn quote_position(parts: &[TextPart], quote: &str) -> Option<usize> {
     let needle = match_form(quote);
     if needle.is_empty() {
@@ -137,7 +169,11 @@ pub fn quote_position(parts: &[TextPart], quote: &str) -> Option<usize> {
         .map(|part| match_form(&part.text))
         .collect::<Vec<_>>()
         .join(" ");
-    joined.find(&needle)
+    LineEnd::ALL.into_iter().find_map(|form| {
+        let text = form.join(&joined);
+        let at = text.find(form.join(&needle).as_ref())?;
+        Some(text[..at].chars().filter(|c| c.is_alphanumeric()).count())
+    })
 }
 
 #[cfg(test)]
@@ -240,6 +276,54 @@ mod tests {
         assert!(find_quote(&parts, "ＲＥＡＤＩＮＧ WEEK").is_some());
         assert!(find_quote(&parts, "reading week: oct 27").is_none());
         assert!(find_quote(&parts, "   ").is_none());
+    }
+
+    /// A reader may put a word back together that a line end broke, or keep its hyphen.
+    #[test]
+    fn a_word_broken_at_a_line_end_matches_however_it_is_quoted() {
+        let parts = vec![
+            TextPart {
+                locator: Some("p. 1".into()),
+                text: "Week  Topic\nThe last class is on Decem-\nber 2. The mid-\nterm is".into(),
+            },
+            TextPart {
+                locator: Some("p. 2".into()),
+                text: "in class. No class on Octo-".into(),
+            },
+            TextPart {
+                locator: Some("p. 3".into()),
+                text: "ber 12.".into(),
+            },
+        ];
+        for quote in [
+            "The last class is on Decem-\nber 2.",
+            "The last class is on Decem- ber 2.",
+            "The last class is on Decem-ber 2.",
+            "The last class is on December 2.",
+            "The mid-term is",
+            "The mid-\nterm is",
+        ] {
+            let found = find_quote(&parts, quote);
+            assert_eq!(found, Some(QuoteMatch { part: Some(0) }), "{quote}");
+        }
+        assert_eq!(
+            find_quote(&parts, "No class on October 12."),
+            Some(QuoteMatch { part: None })
+        );
+        // Only the hyphen is forgiven: other words and dates are still not in the text.
+        for quote in [
+            "The last class is on December 3.",
+            "The last class is on Novem-\nber 2.",
+            "The last class was on December 2.",
+        ] {
+            assert_eq!(find_quote(&parts, quote), None, "{quote}");
+        }
+        // Positions count the same in every form: a header stays before its row.
+        let header = quote_position(&parts, "Week Topic");
+        let row = quote_position(&parts, "class is on December 2");
+        assert_eq!(header, Some(0));
+        assert!(header < row, "{row:?}");
+        assert_eq!(row, quote_position(&parts, "class is on Decem- ber 2"));
     }
 
     #[test]

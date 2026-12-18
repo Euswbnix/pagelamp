@@ -200,8 +200,10 @@ pub fn calendar_words(text: &str) -> usize {
     CALENDAR_WORDS.find_iter(text).count() + scan::keyword_count(text)
 }
 
-/// The calendar signal of a title, if it has one.
+/// The calendar signal of a title, if it has one. File names often have underscores for spaces
+/// ("DEMO_Syllabus_F26.pdf").
 fn title_signal(title: &str) -> Option<(CandidateReason, u32)> {
+    let title = &title.replace('_', " ");
     if TITLE_OUTLINE.is_match(title) {
         Some((CandidateReason::TitleOutline, SCORE_OUTLINE))
     } else if TITLE_SCHEDULE.is_match(title) {
@@ -609,6 +611,19 @@ mod tests {
         let read: Vec<bool> = scored.iter().map(|s| s.3).collect();
         assert_eq!(read, [true, true, true, true, false]);
         assert_eq!(scored[4].4, Some(CandidateLeftOut::OverBudget));
+    }
+
+    #[test]
+    fn underscores_in_a_file_name_count_as_spaces() {
+        for (title, reason) in [
+            ("DEMO_Syllabus_F26.pdf", CandidateReason::TitleOutline),
+            ("demo101_course_outline.docx", CandidateReason::TitleOutline),
+            ("DEMO_important_dates.pdf", CandidateReason::TitleSchedule),
+            ("DEMO_course_info.pdf", CandidateReason::TitleInfo),
+        ] {
+            assert_eq!(title_signal(title).map(|s| s.0), Some(reason), "{title}");
+        }
+        assert_eq!(title_signal("DEMO_slides_3.pdf"), None);
     }
 
     #[test]
