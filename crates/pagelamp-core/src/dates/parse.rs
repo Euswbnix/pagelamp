@@ -100,10 +100,11 @@ fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).expect("valid date regex")
 }
 
-/// "Tuesday, September 8th, 2026", "Sept. 8", "Sept 8 (Tue)".
+/// "Tuesday, September 8th, 2026", "Sept. 8", "Sept 8 (Tue)"; of "Thursday and Friday, October
+/// 15–16" the first weekday is the first day's.
 static MONTH_FIRST: LazyLock<Regex> = LazyLock::new(|| {
     regex(&format!(
-        r"(?i)(?-u:\b)(?:(?P<wd>{WEEKDAY})\s*,?\s+)?(?P<mon>{MONTH}\.?)\s+(?P<day>\d{{1,2}})(?:st|nd|rd|th)?(?-u:\b)(?:\s*\(\s*(?P<wd2>{WEEKDAY})\s*\))?(?:\s*,?\s*(?P<year>\d{{4}})(?-u:\b))?"
+        r"(?i)(?-u:\b)(?:(?P<wd>{WEEKDAY})(?:\s+(?:and|to)\s+{WEEKDAY}|\s*[-–—]\s*{WEEKDAY})?\s*,?\s+)?(?P<mon>{MONTH}\.?)\s+(?P<day>\d{{1,2}})(?:st|nd|rd|th)?(?-u:\b)(?:\s*\(\s*(?P<wd2>{WEEKDAY})\s*\))?(?:\s*,?\s*(?P<year>\d{{4}})(?-u:\b))?"
     ))
 });
 
@@ -1195,6 +1196,22 @@ mod tests {
     }
 
     /// A range may name its month once, at its end.
+    /// Of two weekdays before two days, the first one is the first day's.
+    #[test]
+    fn weekdays_named_before_their_days() {
+        use Weekday::{Mon, Thu, Tue};
+        for (text, day, weekday) in [
+            ("No class Thursday and Friday, October 15–16", (10, 15), Thu),
+            ("No class Thursday-Friday, October 15-16", (10, 15), Thu),
+            ("Monday to Friday, October 26 to 30", (10, 26), Mon),
+            ("Tuesday, October 27", (10, 27), Tue),
+        ] {
+            let start = find_dates(text, None)[0].start;
+            assert_eq!((start.month, start.day), day, "{text}");
+            assert_eq!(start.weekday, Some(weekday), "{text}");
+        }
+    }
+
     #[test]
     fn ranges_that_name_the_month_last() {
         let reading_week = [((10, 26), Some((10, 30)))];
