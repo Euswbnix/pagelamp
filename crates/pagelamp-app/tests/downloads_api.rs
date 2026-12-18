@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use pagelamp_app::trash::FileTrash;
 use pagelamp_app::{App, RemoveOptions, SourceSyncResult, SyncRequest};
-use pagelamp_core::downloads;
+use pagelamp_core::downloads::{self, Download};
 use pagelamp_core::model::{SourceKind, SourceRecord};
 use pagelamp_core::secrets::{MemorySecrets, SecretBackend};
 use pagelamp_core::store::Store;
@@ -220,20 +220,29 @@ async fn only_an_unchanged_copy_goes_to_the_trash_when_canvas_renames_its_file()
 #[tokio::test]
 async fn an_old_copy_the_trash_does_not_take_stays() {
     let f = Fixture::new().await;
-    f.serve(&[SLIDES]).await;
+    f.serve(&[SLIDES, NOTES]).await;
     f.sync().await;
     f.download().await;
     f.trash.fail.store(true, Ordering::SeqCst);
-    f.serve(&[(501, "Week 3.txt", V2, "chlorophyll revised")])
-        .await;
-    f.download().await;
-    let both = texts(&[
+    // One has another name now, the other keeps its name.
+    f.serve(&[
+        (501, "Week 3.txt", V2, "chlorophyll revised"),
+        (502, "notes.txt", V2, "stomata revised"),
+    ])
+    .await;
+    let result = f.download().await;
+    let all = texts(&[
         ("501-slides.txt", "chlorophyll slides"),
         ("501-Week 3.txt", "chlorophyll revised"),
+        ("502-notes (my copy).txt", "stomata notes"),
+        ("502-notes.txt", "stomata revised"),
     ]);
-    assert_eq!(f.on_disk(), both);
+    assert_eq!(f.on_disk(), all);
+    // A file that got a new name is explained.
+    assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+    assert!(result.warnings[0].contains("502-notes (my copy).txt"));
     f.sync().await;
-    assert_eq!(f.on_disk(), both);
+    assert_eq!(f.on_disk(), all);
 }
 
 /// A purged course's files can still be on disk: the student kept them, or the Trash didn't
@@ -288,7 +297,13 @@ async fn the_record_of_downloads_goes_with_the_source() {
     // Another source whose id starts the same keeps its own.
     let other = format!("{}0/course/101", f.source);
     let store = Store::open(&f.app.db_path()).unwrap();
-    downloads::record(&store, &other, "m", "00").unwrap();
+    let download = Download {
+        sha256: "00".into(),
+        path: "/demo/501-slides.txt".into(),
+        folder: None,
+        name: None,
+    };
+    downloads::record(&store, &other, "m", &download).unwrap();
     f.app.remove_source(&f.source).unwrap();
     assert!(f.nothing_recorded());
     assert_eq!(downloads::read(&store, &other).unwrap().len(), 1);

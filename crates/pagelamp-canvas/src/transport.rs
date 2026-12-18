@@ -36,6 +36,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::Semaphore;
 use url::Url;
 
+use crate::Trash;
 use crate::copies::{self, Saved};
 use crate::endpoint::{Next, next_link, same_origin};
 
@@ -101,14 +102,15 @@ pub(crate) trait CanvasTransport: Send + Sync {
     fn get_json(&self, url: Url) -> impl Future<Output = Result<JsonPage, CanvasError>> + Send;
 
     /// GET a file into `dest` (following redirects safely), at most `max_bytes`. A file that
-    /// is already there is replaced only if it is what was downloaded last time (`known`, its
-    /// SHA-256), and is moved aside otherwise (`copies::place`).
+    /// is already there goes to `trash` if it is what was downloaded last time (`known`, its
+    /// SHA-256), and stays beside the new one otherwise (`copies::place`).
     fn download(
         &self,
         url: Url,
         dest: PathBuf,
         max_bytes: u64,
         known: Option<String>,
+        trash: Option<Trash>,
     ) -> impl Future<Output = Result<Saved, CanvasError>> + Send;
 
     /// Number of HTTP requests made so far (for the sync summary).
@@ -313,6 +315,7 @@ impl CanvasTransport for TokenTransport {
         dest: PathBuf,
         max_bytes: u64,
         known: Option<String>,
+        trash: Option<Trash>,
     ) -> Result<Saved, CanvasError> {
         if !same_origin(&url, &self.base) || !is_file_link(&url) {
             return Err(CanvasError::BadResponse("not a Canvas file link".into()));
@@ -359,7 +362,7 @@ impl CanvasTransport for TokenTransport {
                     other => CanvasError::Http(other.as_u16()),
                 });
             }
-            return save_body(response, dest, max_bytes, known).await;
+            return save_body(response, dest, max_bytes, known, trash).await;
         }
         Err(CanvasError::BadResponse("too many redirects".into()))
     }
@@ -454,6 +457,7 @@ async fn save_body(
     dest: PathBuf,
     max_bytes: u64,
     known: Option<String>,
+    trash: Option<Trash>,
 ) -> Result<Saved, CanvasError> {
     if response.content_length().is_some_and(|len| len > max_bytes) {
         return Err(CanvasError::TooLarge);
@@ -478,8 +482,9 @@ async fn save_body(
     drop(file);
     tokio::task::spawn_blocking(move || {
         let sha256 = pagelamp_core::ingest::sha256_file(&partial.0)?;
-        let kept = copies::place(&partial.0, &dest, &sha256, known.as_deref())?;
-        Ok(Saved { sha256, kept })
+        let known = known.as_deref();
+        let placed = copies::place(&partial.0, &dest, &sha256, known, trash.as_ref())?;
+        Ok(Saved { sha256, placed })
     })
     .await
     .map_err(|err| CanvasError::Io(format!("saving it crashed: {err}")))?

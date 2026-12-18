@@ -72,11 +72,13 @@
 //!   Removing old courses is the student's decision.
 //! - Events are replaced only for what was re-read completely: a course's assignments, and
 //!   planner items of the synced courses (plus personal notes).
-//! - A file's new version date is recorded only after its new text was indexed, so an
-//!   interrupted download is retried next time; previously indexed copies keep their text.
-//! - No file in the download folder is deleted, and only a copy that still is what PageLamp
-//!   downloaded is replaced by a newer version: the folder is open to the student (`copies`).
-//!   A copy stays when its file leaves Canvas, although its row goes.
+//! - A file's new version date is recorded only once the new version is on disk, so an
+//!   interrupted download is retried next time, and the earlier copy keeps its text until then.
+//!   From then on the new version counts as unread until its text is indexed: a sync that is
+//!   stopped in between leaves it to the next one, which doesn't download it again.
+//! - No file in the download folder is deleted for good, and only a copy that still is what
+//!   PageLamp downloaded makes way for a newer version: the folder is open to the student
+//!   (`copies`). A copy stays when its file leaves Canvas, although its row goes.
 //! - Only an expired/revoked token, persistent throttling, a network failure on an API call
 //!   or a local database error aborts the sync; a failed file download is a warning.
 
@@ -91,7 +93,7 @@ use pagelamp_core::coverage::{
     self, CourseHomeKind, CourseHomeState, CoverageArea, CoverageListState, CoverageReason,
     FileSeen, FoundLink, NotRead, PageRead,
 };
-use pagelamp_core::downloads;
+use pagelamp_core::downloads::{self, Download};
 use pagelamp_core::ingest::{self, IndexOutcome};
 use pagelamp_core::model::{
     CourseUpsert, DownloadBlock, Event, Material, MaterialKind, MaterialUpsert, Module, TextStatus,
@@ -100,7 +102,7 @@ use pagelamp_core::source::{CourseSyncSummary, ProgressFn, SourceError, SyncProg
 use pagelamp_core::store::Store;
 
 use crate::api::{Api, Listing};
-use crate::copies::{self, Saved};
+use crate::copies::{self, Placed, Saved};
 use crate::cover::{self, Cover, Rank};
 use crate::endpoint::Endpoint;
 use crate::json::{self, CanvasId};
@@ -251,11 +253,14 @@ struct HtmlJob {
 }
 
 /// A file to download after the metadata write. `material` carries the NEW version date,
-/// written only after the new text was indexed.
+/// written only once the file is on disk.
 struct DownloadJob {
     material: MaterialUpsert,
     url: url::Url,
     dest: PathBuf,
+    /// Canvas's folder of the file, and its name there (`downloads::Download`).
+    folder: Option<String>,
+    name: Option<String>,
     /// The copy the row points at, if there is one (a failure keeps it).
     copy: Option<PathBuf>,
 }
@@ -291,16 +296,63 @@ impl<T: CanvasTransport> Syncer<'_, T> {
         report.warnings.push(message);
     }
 
-    /// Tell the student that their version of a file is kept beside the new one, and its name.
-    fn warn_kept(&self, report: &mut SyncReport, label: &str, title: &str, kept: &Path) {
+    /// Tell the student that an earlier copy of a file is kept, and where: beside the new
+    /// version at `new`, or in another folder (the course's code changed since, for example).
+    fn warn_kept(&self, report: &mut SyncReport, title: &str, kept: &Path, new: &Path) {
         let name = kept.file_name().unwrap_or_default().to_string_lossy();
+        let beside = match (kept.parent(), new.parent()) {
+            (Some(a), Some(b)) => a == b || copies::same_file(a, b),
+            _ => false,
+        };
+        let place = if beside {
+            format!("beside it as \"{name}\"")
+        } else {
+            format!("as \"{}\"", kept.display())
+        };
         self.warn(
             report,
             format!(
-                "{label}: {title} has a new version. The earlier copy may have your changes, so \
-                 it is kept beside it as \"{name}\""
+                "{title} has a new version. Your earlier copy may have your changes, so it is \
+                 kept {place}"
             ),
         );
+    }
+
+    /// After a download: the copies it takes the place of under other names go to the Trash if
+    /// nobody changed them (`copies::retire`). They are `renamed`, this file's own earlier copy
+    /// under another name, with the SHA-256 recorded for it, and the copies of files that this
+    /// one was uploaded in place of. Returns those that stay because they may have changes.
+    async fn retire_earlier(
+        &self,
+        course_id: &str,
+        material_id: &str,
+        download: &Download,
+        renamed: Option<(PathBuf, Option<String>)>,
+    ) -> Result<Vec<PathBuf>, CanvasError> {
+        let (course_id, material_id) = (course_id.to_string(), material_id.to_string());
+        let download = download.clone();
+        let (files_dir, trash) = (self.options.files_dir.clone(), self.options.trash.clone());
+        with_store(self.db, move |store| {
+            let new = Path::new(&download.path);
+            let mut kept = Vec::new();
+            let mut retire = |old: PathBuf, known: Option<&str>| {
+                if !is_copy_of_another(store, &material_id, &old)?
+                    && copies::retire(&old, new, &files_dir, known, trash.as_ref())
+                {
+                    kept.push(old);
+                }
+                Ok::<_, pagelamp_core::Error>(())
+            };
+            if let Some((old, known)) = renamed {
+                retire(old, known.as_deref())?;
+            }
+            for (id, old) in downloads::replaced_by(store, &course_id, &material_id, &download)? {
+                retire(PathBuf::from(old.path), Some(&old.sha256))?;
+                downloads::forget(store, &course_id, &id)?;
+            }
+            Ok(kept)
+        })
+        .await
     }
 
     /// A link to an announcement PageLamp has synced: it is read, so there is nothing to note.
@@ -2073,16 +2125,21 @@ impl<T: CanvasTransport> Syncer<'_, T> {
                         },
                         url,
                         dest,
+                        folder: file.folder_id.as_ref().map(|id| id.0.clone()),
+                        name: shown_name(file).map(str::to_string),
                         copy: copy
                             .and_then(|m| m.local_path.as_deref())
                             .map(PathBuf::from),
                     };
-                    // Until the new text is indexed, the stored row keeps the OLD version date
-                    // (and copy), so an interrupted download is retried next time.
-                    material.published_at = old.and_then(|m| m.published_at);
-                    material.local_path = copy.and_then(|m| m.local_path.clone());
-                    if copy.is_none() {
-                        not_downloaded.push(id.clone());
+                    // Until the new version is on disk, the row of an earlier copy keeps the
+                    // OLD version date with it, so an interrupted download is retried next
+                    // time. (A file that isn't downloaded is asked for again anyway.)
+                    match copy {
+                        Some(copy) => {
+                            material.published_at = copy.published_at;
+                            material.local_path = copy.local_path.clone();
+                        }
+                        None => not_downloaded.push(id.clone()),
                     }
                     downloads.push(job);
                 }
@@ -2307,7 +2364,7 @@ impl<T: CanvasTransport> Syncer<'_, T> {
                 Some(total),
             );
             let title = job.material.title.clone();
-            let known = known.remove(&job.material.id);
+            let known = known.remove(&job.material.id).map(|old| old.sha256);
             match api
                 .transport
                 .download(
@@ -2315,71 +2372,68 @@ impl<T: CanvasTransport> Syncer<'_, T> {
                     job.dest.clone(),
                     self.options.max_file_bytes,
                     known.clone(),
+                    self.options.trash.clone(),
                 )
                 .await
             {
-                Ok(Saved { sha256, kept }) => {
+                Ok(Saved { sha256, placed }) => {
                     files_downloaded += 1;
-                    if let Some(kept) = &kept {
-                        self.warn_kept(report, label, &title, kept);
+                    if let Placed::Beside(kept) = &placed {
+                        self.warn_kept(report, &format!("{label}: {title}"), kept, &job.dest);
                     }
                     let (material, dest) = (job.material, job.dest);
-                    // Point the row at the new copy and record what was downloaded.
-                    {
-                        let (course_id, mut pending) = (course_id.clone(), material.clone());
+                    let download = Download {
+                        sha256,
+                        path: dest.to_string_lossy().to_string(),
+                        folder: job.folder,
+                        name: job.name,
+                    };
+                    // Point the row at the new copy, with its version date, and record what was
+                    // downloaded. A text that was read from other bytes goes: from here on the
+                    // row is unread until the new text is there.
+                    let has_this_text = {
+                        let (course_id, material) = (course_id.clone(), material.clone());
+                        let download = download.clone();
                         with_store(self.db, move |store| {
                             store.in_transaction(|store| {
-                                pending.published_at = store
-                                    .get_material(&pending.id)?
-                                    .and_then(|m| m.published_at);
-                                store.upsert_material(&pending)?;
-                                downloads::record(store, &course_id, &pending.id, &sha256)
+                                store.upsert_material(&material)?;
+                                downloads::record(store, &course_id, &material.id, &download)?;
+                                let row = store.get_material(&material.id)?.filter(|row| {
+                                    row.text_status != TextStatus::Pending
+                                        && row.content_hash.as_ref() == Some(&download.sha256)
+                                });
+                                if row.is_none() {
+                                    let unread = TextStatus::Pending;
+                                    store.set_text_state(&material.id, unread, None, None)?;
+                                }
+                                Ok(row.is_some_and(|row| row.text_status == TextStatus::Ok))
                             })
                         })
+                        .await?
+                    };
+                    // What of the copies it takes the place of, under other names?
+                    let earlier = job.copy.filter(|old| *old != dest).map(|old| (old, known));
+                    let kept = self
+                        .retire_earlier(&course_id, &material.id, &download, earlier)
                         .await?;
+                    for old in kept {
+                        self.warn_kept(report, &format!("{label}: {title}"), &old, &dest);
                     }
-                    // The file has another name in Canvas now: what of the copy under the old
-                    // one?
-                    if let Some(old) = job.copy.filter(|old| *old != dest) {
-                        let (new, files_dir) = (dest.clone(), self.options.files_dir.clone());
-                        let trash = self.options.trash.clone();
-                        let id = material.id.clone();
-                        let stays = with_store(self.db, move |store| {
-                            if is_copy_of_another(store, &id, &old)? {
-                                return Ok(None);
-                            }
-                            let (known, trash) = (known.as_deref(), trash.as_ref());
-                            let stays = copies::retire(&old, &new, &files_dir, known, trash);
-                            Ok(stays.then_some(old))
-                        })
-                        .await?;
-                        if let Some(old) = stays {
-                            self.warn_kept(report, label, &title, &old);
-                        }
+                    // The text of this very file is known, and the one on disk has the
+                    // student's changes: those aren't the course's material.
+                    if placed == Placed::Changed && has_this_text {
+                        files_indexed += 1;
+                        continue;
                     }
                     let extractor = self.options.extractor.clone();
                     let outcome = with_store(self.db, move |store| {
-                        // Index it, and only then record the new version date (upsert keeps
-                        // the text state it just got), unless the copy couldn't even be read
-                        // (then retry next time). A file whose text can't be extracted is not
-                        // downloaded again and again: each download counts as a view.
-                        let outcome = match ingest::index_file_using(
+                        index_copy(
                             store,
                             &material.id,
                             &dest,
                             material.mime.as_deref(),
                             &extractor,
-                        ) {
-                            Ok(outcome) => {
-                                store.upsert_material(&material)?;
-                                outcome
-                            }
-                            Err(pagelamp_core::Error::Io(err)) => {
-                                IndexOutcome::Failed(err.to_string())
-                            }
-                            Err(other) => return Err(other),
-                        };
-                        Ok(outcome)
+                        )
                     })
                     .await?;
                     if self.record_index(report, label, &title, outcome) {
@@ -2421,17 +2475,7 @@ impl<T: CanvasTransport> Syncer<'_, T> {
                 mime,
             } = job;
             let outcome = with_store(self.db, move |store| {
-                match ingest::index_file_using(
-                    store,
-                    &material_id,
-                    &path,
-                    mime.as_deref(),
-                    &extractor,
-                ) {
-                    Ok(outcome) => Ok(outcome),
-                    Err(pagelamp_core::Error::Io(err)) => Ok(IndexOutcome::Failed(err.to_string())),
-                    Err(other) => Err(other),
-                }
+                index_copy(store, &material_id, &path, mime.as_deref(), &extractor)
             })
             .await?;
             if self.record_index(report, label, &title, outcome) {
@@ -2467,6 +2511,21 @@ impl<T: CanvasTransport> Syncer<'_, T> {
     }
 }
 
+/// Read a copy's text. One that can't be read now stays unread, and the next sync tries again.
+/// A file whose text can't be extracted isn't read (or downloaded) again and again.
+fn index_copy(
+    store: &Store,
+    material_id: &str,
+    path: &Path,
+    mime: Option<&str>,
+    extractor: &ingest::Extractor,
+) -> Result<IndexOutcome, pagelamp_core::Error> {
+    match ingest::index_file_using(store, material_id, path, mime, extractor) {
+        Err(pagelamp_core::Error::Io(err)) => Ok(IndexOutcome::Failed(err.to_string())),
+        other => other,
+    }
+}
+
 /// Whether another material's copy is this file: two sources for one Canvas (it has two
 /// addresses) share the course's folder.
 fn is_copy_of_another(
@@ -2494,6 +2553,7 @@ fn clone_file(file: &json::File) -> json::File {
         id: file.id.clone(),
         display_name: file.display_name.clone(),
         filename: file.filename.clone(),
+        folder_id: file.folder_id.clone(),
         content_type: file.content_type.clone(),
         size: file.size,
         url: file.url.clone(),
@@ -2512,15 +2572,15 @@ pub(crate) fn course_dir_name(code: Option<&str>, external_id: &str) -> String {
     )
 }
 
+/// The file's name as Canvas shows it.
+fn shown_name(file: &json::File) -> Option<&str> {
+    file.display_name.as_deref().or(file.filename.as_deref())
+}
+
 /// `<file id>-<sanitised name>`, at most `MAX_FILE_NAME_BYTES` bytes with the extension kept:
 /// unique per file, never a path traversal, valid on every file system.
 fn file_name(file: &json::File) -> String {
-    let name = file
-        .display_name
-        .as_deref()
-        .or(file.filename.as_deref())
-        .unwrap_or("file");
-    let name = safe_name(name, 200);
+    let name = safe_name(shown_name(file).unwrap_or("file"), 200);
     let (stem, ext) = match name.rsplit_once('.') {
         Some((stem, ext)) if !stem.is_empty() && ext.len() <= 10 => {
             (stem.to_string(), format!(".{ext}"))
@@ -2599,6 +2659,7 @@ mod tests {
             id: CanvasId("501".into()),
             display_name: Some(name.into()),
             filename: None,
+            folder_id: None,
             content_type: None,
             size: None,
             url: None,

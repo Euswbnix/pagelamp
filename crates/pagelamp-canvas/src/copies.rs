@@ -1,19 +1,20 @@
 //! The downloaded files on this computer, and what a sync may do to them.
 //!
 //! The student can open the download folder: a file there may be one of their own, or a
-//! download they have written in. So a sync never deletes a file there, and it looks only at
-//! the files it is about, never at what else the folder holds:
+//! download they have written in. So a sync never deletes a file there for good, and it looks
+//! only at the files it is about, never at what else the folder holds:
 //! - A download goes to a name of its own first (`PARTIAL_NAME`), then to the file's name.
-//! - What is already at that name is replaced only when it still is, byte for byte, what
-//!   PageLamp downloaded (`pagelamp_core::downloads`). Anything else may have the student's
-//!   changes and is moved aside first (`place`).
-//! - When Canvas gives the file another name, the new version goes beside the old copy. The
-//!   old one goes to the system Trash, again only when nobody changed it (`retire`).
+//! - What is already at that name is moved aside first (`place`). If it still is, byte for
+//!   byte, what PageLamp downloaded (`pagelamp_core::downloads`), it goes to the system Trash.
+//!   Anything else may have the student's changes and stays beside the new version.
+//! - The old version can be under another name: Canvas renamed the file, or a new upload with
+//!   an id of its own replaced it. The same rule holds for that copy (`retire`).
 //! - A copy whose file left Canvas, or was locked or hidden there, stays.
 //!
-//! Every doubt (nothing recorded, a file that can't be read or changes while it is read)
-//! counts as the student's change. Whether two paths name one file is asked of the disk, which
-//! may ignore letter case or spell an accent its own way; names are never compared.
+//! Every doubt (nothing recorded, a file that can't be read or changes while it is read, notes
+//! kept beside its bytes: `has_notes`) counts as the student's change. Whether two paths name
+//! one file is asked of the disk, which may ignore letter case or spell an accent its own way;
+//! names are never compared.
 
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -32,48 +33,63 @@ pub(crate) const PARTIAL_NAME: &str = ".pagelamp-download.part";
 pub(crate) struct Saved {
     /// SHA-256 of the file as Canvas sent it.
     pub sha256: String,
-    /// Where the file that had its name is now, when it may have the student's changes.
-    pub kept: Option<PathBuf>,
+    pub placed: Placed,
+}
+
+/// What became of a download at its name.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Placed {
+    /// It is there, and nothing else is left to say.
+    There,
+    /// It is there; the file that had the name is here now.
+    Beside(PathBuf),
+    /// Canvas sent the same file as last time (only its date moved), and the one there is that
+    /// file with the student's changes: it stays, and the download was not needed.
+    Changed,
 }
 
 /// Give the finished download at `partial` (`sha256`) its name, `dest`. `known` is the SHA-256
-/// of what PageLamp downloaded for this file last time. Returns where the file that was at
-/// `dest` is now, when it had to be moved aside.
-///
-/// `partial` is left for the caller to remove when there is nothing to write: the file there
-/// has these bytes already, or Canvas sent the same file as last time (only its date moved)
-/// and the one there is that file, with whatever the student changed in it.
+/// of what PageLamp downloaded for this file last time. `partial` is left for the caller to
+/// remove when there is nothing to write.
 pub(crate) fn place(
     partial: &Path,
     dest: &Path,
     sha256: &str,
     known: Option<&str>,
-) -> io::Result<Option<PathBuf>> {
+    trash: Option<&Trash>,
+) -> io::Result<Placed> {
     match fs::symlink_metadata(dest) {
         Ok(_) => {}
         Err(err) if err.kind() == ErrorKind::NotFound => {
             fs::rename(partial, dest)?;
-            return Ok(None);
+            return Ok(Placed::There);
         }
         Err(err) => return Err(err),
     }
-    let same_as_last_time = known == Some(sha256) && dest.is_file();
-    let there = sha256_of(dest);
-    if same_as_last_time || there.as_deref() == Some(sha256) {
-        return Ok(None);
+    if sha256_of(dest).as_deref() == Some(sha256) {
+        return Ok(Placed::There);
     }
-    if there.is_some() && there.as_deref() == known {
-        fs::rename(partial, dest)?;
-        return Ok(None);
+    if known == Some(sha256) && dest.is_file() {
+        return Ok(Placed::Changed);
     }
     let aside = free_name(dest)?;
     fs::rename(dest, &aside)?;
     if let Err(err) = fs::rename(partial, dest) {
-        // No new version after all: the student's file gets its name back.
-        let _ = fs::rename(&aside, dest);
-        return Err(err);
+        // No new version after all: the file that was there gets its name back.
+        return Err(match fs::rename(&aside, dest) {
+            Ok(()) => err,
+            Err(_) => io::Error::new(
+                err.kind(),
+                format!("{err}; your earlier copy is now {}", aside.display()),
+            ),
+        });
     }
-    Ok(Some(aside))
+    // Looked at only now, under its new name: what a program saved until the last moment
+    // counts too.
+    if is_unchanged(&aside, known) && to_trash(&aside, trash) {
+        return Ok(Placed::There);
+    }
+    Ok(Placed::Beside(aside))
 }
 
 /// The copy at `old` was replaced by a newer version at `new`, another name: move it to the
@@ -89,17 +105,67 @@ pub(crate) fn retire(
     if !old.is_file() || same_file(old, new) {
         return false;
     }
-    let there = sha256_of(old);
-    if there.is_none() || there.as_deref() != known {
+    if !is_unchanged(old, known) {
         return true;
     }
-    if let Some(trash) = trash
-        && is_in(files_dir, old)
-        && let Err(reason) = trash.put(old)
-    {
-        tracing::warn!(target: "pagelamp::sync", "an old copy stays: {reason}");
+    if is_in(files_dir, old) {
+        to_trash(old, trash);
     }
     false
+}
+
+/// Whether the Trash took the file (false: it stays where it is).
+fn to_trash(file: &Path, trash: Option<&Trash>) -> bool {
+    match trash.map(|trash| trash.put(file)) {
+        Some(Ok(())) => true,
+        Some(Err(reason)) => {
+            tracing::warn!(target: "pagelamp::sync", "an old copy stays: {reason}");
+            false
+        }
+        None => false,
+    }
+}
+
+/// Whether the file at `path` still is what PageLamp downloaded (`known`), with nothing of the
+/// student's in it or on it.
+fn is_unchanged(path: &Path, known: Option<&str>) -> bool {
+    known.is_some() && sha256_of(path).as_deref() == known && !has_notes(path)
+}
+
+/// Whether something was noted on the file without changing its bytes: tags, comments, and the
+/// highlights and notes of some PDF readers are kept in its extended attributes.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn has_notes(path: &Path) -> bool {
+    match xattr::list(path) {
+        Ok(mut names) => names.any(|name| !is_of_the_system(&name.to_string_lossy())),
+        Err(err) => err.kind() != ErrorKind::Unsupported,
+    }
+}
+
+/// Windows keeps such notes in streams of the file, which aren't looked for: they go to the
+/// Recycle Bin with it, and come back with it.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn has_notes(_: &Path) -> bool {
+    false
+}
+
+/// Whether the system writes this attribute by itself, on a new file or when one is opened. A
+/// name that should be here and isn't costs an extra copy, never a note.
+#[cfg(target_os = "macos")]
+fn is_of_the_system(attribute: &str) -> bool {
+    matches!(
+        attribute,
+        "com.apple.provenance"
+            | "com.apple.quarantine"
+            | "com.apple.macl"
+            | "com.apple.lastuseddate#PS"
+    )
+}
+
+/// Programs write only in the `user` namespace.
+#[cfg(target_os = "linux")]
+fn is_of_the_system(attribute: &str) -> bool {
+    !attribute.starts_with("user.")
 }
 
 /// Whether both paths name one file, as the disk sees it (false when either can't be asked).
@@ -223,8 +289,10 @@ mod tests {
         let f = Folder::new();
         let partial = f.write(PARTIAL_NAME, "v2");
         let dest = f.write("501-a.pdf", "v1");
-        let aside = place(&partial, &dest, &sha("v2"), None).unwrap();
-        assert_eq!(aside, Some(f.path("501-a (my copy).pdf")));
+        let (bin, given) = trash(true);
+        let placed = place(&partial, &dest, &sha("v2"), None, Some(&bin)).unwrap();
+        assert_eq!(placed, Placed::Beside(f.path("501-a (my copy).pdf")));
+        assert!(given.lock().unwrap().is_empty());
         assert_eq!(
             (f.read("501-a.pdf"), f.read("501-a (my copy).pdf")),
             ("v2".into(), "v1".into())
@@ -239,8 +307,8 @@ mod tests {
         fs::create_dir(f.path("501-a (my copy 2)")).unwrap();
         let partial = f.write(PARTIAL_NAME, "v2");
         let dest = f.write("501-a", "changed");
-        let aside = place(&partial, &dest, &sha("v2"), Some(&sha("v1"))).unwrap();
-        assert_eq!(aside, Some(f.path("501-a (my copy 3)")));
+        let placed = place(&partial, &dest, &sha("v2"), Some(&sha("v1")), None).unwrap();
+        assert_eq!(placed, Placed::Beside(f.path("501-a (my copy 3)")));
         assert_eq!(f.read("501-a (my copy)"), "mine");
         assert_eq!(f.read("501-a (my copy 3)"), "changed");
     }
@@ -250,7 +318,7 @@ mod tests {
         let f = Folder::new();
         let dest = f.write("501-a.pdf", "changed");
         let missing = f.path(PARTIAL_NAME);
-        place(&missing, &dest, &sha("v2"), Some(&sha("v1"))).unwrap_err();
+        place(&missing, &dest, &sha("v2"), Some(&sha("v1")), None).unwrap_err();
         assert_eq!(f.read("501-a.pdf"), "changed");
         assert!(!f.path("501-a (my copy).pdf").exists());
     }
@@ -268,13 +336,87 @@ mod tests {
         for name in ["501-a", "502-b"] {
             let partial = f.write(PARTIAL_NAME, "v2");
             let dest = f.path(&format!("{name}.pdf"));
-            let aside = place(&partial, &dest, &sha("v2"), Some(&sha("v1"))).unwrap();
-            assert_eq!(aside, Some(f.path(&format!("{name} (my copy).pdf"))));
+            let (bin, _) = trash(true);
+            let placed = place(&partial, &dest, &sha("v2"), Some(&sha("v1")), Some(&bin)).unwrap();
+            let aside = f.path(&format!("{name} (my copy).pdf"));
+            assert_eq!(placed, Placed::Beside(aside));
             assert_eq!(fs::read_to_string(dest).unwrap(), "v2");
         }
         assert_eq!(fs::read_to_string(elsewhere).unwrap(), "v1");
         assert!(f.path("501-a (my copy).pdf").is_symlink());
         assert!(f.path("502-b (my copy).pdf").is_dir());
+    }
+
+    /// Nothing is deleted for good, not even what PageLamp downloaded itself.
+    #[test]
+    fn an_unchanged_copy_goes_to_the_trash_when_its_new_version_takes_the_name() {
+        let f = Folder::new();
+        let v1 = sha("v1");
+        let dest = f.write("501-a.pdf", "v1");
+        let partial = f.write(PARTIAL_NAME, "v2");
+        let (bin, given) = trash(true);
+        let placed = place(&partial, &dest, &sha("v2"), Some(&v1), Some(&bin)).unwrap();
+        assert_eq!(placed, Placed::There);
+        assert_eq!(given.lock().unwrap().len(), 1);
+        assert_eq!(f.read("501-a.pdf"), "v2");
+        assert!(!f.path("501-a (my copy).pdf").exists());
+
+        // Without a Trash, or with one that refuses, it stays beside the new version.
+        for bin in [None, Some(trash(false).0)] {
+            let aside = f.path("501-a (my copy).pdf");
+            let _ = fs::remove_file(&aside);
+            f.write("501-a.pdf", "v1");
+            let partial = f.write(PARTIAL_NAME, "v2");
+            let placed = place(&partial, &dest, &sha("v2"), Some(&v1), bin.as_ref()).unwrap();
+            assert_eq!(placed, Placed::Beside(aside));
+            assert_eq!(f.read("501-a.pdf"), "v2");
+            assert_eq!(f.read("501-a (my copy).pdf"), "v1");
+        }
+    }
+
+    /// Some PDF readers keep highlights and notes in the file's extended attributes, and so do
+    /// file managers with tags and comments: the bytes stay the downloaded ones.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn notes_kept_beside_a_files_bytes_count_as_the_students_change() {
+        let note = "user.demo_reader.notes";
+        let f = Folder::new();
+        let v1 = sha("v1");
+        let dest = f.write("501-a.pdf", "v1");
+        if let Err(err) = xattr::set(&dest, note, b"my highlights") {
+            // Not every disk can keep them.
+            eprintln!("skipped: {err}");
+            return;
+        }
+        let (bin, given) = trash(true);
+        let partial = f.write(PARTIAL_NAME, "v2");
+        let placed = place(&partial, &dest, &sha("v2"), Some(&v1), Some(&bin)).unwrap();
+        let aside = f.path("501-a (my copy).pdf");
+        assert_eq!(placed, Placed::Beside(aside.clone()));
+        let kept = xattr::get(&aside, note).unwrap();
+        assert_eq!(kept.as_deref(), Some(&b"my highlights"[..]));
+        // The same for a copy under an old name.
+        assert!(retire(&aside, &dest, &f.files(), Some(&v1), Some(&bin)));
+        assert!(given.lock().unwrap().is_empty());
+        // Only the date moved in Canvas: the file with the notes stays where it is.
+        let partial = f.write(PARTIAL_NAME, "v1");
+        let placed = place(&partial, &aside, &v1, Some(&v1), Some(&bin)).unwrap();
+        assert_eq!(placed, Placed::There);
+        assert!(xattr::get(&aside, note).unwrap().is_some());
+    }
+
+    /// What macOS writes on a file that was downloaded or opened is nobody's note.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_systems_own_attributes_are_no_change() {
+        let f = Folder::new();
+        let dest = f.write("501-a.pdf", "v1");
+        for name in ["com.apple.quarantine", "com.apple.lastuseddate#PS"] {
+            xattr::set(&dest, name, b"0081;00000000;Demo;").unwrap();
+        }
+        assert!(is_unchanged(&dest, Some(&sha("v1"))));
+        xattr::set(&dest, "com.apple.metadata:_kMDItemUserTags", b"demo").unwrap();
+        assert!(!is_unchanged(&dest, Some(&sha("v1"))));
     }
 
     #[test]

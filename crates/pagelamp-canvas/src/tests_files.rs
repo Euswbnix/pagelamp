@@ -4,9 +4,11 @@
 
 use std::collections::BTreeMap;
 
+use chrono::DateTime;
 use pagelamp_core::source::{CancelFlag, SyncStage};
 
 use super::*;
+use crate::SyncReport;
 
 const V1: &str = "2026-09-20T10:00:00Z";
 const V2: &str = "2026-10-20T10:00:00Z";
@@ -15,7 +17,8 @@ const V3: &str = "2026-11-20T10:00:00Z";
 /// A file as Canvas has it: id, name, change date, text.
 type Served<'a> = (u64, &'a str, &'a str, &'a str);
 
-/// Canvas as it is from now on: one course with this code, whose Files list is `files`.
+/// Canvas as it is from now on: one course with this code, whose Files list is `files`. They
+/// are all in one folder there, except those with an id from 700 on.
 async fn serve_as(f: &Fixture, code: &str, files: &[Served<'_>]) {
     f.canvas.reset().await;
     f.storage.reset().await;
@@ -24,6 +27,7 @@ async fn serve_as(f: &Fixture, code: &str, files: &[Served<'_>]) {
         .map(|(id, name, updated_at, _)| {
             let mut file = f.file(*id, name, 20);
             file["updated_at"] = json!(updated_at);
+            file["folder_id"] = json!(if *id < 700 { 900 } else { 901 });
             file
         })
         .collect();
@@ -112,6 +116,30 @@ async fn plain_syncs(f: &Fixture) {
         .unwrap();
 }
 
+/// A Trash that takes files, and what it took.
+fn trash() -> (crate::Trash, std::sync::Arc<Mutex<Vec<PathBuf>>>) {
+    let took = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let taken = std::sync::Arc::clone(&took);
+    let trash = crate::Trash::new(move |file| {
+        taken.lock().unwrap().push(file.to_path_buf());
+        std::fs::remove_file(file).map_err(|err| err.to_string())
+    });
+    (trash, took)
+}
+
+/// What the Trash took so far, by file name.
+fn names(took: &Mutex<Vec<PathBuf>>) -> Vec<String> {
+    let took = took.lock().unwrap();
+    took.iter()
+        .map(|file| file.file_name().unwrap().to_string_lossy().to_string())
+        .collect()
+}
+
+/// How many of the sync's warnings name this.
+fn named(report: &SyncReport, name: &str) -> usize {
+    report.warnings.iter().filter(|w| w.contains(name)).count()
+}
+
 const SLIDES: Served<'_> = (501, "slides.txt", V1, "chlorophyll slides");
 const NOTES: Served<'_> = (502, "notes.txt", V1, "stomata notes");
 
@@ -157,7 +185,7 @@ async fn a_copy_stays_when_its_file_leaves_canvas_or_is_locked() {
         ("502-notes.txt", "stomata notes"),
     ]);
 
-    // Replaced by an upload with another id; the other file is gone.
+    // One was uploaded again, which gives it another id; the other is gone.
     serve(&f, &[(601, "slides.txt", V2, "chlorophyll corrected")]).await;
     plain_syncs(&f).await;
     assert!(!has_material(&f, "/file/501") && !has_material(&f, "/file/502"));
@@ -230,21 +258,23 @@ async fn a_new_version_moves_a_changed_copy_aside() {
         ],
     )
     .await;
-    let report = f.sync(&f.options(true)).await.unwrap();
-    // The unchanged copy is replaced; the changed one is kept beside the new version.
+    let (bin, took) = trash();
+    let options = SyncOptions {
+        trash: Some(bin),
+        ..f.options(true)
+    };
+    let report = f.sync(&options).await.unwrap();
+    // The unchanged copy goes to the Trash; the changed one is kept beside the new version.
+    assert_eq!(took.lock().unwrap().len(), 1);
     let mut expected = texts(&[
         ("501-slides.txt", "chlorophyll revised"),
         ("501-slides (my copy).txt", "slides + handwritten"),
         ("502-notes.txt", "stomata revised"),
     ]);
     assert_eq!(on_disk(&f), expected);
-    let kept: Vec<&String> = report
-        .warnings
-        .iter()
-        .filter(|w| w.contains("501-slides (my copy).txt"))
-        .collect();
-    assert_eq!(kept.len(), 1, "{:?}", report.warnings);
-    assert!(!report.warnings.iter().any(|w| w.contains("502-")));
+    let kept = named(&report, "beside it as \"501-slides (my copy).txt\"");
+    assert_eq!(kept, 1, "{:?}", report.warnings);
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
     // It is the student's file now: not a material, not searched, never touched again.
     assert!(f.store().search("handwritten", None, 5).unwrap().is_empty());
     assert_eq!(f.store().search("revised", None, 5).unwrap().len(), 2);
@@ -255,7 +285,7 @@ async fn a_new_version_moves_a_changed_copy_aside() {
     // Changed again before the next version: both stay.
     std::fs::write(&slides, "revised + second thoughts").unwrap();
     serve(&f, &[(501, "slides.txt", V3, "chlorophyll final"), NOTES]).await;
-    f.sync(&f.options(true)).await.unwrap();
+    f.sync(&options).await.unwrap();
     expected.insert("501-slides.txt".into(), "chlorophyll final".into());
     expected.insert(
         "501-slides (my copy 2).txt".into(),
@@ -280,7 +310,10 @@ async fn a_new_date_without_new_content_leaves_a_changed_copy_where_it_is() {
         on_disk(&f),
         texts(&[("501-slides.txt", "slides + handwritten")])
     );
+    // Its text is still the course's, not the student's.
     assert_eq!(row(&f, 501).text_status, TextStatus::Ok);
+    assert_eq!(f.store().search("chlorophyll", None, 5).unwrap().len(), 1);
+    assert!(f.store().search("handwritten", None, 5).unwrap().is_empty());
     // The new date is recorded: it isn't downloaded a third time.
     let report = f.sync(&f.options(true)).await.unwrap();
     assert_eq!(report.files_downloaded, 0);
@@ -312,20 +345,132 @@ async fn a_changed_copy_stays_under_its_name_when_canvas_renames_the_file() {
         ])
     );
     assert!(row(&f, 501).local_path.unwrap().ends_with("501-Week 3.txt"));
-    let named = |name: &str| report.warnings.iter().filter(|w| w.contains(name)).count();
-    assert_eq!(named("501-slides.txt"), 1, "{:?}", report.warnings);
-    assert_eq!(named("502-"), 0, "{:?}", report.warnings);
+    assert_eq!(named(&report, "501-slides.txt"), 1, "{:?}", report.warnings);
+    assert_eq!(named(&report, "502-"), 0, "{:?}", report.warnings);
 }
 
-/// A Trash that takes files, and what it took.
-fn trash() -> (crate::Trash, std::sync::Arc<Mutex<Vec<PathBuf>>>) {
-    let took = std::sync::Arc::new(Mutex::new(Vec::new()));
-    let taken = std::sync::Arc::clone(&took);
-    let trash = crate::Trash::new(move |file| {
-        taken.lock().unwrap().push(file.to_path_buf());
-        std::fs::remove_file(file).map_err(|err| err.to_string())
-    });
-    (trash, took)
+/// The way most new versions come: the instructor uploads the file again, and Canvas replaces
+/// the one of that name in that folder by a file with an id of its own.
+#[tokio::test]
+async fn an_upload_in_place_of_a_file_is_its_new_version() {
+    let f = Fixture::new().await;
+    serve(&f, &[SLIDES, NOTES]).await;
+    let (bin, took) = trash();
+    let options = SyncOptions {
+        trash: Some(bin),
+        ..f.options(true)
+    };
+    f.sync(&options).await.unwrap();
+    std::fs::write(folder(&f).join("502-notes.txt"), "stomata + handwritten").unwrap();
+    let before = on_disk(&f);
+    serve(
+        &f,
+        &[
+            (601, "slides.txt", V2, "chlorophyll revised"),
+            (602, "notes.txt", V2, "stomata revised"),
+        ],
+    )
+    .await;
+    // Nothing moves before the new version is here.
+    plain_syncs(&f).await;
+    assert_eq!(on_disk(&f), before);
+    let report = f.sync(&options).await.unwrap();
+    assert_eq!(names(&took), ["501-slides.txt"]);
+    let mut expected = texts(&[
+        ("502-notes.txt", "stomata + handwritten"),
+        ("601-slides.txt", "chlorophyll revised"),
+        ("602-notes.txt", "stomata revised"),
+    ]);
+    assert_eq!(on_disk(&f), expected);
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    assert_eq!(named(&report, "beside it as \"502-notes.txt\""), 1);
+
+    // And again. The student was told about their copy; it is theirs now.
+    serve(
+        &f,
+        &[
+            (611, "slides.txt", V3, "chlorophyll final"),
+            (612, "notes.txt", V3, "stomata final"),
+        ],
+    )
+    .await;
+    let report = f.sync(&options).await.unwrap();
+    assert_eq!(report.warnings, Vec::<String>::new());
+    let gone = ["501-slides.txt", "601-slides.txt", "602-notes.txt"];
+    let taken = || {
+        let mut taken = names(&took);
+        taken.sort();
+        taken
+    };
+    assert_eq!(taken(), gone);
+    expected.remove("601-slides.txt");
+    expected.remove("602-notes.txt");
+    expected.extend(texts(&[
+        ("611-slides.txt", "chlorophyll final"),
+        ("612-notes.txt", "stomata final"),
+    ]));
+    assert_eq!(on_disk(&f), expected);
+
+    // A file of the same name in another folder of Canvas is another file, and one of another
+    // name in the same folder is too: the copies of the two that are gone stay.
+    serve(
+        &f,
+        &[
+            (701, "slides.txt", V3, "another week's slides"),
+            (620, "exam.txt", V3, "exam outline"),
+        ],
+    )
+    .await;
+    let report = f.sync(&options).await.unwrap();
+    assert_eq!(report.warnings, Vec::<String>::new());
+    assert_eq!(taken(), gone);
+    expected.extend(texts(&[
+        ("701-slides.txt", "another week's slides"),
+        ("620-exam.txt", "exam outline"),
+    ]));
+    assert_eq!(on_disk(&f), expected);
+}
+
+/// The download folder is named after the course's code, so a new version can land in another
+/// folder than the copy the student changed. The sync says where that copy is.
+#[tokio::test]
+async fn a_changed_copy_under_an_older_course_code_is_named_with_its_folder() {
+    let f = Fixture::new().await;
+    serve(&f, &[SLIDES, NOTES]).await;
+    f.sync(&f.options(true)).await.unwrap();
+    let slides = folder(&f).join("501-slides.txt");
+    std::fs::write(&slides, "slides + handwritten").unwrap();
+    serve_as(
+        &f,
+        "DEMO101A",
+        &[
+            (501, "slides.txt", V2, "chlorophyll revised"),
+            (502, "notes.txt", V2, "stomata revised"),
+        ],
+    )
+    .await;
+    let (bin, took) = trash();
+    let options = SyncOptions {
+        trash: Some(bin),
+        ..f.options(true)
+    };
+    let report = f.sync(&options).await.unwrap();
+    assert_eq!(
+        in_folder(&f.files.join("DEMO101A-101")),
+        texts(&[
+            ("501-slides.txt", "chlorophyll revised"),
+            ("502-notes.txt", "stomata revised"),
+        ])
+    );
+    assert_eq!(
+        on_disk(&f),
+        texts(&[("501-slides.txt", "slides + handwritten")])
+    );
+    assert_eq!(names(&took), ["502-notes.txt"]);
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    let place = format!("kept as \"{}\"", slides.display());
+    assert_eq!(named(&report, &place), 1, "{:?}", report.warnings);
+    assert_eq!(named(&report, "beside"), 0, "{:?}", report.warnings);
 }
 
 #[tokio::test]
@@ -514,11 +659,9 @@ async fn two_addresses_of_one_canvas_leave_each_others_files_alone() {
     );
 }
 
-/// The student presses Stop (or quits) while the text of a new download is being read.
-#[tokio::test]
-async fn a_copy_whose_reading_was_stopped_is_still_a_copy() {
-    let f = Fixture::new().await;
-    serve(&f, &[SLIDES]).await;
+/// A download sync that the student stops (or quits) while the text of the first file it
+/// downloaded is being read.
+async fn download_stopped_while_reading(f: &Fixture) {
     let cancel = CancelFlag::new();
     let mut options = f.options(true);
     options.extractor = pagelamp_core::ingest::Extractor::default().cancellable(cancel.clone());
@@ -533,8 +676,22 @@ async fn a_copy_whose_reading_was_stopped_is_still_a_copy() {
         .await
         .unwrap_err();
     assert!(err.cancelled, "{err:?}");
+}
+
+/// When Canvas says this version is from.
+fn dated(date: &str) -> Option<DateTime<Utc>> {
+    Some(date.parse().unwrap())
+}
+
+#[tokio::test]
+async fn a_copy_whose_reading_was_stopped_is_still_a_copy() {
+    let f = Fixture::new().await;
+    serve(&f, &[SLIDES]).await;
+    // The sync that sees the file first is the one that downloads it.
+    download_stopped_while_reading(&f).await;
     let slides = folder(&f).join("501-slides.txt");
     assert_eq!(row(&f, 501).text_status, TextStatus::Pending);
+    assert_eq!(row(&f, 501).published_at, dated(V1));
     std::fs::write(&slides, "slides + handwritten").unwrap();
     let before = on_disk(&f);
 
@@ -544,8 +701,30 @@ async fn a_copy_whose_reading_was_stopped_is_still_a_copy() {
     let now = row(&f, 501);
     assert_eq!(now.local_path.as_deref(), slides.to_str());
     assert_eq!(now.text_status, TextStatus::Ok);
-    f.sync(&f.options(true)).await.unwrap();
+    assert_eq!(now.published_at, dated(V1));
+    let report = f.sync(&f.options(true)).await.unwrap();
+    assert_eq!(report.files_downloaded, 0);
     assert_eq!(on_disk(&f), before);
+}
+
+#[tokio::test]
+async fn a_new_version_whose_reading_was_stopped_is_read_by_the_next_sync() {
+    let f = Fixture::new().await;
+    serve(&f, &[SLIDES]).await;
+    f.sync(&f.options(true)).await.unwrap();
+    serve(&f, &[(501, "slides.txt", V2, "stomata instead")]).await;
+    download_stopped_while_reading(&f).await;
+    // The earlier version's text isn't this file's any more.
+    let now = row(&f, 501);
+    assert_eq!(now.text_status, TextStatus::Pending);
+    assert_eq!(now.published_at, dated(V2));
+    assert!(f.store().search("chlorophyll", None, 5).unwrap().is_empty());
+
+    f.sync(&f.options(false)).await.unwrap();
+    assert_eq!(row(&f, 501).text_status, TextStatus::Ok);
+    assert_eq!(f.store().search("stomata", None, 5).unwrap().len(), 1);
+    let report = f.sync(&f.options(true)).await.unwrap();
+    assert_eq!(report.files_downloaded, 0);
 }
 
 #[tokio::test]
@@ -567,6 +746,16 @@ async fn a_failed_download_changes_nothing() {
         report.warnings
     );
     assert_eq!(on_disk(&f), before);
+    // The earlier copy keeps its date and its text: the next download asks again.
+    assert_eq!(row(&f, 501).published_at, dated(V1));
+    assert_eq!(f.store().search("chlorophyll", None, 5).unwrap().len(), 1);
+
+    // A file that was never downloaded has its date all the same.
+    serve(&f, &[SLIDES, (502, "notes.txt", V2, &too_long)]).await;
+    f.sync(&f.options(true)).await.unwrap();
+    let notes = row(&f, 502);
+    assert_eq!(notes.text_status, TextStatus::NotDownloaded);
+    assert_eq!(notes.published_at, dated(V2));
 }
 
 #[tokio::test]

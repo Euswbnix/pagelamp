@@ -117,10 +117,10 @@ pub struct SyncOptions {
     /// Skip files larger than this (bytes). Default 50 MB.
     pub max_file_bytes: u64,
     /// Where downloaded files are kept (normally `paths::files_dir()`). The student can open
-    /// it, so what a sync may do there is limited (`copies`): it deletes nothing.
+    /// it, so what a sync may do there is limited (`copies`): it deletes nothing for good.
     pub files_dir: PathBuf,
-    /// Where a copy goes that a newer version under another name replaced, if nobody changed
-    /// it since PageLamp downloaded it. Without a Trash it stays where it is.
+    /// Where a copy goes that has a newer version, if nobody changed it since PageLamp
+    /// downloaded it. Without a Trash it stays beside the new one.
     pub trash: Option<Trash>,
     /// Only sync these course ids/codes (empty = all active courses).
     pub only_courses: Vec<String>,
