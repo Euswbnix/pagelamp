@@ -212,6 +212,7 @@
     "expiredHint": "Access expired. Replace the token or feed address to sync this source again.",
     "fixOnSources": "Fix on Sources & sync",
     "stopped": "Stopped",
+    "earlier": "Warnings from earlier syncs",
     "stage": {
       "checking_access": "Checking access",
       "listing_courses": "Listing courses",

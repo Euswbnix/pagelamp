@@ -59,7 +59,6 @@ export function SyncProgressRow({
     status = t("progress.stopped");
   }
   const inProgress = !result && !stopped;
-  const uniqueWarnings = [...new Set(warnings)];
 
   return (
     <li className="flex gap-3 py-3">
@@ -105,22 +104,41 @@ export function SyncProgressRow({
           />
         ) : null}
 
-        {uniqueWarnings.length > 0 ? (
-          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <TriangleAlert className="size-3.5 shrink-0 text-warning" aria-hidden />
-            {t("progress.warningCount", { count: uniqueWarnings.length })}
-          </p>
-        ) : null}
-        {/* The error and the warnings as the backend wrote them, for a bug report. */}
-        <TechnicalDetails
-          lines={[
-            ...(result && !result.ok && result.error ? [result.error] : []),
-            ...uniqueWarnings,
-          ]}
-          subject={label}
+        <SyncWarnings
+          label={label}
+          warnings={warnings}
+          error={result && !result.ok ? result.error : null}
         />
       </div>
     </li>
+  );
+}
+
+/**
+ * How many warnings a source gave, with the error and the warnings as the backend wrote them, for
+ * a bug report.
+ */
+export function SyncWarnings({
+  label,
+  warnings,
+  error = null,
+}: {
+  label: string;
+  warnings: string[];
+  error?: string | null;
+}) {
+  const { t } = useTranslation("sources");
+  const unique = [...new Set(warnings)];
+  return (
+    <>
+      {unique.length > 0 ? (
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <TriangleAlert className="size-3.5 shrink-0 text-warning" aria-hidden />
+          {t("progress.warningCount", { count: unique.length })}
+        </p>
+      ) : null}
+      <TechnicalDetails lines={[...(error ? [error] : []), ...unique]} subject={label} />
+    </>
   );
 }
 

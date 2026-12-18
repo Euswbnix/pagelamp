@@ -38,7 +38,7 @@
 "ai.blocked.backend_disabled_in_this_build" = "This service isn't available in this version of PageLamp.";
 "ai.blocked.budget_reached" = "This would go over this month's budget.";
 "ai.blocked.coding_plan_key" = "This key is from a coding plan, which PageLamp can't use.";
-"ai.blocked.course_ai_turned_off" = "You turned AI off for this course's materials.";
+"ai.blocked.course_ai_turned_off" = "AI access to this course's materials is off.";
 "ai.blocked.course_hidden" = "This course is hidden.";
 "ai.blocked.course_policy_prohibited" = "This course's rules say no AI, so PageLamp won't send anything from it.";
 "ai.blocked.disclosure_not_acknowledged" = "Read what this service receives, then turn it on.";
@@ -360,6 +360,7 @@
 "calendar.evidence.exams_over" = "By your dates, the course ended %1$@";
 "calendar.evidence.folder_dates" = "The course folder's dates are used: %1$@ to %2$@";
 "calendar.evidence.folder_dates_no_end" = "The course folder's start date is used: %1$@";
+"calendar.evidence.folder_not_found" = "This course's folder can't be found right now";
 "calendar.evidence.in_break" = "%1$@: %2$@ – %3$@";
 "calendar.evidence.institution_calendar" = "The university's calendar for session %1$@ is used: %2$@ to %3$@";
 "calendar.evidence.institution_calendar_missing" = "The school calendar in this version has no dates for session %1$@: only its months bound the course";
@@ -456,9 +457,9 @@
 "calendar.form2.secondLegend" = "Second part";
 "calendar.form2.secondPart" = "This course has a second part (full-year course)";
 "calendar.groups.current" = "Current";
-"calendar.groups.noCurrent" = "No current courses. Finished ones are under Past courses.";
+"calendar.groups.noCurrent" = "No current courses. Those that look finished, or whose folder can't be found right now, are under Past courses.";
 "calendar.groups.past" = "Past courses (%1$@)";
-"calendar.groups.pastHint" = "Courses whose dates have passed. Their deadlines are still listed; \"I'm still taking this\" moves one back.";
+"calendar.groups.pastHint" = "Courses that look finished, and ones whose folder can't be found right now. Their deadlines are still listed; \"I'm still taking this\" moves one back.";
 "calendar.groups.upcoming" = "Upcoming";
 "calendar.keep.button" = "I'm still taking this";
 "calendar.keep.change" = "Change date";
@@ -480,6 +481,7 @@
 "calendar.origin.scan" = "Found in the syllabus by PageLamp, confirmed by you";
 "calendar.origin.user" = "Set by you";
 "calendar.pastBadge.ended" = "This course looks finished.";
+"calendar.pastBadge.folder_not_found" = "This course's folder can't be found right now.";
 "calendar.pastBadge.inactive" = "Nothing has happened in this course for a long time.";
 "calendar.phase.break" = "%1$@";
 "calendar.phase.breakAfter" = "%1$@ (after week %2$@)";
@@ -487,6 +489,7 @@
 "calendar.phase.ended" = "Ended";
 "calendar.phase.exams" = "Exams";
 "calendar.phase.examsAfter" = "Exams (after week %1$@)";
+"calendar.phase.folderNotFound" = "Folder not found";
 "calendar.phase.notStarted" = "Not started yet";
 "calendar.phase.startsOn" = "Starts %1$@";
 "calendar.phase.teaching" = "Week %1$@";
@@ -513,6 +516,7 @@
 "calendar.status.hint.current" = "Classes are running.";
 "calendar.status.hint.ended" = "This course looks finished. It's listed under Past courses; its deadlines are still listed.";
 "calendar.status.hint.finishing" = "Classes are over, but exams or other events are still coming up.";
+"calendar.status.hint.folder_not_found" = "This course's folder isn't in your course folder right now, so its materials aren't here. Your settings for it are kept.";
 "calendar.status.hint.inactive" = "Nothing has happened in this course for a long time, and it has no dates. It's listed under Past courses.";
 "calendar.status.hint.unknown" = "We can't tell yet whether this course is running.";
 "calendar.status.hint.upcoming" = "Classes haven't started yet.";
@@ -640,7 +644,7 @@
 "common.nav.settings" = "Settings";
 "common.nav.sources" = "Sources & sync";
 "common.pastCourse.badge" = "Past course";
-"common.pastCourse.hint" = "Canvas no longer lists this course as active. Its data is kept.";
+"common.pastCourse.hint" = "Canvas no longer lists this course as active, or its folder can't be found right now. What you set for it is kept.";
 "common.policy.allowed_with_citation" = "Allowed with citation";
 "common.policy.description.allowed_with_citation" = "AI can be used for assessed work if you cite or disclose it.";
 "common.policy.description.learning_aid" = "AI can help you understand the material, but not produce graded work.";
@@ -785,6 +789,7 @@
 "course.aiAccess.note.withheld_by_policy" = "You marked this course “No AI”, so its materials aren't shared with your AI app. Change the AI policy to share them.";
 "course.aiAccess.nowOff" = "Your AI app will no longer read this course's materials";
 "course.aiAccess.nowOn" = "Your AI app can now read this course's materials";
+"course.aiAccess.offFor" = "PageLamp turned this off because files of %1$@, which your AI app wasn't allowed to read, were in this course's folder. You can turn it on again.";
 "course.aiAccess.title" = "Course materials";
 "course.backToCourses" = "All courses";
 "course.deadlines.empty.action" = "Open Sources & sync";
@@ -906,6 +911,7 @@
 "course.week.note.current_week_unknown" = "We couldn't work out which week this course is in, so these are the materials from the last 14 days.";
 "course.week.note.exam_period" = "Classes are over, so there's no teaching week. These are the materials from the last 14 days.";
 "course.week.note.no_current_week.ended" = "This course is over, so it has no current week.";
+"course.week.note.no_current_week.folder_not_found" = "This course's folder can't be found right now, so its materials aren't here.";
 "course.week.note.no_current_week.inactive" = "Nothing has happened in this course for a long time, so it has no current week.";
 "course.week.note.no_current_week.pick_week" = "Pick a week above to see its materials.";
 "course.week.note.no_current_week.upcoming" = "This course hasn't started yet, so it has no current week.";
@@ -1604,6 +1610,7 @@
 "sources.progress.course.notReadLabel" = "%1$@ not read in %2$@";
 "sources.progress.dismiss" = "Hide";
 "sources.progress.dismissLabel" = "Hide sync results";
+"sources.progress.earlier" = "Warnings from earlier syncs";
 "sources.progress.expiredHint" = "Access expired. Replace the token or feed address to sync this source again.";
 "sources.progress.fixOnSources" = "Fix on Sources & sync";
 "sources.progress.ok" = "Done";

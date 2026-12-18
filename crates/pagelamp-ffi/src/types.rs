@@ -521,6 +521,7 @@ pub enum EvidenceCode {
     LmsConcluded,
     LmsCompleted,
     NoLongerListed,
+    FolderNotFound,
     ExamsOver,
     CourseEndPassed,
     DatesEnded,
@@ -658,6 +659,8 @@ pub struct CourseSummary {
     pub deadlines_synced_at: Option<Timestamp>,
     #[uniffi(default)]
     pub structure_pending: bool,
+    #[uniffi(default)]
+    pub ai_access_off_for: Vec<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -715,6 +718,8 @@ pub struct CourseOverview {
     pub structure_pending: bool,
     #[uniffi(default = None)]
     pub coverage: Option<CoverageView>,
+    #[uniffi(default)]
+    pub ai_access_off_for: Vec<String>,
 }
 
 // ----- what a sync read of a Canvas course, and what it didn't --------------------------------
@@ -1821,6 +1826,8 @@ pub enum RestoreFailure {
 pub struct RestoreOutcome {
     pub restored: bool,
     pub course_id: Option<String>,
+    #[uniffi(default)]
+    pub warnings: Vec<String>,
     pub failure: Option<RestoreFailure>,
     #[uniffi(default)]
     pub files_kept: bool,

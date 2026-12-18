@@ -73,6 +73,7 @@
       "break": "It's a break week. These are the materials of the week before it.",
       "no_current_week": {
         "ended": "This course is over, so it has no current week.",
+        "folder_not_found": "This course's folder can't be found right now, so its materials aren't here.",
         "inactive": "Nothing has happened in this course for a long time, so it has no current week.",
         "upcoming": "This course hasn't started yet, so it has no current week.",
         "pick_week": "Pick a week above to see its materials."
@@ -134,6 +135,7 @@
       "turned_off": "Your AI app can still see deadlines and course structure, but not the materials.",
       "withheld_by_policy": "You marked this course “No AI”, so its materials aren't shared with your AI app. Change the AI policy to share them."
     },
+    "offFor": "{{product}} turned this off because files of {{courses}}, which your AI app wasn't allowed to read, were in this course's folder. You can turn it on again.",
     "nowOn": "Your AI app can now read this course's materials",
     "nowOff": "Your AI app will no longer read this course's materials"
   },

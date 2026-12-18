@@ -25,7 +25,8 @@ On the main branch for the next pre-release; in no release yet.
   syncing it again, with your saved settings; its files come back as not downloaded (not if Canvas
   no longer lists it or restricts access to it, or while Canvas can't be reached). A plain sync leaves a
   removed course out; after *Forget* (`pagelamp course forget`), the next sync adds it back, without
-  your saved settings, if its source still lists it.
+  your saved settings, if its source still lists it. While a course comes back, "No AI", AI access
+  off and hidden hold from the start, and your AI app finds none of its text before it is back.
 - Courses of one school session count the same weeks. A course without dates of its own, whose term
   the school calendar (below) has no dates for (so far Summer 2027 and years other than 2026-27),
   takes week 1, and the last day of classes where that course states one, from another course of its
@@ -101,6 +102,38 @@ On the main branch for the next pre-release; in no release yet.
     again. If only its date changed in Canvas, your copy stays as it is. If PageLamp needs a clean
     copy to read (the file was renamed, or gone from Canvas for a while, or you moved PageLamp's
     data folder), it keeps yours beside it, as above.
+- **Your settings for a course no longer go when its folder is renamed, moved or missing.** In
+  v0.1.0 and v0.3.0-alpha.1, the next sync (in v0.3.0-alpha.1 also one that started by itself)
+  deleted a course of your course folder, with everything you had set for it, when the course's
+  own folder was renamed (even if only upper and lower case changed), moved, replaced by a link or
+  away for a while. It deleted all of them at once when the course folder was empty, for example
+  because its disk wasn't connected. When the folder was back, the course started again with the
+  defaults: your AI app could read a course you had marked "No AI" or switched off. PageLamp can't
+  bring those settings back, so check the AI policy, the AI access, the dates and the hidden
+  courses if you use a course folder. Now:
+  - A course for which you set anything stays, without its materials, as "Folder not found" among
+    the past courses. When its folder is back, everything is as it was. If you don't want the course
+    any more, remove it (see *Removing a course* above). A course for which you set nothing still
+    goes with its folder, unless it alone held files that your AI app may not read (below).
+  - If there is no course in the course folder at all, nothing is deleted, and the sync says so.
+    Nor is any course when an entry there can't be read.
+  - A course keeps its settings under a new name if it is clear which course it is: one folder is
+    gone, one is new, and the two have a course code that no other course has, or mostly the same
+    files. The sync tells you. Otherwise PageLamp doesn't guess. A change of upper and lower case,
+    or of the way an accented letter is stored, is no new name.
+  - If files of a course that your AI app may not read ("No AI", AI access off, hidden, or removed,
+    until its data is deleted) move to another folder, for example because you moved the course into
+    "Archive", AI access is off for the course they are in now, before any of their text can be
+    read. The sync tells you, and as long as it is off for this reason the course's AI access
+    setting and `pagelamp courses` say why. You can turn it on, and it stays on, also when more
+    files of the same course follow.
+  - In a new folder a copy of such a file is enough for this. In a course you already had, a copy
+    closes nothing as long as the other course still has the file or, for a copy an earlier sync
+    already found, has a changed version in its place: it can be a handout of both.
+  - The sync says when it doesn't read a course because there is only a link to its folder.
+  - What a sync says about a source stays on *Sources & sync*, while the app is open, until you hide
+    it or that source has synced again, also when PageLamp started the sync by itself and another
+    source failed.
 - If the computer goes offline while the app is open, the app no longer waits for the internet to
   save or show what is on this computer. In v0.1.0 and v0.3.0-alpha.1, what you changed for a
   course (its dates, its AI-use policy, whether it is hidden) and other settings were only saved
@@ -110,6 +143,10 @@ On the main branch for the next pre-release; in no release yet.
   the computer itself directly. Their secret address or token used to go to the proxy without
   encryption, unless the proxy was set to leave this computer out. Feeds and Canvas sites on the
   internet aren't affected. A model server on this computer (`pagelamp ai`) is reached directly too.
+- `pagelamp course term <course> --end <date>` keeps the start date you set before, and `--start`
+  the end date; it prints both, and asks you to check a date from 0.1 that it kept.
+  `pagelamp course policy <course> <policy>` without `--note` keeps the note; `--note ""` clears it.
+  Both used to clear what you left out.
 - If you stop a sync while it reads a file it has just downloaded, the next full sync reads that
   file, without downloading it again. A new file used to count as not downloaded then, and a new
   version of a file kept the old text.

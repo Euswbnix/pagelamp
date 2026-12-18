@@ -5,12 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PageLampApi } from "@/api/client";
 import { ApiError } from "@/api/errors";
 import { createMockApi, type MockScenario } from "@/api/mock";
+import { ev } from "@/api/mock/calendar";
 import { queryKeys } from "@/api/queries";
 import type { PurgeReport, RemovalPreview, RemovedCourse, RestoreOutcome } from "@/api/types";
 import { createQueryClient } from "@/app/Providers";
 import i18n from "@/i18n";
 import zhRemoval from "@/i18n/locales/zh-CN/removal.json";
 import { paths } from "@/lib/routes";
+import { useSyncStore } from "@/stores/sync";
 import { useUiStore } from "@/stores/ui";
 import { clickTwice } from "@/test/clickTwice";
 import { holdBack } from "@/test/holdBack";
@@ -35,6 +37,7 @@ const PURGE: PurgeReport = {
 const NOT_MOVED: RestoreOutcome = {
   restored: false,
   course_id: null,
+  warnings: [],
   failure: "files_not_moved",
   files_kept: false,
 };
@@ -126,6 +129,38 @@ describe("the 'courses look finished' banner", () => {
     await user.click(screen.getByRole("button", { name: "Undo" }));
     expect(await screen.findByText("Removal undone")).toBeInTheDocument();
     expect((await mock.listCourses()).some((c) => c.course.id === ENDED)).toBe(true);
+  });
+
+  it("names a missing folder first, and then what says that the course is over", async () => {
+    const mock = api("phases");
+    const real = mock.lifecycleSummary.bind(mock);
+    vi.spyOn(mock, "lifecycleSummary").mockImplementation(async () => {
+      const summary = await real();
+      return {
+        ...summary,
+        courses: summary.courses.map((c) =>
+          c.course_id === ENDED
+            ? {
+                ...c,
+                lifecycle: {
+                  ...c.lifecycle,
+                  evidence_items: [ev("folder_not_found"), ...c.lifecycle.evidence_items],
+                },
+              }
+            : c,
+        ),
+      };
+    });
+    const { user } = renderRoute(paths.courses, { api: mock });
+    const banner = await screen.findByRole("region", { name: /courses? looks? finished$/ });
+    await user.click(within(banner).getByRole("button", { name: "Review" }));
+    const list = within(await screen.findByRole("dialog")).getByRole("group", {
+      name: "Courses to remove",
+    });
+    expect(
+      within(list).getByText(/^Folder not found · By the course dates, it ended /),
+    ).toBeVisible();
+    expect(within(list).queryByText(/^Ended/)).toBeNull();
   });
 
   it("keeps a course out of the suggestions, and only removes what stays ticked", async () => {
@@ -1473,6 +1508,7 @@ describe("Removed courses in Settings", () => {
     vi.spyOn(mock, "restoreCourse").mockResolvedValue({
       restored: false,
       course_id: null,
+      warnings: [],
       failure: "not_listed",
       files_kept: false,
     });
@@ -1483,6 +1519,8 @@ describe("Removed courses in Settings", () => {
     expect(
       await screen.findByText(/: its folder isn't in your course folder any more\.$/),
     ).toBeInTheDocument();
+    // Its sync had nothing more to say.
+    expect(screen.queryByText(/^The sync for this had/)).toBeNull();
   });
 
   it("says a removal past its 7 days goes at the next sync, not in 0 days", async () => {
@@ -1564,6 +1602,31 @@ describe("Removed courses in Settings", () => {
         /^Not all of DEM236H5.*'s files could be deleted\. What's left is still in the data folder\.$/,
       ),
     ).toBeInTheDocument();
+  });
+
+  it("passes on what the sync of a restore said, also when the course isn't back", async () => {
+    const { user, button, api: mock } = await openRemoved();
+    const [removed] = await mock.removedCourses();
+    if (!removed) throw new Error("nothing removed");
+    vi.spyOn(mock, "restoreCourse").mockResolvedValue({
+      restored: false,
+      course_id: null,
+      warnings: ["One thing", "Another", "One thing"],
+      failure: "not_listed",
+      files_kept: false,
+    });
+    await user.click(button("DEM150H5", "Restore"));
+    expect(await screen.findByText(/^Couldn't restore DEM150H5 .*Canvas/)).toBeInTheDocument();
+    expect(
+      await screen.findByText("The sync for this had 2 warnings. Sources & sync has the details."),
+    ).toBeInTheDocument();
+    expect(Object.values(useSyncStore.getState().earlier)).toEqual([
+      {
+        sourceId: removed.source_id,
+        label: expect.not.stringContaining(":"),
+        warnings: ["One thing", "Another"],
+      },
+    ]);
   });
 
   it("forgets a purged course after asking", async () => {

@@ -151,6 +151,7 @@ describe("mock removal", () => {
     expect(await api.restoreCourse(waiting?.removed_id ?? "")).toEqual({
       restored: true,
       course_id: waiting?.course_id,
+      warnings: [],
       failure: null,
       files_kept: true,
     });

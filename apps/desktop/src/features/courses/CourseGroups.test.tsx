@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createMockApi } from "@/api/mock";
+import { ev } from "@/api/mock/calendar";
 import { useUiStore } from "@/stores/ui";
 import { renderRoute } from "@/test/render";
 
@@ -47,6 +48,31 @@ describe("course list groups and phases", () => {
     expect(within(card(past, "PHS190")).getByText("Past course")).toBeInTheDocument();
     // Headings nest: groups are h3, course titles h4.
     expect(within(past).getAllByRole("heading", { level: 4 })).toHaveLength(2);
+  });
+
+  it("says that a course's folder can't be found, not that the course has ended", async () => {
+    useUiStore.setState({ showPastCourses: true });
+    const api = createMockApi({ latencyMs: 0, scenario: "phases" });
+    const courses = await api.listCourses();
+    vi.spyOn(api, "listCourses").mockResolvedValue(
+      courses.map((c) =>
+        // PHS110 is in week 6 and kept current by the student.
+        ["PHS110", "PHS150"].includes(c.course.code ?? "")
+          ? { ...c, lifecycle: { ...c.lifecycle, evidence_items: [ev("folder_not_found")] } }
+          : c,
+      ),
+    );
+    renderRoute("/courses", { api });
+    const list = await coursesRegion();
+    const past = group(list, /^Past courses/);
+    expect(within(past).getByText(/and ones whose folder can't be found/)).toBeInTheDocument();
+    expect(within(card(past, "PHS150")).getAllByText("Folder not found")).toHaveLength(1);
+    expect(within(card(past, "PHS150")).queryByText("Ended")).toBeNull();
+    expect(within(card(past, "PHS190")).getByText("Inactive")).toBeInTheDocument();
+    const kept = card(group(list, "Current"), "PHS110");
+    expect(within(kept).getByText("Week 6")).toBeInTheDocument();
+    expect(within(kept).getByText("Folder not found")).toBeInTheDocument();
+    expect(within(group(list, "Current")).getAllByText("Folder not found")).toHaveLength(1);
   });
 
   it("never shows the wide Canvas term's week (the owner's case)", async () => {

@@ -8,6 +8,8 @@
 //!   stays `purged`, with the name and the student's settings, so a sync doesn't add the
 //!   course back and a restore can put the settings back.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use chrono::NaiveDate;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -89,6 +91,13 @@ pub struct CourseSettings {
     pub ai_policy: Option<AiPolicy>,
     pub ai_policy_note: Option<String>,
     pub ai_access: Option<bool>,
+    /// For a folder course whose AI access a sync turned off, not the student: for the files of
+    /// which courses (id, name). And the courses whose files the student lets the AI app read in
+    /// it. (`store::ClosedText`)
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub ai_access_off_for: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub ai_access_allowed_for: BTreeSet<String>,
     pub material_sharing: Option<MaterialSharing>,
     /// Hidden before the removal (undo puts it back).
     pub hidden: bool,
@@ -111,11 +120,22 @@ pub struct CourseSettings {
 }
 
 impl CourseSettings {
+    /// The student turned AI access off (not a sync).
+    pub fn student_turned_ai_off(&self) -> bool {
+        self.ai_access == Some(false) && self.ai_access_off_for.is_empty()
+    }
+
+    /// The student kept the AI app from reading the course.
+    pub fn closed_by_student(&self) -> bool {
+        self.hidden || self.ai_policy == Some(AiPolicy::Prohibited) || self.student_turned_ai_off()
+    }
+
     /// Whether the student changed anything from the defaults ("has custom settings").
     pub fn customised(&self) -> bool {
         self.ai_policy.is_some_and(|p| p != AiPolicy::Unknown)
             || self.ai_policy_note.is_some()
-            || self.ai_access == Some(false)
+            || self.student_turned_ai_off()
+            || !self.ai_access_allowed_for.is_empty()
             || self
                 .material_sharing
                 .is_some_and(|s| s != MaterialSharing::Unanswered)

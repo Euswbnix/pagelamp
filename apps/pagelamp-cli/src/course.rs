@@ -8,8 +8,9 @@ use pagelamp_app::{
     TombstoneState,
 };
 use pagelamp_core::model::{
-    CalendarOrigin, Confidence, CourseGroup, CourseLifecycle, CoursePhase, CourseTimeline,
-    EvidenceCode, EvidenceItem, LifecycleState, SourceKind, TermAnchorSource,
+    AiMaterialsState, CalendarOrigin, Confidence, Course, CourseGroup, CourseLifecycle,
+    CoursePhase, CourseTimeline, EvidenceCode, EvidenceItem, LifecycleState, SourceKind,
+    TermAnchorSource,
 };
 use pagelamp_core::term::session::parse_uoft_session;
 use pagelamp_core::views::CourseSummary;
@@ -71,6 +72,9 @@ pub fn list(app: &App, groups: Groups, evidence: bool, json: bool) -> anyhow::Re
         println!("{title} ({})", in_group.len());
         for summary in in_group {
             println!("  {}", line(summary));
+            if let Some(reason) = turned_off_for(&summary.course, &summary.ai_access_off_for) {
+                println!("      {reason}");
+            }
             if evidence {
                 for text in summary
                     .timeline
@@ -114,12 +118,19 @@ fn line(summary: &CourseSummary) -> String {
         })
         .unwrap_or_default();
     format!(
-        "{:<40} {:<22} ai_policy={:<21} ai_materials={:<18}{}{}{}",
+        "{:<40} {:<22} ai_policy={:<21} ai_materials={:<18}{}{}{}{}",
         course.display_name(),
         week_label(&summary.timeline, &summary.lifecycle),
         course.ai_policy.as_str(),
         ai_materials(summary.ai_materials),
         next,
+        // (Kept current by the student it has its week; that its folder is missing is said too.)
+        if summary.lifecycle.folder_not_found() && summary.lifecycle.state != LifecycleState::Ended
+        {
+            "  [folder not found]"
+        } else {
+            ""
+        },
         if course.hidden { "  [hidden]" } else { "" },
         // An automatic sync found it; no full sync has read its modules and materials yet.
         if summary.structure_pending {
@@ -130,15 +141,40 @@ fn line(summary: &CourseSummary) -> String {
     )
 }
 
+/// Why AI access is off, when a folder sync turned it off: for the files of `courses`. (With the
+/// policy "No AI" turning it on would change nothing.)
+fn turned_off_for(course: &Course, courses: &[String]) -> Option<String> {
+    let off = course.ai_materials() == AiMaterialsState::TurnedOff;
+    (off && !courses.is_empty()).then(|| {
+        format!(
+            "AI access was turned off by a sync: files of {}, which your AI app wasn't allowed to \
+             read, were in this course's folder. `{} course ai-access \"{}\" on` turns it on again.",
+            courses.join(", "),
+            pagelamp_core::brand::CLI_NAME,
+            course.name
+        )
+    })
+}
+
+/// The lifecycle's state in words: "ended", "current"…, or "folder not found".
+fn state_name(lifecycle: &CourseLifecycle) -> &'static str {
+    if lifecycle.state == LifecycleState::Ended && lifecycle.folder_not_found() {
+        "folder not found"
+    } else {
+        lifecycle.state.as_str()
+    }
+}
+
 /// "week 4 (medium)", "reading week", "exams (after week 12)", "ended", "starts 2027-01-11"…
-/// A course that is over, inactive or hasn't started has no week: its lifecycle says which.
+/// A course that is over, inactive or hasn't started has no week: its lifecycle says which. A
+/// course whose folder is missing is kept like one that ended, but nothing says that it did.
 pub fn week_label(timeline: &CourseTimeline, lifecycle: &CourseLifecycle) -> String {
     let starts = || match lifecycle.starts_on {
         Some(start) => format!("starts {start}"),
         None => "not started".to_string(),
     };
     match lifecycle.state {
-        LifecycleState::Ended => return "ended".to_string(),
+        LifecycleState::Ended => return state_name(lifecycle).to_string(),
         LifecycleState::Inactive => return "inactive".to_string(),
         // (With a week: the student's own dates put an upcoming course in one; it is shown.)
         LifecycleState::Upcoming if timeline.current_week.is_none() => return starts(),
@@ -212,7 +248,7 @@ pub fn timeline(app: &App, course: &str, json: bool) -> anyhow::Result<()> {
     );
     println!(
         "  Lifecycle: {} ({}){}",
-        lifecycle.state.as_str(),
+        state_name(lifecycle),
         confidence(lifecycle.confidence),
         if lifecycle.suggest_removal {
             " — suggested for removal"
@@ -220,6 +256,9 @@ pub fn timeline(app: &App, course: &str, json: bool) -> anyhow::Result<()> {
             ""
         }
     );
+    if let Some(reason) = turned_off_for(&overview.course, &overview.ai_access_off_for) {
+        println!("  AI app:    {reason}");
+    }
     println!("  Dates:     {}", dates_used(timeline));
     if let Some(label) = &timeline.term.ai_label {
         println!(
@@ -333,7 +372,7 @@ pub fn keep(
         None => println!(
             "{} is back to its own dates ({}).",
             course.display_name(),
-            lifecycle.state.as_str()
+            state_name(&lifecycle)
         ),
     }
     Ok(())
@@ -653,6 +692,9 @@ pub async fn restore(app: &App, removed_id: &str, json: bool) -> anyhow::Result<
              try again."
         ),
         (false, _) => println!("Not restored: the sync didn't bring it back."),
+    }
+    for warning in &outcome.warnings {
+        println!("  - {warning}");
     }
     if outcome.files_kept {
         println!(

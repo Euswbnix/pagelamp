@@ -111,7 +111,7 @@ function RemoveSource({
     try {
       const removal = await remove.mutateAsync(source.id);
       // The last sync's lines may name courses that went with the source.
-      useSyncStore.getState().forgetCourseLines();
+      useSyncStore.getState().forgetCourseLines(source.id);
       onRemoved();
       if (removal.folders.length > 0 || removal.secret_left || removal.backup_left) {
         setResult(removal);

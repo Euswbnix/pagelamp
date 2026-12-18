@@ -141,10 +141,13 @@ impl Store {
             .ok_or_else(|| crate::Error::NotFound(format!("course '{course_id}'")))?;
         let data = self.course_term_data(course_id)?.unwrap_or_default();
         let accepted = self.accepted_calendar_snapshot(course_id)?;
+        let closed_text = self.closed_text(course_id)?;
         Ok(CourseSettings {
             ai_policy: Some(course.ai_policy),
             ai_policy_note: course.ai_policy_note,
             ai_access: Some(course.ai_access),
+            ai_access_off_for: closed_text.closed_for,
+            ai_access_allowed_for: closed_text.allowed,
             material_sharing: Some(course.material_sharing),
             hidden: course.hidden,
             user_term_start: data.user_term_start,
@@ -317,7 +320,9 @@ impl Store {
     /// them), compact the full-text index, and mark the tombstone `purged`, with
     /// `files_pending` (downloaded files are left to move) in the same transaction. The kept
     /// folders have their new names for good then (`record_set_aside`), and the pre-update backup
-    /// is asked to go if the student chose so (`backup_deletion`). `NotFound` without a tombstone.
+    /// is asked to go if the student chose so (`backup_deletion`). Courses that a sync closed for
+    /// its files keep in mind which those are (`ClosedText::files`). `NotFound` without a
+    /// tombstone.
     pub fn purge_course(&self, course_id: &str, now: Timestamp, files_pending: bool) -> Result<()> {
         // For this connection: pages the deletes free are overwritten with zeros.
         self.conn.execute_batch("PRAGMA secure_delete = ON;")?;
@@ -336,6 +341,13 @@ impl Store {
             if tombstone.delete_backup {
                 self.ask_backup_deletion(now)?;
             }
+            // (One the AI app could read until it was removed has no closed text to hand over.)
+            let closed = if tombstone.settings.closed_by_student() {
+                self.course_contents(course_id)?
+            } else {
+                self.closed_text(course_id)?.files
+            };
+            self.hand_over_closed_text(course_id, &closed)?;
             self.conn.execute(
                 "DELETE FROM events WHERE course_id = ?1 AND source_id = ?2",
                 params![course_id, tombstone.source_id],
@@ -349,6 +361,7 @@ impl Store {
             crate::downloads::remove(self, course_id)?;
             // So do its entries in the dates records (confirmed, copied from or to it).
             crate::term::forget_dates_records(self, |id| id == course_id)?;
+            self.forget_file_records(|id| id == course_id)?;
             // The delete triggers only add FTS5 delete keys; merge the segments so the old
             // terms go.
             self.conn
@@ -408,6 +421,34 @@ impl Store {
         expect_changed(changed, "removed course", course_id)
     }
 
+    /// While a purged course is synced back (`restoring`), what kept its text from an AI app
+    /// (policy, AI access off, hidden) holds from the moment its row is there. The rest follows
+    /// when the sync is done (`apply_restored_settings`); until then the row has the defaults.
+    /// For whose files a sync had closed it, and whose the student allowed in it, is known again
+    /// before this sync looks at its files.
+    pub(super) fn close_restoring_course(&self, course_id: &str) -> Result<()> {
+        let Some(tombstone) = self
+            .tombstone(course_id)?
+            .filter(|t| t.state == TombstoneState::Restoring)
+        else {
+            return Ok(());
+        };
+        let s = &tombstone.settings;
+        if let Some(policy) = s.ai_policy {
+            self.set_course_policy(course_id, policy, s.ai_policy_note.as_deref())?;
+        }
+        if s.ai_access == Some(false) {
+            self.write_ai_access(course_id, false)?;
+        }
+        if s.hidden {
+            self.set_course_hidden(course_id, true)?;
+        }
+        self.change_closed_text(course_id, |text| {
+            text.closed_for.extend(s.ai_access_off_for.clone());
+            text.allowed.extend(s.ai_access_allowed_for.iter().cloned());
+        })
+    }
+
     /// A restored course gets the student's settings back: AI policy and note, access, the
     /// materials question, hidden, term dates (confirmed again if they were), "I'm still taking
     /// this", and its calendar in force as it was, with its origin and fingerprint (a record
@@ -419,8 +460,10 @@ impl Store {
             if let Some(policy) = s.ai_policy {
                 self.set_course_policy(course_id, policy, s.ai_policy_note.as_deref())?;
             }
-            if let Some(access) = s.ai_access {
-                self.set_course_ai_access(course_id, access)?;
+            // (Off stays off: the sync that brought the course back may have turned it off, for
+            // text of another course the AI app may not read.)
+            if s.student_turned_ai_off() {
+                self.set_course_ai_access(course_id, false)?;
             }
             if let Some(sharing) = s.material_sharing {
                 self.set_course_material_sharing(course_id, sharing)?;

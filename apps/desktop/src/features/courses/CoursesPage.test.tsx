@@ -152,7 +152,9 @@ describe("CoursesPage — course list", () => {
     ).toBeInTheDocument();
     await user.click(within(list).getByRole("switch", { name: "Show hidden courses (1)" }));
     expect(
-      within(list).getByText("No current courses. Finished ones are under Past courses."),
+      within(list).getByText(
+        "No current courses. Those that look finished, or whose folder can't be found right now, are under Past courses.",
+      ),
     ).toBeInTheDocument();
     await user.click(within(list).getByRole("button", { name: "Past courses (1)" }));
     expect(card(list, "DEMO099")).toBeInTheDocument();

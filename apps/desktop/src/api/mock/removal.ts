@@ -294,6 +294,7 @@ export function createLifecycleMock(deps: {
           return {
             restored: false,
             course_id: null,
+            warnings: [],
             failure: restricted(record.code) ? "access_restricted" : "not_listed",
             files_kept: filesKept,
           };
@@ -312,6 +313,7 @@ export function createLifecycleMock(deps: {
         return {
           restored: true,
           course_id: course.course.id,
+          warnings: [],
           failure: null,
           files_kept: filesKept,
         };

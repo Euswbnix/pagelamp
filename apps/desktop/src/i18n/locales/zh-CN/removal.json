@@ -128,6 +128,8 @@
       "other": "无法恢复 {{course}}。"
     },
     "filesKept": "还留在这门课文件夹里的文件，已保留在数据文件夹里，所在文件夹的名称以“(kept)”结尾。",
+    "syncWarnings_one": "为此进行的同步有 {{count}} 条提示，详情请查看“数据来源与同步”。",
+    "syncWarnings_other": "为此进行的同步有 {{count}} 条提示，详情请查看“数据来源与同步”。",
     "deleted": "已删除 {{course}} 的数据",
     "deletedFilesPending": "已删除 {{course}} 的数据，但它的文件没能移到废纸篓。",
     "notDeletedYet": "{{course}} 的数据还没有删除：要保留的文件没能移到单独的文件夹。请关闭正在打开的文件，然后再试。",

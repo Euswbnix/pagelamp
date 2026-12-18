@@ -34,6 +34,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { isWindows } from "@/lib/appearance";
 import { focusPageHeading, useReturnFocus } from "@/lib/focus";
 import { formatList } from "@/lib/format";
+import { folderNotFound } from "@/lib/phase";
 import { useApiErrorText } from "@/lib/useApiErrorText";
 import { cn } from "@/lib/utils";
 import { useSyncStore } from "@/stores/sync";
@@ -425,8 +426,13 @@ function CandidateRow({
 /** The lifecycle's evidence as one line: "The session ended … · Nothing new since …". */
 function EvidenceLine({ entry }: { entry: CourseLifecycleEntry }) {
   const { t, i18n } = useTranslation("calendar");
-  const lines = entry.lifecycle.evidence_items.map((item) => evidenceText(item, t, i18n.language));
-  return <>{[t(`status.state.${entry.lifecycle.state}`), ...lines].join(" · ")}</>;
+  const { state, evidence_items: evidence } = entry.lifecycle;
+  const missing = folderNotFound(entry.lifecycle);
+  const lines = evidence
+    .filter((item) => !missing || item.code !== "folder_not_found")
+    .map((item) => evidenceText(item, t, i18n.language));
+  const label = missing ? t("phase.folderNotFound") : t(`status.state.${state}`);
+  return <>{[label, ...lines].join(" · ")}</>;
 }
 
 /**

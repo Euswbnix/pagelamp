@@ -38,7 +38,7 @@
 "ai.blocked.backend_disabled_in_this_build" = "这个版本的 PageLamp 不提供这个服务。";
 "ai.blocked.budget_reached" = "这次运行会超出本月预算。";
 "ai.blocked.coding_plan_key" = "这个密钥属于编程订阅，PageLamp 不能使用。";
-"ai.blocked.course_ai_turned_off" = "你已经为这门课的资料关闭了 AI。";
+"ai.blocked.course_ai_turned_off" = "这门课的资料已关闭 AI 访问。";
 "ai.blocked.course_hidden" = "这门课已被隐藏。";
 "ai.blocked.course_policy_prohibited" = "这门课的规则是“禁止使用 AI”，所以 PageLamp 不会发送它的任何内容。";
 "ai.blocked.disclosure_not_acknowledged" = "先查看这个服务会收到哪些内容，然后启用它。";
@@ -360,6 +360,7 @@
 "calendar.evidence.exams_over" = "按你设置的日期，这门课已于 %1$@ 结束";
 "calendar.evidence.folder_dates" = "采用课程文件夹设置的日期：%1$@ 到 %2$@";
 "calendar.evidence.folder_dates_no_end" = "采用课程文件夹设置的开始日期：%1$@";
+"calendar.evidence.folder_not_found" = "现在找不到这门课的文件夹";
 "calendar.evidence.in_break" = "%1$@：%2$@ – %3$@";
 "calendar.evidence.institution_calendar" = "采用学校校历中 %1$@ 学期的日期：%2$@ 到 %3$@";
 "calendar.evidence.institution_calendar_missing" = "此版本的校历里没有 %1$@ 学期的日期：只用学期月份来界定课程范围";
@@ -456,9 +457,9 @@
 "calendar.form2.secondLegend" = "第二部分";
 "calendar.form2.secondPart" = "这门课还有第二部分（全年课程）";
 "calendar.groups.current" = "进行中";
-"calendar.groups.noCurrent" = "没有进行中的课程。已结束的课程在“往期课程”里。";
+"calendar.groups.noCurrent" = "没有进行中的课程。看起来已经结束的，以及现在找不到文件夹的课程，都在“往期课程”里。";
 "calendar.groups.past" = "往期课程（%1$@）";
-"calendar.groups.pastHint" = "日期已经过去的课程。它们的截止日期仍会列出；点“我还在上这门课”可以移回来。";
+"calendar.groups.pastHint" = "看起来已经结束的课程，以及现在找不到文件夹的课程。它们的截止日期仍会列出；点“我还在上这门课”可以移回来。";
 "calendar.groups.upcoming" = "即将开课";
 "calendar.keep.button" = "我还在上这门课";
 "calendar.keep.change" = "修改日期";
@@ -480,6 +481,7 @@
 "calendar.origin.scan" = "PageLamp 从教学大纲中找到，已由你确认";
 "calendar.origin.user" = "由你设置";
 "calendar.pastBadge.ended" = "这门课看起来已经结束。";
+"calendar.pastBadge.folder_not_found" = "现在找不到这门课的文件夹。";
 "calendar.pastBadge.inactive" = "这门课很久没有动静了。";
 "calendar.phase.break" = "%1$@";
 "calendar.phase.breakAfter" = "%1$@（第 %2$@ 周之后）";
@@ -487,6 +489,7 @@
 "calendar.phase.ended" = "已结课";
 "calendar.phase.exams" = "考试期";
 "calendar.phase.examsAfter" = "考试期（第 %1$@ 周之后）";
+"calendar.phase.folderNotFound" = "找不到文件夹";
 "calendar.phase.notStarted" = "尚未开课";
 "calendar.phase.startsOn" = "%1$@ 开课";
 "calendar.phase.teaching" = "第 %1$@ 周";
@@ -513,6 +516,7 @@
 "calendar.status.hint.current" = "正在上课。";
 "calendar.status.hint.ended" = "这门课看起来已经结束，已归入“往期课程”；它的截止日期仍会列出。";
 "calendar.status.hint.finishing" = "课已经上完，但还有考试或其他安排。";
+"calendar.status.hint.folder_not_found" = "课程文件夹里现在找不到这门课的文件夹，所以这里没有它的资料。你为它做的设置都还保留着。";
 "calendar.status.hint.inactive" = "这门课很久没有动静，也没有日期。它会列在“往期课程”里。";
 "calendar.status.hint.unknown" = "暂时判断不出这门课是否在进行。";
 "calendar.status.hint.upcoming" = "还没开始上课。";
@@ -640,7 +644,7 @@
 "common.nav.settings" = "设置";
 "common.nav.sources" = "数据来源与同步";
 "common.pastCourse.badge" = "往期课程";
-"common.pastCourse.hint" = "Canvas 已不再把这门课列为进行中，它的数据会继续保留。";
+"common.pastCourse.hint" = "Canvas 已不再把这门课列为进行中，或者现在找不到它的文件夹。你为它做的设置会继续保留。";
 "common.policy.allowed_with_citation" = "注明后可用";
 "common.policy.description.allowed_with_citation" = "计分作业可以使用 AI，但需要注明或声明。";
 "common.policy.description.learning_aid" = "可以用 AI 帮你理解课程内容，但不能用它完成计分作业。";
@@ -785,6 +789,7 @@
 "course.aiAccess.note.withheld_by_policy" = "你把这门课标记为“禁止使用 AI”，所以它的资料不会共享给 AI 应用。如需共享，请修改上面的 AI 使用规定。";
 "course.aiAccess.nowOff" = "AI 应用将不再读取这门课的资料";
 "course.aiAccess.nowOn" = "已允许 AI 应用读取这门课的资料";
+"course.aiAccess.offFor" = "这一项是 PageLamp 关闭的：当时这门课的文件夹里有 %1$@ 的文件，而 AI 应用不能读取那些资料。你可以重新打开。";
 "course.aiAccess.title" = "课程资料";
 "course.backToCourses" = "全部课程";
 "course.deadlines.empty.action" = "打开“数据来源与同步”";
@@ -906,6 +911,7 @@
 "course.week.note.current_week_unknown" = "暂时无法确定这门课现在是第几周，下面列出的是最近 14 天的资料。";
 "course.week.note.exam_period" = "课已经上完了，所以没有教学周。下面是最近 14 天的资料。";
 "course.week.note.no_current_week.ended" = "这门课已经结束，所以没有“本周”。";
+"course.week.note.no_current_week.folder_not_found" = "现在找不到这门课的文件夹，所以这里没有它的资料。";
 "course.week.note.no_current_week.inactive" = "这门课已经很久没有动静，所以没有“本周”。";
 "course.week.note.no_current_week.pick_week" = "可以在上面选一周查看它的资料。";
 "course.week.note.no_current_week.upcoming" = "这门课还没开始，所以没有“本周”。";
@@ -1604,6 +1610,7 @@
 "sources.progress.course.notReadLabel" = "%2$@ 有 %1$@ 项没有读取";
 "sources.progress.dismiss" = "隐藏";
 "sources.progress.dismissLabel" = "隐藏同步结果";
+"sources.progress.earlier" = "之前同步时的提示";
 "sources.progress.expiredHint" = "访问权限已过期。更换访问令牌或日历订阅地址后，才能继续同步这个来源。";
 "sources.progress.fixOnSources" = "去“数据来源与同步”处理";
 "sources.progress.ok" = "已完成";

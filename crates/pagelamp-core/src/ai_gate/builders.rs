@@ -302,7 +302,7 @@ fn course_structure(
         course.id,
         match state {
             AiMaterialsState::Readable => "yes",
-            AiMaterialsState::TurnedOff => "no (turned off by the student)",
+            AiMaterialsState::TurnedOff => "no (turned off in PageLamp)",
             AiMaterialsState::WithheldByPolicy => "no (the course does not allow AI use)",
         }
     );

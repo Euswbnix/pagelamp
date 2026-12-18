@@ -198,13 +198,13 @@ enum SourcesCommand {
 
 #[derive(Subcommand)]
 enum CourseCommand {
-    /// Record the course's generative-AI policy.
+    /// Record the course's generative-AI policy. Without --note it keeps the note it has.
     Policy {
         /// The course's code, name or id.
         course: String,
         /// What the syllabus allows (learning_aid / allowed_with_citation also work).
         policy: PolicyArg,
-        /// Where the policy comes from, e.g. "syllabus §4".
+        /// Where the policy comes from, e.g. "syllabus §4" (--note "" clears it).
         #[arg(long)]
         note: Option<String>,
     },
@@ -287,7 +287,7 @@ enum CourseCommand {
         clear: bool,
     },
     /// Override the term dates: first and last day of classes (or --clear to use the synced
-    /// ones).
+    /// ones). Setting one of the two keeps the other as you set it before.
     #[command(group = clap::ArgGroup::new("dates").required(true).multiple(true).args(["start", "end", "clear"]))]
     Term {
         /// The course's code, name or id.
@@ -743,15 +743,46 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     course,
                     policy,
                     note,
-                } => app.set_course_policy(&course, policy.into(), note.as_deref())?,
+                } => {
+                    let note = match note {
+                        Some(note) => Some(note),
+                        None => app.course_overview(&course)?.course.ai_policy_note,
+                    };
+                    app.set_course_policy(&course, policy.into(), note.as_deref())?
+                }
                 // clap requires --start/--end or --clear (the "dates" group); --clear is
                 // the same as setting neither date.
                 CourseCommand::Term {
                     course,
                     start,
                     end,
-                    clear: _,
-                } => app.set_course_term(&course, start, end)?,
+                    clear,
+                } => {
+                    if clear {
+                        app.set_course_term(&course, None, None)?;
+                    } else {
+                        let before = app.course_timeline(&course)?.term;
+                        let (first, last) =
+                            (start.or(before.student_start), end.or(before.student_end));
+                        app.set_course_term(&course, first, last)?;
+                        if !json {
+                            println!("{}", text::term_dates(first, last));
+                        }
+                        // Saving confirms both, also a date of 0.1 the student never checked.
+                        if !before.student_dates_confirmed {
+                            if start.is_none()
+                                && let Some(kept) = first
+                            {
+                                eprintln!("{}", text::unchecked_date_kept("--start", kept));
+                            }
+                            if end.is_none()
+                                && let Some(kept) = last
+                            {
+                                eprintln!("{}", text::unchecked_date_kept("--end", kept));
+                            }
+                        }
+                    }
+                }
                 CourseCommand::Hide { course } => app.set_course_hidden(&course, true)?,
                 CourseCommand::Show { course } => app.set_course_hidden(&course, false)?,
                 CourseCommand::AiAccess { course, access } => {

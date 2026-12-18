@@ -696,6 +696,7 @@ export type EvidenceCode =
   | "lms_concluded"
   | "lms_completed"
   | "no_longer_listed"
+  | "folder_not_found"
   | "exams_over"
   | "course_end_passed"
   | "dates_ended"
@@ -1818,6 +1819,10 @@ export interface SegmentInput {
  */
 export interface CourseOverview {
   /**
+   * Why a folder sync turned AI access off (`CourseSummary`).
+   */
+  ai_access_off_for?: string[];
+  /**
    * Whether an AI app may read a course's material TEXT over MCP (docs/ARCHITECTURE.md §3
    * rule 8). Computed from `Course.ai_policy` and `Course.ai_access`, never stored.
    * Structure (titles, kinds, dates, weeks, URLs, counts), deadlines and study plans are
@@ -1884,8 +1889,9 @@ export interface Course {
   ai_policy_note?: string | null;
   code?: string | null;
   /**
-   * False when the LMS no longer lists the course as active (e.g. the term ended). Such
-   * courses are kept with all their data; only the student removes them.
+   * False when the LMS no longer lists the course as active (e.g. the term ended), or a
+   * course's folder isn't there. Such a course is kept, with all its data (a folder course:
+   * with all its settings, if it has any); only the student removes it.
    */
   enrollment_active: boolean;
   external_id: string;
@@ -2256,6 +2262,12 @@ export interface Deadline {
  * via the `definition` "CourseSummary".
  */
 export interface CourseSummary {
+  /**
+   * Why AI access is off, if a folder sync turned it off and not the student: the names of the
+   * courses the AI app may not read whose files were in this course's folder. Only for views
+   * that show hidden courses too (the student's own): the AI app never gets these names.
+   */
+  ai_access_off_for?: string[];
   /**
    * Whether an AI app may read a course's material TEXT over MCP (docs/ARCHITECTURE.md §3
    * rule 8). Computed from `Course.ai_policy` and `Course.ai_access`, never stored.
@@ -3031,6 +3043,11 @@ export interface RestoreOutcome {
    */
   files_kept: boolean;
   restored: boolean;
+  /**
+   * What the sync that was to bring the course back said, like `SourceSyncResult::warnings`:
+   * no later sync says it again. (For a folder it is about every course in it.)
+   */
+  warnings: string[];
 }
 /**
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema

@@ -212,6 +212,7 @@
     "expiredHint": "访问权限已过期。更换访问令牌或日历订阅地址后，才能继续同步这个来源。",
     "fixOnSources": "去“数据来源与同步”处理",
     "stopped": "已中止",
+    "earlier": "之前同步时的提示",
     "stage": {
       "checking_access": "正在检查访问权限",
       "listing_courses": "正在列出课程",

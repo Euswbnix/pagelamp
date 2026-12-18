@@ -21,6 +21,7 @@ walkdir = "2.5"
 mime_guess = "2.0"
 icalendar = { version = "0.17", features = ["parser", "chrono-tz"] }
 toml = "0.9"
+unicode-normalization = "0.1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 tokio.workspace = true
 

@@ -32,6 +32,7 @@ import { useApiErrorText } from "@/lib/useApiErrorText";
 import { Notice } from "../../courses/parts/Notice";
 import { SettingsSection } from "../../settings/SettingsSection";
 import { useFilesKeptNote, useRestoreFailureText } from "./restoreText";
+import { useRestoreWarnings } from "./restoreWarnings";
 
 /**
  * Settings → "Removed courses" (calendar design §8.5): each removed course with Undo and
@@ -104,6 +105,7 @@ function RemovedRow({
   const errorText = useApiErrorText();
   const restoreFailure = useRestoreFailureText();
   const filesKeptNote = useFilesKeptNote();
+  const sayWarnings = useRestoreWarnings();
   const restore = useRestoreCourse();
   const purge = usePurgeRemovedCourses();
   const forget = useForgetRemovedCourse();
@@ -121,6 +123,7 @@ function RemovedRow({
       const note = filesKeptNote(outcome.files_kept);
       if (outcome.restored) toast.success(t("removed.restored", { course: name }), note);
       else toast.error(restoreFailure(course, outcome), note);
+      sayWarnings(course, outcome);
     } catch (error) {
       toast.error(errorText(error));
     }

@@ -43,10 +43,14 @@ use crate::model::*;
 use crate::{Error, Result};
 
 mod ai;
+mod closed_text;
+mod folder_courses;
 mod migrate_v4;
 mod tombstones;
 
 pub use ai::USAGE_KEEP_DAYS;
+pub use closed_text::{CLOSED_TEXT_KEY, ClosedText, ClosedTextRecord};
+pub use folder_courses::{FileRecord, REMEMBERED_FILES_KEY};
 pub use migrate_v4::COURSE_DATES_CONFIRMED;
 
 pub const SCHEMA_VERSION: i64 = 4;
@@ -787,8 +791,16 @@ impl Store {
     // ----- courses -----------------------------------------------------------------------
 
     /// Insert or update synced fields only; never touches ai_policy, ai_policy_note, ai_access,
-    /// user_term_*, hidden. Sets updated_at = now.
+    /// user_term_*, hidden. Sets updated_at = now. (A removed course that is being synced back
+    /// is closed again at once if it was: `close_restoring_course`.)
     pub fn upsert_course(&self, course: &CourseUpsert) -> Result<()> {
+        self.atomic(|| {
+            self.upsert_course_row(course)?;
+            self.close_restoring_course(&course.id)
+        })
+    }
+
+    fn upsert_course_row(&self, course: &CourseUpsert) -> Result<()> {
         let lms = &course.lms;
         self.conn.execute(
             "INSERT INTO courses (id, source_id, external_id, code, name, term_start, term_end,
@@ -999,9 +1011,10 @@ impl Store {
         Err(course_not_found(query, &courses))
     }
 
-    /// Record which courses of `source_id` the LMS still lists as active: those in `active`
-    /// get `enrollment_active = 1`, the others 0. Nothing is deleted — a course that ended is
-    /// exactly what a student needs during exams (v0.2 can offer "Remove old courses").
+    /// Record which courses of `source_id` the LMS still lists as active (for a folder source:
+    /// whose folder is there): those in `active` get `enrollment_active = 1`, the others 0.
+    /// Nothing is deleted — a course that ended is exactly what a student needs during exams
+    /// (v0.2 can offer "Remove old courses").
     pub fn mark_enrollment_active(&self, source_id: &str, active: &[String]) -> Result<()> {
         let active = serde_json::to_string(active)?;
         self.conn.execute(
@@ -1013,6 +1026,7 @@ impl Store {
         Ok(())
     }
     /// Delete courses of `source_id` whose id is not in `keep` (course dropped/ended), with
+    /// everything the student set for them (check `has_student_settings` first) and
     /// their entries in the dates records (`term::forget_dates_records`). Returns the number of
     /// deleted courses (their modules/materials/chunks cascade).
     pub fn prune_courses(&self, source_id: &str, keep: &[String]) -> Result<usize> {
@@ -1069,16 +1083,27 @@ impl Store {
         expect_changed(changed, "course", course_id)
     }
 
-    /// Errors: `NotFound` if there is no such course.
     /// The student's per-course "AI may read this course's materials" switch. Keeps its value
-    /// while a `prohibited` policy withholds the text (see `Course::ai_materials`).
+    /// while a `prohibited` policy withholds the text (see `Course::ai_materials`). If a folder
+    /// sync had turned it off (`ClosedText::closed_for`), it is the student's again. Turned on,
+    /// the course is open with everything in it, and the courses it had been turned off for don't
+    /// close it again.
+    /// Errors: `NotFound` if there is no such course.
     pub fn set_course_ai_access(&self, course_id: &str, allowed: bool) -> Result<()> {
-        let changed = self.conn.execute(
-            "UPDATE courses SET ai_access = ?2 WHERE id = ?1",
-            params![course_id, allowed],
-        )?;
-        expect_changed(changed, "course", course_id)
+        self.atomic(|| {
+            self.write_ai_access(course_id, allowed)?;
+            self.change_closed_text(course_id, |text| {
+                let closers = std::mem::take(&mut text.closed_for);
+                if allowed {
+                    text.allowed.extend(closers.into_keys());
+                    text.copies.clear();
+                    text.files.clear();
+                }
+            })
+        })
     }
+
+    /// Errors: `NotFound` if there is no such course.
     pub fn set_course_hidden(&self, course_id: &str, hidden: bool) -> Result<()> {
         let changed = self.conn.execute(
             "UPDATE courses SET hidden = ?2 WHERE id = ?1",
