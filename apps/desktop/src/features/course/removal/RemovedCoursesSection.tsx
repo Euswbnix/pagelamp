@@ -25,6 +25,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { isWindows } from "@/lib/appearance";
 import { useReturnFocus } from "@/lib/focus";
 import { formatDate } from "@/lib/format";
 import { useApiErrorText } from "@/lib/useApiErrorText";
@@ -107,6 +108,7 @@ function RemovedRow({
   const purge = usePurgeRemovedCourses();
   const forget = useForgetRemovedCourse();
   const name = course.code ?? course.name;
+  const toTrash = course.source_kind === "canvas" && !course.keep_files;
   const busy = restore.isPending || purge.isPending || forget.isPending;
   // Several rows have the same buttons: each one's accessible name says which course.
   const spoken = sameCode && course.code ? `${course.code} ${course.name}` : name;
@@ -227,10 +229,9 @@ function RemovedRow({
               onGone={onDone}
               title={t("removed.confirmDeleteNowTitle", { course: name })}
               body={t(
-                course.source_kind === "canvas" && !course.keep_files
-                  ? "removed.confirmDeleteNowBodyCanvas"
-                  : "removed.confirmDeleteNowBody",
+                toTrash ? "removed.confirmDeleteNowBodyCanvas" : "removed.confirmDeleteNowBody",
               )}
+              note={isWindows() && toTrash ? t("dialog.windowsTrash") : undefined}
               busy={busy}
               onConfirm={() =>
                 purgeIt(
@@ -356,6 +357,7 @@ function ConfirmButton({
   accessibleLabel,
   title,
   body,
+  note,
   busy,
   onConfirm,
   onGone,
@@ -365,6 +367,8 @@ function ConfirmButton({
   accessibleLabel: string;
   title: string;
   body: string;
+  /** A second paragraph. */
+  note?: string;
   busy: boolean;
   onConfirm: () => Promise<void>;
   /** Where focus goes when the action took this button away before its dialog closed. */
@@ -391,7 +395,12 @@ function ConfirmButton({
         <AlertDialogContent {...returnFocus}>
           <AlertDialogHeader>
             <AlertDialogTitle>{title}</AlertDialogTitle>
-            <AlertDialogDescription>{body}</AlertDialogDescription>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2">
+                <p>{body}</p>
+                {note ? <p>{note}</p> : null}
+              </div>
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t("actions.cancel")}</AlertDialogCancel>

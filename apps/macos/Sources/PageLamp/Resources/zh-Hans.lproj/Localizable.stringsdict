@@ -574,7 +574,7 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>other</key>
-			<string>课程的截止日期仍会列出。从 PageLamp 中移除后就不再同步，也能腾出空间。</string>
+			<string>从 PageLamp 中移除后就不再同步，也能腾出空间。</string>
 		</dict>
 	</dict>
 	<key>removal.banner.title</key>
@@ -602,7 +602,7 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>other</key>
-			<string>这份备份是 %1$ld 天前更新时做的；如果更新出了问题，要靠它恢复。</string>
+			<string>这份备份是 %1$ld 天前更新时做的，是更新前 PageLamp 整个数据库的副本；如果这些课程当时已在 PageLamp 里，也包含在内。如果更新出了问题，要靠它恢复。</string>
 		</dict>
 	</dict>
 	<key>removal.dialog.confirm</key>
@@ -659,6 +659,20 @@
 			<string>ld</string>
 			<key>other</key>
 			<string>下载文件夹里的 %1$ld 个文件（%2$@），包括你自己放进去的</string>
+		</dict>
+	</dict>
+	<key>removal.dialog.filesAtLeast</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>other</key>
+			<string>下载文件夹里的至少 %1$ld 个文件（%2$@），包括你自己放进去的。%3$@ 里有些内容无法读取。</string>
 		</dict>
 	</dict>
 	<key>removal.dialog.generated</key>
@@ -742,7 +756,7 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>other</key>
-			<string>已删除 %2$ld 门课程。要恢复需要重新同步。</string>
+			<string>已删除 %2$ld 门课程。要恢复需要重新同步，前提是来源里还有这些课程。</string>
 		</dict>
 	</dict>
 	<key>removal.toast.removed</key>
@@ -827,6 +841,20 @@
 			<string>ld</string>
 			<key>other</key>
 			<string>%1$ld 条提示</string>
+		</dict>
+	</dict>
+	<key>sources.remove.foldersAtLeast</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>other</key>
+			<string>它的课程的下载文件夹会移到废纸篓，里面的至少 %1$ld 个文件（%2$@）都会一起移走，包括你自己放进去的。</string>
 		</dict>
 	</dict>
 	<key>sources.remove.foldersCounted</key>

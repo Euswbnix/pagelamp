@@ -103,6 +103,11 @@ export function createLifecycleMock(deps: {
     };
   }
 
+  /** A sync can't bring it back: Canvas restricts access to it, or doesn't list it any more. */
+  const cannotSync = (c: MockCourse) =>
+    sourceKind(c.course.source_id) === "canvas" &&
+    (restricted(c.course.code) || !c.course.enrollment_active);
+
   function previewItem(c: MockCourse): RemovalPreviewItem {
     const kind = sourceKind(c.course.source_id);
     // The facade counts every file in the course's folder of downloads, also the student's own.
@@ -118,6 +123,7 @@ export function createLifecycleMock(deps: {
       materials: c.materials.length,
       downloaded_files: downloaded.length,
       downloaded_bytes: downloaded.length * DOWNLOAD_BYTES,
+      uncounted_folders: [],
       shared_folders: [],
       deadlines: c.deadlines.length,
       generated_items: 0,
@@ -127,12 +133,13 @@ export function createLifecycleMock(deps: {
         c.course.term_source === "user" ||
         !!c.keptCurrentUntil,
       own_folder_untouched: kind === "folder",
-      cannot_sync_again: restricted(c.course.code),
+      cannot_sync_again: cannotSync(c),
       lost_after_purge:
         kind === "canvas"
           ? [
               "old_announcements",
               "locked_files",
+              ...(cannotSync(c) ? (["whole_course"] as const) : []),
               ...(downloaded.length > 0 ? (["redownload_counts_as_viewing"] as const) : []),
             ]
           : [],
@@ -282,13 +289,12 @@ export function createLifecycleMock(deps: {
         record.files_pending = false;
         // A purged course, or a restore that didn't finish, comes back by syncing its source.
         const synced = record.state !== "pending";
-        if (synced && restricted(record.code)) {
-          // Canvas restricts access to this one: a sync can't bring it back.
+        if (synced && cannotSync(entry.course)) {
           record.state = "purged";
           return {
             restored: false,
             course_id: null,
-            failure: "access_restricted",
+            failure: restricted(record.code) ? "access_restricted" : "not_listed",
             files_kept: filesKept,
           };
         }
@@ -358,6 +364,7 @@ export function createLifecycleMock(deps: {
           not_set_aside: [],
           failed: [],
           deleted_permanently: deletedPermanently,
+          moved_to_trash: [],
           backup_deleted: backupDeleted,
           backup_failed: false,
         };
@@ -383,5 +390,23 @@ export function createLifecycleMock(deps: {
       }),
   };
 
-  return { api, lifecycleOf, removedCount: () => removed.length };
+  return {
+    api,
+    lifecycleOf,
+    removedCount: () => removed.length,
+    /** A source's removed courses whose files are still in its folders of downloads. */
+    removedWithFiles: (sourceId: string) =>
+      removed
+        .filter(
+          ({ record }) =>
+            record.source_id === sourceId &&
+            (record.files_pending || (record.state === "pending" && !record.keep_files)),
+        )
+        .map((r) => r.course),
+    /** The source is gone, and its removed courses with it. */
+    forgetSource: (sourceId: string) => {
+      const others = removed.filter((r) => r.record.source_id !== sourceId);
+      removed.splice(0, removed.length, ...others);
+    },
+  };
 }

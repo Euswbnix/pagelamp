@@ -335,6 +335,70 @@ describe("SourcesPage", () => {
     expect(within(dialog).getByText(/Nothing in Canvas changes/)).toBeInTheDocument();
   });
 
+  it("says when not every file could be counted", async () => {
+    const folders = { uncounted_folders: ["STA256-205", "PHS150-150"] };
+    const { dialog, api, queryClient } = await askRemoveCanvas({ ...FILES, ...folders });
+    expect(
+      await within(dialog).findByText(
+        "The download folders of its courses go to the Trash with everything in them: at least 3 files (4.5 MB), including any you put there yourself.",
+      ),
+    ).toBeInTheDocument();
+    const more =
+      "Not everything in STA256-205 and PHS150-150 could be read, so there may be more files.";
+    expect(within(dialog).getByText(more)).toBeInTheDocument();
+    vi.spyOn(api, "sourceRemovalPreview").mockResolvedValue({
+      downloaded_files: 0,
+      downloaded_bytes: 0,
+      shared_folders: [],
+      linked_folders: [],
+      ...folders,
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: ["source-removal-preview"] }));
+    expect(
+      await within(dialog).findByText(
+        "The download folders of its courses go to the Trash with everything in them, including any files you put there yourself.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText(more)).toBeInTheDocument();
+  });
+
+  it("counts the files again when the student comes back to the window", async () => {
+    const { dialog, asked } = await askRemoveCanvas(FILES);
+    expect(await within(dialog).findByText(/ 3 files \(4\.5 MB\)/)).toBeInTheDocument();
+    asked.mockResolvedValue({
+      downloaded_files: 4,
+      downloaded_bytes: 4_500_000,
+      uncounted_folders: [],
+      shared_folders: [],
+      linked_folders: [],
+    });
+    // (The mock's window is the browser's.)
+    act(() => void window.dispatchEvent(new Event("focus")));
+    expect(await within(dialog).findByText(/ 4 files \(4\.5 MB\)/)).toBeInTheDocument();
+  });
+
+  it("says on Windows what to answer when it asks about a folder that goes to the Trash", async () => {
+    document.documentElement.dataset.platform = "windows";
+    try {
+      const { dialog, queryClient, asked } = await askRemoveCanvas(FILES);
+      const note = /^If Windows asks whether to delete a folder permanently, answer No: /;
+      expect(within(dialog).getByText(note)).toBeInTheDocument();
+      expect(await within(dialog).findByText(/ 3 files /)).toBeInTheDocument();
+      expect(within(dialog).getByText(note)).toBeInTheDocument();
+      asked.mockResolvedValue({
+        downloaded_files: 0,
+        downloaded_bytes: 0,
+        uncounted_folders: [],
+        shared_folders: ["STA256-205"],
+        linked_folders: [],
+      });
+      await act(() => queryClient.invalidateQueries({ queryKey: ["source-removal-preview"] }));
+      await waitFor(() => expect(within(dialog).queryByText(note)).toBeNull());
+    } finally {
+      delete document.documentElement.dataset.platform;
+    }
+  });
+
   it("names the folders that stay: another source's, and links", async () => {
     const { dialog } = await askRemoveCanvas({
       downloaded_files: 0,

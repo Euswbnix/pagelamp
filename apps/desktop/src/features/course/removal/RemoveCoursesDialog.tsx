@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
+import { isWindows } from "@/lib/appearance";
 import { focusPageHeading, useReturnFocus } from "@/lib/focus";
 import { formatList } from "@/lib/format";
 import { useApiErrorText } from "@/lib/useApiErrorText";
@@ -43,8 +44,9 @@ import { useFilesKeptNote, useRestoreFailureText } from "./restoreText";
 /** What a later sync can't bring back (a course Canvas restricts has its own line, by name). */
 const LOST_ORDER: LostAfterPurge[] = ["old_announcements", "locked_files"];
 
+/** Also when the files couldn't be counted: there can be some. */
 const hasDownloads = (preview: RemovalPreview) =>
-  preview.items.some((item) => item.downloaded_files > 0);
+  preview.items.some((item) => item.downloaded_files > 0 || item.uncounted_folders.length > 0);
 
 /**
  * Remove courses from PageLamp (calendar design §8.7). "review" is the checklist opened from the
@@ -234,7 +236,9 @@ export function RemoveCoursesDialog({
     const errors = new Set<string>();
     for (const { removedId, outcome, error } of results) {
       const course = removed.find((r) => r.removed_id === removedId);
-      if (!outcome) errors.add(errorText(error));
+      // An automatic sync may have waited for this dialog to close.
+      if (!outcome)
+        errors.add(toApiError(error).kind === "busy" ? t("toast.undoBusy") : errorText(error));
       else if (course && !outcome.restored)
         toast.error(restoreFailure(course, outcome), filesKeptNote(outcome.files_kept));
     }
@@ -455,16 +459,20 @@ function PreviewDetails({
   const deadlines = sum((i) => i.deadlines);
   const generated = sum((i) => i.generated_items);
   const custom = preview.items.filter((i) => i.custom_settings).length;
+  const uncounted = [...new Set(preview.items.flatMap((i) => i.uncounted_folders))];
+  const size = formatBytes(
+    sum((i) => i.downloaded_bytes),
+    i18n.language,
+  );
+  const folderNames = formatList(uncounted, i18n.language);
   const filesLine =
-    files > 0
-      ? t("dialog.files", {
-          count: files,
-          size: formatBytes(
-            sum((i) => i.downloaded_bytes),
-            i18n.language,
-          ),
-        })
-      : null;
+    uncounted.length === 0
+      ? files > 0
+        ? t("dialog.files", { count: files, size })
+        : null
+      : files > 0
+        ? t("dialog.filesAtLeast", { count: files, size, folders: folderNames })
+        : t("dialog.filesNotCounted", { folders: folderNames });
   const deleted = [
     t("dialog.materials", { count: sum((i) => i.materials) }),
     keepFiles ? null : filesLine,
@@ -489,6 +497,7 @@ function PreviewDetails({
             <li key={line}>{line}</li>
           ))}
         </ul>
+        {isWindows() && filesLine && !keepFiles ? <p>{t("dialog.windowsTrash")}</p> : null}
       </Section>
       <Section title={t("dialog.keptTitle")}>
         <ul className="list-disc space-y-0.5 pl-5">

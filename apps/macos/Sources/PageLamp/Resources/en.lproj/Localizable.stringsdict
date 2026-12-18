@@ -654,9 +654,9 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>one</key>
-			<string>Its deadlines are still listed. Remove it from PageLamp to stop syncing it and free up space.</string>
+			<string>Remove it from PageLamp to stop syncing it and free up space.</string>
 			<key>other</key>
-			<string>Their deadlines are still listed. Remove them from PageLamp to stop syncing them and free up space.</string>
+			<string>Remove them from PageLamp to stop syncing them and free up space.</string>
 		</dict>
 	</dict>
 	<key>removal.banner.title</key>
@@ -686,9 +686,9 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>one</key>
-			<string>It's only %1$ld day old, and it's your way back if an update goes wrong.</string>
+			<string>It's only %1$ld day old: a copy of PageLamp's whole database from before that update, with these courses if they were in PageLamp then. It's your way back if an update goes wrong.</string>
 			<key>other</key>
-			<string>It's only %1$ld days old, and it's your way back if an update goes wrong.</string>
+			<string>It's only %1$ld days old: a copy of PageLamp's whole database from before that update, with these courses if they were in PageLamp then. It's your way back if an update goes wrong.</string>
 		</dict>
 	</dict>
 	<key>removal.dialog.confirm</key>
@@ -753,6 +753,22 @@
 			<string>%1$ld file in the download folder (%2$@), including any you put there yourself</string>
 			<key>other</key>
 			<string>%1$ld files in the download folder (%2$@), including any you put there yourself</string>
+		</dict>
+	</dict>
+	<key>removal.dialog.filesAtLeast</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>At least %1$ld file in the download folder (%2$@), including any you put there yourself. Not everything in %3$@ could be read.</string>
+			<key>other</key>
+			<string>At least %1$ld files in the download folder (%2$@), including any you put there yourself. Not everything in %3$@ could be read.</string>
 		</dict>
 	</dict>
 	<key>removal.dialog.generated</key>
@@ -846,9 +862,9 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>one</key>
-			<string>%1$@ deleted. Restoring means syncing it again.</string>
+			<string>%1$@ deleted. Restoring means syncing it again, if its source still lists it.</string>
 			<key>other</key>
-			<string>%2$ld courses deleted. Restoring means syncing them again.</string>
+			<string>%2$ld courses deleted. Restoring means syncing them again, if their source still lists them.</string>
 		</dict>
 	</dict>
 	<key>removal.toast.removed</key>
@@ -945,6 +961,22 @@
 			<string>%1$ld warning</string>
 			<key>other</key>
 			<string>%1$ld warnings</string>
+		</dict>
+	</dict>
+	<key>sources.remove.foldersAtLeast</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>The download folders of its courses go to the Trash with everything in them: at least %1$ld file (%2$@), including any you put there yourself.</string>
+			<key>other</key>
+			<string>The download folders of its courses go to the Trash with everything in them: at least %1$ld files (%2$@), including any you put there yourself.</string>
 		</dict>
 	</dict>
 	<key>sources.remove.foldersCounted</key>

@@ -395,6 +395,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     if (source.kind !== "canvas") return [];
     return db.courses
       .filter((c) => c.course.source_id === source.id)
+      .concat(courseLifecycle.removedWithFiles(source.id))
       .map((c) => ({
         name: `${c.course.code ?? "course"}-${c.course.id.split("/").pop()}`,
         files: downloadedFiles(c).length,
@@ -881,6 +882,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       return {
         downloaded_files: files,
         downloaded_bytes: files * DOWNLOAD_BYTES,
+        uncounted_folders: [],
         shared_folders: [],
         linked_folders: [],
       };
@@ -891,6 +893,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       const folders = downloadFolders(findSource(sourceId));
       db.sources = db.sources.filter((s) => s.id !== sourceId);
       db.courses = db.courses.filter((c) => c.course.source_id !== sourceId);
+      courseLifecycle.forgetSource(sourceId);
       return {
         folders: folders.map(({ name }) => ({ name, outcome: "in_trash" as const, path: null })),
         secret_left: false,

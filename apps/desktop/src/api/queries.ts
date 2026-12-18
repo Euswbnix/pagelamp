@@ -109,8 +109,8 @@ export function useMcpClientConfigs() {
 
 /**
  * The AI app saves study plans (and the CLI may sync, remove or restore courses) while
- * PageLamp's window is in the background, so refresh what they change when the student comes
- * back to the window.
+ * PageLamp's window is in the background, and the student may have looked into a download folder,
+ * so refresh what that changes when the student comes back to the window.
  * Queries refetch only if something shows them. Mount once, in the app shell.
  */
 export function useRefreshOnWindowFocus() {
@@ -125,6 +125,12 @@ export function useRefreshOnWindowFocus() {
           queryKeys.status(),
           queryKeys.lifecycleSummary(),
           queryKeys.removedCourses(),
+          // Every window of deadlines, every open course with its weeks, and both questions
+          // before a removal, which count the files on disk.
+          [...queryKeys.all, "deadlines"],
+          [...queryKeys.all, "course"],
+          [...queryKeys.all, "removal-preview"],
+          ["source-removal-preview"],
         ]) {
           void client.invalidateQueries({ queryKey });
         }

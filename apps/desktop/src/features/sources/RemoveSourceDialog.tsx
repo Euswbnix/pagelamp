@@ -15,6 +15,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Spinner } from "@/components/ui/spinner";
+import { isWindows } from "@/lib/appearance";
 import { focusPageHeading, useReturnFocus } from "@/lib/focus";
 import { formatList } from "@/lib/format";
 import { useSyncActivity, useSyncStore } from "@/stores/sync";
@@ -228,23 +229,29 @@ function FolderList({ folders }: { folders: SourceFolder[] }) {
  */
 function DownloadFolders({ sourceId, asking }: { sourceId: string; asking: boolean }) {
   const { t, i18n } = useTranslation("sources");
+  const { t: tr } = useTranslation("removal");
   const preview = useSourceRemovalPreview(sourceId, asking).data;
+  const uncounted = preview?.uncounted_folders ?? [];
+  // Nothing goes to the Trash only when that is known.
+  const toTrash = !preview || preview.downloaded_files > 0 || uncounted.length > 0;
   const list = (names: string[]) => ({
     count: names.length,
     folders: formatList(names, i18n.language),
   });
   return (
     <>
-      {!preview ? (
-        <p>{t("remove.folders")}</p>
-      ) : preview.downloaded_files > 0 ? (
+      {preview && preview.downloaded_files > 0 ? (
         <p>
-          {t("remove.foldersCounted", {
+          {t(uncounted.length > 0 ? "remove.foldersAtLeast" : "remove.foldersCounted", {
             count: preview.downloaded_files,
             size: formatBytes(preview.downloaded_bytes, i18n.language),
           })}
         </p>
+      ) : toTrash ? (
+        <p>{t("remove.folders")}</p>
       ) : null}
+      {uncounted.length > 0 ? <p>{t("remove.uncounted", list(uncounted))}</p> : null}
+      {toTrash && isWindows() ? <p>{tr("dialog.windowsTrash")}</p> : null}
       {preview && preview.shared_folders.length > 0 ? (
         <p>{t("remove.shared", list(preview.shared_folders))}</p>
       ) : null}

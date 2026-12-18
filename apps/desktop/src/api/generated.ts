@@ -2821,6 +2821,11 @@ export interface PurgeReport {
    */
   files_pending: string[];
   /**
+   * `removed_id`s whose data was deleted before and whose files, which waited for the Trash, are
+   * there now (also with `permanent_if_no_trash`: the Trash comes first).
+   */
+  moved_to_trash: string[];
+  /**
    * `removed_id`s not purged: the files to keep couldn't be set aside (one may be open).
    * Tried again at each sync, like `failed`.
    */
@@ -2875,7 +2880,7 @@ export interface BackupInfo {
  */
 export interface RemovalPreviewItem {
   /**
-   * The LMS restricts the course by date, so it can't be synced again.
+   * The LMS no longer lists the course, or restricts it by date, so it can't be synced again.
    */
   cannot_sync_again: boolean;
   code?: string | null;
@@ -2913,6 +2918,13 @@ export interface RemovalPreviewItem {
    */
   shared_folders: string[];
   source_kind: SourceKind;
+  /**
+   * Names of those folders in which something couldn't be read, so that there may be more files:
+   * the count says "at least". They go or are kept whole all the same. `files` when the folder of
+   * all downloads can't be read (it may be on a disk that isn't connected): the course can be
+   * removed, and its data is deleted once that folder can be read again.
+   */
+  uncounted_folders: string[];
 }
 /**
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
@@ -3132,6 +3144,10 @@ export interface SourceRemovalPreview {
    * in them that the student keeps for a removed course are copied.
    */
   shared_folders: string[];
+  /**
+   * Names of those folders in which something couldn't be read, so that there may be more files.
+   */
+  uncounted_folders: string[];
 }
 /**
  * Outcome of syncing one source. A failing source is `ok: false` (not an `Err`), so
