@@ -317,6 +317,29 @@ impl Store {
         expect_changed(changed, "removed course", course_id)
     }
 
+    /// While a purged course is synced back (`restoring`), what kept its text from an AI app
+    /// (policy, AI access off, hidden) holds from the moment its row is there. The rest follows
+    /// when the sync is done (`apply_restored_settings`); until then the row has the defaults.
+    pub(super) fn close_restoring_course(&self, course_id: &str) -> Result<()> {
+        let Some(tombstone) = self
+            .tombstone(course_id)?
+            .filter(|t| t.state == TombstoneState::Restoring)
+        else {
+            return Ok(());
+        };
+        let s = &tombstone.settings;
+        if let Some(policy) = s.ai_policy {
+            self.set_course_policy(course_id, policy, s.ai_policy_note.as_deref())?;
+        }
+        if s.ai_access == Some(false) {
+            self.set_course_ai_access(course_id, false)?;
+        }
+        if s.hidden {
+            self.set_course_hidden(course_id, true)?;
+        }
+        Ok(())
+    }
+
     /// A restored course gets the student's settings back: AI policy and note, access, the
     /// materials question, hidden, term dates (confirmed again if they were), "I'm still taking
     /// this", and its calendar in force as it was, with its origin and fingerprint (a record
@@ -328,8 +351,10 @@ impl Store {
             if let Some(policy) = s.ai_policy {
                 self.set_course_policy(course_id, policy, s.ai_policy_note.as_deref())?;
             }
-            if let Some(access) = s.ai_access {
-                self.set_course_ai_access(course_id, access)?;
+            // (Off stays off: the sync that brought the course back may have switched it off,
+            // for text of another course the AI app may not read.)
+            if s.ai_access == Some(false) {
+                self.set_course_ai_access(course_id, false)?;
             }
             if let Some(sharing) = s.material_sharing {
                 self.set_course_material_sharing(course_id, sharing)?;

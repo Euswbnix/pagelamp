@@ -12,7 +12,7 @@ use pagelamp_core::ai::MaterialSharing;
 use pagelamp_core::calendar::legacy_calendar;
 use pagelamp_core::ingest::Extractor;
 use pagelamp_core::model::*;
-use pagelamp_core::removal::RemovalReason;
+use pagelamp_core::removal::{RemovalReason, TombstoneState};
 use pagelamp_core::source::{ProgressFn, SyncProgress, no_progress};
 use pagelamp_core::store::{COPIED_FILES_KEY, REMEMBERED_FILES_KEY, Store};
 use pagelamp_core::term::{CONFIRMED_DATES_KEY, COPIED_DATES_KEY};
@@ -1644,4 +1644,77 @@ fn what_is_remembered_of_files_goes_when_it_is_not_needed() {
     sync(&store, &root);
     assert_eq!(record(REMEMBERED_FILES_KEY), []);
     assert_eq!(record(COPIED_FILES_KEY), []);
+}
+
+/// While a removed course is synced back, an AI app can look at any moment: the course is closed
+/// from its first row on if it was, and no search finds its text before it is there again.
+#[test]
+fn a_course_that_is_being_restored_is_closed_from_the_start() {
+    let open: (&str, Setter) = ("open", |s, c| {
+        s.set_course_policy(c, AiPolicy::LearningAid, None).unwrap()
+    });
+    for (name, set) in CLOSED.into_iter().chain([open]) {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Courses");
+        let db = temp.path().join("pagelamp.db");
+        let store = Store::open(&db).unwrap();
+        add_source(&store);
+        write(&root, "DEMO101 Intro/a.txt", "one gammaword");
+        write(&root, "DEMO101 Intro/b.txt", "two gammaword");
+        sync(&store, &root);
+        let removed = id("DEMO101 Intro");
+        set(&store, &removed);
+        let before = student_values(&store, "DEMO101 Intro");
+        store
+            .remove_course(&removed, RemovalReason::Other, true, false, Utc::now())
+            .unwrap();
+        store.purge_course(&removed, Utc::now(), false).unwrap();
+        store
+            .set_tombstone_state(&removed, TombstoneState::Restoring)
+            .unwrap();
+        let indexed = AtomicBool::new(false);
+        sync_with(&store, &root, &|event| {
+            let reader = Store::open_read_only(&db).unwrap();
+            if let Some(course) = reader.get_course(&removed).unwrap() {
+                let closed = course.hidden || !course.ai_materials().is_readable();
+                assert_eq!(closed, name != "open", "{name}: {event:?}");
+                let read = !reader.course_file_hashes(&removed).unwrap().is_empty();
+                indexed.fetch_or(read, Ordering::Relaxed);
+            }
+            let found = reader.search("gammaword", None, 10).unwrap();
+            assert!(found.is_empty(), "{name}: {event:?}");
+        });
+        assert!(indexed.load(Ordering::Relaxed), "looked at its text");
+        store.apply_restored_settings(&removed, Utc::now()).unwrap();
+        assert_eq!(student_values(&store, "DEMO101 Intro"), before, "{name}");
+        let found = store.search_ai_readable("gammaword", None, 10).unwrap();
+        assert_eq!(found.is_empty(), name != "open", "{name}");
+    }
+}
+
+/// The sync that brings a course back may close it, for text of another one that moved into its
+/// folder meanwhile. Its old settings don't open it again.
+#[test]
+fn a_restored_course_with_closed_text_stays_closed() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO101 Intro/a.txt", "one gammaword");
+    write(root, "DEM212 Methods/b.txt", "two");
+    sync(&store, root);
+    store
+        .set_course_ai_access(&id("DEMO101 Intro"), false)
+        .unwrap();
+    let removed = id("DEM212 Methods");
+    store
+        .remove_course(&removed, RemovalReason::Other, true, false, Utc::now())
+        .unwrap();
+    store.purge_course(&removed, Utc::now(), false).unwrap();
+    move_dir(root, "DEMO101 Intro", "DEM212 Methods/DEMO101 Intro");
+    store
+        .set_tombstone_state(&removed, TombstoneState::Restoring)
+        .unwrap();
+    sync(&store, root);
+    store.apply_restored_settings(&removed, Utc::now()).unwrap();
+    assert!(!readable(&store, "DEM212 Methods"));
+    assert!(!ai_finds(&store, "gammaword"));
 }

@@ -784,8 +784,16 @@ impl Store {
     // ----- courses -----------------------------------------------------------------------
 
     /// Insert or update synced fields only; never touches ai_policy, ai_policy_note, ai_access,
-    /// user_term_*, hidden. Sets updated_at = now.
+    /// user_term_*, hidden. Sets updated_at = now. (A removed course that is being synced back
+    /// is closed again at once if it was: `close_restoring_course`.)
     pub fn upsert_course(&self, course: &CourseUpsert) -> Result<()> {
+        self.atomic(|| {
+            self.upsert_course_row(course)?;
+            self.close_restoring_course(&course.id)
+        })
+    }
+
+    fn upsert_course_row(&self, course: &CourseUpsert) -> Result<()> {
         let lms = &course.lms;
         self.conn.execute(
             "INSERT INTO courses (id, source_id, external_id, code, name, term_start, term_end,
@@ -1780,7 +1788,8 @@ impl Store {
 
     /// Full-text search over chunks. `query` is free text from a user/AI: it must be
     /// sanitised into a safe FTS5 MATCH expression (quote each term, OR them; never pass
-    /// raw user syntax to MATCH). Hidden courses excluded. Ordered by bm25, then limited.
+    /// raw user syntax to MATCH). Hidden and removed courses excluded (like `list_courses`).
+    /// Ordered by bm25, then limited.
     ///
     /// A query without any letters/digits returns no hits (not an error). `limit` is
     /// clamped to 1..=`MAX_SEARCH_LIMIT`.
@@ -1831,6 +1840,7 @@ impl Store {
              JOIN courses c ON c.id = m.course_id
              WHERE chunks_fts MATCH ?1
                AND c.hidden = 0
+               AND c.id NOT IN (SELECT course_id FROM course_tombstones)
                AND (?2 IS NULL OR c.id = ?2)
                AND (?4 = 0 OR (c.ai_access = 1 AND c.ai_policy <> 'prohibited'))
              ORDER BY score, ch.id
