@@ -459,7 +459,7 @@
 "calendar.groups.current" = "Current";
 "calendar.groups.noCurrent" = "No current courses. Those that look finished, or whose folder can't be found right now, are under Past courses.";
 "calendar.groups.past" = "Past courses (%1$@)";
-"calendar.groups.pastHint" = "Courses that look finished, and ones whose folder can't be found right now. Their deadlines are still listed; \"I'm still taking this\" moves one back.";
+"calendar.groups.pastHint" = "Courses that look finished, and ones whose folder can't be found right now. Their deadlines are still listed, unless the course is hidden; \"I'm still taking this\" moves one back.";
 "calendar.groups.upcoming" = "Upcoming";
 "calendar.keep.button" = "I'm still taking this";
 "calendar.keep.change" = "Change date";
@@ -515,6 +515,7 @@
 "calendar.signal.recent_materials" = "recent materials";
 "calendar.status.hint.current" = "Classes are running.";
 "calendar.status.hint.ended" = "This course looks finished. It's listed under Past courses; its deadlines are still listed.";
+"calendar.status.hint.endedHidden" = "This course looks finished. It's listed under Past courses when you show hidden courses.";
 "calendar.status.hint.finishing" = "Classes are over, but exams or other events are still coming up.";
 "calendar.status.hint.folder_not_found" = "This course's folder isn't in your course folder right now, so its materials aren't here. Your settings for it are kept.";
 "calendar.status.hint.inactive" = "Nothing has happened in this course for a long time, and it has no dates. It's listed under Past courses.";

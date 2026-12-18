@@ -459,7 +459,7 @@
 "calendar.groups.current" = "进行中";
 "calendar.groups.noCurrent" = "没有进行中的课程。看起来已经结束的，以及现在找不到文件夹的课程，都在“往期课程”里。";
 "calendar.groups.past" = "往期课程（%1$@）";
-"calendar.groups.pastHint" = "看起来已经结束的课程，以及现在找不到文件夹的课程。它们的截止日期仍会列出；点“我还在上这门课”可以移回来。";
+"calendar.groups.pastHint" = "看起来已经结束的课程，以及现在找不到文件夹的课程。它们的截止日期仍会列出（已隐藏的课程除外）；点“我还在上这门课”可以移回来。";
 "calendar.groups.upcoming" = "即将开课";
 "calendar.keep.button" = "我还在上这门课";
 "calendar.keep.change" = "修改日期";
@@ -515,6 +515,7 @@
 "calendar.signal.recent_materials" = "最近的资料";
 "calendar.status.hint.current" = "正在上课。";
 "calendar.status.hint.ended" = "这门课看起来已经结束，已归入“往期课程”；它的截止日期仍会列出。";
+"calendar.status.hint.endedHidden" = "这门课看起来已经结束。显示已隐藏的课程时，它会列在“往期课程”里。";
 "calendar.status.hint.finishing" = "课已经上完，但还有考试或其他安排。";
 "calendar.status.hint.folder_not_found" = "课程文件夹里现在找不到这门课的文件夹，所以这里没有它的资料。你为它做的设置都还保留着。";
 "calendar.status.hint.inactive" = "这门课很久没有动静，也没有日期。它会列在“往期课程”里。";
