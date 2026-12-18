@@ -376,7 +376,8 @@ impl CourseDir<'_> {
                 let names: Vec<String> = closed_for.iter().map(|n| format!("{n:?}")).collect();
                 return Ok(Some(format!(
                     "{}: AI access is off for this course now, because it holds files of {}, \
-                     which your AI app may not read. You can turn it on in the course's settings",
+                     which your AI app may not read. You can turn it on again on the course's AI \
+                     policy tab",
                     self.folder.dir_name,
                     names.join(", ")
                 )));

@@ -1413,6 +1413,22 @@ fn closed_text_in_archive(root: &Path) -> Store {
     store
 }
 
+/// Such a course is closed for that text alone then too.
+#[test]
+fn a_course_closed_by_a_sync_closes_nothing_else_after_the_other_one_was_deleted() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let store = closed_text_in_archive(root);
+    write(root, "DEM410 New/b.txt", "three");
+    write(root, "DEM411 New/f.txt", "one gammaword");
+    let report = sync(&store, root);
+    assert!(readable(&store, "DEM410 New"), "{:?}", report.warnings);
+    assert!(!readable(&store, "DEM411 New"));
+    // (And the sync says where the switch is.)
+    let parts = ["DEM411 New", "\"Archive\"", "on the course's AI policy tab"];
+    assert_warns(&report, &parts);
+}
+
 /// The student closes the course that alone knows the text, after one of those files left it:
 /// the text stays known, wherever the file turns up, and when this course's data goes too.
 #[test]
@@ -1552,6 +1568,23 @@ fn a_file_edited_in_the_closed_course_didnt_move() {
     let report = sync(&store, root);
     assert!(!readable(&store, "Open"));
     assert_warns(&report, &["Open", "DEMO101 Intro", "AI access"]);
+}
+
+/// Nor did one the student writes on in the course that alone knows it as closed text.
+#[test]
+fn a_file_edited_in_a_course_closed_by_a_sync_didnt_move() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let store = closed_text_in_archive(root);
+    write(root, "Open/f.txt", "one gammaword");
+    sync(&store, root);
+    assert!(readable(&store, "Open"), "a handout of both");
+    let original = "Archive/DEMO101 Intro/f.txt";
+    write(root, original, "one gammaword, my notes");
+    for _ in 0..2 {
+        let report = sync(&store, root);
+        assert!(readable(&store, "Open"), "{:?}", report.warnings);
+    }
 }
 
 /// A copy the open course was allowed to have stays one under its new name.

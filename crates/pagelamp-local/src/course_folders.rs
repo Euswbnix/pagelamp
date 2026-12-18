@@ -159,17 +159,18 @@ pub(crate) struct ClosedCourse {
     folder: Option<CourseFolder>,
     /// What its files contained at any sync since it was closed, or before it went missing.
     files: BTreeSet<String>,
+    /// The student closed it, so a file it only just got is closed text too.
+    by_student: bool,
     /// What is in its folder in this sync (`holds`): the places of each content.
     places: OnceCell<BTreeMap<String, Vec<PathBuf>>>,
 }
 
 impl ClosedCourse {
-    /// Whether a file with this content is, or was, one of its files.
+    /// Whether this content is closed text because of this course: one of its files has it, or
+    /// had it.
     pub fn knows(&self, store: &Store, hash: &str) -> pagelamp_core::Result<bool> {
-        Ok(
-            self.files.contains(hash)
-                || !store.course_files_with(&self.course_id, hash)?.is_empty(),
-        )
+        Ok(self.files.contains(hash)
+            || (self.by_student && !store.course_files_with(&self.course_id, hash)?.is_empty()))
     }
 
     /// Whether a file with this content is in its folder at this moment. The same content in
@@ -407,6 +408,7 @@ pub(crate) fn settle(
                 .clone(),
             folder: folder.cloned(),
             files: files.clone(),
+            by_student: before.is_closed(course),
             places: OnceCell::new(),
             course_id,
         });
@@ -534,7 +536,8 @@ pub(crate) fn settle(
     })
 }
 
-/// Whether a closed course has another file now where it had one with this content.
+/// Whether a course in which this content is closed text has another file now where it had one
+/// with it.
 fn changed_in_place(
     store: &Store,
     source_id: &str,
@@ -543,7 +546,8 @@ fn changed_in_place(
     id_now: &impl Fn(&Course) -> String,
     hash: &str,
 ) -> pagelamp_core::Result<bool> {
-    for course in before.rows.iter().filter(|c| before.is_closed(c)) {
+    let closed_there = |course: &&Course| before.closed_files(course).contains(hash);
+    for course in before.rows.iter().filter(closed_there) {
         let id = id_now(course);
         let Some(folder) = folders.iter().find(|folder| folder.course_id == id) else {
             continue;
