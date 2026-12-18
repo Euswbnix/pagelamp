@@ -5,7 +5,7 @@ import { useToday } from "@/lib/useToday";
 
 /**
  * Where the course is: "Week 4 · medium confidence", "Reading week (after week 7)", "Exams",
- * "Ended", "Inactive", "Starts Jan 11" or "Week unknown" (calendar design §7.13). With the
+ * "Ended", "Folder not found", "Inactive", "Starts Jan 11" or "Week unknown" (calendar design §7.13). With the
  * lifecycle, a course that is over, inactive or not started says so instead of a week.
  */
 export function WeekLabel({
@@ -46,6 +46,8 @@ export function WeekLabel({
       return strong(t("phase.exams"));
     case "ended":
       return muted(t("phase.ended"));
+    case "folderNotFound":
+      return muted(t("phase.folderNotFound"));
     case "inactive":
       return muted(t("status.state.inactive"));
     case "startsOn":

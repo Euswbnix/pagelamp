@@ -51,16 +51,16 @@ export function MaterialSharingSection({ course }: { course: Course }) {
   }
 
   // The latest values for the timer and the unmount flush.
-  const latest = useRef({ save, saved, courseId: course.id, t });
-  latest.current = { save, saved, courseId: course.id, t };
+  const latest = useRef({ save, courseId: course.id, t });
+  latest.current = { save, courseId: course.id, t };
 
   function flush() {
     const next = pending.current;
     pending.current = null;
     if (!next) return;
     clearTimeout(next.timer);
-    const { save, saved, courseId, t } = latest.current;
-    if (next.value === saved) return;
+    const { save, courseId, t } = latest.current;
+    // Also an answer that is the saved one: another may be on its way to be saved.
     save.mutate(
       { courseId, answer: next.value },
       { onSuccess: () => toast.success(t("sharing.saved")) },

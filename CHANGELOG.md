@@ -8,19 +8,25 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 On the main branch for the next pre-release; in no release yet.
 
 ### Added
-- Removing a course (`pagelamp course remove`): it leaves every list and your AI app at once and
-  stops syncing. For 7 days (not with `--now`) `pagelamp course restore` undoes it; after that the
-  course's data is deleted at the next sync (or now with `pagelamp course purge`), and the files
-  PageLamp downloaded for it go to the Trash unless you add `--keep-files`. If the pre-update
-  backup was made while the course was in PageLamp, it still holds the course's text unless you
-  add `--delete-backup`. A small record of the course (its name, code and your settings for it)
-  stays so that a sync doesn't add it back (see [PRIVACY.md](PRIVACY.md)). `pagelamp course
-  removed` lists removed courses. After a course's data is deleted, `pagelamp course restore
-  <id>` can bring it back by syncing it again, with your saved settings; its files come back as
-  not downloaded (not if Canvas no longer lists it or restricts access to it, or while you're
-  offline). A plain sync leaves a removed
-  course out; after `pagelamp course forget`, the next sync adds it back, without your saved
-  settings. The app's screens for it come with the next pre-release.
+- Removing a course (*Remove from PageLamp…* on the course's *Settings* tab, or `pagelamp course
+  remove`): it leaves every list and your AI app at once and stops syncing. *Review past courses…*
+  next to *Past courses* removes several at once, and when courses look finished, a notice on the
+  *Courses* page suggests it. For 7 days (not with *Delete now instead of in 7 days*, `--now`)
+  *Undo* in *Settings → Removed courses* (or `pagelamp course restore`) brings it back; after that
+  the course's data is deleted at the next sync (or at once with *Delete now* there, or `pagelamp
+  course purge`), and the course's download folder goes to the Trash, with any files you put there
+  yourself, unless you tick *Keep downloaded files* (`--keep-files`; it then stays in the data
+  folder, under a name ending in `(kept)`, and no sync, restore or source removal touches it). If
+  the pre-update backup was made while the course was in PageLamp, it still holds the course's text
+  unless you tick *Also delete the pre-update backup* (`--delete-backup`). A small record of the
+  course (its name, code and your settings for it) stays so that a sync doesn't add it back (see
+  [PRIVACY.md](PRIVACY.md)). *Removed courses* (`pagelamp course removed`) lists them.
+  After a course's data is deleted, *Restore* (`pagelamp course restore <id>`) can bring it back by
+  syncing it again, with your saved settings; its files come back as not downloaded (not if Canvas
+  no longer lists it or restricts access to it, or while Canvas can't be reached). A plain sync leaves a
+  removed course out; after *Forget* (`pagelamp course forget`), the next sync adds it back, without
+  your saved settings, if its source still lists it. While a course comes back, "No AI", AI access
+  off and hidden hold from the start, and your AI app finds none of its text before it is back.
 - Courses of one school session count the same weeks. A course without dates of its own, whose term
   the school calendar (below) has no dates for (so far Summer 2027 and years other than 2026-27),
   takes week 1, and the last day of classes where that course states one, from another course of its
@@ -50,6 +56,129 @@ On the main branch for the next pre-release; in no release yet.
   computer answer; and, when there are any, how many courses have a Canvas term that looks like
   an enrollment window (so it isn't used to count weeks) and how many removed courses are still
   waiting for their purge or for their files to go to the Trash (counts only, never names).
+
+### Changed
+- **Removing a Canvas source moves its courses' download folders to the system Trash.** v0.1.0 and
+  v0.3.0-alpha.1 delete these folders for good, with everything in them: the files PageLamp
+  downloaded, copies you annotated, and any files you put there yourself. If you still use one of
+  those versions, copy what you want to keep somewhere else before you remove a source. Now nothing
+  in them is deleted for good: a folder the Trash refuses stays in the data folder, under a name
+  ending in `(kept)`, and PageLamp never touches it again, also if you add the source again. If it
+  can't be renamed either (a file in it is open, say), it stays under its own name, and adding the
+  source again uses it again. The app says before you confirm that your own files go along, and how
+  many files there are; afterwards the app and `pagelamp sources remove` say where each folder is.
+  A folder stays as it is if it is a link, or as long as a course of another source uses it. If
+  Windows asks whether to delete a folder for good because the Recycle Bin can't hold it, answer
+  *No*: PageLamp then keeps it.
+- A source whose token or feed link can't be deleted from the keychain, or whose removal can't
+  delete the pre-update backup, is removed all the same, and the app and `pagelamp sources remove`
+  say what is left. Before, they reported that the removal had failed.
+- A Word or PowerPoint file whose contents are larger than it says is refused as damaged. Small
+  ones were still read before.
+
+### Fixed
+- **A Canvas sync no longer deletes or overwrites your files in the download folder** (`files/` in
+  PageLamp's data folder). In v0.1.0 and v0.3.0-alpha.1, a full sync, in v0.3.0-alpha.1 also one
+  that started by itself, deleted for good every file directly in a course's folder there that
+  PageLamp didn't know: your own notes, a copy you had annotated and saved under another name, and
+  the downloaded copy of a file that Canvas no longer listed (deleted, hidden, or replaced by a new
+  upload). When a file kept its place in Canvas, downloading a new version overwrote what you had
+  written in the copy. PageLamp can't bring those files back; a backup of your computer may have
+  them. If you still use one of those versions, keep your own files somewhere else. Now:
+  - A sync deletes no file there for good. The copy of a file that Canvas no longer lists stays on
+    your computer; PageLamp no longer lists it or uses its text. (The text it already has stays in
+    use while Canvas still names the file, for example a locked one; if PageLamp knows the file
+    only from a link; and if the course's Files list is hidden or couldn't be read, because
+    PageLamp then can't tell that the file is gone.)
+  - When a file you downloaded has a new version, also one the instructor uploaded in its place,
+    PageLamp moves the old copy to the system Trash if nobody changed it since the download.
+    Otherwise your copy stays beside the new one, if need be under a name like "501-slides (my
+    copy).pdf", and the sync tells you. (A file uploaded in place of another is recognized only
+    when the course's Files list can be read.) On macOS and Linux, tags, comments and notes that a
+    program attaches to the file itself (in its extended attributes, as some PDF readers do) count
+    as changes too; notes it keeps somewhere else don't. PageLamp can't tell for files an earlier
+    version downloaded, so it keeps those as well.
+  - What you wrote in a copy isn't taken for the course's text when the same file is downloaded
+    again. If only its date changed in Canvas, your copy stays as it is. If PageLamp needs a clean
+    copy to read (the file was renamed, or gone from Canvas for a while, or you moved PageLamp's
+    data folder), it keeps yours beside it, as above.
+- **Your settings for a course no longer go when its folder is renamed, moved or missing.** In
+  v0.1.0 and v0.3.0-alpha.1, the next sync (in v0.3.0-alpha.1 also one that started by itself)
+  deleted a course of your course folder, with everything you had set for it, when the course's
+  own folder was renamed (even if only upper and lower case changed), moved, replaced by a link or
+  away for a while. It deleted all of them at once when the course folder was empty, for example
+  because its disk wasn't connected. When the folder was back, the course started again with the
+  defaults: your AI app could read a course you had marked "No AI" or switched off. PageLamp can't
+  bring those settings back, so check the AI policy, the AI access, the dates and the hidden
+  courses if you use a course folder. Now:
+  - A course for which you set anything stays, without its materials, as "Folder not found" among
+    the past courses. When its folder is back, everything is as it was. If you don't want the course
+    any more, remove it (see *Removing a course* above). A course for which you set nothing still
+    goes with its folder, unless it alone held files that your AI app may not read (below).
+  - If there is no course in the course folder at all, nothing is deleted, and the sync says so.
+    Nor is any course when an entry there can't be read.
+  - A course keeps its settings under a new name if it is clear which course it is: one folder is
+    gone, one is new, and the two have a course code that no other course has, or mostly the same
+    files. The sync tells you. Otherwise PageLamp doesn't guess. A change of upper and lower case,
+    or of the way an accented letter is stored, is no new name.
+  - If files of a course that your AI app may not read ("No AI", AI access off, hidden, or removed,
+    until its data is deleted) move to another folder, for example because you moved the course into
+    "Archive", AI access is off for the course they are in now, before any of their text can be
+    read. The sync tells you, and as long as it is off for this reason the course's AI access
+    setting and `pagelamp courses` say why. You can turn it on, and it stays on, also when more
+    files of the same course follow.
+  - In a new folder a copy of such a file is enough for this. In a course you already had, a copy
+    closes nothing as long as the other course still has the file or, for a copy an earlier sync
+    already found, has a changed version in its place: it can be a handout of both.
+  - The sync says when it doesn't read a course because there is only a link to its folder.
+  - What a sync says about a source stays on *Sources & sync*, while the app is open, until you hide
+    it or that source has synced again, also when PageLamp started the sync by itself and another
+    source failed.
+- **Your AI app gets deadlines in your local time.** In v0.1.0 and v0.3.0-alpha.1, PageLamp gave
+  your AI app every time in UTC and didn't say where you are, so it could name the wrong day: work
+  due on 29 September at 23:59 in Toronto was passed on as 03:59 on the 30th, and something early
+  in the morning in Asia or the Pacific as the day before. Every time your AI app gets (deadlines,
+  classes, announcements, materials, the last sync) is now in your computer's time zone, with its
+  difference from UTC, and your AI app is told today's date and weekday. PageLamp's own screens
+  already showed your local time.
+- An all-day event of your Canvas calendar, such as a holiday, keeps its date when your computer is
+  in another time zone than the course, and stays in the list of coming dates until its day is over.
+  In v0.1.0 and v0.3.0-alpha.1 it could show as the evening before, and left the list as soon as its
+  day began. This takes effect with the next sync. After you change time zone, sync once so that
+  all-day events keep their date.
+- **The clock is right again in British Columbia, Alberta and Manitoba.** These provinces didn't
+  set their clocks back on 1 November 2026, but v0.1.0 and v0.3.0-alpha.1 count as if they had.
+  Since that day an entry of a calendar feed that names one of their time zones (such as
+  `America/Vancouver`) shows an hour late; and in v0.3.0-alpha.1, between midnight and 1:00, the
+  day before counts as today, and a post from that hour as posted the day before. The same goes
+  for the Northwest Territories, and for other places that changed their clock rules in 2026, such
+  as Morocco. PageLamp now goes by your computer's own time zone rules on macOS and Linux, and by
+  current ones on Windows. Entries it already has are corrected by the next sync.
+- A list of coming deadlines goes to the end of its last day. In v0.1.0 and v0.3.0-alpha.1 it
+  stopped at the current time on that day, so your AI app, asked in the morning what is due
+  tomorrow, could miss work due tomorrow at 23:59.
+- If the computer goes offline while the app is open, the app no longer waits for the internet to
+  save or show what is on this computer. In v0.1.0 and v0.3.0-alpha.1, what you changed for a
+  course (its dates, its AI-use policy, whether it is hidden) and other settings were only saved
+  once the computer was online again, and not at all if you quit the app before that; a page you
+  hadn't opened yet kept loading.
+- With an HTTP proxy set on your computer, PageLamp asks a calendar feed or a Canvas that runs on
+  the computer itself directly. Their secret address or token used to go to the proxy without
+  encryption, unless the proxy was set to leave this computer out. Feeds and Canvas sites on the
+  internet aren't affected. A model server on this computer (`pagelamp ai`) is reached directly too.
+- `pagelamp course term <course> --end <date>` keeps the start date you set before, and `--start`
+  the end date; it prints both, and asks you to check a date from 0.1 that it kept.
+  `pagelamp course policy <course> <policy>` without `--note` keeps the note; `--note ""` clears it.
+  Both used to clear what you left out.
+- If you stop a sync while it reads a file it has just downloaded, the next full sync reads that
+  file, without downloading it again. A new file used to count as not downloaded then, and a new
+  version of a file kept the old text.
+- If you stop a course's file download, the app says so. It used to say that there were no new
+  files.
+
+### Security
+- Libraries with published security advisories are updated, among them the bundled SQLite, the
+  ZIP reader, the JSON parser and certificate checking.
 
 ### Upgrading from 0.3.0-alpha.1
 - The first start of this version upgrades the database to format 4. It saves a copy as

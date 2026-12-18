@@ -8,6 +8,8 @@
 //!   stays `purged`, with the name and the student's settings, so a sync doesn't add the
 //!   course back and a restore can put the settings back.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use chrono::NaiveDate;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -89,6 +91,13 @@ pub struct CourseSettings {
     pub ai_policy: Option<AiPolicy>,
     pub ai_policy_note: Option<String>,
     pub ai_access: Option<bool>,
+    /// For a folder course whose AI access a sync turned off, not the student: for the files of
+    /// which courses (id, name). And the courses whose files the student lets the AI app read in
+    /// it. (`store::ClosedText`)
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub ai_access_off_for: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub ai_access_allowed_for: BTreeSet<String>,
     pub material_sharing: Option<MaterialSharing>,
     /// Hidden before the removal (undo puts it back).
     pub hidden: bool,
@@ -105,17 +114,28 @@ pub struct CourseSettings {
     /// record written before these were kept has `None`: it comes back as `restored`.
     pub calendar_origin: Option<CalendarOrigin>,
     pub calendar_fingerprint: Option<String>,
-    /// Canvas listed the course as restricted by date when it was removed: a sync can't bring
-    /// it back (a restore says so).
+    /// Canvas listed the course as restricted by date, when it was removed or at a sync since
+    /// then: a sync can't bring it back (a restore says so).
     pub access_restricted: bool,
 }
 
 impl CourseSettings {
+    /// The student turned AI access off (not a sync).
+    pub fn student_turned_ai_off(&self) -> bool {
+        self.ai_access == Some(false) && self.ai_access_off_for.is_empty()
+    }
+
+    /// The student kept the AI app from reading the course.
+    pub fn closed_by_student(&self) -> bool {
+        self.hidden || self.ai_policy == Some(AiPolicy::Prohibited) || self.student_turned_ai_off()
+    }
+
     /// Whether the student changed anything from the defaults ("has custom settings").
     pub fn customised(&self) -> bool {
         self.ai_policy.is_some_and(|p| p != AiPolicy::Unknown)
             || self.ai_policy_note.is_some()
-            || self.ai_access == Some(false)
+            || self.student_turned_ai_off()
+            || !self.ai_access_allowed_for.is_empty()
             || self
                 .material_sharing
                 .is_some_and(|s| s != MaterialSharing::Unanswered)
@@ -124,6 +144,36 @@ impl CourseSettings {
             || self.keep_current_until.is_some()
             || self.calendar.is_some()
     }
+}
+
+/// Settings key prefix, with a course's id after it: the folders of downloads a purge is setting
+/// aside for the student to keep (`Vec<SetAside>`). Written before the first rename and gone
+/// with the purge (or an undo), so a quit in between loses nothing: an undo puts the folders
+/// back, the next purge goes on from there. With a source's id after it: the folders that its
+/// removal keeps, which get their names back when a quit stopped it.
+pub const SET_ASIDE_PREFIX: &str = "removal.set_aside:";
+
+/// A folder of downloads and the name it gets when its files are kept. Both are names of direct
+/// children of the data folder's `files/`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetAside {
+    pub from: String,
+    pub to: String,
+}
+
+/// Settings key: a purge asked for the pre-update backup to go, and it isn't gone yet.
+pub const BACKUP_DELETION_KEY: &str = "removal.delete_backup";
+
+/// The pre-update backup is to be deleted, tried again until it is (`BACKUP_DELETION_KEY`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupDeletion {
+    /// When the data of the course was purged, or the time of the backup there was then if that is
+    /// later (the clock was ahead). One made after it (by another update) isn't the one the
+    /// student meant: it stays.
+    pub requested_at: Timestamp,
+    /// The last try failed.
+    #[serde(default)]
+    pub failed: bool,
 }
 
 /// `calendar` without its material text (break labels, week topics).
@@ -150,7 +200,8 @@ pub struct Tombstone {
     pub removed_at: Timestamp,
     pub purge_after: Option<Timestamp>,
     pub purged_at: Option<Timestamp>,
-    /// "Keep downloaded files": the purge leaves them.
+    /// "Keep downloaded files": the purge gives them a folder of their own, whose name ends in
+    /// "(kept)".
     pub keep_files: bool,
     /// The downloaded files still wait for the Trash: set with the purge itself and cleared
     /// only once every folder is handled, so a quit or a failed move is retried later.

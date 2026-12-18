@@ -302,7 +302,7 @@ fn course_structure(
         course.id,
         match state {
             AiMaterialsState::Readable => "yes",
-            AiMaterialsState::TurnedOff => "no (turned off by the student)",
+            AiMaterialsState::TurnedOff => "no (turned off in PageLamp)",
             AiMaterialsState::WithheldByPolicy => "no (the course does not allow AI use)",
         }
     );
@@ -336,7 +336,8 @@ fn course_structure(
         text.push_str("- none\n");
     }
     for deadline in deadlines {
-        let when = deadline.event.when().map(|t| t.date_naive());
+        // The student's day, as their calendar shows it (not the UTC date).
+        let when = deadline.event.when().map(|t| at.local_date(t));
         let _ = writeln!(
             text,
             "- {} {} ({})",

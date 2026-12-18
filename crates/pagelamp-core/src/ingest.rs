@@ -307,18 +307,41 @@ pub fn index_file_using(
     mime: Option<&str>,
     extractor: &Extractor,
 ) -> Result<IndexOutcome> {
-    index_file_with(store, material_id, path, mime, |path, mime, size| {
+    index_file_checked(store, material_id, path, mime, extractor, &no_check)
+}
+
+/// What to do with a file's content (its hash) before it is stored; see `index_file_checked`.
+pub type ContentCheck<'a> = &'a dyn Fn(&Store, &str) -> Result<()>;
+
+/// `index_file_using` that calls `check` with the hash of new content at the start of the
+/// transaction that stores it, whatever came of reading it. What `check` writes (a folder sync
+/// switches AI access off this way) holds before any of the text can be read; if it fails,
+/// nothing is stored. Not called when the stored text is already that of this content.
+pub fn index_file_checked(
+    store: &Store,
+    material_id: &str,
+    path: &Path,
+    mime: Option<&str>,
+    extractor: &Extractor,
+    check: ContentCheck<'_>,
+) -> Result<IndexOutcome> {
+    index_file_with(store, material_id, path, mime, check, |path, mime, size| {
         extractor.extract(path, mime, size)
     })
 }
 
-/// `index_file_using` with the extraction passed in (always `Extractor::extract`, except in
+fn no_check(_: &Store, _: &str) -> Result<()> {
+    Ok(())
+}
+
+/// `index_file_checked` with the extraction passed in (always `Extractor::extract`, except in
 /// tests, which use this to change the file while it is being extracted).
 fn index_file_with(
     store: &Store,
     material_id: &str,
     path: &Path,
     mime: Option<&str>,
+    check: ContentCheck<'_>,
     extract: impl FnOnce(&Path, Option<&str>, u64) -> Extracted,
 ) -> Result<IndexOutcome> {
     let material = require_material(store, material_id)?;
@@ -341,7 +364,7 @@ fn index_file_with(
             path.display()
         ))));
     }
-    save_extraction(store, material_id, &hash, extracted)
+    save_extraction(store, material_id, &hash, extracted, check)
 }
 
 /// Index LMS page / announcement / syllabus HTML.
@@ -355,7 +378,8 @@ pub fn index_html(store: &Store, material_id: &str, html: &str) -> Result<IndexO
         return Ok(IndexOutcome::Unchanged);
     }
     let segments = pagelamp_extract::extract_html(html);
-    save_extraction(store, material_id, &hash, Extracted::Done(Ok(segments)))
+    let extracted = Extracted::Done(Ok(segments));
+    save_extraction(store, material_id, &hash, extracted, &no_check)
 }
 
 /// Index plain text (e.g. already-converted content).
@@ -374,7 +398,8 @@ pub fn index_text(store: &Store, material_id: &str, text: &str) -> Result<IndexO
         locator: None,
         text: capped_text(text, MAX_TEXT_BYTES),
     }];
-    save_extraction(store, material_id, &hash, Extracted::Done(Ok(segments)))
+    let extracted = Extracted::Done(Ok(segments));
+    save_extraction(store, material_id, &hash, extracted, &no_check)
 }
 
 /// Lower-case hex SHA-256.
@@ -459,13 +484,26 @@ fn save_extraction(
     material_id: &str,
     hash: &str,
     extracted: Extracted,
+    check: ContentCheck<'_>,
 ) -> Result<IndexOutcome> {
+    // Store text status/error, the content hash and the chunks (replacing all old chunks) in
+    // one short transaction. Empty `chunks` clear the material's chunks.
+    let write = |status: TextStatus, text_error: Option<&str>, chunks: &[Chunk]| {
+        store.in_transaction(|store| {
+            check(store, hash)?;
+            // First, so a material deleted meanwhile fails with NotFound, not a foreign-key
+            // error.
+            store.set_text_state(material_id, status, text_error, Some(hash))?;
+            store.replace_chunks(material_id, chunks)
+        })
+    };
     let extracted = match extracted {
         Extracted::Cancelled => return Err(Error::Cancelled),
         Extracted::Done(result) => result,
         Extracted::Worker(kind) => {
             let message = worker_failure_message(kind);
             store.in_transaction(|store| {
+                check(store, hash)?;
                 store.set_text_state(material_id, TextStatus::Error, Some(message), Some(hash))?;
                 store.set_text_error_kind(material_id, kind, &failure_fingerprint())?;
                 store.replace_chunks(material_id, &[])
@@ -495,35 +533,21 @@ fn save_extraction(
             }
             let chunks = to_chunks(material_id, &segments);
             if chunks.is_empty() {
-                write_text_state(
-                    store,
-                    material_id,
-                    hash,
-                    TextStatus::Ok,
-                    Some(NO_TEXT_NOTE),
-                    &[],
-                )?;
+                write(TextStatus::Ok, Some(NO_TEXT_NOTE), &[])?;
                 Ok(IndexOutcome::Empty)
             } else {
-                write_text_state(store, material_id, hash, TextStatus::Ok, None, &chunks)?;
+                write(TextStatus::Ok, None, &chunks)?;
                 // More than u32::MAX chunks would take terabytes of text; saturate, never panic.
                 let count = u32::try_from(chunks.len()).unwrap_or(u32::MAX);
                 Ok(IndexOutcome::Indexed { chunks: count })
             }
         }
         Err(ExtractError::Unsupported(_)) => {
-            write_text_state(store, material_id, hash, TextStatus::Unsupported, None, &[])?;
+            write(TextStatus::Unsupported, None, &[])?;
             Ok(IndexOutcome::Unsupported)
         }
         Err(ExtractError::Failed(message)) => {
-            write_text_state(
-                store,
-                material_id,
-                hash,
-                TextStatus::Error,
-                Some(&message),
-                &[],
-            )?;
+            write(TextStatus::Error, Some(&message), &[])?;
             Ok(IndexOutcome::Failed(message))
         }
         Err(ExtractError::Io(error)) => Err(Error::Io(error)),
@@ -542,23 +566,6 @@ pub(crate) fn to_chunks(material_id: &str, segments: &[Segment]) -> Vec<Chunk> {
             text: chunk.text,
         })
         .collect()
-}
-
-/// Store text status/error, the content hash and the chunks (replacing all old chunks) in one
-/// short transaction. An empty `chunks` clears the material's chunks.
-fn write_text_state(
-    store: &Store,
-    material_id: &str,
-    hash: &str,
-    status: TextStatus,
-    text_error: Option<&str>,
-    chunks: &[Chunk],
-) -> Result<()> {
-    store.in_transaction(|store| {
-        // First, so a material deleted meanwhile fails with NotFound, not a foreign-key error.
-        store.set_text_state(material_id, status, text_error, Some(hash))?;
-        store.replace_chunks(material_id, chunks)
-    })
 }
 
 #[cfg(test)]
@@ -666,6 +673,7 @@ mod tests {
             MATERIAL,
             &sha256_hex(b"new"),
             Extracted::Done(Err(gone)),
+            &no_check,
         );
 
         assert!(matches!(result, Err(Error::Io(_))), "{result:?}");
@@ -682,10 +690,45 @@ mod tests {
             missing,
             "hash",
             Extracted::Done(Ok(one_segment("Demo text"))),
+            &no_check,
         );
 
         assert!(matches!(result, Err(Error::NotFound(_))), "{result:?}");
         assert_eq!(store.counts().unwrap().chunks, 0);
+    }
+
+    /// The check sees new content in the transaction that stores it, whatever came of reading
+    /// it, and nothing is stored when it fails.
+    #[test]
+    fn new_content_is_checked_before_it_is_stored() {
+        let store = demo_store();
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_notes(&dir, "Demo notes about chiword.");
+        let hash = sha256_file(&path).unwrap();
+        let seen = std::cell::RefCell::new(Vec::new());
+        let close = |store: &Store, hash: &str| {
+            assert!(store.in_transaction(|_| Ok(())).is_err(), "in one already");
+            assert_eq!(store.chunk_count(MATERIAL)?, 0, "nothing is stored yet");
+            seen.borrow_mut().push(hash.to_string());
+            store.set_course_ai_access(COURSE, false)
+        };
+        let index = |check: ContentCheck<'_>| {
+            let extractor = Extractor::in_process();
+            index_file_checked(&store, MATERIAL, &path, None, &extractor, check)
+        };
+        let failing = |_: &Store, _: &str| Err(Error::Cancelled);
+        assert!(index(&failing).is_err());
+        assert_eq!(state(&store).0, TextStatus::Pending);
+        assert_eq!(store.chunk_count(MATERIAL).unwrap(), 0);
+
+        // Reading it failed: what it holds is known from now on all the same.
+        let timed_out =
+            |_: &Path, _: Option<&str>, _: u64| Extracted::Worker(TextErrorKind::SpawnFailed);
+        index_file_with(&store, MATERIAL, &path, None, &close, timed_out).unwrap();
+        assert!(!store.get_course(COURSE).unwrap().unwrap().ai_access);
+        assert_eq!(index(&close).unwrap(), IndexOutcome::Indexed { chunks: 1 });
+        assert_eq!(index(&close).unwrap(), IndexOutcome::Unchanged);
+        assert_eq!(*seen.borrow(), [hash.clone(), hash]);
     }
 
     #[test]
@@ -699,7 +742,7 @@ mod tests {
 
         // An editor rewrites the file while it is being extracted: the extractor sees
         // other bytes than the ones that were hashed.
-        let result = index_file_with(&store, MATERIAL, &path, None, |path, mime, _| {
+        let result = index_file_with(&store, MATERIAL, &path, None, &no_check, |path, mime, _| {
             std::fs::write(path, "Third draft, longer, about sigmaword.").unwrap();
             Extracted::Done(pagelamp_extract::extract_file(path, mime))
         });
@@ -756,7 +799,7 @@ mod tests {
         let timed_out =
             |_: &Path, _: Option<&str>, _: u64| Extracted::Worker(TextErrorKind::TimedOut);
 
-        let outcome = index_file_with(&store, MATERIAL, &path, None, timed_out).unwrap();
+        let outcome = index_file_with(&store, MATERIAL, &path, None, &no_check, timed_out).unwrap();
         assert_eq!(
             outcome,
             IndexOutcome::Failed(worker_failure_message(TextErrorKind::TimedOut).to_string())
@@ -772,7 +815,7 @@ mod tests {
         assert_eq!(state(&store).2, Some(sha256_file(&path).unwrap()));
 
         // Same content, protocol and version: skipped without extracting.
-        let again = index_file_with(&store, MATERIAL, &path, None, not_again).unwrap();
+        let again = index_file_with(&store, MATERIAL, &path, None, &no_check, not_again).unwrap();
         assert_eq!(again, IndexOutcome::Skipped(TextErrorKind::TimedOut));
         assert!(!needs_retry(
             &store.get_material(MATERIAL).unwrap().unwrap()
@@ -790,7 +833,7 @@ mod tests {
         assert_eq!(failure(&store, MATERIAL), (TextStatus::Ok, None, None));
 
         // New content after a failure is extracted too.
-        index_file_with(&store, MATERIAL, &path, None, timed_out).unwrap();
+        index_file_with(&store, MATERIAL, &path, None, &no_check, timed_out).unwrap();
         std::fs::write(&path, "Revised demo notes about phiword.").unwrap();
         assert_eq!(
             index_file(&store, MATERIAL, &path, None).unwrap(),
@@ -808,7 +851,7 @@ mod tests {
             TextErrorKind::ProtocolMismatch,
             TextErrorKind::BadOutput,
         ] {
-            let failed = index_file_with(&store, MATERIAL, &path, None, |_, _, _| {
+            let failed = index_file_with(&store, MATERIAL, &path, None, &no_check, |_, _, _| {
                 Extracted::Worker(kind)
             })
             .unwrap();
@@ -938,7 +981,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = write_notes(&dir, "Draft about tauword.");
 
-        let result = index_file_with(&store, MATERIAL, &path, None, |path, mime, _| {
+        let result = index_file_with(&store, MATERIAL, &path, None, &no_check, |path, mime, _| {
             // Same length, different time: like saving an undo of the same size.
             let file = std::fs::File::options().write(true).open(path).unwrap();
             let earlier = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1);

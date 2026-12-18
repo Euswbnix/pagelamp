@@ -10,10 +10,16 @@
 //! | `course_dates.confirmed`          | ids of courses whose student dates are confirmed  |
 //! | `course_dates.copied_from`        | {course id: the course its dates were copied from} |
 //! | `lifecycle.banner_snoozed`        | `BannerSnooze`: until when, for which courses     |
+//! | `removal.set_aside:<course id>`   | the renames of a purge that keeps the files       |
+//! | `removal.set_aside:<source id>`   | the renames of a source's removal (no Trash)      |
+//! | `removal.delete_backup`           | `BackupDeletion`: the pre-update backup is to go  |
 
 pub(crate) mod calendar;
 pub(crate) mod dates;
+pub(crate) mod downloads;
 pub(crate) mod removal;
+#[cfg(test)]
+mod removal_walk;
 pub(crate) mod session;
 
 use std::collections::BTreeSet;

@@ -1,11 +1,14 @@
 import { act, configure, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
-import { ApiError } from "@/api/errors";
+import { describe, expect, it, vi } from "vitest";
+import { ApiError, toApiError } from "@/api/errors";
 import { createMockApi } from "@/api/mock";
-import type { SyncEvent } from "@/api/types";
+import { queryKeys } from "@/api/queries";
+import type { SourceRemovalPreview, SyncEvent } from "@/api/types";
 import i18n from "@/i18n";
 import { useSyncStore } from "@/stores/sync";
 import { useUiStore } from "@/stores/ui";
+import { clickTwice } from "@/test/clickTwice";
+import { holdBack } from "@/test/holdBack";
 import { renderRoute } from "@/test/render";
 
 // The mock adds a fixed 500 ms to token/feed validation; leave headroom on slow CI machines.
@@ -277,6 +280,14 @@ describe("SourcesPage", () => {
 
   it("removes a source after confirmation", async () => {
     const { user } = renderRoute("/sources");
+    // What it said in an earlier sync goes with it.
+    act(() =>
+      useSyncStore.getState().keepWarnings({
+        sourceId: "ical:demo-calendar",
+        label: "Course calendar",
+        warnings: ["Said once"],
+      }),
+    );
 
     await user.click(await screen.findByRole("button", { name: "Remove Course calendar" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Remove Course calendar?" });
@@ -287,6 +298,7 @@ describe("SourcesPage", () => {
     await user.click(within(dialog).getByRole("button", { name: "Remove source" }));
 
     expect(await screen.findByText("Removed Course calendar")).toBeInTheDocument();
+    expect(useSyncStore.getState().earlier).toEqual({});
     await waitFor(() =>
       expect(
         screen.queryByRole("heading", { level: 2, name: "Course calendar" }),
@@ -299,12 +311,352 @@ describe("SourcesPage", () => {
     );
   });
 
-  it("says removing Canvas also deletes the downloaded course files", async () => {
-    const { user } = renderRoute("/sources");
+  /** The question before removing the demo Canvas source, with `change` made to its preview. */
+  async function askRemoveCanvas(change: Partial<SourceRemovalPreview> | Error = {}) {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0 });
+    const preview = api.sourceRemovalPreview;
+    const asked = vi.spyOn(api, "sourceRemovalPreview").mockImplementation(async (id) => {
+      if (change instanceof Error) throw change;
+      return { ...(await preview(id)), ...change };
+    });
+    const { user, queryClient } = renderRoute("/sources", { api });
     await user.click(await screen.findByRole("button", { name: "Remove Demo Canvas" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Remove Demo Canvas?" });
-    expect(within(dialog).getByText(/the course files you downloaded/)).toBeInTheDocument();
+    const remove = () => user.click(within(dialog).getByRole("button", { name: "Remove source" }));
+    return { user, dialog, api, asked, remove, queryClient };
+  }
+  const FILES = { downloaded_files: 3, downloaded_bytes: 4_500_000 };
+
+  it("says before removing Canvas that its download folders go to the Trash, own files too", async () => {
+    const { dialog } = await askRemoveCanvas(FILES);
+    expect(
+      await within(dialog).findByText(
+        "The download folders of its courses go to the Trash with everything in them: 3 files (4.5 MB), including any you put there yourself.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText(/another source|is a link|Windows/)).toBeNull();
+    // Except what the student kept when removing a course.
+    expect(
+      within(dialog).getByText(
+        /Files you chose to keep from removed courses stay in the data folder\./,
+      ),
+    ).toBeInTheDocument();
     expect(within(dialog).getByText(/Nothing in Canvas changes/)).toBeInTheDocument();
+  });
+
+  it("says when not every file could be counted", async () => {
+    const folders = { uncounted_folders: ["STA256-205", "PHS150-150"] };
+    const { dialog, api, queryClient } = await askRemoveCanvas({ ...FILES, ...folders });
+    expect(
+      await within(dialog).findByText(
+        "The download folders of its courses go to the Trash with everything in them: at least 3 files (4.5 MB), including any you put there yourself.",
+      ),
+    ).toBeInTheDocument();
+    const more =
+      "Not everything in STA256-205 and PHS150-150 could be read, so there may be more files.";
+    expect(within(dialog).getByText(more)).toBeInTheDocument();
+    vi.spyOn(api, "sourceRemovalPreview").mockResolvedValue({
+      downloaded_files: 0,
+      downloaded_bytes: 0,
+      shared_folders: [],
+      linked_folders: [],
+      ...folders,
+    });
+    await act(() => queryClient.invalidateQueries({ queryKey: ["source-removal-preview"] }));
+    expect(
+      await within(dialog).findByText(
+        "The download folders of its courses go to the Trash with everything in them, including any files you put there yourself.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText(more)).toBeInTheDocument();
+  });
+
+  it("counts the files again when the student comes back to the window", async () => {
+    const { dialog, asked } = await askRemoveCanvas(FILES);
+    expect(await within(dialog).findByText(/ 3 files \(4\.5 MB\)/)).toBeInTheDocument();
+    asked.mockResolvedValue({
+      downloaded_files: 4,
+      downloaded_bytes: 4_500_000,
+      uncounted_folders: [],
+      shared_folders: [],
+      linked_folders: [],
+    });
+    // (The mock's window is the browser's.)
+    act(() => void window.dispatchEvent(new Event("focus")));
+    expect(await within(dialog).findByText(/ 4 files \(4\.5 MB\)/)).toBeInTheDocument();
+  });
+
+  it("says on Windows what to answer when it asks about a folder that goes to the Trash", async () => {
+    document.documentElement.dataset.platform = "windows";
+    try {
+      const { dialog, queryClient, asked } = await askRemoveCanvas(FILES);
+      const note = /^If Windows asks whether to delete a folder permanently, answer No: /;
+      expect(within(dialog).getByText(note)).toBeInTheDocument();
+      expect(await within(dialog).findByText(/ 3 files /)).toBeInTheDocument();
+      expect(within(dialog).getByText(note)).toBeInTheDocument();
+      asked.mockResolvedValue({
+        downloaded_files: 0,
+        downloaded_bytes: 0,
+        uncounted_folders: [],
+        shared_folders: ["STA256-205"],
+        linked_folders: [],
+      });
+      await act(() => queryClient.invalidateQueries({ queryKey: ["source-removal-preview"] }));
+      await waitFor(() => expect(within(dialog).queryByText(note)).toBeNull());
+    } finally {
+      delete document.documentElement.dataset.platform;
+    }
+  });
+
+  it("names the folders that stay: another source's, and links", async () => {
+    const { dialog } = await askRemoveCanvas({
+      downloaded_files: 0,
+      downloaded_bytes: 0,
+      shared_folders: ["STA256-205"],
+      linked_folders: ["PHS150-150", "PHS190-190"],
+    });
+    expect(
+      await within(dialog).findByText(
+        "The folder STA256-205 stays where it is as long as a course of another source uses it. A removed course still counts until its data is deleted.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        "PHS150-150 and PHS190-190 are links to folders somewhere else. They stay as they are, with the files there.",
+      ),
+    ).toBeInTheDocument();
+    // Nothing goes to the Trash then.
+    expect(within(dialog).queryByText(/go to the Trash/)).toBeNull();
+  });
+
+  it("says the same without a count when the files can't be counted", async () => {
+    const { dialog, asked, remove } = await askRemoveCanvas(
+      new ApiError("internal", "Synthetic failure"),
+    );
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    expect(
+      within(dialog).getByText(
+        "The download folders of its courses go to the Trash with everything in them, including any files you put there yourself.",
+      ),
+    ).toBeInTheDocument();
+    // The question doesn't wait for the count.
+    await remove();
+    expect(await screen.findByText("Removed Demo Canvas")).toBeInTheDocument();
+  });
+
+  it("says where each folder is after removing Canvas, until the student closes it", async () => {
+    const { user, dialog, api, asked, remove } = await askRemoveCanvas(FILES);
+    const path = (name: string) => `~/PageLamp/files/${name}`;
+    const real = api.removeSource;
+    const { held, arrive } = holdBack();
+    vi.spyOn(api, "removeSource").mockImplementation(async (id) => {
+      await held;
+      await real(id);
+      return {
+        folders: [
+          { name: "DEMO101-101", outcome: "in_trash", path: null },
+          { name: "DEMO102-102", outcome: "kept", path: path("DEMO102-102 (kept)") },
+          { name: "DEMO103-103", outcome: "not_moved", path: path("DEMO103-103") },
+          { name: "DEMO104-104", outcome: "link", path: path("DEMO104-104") },
+          { name: "DEMO105-105", outcome: "shared", path: path("DEMO105-105") },
+          { name: "DEMO106-106", outcome: "not_copied", path: path("DEMO106-106") },
+          { name: "files", outcome: "unreadable", path: "~/PageLamp/files" },
+        ],
+        secret_left: false,
+        backup_left: false,
+      };
+    });
+    await within(dialog).findByText(/3 files/);
+    const before = asked.mock.calls.length;
+    await remove();
+    // Closing it now would hide what happened to the folders.
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("alertdialog")).toBe(dialog);
+    await arrive();
+
+    const result = await screen.findByRole("alertdialog", { name: "Demo Canvas was removed" });
+    expect(within(result).getByText("Where its download folders are now:")).toBeInTheDocument();
+    expect(
+      within(result)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual([
+      "DEMO101-101 in the Trash",
+      "DEMO102-102 kept at ~/PageLamp/files/DEMO102-102 (kept)",
+      "DEMO103-103 couldn't be moved (a file in it may be open), so it's still at ~/PageLamp/files/DEMO103-103",
+      "DEMO104-104 a link, left as it is at ~/PageLamp/files/DEMO104-104",
+      "DEMO105-105 left at ~/PageLamp/files/DEMO105-105 as long as a course of another source uses it",
+      "DEMO106-106 left at ~/PageLamp/files/DEMO106-106, as a course of another source uses it. The files you chose to keep couldn't be copied out of it, so copy them yourself",
+      "files couldn't be read (is its disk connected?), so nothing in it was moved. It's still at ~/PageLamp/files",
+    ]);
+    // It stays although the source's card is gone behind it.
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Demo Canvas", hidden: true })).toBeNull(),
+    );
+    expect(result).toContainElement(document.activeElement as HTMLElement);
+    // Nobody asks about the source that is gone.
+    expect(asked).toHaveBeenCalledTimes(before);
+
+    await user.click(within(result).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { level: 1, name: "Sources & sync" })).toHaveFocus(),
+    );
+  });
+
+  it("shows why a removal failed, with a line for each folder that was moved by then", async () => {
+    const { dialog, api, remove } = await askRemoveCanvas(FILES);
+    vi.spyOn(api, "removeSource").mockRejectedValueOnce(
+      // As the shell sends it.
+      toApiError({
+        kind: "internal",
+        message: "Synthetic failure",
+        folders: [{ name: "DEMO101-101", outcome: "in_trash", path: null }],
+      }),
+    );
+    await remove();
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent(/Synthetic failure/);
+    expect(within(alert).getByText("Where its download folders are now:")).toBeInTheDocument();
+    expect(within(alert).getByRole("listitem")).toHaveTextContent("DEMO101-101 in the Trash");
+    // Still the question: the student can try again.
+    await remove();
+    expect(await screen.findByText("Removed Demo Canvas")).toBeInTheDocument();
+  });
+
+  describe("while another program's sync runs", () => {
+    /** The question, after its answer was that a sync runs. `end`: that sync ends. */
+    async function refused() {
+      const asked = await askRemoveCanvas(FILES);
+      const { api, dialog, queryClient, remove } = asked;
+      const status = api.status;
+      let syncing = true;
+      vi.spyOn(api, "status").mockImplementation(async () => ({
+        ...(await status()),
+        sync_in_progress: syncing,
+      }));
+      vi.spyOn(api, "removeSource").mockRejectedValueOnce(new ApiError("busy", "Synthetic busy"));
+      await within(dialog).findByText(/3 files/);
+      await remove();
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(/Synthetic busy/);
+      const opener = screen.getByRole("button", { name: "Remove Demo Canvas", hidden: true });
+      await waitFor(() => expect(opener).toBeDisabled());
+      const end = async () => {
+        syncing = false;
+        await act(() => queryClient.invalidateQueries({ queryKey: queryKeys.status() }));
+      };
+      return { ...asked, end };
+    }
+
+    it("counts the files again once that sync has ended, and says no more that it runs", async () => {
+      const { api, dialog, asked, end } = await refused();
+      const preview = await api.sourceRemovalPreview(CANVAS);
+      asked.mockClear();
+      asked.mockResolvedValue({ ...preview, downloaded_files: 43 });
+      expect(within(dialog).getByText(/3 files/)).toBeInTheDocument();
+      await end();
+      expect(await within(dialog).findByText(/43 files/)).toBeInTheDocument();
+      expect(asked).toHaveBeenCalledTimes(1);
+      expect(within(dialog).queryByRole("alert")).toBeNull();
+    });
+
+    it("leaves the focus on the page's heading, as the button can't have it", async () => {
+      const { user, dialog } = await refused();
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      await waitFor(() =>
+        expect(screen.getByRole("heading", { level: 1, name: "Sources & sync" })).toHaveFocus(),
+      );
+    });
+  });
+
+  it("keeps another error when a sync ends", async () => {
+    const { api, dialog, queryClient, remove } = await askRemoveCanvas(FILES);
+    const status = api.status;
+    let syncing = true;
+    vi.spyOn(api, "status").mockImplementation(async () => ({
+      ...(await status()),
+      sync_in_progress: syncing,
+    }));
+    vi.spyOn(api, "removeSource").mockRejectedValue(new ApiError("internal", "Synthetic failure"));
+    await remove();
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(/Synthetic failure/);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Remove Demo Canvas", hidden: true }),
+      ).toBeDisabled(),
+    );
+    syncing = false;
+    await act(() => queryClient.invalidateQueries({ queryKey: queryKeys.status() }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Remove Demo Canvas", hidden: true }),
+      ).toBeEnabled(),
+    );
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(/Synthetic failure/);
+  });
+
+  it("says what of a removed source couldn't be deleted", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0 });
+    const real = api.removeSource;
+    vi.spyOn(api, "removeSource").mockImplementation(async (id) => {
+      await real(id);
+      return { folders: [], secret_left: true, backup_left: true };
+    });
+    const { user } = renderRoute("/sources", { api });
+    for (const [label, secret, account] of [
+      ["Course calendar", "feed address", "ical:demo-calendar"],
+      ["Demo Canvas", "access token", CANVAS],
+    ]) {
+      await user.click(await screen.findByRole("button", { name: `Remove ${label}` }));
+      const question = await screen.findByRole("alertdialog");
+      await user.click(within(question).getByRole("button", { name: "Remove source" }));
+      const result = await screen.findByRole("alertdialog", { name: `${label} was removed` });
+      expect(result).toHaveAccessibleDescription(
+        `Its ${secret} couldn't be deleted from your system keychain. You can delete the entry there yourself: its service name is dev.pagelamp, its account ${account}. The pre-update backup couldn't be deleted. It's still in the data folder, and PageLamp tries again at each start and each sync.`,
+      );
+      await user.click(within(result).getByRole("button", { name: "Close" }));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    }
+  });
+
+  it("removes a source once, and looks after the focus before the list is read again", async () => {
+    const { dialog, api } = await askRemoveCanvas(FILES);
+    const removed = vi.spyOn(api, "removeSource");
+    const { held, arrive } = holdBack();
+    const list = api.listSources;
+    vi.spyOn(api, "listSources").mockImplementation(async () => {
+      await held;
+      return list();
+    });
+    clickTwice(within(dialog).getByRole("button", { name: "Remove source" }));
+    expect(await screen.findByText("Removed Demo Canvas")).toBeInTheDocument();
+    expect(removed).toHaveBeenCalledTimes(1);
+    // Its card, with the button that opened the question, is still there: the focus isn't on it.
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { level: 1, name: "Sources & sync" })).toHaveFocus(),
+    );
+    expect(screen.getByRole("button", { name: "Remove Demo Canvas" })).toBeInTheDocument();
+    await arrive();
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Remove Demo Canvas" })).toBeNull(),
+    );
+    expect(screen.getByRole("heading", { level: 1, name: "Sources & sync" })).toHaveFocus();
+  });
+
+  it("doesn't look for download folders of a folder source or a feed", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0 });
+    const asked = vi.spyOn(api, "sourceRemovalPreview");
+    const { user } = renderRoute("/sources", { api });
+    for (const label of ["Course folder", "Course calendar"]) {
+      await user.click(await screen.findByRole("button", { name: `Remove ${label}` }));
+      const dialog = await screen.findByRole("alertdialog");
+      expect(within(dialog).queryByText(/Trash/)).toBeNull();
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    }
+    expect(asked).not.toHaveBeenCalled();
   });
 
   it("explains that removing a folder source leaves the files alone", async () => {
@@ -461,6 +813,43 @@ describe("SourcesPage", () => {
 
     await user.click(screen.getByRole("button", { name: "Hide sync results" }));
     expect(screen.queryByRole("heading", { name: "Sync finished" })).not.toBeInTheDocument();
+  });
+
+  it("keeps what a source said in an earlier sync until it is hidden", async () => {
+    const { user } = renderRoute("/sources", {
+      api: createMockApi({ latencyMs: 0, syncStepMs: 0 }),
+    });
+    await screen.findByRole("heading", { level: 2, name: "Demo Canvas" });
+    const keep = () =>
+      act(() =>
+        useSyncStore.getState().keepWarnings({
+          sourceId: "folder:demo-courses",
+          label: "Course folder",
+          warnings: ["Archive: AI access is off for this course now"],
+        }),
+      );
+    // Without a result of its own (an automatic sync that failed for another source).
+    keep();
+    const title = "Warnings from earlier syncs";
+    const alone = await screen.findByRole("region", { name: title });
+    expect(within(alone).getByText("Course folder")).toBeInTheDocument();
+    expect(within(alone).getByText("1 warning")).toBeInTheDocument();
+    await user.click(
+      within(alone).getByRole("button", { name: "Technical details for Course folder" }),
+    );
+    expect(within(alone).getByText(/^Archive: AI access is off/)).toBeInTheDocument();
+    await user.click(within(alone).getByRole("button", { name: "Hide sync results" }));
+    expect(screen.queryByRole("region", { name: title })).toBeNull();
+
+    // Below the result of a sync that didn't include that source.
+    keep();
+    await user.click(screen.getByRole("button", { name: "Sync Demo Canvas" }));
+    const panel = await screen.findByRole("region", { name: "Sync finished" });
+    expect(within(panel).getByRole("heading", { level: 3, name: title })).toBeInTheDocument();
+    const rows = within(panel).getByRole("list", { name: title });
+    expect(within(rows).getByText("Course folder")).toBeInTheDocument();
+    await user.click(within(panel).getByRole("button", { name: "Hide sync results" }));
+    expect(screen.queryByText("1 warning")).toBeNull();
   });
 
   it("translates the step from its stage code, with the course as plain text", async () => {

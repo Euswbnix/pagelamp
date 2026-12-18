@@ -3,7 +3,8 @@
 //!   `pagelamp-canvas`, so the MCP code path can't reach a model, the network or Canvas
 //!   (docs/ARCHITECTURE.md §3 rule 1);
 //! - `pagelamp-core`'s `test-support` feature (a way to build a `RenderedPrompt` without the
-//!   policy gate) is enabled only by dev-dependencies.
+//!   policy gate) is enabled only by dev-dependencies;
+//! - `pagelamp_core::dates::Tz` is the only table of time zones.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -106,4 +107,16 @@ fn only_dev_dependencies_enable_the_test_support_feature() {
             );
         }
     }
+}
+
+/// `chrono-tz` builds a zone table into the program, and its last release knows the rules of
+/// early 2025: an hour wrong in British Columbia, Alberta and Manitoba since 2026-11-01. A
+/// dependency can bring it in as a feature (`icalendar` has one), and then its dates disagree
+/// with the rest of PageLamp.
+#[test]
+fn no_crate_brings_its_own_time_zones() {
+    let lock = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock");
+    let lock = std::fs::read_to_string(lock).unwrap();
+    assert!(lock.contains("name = \"icalendar\""), "the test sees it");
+    assert!(!lock.contains("name = \"chrono-tz\""));
 }
