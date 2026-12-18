@@ -1059,6 +1059,157 @@ async fn a_source_unticked_before_the_last_step_gives_no_proposal() {
     assert_eq!(ended.await, nothing);
 }
 
+/// What another process may store while this one reads (it can't stop this one's readings).
+type Elsewhere = fn(&Store);
+
+/// What closes DEMO101 to the model.
+const CLOSES_THE_COURSE: [(&str, Elsewhere); 5] = [
+    ("prohibited", |store| {
+        store
+            .set_course_policy(&course_id("101"), AiPolicy::Prohibited, None)
+            .unwrap()
+    }),
+    ("AI off", |store| {
+        store
+            .set_course_ai_access(&course_id("101"), false)
+            .unwrap()
+    }),
+    ("hidden", |store| {
+        store.set_course_hidden(&course_id("101"), true).unwrap()
+    }),
+    ("removed", |store| {
+        let other = pagelamp_core::removal::RemovalReason::Other;
+        store
+            .remove_course(&course_id("101"), other, true, false, Utc::now())
+            .unwrap();
+    }),
+    ("sharing not allowed", |store| {
+        store
+            .set_course_material_sharing(&course_id("101"), MaterialSharing::NotAllowed)
+            .unwrap()
+    }),
+];
+
+/// The gate is asked once more before a proposal is stored, whatever closed the course and
+/// whichever process did.
+#[tokio::test]
+async fn a_course_closed_before_the_last_step_gets_no_proposal() {
+    for (name, close) in CLOSES_THE_COURSE {
+        let ended = changed_before_the_last_step(|app| {
+            close(&Store::open(&app.db_path()).unwrap());
+        })
+        .await;
+        // (The reminder is for a question still open.)
+        let reminded = name != "sharing not allowed";
+        let status = Some(GenerationStatus::Cancelled);
+        let stopped = (Err(AppErrorKind::Cancelled), reminded, status, 1, 0);
+        assert_eq!(ended, stopped, "{name}");
+    }
+}
+
+/// Closed between the gate and the first request: nothing is sent, so there is nothing to remind
+/// the student of either.
+#[tokio::test]
+async fn a_course_closed_before_the_first_request_sends_nothing() {
+    for (name, close) in CLOSES_THE_COURSE {
+        let temp = tempfile::tempdir().unwrap();
+        let app = app_with_courses(temp.path());
+        let server = with_cloud_model(&app).await;
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let result = app
+            .read_course_calendar(
+                "DEMO101",
+                "gen-1",
+                ReadCalendarOptions::default(),
+                |event| {
+                    if matches!(event, GenEvent::Started { .. }) {
+                        close(&Store::open(&app.db_path()).unwrap());
+                    }
+                    events.lock().unwrap().push(event);
+                },
+            )
+            .await;
+        assert_eq!(result.unwrap_err().kind, AppErrorKind::Cancelled, "{name}");
+        assert!(chats(&server).await.is_empty(), "{name}");
+        let reminded = GenEvent::Notice {
+            code: GenNoticeCode::MaterialSharingReminder,
+        };
+        assert!(!events.lock().unwrap().contains(&reminded), "{name}");
+    }
+}
+
+/// A server that turns a reading away for now while another process runs `change`, then answers:
+/// how the reading ended and how many requests had its text.
+async fn changed_before_a_retry(
+    cloud: bool,
+    change: Elsewhere,
+) -> (std::result::Result<(), AppErrorKind>, usize) {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let server = if cloud {
+        with_cloud_model(&app).await
+    } else {
+        with_local_model(&app).await
+    };
+    let db = app.db_path();
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(move |_: &wiremock::Request| {
+            change(&Store::open(&db).unwrap());
+            ResponseTemplate::new(429).insert_header("retry-after", "0")
+        })
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(answer(&good_extraction()))
+        .mount(&server)
+        .await;
+    let result = app
+        .read_course_calendar("DEMO101", "gen-1", ReadCalendarOptions::default(), |_| {})
+        .await;
+    (
+        result.map(|_| ()).map_err(|err| err.kind),
+        chats(&server).await.len(),
+    )
+}
+
+/// No retry sends the text again once the course is closed to the model, one of the materials is
+/// removed or the provider is, also when another process did it.
+#[tokio::test]
+async fn a_retry_asks_the_gate_again() {
+    let stopped = (Err(AppErrorKind::Cancelled), 1);
+    let others: [(&str, Elsewhere); 3] = [
+        ("source unticked", |store| {
+            let outline = format!("{SOURCE}/file/outline");
+            store
+                .set_calendar_sources(&course_id("101"), &[(outline, false)].into())
+                .unwrap()
+        }),
+        ("provider removed", |store| {
+            assert!(store.delete_model_provider("ollama").unwrap());
+        }),
+        ("deleted", |store| {
+            let (id, now) = (course_id("101"), Utc::now());
+            let other = pagelamp_core::removal::RemovalReason::Other;
+            store.remove_course(&id, other, true, false, now).unwrap();
+            store.purge_course(&id, now, false).unwrap();
+        }),
+    ];
+    for (name, change) in CLOSES_THE_COURSE.into_iter().chain(others) {
+        let ended = changed_before_a_retry(true, change).await;
+        assert_eq!(ended, stopped, "{name}");
+    }
+    // Nothing changed, or an answer that is about the cloud with a model on this computer.
+    let (_, not_allowed) = CLOSES_THE_COURSE[4];
+    assert_eq!(changed_before_a_retry(true, |_| {}).await, (Ok(()), 2));
+    assert_eq!(
+        changed_before_a_retry(false, not_allowed).await,
+        (Ok(()), 2)
+    );
+}
+
 /// Two sources unticked at the same moment, while a sync holds the database: both stay out.
 #[test]
 fn sources_unticked_at_the_same_time_both_stay_out() {

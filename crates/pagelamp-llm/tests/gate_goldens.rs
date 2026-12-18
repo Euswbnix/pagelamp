@@ -297,6 +297,7 @@ async fn codex_stdin_never_carries_text_of_a_course_that_is_not_readable() {
             effort: Effort::Lowest,
             output_schema: None,
             run_id: run,
+            may_send: None,
         };
         exec.run_with_fallback(&request, None, &CancellationToken::new())
             .await

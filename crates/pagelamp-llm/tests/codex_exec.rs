@@ -3,13 +3,15 @@
 //! (plan M2 DoD 1). No real Codex and no network.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use pagelamp_core::ai::{Effort, ModelErrorKind};
 use pagelamp_core::ai_gate::RenderedPrompt;
-use pagelamp_llm::CancellationToken;
 use pagelamp_llm::codex::exec::{Exec, ExecRequest};
 use pagelamp_llm::codex::{CodexError, CodexHome, pin};
+use pagelamp_llm::{CancellationToken, MaySend};
 use serde_json::{Value, json};
 
 fn fake() -> PathBuf {
@@ -69,6 +71,7 @@ fn request<'a>(prompt: &'a RenderedPrompt, model: &'a str) -> ExecRequest<'a> {
         effort: Effort::Lowest,
         output_schema: None,
         run_id: "run-1",
+        may_send: None,
     }
 }
 
@@ -245,6 +248,25 @@ async fn errors_are_classified_and_a_retired_default_falls_back_once() {
         ("from the fallback", "gpt-5.6-luna")
     );
     assert_eq!(observed(exec.home.dir()).len(), 2);
+    // Only while the prompt still may be sent: then neither the fallback nor the first run.
+    for allowed in [1, 0] {
+        let asked = AtomicUsize::new(0);
+        let may_send: MaySend = Arc::new(move || asked.fetch_add(1, Ordering::Relaxed) < allowed);
+        let before = observed(exec.home.dir()).len();
+        let err = exec
+            .run_with_fallback(
+                &ExecRequest {
+                    may_send: Some(&may_send),
+                    ..request(&prompt, "gpt-6-luna")
+                },
+                Some("gpt-5.6-luna"),
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CodexError::Cancelled), "{err}");
+        assert_eq!(observed(exec.home.dir()).len() - before, allowed);
+    }
 
     for (message, kind) in [
         (

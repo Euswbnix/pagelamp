@@ -10,6 +10,8 @@
 //!   window or process made the change in this app; so does removing the course or its source.
 //!   A syllabus reading stops too when the student removes a material from the ones it reads
 //!   (`stop_calendar_readings`). In each case a retry or a repair would send the text again.
+//!   A change made by another process can't stop the token here: the feature's gate is asked
+//!   again before every request (`RunRequest::may_send`), and before the answer is stored.
 //! - Events: `started`, `stage waiting_for_model`, the JSON-fallback notice and the repair
 //!   stage, answer text (text answers only) and `usage`. The feature sends `finished` once it
 //!   has checked and stored the answer.
@@ -27,7 +29,9 @@ use pagelamp_core::ai_gate::RenderedPrompt;
 use pagelamp_core::store::usage_cutoff;
 use pagelamp_llm::estimate::{cjk_tenths, count_tokens_upper, usage_cost};
 use pagelamp_llm::request::Notice;
-use pagelamp_llm::{CancellationToken, GenerateRequest, LlmError, OutputSpec, StreamEvent, Usage};
+use pagelamp_llm::{
+    CancellationToken, GenerateRequest, LlmError, MaySend, OutputSpec, StreamEvent, Usage,
+};
 
 use super::settings::backend_key;
 use super::{BackendRef, GenEvent, GenNoticeCode, GenStage, ModelChoice, TokenUsage};
@@ -173,6 +177,9 @@ pub(crate) struct RunRequest<'a> {
     pub generation_id: &'a str,
     /// The run's token (`App::register_run`).
     pub cancel: &'a CancellationToken,
+    /// The feature's gate once more, before the prompt is sent each time: another process may
+    /// have changed what it decides since (the token only knows this one).
+    pub may_send: MaySend,
     pub feature: AiFeature,
     pub choice: &'a ModelChoice,
     /// Where the model runs, as the run decided it before building its context
@@ -294,7 +301,7 @@ impl App {
         let backend_label = provider.row.label.clone();
         let profile = provider.profile.clone();
         let on_device = request.destination == Destination::OnDevice;
-        let backend = provider.backend()?;
+        let backend = provider.backend()?.with_may_send(request.may_send);
         let model = request.choice.model.clone();
         on_event(GenEvent::Started {
             generation_id: request.generation_id.to_string(),

@@ -34,7 +34,7 @@ mod retry;
 mod sse;
 mod wire;
 
-pub use backend::{Backend, HttpDriver};
+pub use backend::{Backend, HttpDriver, MaySend};
 pub use client::{BaseUrlProblem, check_base_url, is_loopback};
 pub use error::{LlmError, ModelError};
 pub use profile::{ApiKey, ProviderProfile, Wire};
