@@ -239,6 +239,16 @@ impl ProviderProfile {
         }
         quirks
     }
+
+    /// `wanted` output tokens, or fewer for a model the snapshot knows to write less at most
+    /// (its provider rejects a higher limit).
+    pub fn output_limit(&self, model: &str, wanted: u32) -> u32 {
+        crate::catalog::lookup(&self.id, model)
+            .and_then(|entry| entry.max_output)
+            .map_or(wanted, |most| {
+                wanted.min(u32::try_from(most).unwrap_or(u32::MAX))
+            })
+    }
 }
 
 fn optional_url<'de, D: serde::Deserializer<'de>>(

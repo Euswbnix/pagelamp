@@ -13,6 +13,7 @@ use crate::client::{
     auth_headers, build_client, join_path, request_id, retry_after, transport_error,
 };
 use crate::error::{LlmError, ModelError};
+use crate::estimate::{cjk_tenths, count_tokens_upper, input_tokens};
 use crate::profile::{ApiKey, EndpointCheck, ProviderProfile, Wire, check_endpoint};
 use crate::request::{
     GenerateRequest, JsonTier, ModelInfo, Notice, Outcome, OutputSpec, ProbeReport, StopReason,
@@ -278,6 +279,9 @@ impl HttpDriver {
         };
         let started = std::time::Instant::now();
         let outcome = self.generate(request, &|_| {}, cancel).await?;
+        if let Some(error) = outcome.stop.failure() {
+            return Err(error.into());
+        }
         let json_tier = outcome.json_tier.unwrap_or(JsonTier::PromptOnly);
         if outcome.json.is_none() {
             return Err(ModelError::new(
@@ -322,20 +326,39 @@ impl HttpDriver {
         }
     }
 
-    /// Run `request`; for JSON, fall back a tier when the server rejects the format, then
-    /// validate the answer locally and, below the native tier, ask once for a repair.
+    /// Run `request` and report what all its calls used together.
     async fn generate_with<D: Dialect>(
         &self,
         request: &GenerateRequest,
         on_event: &(dyn Fn(StreamEvent) + Send + Sync),
         cancel: &CancellationToken,
     ) -> Result<Outcome, LlmError> {
+        let mut used = Tally {
+            on_event,
+            total: Usage::default(),
+        };
+        let outcome = self.answer::<D>(request, &mut used, cancel).await?;
+        Ok(Outcome {
+            usage: used.total,
+            ..outcome
+        })
+    }
+
+    /// One answer to `request`; for JSON, fall back a tier when the server rejects the format,
+    /// then validate the answer locally and, below the native tier, ask once for a repair.
+    async fn answer<D: Dialect>(
+        &self,
+        request: &GenerateRequest,
+        used: &mut Tally<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<Outcome, LlmError> {
+        let on_event = used.on_event;
         let OutputSpec::Json { schema, .. } = &request.output else {
             let options = BodyOptions {
                 tier: JsonTier::NativeSchema,
                 repair: None,
             };
-            return self.run::<D>(request, options, on_event, cancel).await;
+            return self.run::<D>(request, options, used, cancel).await;
         };
         let validator = jsonschema::validator_for(schema).map_err(|_| {
             ModelError::new(
@@ -346,7 +369,7 @@ impl HttpDriver {
         let mut tier = self.first_tier();
         let first = loop {
             let options = BodyOptions { tier, repair: None };
-            match self.run::<D>(request, options, on_event, cancel).await {
+            match self.run::<D>(request, options, used, cancel).await {
                 Err(LlmError::Model(error)) if rejects_format(&error) => match tier.next() {
                     Some(next) => {
                         tracing::info!(
@@ -383,15 +406,15 @@ impl HttpDriver {
             tier,
             repair: Some(&outcome.text),
         };
-        let second = self.run::<D>(request, options, on_event, cancel).await?;
-        let usage = outcome.usage.plus(second.usage);
-        let json = (second.stop == StopReason::Complete)
-            .then(|| valid_json(&second.text, &validator))
-            .flatten()
-            .ok_or_else(bad_json)?;
+        let second = self.run::<D>(request, options, used, cancel).await?;
+        let json = match second.stop {
+            StopReason::Complete => {
+                Some(valid_json(&second.text, &validator).ok_or_else(bad_json)?)
+            }
+            _ => None, // cut off or refused: says so itself
+        };
         Ok(Outcome {
-            json: Some(json),
-            usage,
+            json,
             json_tier: Some(tier),
             repaired: true,
             ..second
@@ -432,19 +455,26 @@ impl HttpDriver {
         &self,
         request: &GenerateRequest,
         options: BodyOptions<'_>,
-        on_event: &(dyn Fn(StreamEvent) + Send + Sync),
+        used: &mut Tally<'_>,
         cancel: &CancellationToken,
     ) -> Result<Outcome, LlmError> {
         let url = join_path(&self.base_url, &D::generate_path(&request.model));
         let body = self.body::<D>(request, options);
+        let wire = self.profile.wire;
+        let previous = options
+            .repair
+            .map_or(0, |text| count_tokens_upper(text, cjk_tenths(wire)));
+        let prompt_tokens = input_tokens(wire, &request.prompt, &request.output) + previous;
         let headers = self.headers::<D>()?;
         let mut tries = 0;
         loop {
             tries += 1;
-            let error = match self
-                .attempt::<D>(&url, &headers, &body, on_event, cancel)
-                .await
-            {
+            let mut call = Call::default();
+            let result = self
+                .attempt::<D>(&url, &headers, &body, &mut call, used.on_event, cancel)
+                .await;
+            used.add(call.counts(result.is_ok(), prompt_tokens, cjk_tenths(wire)));
+            let error = match result {
                 Ok(outcome) => return Ok(outcome),
                 Err(Attempt::Cancelled) => return Err(LlmError::Cancelled),
                 Err(Attempt::Failed(error)) => error,
@@ -468,15 +498,20 @@ impl HttpDriver {
         }
     }
 
-    /// One try: send, then read the stream to its end.
+    /// One try: send, then read the stream to its end. `call` keeps what came of it, also when
+    /// it breaks off.
     async fn attempt<D: Dialect>(
         &self,
         url: &Url,
         headers: &HeaderMap,
         body: &serde_json::Value,
+        call: &mut Call,
         on_event: &(dyn Fn(StreamEvent) + Send + Sync),
         cancel: &CancellationToken,
     ) -> Result<Outcome, Attempt> {
+        if cancel.is_cancelled() {
+            return Err(Attempt::Cancelled); // nothing was sent
+        }
         let send = self
             .client
             .post(url.clone())
@@ -484,17 +519,22 @@ impl HttpDriver {
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body.to_string())
             .send();
+        call.billed = true; // until we know better: a service may work on it without a word
         let mut response = tokio::select! {
             _ = cancel.cancelled() => return Err(Attempt::Cancelled),
             result = tokio::time::timeout(self.timeouts.first_byte, send) => match result {
                 Err(_) => return Err(timed_out().into()),
-                Ok(Err(error)) => return Err(transport_error(&error).into()),
+                Ok(Err(error)) => {
+                    call.billed = !error.is_connect();
+                    return Err(transport_error(&error).into());
+                }
                 Ok(Ok(response)) => response,
             },
         };
         let status = response.status().as_u16();
         let request_id = request_id(response.headers());
         if !response.status().is_success() {
+            call.billed = false;
             let wait = retry_after(response.headers());
             let body = read_body(
                 &mut response,
@@ -511,8 +551,6 @@ impl HttpDriver {
 
         let mut parser = EventParser::new(D::FRAMING);
         let mut state = D::State::default();
-        let mut text = String::new();
-        let mut usage = Usage::default();
         let mut finished: Option<(StopReason, Option<String>)> = None;
         let mut first = true;
         while finished.is_none() {
@@ -527,36 +565,40 @@ impl HttpDriver {
             };
             let ended = matches!(chunk, Ok(Ok(None)));
             let events = match chunk {
-                Err(_) => return Err(after(timed_out(), &text).into()),
-                Ok(Err(error)) => return Err(after(transport_error(&error), &text).into()),
+                Err(_) => return Err(after(timed_out(), &call.text).into()),
+                Ok(Err(error)) => return Err(after(transport_error(&error), &call.text).into()),
                 Ok(Ok(Some(bytes))) => {
                     first = false;
-                    parser.feed(&bytes).map_err(|_| after(too_long(), &text))?
+                    parser
+                        .feed(&bytes)
+                        .map_err(|_| after(too_long(), &call.text))?
                 }
-                Ok(Ok(None)) => parser.finish().map_err(|_| after(too_long(), &text))?,
+                Ok(Ok(None)) => parser.finish().map_err(|_| after(too_long(), &call.text))?,
             };
             // Event by event, so an error event knows whether text came before it.
             for event in &events {
-                let steps = D::on_event(&mut state, event).map_err(|error| after(error, &text))?;
+                let steps =
+                    D::on_event(&mut state, event).map_err(|error| after(error, &call.text))?;
                 for step in steps {
-                    apply(step, &mut text, &mut usage, &mut finished, on_event)?;
+                    apply(step, call, &mut finished, on_event)?;
                 }
             }
             if ended
                 && finished.is_none()
                 && let Some(step) = D::on_end(&mut state)
             {
-                apply(step, &mut text, &mut usage, &mut finished, on_event)?;
+                apply(step, call, &mut finished, on_event)?;
             }
             if ended && finished.is_none() {
                 let error = ModelError::new(
                     ModelErrorKind::Network,
                     "the connection ended before the answer was complete",
                 );
-                return Err(after(error, &text).into());
+                return Err(after(error, &call.text).into());
             }
         }
         let (stop, model_reported) = finished.expect("loop ends only when finished");
+        let text = call.text.clone();
         let stop = match stop {
             StopReason::Refusal(reason) if reason.is_empty() => StopReason::Refusal(text.clone()),
             other => other,
@@ -565,7 +607,7 @@ impl HttpDriver {
             text,
             json: None,
             stop,
-            usage,
+            usage: call.usage,
             request_id,
             model_reported,
             json_tier: None,
@@ -574,26 +616,69 @@ impl HttpDriver {
     }
 }
 
+/// What a run has used so far over all its calls, reported as each one ends, however it ends:
+/// a run that fails or is cancelled leaves its counts behind too.
+struct Tally<'a> {
+    on_event: &'a (dyn Fn(StreamEvent) + Send + Sync),
+    total: Usage,
+}
+
+impl Tally<'_> {
+    /// A call ended, having used `call`.
+    fn add(&mut self, call: Usage) {
+        self.total = self.total.plus(call);
+        (self.on_event)(StreamEvent::Usage(self.total));
+    }
+}
+
+/// What came of one call so far.
+#[derive(Default)]
+struct Call {
+    text: String,
+    /// The provider's latest counts.
+    usage: Usage,
+    /// It may be billed: sent, and not refused with an error status.
+    billed: bool,
+}
+
+impl Call {
+    /// What the call counts for: nothing if it was never accepted, and the provider's counts if
+    /// it ended well. One that broke off, or a server that reports no counts: the input as
+    /// estimated and the output by the text that came, where the provider's counts are missing
+    /// or lower (it counts the output at the end; thinking can't be seen).
+    fn counts(&self, ended_well: bool, prompt_tokens: u64, cjk_tenths: u64) -> Usage {
+        if !self.billed {
+            return Usage::default();
+        }
+        if ended_well && self.usage.input() > 0 {
+            return self.usage;
+        }
+        let mut usage = self.usage;
+        if usage.input() == 0 {
+            usage.input_uncached = prompt_tokens;
+        }
+        usage.output = usage.output.max(count_tokens_upper(&self.text, cjk_tenths));
+        usage.estimated = true;
+        usage
+    }
+}
+
 /// Take one step of the stream into the answer so far.
 fn apply(
     step: Step,
-    text: &mut String,
-    usage: &mut Usage,
+    call: &mut Call,
     finished: &mut Option<(StopReason, Option<String>)>,
     on_event: &(dyn Fn(StreamEvent) + Send + Sync),
 ) -> Result<(), ModelError> {
     match step {
         Step::Text(delta) => {
-            if text.len() + delta.len() > MAX_OUTPUT_BYTES {
-                return Err(after(too_long(), text));
+            if call.text.len() + delta.len() > MAX_OUTPUT_BYTES {
+                return Err(after(too_long(), &call.text));
             }
-            text.push_str(&delta);
+            call.text.push_str(&delta);
             on_event(StreamEvent::TextDelta(delta));
         }
-        Step::Usage(new) => {
-            *usage = new;
-            on_event(StreamEvent::Usage(new));
-        }
+        Step::Usage(new) => call.usage = new,
         Step::Done { stop, model } => *finished = Some((stop, model)),
     }
     Ok(())

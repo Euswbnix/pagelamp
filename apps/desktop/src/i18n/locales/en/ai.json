@@ -295,6 +295,7 @@
   "modelError": {
     "not_signed_in": "You're not signed in to this service.",
     "auth_rejected": "The provider rejected the key. Check that you copied all of it, or replace it.",
+    "key_needs_workspace": "This API key covers a whole organization. Create a key for one workspace in the Claude Console, then use that one here.",
     "billing_or_quota": "The provider says your account is out of credit or over its quota.",
     "usage_limit": "You've reached your plan's usage limit.",
     "rate_limited": "The provider is limiting requests. Try again in a moment.",
@@ -305,6 +306,7 @@
     "context_too_long": "This is too much text for the model.",
     "refused": "The model declined to answer.",
     "content_filtered": "The provider's content filter stopped the answer.",
+    "cut_off": "The model's answer got too long and was cut off. Try again, or choose another model.",
     "network": "Couldn't reach the provider. Check your connection and the address.",
     "timeout": "The model took too long to answer.",
     "bad_output": "The model's answer didn't have the expected shape.",

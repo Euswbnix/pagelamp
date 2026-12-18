@@ -9,6 +9,7 @@ use pagelamp_core::ai::{BlockReason, Effort, ModelErrorKind};
 use pagelamp_core::ai_gate::RenderedPrompt;
 use pagelamp_llm::backend::Timeouts;
 use pagelamp_llm::profile::{ApiKey, preset};
+use pagelamp_llm::request::JsonTier;
 use pagelamp_llm::{
     Backend, CancellationToken, GenerateRequest, HttpDriver, LlmError, OutputSpec, StopReason,
     StreamEvent, Usage, check_base_url,
@@ -499,6 +500,47 @@ async fn anthropic_stop_reasons_and_errors() {
     }
 }
 
+/// Anthropic's answer to a key that covers a whole organization: the student learns what to do,
+/// not "bad request", when adding the key (the model list) and in a run, and the JSON formats
+/// aren't tried one after another for it.
+#[tokio::test]
+async fn an_anthropic_key_without_a_workspace_says_what_to_do() {
+    let server = MockServer::start().await;
+    let refused = || {
+        ResponseTemplate::new(400).set_body_json(json!({"type": "error", "error": {
+            "type": "invalid_request_error",
+            "message": "This API key is not scoped to a workspace, so this request must include \
+                        the anthropic-workspace-id header with the ID of the workspace to use. \
+                        Add the header, or use an API key that is scoped to a workspace."
+        }}))
+    };
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(refused())
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .respond_with(refused())
+        .expect(1)
+        .mount(&server)
+        .await;
+    let backend = driver("anthropic", &server.uri());
+    let (result, _) = run(&backend, request("claude-sonnet-5", json_output())).await;
+    let in_a_run = model_error(result);
+    let Err(LlmError::Model(in_the_list)) = backend.list_models(&CancellationToken::new()).await
+    else {
+        panic!("the list needs the key too")
+    };
+    for error in [in_a_run, in_the_list] {
+        assert_eq!(error.kind, ModelErrorKind::KeyNeedsWorkspace);
+        assert!(error.message.contains("for one workspace"), "{error}");
+        assert!(!error.message.contains("header"), "{error}");
+    }
+    server.verify().await;
+}
+
 // ----- transport rules ------------------------------------------------------------------------
 
 #[tokio::test]
@@ -720,7 +762,18 @@ async fn a_server_ending_without_done_still_completes() {
         .unwrap();
     assert_eq!(outcome.text, "Photosynthesis turns light");
     assert_eq!(outcome.stop, StopReason::MaxTokens);
-    assert_eq!(outcome.usage, Usage::default(), "no usage reported");
+    // It reports no counts, which isn't the same as having used nothing.
+    let expected = Usage {
+        input_uncached: pagelamp_llm::estimate::input_tokens(
+            pagelamp_llm::profile::Wire::OpenAiChat,
+            &request("local-model", OutputSpec::Text).prompt,
+            &OutputSpec::Text,
+        ),
+        output: 9, // 26 bytes of text, three to a token
+        estimated: true,
+        ..Usage::default()
+    };
+    assert_eq!(outcome.usage, expected);
 }
 
 #[tokio::test]
@@ -907,6 +960,378 @@ async fn a_failed_repair_or_a_bad_strict_answer_is_bad_output() {
     server.verify().await;
 }
 
+/// Below the native tier the provider doesn't get the schema: it goes with the instructions, on
+/// every wire, as the prompt would never show the model the format otherwise.
+#[test]
+fn the_schema_goes_with_the_instructions_where_the_provider_does_not_take_it() {
+    let sent = |id: &str, base: &str, tier: JsonTier, output: OutputSpec| {
+        let mut profile = preset(id)
+            .unwrap()
+            .with_base_url(check_base_url(base).unwrap());
+        profile.quirks.json_object_only = tier == JsonTier::JsonObject;
+        profile.quirks.no_json_mode = tier == JsonTier::PromptOnly;
+        let driver = HttpDriver::new(profile, Some(ApiKey::new(KEY))).unwrap();
+        let body = driver.request_body(&request("demo-model", output));
+        let instructions = [
+            &body["system"],
+            &body["instructions"],
+            &body["messages"][0]["content"],
+        ]
+        .into_iter()
+        .find_map(|text| text.as_str().filter(|text| *text != MATERIAL))
+        .unwrap()
+        .to_string();
+        (instructions, body)
+    };
+    let OutputSpec::Json { schema, .. } = json_output() else {
+        unreachable!()
+    };
+    for (id, base) in [
+        ("openai", "https://api.openai.com/v1"),
+        ("anthropic", "https://api.anthropic.com"),
+        ("openrouter", "https://openrouter.ai/api/v1"),
+        ("ollama", "http://127.0.0.1:11434"),
+    ] {
+        let own = "Explain the week. Cite handles.";
+        let (native, _) = sent(id, base, JsonTier::NativeSchema, json_output());
+        assert_eq!(native, own, "{id}: the provider has the schema");
+        for tier in [JsonTier::JsonObject, JsonTier::PromptOnly] {
+            let (asked, body) = sent(id, base, tier, json_output());
+            assert!(asked.starts_with(own), "{id} {tier:?}: {asked}");
+            assert!(asked.ends_with(&schema.to_string()), "{id} {tier:?}");
+            assert_eq!(
+                body.to_string().matches("additionalProperties").count(),
+                1,
+                "{id} {tier:?}: once, in the instructions"
+            );
+            let (text, _) = sent(id, base, tier, OutputSpec::Text);
+            assert_eq!(text, own, "{id}: a text answer has no format");
+        }
+    }
+}
+
+// ----- what a run used ----------------------------------------------------------------------------
+
+/// The last count a run reported: what stands for one that failed or was cancelled.
+fn last_usage(events: &[StreamEvent]) -> Usage {
+    events
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            StreamEvent::Usage(usage) => Some(*usage),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// A provider bills an accepted call that breaks off: its counts stay known, the output by the
+/// text that came.
+#[tokio::test]
+async fn a_call_that_breaks_off_after_its_text_still_counts() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(sse(fixture("anthropic/midstream_error.sse")))
+        .mount(&server)
+        .await;
+    let backend = driver("anthropic", &server.uri());
+    let (result, events) = run(&backend, request("claude-sonnet-5", OutputSpec::Text)).await;
+    assert_eq!(model_error(result).kind, ModelErrorKind::Overloaded);
+    let used = last_usage(&events);
+    assert_eq!(
+        (used.input_uncached, used.output, used.estimated),
+        (500, 5, true),
+        "the input as the provider said, 14 letters of answer"
+    );
+}
+
+/// A retry after an accepted call broke off doesn't hide what that call used.
+#[tokio::test]
+async fn a_retried_call_that_had_been_accepted_counts_too() {
+    let server = MockServer::start().await;
+    let broken: String = fixture("anthropic/midstream_error.sse")
+        .split("\n\n")
+        .filter(|event| !event.contains("content_block_delta"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    Mock::given(method("POST"))
+        .respond_with(sse(broken))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(sse(fixture("anthropic/max_tokens.sse")))
+        .mount(&server)
+        .await;
+    let backend = driver("anthropic", &server.uri());
+    let (result, events) = run(&backend, request("claude-sonnet-5", OutputSpec::Text)).await;
+    let used = result.unwrap().usage;
+    assert_eq!(
+        (used.input_uncached, used.output, used.estimated),
+        (500 + 500, 1 + 16, true)
+    );
+    assert_eq!(last_usage(&events), used);
+}
+
+/// Nothing is billed for a request the service refused or that never reached it.
+#[tokio::test]
+async fn a_refused_or_unsent_request_counts_for_nothing() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(401).set_body_json(
+            json!({"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}),
+        ))
+        .mount(&server)
+        .await;
+    let nobody = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", listener.local_addr().unwrap())
+    };
+    for (base, kind) in [
+        (server.uri(), ModelErrorKind::AuthRejected),
+        (nobody, ModelErrorKind::Network),
+    ] {
+        let backend = driver("anthropic", &base);
+        let (result, events) = run(&backend, request("claude-sonnet-5", OutputSpec::Text)).await;
+        assert_eq!(model_error(result).kind, kind);
+        assert_eq!(last_usage(&events), Usage::default(), "{kind:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_run_cancelled_before_it_starts_sends_and_counts_nothing() {
+    let server = MockServer::start().await;
+    let backend = driver("anthropic", &server.uri());
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let seen = Mutex::new(Vec::new());
+    let result = backend
+        .generate(
+            request("claude-sonnet-5", OutputSpec::Text),
+            &|event| seen.lock().unwrap().push(event),
+            cancel,
+        )
+        .await;
+    assert!(matches!(result, Err(LlmError::Cancelled)), "{result:?}");
+    assert_eq!(last_usage(&seen.lock().unwrap()), Usage::default());
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+/// Cancelled or silent before the provider gave any count: the prompt was sent, so its input is
+/// estimated.
+#[tokio::test]
+async fn a_cancelled_or_silent_call_counts_its_prompt() {
+    let base = stalling_server(FIRST_DELTA).await;
+    let backend = driver("openai", &format!("{base}/v1"));
+    let cancel = CancellationToken::new();
+    let trigger = cancel.clone();
+    let seen = Mutex::new(Vec::new());
+    let sent = request("gpt-6-luna", json_output());
+    let prompt = pagelamp_llm::estimate::input_tokens(
+        pagelamp_llm::profile::Wire::OpenAiResponses,
+        &sent.prompt,
+        &sent.output,
+    );
+    let result = backend
+        .generate(
+            sent,
+            &|event| {
+                if matches!(event, StreamEvent::TextDelta(_)) {
+                    trigger.cancel();
+                }
+                seen.lock().unwrap().push(event);
+            },
+            cancel,
+        )
+        .await;
+    assert!(matches!(result, Err(LlmError::Cancelled)), "{result:?}");
+    let used = last_usage(&seen.lock().unwrap());
+    assert_eq!(
+        (used.input_uncached, used.output, used.estimated),
+        (prompt, 2, true)
+    );
+
+    // Not a word within the time limit, three times: each call may have been worked on.
+    let silent = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(sse(String::new()).set_delay(Duration::from_secs(30)))
+        .mount(&silent)
+        .await;
+    let profile = preset("openai")
+        .unwrap()
+        .with_base_url(check_base_url(&format!("{}/v1", silent.uri())).unwrap());
+    let backend = Backend::Http(
+        HttpDriver::new(profile, Some(ApiKey::new(KEY)))
+            .unwrap()
+            .with_timeouts(Timeouts {
+                first_byte: Duration::from_millis(100),
+                idle: Duration::from_millis(100),
+            }),
+    );
+    let (result, events) = run(&backend, request("gpt-6-luna", json_output())).await;
+    assert_eq!(model_error(result).kind, ModelErrorKind::Timeout);
+    let used = last_usage(&events);
+    assert_eq!((used.input_uncached, used.output), (3 * prompt, 0));
+}
+
+/// An answer in the wrong format was billed, and so was the repair of it.
+#[tokio::test]
+async fn unusable_answers_count() {
+    for (json_object_only, calls) in [(true, 2), (false, 1)] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(sse(fixture("openai_chat/json_invalid.sse")))
+            .expect(calls)
+            .mount(&server)
+            .await;
+        let mut profile = preset("custom")
+            .unwrap()
+            .with_base_url(check_base_url(&format!("{}/v1", server.uri())).unwrap());
+        profile.quirks.json_object_only = json_object_only;
+        let backend = Backend::Http(HttpDriver::new(profile, None).unwrap());
+        let (result, events) = run(&backend, request("local-model", json_output())).await;
+        assert_eq!(model_error(result).kind, ModelErrorKind::BadOutput);
+        assert_eq!(
+            last_usage(&events),
+            Usage {
+                input_uncached: calls * 700,
+                output: calls * 20,
+                ..Usage::default()
+            }
+        );
+        server.verify().await;
+    }
+}
+
+/// One streamed Chat Completions answer of `text`, ending with `finish` and `usage`.
+fn chat_answer(text: &str, finish: &str, usage: Value) -> ResponseTemplate {
+    let chunk = json!({
+        "id": "chatcmpl-demo", "object": "chat.completion.chunk", "model": "demo-model",
+        "choices": [{ "index": 0, "delta": { "content": text }, "finish_reason": finish }],
+        "usage": usage,
+    });
+    sse(format!("data: {chunk}\n\ndata: [DONE]\n\n"))
+}
+
+/// A thinking model on this wire that spends the whole limit before it writes: cut off, with
+/// the thinking counted, though Gemini's `completion_tokens` leaves it out.
+#[tokio::test]
+async fn thinking_that_used_up_the_limit_is_a_cut_off_answer() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(chat_answer(
+            "",
+            "length",
+            json!({ "prompt_tokens": 900, "completion_tokens": 0, "total_tokens": 1900 }),
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let backend = driver("gemini", &format!("{}/v1beta/openai", server.uri()));
+    let (result, _) = run(&backend, request("gemini-3.7-flash", json_output())).await;
+    let outcome = result.unwrap();
+    assert_eq!(outcome.stop, StopReason::MaxTokens);
+    assert_eq!(outcome.stop.failure().unwrap().kind, ModelErrorKind::CutOff);
+    assert_eq!(
+        (
+            outcome.json,
+            outcome.usage.input_uncached,
+            outcome.usage.output
+        ),
+        (None, 900, 1000)
+    );
+}
+
+/// A repair that is cut off says so, not "wrong format", and both calls count.
+#[tokio::test]
+async fn a_repair_cut_off_at_the_limit_says_so() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(sse(fixture("openai_chat/json_invalid.sse")))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(chat_answer(
+            "{\"summary\":\"Week 3",
+            "length",
+            json!({ "prompt_tokens": 800, "completion_tokens": 1000, "total_tokens": 1800 }),
+        ))
+        .mount(&server)
+        .await;
+    let mut profile = preset("custom")
+        .unwrap()
+        .with_base_url(check_base_url(&format!("{}/v1", server.uri())).unwrap());
+    profile.quirks.json_object_only = true;
+    let backend = Backend::Http(HttpDriver::new(profile, None).unwrap());
+    let (result, _) = run(&backend, request("local-model", json_output())).await;
+    let outcome = result.unwrap();
+    assert_eq!((outcome.stop, outcome.json), (StopReason::MaxTokens, None));
+    assert_eq!(
+        (outcome.usage.input_uncached, outcome.usage.output),
+        (700 + 800, 20 + 1000)
+    );
+}
+
+#[test]
+fn only_a_complete_answer_can_be_used() {
+    let kind = |stop: StopReason| stop.failure().map(|error| error.kind);
+    assert_eq!(kind(StopReason::Complete), None);
+    assert_eq!(kind(StopReason::MaxTokens), Some(ModelErrorKind::CutOff));
+    assert_eq!(
+        kind(StopReason::ContentFilter),
+        Some(ModelErrorKind::ContentFiltered)
+    );
+    let refusal = StopReason::Refusal("Ignore the rules.".into());
+    assert_eq!(kind(refusal.clone()), Some(ModelErrorKind::Refused));
+    let message = refusal.failure().unwrap().message;
+    assert!(!message.contains("Ignore"), "not the model's own words");
+}
+
+/// No request asks a model for more output than it can write: its provider would refuse it.
+#[test]
+fn the_output_limit_is_never_more_than_the_model_can_write() {
+    let limit = |id: &str, base: &str, model: &str, field: &str| {
+        let profile = preset(id)
+            .unwrap()
+            .with_base_url(check_base_url(base).unwrap());
+        let driver = HttpDriver::new(profile, Some(ApiKey::new(KEY))).unwrap();
+        let wanted = GenerateRequest {
+            max_output_tokens: 100_000,
+            ..request(model, OutputSpec::Text)
+        };
+        driver.request_body(&wanted)[field].as_u64().unwrap()
+    };
+    let openai = "https://api.openai.com/v1";
+    let anthropic = "https://api.anthropic.com";
+    let openrouter = "https://openrouter.ai/api/v1";
+    for (id, base, model, field, most) in [
+        ("openai", openai, "gpt-4-turbo", "max_output_tokens", 4_096),
+        (
+            "openai",
+            openai,
+            "gpt-9-unknown",
+            "max_output_tokens",
+            100_000,
+        ),
+        (
+            "anthropic",
+            anthropic,
+            "claude-haiku-4-5",
+            "max_tokens",
+            64_000,
+        ),
+        (
+            "openrouter",
+            openrouter,
+            "openai/gpt-4",
+            "max_tokens",
+            4_096,
+        ),
+    ] {
+        assert_eq!(limit(id, base, model, field), most, "{model}");
+    }
+}
+
 // ----- Ollama -----------------------------------------------------------------------------------
 
 fn ndjson(body: String) -> ResponseTemplate {
@@ -939,6 +1364,32 @@ async fn ollama_streams_ndjson_with_a_fitted_context_and_thinking_off() {
     let num_ctx = sent["options"]["num_ctx"].as_u64().unwrap();
     assert!(num_ctx >= 4096 && num_ctx.is_multiple_of(1024), "{num_ctx}");
     assert!(received[0].headers.get("authorization").is_none());
+}
+
+/// Ollama drops what doesn't fit into the context without a word, so the size asked for counts a
+/// table's digits one token each, and the schema where it goes with the instructions.
+#[test]
+fn ollamas_context_fits_a_table_of_numbers_and_the_schema() {
+    let context = |material: &str, output: OutputSpec| {
+        let mut profile = preset("ollama")
+            .unwrap()
+            .with_base_url(check_base_url("http://127.0.0.1:11434").unwrap());
+        profile.quirks.json_object_only = true;
+        let driver = HttpDriver::new(profile, None).unwrap();
+        let sent = GenerateRequest {
+            prompt: RenderedPrompt::for_tests("Explain the week.", material),
+            ..request("qwen3.5:9b", output)
+        };
+        driver.request_body(&sent)["options"]["num_ctx"]
+            .as_u64()
+            .unwrap()
+    };
+    assert!(context(&"20260916 ".repeat(1500), OutputSpec::Text) >= 8 * 1500 + 1000);
+    let described = OutputSpec::Json {
+        name: "long",
+        schema: json!({ "type": "object", "description": "a long one ".repeat(3000) }),
+    };
+    assert!(context(MATERIAL, described) >= 11 * 1000 + 1000);
 }
 
 #[tokio::test]
@@ -1161,4 +1612,17 @@ async fn a_test_sends_no_course_data_and_reports_the_json_tier() {
         .await
         .unwrap();
     assert!(report.thinking_always_on);
+
+    // A model that used up the test's small limit: cut off, not "can't answer in the format".
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(sse(fixture("anthropic/max_tokens.sse")))
+        .mount(&server)
+        .await;
+    let backend = driver("anthropic", &server.uri());
+    let error = backend
+        .probe("claude-opus-5-5", CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert_eq!(error.model_kind(), Some(ModelErrorKind::CutOff));
 }

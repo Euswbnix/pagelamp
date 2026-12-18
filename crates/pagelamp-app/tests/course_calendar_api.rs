@@ -714,6 +714,145 @@ async fn an_answer_without_supported_dates_is_bad_output() {
     assert!(app.course_calendar("DEMO101").unwrap().proposals.is_empty());
 }
 
+/// The tokens and outcome of the one line in the usage ledger: input, output, whether they are
+/// estimated, and how the run ended.
+fn only_usage_line(app: &App) -> (u64, u64, bool, String) {
+    let store = Store::open(&app.db_path()).unwrap();
+    let day = TimeDelta::days(1);
+    let lines = store
+        .ai_usage_between(Utc::now() - day, Utc::now() + day)
+        .unwrap();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let line = &lines[0];
+    (
+        line.input_uncached,
+        line.output,
+        line.estimated,
+        line.outcome.clone(),
+    )
+}
+
+/// A reading that brings no answer says why, and what the model used counts all the same: a
+/// provider bills a cut-off, an unusable and a broken-off answer, but not a refused request.
+#[tokio::test]
+async fn a_reading_without_an_answer_says_why_and_counts_its_tokens() {
+    let stream = |lines: &[serde_json::Value]| {
+        let body: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        ResponseTemplate::new(200)
+            .insert_header("content-type", "application/x-ndjson")
+            .set_body_string(body)
+    };
+    let some_text = json!({"model": "local-model", "done": false,
+                           "message": {"role": "assistant", "content": "{\"claims\": ["}});
+    let done = |reason: &str, output: u32| {
+        json!({"model": "local-model", "done": true, "done_reason": reason,
+               "message": {"role": "assistant", "content": ""},
+               "prompt_eval_count": 900, "eval_count": output})
+    };
+    let cut_off = stream(&[some_text.clone(), done("length", 4000)]);
+    let unusable = stream(&[some_text.clone(), done("stop", 80)]);
+    let broke_off = stream(&[some_text, json!({"error": "the model runner has stopped"})]);
+    let refused =
+        ResponseTemplate::new(404).set_body_json(json!({"error": "model 'local-model' not found"}));
+    for (response, kind, outcome, input, output, estimated) in [
+        (cut_off, ModelErrorKind::CutOff, "cut_off", 900, 4000, false),
+        (
+            unusable,
+            ModelErrorKind::BadOutput,
+            "failed",
+            900,
+            80,
+            false,
+        ),
+        (
+            refused,
+            ModelErrorKind::ModelNotFound,
+            "failed",
+            0,
+            0,
+            false,
+        ),
+        (broke_off, ModelErrorKind::Overloaded, "failed", 0, 4, true),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let app = app_with_courses(temp.path());
+        let server = with_local_model(&app).await;
+        Mock::given(method("POST"))
+            .respond_with(response)
+            .mount(&server)
+            .await;
+        let options = ReadCalendarOptions::default();
+        let err = app
+            .read_course_calendar("DEMO101", "gen-1", options, |_| {})
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (err.kind, err.model_error),
+            (AppErrorKind::Model, Some(kind))
+        );
+        let run = Store::open(&app.db_path())
+            .unwrap()
+            .generation("gen-1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (run.status, run.error_kind.as_deref()),
+            (GenerationStatus::Failed, Some(kind.as_str()))
+        );
+        let line = only_usage_line(&app);
+        if estimated {
+            assert!(line.0 > 1000, "the prompt was read: {line:?}");
+            assert_eq!((line.1, line.2, line.3.as_str()), (output, true, outcome));
+        } else {
+            assert_eq!(line, (input, output, false, outcome.to_string()));
+        }
+        assert!(app.course_calendar("DEMO101").unwrap().proposals.is_empty());
+    }
+}
+
+/// A full-year table of two lectures a week fits into a cloud answer. On this computer the
+/// limit is lower, since the memory the model takes grows with it. The estimate counts the
+/// limit the request then sends.
+#[tokio::test]
+async fn a_reading_may_write_more_in_the_cloud_than_on_this_computer() {
+    for (cloud, limit) in [(true, 8_000), (false, 4_000)] {
+        let temp = tempfile::tempdir().unwrap();
+        let app = app_with_courses(temp.path());
+        let model = if cloud {
+            json!([{ "name": "local-model", "remote_host": "https://ollama.com:443" }])
+        } else {
+            json!([{ "name": "local-model" }])
+        };
+        let server = with_local_model_listing(&app, tags(model)).await;
+        let backend = BackendRef::Provider {
+            provider_id: "ollama".into(),
+        };
+        if cloud {
+            acknowledge_cloud_note(&app, &backend).await;
+            app.acknowledge_unpriced_model(&backend, "local-model")
+                .unwrap();
+        }
+        app.list_models(&backend).await.unwrap();
+        Mock::given(method("POST"))
+            .respond_with(answer(&good_extraction()))
+            .mount(&server)
+            .await;
+        let estimate = app
+            .estimate_generation(&EstimateRequest::CourseCalendar {
+                courses: vec!["DEMO101".into()],
+            })
+            .unwrap();
+        assert_eq!(estimate.max_output_tokens, limit);
+        app.read_course_calendar("DEMO101", "gen-1", ReadCalendarOptions::default(), |_| {})
+            .await
+            .unwrap();
+        let requests = server.received_requests().await.unwrap();
+        let sent: serde_json::Value =
+            serde_json::from_slice(&requests.last().unwrap().body).unwrap();
+        assert_eq!(sent["options"]["num_predict"], limit);
+    }
+}
+
 #[tokio::test]
 async fn activity_lists_a_generation_until_it_ends() {
     let temp = tempfile::tempdir().unwrap();

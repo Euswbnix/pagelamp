@@ -188,6 +188,7 @@ export type ModelErrorKind =
   | ("model_not_found" | "context_too_long" | "network" | "timeout")
   | "not_signed_in"
   | "auth_rejected"
+  | "key_needs_workspace"
   | "billing_or_quota"
   | "usage_limit"
   | "rate_limited"
@@ -195,6 +196,7 @@ export type ModelErrorKind =
   | "invalid_request"
   | "refused"
   | "content_filtered"
+  | "cut_off"
   | "bad_output"
   | "runtime_missing"
   | "runtime_verify_failed"
@@ -1868,7 +1870,9 @@ export interface SystemCodex {
   version: string;
 }
 /**
- * "≈ $x" before Generate: an upper bound.
+ * "≈ $x" before Generate: what the run can cost at most. The check against the monthly budget
+ * adds a margin to it, in case the count is too low: `would_block` may say `budget_reached` for
+ * an amount that just fits.
  *
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
  * via the `definition` "CostEstimate".

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { BLOCK_REASONS, MODEL_ERROR_KINDS } from "@/api/ai";
 import { resources } from "@/i18n";
 
 function keys(obj: Record<string, unknown>, prefix = ""): string[] {
@@ -40,6 +41,19 @@ describe("translations", () => {
       }
     });
   }
+
+  // Looked up by a key built at run time (useAiErrorText): a code without words would show the
+  // general "AI service" error instead.
+  it("says in every language why a model call was refused or failed", () => {
+    for (const { ai } of [en, zh]) {
+      for (const kind of MODEL_ERROR_KINDS) {
+        expect(lookup(ai ?? {}, `modelError.${kind}`), kind).toBeTypeOf("string");
+      }
+      for (const reason of BLOCK_REASONS) {
+        expect(lookup(ai ?? {}, `blocked.${reason}`), reason).toBeTypeOf("string");
+      }
+    }
+  });
 
   it("keeps the required policy wording verbatim", () => {
     const common = en.common as Record<string, unknown>;

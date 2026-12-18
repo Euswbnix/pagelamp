@@ -1,6 +1,7 @@
-//! The pre-flight estimate: an UPPER bound on what one generation can cost, shown as "≈ $x"
-//! before Generate and checked against the monthly budget (design §3.5). Deliberately not
-//! "characters ÷ 4", which runs low for Chinese text and code.
+//! The pre-flight estimate of what one generation can cost at most (design §3.5): close enough
+//! to be shown as "≈ $x" before Generate, with a margin on top for the check against the
+//! monthly budget. Deliberately not "characters ÷ 4", which runs low for Chinese text, numbers
+//! and code.
 
 use pagelamp_core::ai::Effort;
 use pagelamp_core::ai_gate::RenderedPrompt;
@@ -9,11 +10,18 @@ use crate::catalog::{self, cost_micro_usd};
 use crate::profile::{ProviderProfile, Wire};
 use crate::request::{OutputSpec, Usage};
 
-/// Tokens added per request for message framing, the answer-format instructions a provider
-/// adds for JSON, and the repair instruction [estimate; tune against recorded usage].
+/// Tokens added per request for message framing and the repair instruction [estimate; tune
+/// against recorded usage].
 const REQUEST_OVERHEAD_TOKENS: u64 = 300;
+/// Tokens a provider adds to explain the JSON format to the model, besides the schema itself.
+/// [53 syllabus readings with Claude models, December 2026: without this and the digits the
+/// estimate was up to 22% below the billed input; with them it is 1 to 13% above.]
+const JSON_FORMAT_TOKENS: u64 = 450;
+/// How much more input than estimated the budget check allows for, in percent: text unlike the
+/// recorded one, and tokenizers with no recording yet.
+const BUDGET_INPUT_MARGIN_PERCENT: u64 = 25;
 
-/// An upper bound on one generation.
+/// What one generation can cost at most.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Estimate {
     pub input_tokens: u64,
@@ -24,6 +32,9 @@ pub struct Estimate {
     pub repair_possible: bool,
     /// `None` when the model's price is unknown (the budget can't be enforced for it).
     pub micro_usd_upper: Option<u64>,
+    /// The same with a margin on the input: what the budget is checked against, so a count
+    /// that is too low doesn't take a run past it.
+    pub micro_usd_budget: Option<u64>,
     pub price_known: bool,
 }
 
@@ -39,18 +50,36 @@ pub fn cjk_tenths(wire: Wire) -> u64 {
 }
 
 /// A conservative token count of `text`: `cjk_tenths / 10` per CJK character (one more outside
-/// the Basic Multilingual Plane), one per 3 UTF-8 bytes of everything else.
+/// the Basic Multilingual Plane), one per digit (a schedule is full of them), one per 3 UTF-8
+/// bytes of everything else.
 pub fn count_tokens_upper(text: &str, cjk_tenths: u64) -> u64 {
-    let (mut cjk, mut rare, mut other_bytes) = (0u64, 0u64, 0u64);
+    let (mut cjk, mut rare, mut digits, mut other_bytes) = (0u64, 0u64, 0u64, 0u64);
     for ch in text.chars() {
         if is_cjk(ch) {
             cjk += 1;
             rare += u64::from(u32::from(ch) > 0xFFFF);
+        } else if ch.is_ascii_digit() {
+            digits += 1;
         } else {
             other_bytes += ch.len_utf8() as u64;
         }
     }
-    (cjk * cjk_tenths).div_ceil(10) + rare + other_bytes.div_ceil(3)
+    (cjk * cjk_tenths).div_ceil(10) + rare + digits + other_bytes.div_ceil(3)
+}
+
+/// The input tokens of a first request with `prompt` over `wire`.
+pub fn input_tokens(wire: Wire, prompt: &RenderedPrompt, output: &OutputSpec) -> u64 {
+    let cjk = cjk_tenths(wire);
+    let format = match output {
+        OutputSpec::Json { schema, .. } => {
+            count_tokens_upper(&schema.to_string(), cjk) + JSON_FORMAT_TOKENS
+        }
+        OutputSpec::Text => 0,
+    };
+    count_tokens_upper(prompt.instructions(), cjk)
+        + count_tokens_upper(prompt.user_text(), cjk)
+        + format
+        + REQUEST_OVERHEAD_TOKENS
 }
 
 fn is_cjk(ch: char) -> bool {
@@ -68,7 +97,7 @@ fn is_cjk(ch: char) -> bool {
     )
 }
 
-/// The upper bound for sending `prompt` to `model` of `profile`.
+/// What sending `prompt` to `model` of `profile` can cost at most.
 pub fn estimate(
     profile: &ProviderProfile,
     model: &str,
@@ -79,16 +108,8 @@ pub fn estimate(
 ) -> Estimate {
     let quirks = profile.model_quirks(model);
     let entry = catalog::lookup(&profile.id, model);
-    let cjk = cjk_tenths(profile.wire);
-    let schema_tokens = match output {
-        OutputSpec::Json { schema, .. } => count_tokens_upper(&schema.to_string(), cjk),
-        OutputSpec::Text => 0,
-    };
-    let input_tokens = count_tokens_upper(prompt.instructions(), cjk)
-        + count_tokens_upper(prompt.user_text(), cjk)
-        + schema_tokens
-        + REQUEST_OVERHEAD_TOKENS;
-    let max_output = u64::from(max_output_tokens);
+    let input_tokens = input_tokens(profile.wire, prompt, output);
+    let max_output = u64::from(profile.output_limit(model, max_output_tokens));
     // Responses, Messages and Ollama count thinking inside the output cap; a generic
     // compatible server may not.
     let cap_includes_thinking = !matches!(profile.wire, Wire::OpenAiChat);
@@ -102,36 +123,37 @@ pub fn estimate(
         && (profile.quirks.json_object_only
             || profile.quirks.no_json_mode
             || entry.is_some_and(|model| !model.structured_output));
-    let (micro_usd_upper, price_known) = if profile.on_device() {
-        (Some(0), true)
-    } else if let Some(entry) = entry {
-        let first = Usage {
-            input_uncached: input_tokens,
-            output: max_output + reasoning_allowance,
-            ..Usage::default()
-        };
-        let mut cost = cost_micro_usd(entry.prices(input_tokens), &first);
-        if repair_possible {
-            // The repair re-sends the prompt plus the first answer.
-            let repair_input = input_tokens + max_output;
-            let repair = Usage {
-                input_uncached: repair_input,
+    let cost = |input: u64| {
+        if profile.on_device() {
+            return Some(0);
+        }
+        let entry = entry?;
+        let call = |input_uncached: u64| {
+            let usage = Usage {
+                input_uncached,
                 output: max_output + reasoning_allowance,
                 ..Usage::default()
             };
-            cost = cost.saturating_add(cost_micro_usd(entry.prices(repair_input), &repair));
-        }
-        (Some(cost), true)
-    } else {
-        (None, false)
+            cost_micro_usd(entry.prices(input_uncached), &usage)
+        };
+        // A repair re-sends the prompt plus the first answer.
+        let repair = if repair_possible {
+            call(input + max_output)
+        } else {
+            0
+        };
+        Some(call(input).saturating_add(repair))
     };
+    let micro_usd_upper = cost(input_tokens);
+    let margin = (input_tokens * BUDGET_INPUT_MARGIN_PERCENT).div_ceil(100);
     Estimate {
         input_tokens,
         max_output_tokens: max_output,
         reasoning_allowance,
         repair_possible,
         micro_usd_upper,
-        price_known,
+        micro_usd_budget: cost(input_tokens + margin),
+        price_known: micro_usd_upper.is_some(),
     }
 }
 
@@ -141,8 +163,7 @@ pub fn usage_cost(profile: &ProviderProfile, model: &str, usage: &Usage) -> Opti
         return Some(0);
     }
     let entry = catalog::lookup(&profile.id, model)?;
-    let input = usage.input_uncached + usage.cache_read + usage.cache_write;
-    Some(cost_micro_usd(entry.prices(input), usage))
+    Some(cost_micro_usd(entry.prices(usage.input()), usage))
 }
 
 #[cfg(test)]
@@ -150,7 +171,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn chinese_counts_per_character_and_ascii_one_per_three_bytes() {
+    fn chinese_counts_per_character_digits_one_each_and_the_rest_one_per_three_bytes() {
         assert_eq!(count_tokens_upper("", 10), 0);
         assert_eq!(count_tokens_upper("abc", 10), 1);
         assert_eq!(count_tokens_upper("abcd", 10), 2);
@@ -159,5 +180,6 @@ mod tests {
         assert_eq!(count_tokens_upper("光合作用 is photosynthesis", 10), 4 + 6);
         assert_eq!(count_tokens_upper("𠀀", 10), 2, "outside the BMP");
         assert_eq!(count_tokens_upper("é", 10), 1);
+        assert_eq!(count_tokens_upper("2026-09-16", 10), 8 + 1);
     }
 }

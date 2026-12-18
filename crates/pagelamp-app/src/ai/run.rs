@@ -12,8 +12,11 @@
 //!   stage, answer text (text answers only) and `usage`. The feature sends `finished` once it
 //!   has checked and stored the answer.
 //! - Every run that reached a backend is one `ai_usage` row: tokens and an estimated cost, or
-//!   "free" on this computer, or one run of the ChatGPT plan's weekly cap. A cancelled HTTP
-//!   run that never got its counts is recorded with estimated input tokens.
+//!   "free" on this computer, or one run of the ChatGPT plan's weekly cap. A run that failed or
+//!   was cancelled counts too, with what the provider may bill for it (estimated where it
+//!   never said).
+//! - An answer the model didn't finish (cut off at the output limit, declined, filtered) is a
+//!   failed run that says which, never an answer.
 //! - The store is only opened before and after the model call, never across it.
 
 use std::collections::HashMap;
@@ -23,7 +26,7 @@ use chrono::Utc;
 use pagelamp_core::ai::{AiFeature, BlockReason, Destination, UsageRecord};
 use pagelamp_core::ai_gate::RenderedPrompt;
 use pagelamp_core::store::usage_cutoff;
-use pagelamp_llm::estimate::{cjk_tenths, count_tokens_upper, usage_cost};
+use pagelamp_llm::estimate::usage_cost;
 use pagelamp_llm::request::Notice;
 use pagelamp_llm::{CancellationToken, GenerateRequest, LlmError, OutputSpec, StreamEvent, Usage};
 
@@ -275,19 +278,12 @@ impl App {
         on_event(GenEvent::Stage {
             stage: GenStage::WaitingForModel,
         });
-        // Counted before the prompt moves into the request, for a run cancelled before the
-        // provider reported its counts.
-        let input_upper = count_tokens_upper(
-            &format!(
-                "{}{}",
-                request.prompt.instructions(),
-                request.prompt.user_text()
-            ),
-            cjk_tenths(profile.wire),
-        );
+        // What the run has used so far: all that is known of one that doesn't finish.
+        let used = Mutex::new(Usage::default());
         let text_answer = request.output == OutputSpec::Text;
         let forward = |event: StreamEvent| match event {
             StreamEvent::TextDelta(text) if text_answer => on_event(GenEvent::TextDelta { text }),
+            StreamEvent::Usage(usage) => *used.lock().unwrap_or_else(|e| e.into_inner()) = usage,
             StreamEvent::Notice(Notice::JsonFallback) => on_event(GenEvent::Notice {
                 code: GenNoticeCode::JsonFallback,
             }),
@@ -319,15 +315,19 @@ impl App {
         let key = backend_key(&request.choice.backend);
         match result {
             Ok(outcome) => {
+                let unfinished = outcome.stop.failure();
                 let usage = self.record_run_usage(
                     &key,
                     &model,
                     request.feature,
                     outcome.usage,
                     billing,
-                    "ok",
+                    unfinished.as_ref().map_or("ok", |why| why.kind.as_str()),
                 )?;
                 on_event(GenEvent::Usage { usage });
+                if let Some(why) = unfinished {
+                    return Err(LlmError::Model(why).into());
+                }
                 Ok(RunOutcome {
                     json: outcome.json,
                     backend_label,
@@ -335,31 +335,13 @@ impl App {
                     on_device,
                 })
             }
-            Err(LlmError::Cancelled) => {
-                let estimated = Usage {
-                    input_uncached: input_upper,
-                    estimated: true,
-                    ..Usage::default()
-                };
-                self.record_run_usage(
-                    &key,
-                    &model,
-                    request.feature,
-                    estimated,
-                    billing,
-                    "cancelled",
-                )?;
-                Err(AppError::cancelled())
-            }
             Err(error) => {
-                self.record_run_usage(
-                    &key,
-                    &model,
-                    request.feature,
-                    Usage::default(),
-                    billing,
-                    "failed",
-                )?;
+                let outcome = match error {
+                    LlmError::Cancelled => "cancelled",
+                    _ => "failed",
+                };
+                let used = used.into_inner().unwrap_or_else(|e| e.into_inner());
+                self.record_run_usage(&key, &model, request.feature, used, billing, outcome)?;
                 Err(error.into())
             }
         }
@@ -416,7 +398,7 @@ impl App {
             tracing::warn!(target: "pagelamp::ai", "pruning the usage ledger failed: {err}");
         }
         Ok(TokenUsage {
-            input_tokens: usage.input_uncached + usage.cache_read + usage.cache_write,
+            input_tokens: usage.input(),
             cached_input_tokens: usage.cache_read,
             output_tokens: usage.output,
             reasoning_tokens: usage.reasoning,

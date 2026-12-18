@@ -7,18 +7,38 @@ pub(crate) mod ollama;
 pub(crate) mod openai_chat;
 pub(crate) mod openai_responses;
 
+use std::borrow::Cow;
+
 use pagelamp_core::ai::ModelErrorKind;
 use reqwest::header::HeaderMap;
 
 use crate::error::ModelError;
 use crate::profile::ProviderProfile;
-use crate::request::{GenerateRequest, JsonTier, StopReason, Usage};
+use crate::request::{GenerateRequest, JsonTier, OutputSpec, StopReason, Usage};
 use crate::sse::{Framing, RawEvent};
 
 /// The static repair instruction: sent after an answer that didn't match the format, with that
-/// answer as the model's own previous turn. No other text is ever added to a prompt.
+/// answer as the model's own previous turn. This and `FORMAT_INSTRUCTION` are all the text ever
+/// added to a prompt.
 pub(crate) const REPAIR_INSTRUCTION: &str = "Your previous answer did not match the required \
      JSON format. Reply again with only the JSON object, exactly in the required format.";
+
+/// Added to the instructions, with the schema after it, where the provider doesn't enforce the
+/// schema: the model would never see the format otherwise.
+pub(crate) const FORMAT_INSTRUCTION: &str = "Answer with one JSON object and nothing else: no \
+     explanation, no code fence. It must match this JSON schema:";
+
+/// The instructions to send for `req` at `tier`: the prompt's own, and below the native tier the
+/// answer's schema with them (built from its type: no course data).
+pub(crate) fn instructions(req: &GenerateRequest, tier: JsonTier) -> Cow<'_, str> {
+    let own = req.prompt.instructions();
+    match &req.output {
+        OutputSpec::Json { schema, .. } if tier != JsonTier::NativeSchema => {
+            Cow::Owned(format!("{own}\n\n{FORMAT_INSTRUCTION}\n{schema}"))
+        }
+        _ => Cow::Borrowed(own),
+    }
+}
 
 /// How to build one request body beyond the `GenerateRequest` itself.
 #[derive(Clone, Copy, Debug)]

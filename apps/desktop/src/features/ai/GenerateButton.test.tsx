@@ -31,9 +31,9 @@ describe("≈ $x before Generate", () => {
       <GenerateButton request={reading(DEMO101)} onGenerate={onGenerate} />,
       { api },
     );
-    expect(await screen.findByText("≈ $0.04 at most")).toBeInTheDocument();
-    expect(generate()).toHaveAccessibleDescription("Estimated cost: ≈ $0.04 at most");
-    expect(screen.getByText("Up to 15K tokens in and 6K out")).toBeInTheDocument();
+    expect(await screen.findByText("≈ $0.06 at most")).toBeInTheDocument();
+    expect(generate()).toHaveAccessibleDescription("Estimated cost: ≈ $0.06 at most");
+    expect(screen.getByText("Up to 15K tokens in and 10K out")).toBeInTheDocument();
     await user.click(generate());
     expect(onGenerate).toHaveBeenCalledWith({ overrideBudget: false });
   });

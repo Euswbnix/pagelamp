@@ -6,8 +6,8 @@ use pagelamp_core::ai::{Effort, ModelErrorKind};
 use serde_json::{Value, json};
 
 use super::{
-    BodyOptions, Dialect, REPAIR_INSTRUCTION, Step, count, event_json, kind_for_status,
-    status_message,
+    BodyOptions, Dialect, REPAIR_INSTRUCTION, Step, count, event_json, instructions,
+    kind_for_status, status_message,
 };
 use crate::error::ModelError;
 use crate::profile::{EffortParam, ProviderProfile};
@@ -51,7 +51,7 @@ impl Dialect for OpenAiChat {
         options: BodyOptions,
     ) -> Value {
         let mut messages = vec![
-            json!({ "role": "system", "content": req.prompt.instructions() }),
+            json!({ "role": "system", "content": instructions(req, options.tier) }),
             json!({ "role": "user", "content": req.prompt.user_text() }),
         ];
         if let Some(previous) = options.repair {
@@ -62,7 +62,7 @@ impl Dialect for OpenAiChat {
             "model": req.model,
             "messages": messages,
             "stream": true,
-            "max_tokens": req.max_output_tokens,
+            "max_tokens": profile.output_limit(&req.model, req.max_output_tokens),
         });
         if !profile.quirks.no_stream_usage {
             body["stream_options"] = json!({ "include_usage": true });
@@ -204,16 +204,72 @@ fn from_code(code: Option<&str>, message: Option<&str>, fallback: ModelErrorKind
     ModelError::new(kind, message.unwrap_or_default()).with_code(code.map(str::to_string))
 }
 
-/// `usage` of a Chat Completions stream (`prompt_tokens` includes cached ones).
+/// `usage` of a Chat Completions stream (`prompt_tokens` includes cached ones). Some services
+/// (Gemini's compatible endpoint) leave the thinking tokens they bill out of
+/// `completion_tokens` and count them in `total_tokens` only: the larger count is the output.
 fn usage(usage: &Value) -> Usage {
     let input = count(&usage["prompt_tokens"]);
+    let beyond_input = count(&usage["total_tokens"]).saturating_sub(input);
     let cached = count(&usage["prompt_tokens_details"]["cached_tokens"]);
     Usage {
         input_uncached: input.saturating_sub(cached),
         cache_read: cached,
         cache_write: 0,
-        output: count(&usage["completion_tokens"]),
+        output: count(&usage["completion_tokens"]).max(beyond_input),
         reasoning: usage["completion_tokens_details"]["reasoning_tokens"].as_u64(),
         estimated: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How the services on this wire report one answer of 600 visible and 3,400 thinking
+    /// tokens to a prompt of 900: the output is all 4,000 billed, whichever way they count.
+    #[test]
+    fn thinking_is_output_however_the_provider_counts_it() {
+        for (shape, counts, reasoning) in [
+            (
+                "OpenAI, OpenRouter: in completion_tokens, with details",
+                json!({ "prompt_tokens": 900, "completion_tokens": 4000, "total_tokens": 4900,
+                        "completion_tokens_details": { "reasoning_tokens": 3400 } }),
+                Some(3400),
+            ),
+            (
+                "in completion_tokens, without details",
+                json!({ "prompt_tokens": 900, "completion_tokens": 4000, "total_tokens": 4900 }),
+                None,
+            ),
+            (
+                "Gemini's compatible endpoint: in total_tokens only",
+                json!({ "prompt_tokens": 900, "completion_tokens": 600, "total_tokens": 4900 }),
+                None,
+            ),
+            (
+                "a server without total_tokens",
+                json!({ "prompt_tokens": 900, "completion_tokens": 4000 }),
+                None,
+            ),
+        ] {
+            let usage = usage(&counts);
+            assert_eq!(
+                (usage.input_uncached, usage.output, usage.reasoning),
+                (900, 4000, reasoning),
+                "{shape}"
+            );
+        }
+    }
+
+    #[test]
+    fn cached_input_is_never_taken_for_output() {
+        let usage = usage(&json!({
+            "prompt_tokens": 900, "completion_tokens": 40, "total_tokens": 940,
+            "prompt_tokens_details": { "cached_tokens": 800 }
+        }));
+        assert_eq!(
+            (usage.input_uncached, usage.cache_read, usage.output),
+            (100, 800, 40)
+        );
     }
 }

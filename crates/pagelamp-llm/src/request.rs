@@ -1,7 +1,9 @@
 //! What a model call takes and gives back.
 
-use pagelamp_core::ai::Effort;
+use pagelamp_core::ai::{Effort, ModelErrorKind};
 use pagelamp_core::ai_gate::RenderedPrompt;
+
+use crate::error::ModelError;
 
 /// One model call. The prompt is the ONLY text sent (the policy gate's `RenderedPrompt`).
 #[derive(Debug)]
@@ -70,12 +72,14 @@ pub enum Notice {
 pub enum StreamEvent {
     /// More answer text.
     TextDelta(String),
-    /// Token counts so far (the last one is final).
+    /// A call ended: what the run has used so far, all its calls together (a repair, a retry
+    /// after a call that broke off). The last one stands, also for a run that fails or is
+    /// cancelled.
     Usage(Usage),
     Notice(Notice),
 }
 
-/// Token counts of one call.
+/// Token counts of one call, or of all calls of a run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Usage {
     /// Input tokens not read from a cache.
@@ -86,7 +90,8 @@ pub struct Usage {
     pub output: u64,
     /// Of `output`, the tokens spent thinking, if the provider says.
     pub reasoning: Option<u64>,
-    /// Estimated by us (the call was cancelled before the provider reported usage).
+    /// Estimated by us, at least in part (a call was cancelled or broke off before the
+    /// provider reported all it used).
     pub estimated: bool,
 }
 
@@ -101,8 +106,33 @@ pub enum StopReason {
     ContentFilter,
 }
 
+impl StopReason {
+    /// Why the answer can't be used, if the model stopped before it was complete.
+    pub fn failure(&self) -> Option<ModelError> {
+        let (kind, message) = match self {
+            StopReason::Complete => return None,
+            StopReason::MaxTokens => (
+                ModelErrorKind::CutOff,
+                "the answer was cut off: it was longer than the limit for one answer",
+            ),
+            // Not the model's own words: they may quote what a material told it.
+            StopReason::Refusal(_) => (ModelErrorKind::Refused, "the model declined to answer"),
+            StopReason::ContentFilter => (
+                ModelErrorKind::ContentFiltered,
+                "the provider's content filter stopped the answer",
+            ),
+        };
+        Some(ModelError::new(kind, message))
+    }
+}
+
 impl Usage {
-    /// Both calls' counts (a repair).
+    /// All input tokens, cached ones included.
+    pub fn input(&self) -> u64 {
+        self.input_uncached + self.cache_read + self.cache_write
+    }
+
+    /// Both calls' counts.
     pub(crate) fn plus(self, other: Usage) -> Usage {
         Usage {
             input_uncached: self.input_uncached + other.input_uncached,
@@ -125,13 +155,14 @@ pub struct Outcome {
     /// The parsed answer for `OutputSpec::Json`.
     pub json: Option<serde_json::Value>,
     pub stop: StopReason,
+    /// What the whole run used: a repair, and retried calls that broke off, included.
     pub usage: Usage,
     pub request_id: Option<String>,
     /// The model id the provider reports (may differ from the requested alias).
     pub model_reported: Option<String>,
     /// How the JSON answer was asked for (`None` for text).
     pub json_tier: Option<JsonTier>,
-    /// A repair call was made (its usage is included).
+    /// A repair call was made.
     pub repaired: bool,
 }
 

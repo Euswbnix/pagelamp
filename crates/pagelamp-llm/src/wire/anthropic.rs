@@ -7,8 +7,8 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Value, json};
 
 use super::{
-    BodyOptions, Dialect, REPAIR_INSTRUCTION, Step, count, event_json, kind_for_status,
-    status_message,
+    BodyOptions, Dialect, REPAIR_INSTRUCTION, Step, count, event_json, instructions,
+    kind_for_status, status_message,
 };
 use crate::error::ModelError;
 use crate::profile::ProviderProfile;
@@ -17,6 +17,10 @@ use crate::sse::{Framing, RawEvent};
 
 /// The API version header every request carries.
 const API_VERSION: &str = "2023-06-01";
+
+/// For a key that covers a whole organization (Anthropic's own text speaks of a header).
+const KEY_NEEDS_WORKSPACE: &str = "This Anthropic API key covers a whole organization. Create a \
+     key for one workspace in the Claude Console (API keys, Create key, Scope) and use that one.";
 
 pub(crate) struct AnthropicMessages;
 
@@ -56,8 +60,8 @@ impl Dialect for AnthropicMessages {
         }
         let mut body = json!({
             "model": req.model,
-            "max_tokens": req.max_output_tokens,
-            "system": req.prompt.instructions(),
+            "max_tokens": profile.output_limit(&req.model, req.max_output_tokens),
+            "system": instructions(req, options.tier),
             "messages": messages,
             "stream": true,
         });
@@ -70,7 +74,7 @@ impl Dialect for AnthropicMessages {
             };
             output_config.insert("effort".into(), json!(effort));
         }
-        // Anthropic has no JSON-object mode: below the native schema, only the prompt asks.
+        // Anthropic has no JSON-object mode: below the native schema, only the instructions ask.
         if let OutputSpec::Json { schema, .. } = &req.output
             && options.tier == JsonTier::NativeSchema
         {
@@ -194,6 +198,15 @@ fn from_type(kind: Option<&str>, message: Option<&str>, fallback: ModelErrorKind
             ModelErrorKind::BillingOrQuota
         }
         "rate_limit_error" => ModelErrorKind::RateLimited,
+        // A key for a whole organization must name a workspace with each request. PageLamp has
+        // no setting for that: the student makes a key for one workspace instead.
+        "invalid_request_error"
+            if message.contains("anthropic-workspace-id")
+                || message.contains("not scoped to a workspace") =>
+        {
+            return ModelError::new(ModelErrorKind::KeyNeedsWorkspace, KEY_NEEDS_WORKSPACE)
+                .with_code(kind.map(str::to_string));
+        }
         "invalid_request_error" if message.contains("prompt is too long") => {
             ModelErrorKind::ContextTooLong
         }

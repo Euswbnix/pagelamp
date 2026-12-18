@@ -249,7 +249,9 @@
 "ai.modelError.billing_or_quota" = "服务商提示你的账户余额不足或已超出配额。";
 "ai.modelError.content_filtered" = "服务商的内容过滤拦下了这次回答。";
 "ai.modelError.context_too_long" = "内容太多，超出了模型能处理的长度。";
+"ai.modelError.cut_off" = "模型的回答太长，中途被截断了。请重试，或者换一个模型。";
 "ai.modelError.invalid_request" = "服务商拒绝了这个请求。";
+"ai.modelError.key_needs_workspace" = "这个 API 密钥对应整个组织。请在 Claude Console 里为单个工作区（workspace）创建密钥，再在这里换用它。";
 "ai.modelError.model_not_found" = "服务商没有（或已不再提供）这个模型。";
 "ai.modelError.network" = "连不上服务商。请检查网络连接和地址。";
 "ai.modelError.not_signed_in" = "你还没有登录这个服务。";

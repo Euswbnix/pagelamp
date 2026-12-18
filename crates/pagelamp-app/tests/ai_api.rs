@@ -376,6 +376,13 @@ async fn the_estimate_says_what_would_block_a_run() {
         over.micro_usd_upper, ok.micro_usd_upper,
         "the amount that would go over"
     );
+    // The amount shown just fits, but the count behind it may be too low: the check leaves a
+    // margin of a quarter of the input.
+    let shown = ok.micro_usd_upper.unwrap();
+    app.set_monthly_budget(Some(shown)).unwrap();
+    assert_eq!(block(&app), Some(BlockReason::BudgetReached));
+    app.set_monthly_budget(Some(shown + shown / 4 + 1)).unwrap();
+    assert_eq!(block(&app), None);
     app.set_monthly_budget(None).unwrap();
     assert_eq!(block(&app), None, "no cap");
 

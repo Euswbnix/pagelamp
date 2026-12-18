@@ -1267,6 +1267,7 @@ pub enum BlockReason {
 pub enum ModelErrorKind {
     NotSignedIn,
     AuthRejected,
+    KeyNeedsWorkspace,
     BillingOrQuota,
     UsageLimit,
     RateLimited,
@@ -1276,6 +1277,7 @@ pub enum ModelErrorKind {
     ContextTooLong,
     Refused,
     ContentFiltered,
+    CutOff,
     Network,
     Timeout,
     BadOutput,

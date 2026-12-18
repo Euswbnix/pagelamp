@@ -76,6 +76,9 @@ pub enum ModelErrorKind {
     NotSignedIn,
     /// The key or sign-in was refused (401/403).
     AuthRejected,
+    /// Anthropic: the key covers a whole organization, and PageLamp needs one that belongs to
+    /// one workspace.
+    KeyNeedsWorkspace,
     /// Out of credit or over a spend limit (402, quota 429s): never retried.
     BillingOrQuota,
     /// A plan's usage limit (Codex / Claude Code).
@@ -92,6 +95,8 @@ pub enum ModelErrorKind {
     Refused,
     /// The provider's content filter stopped the answer.
     ContentFiltered,
+    /// The answer reached the output limit and stops in the middle (thinking counts too).
+    CutOff,
     Network,
     Timeout,
     /// The answer could not be used (unparseable, failed validation after one repair).
@@ -107,9 +112,10 @@ pub enum ModelErrorKind {
 }
 
 impl ModelErrorKind {
-    pub const ALL: [ModelErrorKind; 18] = [
+    pub const ALL: [ModelErrorKind; 20] = [
         ModelErrorKind::NotSignedIn,
         ModelErrorKind::AuthRejected,
+        ModelErrorKind::KeyNeedsWorkspace,
         ModelErrorKind::BillingOrQuota,
         ModelErrorKind::UsageLimit,
         ModelErrorKind::RateLimited,
@@ -119,6 +125,7 @@ impl ModelErrorKind {
         ModelErrorKind::ContextTooLong,
         ModelErrorKind::Refused,
         ModelErrorKind::ContentFiltered,
+        ModelErrorKind::CutOff,
         ModelErrorKind::Network,
         ModelErrorKind::Timeout,
         ModelErrorKind::BadOutput,
@@ -132,6 +139,7 @@ impl ModelErrorKind {
         match self {
             ModelErrorKind::NotSignedIn => "not_signed_in",
             ModelErrorKind::AuthRejected => "auth_rejected",
+            ModelErrorKind::KeyNeedsWorkspace => "key_needs_workspace",
             ModelErrorKind::BillingOrQuota => "billing_or_quota",
             ModelErrorKind::UsageLimit => "usage_limit",
             ModelErrorKind::RateLimited => "rate_limited",
@@ -141,6 +149,7 @@ impl ModelErrorKind {
             ModelErrorKind::ContextTooLong => "context_too_long",
             ModelErrorKind::Refused => "refused",
             ModelErrorKind::ContentFiltered => "content_filtered",
+            ModelErrorKind::CutOff => "cut_off",
             ModelErrorKind::Network => "network",
             ModelErrorKind::Timeout => "timeout",
             ModelErrorKind::BadOutput => "bad_output",
@@ -293,9 +302,11 @@ pub struct UsageRecord {
     pub micro_usd: Option<u64>,
     /// `priced`, `free_on_device`, `unpriced` or `plan`.
     pub cost_basis: String,
-    /// Counts estimated by PageLamp (a cancelled run).
+    /// Counts estimated by PageLamp, at least in part (a call was cancelled or broke off before
+    /// the provider reported them).
     pub estimated: bool,
-    /// `ok`, `failed` or `cancelled`.
+    /// `ok`, `cancelled` or `failed`; an answer that came but can't be used: `cut_off` (at the
+    /// output limit), `refused` or `content_filtered`.
     pub outcome: String,
 }
 

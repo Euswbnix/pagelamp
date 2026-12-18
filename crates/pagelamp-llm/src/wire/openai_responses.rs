@@ -5,8 +5,8 @@ use pagelamp_core::ai::{Effort, ModelErrorKind};
 use serde_json::{Value, json};
 
 use super::{
-    BodyOptions, Dialect, REPAIR_INSTRUCTION, Step, count, event_json, kind_for_status,
-    status_message,
+    BodyOptions, Dialect, REPAIR_INSTRUCTION, Step, count, event_json, instructions,
+    kind_for_status, status_message,
 };
 use crate::error::ModelError;
 use crate::profile::ProviderProfile;
@@ -49,11 +49,11 @@ impl Dialect for OpenAiResponses {
         }
         let mut body = json!({
             "model": req.model,
-            "instructions": req.prompt.instructions(),
+            "instructions": instructions(req, options.tier),
             "input": input,
             "stream": true,
             "store": false,
-            "max_output_tokens": req.max_output_tokens,
+            "max_output_tokens": profile.output_limit(&req.model, req.max_output_tokens),
         });
         let quirks = profile.model_quirks(&req.model);
         if !quirks.no_effort {

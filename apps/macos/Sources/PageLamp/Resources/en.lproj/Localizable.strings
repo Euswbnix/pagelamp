@@ -249,7 +249,9 @@
 "ai.modelError.billing_or_quota" = "The provider says your account is out of credit or over its quota.";
 "ai.modelError.content_filtered" = "The provider's content filter stopped the answer.";
 "ai.modelError.context_too_long" = "This is too much text for the model.";
+"ai.modelError.cut_off" = "The model's answer got too long and was cut off. Try again, or choose another model.";
 "ai.modelError.invalid_request" = "The provider refused the request.";
+"ai.modelError.key_needs_workspace" = "This API key covers a whole organization. Create a key for one workspace in the Claude Console, then use that one here.";
 "ai.modelError.model_not_found" = "The provider doesn't offer this model (any more).";
 "ai.modelError.network" = "Couldn't reach the provider. Check your connection and the address.";
 "ai.modelError.not_signed_in" = "You're not signed in to this service.";

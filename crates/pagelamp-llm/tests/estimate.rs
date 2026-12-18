@@ -1,9 +1,9 @@
 //! The pre-flight estimate is an upper bound (design §3.5, M1 DoD 3).
 //!
-//! The "recorded" usage below is SYNTHETIC: token counts at the high end of each tokenizer
+//! Most "recorded" usage below is SYNTHETIC: token counts at the high end of each tokenizer
 //! family's published or commonly measured density (English ≈ 4 characters per token; Chinese
-//! ≈ 0.9 tokens per character on OpenAI's o200k, assumed ≈ 1.3 on the others). Real usage from
-//! the owner's smoke test (English and zh-CN) replaces these numbers when it is recorded.
+//! ≈ 0.9 tokens per character on OpenAI's o200k, assumed ≈ 1.3 on the others). Claude's is real:
+//! `fixtures/recorded` holds requests as they were sent, with invented outlines.
 
 use pagelamp_core::ai::Effort;
 use pagelamp_core::ai_gate::RenderedPrompt;
@@ -115,6 +115,112 @@ fn the_estimate_bounds_recorded_usage_in_english_and_chinese() {
             assert!(upper <= spent * 3, "{id}: {upper} vs {spent}");
         }
     }
+}
+
+/// What Claude models were billed for these syllabus readings (Haiku, Sonnet and Opus 5.5 count
+/// the same; December 2026; the course codes are shorter here). The estimate left out what the
+/// provider adds for the JSON format, and a table's digits: it was up to 22% too low.
+#[test]
+fn the_estimate_covers_the_input_claude_models_were_billed_for() {
+    let text = |name: &str| {
+        let path = format!(
+            "{}/tests/fixtures/recorded/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::read_to_string(path).unwrap()
+    };
+    let instructions: &'static str = text("instructions.txt").leak();
+    let output = OutputSpec::Json {
+        name: "course_calendar",
+        schema: serde_json::from_str(&text("schema.json")).unwrap(),
+    };
+    let anthropic = profile("anthropic", "https://api.anthropic.com");
+    for (outline, billed) in [
+        ("year-table.txt", 2_392),
+        ("chinese.txt", 2_052),
+        ("short.txt", 1_752),
+    ] {
+        let prompt = RenderedPrompt::for_tests(instructions, &text(outline));
+        let estimated = estimate(
+            &anthropic,
+            "claude-sonnet-5-5",
+            &prompt,
+            &output,
+            Effort::Lowest,
+            8_000,
+        )
+        .input_tokens;
+        assert!(
+            estimated >= billed,
+            "{outline}: {estimated}, billed {billed}"
+        );
+        assert!(
+            estimated <= billed * 115 / 100,
+            "{outline}: {estimated} isn't close to {billed}"
+        );
+    }
+}
+
+/// The budget is checked against a quarter more input than the amount shown assumes, in the
+/// repair too; the output is at its limit in both.
+#[test]
+fn the_budget_check_allows_for_more_input_than_shown() {
+    let prompt = RenderedPrompt::for_tests(INSTRUCTIONS, &english_material().repeat(20));
+    let mut openai = profile("openai", "https://api.openai.com/v1");
+    for json_object_only in [false, true] {
+        openai.quirks.json_object_only = json_object_only;
+        let shown = estimate(
+            &openai,
+            "gpt-6-luna",
+            &prompt,
+            &json_output(),
+            Effort::Lowest,
+            2000,
+        );
+        let calls = if json_object_only { 2 } else { 1 };
+        let margin = Usage {
+            input_uncached: calls * shown.input_tokens.div_ceil(4),
+            ..Usage::default()
+        };
+        let margin = usage_cost(&openai, "gpt-6-luna", &margin).unwrap();
+        let (upper, budget) = (
+            shown.micro_usd_upper.unwrap(),
+            shown.micro_usd_budget.unwrap(),
+        );
+        assert!(
+            margin > 0 && budget.abs_diff(upper + margin) <= 2,
+            "{shown:?}"
+        );
+    }
+    let unknown = estimate(
+        &openai,
+        "gpt-9-unreleased",
+        &prompt,
+        &OutputSpec::Text,
+        Effort::Lowest,
+        2000,
+    );
+    assert_eq!(unknown.micro_usd_budget, None);
+}
+
+/// The estimate counts what will be asked for: not more than the model can write.
+#[test]
+fn the_estimate_knows_the_models_own_output_limit() {
+    let prompt = RenderedPrompt::for_tests(INSTRUCTIONS, &english_material());
+    let openai = profile("openai", "https://api.openai.com/v1");
+    let limit = |model: &str| {
+        estimate(
+            &openai,
+            model,
+            &prompt,
+            &OutputSpec::Text,
+            Effort::Lowest,
+            8_000,
+        )
+        .max_output_tokens
+    };
+    assert_eq!(limit("gpt-4-turbo"), 4_096);
+    assert_eq!(limit("gpt-6-luna"), 8_000);
 }
 
 #[test]

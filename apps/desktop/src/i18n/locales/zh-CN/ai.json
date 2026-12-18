@@ -295,6 +295,7 @@
   "modelError": {
     "not_signed_in": "你还没有登录这个服务。",
     "auth_rejected": "服务商拒绝了这个密钥。请检查是否完整复制，或者更换密钥。",
+    "key_needs_workspace": "这个 API 密钥对应整个组织。请在 Claude Console 里为单个工作区（workspace）创建密钥，再在这里换用它。",
     "billing_or_quota": "服务商提示你的账户余额不足或已超出配额。",
     "usage_limit": "已达到你订阅的用量上限。",
     "rate_limited": "服务商正在限制请求频率，请稍后再试。",
@@ -305,6 +306,7 @@
     "context_too_long": "内容太多，超出了模型能处理的长度。",
     "refused": "模型拒绝回答。",
     "content_filtered": "服务商的内容过滤拦下了这次回答。",
+    "cut_off": "模型的回答太长，中途被截断了。请重试，或者换一个模型。",
     "network": "连不上服务商。请检查网络连接和地址。",
     "timeout": "模型回答超时。",
     "bad_output": "模型的回答格式不符合要求。",

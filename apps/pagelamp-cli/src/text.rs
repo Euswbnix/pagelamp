@@ -255,6 +255,10 @@ pub fn model_error(kind: ModelErrorKind) -> &'static str {
     match kind {
         ModelErrorKind::NotSignedIn => "not signed in",
         ModelErrorKind::AuthRejected => "the key was rejected",
+        ModelErrorKind::KeyNeedsWorkspace => {
+            "the key covers a whole organization; create one for a single workspace in the \
+             Claude Console"
+        }
         ModelErrorKind::BillingOrQuota => "out of credit or over a spending limit",
         ModelErrorKind::UsageLimit => "the plan's usage limit is reached",
         ModelErrorKind::RateLimited => "too many requests; try again shortly",
@@ -264,6 +268,7 @@ pub fn model_error(kind: ModelErrorKind) -> &'static str {
         ModelErrorKind::ContextTooLong => "too much text for the model",
         ModelErrorKind::Refused => "the model declined to answer",
         ModelErrorKind::ContentFiltered => "the provider's content filter stopped the answer",
+        ModelErrorKind::CutOff => "the answer was too long and was cut off",
         ModelErrorKind::Network => "couldn't reach the provider",
         ModelErrorKind::Timeout => "the provider took too long",
         ModelErrorKind::BadOutput => "the answer couldn't be used",

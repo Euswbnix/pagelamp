@@ -479,7 +479,8 @@ impl App {
                 Err(GateError::Blocked(reason)) => return Err(blocked(reason)),
                 Err(GateError::Store(err)) => return Err(err.into()),
             };
-            let (prompt, output, max_output) = request_shape(AiFeature::CourseCalendar, &context);
+            let (prompt, output, max_output) =
+                request_shape(AiFeature::CourseCalendar, &context, destination);
             if let Some(reason) = self.run_blocks(
                 &store,
                 &choice,
@@ -503,7 +504,8 @@ impl App {
                 by_handle,
             )
         };
-        let (_, output, max_output) = request_shape(AiFeature::CourseCalendar, &context);
+        let (_, output, max_output) =
+            request_shape(AiFeature::CourseCalendar, &context, destination);
         let started = Utc::now();
         // Once the run has started, the material text went out or was on its way.
         let sent = AtomicBool::new(false);
