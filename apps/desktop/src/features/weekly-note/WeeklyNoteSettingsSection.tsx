@@ -53,37 +53,39 @@ export function WeeklyNoteSettingsSection() {
  * The note's model, and what each Monday's note costs, or that it runs on this computer: where
  * the model runs, not the server's kind. A server here may run a model in the cloud (an Ollama
  * cloud model, any model of a custom server), so its models say so by their own facts; a model
- * its list doesn't have counts as the cloud, as a run counts it. Without the list, the estimate's
- * "free" says it. A week with nothing to write about has no estimate: then only a server that
- * never uses the cloud (LM Studio has no note about it) is known to run it here, and nothing is
- * said of any other. A model without a price never counts toward the budget: in such a week the
- * model's own facts say so.
+ * its list doesn't have counts as the cloud, as a run counts it (except with a server that never
+ * uses the cloud: LM Studio has no note about it). Without the list, the estimate's "free" says it.
+ * A week with nothing to write about has no estimate: without the list, nothing is said then. A
+ * model without a price never counts toward the budget: in such a week its own facts say so.
  */
 function CostLine() {
   const { t, i18n } = useTranslation("weeklyNote");
   const { t: tai } = useTranslation("ai");
   const status = useAiStatus();
-  const estimate = useCostEstimate({ feature: "weekly_note" });
+  const { data } = useCostEstimate({ feature: "weekly_note" });
+  // The one from before the note had a model (it may stand until the new one comes) says nothing.
+  const estimate = data?.would_block === "no_model_chosen" ? undefined : data;
   const choice = status.data?.features.find((f) => f.feature === "weekly_note")?.choice;
   const backend = choice
     ? status.data?.backends.find((b) => backendKey(b.backend) === backendKey(choice.backend))
     : undefined;
   const local = backend?.kind === "local";
   // A week with nothing to write about has no estimate: no amount, and nothing about the price.
-  const weekEmpty = estimate.data?.would_block === "nothing_to_write";
+  const weekEmpty = estimate?.would_block === "nothing_to_write";
   const models = useModels(choice && (local || weekEmpty) ? choice.backend : null);
   if (!choice || !backend) return null;
   const names = { backend: backend.label, model: choice.model };
-  const upper = estimate.data?.micro_usd_upper ?? null;
+  const upper = estimate?.micro_usd_upper ?? null;
   const listed = models.data?.find((m) => sameModel(m.id, choice.model));
   if (local) {
     let here: boolean;
     if (listed) here = listed.on_device;
     else if (!backend.cloud_disclosure) here = true;
+    // (The estimate may still be by an older list than this one.)
+    else if (models.data) here = false;
     // The list may still say it: nothing for a moment, rather than the cloud and then not.
-    else if (models.isPending || weekEmpty || !estimate.data) return null;
-    // (The estimate may still be by an older list than one that answered without the model.)
-    else here = !models.data && upper === 0;
+    else if (models.isPending || weekEmpty || !estimate) return null;
+    else here = upper === 0;
     return t(here ? "settings.costLocal" : "settings.costCloudViaLocal", names);
   }
   if (weekEmpty) {
@@ -94,7 +96,7 @@ function CostLine() {
     );
   }
   if (upper === null) {
-    return estimate.data ? t("settings.costUnpriced", names) : null;
+    return estimate ? t("settings.costUnpriced", names) : null;
   }
   const shown = estimateAmount(upper, i18n.language);
   const cost =

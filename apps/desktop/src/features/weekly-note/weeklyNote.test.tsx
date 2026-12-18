@@ -692,14 +692,29 @@ describe("Settings → Weekly note", () => {
     );
   });
 
-  it("takes a model that Ollama's list doesn't have for the cloud, though the estimate is free", async () => {
+  it.each([
+    ["though the estimate is free", false],
+    ["in a week with nothing to write about", true],
+  ])("takes a model that Ollama's list doesn't have for the cloud, %s", async (_, weekEmpty) => {
     const api = mockApi({ scenario: "ai-local" });
     // Removed from Ollama since the estimate was made (by the list before).
-    expect((await api.estimateGeneration({ feature: "weekly_note" })).micro_usd_upper).toBe(0);
+    const free = await api.estimateGeneration({ feature: "weekly_note" });
+    expect(free.micro_usd_upper).toBe(0);
+    if (weekEmpty) {
+      vi.spyOn(api, "estimateGeneration").mockResolvedValue({
+        ...free,
+        micro_usd_upper: null,
+        price_known: false,
+        would_block: "nothing_to_write",
+      });
+    }
     vi.spyOn(api, "listModels").mockResolvedValue([]);
     renderRoute("/settings", { api });
-    await waitFor(async () =>
-      expect(await prepareSwitch()).toHaveAccessibleDescription(
+    const toggle = await prepareSwitch();
+    // Once the estimate has come too.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await waitFor(() =>
+      expect(toggle).toHaveAccessibleDescription(
         "With Ollama · qwen3.5:9b, which may run in the cloud (no cost estimate).",
       ),
     );
@@ -726,6 +741,34 @@ describe("Settings → Weekly note", () => {
     await user.click(model);
     await user.click(await screen.findByRole("option", { name: /gpt-6-luna/ }));
     expect(await prepareSwitch()).not.toBeChecked();
+  });
+
+  it("says nothing about the price from the estimate made before the note had a model", async () => {
+    const api = mockApi();
+    await api.setFeatureModel("weekly_note", null);
+    // The note's card on Courses asks for an estimate: there is none without a model.
+    const { user, router } = renderRoute("/courses", { api });
+    expect(
+      await within(await card()).findByText(/Choose a model for this in Settings/),
+    ).toBeInTheDocument();
+    await act(() => router.navigate("/settings"));
+    const model = await screen.findByRole("combobox", { name: "Model for Weekly notes" });
+    // The new one takes its time.
+    let answer = () => {};
+    const asked = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const real = api.estimateGeneration;
+    vi.spyOn(api, "estimateGeneration").mockImplementation(async (request) => {
+      await asked;
+      return real(request);
+    });
+    await user.click(model);
+    await user.click(await screen.findByRole("option", { name: /gpt-5\.4-mini/ }));
+    const toggle = await prepareSwitch();
+    expect(toggle).not.toHaveAccessibleDescription();
+    act(answer);
+    await waitFor(() => expect(toggle).toHaveAccessibleDescription(/each Monday, counted toward/));
   });
 
   it("says a model here is on this computer in a week with nothing to write about", async () => {
