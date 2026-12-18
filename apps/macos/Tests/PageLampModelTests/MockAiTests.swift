@@ -30,6 +30,14 @@ struct MockAiTests {
         #expect(try await service.estimateGeneration(request: .weeklyNote).wouldBlock == .noModelChosen)
     }
 
+    @Test("models are suggested for reading course calendars alone, as the facade marks them")
+    func suggested() async throws {
+        for (scenario, backend) in [(MockScenario.aiKey, openai), (.aiLocal, .provider(providerId: "ollama"))] {
+            let marks = try await mock(scenario).listModels(backend: backend).flatMap(\.suggestedFor)
+            #expect(Set(marks) == [.courseCalendar])
+        }
+    }
+
     @Test("adding a key keeps only its last 4 characters; the new backend asks for its disclosure")
     func addKey() async throws {
         let service = mock()

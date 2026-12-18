@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { useCodexStatus, useRemoveAllAiData } from "@/api/ai-queries";
+import { useAiStatus, useCodexStatus, useRemoveAllAiData } from "@/api/ai-queries";
 import { toApiError } from "@/api/errors";
 import {
   AlertDialog,
@@ -28,6 +28,9 @@ export function RemoveAllAiData() {
   const remove = useRemoveAllAiData();
   const codex = useCodexStatus();
   const signedInToChatGpt = codex.data !== undefined && codex.data.login.state !== "signed_out";
+  // Where the plan is offered, Codex may be what is in use. Its sign-in can't rule that out: it
+  // may read as signed out just because Codex is busy (signing in from the CLI, say).
+  const offered = useAiStatus().data?.chatgpt_plan_offered ?? false;
   const errorText = useAiErrorText();
   const [open, setOpen] = useState(false);
 
@@ -66,7 +69,13 @@ export function RemoveAllAiData() {
           {remove.error ? (
             <div className="space-y-1">
               <p role="alert" className="text-sm text-destructive">
-                {errorText(remove.error)}
+                {/* Busy here is something still in use (a provider added meanwhile, Codex
+                    running), not a sync: said as such. */}
+                {toApiError(remove.error).kind === "busy"
+                  ? offered || signedInToChatGpt
+                    ? t("removeAll.busyCodex")
+                    : t("removeAll.busy")
+                  : errorText(remove.error)}
               </p>
               {/* What was removed and what stayed (a key the keychain kept), as the app said. */}
               <TechnicalDetails

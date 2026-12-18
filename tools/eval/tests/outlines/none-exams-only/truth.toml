@@ -1,0 +1,8 @@
+about = "Only the exam period is stated: there is no first class to count from"
+tags = ["nothing_stated"]
+folder = "DEM253H7 Small Engines"
+expected = "nothing"
+
+not_stated = ["first_class", "last_class", "breaks", "final_exam", "weeks"]
+stated_term = { text = "Fall 2026", quote = "Syllabus, Fall 2026" }
+exam_period = { start = "2026-12-09", end = "2026-12-21", quote = "The final exam period is December 9 to December 21, 2026" }

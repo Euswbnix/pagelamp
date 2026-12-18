@@ -26,10 +26,11 @@ use pagelamp_llm::codex::{
     self, CodexError, CodexHome, Exec, ExecRequest, InstallError, InstallEvent, Runtime, Version,
     login,
 };
+use pagelamp_llm::suggest::SUGGESTED_FEATURES;
 
 use super::settings::{self, OutdatedSeen, WeeklyCap};
 use super::{
-    AdminVisibility, ChatGptPlanType, CodexLogin, CodexLoginMethod, CodexLoginState,
+    AI_FEATURES, AdminVisibility, ChatGptPlanType, CodexLogin, CodexLoginMethod, CodexLoginState,
     CodexOutdatedAction, CodexRuntime, CodexRuntimeState, CodexSource, CodexStatus, CostKind,
     DisclosureFacts, LoginEvent, ModelInfo, ProbeReport, Recipient, RetentionFact, RuntimeEvent,
     SentData, StructuredOutputTier, SystemCodex, TrainingFact, with_version,
@@ -539,10 +540,7 @@ impl App {
                 price_known: false,
                 context_window: None,
                 reasoning_always_on: false,
-                suggested_for: AiFeature::ALL
-                    .into_iter()
-                    .filter(|f| pin.models.default.get(*f) == id)
-                    .collect(),
+                suggested_for: suggested_in(AI_FEATURES, id),
             })
             .collect()
     }
@@ -568,6 +566,7 @@ impl App {
             effort: Effort::Lowest,
             output_schema: Some(&schema),
             run_id: &run_id,
+            may_send: None,
         };
         let result = {
             let _one_at_a_time = self.codex_state().runs.lock().await;
@@ -641,6 +640,7 @@ impl App {
             effort: request.choice.effort,
             output_schema: schema,
             run_id: &run_folder,
+            may_send: Some(&request.may_send),
         };
         let result = {
             let _one_at_a_time = self.codex_state().runs.lock().await;
@@ -732,7 +732,7 @@ impl App {
         &self,
         store: &pagelamp_core::store::Store,
     ) -> Result<Option<super::ModeAUsage>> {
-        let chosen = settings::routing(store)?
+        let chosen = settings::routing_here(store)?
             .0
             .values()
             .any(|choice| choice.backend == super::BackendRef::Codex);
@@ -807,6 +807,19 @@ pub(crate) fn codex_disclosure(plan: Option<ChatGptPlanType>) -> DisclosureFacts
         on_device: false,
         location: None,
     })
+}
+
+/// Those of `features` (this build's, `AI_FEATURES`) that a pinned model is marked as suggested
+/// for: the ones it is the default for, of those any list suggests a model for
+/// (`SUGGESTED_FEATURES`). The other defaults do for a run, but which model is worth it there
+/// isn't measured yet.
+fn suggested_in(features: &[AiFeature], model: &str) -> Vec<AiFeature> {
+    let defaults = &codex::pin().models.default;
+    features
+        .iter()
+        .copied()
+        .filter(|f| SUGGESTED_FEATURES.contains(f) && defaults.get(*f) == model)
+        .collect()
 }
 
 /// A model a run may name (`Invalid` otherwise: runs never use the account's default).
@@ -981,6 +994,24 @@ fn failure_text(kind: ModelErrorKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The default for every feature, marked for reading course calendars alone, and only in a
+    /// build that has it.
+    #[test]
+    fn a_pinned_model_is_suggested_for_course_calendars_alone() {
+        for feature in AiFeature::ALL {
+            assert_eq!(codex::pin().models.default.get(feature), "gpt-6-luna");
+        }
+        assert_eq!(
+            suggested_in(&AiFeature::ALL, "gpt-6-luna"),
+            [AiFeature::CourseCalendar]
+        );
+        assert_eq!(
+            suggested_in(&[AiFeature::StudyPlan, AiFeature::WeeklyNote], "gpt-6-luna"),
+            []
+        );
+        assert_eq!(suggested_in(&AiFeature::ALL, "gpt-6-sol"), []);
+    }
 
     #[test]
     fn a_newer_version_error_says_install_the_pin_or_update_pagelamp() {

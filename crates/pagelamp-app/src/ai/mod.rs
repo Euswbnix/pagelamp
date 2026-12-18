@@ -42,9 +42,25 @@ use pagelamp_llm::{Backend, CancellationToken, HttpDriver};
 
 use crate::{App, AppError, AppErrorKind, Result};
 
-/// Bumped whenever the fixed disclosure paragraphs (limitations and risks, ownership) change in
-/// the UIs: part of every `DisclosureFacts::version`, so the student is asked again.
-const DISCLOSURE_WORDING_VERSION: u32 = 1;
+/// The features this build runs a model for, in display order: the one list. `ai_status` gives
+/// these only, the CLI refuses the others, and the desktop app's `AI_FEATURES` (src/api/ai.ts) is
+/// checked against it. A feature joins it with the code that runs it.
+///
+/// A choice stored for another feature (by a build that had it) is left in the settings and
+/// counts for nothing here; removing its provider, or all AI data, clears it. A version that has
+/// the feature shows the choice again, and runs it only once its model's note is accepted in that
+/// version's wording.
+pub const AI_FEATURES: &[AiFeature] = &[
+    AiFeature::StudyPlan,
+    AiFeature::WeeklyExplanation,
+    AiFeature::WeeklyNote,
+    AiFeature::CourseCalendar,
+];
+
+/// Bumped whenever the fixed disclosure paragraphs (what AI is used for, what is sent, limitations
+/// and risks, ownership) change in the UIs: part of every `DisclosureFacts::version`, so the
+/// student is asked again, for each note accepted before.
+const DISCLOSURE_WORDING_VERSION: u32 = 3;
 
 /// How long `detect_local_servers` waits for a local server.
 const DETECT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -106,14 +122,15 @@ impl App {
 
     // ----- status and providers -----------------------------------------------------------------
 
-    /// Providers, feature routing, backends with their disclosure facts, and the budget. No
-    /// network call (local servers: `detect_local_servers`).
+    /// Providers, the routing of this build's features (`AI_FEATURES`), backends with their
+    /// disclosure facts, and the budget. No network call (local servers: `detect_local_servers`).
     pub fn ai_status(&self) -> Result<AiStatus> {
         let store = self.read_store()?;
         let acks = settings::disclosures(&store)?;
         let mut providers = Vec::new();
         let mut backends = Vec::new();
-        let routing = settings::routing(&store)?;
+        // What this build doesn't run asks for no note and no provider.
+        let routing = settings::routing_here(&store)?;
         // The ChatGPT plan first (design §2.1's order), once it is set up or chosen.
         let codex_chosen = routing
             .0
@@ -234,7 +251,7 @@ impl App {
             });
             providers.push(record);
         }
-        let features = AiFeature::ALL
+        let features = AI_FEATURES
             .iter()
             .map(|feature| FeatureRouting {
                 feature: *feature,
@@ -299,25 +316,10 @@ impl App {
         let provider_id = provider.row.id.clone();
         let profile = provider.profile.clone();
         let local = profile.on_device();
-        let says_where = matches!(profile.id.as_str(), "ollama" | "lm_studio");
         let models = provider.backend()?.list_models(cancel).await?;
         let models: Vec<ModelInfo> = models
             .into_iter()
-            .map(|model| {
-                let quirks = profile.model_quirks(&model.id);
-                let here = model.on_device && (!local || says_where);
-                ModelInfo {
-                    price_known: here
-                        || pagelamp_llm::catalog::lookup(&profile.id, &model.id).is_some(),
-                    runs_in_cloud: local && !here,
-                    on_device: here,
-                    context_window: model.context_window,
-                    reasoning_always_on: quirks.thinking_always_on,
-                    label: model.display_name,
-                    suggested_for: Vec::new(),
-                    id: model.id,
-                }
-            })
+            .map(|model| listed_model(&profile, model))
             .collect();
         if local && profile.id == "ollama" {
             // For estimates only: a run asks the daemon itself, so a failed write changes
@@ -864,6 +866,38 @@ impl App {
     }
 }
 
+/// A model of a provider's live list with PageLamp's price and capability data, and the features
+/// this release suggests it for (D22). One that a local app runs in the cloud is never
+/// suggested: the suggestions for this computer are models that run on it.
+fn listed_model(profile: &ProviderProfile, model: pagelamp_llm::request::ModelInfo) -> ModelInfo {
+    let local = profile.on_device();
+    let says_where = matches!(profile.id.as_str(), "ollama" | "lm_studio");
+    let here = model.on_device && (!local || says_where);
+    let runs_in_cloud = local && !here;
+    ModelInfo {
+        price_known: here || pagelamp_llm::catalog::lookup(&profile.id, &model.id).is_some(),
+        runs_in_cloud,
+        on_device: here,
+        context_window: model.context_window,
+        reasoning_always_on: profile.model_quirks(&model.id).thinking_always_on,
+        label: model.display_name,
+        suggested_for: if runs_in_cloud {
+            Vec::new()
+        } else {
+            suggested_in(AI_FEATURES, &profile.id, &model.id)
+        },
+        id: model.id,
+    }
+}
+
+/// Those of `features` (this build's, `AI_FEATURES`) that the release suggests `model` of
+/// `preset` for: never one the student can't use here.
+fn suggested_in(features: &[AiFeature], preset: &str, model: &str) -> Vec<AiFeature> {
+    let mut suggested = pagelamp_llm::suggest::suggested_for(preset, model);
+    suggested.retain(|feature| features.contains(feature));
+    suggested
+}
+
 /// The disclosure facts of an API-key or local provider.
 pub(crate) fn disclosure_for(provider: &ProviderProfile) -> DisclosureFacts {
     let policy = &provider.data_policy;
@@ -956,5 +990,158 @@ mod tests {
         assert_eq!(again.version, openai.data_policy.version);
         assert_ne!(openai.data_policy.version, gemini.data_policy.version);
         assert_ne!(openai.data_policy.version, 0);
+    }
+
+    /// The mark reaches the models of an API key, under the id the provider lists.
+    #[test]
+    fn a_listed_model_says_what_this_release_suggests_it_for() {
+        let listed = |preset: &str, id: &str| {
+            listed_model(
+                profile::preset(preset).unwrap(),
+                pagelamp_llm::request::ModelInfo {
+                    id: id.into(),
+                    display_name: None,
+                    context_window: None,
+                    on_device: false,
+                },
+            )
+        };
+        for (preset, id) in [
+            ("openai", "gpt-6-luna"),
+            ("anthropic", "claude-haiku-5-5-20261007"),
+            ("gemini", "gemini-3.5-flash-lite"),
+            ("openrouter", "openai/gpt-6-luna"),
+        ] {
+            let model = listed(preset, id);
+            // Not for plans, notes or explanations, which this build runs too.
+            assert_eq!(model.suggested_for, [AiFeature::CourseCalendar], "{id}");
+            assert!(model.price_known && !model.runs_in_cloud, "{id}");
+        }
+        assert!(listed("openai", "gpt-6-astra").suggested_for.is_empty());
+    }
+
+    /// A build without any of a model's features marks it for nothing.
+    #[test]
+    fn nothing_is_suggested_for_a_feature_this_build_does_not_have() {
+        let luna = |features: &[AiFeature]| suggested_in(features, "openai", "gpt-6-luna");
+        assert_eq!(luna(&AiFeature::ALL), [AiFeature::CourseCalendar]);
+        assert_eq!(
+            luna(&[AiFeature::WeeklyExplanation, AiFeature::WeeklyNote]),
+            []
+        );
+    }
+
+    /// Ollama on this computer, set up without asking it anything.
+    fn app_with_ollama(dir: &std::path::Path) -> (App, BackendRef) {
+        let secrets = std::sync::Arc::new(pagelamp_core::secrets::MemorySecrets::new());
+        let app = App::open_at_with_secrets(dir.join("data"), secrets).unwrap();
+        app.write_store()
+            .unwrap()
+            .insert_model_provider(&pagelamp_core::ai::ProviderRow {
+                id: "ollama".into(),
+                preset: "ollama".into(),
+                label: "Ollama".into(),
+                wire: "ollama_native".into(),
+                base_url: "http://127.0.0.1:11434".into(),
+                created_at: chrono::Utc::now(),
+                last_probe_json: None,
+            })
+            .unwrap();
+        let backend = BackendRef::Provider {
+            provider_id: "ollama".into(),
+        };
+        (app, backend)
+    }
+
+    /// A model stored for a feature this build doesn't run counts for nothing: the status
+    /// doesn't list it or ask for its note, and it goes with its provider.
+    #[test]
+    fn a_choice_for_a_feature_this_build_does_not_run_is_ignored() {
+        let Some(other) = AiFeature::ALL
+            .into_iter()
+            .find(|feature| !AI_FEATURES.contains(feature))
+        else {
+            return; // this build runs every feature
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let (app, backend) = app_with_ollama(temp.path());
+        let choice = |model: &str| ModelChoice {
+            backend: backend.clone(),
+            model: model.into(),
+            effort: pagelamp_core::ai::Effort::Lowest,
+        };
+        // As Ollama listed them: one model runs here, the other in the cloud.
+        let listed = settings::ListedModels::from([(
+            settings::backend_key(&backend),
+            [("here".to_string(), true), ("big-cloud".to_string(), false)].into(),
+        )]);
+        app.write_store()
+            .unwrap()
+            .set_setting(settings::LISTED_MODELS, &listed)
+            .unwrap();
+        app.set_feature_model(AI_FEATURES[0], Some(choice("here")))
+            .unwrap();
+        app.set_feature_model(other, Some(choice("big-cloud")))
+            .unwrap();
+        let (facts, _) = app.model_disclosure(&backend, true).unwrap();
+        app.acknowledge_model_disclosure(&backend, true, facts.version)
+            .unwrap();
+
+        let status = app.ai_status().unwrap();
+        let listed: Vec<AiFeature> = status.features.iter().map(|f| f.feature).collect();
+        assert_eq!(listed, AI_FEATURES);
+        assert_eq!(
+            status.backends[0].state,
+            BackendState::Ready,
+            "the cloud models' note is only the other feature's to ask for"
+        );
+        // Kept for a version that has the feature, until its provider goes.
+        let stored = || settings::routing(&app.read_store().unwrap()).unwrap().0;
+        assert_eq!(stored().get(&other), Some(&choice("big-cloud")));
+        app.remove_model_provider("ollama").unwrap();
+        assert!(stored().is_empty());
+    }
+
+    /// Both notes of a server on this computer (its own, and its cloud models'), accepted in the
+    /// first wording: neither counts any more, and each is asked again on its own.
+    #[test]
+    fn notes_accepted_in_an_earlier_wording_are_asked_again() {
+        let first_wording = |facts: &DisclosureFacts| {
+            let mut facts = facts.clone();
+            facts.version = 0;
+            let serialized = serde_json::to_string(&facts).unwrap();
+            let digest = sha256_hex(format!("1:{serialized}").as_bytes());
+            u32::from_str_radix(&digest[..8], 16).unwrap()
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let (app, backend) = app_with_ollama(temp.path());
+        let store = app.write_store().unwrap();
+        let acks: std::collections::BTreeMap<String, settings::Acknowledgement> = [true, false]
+            .into_iter()
+            .map(|runs_here| {
+                let (facts, key) = app.disclosure_and_key(&backend, runs_here).unwrap();
+                let ack = settings::Acknowledgement {
+                    version: first_wording(&facts),
+                    at: chrono::Utc::now(),
+                };
+                (key, ack)
+            })
+            .collect();
+        assert_eq!(acks.len(), 2);
+        store.set_setting(settings::DISCLOSURES, &acks).unwrap();
+        drop(store);
+
+        let status = || app.ai_status().unwrap().backends.remove(0);
+        assert_eq!(status().state, BackendState::NeedsDisclosure);
+        assert_eq!(status().problems, [BackendProblem::DisclosureChanged]);
+        for runs_here in [true, false] {
+            let (facts, acknowledged) = app.model_disclosure(&backend, runs_here).unwrap();
+            assert!(!acknowledged);
+            app.acknowledge_model_disclosure(&backend, runs_here, facts.version)
+                .unwrap();
+            assert!(app.model_disclosure(&backend, runs_here).unwrap().1);
+        }
+        assert_eq!(status().state, BackendState::Ready);
+        assert_eq!(status().problems, []);
     }
 }

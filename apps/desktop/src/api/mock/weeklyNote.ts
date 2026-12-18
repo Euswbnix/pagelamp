@@ -12,8 +12,8 @@ import { ApiError } from "../errors";
 import type { CourseLifecycle, Deadline } from "../types";
 import type { WeeklyNote, WeeklyNoteSettings } from "../weeklyNote";
 import type { MockActivity } from "./activity";
+import type { MockGatedRun } from "./ai";
 import type { MockCourse, MockScenario } from "./fixtures";
-import type { MockAiRun } from "./proposals";
 
 type WeeklyNoteApi = Pick<
   PageLampApi,
@@ -52,7 +52,7 @@ export function createWeeklyNoteMock(deps: {
   /** The week has nothing to write about (the facade's writable_note_context). */
   nothingToWrite: () => boolean;
   /** The AI gate for the note (the student may go over a reached budget, never automatically). */
-  gate: (overrideBudget: boolean) => Promise<MockAiRun>;
+  gate: (overrideBudget: boolean) => Promise<MockGatedRun>;
   /** Who runs the note's model now (null: no model chosen). */
   noteBackend: () => Promise<BackendKind | null>;
 }): WeeklyNoteApi & {

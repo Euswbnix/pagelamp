@@ -4,7 +4,7 @@
 // calendar module with its own state beside the mock database.
 
 import { calendarToInput } from "@/lib/calendarInput";
-import type { BlockReason, GenEvent } from "../ai";
+import type { BackendRef, BlockReason, GenEvent, ModelChoice } from "../ai";
 import { materialSharing } from "../ai";
 import type { PageLampApi } from "../client";
 import { ApiError } from "../errors";
@@ -44,18 +44,19 @@ type ProposalsApi = Pick<
   | "cancelGeneration"
 >;
 
-/** Who an AI reading run would go to (the AI mock's routing for course_calendar). */
+/** The model an AI reading runs with, and where that is. */
 export interface MockAiRun {
   backend_label: string;
-  model: string;
   on_device: boolean;
-  /**
-   * Billed by its price: a provider off this computer whose model has one. A run here is free,
-   * and a cloud run through a server here has no price (the facade's billing).
-   */
-  priced: boolean;
   /** The provider fails the request once the run started (e.g. the "ai-errors" endpoint). */
   failure: ApiError | null;
+  /** The model chosen when it started; another choice meanwhile is the next reading's. */
+  choice: ModelChoice;
+  /**
+   * Where the model runs was asked of a server on this computer (Ollama): the one wait before
+   * Started that a stop can end, before anything was sent.
+   */
+  asksServer: boolean;
 }
 
 interface CourseState {
@@ -81,13 +82,22 @@ export function createProposalsMock(deps: {
   reminded: Set<string>;
   respond: <T>(value: T | (() => T), extraLatency?: number) => Promise<T>;
   findCourse: (courseId: string) => MockCourse;
+  /** The course has a calendar in force, a saved or copied one too: no reading is offered. */
+  hasCalendar: (c: MockCourse) => boolean;
   /** One step of a run (the mock's sync step; 0 in tests). */
   step: () => Promise<void>;
+  /** What stops every reading of a course whose own state allows one (the AI mock's). */
+  readingBlock: (courseId: string) => BlockReason | null;
+  /** The model chosen for syllabus reading now; an ApiError `blocked` without one. */
+  readingModel: () => Promise<MockAiRun>;
   /**
-   * The AI gate for one course (the AI mock's estimate): who the run goes to, or an ApiError
-   * `blocked` with the reason. The student may override a reached budget.
+   * The AI gate for one course and that model (the AI mock's estimate): an ApiError `blocked`
+   * with the reason, or `not_found` once its provider is gone. The student may override a
+   * reached budget.
    */
-  aiGate: (courseId: string, overrideBudget: boolean) => Promise<MockAiRun>;
+  readingGate: (courseId: string, choice: ModelChoice, overrideBudget: boolean) => Promise<void>;
+  /** Whether the backend is still set up (a provider can be removed while a reading runs). */
+  backendExists: (backend: BackendRef) => Promise<boolean>;
   /** Put a calendar in force on the mock course (timeline, lifecycle, term dates). */
   applyCalendar: (
     c: MockCourse,
@@ -102,7 +112,7 @@ export function createProposalsMock(deps: {
   /** Generation and batch ids the student stopped (cancel_generation). */
   const cancelled = new Set<string>();
   /** The readings running now, by generation id, and the batches. */
-  const running = new Set<string>();
+  const running = new Map<string, { courseId: string; cloud: boolean; codex: boolean }>();
   const runningBatches = new Set<string>();
 
   function stateOf(courseId: string): CourseState {
@@ -154,13 +164,21 @@ export function createProposalsMock(deps: {
     return list;
   }
 
-  function blockedOf(c: MockCourse, candidates: CalendarCandidate[]): BlockReason | null {
+  /** The course's own state (the facade's course_block). */
+  function courseBlock(c: MockCourse): BlockReason | null {
     if (c.course.hidden) return "course_hidden";
     const materials = aiMaterialsState(c.course);
     if (materials === "withheld_by_policy") return "course_policy_prohibited";
     if (materials === "turned_off") return "course_ai_turned_off";
-    if (!candidates.some((x) => x.included)) return "no_readable_materials";
     return null;
+  }
+
+  function unreadable(candidates: CalendarCandidate[]): BlockReason | null {
+    return candidates.some((x) => x.included) ? null : "no_readable_materials";
+  }
+
+  function blockedOf(c: MockCourse, candidates: CalendarCandidate[]): BlockReason | null {
+    return courseBlock(c) ?? unreadable(candidates);
   }
 
   function statusOf(state: CourseState): CalendarStatus {
@@ -182,7 +200,10 @@ export function createProposalsMock(deps: {
       proposals: state.proposals,
       status: statusOf(state),
       candidates,
-      blocked: blockedOf(c, candidates),
+      // In the facade's order (reading_block): nothing to read is said last, unlike in the
+      // estimate, which says it before what stops every run.
+      blocked: courseBlock(c) ?? deps.readingBlock(c.course.id) ?? unreadable(candidates),
+      sources_unreadable: false,
     };
   }
 
@@ -497,7 +518,6 @@ export function createProposalsMock(deps: {
     onEvent: (event: GenEvent) => void,
     batchId: string | null = null,
   ): Promise<CalendarProposal> {
-    running.add(generationId);
     try {
       const made = await readRun(courseId, generationId, overrideBudget, onEvent, batchId);
       onEvent({ type: "finished", ok: true });
@@ -505,8 +525,6 @@ export function createProposalsMock(deps: {
     } catch (error) {
       onEvent({ type: "finished", ok: false });
       throw error;
-    } finally {
-      running.delete(generationId);
     }
   }
 
@@ -522,63 +540,93 @@ export function createProposalsMock(deps: {
       cancelled.has(generationId) || (batchId !== null && cancelled.has(batchId));
     const stop = () => new ApiError("cancelled", "The reading was stopped.");
     onEvent({ type: "stage", stage: "building_context" });
-    const course = blockedOf(c, candidatesOf(c));
-    if (course)
-      throw new ApiError("blocked", "AI reading can't run for this course.", { blocked: course });
-    const { failure, ...run } = await deps.aiGate(courseId, overrideBudget);
-    await deps.step();
-    // Stopped before anything was sent: nothing to remind of.
-    if (stopped()) throw stop();
-    // Who it runs on, nothing else of the gate's answer.
-    const { backend_label, model, on_device } = run;
-    onEvent({ type: "started", generation_id: generationId, backend_label, model, on_device });
-    // Once it started: the course's first cloud run with question (b) unanswered or "not sure"
-    // (D37 option 2), by the answer stored when the run ends (one given meanwhile counts),
-    // claimed then and said before it ends, however it ends (like the facade).
-    let reminder = false;
-    const remind = () => {
-      const answer = materialSharing(c.course);
-      reminder =
-        !run.on_device &&
-        (answer === "unanswered" || answer === "not_sure") &&
-        !reminded.has(courseId);
-      if (!reminder) return;
-      reminded.add(courseId);
-      onEvent({ type: "notice", code: "material_sharing_reminder" });
-    };
-    function fail(error: ApiError): never {
-      remind();
-      throw error;
-    }
-    for (const stage of ["waiting_for_model", "validating"] as const) {
-      onEvent({ type: "stage", stage });
-      await deps.step();
-      if (stopped()) fail(stop());
-      if (stage === "waiting_for_model" && failure) fail(failure);
-    }
-    const source = candidatesOf(c).find((x) => x.included);
-    const m = c.materials.find((x) => x.id === source?.material_id);
-    if (!m)
-      fail(new ApiError("blocked", "No readable outline.", { blocked: "no_readable_materials" }));
-    onEvent({
-      type: "usage",
-      usage: { input_tokens: 14_200, cached_input_tokens: 0, output_tokens: 900 },
-    });
-    remind();
-    const state = stateOf(courseId);
-    const made = proposal(c, "ai", m, {
-      ai_label: {
-        backend_label: run.backend_label,
-        on_device: run.on_device,
-        model: run.model,
+    // From here a change to the course's AI settings stops the reading (`stopCourse`). Not known
+    // to send to the cloud until its gate has passed.
+    running.set(generationId, { courseId, cloud: false, codex: false });
+    try {
+      const course = blockedOf(c, candidatesOf(c));
+      if (course)
+        throw new ApiError("blocked", "AI reading can't run for this course.", { blocked: course });
+      const { failure, choice, asksServer, ...where } = await deps.readingModel();
+      const run = { ...where, model: choice.model };
+      const gate = () => deps.readingGate(courseId, choice, overrideBudget);
+      if (asksServer) {
+        // Asking the server here where the model runs: a stop then ends the reading before
+        // anything was sent (nothing to remind of), and so does one before it has started
+        // (whatever the gate says of it). Elsewhere it starts at once, like the facade.
+        await deps.step();
+        if (stopped()) throw stop();
+        // The facade's gate comes once that is known: "not allowed" answered meanwhile doesn't
+        // stop the reading (`stopCourse`), it blocks it here.
+        await gate().catch((error) => {
+          throw stopped() ? stop() : error;
+        });
+        if (stopped()) throw stop();
+      } else {
+        await gate();
+      }
+      const codex = choice.backend.kind === "codex";
+      running.set(generationId, { courseId, cloud: !run.on_device, codex });
+      onEvent({ type: "started", generation_id: generationId, ...run });
+      // Once it started, however it ends (like the facade's last step): the course's first
+      // cloud run with question (b) unanswered or "not sure" (D37 option 2), by the answer
+      // stored then (one given meanwhile counts), is claimed and said; a reading whose provider
+      // went meanwhile keeps nothing; else the run's own end.
+      let reminder = false;
+      const end = async (outcome: ApiError | null): Promise<void> => {
+        const answer = materialSharing(c.course);
+        reminder =
+          !run.on_device &&
+          (answer === "unanswered" || answer === "not_sure") &&
+          !reminded.has(courseId);
+        if (reminder) {
+          reminded.add(courseId);
+          onEvent({ type: "notice", code: "material_sharing_reminder" });
+        }
+        if (!(await deps.backendExists(choice.backend))) {
+          throw new ApiError(
+            "cancelled",
+            "AI data was removed while the syllabus was read: the model's answer wasn't kept.",
+          );
+        }
+        if (outcome) throw outcome;
+      };
+      for (const stage of ["waiting_for_model", "validating"] as const) {
+        onEvent({ type: "stage", stage });
+        await deps.step();
+        if (stopped()) await end(stop());
+        if (stage === "waiting_for_model" && failure) await end(failure);
+      }
+      const source = candidatesOf(c).find((x) => x.included);
+      const m = c.materials.find((x) => x.id === source?.material_id);
+      if (!m) {
+        await end(
+          new ApiError("blocked", "No readable outline.", { blocked: "no_readable_materials" }),
+        );
+        throw stop();
+      }
+      onEvent({
+        type: "usage",
+        usage: { input_tokens: 14_200, cached_input_tokens: 0, output_tokens: 900 },
+      });
+      await end(null);
+      const state = stateOf(courseId);
+      const made = proposal(c, "ai", m, {
+        ai_label: {
+          backend_label: run.backend_label,
+          on_device: run.on_device,
+          model: run.model,
+          created_at: now().toISOString(),
+        },
+        sharing_reminder: reminder,
         created_at: now().toISOString(),
-      },
-      sharing_reminder: reminder,
-      created_at: now().toISOString(),
-    });
-    state.proposals = [...state.proposals.filter((p) => p.origin !== "ai"), made];
-    sync(c);
-    return made;
+      });
+      state.proposals = [...state.proposals.filter((p) => p.origin !== "ai"), made];
+      sync(c);
+      return made;
+    } finally {
+      running.delete(generationId);
+    }
   }
 
   const runs = {
@@ -598,7 +646,10 @@ export function createProposalsMock(deps: {
       }),
   } satisfies Pick<ProposalsApi, "readCourseCalendar" | "readCourseCalendars" | "cancelGeneration">;
 
-  /** A batch reading: one course after another until done or stopped. */
+  /**
+   * A batch reading: one course after another until done or stopped by its own id. A course whose
+   * own reading was stopped (its settings changed) is only one outcome, like in the facade.
+   */
   async function readBatch(
     courseIds: string[],
     batchId: string,
@@ -645,9 +696,7 @@ export function createProposalsMock(deps: {
       .filter((c) => {
         const candidates = candidatesOf(c);
         return (
-          c.lifecycle.group !== "past" &&
-          !stateOf(c.course.id).accepted &&
-          blockedOf(c, candidates) === null
+          c.lifecycle.group !== "past" && !deps.hasCalendar(c) && blockedOf(c, candidates) === null
         );
       })
       .map((c) => {
@@ -678,13 +727,32 @@ export function createProposalsMock(deps: {
     return quiet ? [] : offers;
   }
 
+  /** "Remove all AI data" stops this app's readings first (the facade's cancel_all). */
+  function cancelAll() {
+    for (const id of running.keys()) cancelled.add(id);
+    for (const id of runningBatches) cancelled.add(id);
+  }
+
   /**
-   * "Remove all AI data", as the facade does it (also when a key stays): the readings going on
-   * stop first (its cancel_all), then the AI calendars not accepted go, and so do the reminders'
-   * claims. Returns how many proposals went.
+   * A course's AI settings changed: its readings stop (the facade's stop_course_runs).
+   * `cloudOnly` (answered "not allowed"): only those that send to the cloud.
+   */
+  function stopCourse(courseId: string, cloudOnly: boolean) {
+    for (const [id, r] of running) {
+      if (r.courseId === courseId && (r.cloud || !cloudOnly)) cancelled.add(id);
+    }
+  }
+
+  /** Whether Codex is running for a reading (it keeps its home locked meanwhile). */
+  function codexReads(): boolean {
+    return [...running.values()].some((r) => r.codex);
+  }
+
+  /**
+   * "Remove all AI data", as the facade does it (also when a key stays): the AI calendars not
+   * accepted go, and so do the reminders' claims. Returns how many proposals went.
    */
   function forgetAi(): number {
-    for (const id of [...running, ...runningBatches]) cancelled.add(id);
     let removed = 0;
     for (const c of db.courses) {
       const state = stateOf(c.course.id);
@@ -707,7 +775,10 @@ export function createProposalsMock(deps: {
         const c = findCourse(courseId);
         const state = stateOf(courseId);
         for (const id of include) state.choices.set(id, true);
+        const removed = exclude.some((id) => state.choices.get(id) !== false);
         for (const id of exclude) state.choices.set(id, false);
+        // A running reading sends what was just removed (the facade's stop_calendar_readings).
+        if (removed) stopCourse(courseId, false);
         return candidatesOf(c);
       }),
 
@@ -756,7 +827,16 @@ export function createProposalsMock(deps: {
       }),
   };
 
-  return { api: { ...api, ...runs } satisfies ProposalsApi, offersNow, forgetAi };
+  return {
+    api: { ...api, ...runs } satisfies ProposalsApi,
+    offersNow,
+    forgetAi,
+    cancelAll,
+    stopCourse,
+    hasReadableOutline: (courseId: string) =>
+      unreadable(candidatesOf(findCourse(courseId))) === null,
+    codexReads,
+  };
 }
 
 /** "September 8" in English, as a syllabus would write it (quotes are the material's words). */

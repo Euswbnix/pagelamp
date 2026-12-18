@@ -18,7 +18,10 @@ use chrono::Duration;
 use rusqlite::{Row, params};
 
 use super::migrate_v4::MIGRATED_FINGERPRINT;
-use super::{Store, TextValue, expect_changed, get_opt_value, get_value, opt_date_text, ts_text};
+use super::{
+    CalendarChecks, Store, TextValue, expect_changed, get_opt_value, get_value, opt_date_text,
+    ts_text,
+};
 use crate::Result;
 use crate::calendar::CourseCalendar;
 use crate::model::Timestamp;
@@ -58,8 +61,7 @@ fn tombstone_from_row(row: &Row<'_>) -> rusqlite::Result<Tombstone> {
         keep_files: row.get("keep_files")?,
         files_pending: row.get("files_pending")?,
         delete_backup: row.get("delete_backup")?,
-        // An unreadable snapshot only loses what a restore would put back.
-        settings: serde_json::from_str(&settings).unwrap_or_default(),
+        settings: CourseSettings::read(&settings),
     })
 }
 
@@ -150,8 +152,16 @@ impl Store {
             calendar: accepted
                 .as_ref()
                 .map(|(calendar, ..)| dates_only(calendar.clone())),
+            calendar_in_doubt: accepted.is_some() && self.calendar_in_doubt(course_id)?,
             calendar_origin: accepted.as_ref().and_then(|(_, origin, _)| *origin),
             calendar_fingerprint: accepted.map(|(.., fingerprint)| fingerprint),
+            calendar_sources: self
+                .query_opt(
+                    "SELECT calendar_sources FROM courses WHERE id = ?1",
+                    [course_id],
+                    |row| row.get(0),
+                )?
+                .flatten(),
             access_restricted: data.lms.access_restricted == Some(true),
         })
     }
@@ -239,6 +249,11 @@ impl Store {
                 ));
             }
             self.set_course_hidden(course_id, tombstone.settings.hidden)?;
+            // The course still has its settings. Off here and not there: the record can't say
+            // whether the course was hidden (`CourseSettings::read`).
+            if tombstone.settings.ai_access == Some(false) {
+                self.set_course_ai_access(course_id, false)?;
+            }
             self.delete_tombstone(course_id)
         })
     }
@@ -263,8 +278,10 @@ impl Store {
             // What the last sync noted about the course (titles and addresses of what it
             // read and didn't) is kept in the settings table: it goes with the course.
             crate::coverage::remove(self, course_id)?;
-            // So do its entries in the dates records (confirmed, copied from or to it).
+            // So do its entries in the dates records (confirmed, copied from or to it), and
+            // the record that its sharing reminder was shown.
             crate::term::forget_dates_records(self, |id| id == course_id)?;
+            self.forget_gone_sharing_reminders()?;
             // The delete triggers only add FTS5 delete keys; merge the segments so the old
             // terms go.
             self.conn
@@ -319,8 +336,9 @@ impl Store {
 
     /// A restored course gets the student's settings back: AI policy and note, access, the
     /// materials question, hidden, term dates (confirmed again if they were), "I'm still taking
-    /// this", and its calendar in force as it was, with its origin and fingerprint (a record
-    /// that kept neither brings it back as `restored`). Then the tombstone goes.
+    /// this", the materials they added to or removed from its syllabus readings, and its calendar
+    /// in force as it was, with its origin and fingerprint (a record that kept neither brings it
+    /// back as `restored`). Then the tombstone goes.
     pub fn apply_restored_settings(&self, course_id: &str, now: Timestamp) -> Result<()> {
         self.atomic(|| {
             let tombstone = self.require_tombstone(course_id)?;
@@ -337,13 +355,14 @@ impl Store {
             self.set_course_hidden(course_id, s.hidden)?;
             self.conn.execute(
                 "UPDATE courses SET user_term_start = ?2, user_term_end = ?3,
-                     keep_current_until = ?4
+                     keep_current_until = ?4, calendar_sources = ?5
                  WHERE id = ?1",
                 params![
                     course_id,
                     opt_date_text(s.user_term_start),
                     opt_date_text(s.user_term_end),
-                    opt_date_text(s.keep_current_until)
+                    opt_date_text(s.keep_current_until),
+                    s.calendar_sources
                 ],
             )?;
             if s.dates_confirmed && (s.user_term_start.is_some() || s.user_term_end.is_some()) {
@@ -361,6 +380,10 @@ impl Store {
                 // its labels and evidence, so it is `restored`: the same materials may then be
                 // proposed again in full.
                 let origin = s.calendar_origin.unwrap_or(CalendarOrigin::Restored);
+                let checks = CalendarChecks {
+                    disagrees_with_notes: s.calendar_in_doubt,
+                    ..CalendarChecks::default()
+                };
                 let fingerprint = match s.calendar_fingerprint.as_deref() {
                     Some(kept)
                         if kept == MIGRATED_FINGERPRINT || origin == CalendarOrigin::User =>
@@ -373,13 +396,14 @@ impl Store {
                     "INSERT INTO course_calendars
                          (course_id, origin, state, calendar_json, evidence_json, checks_json,
                           manifest_json, fingerprint, created_at, decided_at)
-                     VALUES (?1, ?2, 'accepted', ?3, '[]', '{}', '[]', ?4, ?5, ?5)",
+                     VALUES (?1, ?2, 'accepted', ?3, '[]', ?6, '[]', ?4, ?5, ?5)",
                     params![
                         course_id,
                         origin.as_str(),
                         serde_json::to_string(calendar).expect("calendars serialise"),
                         fingerprint,
-                        ts_text(now)
+                        ts_text(now),
+                        serde_json::to_string(&checks).expect("checks serialise"),
                     ],
                 )?;
             }

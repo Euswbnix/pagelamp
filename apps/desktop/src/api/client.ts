@@ -233,8 +233,12 @@ export interface PageLampApi {
    * own dates. One transaction; what can't be applied is listed in `skipped`.
    */
   applyCourseDatesTo(from: string, to: string[]): Promise<ApplyDatesReport>;
-  /** Undo for `applyCourseDatesTo`: puts each course back exactly as it was. One transaction. */
-  restoreCourseDates(replaced: ReplacedDates[]): Promise<void>;
+  /**
+   * Undo for `applyCourseDatesTo`: puts each course back exactly as it was. Only a course that
+   * still holds that copy: one whose dates changed since keeps them. Resolves to the courses
+   * put back (ids). One transaction.
+   */
+  restoreCourseDates(replaced: ReplacedDates[]): Promise<string[]>;
 
   // ----- course lifecycle and removal (calendar design §8) ---------------------------------
   /** Every course's lifecycle, which ones are suggested for removal, and the banner state. */

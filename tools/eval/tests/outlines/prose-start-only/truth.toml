@@ -1,0 +1,10 @@
+about = "Only the first class is stated"
+tags = ["prose"]
+folder = "DEM229H7 Ropes"
+expected = "proposal"
+
+not_stated = ["last_class", "breaks", "exam_period", "final_exam", "weeks"]
+stated_term = { text = "Fall 2026", quote = "Syllabus, Fall 2026" }
+
+[[segment]]
+first_class = { date = "2026-09-11", quote = "The first class is on Friday, September 11, 2026" }

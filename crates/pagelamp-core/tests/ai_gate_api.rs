@@ -8,9 +8,10 @@
 use chrono::{NaiveDate, TimeZone, Utc};
 use pagelamp_core::ai::{BlockReason, Destination, MaterialSharing};
 use pagelamp_core::ai_gate::{
-    ContextBudget, GateError, LeftOutReason, PlanScope, assemble, note_context, plan_context,
-    week_context,
+    ContextBudget, GateError, LeftOutReason, PlanScope, assemble, calendar_context, note_context,
+    plan_context, week_context,
 };
+use pagelamp_core::calendar::candidates::CandidateSignals;
 use pagelamp_core::model::*;
 use pagelamp_core::store::Store;
 use pagelamp_core::views::AsOf;
@@ -373,6 +374,129 @@ fn every_policy_switch_visibility_sharing_and_destination_combination_is_gated()
     // Readable: 4 policies (all but prohibited) with the switch on and visible; each sends in
     // every answer × destination pair but "not allowed" to the cloud.
     assert_eq!(sent, 4 * (4 * 2 - 1));
+}
+
+/// `demo_store` with a course outline in every course.
+fn calendar_store() -> Store {
+    let store = demo_store();
+    for (code, canary) in ["DEMO101", "DEMO202", "DEMO303", "DEMO404"]
+        .into_iter()
+        .zip(ALL_CANARIES)
+    {
+        let id = format!("{SOURCE}/course/{code}/material/outline");
+        store
+            .upsert_material(&MaterialUpsert {
+                id: id.clone(),
+                course_id: format!("{SOURCE}/course/{code}"),
+                module_id: None,
+                kind: MaterialKind::File,
+                title: "Course outline".into(),
+                url: None,
+                local_path: None,
+                mime: None,
+                published_at: None,
+                week_hint: None,
+            })
+            .unwrap();
+        store
+            .set_text_state(&id, TextStatus::Ok, None, Some("hash"))
+            .unwrap();
+        store
+            .replace_chunks(
+                &id,
+                &[Chunk {
+                    material_id: id.clone(),
+                    ord: 0,
+                    locator: Some("p. 1".into()),
+                    text: format!("Classes begin September 8, 2026. {canary}outline"),
+                }],
+            )
+            .unwrap();
+    }
+    store
+}
+
+/// CAL-44 `calendar_gate_matrix` (the gate's half; the facade's and the CLI's are in their own
+/// tests): every policy × AI switch × visibility × sharing answer × destination gates a syllabus
+/// reading as it gates an explanation, and one that goes ahead carries its own course only.
+#[test]
+fn calendar_gate_matrix() {
+    let store = calendar_store();
+    let id = format!("{SOURCE}/course/DEMO101");
+    let mut sent = 0;
+    let mut blocks = std::collections::BTreeMap::new();
+    for policy in [
+        AiPolicy::Unknown,
+        AiPolicy::Prohibited,
+        AiPolicy::LearningAid,
+        AiPolicy::AllowedWithCitation,
+        AiPolicy::Unrestricted,
+    ] {
+        for access in [true, false] {
+            for hidden in [false, true] {
+                for sharing in MaterialSharing::ALL {
+                    store.set_course_policy(&id, policy, None).unwrap();
+                    store.set_course_ai_access(&id, access).unwrap();
+                    store.set_course_hidden(&id, hidden).unwrap();
+                    store.set_course_material_sharing(&id, sharing).unwrap();
+                    for destination in Destination::ALL {
+                        let case =
+                            format!("{policy:?} {access} {hidden} {sharing:?} {destination:?}");
+                        let result = calendar_context(
+                            &store,
+                            "DEMO101",
+                            at(),
+                            destination,
+                            BUDGET,
+                            &CandidateSignals::default(),
+                        );
+                        match expected_block(policy, access, hidden, sharing, destination) {
+                            Some(expected) => {
+                                assert_eq!(blocked(result), expected, "{case}");
+                                *blocks.entry(expected.as_str()).or_insert(0) += 1;
+                            }
+                            None => {
+                                let context = result.unwrap_or_else(|err| panic!("{case}: {err}"));
+                                let prompt = assemble("Read the syllabus.", &context, None);
+                                let text = prompt.user_text();
+                                assert!(text.contains("readablecanaryoutline"), "{case}: {text}");
+                                for other in &ALL_CANARIES[1..] {
+                                    assert!(!text.contains(other), "{case}: {other}");
+                                }
+                                sent += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // As for an explanation: 4 policies, the switch on, visible, every answer × destination
+    // pair but "not allowed" to the cloud.
+    assert_eq!(sent, 4 * (4 * 2 - 1));
+    let blocks: Vec<(&str, i32)> = blocks.into_iter().collect();
+    assert_eq!(
+        blocks,
+        [
+            ("course_ai_turned_off", 32),
+            ("course_hidden", 80),
+            ("course_policy_prohibited", 16),
+            ("material_sharing_not_allowed", 4),
+        ]
+    );
+
+    // The other courses, each in its own state, give a reading nothing on either destination.
+    for (code, reason) in [
+        ("DEMO202", BlockReason::CourseAiTurnedOff),
+        ("DEMO303", BlockReason::CoursePolicyProhibited),
+        ("DEMO404", BlockReason::CourseHidden),
+    ] {
+        for destination in Destination::ALL {
+            let signals = CandidateSignals::default();
+            let result = calendar_context(&store, code, at(), destination, BUDGET, &signals);
+            assert_eq!(blocked(result), reason, "{code} {destination:?}");
+        }
+    }
 }
 
 #[test]

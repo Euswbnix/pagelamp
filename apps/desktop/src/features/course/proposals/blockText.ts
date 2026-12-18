@@ -8,6 +8,7 @@ const CALENDAR_BLOCKS = [
   "course_hidden",
   "no_readable_materials",
   "material_sharing_not_allowed",
+  "source_choices_unreadable",
   "no_model_chosen",
 ] as const satisfies readonly BlockReason[];
 type CalendarBlock = (typeof CALENDAR_BLOCKS)[number];
@@ -22,6 +23,7 @@ export const COURSE_BLOCKS: ReadonlySet<BlockReason> = new Set([
   "course_ai_turned_off",
   "course_hidden",
   "no_readable_materials",
+  "source_choices_unreadable",
 ]);
 
 /** Why AI reading can't run: the calendar's wording where it has one, else the AI settings'. */

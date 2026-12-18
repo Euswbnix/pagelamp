@@ -178,8 +178,8 @@ export const MOCK_PRICES: Record<string, readonly [number, number]> = {
   "openai/gpt-6-luna": [100_000, 400_000],
 };
 
-const ALL: AiFeature[] = ["study_plan", "weekly_explanation", "weekly_note", "course_calendar"];
-const LIGHT: AiFeature[] = ["study_plan", "weekly_note", "course_calendar"];
+/** What a suggested model is suggested for, as the facade marks it (SUGGESTED_FEATURES). */
+export const SUGGESTED: AiFeature[] = ["course_calendar"];
 
 function model(id: string, extra: Partial<ModelInfo> = {}): ModelInfo {
   return {
@@ -198,27 +198,27 @@ function model(id: string, extra: Partial<ModelInfo> = {}): ModelInfo {
 /** The live model list per preset. */
 export const MOCK_MODELS: Record<string, ModelInfo[]> = {
   openai: [
-    model("gpt-6-luna", { suggested_for: LIGHT, context_window: 400_000 }),
-    model("gpt-5.4-mini", { suggested_for: ["weekly_explanation"], context_window: 400_000 }),
+    model("gpt-6-luna", { suggested_for: SUGGESTED, context_window: 400_000 }),
+    model("gpt-5.4-mini", { context_window: 400_000 }),
     model("gpt-6-astra", { context_window: 1_000_000 }),
     model("gpt-6-preview-0929", { context_window: 400_000 }),
   ],
   anthropic: [
-    model("claude-haiku-4-5", { suggested_for: ALL }),
-    model("claude-sonnet-5"),
+    model("claude-haiku-4-5", { suggested_for: SUGGESTED }),
+    model("claude-sonnet-5", { reasoning_always_on: true }),
     model("claude-opus-5-5", { reasoning_always_on: true }),
   ],
   gemini: [
-    model("gemini-2.5-flash-lite", { suggested_for: LIGHT, context_window: 1_000_000 }),
-    model("gemini-3.8-flash", { suggested_for: ["weekly_explanation"], context_window: 1_000_000 }),
+    model("gemini-2.5-flash-lite", { suggested_for: SUGGESTED, context_window: 1_000_000 }),
+    model("gemini-3.8-flash", { context_window: 1_000_000 }),
   ],
-  openrouter: [model("openai/gpt-6-luna", { suggested_for: ALL })],
+  openrouter: [model("openai/gpt-6-luna", { suggested_for: SUGGESTED })],
   ollama: [
     model("qwen3.5:9b", {
       on_device: true,
       price_known: true,
       context_window: 32_768,
-      suggested_for: ALL,
+      suggested_for: SUGGESTED,
     }),
     model("gemma4:12b", { on_device: true, price_known: true, context_window: 32_768 }),
     model("gpt-oss:120b-cloud", {
@@ -233,7 +233,7 @@ export const MOCK_MODELS: Record<string, ModelInfo[]> = {
       on_device: true,
       price_known: true,
       context_window: 32_768,
-      suggested_for: ALL,
+      suggested_for: SUGGESTED,
     }),
   ],
   custom: [model("demo-model-large", { context_window: 128_000 })],
@@ -248,6 +248,14 @@ export const CODING_PLAN_HOSTS = [
 ];
 export const CODING_PLAN_KEY_PREFIXES = ["sk-sp-"];
 
+/** Tokens one run sends, about: a reading's syllabus and schedule are ≈ 60k characters at most. */
+const INPUT_PER_RUN: Record<AiFeature, number> = {
+  study_plan: 7_500,
+  weekly_explanation: 42_000,
+  weekly_note: 7_500,
+  course_calendar: 14_200,
+};
+
 function row(
   backend_label: string,
   kind: "api_key" | "local",
@@ -257,7 +265,7 @@ function row(
   micro_usd: number | null,
   estimated = false,
 ): UsageRow {
-  const input = runs * (feature === "weekly_explanation" ? 42_000 : 7_500);
+  const input = runs * INPUT_PER_RUN[feature];
   return {
     backend_label,
     // The facade decides how the cost is known; the mock derives it the same way.
@@ -274,8 +282,9 @@ function row(
 }
 
 /**
- * The usage ledger per scenario: `[monthsAgo, row]`. This month's API-key rows add up to the
- * budget use the scenario describes (40% of US$5 for ai-key, 99% for ai-budget, so its next explanation goes over).
+ * The usage ledger per scenario: `[monthsAgo, row]`, with rows of the features this build runs
+ * (AI_FEATURES), as the facade's has. This month's API-key rows add up to the budget use the
+ * scenario describes (40% of US$5 for ai-key, 99% for ai-budget, so its next costly run goes over).
  */
 export function mockUsage(scenario: MockScenario): [number, UsageRow][] {
   switch (scenario) {

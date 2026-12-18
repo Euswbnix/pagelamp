@@ -15,9 +15,9 @@ import type {
 import type { StoredStudyPlan, StudyPlanItem } from "../types";
 import { aiMaterialsState } from "../types";
 import type { MockActivity } from "./activity";
+import type { MockGatedRun } from "./ai";
 import { isoOf } from "./calendar";
 import type { MockCourse, MockDb } from "./fixtures";
-import type { MockAiRun } from "./proposals";
 
 type PlanApi = Pick<
   PageLampApi,
@@ -56,7 +56,7 @@ export function createPlanMock(deps: {
    * The AI gate for a study plan with the request's courses: who the run goes to, or ApiError
    * `blocked` (`no_course_to_plan` after `no_model_chosen`, as the facade).
    */
-  gate: (courses: string[], horizonDays: number, overrideBudget: boolean) => Promise<MockAiRun>;
+  gate: (courses: string[], horizonDays: number, overrideBudget: boolean) => Promise<MockGatedRun>;
   /** The courses the plan covers (`planCourses` in the mock's index). */
   planCourses: (wanted: readonly string[]) => MockCourse[];
 }): PlanApi & { cancel: (generationId: string) => void; forget: () => number } {

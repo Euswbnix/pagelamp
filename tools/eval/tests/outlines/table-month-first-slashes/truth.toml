@@ -1,0 +1,92 @@
+about = "Month-first slashed dates without a year: 10/2 is the 2nd of October"
+tags = ["week_table", "numeric_dates", "no_year"]
+folder = "DEM207H7 Rivers"
+expected = "proposal"
+
+not_stated = ["final_exam"]
+stated_term = { text = "Fall 2026", quote = "syllabus for Fall 2026" }
+exam_period = { start = "2026-12-09", end = "2026-12-22", quote = "Final exam period 12/9 - 12/22" }
+
+[[segment]]
+first_class = { date = "2026-09-11", quote = "First lecture 9/11" }
+last_class = { date = "2026-12-04", quote = "last lecture 12/4." }
+first_week = 1
+
+[[break]]
+label = "Reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = false
+quote = "reading week (10/26 - 10/30)"
+
+[[week]]
+week = 1
+date = "2026-09-11"
+topic = "Why rivers bend"
+quote = "Wk 1 9/11 Why rivers bend"
+
+[[week]]
+week = 2
+date = "2026-09-18"
+topic = "Springs"
+quote = "Wk 2 9/18 Springs"
+
+[[week]]
+week = 3
+date = "2026-09-25"
+topic = "Floods"
+quote = "Wk 3 9/25 Floods"
+
+[[week]]
+week = 4
+date = "2026-10-02"
+topic = "Fish ladders"
+quote = "Wk 4 10/2 Fish ladders"
+
+[[week]]
+week = 5
+date = "2026-10-09"
+topic = "Dams"
+quote = "Wk 5 10/9 Dams"
+
+[[week]]
+week = 6
+date = "2026-10-16"
+topic = "Ice"
+quote = "Wk 6 10/16 Ice"
+
+[[week]]
+week = 7
+date = "2026-10-23"
+topic = "Deltas"
+quote = "Wk 7 10/23 Deltas"
+
+[[week]]
+week = 8
+date = "2026-11-06"
+topic = "River towns"
+quote = "Wk 8 11/6 River towns"
+
+[[week]]
+week = 9
+date = "2026-11-13"
+topic = "Mills"
+quote = "Wk 9 11/13 Mills"
+
+[[week]]
+week = 10
+date = "2026-11-20"
+topic = "Canals"
+quote = "Wk 10 11/20 Canals"
+
+[[week]]
+week = 11
+date = "2026-11-27"
+topic = "Rivers as borders"
+quote = "Wk 11 11/27 Rivers as borders"
+
+[[week]]
+week = 12
+date = "2026-12-04"
+topic = "Cleaning a river"
+quote = "Wk 12 12/4 Cleaning a river"

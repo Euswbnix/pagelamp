@@ -17,9 +17,9 @@ struct AiTextTests {
     func codesHaveStrings() {
         let blocked: [BlockReason] = [
             .coursePolicyProhibited, .courseAiTurnedOff, .courseHidden, .noReadableMaterials,
-            .materialSharingNotAllowed, .codingPlanKey, .disclosureNotAcknowledged, .noModelChosen,
-            .budgetReached, .priceUnknownNotAcknowledged, .weeklyRunCapReached, .backendDisabledInThisBuild,
-            .nothingToWrite, .noCourseToPlan,
+            .materialSharingNotAllowed, .sourceChoicesUnreadable, .codingPlanKey, .disclosureNotAcknowledged,
+            .noModelChosen, .budgetReached, .priceUnknownNotAcknowledged, .weeklyRunCapReached,
+            .backendDisabledInThisBuild, .nothingToWrite, .noCourseToPlan,
         ]
         let modelErrors: [ModelErrorKind] = [
             .notSignedIn, .authRejected, .billingOrQuota, .usageLimit, .rateLimited, .overloaded, .invalidRequest,

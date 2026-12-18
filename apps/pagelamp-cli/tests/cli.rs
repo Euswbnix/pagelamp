@@ -1273,23 +1273,129 @@ fn one_course_s_dates_serve_and_copy_to_the_others_of_its_session() {
         "{message}"
     );
 
-    // A calendar that two dates can't carry (from "Week 0"): the listing says why instead of
-    // asking for courses, and a copy is refused.
+    // A calendar of its own (from "Week 0", with a break and exams) is copied whole, over the
+    // dates copied before.
     let store =
         pagelamp_core::store::Store::open(&pagelamp_core::paths::db_path_in(&home)).unwrap();
     let from = store
         .resolve_course_with("DEM240H7 F LEC0101 20289", true)
         .unwrap();
+    let day = |m, d| chrono::NaiveDate::from_ymd_opt(2028, m, d).unwrap();
     let mut calendar =
         pagelamp_core::calendar::calendar_from_dates(&pagelamp_core::calendar::DatesDraft {
-            first_class: chrono::NaiveDate::from_ymd_opt(2028, 9, 5).unwrap(),
-            last_class: chrono::NaiveDate::from_ymd_opt(2028, 12, 5),
-            exams_end: None,
-            breaks: vec![],
+            first_class: day(9, 5),
+            first_week_number: 1,
+            last_class: Some(day(12, 5)),
+            exams_end: Some(day(12, 20)),
+            breaks: vec![pagelamp_core::model::CalendarBreak {
+                kind: pagelamp_core::model::BreakKind::ReadingWeek,
+                span: pagelamp_core::model::DateSpan {
+                    start: day(10, 30),
+                    end: day(11, 3),
+                },
+                numbered: false,
+                label: String::new(),
+            }],
             second_segment: None,
         })
         .unwrap();
     calendar.segments[0].first_week_number = 0;
+    store
+        .set_student_calendar(&from.id, Some(&calendar), chrono::Utc::now())
+        .unwrap();
+    let listed = ok(&pagelamp(
+        &home,
+        &["course", "copy-dates", "DEM240H7 F LEC0101 20289"],
+    ));
+    assert!(
+        listed.contains("A copy gives them its whole calendar"),
+        "{listed}"
+    );
+    assert!(listed.contains("Name the courses to copy to"), "{listed}");
+    assert!(
+        listed.contains("(2028-09-05 → 2028-12-05), which would be replaced"),
+        "{listed}"
+    );
+    let copy = ok(&pagelamp(
+        &home,
+        &[
+            "course",
+            "copy-dates",
+            "DEM240H7 F LEC0101 20289",
+            "DEM332H7 F LEC0102 20289",
+        ],
+    ));
+    assert!(
+        copy.contains(
+            "The calendar of DEM240H7 F LEC0101 20289 — Demo course A now counts the weeks of \
+             these courses too:\n  DEM332H7 F LEC0102 20289\n"
+        ),
+        "{copy}"
+    );
+    let copied = ok(&pagelamp(
+        &home,
+        &["course", "calendar", "DEM332H7 F LEC0102 20289"],
+    ));
+    for line in [
+        "Classes 2028-09-05 – 2028-12-05 (weeks from 0)",
+        "Break 2028-10-30 – 2028-11-03\n",
+        "Exams 2028-12-06 – 2028-12-20",
+    ] {
+        assert!(copied.contains(line), "{copied}");
+    }
+    let timeline = ok(&pagelamp(
+        &home,
+        &["course", "timeline", "DEM332H7 F LEC0102 20289"],
+    ));
+    assert!(
+        timeline.contains("your dates were copied from DEM240H7 F LEC0101 20289"),
+        "{timeline}"
+    );
+    // A copy is no calendar of the course's own: it can be replaced again.
+    let listed = ok(&pagelamp(
+        &home,
+        &["course", "copy-dates", "DEM240H7 F LEC0101 20289"],
+    ));
+    assert!(
+        listed.contains("(2028-09-05 → 2028-12-20), which would be replaced"),
+        "{listed}"
+    );
+
+    // A calendar PageLamp isn't sure about: said in the listing and before a copy, which is an
+    // estimate too.
+    assert!(!listed.contains("isn't sure about"), "{listed}");
+    assert!(!copy.contains("isn't sure about"), "{copy}");
+    store
+        .conn()
+        .execute(
+            r#"UPDATE course_calendars SET checks_json = '{"disagrees_with_notes":true}'
+               WHERE course_id = ?1 AND state = 'accepted'"#,
+            [&from.id],
+        )
+        .unwrap();
+    let doubt = "PageLamp isn't sure about DEM240H7 F LEC0101 20289 — Demo course A's calendar";
+    let listed = ok(&pagelamp(
+        &home,
+        &["course", "copy-dates", "DEM240H7 F LEC0101 20289"],
+    ));
+    assert!(listed.contains(doubt), "{listed}");
+    let copy_again = [
+        "course",
+        "copy-dates",
+        "DEM240H7 F LEC0101 20289",
+        "DEM332H7 F LEC0102 20289",
+    ];
+    let copy = ok(&pagelamp(&home, &copy_again));
+    let (said, copied) = (copy.find(doubt), copy.find("now counts the weeks"));
+    assert!(said.is_some() && said < copied, "{copy}");
+    let json = pagelamp(&home, &[&copy_again[..], &["--json"]].concat());
+    assert!(String::from_utf8_lossy(&json.stderr).contains(doubt));
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(report["applied"].as_array().unwrap().len(), 1);
+
+    // A calendar without a first day of classes (nothing in PageLamp makes one): the listing
+    // says why it can't be copied instead of asking for courses, and a copy is refused.
+    calendar.segments.clear();
     store
         .set_student_calendar(&from.id, Some(&calendar), chrono::Utc::now())
         .unwrap();
@@ -1299,7 +1405,7 @@ fn one_course_s_dates_serve_and_copy_to_the_others_of_its_session() {
         &["course", "copy-dates", "DEM240H7 F LEC0101 20289"],
     ));
     assert!(
-        refused.contains("Two dates can't carry DEM240H7 F LEC0101 20289"),
+        refused.contains("Demo course A's calendar has no first day of classes"),
         "{refused}"
     );
     assert!(
@@ -1317,7 +1423,7 @@ fn one_course_s_dates_serve_and_copy_to_the_others_of_its_session() {
     );
     assert!(!copy.status.success());
     assert!(
-        String::from_utf8_lossy(&copy.stderr).contains("Two dates can't carry this course's"),
+        String::from_utf8_lossy(&copy.stderr).contains("no first day of classes"),
         "{}",
         String::from_utf8_lossy(&copy.stderr)
     );

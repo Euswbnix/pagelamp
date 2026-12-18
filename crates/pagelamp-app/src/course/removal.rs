@@ -257,8 +257,8 @@ impl App {
     }
 
     /// Stage 1: remove `courses` (hidden at once; their data is deleted after 7 days, or now
-    /// with `purge_now`). `Busy` while a sync runs; `NotFound` for an unknown or already
-    /// removed course (nothing is removed then).
+    /// with `purge_now`), and this app's model runs that read them stop. `Busy` while a sync
+    /// runs; `NotFound` for an unknown or already removed course (nothing is removed then).
     pub async fn remove_courses(
         &self,
         courses: Vec<String>,
@@ -300,6 +300,10 @@ impl App {
                 })
                 .collect::<pagelamp_core::Result<Vec<_>>>()
         })?;
+        // Before the purge: a retry of a run would send a removed course's text again.
+        for course in &resolved {
+            self.stop_course_runs(&course.id, false);
+        }
         // The backup is deleted with the purge, never in this undoable stage.
         let purge = if options.purge_now {
             Some(self.purge_locked(&store, tombstones.clone(), false)?)

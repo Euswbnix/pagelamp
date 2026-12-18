@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useRef, useState } from "react";
-import type { GenStage } from "@/api/ai";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { type GenStage, type MaterialSharing, materialSharing } from "@/api/ai";
 import { useApi } from "@/api/context";
 import { toApiError } from "@/api/errors";
 import { queryKeys } from "@/api/queries";
@@ -23,6 +23,49 @@ export type ReadingState =
   | { phase: "failed"; error: unknown };
 
 /**
+ * Adds a course's question (b) reminder, as a reading says it, and notes the answer it was said
+ * with: read now, whatever screen is open. What a screen read before may be out of date (an
+ * answer given outside the app), and would then close the reminder as if answered since.
+ */
+export function useAddSharingReminder() {
+  const api = useApi();
+  const add = useSharingReminders((s) => s.add);
+  const see = useSharingReminders((s) => s.see);
+  return useCallback<typeof add>(
+    (courseId, reminder) => {
+      add(courseId, reminder);
+      api.courseOverview(courseId).then(
+        ({ course }) => see(courseId, materialSharing(course)),
+        // Not read: the first screen that reads the course again notes it.
+        () => {},
+      );
+    },
+    [api, add, see],
+  );
+}
+
+/**
+ * Closes a pending question (b) reminder once its course has been answered outside the app
+ * (the CLI): a decided answer, or one other than it was said with. (An answer in the app closes
+ * it as it is saved.) `readAt`: when `answers` were read (ms); read before a reminder was said,
+ * they say nothing of it. A course not read yet is left as it is.
+ */
+export function useCloseAnsweredReminders(answers: Map<string, MaterialSharing>, readAt: number) {
+  const pending = useSharingReminders((s) => s.pending);
+  const see = useSharingReminders((s) => s.see);
+  const settle = useSharingReminders((s) => s.settle);
+  useEffect(() => {
+    for (const [courseId, reminder] of Object.entries(pending)) {
+      const answer = answers.get(courseId);
+      if (answer === undefined || readAt < reminder.at) continue;
+      if (answer === "allowed" || answer === "not_allowed") settle(courseId);
+      else if (reminder.seen === undefined) see(courseId, answer);
+      else if (reminder.seen !== answer) settle(courseId);
+    }
+  });
+}
+
+/**
  * One "Read the syllabus with AI" run (calendar design §7.3): its GenEvents as state, Stop
  * (cancel_generation), and a refresh of everything afterwards (the proposal, usage, the cap).
  */
@@ -33,7 +76,7 @@ export function useCalendarReading(courseId: string) {
   // The one-time question (b) reminder (D37 option 2) a run said, however it ended: kept apart
   // from the run (a new run doesn't drop it) and from this screen (it is said only once).
   const reminder = useSharingReminders((s) => s.pending[courseId] ?? null);
-  const addReminder = useSharingReminders((s) => s.add);
+  const addReminder = useAddSharingReminder();
   const settleReminder = useSharingReminders((s) => s.settle);
   const runId = useRef<string | null>(null);
 

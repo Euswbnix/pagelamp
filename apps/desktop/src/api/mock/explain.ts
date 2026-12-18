@@ -12,8 +12,8 @@ import type { WeeklyExplanation } from "../explain";
 import type { LeftOutMaterial, LeftOutReason } from "../plan";
 import { aiMaterialsState, type MaterialView } from "../types";
 import type { MockActivity } from "./activity";
+import type { MockGatedRun } from "./ai";
 import type { MockCourse } from "./fixtures";
-import type { MockAiRun } from "./proposals";
 
 type ExplainApi = Pick<
   PageLampApi,
@@ -162,7 +162,7 @@ export function createExplainMock(deps: {
     week: number | null,
     include: string[],
     overrideBudget: boolean,
-  ) => Promise<MockAiRun>;
+  ) => Promise<MockGatedRun>;
   findCourse: (courseId: string) => MockCourse;
 }): ExplainApi & { cancel: (generationId: string) => void; forget: () => number } {
   const { now, respond, reminded } = deps;
