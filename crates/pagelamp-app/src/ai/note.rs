@@ -37,7 +37,7 @@ use serde::{Deserialize, Serialize};
 
 use super::estimate::NOTE_MAX_OUTPUT;
 use super::prompts::{PROMPT_VERSION, WEEKLY_NOTE};
-use super::run::{RunRequest, not_asked_again, not_kept};
+use super::run::{RunBackend, RunRequest, not_asked_again, not_kept};
 use super::settings::{NOTE_ON_MONDAY, NOTE_TRIED_ON, backend_key};
 use super::{BackendRef, GenEvent, GenStage, GenerationMeta, ModelChoice, feature_choice};
 use crate::{App, AppError, AppErrorKind, Result};
@@ -308,13 +308,14 @@ impl App {
             at.today - Duration::days(i64::from(at.today.weekday().num_days_from_monday()));
         // The gate first, so a note with nothing to write about asks no model server anything;
         // the store isn't held across the model calls.
-        let choice = {
+        let (choice, backend) = {
             let store = self.read_store()?;
             let Some(choice) = feature_choice(&store, AiFeature::WeeklyNote)? else {
                 return Err(blocked(BlockReason::NoModelChosen));
             };
             gated_note_context(&store, at)?;
-            choice
+            let backend = RunBackend::of(&store, &choice.backend)?;
+            (choice, backend)
         };
         // Where the model runs, decided by this run now (a model server here is asked for its
         // list): its note, its price and its label follow it. A note sends no material text.
@@ -363,6 +364,7 @@ impl App {
                     may_send: not_asked_again(),
                     feature: AiFeature::WeeklyNote,
                     choice: &choice,
+                    backend: &backend,
                     destination,
                     prompt,
                     output,
@@ -401,7 +403,7 @@ impl App {
                         err.model_error.map(|kind| kind.as_str()),
                     ),
                 };
-                if !self.record_kept(&choice.backend, &record(status, None, kind))? {
+                if !self.record_kept(&backend, &record(status, None, kind))? {
                     return Err(not_kept(WRITING));
                 }
                 return Err(err);
@@ -418,7 +420,7 @@ impl App {
         let Some((text, focus, graded_work_left_out)) = checked else {
             let bad = ModelErrorKind::BadOutput;
             let failed = record(GenerationStatus::Failed, None, Some(bad.as_str()));
-            if !self.record_kept(&choice.backend, &failed)? {
+            if !self.record_kept(&backend, &failed)? {
                 return Err(not_kept(WRITING));
             }
             return Err(AppError {
@@ -454,7 +456,7 @@ impl App {
             serde_json::to_string(&note).ok(),
             None,
         );
-        if !self.record_kept(&choice.backend, &kept)? {
+        if !self.record_kept(&backend, &kept)? {
             return Err(not_kept(WRITING));
         }
         Ok(note)

@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use super::estimate::DEFAULT_PLAN_DAYS;
 use super::prompts::PROMPT_VERSION;
-use super::run::{RunRequest, not_asked_again, not_kept};
+use super::run::{RunBackend, RunRequest, not_asked_again, not_kept};
 use super::settings::backend_key;
 use super::{GenEvent, GenStage, GenerationMeta, feature_choice, request_shape_with_note};
 use crate::{App, AppError, AppErrorKind, Result};
@@ -222,13 +222,14 @@ impl App {
         };
         // The gate first, so a plan with nothing to plan for asks no model server anything; the
         // store isn't held across the model calls.
-        let choice = {
+        let (choice, backend) = {
             let store = self.read_store()?;
             let Some(choice) = feature_choice(&store, AiFeature::StudyPlan)? else {
                 return Err(blocked(BlockReason::NoModelChosen));
             };
             gated_plan_context(&store, &scope, at)?;
-            choice
+            let backend = RunBackend::of(&store, &choice.backend)?;
+            (choice, backend)
         };
         // Where the model runs, decided by this run now (a model server here is asked for its
         // list): its note, its price and its label follow it. A plan sends no material text.
@@ -275,6 +276,7 @@ impl App {
                     may_send: not_asked_again(),
                     feature: AiFeature::StudyPlan,
                     choice: &choice,
+                    backend: &backend,
                     destination,
                     prompt,
                     output,
@@ -313,7 +315,7 @@ impl App {
                         err.model_error.map(|kind| kind.as_str()),
                     ),
                 };
-                if !self.record_kept(&choice.backend, &record(status, None, kind))? {
+                if !self.record_kept(&backend, &record(status, None, kind))? {
                     return Err(not_kept(WRITING));
                 }
                 return Err(err);
@@ -329,7 +331,7 @@ impl App {
         else {
             let bad = pagelamp_core::ai::ModelErrorKind::BadOutput;
             let failed = record(GenerationStatus::Failed, None, Some(bad.as_str()));
-            if !self.record_kept(&choice.backend, &failed)? {
+            if !self.record_kept(&backend, &failed)? {
                 return Err(not_kept(WRITING));
             }
             return Err(AppError {
@@ -400,7 +402,7 @@ impl App {
             serde_json::to_string(&generated).ok(),
             None,
         );
-        if !self.record_kept(&choice.backend, &draft)? {
+        if !self.record_kept(&backend, &draft)? {
             return Err(not_kept(WRITING));
         }
         Ok(generated)

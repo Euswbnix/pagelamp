@@ -1167,14 +1167,27 @@ async fn a_note_by_a_cloud_model_through_a_local_server_is_labelled_and_billed_a
     );
 }
 
+/// The provider removed and, as from another process, the same one added again: the same id, and
+/// only the time it was added says that it isn't the one a run started with.
+fn provider_added_again(app: &App) {
+    let store = Store::open(&app.db_path()).unwrap();
+    let mut row = store.model_provider("ollama").unwrap().unwrap();
+    app.remove_model_provider("ollama").unwrap();
+    row.created_at += chrono::Duration::hours(1);
+    store.insert_model_provider(&row).unwrap();
+}
+
 /// A run whose provider is removed while the model writes keeps nothing it brought back,
-/// however it ends (as a syllabus reading does): no note, no row.
+/// however it ends (as a syllabus reading does), also when the same provider is added again
+/// before the answer comes: no note, no row.
 #[tokio::test]
 async fn a_note_whose_provider_went_keeps_nothing() {
-    for (n, ending) in [
-        answer(&a_note()),
-        ResponseTemplate::new(401),
-        answer(&json!({"note": " ", "focus": []})),
+    for (n, (gone, ending)) in [
+        ("removed", answer(&a_note())),
+        ("removed", ResponseTemplate::new(401)),
+        ("removed", answer(&json!({"note": " ", "focus": []}))),
+        ("added again", answer(&a_note())),
+        ("added again", ResponseTemplate::new(401)),
     ]
     .into_iter()
     .enumerate()
@@ -1197,14 +1210,21 @@ async fn a_note_whose_provider_went_keeps_nothing() {
             assert!(Instant::now() < deadline, "the run never reached the model");
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        app.remove_model_provider("ollama").unwrap();
+        match gone {
+            "removed" => app.remove_model_provider("ollama").unwrap(),
+            _ => provider_added_again(&app),
+        }
         let err = tokio::time::timeout(std::time::Duration::from_secs(10), task)
             .await
             .unwrap()
             .unwrap()
-            .unwrap_err();
-        assert_eq!(err.kind, AppErrorKind::Cancelled, "{n}: {err:?}");
+            .expect_err(gone);
+        assert_eq!(err.kind, AppErrorKind::Cancelled, "{n} {gone}: {err:?}");
         assert!(err.message.contains("wasn't kept"), "{}", err.message);
+        assert!(
+            app.usage_summary(None).unwrap().rows.is_empty(),
+            "{n} {gone}"
+        );
         assert!(app.weekly_notes().unwrap().is_empty(), "{n}");
         let row = Store::open(&app.db_path())
             .unwrap()

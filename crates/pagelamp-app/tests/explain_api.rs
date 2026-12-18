@@ -1242,9 +1242,19 @@ async fn an_answer_given_while_the_model_writes_is_the_one_that_counts() {
     )));
 }
 
+/// The provider removed and, as from another process, the same one added again: the same id, and
+/// only the time it was added says that it isn't the one a run started with.
+fn provider_added_again(app: &App) {
+    let store = Store::open(&app.db_path()).unwrap();
+    let mut row = store.model_provider("ollama").unwrap().unwrap();
+    app.remove_model_provider("ollama").unwrap();
+    row.created_at += chrono::Duration::hours(1);
+    store.insert_model_provider(&row).unwrap();
+}
+
 /// A run whose provider is removed while the model writes keeps nothing it brought back,
-/// however it ends (as a syllabus reading does), but its reminder still counts: the course's
-/// materials went out.
+/// however it ends (as a syllabus reading does), also when the same provider is added again
+/// before the answer comes, but its reminder still counts: the course's materials went out.
 #[tokio::test]
 async fn an_explanation_whose_provider_went_keeps_nothing_but_reminds() {
     let unusable = json!({
@@ -1253,10 +1263,12 @@ async fn an_explanation_whose_provider_went_keeps_nothing_but_reminds() {
         ]}],
         "check_questions": []
     });
-    for (n, ending) in [
-        answer(&explanation()),
-        ResponseTemplate::new(401),
-        answer(&unusable),
+    for (n, (gone, ending)) in [
+        ("removed", answer(&explanation())),
+        ("removed", ResponseTemplate::new(401)),
+        ("removed", answer(&unusable)),
+        ("added again", answer(&explanation())),
+        ("added again", ResponseTemplate::new(401)),
     ]
     .into_iter()
     .enumerate()
@@ -1279,15 +1291,22 @@ async fn an_explanation_whose_provider_went_keeps_nothing_but_reminds() {
             assert!(Instant::now() < deadline, "the run never reached the model");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        app.remove_model_provider("ollama").unwrap();
+        match gone {
+            "removed" => app.remove_model_provider("ollama").unwrap(),
+            _ => provider_added_again(&app),
+        }
         let err = tokio::time::timeout(Duration::from_secs(10), task)
             .await
             .unwrap()
             .unwrap()
-            .unwrap_err();
-        assert_eq!(err.kind, AppErrorKind::Cancelled, "{n}: {err:?}");
+            .expect_err(gone);
+        assert_eq!(err.kind, AppErrorKind::Cancelled, "{n} {gone}: {err:?}");
         assert!(err.message.contains("wasn't kept"), "{}", err.message);
-        assert!(reminded(&events), "{n}");
+        assert!(reminded(&events), "{n} {gone}");
+        assert!(
+            app.usage_summary(None).unwrap().rows.is_empty(),
+            "{n} {gone}"
+        );
         assert!(
             app.saved_explanations("DEMO101", Some(3))
                 .unwrap()

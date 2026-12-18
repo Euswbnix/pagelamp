@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 
 use super::estimate::{EXPLANATION_MAX_OUTPUT, explanation_budget};
 use super::prompts::{PROMPT_VERSION, WEEKLY_EXPLANATION};
-use super::run::{RunRequest, not_asked_again, not_kept, provider_gone};
+use super::run::{RunBackend, RunRequest, not_asked_again, not_kept};
 use super::settings::{OUTPUT_LANGUAGE, backend_key};
 use super::{GenEvent, GenNoticeCode, GenStage, GenerationMeta, feature_choice};
 use crate::course::calendar::course_block;
@@ -292,7 +292,7 @@ impl App {
         // Read before asking where the model runs: the course and its own state, the model, and
         // the answer's language (a broken setting fails before a model server is asked). The
         // store isn't held across the model calls.
-        let (course, choice, setting) = {
+        let (course, choice, backend, setting) = {
             let store = self.read_store()?;
             let course = store.resolve_course_with(course, true)?;
             // From here a change to the course's AI settings stops this run; the gate reads them
@@ -302,6 +302,7 @@ impl App {
             let Some(choice) = feature_choice(&store, AiFeature::WeeklyExplanation)? else {
                 return Err(blocked(BlockReason::NoModelChosen));
             };
+            let backend = RunBackend::of(&store, &choice.backend)?;
             // The course's own state before a model server is asked.
             if let Some(reason) = course_block(&course) {
                 return Err(blocked(reason));
@@ -309,7 +310,7 @@ impl App {
             let setting: OutputLanguage = store
                 .setting_or_absent(OUTPUT_LANGUAGE)?
                 .unwrap_or_default();
-            (course, choice, setting)
+            (course, choice, backend, setting)
         };
         // Where the model runs, decided by this run now (a model server here is asked for its
         // list), never an estimate's answer: question (b), the text it may carry and the
@@ -381,6 +382,7 @@ impl App {
                     may_send: not_asked_again(),
                     feature: AiFeature::WeeklyExplanation,
                     choice: &choice,
+                    backend: &backend,
                     destination,
                     prompt,
                     output,
@@ -438,7 +440,7 @@ impl App {
                 let Some(reminded) = claim(store)? else {
                     return Ok(None);
                 };
-                if provider_gone(store, &choice.backend)? {
+                if backend.gone(store)? {
                     return Ok(Some((reminded, false)));
                 }
                 store.record_generation(&record(status, None, kind))?;
@@ -491,7 +493,7 @@ impl App {
             let Some(sharing_reminder) = claim(store)? else {
                 return Ok(None);
             };
-            if provider_gone(store, &choice.backend)? {
+            if backend.gone(store)? {
                 return Ok(Some((sharing_reminder, None)));
             }
             let explanation = WeeklyExplanation {

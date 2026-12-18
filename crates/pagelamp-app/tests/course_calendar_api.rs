@@ -1177,12 +1177,21 @@ async fn changed_before_a_retry(
     )
 }
 
+/// The provider removed and the same one added again: the same id, and only the time it was added
+/// says that it isn't the one a reading started with.
+fn provider_added_again(store: &Store) {
+    let mut row = store.model_provider("ollama").unwrap().unwrap();
+    assert!(store.delete_model_provider("ollama").unwrap());
+    row.created_at += chrono::Duration::hours(1);
+    store.insert_model_provider(&row).unwrap();
+}
+
 /// No retry sends the text again once the course is closed to the model, one of the materials is
 /// removed or the provider is, also when another process did it.
 #[tokio::test]
 async fn a_retry_asks_the_gate_again() {
     let stopped = (Err(AppErrorKind::Cancelled), 1);
-    let others: [(&str, Elsewhere); 3] = [
+    let others: [(&str, Elsewhere); 4] = [
         ("source unticked", |store| {
             let outline = format!("{SOURCE}/file/outline");
             store
@@ -1192,6 +1201,7 @@ async fn a_retry_asks_the_gate_again() {
         ("provider removed", |store| {
             assert!(store.delete_model_provider("ollama").unwrap());
         }),
+        ("provider added again", provider_added_again),
         ("deleted", |store| {
             let (id, now) = (course_id("101"), Utc::now());
             let other = pagelamp_core::removal::RemovalReason::Other;
@@ -2253,9 +2263,17 @@ async fn removing_all_ai_data_stops_a_reading_and_keeps_nothing_of_it() {
 }
 
 /// A cloud reading that sent a course's materials still gives the reminder when its provider
-/// is removed while it waits: the answer isn't kept, but the reminder isn't the provider's.
+/// is removed while it waits: the answer isn't kept, but the reminder isn't the provider's. The
+/// same when that provider is added again before the answer comes.
 #[tokio::test]
 async fn a_reading_whose_provider_went_still_reminds() {
+    for again in [false, true] {
+        a_reading_while_its_provider_goes(again).await;
+    }
+}
+
+async fn a_reading_while_its_provider_goes(again: bool) {
+    let name = if again { "added again" } else { "removed" };
     let temp = tempfile::tempdir().unwrap();
     let app = app_with_courses(temp.path());
     let cloud = tags(json!([{ "name": "local-model", "remote_host": "https://ollama.com:443" }]));
@@ -2280,9 +2298,15 @@ async fn a_reading_whose_provider_went_still_reminds() {
         })
     };
     wait_for_request(&server).await;
+    let store = Store::open(&app.db_path()).unwrap();
+    let mut row = store.model_provider("ollama").unwrap().unwrap();
     app.remove_model_provider("ollama").unwrap();
-    let err = reading.await.unwrap().unwrap_err();
-    assert_eq!(err.kind, AppErrorKind::Cancelled);
+    if again {
+        row.created_at += chrono::Duration::hours(1);
+        store.insert_model_provider(&row).unwrap();
+    }
+    let err = reading.await.unwrap().expect_err(name);
+    assert_eq!(err.kind, AppErrorKind::Cancelled, "{name}");
     assert!(err.message.contains("wasn't kept"), "{}", err.message);
     assert!(events.lock().unwrap().iter().any(|e| matches!(
         e,
@@ -2290,7 +2314,10 @@ async fn a_reading_whose_provider_went_still_reminds() {
             code: GenNoticeCode::MaterialSharingReminder
         }
     )));
-    assert!(app.course_calendar("DEMO101").unwrap().proposals.is_empty());
+    let calendar = app.course_calendar("DEMO101").unwrap();
+    assert!(calendar.proposals.is_empty(), "{name}");
+    assert!(store.generation("gen-1").unwrap().is_none(), "{name}");
+    assert!(app.usage_summary(None).unwrap().rows.is_empty(), "{name}");
 }
 
 /// The reminder follows the answer as it is when the reading ends: a student who answers
