@@ -25,13 +25,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Local, SubsecRound, Utc};
+use chrono::{DateTime, SubsecRound, Utc};
 use pagelamp_core::Store;
 use pagelamp_core::ingest::{self, Extractor};
 use pagelamp_core::model::{Course, TextStatus};
 use pagelamp_core::removal::TombstoneState;
 use pagelamp_core::source::SourceError;
 use pagelamp_core::store::{ClosedText, ClosedTextRecord, REMEMBERED_FILES_KEY};
+use pagelamp_core::views::AsOf;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::folder::{CourseDir, course_code, is_hidden, read_course_meta};
@@ -444,7 +445,7 @@ pub(crate) fn settle(
 
     let mut present: Vec<String> = found.into_iter().collect();
     let mut kept: Vec<&Course> = Vec::new();
-    let today = Local::now().date_naive();
+    let today = AsOf::now_local().today;
     store.in_transaction(|store| {
         if listing.complete() {
             if let Some(rename) = &renamed {
