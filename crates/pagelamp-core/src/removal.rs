@@ -106,8 +106,9 @@ pub struct CourseSettings {
     pub calendar_origin: Option<CalendarOrigin>,
     pub calendar_fingerprint: Option<String>,
     /// The materials the student added to or removed from its syllabus readings, as stored
-    /// (`courses.calendar_sources`: their ids with true or false). Kept as text, so choices
-    /// that can't be read stay that way instead of turning into "nothing removed".
+    /// (`courses.calendar_sources`: their ids with true or false, and the content hashes of
+    /// removed ones that are gone). Kept as text, so choices that can't be read stay that way
+    /// instead of turning into "nothing removed".
     pub calendar_sources: Option<String>,
     /// Canvas listed the course as restricted by date when it was removed: a sync can't bring
     /// it back (a restore says so).

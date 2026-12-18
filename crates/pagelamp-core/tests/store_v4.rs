@@ -595,7 +595,7 @@ fn a_restored_course_keeps_its_source_choices() {
     restore();
     let signals = store.calendar_signals(id).unwrap();
     assert!(signals.choices_unreadable);
-    assert_eq!(signals.choice("folder:demo/file/new.md"), Some(false));
+    assert_eq!(signals.choice("folder:demo/file/new.md", None), Some(false));
     // Choosing again makes them readable.
     store.set_calendar_sources(id, &choices).unwrap();
     assert!(!store.calendar_signals(id).unwrap().choices_unreadable);

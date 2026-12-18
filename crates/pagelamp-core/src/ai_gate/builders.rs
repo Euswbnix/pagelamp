@@ -12,6 +12,7 @@
 //!   assessments (rule 4), external links, materials without text, and whatever doesn't fit
 //!   the budget (each material gets a fair share).
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use chrono::{Duration, NaiveDate};
@@ -25,7 +26,9 @@ use crate::calendar::candidates::{
     CandidateLeftOut, CandidateSignals, candidates_in, dated_parts, select_chunks,
 };
 use crate::dates::course_date;
-use crate::model::{AiMaterialsState, Chunk, Course, EventKind, MaterialKind, Module, TextStatus};
+use crate::model::{
+    AiMaterialsState, Chunk, Course, EventKind, Material, MaterialKind, Module, TextStatus,
+};
 use crate::store::Store;
 use crate::term::ResolvedTerm;
 use crate::views::{self, AsOf, CourseData, MaterialView, SessionLends};
@@ -445,7 +448,8 @@ const CALENDAR_STRUCTURE_EVENTS: usize = 20;
 ///   even its title;
 /// - a candidate past the limit, without text or scanned: no text. The summary says why, and
 ///   its title can still be in the structure block;
-/// - a copy (same content hash) of one of those that isn't listed itself: no text either.
+/// - a copy (same content hash) that isn't listed itself: nothing at all if the original was
+///   removed, else no text either.
 pub fn calendar_context(
     store: &Store,
     course: &str,
@@ -478,10 +482,26 @@ pub fn calendar_context(
         let (resolved, _, lifecycle) = data.state(&course, at, lend.as_ref(), false);
         let candidates = candidates_in(store, &course, &data, &resolved, &lifecycle, signals)?;
         let parts = dated_parts(store, &data, &candidates, signals)?;
-        // From here on the student's removed materials don't exist: everything below that names
-        // or reads a material takes it from `data`.
-        data.materials
-            .retain(|m| signals.choice(&m.id) != Some(false));
+        // From here on the student's removed materials don't exist, nor do copies of them that
+        // nothing lists: everything below that names or reads a material takes it from `data`.
+        let listed: BTreeSet<&str> = candidates
+            .iter()
+            .chain(&parts.listed)
+            .map(|c| c.candidate.material_id.as_str())
+            .collect();
+        let (removed, mut rest): (Vec<Material>, Vec<Material>) = data
+            .materials
+            .drain(..)
+            .partition(|m| signals.choice_of(m) == Some(false));
+        let removed_content: BTreeSet<&str> = removed
+            .iter()
+            .filter_map(|m| m.content_hash.as_deref())
+            .collect();
+        rest.retain(|m| {
+            let copy = m.content_hash.as_deref();
+            listed.contains(m.id.as_str()) || !copy.is_some_and(|h| removed_content.contains(h))
+        });
+        data.materials = rest;
         let mut context = GatedContext::empty();
         let mut read = Vec::new();
         for scored in &candidates {

@@ -27,7 +27,10 @@
 //! - Next to the candidates that are read, an AI reading gets up to 8 chunks of other materials
 //!   that hold both a date and a calendar word (`dated_parts`). Those materials are listed too
 //!   (reason `dated_parts`, no place of the 4) and the student can remove them like any other.
-//!   Never among them: a copy (same content hash) of a material that is listed or removed.
+//!   The 8 are chosen before that, so a removal brings no other material in. Never among them:
+//!   a copy (same content hash) of a material that is listed or removed.
+//! - A removal counts for the material, and by its content once a sync no longer finds it
+//!   (`content_key`).
 //!
 //! The syllabus links, the front page and the student's choices come from schema v4
 //! (`CandidateSignals`); before that they are empty.
@@ -45,7 +48,7 @@ use crate::ai_gate::looks_like_assessment;
 use crate::dates::parse::find_dates;
 use crate::dates::{Tz, course_date, days_between};
 use crate::lifecycle::{CourseGroup, CourseLifecycle};
-use crate::model::{Chunk, Course, Material, MaterialKind, TextStatus};
+use crate::model::{AiMaterialsState, Chunk, Course, Material, MaterialKind, TextStatus};
 use crate::store::Store;
 use crate::term::ResolvedTerm;
 use crate::views::{AsOf, CourseData};
@@ -145,7 +148,8 @@ pub struct CandidateSignals {
     pub front_page: BTreeSet<String>,
     /// The outline a folder's `course.toml` names.
     pub named_in_course_toml: BTreeSet<String>,
-    /// The student's add (true) or remove (false), by material id.
+    /// The student's add (true) or remove (false), by material id; and a removal (false) by
+    /// content (`content_key`), for one whose material is gone.
     pub choices: BTreeMap<String, bool>,
     /// The stored choices couldn't be read: every material counts as removed, and no model
     /// reads any (`BlockReason::SourceChoicesUnreadable`), until the student picks again.
@@ -153,13 +157,26 @@ pub struct CandidateSignals {
 }
 
 impl CandidateSignals {
-    /// The student's add (true) or remove (false) of `material_id`, if they chose.
-    pub fn choice(&self, material_id: &str) -> Option<bool> {
+    /// The student's add (true) or remove (false) of the material, if they chose: for the
+    /// material itself, else for its content.
+    pub fn choice(&self, material_id: &str, content_hash: Option<&str>) -> Option<bool> {
         if self.choices_unreadable {
             return Some(false);
         }
-        self.choices.get(material_id).copied()
+        let by_content = || self.choices.get(&content_key(content_hash?)).copied();
+        self.choices.get(material_id).copied().or_else(by_content)
     }
+
+    /// `choice` of `material`.
+    pub fn choice_of(&self, material: &Material) -> Option<bool> {
+        self.choice(&material.id, material.content_hash.as_deref())
+    }
+}
+
+/// The key of a removal by content in `CandidateSignals::choices` (no material id starts like
+/// this: they start with their source's).
+pub fn content_key(content_hash: &str) -> String {
+    format!("content:{content_hash}")
 }
 
 /// One material as scoring sees it.
@@ -333,7 +350,7 @@ pub fn score_candidates(
     let mut scored: Vec<ScoredCandidate> = Vec::new();
     for entry in materials {
         let material = entry.material;
-        let choice = signals.choice(&material.id);
+        let choice = signals.choice_of(material);
         let found = signal(entry, signals, announcements.contains(material.id.as_str()));
         let (reason, score) = match (found, choice) {
             (Some(found), _) => found,
@@ -412,8 +429,8 @@ pub fn course_candidates(
 }
 
 /// Every material an AI reading sends text of, and the candidates it doesn't read: what the
-/// student sees and picks from. The candidates, then the `dated_parts` ones; those that give
-/// nothing last.
+/// student sees and picks from. The candidates, then the `dated_parts` ones (not in a course AI
+/// may not read: nothing else uses them); those that give nothing last.
 pub fn course_sources(
     store: &Store,
     course: &Course,
@@ -424,10 +441,31 @@ pub fn course_sources(
     let lend = data.session_lend(store, course, at, false)?;
     let (resolved, _, lifecycle) = data.state(course, at, lend.as_ref(), false);
     let mut sources = candidates_in(store, course, &data, &resolved, &lifecycle, signals)?;
-    let parts = dated_parts(store, &data, &sources, signals)?;
-    sources.extend(parts.listed);
+    if !course.hidden && course.ai_materials() == AiMaterialsState::Readable {
+        sources.extend(dated_parts(store, &data, &sources, signals)?.listed);
+    }
     sources.sort_by_key(|entry| !entry.candidate.included);
     Ok(sources)
+}
+
+/// The materials that give a reading of `course` dated parts, or would if the student hadn't
+/// removed them, whether or not a candidate is read now.
+pub fn dated_part_ids(
+    store: &Store,
+    course: &Course,
+    at: AsOf,
+    signals: &CandidateSignals,
+) -> crate::Result<BTreeSet<String>> {
+    let data = CourseData::load(store, course)?;
+    let lend = data.session_lend(store, course, at, false)?;
+    let (resolved, _, lifecycle) = data.state(course, at, lend.as_ref(), false);
+    let candidates = candidates_in(store, course, &data, &resolved, &lifecycle, signals)?;
+    let parts = best_dated_parts(store, &data, &candidates, signals)?;
+    Ok(parts
+        .listed
+        .into_iter()
+        .map(|entry| entry.candidate.material_id)
+        .collect())
 }
 
 /// Whether files of `course` may be downloaded for its dates (D46): not for a hidden course, nor
@@ -542,8 +580,7 @@ pub struct ChunkSelection {
 /// The parts of materials that are no candidates that an AI reading gets (§7.1).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DatedParts {
-    /// The materials they come from, as the student sees them listed, and those the student
-    /// removed that had such parts.
+    /// The materials they come from, as the student sees them listed, the removed ones too.
     pub listed: Vec<ScoredCandidate>,
     /// The chunks of the ones not removed, best first.
     pub chunks: Vec<Chunk>,
@@ -551,30 +588,42 @@ pub(crate) struct DatedParts {
 
 /// The dated parts of the course's materials that aren't in `candidates` (`candidates_in`).
 /// None when no candidate is read: they only go along with a reading.
-///
-/// A material with the same content as one that is listed or removed isn't a source of its own:
-/// what the student decided for that one would otherwise come back under another id.
 pub(crate) fn dated_parts(
     store: &Store,
     data: &CourseData,
     candidates: &[ScoredCandidate],
     signals: &CandidateSignals,
 ) -> crate::Result<DatedParts> {
-    let mut parts = DatedParts::default();
-    if !candidates.iter().any(|c| c.candidate.included) {
-        return Ok(parts);
+    if candidates.iter().any(|c| c.candidate.included) {
+        best_dated_parts(store, data, candidates, signals)
+    } else {
+        Ok(DatedParts::default())
     }
+}
+
+/// The best dated parts of all materials that aren't in `candidates`, then without those of the
+/// materials the student removed: a removal takes text away and never brings in a material that
+/// wasn't listed, and taking it back gives the same parts again.
+///
+/// A material with the same content as one that is listed or removed isn't a source of its own:
+/// what the student decided for that one would otherwise come back under another id.
+fn best_dated_parts(
+    store: &Store,
+    data: &CourseData,
+    candidates: &[ScoredCandidate],
+    signals: &CandidateSignals,
+) -> crate::Result<DatedParts> {
     let listed: BTreeSet<&str> = candidates
         .iter()
         .map(|c| c.candidate.material_id.as_str())
         .collect();
-    let removed = |material: &Material| signals.choice(&material.id) == Some(false);
-    let mut known: BTreeSet<&str> = data
-        .materials
-        .iter()
-        .filter(|m| listed.contains(m.id.as_str()) || removed(m))
-        .filter_map(|m| m.content_hash.as_deref())
-        .collect();
+    let removed = |material: &Material| signals.choice_of(material) == Some(false);
+    let hashes = |wanted: &dyn Fn(&Material) -> bool| -> BTreeSet<&str> {
+        let wanted = data.materials.iter().filter(|m| wanted(m));
+        wanted.filter_map(|m| m.content_hash.as_deref()).collect()
+    };
+    let removed_content = hashes(&removed);
+    let mut known = hashes(&|m| listed.contains(m.id.as_str()));
     let mut sources = Vec::new();
     let mut chunks = Vec::new();
     for material in &data.materials {
@@ -586,46 +635,48 @@ pub(crate) fn dated_parts(
         if !usable {
             continue;
         }
-        let removed = removed(material);
-        if !removed
-            && let Some(hash) = material.content_hash.as_deref()
-            && !known.insert(hash)
-        {
-            continue;
-        }
-        let text = store.get_chunks(&material.id, 0, None)?;
-        if removed {
-            if !extra_chunks(&text).is_empty() {
-                sources.push(material);
+        if let Some(hash) = material.content_hash.as_deref() {
+            // Of several copies, the removed one is the source.
+            let copy_of_removed = !removed(material) && removed_content.contains(hash);
+            if copy_of_removed || !known.insert(hash) {
+                continue;
             }
-        } else {
-            chunks.extend(text);
-            sources.push(material);
         }
+        chunks.extend(store.get_chunks(&material.id, 0, None)?);
+        sources.push(material);
     }
-    parts.chunks = extra_chunks(&chunks).into_iter().cloned().collect();
-    for material in sources {
-        let removed = removed(material);
-        if !removed && !parts.chunks.iter().any(|c| c.material_id == material.id) {
-            continue;
-        }
-        parts.listed.push(ScoredCandidate {
-            candidate: CalendarCandidate {
-                material_id: material.id.clone(),
-                title: material.title.clone(),
-                kind: material.kind,
-                reason: CandidateReason::DatedParts,
-                included: !removed,
-                student_choice: signals.choice(&material.id),
-                has_text: true,
-                downloadable: false,
-                left_out: removed.then_some(CandidateLeftOut::ExcludedByStudent),
-                url: material.url.clone(),
-            },
-            score: 0,
-        });
-    }
-    Ok(parts)
+    let mut best: Vec<Chunk> = extra_chunks(&chunks).into_iter().cloned().collect();
+    sources.retain(|material| best.iter().any(|chunk| chunk.material_id == material.id));
+    let listed = sources
+        .iter()
+        .map(|material| {
+            let removed = removed(material);
+            ScoredCandidate {
+                candidate: CalendarCandidate {
+                    material_id: material.id.clone(),
+                    title: material.title.clone(),
+                    kind: material.kind,
+                    reason: CandidateReason::DatedParts,
+                    included: !removed,
+                    student_choice: signals.choice_of(material),
+                    has_text: true,
+                    downloadable: false,
+                    left_out: removed.then_some(CandidateLeftOut::ExcludedByStudent),
+                    url: material.url.clone(),
+                },
+                score: 0,
+            }
+        })
+        .collect();
+    best.retain(|chunk| {
+        sources
+            .iter()
+            .any(|material| material.id == chunk.material_id && !removed(material))
+    });
+    Ok(DatedParts {
+        listed,
+        chunks: best,
+    })
 }
 
 /// Up to 8 of `chunks` that hold both a date and a calendar word (a schedule on the first

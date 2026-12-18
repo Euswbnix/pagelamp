@@ -23,13 +23,14 @@ use pagelamp_core::ai_gate::{
 };
 use pagelamp_core::calendar::assemble::{Assembled, CurrentCalendar, outcome_of};
 use pagelamp_core::calendar::candidates::{
-    CalendarCandidate, CandidateReason, ScoredCandidate, course_candidates, course_sources,
+    CalendarCandidate, ScoredCandidate, content_key, course_candidates, course_sources,
+    dated_part_ids,
 };
 use pagelamp_core::calendar::extraction::CalendarExtraction;
 use pagelamp_core::calendar::proposal::{AcceptedCalendar, CalendarProposal};
 use pagelamp_core::calendar::reading::reading_inputs;
 use pagelamp_core::model::{
-    AiLabel, AiMaterialsState, CalendarOrigin, Course, CourseGroup, CoursePhase,
+    AiLabel, AiMaterialsState, CalendarOrigin, Course, CourseGroup, CoursePhase, Material,
 };
 use pagelamp_core::store::{
     CalendarChecks, CalendarProvenance, CalendarRow, CalendarState, GenerationRecord,
@@ -144,7 +145,7 @@ impl App {
     /// in neither list keeps its earlier choice. Ids must be the course's materials. Removing
     /// one stops this app's syllabus readings of the course (`stop_calendar_readings`).
     /// Including a removed `dated_parts` material takes the removal back (its dated parts are
-    /// read again); one that isn't listed is added whole.
+    /// read again, whether or not the list shows it at this moment); any other is added whole.
     pub fn set_calendar_sources(
         &self,
         course: &str,
@@ -153,12 +154,16 @@ impl App {
     ) -> Result<Vec<CalendarCandidate>> {
         let store = self.write_store()?;
         let course = store.resolve_course_with(course, true)?;
-        let own: BTreeSet<String> = store
+        let own: BTreeMap<String, Material> = store
             .list_materials(&course.id)?
             .into_iter()
-            .map(|m| m.id)
+            .map(|m| (m.id.clone(), m))
             .collect();
-        if let Some(stray) = include.iter().chain(&exclude).find(|id| !own.contains(*id)) {
+        if let Some(stray) = include
+            .iter()
+            .chain(&exclude)
+            .find(|id| !own.contains_key(*id))
+        {
             return Err(AppError::new(
                 AppErrorKind::Invalid,
                 format!("{stray} is not a material of {}.", course.display_name()),
@@ -170,21 +175,20 @@ impl App {
             let signals = store.calendar_signals(&course.id)?;
             let mut choices: BTreeMap<String, bool> = if signals.choices_unreadable {
                 // Listed as all removed: they stay so, but for what the student picks now.
-                own.iter().map(|id| (id.clone(), false)).collect()
+                own.keys().map(|id| (id.clone(), false)).collect()
             } else {
                 signals.choices.clone()
             };
-            let taken_back = |id: &String| signals.choice(id) == Some(false);
+            let taken_back = |id: &String| signals.choice_of(&own[id]) == Some(false);
             let dated_parts: BTreeSet<String> = if include.iter().any(taken_back) {
-                course_sources(store, &course, at, &signals)?
-                    .into_iter()
-                    .filter(|c| c.candidate.reason == CandidateReason::DatedParts)
-                    .map(|c| c.candidate.material_id)
-                    .collect()
+                dated_part_ids(store, &course, at, &signals)?
             } else {
                 BTreeSet::new()
             };
             for id in include {
+                if let Some(hash) = own[&id].content_hash.as_deref() {
+                    choices.remove(&content_key(hash));
+                }
                 if taken_back(&id) && dated_parts.contains(&id) {
                     choices.remove(&id);
                 } else {
@@ -871,7 +875,7 @@ fn reading_allowed(
     Ok(!manifest
         .materials
         .iter()
-        .any(|sent| signals.choice(&sent.material_id) == Some(false)))
+        .any(|sent| signals.choice(&sent.material_id, sent.content_hash.as_deref()) == Some(false)))
 }
 
 /// The deterministic scan of one course (§7.2). Nothing new → `None`: the student dismissed a

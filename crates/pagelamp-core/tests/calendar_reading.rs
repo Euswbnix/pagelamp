@@ -659,6 +659,18 @@ fn a_copy_of_a_source_that_is_not_read_gives_nothing() {
     assert!(!everything_of(&none).contains("copycanary"));
     let names: Vec<String> = listed(&store, &choices).into_iter().map(|l| l.0).collect();
     assert!(!names.contains(&"copy".to_string()), "{names:?}");
+    // Nor its title, which is the removed one's here.
+    for (name, title) in [("schedule", "Class schedule"), ("copy", "Class handout 2")] {
+        let (week, posted) = (Some(2), "2026-09-15");
+        add_posted(&store, &file(name), title, week, posted, &text);
+    }
+    assert!(everything_of(&context(&store, &choices)).contains("Class handout 2"));
+    copy_of(&store, &file("copy"), &file("schedule"));
+    let without_title = everything_of(&context(&store, &choices));
+    assert!(
+        !without_title.contains("Class handout 2"),
+        "{without_title}"
+    );
     // Nor when the removed ones are no candidates (any more): then they aren't listed as such.
     for (name, title) in [("schedule", "Lecture 1"), ("second", "Lecture 2")] {
         add_posted(&store, &file(name), title, None, "2026-09-08", &text);
@@ -771,6 +783,146 @@ fn a_material_that_gives_only_dated_parts_is_listed_and_can_be_removed() {
         ),
         "{blocked:?}"
     );
+}
+
+/// The 8 dated chunks are the best of all materials, the removed ones included: unticking one
+/// only takes its chunk away (no other, unseen material comes in for it), and ticking it again
+/// brings the same list back.
+#[test]
+fn removing_a_source_of_dated_parts_brings_no_other_in() {
+    let (store, _) = demo_store();
+    for n in 1..=10 {
+        let text = format!("Quiz week {n}: October {n}, 2026");
+        let (id, title) = (file(&format!("l{n:02}")), format!("Lecture {n}"));
+        add_posted(&store, &id, &title, None, "2026-09-08", &[&text]);
+    }
+    let dated = |signals: &CandidateSignals| -> Vec<(String, bool)> {
+        let mut rows: Vec<(String, bool)> = listed(&store, signals)
+            .into_iter()
+            .filter(|(_, reason, _)| *reason == CandidateReason::DatedParts)
+            .map(|(name, _, included)| (name, included))
+            .collect();
+        rows.sort();
+        rows
+    };
+    let eight = |removed: &[&str]| -> Vec<(String, bool)> {
+        (1..=8)
+            .map(|n| format!("l{n:02}"))
+            .map(|name| (name.clone(), !removed.contains(&name.as_str())))
+            .collect()
+    };
+    assert_eq!(dated(&CandidateSignals::default()), eight(&[]));
+    let one_out = choose(&[("l01", false)]);
+    assert_eq!(dated(&one_out), eight(&["l01"]));
+    let context = context(&store, &one_out);
+    let expected = [
+        "101", "l02", "l03", "l04", "l05", "l06", "l07", "l08", "outline",
+    ];
+    assert_eq!(sent(&context), expected);
+    // Nor does the removed one take the room of the next.
+    let candidates = SYLLABUS_TEXT.len() + "Week 1 (Sept 8) Basics of demo studies".len();
+    let one_more = ContextBudget {
+        max_chars: candidates + "Quiz week 1: October 1, 2026".len(),
+    };
+    for (signals, part) in [(CandidateSignals::default(), "l01"), (one_out, "l02")] {
+        let cloud = Destination::Cloud;
+        let tight = calendar_context(&store, COURSE, as_of(), cloud, one_more, &signals).unwrap();
+        assert_eq!(sent(&tight), ["101", part, "outline"]);
+    }
+    // One that isn't among them: nothing to list, removed or not.
+    assert_eq!(dated(&choose(&[("l09", false)])), eight(&[]));
+}
+
+/// In a course AI may not read, or a hidden one, no row says that AI gets a material's
+/// passages: nothing else uses them.
+#[test]
+fn a_course_ai_may_not_read_lists_no_dated_parts() {
+    let (store, _) = demo_store();
+    let dated = ["Midterm: October 14, 2026"];
+    add_posted(
+        &store,
+        &file("slides"),
+        "Lecture 1",
+        None,
+        "2026-09-08",
+        &dated,
+    );
+    let names = || -> Vec<String> {
+        let rows = listed(&store, &CandidateSignals::default());
+        rows.into_iter().map(|(name, ..)| name).collect()
+    };
+    assert_eq!(names(), ["101", "outline", "slides"]);
+    store
+        .set_course_policy(COURSE, AiPolicy::Prohibited, None)
+        .unwrap();
+    assert_eq!(names(), ["101", "outline"]);
+    store
+        .set_course_policy(COURSE, AiPolicy::Unknown, None)
+        .unwrap();
+    store.set_course_ai_access(COURSE, false).unwrap();
+    assert_eq!(names(), ["101", "outline"]);
+    store.set_course_ai_access(COURSE, true).unwrap();
+    store.set_course_hidden(COURSE, true).unwrap();
+    assert_eq!(names(), ["101", "outline"]);
+}
+
+/// A material the student removed stays out when the same file comes back under another id: a
+/// copy that nothing listed before, or a renamed outline. Only the same content does; the
+/// student can tick it again like any other, and a copy they ticked themselves is read.
+#[test]
+fn a_removal_outlives_its_material() {
+    let (store, _) = demo_store();
+    let dated = ["Midterm: October 14, 2026 datedcanary"];
+    for (name, title) in [("slides", "Lecture 1"), ("copy", "Handout")] {
+        add_posted(&store, &file(name), title, None, "2026-09-08", &dated);
+    }
+    copy_of(&store, &file("copy"), &file("slides"));
+    let keep = |ids: &[&str]| -> Vec<String> { ids.iter().map(|id| id.to_string()).collect() };
+    let choices = [(file("slides"), false), (OUTLINE.to_string(), false)];
+    store.set_calendar_sources(COURSE, &choices.into()).unwrap();
+    let signals = || store.calendar_signals(COURSE).unwrap();
+
+    // A sync no longer finds the slides and the outline; a new file has the outline's content.
+    store
+        .prune_materials(COURSE, &keep(&[SYLLABUS, &file("copy")]))
+        .unwrap();
+    let basics = ["Week 1 (Sept 8) Basics renamedcanary"];
+    let renamed = file("old-outline");
+    add_posted(
+        &store,
+        &renamed,
+        "Old course outline",
+        None,
+        "2026-09-01",
+        &basics,
+    );
+    store
+        .set_text_state(&renamed, TextStatus::Ok, None, Some("h2"))
+        .unwrap();
+    let out = context(&store, &signals());
+    assert_eq!(sent(&out), ["101"]);
+    for canary in ["datedcanary", "renamedcanary"] {
+        assert!(!everything_of(&out).contains(canary), "{canary}");
+    }
+    let rows = listed(&store, &signals());
+    for (name, reason) in [
+        ("old-outline", CandidateReason::TitleOutline),
+        ("copy", CandidateReason::DatedParts),
+    ] {
+        assert!(
+            rows.contains(&(name.to_string(), reason, false)),
+            "{rows:?}"
+        );
+    }
+
+    // Ticked by its own id, or another file by now: read.
+    let mut own = signals();
+    own.choices.insert(renamed.clone(), true);
+    assert_eq!(sent(&context(&store, &own)), ["101", "old-outline"]);
+    store
+        .set_text_state(&renamed, TextStatus::Ok, None, Some("h3"))
+        .unwrap();
+    assert_eq!(sent(&context(&store, &signals())), ["101", "old-outline"]);
 }
 
 /// The budget goes to the candidates first, and dated chunks of other materials get what is

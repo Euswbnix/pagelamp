@@ -1286,6 +1286,76 @@ async fn a_source_of_dated_parts_is_unticked_and_ticked_like_the_others() {
     assert!(added.iter().any(|c| c.material_id == plain && c.included));
 }
 
+/// A material of dated parts that the student unticked gives its dated parts again when ticked,
+/// also when the list doesn't show it at that moment (no candidate is read, so nothing goes
+/// along with one), or when another choice is made with it.
+#[test]
+fn ticking_dated_parts_again_never_adds_the_whole_text() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let store = Store::open(&app.db_path()).unwrap();
+    let midterm = format!("Midterm: {}", spoken(day(20)));
+    let (kind, title) = (MaterialKind::File, "Lecture 1");
+    add_material(&store, "101", "file/lecture", kind, title, &midterm);
+    let id = |name: &str| format!("{SOURCE}/{name}");
+    let (lecture, outline) = (id("file/lecture"), id("file/outline"));
+    let candidates = app.course_calendar("DEMO101").unwrap().candidates;
+    let all: Vec<String> = candidates.into_iter().map(|c| c.material_id).collect();
+    for together in [false, true] {
+        app.set_calendar_sources("DEMO101", vec![], all.clone())
+            .unwrap();
+        let first = if together {
+            vec![outline.clone(), lecture.clone()]
+        } else {
+            vec![lecture.clone()]
+        };
+        app.set_calendar_sources("DEMO101", first, vec![]).unwrap();
+        let after = app
+            .set_calendar_sources("DEMO101", vec![outline.clone()], vec![])
+            .unwrap();
+        let row = after.iter().find(|c| c.material_id == lecture).unwrap();
+        let state = (row.reason, row.included, row.student_choice);
+        let parts = (CandidateReason::DatedParts, true, None);
+        assert_eq!(state, parts, "together: {together}");
+    }
+}
+
+/// A removal kept by content (its material is gone) is taken back by ticking the copy.
+#[test]
+fn ticking_a_copy_takes_a_kept_removal_back() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let store = Store::open(&app.db_path()).unwrap();
+    let (outline, moved) = (
+        format!("{SOURCE}/file/outline"),
+        format!("{SOURCE}/file/moved"),
+    );
+    let syllabus = format!("{SOURCE}/syllabus/101");
+    app.set_calendar_sources("DEMO101", vec![], vec![outline])
+        .unwrap();
+    store
+        .prune_materials(&course_id("101"), std::slice::from_ref(&syllabus))
+        .unwrap();
+    let (kind, title) = (MaterialKind::File, "Course outline");
+    add_material(&store, "101", "file/moved", kind, title, "Week 1 Basics");
+    store
+        .set_text_state(&moved, TextStatus::Ok, None, Some("hash of file/outline"))
+        .unwrap();
+    let state = || {
+        let candidates = app.course_calendar("DEMO101").unwrap().candidates;
+        let row = candidates.into_iter().find(|c| c.material_id == moved);
+        row.map(|c| (c.included, c.student_choice))
+    };
+    assert_eq!(state(), Some((false, Some(false))));
+    app.set_calendar_sources("DEMO101", vec![moved.clone()], vec![])
+        .unwrap();
+    assert_eq!(state(), Some((true, Some(true))));
+    let signals = store.calendar_signals(&course_id("101")).unwrap();
+    // (The old id stays out, should it come back.)
+    let outline = format!("{SOURCE}/file/outline");
+    assert_eq!(signals.choices, [(moved, true), (outline, false)].into());
+}
+
 /// What the student unticked can't be read back from the database: no model is asked, the
 /// screens learn why, and everything shows as unticked. Ticking a material again is a fresh
 /// start: only that one is read.
