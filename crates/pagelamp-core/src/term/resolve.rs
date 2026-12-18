@@ -64,7 +64,7 @@ static FULL_YEAR_NAME: LazyLock<Regex> =
 #[derive(Clone, Copy)]
 pub struct TermInput<'a> {
     /// The machine's time zone, for courses without their own (folder courses, Canvas rows
-    /// synced before schema 3). None → UTC.
+    /// synced before schema 3) and for the day of an event, which is the student's. None → UTC.
     pub fallback_tz: Option<Tz>,
     pub course: &'a Course,
     pub data: &'a CourseTermData,
@@ -99,6 +99,13 @@ impl TermInput<'_> {
             .and_then(time_zone)
             .or(self.fallback_tz.filter(|_| !canvas))
     }
+
+    /// The time zone an event's day is taken in: the student's. A date without a time is
+    /// stored as the end of that day on their clock (`AsOf::end_of_day`), and the deadline
+    /// lists show events on it too. (The course's, when the student's isn't known.)
+    pub fn event_time_zone(&self) -> Option<Tz> {
+        self.fallback_tz.or_else(|| self.time_zone())
+    }
 }
 
 /// The resolver's result: the public `TermResolution` plus what the timeline and the lifecycle
@@ -106,7 +113,10 @@ impl TermInput<'_> {
 #[derive(Clone, Debug)]
 pub struct ResolvedTerm {
     pub resolution: TermResolution,
+    /// The course's time zone (`TermInput::time_zone`).
     pub tz: Option<Tz>,
+    /// The one an event's day is taken in (`TermInput::event_time_zone`).
+    pub event_tz: Option<Tz>,
     pub session: Option<SessionHint>,
     /// Full-year evidence (Y section, or a full-year term name).
     pub full_year: bool,
@@ -658,6 +668,7 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
         student_last_class,
         resolution,
         tz,
+        event_tz: input.event_time_zone(),
         plausible_end,
         end_clipped: anchor.as_ref().is_some_and(|a| a.end_clipped),
         session,
@@ -839,16 +850,21 @@ fn union(a: Option<DateSpan>, b: Option<DateSpan>) -> Option<DateSpan> {
     }
 }
 
-/// Earliest and latest activity on or before today: materials (incl. announcements), module
-/// unlocks and events, as course-local dates.
+/// Earliest and latest activity on or before today: materials (incl. announcements) and module
+/// unlocks as course-local dates, events as the student's.
 fn activity(input: &TermInput<'_>, tz: Option<Tz>) -> (Option<NaiveDate>, Option<NaiveDate>) {
+    let event_tz = input.event_time_zone();
     let dates = input
         .materials
         .iter()
         .filter_map(|m| m.published_at)
         .chain(input.modules.iter().filter_map(|m| m.unlock_at))
-        .chain(input.events.iter().filter_map(|e| e.when()))
         .map(|instant| course_date(instant, tz))
+        .chain(
+            (input.events.iter())
+                .filter_map(|e| e.when())
+                .map(|instant| course_date(instant, event_tz)),
+        )
         .filter(|date| *date <= input.today);
     let mut first = None;
     let mut last = None;

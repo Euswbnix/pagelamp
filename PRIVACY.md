@@ -70,7 +70,9 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
 - **When you ask your AI app a question:** your AI app (Claude, ChatGPT, Codex, …) reads the course
   information it needs from PageLamp on your computer and sends it to that AI provider **under your
   own account and that provider's terms**. What the provider stores or uses for training depends on
-  your account settings with them — check them.
+  your account settings with them — check them. **(next)** With it go your computer's date and time
+  and its difference from UTC (not the name of your time zone), so that your AI app names the right
+  day for a deadline.
 - **(v0.3) Update check:** once a day PageLamp downloads a small file from GitHub to see whether
   there's a new version. GitHub sees your IP address and your PageLamp version, as with any
   download; nothing about your courses is sent. The request carries only `User-Agent:

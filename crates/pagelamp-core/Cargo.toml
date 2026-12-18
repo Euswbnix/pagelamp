@@ -10,7 +10,9 @@ license.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
 chrono.workspace = true
-chrono-tz = "0.10"
+# The time zones' rules: the system's files, else the bundled table (`dates::zone`). Before a
+# release, `cargo update jiff-tzdb@1` takes the newest table.
+jiff = { version = "1.1", default-features = false, features = ["std", "tzdb-zoneinfo", "tzdb-bundle-always"] }
 iana-time-zone = "0.1"
 unicode-normalization = "0.1"
 serde.workspace = true

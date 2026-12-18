@@ -93,6 +93,7 @@ use pagelamp_core::coverage::{
     self, CourseHomeKind, CourseHomeState, CoverageArea, CoverageListState, CoverageReason,
     FileSeen, FoundLink, NotRead, PageRead,
 };
+use pagelamp_core::dates::{Tz, time_zone};
 use pagelamp_core::downloads::{self, Download};
 use pagelamp_core::ingest::{self, IndexOutcome};
 use pagelamp_core::model::{
@@ -100,6 +101,7 @@ use pagelamp_core::model::{
 };
 use pagelamp_core::source::{CourseSyncSummary, ProgressFn, SourceError, SyncProgress, SyncStage};
 use pagelamp_core::store::Store;
+use pagelamp_core::views::AsOf;
 
 use crate::api::{Api, Listing};
 use crate::copies::{self, Known, Placed, Saved};
@@ -292,6 +294,14 @@ impl<T: CanvasTransport> Syncer<'_, T> {
     fn ids(&self) -> Ids<'_> {
         Ids {
             source: self.source_id,
+        }
+    }
+
+    /// This sync's moment on the student's clock, for dates that have no time.
+    fn clock(&self) -> AsOf {
+        AsOf {
+            now: self.now,
+            ..AsOf::now_local()
         }
     }
 
@@ -627,10 +637,21 @@ impl<T: CanvasTransport> Syncer<'_, T> {
             })
             .await;
         let course_of = |id: &CanvasId| course_map.get(&id.0).cloned();
+        let zone = |course: &CourseUpsert| time_zone(course.lms.time_zone.as_deref()?);
+        let zone_of = |id: &CanvasId| {
+            let (_, course) = selected.iter().find(|(canvas, _)| canvas.id == *id)?;
+            zone(course)
+        };
+        let zones: Vec<Tz> = selected
+            .iter()
+            .filter_map(|(_, course)| zone(course))
+            .collect();
+        let at = self.clock();
         let planner_refreshed = match planner {
             Ok(listing) if listing.complete() => {
                 new_events.extend(listing.items.iter().filter_map(|item| {
-                    map::planner_item(self.ids(), &self.api.base, item, course_of, self.now)
+                    let (ids, base) = (self.ids(), &self.api.base);
+                    map::planner_item(ids, base, item, course_of, zone_of, &zones, at)
                 }));
                 if self.options.user_level_only {
                     // No course's assignments were read, so their due dates come from the
@@ -642,13 +663,8 @@ impl<T: CanvasTransport> Syncer<'_, T> {
                         .map(|event| (event.id.as_str(), event))
                         .collect();
                     new_events.extend(listing.items.iter().filter_map(|item| {
-                        let found = map::planner_due_date(
-                            self.ids(),
-                            &self.api.base,
-                            item,
-                            course_of,
-                            self.now,
-                        )?;
+                        let found =
+                            map::planner_due_date(self.ids(), &self.api.base, item, course_of, at)?;
                         let mut event = found.event;
                         match known.get(event.id.as_str()) {
                             Some(old) => {
@@ -1005,10 +1021,11 @@ impl<T: CanvasTransport> Syncer<'_, T> {
             {
                 Ok(listing) => {
                     let complete = self.check_listing(report, label, "assignments", &listing);
+                    let at = self.clock();
                     let events: Vec<Event> = listing
                         .items
                         .iter()
-                        .filter_map(|a| map::assignment(ids, &api.base, &course_id, a, self.now))
+                        .filter_map(|a| map::assignment(ids, &api.base, &course_id, a, at))
                         .collect();
                     complete.then_some(events)
                 }

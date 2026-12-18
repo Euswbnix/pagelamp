@@ -134,6 +134,29 @@ On the main branch for the next pre-release; in no release yet.
   - What a sync says about a source stays on *Sources & sync*, while the app is open, until you hide
     it or that source has synced again, also when PageLamp started the sync by itself and another
     source failed.
+- **Your AI app gets deadlines in your local time.** In v0.1.0 and v0.3.0-alpha.1, PageLamp gave
+  your AI app every time in UTC and didn't say where you are, so it could name the wrong day: work
+  due on 29 September at 23:59 in Toronto was passed on as 03:59 on the 30th, and something early
+  in the morning in Asia or the Pacific as the day before. Every time your AI app gets (deadlines,
+  classes, announcements, materials, the last sync) is now in your computer's time zone, with its
+  difference from UTC, and your AI app is told today's date and weekday. PageLamp's own screens
+  already showed your local time.
+- An all-day event of your Canvas calendar, such as a holiday, keeps its date when your computer is
+  in another time zone than the course, and stays in the list of coming dates until its day is over.
+  In v0.1.0 and v0.3.0-alpha.1 it could show as the evening before, and left the list as soon as its
+  day began. This takes effect with the next sync. After you change time zone, sync once so that
+  all-day events keep their date.
+- **The clock is right again in British Columbia, Alberta and Manitoba.** These provinces didn't
+  set their clocks back on 1 November 2026, but v0.1.0 and v0.3.0-alpha.1 count as if they had.
+  Since that day an entry of a calendar feed that names one of their time zones (such as
+  `America/Vancouver`) shows an hour late; and in v0.3.0-alpha.1, between midnight and 1:00, the
+  day before counts as today, and a post from that hour as posted the day before. The same goes
+  for the Northwest Territories, and for other places that changed their clock rules in 2026, such
+  as Morocco. PageLamp now goes by your computer's own time zone rules on macOS and Linux, and by
+  current ones on Windows. Entries it already has are corrected by the next sync.
+- A list of coming deadlines goes to the end of its last day. In v0.1.0 and v0.3.0-alpha.1 it
+  stopped at the current time on that day, so your AI app, asked in the morning what is due
+  tomorrow, could miss work due tomorrow at 23:59.
 - If the computer goes offline while the app is open, the app no longer waits for the internet to
   save or show what is on this computer. In v0.1.0 and v0.3.0-alpha.1, what you changed for a
   course (its dates, its AI-use policy, whether it is hidden) and other settings were only saved
