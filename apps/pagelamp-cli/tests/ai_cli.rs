@@ -9,7 +9,8 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use chrono::{SubsecRound, Utc};
-use pagelamp_core::ai::ProviderRow;
+use pagelamp_app::ai::AI_FEATURES;
+use pagelamp_core::ai::{AiFeature, ProviderRow};
 use pagelamp_core::store::Store;
 use serde_json::Value;
 
@@ -87,6 +88,19 @@ fn synced_demo_course(home: &Path, root: &Path) {
     ok(&pagelamp(home, &["sync"]));
 }
 
+/// The same course with a syllabus that says when classes run.
+fn synced_demo_course_with_syllabus(home: &Path, root: &Path) {
+    let syllabus = root.join("DEMO101 Intro to Demo Studies/Syllabus.md");
+    std::fs::create_dir_all(syllabus.parent().unwrap()).unwrap();
+    std::fs::write(
+        &syllabus,
+        "# Syllabus\n\nClasses begin September 8, 2026. The last day of classes is December \
+         8, 2026.\n",
+    )
+    .unwrap();
+    synced_demo_course(home, root);
+}
+
 /// A stand-in for LM Studio: lists one model and answers every chat request with `{"ok":true}`.
 fn local_model_server() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -150,7 +164,7 @@ fn status_presets_budget_and_usage_without_a_provider() {
     let status = ok(&pagelamp(&home, &["ai"]));
     assert!(status.contains("No model providers yet"), "{status}");
     assert!(
-        status.contains("weekly-explanation  no model chosen"),
+        status.contains("course-calendar     no model chosen"),
         "{status}"
     );
     assert!(
@@ -175,10 +189,11 @@ fn status_presets_budget_and_usage_without_a_provider() {
         ok(&pagelamp(&home, &["ai", "usage", "--month", "2026-08"]))
             .contains("No AI use in 2026-08.")
     );
-    let blocked = failed(&pagelamp(
-        &home,
-        &["ai", "estimate", "--feature", "weekly-note"],
-    ));
+    let estimate = ["ai", "estimate", "--feature", "course-calendar"];
+    assert!(failed(&pagelamp(&home, &estimate)).contains("Choose at least one course."));
+    let mut one = estimate.to_vec();
+    one.extend(["--course", "DEMO101"]);
+    let blocked = failed(&pagelamp(&home, &one));
     assert!(blocked.contains("blocked: no_model_chosen"), "{blocked}");
     assert!(failed(&pagelamp(&home, &["ai", "add", "nope"])).contains("unknown provider type"));
     // Nothing to remove without a provider; --all asks first (and can't, when piped).
@@ -195,7 +210,7 @@ fn status_presets_budget_and_usage_without_a_provider() {
 fn a_local_server_is_added_tested_chosen_and_removed() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().join("home");
-    synced_demo_course(&home, &temp.path().join("Courses"));
+    synced_demo_course_with_syllabus(&home, &temp.path().join("Courses"));
     let url = local_model_server();
 
     let added = json_out(&pagelamp(
@@ -211,23 +226,20 @@ fn a_local_server_is_added_tested_chosen_and_removed() {
     assert!(test.starts_with("OK: answered in"), "{test}");
 
     // The disclosure comes first, and nothing is saved without consent.
-    let asked = pagelamp(
-        &home,
-        &["ai", "use", "weekly-explanation", &id, "local-model"],
-    );
+    let asked = pagelamp(&home, &["ai", "use", "course-calendar", &id, "local-model"]);
     let shown = failed(&asked);
     assert!(
         shown.contains("runs on this computer: nothing leaves it"),
         "{shown}"
     );
     assert!(shown.contains("Generative AI can be wrong"), "{shown}");
-    assert!(ok(&pagelamp(&home, &["ai"])).contains("weekly-explanation  no model chosen"));
+    assert!(ok(&pagelamp(&home, &["ai"])).contains("course-calendar     no model chosen"));
     let missing = failed(&pagelamp(
         &home,
         &[
             "ai",
             "use",
-            "weekly-explanation",
+            "course-calendar",
             &id,
             "no-such-model",
             "--yes",
@@ -239,20 +251,13 @@ fn a_local_server_is_added_tested_chosen_and_removed() {
     );
     ok(&pagelamp(
         &home,
-        &[
-            "ai",
-            "use",
-            "weekly-explanation",
-            &id,
-            "local-model",
-            "--yes",
-        ],
+        &["ai", "use", "course-calendar", &id, "local-model", "--yes"],
     ));
     let status = ok(&pagelamp(&home, &["ai"]));
     assert!(status.contains("on this computer · ready"), "{status}");
     assert!(
         status.contains(&format!(
-            "weekly-explanation  local-model on {id} (effort lowest)"
+            "course-calendar     local-model on {id} (effort lowest)"
         )),
         "{status}"
     );
@@ -262,11 +267,9 @@ fn a_local_server_is_added_tested_chosen_and_removed() {
         "ai",
         "estimate",
         "--feature",
-        "weekly-explanation",
+        "course-calendar",
         "--course",
         "DEMO101",
-        "--week",
-        "1",
     ];
     assert!(ok(&pagelamp(&home, &estimate)).starts_with("Free ("));
     let sharing = pagelamp(&home, &["course", "sharing", "DEMO101", "not-allowed"]);
@@ -274,10 +277,7 @@ fn a_local_server_is_added_tested_chosen_and_removed() {
     ok(&sharing);
     assert!(ok(&pagelamp(&home, &estimate)).starts_with("Free ("));
 
-    ok(&pagelamp(
-        &home,
-        &["ai", "use", "weekly-explanation", "off"],
-    ));
+    ok(&pagelamp(&home, &["ai", "use", "course-calendar", "off"]));
     assert!(failed(&pagelamp(&home, &estimate)).contains("blocked: no_model_chosen"));
     assert!(ok(&pagelamp(&home, &["ai", "remove", &id])).contains("Removed"));
     assert!(ok(&pagelamp(&home, &["ai"])).contains("No model providers yet"));
@@ -287,7 +287,7 @@ fn a_local_server_is_added_tested_chosen_and_removed() {
 fn a_not_allowed_course_is_blocked_for_a_cloud_model_from_the_cli() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().join("home");
-    synced_demo_course(&home, &temp.path().join("Courses"));
+    synced_demo_course_with_syllabus(&home, &temp.path().join("Courses"));
     // A key-less server that isn't this computer: a cloud model as far as question (b) goes.
     // Written directly, so no request is ever made to it.
     Store::open(&home.join("pagelamp.db"))
@@ -307,7 +307,7 @@ fn a_not_allowed_course_is_blocked_for_a_cloud_model_from_the_cli() {
         &[
             "ai",
             "use",
-            "weekly-explanation",
+            "course-calendar",
             "school-llm",
             "demo-model",
             "--yes",
@@ -323,11 +323,9 @@ fn a_not_allowed_course_is_blocked_for_a_cloud_model_from_the_cli() {
         "ai",
         "estimate",
         "--feature",
-        "weekly-explanation",
+        "course-calendar",
         "--course",
         "DEMO101",
-        "--week",
-        "1",
     ];
     assert!(ok(&pagelamp(&home, &estimate)).starts_with("Price unknown ("));
     ok(&pagelamp(
@@ -400,16 +398,25 @@ fn a_cloud_model_behind_a_local_server_is_disclosed_as_such() {
 
     let shown = failed(&pagelamp(
         &home,
-        &["ai", "use", "weekly-explanation", &id, "big-model"],
+        &["ai", "use", "course-calendar", &id, "big-model"],
     ));
     assert!(!shown.contains("nothing leaves it"), "{shown}");
+    // What this build sends, and nothing it doesn't do.
+    assert!(
+        shown.contains(
+            "Your courses' names and term dates, the titles, dates and week numbers of their \
+             modules, materials and class events (which can include some deadlines), and for \
+             course calendars the text of course materials."
+        ),
+        "{shown}"
+    );
     assert!(
         shown.contains("PageLamp can't confirm that this model does"),
         "{shown}"
     );
     assert!(
         shown.contains(
-            "The materials of courses you answered not-allowed for are never sent to it."
+            "The material text of courses you answered not-allowed for is never sent to it."
         ),
         "{shown}"
     );
@@ -420,7 +427,7 @@ fn a_cloud_model_behind_a_local_server_is_disclosed_as_such() {
         &[
             "ai",
             "use",
-            "weekly-explanation",
+            "course-calendar",
             &id,
             "local-model",
             "--no-check",
@@ -433,15 +440,15 @@ fn a_cloud_model_behind_a_local_server_is_disclosed_as_such() {
     // Unchecked, PageLamp doesn't know where it runs: the promise holds for the cloud case.
     assert!(
         unchecked.contains(
-            "If it runs this model in the cloud, the materials of courses you answered \
-             not-allowed for are never sent to it."
+            "If it runs this model in the cloud, the material text of courses you answered \
+             not-allowed for is never sent to it."
         ),
         "{unchecked}"
     );
 
     let shown = failed(&pagelamp(
         &home,
-        &["ai", "use", "weekly-explanation", &id, "local-model"],
+        &["ai", "use", "course-calendar", &id, "local-model"],
     ));
     assert!(
         shown.contains("runs on this computer: nothing leaves it"),
@@ -451,18 +458,11 @@ fn a_cloud_model_behind_a_local_server_is_disclosed_as_such() {
     // Accepting the local model's note doesn't cover a model the server runs in the cloud.
     ok(&pagelamp(
         &home,
-        &[
-            "ai",
-            "use",
-            "weekly-explanation",
-            &id,
-            "local-model",
-            "--yes",
-        ],
+        &["ai", "use", "course-calendar", &id, "local-model", "--yes"],
     ));
     let next = failed(&pagelamp(
         &home,
-        &["ai", "use", "weekly-explanation", &id, "big-model"],
+        &["ai", "use", "course-calendar", &id, "big-model"],
     ));
     assert!(
         next.contains("PageLamp can't confirm that this model does"),
@@ -470,13 +470,10 @@ fn a_cloud_model_behind_a_local_server_is_disclosed_as_such() {
     );
     ok(&pagelamp(
         &home,
-        &["ai", "use", "weekly-explanation", &id, "big-model", "--yes"],
+        &["ai", "use", "course-calendar", &id, "big-model", "--yes"],
     ));
     // Each note is asked about once: both are accepted now.
-    let again = pagelamp(
-        &home,
-        &["ai", "use", "weekly-explanation", &id, "local-model"],
-    );
+    let again = pagelamp(&home, &["ai", "use", "course-calendar", &id, "local-model"]);
     ok(&again);
     assert!(
         !stderr(&again).contains("nothing leaves it"),
@@ -491,16 +488,7 @@ fn a_cloud_model_behind_a_local_server_is_disclosed_as_such() {
 fn a_failed_cloud_reading_reminds_before_its_error() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().join("home");
-    let root = temp.path().join("Courses");
-    let syllabus = root.join("DEMO101 Intro to Demo Studies/Syllabus.md");
-    std::fs::create_dir_all(syllabus.parent().unwrap()).unwrap();
-    std::fs::write(
-        &syllabus,
-        "# Syllabus\n\nClasses begin September 8, 2026. The last day of classes is December \
-         8, 2026.\n",
-    )
-    .unwrap();
-    synced_demo_course(&home, &root);
+    synced_demo_course_with_syllabus(&home, &temp.path().join("Courses"));
     let url = local_model_server();
     let added = json_out(&pagelamp(
         &home,
@@ -576,7 +564,7 @@ fn an_unchecked_ollama_model_gets_both_notes() {
         &[
             "ai",
             "use",
-            "weekly-explanation",
+            "course-calendar",
             &id,
             "local-model",
             "--no-check",
@@ -603,14 +591,113 @@ fn an_unchecked_ollama_model_gets_both_notes() {
         "{status}"
     );
     // Checked now, the model runs here: nothing more to accept.
-    let checked = pagelamp(
-        &home,
-        &["ai", "use", "weekly-explanation", &id, "local-model"],
-    );
+    let checked = pagelamp(&home, &["ai", "use", "course-calendar", &id, "local-model"]);
     ok(&checked);
     assert!(
         !stderr(&checked).contains("What PageLamp sends"),
         "{}",
         stderr(&checked)
     );
+}
+
+/// A feature this build doesn't run (`AI_FEATURES`): `ai use` and `ai estimate` say so before
+/// anything is shown, asked or saved, and neither the status nor the help offers it. `off` works
+/// for every feature, so a choice an earlier version stored can be cleared.
+#[test]
+fn features_this_build_does_not_run_are_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let url = local_model_server();
+    let added = json_out(&pagelamp(
+        &home,
+        &["--json", "ai", "add", "lm_studio", "--base-url", &url],
+    ));
+    let id = added["provider_id"].as_str().unwrap().to_string();
+    let here: Vec<String> = AI_FEATURES
+        .iter()
+        .map(|feature| feature.as_str().replace('_', "-"))
+        .collect();
+    let status = ok(&pagelamp(&home, &["ai"]));
+    let use_help = ok(&pagelamp(&home, &["ai", "use", "--help"]));
+    let estimate_help = ok(&pagelamp(&home, &["ai", "estimate", "--help"]));
+    for name in &here {
+        for text in [&status, &use_help, &estimate_help] {
+            assert!(text.contains(name.as_str()), "{name}: {text}");
+        }
+    }
+    for feature in AiFeature::ALL {
+        if AI_FEATURES.contains(&feature) {
+            continue;
+        }
+        let name = feature.as_str().replace('_', "-");
+        for text in [&status, &use_help, &estimate_help] {
+            assert!(!text.contains(&name), "{name}: {text}");
+        }
+        // What is missing is a model for it: the student's AI app makes study plans already.
+        let what = match feature {
+            AiFeature::StudyPlan => "study plans",
+            AiFeature::WeeklyExplanation => "weekly explanations",
+            AiFeature::WeeklyNote => "weekly notes",
+            AiFeature::CourseCalendar => "syllabus reading",
+        };
+        let refusal = format!(
+            "this version of PageLamp doesn't use a model for {what} yet. AI features here: {}.",
+            here.join(", ")
+        );
+        for args in [
+            &["ai", "use", &name, &id, "local-model", "--yes"][..],
+            &["ai", "use", &name, &id],
+            &["ai", "estimate", "--feature", &name],
+        ] {
+            let output = pagelamp(&home, args);
+            let err = failed(&output);
+            assert!(err.contains(&refusal), "{args:?}: {err}");
+            assert!(!err.contains("What PageLamp sends"), "{args:?}: {err}");
+            assert!(stdout(&output).is_empty(), "{args:?}");
+        }
+        ok(&pagelamp(&home, &["ai", "use", &name, "off"]));
+    }
+    assert!(
+        ok(&pagelamp(&home, &["ai"])).contains("not accepted yet"),
+        "no note was accepted on the way"
+    );
+}
+
+/// A syllabus reading has no week: without an outline or a schedule to read, it says that, not
+/// that a week has no readable materials (the course's week 1 has some).
+#[test]
+fn a_reading_without_an_outline_does_not_speak_of_a_week() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    synced_demo_course(&home, &temp.path().join("Courses"));
+    let url = local_model_server();
+    let added = json_out(&pagelamp(
+        &home,
+        &["--json", "ai", "add", "lm_studio", "--base-url", &url],
+    ));
+    let id = added["provider_id"].as_str().unwrap().to_string();
+    ok(&pagelamp(
+        &home,
+        &["ai", "use", "course-calendar", &id, "local-model", "--yes"],
+    ));
+    for args in [
+        &["course", "calendar", "DEMO101", "--read"][..],
+        &[
+            "ai",
+            "estimate",
+            "--feature",
+            "course-calendar",
+            "--course",
+            "DEMO101",
+        ],
+    ] {
+        let blocked = failed(&pagelamp(&home, args));
+        assert!(
+            blocked.contains(
+                "blocked: no_readable_materials — there is no readable outline or schedule"
+            ),
+            "{args:?}: {blocked}"
+        );
+        assert!(!blocked.contains("week"), "{args:?}: {blocked}");
+    }
 }

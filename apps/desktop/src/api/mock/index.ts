@@ -482,8 +482,9 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     respond,
     findCourse,
     step: () => sleep(syncStep),
-    // The AI mock's estimate is the gate, as in the facade (created below; called later).
-    aiGate: async (courseId, overrideBudget) => {
+    // The AI mock's routing (created below; called later).
+    readingBlock: (courseId) => readingBlock(courseId),
+    readingModel: async () => {
       const status = await ai.aiStatus();
       const choice = status.features.find((f) => f.feature === "course_calendar")?.choice;
       const backend = choice
@@ -493,16 +494,8 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
         throw new ApiError("blocked", "No model chosen.", { blocked: "no_model_chosen" });
       }
       // Where the run goes, decided first (a server that can't be asked fails the run here),
-      // as the facade's reading does; then its blocks.
+      // as the facade's reading does; then its blocks (readingGate).
       const onDevice = await ai.modelRunsHere(choice, true);
-      const estimate = await ai.estimateGeneration({
-        feature: "course_calendar",
-        courses: [courseId],
-      });
-      const block = estimate.would_block ?? null;
-      if (block && !(block === "budget_reached" && overrideBudget)) {
-        throw new ApiError("blocked", "The AI gate stopped this run.", { blocked: block });
-      }
       // The "ai-errors" endpoint fails every request it gets, a reading's too.
       const failure =
         scenario === "ai-errors"
@@ -517,14 +510,18 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
           ? status.providers.find((p) => p.provider_id === ref.provider_id)
           : undefined;
       const asksServer = provider?.preset === "ollama" && provider.on_device;
-      return {
-        backend_label: backend.label,
-        model: choice.model,
-        on_device: onDevice,
-        failure,
-        backend: choice.backend,
-        asksServer,
-      };
+      return { backend_label: backend.label, on_device: onDevice, failure, choice, asksServer };
+    },
+    // The AI mock's estimate for the model the reading started with, as in the facade.
+    readingGate: async (courseId, choice, overrideBudget) => {
+      const estimate = await estimateFor(
+        { feature: "course_calendar", courses: [courseId] },
+        choice,
+      );
+      const block = estimate.would_block ?? null;
+      if (block && !(block === "budget_reached" && overrideBudget)) {
+        throw new ApiError("blocked", "The AI gate stopped this run.", { blocked: block });
+      }
     },
     backendExists: async (backend) =>
       (await ai.aiStatus()).backends.some((b) => sameBackend(b.backend, backend)),
@@ -779,7 +776,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     return results;
   }
 
-  const ai = createMockAi({
+  const { estimateFor, readingBlock, ...ai } = createMockAi({
     scenario,
     now,
     activity,
@@ -791,7 +788,9 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     findCourse,
     forgetAiRecords: () => courseProposals.forgetAi(),
     cancelReadings: () => courseProposals.cancelAll(),
-    stopCourseReadings: (courseId) => courseProposals.stopCourse(courseId),
+    stopCourseReadings: (courseId, cloudOnly) => courseProposals.stopCourse(courseId, cloudOnly),
+    codexReads: () => courseProposals.codexReads(),
+    hasReadableOutline: (courseId) => courseProposals.hasReadableOutline(courseId),
   });
 
   /** A material with a local file on this computer (and, to open it, a document type). */
@@ -1219,6 +1218,8 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       const c = findCourse(courseId);
       c.course.ai_policy = policy;
       c.course.ai_policy_note = note?.trim() ? note.trim() : null;
+      // Like the facade: "No AI" stops the course's readings, wherever they go.
+      if (policy === "prohibited") courseProposals.stopCourse(courseId, false);
     },
 
     setCourseTerm: async (courseId, start, end) => {
@@ -1335,6 +1336,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     setCourseHidden: async (courseId, hidden) => {
       await sleep(latency);
       findCourse(courseId).course.hidden = hidden;
+      if (hidden) courseProposals.stopCourse(courseId, false);
     },
 
     keepCourseCurrent: async (courseId, until) => {
@@ -1410,6 +1412,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     setCourseAiAccess: async (courseId, allowed) => {
       await sleep(latency);
       findCourse(courseId).course.ai_access = allowed;
+      if (!allowed) courseProposals.stopCourse(courseId, false);
     },
 
     mcpClientConfigs: () => respond(() => mcpClientConfigs(MOCK_BINARY_PATH)),

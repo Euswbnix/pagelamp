@@ -37,6 +37,7 @@ export function ReadSyllabiBatch() {
   // Question (b) answered outside the app meanwhile for a course: its reminder is done.
   useCloseAnsweredReminders(
     new Map((courses.data ?? []).map((c) => [c.course.id, materialSharing(c.course)])),
+    courses.dataUpdatedAt,
   );
 
   const ids = offers.data?.map((o) => o.course_id) ?? [];

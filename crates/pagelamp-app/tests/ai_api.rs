@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use chrono::{SubsecRound, Utc};
 use pagelamp_app::ai::{
-    BackendProblem, BackendRef, BackendState, CostBasis, EstimateRequest, LocalServerKind,
-    ModelChoice, StructuredOutputTier,
+    AI_FEATURES, BackendProblem, BackendRef, BackendState, CostBasis, EstimateRequest,
+    LocalServerKind, ModelChoice, StructuredOutputTier,
 };
 use pagelamp_app::{App, AppErrorKind};
 use pagelamp_core::ai::{
@@ -259,7 +259,7 @@ async fn status_asks_for_the_disclosure_then_is_ready() {
         Some(5_000_000),
         "D18 default"
     );
-    assert_eq!(status.features.len(), 4);
+    assert_eq!(status.features.len(), AI_FEATURES.len());
 
     let version = openai.disclosure.version;
     let stale = app
@@ -273,7 +273,7 @@ async fn status_asks_for_the_disclosure_then_is_ready() {
     );
     // A model routed to it needs the same note: still ready.
     app.set_feature_model(
-        AiFeature::WeeklyExplanation,
+        AiFeature::CourseCalendar,
         Some(ModelChoice {
             backend: backend.clone(),
             model: "gpt-6-luna".into(),

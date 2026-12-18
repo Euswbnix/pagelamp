@@ -45,7 +45,7 @@ describe("question (b): sharing materials with AI services", () => {
     const notAllowed = within(group).getByRole("radio", { name: "No, it's not allowed" });
     expect(notAllowed).toBeChecked();
     expect(notAllowed).toHaveAccessibleDescription(
-      /never sends this course's materials to a cloud service/,
+      /never sends the text of this course's materials to a cloud service/,
     );
     const section = group.closest("section");
     expect(section?.querySelector(".text-destructive")).toBeNull();
