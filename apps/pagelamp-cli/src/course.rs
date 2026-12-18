@@ -450,6 +450,10 @@ pub fn copy_dates(
     Ok(())
 }
 
+/// `--now` or a purge, where the files to keep couldn't get their own folder.
+const NOT_SET_ASIDE: &str = "Its data isn't deleted yet: the files to keep couldn't be set aside. \
+     Close any that are open, then run `course purge <id>` again.";
+
 /// `pagelamp course remove <courses…> [--dry-run] [--now] [--keep-files] [--delete-backup]`
 pub async fn remove(
     app: &App,
@@ -511,6 +515,9 @@ pub async fn remove(
                 pagelamp_core::brand::CLI_NAME,
                 removed.removed_id
             ),
+            _ if removed.state == TombstoneState::Pending => {
+                println!("Removed {label}. {NOT_SET_ASIDE}")
+            }
             _ => println!("Deleted {label}. Restoring it means syncing it again."),
         }
         if removed.files_pending {
@@ -566,7 +573,7 @@ pub async fn restore(app: &App, removed_id: &str, json: bool) -> anyhow::Result<
             println!("Not restored: Canvas restricts access to this course.")
         }
         (false, Some(RestoreFailure::NotListed)) => {
-            println!("Not restored: Canvas no longer lists this course.")
+            println!("Not restored: its source no longer lists this course.")
         }
         (false, _) => println!("Not restored: the sync didn't bring it back."),
     }
@@ -581,11 +588,21 @@ pub async fn purge(
     json: bool,
 ) -> anyhow::Result<()> {
     let ids = (!removed_ids.is_empty()).then_some(removed_ids);
-    let report = app.purge_removed_courses(ids, permanent).await?;
+    let report = app.purge_removed_courses(ids.clone(), permanent).await?;
     if json {
         return print_json(&report);
     }
+    let ids_waiting: Vec<String> = app
+        .removed_courses()?
+        .into_iter()
+        .filter(|r| r.state == TombstoneState::Pending)
+        .map(|r| r.removed_id)
+        .filter(|id| ids.as_ref().is_some_and(|ids| ids.contains(id)))
+        .collect();
     println!("Deleted {} course(s).", report.purged.len());
+    if !ids_waiting.is_empty() {
+        println!("{}: {NOT_SET_ASIDE}", ids_waiting.join(", "));
+    }
     if !report.files_pending.is_empty() {
         println!(
             "{} course(s)' downloaded files couldn't be moved to the Trash and are kept (--permanent deletes them).",

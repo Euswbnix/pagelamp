@@ -44,6 +44,7 @@ impl FileTrash for MockTrash {
 struct Fixture {
     temp: tempfile::TempDir,
     app: App,
+    secrets: Arc<MemorySecrets>,
     trash: Arc<MockTrash>,
     folder_source: String,
     /// The Canvas course's download folder.
@@ -63,8 +64,8 @@ fn options() -> RemoveOptions {
 /// file and a deadline.
 async fn fixture() -> Fixture {
     let temp = tempfile::tempdir().unwrap();
-    let app = App::open_at_with_secrets(temp.path().join("data"), Arc::new(MemorySecrets::new()))
-        .unwrap();
+    let secrets = Arc::new(MemorySecrets::new());
+    let app = App::open_at_with_secrets(temp.path().join("data"), secrets.clone()).unwrap();
     let bin = temp.path().join("trash-bin");
     std::fs::create_dir_all(&bin).unwrap();
     let trash = Arc::new(MockTrash {
@@ -170,6 +171,7 @@ async fn fixture() -> Fixture {
     Fixture {
         temp,
         app,
+        secrets,
         trash,
         folder_source: source.id,
         downloads,
@@ -1199,4 +1201,163 @@ async fn a_renamed_folder_s_course_leaves_its_dates_records() {
             (other, canvas)
         ])
     );
+}
+
+/// The dialog offers the pre-update backup only while the copy is there: not after an earlier
+/// removal deleted it, though the record of the update stays.
+#[tokio::test]
+async fn a_deleted_backup_is_not_offered_again() {
+    let f = fixture().await;
+    let backup = PathBuf::from(format!("{}.v3.bak", f.app.db_path().display()));
+    std::fs::write(&backup, "old database").unwrap();
+    Store::open(&f.app.db_path())
+        .unwrap()
+        .set_setting(
+            pagelamp_core::store::LAST_MIGRATION_BACKUP,
+            &MigrationBackupRecord {
+                from_version: 3,
+                to_version: 4,
+                outcome: MigrationBackupOutcome::Ok,
+                at: Utc::now() - Duration::days(20),
+            },
+        )
+        .unwrap();
+    let offered = || {
+        f.app
+            .removal_preview(vec!["DEMO202".into()])
+            .unwrap()
+            .backup
+    };
+    let info = offered().expect("offered while it is there");
+    assert_eq!((info.age_days, info.delete_by_default), (20, true));
+
+    let report = f
+        .app
+        .remove_courses(
+            vec!["DEMO101".into()],
+            RemoveOptions {
+                purge_now: true,
+                delete_pre_update_backup: true,
+                ..options()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(report.backup_deleted && !backup.exists());
+    assert!(offered().is_none());
+}
+
+/// Kept files never go: not to the Trash, and not for good when the course comes back, though a
+/// course's sync deletes what no material refers to in the course's own folder.
+#[tokio::test]
+async fn kept_files_survive_the_course_coming_back() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    let canvas = empty_canvas().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/courses"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"id": 808, "name": "Demo DEMO808", "course_code": "DEMO808", "workflow_state": "available"}
+        ])))
+        .with_priority(1)
+        .mount(&canvas)
+        .await;
+    // A source's id is its address, so the course comes back under the id it had.
+    let source = pagelamp_canvas::source_id(&canvas.uri());
+    let f = fixture().await;
+    let dir = add_canvas_course(&f.app, &source, "808", "DEMO808");
+    Store::open(&f.app.db_path())
+        .unwrap()
+        .upsert_source(&SourceRecord {
+            id: source.clone(),
+            kind: SourceKind::Canvas,
+            label: "Demo LMS".into(),
+            config: json!({ "base_url": canvas.uri() }),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+    f.secrets.set(&source, "demo-token-not-real").unwrap();
+    let kept = |n: &str| {
+        let aside = dir.with_file_name(format!("DEMO808-808 ({n})"));
+        std::fs::read_to_string(aside.join("notes.txt")).unwrap()
+    };
+    let keep = || RemoveOptions {
+        keep_downloaded_files: true,
+        ..purge_now()
+    };
+    let report = f
+        .app
+        .remove_courses(vec!["DEMO808".into()], keep())
+        .await
+        .unwrap();
+    let removed = &report.removed[0];
+    assert!(removed.keep_files && !removed.files_pending);
+    assert!(moved(&f.trash).is_empty());
+    assert_eq!(kept("kept"), "demo notes");
+    assert!(!dir.exists(), "the sync's own folder is free");
+
+    let outcome = f.app.restore_course(&removed.removed_id).await.unwrap();
+    assert!(outcome.restored, "{outcome:?}");
+    assert_eq!(kept("kept"), "demo notes");
+
+    // Kept a second time: beside the first, never over it.
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("notes.txt"), "second copy").unwrap();
+    f.app
+        .remove_courses(vec!["DEMO808".into()], keep())
+        .await
+        .unwrap();
+    assert_eq!(kept("kept 2"), "second copy");
+    assert_eq!(kept("kept"), "demo notes");
+}
+
+/// Files that can't be set aside: the course stays pending with everything it has, and says so.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_course_waits_when_its_kept_files_cant_be_set_aside() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture().await;
+    let files = paths::files_dir_in(f.app.data_dir());
+    let mode = |mode| std::fs::set_permissions(&files, std::fs::Permissions::from_mode(mode));
+    mode(0o555).unwrap();
+    let report = f
+        .app
+        .remove_courses(
+            vec!["DEMO303".into(), "DEMO101".into()],
+            RemoveOptions {
+                purge_now: true,
+                keep_downloaded_files: true,
+                ..options()
+            },
+        )
+        .await
+        .unwrap();
+    let again = f
+        .app
+        .purge_removed_courses(Some(vec![format!("{CANVAS}/course/303")]), false)
+        .await
+        .unwrap();
+    mode(0o755).unwrap();
+    assert_eq!(report.removed[0].state, TombstoneState::Pending);
+    assert!(again.purged.is_empty() && again.files_pending.is_empty());
+    let state = |code: &str| {
+        let removed = f.app.removed_courses().unwrap();
+        removed
+            .iter()
+            .find(|r| r.code.as_deref() == Some(code))
+            .unwrap()
+            .state
+    };
+    // The other course is purged all the same.
+    assert_eq!(state("DEMO303"), TombstoneState::Pending);
+    assert_eq!(state("DEMO101"), TombstoneState::Purged);
+    assert!(f.downloads.join("slides.txt").exists());
+    let id = format!("{CANVAS}/course/303");
+    f.app
+        .purge_removed_courses(Some(vec![id]), false)
+        .await
+        .unwrap();
+    assert_eq!(state("DEMO303"), TombstoneState::Purged);
 }

@@ -223,7 +223,7 @@ enum CourseCommand {
         /// Delete the local data now instead of in 7 days (no undo).
         #[arg(long)]
         now: bool,
-        /// Keep the files PageLamp downloaded from Canvas.
+        /// Keep the files PageLamp downloaded from Canvas (in a folder ending in "(kept)").
         #[arg(long)]
         keep_files: bool,
         /// Also delete the pre-update backup (it still holds these courses' text), together

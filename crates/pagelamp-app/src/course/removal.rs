@@ -242,7 +242,7 @@ impl App {
         }
         Ok(RemovalPreview {
             items,
-            backup: backup_info(&store)?,
+            backup: backup_info(&store, &self.db_path())?,
         })
     }
 
@@ -481,7 +481,9 @@ impl App {
     /// in the same transaction when downloaded Canvas files are left; then the files to the
     /// Trash (a failure, or a quit before the end, is retried; deleted permanently only with
     /// `permanent_if_no_trash`, and a failed delete is kept as pending too); `files_pending`
-    /// is cleared only once every folder is handled. Then the pre-update backup, if a purged
+    /// is cleared only once every folder is handled. Files the student keeps are set aside
+    /// before anything goes (`set_aside`); where that fails (a file open on Windows), the course
+    /// stays `pending` with everything it has. Then the pre-update backup, if a purged
     /// course asked for it: a failure is reported, never an error. A `restoring` course is
     /// left alone (its restore runs, or is settled at the next sync).
     fn purge_locked(
@@ -505,11 +507,20 @@ impl App {
             }
             let canvas = self.source(&tombstone.source_id)?.kind == SourceKind::Canvas;
             // Before the rows go: their local paths say which folders are the course's.
-            let dirs = if canvas && !tombstone.keep_files {
+            let mut dirs = if canvas {
                 download_dirs(store, &files_dir, &tombstone)?
             } else {
                 Vec::new()
             };
+            if tombstone.keep_files {
+                if tombstone.state == TombstoneState::Pending
+                    && let Err(err) = set_aside(&dirs)
+                {
+                    tracing::warn!(target: "pagelamp::removal", "setting the kept files aside failed: {err}");
+                    continue;
+                }
+                dirs.clear();
+            }
             if tombstone.state == TombstoneState::Pending {
                 store.purge_course(&tombstone.course_id, Utc::now(), !dirs.is_empty())?;
                 report.purged.push(tombstone.course_id.clone());
@@ -647,6 +658,32 @@ fn download_dirs(store: &Store, files_dir: &Path, tombstone: &Tombstone) -> Resu
     Ok(own)
 }
 
+/// Give each folder of downloads the student keeps a name of its own, `<name> (kept)`: all of
+/// them or none. A sync owns the course's folder: if the course comes back (a restore, or a sync
+/// once it is forgotten or its source is added again), it deletes the files there that no
+/// material refers to, for good.
+fn set_aside(dirs: &[PathBuf]) -> std::io::Result<()> {
+    let mut done: Vec<(&PathBuf, PathBuf)> = Vec::new();
+    for dir in dirs {
+        let name = dir.file_name().unwrap_or_default().to_string_lossy();
+        let aside = (1u32..)
+            .map(|n| match n {
+                1 => dir.with_file_name(format!("{name} (kept)")),
+                n => dir.with_file_name(format!("{name} (kept {n})")),
+            })
+            .find(|path| std::fs::symlink_metadata(path).is_err())
+            .expect("a free name");
+        if let Err(err) = std::fs::rename(dir, &aside) {
+            for (dir, aside) in done {
+                let _ = std::fs::rename(aside, dir);
+            }
+            return Err(err);
+        }
+        done.push((dir, aside));
+    }
+    Ok(())
+}
+
 /// Settle every `restoring` tombstone (`sync.lock` held, no restore running): see
 /// `settle_restore`.
 fn settle_restores(store: &Store) -> Result<()> {
@@ -672,7 +709,11 @@ fn settle_restore(store: &Store, removed_id: &str) -> Result<bool> {
 }
 
 /// The pre-update backup the removal dialog offers to delete, if there is one.
-fn backup_info(store: &Store) -> Result<Option<BackupInfo>> {
+fn backup_info(store: &Store, db: &Path) -> Result<Option<BackupInfo>> {
+    // The record outlives the copy: one an earlier removal deleted isn't offered again.
+    if pagelamp_core::store::database_backup(db).is_none() {
+        return Ok(None);
+    }
     let Some(record) = store.last_migration_backup()? else {
         return Ok(None);
     };
@@ -693,4 +734,24 @@ fn no_removed_course(id: &str) -> AppError {
         AppErrorKind::NotFound,
         format!("There is no removed course {id}."),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One of two folders can't be renamed (gone here; open on Windows): the other keeps its
+    /// name, so an undo finds the files where the materials say they are.
+    #[test]
+    fn kept_folders_are_set_aside_all_or_none() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = |name: &str| temp.path().join(name);
+        std::fs::create_dir(dir("DEMO1-1")).unwrap();
+        assert!(set_aside(&[dir("DEMO1-1"), dir("OLD1-1")]).is_err());
+        assert!(dir("DEMO1-1").exists() && !dir("DEMO1-1 (kept)").exists());
+
+        std::fs::create_dir(dir("OLD1-1")).unwrap();
+        set_aside(&[dir("DEMO1-1"), dir("OLD1-1")]).unwrap();
+        assert!(dir("DEMO1-1 (kept)").exists() && dir("OLD1-1 (kept)").exists());
+    }
 }
