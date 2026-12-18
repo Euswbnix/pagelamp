@@ -1269,6 +1269,48 @@ async fn a_course_whose_folder_is_gone_can_be_removed_and_restored() {
     assert!(course.enrollment_active);
 }
 
+/// A restore syncs the course's whole folder source. What that sync says it says once, so the
+/// restore passes it on, whether the course is back or not.
+#[tokio::test]
+async fn a_restore_passes_on_what_its_sync_said() {
+    for back in [true, false] {
+        let f = fixture().await;
+        let courses = f.temp.path().join("Courses");
+        f.app.set_course_ai_access("DEMO202", false).unwrap();
+        let report = f
+            .app
+            .remove_courses(vec!["DEMO101".into()], purge_now())
+            .await
+            .unwrap();
+        if !back {
+            std::fs::remove_dir_all(courses.join("DEMO101 Intro")).unwrap();
+        }
+        std::fs::create_dir(courses.join("Archive")).unwrap();
+        std::fs::copy(
+            courses.join("DEMO202 Methods/notes.txt"),
+            courses.join("Archive/notes.txt"),
+        )
+        .unwrap();
+        let outcome = f
+            .app
+            .restore_course(&report.removed[0].removed_id)
+            .await
+            .unwrap();
+        assert_eq!(outcome.restored, back);
+        let said = |warnings: &[String]| {
+            let about = |w: &&String| w.starts_with("Archive: AI access is off");
+            warnings.iter().filter(about).count()
+        };
+        assert_eq!(said(&outcome.warnings), 1, "{outcome:?}");
+        let synced = f
+            .app
+            .sync_source(&f.folder_source, SyncRequest::default(), |_| {})
+            .await
+            .unwrap();
+        assert_eq!(said(&synced.warnings), 0, "{synced:?}");
+    }
+}
+
 /// Removed while its folder was already gone, then taken back before the purge: the course is
 /// there with its settings, and its text is still known when it turns up elsewhere.
 #[tokio::test]

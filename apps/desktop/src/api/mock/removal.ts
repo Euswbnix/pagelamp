@@ -263,7 +263,12 @@ export function createLifecycleMock(deps: {
         const synced = record.state !== "pending";
         if (synced && restricted(record.code)) {
           // Canvas restricts access to this one: a sync can't bring it back.
-          return { restored: false, course_id: null, failure: "access_restricted" as const };
+          return {
+            restored: false,
+            course_id: null,
+            warnings: [],
+            failure: "access_restricted" as const,
+          };
         }
         const course = entry.course;
         if (synced) {
@@ -276,7 +281,7 @@ export function createLifecycleMock(deps: {
         }
         db.courses.push(course);
         removed.splice(removed.indexOf(entry), 1);
-        return { restored: true, course_id: course.course.id, failure: null };
+        return { restored: true, course_id: course.course.id, warnings: [], failure: null };
       }, 400),
 
     purgeRemovedCourses: (removedIds, permanentIfNoTrash) =>

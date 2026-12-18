@@ -768,7 +768,7 @@ fn a_course_whose_folder_is_gone_is_listed_as_not_found() {
 }
 
 /// A sync can turn AI access off for a course. The course lists say so for as long as it is off
-/// for that reason.
+/// for that reason, and so does a restore whose sync did it.
 #[test]
 fn a_course_a_sync_closed_says_why_and_how_to_open_it() {
     let temp = tempfile::tempdir().unwrap();
@@ -805,6 +805,24 @@ fn a_course_a_sync_closed_says_why_and_how_to_open_it() {
     assert_eq!(said(&["courses"]), (1, 1));
     ok(&pagelamp(&home, &["course", "ai-access", "Archive", "on"]));
     assert_eq!(said(&["courses"]), (0, 0));
+
+    // A restore: the sync it runs finds another such folder.
+    ok(&pagelamp(&home, &["course", "remove", "DEMO101", "--now"]));
+    let removed = json_out(&pagelamp(&home, &["--json", "course", "removed"]));
+    let id = removed[0]["removed_id"].as_str().unwrap();
+    write(&courses, "Copies/kinetics.md", "enzyme kinetics");
+    let restored = ok(&pagelamp(&home, &["course", "restore", id]));
+    assert!(restored.contains("Restored."), "{restored}");
+    assert!(
+        restored.contains("- Copies: AI access is off for this course now"),
+        "{restored}"
+    );
+    // Its folder is gone: nothing about Canvas.
+    ok(&pagelamp(&home, &["course", "remove", "DEMO101", "--now"]));
+    std::fs::remove_dir_all(courses.join("DEMO101 Intro to Demo Studies")).unwrap();
+    let not_there = ok(&pagelamp(&home, &["course", "restore", id]));
+    assert!(not_there.contains("Not restored"), "{not_there}");
+    assert!(!not_there.contains("Canvas"), "{not_there}");
 }
 
 #[test]

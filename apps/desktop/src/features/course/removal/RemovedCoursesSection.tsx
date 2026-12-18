@@ -27,6 +27,7 @@ import { useReturnFocus } from "@/lib/focus";
 import { formatDate } from "@/lib/format";
 import { useApiErrorText } from "@/lib/useApiErrorText";
 import { SettingsSection } from "../../settings/SettingsSection";
+import { useRestoreWarnings } from "./restoreWarnings";
 
 /**
  * Settings → "Removed courses" (calendar design §8.5): each removed course with Undo and
@@ -65,6 +66,7 @@ export function RemovedCoursesSection() {
 function RemovedRow({ course, onGone }: { course: RemovedCourse; onGone: () => void }) {
   const { t, i18n } = useTranslation("removal");
   const errorText = useApiErrorText();
+  const sayWarnings = useRestoreWarnings();
   const restore = useRestoreCourse();
   const purge = usePurgeRemovedCourses();
   const forget = useForgetRemovedCourse();
@@ -79,8 +81,13 @@ function RemovedRow({ course, onGone }: { course: RemovedCourse; onGone: () => v
         toast.success(t("removed.restored", { course: name }));
         onGone();
       } else {
-        toast.error(t(`removed.restoreFailed.${outcome.failure ?? "other"}`, { course: name }));
+        const reason =
+          outcome.failure === "not_listed" && course.source_kind === "folder"
+            ? "not_listed_folder"
+            : (outcome.failure ?? "other");
+        toast.error(t(`removed.restoreFailed.${reason}`, { course: name }));
       }
+      sayWarnings(course, outcome);
     } catch (error) {
       toast.error(errorText(error));
     }

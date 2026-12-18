@@ -1408,6 +1408,7 @@
 "removal.removed.restoreAgain" = "再次恢复";
 "removal.removed.restoreFailed.access_restricted" = "无法恢复 %1$@：Canvas 限制了对它的访问。";
 "removal.removed.restoreFailed.not_listed" = "无法恢复 %1$@：Canvas 已不再列出这门课。";
+"removal.removed.restoreFailed.not_listed_folder" = "无法恢复 %1$@：你的课程文件夹里已经没有它的文件夹。";
 "removal.removed.restoreFailed.offline" = "无法恢复 %1$@：当前没有网络，请稍后再试。";
 "removal.removed.restoreFailed.other" = "无法恢复 %1$@。";
 "removal.removed.restoreStuck" = "恢复没有完成。PageLamp 会在下次同步时处理，你也可以再恢复一次。";

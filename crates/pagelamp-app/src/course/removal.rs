@@ -145,6 +145,9 @@ pub enum RestoreFailure {
 pub struct RestoreOutcome {
     pub restored: bool,
     pub course_id: Option<String>,
+    /// What the sync that was to bring the course back said, like `SourceSyncResult::warnings`:
+    /// no later sync says it again. (For a folder it is about every course in it.)
+    pub warnings: Vec<String>,
     pub failure: Option<RestoreFailure>,
 }
 
@@ -337,6 +340,7 @@ impl App {
             return Ok(RestoreOutcome {
                 restored: true,
                 course_id: Some(tombstone.course_id),
+                warnings: Vec::new(),
                 failure: None,
             });
         }
@@ -362,6 +366,7 @@ impl App {
             return Ok(RestoreOutcome {
                 restored: true,
                 course_id: Some(tombstone.course_id),
+                warnings: result.warnings,
                 failure: None,
             });
         }
@@ -377,6 +382,7 @@ impl App {
         Ok(RestoreOutcome {
             restored: false,
             course_id: None,
+            warnings: result.warnings,
             failure: Some(failure),
         })
     }

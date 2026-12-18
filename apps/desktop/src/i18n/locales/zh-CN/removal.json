@@ -100,10 +100,13 @@
     "restored": "{{course}} 已回到你的课程列表",
     "restoreFailed": {
       "not_listed": "无法恢复 {{course}}：Canvas 已不再列出这门课。",
+      "not_listed_folder": "无法恢复 {{course}}：你的课程文件夹里已经没有它的文件夹。",
       "access_restricted": "无法恢复 {{course}}：Canvas 限制了对它的访问。",
       "offline": "无法恢复 {{course}}：当前没有网络，请稍后再试。",
       "other": "无法恢复 {{course}}。"
     },
+    "syncWarnings_one": "为此进行的同步有 {{count}} 条提示，详情请查看“数据来源与同步”。",
+    "syncWarnings_other": "为此进行的同步有 {{count}} 条提示，详情请查看“数据来源与同步”。",
     "deleted": "已删除 {{course}} 的数据",
     "deletedFilesPending": "已删除 {{course}} 的数据，但它的文件没能移到废纸篓。",
     "movedToTrash": "{{course}} 的文件已移到废纸篓",

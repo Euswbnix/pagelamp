@@ -689,6 +689,20 @@
 			<string>%1$@ 移除 · %2$ld 天后删除数据</string>
 		</dict>
 	</dict>
+	<key>removal.removed.syncWarnings</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>other</key>
+			<string>为此进行的同步有 %1$ld 条提示，详情请查看“数据来源与同步”。</string>
+		</dict>
+	</dict>
 	<key>removal.toast.deleted</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>

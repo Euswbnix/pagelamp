@@ -597,9 +597,12 @@ pub async fn restore(app: &App, removed_id: &str, json: bool) -> anyhow::Result<
             println!("Not restored: Canvas restricts access to this course.")
         }
         (false, Some(RestoreFailure::NotListed)) => {
-            println!("Not restored: Canvas no longer lists this course.")
+            println!("Not restored: its source no longer lists this course.")
         }
         (false, _) => println!("Not restored: the sync didn't bring it back."),
+    }
+    for warning in &outcome.warnings {
+        println!("  - {warning}");
     }
     Ok(())
 }

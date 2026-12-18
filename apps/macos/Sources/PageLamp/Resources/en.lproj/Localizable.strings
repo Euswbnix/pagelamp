@@ -1408,6 +1408,7 @@
 "removal.removed.restoreAgain" = "Restore again";
 "removal.removed.restoreFailed.access_restricted" = "Couldn't restore %1$@: Canvas restricts access to it.";
 "removal.removed.restoreFailed.not_listed" = "Couldn't restore %1$@: Canvas no longer lists it.";
+"removal.removed.restoreFailed.not_listed_folder" = "Couldn't restore %1$@: its folder isn't in your course folder any more.";
 "removal.removed.restoreFailed.offline" = "Couldn't restore %1$@: you're offline. Try again later.";
 "removal.removed.restoreFailed.other" = "Couldn't restore %1$@.";
 "removal.removed.restoreStuck" = "The restore didn't finish. PageLamp sorts it out at the next sync, or you can restore it again.";

@@ -100,10 +100,13 @@
     "restored": "{{course}} is back in your courses",
     "restoreFailed": {
       "not_listed": "Couldn't restore {{course}}: Canvas no longer lists it.",
+      "not_listed_folder": "Couldn't restore {{course}}: its folder isn't in your course folder any more.",
       "access_restricted": "Couldn't restore {{course}}: Canvas restricts access to it.",
       "offline": "Couldn't restore {{course}}: you're offline. Try again later.",
       "other": "Couldn't restore {{course}}."
     },
+    "syncWarnings_one": "The sync for this had {{count}} warning. Sources & sync has the details.",
+    "syncWarnings_other": "The sync for this had {{count}} warnings. Sources & sync has the details.",
     "deleted": "{{course}}'s data was deleted",
     "deletedFilesPending": "{{course}}'s data was deleted, but its files couldn't be moved to the Trash.",
     "movedToTrash": "{{course}}'s files are in the Trash",

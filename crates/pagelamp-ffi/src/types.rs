@@ -1777,6 +1777,8 @@ pub enum RestoreFailure {
 pub struct RestoreOutcome {
     pub restored: bool,
     pub course_id: Option<String>,
+    #[uniffi(default)]
+    pub warnings: Vec<String>,
     pub failure: Option<RestoreFailure>,
 }
 

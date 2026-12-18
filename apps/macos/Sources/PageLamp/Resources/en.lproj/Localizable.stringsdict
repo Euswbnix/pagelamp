@@ -787,6 +787,22 @@
 			<string>Removed %1$@ · its data is deleted in %2$ld days</string>
 		</dict>
 	</dict>
+	<key>removal.removed.syncWarnings</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>The sync for this had %1$ld warning. Sources &amp; sync has the details.</string>
+			<key>other</key>
+			<string>The sync for this had %1$ld warnings. Sources &amp; sync has the details.</string>
+		</dict>
+	</dict>
 	<key>removal.toast.deleted</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>

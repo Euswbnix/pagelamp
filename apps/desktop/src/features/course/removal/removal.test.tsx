@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockApi, type MockScenario } from "@/api/mock";
 import { ev } from "@/api/mock/calendar";
 import { paths } from "@/lib/routes";
+import { useSyncStore } from "@/stores/sync";
 import { useUiStore } from "@/stores/ui";
 import { renderRoute } from "@/test/render";
 import { openCourse } from "../testing";
@@ -349,6 +350,49 @@ describe("Removed courses in Settings", () => {
         "Couldn't restore DEM150H5 S LEC0101 20261: Canvas restricts access to it.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("passes on what the sync of a restore said, also when the course isn't back", async () => {
+    const { user, row, api: mock } = await openRemoved();
+    const [removed] = await mock.removedCourses();
+    if (!removed) throw new Error("nothing removed");
+    vi.spyOn(mock, "restoreCourse").mockResolvedValue({
+      restored: false,
+      course_id: null,
+      warnings: ["One thing", "Another", "One thing"],
+      failure: "not_listed",
+    });
+    await user.click(within(row("DEM150H5")).getByRole("button", { name: "Restore" }));
+    expect(await screen.findByText(/^Couldn't restore DEM150H5 .*Canvas/)).toBeInTheDocument();
+    expect(
+      await screen.findByText("The sync for this had 2 warnings. Sources & sync has the details."),
+    ).toBeInTheDocument();
+    expect(Object.values(useSyncStore.getState().earlier)).toEqual([
+      {
+        sourceId: removed.source_id,
+        label: expect.not.stringContaining(":"),
+        warnings: ["One thing", "Another"],
+      },
+    ]);
+  });
+
+  it("doesn't speak of Canvas when a folder isn't there any more", async () => {
+    const mock = api("removed");
+    const rows = await mock.removedCourses();
+    vi.spyOn(mock, "removedCourses").mockResolvedValue(
+      rows.map((r) => ({ ...r, source_kind: "folder" as const })),
+    );
+    vi.spyOn(mock, "restoreCourse").mockResolvedValue({
+      restored: false,
+      course_id: null,
+      warnings: [],
+      failure: "not_listed",
+    });
+    const { user } = renderRoute(paths.settings, { api: mock });
+    await user.click((await screen.findAllByRole("button", { name: "Restore" }))[0] as HTMLElement);
+    const said = await screen.findByText(/its folder isn't in your course folder any more\.$/);
+    expect(said).not.toHaveTextContent("Canvas");
+    expect(screen.queryByText(/^The sync for this had/)).toBeNull();
   });
 
   it("forgets a purged course after asking", async () => {

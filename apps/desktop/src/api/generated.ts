@@ -2946,6 +2946,11 @@ export interface RestoreOutcome {
   course_id?: string | null;
   failure?: RestoreFailure | null;
   restored: boolean;
+  /**
+   * What the sync that was to bring the course back said, like `SourceSyncResult::warnings`:
+   * no later sync says it again. (For a folder it is about every course in it.)
+   */
+  warnings: string[];
 }
 /**
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
