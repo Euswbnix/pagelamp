@@ -962,51 +962,25 @@ describe("Timeline tab — also use these dates in", () => {
     await openCourse(FITTED, { query: "tab=timeline", api });
     const code = await screen.findByText("pagelamp course copy-dates", { selector: "code" });
     expect(code.parentElement?.textContent).toBe(
-      "This course counts its weeks from a calendar of its own, so its dates aren't given to other courses from here. Copy them with the pagelamp course copy-dates command.",
+      "This course counts its weeks from a calendar of its own, which isn't given to other courses from here. Copy it, breaks and exams included, with the pagelamp course copy-dates command.",
     );
     expect(listed).toHaveBeenCalled();
     expect(screen.queryByRole("group", { name: "Also use these dates in" })).toBeNull();
   });
 
-  it.each([
-    [
-      "two parts",
-      {
-        second_segment: {
-          first_class: "2027-01-06",
-          last_class: "2027-04-02",
-          restart_numbering: false,
-        },
-        exams_end: "2027-04-30",
-        breaks: [],
-      },
-    ],
-    [
-      "a break its weeks skip",
-      {
-        exams_end: "2026-12-22",
-        breaks: [
-          {
-            kind: "reading_week" as const,
-            label: "Reading week",
-            start: "2026-11-09",
-            end: "2026-11-13",
-            numbered: false,
-          },
-        ],
-      },
-    ],
-  ])("offers no command for a calendar of its own that can't be copied (%s)", async (_, rest) => {
+  it("offers no command for a calendar that can't be copied", async () => {
+    // Without a first day of classes: nothing in the app makes one, a damaged record can be one.
     const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "uoft-fall" });
-    await api.setCourseDates(FITTED, {
-      first_class: "2026-09-08",
-      last_class: "2026-12-04",
-      ...rest,
-    });
+    await ownCalendar(api, FITTED);
+    const listing = api.sessionCourses;
+    vi.spyOn(api, "sessionCourses").mockImplementation(async (courseId) => ({
+      ...(await listing(courseId)),
+      copy_refused: true,
+    }));
     await openCourse(FITTED, { query: "tab=timeline", api });
     expect(
       await screen.findByText(
-        "This course counts its weeks from a calendar of its own, which two dates can't carry to other courses (it has two parts, a first week other than week 1, no last day of classes, or a break that skips a week). Set the other courses' dates on their own.",
+        "This course's calendar has no first day of classes, so it can't be given to other courses.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText("pagelamp course copy-dates", { selector: "code" })).toBeNull();
