@@ -8,7 +8,7 @@ use chrono::{Datelike, NaiveDate};
 use clap::{Subcommand, ValueEnum};
 use pagelamp_app::App;
 use pagelamp_app::ai::{
-    AiBackendStatus, BackendRef, BackendState, CodexLoginMethod, CodexLoginState,
+    AI_FEATURES, AiBackendStatus, BackendRef, BackendState, CodexLoginMethod, CodexLoginState,
     CodexOutdatedAction, CodexRuntimeState, CodexSource, CodexStatus, CostBasis, CostEstimate,
     EstimateRequest, LoginEvent, ModelChoice, RuntimeEvent, StructuredOutputTier,
 };
@@ -103,29 +103,44 @@ pub enum AiCommand {
         /// The feature.
         #[arg(long)]
         feature: FeatureArg,
-        /// The course (code, name or id): one for weekly-explanation; any number for
-        /// study-plan and course-calendar (default: all).
+        /// The course (code, name or id); repeat it for several.
         #[arg(long = "course")]
         courses: Vec<String>,
         /// The course week (weekly-explanation; default: this week).
-        #[arg(long)]
+        #[arg(long, hide = !runs(AiFeature::WeeklyExplanation))]
         week: Option<u32>,
         /// Days ahead (study-plan; default: 14).
-        #[arg(long)]
+        #[arg(long, hide = !runs(AiFeature::StudyPlan))]
         days: Option<u32>,
     },
 }
 
+/// Every feature by name. The help lists those this build runs (`AI_FEATURES`); the others are
+/// known, so that asking for one is answered (`require_feature`).
 #[derive(Clone, Copy, ValueEnum)]
 pub enum FeatureArg {
-    #[value(alias = "study_plan")]
+    #[value(alias = "study_plan", hide = !runs(AiFeature::StudyPlan))]
     StudyPlan,
-    #[value(alias = "weekly_explanation")]
+    #[value(alias = "weekly_explanation", hide = !runs(AiFeature::WeeklyExplanation))]
     WeeklyExplanation,
-    #[value(alias = "weekly_note")]
+    #[value(alias = "weekly_note", hide = !runs(AiFeature::WeeklyNote))]
     WeeklyNote,
-    #[value(alias = "course_calendar")]
+    #[value(alias = "course_calendar", hide = !runs(AiFeature::CourseCalendar))]
     CourseCalendar,
+}
+
+/// Whether this build runs a model for `feature`.
+fn runs(feature: AiFeature) -> bool {
+    AI_FEATURES.contains(&feature)
+}
+
+/// Refuses a feature this build doesn't run, before anything is shown, asked or saved for it.
+fn require_feature(feature: AiFeature) -> anyhow::Result<()> {
+    if runs(feature) {
+        return Ok(());
+    }
+    let names: Vec<String> = AI_FEATURES.iter().map(|f| feature_name(*f)).collect();
+    anyhow::bail!("{}", text::feature_not_here(feature, &names.join(", ")))
 }
 
 impl From<FeatureArg> for AiFeature {
@@ -321,7 +336,7 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
                     facts.push(format!("{}k context", window / 1000));
                 }
                 if model.reasoning_always_on {
-                    facts.push("always thinks".into());
+                    facts.push("may think before it answers".into());
                 }
                 if !model.suggested_for.is_empty() {
                     let features: Vec<String> = model
@@ -352,7 +367,7 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
                         None => "",
                     },
                     if report.thinking_always_on {
-                        "; it always thinks (costs more)"
+                        "; it may think before it answers (costs more)"
                     } else {
                         ""
                     }
@@ -378,6 +393,7 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
         } => {
             let feature = AiFeature::from(feature);
             match (provider.as_str(), model) {
+                // Clean-up works for every feature: a model an earlier version stored.
                 ("off", None) => {
                     app.set_feature_model(feature, None)?;
                     if json {
@@ -389,6 +405,7 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
                     Ok(())
                 }
                 (_, Some(model)) => {
+                    require_feature(feature)?;
                     let choice = ModelChoice {
                         backend: backend(&provider),
                         model,
@@ -401,6 +418,7 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
                     Ok(())
                 }
                 (_, None) => {
+                    require_feature(feature)?;
                     anyhow::bail!("name the model (see `{CLI_NAME} ai models {provider}`)")
                 }
             }
@@ -478,6 +496,7 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
             week,
             days,
         } => {
+            require_feature(feature.into())?;
             let request = match feature {
                 FeatureArg::StudyPlan => EstimateRequest::StudyPlan {
                     horizon_days: days,
@@ -507,7 +526,10 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
                 Some(reason) => anyhow::bail!(
                     "blocked: {} — {}",
                     reason.as_str(),
-                    text::block_reason(reason)
+                    match feature {
+                        FeatureArg::CourseCalendar => text::reading_block_reason(reason),
+                        _ => text::block_reason(reason),
+                    }
                 ),
                 None => Ok(()),
             }

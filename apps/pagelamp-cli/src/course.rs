@@ -12,7 +12,7 @@ use pagelamp_app::{
 use pagelamp_core::ai::AiFeature;
 use pagelamp_core::calendar::CourseCalendar;
 use pagelamp_core::calendar::assemble::DateKind;
-use pagelamp_core::calendar::candidates::CandidateLeftOut;
+use pagelamp_core::calendar::candidates::{CandidateLeftOut, CandidateReason};
 use pagelamp_core::model::{
     AiLabel, CalendarOrigin, Confidence, CourseGroup, CourseLifecycle, CoursePhase, CourseTimeline,
     EvidenceCode, EvidenceItem, LifecycleState, TermAnchorSource,
@@ -380,7 +380,13 @@ pub async fn calendar(
                 println!("Proposal #{} from the syllabus scan.", proposal.id)
             }
             Some(_) => {}
-            None if !json => println!("The scan found nothing new to propose."),
+            None if !json => {
+                if app.course_calendar(course)?.sources_unreadable {
+                    println!("The scan had nothing to read.");
+                } else {
+                    println!("The scan found nothing new to propose.");
+                }
+            }
             None => {}
         },
         CalendarAction::Read { over_budget } => {
@@ -415,7 +421,7 @@ pub async fn calendar(
                         anyhow::bail!(
                             "blocked: {} — {}",
                             reason.as_str(),
-                            crate::text::block_reason(reason)
+                            crate::text::reading_block_reason(reason)
                         );
                     }
                     return Err(err.into());
@@ -493,9 +499,15 @@ fn print_calendar_view(view: &CourseCalendarView) {
             println!("  {dropped} item(s) left out: their words weren't in the materials");
         }
     }
+    if view.sources_unreadable {
+        println!("{}", crate::text::sources_unreadable());
+    }
     println!("Materials a reading uses:");
     for candidate in &view.candidates {
         let state = match candidate.left_out {
+            None if candidate.reason == CandidateReason::DatedParts => {
+                "only its passages with dates, by AI".to_string()
+            }
             None => "read".to_string(),
             Some(reason) => format!("not read: {}", left_out_word(reason)),
         };
@@ -587,9 +599,18 @@ fn phase_word(phase: CoursePhase) -> &'static str {
     }
 }
 
+/// Said before a copy of a calendar PageLamp doubts (`SessionCourses::copy_in_doubt`).
+fn copy_in_doubt(from: &str) -> String {
+    format!(
+        "PageLamp isn't sure about {from}'s calendar (its notes or its syllabus say something \
+         else): check it first. A copy is marked as an estimate too, until you save the dates in \
+         that course."
+    )
+}
+
 /// `pagelamp course copy-dates <from> [<to>…] [--same-session]`: the student's dates of one
-/// course become the dates of other courses of its session. Without courses to copy to, it
-/// lists the session's courses.
+/// course (its whole calendar, when it has one) become the dates of other courses of its
+/// session. Without courses to copy to, it lists the session's courses.
 pub fn copy_dates(
     app: &App,
     from: &str,
@@ -597,7 +618,10 @@ pub fn copy_dates(
     same_session: bool,
     json: bool,
 ) -> anyhow::Result<()> {
-    let from_course = app.course_overview(from)?.course;
+    let overview = app.course_overview(from)?;
+    // What a copy gives the others: its calendar in force, or its first and last day of classes.
+    let has_calendar = overview.timeline.term.own_calendar;
+    let from_course = overview.course;
     let from_name = from_course.display_name();
     let session = app.session_courses(&from_course.id)?;
     let Some(code) = &session.session else {
@@ -650,11 +674,19 @@ pub fn copy_dates(
         }
         if session.copy_refused {
             println!(
-                "Two dates can't carry {from_name}'s calendar (it has two parts, a first week \
-                 other than week 1, no last day of classes, or a break that skips a week): set \
-                 these courses' dates on their own."
+                "{from_name}'s calendar has no first day of classes, so it can't be copied: set \
+                 its dates first."
             );
         } else {
+            if has_calendar {
+                println!(
+                    "A copy gives them its whole calendar: the days of classes, the week numbers, \
+                     the breaks and the exam period."
+                );
+            }
+            if session.copy_in_doubt {
+                println!("{}", copy_in_doubt(&from_name));
+            }
             println!("Name the courses to copy to, or use --same-session for all of them.");
         }
         return Ok(());
@@ -668,6 +700,14 @@ pub fn copy_dates(
     } else {
         to
     };
+    if session.copy_in_doubt {
+        // Never in the JSON, which is the report alone.
+        if json {
+            eprintln!("{}", copy_in_doubt(&from_name));
+        } else {
+            println!("{}", copy_in_doubt(&from_name));
+        }
+    }
     let report = app.apply_course_dates_to(&from_course.id, to)?;
     if json {
         return print_json(&report);
@@ -692,7 +732,11 @@ pub fn copy_dates(
     if report.applied.is_empty() {
         println!("No course got the dates of {from_name}.");
     } else {
-        println!("The dates of {from_name} are now also the dates of:");
+        if has_calendar {
+            println!("The calendar of {from_name} now counts the weeks of these courses too:");
+        } else {
+            println!("The dates of {from_name} are now also the dates of:");
+        }
         for id in &report.applied {
             println!("  {}", label(id));
         }

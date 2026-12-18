@@ -41,10 +41,19 @@ On the main branch for the next pre-release; in no release yet.
   reading week, exam period) of the school whose session codes PageLamp reads; its courses
   without usable dates of their own count their weeks from them.
 - `pagelamp ai`: add model providers (with an API key, or a model server on this computer), list
-  their models, test one, choose the model each AI feature would use, and set a monthly budget.
+  their models, test one, choose the model a feature uses, and set a monthly budget.
   `pagelamp course sharing` records whether a course's materials may be shared with AI
-  services. No feature uses a model yet, and the app's screens for it come later. Keys are kept
-  in the system keychain (see [PRIVACY.md](PRIVACY.md)).
+  services. One feature uses a model so far: syllabus reading (the next item). The app's screens
+  for it are still turned off. Keys are kept in the system keychain (see
+  [PRIVACY.md](PRIVACY.md)).
+- `pagelamp course calendar <course>` takes a course's dates from its own materials; on the command
+  line only so far. `--scan` looks through the syllabus without a model. `--read` sends the
+  materials most likely to hold the dates to the model you chose for it (`pagelamp ai use
+  course-calendar …`; [PRIVACY.md](PRIVACY.md) says what goes with them), never those of a course
+  whose AI policy is "No AI" or whose AI access is off, nor to a model in the cloud if you answered
+  `not-allowed` with `pagelamp course sharing`. Either one makes a proposal: the dates, each with
+  the words it comes from in the materials. Nothing changes until you take it with `--accept`;
+  `--dismiss` drops it. Dates read by AI stay labelled as such.
 - `pagelamp doctor` and the diagnostic report also list the kinds of model provider you added,
   whether their keys are in the keychain (never the keys), and whether model servers on this
   computer answer; and, when there are any, how many courses have a Canvas term that looks like

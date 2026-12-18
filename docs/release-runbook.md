@@ -82,6 +82,20 @@ move.
   fails after you approved the deployments. After editing the version run
   `cargo update --workspace --offline` (or any `cargo metadata --offline >/dev/null`), then
   `git add Cargo.toml Cargo.lock`. Release config fails when they disagree.
+- **The model prices are current.** The price shown for a provider PageLamp calls directly is
+  never too low (OpenRouter's is one host's price, and what it bills can differ), and the app
+  never fetches one, so refresh them shortly before a tag:
+  1. Go through `crates/pagelamp-llm/data/price-overlay.json` (prices announced for a later date
+     or asked at the busiest hours): open each line's source, correct its price, remove a line
+     whose day has come once models.dev has its price, set `checked` to today's date in UTC
+     (`date -u +%F`; the snapshot's date is UTC too, in the evening already the next day). Look
+     at the vendors' price and deprecation pages for new dated prices, and add a line for each.
+  2. `node crates/pagelamp-llm/scripts/refresh-prices.mjs`, and read the diff of `prices.json`. It
+     raises prices to the overlay's, and prints the overlay lines it no longer needs and the
+     models OpenRouter's own list has at a higher price: add those to the overlay and run it again.
+  3. Review `suggested-models.toml` against the new prices (its Ollama `latest` tags too), then
+     `cargo test -p pagelamp-llm`, which fails on a price below the overlay or a line that wasn't
+     checked since.
 - **What's new matches what ships.** Every feature this release turns on for students has its
   `WhatsNewTopic` row in `crates/pagelamp-app/src/updates.rs` (`WHATS_NEW`, introduced in this
   version) and its desktop copy, and no row names a feature that is still behind a switch

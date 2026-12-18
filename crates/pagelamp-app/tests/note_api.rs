@@ -189,6 +189,7 @@ fn app_with_courses(dir: &std::path::Path) -> (App, Arc<MemorySecrets>) {
     app.set_course_dates(
         "DEMO101",
         Some(CourseDatesInput {
+            first_week_number: None,
             first_class: Some(this_monday() - Duration::days(21)),
             last_class: Some(this_monday() + Duration::days(60)),
             exams_end: None,

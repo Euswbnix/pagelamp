@@ -15,11 +15,13 @@ use std::collections::BTreeSet;
 use chrono::{NaiveDate, Utc};
 use pagelamp_canvas::{CanvasConfig, SyncOptions};
 use pagelamp_core::auto_sync::SyncScope;
+use pagelamp_core::calendar::candidates::course_may_download;
 use pagelamp_core::ingest::Extractor;
 use pagelamp_core::model::{MaterialKind, SourceKind, SourceRecord};
 use pagelamp_core::paths;
 use pagelamp_core::source::{CancelFlag, CourseSyncSummary, SourceError, SyncProgress};
 use pagelamp_core::store::Store;
+use pagelamp_core::views::AsOf;
 use tokio::sync::mpsc;
 
 use crate::activity::ActivityKind;
@@ -188,7 +190,9 @@ impl App {
     /// Download chosen files of one Canvas course only (the syllabus candidates the student
     /// picked, calendar design D46): a sync of that course that downloads just these material
     /// ids. The same disclosure as `download_course_files` applies. `Invalid` for a folder
-    /// course, an empty list, or an id that isn't one of the course's files.
+    /// course, an empty list, an id that isn't one of the course's files, and a hidden course
+    /// or one that is over or inactive (its candidates offer no download either); `NotFound`
+    /// for a removed one.
     pub(crate) async fn download_chosen_files(
         &self,
         course: &str,
@@ -199,6 +203,18 @@ impl App {
         let (course, files) = {
             let store = self.read_store()?;
             let course = store.resolve_course_with(course, true)?;
+            if !course_may_download(&store, &course, AsOf::now_local())? {
+                let why = if course.hidden {
+                    "is hidden: show it to download its files."
+                } else {
+                    "is over or inactive, so its files aren't downloaded for its dates. If \
+                     you're still taking it, say so first."
+                };
+                return Err(AppError::new(
+                    AppErrorKind::Invalid,
+                    format!("{} {why}", course.display_name()),
+                ));
+            }
             let files: BTreeSet<String> = store
                 .list_materials(&course.id)?
                 .into_iter()

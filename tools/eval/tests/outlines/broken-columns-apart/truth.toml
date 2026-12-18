@@ -1,0 +1,77 @@
+about = "A PDF table read column by column: the dates are no longer beside their weeks"
+tags = ["week_table", "broken_table", "undated_weeks"]
+folder = "DEM213H7 Kitchen Chemistry"
+expected = "proposal"
+
+not_stated = ["exam_period", "final_exam"]
+stated_term = { text = "Fall 2026", quote = "Course outline Fall 2026" }
+
+[[segment]]
+first_class = { date = "2026-09-10", quote = "We start on Thursday September 10, 2026" }
+last_class = { date = "2026-12-03", quote = "finish on Thursday December 3, 2026" }
+
+[[break]]
+label = "Reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+quote = "reading week (October 26 to October 30, 2026)"
+
+[[week]]
+week = 1
+topic = "The kitchen as a laboratory"
+quote = "Week 1 The kitchen as a laboratory"
+
+[[week]]
+week = 2
+topic = "Heat"
+quote = "Week 2 Heat"
+
+[[week]]
+week = 3
+topic = "Salt"
+quote = "Week 3 Salt"
+
+[[week]]
+week = 4
+topic = "Acid"
+quote = "Week 4 Acid"
+
+[[week]]
+week = 5
+topic = "Dough"
+quote = "Week 5 Dough"
+
+[[week]]
+week = 6
+topic = "Emulsions"
+quote = "Week 6 Emulsions"
+
+[[week]]
+week = 7
+topic = "Smoke"
+quote = "Week 7 Smoke"
+
+[[week]]
+week = 8
+topic = "Cold"
+quote = "Week 8 Cold"
+
+[[week]]
+week = 9
+topic = "Fermenting"
+quote = "Week 9 Fermenting"
+
+[[week]]
+week = 10
+topic = "Sugar"
+quote = "Week 10 Sugar"
+
+[[week]]
+week = 11
+topic = "Tasting"
+quote = "Week 11 Tasting"
+
+[[week]]
+week = 12
+topic = "Dinner"
+quote = "Week 12 Dinner"

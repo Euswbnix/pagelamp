@@ -1,0 +1,16 @@
+about = "Plain sentences without any year; only the folder says which term it is"
+tags = ["prose", "no_year"]
+folder = "DEM221H7 Clocks"
+expected = "proposal"
+
+not_stated = ["exam_period", "final_exam", "weeks"]
+
+[[segment]]
+first_class = { date = "2026-09-09", quote = "Our first class is on Wednesday, September 9" }
+last_class = { date = "2026-12-02", quote = "the last class on\nWednesday, December 2" }
+
+[[break]]
+label = "Reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+quote = "Reading week is the week of October 26 to 30"

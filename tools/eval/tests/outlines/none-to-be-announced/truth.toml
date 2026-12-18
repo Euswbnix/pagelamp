@@ -1,0 +1,6 @@
+about = "Numbers and months that look like dates, and dates still to come"
+tags = ["nothing_stated", "distractors"]
+folder = "DEM252H7 Numbers in the News"
+expected = "nothing"
+
+not_stated = ["first_class", "last_class", "breaks", "exam_period", "final_exam", "weeks"]

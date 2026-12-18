@@ -34,6 +34,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
+import { useBlockText } from "@/features/course/proposals/blockText";
 import { paths } from "@/lib/routes";
 import { ModelDisclosureDialog, noteChanged } from "./DisclosureDialog";
 import { estimateAmount, formatTokens } from "./lib/money";
@@ -176,6 +177,7 @@ function Generate({ request, onGenerate, label, describedBy, variant }: Generate
   const estimate = useCostEstimate(request);
   const status = useAiStatus();
   const errorText = useAiErrorText();
+  const calendarBlockText = useBlockText();
   const steps = useContext(StepsContext) as Steps;
   const [overrideBudget, setOverrideBudget] = useState(false);
   const ids = { line: useId(), override: useId(), reason: useId() };
@@ -270,7 +272,10 @@ function Generate({ request, onGenerate, label, describedBy, variant }: Generate
       block !== "price_unknown_not_acknowledged" &&
       block !== "disclosure_not_acknowledged" ? (
         <p id={ids.reason} className="text-sm">
-          {t(`blocked.${block}`)}{" "}
+          {/* A syllabus reading has no week, and other ways to the dates: its own wording. */}
+          {request?.feature === "course_calendar"
+            ? calendarBlockText(block)
+            : t(`blocked.${block}`)}{" "}
           {SETTINGS_BLOCKS.has(block) ? (
             <Link to={paths.settings} className="underline underline-offset-4">
               {t("settings.title")}

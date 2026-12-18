@@ -1,0 +1,97 @@
+about = "The outline and the schedule page give different first days"
+tags = ["contradiction", "two_files", "week_table"]
+folder = "DEM240H7 Ink"
+expected = "proposal"
+
+not_stated = ["exam_period", "final_exam"]
+posted = { "Course outline.md" = "2026-08-20", "Lecture schedule.md" = "2026-09-02" }
+stated_term = { text = "Fall 2026", quote = "Fall 2026. Classes begin" }
+
+[[segment]]
+first_class = { date = "2026-09-10", quote = "The first lecture is on Thursday, September 10, 2026" }
+last_class = { date = "2026-12-03", quote = "The last class is on Thursday, December 3, 2026" }
+first_week = 1
+
+[[break]]
+label = "Reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = false
+quote = "Reading week is October 26 to October 30, 2026"
+
+[[contradiction]]
+kind = "first_class"
+date = "2026-09-08"
+quote = "Classes begin on Tuesday, September 8, 2026"
+
+[[week]]
+week = 1
+date = "2026-09-10"
+topic = "What ink is"
+quote = "Week 1, September 10: What ink is"
+
+[[week]]
+week = 2
+date = "2026-09-17"
+topic = "Soot and gum"
+quote = "Week 2, September 17: Soot and gum"
+
+[[week]]
+week = 3
+date = "2026-09-24"
+topic = "Iron and oak"
+quote = "Week 3, September 24: Iron and oak"
+
+[[week]]
+week = 4
+date = "2026-10-01"
+topic = "Printing ink"
+quote = "Week 4, October 1: Printing ink"
+
+[[week]]
+week = 5
+date = "2026-10-08"
+topic = "Coloured ink"
+quote = "Week 5, October 8: Coloured ink"
+
+[[week]]
+week = 6
+date = "2026-10-15"
+topic = "Pens"
+quote = "Week 6, October 15: Pens"
+
+[[week]]
+week = 7
+date = "2026-10-22"
+topic = "Blotting"
+quote = "Week 7, October 22: Blotting"
+
+[[week]]
+week = 8
+date = "2026-11-05"
+topic = "Faded letters"
+quote = "Week 8, November 5: Faded letters"
+
+[[week]]
+week = 9
+date = "2026-11-12"
+topic = "Forgery"
+quote = "Week 9, November 12: Forgery"
+
+[[week]]
+week = 10
+date = "2026-11-19"
+topic = "Tattoos"
+quote = "Week 10, November 19: Tattoos"
+
+[[week]]
+week = 11
+date = "2026-11-26"
+topic = "Ink from jets"
+quote = "Week 11, November 26: Ink from jets"
+
+[[week]]
+week = 12
+date = "2026-12-03"
+topic = "Exhibition"
+quote = "Week 12, December 3: Exhibition"

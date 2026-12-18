@@ -20,6 +20,9 @@ pub enum BlockReason {
     NoReadableMaterials,
     /// A cloud backend, and the student answered "may not be shared" for the course.
     MaterialSharingNotAllowed,
+    /// Which materials the student removed from a syllabus reading can't be read back: nothing
+    /// is sent until they pick again.
+    SourceChoicesUnreadable,
     /// A coding-plan endpoint or key: its terms forbid use from other applications.
     CodingPlanKey,
     DisclosureNotAcknowledged,
@@ -41,12 +44,13 @@ pub enum BlockReason {
 }
 
 impl BlockReason {
-    pub const ALL: [BlockReason; 14] = [
+    pub const ALL: [BlockReason; 15] = [
         BlockReason::CoursePolicyProhibited,
         BlockReason::CourseAiTurnedOff,
         BlockReason::CourseHidden,
         BlockReason::NoReadableMaterials,
         BlockReason::MaterialSharingNotAllowed,
+        BlockReason::SourceChoicesUnreadable,
         BlockReason::CodingPlanKey,
         BlockReason::DisclosureNotAcknowledged,
         BlockReason::NoModelChosen,
@@ -65,6 +69,7 @@ impl BlockReason {
             BlockReason::CourseHidden => "course_hidden",
             BlockReason::NoReadableMaterials => "no_readable_materials",
             BlockReason::MaterialSharingNotAllowed => "material_sharing_not_allowed",
+            BlockReason::SourceChoicesUnreadable => "source_choices_unreadable",
             BlockReason::CodingPlanKey => "coding_plan_key",
             BlockReason::DisclosureNotAcknowledged => "disclosure_not_acknowledged",
             BlockReason::NoModelChosen => "no_model_chosen",

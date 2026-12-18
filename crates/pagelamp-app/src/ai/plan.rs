@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use super::estimate::DEFAULT_PLAN_DAYS;
 use super::prompts::PROMPT_VERSION;
-use super::run::RunRequest;
+use super::run::{RunRequest, not_asked_again};
 use super::settings::backend_key;
 use super::{GenEvent, GenStage, GenerationMeta, feature_choice, request_shape_with_note};
 use crate::{App, AppError, AppErrorKind, Result};
@@ -270,6 +270,7 @@ impl App {
                 RunRequest {
                     generation_id,
                     cancel: &cancel,
+                    may_send: not_asked_again(),
                     feature: AiFeature::StudyPlan,
                     choice: &choice,
                     destination,

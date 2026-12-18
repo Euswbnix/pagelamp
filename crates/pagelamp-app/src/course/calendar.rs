@@ -12,19 +12,25 @@
 //! - The student can download chosen Canvas files (D46), e.g. a syllabus candidate that isn't
 //!   downloaded yet.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::Utc;
 use pagelamp_core::ai::{AiFeature, BlockReason, Destination, MaterialSharing, ModelErrorKind};
-use pagelamp_core::ai_gate::{GateError, GatedContext, assemble, calendar_context};
+use pagelamp_core::ai_gate::{
+    ContextManifest, GateError, GatedContext, assemble, calendar_context,
+};
 use pagelamp_core::calendar::assemble::{Assembled, CurrentCalendar, outcome_of};
-use pagelamp_core::calendar::candidates::{CalendarCandidate, ScoredCandidate, course_candidates};
+use pagelamp_core::calendar::candidates::{
+    CalendarCandidate, ScoredCandidate, content_key, course_candidates, course_sources,
+    dated_part_ids,
+};
 use pagelamp_core::calendar::extraction::CalendarExtraction;
 use pagelamp_core::calendar::proposal::{AcceptedCalendar, CalendarProposal};
 use pagelamp_core::calendar::reading::reading_inputs;
 use pagelamp_core::model::{
-    AiLabel, AiMaterialsState, CalendarOrigin, Course, CourseGroup, CoursePhase,
+    AiLabel, AiMaterialsState, CalendarOrigin, Course, CourseGroup, CoursePhase, Material,
 };
 use pagelamp_core::store::{
     CalendarChecks, CalendarProvenance, CalendarRow, CalendarState, GenerationRecord,
@@ -32,7 +38,7 @@ use pagelamp_core::store::{
 };
 use pagelamp_core::term::CalendarStatus;
 use pagelamp_core::views::{self, AsOf};
-use pagelamp_llm::OutputSpec;
+use pagelamp_llm::{MaySend, OutputSpec};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -57,10 +63,15 @@ pub struct CourseCalendarView {
     /// Pending proposals, at most one per origin.
     pub proposals: Vec<CalendarProposal>,
     pub status: CalendarStatus,
-    /// The materials a reading would use, and why (read first, then by score).
+    /// The materials a reading would use, and why: read first, then by score; every material an
+    /// AI reading sends text of is here.
     pub candidates: Vec<CalendarCandidate>,
     /// Why AI reading can't run for this course now.
     pub blocked: Option<BlockReason>,
+    /// What the student added and removed can't be read: every candidate counts as removed, so
+    /// neither the scan nor the AI reads any until they pick again. `blocked` may name another
+    /// reason that comes first (no model, the course's AI policy).
+    pub sources_unreadable: bool,
 }
 
 /// A course "Read syllabi for N courses" would read (the facade decides which).
@@ -69,7 +80,7 @@ pub struct SyllabusOffer {
     pub course_id: String,
     /// Why it is offered: `no_calendar`.
     pub reason_code: String,
-    /// How many candidate materials it has.
+    /// How many candidate materials it has (without the `dated_parts` ones).
     pub candidates: u32,
     /// Some candidate has text to read.
     pub has_text: bool,
@@ -128,14 +139,17 @@ impl App {
     pub fn calendar_candidates(&self, course: &str) -> Result<Vec<CalendarCandidate>> {
         let store = self.read_store()?;
         let course = store.resolve_course_with(course, true)?;
-        Ok(candidates_of(&store, &course, AsOf::now_local())?
+        Ok(sources_of(&store, &course, AsOf::now_local())?
             .into_iter()
             .map(|c| c.candidate)
             .collect())
     }
 
     /// The student's add (`include`) and remove (`exclude`) of candidate materials; a material
-    /// in neither list keeps its earlier choice. Ids must be the course's materials.
+    /// in neither list keeps its earlier choice. Ids must be the course's materials. Removing
+    /// one stops this app's syllabus readings of the course (`stop_calendar_readings`).
+    /// Including a removed `dated_parts` material takes the removal back (its dated parts are
+    /// read again, whether or not the list shows it at this moment); any other is added whole.
     pub fn set_calendar_sources(
         &self,
         course: &str,
@@ -144,33 +158,66 @@ impl App {
     ) -> Result<Vec<CalendarCandidate>> {
         let store = self.write_store()?;
         let course = store.resolve_course_with(course, true)?;
-        let own: BTreeSet<String> = store
+        let own: BTreeMap<String, Material> = store
             .list_materials(&course.id)?
             .into_iter()
-            .map(|m| m.id)
+            .map(|m| (m.id.clone(), m))
             .collect();
-        if let Some(stray) = include.iter().chain(&exclude).find(|id| !own.contains(*id)) {
+        if let Some(stray) = include
+            .iter()
+            .chain(&exclude)
+            .find(|id| !own.contains_key(*id))
+        {
             return Err(AppError::new(
                 AppErrorKind::Invalid,
                 format!("{stray} is not a material of {}.", course.display_name()),
             ));
         }
-        let mut choices = store.calendar_signals(&course.id)?.choices;
-        for id in include {
-            choices.insert(id, true);
+        // Read, changed and written in one go: another change made meanwhile isn't lost.
+        let at = AsOf::now_local();
+        let removed = store.in_transaction(|store| {
+            let signals = store.calendar_signals(&course.id)?;
+            let mut choices: BTreeMap<String, bool> = if signals.choices_unreadable {
+                // Listed as all removed: they stay so, but for what the student picks now.
+                own.keys().map(|id| (id.clone(), false)).collect()
+            } else {
+                signals.choices.clone()
+            };
+            let taken_back = |id: &String| signals.choice_of(&own[id]) == Some(false);
+            let dated_parts: BTreeSet<String> = if include.iter().any(taken_back) {
+                dated_part_ids(store, &course, at, &signals)?
+            } else {
+                BTreeSet::new()
+            };
+            for id in include {
+                if let Some(hash) = own[&id].content_hash.as_deref() {
+                    choices.remove(&content_key(hash));
+                }
+                if taken_back(&id) && dated_parts.contains(&id) {
+                    choices.remove(&id);
+                } else {
+                    choices.insert(id, true);
+                }
+            }
+            let mut removed = false;
+            for id in exclude {
+                removed |= choices.insert(id, false) != Some(false);
+            }
+            store.set_calendar_sources(&course.id, &choices)?;
+            Ok(removed)
+        })?;
+        if removed {
+            self.stop_calendar_readings(&course.id);
         }
-        for id in exclude {
-            choices.insert(id, false);
-        }
-        store.set_calendar_sources(&course.id, &choices)?;
-        Ok(candidates_of(&store, &course, AsOf::now_local())?
+        Ok(sources_of(&store, &course, at)?
             .into_iter()
             .map(|c| c.candidate)
             .collect())
     }
 
     /// Download the chosen files only (it counts as viewing them in Canvas; D46), e.g. the
-    /// syllabus candidates marked downloadable. Holds the sync lock like any sync.
+    /// syllabus candidates marked downloadable. Refused (`Invalid`) where no candidate is: a
+    /// hidden course, or one that is over or inactive. Holds the sync lock like any sync.
     pub async fn download_material_files(
         &self,
         course: &str,
@@ -322,7 +369,8 @@ impl App {
             {
                 continue;
             }
-            let candidates = candidates_of(&store, course, at)?;
+            let signals = store.calendar_signals(&course.id)?;
+            let candidates = course_candidates(&store, course, at, &signals)?;
             if !candidates.iter().any(|c| c.candidate.included) {
                 continue;
             }
@@ -354,7 +402,8 @@ impl App {
     }
 
     /// "Read syllabi for N courses": one course after another, each gated on its own. Stopping
-    /// the batch (`cancel_generation(batch_id)`) stops the course being read and the rest.
+    /// the batch (`cancel_generation(batch_id)`) stops the course being read and the rest; a
+    /// change to one course's settings or sources stops that course's reading only.
     pub async fn read_course_calendars(
         &self,
         courses: Vec<String>,
@@ -418,11 +467,7 @@ impl App {
             on_event(CalendarBatchEvent::CourseFinished {
                 outcome: outcome.clone(),
             });
-            let stop = outcome.error == Some(AppErrorKind::Cancelled);
             outcomes.push(outcome);
-            if stop {
-                break;
-            }
         }
         Ok(outcomes)
     }
@@ -456,6 +501,8 @@ impl App {
             // From here a change to the course's AI settings stops this reading; the gate
             // reads them again after that, so no change slips between the two.
             self.run_reads_course(generation_id, &course.id, None);
+            // Likewise the materials the student picked, read further down.
+            self.state.runs.reads_calendar_sources(generation_id);
             let course = store.resolve_course_with(&course.id, true)?;
             // The gate's order: the course's own state before the model setup.
             if let Some(reason) = course_block(&course) {
@@ -511,20 +558,33 @@ impl App {
             )
         };
         let (_, output, max_output) = request_shape(AiFeature::CourseCalendar, &context);
-        let started = Utc::now();
-        // Once the run has started, the material text went out or was on its way.
-        let sent = AtomicBool::new(false);
-        let forward = |event: GenEvent| {
-            if matches!(event, GenEvent::Started { .. }) {
-                sent.store(true, Ordering::Relaxed);
-            }
-            on_event(event);
+        let provider_id = match &choice.backend {
+            BackendRef::Provider { provider_id } => Some(provider_id.clone()),
+            _ => None,
         };
+        // Once one request may go, the material text went out or was on its way.
+        let sent = Arc::new(AtomicBool::new(false));
+        let may_send: MaySend = {
+            let (app, course_id, sent) = (self.clone(), course.id.clone(), Arc::clone(&sent));
+            let (provider_id, manifest) = (provider_id.clone(), context.manifest().clone());
+            Arc::new(move || {
+                let may = app
+                    .may_still_send(&course_id, provider_id.as_deref(), destination, &manifest)
+                    .unwrap_or_else(|err| {
+                        tracing::warn!("a syllabus reading stops, its gate can't be asked: {err}");
+                        false
+                    });
+                sent.fetch_or(may, Ordering::Relaxed);
+                may
+            })
+        };
+        let started = Utc::now();
         let run = self
             .run_model(
                 RunRequest {
                     generation_id,
                     cancel: &cancel,
+                    may_send,
                     feature: AiFeature::CourseCalendar,
                     choice: &choice,
                     destination,
@@ -532,7 +592,7 @@ impl App {
                     output,
                     max_output_tokens: max_output,
                 },
-                &forward,
+                on_event,
             )
             .await;
         let generation = |status, output_json, error_kind: Option<&str>| GenerationRecord {
@@ -559,23 +619,23 @@ impl App {
                 stage: GenStage::Validating,
             });
         }
-        let provider_id = match &choice.backend {
-            BackendRef::Provider { provider_id } => Some(provider_id.as_str()),
-            _ => None,
-        };
         let sent = sent.load(Ordering::Relaxed);
         // One store step, and only while the run's provider is still there (`ai remove`, from
         // this or another process, discards what the run brought back): the one reminder per
         // course whose sharing answer is open (after the first reading that sent, or tried to
-        // send, its materials to the cloud, whatever came back), the run and the proposal.
+        // send, its materials to the cloud, whatever came back), the run and the proposal. A
+        // reading stopped after its answer came, or whose gate has closed since (a setting
+        // changed, a source removed, the course removed), keeps no proposal either.
         let store = self.write_store()?;
         let ending = store.in_transaction(|store| {
             // The materials went out (or were on their way) whatever became of the provider:
             // the reminder isn't its data. It follows the answer as it is now (the student may
             // have answered while the model read).
-            let sharing = store
-                .get_course(&course.id)?
-                .map_or(course.material_sharing, |now| now.material_sharing);
+            let Some(now) = store.get_course(&course.id)? else {
+                // Deleted while the model read: nothing of it is kept, the reminder included.
+                return Ok(Ending::Stopped { reminded: false });
+            };
+            let sharing = now.material_sharing;
             let reminded = destination == Destination::Cloud
                 && sent
                 && matches!(
@@ -583,7 +643,7 @@ impl App {
                     MaterialSharing::Unanswered | MaterialSharing::NotSure
                 )
                 && store.claim_sharing_reminder(&course.id, Utc::now())?;
-            if let Some(id) = provider_id
+            if let Some(id) = provider_id.as_deref()
                 && store.model_provider(id)?.is_none()
             {
                 return Ok(Ending::Discarded { reminded });
@@ -602,6 +662,14 @@ impl App {
                     return Ok(Ending::Failed { reminded });
                 }
             };
+            // A change that stops a reading is stored before the reading is stopped, and by
+            // another process perhaps: so what is stored counts too.
+            if cancel.is_cancelled()
+                || !reading_allowed(store, &now, destination, context.manifest())?
+            {
+                store.record_generation(&generation(GenerationStatus::Cancelled, None, None))?;
+                return Ok(Ending::Stopped { reminded });
+            }
             let extraction: Option<CalendarExtraction> = run
                 .json
                 .clone()
@@ -645,6 +713,7 @@ impl App {
             Ok(Ending::Proposal { id, reminded })
         })?;
         if let Ending::Discarded { reminded: true }
+        | Ending::Stopped { reminded: true }
         | Ending::Failed { reminded: true }
         | Ending::BadOutput { reminded: true }
         | Ending::Proposal { reminded: true, .. } = ending
@@ -659,6 +728,7 @@ impl App {
                 "AI data was removed while the syllabus was read: the model's answer wasn't \
                  kept.",
             )),
+            Ending::Stopped { .. } => Err(AppError::cancelled()),
             Ending::Failed { .. } => match run {
                 Err(err) => Err(err),
                 Ok(_) => unreachable!("only a failed run ends as Failed"),
@@ -676,6 +746,27 @@ impl App {
                 .map(proposal_of)
                 .ok_or_else(|| no_proposal(id)),
         }
+    }
+
+    /// Whether a reading of `course_id` may (still) send the materials of `manifest` to
+    /// `destination`: its gate, asked of what is stored now, and its provider not removed.
+    fn may_still_send(
+        &self,
+        course_id: &str,
+        provider_id: Option<&str>,
+        destination: Destination,
+        manifest: &ContextManifest,
+    ) -> Result<bool> {
+        let store = self.read_store()?;
+        let Some(course) = store.get_course(course_id)? else {
+            return Ok(false);
+        };
+        if let Some(id) = provider_id
+            && store.model_provider(id)?.is_none()
+        {
+            return Ok(false);
+        }
+        Ok(reading_allowed(&store, &course, destination, manifest)?)
     }
 
     /// The view of one course's calendars at `at`.
@@ -715,8 +806,9 @@ impl App {
             }
             None => None,
         };
-        let candidates = candidates_of(store, course, at)?;
+        let candidates = sources_of(store, course, at)?;
         let blocked = self.reading_block(store, course, &candidates)?;
+        let sources_unreadable = store.calendar_signals(&course.id)?.choices_unreadable;
         Ok(CourseCalendarView {
             course_id: course.id.clone(),
             accepted,
@@ -724,11 +816,13 @@ impl App {
             status,
             candidates: candidates.into_iter().map(|c| c.candidate).collect(),
             blocked,
+            sources_unreadable,
         })
     }
 
     /// Why AI reading can't run for `course` now, in the gate's order: the course's own state,
-    /// no model, question (b), the disclosure or the weekly cap, and no readable candidate.
+    /// no model, question (b), source choices that can't be read, the disclosure or the weekly
+    /// cap, and no readable candidate.
     /// (A budget only shows in the estimate: it depends on the run's size.)
     fn reading_block(
         &self,
@@ -745,6 +839,9 @@ impl App {
         let (_, destination) = self.estimate_profile(&choice)?;
         if !course.material_sharing.allows(destination) {
             return Ok(Some(BlockReason::MaterialSharingNotAllowed));
+        }
+        if store.calendar_signals(&course.id)?.choices_unreadable {
+            return Ok(Some(BlockReason::SourceChoicesUnreadable));
         }
         if let Some(reason) = self.run_blocks(
             store,
@@ -774,6 +871,25 @@ pub(crate) fn course_block(course: &Course) -> Option<BlockReason> {
         AiMaterialsState::TurnedOff => Some(BlockReason::CourseAiTurnedOff),
         AiMaterialsState::Readable => None,
     }
+}
+
+/// Whether the gate of a running reading would still let it go on: the state of `course` as it is
+/// stored now, question (b) for `destination`, and no material of `manifest` removed since.
+/// (Adding one leaves the reading as it was.)
+fn reading_allowed(
+    store: &Store,
+    course: &Course,
+    destination: Destination,
+    manifest: &ContextManifest,
+) -> pagelamp_core::Result<bool> {
+    if course_block(course).is_some() || !course.material_sharing.allows(destination) {
+        return Ok(false);
+    }
+    let signals = store.calendar_signals(&course.id)?;
+    Ok(!manifest
+        .materials
+        .iter()
+        .any(|sent| signals.choice(&sent.material_id, sent.content_hash.as_deref()) == Some(false)))
 }
 
 /// The deterministic scan of one course (§7.2). Nothing new → `None`: the student dismissed a
@@ -837,10 +953,11 @@ struct GenerationSummary<'a> {
     manifest: &'a pagelamp_core::ai_gate::ContextManifest,
 }
 
-/// The course's candidates with the signals stored for it.
-fn candidates_of(store: &Store, course: &Course, at: AsOf) -> Result<Vec<ScoredCandidate>> {
+/// The materials of `course` a reading uses, as the student sees them listed, with the signals
+/// stored for it.
+fn sources_of(store: &Store, course: &Course, at: AsOf) -> Result<Vec<ScoredCandidate>> {
     let signals = store.calendar_signals(&course.id)?;
-    Ok(course_candidates(store, course, at, &signals)?)
+    Ok(course_sources(store, course, at, &signals)?)
 }
 
 /// A pending proposal row, or `NotFound`.
@@ -851,12 +968,15 @@ fn pending(store: &Store, id: i64) -> Result<CalendarRow> {
         .ok_or_else(|| no_proposal(id))
 }
 
-/// The checks a proposal is stored with.
 /// How a reading's store step ended (`read_one_calendar`); `reminded`: the course's sharing
 /// reminder was claimed by it.
 enum Ending {
     /// The run's provider was removed meanwhile: its answer wasn't kept.
     Discarded {
+        reminded: bool,
+    },
+    /// Stopped after its answer came, or its course is gone: the answer wasn't kept.
+    Stopped {
         reminded: bool,
     },
     Failed {
@@ -871,6 +991,7 @@ enum Ending {
     },
 }
 
+/// The checks a proposal is stored with.
 fn checks_of(assembled: &Assembled, sharing_reminder: bool) -> CalendarChecks {
     CalendarChecks {
         conflicts: assembled.conflicts.clone(),
@@ -947,6 +1068,9 @@ fn block_message(reason: BlockReason) -> &'static str {
         BlockReason::NoModelChosen => "Choose a model for reading syllabi first.",
         BlockReason::MaterialSharingNotAllowed => {
             "You said this course's materials may not be shared with an AI service."
+        }
+        BlockReason::SourceChoicesUnreadable => {
+            "PageLamp can't read which materials you picked for this course: pick them again."
         }
         BlockReason::NoReadableMaterials => "This course has no syllabus or outline to read.",
         BlockReason::DisclosureNotAcknowledged => "Review what is sent and to whom first.",

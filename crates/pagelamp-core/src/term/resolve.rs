@@ -589,6 +589,7 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
     let student_dates_confirmed =
         input.dates_confirmed || (data.user_term_start.is_none() && data.user_term_end.is_none());
     let own_calendar = input.calendar.is_some();
+    let copied_calendar = input.calendar.is_some_and(|in_force| in_force.copied);
     let resolution = match (&anchor, input.calendar) {
         (Some(anchor), Some(in_force)) => TermResolution {
             // Week 1, where the calendar numbers its first week otherwise ("Week 0").
@@ -613,6 +614,7 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
             student_end: data.user_term_end,
             student_dates_confirmed,
             own_calendar,
+            copied_calendar,
         },
         (Some(anchor), None) => {
             // The school's segments, breaks and exam period when its calendar is the anchor or
@@ -649,6 +651,7 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
                 student_end: data.user_term_end,
                 student_dates_confirmed,
                 own_calendar,
+                copied_calendar,
             }
         }
         (None, _) => TermResolution {
@@ -658,6 +661,7 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
             student_end: data.user_term_end,
             student_dates_confirmed,
             own_calendar,
+            copied_calendar,
             ..TermResolution::default()
         },
     };
@@ -757,8 +761,9 @@ fn calendar_anchor(in_force: &CalendarInForce) -> Option<Anchor> {
         start: first.first_class,
         end: segments.last().and_then(|s| s.last_class),
         // The student confirmed it, whoever read the dates (a scan too); V8 disagreement at
-        // acceptance, or a quote gone from a changed material since, caps it at Medium.
-        confidence: if in_force.disagrees_with_notes || in_force.stale {
+        // acceptance, or a quote gone from a changed material since, caps it at Medium, here
+        // and in a course it is copied to.
+        confidence: if in_force.in_doubt() {
             Confidence::Medium
         } else {
             Confidence::High
