@@ -15,9 +15,9 @@ use super::CourseCalendar;
 use super::assemble::{AssembleInput, Assembled, BadOutput, CrossChecks, assemble};
 use super::candidates::{CandidateSignals, ScoredCandidate, candidates_in};
 use super::extraction::CalendarExtraction;
-use super::scan::scan;
+use super::scan::{plain_statements, scan};
 use super::text::rebuild_parts;
-use super::validate::{SourceMaterial, ValidationContext, validate};
+use super::validate::{SourceMaterial, ValidDate, ValidationContext, validate};
 use crate::ai_gate::{GatedContext, ManifestEntry};
 use crate::dates::course_date;
 use crate::ingest::sha256_hex;
@@ -118,6 +118,7 @@ pub fn reading_inputs(
                 .filter(|b| b.kind == BreakKind::ReadingWeek)
                 .map(|b| b.span)
                 .collect(),
+            stated: Vec::new(),
         },
         current_week: timeline.current_week,
         current_phase: timeline.phase,
@@ -147,17 +148,36 @@ impl ReadingInputs {
 
     /// Check `extraction` against `sources` (keyed by the handles or material ids it names)
     /// and assemble a proposal (V2–V11, §7.6); `BadOutput` when the run as a whole isn't
-    /// usable (V10). `current` is the calendar in force, if any.
+    /// usable (V10). `current` is the calendar in force, if any. The first and last classes
+    /// the same materials state in plain words are looked up too (`scan::plain_statements`):
+    /// one the reader passed over becomes a conflict (V7).
     pub fn propose(
         &self,
         extraction: &CalendarExtraction,
         sources: &HashMap<String, SourceMaterial>,
         current: Option<&CourseCalendar>,
     ) -> Result<Assembled, BadOutput> {
+        let mut stated = validate(&plain_statements(sources), sources, &self.validation).dates;
+        // One material may have several handles.
+        stated.sort_by_key(|d| (d.kind, d.date));
+        stated.dedup_by_key(|d| (d.kind, d.date));
+        self.assemble(extraction, sources, current, stated)
+    }
+
+    fn assemble(
+        &self,
+        extraction: &CalendarExtraction,
+        sources: &HashMap<String, SourceMaterial>,
+        current: Option<&CourseCalendar>,
+        stated: Vec<ValidDate>,
+    ) -> Result<Assembled, BadOutput> {
         let validated = validate(extraction, sources, &self.validation);
         assemble(&AssembleInput {
             validated: &validated,
-            checks: self.checks.clone(),
+            checks: CrossChecks {
+                stated,
+                ..self.checks.clone()
+            },
             current,
             current_week: self.current_week,
             current_phase: self.current_phase,
@@ -206,6 +226,7 @@ impl ReadingInputs {
     /// nothing usable (no first class).
     pub fn scan(&self, current: Option<&CourseCalendar>) -> Option<Assembled> {
         let extraction = scan(&self.sources);
-        self.propose(&extraction, &self.sources, current).ok()
+        self.assemble(&extraction, &self.sources, current, Vec::new())
+            .ok()
     }
 }

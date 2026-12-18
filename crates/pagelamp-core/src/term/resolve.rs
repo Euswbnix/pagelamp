@@ -211,8 +211,14 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
         (None, None)
     };
 
-    // Outer frame: the LMS term (plausible or not) ∪ the session window.
-    let term_span = match (lms_term_start, lms_term_end) {
+    // Outer frame: the LMS term, or the folder's own dates (plausible or not) ∪ the session
+    // window.
+    let own_term = if is_canvas || has_lms_facts {
+        (lms_term_start, lms_term_end)
+    } else {
+        (data.synced_term_start, data.synced_term_end)
+    };
+    let term_span = match own_term {
         (Some(start), Some(end)) if start <= end => Some(DateSpan { start, end }),
         _ => None,
     };

@@ -51,6 +51,20 @@ On the main branch for the next pre-release; in no release yet.
   an enrollment window (so it isn't used to count weeks) and how many removed courses are still
   waiting for their purge or for their files to go to the Trash (counts only, never names).
 
+### Fixed
+- Dates read from a syllabus (by the scan without AI, an AI model or your AI app): PageLamp no
+  longer loses dates that were read correctly. It now knows French dates, ranges that name the month
+  once at the end ("the 26th to the 30th of October"), dates broken at the end of a line, weeks in
+  Markdown tables and tables with two lectures a week, uses a break that only the schedule table
+  names, and finds outlines whose file names have underscores.
+- Week numbers worked out from a syllabus skip a reading week the schedule doesn't number, also in
+  the second half of a full-year course. A week whose date can't be worked out for certain has none.
+- Proposed dates that contradict each other (two materials with different dates, classes in the
+  schedule before the first or after the last one, or another first or last day of classes stated in
+  the same materials) always ask you to choose; they are never accepted together with other courses'.
+- The dates in a folder's `course.toml` are used to tell whether a date is far from the course's
+  term, so a past course's syllabus can be read too.
+
 ### Upgrading from 0.3.0-alpha.1
 - The first start of this version upgrades the database to format 4. It saves a copy as
   `pagelamp.db.v3.bak` next to it first; if the copy can't be written, the upgrade still goes

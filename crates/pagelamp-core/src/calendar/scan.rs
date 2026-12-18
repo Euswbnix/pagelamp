@@ -86,6 +86,17 @@ pub(super) fn keyword_count(text: &str) -> usize {
         .sum()
 }
 
+/// The words of `text` that name a break or a day without class.
+pub(super) fn break_phrase(text: &str) -> Option<&str> {
+    let breaks = KEYWORDS
+        .iter()
+        .filter(|(kind, _)| *kind == ClaimKind::Break);
+    breaks
+        .filter_map(|(_, keyword)| keyword.find(text))
+        .map(|found| found.as_str())
+        .next()
+}
+
 /// "Fall 2026", "Winter term 2027", "2026 Fall".
 static STATED_TERM: LazyLock<Regex> = LazyLock::new(|| {
     regex(
@@ -118,12 +129,7 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
     keys.sort();
     for key in keys {
         let source = &sources[key];
-        let all_text: String = source
-            .parts
-            .iter()
-            .map(|p| p.text.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let all_text = all_text(source);
         let order = numeric_order(&all_text);
         if stated_term.text.is_none()
             && let Some(found) = STATED_TERM.find(&all_text)
@@ -135,7 +141,9 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
             };
         }
         for part in &source.parts {
-            let lines: Vec<String> = part.text.lines().map(normalise).collect();
+            // Normalised first: a month name may be broken at a line end.
+            let text = normalise(&part.text);
+            let lines: Vec<&str> = text.lines().collect();
             let mut index = 0;
             let mut header: Option<String> = None;
             while index < lines.len() {
@@ -184,9 +192,52 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
     }
 }
 
+/// The first and last classes the materials state in plain words: the date right after the
+/// keyword, with at most small words in between ("Classes begin on Tuesday, September 8", "Last
+/// class: Dec 1"). Fewer than the scan finds, and surer: a second look at another reader's
+/// answer.
+pub fn plain_statements(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
+    static BETWEEN: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)^(?:[\s:|(（：–—-]|(?-u:\b)(?:is|are|will|be|held|on|of|the|this|our|course|term|year|class|classes|day|date|in|for)(?-u:\b)|日期|时间|時間|是|为|於|于|在)*$",
+        )
+    });
+    let mut extraction = scan(sources);
+    extraction.weeks.clear();
+    extraction.claims.retain(|claim| {
+        if !matches!(claim.kind, ClaimKind::FirstClass | ClaimKind::LastClass) {
+            return false;
+        }
+        // The quote is normalised text, so positions in it are the scan's own.
+        let Some(after) = claim
+            .quote
+            .find(&claim.label)
+            .map(|at| at + claim.label.len())
+        else {
+            return false;
+        };
+        let order = sources
+            .get(&claim.source)
+            .and_then(|source| numeric_order(&all_text(source)));
+        find_dates(&claim.quote, order)
+            .iter()
+            .find(|mention| mention.range.start >= after)
+            .is_some_and(|mention| {
+                date_text(&mention.start) == claim.date
+                    && BETWEEN.is_match(&claim.quote[after..mention.range.start])
+            })
+    });
+    extraction
+}
+
+fn all_text(source: &SourceMaterial) -> String {
+    let parts: Vec<&str> = source.parts.iter().map(|p| p.text.as_str()).collect();
+    parts.join("\n")
+}
+
 /// The header of a one-cell-per-line table starting at `index` ("Week"): its column count and
 /// its cells joined by spaces, when rows follow.
-fn cell_header(lines: &[String], index: usize) -> Option<(usize, String)> {
+fn cell_header(lines: &[&str], index: usize) -> Option<(usize, String)> {
     let mut cells = vec![lines[index].trim().to_string()];
     for line in lines.iter().skip(index + 1).take(MAX_HEADER_CELLS) {
         let cell = line.trim();
@@ -205,7 +256,7 @@ fn cell_header(lines: &[String], index: usize) -> Option<(usize, String)> {
 
 /// The row of a one-cell-per-line table at `index`: `columns` cells joined by spaces, when the
 /// first is a bare week number.
-fn cell_row(lines: &[String], index: usize, columns: usize) -> Option<String> {
+fn cell_row(lines: &[&str], index: usize, columns: usize) -> Option<String> {
     let cells = lines.get(index..index + columns)?;
     let first = cells[0].trim();
     let number: u32 = ROW_NUMBER.captures(first)?[1].parse().ok()?;
@@ -404,6 +455,50 @@ mod tests {
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+
+    /// The second look at another reader's answer takes only a date right after its keyword.
+    #[test]
+    fn plain_statements_are_the_sure_ones() {
+        let stated = |text: &str| -> Vec<(ClaimKind, String)> {
+            let part = TextPart {
+                locator: None,
+                text: text.into(),
+            };
+            let sources = HashMap::from([material("outline", vec![part])]);
+            let claims = plain_statements(&sources).claims;
+            claims.into_iter().map(|c| (c.kind, c.date)).collect()
+        };
+        for (text, kind, on) in [
+            (
+                "Classes begin on Tuesday, September 8, 2026.",
+                ClaimKind::FirstClass,
+                "2026-09-08",
+            ),
+            (
+                "Last class of the term: Dec 1",
+                ClaimKind::LastClass,
+                "12-01",
+            ),
+            (
+                "The last class is on Decem-\nber 2.",
+                ClaimKind::LastClass,
+                "12-02",
+            ),
+            ("开课日期：9月14日", ClaimKind::FirstClass, "09-14"),
+        ] {
+            assert_eq!(stated(text), [(kind, on.to_string())], "{text}");
+        }
+        // The scan takes the nearest date for these; they don't say it is the first class's.
+        for text in [
+            "9月14日开课，12月7日结课",
+            "Orientation is on September 3. Because of the long weekend, our first class is on",
+            "First class test: October 5",
+            "The first lecture is recorded. The drop deadline is September 20.",
+            "Reading week: October 26-30",
+        ] {
+            assert_eq!(stated(text), [], "{text}");
+        }
     }
 
     fn material(id: &str, parts: Vec<TextPart>) -> (String, SourceMaterial) {

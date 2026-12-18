@@ -1630,6 +1630,26 @@ fn a_student_end_beats_the_lms_or_folder_end() {
     );
 }
 
+/// §6.2: a folder's own dates bound its course as the LMS term does, and they need both ends.
+#[test]
+fn a_folders_dates_are_its_outer_frame() {
+    let folder = |end: Option<&str>| CourseTermData {
+        synced_term_start: Some(date("2025-09-08")),
+        synced_term_end: end.map(date),
+        ..CourseTermData::default()
+    };
+    let case = Case::new(folder_course(), folder(Some("2025-12-05")));
+    assert_eq!(
+        case.timeline("2026-09-28").term.outer_frame,
+        Some(DateSpan {
+            start: date("2025-09-08"),
+            end: date("2025-12-05")
+        })
+    );
+    let case = Case::new(folder_course(), folder(None));
+    assert_eq!(case.timeline("2026-09-28").term.outer_frame, None);
+}
+
 /// Review 1b: a legacy end the resolver dropped doesn't end the course.
 #[test]
 fn a_dropped_legacy_end_is_ignored() {

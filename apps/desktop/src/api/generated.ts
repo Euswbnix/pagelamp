@@ -1526,7 +1526,8 @@ export interface CalendarRunOutcome {
    */
   error?: AppErrorKind | null;
   /**
-   * The proposal has no conflicts and isn't low quality (`accept_passing_proposals`).
+   * No conflicts, no other readings to choose from, not low quality
+   * (`accept_passing_proposals`).
    */
   passing: boolean;
   /**

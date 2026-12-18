@@ -11,7 +11,7 @@
 
 use chrono::NaiveDate;
 
-use super::{BreakKind, CalendarBreak, CoursePhase, TeachingSegment, TermResolution};
+use super::{BreakKind, CalendarBreak, CoursePhase, DateSpan, TeachingSegment, TermResolution};
 use crate::dates::{add_days, days_between, monday_of, week_one_monday};
 use crate::model::Confidence;
 
@@ -258,13 +258,16 @@ pub fn skips_a_week(b: &CalendarBreak) -> bool {
 
 /// The break that makes the week starting `monday` a break week, if any.
 fn break_of_week(breaks: &[CalendarBreak], monday: NaiveDate) -> Option<&CalendarBreak> {
-    breaks.iter().find(|b| {
-        (0..5)
-            .map(|i| add_days(monday, i))
-            .filter(|day| b.span.contains(*day))
-            .count() as u32
-            >= BREAK_WEEKDAYS
-    })
+    breaks.iter().find(|b| makes_break_week(&b.span, monday))
+}
+
+/// Whether `span` takes enough weekdays of the week starting `monday` to make it a break week.
+pub(crate) fn makes_break_week(span: &DateSpan, monday: NaiveDate) -> bool {
+    (0..5)
+        .map(|i| add_days(monday, i))
+        .filter(|day| span.contains(*day))
+        .count() as u32
+        >= BREAK_WEEKDAYS
 }
 
 /// The teaching week that `date` falls in, by the resolution's segments (None outside them or
@@ -284,7 +287,7 @@ pub fn teaching_week_on(term: &TermResolution, date: NaiveDate) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::term::{DateSpan, TermAnchorSource};
+    use crate::term::TermAnchorSource;
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()

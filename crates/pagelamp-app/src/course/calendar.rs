@@ -88,7 +88,8 @@ pub struct CalendarRunOutcome {
     pub course_id: String,
     /// The proposal the run made; `None` when it was blocked, failed, stopped or found no dates.
     pub proposal_id: Option<i64>,
-    /// The proposal has no conflicts and isn't low quality (`accept_passing_proposals`).
+    /// No conflicts, no other readings to choose from, not low quality
+    /// (`accept_passing_proposals`).
     pub passing: bool,
     /// The gate stopped this course (each course is gated on its own).
     pub blocked: Option<BlockReason>,
