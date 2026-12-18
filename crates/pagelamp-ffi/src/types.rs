@@ -40,9 +40,9 @@ use pagelamp_app::diagnostics::{
 use pagelamp_app::{
     Activity, ActivityItem, ActivityKind, AppErrorKind, AppStatus, ApplyDatesReport,
     ApplySkipReason, AutoSync, AutoSyncTrigger, BackupInfo, BreakInput, CalendarBatchEvent,
-    CalendarRunOutcome, CourseCalendarView, CourseDatesInput, CourseLifecycleEntry, InstallKind,
-    LifecycleSummary, LocalFileUse, LostAfterPurge, McpClient, McpClientConfig, McpLaunch,
-    McpNoteCode, PurgeReport, ReadCalendarOptions, RemovalPreview, RemovalPreviewItem,
+    CalendarRunOutcome, CourseCalendarView, CourseDatesInput, CourseLifecycleEntry, GivenDates,
+    InstallKind, LifecycleSummary, LocalFileUse, LostAfterPurge, McpClient, McpClientConfig,
+    McpLaunch, McpNoteCode, PurgeReport, ReadCalendarOptions, RemovalPreview, RemovalPreviewItem,
     RemovalReason, RemovalReport, RemoveOptions, RemovedCourse, ReplacedDates, RestoreFailure,
     RestoreOutcome, SegmentInput, SessionCourse, SessionCourses, SkippedCourse, SourceSyncResult,
     StartupTasks, SyllabusOffer, SyncDue, SyncEvent, SyncPrefs, SyncRequest, SyncSummary,
@@ -463,6 +463,8 @@ pub struct TermResolution {
     pub student_dates_confirmed: bool,
     #[uniffi(default = false)]
     pub own_calendar: bool,
+    #[uniffi(default = false)]
+    pub copied_calendar: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -1838,6 +1840,8 @@ pub struct PurgeReport {
 #[uniffi::remote(Record)]
 pub struct CourseDatesInput {
     pub first_class: Option<IsoDate>,
+    #[uniffi(default = None)]
+    pub first_week_number: Option<u32>,
     pub last_class: Option<IsoDate>,
     pub exams_end: Option<IsoDate>,
     pub breaks: Vec<BreakInput>,
@@ -1858,6 +1862,8 @@ pub struct SegmentInput {
     pub first_class: IsoDate,
     pub last_class: Option<IsoDate>,
     pub restart_numbering: bool,
+    #[uniffi(default = None)]
+    pub first_week_number: Option<u32>,
 }
 
 // ----- mode A: the ChatGPT plan through official Codex (M2) ------------------------------------
@@ -1988,6 +1994,8 @@ pub struct SessionCourses {
     pub courses: Vec<SessionCourse>,
     #[uniffi(default = false)]
     pub copy_refused: bool,
+    #[uniffi(default = false)]
+    pub copy_in_doubt: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -2028,6 +2036,18 @@ pub struct ReplacedDates {
     pub end: Option<IsoDate>,
     pub legacy: bool,
     pub copied_from: Option<String>,
+    #[uniffi(default = None)]
+    pub calendar_id: Option<i64>,
+    #[uniffi(default = None)]
+    pub given: Option<GivenDates>,
+}
+
+#[uniffi::remote(Record)]
+pub struct GivenDates {
+    pub from: String,
+    pub start: Option<IsoDate>,
+    pub end: Option<IsoDate>,
+    pub calendar_id: Option<i64>,
 }
 
 #[uniffi::remote(Record)]

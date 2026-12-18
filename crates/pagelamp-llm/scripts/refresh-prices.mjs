@@ -6,6 +6,13 @@
 //   node crates/pagelamp-llm/scripts/refresh-prices.mjs            # fetch https://models.dev/api.json
 //   node crates/pagelamp-llm/scripts/refresh-prices.mjs --from x.json
 //
+// A model of data/price-overlay.json never gets a price below the one there (a later price, or
+// the one at the busiest hours: the price shown for a provider PageLamp calls directly is never
+// too low). That file is reviewed by hand at each refresh and never written here. To help with
+// that, the script also reads OpenRouter's own public list, which has the prices that change with
+// the hour, and prints each model it lists at more than the snapshot. That list too has one host's
+// price per model: what OpenRouter bills can differ.
+//
 // Kept per model: prices as integer micro-USD per million tokens (base, plus the context tiers
 // that cost more above a prompt size), the context and output limits, and what its effort
 // setting allows (from `reasoning_options`). Only text models with a price, of the providers
@@ -60,6 +67,15 @@ function effort(options) {
   return { effort: values.length > 0, lowest };
 }
 
+const { models: overlay } = JSON.parse(readFileSync(join(here, "..", "data", "price-overlay.json"), "utf8"));
+
+/** The snapshot's prices, raised to the overlay's where they are lower; a null price counts as input. */
+function raise(found, least) {
+  const raised = { ...found, input: Math.max(found.input, least.input), output: Math.max(found.output, least.output) };
+  if (found.cache_read !== null) raised.cache_read = Math.max(found.cache_read, least.cache_read);
+  return raised;
+}
+
 const data = await catalog();
 const providers = {};
 for (const [source, preset] of Object.entries(PROVIDERS)) {
@@ -84,15 +100,44 @@ for (const [source, preset] of Object.entries(PROVIDERS)) {
       thinking_always_on: model.reasoning === true && !toggle && hasEffort && !["none", "minimal"].includes(lowest),
     };
   }
+  for (const line of overlay.filter((l) => l.preset === preset)) {
+    const model = models[line.model];
+    if (!model) {
+      console.warn(`price-overlay.json: ${preset} ${line.model} isn't in the snapshot any more: remove the line`);
+      continue;
+    }
+    const raised = raise(model, line);
+    if (JSON.stringify(raised) === JSON.stringify(model)) {
+      console.warn(`price-overlay.json: ${preset} ${line.model} has this price or more without the line: remove it`);
+    }
+    models[line.model] = { ...raised, tiers: model.tiers.map((tier) => raise(tier, line)) };
+  }
   providers[preset] = models;
 }
 
 const snapshot = {
   source: "https://models.dev/api.json (MIT licence: data/models-dev.LICENSE)",
-  fetched: new Date().toISOString().slice(0, 10),
+  fetched: new Date().toISOString().slice(0, 10), // the UTC date, as `checked` in the overlay
   unit: "micro-USD per million tokens",
   providers,
 };
 writeFileSync(out, `${JSON.stringify(snapshot, null, 1)}\n`);
 const counts = Object.entries(providers).map(([p, m]) => `${p} ${Object.keys(m).length}`);
 console.log(`wrote ${out}: ${counts.join(", ")}`);
+
+// Not from a saved catalog: that run has no network.
+if (!process.argv.includes("--from")) {
+  const response = await fetch("https://openrouter.ai/api/v1/models");
+  if (!response.ok) throw new Error(`openrouter.ai answered ${response.status}: compare its prices by hand`);
+  for (const { id, pricing } of (await response.json()).data) {
+    const known = providers.openrouter[id];
+    if (!known) continue;
+    // The base price, and those of some hours or days (a larger prompt's are the tiers).
+    const all = [pricing, ...(pricing.overrides ?? []).filter((o) => o.min_prompt_tokens === undefined)];
+    const highest = (kind) => Math.max(...all.map((p) => micro(Number(p[kind] ?? 0) * 1_000_000) ?? 0));
+    const [input, output] = [highest("prompt"), highest("completion")];
+    if (input > known.input || output > known.output) {
+      console.warn(`openrouter ${id}: ${input} / ${output} there, ${known.input} / ${known.output} here: add it to price-overlay.json?`);
+    }
+  }
+}

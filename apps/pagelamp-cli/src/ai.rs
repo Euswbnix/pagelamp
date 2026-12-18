@@ -336,7 +336,7 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
                     facts.push(format!("{}k context", window / 1000));
                 }
                 if model.reasoning_always_on {
-                    facts.push("always thinks".into());
+                    facts.push("may think before it answers".into());
                 }
                 if !model.suggested_for.is_empty() {
                     let features: Vec<String> = model
@@ -367,7 +367,7 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
                         None => "",
                     },
                     if report.thinking_always_on {
-                        "; it always thinks (costs more)"
+                        "; it may think before it answers (costs more)"
                     } else {
                         ""
                     }

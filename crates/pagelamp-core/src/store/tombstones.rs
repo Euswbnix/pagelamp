@@ -18,7 +18,10 @@ use chrono::Duration;
 use rusqlite::{Row, params};
 
 use super::migrate_v4::MIGRATED_FINGERPRINT;
-use super::{Store, TextValue, expect_changed, get_opt_value, get_value, opt_date_text, ts_text};
+use super::{
+    CalendarChecks, Store, TextValue, expect_changed, get_opt_value, get_value, opt_date_text,
+    ts_text,
+};
 use crate::Result;
 use crate::calendar::CourseCalendar;
 use crate::model::Timestamp;
@@ -149,6 +152,7 @@ impl Store {
             calendar: accepted
                 .as_ref()
                 .map(|(calendar, ..)| dates_only(calendar.clone())),
+            calendar_in_doubt: accepted.is_some() && self.calendar_in_doubt(course_id)?,
             calendar_origin: accepted.as_ref().and_then(|(_, origin, _)| *origin),
             calendar_fingerprint: accepted.map(|(.., fingerprint)| fingerprint),
             calendar_sources: self
@@ -374,6 +378,10 @@ impl Store {
                 // its labels and evidence, so it is `restored`: the same materials may then be
                 // proposed again in full.
                 let origin = s.calendar_origin.unwrap_or(CalendarOrigin::Restored);
+                let checks = CalendarChecks {
+                    disagrees_with_notes: s.calendar_in_doubt,
+                    ..CalendarChecks::default()
+                };
                 let fingerprint = match s.calendar_fingerprint.as_deref() {
                     Some(kept)
                         if kept == MIGRATED_FINGERPRINT || origin == CalendarOrigin::User =>
@@ -386,13 +394,14 @@ impl Store {
                     "INSERT INTO course_calendars
                          (course_id, origin, state, calendar_json, evidence_json, checks_json,
                           manifest_json, fingerprint, created_at, decided_at)
-                     VALUES (?1, ?2, 'accepted', ?3, '[]', '{}', '[]', ?4, ?5, ?5)",
+                     VALUES (?1, ?2, 'accepted', ?3, '[]', ?6, '[]', ?4, ?5, ?5)",
                     params![
                         course_id,
                         origin.as_str(),
                         serde_json::to_string(calendar).expect("calendars serialise"),
                         fingerprint,
-                        ts_text(now)
+                        ts_text(now),
+                        serde_json::to_string(&checks).expect("checks serialise"),
                     ],
                 )?;
             }

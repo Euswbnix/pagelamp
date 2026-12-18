@@ -290,25 +290,10 @@ impl App {
         let provider_id = provider.row.id.clone();
         let profile = provider.profile.clone();
         let local = profile.on_device();
-        let says_where = matches!(profile.id.as_str(), "ollama" | "lm_studio");
         let models = provider.backend()?.list_models(cancel).await?;
         let models: Vec<ModelInfo> = models
             .into_iter()
-            .map(|model| {
-                let quirks = profile.model_quirks(&model.id);
-                let here = model.on_device && (!local || says_where);
-                ModelInfo {
-                    price_known: here
-                        || pagelamp_llm::catalog::lookup(&profile.id, &model.id).is_some(),
-                    runs_in_cloud: local && !here,
-                    on_device: here,
-                    context_window: model.context_window,
-                    reasoning_always_on: quirks.thinking_always_on,
-                    label: model.display_name,
-                    suggested_for: Vec::new(),
-                    id: model.id,
-                }
-            })
+            .map(|model| listed_model(&profile, model))
             .collect();
         if local && profile.id == "ollama" {
             // For estimates only: a run asks the daemon itself, so a failed write changes
@@ -829,6 +814,38 @@ impl App {
     }
 }
 
+/// A model of a provider's live list with PageLamp's price and capability data, and the features
+/// this release suggests it for (D22). One that a local app runs in the cloud is never
+/// suggested: the suggestions for this computer are models that run on it.
+fn listed_model(profile: &ProviderProfile, model: pagelamp_llm::request::ModelInfo) -> ModelInfo {
+    let local = profile.on_device();
+    let says_where = matches!(profile.id.as_str(), "ollama" | "lm_studio");
+    let here = model.on_device && (!local || says_where);
+    let runs_in_cloud = local && !here;
+    ModelInfo {
+        price_known: here || pagelamp_llm::catalog::lookup(&profile.id, &model.id).is_some(),
+        runs_in_cloud,
+        on_device: here,
+        context_window: model.context_window,
+        reasoning_always_on: profile.model_quirks(&model.id).thinking_always_on,
+        label: model.display_name,
+        suggested_for: if runs_in_cloud {
+            Vec::new()
+        } else {
+            suggested_in(AI_FEATURES, &profile.id, &model.id)
+        },
+        id: model.id,
+    }
+}
+
+/// Those of `features` (this build's, `AI_FEATURES`) that the release suggests `model` of
+/// `preset` for: never one the student can't use here.
+fn suggested_in(features: &[AiFeature], preset: &str, model: &str) -> Vec<AiFeature> {
+    let mut suggested = pagelamp_llm::suggest::suggested_for(preset, model);
+    suggested.retain(|feature| features.contains(feature));
+    suggested
+}
+
 /// The disclosure facts of an API-key or local provider.
 pub(crate) fn disclosure_for(provider: &ProviderProfile) -> DisclosureFacts {
     let policy = &provider.data_policy;
@@ -921,6 +938,52 @@ mod tests {
         assert_eq!(again.version, openai.data_policy.version);
         assert_ne!(openai.data_policy.version, gemini.data_policy.version);
         assert_ne!(openai.data_policy.version, 0);
+    }
+
+    /// The mark reaches the models of an API key, under the id the provider lists.
+    #[test]
+    fn a_listed_model_says_what_this_release_suggests_it_for() {
+        let listed = |preset: &str, id: &str| {
+            listed_model(
+                profile::preset(preset).unwrap(),
+                pagelamp_llm::request::ModelInfo {
+                    id: id.into(),
+                    display_name: None,
+                    context_window: None,
+                    on_device: false,
+                },
+            )
+        };
+        for (preset, id) in [
+            ("openai", "gpt-6-luna"),
+            ("anthropic", "claude-haiku-5-5-20261007"),
+            ("gemini", "gemini-3.5-flash-lite"),
+            ("openrouter", "openai/gpt-6-luna"),
+        ] {
+            let model = listed(preset, id);
+            // The file suggests it for these; of them, this build has those in `AI_FEATURES`.
+            let marked = [
+                AiFeature::StudyPlan,
+                AiFeature::WeeklyNote,
+                AiFeature::CourseCalendar,
+            ];
+            assert_eq!(suggested_in(&AiFeature::ALL, preset, id), marked, "{id}");
+            let here = marked.into_iter().filter(|f| AI_FEATURES.contains(f));
+            assert_eq!(model.suggested_for, here.collect::<Vec<_>>(), "{id}");
+            assert!(model.price_known && !model.runs_in_cloud, "{id}");
+        }
+        assert!(listed("openai", "gpt-6-astra").suggested_for.is_empty());
+    }
+
+    /// A build without any of a model's features marks it for nothing.
+    #[test]
+    fn nothing_is_suggested_for_a_feature_this_build_does_not_have() {
+        let luna = |features: &[AiFeature]| suggested_in(features, "openai", "gpt-6-luna");
+        assert_eq!(
+            luna(&[AiFeature::WeeklyExplanation, AiFeature::WeeklyNote]),
+            [AiFeature::WeeklyNote]
+        );
+        assert_eq!(luna(&[]), []);
     }
 
     /// Ollama on this computer, set up without asking it anything.

@@ -769,6 +769,53 @@ fn an_older_removal_record_restores_the_calendar_as_restored() {
     assert_eq!(row, ("restored".to_string(), "restored".to_string()));
 }
 
+/// A doubt about the calendar in force (disputed here) survives removal and restore: the dates
+/// came back, not the student's word for them.
+#[test]
+fn a_restored_calendar_in_doubt_stays_in_doubt() {
+    use pagelamp_core::removal::RemovalReason;
+    use pagelamp_core::views::calendar_of;
+
+    let (_dir, path) = temp_db();
+    version_3_db(&path);
+    let store = Store::open(&path).unwrap();
+    let now = Utc.with_ymd_and_hms(2026, 10, 19, 12, 0, 0).unwrap();
+    let id = "folder:demo/course/CONFIRMED";
+    // A copied calendar, as one course's disputed calendar leaves it in another.
+    for disputed in [true, false] {
+        store
+            .conn()
+            .execute(
+                "UPDATE course_calendars SET fingerprint = 'copied', checks_json = ?2
+                 WHERE course_id = ?1 AND state = 'accepted'",
+                [id, &format!(r#"{{"disagrees_with_notes":{disputed}}}"#)],
+            )
+            .unwrap();
+        store
+            .remove_course(id, RemovalReason::Other, false, false, now)
+            .unwrap();
+        store.purge_course(id, now, false).unwrap();
+        store
+            .upsert_course(&CourseUpsert {
+                id: id.into(),
+                source_id: "folder:demo".into(),
+                external_id: id.into(),
+                code: Some(id.into()),
+                name: "Demo".into(),
+                term_start: None,
+                term_end: None,
+                url: None,
+                syllabus_text: None,
+                lms: Default::default(),
+            })
+            .unwrap();
+        store.apply_restored_settings(id, now).unwrap();
+        let restored = calendar_of(&store, id).unwrap().unwrap();
+        assert!(restored.copied);
+        assert_eq!(restored.in_doubt(), disputed);
+    }
+}
+
 /// A calendar the scan or a model proposed comes back dates-only (the record keeps no labels
 /// or evidence): it keeps its origin but not its reader's fingerprint, so the same materials
 /// can be proposed again in full. The student's own and a 0.1 calendar keep theirs (above).

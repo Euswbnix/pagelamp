@@ -50,8 +50,8 @@ mod tombstones;
 
 pub use ai::{USAGE_KEEP_MONTHS, usage_cutoff};
 pub use calendars::{
-    CalendarChecks, CalendarProvenance, CalendarRow, CalendarState, KEEP_DISMISSED_DAYS,
-    KEEP_SUPERSEDED, NewCalendarRow, Staleness,
+    CalendarChecks, CalendarCopy, CalendarProvenance, CalendarRow, CalendarState,
+    KEEP_DISMISSED_DAYS, KEEP_SUPERSEDED, NewCalendarRow, Staleness,
 };
 pub use generations::{GenerationRecord, GenerationStatus, KEEP_GENERATIONS};
 pub use migrate_v4::{COURSE_DATES_CONFIRMED, MIGRATED_FINGERPRINT};
