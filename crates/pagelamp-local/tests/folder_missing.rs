@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use chrono::{Days, Local, NaiveDate, Utc};
 use pagelamp_core::ai::MaterialSharing;
@@ -711,6 +712,40 @@ fn a_rename_is_recognised_by_the_code_in_course_toml_or_by_the_files() {
         AiPolicy::LearningAid
     );
     assert!(!exists(&store, "Biology"));
+}
+
+/// A course whose files no sync has read yet (it was stopped, or they couldn't be read) is known
+/// by their places and times.
+#[test]
+fn a_rename_is_recognised_before_any_file_was_read() {
+    for (name, same_files) in [("renamed", true), ("another course", false)] {
+        let temp = tempfile::tempdir().unwrap();
+        let (root, store) = (temp.path(), store());
+        // A handout it shares with a course that was read is no sign against it.
+        write(root, "Zoology/handout.txt", "leaves");
+        sync(&store, root);
+        write(root, "Biology/Week 1/a.txt", "cells gammaword");
+        write(root, "Biology/Week 2/b.txt", "leaves");
+        stopped_sync(&store, root);
+        assert!(store.course_file_hashes(&id("Biology")).unwrap().is_empty());
+        store
+            .set_course_policy(&id("Biology"), AiPolicy::Prohibited, None)
+            .unwrap();
+        move_dir(root, "Biology", "Life science");
+        if !same_files {
+            let long_ago = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_500_000_000);
+            for file in ["a", "b"] {
+                let week = if file == "a" { 1 } else { 2 };
+                let path = root.join(format!("Life science/Week {week}/{file}.txt"));
+                let file = fs::File::options().write(true).open(path).unwrap();
+                file.set_modified(long_ago).unwrap();
+            }
+        }
+        sync(&store, root);
+        assert_eq!(exists(&store, "Biology"), !same_files, "{name}");
+        assert_eq!(readable(&store, "Life science"), !same_files, "{name}");
+        assert_eq!(ai_finds(&store, "gammaword"), !same_files, "{name}");
+    }
 }
 
 #[test]

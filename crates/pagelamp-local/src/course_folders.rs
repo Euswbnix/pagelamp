@@ -22,10 +22,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use chrono::Local;
+use chrono::{DateTime, Local, SubsecRound, Utc};
 use pagelamp_core::Store;
 use pagelamp_core::ingest::{self, Extractor};
-use pagelamp_core::model::Course;
+use pagelamp_core::model::{Course, TextStatus};
 use pagelamp_core::removal::TombstoneState;
 use pagelamp_core::source::SourceError;
 use pagelamp_core::store::{COPIED_FILES_KEY, REMEMBERED_FILES_KEY};
@@ -177,30 +177,32 @@ impl ClosedCourse {
         let Some(folder) = &self.folder else {
             return Ok(false);
         };
-        let has_it = |path: &Path| ingest::sha256_file(path).is_ok_and(|now| now == hash);
+        let has_it = |path: &PathBuf| ingest::sha256_file(path).is_ok_and(|now| now == hash);
         // Mostly it is where it was at the last sync (under the folder's name now).
         let start = file_prefix(source_id, &folder.key);
         for id in store.course_files_with(&self.course_id, hash)? {
-            if let Some(place) = id.strip_prefix(&start)
-                && has_it(&folder.path.join(place))
-            {
+            let Some(place) = id.strip_prefix(&start) else {
+                continue;
+            };
+            let path = folder.path.join(place);
+            if has_it(&path) {
                 return Ok(true);
             }
         }
         if self.places.get().is_none() {
             let mut places: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
-            for (_, path) in readable_files(source_id, folder, extractor) {
+            for file in readable_files(source_id, folder, extractor) {
                 if extractor.is_cancelled() {
                     return Err(pagelamp_core::Error::Cancelled);
                 }
-                if let Ok(hash) = ingest::sha256_file(&path) {
-                    places.entry(hash).or_default().push(path);
+                if let Ok(hash) = ingest::sha256_file(&file.path) {
+                    places.entry(hash).or_default().push(file.path);
                 }
             }
             let _ = self.places.set(places);
         }
         let places = self.places.get().and_then(|places| places.get(hash));
-        Ok(places.into_iter().flatten().any(|path| has_it(path)))
+        Ok(places.into_iter().flatten().any(has_it))
     }
 }
 
@@ -521,24 +523,51 @@ fn same_course(
     if folder.path.join(&course.external_id).is_dir() {
         return Ok(false);
     }
-    // (Empty files say nothing: they are on neither side.)
+    // What was at each place: the content, or only the time of a file that no sync has read yet
+    // (a new folder name doesn't change it). Empty files say nothing: they are on neither side.
+    enum Place {
+        Read(String),
+        Unread(DateTime<Utc>),
+    }
+    let start = file_prefix(source_id, &course.external_id);
+    let before: BTreeMap<String, Place> = store
+        .list_materials(&course.id)?
+        .into_iter()
+        .filter(|file| file.text_status != TextStatus::Unsupported)
+        .filter_map(|file| {
+            let place = file.id.strip_prefix(&start)?.to_string();
+            let before = match file.content_hash {
+                Some(hash) if contents[course.id.as_str()].contains(&hash) => Place::Read(hash),
+                Some(_) => return None,
+                None => Place::Unread(file.published_at?),
+            };
+            Some((place, before))
+        })
+        .collect();
     let files = readable_files(source_id, folder, extractor);
     let mut now: Vec<(&str, String)> = Vec::new();
-    for (place, path) in &files {
+    for file in &files {
         if extractor.is_cancelled() {
             return Err(SourceError::cancelled());
         }
-        if let Ok(hash) = ingest::sha256_file(path) {
-            now.push((place, hash));
+        if let Ok(hash) = ingest::sha256_file(&file.path) {
+            now.push((&file.place, hash));
         }
     }
+    let unread = files
+        .iter()
+        .filter(|file| match before.get(&file.place) {
+            Some(Place::Unread(at)) => file.modified == Some(*at),
+            _ => false,
+        })
+        .count();
     let others = || rows.iter().filter(|other| other.id != course.id);
-    let files_of = |id: &str| {
-        let has = |(_, hash): &&(&str, String)| contents[id].contains(hash);
+    let files_of = |course: &Course| {
+        let has = |(_, hash): &&(&str, String)| contents[course.id.as_str()].contains(hash);
         now.iter().filter(has).count()
     };
-    let own = files_of(&course.id);
-    if others().any(|other| files_of(&other.id) > own) {
+    let own = files_of(course) + unread;
+    if others().any(|other| files_of(other) > own) {
         return Ok(false);
     }
 
@@ -559,29 +588,28 @@ fn same_course(
         return Ok(true);
     }
 
-    let start = file_prefix(source_id, &course.external_id);
-    let before: BTreeMap<String, String> = store
-        .list_materials(&course.id)?
-        .into_iter()
-        .filter_map(|file| {
-            let place = file.id.strip_prefix(&start)?.to_string();
-            Some((place, file.content_hash?))
-        })
-        .filter(|(_, hash)| contents[course.id.as_str()].contains(hash))
-        .collect();
-    let same = now
+    let read = now
         .iter()
-        .filter(|(place, hash)| before.get(*place) == Some(hash))
+        .filter(|(place, hash)| matches!(before.get(*place), Some(Place::Read(was)) if was == hash))
         .count();
-    Ok(2 * same > before.len().max(files.len()))
+    Ok(2 * (read + unread) > before.len().max(files.len()))
 }
 
-/// The files in `folder` whose text can be read, without empty ones: place in the folder, path.
+/// A file whose text can be read (`readable_files`).
+struct ReadableFile {
+    /// Its place in the course's folder.
+    place: String,
+    path: PathBuf,
+    /// To the second, as the database keeps it.
+    modified: Option<DateTime<Utc>>,
+}
+
+/// The files in `folder` whose text can be read, without empty ones.
 fn readable_files(
     source_id: &str,
     folder: &CourseFolder,
     extractor: &Extractor,
-) -> Vec<(String, PathBuf)> {
+) -> Vec<ReadableFile> {
     let start = file_prefix(source_id, &folder.key);
     let dir = CourseDir {
         source_id,
@@ -597,10 +625,11 @@ fn readable_files(
         .filter(|file| file.supported)
         .filter(|file| std::fs::metadata(&file.path).is_ok_and(|m| m.len() > 0))
         .filter_map(|file| {
-            Some((
-                file.material.id.strip_prefix(&start)?.to_string(),
-                file.path,
-            ))
+            Some(ReadableFile {
+                place: file.material.id.strip_prefix(&start)?.to_string(),
+                path: file.path,
+                modified: file.material.published_at.map(|at| at.trunc_subsecs(0)),
+            })
         })
         .collect()
 }
