@@ -32,6 +32,7 @@ pub mod profile;
 pub mod request;
 mod retry;
 mod sse;
+pub mod suggest;
 mod wire;
 
 pub use backend::{Backend, HttpDriver};

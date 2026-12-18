@@ -95,6 +95,11 @@ pub fn lookup(preset: &str, model: &str) -> Option<&'static CatalogModel> {
         .or_else(|| models.get(without_date(model)?))
 }
 
+/// Whether the id a provider lists is `model`, with or without a trailing date.
+pub(crate) fn same_model(listed: &str, model: &str) -> bool {
+    listed == model || without_date(listed) == Some(model)
+}
+
 fn without_date(model: &str) -> Option<&str> {
     let (stem, last) = model.rsplit_once('-')?;
     if last.len() == 8 && last.bytes().all(|b| b.is_ascii_digit()) {
