@@ -66,12 +66,13 @@ Rust workspace:
    out beforehand, and the sync reports them when they happen: the first read of a course's Home
    page, and a link that uses an old address of such a page. What a sync didn't read is recorded
    per course with a reason (`core::coverage`) and given to the student and the AI app. An
-   automatic run never downloads files. No sync deletes a file in `files/`, which is open to the
-   student, and a new version replaces only a copy that still is, byte for byte, what PageLamp
-   downloaded (`core::downloads`); any other is kept beside it (`pagelamp_canvas::copies`). The
-   MCP server never touches the network (Canvas API Policy §3(i) restricts access to Canvas APIs
-   through MCP servers that Instructure hasn't approved; our understanding is that this rules out
-   Canvas access from the MCP server, so all Canvas access happens in sync).
+   automatic run never downloads files. No sync deletes a file in `files/` for good: the folder is
+   open to the student. When a file has a new version, its old copy goes to the system Trash only if
+   it still is what PageLamp downloaded (`core::downloads`); any other is kept beside the new one
+   (`pagelamp_canvas::copies`). The MCP server never touches the network (Canvas API Policy §3(i)
+   restricts access to Canvas APIs through MCP servers that Instructure hasn't approved; our
+   understanding is that this rules out Canvas access from the MCP server, so all Canvas access
+   happens in sync).
 2. **Personal token = personal use.** Instructure: asking other users to manually generate a token
    for your app violates the API Policy. UI and CLI must say so when adding a Canvas source; the
    folder + calendar-feed path is the shareable one. Tokens expire (the maximum is set per school/role and shown by Canvas, e.g. 90 days at some schools; Instructure caps student-only users at 30) — surface
