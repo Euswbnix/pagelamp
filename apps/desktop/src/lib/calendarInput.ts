@@ -57,7 +57,11 @@ export function calendarAsTerm(calendar: CourseCalendar): TermResolution {
   };
 }
 
-/** `input` with one date replaced by the student's choice. */
+/**
+ * `input` with one date replaced by the student's choice. Another first or last day of the first
+ * part changes the weeks a second part continues from: its number goes then, and the facade
+ * counts it again (the dates form's rule). A part that starts again keeps its own.
+ */
 export function applyChoice(
   input: CourseDatesInput,
   kind: DateKind,
@@ -65,15 +69,20 @@ export function applyChoice(
   choice: AlternativeDate,
 ): CourseDatesInput {
   const second = input.second_segment;
+  /** The second part after the first one's day changed from `before` to the chosen one. */
+  const following = (before: string | null | undefined) =>
+    second && !second.restart_numbering && choice.date !== before
+      ? { ...second, first_week_number: null }
+      : second;
   switch (kind) {
     case "first_class":
       return segment === 1 && second
         ? { ...input, second_segment: { ...second, first_class: choice.date } }
-        : { ...input, first_class: choice.date };
+        : { ...input, first_class: choice.date, second_segment: following(input.first_class) };
     case "last_class":
       return segment === 1 && second
         ? { ...input, second_segment: { ...second, last_class: choice.date } }
-        : { ...input, last_class: choice.date };
+        : { ...input, last_class: choice.date, second_segment: following(input.last_class) };
     case "exam_period":
       return { ...input, exams_end: choice.end ?? choice.date };
     default:
