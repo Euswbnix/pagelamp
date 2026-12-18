@@ -668,6 +668,41 @@ fn one_date_keeps_the_other_and_a_policy_keeps_its_note() {
     assert!(help.contains("--note \"\""), "{help}");
 }
 
+/// A course whose folder is gone is still listed, as not found, with its settings; the student
+/// removes it like any other course.
+#[test]
+fn a_course_whose_folder_is_gone_is_listed_as_not_found() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let courses = temp.path().join("Courses");
+    demo_courses(&courses);
+    ok(&pagelamp(
+        &home,
+        &["folder", "add", courses.to_str().unwrap()],
+    ));
+    ok(&pagelamp(&home, &["sync"]));
+    ok(&pagelamp(
+        &home,
+        &["course", "policy", "DEMO101", "prohibited"],
+    ));
+    std::fs::remove_dir_all(courses.join("DEMO101 Intro to Demo Studies")).unwrap();
+    let synced = pagelamp(&home, &["sync"]);
+    let said = ok(&synced) + &String::from_utf8_lossy(&synced.stderr);
+    assert!(
+        said.contains("Not in the course folder any more: DEMO101 Intro"),
+        "{said}"
+    );
+    let past = ok(&pagelamp(&home, &["courses", "--past", "-v"]));
+    assert!(past.contains("folder not found"), "{past}");
+    assert!(past.contains("ai_policy=prohibited"), "{past}");
+    assert!(!past.contains("Canvas"), "{past}");
+
+    ok(&pagelamp(&home, &["course", "remove", "DEMO101", "--now"]));
+    ok(&pagelamp(&home, &["sync"]));
+    let list = json_out(&pagelamp(&home, &["--json", "courses", "--all"]));
+    assert_eq!(list.as_array().unwrap().len(), 1);
+}
+
 #[test]
 fn help_explains_arguments_and_removal_prints_json() {
     let temp = tempfile::tempdir().unwrap();

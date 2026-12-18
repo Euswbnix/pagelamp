@@ -1275,6 +1275,57 @@ async fn no_tool_call_touches_what_the_automatic_sync_reads() {
     client.cancel().await.unwrap();
 }
 
+/// A course whose folder isn't there is kept like an ended one, but the AI app learns why it has
+/// no materials, so that it doesn't tell the student the course is over.
+#[tokio::test]
+async fn a_course_whose_folder_is_missing_says_so() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = fixture(temp.path());
+    let id = "folder:demo/course/DEM606 Field Notes";
+    set(&db, |s| {
+        s.upsert_source(&SourceRecord {
+            id: "folder:demo".into(),
+            kind: SourceKind::Folder,
+            label: "Courses".into(),
+            config: json!({}),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+        s.upsert_course(&CourseUpsert {
+            id: id.into(),
+            source_id: "folder:demo".into(),
+            external_id: "DEM606 Field Notes".into(),
+            code: Some("DEM606".into()),
+            name: "DEM606 Field Notes".into(),
+            term_start: Some(Local::now().date_naive() - TimeDelta::days(14)),
+            term_end: None,
+            url: None,
+            syllabus_text: None,
+            lms: Default::default(),
+        })
+        .unwrap();
+        s.mark_enrollment_active("folder:demo", &[]).unwrap();
+    });
+    let client = connect(db).await;
+    let list = json_of(&call(&client, "list_courses", json!({})).await);
+    for course in list["courses"].as_array().unwrap() {
+        let missing = course["code"] == "DEM606";
+        assert_eq!(course.get("folder_not_found").is_some(), missing);
+        if missing {
+            assert_eq!(course["lifecycle"], "ended");
+            assert_eq!(course["current_week"], Value::Null);
+        }
+    }
+    let overview = json_of(&call(&client, "course_overview", json!({"course": "DEM606"})).await);
+    let why = overview["folder_not_found"].as_str().unwrap();
+    assert!(why.contains("can't find this course's folder"), "{why}");
+    let other = json_of(&call(&client, "course_overview", json!({"course": "DEMO101"})).await);
+    assert!(other.get("folder_not_found").is_none());
+    client.cancel().await.unwrap();
+}
+
 /// A course that is over or inactive has no current week for the AI app (calendar design
 /// D43): a site whose last material, two years ago, was "Week 12" isn't in week 12 now. Asked
 /// for by number, the week still reads.

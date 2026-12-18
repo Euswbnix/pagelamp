@@ -128,13 +128,17 @@ fn line(summary: &CourseSummary) -> String {
 }
 
 /// "week 4 (medium)", "reading week", "exams (after week 12)", "ended", "starts 2027-01-11"…
-/// A course that is over, inactive or hasn't started has no week: its lifecycle says which.
+/// A course that is over, inactive or hasn't started has no week: its lifecycle says which. A
+/// course whose folder is missing is kept like one that ended, but nothing says that it did.
 pub fn week_label(timeline: &CourseTimeline, lifecycle: &CourseLifecycle) -> String {
     let starts = || match lifecycle.starts_on {
         Some(start) => format!("starts {start}"),
         None => "not started".to_string(),
     };
     match lifecycle.state {
+        LifecycleState::Ended if lifecycle.folder_not_found() => {
+            return "folder not found".to_string();
+        }
         LifecycleState::Ended => return "ended".to_string(),
         LifecycleState::Inactive => return "inactive".to_string(),
         // (With a week: the student's own dates put an upcoming course in one; it is shown.)

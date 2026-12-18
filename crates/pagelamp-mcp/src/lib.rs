@@ -546,6 +546,10 @@ impl PageLampServer {
                     ai_materials: overview.ai_materials,
                     note: withheld_note(overview.ai_materials),
                     lifecycle: overview.lifecycle.state,
+                    folder_not_found: overview
+                        .lifecycle
+                        .folder_not_found()
+                        .then(text::folder_not_found),
                     timeline: TimelineInfo::from(overview.timeline),
                     current_modules: overview
                         .current_modules
@@ -1343,6 +1347,9 @@ struct CourseLine {
     phase: CoursePhase,
     /// Ended courses stay listed (a finished course is useful for reviewing a prerequisite).
     lifecycle: LifecycleState,
+    /// Present for a course whose folder isn't there right now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder_not_found: Option<String>,
     outside_term: bool,
     ai_policy: AiPolicy,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1377,6 +1384,10 @@ impl From<&views::CourseSummary> for CourseLine {
             week_confidence: summary.timeline.confidence,
             phase: summary.timeline.phase,
             lifecycle: summary.lifecycle.state,
+            folder_not_found: summary
+                .lifecycle
+                .folder_not_found()
+                .then(text::folder_not_found),
             outside_term: summary.timeline.outside_term,
             ai_policy: summary.course.ai_policy,
             ai_policy_note: summary.course.ai_policy_note.clone(),
@@ -1618,6 +1629,8 @@ struct Overview {
     #[serde(skip_serializing_if = "Option::is_none")]
     note: Option<String>,
     lifecycle: LifecycleState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder_not_found: Option<String>,
     timeline: TimelineInfo,
     current_modules: Vec<ModuleInfo>,
     recent_materials: Vec<MaterialInfo>,

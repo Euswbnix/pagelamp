@@ -388,6 +388,16 @@ pub fn structure_pending() -> String {
     )
 }
 
+/// For a course whose folder isn't in the student's course folder right now (its lifecycle says
+/// "ended", like a course the LMS no longer lists).
+pub fn folder_not_found() -> String {
+    format!(
+        "{PRODUCT_NAME} can't find this course's folder right now (renamed, moved, or on a disk \
+         that isn't connected), so its materials aren't here. That doesn't mean the course is \
+         over."
+    )
+}
+
 pub fn read_more(next_chunk: u32) -> String {
     format!("[More text follows: call read_material again with from_chunk={next_chunk}.]")
 }
