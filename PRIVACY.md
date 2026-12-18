@@ -22,8 +22,9 @@ who build PageLamp never receive your data.
 | **(v0.3)** Your automatic sync setting, and when PageLamp last synced or tried to | the same database | to know when the next sync is due |
 | **(v0.3)** For each Canvas course, a list of what PageLamp didn't read and why: the title Canvas shows for the item (a tab, a module item, a page or a file), its link and a reason; and which pages and files the texts it read link to (addresses only, never a link's words) | the same database; deleted when you remove the source | to tell you and your AI app what isn't in PageLamp, and to avoid reading a page again just to follow its links |
 | **(next)** For a course of your course folder that your AI app may not read, or whose folder is missing: a checksum (SHA-256) of each of its files, also of files it doesn't have any more | the same database; deleted when your AI app may read the course and a sync has read its folder, when you remove the source, or with the course | to know the text again if it turns up in another folder, so that text your AI app may not read stays closed |
+| **(next)** For a course of your course folder that holds files of such a course: the folder name and ID of the course for whose files PageLamp turned AI access off here (only the ID, which has the folder's name in it, once you turned it on again); and checksums (SHA-256) of the files the two courses share and, once the other course's data is deleted, of those that came from it | the same database; deleted with the course that holds the files, or when you remove the source. The checksums also go when you turn the course's AI access on | to show you why AI access is off, to know that text again in other folders, and not to turn AI access off again for the same course after you turned it on |
 | **(v0.3)** A backup of the database, made before an update changes its format | `pagelamp.db.v<N>.bak` next to the database (on macOS and Linux its permissions let only your account read it); only the newest is kept, and it is deleted when you remove your last source | so a failed update can be undone. It holds the same course data as the database |
-| **(next)** For each course you removed: its name and code, its ID at its source (the Canvas course ID or the folder's name) and which source it came from, why and when you removed it, when its data is to be or was deleted, your choices for deleting it, whether its downloaded files still wait for the Trash, whether Canvas restricts access to it by date, and your settings for it (AI policy and its note, AI access, your answer about sharing its materials with AI services, whether it was hidden, the dates you set (and that you confirmed them), that you are still taking it (and until when), and its calendar's dates (and where they came from) without break labels or week topics); no material text | the same database, until you undo the removal, a restore brings the course back, you run `pagelamp course forget`, or you remove its source | so a sync doesn't add the course back, and restoring it brings your settings back |
+| **(next)** For each course you removed: its name and code, its ID at its source (the Canvas course ID or the folder's name) and which source it came from, why and when you removed it, when its data is to be or was deleted, your choices for deleting it, whether its downloaded files still wait for the Trash, whether Canvas restricts access to it by date, and your settings for it (AI policy and its note, AI access (and for files of which courses PageLamp turned it off, or you turned it on again), your answer about sharing its materials with AI services, whether it was hidden, the dates you set (and that you confirmed them), that you are still taking it (and until when), and its calendar's dates (and where they came from) without break labels or week topics); no material text | the same database, until you undo the removal, a restore brings the course back, you run `pagelamp course forget`, or you remove its source | so a sync doesn't add the course back, and restoring it brings your settings back |
 | **(next)** The model providers you add (their kind, name and address, when you added them and the result of their last test), which model each of PageLamp's AI features would use and how hard it thinks, your monthly AI budget, for each provider which version of PageLamp's note on its use of your data you accepted, and when, and the models without a known price you accepted | the same database | to use the providers you set up the way you chose |
 | **(next)** API keys for model providers | your operating system's keychain, like your Canvas token — never in the database, logs or AI output | to reach the provider on your behalf |
 
@@ -114,14 +115,18 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   new name. With those versions, check both settings after you change something in your course
   folder. **(next)** PageLamp keeps the course with your settings as "Folder not found", without
   its materials, until its folder is back or you remove it, and a folder that clearly is the same
-  course under a new name keeps them. If files of a course your AI app may not read turn up in
-  another folder of the same course folder, PageLamp turns AI access off for the course they are in
-  now, before any of their text can be read, and the sync says so; you can turn it on. For a new
+  course under a new name keeps them. If files of a course your AI app may not read (also one you
+  removed, until its data is deleted) turn up in another folder of the same course folder, PageLamp
+  turns AI access off for the course they are in now, before any of their text can be read. The sync
+  says so, and the course's AI access setting says why for as long as it is off for this reason. You
+  can turn it on: then it stays on, also when more files of the same course follow. For a new
   folder, or one with a new name, a copy of one file is enough. For a course you already had, the
   file must be gone from the first course: **a copy that both have stays readable in the second**,
-  because it can be a handout of both, until the first one doesn't have it any more. PageLamp knows
-  files by their content, so a file you changed in between isn't recognised. Nor are the files of a
-  course you removed, once its data is deleted, or files in another course folder.
+  because it can be a handout of both, until the first one doesn't have it any more. If the first
+  course has a changed version in its place, the copy stays readable too. PageLamp knows files by
+  their content, so a file you changed in between isn't recognised. Nor are files in another course
+  folder, or the files of a course you removed, once its data is deleted, except those in a course
+  that PageLamp had closed for them.
 - **(next) Sharing a course's materials with AI services:** `pagelamp course sharing <course>
   allowed|not-sure|not-allowed` (the app's screens for it are still turned off) records your
   answer, for example from the syllabus. With

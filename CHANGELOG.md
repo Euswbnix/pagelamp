@@ -20,7 +20,9 @@ On the main branch for the next pre-release; in no release yet.
   not downloaded (not if Canvas no longer lists it or restricts access to it, or while you're
   offline). A plain sync leaves a removed
   course out; after `pagelamp course forget`, the next sync adds it back, without your saved
-  settings. The app's screens for it come with the next pre-release.
+  settings. The app's screens for it come with the next pre-release. While a course comes back,
+  "No AI", AI access off and hidden hold from the start, and your AI app finds none of its text
+  before it is back.
 - Courses of one school session count the same weeks. A course without dates of its own, whose term
   the school calendar (below) has no dates for (so far Summer 2027 and years other than 2026-27),
   takes week 1, and the last day of classes where that course states one, from another course of its
@@ -92,23 +94,27 @@ On the main branch for the next pre-release; in no release yet.
   courses if you use a course folder. Now:
   - A course for which you set anything stays, without its materials, as "Folder not found" among
     the past courses. When its folder is back, everything is as it was. If you don't want the course
-    any more, remove it (`pagelamp course remove <course>`, or in the app). A course for which you
-    set nothing still goes with its folder.
+    any more, remove it (`pagelamp course remove <course>`). A course for which you set nothing
+    still goes with its folder, unless it alone held files that your AI app may not read (below).
   - If there is no course in the course folder at all, nothing is deleted, and the sync says so.
     Nor is any course when an entry there can't be read.
   - A course keeps its settings under a new name if it is clear which course it is: one folder is
     gone, one is new, and the two have a course code that no other course has, or mostly the same
-    files. The sync tells you. Otherwise PageLamp doesn't guess. A change of upper and lower case is
-    no new name.
-  - If files of a course that your AI app may not read ("No AI", AI access off, or hidden) move to
-    another folder, for example because you moved the course into "Archive", AI access is off for the
-    course they are in now, before any of their text can be read. The sync tells you, and you can
-    turn it on. In a new folder a copy of such a file is enough. In a course you already had, a copy
-    closes nothing as long as the other course still has the file: it can be a handout of both.
+    files. The sync tells you. Otherwise PageLamp doesn't guess. A change of upper and lower case,
+    or of the way an accented letter is stored, is no new name.
+  - If files of a course that your AI app may not read ("No AI", AI access off, hidden, or removed,
+    until its data is deleted) move to another folder, for example because you moved the course into
+    "Archive", AI access is off for the course they are in now, before any of their text can be
+    read. The sync tells you, and as long as it is off for this reason the course's AI access
+    setting and `pagelamp courses` say why. You can turn it on, and it stays on, also when more
+    files of the same course follow.
+  - In a new folder a copy of such a file is enough for this. In a course you already had, a copy
+    closes nothing as long as the other course still has the file, or has a changed version in its
+    place: it can be a handout of both.
   - The sync says when it doesn't read a course because there is only a link to its folder.
-- In v0.3.0-alpha.1, while you restored a removed course, your AI app could search its text until
-  the sync was done, also if you had marked the course "No AI", switched its AI access off or hidden
-  it. These settings now hold from the start, and the course isn't searched before it is back.
+  - What a sync says about a source stays on *Sources & sync*, while the app is open, until you hide
+    it or that source has synced again, also when PageLamp started the sync by itself and another
+    source failed.
 - `pagelamp course term <course> --end <date>` keeps the start date you set before, and `--start`
   the end date; it prints both, and asks you to check a date from 0.1 that it kept.
   `pagelamp course policy <course> <policy>` without `--note` keeps the note; `--note ""` clears it.
