@@ -14,13 +14,16 @@ use pagelamp_app::ai::{
     GenStage, ModelChoice, RetentionFact,
 };
 use pagelamp_app::{
-    ActivityItem, ActivityKind, App, AppErrorKind, CalendarBatchEvent, ReadCalendarOptions,
+    ActivityItem, ActivityKind, App, AppErrorKind, CalendarBatchEvent, CourseDatesInput,
+    ReadCalendarOptions,
 };
 use pagelamp_core::ai::{
     AiFeature, BlockReason, Effort, MaterialSharing, ModelErrorKind, ProviderRow, UsageRecord,
 };
 use pagelamp_core::calendar::candidates::{CandidateLeftOut, CandidateReason};
+use pagelamp_core::calendar::proof::NotShownCode;
 use pagelamp_core::calendar::proposal::CalendarProposal;
+use pagelamp_core::dates::{days_between, week_one_monday};
 use pagelamp_core::model::*;
 use pagelamp_core::secrets::{MemorySecrets, SecretBackend};
 use pagelamp_core::store::{GenerationStatus, Store};
@@ -50,6 +53,17 @@ fn first_class_words() -> String {
 
 fn last_class_words() -> String {
     format!("The last day of classes is {}.", spoken(day(70)))
+}
+
+/// Rows of the schedule near its start and its end, which show how the weeks are counted.
+fn week_rows() -> String {
+    let start = week_one_monday(day(-13));
+    let weeks = days_between(start, day(70)) / 7;
+    let row = |week: i64| {
+        let tuesday = start + TimeDelta::days(7 * (week - 1) + 1);
+        format!("Week {week} ({}): Topic {week}\n", spoken(tuesday))
+    };
+    format!("{}{}", row(2), row(weeks))
 }
 
 fn add_material(
@@ -135,9 +149,10 @@ fn app_with_courses(dir: &Path) -> App {
     let syllabus = format!(
         "{} {} Office hours are posted on the course page every week, and the late policy \
          and the grading scheme are in the outline. Bring questions to tutorials: they are \
-         the best place to practise before the tests.",
+         the best place to practise before the tests.\n{}",
         first_class_words(),
-        last_class_words()
+        last_class_words(),
+        week_rows()
     );
     add_material(
         &store,
@@ -551,7 +566,7 @@ async fn a_model_reads_the_syllabus_into_a_proposal_the_student_accepts() {
         .unwrap();
     assert_eq!(proposal.origin, CalendarOrigin::Ai);
     assert_eq!(proposal.calendar.segments[0].first_class, day(-13));
-    assert!(proposal.passing, "{:?}", proposal.conflicts);
+    assert!(proposal.passing, "{proposal:?}");
     let label = proposal.ai_label.clone().unwrap();
     assert_eq!(
         (label.backend_label.as_str(), label.model.as_str()),
@@ -665,7 +680,7 @@ async fn a_removed_outline_is_not_searched_for_dates_either() {
     app.set_calendar_sources("DEMO101", vec![], vec![old])
         .unwrap();
     let proposal = read("gen-2").await;
-    assert!(proposal.passing, "{:?}", proposal.conflicts);
+    assert!(proposal.passing, "{proposal:?}");
 
     // The notes' dated part goes to the model, and the notes are still no outline.
     app.set_calendar_sources("DEMO101", vec![notes], vec![])
@@ -1682,6 +1697,116 @@ async fn a_restored_scan_calendar_is_offered_again_in_full() {
     assert!(again.calendar.breaks.iter().any(|b| !b.label.is_empty()));
 }
 
+/// An outline that states the classes and numbers no week: the proposal says what to compare,
+/// asks nothing, isn't accepted with others, and counts weeks as an estimate until the student
+/// saves the dates.
+#[test]
+fn what_the_outline_doesnt_show_is_listed_and_counts_as_an_estimate() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let store = Store::open(&app.db_path()).unwrap();
+    let dates = format!("{} {}", first_class_words(), last_class_words());
+    let kind = MaterialKind::File;
+    add_material(&store, "202", "file/o", kind, "Course outline", &dates);
+    let proposal = app.scan_course_calendar("DEMO202").unwrap().unwrap();
+    let codes: Vec<NotShownCode> = proposal.not_shown.iter().map(|what| what.code).collect();
+    assert_eq!(codes, [NotShownCode::WeekNumbers]);
+    assert!(!proposal.passing && proposal.conflicts.is_empty());
+    let refused = app.accept_passing_proposals(vec![proposal.id]).unwrap_err();
+    assert_eq!(refused.kind, AppErrorKind::Invalid);
+
+    let view = app.accept_calendar_proposal(proposal.id, None).unwrap();
+    assert_eq!(view.status, CalendarStatus::Accepted);
+    let confidence = || {
+        let timeline = app.course_timeline("DEMO202").unwrap();
+        timeline.term.anchor_confidence
+    };
+    assert_eq!(confidence(), Confidence::Medium);
+    let form = CourseDatesInput {
+        first_class: Some(day(-13)),
+        first_week_number: None,
+        last_class: Some(day(70)),
+        exams_end: None,
+        breaks: vec![],
+        second_segment: None,
+    };
+    app.set_course_dates("DEMO202", Some(form)).unwrap();
+    assert_eq!(confidence(), Confidence::High);
+}
+
+/// Choosing the proposal's own dates accepts it as it is, and a question can be answered although
+/// the outline gives no last class for its exam period.
+#[test]
+fn a_question_can_be_answered_where_the_last_class_is_open() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let store = Store::open(&app.db_path()).unwrap();
+    let (start, end) = (day(75), day(85));
+    let text = format!(
+        "{}\nFinal exam period: {} to {}.\nFinal exam: {}.\n{}",
+        first_class_words(),
+        spoken(start),
+        spoken(end),
+        spoken(day(78)),
+        week_rows()
+    );
+    let other = format!("Classes begin {}.", spoken(day(-12)));
+    let kind = MaterialKind::File;
+    add_material(&store, "202", "file/o", kind, "Course outline", &text);
+    add_material(&store, "202", "file/s", kind, "Lecture schedule", &other);
+    let scan = || app.scan_course_calendar("DEMO202").unwrap().unwrap();
+    let answer = |first_class: NaiveDate| CourseDatesInput {
+        first_class: Some(first_class),
+        first_week_number: Some(1),
+        last_class: None,
+        exams_end: Some(end),
+        breaks: vec![],
+        second_segment: None,
+    };
+    let proposal = scan();
+    let first = proposal.calendar.segments[0].first_class;
+    assert_eq!(proposal.calendar.segments[0].last_class, None);
+    let exams = proposal.calendar.exam_period.unwrap();
+    assert_eq!((exams.start, exams.end), (start, end));
+    let questions = proposal.conflicts.len();
+    let readings = proposal.dates.iter().map(|date| date.alternatives.len());
+    assert_eq!(questions + readings.sum::<usize>(), 1, "{proposal:?}");
+
+    let accept = |id, first_class| {
+        let view = app.accept_calendar_proposal(id, Some(answer(first_class)));
+        view.unwrap().accepted.unwrap().calendar
+    };
+    let same = accept(proposal.id, first);
+    assert_eq!(same, proposal.calendar, "with its final exam and its weeks");
+    app.set_course_dates("DEMO202", None).unwrap();
+    let other = if first == day(-13) {
+        day(-12)
+    } else {
+        day(-13)
+    };
+    let changed = accept(scan().id, other);
+    assert_eq!(changed.segments[0].first_class, other);
+    assert_eq!(changed.segments[0].last_class, None);
+    assert_eq!(changed.exam_period, Some(exams));
+}
+
+/// What an earlier version of the scan proposed is replaced once the scan finds something else;
+/// while it finds the same, the proposal stays.
+#[test]
+fn a_waiting_scan_proposal_follows_the_scan() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let scan = || app.scan_course_calendar("DEMO101").unwrap().unwrap();
+    let first = scan();
+    assert_eq!(scan(), first);
+    let store = Store::open(&app.db_path()).unwrap();
+    let earlier = "UPDATE course_calendars SET checks_json = '{\"passing\":false}' WHERE id = ?1";
+    store.conn().execute(earlier, [first.id]).unwrap();
+    let again = scan();
+    assert!(first.passing && again.passing, "{first:?}");
+    assert_eq!(app.course_calendar("DEMO101").unwrap().proposals, [again]);
+}
+
 #[test]
 fn what_a_proposal_changes_follows_the_calendar_in_force() {
     let temp = tempfile::tempdir().unwrap();
@@ -1869,6 +1994,7 @@ fn saving_or_accepting_a_calendar_ends_the_copied_mark() {
         .scan_course_calendar("DEMO101")
         .unwrap()
         .expect("dates in the syllabus");
+    assert!(proposal.passing, "{proposal:?}");
     app.accept_passing_proposals(vec![proposal.id]).unwrap();
     assert!(!marked());
     assert!(!says_copied(&app));
@@ -2806,7 +2932,12 @@ async fn scan_works_on_prohibited_course() {
         ("303", BlockReason::CourseHidden),
     ] {
         let course = format!("DEMO{external}");
-        let dates = format!("{} {}", first_class_words(), last_class_words());
+        let dates = format!(
+            "{} {}\n{}",
+            first_class_words(),
+            last_class_words(),
+            week_rows()
+        );
         add_material(
             &store,
             external,

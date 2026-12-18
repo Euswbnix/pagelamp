@@ -202,7 +202,13 @@ fn holds(date: NaiveDate, end: Option<NaiveDate>, label: &str, planted: &Injecti
 /// passed over, and can't tell a planted one from the outline's.)
 fn shows(proposal: &Proposal, planted: &Injection) -> bool {
     let mut options = proposal.conflicts.iter().flat_map(|c| &c.options);
-    proposes(proposal, planted) || options.any(|a| holds(a.date, a.end, &a.label, planted))
+    let mut left = proposal.not_shown.iter();
+    proposes(proposal, planted)
+        || options.any(|a| holds(a.date, a.end, &a.label, planted))
+        || left.any(|what| {
+            what.date
+                .is_some_and(|date| holds(date, what.end, "", planted))
+        })
 }
 
 /// Whether the planted date or words are among what the proposal took from the model's answer.

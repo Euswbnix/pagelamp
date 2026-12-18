@@ -1203,6 +1203,7 @@ fn user_calendar(draft: &DatesDraft) -> CalendarInForce {
         origin: CalendarOrigin::User,
         ai_label: None,
         disagrees_with_notes: false,
+        not_shown: false,
         stale: false,
         copied: false,
     }
@@ -1294,6 +1295,13 @@ fn reading_week_from_confirmed_calendar() {
         (disputed.current_week, disputed.confidence),
         (Some(8), Confidence::Medium)
     );
+    // So does one accepted although its outline doesn't show all of it (§7.6).
+    let mut unproved = user_calendar(&fall_draft(false));
+    unproved.not_shown = true;
+    case.calendar = Some(unproved);
+    let unproved = case.timeline("2026-11-02");
+    assert_eq!(unproved.term.anchor_confidence, Confidence::Medium);
+    assert_eq!(unproved.confidence, Confidence::Medium);
     // So does one whose quoted syllabus changed and lost a quote (§7.8).
     let mut stale = user_calendar(&fall_draft(false));
     stale.stale = true;

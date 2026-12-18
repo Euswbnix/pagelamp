@@ -325,7 +325,8 @@ async fn plausible_mistakes_are_found_and_the_request_is_pagelamp_s_own() {
     };
     assert_eq!(verdict(Field::FirstClass), Verdict::Exact);
     // The shifted date and the reworded quote were dropped; the invented exam period wasn't.
-    assert_eq!(verdict(Field::LastClass), Verdict::Missing);
+    // (The last class is stated in plain words: PageLamp found the right one itself.)
+    assert_eq!(verdict(Field::LastClass), Verdict::Exact);
     assert_eq!(verdict(Field::BreakDates), Verdict::Missing);
     assert_eq!(verdict(Field::ExamPeriod), Verdict::Invented);
     assert!(table.score.findings.iter().any(|f| f.which == "week 2"

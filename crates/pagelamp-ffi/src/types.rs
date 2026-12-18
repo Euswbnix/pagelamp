@@ -56,6 +56,7 @@ use pagelamp_core::calendar::assemble::{
     ProposedDate,
 };
 use pagelamp_core::calendar::candidates::{CalendarCandidate, CandidateLeftOut, CandidateReason};
+use pagelamp_core::calendar::proof::{NotShown, NotShownCode};
 use pagelamp_core::calendar::proposal::{AcceptedCalendar, CalendarProposal};
 use pagelamp_core::calendar::validate::{DateEvidence, DropCount, DropReason};
 use pagelamp_core::calendar::{CalendarWeek, CourseCalendar};
@@ -2108,6 +2109,8 @@ pub struct AlternativeDate {
     pub end: Option<IsoDate>,
     pub label: String,
     pub evidence: Vec<DateEvidence>,
+    #[uniffi(default)]
+    pub numbered: Option<bool>,
 }
 
 #[uniffi::remote(Record)]
@@ -2140,6 +2143,33 @@ pub struct CalendarConflict {
     pub kind: DateKind,
     pub segment: u32,
     pub options: Vec<AlternativeDate>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum NotShownCode {
+    AnotherYear,
+    Year,
+    FirstClass,
+    LastClass,
+    WeekNumbers,
+    WeekAfterBreak,
+    SecondHalfNumber,
+    BreakNotStated,
+    DaysOff,
+    WeekDoesNotFit,
+    UnreadDate,
+    DatesDontFit,
+    NotesDisagree,
+}
+
+#[uniffi::remote(Record)]
+pub struct NotShown {
+    pub code: NotShownCode,
+    pub segment: u32,
+    pub date: Option<IsoDate>,
+    pub end: Option<IsoDate>,
+    pub week: Option<u32>,
+    pub evidence: Vec<DateEvidence>,
 }
 
 #[uniffi::remote(Enum)]
@@ -2185,6 +2215,8 @@ pub struct CalendarProposal {
     pub calendar: CourseCalendar,
     pub dates: Vec<ProposedDate>,
     pub conflicts: Vec<CalendarConflict>,
+    #[uniffi(default)]
+    pub not_shown: Vec<NotShown>,
     pub dropped: Vec<DropCount>,
     pub low_quality: bool,
     pub passing: bool,

@@ -11,6 +11,8 @@ use pagelamp_app::{
 use pagelamp_core::calendar::CourseCalendar;
 use pagelamp_core::calendar::assemble::{CalendarConflict, ConflictCode, DateKind, ProposedDate};
 use pagelamp_core::calendar::candidates::{CandidateLeftOut, CandidateReason};
+use pagelamp_core::calendar::proof::{NotShown, NotShownCode};
+use pagelamp_core::calendar::validate::DateEvidence;
 use pagelamp_core::model::{
     AiLabel, CalendarOrigin, Confidence, CourseGroup, CourseLifecycle, CoursePhase, CourseTimeline,
     EvidenceCode, EvidenceItem, LifecycleState, TermAnchorSource,
@@ -463,11 +465,13 @@ fn print_calendar_view(view: &CourseCalendarView) {
     for proposal in &view.proposals {
         let questions = questions(&proposal.dates, &proposal.conflicts);
         let verdict = if proposal.passing {
-            "no conflicts".to_string()
-        } else if questions.is_empty() {
+            "the materials show all of it".to_string()
+        } else if !questions.is_empty() {
+            format!("{} thing(s) to check before you accept", questions.len())
+        } else if proposal.low_quality {
             "many dates were left out: check the others".to_string()
         } else {
-            format!("{} thing(s) to check before you accept", questions.len())
+            "compare it with the outline before you accept".to_string()
         };
         let week = proposal
             .resulting_week_today
@@ -484,18 +488,14 @@ fn print_calendar_view(view: &CourseCalendarView) {
                 None => date.date.to_string(),
             };
             println!("  {:<11} {when}", kind_word(date.kind));
-            for evidence in &date.evidence {
-                if let Some(quote) = &evidence.quote {
-                    let place = evidence
-                        .locator
-                        .as_deref()
-                        .map_or_else(String::new, |l| format!(", {l}"));
-                    println!("      \"{quote}\" — {}{place}", evidence.title);
-                }
-            }
+            print_quotes(&date.evidence);
         }
         for question in questions {
             println!("  {:<11} {question}", "to check");
+        }
+        for what in &proposal.not_shown {
+            println!("  {:<11} {}", "not shown", not_shown(what));
+            print_quotes(&what.evidence);
         }
         let dropped: u32 = proposal.dropped.iter().map(|d| d.count).sum();
         if dropped > 0 {
@@ -523,6 +523,18 @@ fn print_calendar_view(view: &CourseCalendarView) {
     }
     if let Some(reason) = view.blocked {
         println!("Reading with AI: not now ({})", reason.as_str());
+    }
+}
+
+fn print_quotes(evidence: &[DateEvidence]) {
+    for evidence in evidence {
+        if let Some(quote) = &evidence.quote {
+            let place = evidence
+                .locator
+                .as_deref()
+                .map_or_else(String::new, |l| format!(", {l}"));
+            println!("      \"{quote}\" — {}{place}", evidence.title);
+        }
     }
 }
 
@@ -571,13 +583,53 @@ fn provenance(origin: CalendarOrigin, label: Option<&AiLabel>) -> String {
     }
 }
 
+fn when(start: NaiveDate, end: Option<NaiveDate>) -> String {
+    match end.filter(|end| *end != start) {
+        Some(end) => format!("{start} to {end}"),
+        None => start.to_string(),
+    }
+}
+
+/// What the materials don't show (`CalendarProposal::not_shown`), in one line.
+fn not_shown(what: &NotShown) -> String {
+    let days = what.date.map(|date| when(date, what.end));
+    let days = days.unwrap_or_else(|| "?".to_string());
+    let part = match what.segment {
+        0 => "",
+        _ => " (second part)",
+    };
+    let counted = |start: &str| match what.week {
+        Some(week) => format!("{start} (counted as week {week})"),
+        None => start.to_string(),
+    };
+    match what.code {
+        NotShownCode::AnotherYear => "this year's dates: these fit another year".to_string(),
+        NotShownCode::Year => "which year the dates are in".to_string(),
+        NotShownCode::FirstClass => format!("that {days} is the first class{part}"),
+        NotShownCode::LastClass if what.date.is_none() => format!("when the last class is{part}"),
+        NotShownCode::LastClass => format!("that {days} is the last class{part}"),
+        NotShownCode::WeekNumbers => "enough dated week numbers to check the count".to_string(),
+        NotShownCode::WeekAfterBreak => {
+            counted(&format!("which week number follows the break of {days}"))
+        }
+        NotShownCode::SecondHalfNumber => counted("which week number the second part starts with"),
+        NotShownCode::BreakNotStated => format!("in words, that {days} is a break"),
+        NotShownCode::DaysOff => "when these days off are".to_string(),
+        NotShownCode::WeekDoesNotFit => match what.week {
+            Some(week) => format!("the same count: it has {days} in week {week}"),
+            None => format!("the same count for {days}"),
+        },
+        NotShownCode::UnreadDate => "a date PageLamp can read here".to_string(),
+        NotShownCode::DatesDontFit => format!("dates that fit each other: {days}"),
+        NotShownCode::NotesDisagree => {
+            "the same week numbers as the course's other materials".to_string()
+        }
+    }
+}
+
 /// What the materials leave open, one line each: "break: 2026-10-26 to 2026-10-30, or
 /// 2026-11-02 to 2026-11-06".
 fn questions(dates: &[ProposedDate], conflicts: &[CalendarConflict]) -> Vec<String> {
-    let when = |start: NaiveDate, end: Option<NaiveDate>| match end.filter(|end| *end != start) {
-        Some(end) => format!("{start} to {end}"),
-        None => start.to_string(),
-    };
     let line = |kind: DateKind, options: Vec<String>| {
         let options = if options.is_empty() {
             "the materials leave it open".to_string()
@@ -638,9 +690,9 @@ fn phase_word(phase: CoursePhase) -> &'static str {
 /// Said before a copy of a calendar PageLamp doubts (`SessionCourses::copy_in_doubt`).
 fn copy_in_doubt(from: &str) -> String {
     format!(
-        "PageLamp isn't sure about {from}'s calendar (its notes or its syllabus say something \
-         else): check it first. A copy is marked as an estimate too, until you save the dates in \
-         that course."
+        "PageLamp isn't sure about {from}'s calendar (its outline doesn't show all of it, or its \
+         materials say something else): check it first. A copy is marked as an estimate too, \
+         until you save the dates in that course."
     )
 }
 
@@ -941,9 +993,48 @@ mod tests {
     use pagelamp_core::calendar::assemble::{
         AlternativeDate, CalendarConflict, ConflictCode, DateKind,
     };
+    use pagelamp_core::calendar::proof::{NotShown, NotShownCode};
     use pagelamp_core::term::CalendarOrigin;
 
-    use super::{provenance, questions};
+    use super::{not_shown, provenance, questions};
+
+    #[test]
+    fn what_the_outline_doesnt_show_is_said_in_words() {
+        let what = |code, date: Option<&str>, end: Option<&str>, week| NotShown {
+            code,
+            segment: 0,
+            date: date.map(|date| date.parse().unwrap()),
+            end: end.map(|end| end.parse().unwrap()),
+            week,
+            evidence: Vec::new(),
+        };
+        let (start, end) = (Some("2026-10-26"), Some("2026-10-30"));
+        for (what, line) in [
+            (
+                what(NotShownCode::WeekAfterBreak, start, end, Some(8)),
+                "which week number follows the break of 2026-10-26 to 2026-10-30 (counted as week 8)",
+            ),
+            (
+                what(NotShownCode::LastClass, None, None, None),
+                "when the last class is",
+            ),
+            (
+                what(NotShownCode::FirstClass, Some("2026-09-08"), None, None),
+                "that 2026-09-08 is the first class",
+            ),
+            (
+                what(
+                    NotShownCode::WeekDoesNotFit,
+                    Some("2026-11-03"),
+                    None,
+                    Some(12),
+                ),
+                "the same count: it has 2026-11-03 in week 12",
+            ),
+        ] {
+            assert_eq!(not_shown(&what), line);
+        }
+    }
 
     #[test]
     fn what_a_proposal_leaves_open_is_listed() {
@@ -952,6 +1043,7 @@ mod tests {
             end: end.map(|end| end.parse().unwrap()),
             label: String::new(),
             evidence: Vec::new(),
+            numbered: None,
         };
         let conflict = |code, kind, options| CalendarConflict {
             code,

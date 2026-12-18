@@ -793,13 +793,18 @@ fn a_restored_calendar_in_doubt_stays_in_doubt() {
     let now = Utc.with_ymd_and_hms(2026, 10, 19, 12, 0, 0).unwrap();
     let id = "folder:demo/course/CONFIRMED";
     // A copied calendar, as one course's disputed calendar leaves it in another.
-    for disputed in [true, false] {
+    let open = r#"{"code":"year","segment":0,"date":null,"end":null,"week":null,"evidence":[]}"#;
+    for (checks, doubted) in [
+        (r#"{"disagrees_with_notes":true}"#.to_string(), true),
+        (format!(r#"{{"passing":false,"not_shown":[{open}]}}"#), true),
+        (r#"{"disagrees_with_notes":false}"#.to_string(), false),
+    ] {
         store
             .conn()
             .execute(
                 "UPDATE course_calendars SET fingerprint = 'copied', checks_json = ?2
                  WHERE course_id = ?1 AND state = 'accepted'",
-                [id, &format!(r#"{{"disagrees_with_notes":{disputed}}}"#)],
+                [id, &checks],
             )
             .unwrap();
         store
@@ -823,7 +828,7 @@ fn a_restored_calendar_in_doubt_stays_in_doubt() {
         store.apply_restored_settings(id, now).unwrap();
         let restored = calendar_of(&store, id).unwrap().unwrap();
         assert!(restored.copied);
-        assert_eq!(restored.in_doubt(), disputed);
+        assert_eq!(restored.in_doubt(), doubted);
     }
 }
 

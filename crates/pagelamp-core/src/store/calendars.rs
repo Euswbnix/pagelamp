@@ -25,6 +25,7 @@ use crate::Result;
 use crate::ai_gate::ManifestEntry;
 use crate::calendar::assemble::{CalendarChange, CalendarConflict, ProposedDate};
 use crate::calendar::candidates::{CandidateSignals, content_key};
+use crate::calendar::proof::NotShown;
 use crate::calendar::text::{find_quote, rebuild_parts};
 use crate::calendar::validate::DropCount;
 use crate::calendar::{CalendarInForce, CourseCalendar};
@@ -97,6 +98,9 @@ impl TextValue for CalendarOrigin {
 #[serde(default)]
 pub struct CalendarChecks {
     pub conflicts: Vec<CalendarConflict>,
+    /// What the materials don't show. Once accepted, the calendar counts weeks at Medium. A row
+    /// stored without it (by an earlier version) keeps its `passing` and its confidence.
+    pub not_shown: Vec<NotShown>,
     pub dropped: Vec<DropCount>,
     pub low_quality: bool,
     pub passing: bool,
@@ -636,7 +640,9 @@ impl Store {
     pub(super) fn calendar_in_doubt(&self, course_id: &str) -> Result<bool> {
         Ok(match self.accepted_calendar(course_id) {
             Ok(Some(row)) => {
-                row.checks.disagrees_with_notes || self.calendar_staleness(&row)?.stale
+                row.checks.disagrees_with_notes
+                    || !row.checks.not_shown.is_empty()
+                    || self.calendar_staleness(&row)?.stale
             }
             Ok(None) => false,
             Err(_) => true,
@@ -1125,6 +1131,7 @@ mod tests {
             origin,
             ai_label: None,
             disagrees_with_notes: true,
+            not_shown: false,
             stale: true,
             copied: false,
         }
@@ -1172,10 +1179,11 @@ mod tests {
     #[test]
     fn a_copy_of_a_calendar_in_doubt_is_in_doubt() {
         let store = demo_store();
-        for (disputed, stale) in [(false, false), (true, false), (false, true)] {
+        for doubt in 0..4 {
             let source = CalendarInForce {
-                disagrees_with_notes: disputed,
-                stale,
+                disagrees_with_notes: doubt == 1,
+                stale: doubt == 2,
+                not_shown: doubt == 3,
                 ..read_calendar(CalendarOrigin::Scan)
             };
             store
@@ -1183,12 +1191,12 @@ mod tests {
                 .unwrap();
             let copy = crate::views::calendar_of(&store, COURSE).unwrap().unwrap();
             assert!(copy.copied);
-            assert_eq!(copy.in_doubt(), disputed || stale);
+            assert_eq!(copy.in_doubt(), doubt > 0);
             store
                 .copy_calendar(COURSE, &copy, at("2026-09-22"))
                 .unwrap();
             let again = crate::views::calendar_of(&store, COURSE).unwrap().unwrap();
-            assert_eq!(again.in_doubt(), disputed || stale);
+            assert_eq!(again.in_doubt(), doubt > 0);
         }
         // Saved in the course itself, it is the student's word.
         let calendar = read_calendar(CalendarOrigin::User).calendar;

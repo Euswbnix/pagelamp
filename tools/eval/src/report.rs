@@ -459,6 +459,14 @@ fn checks(record: &RunRecord) -> Vec<(String, u32)> {
         };
         fired.push((check.to_string(), 1));
     }
+    for what in &proposal.not_shown {
+        let code = serde_json::to_value(what.code).unwrap_or_default();
+        let check = format!(
+            "Not shown by the materials: {}",
+            code.as_str().unwrap_or("?")
+        );
+        fired.push((check, 1));
+    }
     let choices = proposal
         .dates
         .iter()

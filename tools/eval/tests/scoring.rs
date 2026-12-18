@@ -127,6 +127,7 @@ fn proposal(calendar: Value) -> Proposal {
         calendar: serde_json::from_value(calendar).unwrap(),
         dates: Vec::new(),
         conflicts: Vec::new(),
+        not_shown: Vec::new(),
         dropped: Vec::new(),
         low_quality: false,
         passing: true,

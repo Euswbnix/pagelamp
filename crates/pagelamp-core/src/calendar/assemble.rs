@@ -99,6 +99,10 @@ pub struct AlternativeDate {
     /// Material text (rule 8); empty for dates from PageLamp's own evidence.
     pub label: String,
     pub evidence: Vec<DateEvidence>,
+    /// Of a break the calendar doesn't have yet (the school's reading week): whether the
+    /// schedule gives its week a number.
+    #[serde(default)]
+    pub numbered: Option<bool>,
 }
 
 /// One date of a proposal, with its quotes and the other readings.
@@ -381,6 +385,7 @@ impl Field {
                     end: other.end,
                     label: other.label.clone(),
                     evidence: vec![other.evidence.clone()],
+                    numbered: None,
                 });
             }
         }
@@ -393,6 +398,7 @@ impl Field {
             end: self.end,
             label: self.label.clone(),
             evidence: self.evidence.clone(),
+            numbered: None,
         }
     }
 
@@ -994,9 +1000,29 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
             end: Some(b.span.end),
             label: b.label.clone(),
             evidence: Vec::new(),
+            numbered: None,
+        });
+        // Added to the others, its week has a number where the rows count on through it.
+        let added = own.is_none().then(|| {
+            let mut breaks = calendar.breaks.clone();
+            breaks.push(CalendarBreak {
+                kind: BreakKind::ReadingWeek,
+                span: *school,
+                numbered: false,
+                label: String::new(),
+            });
+            let table = Table {
+                halves: &calendar.segments,
+                breaks: &breaks,
+                rows: &rows,
+                noted: &validated.noted_breaks,
+                restarts: input.checks.facts.restarts,
+            };
+            table.solve().numbered.last() == Some(&true)
         });
         let schools = AlternativeDate {
             end: Some(school.end),
+            numbered: added,
             ..own_option(school.start)
         };
         conflicts.push(CalendarConflict {
@@ -1477,6 +1503,7 @@ fn own_option(date: NaiveDate) -> AlternativeDate {
         end: None,
         label: String::new(),
         evidence: Vec::new(),
+        numbered: None,
     }
 }
 
@@ -1819,6 +1846,14 @@ mod tests {
         let v = validated(dates, Vec::new());
         let vacation = assemble(&input(&v, date(2026, 9, 28))).unwrap();
         assert_eq!(misfits(&vacation), []);
+        // A reading week long before the first class: a half of the year is missing.
+        let winter = year()
+            .split_off(3)
+            .into_iter()
+            .chain([year().swap_remove(1)]);
+        let v = validated(winter.collect(), Vec::new());
+        let half = assemble(&input(&v, date(2027, 1, 20))).unwrap();
+        assert_eq!(misfits(&half), [(Some(date(2026, 10, 26)), 1)]);
         // Both dates are still in the proposal for the student to compare.
         assert!(a.dates.iter().any(|d| d.date == date(2026, 10, 15)));
         assert!(a.dates.iter().any(|d| d.date == date(2026, 12, 10)));
@@ -2376,19 +2411,32 @@ mod tests {
             start: date(2027, m, start),
             end: date(2027, m, end),
         };
-        let asked = |dates: Vec<ValidDate>, school: DateSpan| -> Vec<NaiveDate> {
-            let v = validated(dates, Vec::new());
+        let asked = |dates: Vec<ValidDate>, weeks, school: DateSpan| {
+            let v = validated(dates, weeks);
             let mut i = input(&v, date(2026, 10, 5));
             i.checks.school_reading_weeks = vec![school];
             let a = assemble(&i).unwrap();
             let code = ConflictCode::DiffersFromInstitutionCalendar;
             let conflict = a.conflicts.iter().find(|c| c.code == code).unwrap();
             assert_eq!(conflict.segment, 1);
-            conflict.options.iter().map(|o| o.date).collect()
+            let options = conflict.options.iter();
+            options.map(|o| (o.date, o.numbered)).collect::<Vec<_>>()
         };
         // The winter half has none: the school's alone, to be added.
         let school = span(2, 15, 19);
-        assert_eq!(asked(year(), school), [date(2027, 2, 15)]);
+        let added = |numbered| [(date(2027, 2, 15), Some(numbered))];
+        assert_eq!(asked(year(), vec![], school), added(false));
+        // With the number that its week has in the schedule.
+        let through = [(18, 8), (20, 22)].map(|(week, on)| {
+            let row = row(week, date(2027, 2, on), WeekKind::Teaching);
+            ValidWeek { run: 1, ..row }
+        });
+        assert_eq!(asked(year(), through.to_vec(), school), added(true));
+        let past = [(18, 8), (19, 22)].map(|(week, on)| {
+            let row = row(week, date(2027, 2, on), WeekKind::Teaching);
+            ValidWeek { run: 1, ..row }
+        });
+        assert_eq!(asked(year(), past.to_vec(), school), added(false));
         let mut both = year();
         let winter = claim(
             ClaimKind::Break,
@@ -2397,7 +2445,8 @@ mod tests {
             "Winter reading week",
         );
         both.push(winter);
-        assert_eq!(asked(both, school), [date(2027, 2, 22), date(2027, 2, 15)]);
+        let choice = [(date(2027, 2, 22), None), (date(2027, 2, 15), None)];
+        assert_eq!(asked(both, vec![], school), choice);
     }
 
     /// A class in a week off: one of the two is read wrong.

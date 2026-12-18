@@ -381,6 +381,7 @@ impl Store {
                 // proposed again in full.
                 let origin = s.calendar_origin.unwrap_or(CalendarOrigin::Restored);
                 let checks = CalendarChecks {
+                    // Whatever the doubt was about: the quotes of `not_shown` aren't kept.
                     disagrees_with_notes: s.calendar_in_doubt,
                     ..CalendarChecks::default()
                 };

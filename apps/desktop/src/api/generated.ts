@@ -414,6 +414,26 @@ export type DropReason =
   | "inconsistent"
   | "table_dropped";
 /**
+ * What the materials don't show (UIs translate the code).
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "NotShownCode".
+ */
+export type NotShownCode =
+  | "another_year"
+  | "year"
+  | "first_class"
+  | "last_class"
+  | "week_numbers"
+  | "week_after_break"
+  | "second_half_number"
+  | "break_not_stated"
+  | "days_off"
+  | "week_does_not_fit"
+  | "unread_date"
+  | "dates_dont_fit"
+  | "notes_disagree";
+/**
  * Where a student-confirmed calendar came from.
  *
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
@@ -1559,8 +1579,8 @@ export interface CalendarRunOutcome {
    */
   error?: AppErrorKind | null;
   /**
-   * No conflicts, no other readings to choose from, not low quality
-   * (`accept_passing_proposals`).
+   * Its materials show every date, and nothing is left to choose
+   * (`CalendarProposal::passing`): `accept_passing_proposals` takes it.
    */
   passing: boolean;
   /**
@@ -1631,9 +1651,16 @@ export interface CalendarProposal {
    * Many claims dropped, the week table dropped, or the stated term from another year.
    */
   low_quality: boolean;
+  /**
+   * What the materials don't show (§7.6): no question, but reason to compare the dates with
+   * the outline. Accepted as it is, the calendar counts weeks at Medium.
+   */
+  not_shown?: NotShown[];
   origin: CalendarOrigin;
   /**
-   * No conflicts and not low quality: "accept all that pass" may take it.
+   * The materials show every date and week number (`not_shown` is empty), with no conflicts
+   * and no other readings to choose from, and it isn't low quality: "accept all that pass"
+   * may take it.
    */
   passing: boolean;
   resulting_phase: CoursePhase;
@@ -1783,6 +1810,11 @@ export interface AlternativeDate {
    * Material text (rule 8); empty for dates from PageLamp's own evidence.
    */
   label: string;
+  /**
+   * Of a break the calendar doesn't have yet (the school's reading week): whether the
+   * schedule gives its week a number.
+   */
+  numbered?: boolean | null;
 }
 /**
  * Where a date's words are (design §4 `DateEvidence`). The quote is material text: shown to
@@ -1836,6 +1868,26 @@ export interface ProposedDate {
 export interface DropCount {
   count: number;
   reason: DropReason;
+}
+/**
+ * One thing the materials leave open. Flat: no nesting.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "NotShown".
+ */
+export interface NotShown {
+  code: NotShownCode;
+  date?: string | null;
+  end?: string | null;
+  /**
+   * The words it is about, or that the date comes from (material text, rule 8).
+   */
+  evidence: DateEvidence[];
+  /**
+   * 0, or 1 for the second half of a full-year course.
+   */
+  segment: number;
+  week?: number | null;
 }
 /**
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
@@ -3273,11 +3325,11 @@ export interface SessionCourses {
   campus?: number | null;
   /**
    * PageLamp doubts the course's calendar in force: when it was proposed, the course's
-   * materials put its weeks elsewhere, or a date it was read from is gone from the syllabus
-   * since. It counts weeks at Medium, and a copy made now does too, until the dates are
-   * saved in that course: say so before copying. (Not meant: recent materials for another
-   * week than the dates give, which the course's timeline notices at the moment. That passes,
-   * is said there only, and doesn't go along.)
+   * materials put its weeks elsewhere or didn't show all of it, or a date it was read from is
+   * gone from the syllabus since. It counts weeks at Medium, and a copy made now does too,
+   * until the dates are saved in that course: say so before copying. (Not meant: recent
+   * materials for another week than the dates give, which the course's timeline notices at
+   * the moment. That passes, is said there only, and doesn't go along.)
    */
   copy_in_doubt?: boolean;
   /**

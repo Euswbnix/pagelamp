@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::CourseCalendar;
 use super::assemble::{Assembled, CalendarChange, CalendarConflict, ProposedDate};
+use super::proof::NotShown;
 use super::validate::DropCount;
 use crate::ai_gate::ManifestEntry;
 use crate::model::Timestamp;
@@ -27,11 +28,17 @@ pub struct CalendarProposal {
     pub dates: Vec<ProposedDate>,
     /// Choices between two for the student (V5, V7, V8).
     pub conflicts: Vec<CalendarConflict>,
+    /// What the materials don't show (§7.6): no question, but reason to compare the dates with
+    /// the outline. Accepted as it is, the calendar counts weeks at Medium.
+    #[serde(default)]
+    pub not_shown: Vec<NotShown>,
     /// What the checks dropped, by reason.
     pub dropped: Vec<DropCount>,
     /// Many claims dropped, the week table dropped, or the stated term from another year.
     pub low_quality: bool,
-    /// No conflicts and not low quality: "accept all that pass" may take it.
+    /// The materials show every date and week number (`not_shown` is empty), with no conflicts
+    /// and no other readings to choose from, and it isn't low quality: "accept all that pass"
+    /// may take it.
     pub passing: bool,
     /// Set for origins `ai` and `ai_app`.
     pub ai_label: Option<AiLabel>,
@@ -90,6 +97,7 @@ impl NewProposal {
             calendar: assembled.calendar,
             dates: assembled.dates,
             conflicts: assembled.conflicts,
+            not_shown: assembled.not_shown,
             dropped: assembled.dropped,
             low_quality: assembled.low_quality,
             passing: assembled.passing,

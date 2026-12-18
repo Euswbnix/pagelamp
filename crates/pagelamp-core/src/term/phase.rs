@@ -107,7 +107,12 @@ pub(crate) fn phase_on(
     let segments = &term.teaching;
     for (index, segment) in segments.iter().enumerate() {
         let next = segments.get(index + 1);
-        let in_segment = segment.last_class.is_none_or(|last| today <= last);
+        let in_segment = match (segment.last_class, next) {
+            (Some(last), _) => today <= last,
+            // Not known: up to the next one's first week, as the weeks are counted.
+            (None, Some(next)) => today < week_one_monday(next.first_class),
+            (None, None) => true,
+        };
         if in_segment {
             return inside_segment(term, segment, confidence, today, full_year);
         }
@@ -322,6 +327,21 @@ mod tests {
         let before = phase(&t, date(2026, 9, 6));
         assert_eq!(before.phase, CoursePhase::NotStarted);
         assert_eq!(before.starts_on, Some(date(2026, 9, 10)));
+    }
+
+    /// A first half whose last class nobody stated lasts until the second one starts.
+    #[test]
+    fn a_half_without_a_last_class_ends_where_the_next_one_starts() {
+        let mut t = term(date(2026, 9, 8), None);
+        t.teaching.push(TeachingSegment {
+            first_class: date(2027, 1, 11),
+            last_class: Some(date(2027, 4, 9)),
+            first_week_number: 1,
+        });
+        assert_eq!(phase(&t, date(2026, 10, 6)).week, Some(5));
+        assert_eq!(phase(&t, date(2027, 1, 12)).week, Some(1));
+        assert_eq!(phase(&t, date(2027, 2, 2)).week, Some(4));
+        assert_eq!(phase(&t, date(2027, 4, 20)).phase, CoursePhase::ExamPeriod);
     }
 
     /// CAL-9 `end_only_anchor_gives_exam_period`: a plausible end and no exam dates.

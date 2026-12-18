@@ -52,6 +52,7 @@ fn read_perfectly(fixture: &Fixture, course: &Course, today: NaiveDate) -> RunRe
             calendar: assembled.calendar,
             dates: assembled.dates,
             conflicts: assembled.conflicts,
+            not_shown: assembled.not_shown,
             dropped: assembled.dropped,
             low_quality: assembled.low_quality,
             passing: assembled.passing,
