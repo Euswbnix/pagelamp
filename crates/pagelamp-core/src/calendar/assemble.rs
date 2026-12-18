@@ -636,7 +636,7 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         && fit_weeks >= MIN_FIT_WEEKS
         // The fit knows no breaks: after a reading week it is a week late, so the calendar's
         // own breaks count first.
-        && let Some(fit_monday) = week_one_in_term(fit_monday, &observations, &term)
+        && let Some(fit_monday) = week_one_in_term(fit_monday, &observations, &term, None, false)
         && days_between(week_one, fit_monday).abs() >= FIT_DISAGREE_DAYS
     {
         disagrees = true;

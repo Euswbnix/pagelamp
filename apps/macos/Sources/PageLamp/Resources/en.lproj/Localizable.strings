@@ -340,6 +340,7 @@
 "calendar.checkDates.confirmed" = "Dates confirmed";
 "calendar.checkDates.edit" = "Edit dates";
 "calendar.checkDates.title" = "Check this course's dates";
+"calendar.evidence.break_numbered" = "The professor's materials give the reading week a number, so it has one here too";
 "calendar.evidence.breaks_unknown" = "Reading weeks and breaks aren't known, so the week can run ahead";
 "calendar.evidence.bulk_publish" = "%1$@ materials for weeks %2$@–%3$@ were posted together between %4$@ and %5$@ (the latest: “%6$@”), so they don't show the week";
 "calendar.evidence.calendar_disagrees_with_notes" = "Recent materials are for week %1$@, but the dates give week %2$@";
@@ -361,6 +362,7 @@
 "calendar.evidence.folder_dates" = "The course folder's dates are used: %1$@ to %2$@";
 "calendar.evidence.folder_dates_no_end" = "The course folder's start date is used: %1$@";
 "calendar.evidence.in_break" = "%1$@: %2$@ – %3$@";
+"calendar.evidence.institution_breaks" = "Reading weeks and breaks come from the university's calendar for session %1$@";
 "calendar.evidence.institution_calendar" = "The university's calendar for session %1$@ is used: %2$@ to %3$@";
 "calendar.evidence.institution_calendar_missing" = "The school calendar in this version has no dates for session %1$@: only its months bound the course";
 "calendar.evidence.kept_current" = "You marked this course as current until %1$@";
@@ -386,6 +388,7 @@
 "calendar.evidence.no_week_signal" = "Nothing names a current week yet";
 "calendar.evidence.notes_ahead" = "Week %1$@ materials are already posted";
 "calendar.evidence.numbering_offset" = "The professor numbers weeks differently (%1$@ from the dates)";
+"calendar.evidence.posted_after_end" = "Materials for new weeks were still posted after the last day of classes, the last on %1$@. These dates may end too early — check them.";
 "calendar.evidence.quiet_since" = "Nothing new since %1$@ (%2$@ days)";
 "calendar.evidence.recent_activity" = "Recent activity on %1$@";
 "calendar.evidence.removal_kept" = "You chose to keep this course";
@@ -399,6 +402,7 @@
 "calendar.evidence.same_session_split" = "The courses of session %1$@ disagree on week 1, so none of their dates is used. Set the first day of classes in one of them.";
 "calendar.evidence.same_session_unlocks" = "Week 1 comes from the module unlocks of %1$@, another course of session %2$@: the week of %3$@. Set this course's first day of classes to be sure.";
 "calendar.evidence.same_session_unlocks_no_course" = "Week 1 comes from the module unlocks of another course of session %1$@: the week of %2$@. Set this course's first day of classes to be sure.";
+"calendar.evidence.second_half_numbering" = "The professor's materials start the second half at week %1$@, so the weeks here do too";
 "calendar.evidence.session_ended" = "Session %1$@ ended %2$@";
 "calendar.evidence.session_starts" = "Session %1$@ starts %2$@";
 "calendar.evidence.session_window" = "Session %1$@ (%2$@) runs within %3$@ – %4$@";
@@ -407,6 +411,7 @@
 "calendar.evidence.signal_disagrees" = "A weaker clue, %1$@, suggests week %2$@; the stronger one gives week %3$@";
 "calendar.evidence.start_too_old" = "There's only a start date, %1$@, %2$@ weeks ago — longer than a term, so it no longer counts weeks";
 "calendar.evidence.starts_on" = "Classes start %1$@";
+"calendar.evidence.stays_until" = "By these dates, it stays with your current courses at least until %1$@";
 "calendar.evidence.student_dates" = "Your dates are used: classes from %1$@ to %2$@";
 "calendar.evidence.student_dates_no_end" = "Your first day of classes, %1$@, is used";
 "calendar.evidence.student_dates_no_start" = "Your last day of classes, %1$@, is used";
@@ -512,7 +517,7 @@
 "calendar.signal.recent_materials" = "recent materials";
 "calendar.status.hint.current" = "Classes are running.";
 "calendar.status.hint.ended" = "This course looks finished. It's listed under Past courses; its deadlines are still listed.";
-"calendar.status.hint.finishing" = "Classes are over. It stays with your current courses while it has exams, other events or new posts.";
+"calendar.status.hint.finishing" = "Classes are over. There may still be exams, other events or new posts.";
 "calendar.status.hint.inactive" = "Nothing has happened in this course for a long time, and it has no dates. It's listed under Past courses.";
 "calendar.status.hint.unknown" = "We can't tell yet whether this course is running.";
 "calendar.status.hint.upcoming" = "Classes haven't started yet.";

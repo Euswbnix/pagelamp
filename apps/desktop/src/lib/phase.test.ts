@@ -53,6 +53,8 @@ describe("describePhase with the lifecycle", () => {
   it("calls a course past its dates finishing while it is still one of the current courses", () => {
     const over = timeline({ phase: "ended" });
     expect(describePhase(over, lifecycle({ state: "finishing" }))).toEqual({ kind: "finishing" });
+    // "I'm still taking this" keeps it with the current ones after its dates too.
+    expect(describePhase(over, lifecycle({ state: "current" }))).toEqual({ kind: "current" });
     expect(describePhase(over, lifecycle({ state: "ended" }))).toEqual({ kind: "ended" });
     expect(describePhase(over)).toEqual({ kind: "ended" });
   });

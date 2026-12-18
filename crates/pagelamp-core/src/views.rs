@@ -22,7 +22,7 @@ use crate::dates::{Tz, course_date, time_zone};
 use crate::lifecycle::{self, LifecycleInput};
 use crate::model::*;
 use crate::store::Store;
-use crate::term::phase::teaching_week_on;
+use crate::term::phase::materials_week_on;
 use crate::term::same_session::{self, Donor, DonorInput, Lend};
 use crate::term::session::{SessionKey, session_hint};
 use crate::term::{
@@ -1450,14 +1450,15 @@ impl CourseData {
     }
 
     /// Teaching week of a material per the `week_materials` membership rule: its own week
-    /// number, its module's, else the teaching week it was published in by the resolved dates.
+    /// number, its module's, else the teaching week it was published in by the resolved dates (in
+    /// a break, the week before it).
     fn week_of(&self, resolved: &ResolvedTerm, material: &Material) -> Option<u32> {
         material
             .week_hint
             .or_else(|| self.module_weeks.get(material.module_id.as_ref()?).copied())
             .or_else(|| {
                 let published = course_date(material.published_at?, resolved.tz);
-                teaching_week_on(&resolved.resolution, published)
+                materials_week_on(&resolved.resolution, published)
             })
     }
 

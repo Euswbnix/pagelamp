@@ -340,6 +340,7 @@
 "calendar.checkDates.confirmed" = "日期已确认";
 "calendar.checkDates.edit" = "修改日期";
 "calendar.checkDates.title" = "检查这门课的日期";
+"calendar.evidence.break_numbered" = "老师的资料给阅读周也编了周数，所以这里也算一周";
 "calendar.evidence.breaks_unknown" = "还不知道阅读周和假期，所以周数可能偏大";
 "calendar.evidence.bulk_publish" = "第 %2$@–%3$@ 周的 %1$@ 份资料在 %4$@ 到 %5$@ 之间一起发布（最新的是“%6$@”），所以看不出当前周";
 "calendar.evidence.calendar_disagrees_with_notes" = "最近的资料是第 %1$@ 周的，但按日期是第 %2$@ 周";
@@ -361,6 +362,7 @@
 "calendar.evidence.folder_dates" = "采用课程文件夹设置的日期：%1$@ 到 %2$@";
 "calendar.evidence.folder_dates_no_end" = "采用课程文件夹设置的开始日期：%1$@";
 "calendar.evidence.in_break" = "%1$@：%2$@ – %3$@";
+"calendar.evidence.institution_breaks" = "阅读周和假期来自学校校历中 %1$@ 学期的日期";
 "calendar.evidence.institution_calendar" = "采用学校校历中 %1$@ 学期的日期：%2$@ 到 %3$@";
 "calendar.evidence.institution_calendar_missing" = "此版本的校历里没有 %1$@ 学期的日期：只用学期月份来界定课程范围";
 "calendar.evidence.kept_current" = "你已将这门课标为进行中，直到 %1$@";
@@ -386,6 +388,7 @@
 "calendar.evidence.no_week_signal" = "还没有线索能说明现在是第几周";
 "calendar.evidence.notes_ahead" = "第 %1$@ 周的资料已经发布";
 "calendar.evidence.numbering_offset" = "教授的周数编号和日期不同（相差 %1$@）";
+"calendar.evidence.posted_after_end" = "最后一天上课之后还发布了新一周的资料，最近一次是 %1$@。这些日期可能结束得太早，请核对。";
 "calendar.evidence.quiet_since" = "自 %1$@ 以来没有新内容（%2$@ 天）";
 "calendar.evidence.recent_activity" = "最近动态：%1$@";
 "calendar.evidence.removal_kept" = "你选择了保留这门课";
@@ -399,6 +402,7 @@
 "calendar.evidence.same_session_split" = "%1$@ 学期的几门课对第 1 周的判断不一致，因此都没有采用。请在其中一门课里设置开课第一天。";
 "calendar.evidence.same_session_unlocks" = "第 1 周根据同一学期（%2$@）另一门课 %1$@ 的模块开放时间推算：%3$@ 那一周。设置本课的开课第一天可以确保准确。";
 "calendar.evidence.same_session_unlocks_no_course" = "第 1 周根据同一学期（%1$@）另一门课的模块开放时间推算：%2$@ 那一周。设置本课的开课第一天可以确保准确。";
+"calendar.evidence.second_half_numbering" = "老师的资料从第 %1$@ 周开始下半学年，所以这里也这样计周";
 "calendar.evidence.session_ended" = "%1$@ 学期已于 %2$@ 结束";
 "calendar.evidence.session_starts" = "%1$@ 学期于 %2$@ 开始";
 "calendar.evidence.session_window" = "%1$@ 学期（%2$@）在 %3$@ – %4$@ 之间";
@@ -407,6 +411,7 @@
 "calendar.evidence.signal_disagrees" = "较弱的线索（%1$@）显示第 %2$@ 周；更可靠的线索是第 %3$@ 周";
 "calendar.evidence.start_too_old" = "只有一个开始日期 %1$@，已经过去 %2$@ 周，超过一个学期，所以不再用它算周数";
 "calendar.evidence.starts_on" = "%1$@ 开课";
+"calendar.evidence.stays_until" = "按这些日期，它至少到 %1$@ 都算进行中的课程";
 "calendar.evidence.student_dates" = "采用你设置的日期：%1$@ 到 %2$@ 上课";
 "calendar.evidence.student_dates_no_end" = "采用你设置的第一天上课日期：%1$@";
 "calendar.evidence.student_dates_no_start" = "采用你设置的最后一天上课日期：%1$@";
@@ -512,7 +517,7 @@
 "calendar.signal.recent_materials" = "最近的资料";
 "calendar.status.hint.current" = "正在上课。";
 "calendar.status.hint.ended" = "这门课看起来已经结束，已归入“往期课程”；它的截止日期仍会列出。";
-"calendar.status.hint.finishing" = "课已经上完。只要还有考试、其他安排或新动态，它就留在当前课程里。";
+"calendar.status.hint.finishing" = "课已经上完，可能还有考试、其他安排或新动态。";
 "calendar.status.hint.inactive" = "这门课很久没有动静，也没有日期。它会列在“往期课程”里。";
 "calendar.status.hint.unknown" = "暂时判断不出这门课是否在进行。";
 "calendar.status.hint.upcoming" = "还没开始上课。";

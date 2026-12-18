@@ -203,21 +203,16 @@ pub fn donor(input: &DonorInput<'_>) -> Option<Donor> {
         | TermAnchorSource::FolderConfig
             if term.anchor_confidence == Confidence::Medium && established(resolved) =>
         {
-            let segment = term.teaching.first()?;
+            let start = term.teaching.first()?.first_class;
             // Only the LMS course's own end is stated by the course: a term's end is the
             // school's (or taken from its calendar), and a clipped end was replaced by the
             // session window's.
-            let end = segment.last_class.filter(|_| {
+            let end = term.teaching.last().and_then(|s| s.last_class).filter(|_| {
                 term.anchor == TermAnchorSource::LmsCourseDates
                     && !resolved.end_clipped
                     && !resolved.school_end
             });
-            Some(donor(
-                DonorKind::CourseDates,
-                segment.first_class,
-                end,
-                None,
-            ))
+            Some(donor(DonorKind::CourseDates, start, end, None))
         }
         TermAnchorSource::PublishedWeekLabels | TermAnchorSource::NoAnchor => {
             let window = resolved.session.as_ref().map(|s| s.window);

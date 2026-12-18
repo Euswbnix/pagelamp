@@ -110,6 +110,9 @@ evidence_codes! {
     FolderDates = "folder_dates",
     /// `session`, `start`, `end`: the school's published calendar is used (from alpha.2).
     InstitutionCalendar = "institution_calendar",
+    /// `session`: the dates used name no breaks; the reading weeks (and a full-year course's
+    /// second half) are those of the school's published calendar.
+    InstitutionBreaks = "institution_breaks",
     /// `course?`, `session`, `monday`, `start`, `end?`: week 1, and the ends of classes and
     /// exams that course states, come from the dates of `course`, another course of the same
     /// session (`course` is absent where a hidden course mustn't be named).
@@ -146,6 +149,9 @@ evidence_codes! {
     /// `session`: the courses of the session that could lend their dates disagree on week 1, so
     /// none is used.
     SameSessionSplit = "same_session_split",
+    /// `date`: materials of new weeks were still posted, the last one on `date`, after the last
+    /// day of classes: the dates may end too early, check them.
+    PostedAfterEnd = "posted_after_end",
     /// `source`, `monday`, `days`: another source puts week 1 `days` days away: the dates may
     /// be wrong, check them.
     DatesMayBeWrong = "dates_may_be_wrong",
@@ -187,6 +193,10 @@ evidence_codes! {
     CalendarDisagreesWithNotes = "calendar_disagrees_with_notes",
     /// `offset`: materials are numbered `offset` weeks from the course dates (from alpha.2).
     NumberingOffset = "numbering_offset",
+    /// The professor's materials count a break as a week, so it has a number here too.
+    BreakNumbered = "break_numbered",
+    /// `week`: the professor's materials start the second half of a full-year course at `week`.
+    SecondHalfNumbering = "second_half_numbering",
     /// Reading weeks and breaks are not known, so the week can run ahead of the teaching week.
     BreaksUnknown = "breaks_unknown",
     /// Nothing names a current week.
@@ -225,6 +235,9 @@ evidence_codes! {
     CourseEndPassed = "course_end_passed",
     /// `date`: by the course dates, the course ended on `date`.
     DatesEnded = "dates_ended",
+    /// `until`: the course stays with the current ones at least until `until` (grades still
+    /// come after the exams).
+    StaysUntil = "stays_until",
     /// `term_name?`, `end`: the LMS term ended on `end` (the term itself isn't used for weeks).
     TermEndPassed = "term_end_passed",
     /// `session`, `end`: the UofT session ended on `end`.
@@ -448,6 +461,10 @@ fn english(item: &EvidenceItem) -> String {
             p("session"),
             span()
         ),
+        EvidenceCode::InstitutionBreaks => format!(
+            "reading weeks and breaks from the school calendar for session {}",
+            p("session")
+        ),
         EvidenceCode::SameSessionUnlocks => format!(
             "week 1 from the module unlocks of {}: the week of {}. Set this course's first day \
              of classes to be sure",
@@ -600,6 +617,11 @@ fn english(item: &EvidenceItem) -> String {
                 _ => format!("between {} and {}", p("start"), p("end")),
             }
         ),
+        EvidenceCode::PostedAfterEnd => format!(
+            "materials for new weeks were still posted after the last day of classes (the last \
+             on {}): the dates may end too early, check them",
+            p("date")
+        ),
         EvidenceCode::NotesAhead => format!("week {} materials are already posted", p("week")),
         EvidenceCode::CalendarDisagreesWithNotes => format!(
             "recent materials are at week {}, not week {}",
@@ -609,6 +631,13 @@ fn english(item: &EvidenceItem) -> String {
         EvidenceCode::NumberingOffset => format!(
             "materials are numbered {} weeks off the course dates",
             p("offset")
+        ),
+        EvidenceCode::BreakNumbered => "the professor's materials give the reading week a number, \
+                                        so it has one here too"
+            .to_string(),
+        EvidenceCode::SecondHalfNumbering => format!(
+            "the professor's materials start the second half at week {}, so the weeks here do too",
+            p("week")
         ),
         EvidenceCode::BreaksUnknown => "reading weeks and breaks are not known, so the week can \
                                         run ahead of the teaching week"
@@ -642,6 +671,12 @@ fn english(item: &EvidenceItem) -> String {
             format!("{} ended on {}", source_name(&p("source")), p("end"))
         }
         EvidenceCode::DatesEnded => format!("by the course dates it ended on {}", p("date")),
+        EvidenceCode::StaysUntil => {
+            format!(
+                "by these dates it stays with your current courses at least until {}",
+                p("until")
+            )
+        }
         EvidenceCode::TermEndPassed => {
             format!("the LMS term{} ended on {}", term(), p("end"))
         }

@@ -1989,11 +1989,11 @@ fn only_the_students_own_end_ends_a_course_a_week_after_its_exams() {
 
 /// The shipped Fall ends on a Tuesday, so its last, short week counts and Winter starts at week
 /// 14. In January a professor goes on at 14, at 13 (no class in that short week) or at 1 again:
-/// the numbering of the second half never makes a right week 1 look wrong. Fall materials that
-/// put week 1 elsewhere still do, in January too.
+/// the numbering of the second half never makes a right week 1 look wrong, and the week shown is
+/// the professor's. Fall materials that put week 1 elsewhere still do, in January too.
 #[test]
 fn how_the_second_half_is_numbered_is_no_wrong_date() {
-    let year = |weeks: &[(u32, &str)]| {
+    let year_on = |today: &str, weeks: &[(u32, &str)]| {
         let mut case = Case::new(
             course(UOFT, "DEM137Y5 Y LEC0101 20269", "Demo Year"),
             uoft_window_term(),
@@ -2010,8 +2010,9 @@ fn how_the_second_half_is_numbered_is_no_wrong_date() {
                 )
             })
             .collect();
-        case.timeline("2027-01-28")
+        case.timeline(today)
     };
+    let year = |weeks: &[(u32, &str)]| year_on("2027-01-28", weeks);
     let fall = [(8, "2026-11-04"), (9, "2026-11-11"), (10, "2026-11-18")];
     for first in [14, 13, 1] {
         let winter = [
@@ -2028,7 +2029,31 @@ fn how_the_second_half_is_numbered_is_no_wrong_date() {
                 "{weeks:?}: {:?}",
                 t.evidence
             );
+            let shown = Some(first + 2);
+            assert_eq!(
+                (t.current_week, t.default_week),
+                (shown, shown),
+                "{weeks:?}: {:?}",
+                t.evidence
+            );
         }
+        // From the first post of January on, when it goes on from the professor's own last week
+        // or starts at 1 again.
+        let fall = [
+            (1, "2026-09-09"),
+            (10, "2026-11-18"),
+            (11, "2026-11-25"),
+            (12, "2026-12-02"),
+        ];
+        let weeks = [&fall[..], &winter[..1]].concat();
+        let t = year_on("2027-01-14", &weeks);
+        assert_eq!(t.current_week, Some(first), "{:?}", t.evidence);
+        assert_eq!(t.confidence, Confidence::Medium);
+        assert!(
+            !codes(&t).contains(&"dates_may_be_wrong"),
+            "{:?}",
+            t.evidence
+        );
     }
     let t = year(&[
         (6, "2026-11-04"),
@@ -2066,10 +2091,22 @@ fn a_start_without_an_end_takes_the_school_calendar_s_end() {
         case.materials = weekly_slides();
         let t = case.timeline("2026-10-28");
         assert_eq!(t.term.anchor, anchor);
+        // Its own line names no end; the school's line does.
+        let line = t.evidence_items[0].english();
+        assert!(
+            line.contains("2026-09-08") && !line.contains("2026-12"),
+            "{line}"
+        );
+        assert!(codes(&t).contains(&"institution_calendar"));
         assert_eq!(t.current_break_kind, Some(BreakKind::ReadingWeek));
         assert_eq!(t.term.exams_end, Some(date("2026-12-21")));
         assert_eq!(case.timeline("2026-12-15").phase, CoursePhase::ExamPeriod);
-        let lifecycle = case.lifecycle("2027-01-05");
+        // 21 days after the exams (12-21) nothing new came: over.
+        assert_eq!(
+            case.lifecycle("2027-01-11").state,
+            LifecycleState::Finishing
+        );
+        let lifecycle = case.lifecycle("2027-01-12");
         assert_eq!(
             (lifecycle.state, lifecycle.confidence),
             (LifecycleState::Ended, Confidence::Medium),
@@ -2081,33 +2118,55 @@ fn a_start_without_an_end_takes_the_school_calendar_s_end() {
 }
 
 /// LMS course dates name no breaks. When they agree with the school's calendar on week 1, its
-/// reading week counts before the materials disagree with them.
+/// breaks count before the materials disagree with them, and the week shown is the materials',
+/// not the one the dates count without the breaks.
 #[test]
-fn lms_dates_agree_with_materials_after_the_school_s_reading_week() {
-    let mut data = uoft_window_term();
-    data.lms.course_start = Some(date("2026-09-08"));
-    data.lms.course_end = Some(date("2026-12-04"));
-    let mut case = with_school(dem332(), data);
-    case.materials = [
+fn lms_dates_agree_with_materials_after_the_school_s_breaks() {
+    let fall = [
         (2, "2026-09-16"),
         (8, "2026-11-04"),
         (9, "2026-11-11"),
         (10, "2026-11-18"),
-    ]
-    .iter()
-    .map(|(week, day)| {
-        let title = format!("Week {week} slides");
-        material(&format!("w{week}"), &title, &format!("{day}T15:00:00Z"))
-    })
-    .collect();
-    let t = case.timeline("2026-11-18");
-    assert_eq!(t.term.anchor, TermAnchorSource::LmsCourseDates);
-    assert_eq!(t.term.anchor_confidence, Confidence::Medium);
-    assert!(
-        !codes(&t).contains(&"dates_may_be_wrong"),
-        "{:?}",
-        t.evidence
-    );
+    ];
+    let winter = [(13, "2027-01-06"), (14, "2027-01-13"), (15, "2027-01-20")];
+    let year = [&fall[..], &winter[..]].concat();
+    for (code, end, weeks, today, week) in [
+        (
+            "DEM332H5 F LEC0101 20269",
+            "2026-12-04",
+            &fall[..],
+            "2026-11-18",
+            10,
+        ),
+        (
+            "DEM137Y5 Y LEC0101 20269",
+            "2027-04-06",
+            &year[..],
+            "2027-01-21",
+            15,
+        ),
+    ] {
+        let mut data = uoft_window_term();
+        data.lms.course_start = Some(date("2026-09-08"));
+        data.lms.course_end = Some(date(end));
+        let mut case = with_school(course(UOFT, code, "Demo"), data);
+        case.materials = weeks
+            .iter()
+            .map(|(week, day)| {
+                let title = format!("Week {week} slides");
+                material(&format!("w{week}"), &title, &format!("{day}T15:00:00Z"))
+            })
+            .collect();
+        let t = case.timeline(today);
+        assert_eq!(t.term.anchor, TermAnchorSource::LmsCourseDates, "{code}");
+        assert_eq!(t.term.anchor_confidence, Confidence::Medium, "{code}");
+        assert!(
+            !codes(&t).contains(&"dates_may_be_wrong"),
+            "{code}: {:?}",
+            t.evidence
+        );
+        assert_eq!(t.current_week, Some(week), "{code}: {:?}", t.evidence);
+    }
 }
 
 /// An LMS range that ends too soon after the student's start to be its end doesn't end the
@@ -2139,31 +2198,573 @@ fn nothing_ends_a_course_before_the_student_s_own_end_does() {
     own.user_term_end = Some(date("2026-12-08"));
     let mut case = with_school(dem332(), own);
     case.confirmed = true;
-    for day in ["2026-12-20", "2026-12-31", "2027-01-05"] {
+    // 28 days after it, and 21 after the school's exams (12-21): whichever is later.
+    for day in ["2026-12-20", "2026-12-31", "2027-01-05", "2027-01-11"] {
         assert_eq!(
             case.lifecycle(day).state,
             LifecycleState::Finishing,
             "{day}"
         );
     }
-    let lifecycle = case.lifecycle("2027-01-06");
+    // Why it is still here, and how long.
+    let reasons: Vec<String> = case
+        .lifecycle("2027-01-05")
+        .evidence_items
+        .iter()
+        .map(|item| item.english())
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            "your course dates ended on 2026-12-08",
+            "by these dates it stays with your current courses at least until 2027-01-11"
+        ]
+    );
+    let lifecycle = case.lifecycle("2027-01-12");
     assert_eq!(
         (lifecycle.state, lifecycle.confidence),
         (LifecycleState::Ended, Confidence::High)
     );
 
-    // Only a last day of classes, later than the school's: the school's exams are over, but the
-    // student's course isn't.
+    // Only a last day of classes, later than the school's: it is the last class, and the school's
+    // exams end nothing.
     let mut late = uoft_window_term();
     late.user_term_end = Some(date("2027-01-29"));
     let mut case = with_school(dem332(), late);
     case.confirmed = true;
+    let t = case.timeline("2027-01-10");
+    assert_eq!(
+        t.term.teaching.last().and_then(|s| s.last_class),
+        Some(date("2027-01-29"))
+    );
+    assert_eq!((t.phase, t.term.exams_end), (CoursePhase::Teaching, None));
     let lifecycle = case.lifecycle("2027-01-10");
     assert_eq!(
         (lifecycle.state, lifecycle.suggest_removal, lifecycle.since),
-        (LifecycleState::Finishing, false, None)
+        (LifecycleState::Current, false, None)
     );
     assert_eq!(case.lifecycle("2027-03-01").state, LifecycleState::Ended);
+
+    // No usable dates but the student's last day, and an LMS term (too long for a course) that is
+    // over: it ends nothing before, or in the days of grace after, the student's day.
+    for (term_end, own_end, over) in [
+        ("2026-12-15", "2026-12-11", "2027-01-09"),
+        ("2026-12-31", "2027-01-22", "2027-02-20"),
+    ] {
+        let mut data = canvas_term("Demo term", "2026-04-20", term_end);
+        data.user_term_end = Some(date(own_end));
+        let mut case = Case::new(course("canvas:lms.example.edu", "DEMO101", "Intro"), data);
+        case.confirmed = true;
+        case.materials = vec![material("m", "Last notes", "2026-12-01T15:00:00Z")];
+        assert_eq!(
+            case.timeline("2026-12-05").term.anchor,
+            TermAnchorSource::NoAnchor
+        );
+        let mut day = date("2026-12-12");
+        while day < date(over) {
+            let lifecycle = case.lifecycle(&day.to_string());
+            assert!(
+                lifecycle.state != LifecycleState::Ended && !lifecycle.suggest_removal,
+                "{own_end}: {day}"
+            );
+            day = day.succ_opt().unwrap();
+        }
+        assert_eq!(case.lifecycle(over).state, LifecycleState::Ended);
+    }
+
+    // A course of exactly four weeks: its own end is one.
+    let mut short = CourseTermData::default();
+    short.lms.course_start = Some(date("2027-05-03"));
+    short.lms.course_end = Some(date("2027-05-30"));
+    let case = Case::new(course("canvas:lms.example.edu", "DEMO202", "Short"), short);
+    let lifecycle = case.lifecycle("2027-06-21");
+    assert_eq!(
+        (lifecycle.state, lifecycle.confidence),
+        (LifecycleState::Ended, Confidence::High)
+    );
+}
+
+// ----- the weeks table -----------------------------------------------------------------------
+//
+// What a course shows on the days of a term: the week, how sure it is and the status. The
+// expected cells are written by hand from the school's published dates and the rules of §6.4,
+// §6.7 and §8.1, not taken from the code: a change to the weeks has to pass them or say in the
+// design why a cell is another one.
+//
+// The school's 2026-27 (the shipped file):
+//
+//            first class   reading week    last class   exams end
+//   Fall     Tue 09-08     10-26 – 10-30   Tue 12-08    12-22
+//   Winter   Mon 01-11     02-15 – 02-19   Mon 04-12    04-29
+//
+// A full-year course has both, with the winter break (12-09 – 01-10) between them.
+//
+// Cells:  8 H   week 8, High (M: Medium), Current
+//         (7)   a break after week 7, Current
+//         Upc   Upcoming   Fin   Finishing   End   Ended: no week
+//
+// Every Wednesday with a class the professor posts "Week N slides".
+
+/// How a professor numbers the weeks, and when the slides come.
+#[derive(Clone, Copy)]
+struct Habit {
+    /// The reading weeks have numbers of their own.
+    breaks_numbered: bool,
+    /// The first number of January in a full-year course (`None`: the numbers go on).
+    january: Option<u32>,
+    /// On the Thursday before, instead of on Wednesday.
+    early: bool,
+}
+
+const PLAIN: Habit = Habit {
+    breaks_numbered: false,
+    january: None,
+    early: false,
+};
+const NUMBERED: Habit = Habit {
+    breaks_numbered: true,
+    ..PLAIN
+};
+
+fn january(first: u32) -> Habit {
+    Habit {
+        january: Some(first),
+        ..PLAIN
+    }
+}
+
+/// The slides of every week with classes from `first` to `last`.
+fn slides(habit: Habit, first: &str, last: &str) -> Vec<Material> {
+    let days = |n: i64| chrono::Duration::days(n);
+    let (reading, winter) = (
+        [date("2026-10-26"), date("2027-02-15")],
+        (date("2026-12-14"), date("2027-01-11")),
+    );
+    let mut monday = pagelamp_core::dates::week_one_monday(date(first));
+    let mut number = 0;
+    let mut slides = Vec::new();
+    while monday + days(2) <= date(last) {
+        if reading.contains(&monday) {
+            number += u32::from(habit.breaks_numbered);
+        } else if monday < winter.0 || monday >= winter.1 {
+            number += 1;
+            if monday == winter.1 && date(first) < winter.0 {
+                number = habit.january.unwrap_or(number);
+            }
+            // (No Wednesday class in the week the fall ends on a Tuesday.)
+            if monday != date("2026-12-07") {
+                let day = monday + days(if habit.early { -4 } else { 2 });
+                slides.push(material(
+                    &format!("slides-{monday}"),
+                    &format!("Week {number} slides"),
+                    &format!("{day}T15:00:00Z"),
+                ));
+            }
+        }
+        monday += days(7);
+    }
+    slides
+}
+
+/// The LMS's own dates for the course.
+fn lms_range(start: &str, end: Option<&str>) -> CourseTermData {
+    let mut data = uoft_window_term();
+    data.lms.course_start = Some(date(start));
+    data.lms.course_end = end.map(date);
+    data
+}
+
+/// The dates the student gave.
+fn own_dates(start: Option<&str>, end: Option<&str>) -> CourseTermData {
+    let mut data = uoft_window_term();
+    data.user_term_start = start.map(date);
+    data.user_term_end = end.map(date);
+    data
+}
+
+fn cell(case: &Case, day: &str) -> String {
+    let t = case.timeline(day);
+    let lifecycle = case.lifecycle(day);
+    let confidence = match t.confidence {
+        Confidence::High => "H",
+        Confidence::Medium => "M",
+        Confidence::Low => "L",
+    };
+    match (lifecycle.state, t.phase, t.current_week) {
+        (LifecycleState::Current, CoursePhase::Teaching, Some(week)) => {
+            format!("{week} {confidence}")
+        }
+        (LifecycleState::Current, CoursePhase::Break, None) => {
+            format!("({})", t.break_after_week.unwrap_or_default())
+        }
+        (LifecycleState::Upcoming, _, None) => "Upc".into(),
+        (LifecycleState::Finishing, _, None) => "Fin".into(),
+        (LifecycleState::Ended, _, _) => "End".into(),
+        other => format!("{other:?}"),
+    }
+}
+
+fn check_table(days: &str, rows: Vec<(&str, Case, &str)>) {
+    let columns = |text: &str| -> Vec<String> {
+        text.split('|')
+            .map(|cell| cell.trim().to_string())
+            .collect()
+    };
+    let days: Vec<String> = columns(days)
+        .iter()
+        .map(|day| {
+            let year = if day.as_str() < "08" { 2027 } else { 2026 };
+            format!("{year}-{day}")
+        })
+        .collect();
+    let mut wrong = Vec::new();
+    for (name, case, expected) in rows {
+        let expected = columns(expected);
+        assert_eq!(expected.len(), days.len(), "{name}: cells");
+        for (day, expected) in days.iter().zip(expected) {
+            let mut case = Case {
+                materials: case.materials.clone(),
+                ..Case::new(case.course.clone(), case.data.clone())
+            };
+            case.school = None;
+            case.confirmed = true;
+            let shown = cell(&case, day);
+            if shown != expected {
+                wrong.push(format!("{name}, {day}: shows {shown}, expected {expected}"));
+            }
+            // Only an ended course may be suggested for removal.
+            let lifecycle = case.lifecycle(day);
+            assert_eq!(
+                lifecycle.suggest_removal,
+                expected == "End",
+                "{name}, {day}"
+            );
+        }
+    }
+    assert!(wrong.is_empty(), "{:#?}", wrong);
+}
+
+fn table_case(code: &str, data: CourseTermData, materials: Vec<Material>) -> Case {
+    let mut case = Case::new(course(UOFT, code, "Demo"), data);
+    case.materials = materials;
+    case
+}
+
+#[test]
+#[rustfmt::skip]
+fn weeks_table_fall() {
+    let end = "2026-12-08";
+    let fall = |data, habit, first| {
+        table_case("DEM332H5 F LEC0101 20269", data, slides(habit, first, end))
+    };
+    let school = || uoft_window_term();
+    let folder = {
+        let mut case = fall(
+            CourseTermData {
+                synced_term_start: Some(date("2026-09-08")),
+                synced_term_end: Some(date("2026-12-08")),
+                institution: Some("uoft".into()),
+                ..CourseTermData::default()
+            },
+            PLAIN,
+            "2026-09-08",
+        );
+        case.course = course("folder:demo", "DEM332H5 F LEC0101 20269", "Demo");
+        case
+    };
+    let early = Habit { early: true, ..PLAIN };
+    let early_numbered = Habit { early: true, ..NUMBERED };
+    let (start, late, later) = ("2026-09-08", "2026-09-21", "2026-11-16");
+    check_table(
+        "09-08 | 10-21 | 10-28 | 11-04 | 11-12 | 12-02 | 12-08 | 12-15 | 12-28 | 01-08 | 01-12 | 01-13 | 01-19",
+        vec![
+            ("school's dates",                          fall(school(), PLAIN, start),                             "1 M | 7 H | (7) | 8 M | 9 H  | 12 H | 13 M | Fin | Fin | Fin | Fin | End | End"),
+            ("school's, break numbered",                fall(school(), NUMBERED, start),                          "1 M | 7 H | (7) | 8 M | 10 M | 13 H | 14 M | Fin | Fin | Fin | Fin | End | End"),
+            ("school's, slides a week early",           fall(school(), early, start),                             "1 H | 7 H | (7) | 8 M | 9 H  | 12 H | 13 M | Fin | Fin | Fin | Fin | End | End"),
+            ("school's, early, break numbered",         fall(school(), early_numbered, start),                    "1 H | 7 H | (7) | 8 M | 10 M | 13 H | 14 M | Fin | Fin | Fin | Fin | End | End"),
+            ("LMS 09-08 to 12-04",                      fall(lms_range(start, Some("2026-12-04")), PLAIN, start), "1 M | 7 H | (7) | 8 M | 9 H  | 12 H | Fin  | Fin | Fin | Fin | Fin | End | End"),
+            ("folder 09-08 to 12-08",                   folder,                                                   "1 M | 7 H | (7) | 8 M | 9 H  | 12 H | 13 M | Fin | Fin | Fin | Fin | End | End"),
+            ("LMS from 09-08, break numbered",          fall(lms_range(start, None), NUMBERED, start),            "1 M | 7 H | (7) | 8 M | 10 M | 13 H | 14 M | Fin | Fin | Fin | Fin | End | End"),
+            ("student from 09-08",                      fall(own_dates(Some(start), None), PLAIN, start),         "1 H | 7 H | (7) | 8 M | 9 H  | 12 H | 13 H | Fin | Fin | Fin | Fin | End | End"),
+            ("student to 12-11",                        fall(own_dates(None, Some("2026-12-11")), PLAIN, start),  "1 M | 7 H | (7) | 8 M | 9 H  | 12 H | 13 M | Fin | Fin | Fin | Fin | End | End"),
+            ("student 09-08 to 12-08",                  fall(own_dates(Some(start), Some(end)), PLAIN, start),    "1 H | 7 H | (7) | 8 M | 9 H  | 12 H | 13 H | Fin | Fin | Fin | Fin | End | End"),
+            ("student 09-08 to 12-08, no week numbers", table_case("DEM332H5 F LEC0101 20269", own_dates(Some(start), Some(end)), Vec::new()),
+                                                                                                                  "1 H | 7 H | (7) | 8 M | 9 M  | 12 M | 13 M | Fin | Fin | Fin | Fin | End | End"),
+            ("student 09-08 to 12-08, break numbered",  fall(own_dates(Some(start), Some(end)), NUMBERED, start), "1 H | 7 H | (7) | 8 M | 10 M | 13 H | 14 H | Fin | Fin | Fin | Fin | End | End"),
+            ("student from 09-21 (starts late)",        fall(own_dates(Some(late), None), PLAIN, late),           "Upc | 5 H | (5) | 6 M | 7 H  | 10 H | 11 H | Fin | Fin | Fin | Fin | End | End"),
+            ("student from 11-16 (the last weeks)",     fall(own_dates(Some(later), None), PLAIN, later),         "Upc | Upc | Upc | Upc | Upc  | 3 H  | 4 H  | Fin | Fin | Fin | Fin | End | End"),
+        ],
+    );
+}
+
+#[test]
+#[rustfmt::skip]
+fn weeks_table_winter() {
+    let winter = |habit| {
+        table_case("DEM332H5 S LEC0101 20271", uoft_window_term(), slides(habit, "2027-01-11", "2027-04-12"))
+    };
+    check_table(
+        "01-11 | 02-10 | 02-17 | 02-24 | 03-03 | 04-07 | 04-12 | 04-20 | 05-04 | 05-20 | 05-21 | 05-27",
+        vec![
+            ("school's dates",           winter(PLAIN),    "1 M | 5 H | (5) | 6 M | 7 H | 12 H | 13 M | Fin | Fin | Fin | End | End"),
+            ("school's, break numbered", winter(NUMBERED), "1 M | 5 H | (5) | 6 M | 8 M | 13 H | 14 M | Fin | Fin | Fin | End | End"),
+        ],
+    );
+}
+
+#[test]
+#[rustfmt::skip]
+fn weeks_table_full_year() {
+    let (start, end) = ("2026-09-08", "2027-04-12");
+    let year = |data, habit| table_case("DEM137Y5 Y LEC0101 20269", data, slides(habit, start, end));
+    let school = || uoft_window_term();
+    check_table(
+        "09-08 | 10-28 | 11-12 | 12-02 | 12-16 | 01-11 | 01-13 | 01-21 | 02-17 | 02-24 | 03-03 | 04-12 | 04-20 | 05-20 | 05-21",
+        vec![
+            ("numbers go on",                year(school(), PLAIN),                       "1 M | (7) | 9 H  | 12 H | (13) | 14 M | 14 M | 15 H | (18) | 19 M | 20 H | 26 M | Fin | Fin | End"),
+            ("January starts at 13",         year(school(), january(13)),                 "1 M | (7) | 9 H  | 12 H | (13) | 14 M | 13 M | 14 M | (17) | 18 M | 19 H | 25 M | Fin | Fin | End"),
+            ("January starts at 1",          year(school(), january(1)),                  "1 M | (7) | 9 H  | 12 H | (13) | 14 M | 1 M  | 2 M  | (5)  | 6 M  | 7 H  | 13 M | Fin | Fin | End"),
+            ("both breaks numbered",         year(school(), NUMBERED),                    "1 M | (7) | 10 M | 13 H | (14) | 15 M | 15 M | 16 H | (19) | 20 M | 22 M | 28 M | Fin | Fin | End"),
+            ("LMS 09-08 to 04-12",           year(lms_range(start, Some(end)), PLAIN),    "1 M | (7) | 9 H  | 12 H | (13) | 14 M | 14 M | 15 H | (18) | 19 M | 20 H | 26 M | Fin | Fin | End"),
+            ("student to 12-08 (the fall)",  year(own_dates(None, Some("2026-12-08")), PLAIN),
+                                                                                          "1 M | (7) | 9 H  | 12 H | (13) | 14 M | 14 M | 15 H | (18) | 19 M | 20 H | 26 M | Fin | Fin | End"),
+        ],
+    );
+}
+
+/// What a course on the school's dates shows when the professor doesn't post every Wednesday:
+/// the week is never High on posts that can be read two ways. (Right is the school's count: none
+/// of these professors numbers the reading week, unless it says so.)
+#[test]
+#[rustfmt::skip]
+fn posts_that_can_be_read_two_ways_never_make_a_week_sure() {
+    const FALL: &str = "DEM332H5 F LEC0101 20269";
+    const YEAR: &str = "DEM137Y5 Y LEC0101 20269";
+    let on_time = [(1, "09-09"), (2, "09-16"), (3, "09-23"), (4, "09-30"), (5, "10-07"), (6, "10-14"), (7, "10-21")];
+    let whole_fall = [&on_time[..], &[(8, "11-04"), (9, "11-11"), (10, "11-18"), (11, "11-25"), (12, "12-02")]].concat();
+    let late = [(1, "09-14"), (2, "09-21"), (3, "09-28"), (4, "10-05"), (5, "10-13"), (6, "10-19")];
+    let early = [(2, "09-10"), (3, "09-17"), (4, "09-24"), (5, "10-01"), (6, "10-08"), (7, "10-15")];
+    let bulk = |weeks: u32| (1..=weeks).map(|week| (week, "09-02")).collect::<Vec<_>>();
+    let (bulk_7, bulk_12) = (bulk(7), bulk(12));
+    // (name, course, posts before the break, posts after it, today, the cell)
+    type Row<'a> = (&'a str, &'a str, &'a [(u32, &'a str)], Vec<(u32, &'a str)>, &'a str, &'a str);
+    let cases: Vec<Row> = vec![
+        ("now and then a week early",           FALL, &on_time,    vec![(8, "11-02"), (9, "11-05"), (10, "11-12")],                "11-12", "9 M"),
+        ("two weeks at once",                   FALL, &on_time,    vec![(8, "11-02"), (9, "11-02"), (10, "11-16"), (11, "11-16")], "11-16", "10 M"),
+        ("tutorials count the reading week",    FALL, &on_time,    vec![(8, "11-02"), (9, "11-03"), (9, "11-09"), (10, "11-10")],  "11-10", "9 M"),
+        ("a week late before, on time after",   FALL, &late,       vec![(7, "11-02"), (8, "11-03"), (9, "11-09")],                 "11-10", "9 M"),
+        ("a week early before, on time after a numbered break",
+                                                FALL, &early,      vec![(9, "11-02"), (10, "11-09"), (11, "11-16")],               "11-17", "10 M"),
+        ("one week behind after the break",     FALL, &on_time,    vec![(8, "11-09"), (9, "11-16"), (10, "11-23")],                "11-24", "11 M"),
+        ("the first seven weeks at once, then a week early",
+                                                FALL, &bulk_7, vec![(8, "10-29"), (9, "11-05"), (10, "11-12")],          "11-12", "9 M"),
+        ("corrected files of older weeks",      FALL, &on_time,    vec![(8, "11-04"), (9, "11-11"), (3, "11-12"), (4, "11-19")],  "11-12", "9 H"),
+        // (While the sign-up is among the last ten days' materials it is a second opinion.)
+        ("a sign-up for week 12",               FALL, &on_time,    vec![(12, "11-03"), (8, "11-04"), (9, "11-11")],                "11-11", "9 M"),
+        ("a sign-up for week 12, later",        FALL, &on_time,    vec![(12, "11-03"), (8, "11-04"), (9, "11-11"), (10, "11-18")], "11-18", "10 H"),
+        ("from 1 in January, then a week early", YEAR, &whole_fall, vec![(1, "01-11"), (2, "01-14"), (3, "01-21")],                 "01-21", "2 M"),
+        ("from 1 in January, a week late",      YEAR, &whole_fall, vec![(1, "01-19"), (2, "01-25")],                               "01-25", "3 M"),
+        ("the fall at once, then 13 a week early", YEAR, &bulk_12, vec![(14, "01-14"), (15, "01-21")],                    "01-21", "15 M"),
+        ("goes on, after an odd upload",        YEAR, &whole_fall, vec![(14, "01-13"), (1, "01-14"), (15, "01-20")],               "01-20", "15 H"),
+    ];
+    for (name, code, before, after, day, expected) in cases {
+        let full = |day: &str| format!("{}-{day}", if day < "08" { 2027 } else { 2026 });
+        let posts = before.iter().copied().chain(after);
+        let materials = posts
+            .enumerate()
+            .map(|(i, (week, day))| {
+                material(&format!("{i}"), &format!("Week {week} notes"), &format!("{}T15:00:00Z", full(day)))
+            })
+            .collect();
+        let mut case = table_case(code, uoft_window_term(), materials);
+        case.school = None;
+        let t = case.timeline(&full(day));
+        assert_eq!(cell(&case, &full(day)), expected, "{name}: {:#?}", t.evidence);
+    }
+}
+
+/// A fall file uploaded again in January keeps one date, the new one: "Week 1" alone is no
+/// restart then. And a page that says the week has no classes doesn't count as that week's
+/// material.
+#[test]
+fn a_file_moved_to_january_is_no_restart_and_a_reading_week_page_no_week() {
+    let mut case = table_case(
+        "DEM137Y5 Y LEC0101 20269",
+        uoft_window_term(),
+        slides(PLAIN, "2026-09-08", "2026-12-08"),
+    );
+    case.school = None;
+    case.materials[0].published_at = Some(at("2027-01-12T15:00:00Z"));
+    assert_eq!(cell(&case, "2027-01-12"), "14 M");
+
+    let mut case = table_case(
+        "DEM332H5 F LEC0101 20269",
+        uoft_window_term(),
+        slides(NUMBERED, "2026-09-08", "2026-12-08"),
+    );
+    case.school = None;
+    case.materials.push(material(
+        "page",
+        "Week 8: Reading Week (no classes)",
+        "2026-09-02T15:00:00Z",
+    ));
+    assert_eq!(cell(&case, "2026-12-02"), "13 H");
+    assert!(codes(&case.timeline("2026-12-02")).contains(&"break_numbered"));
+    // The professor's "Week 8" slides say it wasn't week 8.
+    case.materials
+        .push(material("slides", "Week 8 slides", "2026-09-02T15:00:00Z"));
+    assert_eq!(cell(&case, "2026-12-02"), "12 M");
+}
+
+/// The line of the dates used names only what its source says; the breaks have their own.
+#[test]
+fn the_dates_used_name_only_what_their_source_says() {
+    let lines = |data: CourseTermData| {
+        let mut case = table_case(
+            "DEM332H5 F LEC0101 20269",
+            data,
+            slides(PLAIN, "2026-09-08", "2026-12-08"),
+        );
+        case.school = None;
+        case.confirmed = true;
+        let t = case.timeline("2026-11-12");
+        let wanted = [
+            "lms_course_dates",
+            "student_dates",
+            "student_end_used",
+            "institution_calendar",
+            "institution_breaks",
+        ];
+        t.evidence_items
+            .iter()
+            .filter(|item| wanted.contains(&item.code.as_str()))
+            .map(|item| item.english())
+            .collect::<Vec<_>>()
+    };
+    let school = "using the school calendar for session 20269 (2026-09-08 → 2026-12-08)";
+    let breaks = "reading weeks and breaks from the school calendar for session 20269";
+    assert_eq!(
+        lines(lms_range("2026-09-08", None)),
+        [
+            "using the course dates from the LMS (from 2026-09-08)",
+            school
+        ]
+    );
+    assert_eq!(
+        lines(lms_range("2026-09-08", Some("2026-12-04"))),
+        [
+            "using the course dates from the LMS (2026-09-08 → 2026-12-04)",
+            breaks
+        ]
+    );
+    assert_eq!(
+        lines(own_dates(None, Some("2026-12-04"))),
+        [school, "using your last day of classes (2026-12-04)"]
+    );
+    let mut both = lms_range("2026-09-08", Some("2026-12-10"));
+    both.user_term_end = Some(date("2026-12-04"));
+    assert_eq!(
+        lines(both),
+        [
+            "using the course dates from the LMS (from 2026-09-08)",
+            "using your last day of classes (2026-12-04)",
+            breaks
+        ]
+    );
+}
+
+/// Weaker signs of an end (here an LMS term that isn't used and is over) don't end a course in
+/// its exam period, even when the materials put its week 1 elsewhere, and neither in the weeks
+/// after it, when grades come.
+#[test]
+fn the_exam_period_and_the_weeks_after_it_are_protected() {
+    let posts = |weeks: &[(u32, &str)]| {
+        weeks
+            .iter()
+            .map(|(week, day)| {
+                let title = format!("Week {week} slides");
+                material(&format!("w{week}"), &title, &format!("{day}T15:00:00Z"))
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut case = table_case(
+        "DEM137Y5 Y LEC0101 20269",
+        uoft_window_term(),
+        posts(&[
+            (6, "2026-11-04"),
+            (7, "2026-11-11"),
+            (8, "2026-11-18"),
+            (20, "2027-03-24"),
+        ]),
+    );
+    case.school = None;
+    assert_eq!(
+        case.timeline("2027-04-15").term.anchor_confidence,
+        Confidence::Low
+    );
+    for day in ["2027-04-15", "2027-04-29", "2027-04-30", "2027-05-20"] {
+        let lifecycle = case.lifecycle(day);
+        assert_eq!(
+            (lifecycle.state, lifecycle.suggest_removal),
+            (LifecycleState::Finishing, false),
+            "{day}"
+        );
+    }
+    assert_eq!(
+        lifecycle_codes(&case.lifecycle("2027-04-30")),
+        ["dates_ended", "stays_until"]
+    );
+    assert_eq!(case.lifecycle("2027-05-21").state, LifecycleState::Ended);
+
+    // The student's last day is ahead, and nothing else is known: no other end counts before it.
+    let mut data = canvas_term("Demo term", "2026-04-20", "2026-12-20");
+    data.user_term_end = Some(date("2027-04-16"));
+    let mut case = Case::new(course("canvas:lms.example.edu", "DEMO101", "Intro"), data);
+    case.confirmed = true;
+    case.materials = vec![material("m", "Last notes", "2026-12-04T15:00:00Z")];
+    for day in ["2026-12-28", "2027-04-15", "2027-05-14"] {
+        let lifecycle = case.lifecycle(day);
+        assert!(
+            lifecycle.state != LifecycleState::Ended && !lifecycle.suggest_removal,
+            "{day}: {lifecycle:?}"
+        );
+        assert!(!lifecycle_codes(&lifecycle).contains(&"may_have_ended"));
+    }
+    assert_eq!(case.lifecycle("2027-05-15").state, LifecycleState::Ended);
+}
+
+/// Materials for new weeks after the last class: the dates may end too early, and it is said.
+/// Old weeks' solutions and one more week don't say so.
+#[test]
+fn materials_for_new_weeks_after_the_last_class_are_said() {
+    let with = |more: &[(u32, &str)]| {
+        let mut data = CourseTermData::default();
+        data.lms.course_start = Some(date("2026-09-08"));
+        data.lms.course_end = Some(date("2026-12-11"));
+        let mut case = Case::new(course("canvas:lms.example.edu", "DEMO101", "Intro"), data);
+        case.materials = slides(PLAIN, "2026-09-08", "2026-12-08");
+        for (week, day) in more {
+            case.materials.push(material(
+                day,
+                &format!("Week {week} slides"),
+                &format!("{day}T15:00:00Z"),
+            ));
+        }
+        case.timeline("2027-01-28")
+    };
+    let t = with(&[(14, "2027-01-13"), (15, "2027-01-20"), (16, "2027-01-27")]);
+    let item = t
+        .evidence_items
+        .iter()
+        .find(|item| item.code == "posted_after_end")
+        .expect("said");
+    assert_eq!(item.param("date"), Some("2027-01-27"));
+    for quiet in [
+        &[(13, "2026-12-14")][..],
+        &[(3, "2026-12-14"), (4, "2026-12-15")],
+    ] {
+        assert!(!codes(&with(quiet)).contains(&"posted_after_end"));
+    }
 }
 
 /// The school's calendar only where the session hint applies (§6.3, D50): the UofT host, or a

@@ -231,16 +231,20 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
 
     // Rule 2: strong end signals → Ended · High.
     let mut strong: Vec<EndSignal> = Vec::new();
-    // The student's own dates: exams end + 7 days, or (no exam date) last class + 28. An end of
-    // exams without an accepted calendar is the school's, or another course's: rule 3's E1.
+    // The student's own dates: the exams' end + 7 days, or (no exam date) last class + 28, and
+    // 21 days after the school's exams where the course ends with that term. An end of exams
+    // without an accepted calendar is the school's, or another course's: rule 3's E1.
+    let after_school_exams = resolved
+        .school_exams_end
+        .map(|end| add_days(end, END_GRACE_DAYS));
     let own_end = term
         .exams_end
         .filter(|_| resolved.calendar == CalendarStatus::Accepted)
         .map(|end| (end, add_days(end, AFTER_EXAMS_DAYS)))
         .or_else(|| {
-            resolved
-                .student_last_class
-                .map(|last| (last, add_days(last, AFTER_LAST_CLASS_DAYS)))
+            let last = resolved.student_last_class?;
+            let over = Some(add_days(last, AFTER_LAST_CLASS_DAYS)).max(after_school_exams)?;
+            Some((last, over))
         });
     if let Some((end, over)) = own_end
         && over < today
@@ -270,7 +274,7 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
     }
     // (The student's own end, when given, is the only end that counts.)
     if let Some((source, end)) = resolved.plausible_end
-        && add_days(end, END_GRACE_DAYS) < today
+        && Some(add_days(end, END_GRACE_DAYS)).max(after_school_exams) < Some(today)
         && own_end.is_none()
     {
         strong.push(EndSignal {
@@ -284,25 +288,46 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
         return ended(lifecycle, strong, Confidence::High, next_event, data, today);
     }
 
-    // The student's own end has passed, but not its days of grace: nothing weaker decides.
+    // After the exams (by whatever dates) a course stays for some days more, whatever else
+    // points to its end: grades still come. The student's own end has its own days, above; an
+    // end of exams that isn't the student's has 21. (A session window's end lies after the
+    // exams already.)
+    let exams_over = timeline_end(term).filter(|_| !resolved.end_clipped);
+    let grace = match own_end {
+        Some((end, over)) => Some((EvidenceCode::ExamsOver, end, over)),
+        None => {
+            exams_over.map(|end| (EvidenceCode::DatesEnded, end, add_days(end, END_GRACE_DAYS)))
+        }
+    };
     if phase == CoursePhase::Ended
-        && let Some((end, _)) = own_end
+        && let Some((code, end, until)) = grace
+        && until >= today
     {
         lifecycle.set(LifecycleState::Finishing, timeline.phase_confidence);
         lifecycle.since = Some(end).filter(|end| *end <= today);
+        lifecycle
+            .evidence_items
+            .push(EvidenceItem::new(code).date("date", end));
+        lifecycle
+            .evidence_items
+            .push(EvidenceItem::new(EvidenceCode::StaysUntil).date("until", until));
         return finish(lifecycle, data, today);
     }
 
     // Rules 3 and 3b: weaker end signals, only when the phase says nothing (Ended or
     // Unknown, or from a Low anchor). Teaching or a break from a Medium+ anchor blocks them.
-    // While the course is teaching (or on a break) and its last class is still ahead, no weak
-    // signal ends it, whatever the anchor's confidence (a cross-check can make it Low).
+    // While the course is teaching (or on a break) and its last class is still ahead, or in its
+    // exam period, no weak signal ends it, whatever the anchor's confidence (a cross-check can
+    // make it Low). Nor does one end a course before the student's own end.
     let last_class = term.teaching.last().and_then(|s| s.last_class);
-    let teaching_now = matches!(phase, CoursePhase::Teaching | CoursePhase::Break)
-        && last_class.is_none_or(|last| last >= today);
+    let running = match phase {
+        CoursePhase::Teaching | CoursePhase::Break => last_class.is_none_or(|last| last >= today),
+        CoursePhase::ExamPeriod => true,
+        _ => false,
+    };
     let weak_phase = matches!(phase, CoursePhase::Ended | CoursePhase::Unknown)
-        || (term.anchor_confidence == Confidence::Low && !teaching_now);
-    if weak_phase {
+        || (term.anchor_confidence == Confidence::Low && !running);
+    if weak_phase && own_end.is_none() {
         let mut weak: Vec<EndSignal> = Vec::new();
         // E1: an end that isn't the student's has passed.
         if phase == CoursePhase::Ended {
@@ -403,7 +428,7 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
         && term.outer_frame.is_none()
         && data.lms.term_start.is_none()
         && data.lms.term_end.is_none();
-    if no_dates && quiet_for(INACTIVE_DAYS) {
+    if no_dates && own_end.is_none() && quiet_for(INACTIVE_DAYS) {
         lifecycle.set(LifecycleState::Inactive, Confidence::Medium);
         lifecycle
             .evidence_items
@@ -421,7 +446,7 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
             .not_used
             .iter()
             .any(|r| r.end.is_some_and(|end| end < today));
-    if weak_end {
+    if weak_end && own_end.is_none() {
         lifecycle
             .evidence_items
             .push(EvidenceItem::new(EvidenceCode::MayHaveEnded));

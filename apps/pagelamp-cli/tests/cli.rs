@@ -972,7 +972,13 @@ fn courses_are_grouped_by_lifecycle_with_timeline_and_keep() {
         kept.contains("counts as current until 2099-01-01"),
         "{kept}"
     );
-    assert!(ok(&pagelamp(&home, &["courses"])).contains("DEMO202"));
+    let listed = ok(&pagelamp(&home, &["courses"]));
+    let line = listed.lines().find(|line| line.contains("DEMO202"));
+    // Not "ended", whatever its dates say.
+    assert!(
+        line.is_some_and(|line| line.contains("current") && !line.contains("ended")),
+        "{listed}"
+    );
     let cleared = json_out(&pagelamp(
         &home,
         &["--json", "course", "keep", "DEMO202", "--clear"],

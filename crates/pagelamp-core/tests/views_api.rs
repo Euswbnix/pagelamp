@@ -453,6 +453,80 @@ fn week_materials_uses_hint_then_module_then_publish_date() {
     assert_eq!(current.ai_materials, AiMaterialsState::Readable);
 }
 
+/// A file without a week number, posted in a break without one, is in the week before the break:
+/// the one the tab shows during it. The winter break of a full-year course is one too.
+#[test]
+fn a_file_posted_in_a_break_is_in_the_week_before_it() {
+    let store = Store::open_in_memory().unwrap();
+    let source = "canvas:q.utoronto.ca";
+    let course = format!("{source}/course/1");
+    store
+        .upsert_source(&SourceRecord {
+            id: source.into(),
+            kind: SourceKind::Canvas,
+            label: "Demo LMS".into(),
+            config: json!({}),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+    store
+        .upsert_course(&CourseUpsert {
+            id: course.clone(),
+            source_id: source.into(),
+            external_id: "1".into(),
+            code: Some("DEM137Y5 Y LEC0101 20269".into()),
+            name: "Demo Year".into(),
+            term_start: None,
+            term_end: None,
+            url: None,
+            syllabus_text: None,
+            lms: Default::default(),
+        })
+        .unwrap();
+    for (title, published) in [
+        ("Before", "2026-10-21T15:00:00Z"),
+        ("Break reading", "2026-10-28T15:00:00Z"),
+        ("Winter reading", "2026-12-16T15:00:00Z"),
+        ("After", "2027-01-13T15:00:00Z"),
+    ] {
+        store
+            .upsert_material(&MaterialUpsert {
+                id: format!("{source}/file/{title}"),
+                course_id: course.clone(),
+                module_id: None,
+                kind: MaterialKind::File,
+                title: title.into(),
+                url: None,
+                local_path: None,
+                mime: None,
+                published_at: Some(ts(published)),
+                week_hint: None,
+            })
+            .unwrap();
+    }
+    for (day, week, shown) in [
+        ("2026-10-29", 7, vec!["Before", "Break reading"]),
+        ("2026-12-17", 13, vec!["Winter reading"]),
+    ] {
+        let at = AsOf {
+            now: ts(&format!("{day}T15:00:00Z")),
+            today: date(day),
+            tz: None,
+        };
+        let tab = views::week_materials(&store, &course, None, false, at).unwrap();
+        assert_eq!(
+            (tab.week, tab.note_kind),
+            (Some(week), Some(WeekNoteKind::Break))
+        );
+        let mut titles = titles(&tab.materials);
+        titles.sort();
+        assert_eq!(titles, shown, "{day}");
+        assert_eq!(tab.available_weeks, [7, 13, 14], "{day}");
+    }
+}
+
 #[test]
 fn week_materials_notes() {
     let store = demo_store();

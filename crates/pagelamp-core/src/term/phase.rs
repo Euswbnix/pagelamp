@@ -242,6 +242,29 @@ fn last_teaching_week_before(
     None
 }
 
+/// The week whose materials a file posted on `date` belongs to: that day's teaching week, or, in
+/// a break without a number (the winter break too), the last one before it, which the views show
+/// during the break.
+pub(crate) fn materials_week_on(term: &TermResolution, date: NaiveDate) -> Option<u32> {
+    let index = term
+        .teaching
+        .iter()
+        .rposition(|s| week_one_monday(s.first_class) <= date)?;
+    let segment = &term.teaching[index];
+    match segment.last_class.filter(|last| date > *last) {
+        None => teaching_week_in(term, segment, date)
+            .or_else(|| last_teaching_week_before(term, segment, monday_of(date))),
+        Some(last) if index + 1 < term.teaching.len() => teaching_week_in(term, segment, last),
+        Some(_) => None,
+    }
+}
+
+/// The index of the break without a number that the week starting `monday` falls in, if any.
+pub(crate) fn unnumbered_break(term: &TermResolution, monday: NaiveDate) -> Option<usize> {
+    let found = break_of_week(&term.breaks, monday).filter(|b| !b.numbered)?;
+    term.breaks.iter().position(|b| b == found)
+}
+
 /// The break that makes the week starting `monday` a break week, if any.
 fn break_of_week(breaks: &[CalendarBreak], monday: NaiveDate) -> Option<&CalendarBreak> {
     breaks.iter().find(|b| {

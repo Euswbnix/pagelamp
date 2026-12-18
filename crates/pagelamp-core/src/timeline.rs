@@ -229,13 +229,13 @@ pub fn infer_timeline(input: &TermInput<'_>, resolved: &ResolvedTerm) -> CourseT
     let unlock_signal = unlock
         .as_ref()
         .and_then(|unlock| unlock_signal(unlock, today, &mut lines));
+    let student = term.anchor == TermAnchorSource::StudentConfirmed;
     let calendar = match (state.phase, state.week) {
         (CoursePhase::Teaching, Some(week)) => Some(calendar_signal(term, week, today)),
         _ => None,
     };
     let material = material_signal(input.materials, today, tz, &mut lines);
 
-    let student = term.anchor == TermAnchorSource::StudentConfirmed;
     let (current_week, confidence) = match state.phase {
         CoursePhase::Teaching => {
             let signals: Vec<&WeekSignal> = if student {
@@ -256,6 +256,11 @@ pub fn infer_timeline(input: &TermInput<'_>, resolved: &ResolvedTerm) -> CourseT
             {
                 confidence =
                     calendar_confidence(input, resolved, calendar, material.as_ref(), &mut lines);
+            }
+            // Until the professor's numbers after a break are settled, no week is sure (§6.7
+            // rule 4).
+            if resolved.numbering_open && confidence == Confidence::High {
+                confidence = Confidence::Medium;
             }
             (week, confidence)
         }
@@ -1618,7 +1623,7 @@ mod tests {
         let modules = vec![module("m1", "Week 1: Welcome", Some(date(2026, 8, 31)))];
         let t = infer(&course_with_term(), &modules, &[], date(2026, 9, 1));
         assert!(t.outside_term);
-        // Changed in v0.3 (calendar design §6.6, §6.7 rule 4): before week 1 the phase is
+        // Changed in v0.3 (calendar design §6.6, §6.7 rule 5): before week 1 the phase is
         // NotStarted, which has no current week; the early unlock is only noted.
         assert_eq!(t.phase, CoursePhase::NotStarted);
         assert_eq!(t.current_week, None);

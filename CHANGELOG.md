@@ -39,10 +39,13 @@ On the main branch for the next pre-release; in no release yet.
   them); without courses to copy to, it lists them.
 - The school calendar file has the 2026-27 Fall and Winter dates (first and last day of classes,
   reading week, exam period) of the school whose session codes PageLamp reads; its courses
-  without usable dates of their own count their weeks from them. A course that only has a start
-  takes the last day of classes, the reading week and the exam period from them. These dates
-  don't end a course while something is still posted in it: after the exams it is *Finishing*, and
-  *Ended* once nothing was posted for 21 days.
+  without usable dates of their own count their weeks from them. Dates of your own, of Canvas or
+  of a folder keep their start and end and take the reading weeks from it; a course with only a
+  start also takes the last day of classes and the exam period.
+- The weeks follow your professor's numbering: when the materials after a reading week, or in
+  the second half of a full-year course, number the weeks another way than the school calendar's
+  count, the count changes with them, and the *Timeline* tab says so. Until enough of them agree,
+  the week shows at most medium confidence.
 - `pagelamp ai`: add model providers (with an API key, or a model server on this computer), list
   their models, test one, choose the model each AI feature would use, and set a monthly budget.
   `pagelamp course sharing` records whether a course's materials may be shared with AI
@@ -55,8 +58,13 @@ On the main branch for the next pre-release; in no release yet.
   waiting for their purge or for their files to go to the Trash (counts only, never names).
 
 ### Changed
-- The status text of a course that is *Finishing* no longer says that exams or other events are
-  still to come, and such a course is called *Finishing*, not *Ended*, after its last date.
+- A course that ends with a term of the school calendar isn't *Ended*, or suggested for removal,
+  during the exams or in the 21 days after them, unless Canvas says it is over. After the exams
+  it is *Finishing* and says at least until when.
+- The status text of a *Finishing* course no longer says that exams or other events are still to
+  come. After its last date, a course that is *Finishing*, or that you keep as current, is called
+  that and not *Ended*.
+- A file without a week number that was posted in a reading week is listed with the week before it.
 - A Word or PowerPoint file whose contents are larger than it says is refused as damaged. Small
   ones were still read before.
 
