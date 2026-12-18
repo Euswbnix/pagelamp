@@ -1358,6 +1358,7 @@ mod tests {
         for (text, expected) in [
             ("Our first class is on September 8.", vec![first]),
             ("September 8: first class", vec![first]),
+            ("September 8 first class, October 20 test", vec![first]),
             (
                 "We meet for the first time on Tuesday, September 8.",
                 vec![first],

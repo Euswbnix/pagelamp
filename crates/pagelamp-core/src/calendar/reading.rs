@@ -331,7 +331,12 @@ pub(super) mod tests {
             .unwrap_or_else(|| panic!("no proposal: {text}"))
     }
 
-    fn claim(kind: ClaimKind, date: &str, end: Option<&str>, quote: &str) -> ExtractedClaim {
+    pub(in crate::calendar) fn claim(
+        kind: ClaimKind,
+        date: &str,
+        end: Option<&str>,
+        quote: &str,
+    ) -> ExtractedClaim {
         ExtractedClaim {
             kind,
             date: date.into(),
@@ -364,7 +369,11 @@ pub(super) mod tests {
     }
 
     /// What a reader's answer about one outline becomes.
-    fn read(text: &str, claims: Vec<ExtractedClaim>, weeks: Vec<ExtractedWeek>) -> Assembled {
+    pub(in crate::calendar) fn read(
+        text: &str,
+        claims: Vec<ExtractedClaim>,
+        weeks: Vec<ExtractedWeek>,
+    ) -> Assembled {
         let inputs = inputs(&[("outline", text)], FALL);
         inputs
             .propose(&answer(claims, weeks), &inputs.sources, None)
