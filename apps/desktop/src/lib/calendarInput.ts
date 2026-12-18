@@ -14,6 +14,7 @@ export function calendarToInput(calendar: CourseCalendar): CourseDatesInput {
   const [first, second] = calendar.segments;
   return {
     first_class: first?.first_class ?? null,
+    first_week_number: first?.first_week_number ?? null,
     last_class: first?.last_class ?? null,
     exams_end: calendar.exam_period?.end ?? null,
     breaks: calendar.breaks.map((b) => ({
@@ -28,6 +29,8 @@ export function calendarToInput(calendar: CourseCalendar): CourseDatesInput {
           first_class: second.first_class,
           last_class: second.last_class ?? null,
           restart_numbering: second.first_week_number <= 1,
+          // Its own number, which needn't be 1 or the one after the first part's last week.
+          first_week_number: second.first_week_number,
         }
       : null,
   };
@@ -50,10 +53,16 @@ export function calendarAsTerm(calendar: CourseCalendar): TermResolution {
     student_end: null,
     student_dates_confirmed: true,
     own_calendar: false,
+    copied_calendar: false,
   };
 }
 
-/** `input` with one date replaced by the student's choice (null: none of the dates). */
+/**
+ * `input` with one date replaced by the student's choice (null: none of the dates). Another first
+ * or last day of the first part, or another break in it, changes the weeks a second part
+ * continues from: its number goes then, and the facade counts it again (the dates form's rule).
+ * A part that starts again keeps its own.
+ */
 export function applyChoice(
   input: CourseDatesInput,
   { kind, segment, options }: { kind: DateKind; segment: number; options: AlternativeDate[] },
@@ -62,15 +71,20 @@ export function applyChoice(
   if (kind === "break_span") return withBreak(input, options, choice);
   if (!choice) return input;
   const second = input.second_segment;
+  /** The second part after the first one's day changed from `before` to the chosen one. */
+  const following = (before: string | null | undefined) =>
+    second && !second.restart_numbering && choice.date !== before
+      ? { ...second, first_week_number: null }
+      : second;
   switch (kind) {
     case "first_class":
       return segment === 1 && second
         ? { ...input, second_segment: { ...second, first_class: choice.date } }
-        : { ...input, first_class: choice.date };
+        : { ...input, first_class: choice.date, second_segment: following(input.first_class) };
     case "last_class":
       return segment === 1 && second
         ? { ...input, second_segment: { ...second, last_class: choice.date } }
-        : { ...input, last_class: choice.date };
+        : { ...input, last_class: choice.date, second_segment: following(input.last_class) };
     case "exam_period":
       return { ...input, exams_end: choice.end ?? choice.date };
     default:
@@ -78,7 +92,10 @@ export function applyChoice(
   }
 }
 
-/** The break one of `options` is, replaced by the chosen one; a break the calendar doesn't have yet is added. */
+/**
+ * The break one of `options` is, replaced by the chosen one; a break the calendar doesn't have yet
+ * is added.
+ */
 function withBreak(
   input: CourseDatesInput,
   options: AlternativeDate[],
@@ -88,7 +105,19 @@ function withBreak(
     options.some((o) => o.date === b.start && (o.end ?? o.date) === b.end);
   const asked = input.breaks.find(isOption);
   const others = input.breaks.filter((b) => !isOption(b));
-  if (!choice) return { ...input, breaks: others };
+  const second = input.second_segment;
+  /** With `breaks`: a second part after one that changed is counted again. */
+  const having = (breaks: CourseDatesInput["breaks"], changed: (string | undefined)[]) => ({
+    ...input,
+    breaks,
+    second_segment:
+      second &&
+      !second.restart_numbering &&
+      changed.some((day) => day && day < (second.first_class ?? ""))
+        ? { ...second, first_week_number: null }
+        : second,
+  });
+  if (!choice) return having(others, [asked?.start]);
   const chosen = {
     kind: asked?.kind ?? ("other" as const),
     numbered: asked?.numbered ?? false,
@@ -97,5 +126,6 @@ function withBreak(
     label: choice.label || (asked?.label ?? null),
   };
   const breaks = [...others, chosen].sort((a, b) => a.start.localeCompare(b.start));
-  return { ...input, breaks };
+  const same = asked && asked.start === chosen.start && asked.end === chosen.end;
+  return having(breaks, same ? [] : [asked?.start, chosen.start]);
 }

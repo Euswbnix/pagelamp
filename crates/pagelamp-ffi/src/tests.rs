@@ -297,6 +297,7 @@ const MIRRORED: &[&str] = &[
     "ApplySkipReason",
     "SkippedCourse",
     "ReplacedDates",
+    "GivenDates",
     "ApplyDatesReport",
     // Course calendar proposals (v0.3 F3)
     "CourseCalendar",

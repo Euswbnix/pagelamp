@@ -47,7 +47,8 @@ pub use course::removal::{
     RemovalReport, RemoveOptions, RemovedCourse, RestoreFailure, RestoreOutcome, TombstoneState,
 };
 pub use course::session::{
-    ApplyDatesReport, ApplySkipReason, ReplacedDates, SessionCourse, SessionCourses, SkippedCourse,
+    ApplyDatesReport, ApplySkipReason, GivenDates, ReplacedDates, SessionCourse, SessionCourses,
+    SkippedCourse,
 };
 pub use course::{
     CourseLifecycleEntry, KEEP_CURRENT_DAYS, LifecycleSummary, NOT_NOW_DAYS, keep_forever,

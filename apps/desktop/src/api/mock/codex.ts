@@ -19,6 +19,7 @@ import type {
 import type { PageLampApi } from "../client";
 import { ApiError } from "../errors";
 import type { MockActivity } from "./activity";
+import { SUGGESTED } from "./ai-fixtures";
 import type { MockScenario } from "./fixtures";
 
 type CodexApi = Pick<
@@ -52,7 +53,7 @@ export const MOCK_CODEX_MODELS: ModelInfo[] = [
     price_known: false,
     context_window: 400_000,
     reasoning_always_on: false,
-    suggested_for: ["study_plan", "weekly_note", "course_calendar"],
+    suggested_for: SUGGESTED,
   },
   {
     id: "gpt-6-sol",
@@ -61,7 +62,7 @@ export const MOCK_CODEX_MODELS: ModelInfo[] = [
     price_known: false,
     context_window: 400_000,
     reasoning_always_on: false,
-    suggested_for: ["weekly_explanation"],
+    suggested_for: [],
   },
 ];
 

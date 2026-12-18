@@ -1140,6 +1140,7 @@ fn calendar_in_force(
         return Ok((None, CalendarStatus::Accepted));
     }
     let stale = store.calendar_staleness(&row)?.stale;
+    let copied = row.is_copy();
     let ai_label = row.provenance.as_ref().map(|p| AiLabel {
         backend_label: p.backend_label.clone(),
         model: p.model.clone(),
@@ -1158,6 +1159,7 @@ fn calendar_in_force(
             ai_label,
             disagrees_with_notes: row.checks.disagrees_with_notes,
             stale,
+            copied,
         }),
         status,
     ))

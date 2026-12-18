@@ -16,21 +16,32 @@ import { Label } from "@/components/ui/label";
  * says that ticking it replaces them. A hidden course is offered like the others (its dates say
  * nothing about it), and says that it is hidden. Every line can be ticked or unticked, except a
  * course with a calendar of its own: its calendar counts its weeks whatever its term dates say,
- * so a copy leaves it alone (the facade skips it), and its line says so, unticked.
+ * so a copy leaves it alone (the facade skips it), and its line says so, unticked. A calendar
+ * copied from another course isn't its own (the facade's `own_calendar` is false for it): it is
+ * offered like any dates, and replaced when ticked.
+ *
+ * Both dates forms use it. From a course with a calendar in force a copy gives that calendar,
+ * whole: form v2 edits the calendar and offers the list; v1 can't, and names the command.
  */
 export interface SameSessionChoice {
   courses: SessionCourse[];
   /**
-   * This course counts its weeks from a calendar of its own (its timeline says so): what the
-   * facade would copy from it is that calendar's days of classes, not the dates in this form,
-   * so the form offers no list.
+   * Form v1 on a course that counts its weeks from a calendar in force (its timeline says so):
+   * what the facade would copy is that calendar, not the dates in the form, so the form offers
+   * no list. Always false in form v2, whose dates are that calendar.
    */
   ownCalendar: boolean;
   /**
-   * That calendar can't be copied (the facade's `copy_refused`: two dates can't carry it), so
-   * no command is offered for it either.
+   * That calendar can't be copied (the facade's `copy_refused`: it has no first day of
+   * classes), so v1 offers no command for it either, and v2 gives nothing until a first day is
+   * saved.
    */
   copyRefused: boolean;
+  /**
+   * PageLamp isn't sure about that calendar (the facade's `copy_in_doubt`), and a copy of it is
+   * an estimate too: said before copying, with the list in v2 and the command in v1.
+   */
+  copyInDoubt: boolean;
   /** The listing couldn't be had: the form says so instead of listing nothing. */
   failed: boolean;
   chosen: ReadonlySet<string>;
@@ -79,6 +90,7 @@ export function useSameSession(
     courses,
     ownCalendar,
     copyRefused: listing.data?.copy_refused ?? false,
+    copyInDoubt: listing.data?.copy_in_doubt ?? false,
     failed: listing.isError,
     chosen,
     ticked:
@@ -110,9 +122,15 @@ export function useSameSession(
 export function SameSessionCourses({
   choice,
   disabled = false,
+  hint = "hint",
+  inDoubt = false,
 }: {
   choice: SameSessionChoice;
   disabled?: boolean;
+  /** What goes along: form v2 says it (a whole calendar, or only two dates). */
+  hint?: "hint" | "hintCalendar" | "hintDates";
+  /** What would be copied now is a calendar PageLamp isn't sure about. */
+  inDoubt?: boolean;
 }) {
   const { t } = useTranslation("calendar");
   if (choice.failed) {
@@ -129,12 +147,15 @@ export function SameSessionCourses({
       );
     }
     return (
-      <p className="text-sm text-muted-foreground">
-        <SentenceWithCode
-          text={t("sameSession.sourceCalendar", { command: CODE })}
-          code="pagelamp course copy-dates"
-        />
-      </p>
+      <div className="space-y-1 text-sm text-muted-foreground">
+        <p>
+          <SentenceWithCode
+            text={t("sameSession.sourceCalendar", { command: CODE })}
+            code="pagelamp course copy-dates"
+          />
+        </p>
+        {choice.copyInDoubt ? <p>{t("sameSession.inDoubt")}</p> : null}
+      </div>
     );
   }
   // Every one with a calendar of its own: nothing can be ticked, and the form says why.
@@ -143,8 +164,11 @@ export function SameSessionCourses({
     <fieldset disabled={disabled} className="space-y-1">
       <legend className="text-sm font-medium">{t("sameSession.legend")}</legend>
       <p className="text-sm text-muted-foreground">
-        {noneTickable ? t("sameSession.allOwnCalendar") : t("sameSession.hint")}
+        {noneTickable ? t("sameSession.allOwnCalendar") : t(`sameSession.${hint}`)}
       </p>
+      {inDoubt && !noneTickable ? (
+        <p className="text-sm text-muted-foreground">{t("sameSession.inDoubt")}</p>
+      ) : null}
       <ul className="divide-y">
         {choice.courses.map((course) => (
           <CourseRow
@@ -209,14 +233,19 @@ function CourseRow({
 /**
  * After this course's dates are saved: gives them to the courses ticked, and says so in one
  * toast, with Undo: that puts every course back exactly as it was (no dates, or the ones that
- * were replaced, unconfirmed ones from version 0.1 included). `saved`: something was saved
+ * were replaced, unconfirmed ones from version 0.1 included), except one whose dates changed
+ * since the copy, which a second toast names. `saved`: something was saved
  * here, which the toast says when no other course got the dates. `afterUndo`: the courses Undo
  * put back, once they are read again. A course the dates couldn't be used in is named with the
  * reason, one sentence per reason.
  * Resolves to the courses that got them, or null when the apply failed (this course's dates
- * are saved all the same).
+ * are saved all the same; `failed` is told why). `changedInApp`: form v2 is the one shown, so a
+ * course's own calendar is changed in the app, with that form, not with the CLI.
  */
-export function useApplyToSession(courseId: string) {
+export function useApplyToSession(
+  courseId: string,
+  { changedInApp = false }: { changedInApp?: boolean } = {},
+) {
   const { t } = useTranslation("calendar");
   const api = useApi();
   const client = useQueryClient();
@@ -224,12 +253,13 @@ export function useApplyToSession(courseId: string) {
 
   /**
    * Why `courses` didn't get the dates. A course with a calendar of its own is told where that
-   * calendar is changed: with the CLI, the one place there is while this form (v1) is the one
-   * shown (the dates form v2 changes it in the app, and gets this list after B6).
+   * calendar is changed: in its dates form (v2), or with the CLI, the one place there is while
+   * form v1 is the one shown.
    */
   function skippedLine(reason: ApplySkipReason, courses: string[]): ReactNode {
     const values = { count: courses.length, courses: courses.join(", ") };
     if (reason !== "own_calendar") return t(`sameSession.skipped.${reason}`, values);
+    if (changedInApp) return t("sameSession.ownCalendarThere", values);
     // The command in code style: the sentence stays text, so nothing in a course's name or
     // code is ever read as markup.
     return (
@@ -240,21 +270,38 @@ export function useApplyToSession(courseId: string) {
     );
   }
 
-  async function undo(replaced: ReplacedDates[], afterUndo: (courseIds: string[]) => void) {
+  async function undo(
+    replaced: ReplacedDates[],
+    names: ReadonlyMap<string, string>,
+    afterUndo: (courseIds: string[]) => void,
+  ) {
+    let restored: string[] = [];
     try {
-      await api.restoreCourseDates(replaced);
-      toast.success(t("sameSession.undone", { count: replaced.length }));
+      restored = await api.restoreCourseDates(replaced);
+      if (restored.length > 0) {
+        toast.success(t("sameSession.undone", { count: restored.length }));
+      }
+      // Their dates changed since the copy (or they are gone): the facade left them alone.
+      const left = replaced.filter((r) => !restored.includes(r.course_id));
+      if (left.length > 0) {
+        const courses = left.map((r) => names.get(r.course_id) ?? r.course_id).join(", ");
+        toast.warning(t("sameSession.undoLeft", { count: left.length, courses }));
+      }
     } catch {
       toast.error(t("sameSession.undoFailed"));
     } finally {
       await client.invalidateQueries({ queryKey: queryKeys.all });
-      afterUndo(replaced.map((r) => r.course_id));
+      afterUndo(restored);
     }
   }
 
   return async (
     targets: SessionCourse[],
-    options: { saved: boolean; afterUndo: (courseIds: string[]) => void },
+    options: {
+      saved: boolean;
+      afterUndo: (courseIds: string[]) => void;
+      failed?: (error: unknown) => void;
+    },
   ) => {
     // The listing read again with the save failed: the form says the dates stay in this course,
     // so they do (what was listed before may be out of date).
@@ -265,20 +312,21 @@ export function useApplyToSession(courseId: string) {
     let report: Awaited<ReturnType<typeof apply.mutateAsync>>;
     try {
       report = await apply.mutateAsync({ from: courseId, to: targets.map((c) => c.course_id) });
-    } catch {
+    } catch (error) {
+      options.failed?.(error);
       return null;
     }
     const applied = targets.filter((c) => report.applied.includes(c.course_id));
+    const names = new Map(targets.map((c) => [c.course_id, c.code ?? c.name]));
     if (applied.length > 0) {
       toast.success(t("sameSession.saved", { count: applied.length }), {
         action: {
           label: t("sameSession.undo"),
-          onClick: () => void undo(report.replaced, options.afterUndo),
+          onClick: () => void undo(report.replaced, names, options.afterUndo),
         },
       });
     } else if (options.saved) toast.success(t("form.saved"));
     // The courses skipped, by reason, in the order the facade gave them.
-    const names = new Map(targets.map((c) => [c.course_id, c.code ?? c.name]));
     const skipped = new Map<ApplySkipReason, string[]>();
     for (const { course_id, reason } of report.skipped) {
       const name = names.get(course_id);

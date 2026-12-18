@@ -486,6 +486,7 @@ async fn the_scan_proposes_and_the_student_decides() {
             "DEMO101",
             Some(pagelamp_app::CourseDatesInput {
                 first_class: Some(day(-13)),
+                first_week_number: None,
                 last_class: Some(day(70)),
                 exams_end: None,
                 breaks: vec![],
@@ -505,6 +506,7 @@ async fn the_scan_proposes_and_the_student_decides() {
             "DEMO101",
             Some(pagelamp_app::CourseDatesInput {
                 first_class: Some(day(10)),
+                first_week_number: None,
                 last_class: Some(day(0)),
                 exams_end: None,
                 breaks: vec![],
@@ -1701,6 +1703,7 @@ fn what_a_proposal_changes_follows_the_calendar_in_force() {
         "DEMO101",
         Some(pagelamp_app::CourseDatesInput {
             first_class: Some(day(-6)),
+            first_week_number: None,
             last_class: Some(day(70)),
             exams_end: None,
             breaks: vec![],
@@ -1834,6 +1837,7 @@ fn saving_or_accepting_a_calendar_ends_the_copied_mark() {
     };
     let form = pagelamp_app::CourseDatesInput {
         first_class: Some(day(-13)),
+        first_week_number: None,
         last_class: Some(day(70)),
         exams_end: None,
         breaks: vec![],

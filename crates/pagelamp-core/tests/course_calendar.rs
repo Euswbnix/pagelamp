@@ -1204,6 +1204,7 @@ fn user_calendar(draft: &DatesDraft) -> CalendarInForce {
         ai_label: None,
         disagrees_with_notes: false,
         stale: false,
+        copied: false,
     }
 }
 
@@ -1218,6 +1219,7 @@ fn a_week_zero_calendar_agrees_with_materials_that_number_week_one() {
     );
     let mut calendar = user_calendar(&DatesDraft {
         first_class: date("2026-09-08"),
+        first_week_number: 1,
         last_class: Some(date("2026-12-08")),
         exams_end: None,
         breaks: vec![],
@@ -1249,6 +1251,7 @@ fn a_week_zero_calendar_agrees_with_materials_that_number_week_one() {
 fn fall_draft(numbered: bool) -> DatesDraft {
     DatesDraft {
         first_class: date("2026-09-08"),
+        first_week_number: 1,
         last_class: Some(date("2026-12-08")),
         exams_end: Some(date("2026-12-22")),
         breaks: vec![a_break(
@@ -1376,6 +1379,7 @@ fn full_year_course() {
     // The gap between the halves is the winter break; it needs no break row.
     let draft = |restart: bool| DatesDraft {
         first_class: date("2026-09-08"),
+        first_week_number: 1,
         last_class: Some(date("2026-12-08")),
         exams_end: None,
         breaks: Vec::new(),
@@ -1383,6 +1387,7 @@ fn full_year_course() {
             first_class: date("2027-01-11"),
             last_class: Some(date("2027-04-09")),
             restart_numbering: restart,
+            first_week_number: None,
         }),
     };
     let mut case = Case::new(
@@ -1408,10 +1413,76 @@ fn full_year_course() {
     assert_eq!(case.lifecycle("2027-02-24").state, LifecycleState::Current);
 }
 
+/// The student's own calendar can start at "Week 0": week 1 is the week after its first class,
+/// and a second half goes on from the number the first half reached. A number no course can
+/// have is refused, with the other problems.
+#[test]
+fn the_dates_form_numbers_weeks_from_its_first_week() {
+    let draft = |first_week_number| DatesDraft {
+        first_class: date("2026-09-08"),
+        first_week_number,
+        last_class: Some(date("2026-12-08")),
+        exams_end: None,
+        breaks: Vec::new(),
+        second_segment: Some(SecondSegment {
+            first_class: date("2027-01-11"),
+            last_class: Some(date("2027-04-09")),
+            restart_numbering: false,
+            first_week_number: None,
+        }),
+    };
+    let numbers = |first_week_number| -> Vec<u32> {
+        calendar_from_dates(&draft(first_week_number))
+            .unwrap()
+            .segments
+            .iter()
+            .map(|s| s.first_week_number)
+            .collect()
+    };
+    assert_eq!(numbers(1), [1, 15]);
+    assert_eq!(numbers(0), [0, 14]);
+    assert_eq!(numbers(36), [36, 50]);
+
+    // A second half's own number counts, whichever way the numbering goes: a schedule that
+    // restarts at "Week 0", or whose January says another week than the next one.
+    let second = |first, number, restart| {
+        let mut draft = draft(first);
+        let second = draft.second_segment.as_mut().unwrap();
+        second.restart_numbering = restart;
+        second.first_week_number = Some(number);
+        calendar_from_dates(&draft).map(|c| c.segments[1].first_week_number)
+    };
+    for restart in [true, false] {
+        for number in [0, 1, 13, 15] {
+            assert_eq!(second(1, number, restart), Ok(number));
+        }
+        // The number a first half leaves is always taken back, and one no course can have isn't.
+        assert_eq!(second(36, 50, restart), Ok(50));
+        let refused = second(1, 38, restart).unwrap_err();
+        assert_eq!(refused, [DatesProblem::FirstWeekTooHigh]);
+    }
+    let mut wrong = draft(37);
+    wrong.last_class = Some(date("2026-09-01"));
+    let problems = calendar_from_dates(&wrong).unwrap_err();
+    assert!(problems.contains(&DatesProblem::FirstWeekTooHigh));
+    assert!(problems.contains(&DatesProblem::LastClassBeforeFirst));
+
+    let mut case = Case::new(
+        course(UOFT, "DEM332H5 F LEC0101 20269", "Demo"),
+        canvas_term("Fall 2026", "2026-09-01", "2027-01-31"),
+    );
+    case.calendar = Some(user_calendar(&draft(0)));
+    let t = case.timeline("2026-09-16");
+    assert_eq!(t.current_week, Some(1));
+    assert_eq!(t.term.week_one_monday, Some(date("2026-09-14")));
+    assert_eq!(case.timeline("2026-09-09").current_week, Some(0));
+}
+
 #[test]
 fn dates_form_problems_are_reported_together() {
     let draft = DatesDraft {
         first_class: date("2026-09-08"),
+        first_week_number: 1,
         last_class: Some(date("2026-09-01")),
         exams_end: Some(date("2026-08-30")),
         breaks: vec![
@@ -1435,6 +1506,7 @@ fn dates_form_problems_are_reported_together() {
 
     let overlapping = DatesDraft {
         first_class: date("2026-09-08"),
+        first_week_number: 1,
         last_class: None,
         exams_end: Some(date("2026-12-22")),
         breaks: Vec::new(),
@@ -1442,6 +1514,7 @@ fn dates_form_problems_are_reported_together() {
             first_class: date("2026-09-01"),
             last_class: Some(date("2026-08-01")),
             restart_numbering: true,
+            first_week_number: None,
         }),
     };
     let problems = calendar_from_dates(&overlapping).unwrap_err();

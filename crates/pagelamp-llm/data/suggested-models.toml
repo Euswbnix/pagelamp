@@ -1,0 +1,118 @@
+# The models this release suggests for each feature (design decision D22: suggestions per release,
+# in a data file, always editable). Only a mark in the model list ("suggested"): the live list
+# decides what can be picked, and the student does. Codex has its own list (codex-pin.toml).
+#
+# Review it at every release, after refreshing prices.json. Choices of 2026-12-18, from the
+# vendors' model, price and deprecation pages; how well each one answers is a judgement, not
+# measured yet.
+#
+# No model is suggested for weekly explanations, here or at a provider: they read the course's
+# materials and do better with a stronger model (the screen says so), and which one is strong
+# enough for its price isn't measured yet. A test keeps it so until then.
+#
+# API keys: one small model per provider for every other feature (design §3.5: "per-feature
+# routing to small models is essential"), current, priced, taking a JSON schema, with no shutdown
+# date announced. Tests check that each provider with prices has exactly one for each of them and
+# that a realistic month with it stays inside the default budget.
+
+[[suggestion]]
+# As for the ChatGPT plan (codex-pin.toml).
+preset = "openai"
+model = "gpt-6-luna"
+features = ["study_plan", "weekly_note", "course_calendar"]
+
+[[suggestion]]
+# The current small Claude model, at a tenth of the price of claude-haiku-4-5 (half of it for
+# prompts over 100,000 tokens).
+preset = "anthropic"
+model = "claude-haiku-5-5"
+features = ["study_plan", "weekly_note", "course_calendar"]
+
+[[suggestion]]
+# The replacement the vendor names for gemini-2.5-flash and gemini-3.1-flash-lite.
+preset = "gemini"
+model = "gemini-3.5-flash-lite"
+features = ["study_plan", "weekly_note", "course_calendar"]
+
+[[suggestion]]
+preset = "openrouter"
+model = "openai/gpt-6-luna"
+features = ["study_plan", "weekly_note", "course_calendar"]
+
+# On this computer: the models of design §2.6, by memory. The list shows only models the student
+# already has, so every one of them is marked: 8 GB, Gemma 4 E4B or Qwen3.5 4B; 16 GB, Qwen3.5 9B
+# or Gemma 4 12B; more than 16 GB on Apple silicon, gpt-oss-20b. Ids as each app's own library
+# names them.
+#
+# Ollama lists a model pulled without a tag as `<name>:latest`, which is one of its tags under
+# another name. On 2026-12-18 (the manifests in its registry): gemma4:latest = gemma4:e4b,
+# qwen3.5:latest = qwen3.5:9b, gpt-oss:latest = gpt-oss:20b. Check them again at every release:
+# the tag can move to another model.
+
+[[suggestion]]
+preset = "ollama"
+model = "gemma4:e4b"
+features = ["study_plan", "weekly_note", "course_calendar"]
+
+[[suggestion]]
+# gemma4:e4b.
+preset = "ollama"
+model = "gemma4:latest"
+features = ["study_plan", "weekly_note", "course_calendar"]
+
+[[suggestion]]
+preset = "ollama"
+model = "qwen3.5:4b"
+features = ["study_plan", "weekly_note", "course_calendar"]
+
+[[suggestion]]
+preset = "ollama"
+model = "qwen3.5:9b"
+features = ["study_plan", "weekly_note", "course_calendar"]
+
+[[suggestion]]
+# qwen3.5:9b.
+preset = "ollama"
+model = "qwen3.5:latest"
+features = ["study_plan", "weekly_note", "course_calendar"]
+
+[[suggestion]]
+preset = "ollama"
+model = "gemma4:12b"
+features = ["study_plan", "weekly_note", "course_calendar"]
+
+[[suggestion]]
+preset = "ollama"
+model = "gpt-oss:20b"
+features = ["study_plan", "weekly_note", "course_calendar"]
+
+[[suggestion]]
+# gpt-oss:20b.
+preset = "ollama"
+model = "gpt-oss:latest"
+features = ["study_plan", "weekly_note", "course_calendar"]
+
+[[suggestion]]
+preset = "lm_studio"
+model = "google/gemma-4-e4b"
+features = ["study_plan", "weekly_note", "course_calendar"]
+
+[[suggestion]]
+preset = "lm_studio"
+model = "qwen/qwen3.5-4b"
+features = ["study_plan", "weekly_note", "course_calendar"]
+
+[[suggestion]]
+preset = "lm_studio"
+model = "qwen/qwen3.5-9b"
+features = ["study_plan", "weekly_note", "course_calendar"]
+
+[[suggestion]]
+preset = "lm_studio"
+model = "google/gemma-4-12b"
+features = ["study_plan", "weekly_note", "course_calendar"]
+
+[[suggestion]]
+preset = "lm_studio"
+model = "openai/gpt-oss-20b"
+features = ["study_plan", "weekly_note", "course_calendar"]

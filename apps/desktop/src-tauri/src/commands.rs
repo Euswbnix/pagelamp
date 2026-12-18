@@ -369,12 +369,13 @@ pub async fn apply_course_dates_to(
         .await
 }
 
-/// Undo for `apply_course_dates_to`: puts each course back exactly as it was.
+/// Undo for `apply_course_dates_to`: puts each course back exactly as it was, unless its dates
+/// changed since. Returns the courses put back.
 #[tauri::command]
 pub async fn restore_course_dates(
     backend: State<'_, Backend>,
     replaced: Vec<ReplacedDates>,
-) -> CmdResult<()> {
+) -> CmdResult<Vec<String>> {
     backend
         .blocking(move |app| app.restore_course_dates(replaced))
         .await
