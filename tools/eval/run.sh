@@ -36,9 +36,9 @@ export PAGELAMP_HOME="${TMPDIR:-/tmp}/pagelamp-eval-no-home"
 if [[ "$needs_key" == true ]]; then
   key="$(/usr/bin/security find-generic-password -s "pagelamp-eval-$preset" -a pagelamp-eval -w)"
   # Something else stored by mistake (a password, say) must never be sent to the provider.
-  if [[ "$preset" == "anthropic" && "$key" != sk-ant-api* ]]; then
+  if [[ "$preset" == "anthropic" && ! "$key" =~ ^sk-ant-[A-Za-z0-9_-]{40,}$ ]]; then
     echo "The keychain entry pagelamp-eval-anthropic isn't an Anthropic API key (they start with" \
-      "sk-ant-api). Nothing was sent. Store the key again (README, \"Run it\")." >&2
+      "sk-ant- and are long). Nothing was sent. Store the key again (README, \"Run it\")." >&2
     exit 1
   fi
   PAGELAMP_EVAL_KEY="$key" exec "$eval_binary" "$@"

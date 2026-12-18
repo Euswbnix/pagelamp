@@ -43,6 +43,8 @@ mistakes and `--mock broken` gives answers nobody can use. The costs in a rehear
 
 1. Make an API key for this alone, with a spending limit at the provider. The limit is the real
    safety net; the tool's own ceiling is the second one.
+   With Anthropic, scope the key to one workspace: PageLamp doesn't send a workspace id, which a
+   key for the whole organization needs.
 2. Put the key in the macOS keychain. The command asks for it, so it doesn't end up in your shell's
    history:
 
