@@ -8,11 +8,13 @@
 pub mod assemble;
 pub mod candidates;
 pub mod extraction;
+mod numbering;
 pub mod proposal;
 pub mod reading;
 pub mod scan;
 pub mod text;
 pub mod validate;
+mod wording;
 
 use chrono::{Datelike, NaiveDate, Weekday};
 use schemars::JsonSchema;

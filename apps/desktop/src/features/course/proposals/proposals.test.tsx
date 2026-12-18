@@ -99,6 +99,41 @@ describe("calendar proposal cards", () => {
     expect(await screen.findByText("Dates accepted")).toBeInTheDocument();
   });
 
+  it("asks about a break, and shows a week that doesn't fit without asking", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
+    const real = api.courseCalendar.bind(api);
+    vi.spyOn(api, "courseCalendar").mockImplementation(async (id) => {
+      const view = await real(id);
+      const at = { code: "inconsistent" as const, segment: 0 };
+      const proposals = view.proposals.map((p) => {
+        const reading = p.dates.find((d) => d.kind === "break_span");
+        if (!reading) return p;
+        const week = { date: "2026-11-04", end: null, label: "", evidence: reading.evidence };
+        return {
+          ...p,
+          passing: false,
+          conflicts: [
+            { ...at, kind: "break_span" as const, options: [{ ...reading }] },
+            { ...at, kind: "week_start" as const, options: [week] },
+          ],
+        };
+      });
+      return { ...view, proposals };
+    });
+    const { user, section } = await openProposals(UNLABELLED, api);
+    const accept = vi.spyOn(api, "acceptCalendarProposal");
+    const c = within(within(section).getByRole("article"));
+    // The week is a notice with its date and words; only the break is a question.
+    expect(c.getByText(/^Week dates: These dates don't fit together\./)).toHaveTextContent(
+      /2026.*from/,
+    );
+    expect(c.getAllByRole("radiogroup")).toHaveLength(1);
+    const question = c.getByRole("radiogroup", { name: /^Break: These dates don't fit together/ });
+    await user.click(within(question).getByRole("radio", { name: "No break then" }));
+    await user.click(c.getByRole("button", { name: "Accept with my choices" }));
+    expect(accept.mock.calls[0]?.[1]?.breaks).toEqual([]);
+  });
+
   it("edits a proposal before accepting it", async () => {
     const { user, api, section } = await openProposals(UNLABELLED);
     const accept = vi.spyOn(api, "acceptCalendarProposal");

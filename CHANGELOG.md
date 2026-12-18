@@ -61,18 +61,27 @@ On the main branch for the next pre-release; in no release yet.
   waiting for their purge or for their files to go to the Trash (counts only, never names).
 
 ### Fixed
-- Dates read from a syllabus (by the scan without AI, an AI model or your AI app): PageLamp no
-  longer loses dates that were read correctly. It now knows French dates, ranges that name the month
-  once at the end ("the 26th to the 30th of October"), dates broken at the end of a line, weeks in
-  Markdown tables and tables with two lectures a week, uses a break that only the schedule table
-  names, and finds outlines whose file names have underscores.
-- Week numbers worked out from a syllabus skip a reading week the schedule doesn't number, also in
-  the second half of a full-year course. A week whose date can't be worked out for certain has none.
+- Dates read from a syllabus by an AI model or your AI app: PageLamp no longer loses dates that
+  were read correctly. It now knows French dates, ranges that name the month once at the end ("the
+  26th to the 30th of October"), dates broken at the end of a line, weeks in Markdown tables, in
+  tables whose week column isn't the first one and in tables with two lectures a week, and uses a
+  break that only the schedule table names. The scan without AI gains from part of this (English
+  text with such dates, tables from web pages with empty cells, sentences wrapped over several
+  lines); it still doesn't read French outlines or Markdown tables with bars.
+- Outlines whose file names have underscores are found.
+- A wrong week number is no longer proposed as sure. PageLamp checks every dated row of a schedule
+  against the weeks it proposes, and asks you when the materials leave open whether a reading week
+  has a number, when a break is or where a second half starts. A date beside "due", "quiz" or
+  "exam" is never taken for the start of a week, a break or the first or last class. Week numbers
+  worked out skip a reading week the schedule doesn't number, also in the second half of a
+  full-year course, and a week whose date can't be worked out for certain has none.
 - Proposed dates that contradict each other (two materials with different dates, classes in the
-  schedule before the first or after the last one, or another first or last day of classes stated in
-  the same materials) always ask you to choose; they are never accepted together with other courses'.
-- The dates in a folder's `course.toml` are used to tell whether a date is far from the course's
-  term, so a past course's syllabus can be read too.
+  schedule before the first or after the last one or in a break, or another first or last day of
+  classes or break stated in the same materials) always ask you to choose; they are never accepted
+  together with other courses'. Choosing the dates of a break, or that there is none, now changes
+  the calendar you accept.
+- When a folder's `course.toml` has both `term_start` and `term_end`, they are used to tell whether
+  a date is far from the course's term, so a past course's syllabus can be read too.
 
 ### Upgrading from 0.3.0-alpha.1
 - The first start of this version upgrades the database to format 4. It saves a copy as

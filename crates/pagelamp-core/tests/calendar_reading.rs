@@ -58,6 +58,10 @@ Last day of classes: Tuesday, December 8, 2026.\n\
 Final exam period: December 10-21, 2026.\n\
 Office hours are posted on the course page. Late work loses 10% per day.";
 
+/// Its second row shows that the reading week takes no number.
+const OUTLINE_TEXT: &str =
+    "Week 1 (Sept 8) Basics of demo studies\nWeek 8 (Nov 3) Studies of demos";
+
 fn add_material(store: &Store, id: &str, kind: MaterialKind, title: &str, text: &str, hash: &str) {
     store
         .upsert_material(&MaterialUpsert {
@@ -129,7 +133,7 @@ fn demo_store() -> (Store, Course) {
         OUTLINE,
         MaterialKind::File,
         "Course outline.pdf",
-        "Week 1 (Sept 8) Basics of demo studies",
+        OUTLINE_TEXT,
         "h2",
     );
     let course = store.get_course(COURSE).unwrap().unwrap();
@@ -820,7 +824,7 @@ fn removing_a_source_of_dated_parts_brings_no_other_in() {
     ];
     assert_eq!(sent(&context), expected);
     // Nor does the removed one take the room of the next.
-    let candidates = SYLLABUS_TEXT.len() + "Week 1 (Sept 8) Basics of demo studies".len();
+    let candidates = SYLLABUS_TEXT.len() + OUTLINE_TEXT.len();
     let one_more = ContextBudget {
         max_chars: candidates + "Quiz week 1: October 1, 2026".len(),
     };
@@ -939,7 +943,7 @@ fn the_candidates_come_before_the_dated_parts_in_the_budget() {
         "2026-09-08",
         &dated,
     );
-    let outline = "Week 1 (Sept 8) Basics of demo studies".len();
+    let outline = OUTLINE_TEXT.len();
     let syllabus = SYLLABUS_TEXT.len();
     assert!(dated[0].len() < outline);
     let with = |max_chars: usize| {
@@ -1125,6 +1129,13 @@ fn a_reading_that_passes_over_the_stated_first_class_is_not_passing() {
                     "2026-12-08",
                     None,
                     "Last day of classes: Tuesday, December 8, 2026.",
+                    "c1",
+                ),
+                claim(
+                    ClaimKind::Break,
+                    "2026-10-26",
+                    Some("2026-10-30"),
+                    "Reading week: October 26-30, 2026 (no classes).",
                     "c1",
                 ),
             ],

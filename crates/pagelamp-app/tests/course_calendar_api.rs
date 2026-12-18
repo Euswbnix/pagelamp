@@ -20,6 +20,7 @@ use pagelamp_core::ai::{
     AiFeature, BlockReason, Effort, MaterialSharing, ModelErrorKind, ProviderRow, UsageRecord,
 };
 use pagelamp_core::calendar::candidates::{CandidateLeftOut, CandidateReason};
+use pagelamp_core::calendar::proposal::CalendarProposal;
 use pagelamp_core::model::*;
 use pagelamp_core::secrets::{MemorySecrets, SecretBackend};
 use pagelamp_core::store::{GenerationStatus, Store};
@@ -608,6 +609,67 @@ async fn a_model_reads_the_syllabus_into_a_proposal_the_student_accepts() {
     let timeline = app.course_timeline("DEMO101").unwrap();
     assert_eq!(timeline.term.anchor_origin, Some(CalendarOrigin::Ai));
     assert!(timeline.term.week_one_monday.is_some());
+}
+
+/// What the materials state in plain words is looked up beside the model's answer: in the
+/// outlines that are read, never in one the student removed, nor in another material whose
+/// dated part went along.
+#[tokio::test]
+async fn a_removed_outline_is_not_searched_for_dates_either() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let other_dates = format!(
+        "Classes begin {}. The last day of classes is {}.",
+        spoken(day(-12)),
+        spoken(day(71))
+    );
+    let store = Store::open(&app.db_path()).unwrap();
+    for (id, title) in [
+        ("file/old", "Old course outline.pdf"),
+        ("file/notes", "Notes for tutorials"),
+    ] {
+        add_material(&store, "101", id, MaterialKind::File, title, &other_dates);
+    }
+    drop(store);
+    let notes = format!("{SOURCE}/file/notes");
+    let server = with_local_model(&app).await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(answer(&good_extraction()))
+        .mount(&server)
+        .await;
+    let read = async |id: &str| {
+        let options = ReadCalendarOptions::default();
+        app.read_course_calendar("DEMO101", id, options, |_| {})
+            .await
+            .unwrap()
+    };
+    let sources = |proposal: &CalendarProposal| -> Vec<String> {
+        let conflicts = proposal.conflicts.iter().flat_map(|c| &c.options);
+        conflicts
+            .flat_map(|option| &option.evidence)
+            .map(|evidence| evidence.title.clone())
+            .collect()
+    };
+
+    // Read too: its dates, which the model passed over, are shown beside the others.
+    app.set_calendar_sources("DEMO101", vec![], vec![notes.clone()])
+        .unwrap();
+    let proposal = read("gen-1").await;
+    assert!(!proposal.passing);
+    assert!(sources(&proposal).contains(&"Old course outline.pdf".to_string()));
+
+    let old = format!("{SOURCE}/file/old");
+    app.set_calendar_sources("DEMO101", vec![], vec![old])
+        .unwrap();
+    let proposal = read("gen-2").await;
+    assert!(proposal.passing, "{:?}", proposal.conflicts);
+
+    // The notes' dated part goes to the model, and the notes are still no outline.
+    app.set_calendar_sources("DEMO101", vec![notes], vec![])
+        .unwrap();
+    let proposal = read("gen-3").await;
+    assert_eq!(sources(&proposal), Vec::<String>::new());
 }
 
 /// The notes' "class events (which can include some deadlines)": the events a calendar feed says

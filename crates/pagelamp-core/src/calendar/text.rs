@@ -176,6 +176,70 @@ pub fn quote_position(parts: &[TextPart], quote: &str) -> Option<usize> {
     })
 }
 
+/// A quote as the material writes it (its own line breaks, tabs and bars, which a reader's copy
+/// may lack), and the text around it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OriginalWords {
+    pub before: String,
+    pub text: String,
+    pub after: String,
+}
+
+/// The words of `quote` in `parts`, with the marks around them that fill up their lines (the
+/// bar or the dash a table row starts with).
+pub fn original_words(parts: &[TextPart], quote: &str) -> Option<OriginalWords> {
+    let letters = |text: &str| {
+        match_form(text)
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .count()
+    };
+    let (skipped, wanted) = (quote_position(parts, quote)?, letters(quote));
+    let text: String = parts
+        .iter()
+        .map(|part| part.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (mut seen, mut start, mut end) = (0, None, None);
+    for (at, c) in text.char_indices() {
+        let mut one = [0; 4];
+        let counts = letters(c.encode_utf8(&mut one));
+        if counts == 0 {
+            continue;
+        }
+        if seen >= skipped && start.is_none() {
+            start = Some(at);
+        }
+        seen += counts;
+        if seen >= skipped + wanted {
+            end = Some(at + c.len_utf8());
+            break;
+        }
+    }
+    let (mut start, mut end) = (start?, end?);
+    if match_form(&text[start..end])
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .ne(match_form(quote).chars().filter(|c| c.is_alphanumeric()))
+    {
+        return None;
+    }
+    let no_letter = |text: &str| !text.chars().any(char::is_alphanumeric);
+    let line_start = text[..start].rfind('\n').map_or(0, |at| at + 1);
+    if no_letter(&text[line_start..start]) {
+        start = line_start;
+    }
+    let line_end = text[end..].find('\n').map_or(text.len(), |at| end + at);
+    if no_letter(&text[end..line_end]) {
+        end = line_end;
+    }
+    Some(OriginalWords {
+        before: text[..start].to_string(),
+        text: text[start..end].to_string(),
+        after: text[end..].to_string(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -363,5 +427,44 @@ mod tests {
         ];
         let parts = rebuild_parts(&chunks);
         assert_eq!(parts.len(), 2);
+    }
+
+    #[test]
+    fn a_quote_is_found_again_as_the_material_writes_it() {
+        let part = |text: &str| TextPart {
+            locator: None,
+            text: text.into(),
+        };
+        let words = |parts: &[TextPart], quote: &str| {
+            original_words(parts, quote).map(|words| (words.before, words.text))
+        };
+        let table = [
+            part("Schedule"),
+            part("Week\tTopic\n| 8 |\tReading week |\n– | Café ½ | Sept 8"),
+        ];
+        assert_eq!(
+            words(&table, "8 Reading week"),
+            None,
+            "the bar is in the text"
+        );
+        assert_eq!(
+            words(&table, "8 | Reading week"),
+            Some((
+                "Schedule\nWeek\tTopic\n".into(),
+                "| 8 |\tReading week |".into()
+            ))
+        );
+        // Marks that fill up the line belong to the row; other words don't.
+        assert_eq!(
+            words(&table, "Café ½ | Sept 8").unwrap().1,
+            "– | Café ½ | Sept 8"
+        );
+        assert_eq!(words(&table, "Reading week |").unwrap().1, "Reading week |");
+        assert_eq!(words(&table, "Writing week"), None);
+        let broken = [part("The last class is on Decem-\nber 8. Bye")];
+        assert_eq!(
+            words(&broken, "last class is on December 8").unwrap().1,
+            "last class is on Decem-\nber 8"
+        );
     }
 }

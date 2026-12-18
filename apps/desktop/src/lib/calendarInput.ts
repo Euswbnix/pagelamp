@@ -53,13 +53,14 @@ export function calendarAsTerm(calendar: CourseCalendar): TermResolution {
   };
 }
 
-/** `input` with one date replaced by the student's choice. */
+/** `input` with one date replaced by the student's choice (null: none of the dates). */
 export function applyChoice(
   input: CourseDatesInput,
-  kind: DateKind,
-  segment: number,
-  choice: AlternativeDate,
+  { kind, segment, options }: { kind: DateKind; segment: number; options: AlternativeDate[] },
+  choice: AlternativeDate | null,
 ): CourseDatesInput {
+  if (kind === "break_span") return withBreak(input, options, choice);
+  if (!choice) return input;
   const second = input.second_segment;
   switch (kind) {
     case "first_class":
@@ -75,4 +76,26 @@ export function applyChoice(
     default:
       return input;
   }
+}
+
+/** The break one of `options` is, replaced by the chosen one; a break the calendar doesn't have yet is added. */
+function withBreak(
+  input: CourseDatesInput,
+  options: AlternativeDate[],
+  choice: AlternativeDate | null,
+): CourseDatesInput {
+  const isOption = (b: CourseDatesInput["breaks"][number]) =>
+    options.some((o) => o.date === b.start && (o.end ?? o.date) === b.end);
+  const asked = input.breaks.find(isOption);
+  const others = input.breaks.filter((b) => !isOption(b));
+  if (!choice) return { ...input, breaks: others };
+  const chosen = {
+    kind: asked?.kind ?? ("other" as const),
+    numbered: asked?.numbered ?? false,
+    start: choice.date,
+    end: choice.end ?? choice.date,
+    label: choice.label || (asked?.label ?? null),
+  };
+  const breaks = [...others, chosen].sort((a, b) => a.start.localeCompare(b.start));
+  return { ...input, breaks };
 }

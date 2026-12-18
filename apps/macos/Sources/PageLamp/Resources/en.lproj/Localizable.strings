@@ -1289,6 +1289,7 @@
 "proposals.card.openFile" = "Open file";
 "proposals.card.openFileLabel" = "Open %1$@";
 "proposals.card.optionFrom" = "%1$@ — from %2$@";
+"proposals.card.optionNoBreak" = "No break then";
 "proposals.card.optionOwn" = "%1$@ — from the dates PageLamp worked out";
 "proposals.card.phase.break" = "break";
 "proposals.card.phase.ended" = "ended";
@@ -1308,6 +1309,7 @@
 "proposals.card.title.ai_app" = "Dates proposed by your AI app";
 "proposals.card.title.other" = "Proposed dates";
 "proposals.card.title.scan" = "Dates found in the course's materials";
+"proposals.card.weekDates" = "Week dates";
 "proposals.conflict.differs_from_institution_calendar" = "This differs from the university's calendar.";
 "proposals.conflict.disagrees_with_class_event" = "This disagrees with the class times in your calendar.";
 "proposals.conflict.disagrees_with_lms_dates" = "This disagrees with the Canvas course dates.";

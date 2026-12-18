@@ -6,14 +6,16 @@
 //!   first class ("classes begin", "first lecture", "开课"), last class ("last day of classes",
 //!   "classes end"), break ("reading week", "study break", "no class", "holiday", "阅读周"),
 //!   exam period ("final exam period", "exam period", "考试周"; needs a range) and final exam
-//!   ("final exam" with one date). A keyword takes the first date after it on the line, else
-//!   the nearest before it. The quote is the line (or the part of it around the keyword and
-//!   the date, up to 300 characters).
+//!   ("final exam" with one date). A keyword takes the first date after it, else the nearest
+//!   before it, and never one beside a deadline (`wording`). Running text that a page wraps
+//!   into lines is read sentence by sentence. The quote is the sentence (or the part of it
+//!   around the keyword and the date, up to 300 characters).
 //! - Schedule rows give week/date pairs: a line starting with a week token ("Week 3 (Sept
 //!   21)"), or a bare leading number under a header line naming the Week column. Tables from
 //!   HTML pages have one cell per line ("Week", "Topic", "Date", "1", "Demo basics", "Sept
-//!   8"); their cells are joined back into rows by the header's column count (quote matching
-//!   treats line breaks as spaces). Week 0 is accepted.
+//!   8"); their cells are joined back into rows by the header's column count and the next week
+//!   number, since a row may have fewer cells (quote matching treats line breaks as spaces).
+//!   Week 0 is accepted; a break's row needs no number.
 //! - The stated term: the first "Fall 2026"-style phrase.
 
 use std::collections::{BTreeSet, HashMap};
@@ -21,12 +23,14 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::assemble::MAX_WINTER_BREAK_DAYS;
 use super::extraction::{
     CalendarExtraction, ClaimKind, ExtractedClaim, ExtractedWeek, NotFound, StatedTerm, WeekKind,
 };
-use super::validate::{MAX_QUOTE_CHARS, MIN_QUOTE_CHARS, SourceMaterial};
+use super::validate::{MAX_QUOTE_CHARS, MIN_QUOTE_CHARS, SourceMaterial, days_to};
+use super::wording;
 use crate::dates::parse::{
-    NumericOrder, PartialDate, find_dates, normalise, numeric_order, week_number,
+    DateMention, NumericOrder, PartialDate, find_dates, normalise, numeric_order, week_number,
 };
 
 /// How far (in bytes of the line) a keyword looks for its date.
@@ -50,13 +54,13 @@ static KEYWORDS: LazyLock<Vec<(ClaimKind, Regex)>> = LazyLock::new(|| {
         (
             ClaimKind::FirstClass,
             regex(
-                r"(?i)(?-u:\b)(?:classes\s+(?:begin|start)|first\s+(?:class|lecture|day\s+of\s+classes)|lectures?\s+(?:begin|start))(?-u:\b)|开课|第一次课|首次课",
+                r"(?i)(?-u:\b)(?:classes\s+(?:begin|start)|first\s+(?:class|lecture|day\s+of\s+classes|meet(?:s|ing)?|session|seminar)|meet\s+for\s+the\s+first\s+time|lectures?\s+(?:begin|start))(?-u:\b)|开课|第一次课|首次课",
             ),
         ),
         (
             ClaimKind::LastClass,
             regex(
-                r"(?i)(?-u:\b)(?:last\s+day\s+of\s+classes|last\s+(?:class|lecture)|classes\s+end|lectures\s+end)(?-u:\b)|最后一次课|最后一节课",
+                r"(?i)(?-u:\b)(?:last\s+day\s+of\s+classes|(?:last|final)\s+(?:(?:fall|autumn|winter|spring|summer)\s+)?(?:class|lecture|meeting|session|seminar)|classes\s+end|lectures\s+end)(?-u:\b)|最后一次课|最后一节课",
             ),
         ),
         (
@@ -106,19 +110,22 @@ static STATED_TERM: LazyLock<Regex> = LazyLock::new(|| {
 
 /// A row that starts with a week token.
 static ROW_WEEK_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-    regex(r"(?i)^\s*(?:(?:week|wk)\s*[-–—.:#]?\s*\d{1,2}(?-u:\b)|第\s*\d{1,2}\s*[周週])")
+    regex(
+        r"(?i)^\s*(?:(?:week|wk|semaine|sem\.)\s*[-–—.:#]?\s*\d{1,2}(?-u:\b)|第\s*\d{1,2}\s*[周週])",
+    )
 });
 
 /// A bare leading number.
 static ROW_NUMBER: LazyLock<Regex> = LazyLock::new(|| regex(r"^\s*(\d{1,2})(?:\s|$|[.)|:\t])"));
 
 /// A one-line header naming the week column, with other columns after a separator.
-static HEADER_LINE: LazyLock<Regex> =
-    LazyLock::new(|| regex(r"(?i)^\s*(?:week|wk|周次|周|週)(?-u:\b)?\s*(?:\||\t|\s{2,}|,)\s*\S"));
+static HEADER_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?i)^\s*(?:week|wk|semaine|sem\.?|周次|周|週)(?-u:\b)?\s*(?:\||\t|\s{2,}|,)\s*\S")
+});
 
 /// The first cell of a one-cell-per-line table's header.
 static HEADER_CELL: LazyLock<Regex> =
-    LazyLock::new(|| regex(r"(?i)^\s*(?:week|wk|周次|周|週)\s*$"));
+    LazyLock::new(|| regex(r"(?i)^\s*(?:week|wk|semaine|sem\.?|周次|周|週)\s*$"));
 
 /// Scan `sources` (keyed by the handle the claims will name, e.g. the material id).
 pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
@@ -146,37 +153,62 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
             let lines: Vec<&str> = text.lines().collect();
             let mut index = 0;
             let mut header: Option<String> = None;
+            let mut rows = Rows {
+                order,
+                source: key,
+                weeks: &mut weeks,
+                claims: &mut claims,
+            };
             while index < lines.len() {
                 let line = lines[index].trim();
                 // A one-cell-per-line table: "Week" followed by its other header cells.
                 if HEADER_CELL.is_match(line)
-                    && let Some((columns, header_quote)) = cell_header(&lines, index)
+                    && let Some(header_cells) = cell_header(&lines, index)
                 {
-                    index += columns;
-                    while let Some(row) = cell_row(&lines, index, columns) {
-                        push_row(
-                            &row,
-                            Some(&header_quote),
-                            order,
-                            key,
-                            &mut weeks,
-                            &mut claims,
-                        );
-                        index += columns;
+                    index += header_cells.len();
+                    let cells = &lines[index..];
+                    let blank = cells.iter().position(|cell| cell.trim().is_empty());
+                    let cells = &cells[..blank.unwrap_or(cells.len())];
+                    for row in cell_rows(cells, header_cells.len(), order) {
+                        rows.push(&row.join("\n"), Some(&header_cells.join("\n")));
+                        index += row.len();
                     }
                     continue;
                 }
                 if line.is_empty() {
                     header = None;
-                } else if HEADER_LINE.is_match(line) {
+                } else if HEADER_LINE.is_match(line) || heads_rows(&lines, index, order) {
                     header = Some(line.to_string());
                 } else if ROW_WEEK_TOKEN.is_match(line) {
-                    push_row(line, None, order, key, &mut weeks, &mut claims);
+                    rows.push(line, None);
                 } else if header.is_some() && ROW_NUMBER.is_match(line) {
-                    push_row(line, header.as_deref(), order, key, &mut weeks, &mut claims);
+                    rows.push(line, header.as_deref());
+                } else if header.is_some() && wording::names_break(line) == Some(true) {
+                    rows.push_break(line, header.as_deref());
                 } else {
                     header = None;
-                    claims.extend(line_claims(line, order, key));
+                    // Running text that the page cut into lines is one line again.
+                    let starts_row = |line: &&str| {
+                        let first = line.chars().find(|c| c.is_alphabetic());
+                        !first.is_some_and(char::is_lowercase)
+                            && (HEADER_LINE.is_match(line)
+                                || HEADER_CELL.is_match(line)
+                                || ROW_WEEK_TOKEN.is_match(line))
+                    };
+                    let rest = &lines[index + 1..];
+                    let until = rest.iter().position(starts_row).unwrap_or(rest.len());
+                    let count = wording::wrapped(&lines[index..=index + until]);
+                    let text: Vec<&str> = lines[index..index + count]
+                        .iter()
+                        .map(|l| l.trim())
+                        .collect();
+                    let text = text.join(" ");
+                    for sentence in wording::sentences(&text) {
+                        rows.claims.extend(line_claims(sentence, order, key));
+                        rows.claims.extend(stated_breaks(sentence, order, key));
+                    }
+                    index += count;
+                    continue;
                 }
                 index += 1;
             }
@@ -192,19 +224,28 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
     }
 }
 
-/// The first and last classes the materials state in plain words: the date right after the
-/// keyword, with at most small words in between ("Classes begin on Tuesday, September 8", "Last
-/// class: Dec 1"). Fewer than the scan finds, and surer: a second look at another reader's
-/// answer.
+/// What the materials state in plain words, as a second look at another reader's answer: fewer
+/// claims than the scan's, and surer. The first and last classes with the date right after the
+/// keyword and at most small words in between ("Classes begin on Tuesday, September 8", "Last
+/// class: Dec 1"); breaks of a week or more ("Reading week: October 26 to 30"); and the rows of
+/// the schedule.
 pub fn plain_statements(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
     static BETWEEN: LazyLock<Regex> = LazyLock::new(|| {
         regex(
             r"(?i)^(?:[\s:|(（：–—-]|(?-u:\b)(?:is|are|will|be|held|on|of|the|this|our|course|term|year|class|classes|day|date|in|for)(?-u:\b)|日期|时间|時間|是|为|於|于|在)*$",
         )
     });
+    static SCHOOL: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?i)(?-u:\b)(?:university|college|school|campus|faculty)"));
     let mut extraction = scan(sources);
-    extraction.weeks.clear();
     extraction.claims.retain(|claim| {
+        if claim.kind == ClaimKind::Break {
+            let order = sources
+                .get(&claim.source)
+                .and_then(|source| numeric_order(&all_text(source)));
+            let sure = stated_breaks(&claim.quote, order, &claim.source);
+            return sure.iter().any(|sure| sure.date == claim.date);
+        }
         if !matches!(claim.kind, ClaimKind::FirstClass | ClaimKind::LastClass) {
             return false;
         }
@@ -219,13 +260,16 @@ pub fn plain_statements(sources: &HashMap<String, SourceMaterial>) -> CalendarEx
         let order = sources
             .get(&claim.source)
             .and_then(|source| numeric_order(&all_text(source)));
-        find_dates(&claim.quote, order)
-            .iter()
-            .find(|mention| mention.range.start >= after)
-            .is_some_and(|mention| {
-                date_text(&mention.start) == claim.date
-                    && BETWEEN.is_match(&claim.quote[after..mention.range.start])
-            })
+        // "The university's last day of classes" isn't the course's.
+        let before = &claim.quote[..after];
+        !SCHOOL.is_match(before)
+            && find_dates(&claim.quote, order)
+                .iter()
+                .find(|mention| mention.range.start >= after)
+                .is_some_and(|mention| {
+                    date_text(&mention.start) == claim.date
+                        && BETWEEN.is_match(&claim.quote[after..mention.range.start])
+                })
     });
     extraction
 }
@@ -235,82 +279,186 @@ fn all_text(source: &SourceMaterial) -> String {
     parts.join("\n")
 }
 
-/// The header of a one-cell-per-line table starting at `index` ("Week"): its column count and
-/// its cells joined by spaces, when rows follow.
-fn cell_header(lines: &[&str], index: usize) -> Option<(usize, String)> {
-    let mut cells = vec![lines[index].trim().to_string()];
+/// Whether the line at `index` heads a table whose columns can't be told apart ("Week
+/// Wednesday Topic"): it has no number, and the next line starts with one and a date.
+fn heads_rows(lines: &[&str], index: usize, order: Option<NumericOrder>) -> bool {
+    static WEEK_FIRST: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?i)^\s*(?:week|wk|semaine|sem\.?|周次|周|週)(?-u:\b)?[^\d]*$"));
+    let next = lines.get(index + 1).copied().unwrap_or_default();
+    WEEK_FIRST.is_match(lines[index])
+        && ROW_NUMBER.is_match(next)
+        && find_dates(next, order)
+            .iter()
+            .any(|date| wording::is_after_number(next, date))
+}
+
+/// The header of a one-cell-per-line table starting at `index` ("Week"): its cells, when rows
+/// follow.
+fn cell_header<'a>(lines: &[&'a str], index: usize) -> Option<Vec<&'a str>> {
+    let mut cells = vec![lines[index].trim()];
     for line in lines.iter().skip(index + 1).take(MAX_HEADER_CELLS) {
         let cell = line.trim();
         if cell.is_empty()
-            || ROW_NUMBER.is_match(cell)
+            || wording::is_date_cell(cell, None)
+            || wording::cell_number(cell).is_some()
             || cell.chars().count() > MAX_HEADER_CELL_CHARS
         {
             break;
         }
-        cells.push(cell.to_string());
+        cells.push(cell);
     }
-    let columns = cells.len();
-    let first_row = lines.get(index + columns)?.trim();
-    (columns >= 2 && ROW_NUMBER.is_match(first_row)).then(|| (columns, cells.join(" ")))
+    let first_row = lines.get(index + cells.len())?.trim();
+    (cells.len() >= 2 && wording::cell_number(first_row).is_some()).then_some(cells)
 }
 
-/// The row of a one-cell-per-line table at `index`: `columns` cells joined by spaces, when the
-/// first is a bare week number.
-fn cell_row(lines: &[&str], index: usize, columns: usize) -> Option<String> {
-    let cells = lines.get(index..index + columns)?;
-    let first = cells[0].trim();
-    let number: u32 = ROW_NUMBER.captures(first)?[1].parse().ok()?;
-    if number > MAX_ROW_WEEK || first.chars().any(|c| c.is_alphabetic()) {
-        return None;
-    }
-    Some(cells.iter().map(|c| c.trim()).collect::<Vec<_>>().join(" "))
-}
-
-/// One schedule row (and any keyword claims on it).
-fn push_row(
-    row: &str,
-    header: Option<&str>,
+/// The rows of a one-cell-per-line table: each starts with its week's number. A row may have
+/// fewer cells than the heading (empty or joined ones are left out), and a break's row may have
+/// no number: the next number in the count shows where a row ends.
+fn cell_rows<'a>(
+    lines: &[&'a str],
+    columns: usize,
     order: Option<NumericOrder>,
-    source: &str,
-    weeks: &mut Vec<ExtractedWeek>,
-    claims: &mut Vec<ExtractedClaim>,
-) {
-    let row = row.trim();
-    let length = row.chars().count();
-    if !(MIN_QUOTE_CHARS..=MAX_QUOTE_CHARS).contains(&length) {
-        return;
-    }
-    let week = week_number(row)
-        .or_else(|| header.and_then(|_| ROW_NUMBER.captures(row)?[1].parse::<u32>().ok()));
-    let Some(week) = week.filter(|w| *w <= MAX_ROW_WEEK) else {
-        return;
+) -> Vec<Vec<&'a str>> {
+    let number = |at: usize| wording::cell_number(lines.get(at)?).filter(|n| *n <= MAX_ROW_WEEK);
+    let no_number = |at: usize| {
+        let cell = lines.get(at).map(|cell| cell.trim()).unwrap_or_default();
+        matches!(cell, "-" | "–" | "—" | "*") || wording::is_date_cell(cell, order)
     };
-    let starts_on = find_dates(row, order).first().map(|m| date_text(&m.start));
-    let row_claims = line_claims(row, order, source);
-    let kind = if row_claims.iter().any(|c| c.kind == ClaimKind::Break) {
-        WeekKind::Break
-    } else if row_claims
-        .iter()
-        .any(|c| matches!(c.kind, ClaimKind::ExamPeriod | ClaimKind::FinalExam))
-    {
-        WeekKind::Exam
-    } else {
-        WeekKind::Teaching
-    };
-    claims.extend(row_claims);
-    weeks.push(ExtractedWeek {
-        week: i64::from(week),
-        starts_on,
-        kind,
-        topic: None,
-        quote: row.to_string(),
-        header_quote: if week_number(row).is_some() {
-            None
+    let names_break =
+        |from: usize, to: usize| wording::names_break(&lines[from..to].join("\n")) == Some(true);
+    let mut rows = Vec::new();
+    let mut at = 0;
+    let mut last: Option<u32> = None;
+    while at < lines.len() {
+        let own = number(at);
+        let follows = |next: u32| match own.or(last) {
+            Some(week) => next == week || next == week + 1 || next == week + 2 || next <= 1,
+            None => true,
+        };
+        let goes_on =
+            |next: &usize| number(*next).is_some_and(|n| Some(n) == own.or(last).map(|w| w + 1));
+        let full = at + columns;
+        let end = if own.is_some() && number(full).is_some_and(follows) {
+            full
         } else {
-            header.map(str::to_string)
-        },
-        source: source.to_string(),
+            (at + 1..lines.len().min(at + 2 * columns + 1))
+                .find(goes_on)
+                .unwrap_or(if own.is_some() { full } else { lines.len() })
+                .min(lines.len())
+        };
+        // A break's row without a number, alone or after a numbered one.
+        let from = if own.is_some() { at + 2 } else { at };
+        let loose = (from..end).find(|start| no_number(*start) && names_break(*start, end));
+        match (own, loose) {
+            (None, Some(start)) if start == at => {}
+            (None, _) => break,
+            (Some(_), Some(start)) => rows.push(lines[at..start].to_vec()),
+            (Some(_), None) => rows.push(lines[at..end.min(full)].to_vec()),
+        }
+        match loose {
+            Some(start) => rows.push(lines[start..end].to_vec()),
+            // Cells that belong to no row: the table isn't read further.
+            None if end > full => break,
+            None => {}
+        }
+        last = own.or(last);
+        at = end;
+    }
+    rows
+}
+
+/// Where the schedule rows of one material go.
+struct Rows<'a> {
+    order: Option<NumericOrder>,
+    source: &'a str,
+    weeks: &'a mut Vec<ExtractedWeek>,
+    claims: &'a mut Vec<ExtractedClaim>,
+}
+
+impl Rows<'_> {
+    /// One schedule row (and any keyword claims on it); a table's cells may be one a line.
+    fn push(&mut self, cells: &str, header: Option<&str>) {
+        let cells = cells.trim();
+        let row = cells.replace('\n', " ");
+        let token = week_number(&row);
+        let bare = || header.and_then(|_| ROW_NUMBER.captures(&row)?[1].parse::<u32>().ok());
+        let Some(week) = token.or_else(bare) else {
+            return self.push_break(cells, header);
+        };
+        let mut claims = line_claims(&row, self.order, self.source);
+        let exam =
+            |c: &ExtractedClaim| matches!(c.kind, ClaimKind::ExamPeriod | ClaimKind::FinalExam);
+        let kind = if wording::names_break(cells) == Some(true) {
+            WeekKind::Break
+        } else if claims.iter().any(exam) {
+            WeekKind::Exam
+        } else {
+            WeekKind::Teaching
+        };
+        // "Week 2 | Sep 7–11 | … | Monday: no class": the row's own days are no break.
+        let headings = header.and_then(wording::headings);
+        let own = wording::week_dates(cells, headings.as_deref(), self.order);
+        let own: Vec<String> = own.iter().map(|date| date_text(&date.start)).collect();
+        claims.retain(|claim| {
+            kind == WeekKind::Break || claim.kind != ClaimKind::Break || !own.contains(&claim.date)
+        });
+        if week <= MAX_ROW_WEEK && self.add(cells, week, kind, header.filter(|_| token.is_none())) {
+            self.claims.extend(claims);
+        }
+    }
+
+    /// A break's row without a week number.
+    fn push_break(&mut self, cells: &str, header: Option<&str>) {
+        let row = cells.trim().replace('\n', " ");
+        if self.add(cells.trim(), 0, WeekKind::Break, header) {
+            self.claims
+                .extend(line_claims(&row, self.order, self.source));
+        }
+    }
+
+    fn add(&mut self, cells: &str, week: u32, kind: WeekKind, header: Option<&str>) -> bool {
+        let quote = cells.replace('\n', " ");
+        if !(MIN_QUOTE_CHARS..=MAX_QUOTE_CHARS).contains(&quote.chars().count()) {
+            return false;
+        }
+        let headings = header.and_then(wording::headings);
+        let dates = wording::week_dates(cells, headings.as_deref(), self.order);
+        self.weeks.push(ExtractedWeek {
+            week: i64::from(week),
+            starts_on: dates.first().map(|mention| date_text(&mention.start)),
+            kind,
+            topic: None,
+            quote,
+            header_quote: header.map(|header| header.replace('\n', " ")),
+            source: self.source.to_string(),
+        });
+        true
+    }
+}
+
+/// The breaks of a week or more that a sentence states.
+fn stated_breaks(sentence: &str, order: Option<NumericOrder>, source: &str) -> Vec<ExtractedClaim> {
+    let mentions = find_dates(sentence, order);
+    // A range this long is a term's, not a break's.
+    let long_enough = |mention: &DateMention| {
+        let Some(end) = &mention.end else { return true };
+        days_to(&mention.start, end).is_some_and(|days| (2..=MAX_WINTER_BREAK_DAYS).contains(&days))
+    };
+    let stated = mentions.iter().filter(|mention| {
+        long_enough(mention) && wording::is_breaks_date(sentence, mention, &mentions)
     });
+    let claims = stated.filter_map(|mention| {
+        let label = break_phrase(sentence).or_else(|| wording::break_week(sentence));
+        Some(ExtractedClaim {
+            kind: ClaimKind::Break,
+            date: date_text(&mention.start),
+            end_date: mention.end.as_ref().map(date_text),
+            label: label.unwrap_or_default().to_string(),
+            quote: quote_around(sentence, mention.range.start, mention.range.end)?,
+            source: source.to_string(),
+        })
+    });
+    claims.collect()
 }
 
 /// The claims of one line: each keyword with its date.
@@ -336,14 +484,18 @@ fn line_claims(line: &str, order: Option<NumericOrder>, source: &str) -> Vec<Ext
     let mut used: BTreeSet<usize> = BTreeSet::new();
     let mut out = Vec::new();
     for (kind, range, label) in keywords {
+        // A day on which something is due is no class and no break.
+        let own = |m: &DateMention| !wording::is_deadline_for(kind, line, m);
         let after = mentions.iter().enumerate().find(|(i, m)| {
             !used.contains(i)
+                && own(m)
                 && m.range.start >= range.end
                 && m.range.start - range.end <= KEYWORD_REACH
         });
         let before = || {
             mentions.iter().enumerate().rev().find(|(i, m)| {
                 !used.contains(i)
+                    && own(m)
                     && m.range.end <= range.start
                     && range.start - m.range.end <= KEYWORD_REACH
             })
@@ -486,6 +638,22 @@ mod tests {
                 "12-02",
             ),
             ("开课日期：9月14日", ClaimKind::FirstClass, "09-14"),
+            ("Reading week: October 26-30", ClaimKind::Break, "10-26"),
+            (
+                "There are no classes on Tuesdays or Thursdays during reading\nweek, from October 26 to October 30.",
+                ClaimKind::Break,
+                "10-26",
+            ),
+            (
+                "Nov 23–27 Thanksgiving recess, no classes all week",
+                ClaimKind::Break,
+                "11-23",
+            ),
+            (
+                "Exams are December 9 to 22, the fall break is October 13 to 16.",
+                ClaimKind::Break,
+                "10-13",
+            ),
         ] {
             assert_eq!(stated(text), [(kind, on.to_string())], "{text}");
         }
@@ -495,7 +663,11 @@ mod tests {
             "Orientation is on September 3. Because of the long weekend, our first class is on",
             "First class test: October 5",
             "The first lecture is recorded. The drop deadline is September 20.",
-            "Reading week: October 26-30",
+            // The school's dates, a term with a break in it, a day off, and work that is due.
+            "The university's last day of classes is Tuesday, April 6.",
+            "We meet every Thursday from January 14 to April 8, except in reading week.",
+            "No class on Monday, October 12 (Thanksgiving).",
+            "Essays are due in reading week, by October 28.",
         ] {
             assert_eq!(stated(text), [], "{text}");
         }
@@ -527,6 +699,7 @@ mod tests {
     fn context() -> ValidationContext {
         ValidationContext {
             today: Some(date(2026, 9, 28)),
+            first_class: None,
             outer_frame: None,
             session_start: Some(date(2026, 9, 1)),
             week_one_monday: None,
@@ -644,7 +817,7 @@ mod tests {
     #[test]
     fn text_tables_and_week_tokens_give_rows() {
         let body = "Week  Topic  Date\n1  Demo basics  Sept 8\n2  Sampling  Sept 15\n\
-                    Week 3 (Sept 22): Methods\nWeek 7 Reading week (Oct 26–30)\n\
+                    Week 3 (Sept 22): Methods\nWeek 8 Reading week (Oct 26–30)\n\
                     Classes begin September 8";
         let sources = HashMap::from([text("schedule", body)]);
         let extraction = scan(&sources);
@@ -659,7 +832,7 @@ mod tests {
                 (1, WeekKind::Teaching, true),
                 (2, WeekKind::Teaching, true),
                 (3, WeekKind::Teaching, false),
-                (7, WeekKind::Break, false)
+                (8, WeekKind::Break, false)
             ]
         );
         let a = calendar_of(&sources, date(2026, 9, 28));
@@ -667,8 +840,12 @@ mod tests {
         assert!(
             a.dates
                 .iter()
-                .any(|d| d.kind == DateKind::WeekStart && d.week == Some(7))
+                .any(|d| d.kind == DateKind::WeekStart && d.week == Some(8))
         );
+        assert!(a.passing, "{:?}", a.conflicts);
+        // Numbers that the dates don't bear out: September 8 is week 1, October 26 week 8.
+        let sources = HashMap::from([text("schedule", &body.replace("Week 8", "Week 7"))]);
+        assert!(!calendar_of(&sources, date(2026, 9, 28)).passing);
     }
 
     #[test]

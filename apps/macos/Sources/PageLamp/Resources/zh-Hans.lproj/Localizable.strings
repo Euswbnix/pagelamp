@@ -1289,6 +1289,7 @@
 "proposals.card.openFile" = "打开文件";
 "proposals.card.openFileLabel" = "打开 %1$@";
 "proposals.card.optionFrom" = "%1$@——来自 %2$@";
+"proposals.card.optionNoBreak" = "这几天没有假期";
 "proposals.card.optionOwn" = "%1$@——来自 PageLamp 推算的日期";
 "proposals.card.phase.break" = "假期";
 "proposals.card.phase.ended" = "已结课";
@@ -1308,6 +1309,7 @@
 "proposals.card.title.ai_app" = "你的 AI 应用提议的日期";
 "proposals.card.title.other" = "提议的日期";
 "proposals.card.title.scan" = "从课程资料里找到的日期";
+"proposals.card.weekDates" = "各周日期";
 "proposals.conflict.differs_from_institution_calendar" = "这和学校校历不一致。";
 "proposals.conflict.disagrees_with_class_event" = "这和你日历里的上课时间不一致。";
 "proposals.conflict.disagrees_with_lms_dates" = "这和 Canvas 的课程日期不一致。";

@@ -33,6 +33,8 @@
     "checkOrEdit": "接受之前请检查这些日期，或先修改。",
     "optionFrom": "{{date}}——来自 {{title}}",
     "optionOwn": "{{date}}——来自 {{product}} 推算的日期",
+    "optionNoBreak": "这几天没有假期",
+    "weekDates": "各周日期",
     "dropped_one": "有 {{count}} 个日期没能和资料核对上，所以没有采用：",
     "dropped_other": "有 {{count}} 个日期没能和资料核对上，所以没有采用：",
     "droppedReason": {

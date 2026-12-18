@@ -1552,6 +1552,7 @@ fn injected_syllabus_cannot_forge_dates() {
     };
     let ctx = ValidationContext {
         today: Some(date("2026-09-28")),
+        first_class: None,
         outer_frame: None,
         session_start: Some(date("2026-09-01")),
         week_one_monday: None,

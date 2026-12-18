@@ -1,0 +1,922 @@
+//! What the words around a date say it is for (docs/design/v0.3-course-calendar.md §7.5 V4).
+//!
+//! - A date beside "due", "quiz" or "exam" is no week's start, no first or last class and no
+//!   break, unless the row's own date column gives it.
+//! - Words that name a break: one that takes a whole week ("Reading week"), or any.
+//!
+//! Positions are bytes of text that `dates::parse::normalise` has been through.
+
+use std::ops::Range;
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use super::extraction::{ClaimKind, WeekKind};
+use super::scan::break_phrase;
+use crate::dates::parse::{DateMention, NumericOrder, find_dates};
+
+/// A heading line longer than this is no table's.
+const MAX_HEADER_CHARS: usize = 120;
+/// Heading cells of a one-cell-per-line table: at most this many.
+const MAX_HEADER_CELLS: usize = 6;
+/// Words a row may have besides those that name a break, and still be about the break only.
+const MAX_OTHER_WORDS: usize = 2;
+
+fn regex(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("valid wording regex")
+}
+
+/// Work that is due and tests, in the languages course materials are written in.
+static DEADLINE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?-u:\b)(?:due|deadlines?|quiz(?:zes)?|tests?|mid-?\s?terms?|exams?|examinations?|drop|withdraw(?:al)?|submit(?:ted)?|submissions?|hand(?:ed)?[-\s]?in|last\s+day\s+to|remises?|remettre|rendre|date\s+limite|examens?|intra|abandon|soumettre|soumissions?)(?-u:\b)|[ée]ch[ée]ance|contr[ôo]les?(?-u:\b)|d[ée]p[ôo]ts?(?-u:\b)|截止|提交|上交|交作[业業]|测验|測驗|小测|小測|考试|考試|期中|退课|退課|退选|退選",
+    )
+});
+
+/// After such a word: a stretch of days, or something that isn't the test itself.
+static NO_DEADLINE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?i)^(?:\s+(?:breaks?|periods?|weeks?|season|reviews?|preparation)(?-u:\b)|[周週])")
+});
+
+/// Words between a date and the words it belongs to ("Quiz 1 is on", "Last class:").
+static ONLY_LINKS: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)^(?:[\s:：()（）\-–—#.~*_]|(?-u:\b)(?:is|are|will|be|held|on|by|at|in|the|of|for|no|week|\d{1,2})(?-u:\b)|日期|时间|時間|是|为|為|在|于|於)*$",
+    )
+});
+
+/// What a first class, a last class or a row of the schedule is called.
+static CLASS: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?-u:\b)(?:first|last|class(?:es)?|lectures?|tutorials?|seminars?|labs?|sessions?|meetings?|instruction|teaching|week\s+of|begins?|beginning|starts?|starting|ends?|cours|rentr[ée]e|d[ée]but|fin|premi[eè]re?|derni[eè]re?)(?-u:\b)|开课|開課|上课|上課|结课|結課|首次|第一次|最后|最後",
+    )
+});
+
+/// A break that takes a whole week. ("Midterm week" has classes.)
+static BREAK_WEEK: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?-u:\b)(?:(?:reading|study)\s+(?:weeks?|breaks?)|mid-?term\s+break|(?:fall|autumn|spring)\s+(?:reading\s+)?(?:weeks?|breaks?|recess)|break\s+week|week\s+off|semaines?\s+de\s+(?:lecture|cong[ée]s?|rel[âa]che))(?-u:\b)|阅读周|閱讀週",
+    )
+});
+
+/// Any word for days without class. Wider than the scan's keywords: what it finds may also be
+/// about something else ("loops and break statements").
+static BREAK_WORD: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?-u:\b)(?:breaks?|recess|vacations?|holidays?|closed|closure|no\s+(?:class(?:es)?|lectures?|tutorials?|meetings?|school|sessions?|seminars?|labs?)|(?:do|does|will)\s+not\s+meet|(?:do|does|wo)n['’]t\s+meet|study\s+(?:weeks?|days?)|reading\s+(?:weeks?|days?)|day\s+off|days\s+off|week\s+off|thanksgiving|easter|good\s+friday|labou?r\s+day|family\s+day|remembrance\s+day|christmas|new\s+year|vacances|pause|pas\s+de\s+cours|rel[âa]che|semaines?\s+de\s+lecture)(?-u:\b)|(?-u:\b)cong[ée]s?|(?-u:\b)f[ée]ri[ée]s?|阅读周|閱讀週|放假|停课|停課|假期|寒假|春假|休息|国庆|國慶|中秋",
+    )
+});
+
+/// Words that go with a break's name and say nothing of their own.
+static BREAK_FILLER: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?-u:\b)(?:fall|autumn|winter|spring|reading|study|mid-?term|the|and|or|university|campus|college|is|on|from|to|all|week|wk|semaine|lectures?|tutorials?|labs?|class(?:es)?|no)(?-u:\b)",
+    )
+});
+
+/// A week's number at the start of a row, with what may stand before the row's own date.
+static BEFORE_OWN_DATE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)^[\s|]*(?:\*\*|__)?(?:(?:(?:week|wk|semaine)\s*[-–—.:#]?\s*)?\d{1,2}(?-u:\b)|第\s*\d{1,2}\s*[周週])(?:\*\*|__)?(?:[\s|:：.,()（）\-–—]|(?-u:\b)(?:week|of|the|starting|starts|beginning|begins|from|du|le)(?-u:\b))*$",
+    )
+});
+
+/// A column that holds each week's own date.
+static DATE_HEADING: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?-u:\b)(?:dates?|days?|when|week\s+of|mon(?:day)?s?|tue(?:s(?:day)?)?s?|wed(?:nesday)?s?|thu(?:rs(?:day)?)?s?|fri(?:day)?s?|lectures?|class(?:es)?|jours?)(?-u:\b)|日期|时间|時間",
+    )
+});
+
+/// A heading cell that makes a line the heading of a schedule.
+static SCHEDULE_HEADING: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?i)^[\s*_]*(?:(?:week|wk|dates?|semaine|sem)(?-u:\b)|日期|周次|[周週][\s*_]*$)")
+});
+
+/// The column of the weeks' numbers.
+static WEEK_COLUMN: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)^[\s*_#]*(?:(?:week|wk|semaine|sem)(?-u:\b)[\s.*_#]*(?:no\.?|number|num[ée]ro|n°)?|周次|[周週]数?|週數)[\s.*_#]*$",
+    )
+});
+
+/// A cell that holds only a week's number.
+static NUMBER_CELL: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?i)^[\s*_]*(?:(?:week|wk|semaine|sem\.?)\s*)?(?P<n>\d{1,2})[\s.*_)]*$")
+});
+
+/// The first cell of a one-cell-per-line row: only a week's number, or a dash for none.
+static FIRST_CELL: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?i)^\s*(?:(?:(?:week|wk)\s*)?\d{1,2}|第\s*\d{1,2}\s*[周週]|[-–—])\s*$")
+});
+
+/// The cells of a schedule row or heading (byte ranges, trimmed): split at bars, else at tabs,
+/// else at line ends when the first line is only a number, else at wide gaps.
+fn cells(text: &str) -> Vec<Range<usize>> {
+    let first_line = text.lines().next().unwrap_or_default();
+    cells_by(text, FIRST_CELL.is_match(first_line))
+}
+
+/// The cells of a row of the table with these `headings`: also one a line.
+fn row_cells(row: &str, headings: Option<&[String]>) -> Vec<Range<usize>> {
+    let one_a_line = headings.is_some_and(|headings| headings.len() == row.lines().count());
+    if one_a_line {
+        cells_by(row, true)
+    } else {
+        cells(row)
+    }
+}
+
+/// The cells of a table's heading as the material writes it.
+pub(super) fn heading_cells(heading: &str) -> Option<Vec<String>> {
+    let heading = heading.trim();
+    let cells = cells_by(heading, true);
+    (cells.len() > 1).then(|| {
+        cells
+            .into_iter()
+            .map(|cell| heading[cell].to_string())
+            .collect()
+    })
+}
+
+/// The week's number by the table's own column for it, wherever that is ("Sep 8–11 | 1 |
+/// Soap" under "Days | Week | Topic"); in a row without cells, right after the dates it opens
+/// with.
+pub(super) fn week_cell(row: &str, headings: Option<&[String]>) -> Option<u32> {
+    static AFTER_DATES: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"^[\s|]*(?P<n>\d{1,2})(?:[\s|]|$)"));
+    let headings = headings?;
+    let column = headings.iter().position(|h| WEEK_COLUMN.is_match(h))?;
+    let cells = row_cells(row, Some(headings));
+    let number = |found: regex::Captures<'_>| found["n"].parse::<u32>().ok();
+    if cells.len() > 1 {
+        return number(NUMBER_CELL.captures(&row[cells.get(column)?.clone()])?);
+    }
+    let first = find_dates(row, None).into_iter().next()?;
+    let opens = !row[..first.range.start].chars().any(char::is_alphanumeric);
+    if !(opens && column == 1 && DATE_HEADING.is_match(&headings[0])) {
+        return None;
+    }
+    number(AFTER_DATES.captures(&row[first.range.end..])?)
+}
+
+/// Lines of running text at least this long may be cut by the page rather than by the writer.
+const WRAPPED_CHARS: usize = 45;
+/// Context kept on each side of a quote.
+const CONTEXT_CHARS: usize = 200;
+
+/// Whether the statement in `line` may go on in the next one: a long line of running text that
+/// no punctuation ends.
+pub(super) fn runs_on(line: &str) -> bool {
+    let line = line.trim_end();
+    line.chars().count() >= WRAPPED_CHARS
+        && cells(line).len() == 1
+        && !line.ends_with(['.', '!', '?', ':', ';', '。', '；', '：'])
+}
+
+/// Whether a line starts something of its own: a list item, a heading or a table row.
+fn starts_anew(line: &str) -> bool {
+    static MARK: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"^\s*(?:[-–—*+•·#>|]|\d{1,2}[.)]\s|\*\*)"));
+    line.trim().is_empty() || MARK.is_match(line) || cells(line).len() > 1
+}
+
+/// How many of `lines`, from the first one, are one wrapped line of running text.
+pub(super) fn wrapped(lines: &[&str]) -> usize {
+    let more = lines
+        .windows(2)
+        .take_while(|pair| runs_on(pair[0]) && !starts_anew(pair[1]));
+    1 + more.count()
+}
+
+/// The sentences of one line of running text.
+pub(super) fn sentences(line: &str) -> Vec<&str> {
+    let mut sentences = Vec::new();
+    let mut from = 0;
+    for (index, c) in line.char_indices() {
+        if ends_statement(line, index, c) {
+            sentences.push(line[from..index + c.len_utf8()].trim());
+            from = index + c.len_utf8();
+        }
+    }
+    sentences.push(line[from..].trim());
+    sentences.retain(|sentence| !sentence.is_empty());
+    sentences
+}
+
+/// The statement a quote is part of, in the words of the material around it.
+pub(super) fn statement(before: &str, quote: &str, after: &str) -> String {
+    let skip = before.chars().count().saturating_sub(CONTEXT_CHARS);
+    let from = before.char_indices().nth(skip).map_or(0, |(at, _)| at);
+    let mut lead = &before[from..];
+    for (index, c) in before.char_indices().skip(skip) {
+        let cut = if c == '\n' {
+            let line = before[..index].lines().next_back().unwrap_or_default();
+            let next = before[index + 1..].lines().next().unwrap_or(quote);
+            !runs_on(line) || starts_anew(next)
+        } else {
+            ends_statement(before, index, c)
+        };
+        if cut {
+            lead = &before[index + c.len_utf8()..];
+        }
+    }
+    let mut tail = after;
+    for (index, c) in after.char_indices().take(CONTEXT_CHARS) {
+        let whole_line = || {
+            let start = lead.rfind('\n').map_or(lead, |at| &lead[at + 1..]);
+            let line = format!("{start}{quote}{}", &after[..index]);
+            line.lines().next_back().unwrap_or_default().to_string()
+        };
+        let cut = if c == '\n' {
+            let next = after[index + 1..].lines().next().unwrap_or_default();
+            !runs_on(&whole_line()) || starts_anew(next)
+        } else {
+            ends_statement(after, index, c)
+        };
+        if cut {
+            tail = &after[..index];
+            break;
+        }
+    }
+    let end = tail
+        .char_indices()
+        .nth(CONTEXT_CHARS)
+        .map_or(tail.len(), |(at, _)| at);
+    format!("{lead}{quote}{}", &tail[..end])
+}
+
+fn cells_by(text: &str, one_a_line: bool) -> Vec<Range<usize>> {
+    static BAR: LazyLock<Regex> = LazyLock::new(|| regex(r"\|"));
+    static TAB: LazyLock<Regex> = LazyLock::new(|| regex(r"\t"));
+    static LINE: LazyLock<Regex> = LazyLock::new(|| regex(r"\n"));
+    static GAP: LazyLock<Regex> = LazyLock::new(|| regex(r" {2,}"));
+    let separator: &Regex = if text.contains('|') {
+        &BAR
+    } else if text.contains('\t') {
+        &TAB
+    } else if text.contains('\n') && one_a_line {
+        &LINE
+    } else {
+        &GAP
+    };
+    let mut cells = Vec::new();
+    let mut from = 0;
+    for found in separator.find_iter(text) {
+        cells.push(from..found.start());
+        from = found.end();
+    }
+    cells.push(from..text.len());
+    // A bar may open and close the row.
+    if text.contains('|') {
+        let blank = |cell: &Range<usize>| text[cell.clone()].trim().is_empty();
+        if cells.len() > 1 && blank(&cells[0]) {
+            cells.remove(0);
+        }
+        if cells.len() > 1 && cells.last().is_some_and(blank) {
+            cells.pop();
+        }
+    }
+    let trimmed = cells.into_iter().map(|cell| {
+        let cut = &text[cell.clone()];
+        let start = cell.start + (cut.len() - cut.trim_start().len());
+        start..start.max(cell.start + cut.trim_end().len())
+    });
+    trimmed.collect()
+}
+
+/// The headings of the table a row belongs to, from the text before it: the nearest line
+/// without a number whose cells head a schedule, or "Week" alone and the lines after it (one
+/// cell a line).
+pub(super) fn headings(before: &str) -> Option<Vec<String>> {
+    let lines: Vec<&str> = before.lines().collect();
+    let no_digit = |line: &str| !line.chars().any(char::is_numeric);
+    (0..lines.len()).rev().find_map(|at| {
+        let line = lines[at];
+        if line.chars().count() > MAX_HEADER_CHARS || !no_digit(line) {
+            return None;
+        }
+        let in_line: Vec<String> = cells(line)
+            .into_iter()
+            .map(|cell| line[cell].to_string())
+            .collect();
+        if !in_line.iter().any(|cell| SCHEDULE_HEADING.is_match(cell)) {
+            return None;
+        }
+        if in_line.len() > 1 {
+            return Some(in_line);
+        }
+        let alone: Vec<String> = lines[at..]
+            .iter()
+            .take(MAX_HEADER_CELLS)
+            .map(|line| line.trim())
+            .take_while(|line| {
+                !line.is_empty() && cell_number(line).is_none() && !is_date_cell(line, None)
+            })
+            .map(str::to_string)
+            .collect();
+        (alone.len() > 1).then_some(alone)
+    })
+}
+
+/// The dates of a schedule row that may be the start of its week: those of its own date column,
+/// or right after the week's number; without any, those that aren't a deadline's.
+pub(super) fn week_dates(
+    row: &str,
+    headings: Option<&[String]>,
+    order: Option<NumericOrder>,
+) -> Vec<DateMention> {
+    let mentions = find_dates(row, order);
+    let cells = row_cells(row, headings);
+    let columns = headings.filter(|headings| headings.len() == cells.len());
+    if let Some(columns) = columns {
+        let dated =
+            |at: usize| DATE_HEADING.is_match(&columns[at]) && !DEADLINE.is_match(&columns[at]);
+        if (0..columns.len()).any(dated) {
+            let in_column = mentions.into_iter().filter(|mention| {
+                let cell = cells.iter().position(|cell| holds(cell, mention));
+                cell.is_some_and(dated) || is_after_number(row, mention)
+            });
+            return in_column.collect();
+        }
+    }
+    let own = |mention: &DateMention| {
+        is_after_number(row, mention)
+            || is_whole_cell(row, &cells, mention, columns)
+            || ends_row_under_date(row, mention, headings)
+    };
+    let (own, others): (Vec<_>, Vec<_>) = mentions.into_iter().partition(own);
+    if !own.is_empty() {
+        return own;
+    }
+    let in_deadline_column = |mention: &DateMention| {
+        let cell = cells.iter().position(|cell| holds(cell, mention));
+        columns
+            .zip(cell)
+            .is_some_and(|(columns, at)| DEADLINE.is_match(&columns[at]))
+    };
+    others
+        .into_iter()
+        .filter(|mention| !in_deadline_column(mention) && !is_deadline(row, mention, &CLASS))
+        .collect()
+}
+
+fn holds(cell: &Range<usize>, mention: &DateMention) -> bool {
+    cell.start <= mention.range.start && mention.range.start < cell.end
+}
+
+/// "Week 3 (Sept 21)", "3 | Sept 21".
+pub(super) fn is_after_number(row: &str, mention: &DateMention) -> bool {
+    BEFORE_OWN_DATE.is_match(&row[..mention.range.start])
+}
+
+/// A cell of its own, whose heading (if known) isn't about deadlines, and that no "due" before
+/// it asks for.
+fn is_whole_cell(
+    row: &str,
+    cells: &[Range<usize>],
+    mention: &DateMention,
+    columns: Option<&[String]>,
+) -> bool {
+    let Some(at) = cells.iter().position(|cell| holds(cell, mention)) else {
+        return false;
+    };
+    let cell = &cells[at];
+    let around = [
+        cell.start..mention.range.start,
+        mention.range.end.min(cell.end)..cell.end,
+    ];
+    let alone = around
+        .into_iter()
+        .all(|part| !row[part].chars().any(char::is_alphanumeric));
+    let asked_for = row[..cell.start]
+        .trim_end_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase()
+        .ends_with("due");
+    cells.len() > 1
+        && alone
+        && !asked_for
+        && !columns.is_some_and(|columns| DEADLINE.is_match(&columns[at]))
+}
+
+/// The last thing in a row whose cells can't be told apart, under a last heading for dates.
+fn ends_row_under_date(row: &str, mention: &DateMention, headings: Option<&[String]>) -> bool {
+    let last = headings.and_then(|headings| headings.last());
+    last.is_some_and(|last| DATE_HEADING.is_match(last) && !DEADLINE.is_match(last))
+        && !row[mention.range.end..].chars().any(char::is_alphanumeric)
+}
+
+/// Whether the words beside a date say something is due or tested then, rather than what a
+/// `claim` (or a schedule row) is about.
+pub(super) fn is_deadline_for(claim: ClaimKind, text: &str, mention: &DateMention) -> bool {
+    match claim {
+        ClaimKind::FirstClass | ClaimKind::LastClass => {
+            is_deadline(text, mention, &CLASS) || is_exam_periods(text, mention)
+        }
+        ClaimKind::Break => is_deadline(text, mention, &BREAK_WORD),
+        _ => false,
+    }
+}
+
+/// "Exam period: December 9 to 22", with no word about classes: no first or last class.
+fn is_exam_periods(text: &str, mention: &DateMention) -> bool {
+    static EXAMS: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:exam(?:ination)?s?|assessment)\s+(?:periods?|weeks?|session)(?-u:\b)|p[ée]riode\s+d['’]examens?|考试周|考試週",
+        )
+    });
+    let clause = clause(text, &mention.range);
+    let around = [
+        &text[clause.start..mention.range.start],
+        &text[mention.range.end.min(clause.end)..clause.end],
+    ];
+    around.iter().any(|words| EXAMS.is_match(words))
+        && !around.iter().any(|words| CLASS.is_match(words))
+}
+
+/// Whether a text says that its classes are on Mondays.
+pub(super) fn says_mondays(text: &str) -> bool {
+    static MONDAYS: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:mondays|mon\s*(?:/|,|&|and)|lundis|(?:every|each|on)\s+monday|monday,?\s+(?:from\s+)?\d{1,2}(?:[:.]\d{2}|\s*(?:[-–]|to|a\.?m|p\.?m))|tous\s+les\s+lundis|le\s+lundi|(?-i:M/?[WT]/?F?)(?-u:\b))|(?:每?[周週]|星期)一",
+        )
+    });
+    MONDAYS.is_match(text)
+}
+
+/// The words right beside the date decide, those before it first; else the nearest before it,
+/// else the nearest after it. Only in the date's own cell, sentence and line; where that says
+/// nothing, the end of the cell or the line before ("Quiz 1 is due" / "Sept 14").
+fn is_deadline(text: &str, mention: &DateMention, subject: &Regex) -> bool {
+    let clause = clause(text, &mention.range);
+    let before = without_asides(&text[clause.start..mention.range.start]);
+    let after = &text[mention.range.end.min(clause.end)..clause.end];
+    let last = |words: Vec<Range<usize>>| words.last().cloned();
+    let first = |words: Vec<Range<usize>>| words.first().cloned();
+    let beside_before = |word: &Option<Range<usize>>| {
+        word.as_ref()
+            .is_some_and(|word| ONLY_LINKS.is_match(&before[word.end..]))
+    };
+    let beside_after = |word: &Option<Range<usize>>| {
+        word.as_ref()
+            .is_some_and(|word| ONLY_LINKS.is_match(&after[..word.start]))
+    };
+    let named = |text: &str| -> Vec<Range<usize>> {
+        subject.find_iter(text).map(|found| found.range()).collect()
+    };
+    let (due, about) = (last(deadlines(&before)), last(named(&before)));
+    let (due_after, about_after) = (first(deadlines(after)), first(named(after)));
+    static BY: LazyLock<Regex> = LazyLock::new(|| {
+        regex(r"(?i)(?-u:\b)(?:by|before|no\s+later\s+than|avant\s+le|au\s+plus\s+tard\s+le)\s*$")
+    });
+    if BY.is_match(&before) {
+        return true;
+    }
+    if beside_before(&about) && !ends_later(&due, &about) {
+        return false;
+    }
+    if beside_before(&due) {
+        return true;
+    }
+    match (beside_after(&due_after), beside_after(&about_after)) {
+        (true, false) => return true,
+        (false, true) => return false,
+        _ => {}
+    }
+    if due.is_some() || about.is_some() {
+        return ends_later(&due, &about);
+    }
+    if due_after.is_some() || about_after.is_some() {
+        return match (due_after, about_after) {
+            (Some(due), Some(about)) => due.start < about.start,
+            (due, _) => due.is_some(),
+        };
+    }
+    let before = words_before(text, clause.start);
+    last(deadlines(before)).is_some_and(|due| ONLY_LINKS.is_match(&before[due.end..]))
+}
+
+/// The cell before the one that starts at `at`, or the line before: "Essay 1 due | Nov 2".
+fn words_before(text: &str, at: usize) -> &str {
+    let cells = cells(text);
+    if let Some(index) = cells.iter().position(|cell| cell.start == at)
+        && index > 0
+    {
+        return &text[cells[index - 1].clone()];
+    }
+    let before = &text[..at];
+    if !before.ends_with('\n') {
+        return "";
+    }
+    before.trim_end().lines().next_back().unwrap_or_default()
+}
+
+/// Whether `a` is nearer to what follows than `b`.
+fn ends_later(a: &Option<Range<usize>>, b: &Option<Range<usize>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a.end > b.end,
+        (a, _) => a.is_some(),
+    }
+}
+
+fn deadlines(text: &str) -> Vec<Range<usize>> {
+    DEADLINE
+        .find_iter(text)
+        .filter(|found| !NO_DEADLINE.is_match(&text[found.end()..]))
+        .map(|found| found.range())
+        .collect()
+}
+
+/// `text` with what stands in closed brackets blanked ("Last class (quiz 5)").
+fn without_asides(text: &str) -> String {
+    static ASIDE: LazyLock<Regex> = LazyLock::new(|| regex(r"\([^()]*\)|（[^（）]*）"));
+    ASIDE
+        .replace_all(text, |found: &regex::Captures<'_>| {
+            " ".repeat(found[0].len())
+        })
+        .into_owned()
+}
+
+/// The part of `text` around `at` that one statement may fill: its cell, line and sentence.
+fn clause(text: &str, at: &Range<usize>) -> Range<usize> {
+    let cell = cells(text)
+        .into_iter()
+        .find(|cell| cell.start <= at.start && at.start < cell.end)
+        .unwrap_or(0..text.len());
+    let (mut start, mut end) = (cell.start, cell.end.max(at.end));
+    let ends_here = |index: usize, c: char| c == '\n' || ends_statement(text, index, c);
+    for (index, c) in text[..at.start].char_indices() {
+        if index >= start && ends_here(index, c) {
+            start = index + c.len_utf8();
+        }
+    }
+    for (index, c) in text[at.end..].char_indices() {
+        if at.end + index < end && ends_here(at.end + index, c) {
+            end = at.end + index;
+        }
+    }
+    start..end
+}
+
+/// Whether the mark `c` at `index` ends a statement.
+fn ends_statement(text: &str, index: usize, c: char) -> bool {
+    match c {
+        ';' | '；' | '。' => true,
+        '.' | '!' | '?' => {
+            let mut next = text[index + c.len_utf8()..].chars();
+            let word = text[..index]
+                .rsplit(|c: char| !c.is_alphabetic())
+                .next()
+                .unwrap_or_default();
+            // Not after "Sept" or "p" ("p.m.").
+            next.next().is_some_and(char::is_whitespace)
+                && next
+                    .find(|c| !c.is_whitespace())
+                    .is_some_and(char::is_uppercase)
+                && !((1..=4).contains(&word.chars().count()) && c == '.')
+        }
+        _ => false,
+    }
+}
+
+/// Whether a schedule row is a break's by its words: they name a break and little else. `None`
+/// when they mention one among other things ("Review; no class on Monday").
+pub(super) fn names_break(row: &str) -> Option<bool> {
+    if !BREAK_WORD.is_match(row) && break_phrase(row).is_none() {
+        return Some(false);
+    }
+    let rest = BREAK_WORD.replace_all(row, " ");
+    let rest = BREAK_FILLER.replace_all(&rest, " ");
+    let dates = find_dates(&rest, None);
+    let in_date = |at: usize| dates.iter().any(|date| date.range.contains(&at));
+    let words = rest
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|word| word.chars().count() > 1)
+        .filter(|word| !in_date(word.as_ptr() as usize - rest.as_ptr() as usize));
+    // "Break" alone may be about something else ("Loops and break").
+    let named = BREAK_WEEK.is_match(row) || break_phrase(row).is_some();
+    let most = if named { MAX_OTHER_WORDS } else { 0 };
+    (words.count() <= most).then_some(true)
+}
+
+/// Whether a schedule row's week is off, by its words and what the reader made of it; `None`
+/// where they leave it open ("Thanksgiving, no class": a day; or a review week with a holiday).
+pub(super) fn week_off(kind: WeekKind, row: &str) -> Option<bool> {
+    static WEEKS: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:breaks?|recess|vacations?|vacances|rel[âa]che|pause)(?-u:\b)|放假|寒假|春假",
+        )
+    });
+    match (kind, names_break(row)) {
+        (WeekKind::Break, Some(true) | None) => {
+            (break_week(row).is_some() || WEEKS.is_match(row)).then_some(true)
+        }
+        (WeekKind::Teaching | WeekKind::Exam, Some(false)) => Some(false),
+        // A week of classes with a day off.
+        (WeekKind::Teaching, None) => {
+            (break_week(row).is_none() && !WEEKS.is_match(row)).then_some(false)
+        }
+        _ => None,
+    }
+}
+
+/// Whether the words say there is no class at all (any language the materials are in).
+pub(super) fn mentions_break(text: &str) -> bool {
+    BREAK_WORD.is_match(text) || break_phrase(text).is_some()
+}
+
+/// The name of a break that takes a whole week.
+pub(super) fn break_week(text: &str) -> Option<&str> {
+    BREAK_WEEK.find(text).map(|found| found.as_str())
+}
+
+/// "The weeks are counted from 1 again": a second half that doesn't go on counting.
+pub(super) fn says_restarts(text: &str) -> bool {
+    static RESTARTS: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)weeks?(?-u:\b)[^.!?;]{0,60}(?-u:\b)(?:(?:from|at|with)\s+(?:week\s+)?(?:1|one)\s+again|again\s+(?:from|at|with)\s+(?:week\s+)?(?:1|one)|start(?:s|ing)?\s+(?:again|over|anew)|restart(?:s|ed|ing)?)(?-u:\b)|重新从第?\s*[1一]\s*[周週]|重新(?:编号|計數|计数)",
+        )
+    });
+    let joined = text.replace('\n', " ");
+    RESTARTS.is_match(&joined)
+}
+
+/// Whether a date's own statement names a break that takes a whole week, with no other date in
+/// between.
+pub(super) fn is_break_weeks_date(text: &str, mention: &DateMention, all: &[DateMention]) -> bool {
+    let clause = clause(text, &mention.range);
+    BREAK_WEEK.find_iter(&text[clause.clone()]).any(|found| {
+        let name = clause.start + found.start()..clause.start + found.end();
+        let between = name.end.min(mention.range.end)..name.start.max(mention.range.start);
+        !all.iter()
+            .any(|other| between.contains(&other.range.start) && other.range != mention.range)
+    })
+}
+
+/// Whether the words are a schedule row that names a break's week, and the date is its own
+/// ("8 | Oct 26 | Reading week, no classes").
+pub(super) fn is_break_rows_date(
+    text: &str,
+    mention: &DateMention,
+    order: Option<NumericOrder>,
+) -> bool {
+    cells(text).len() > 1
+        && BREAK_WEEK.is_match(text)
+        && week_dates(text, None, order).contains(mention)
+}
+
+/// Whether the words name a break that takes `mention`'s days: the words before it, since the
+/// date before; else those after it, when the words before name nothing else and no later date
+/// takes them. One date needs a break that takes a whole week.
+pub(super) fn is_breaks_date(text: &str, mention: &DateMention, all: &[DateMention]) -> bool {
+    static STRETCH: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:breaks?|recess|vacations?|holidays?|no\s+(?:class(?:es)?|lectures?|meetings?|school|sessions?)|(?:do|does|will)\s+not\s+meet|(?:do|does|wo)n['’]t\s+meet|vacances|rel[âa]che|pas\s+de\s+cours)(?-u:\b)|(?-u:\b)cong[ée]s?|放假|停课|停課|寒假|春假",
+        )
+    });
+    let names = |words: &str| {
+        BREAK_WEEK.is_match(words) || mention.end.is_some() && STRETCH.is_match(words)
+    };
+    let end_before = |m: &DateMention| (m.range.end <= mention.range.start).then_some(m.range.end);
+    let start_after =
+        |m: &DateMention| (m.range.start >= mention.range.end).then_some(m.range.start);
+    let before = &text[all.iter().filter_map(end_before).max().unwrap_or(0)..mention.range.start];
+    if names(before) {
+        return !is_deadline_for(ClaimKind::Break, text, mention);
+    }
+    static OTHER: LazyLock<Regex> = LazyLock::new(|| {
+        regex(r"(?i)(?-u:\b)(?:periods?|session|term|semester|examens?)(?-u:\b)|考试|考試")
+    });
+    if OTHER.is_match(before) || DEADLINE.is_match(before) || CLASS.is_match(before) {
+        return false;
+    }
+    let next = all.iter().filter_map(start_after).min();
+    names(&text[mention.range.end..next.unwrap_or(text.len())])
+        && next.is_none()
+        && !is_deadline_for(ClaimKind::Break, text, mention)
+}
+
+/// The number in a cell that holds only a week's number ("3", "Week 3").
+pub(super) fn cell_number(cell: &str) -> Option<u32> {
+    let number = NUMBER_CELL.captures(cell)?;
+    number["n"].parse().ok()
+}
+
+/// Whether a cell holds only a date (or a range of days).
+pub(super) fn is_date_cell(cell: &str, order: Option<NumericOrder>) -> bool {
+    let dates = find_dates(cell, order);
+    let [date] = &dates[..] else { return false };
+    let outside = [&cell[..date.range.start], &cell[date.range.end..]];
+    !outside
+        .iter()
+        .any(|part| part.chars().any(char::is_alphanumeric))
+}
+
+/// The week number that words give right beside a date: "Week 6 (2–6 November)", "February 5
+/// (week 5): no class".
+pub(super) fn week_beside(text: &str, mention: &DateMention) -> Option<u32> {
+    static BEFORE: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?:(?-u:\b)(?:week|wk|semaine)\s*(?P<n>\d{1,2})|第\s*(?P<zh>\d{1,2})\s*[周週])\s*[(（,:：–—-]\s*$",
+        )
+    });
+    static AFTER: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)^\s*[(（,]\s*(?:(?:week|wk|semaine)\s*(?P<n>\d{1,2})|第\s*(?P<zh>\d{1,2})\s*[周週])(?-u:\b|\B)\s*[)）,:.]",
+        )
+    });
+    let captures = BEFORE
+        .captures(&text[..mention.range.start])
+        .or_else(|| AFTER.captures(&text[mention.range.end..]))?;
+    let number = captures.name("n").or_else(|| captures.name("zh"))?;
+    number.as_str().parse().ok()
+}
+
+/// "Reading week begins October 13"; also with the date in another cell of the row.
+pub(super) fn says_begins(text: &str, mention: &DateMention) -> bool {
+    static BEGINS: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?:(?-u:\b)(?:begins?|beginning|starts?|starting|from|commences?|d[ée]bute|d[ée]but|commence|[àa]\s+partir\s+du|du)(?-u:\b)[\s:]*(?:on\s+)?(?:the\s+|le\s+)?|从|從|自)\s*$",
+        )
+    });
+    static WEEK_BEGINS: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:week|break|recess|rel[âa]che|lecture)\s+(?:begins|starts|commences?|d[ée]bute)(?-u:\b)",
+        )
+    });
+    BEGINS.is_match(&text[..mention.range.start]) || WEEK_BEGINS.is_match(text)
+}
+
+/// The dates of a break row that may be the break's: in a cell that names the break, or in one
+/// of their own (a schedule's date column), and no deadline's.
+pub(super) fn break_dates(
+    row: &str,
+    headings: Option<&[String]>,
+    order: Option<NumericOrder>,
+) -> Vec<DateMention> {
+    let cells = row_cells(row, headings);
+    let own = week_dates(row, headings, order);
+    let in_named_cell = |mention: &DateMention| {
+        let cell = cells.iter().find(|cell| holds(cell, mention));
+        cell.is_some_and(|cell| mentions_break(&row[cell.clone()]))
+            && !is_deadline(row, mention, &BREAK_WORD)
+    };
+    find_dates(row, order)
+        .into_iter()
+        .filter(|mention| in_named_cell(mention) || own.contains(mention))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn heading(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| name.to_string()).collect()
+    }
+
+    fn days(mentions: &[DateMention]) -> Vec<(u32, u32)> {
+        mentions
+            .iter()
+            .map(|m| (m.start.month, m.start.day))
+            .collect()
+    }
+
+    #[test]
+    fn a_rows_own_date_is_its_date_columns() {
+        let header = heading(&["Week", "Topic", "Date"]);
+        let due = heading(&["Week", "Topic", "Essay", "Due"]);
+        type Case<'a> = (&'a str, Option<&'a [String]>, &'a [(u32, u32)]);
+        let cases: &[Case<'_>] = &[
+            ("Week 3 (Sept 21): quiz 1", None, &[(9, 21)]),
+            ("Week 9 (November 3): midterm in class.", None, &[(11, 3)]),
+            ("Week 3 – 14 September", None, &[(9, 14)]),
+            ("3  Sept 21–25  Test review", None, &[(9, 21)]),
+            ("第3周（9月21日）：测验", None, &[(9, 21)]),
+            ("| 7 | Midterm | Oct 20 |", Some(&header), &[(10, 20)]),
+            ("7 Midterm Oct 20", Some(&header), &[(10, 20)]),
+            ("7\nMidterm\nOct 20", None, &[(10, 20)]),
+            ("| 7 | Oct 20 | Midterm |", None, &[(10, 20)]),
+            // Only the date column's.
+            ("| 8 | Essay 1 (Nov 2) |  |", Some(&header), &[]),
+            ("| 8 | Reading week | 1 | Nov 2 |", Some(&due), &[]),
+            ("8 | Reading week | Essay 1 due | Nov 2", None, &[]),
+            // Beside work that is due, or a test.
+            ("Week 1: Introduction (quiz 1 due Sept 14)", None, &[]),
+            ("Week 2: Sampling. Quiz Sept 22", None, &[]),
+            ("Week 2: Sampling. Sept 22: quiz 1", None, &[]),
+            ("Week 6: Exam 1 – 14 October", None, &[]),
+            ("Week 2: Essay 1 is due\nSept 22", None, &[]),
+            ("Semaine 3 : remise du devoir le 22 septembre", None, &[]),
+            ("第3周：细胞，9月22日小测", None, &[]),
+            // Another date of the row may be the lecture's.
+            ("Week 2: quiz Sept 22, lecture Sept 15", None, &[(9, 15)]),
+            ("Week 2: Sampling, Sept 15", None, &[(9, 15)]),
+        ];
+        for (row, columns, expected) in cases {
+            assert_eq!(days(&week_dates(row, *columns, None)), *expected, "{row}");
+        }
+    }
+
+    #[test]
+    fn headings_are_the_tables_own() {
+        for before in [
+            "Week | Topic | Date\n1 | Basics | Sept 8\n",
+            "Grades\n\n| Week | Topic | Date |\n|---|---|---|\n",
+            "Intro\nWeek\nTopic\nDate\n1\nBasics\nSept 8\n",
+            "Week\tTopic\tDate\n",
+        ] {
+            assert_eq!(
+                headings(before),
+                Some(heading(&["Week", "Topic", "Date"])),
+                "{before:?}"
+            );
+        }
+        assert_eq!(headings("Essay | Weight\nWeek 1 (Sept 8)\n"), None);
+    }
+
+    #[test]
+    fn the_words_beside_a_date_say_what_it_is_for() {
+        let due = |kind: ClaimKind, text: &str| -> Vec<bool> {
+            let mentions = find_dates(text, None);
+            let deadline = mentions.iter().map(|m| is_deadline_for(kind, text, m));
+            deadline.collect()
+        };
+        use ClaimKind::{Break, FirstClass, LastClass};
+        for (kind, text, expected) in [
+            (FirstClass, "Classes begin Tuesday, Sept. 8", vec![false]),
+            (
+                FirstClass,
+                "Classes begin Sept 8. Drop deadline Sept 21",
+                vec![false, true],
+            ),
+            (
+                FirstClass,
+                "Sept 8 classes begin, Sept 15 quiz 1",
+                vec![false, true],
+            ),
+            (
+                FirstClass,
+                "Classes begin: Sept 8\nQuiz 1: Sept 15",
+                vec![false, true],
+            ),
+            (LastClass, "Last class (quiz 5) Dec 1", vec![false]),
+            (LastClass, "Last class, with quiz 5: Dec 1", vec![true]),
+            (LastClass, "Last day to drop: Nov 9", vec![true]),
+            (LastClass, "Dernier cours : 2 décembre", vec![false]),
+            (LastClass, "Date limite d'abandon : 9 novembre", vec![true]),
+            (
+                LastClass,
+                "最后一次课：12月1日；期中考试：10月20日",
+                vec![false, true],
+            ),
+            (Break, "Reading week: Oct 26–30", vec![false]),
+            (Break, "Midterm break Oct 26–30", vec![false]),
+            (Break, "Reading week; essay 1 due Nov 2", vec![true]),
+            (Break, "Take-home test, Nov 2–6", vec![true]),
+        ] {
+            assert_eq!(due(kind, text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_break_row_names_the_break_and_little_else() {
+        for (row, expected) in [
+            ("Week 8: Reading week, no class", Some(true)),
+            (
+                "Week 8 (Oct 27): Fall break (no lectures or tutorials)",
+                Some(true),
+            ),
+            ("Week 8: Break", Some(true)),
+            ("Week 8: Fall recess", Some(true)),
+            ("第8周：阅读周", Some(true)),
+            ("Semaine 8 : relâche", Some(true)),
+            ("Week 4: loops, break and continue statements", None),
+            ("Week 6: Cells and tissues; no class on Monday", None),
+            ("Week 7: Midterm week", Some(false)),
+            ("Week 3: Sampling", Some(false)),
+        ] {
+            assert_eq!(names_break(row), expected, "{row}");
+        }
+    }
+
+    #[test]
+    fn a_breaks_dates_stand_with_its_name_or_alone() {
+        for (row, expected) in [
+            ("– | Reading week | Essay 1 due Nov 2", vec![]),
+            ("8 | Reading week | Take-home test, Nov 2–6", vec![]),
+            (
+                "– | Thanksgiving, no class Monday | Quiz 3 due Oct 16",
+                vec![],
+            ),
+            ("8 | Oct 26–30 | Reading week", vec![(10, 26)]),
+            (
+                "8 | Reading week (Oct 26–30) | Essay due Nov 2",
+                vec![(10, 26)],
+            ),
+            ("Week 8 (Oct 27): Reading week", vec![(10, 27)]),
+        ] {
+            assert_eq!(days(&break_dates(row, None, None)), expected, "{row}");
+        }
+    }
+}

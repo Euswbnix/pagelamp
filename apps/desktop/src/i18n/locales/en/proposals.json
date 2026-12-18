@@ -33,6 +33,8 @@
     "checkOrEdit": "Check these dates, or edit them before accepting.",
     "optionFrom": "{{date}} — from {{title}}",
     "optionOwn": "{{date}} — from the dates {{product}} worked out",
+    "optionNoBreak": "No break then",
+    "weekDates": "Week dates",
     "dropped_one": "{{count}} date was left out because it couldn't be checked against the materials:",
     "dropped_other": "{{count}} dates were left out because they couldn't be checked against the materials:",
     "droppedReason": {

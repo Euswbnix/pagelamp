@@ -9,7 +9,7 @@ use pagelamp_app::{
     App, CourseCalendarView, ReadCalendarOptions, RemoveOptions, RestoreFailure, TombstoneState,
 };
 use pagelamp_core::calendar::CourseCalendar;
-use pagelamp_core::calendar::assemble::DateKind;
+use pagelamp_core::calendar::assemble::{CalendarConflict, ConflictCode, DateKind, ProposedDate};
 use pagelamp_core::calendar::candidates::{CandidateLeftOut, CandidateReason};
 use pagelamp_core::model::{
     AiLabel, CalendarOrigin, Confidence, CourseGroup, CourseLifecycle, CoursePhase, CourseTimeline,
@@ -461,10 +461,13 @@ fn print_calendar_view(view: &CourseCalendarView) {
         None => println!("No calendar in force."),
     }
     for proposal in &view.proposals {
+        let questions = questions(&proposal.dates, &proposal.conflicts);
         let verdict = if proposal.passing {
             "no conflicts".to_string()
+        } else if questions.is_empty() {
+            "many dates were left out: check the others".to_string()
         } else {
-            format!("{} conflict(s) to choose between", proposal.conflicts.len())
+            format!("{} thing(s) to check before you accept", questions.len())
         };
         let week = proposal
             .resulting_week_today
@@ -490,6 +493,9 @@ fn print_calendar_view(view: &CourseCalendarView) {
                     println!("      \"{quote}\" — {}{place}", evidence.title);
                 }
             }
+        }
+        for question in questions {
+            println!("  {:<11} {question}", "to check");
         }
         let dropped: u32 = proposal.dropped.iter().map(|d| d.count).sum();
         if dropped > 0 {
@@ -563,6 +569,39 @@ fn provenance(origin: CalendarOrigin, label: Option<&AiLabel>) -> String {
         (CalendarOrigin::AiApp, None) => "proposed by your AI app".to_string(),
         (CalendarOrigin::Restored, None) => "restored with the course".to_string(),
     }
+}
+
+/// What the materials leave open, one line each: "break: 2026-10-26 to 2026-10-30, or
+/// 2026-11-02 to 2026-11-06".
+fn questions(dates: &[ProposedDate], conflicts: &[CalendarConflict]) -> Vec<String> {
+    let when = |start: NaiveDate, end: Option<NaiveDate>| match end.filter(|end| *end != start) {
+        Some(end) => format!("{start} to {end}"),
+        None => start.to_string(),
+    };
+    let line = |kind: DateKind, options: Vec<String>| {
+        let options = if options.is_empty() {
+            "the materials leave it open".to_string()
+        } else {
+            options.join(", or ")
+        };
+        format!("{}: {options}", kind_word(kind))
+    };
+    let other_readings = dates.iter().filter(|date| !date.alternatives.is_empty());
+    let mut lines: Vec<String> = other_readings
+        .map(|date| {
+            let others = date.alternatives.iter().map(|a| when(a.date, a.end));
+            let first = std::iter::once(when(date.date, date.end));
+            line(date.kind, first.chain(others).collect())
+        })
+        .collect();
+    lines.extend(conflicts.iter().map(|conflict| {
+        if conflict.code == ConflictCode::SyllabusFromAnotherYear {
+            return format!("{}: looks like another year's", kind_word(conflict.kind));
+        }
+        let options = conflict.options.iter().map(|o| when(o.date, o.end));
+        line(conflict.kind, options.collect())
+    }));
+    lines
 }
 
 fn kind_word(kind: DateKind) -> &'static str {
@@ -867,9 +906,52 @@ pub async fn purge(
 
 #[cfg(test)]
 mod tests {
+    use pagelamp_core::calendar::assemble::{
+        AlternativeDate, CalendarConflict, ConflictCode, DateKind,
+    };
     use pagelamp_core::term::CalendarOrigin;
 
-    use super::provenance;
+    use super::{provenance, questions};
+
+    #[test]
+    fn what_a_proposal_leaves_open_is_listed() {
+        let option = |start: &str, end: Option<&str>| AlternativeDate {
+            date: start.parse().unwrap(),
+            end: end.map(|end| end.parse().unwrap()),
+            label: String::new(),
+            evidence: Vec::new(),
+        };
+        let conflict = |code, kind, options| CalendarConflict {
+            code,
+            kind,
+            segment: 0,
+            options,
+        };
+        let conflicts = [
+            conflict(
+                ConflictCode::Inconsistent,
+                DateKind::BreakSpan,
+                vec![
+                    option("2026-10-26", Some("2026-10-30")),
+                    option("2026-11-02", None),
+                ],
+            ),
+            conflict(ConflictCode::Inconsistent, DateKind::FirstClass, vec![]),
+            conflict(
+                ConflictCode::SyllabusFromAnotherYear,
+                DateKind::LastClass,
+                vec![],
+            ),
+        ];
+        assert_eq!(
+            questions(&[], &conflicts),
+            [
+                "break: 2026-10-26 to 2026-10-30, or 2026-11-02",
+                "first class: the materials leave it open",
+                "last class: looks like another year's",
+            ]
+        );
+    }
 
     /// A calendar restored with its course keeps its origin but not the model's label: it
     /// still says where it came from, in words.
