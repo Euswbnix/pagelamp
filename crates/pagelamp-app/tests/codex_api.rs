@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use pagelamp_app::ai::{
-    AdminVisibility, BackendProblem, BackendRef, BackendState, CostKind, DEFAULT_WEEKLY_CAP,
-    EstimateRequest, ModelChoice,
+    AI_FEATURES, AdminVisibility, BackendProblem, BackendRef, BackendState, CostKind,
+    DEFAULT_WEEKLY_CAP, EstimateRequest, ModelChoice,
 };
 use pagelamp_app::{App, AppErrorKind};
 use pagelamp_core::ai::{
@@ -123,8 +123,8 @@ async fn codex_runs_name_only_pinned_models_and_need_no_price() {
     let luna = models.iter().find(|m| m.id == "gpt-6-luna").unwrap();
     assert_eq!(
         luna.suggested_for.len(),
-        AiFeature::ALL.len(),
-        "the default for every feature"
+        AI_FEATURES.len(),
+        "the default for every feature this build runs"
     );
     assert!(models.iter().all(|m| !m.on_device && !m.price_known));
 
@@ -156,12 +156,16 @@ async fn status_shows_the_plan_first_with_a_disclosure_that_never_understates() 
     let app = app_in(temp.path());
     // Nothing set up: the ChatGPT plan isn't listed.
     assert!(app.ai_status().unwrap().backends.is_empty());
+    // Nor is it once chosen only for a feature this build doesn't run.
+    if !AI_FEATURES.contains(&AiFeature::StudyPlan) {
+        app.set_feature_model(AiFeature::StudyPlan, Some(codex_choice("gpt-6-luna")))
+            .unwrap();
+        assert!(app.ai_status().unwrap().backends.is_empty());
+        assert!(app.usage_summary(None).unwrap().mode_a.is_none());
+    }
 
-    app.set_feature_model(
-        AiFeature::WeeklyExplanation,
-        Some(codex_choice("gpt-6-luna")),
-    )
-    .unwrap();
+    app.set_feature_model(AiFeature::CourseCalendar, Some(codex_choice("gpt-6-luna")))
+        .unwrap();
     let status = app.ai_status().unwrap();
     let codex = &status.backends[0];
     assert_eq!(codex.backend, BackendRef::Codex);
@@ -192,11 +196,11 @@ async fn the_estimate_counts_tokens_and_the_weekly_cap_stops_runs() {
     let temp = tempfile::tempdir().unwrap();
     let app = app_in(temp.path());
     seed_course(&app);
-    app.set_feature_model(
-        AiFeature::WeeklyExplanation,
-        Some(codex_choice("gpt-6-luna")),
-    )
-    .unwrap();
+    // The status and the run count go by the features this build runs.
+    for feature in [AiFeature::WeeklyExplanation, AiFeature::CourseCalendar] {
+        app.set_feature_model(feature, Some(codex_choice("gpt-6-luna")))
+            .unwrap();
+    }
     let request = EstimateRequest::WeeklyExplanation {
         course: "DEMO101".into(),
         week: Some(3),
@@ -249,7 +253,7 @@ async fn removing_all_ai_data_forgets_codex_and_its_settings() {
     let temp = tempfile::tempdir().unwrap();
     let app = app_in(temp.path());
     app.set_mode_a_weekly_cap(Some(3)).unwrap();
-    app.set_feature_model(AiFeature::StudyPlan, Some(codex_choice("gpt-6-luna")))
+    app.set_feature_model(AiFeature::CourseCalendar, Some(codex_choice("gpt-6-luna")))
         .unwrap();
     // Codex's folder as a sign-in would leave it (nothing here runs Codex: no runtime).
     let codex_home = temp.path().join("data/codex-home");

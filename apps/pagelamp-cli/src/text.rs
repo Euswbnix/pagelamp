@@ -3,7 +3,7 @@
 
 use pagelamp_app::ApplySkipReason;
 use pagelamp_app::ai::{AdminVisibility, CostKind, DisclosureFacts, RetentionFact, TrainingFact};
-use pagelamp_core::ai::{BlockReason, ModelErrorKind};
+use pagelamp_core::ai::{AiFeature, BlockReason, ModelErrorKind};
 use pagelamp_core::brand::{CLI_NAME, PRODUCT_NAME};
 
 /// docs/ARCHITECTURE.md §3 rule 8: shown by `mcp-config` and on the first `… add`.
@@ -179,6 +179,28 @@ pub const REMOVE_ALL_AI_DATA: &str = "Remove all AI data: providers and their ke
     choices, acknowledgements, usage records, generated texts, the calendar proposals AI read \
     that you haven't accepted, and the pre-update database backup? A calendar you accepted keeps \
     its AI label.";
+
+/// `ai use` and `ai estimate` for a feature this build doesn't run; `here`: the ones it runs.
+pub fn feature_not_here(feature: AiFeature, here: &str) -> String {
+    let name = match feature {
+        AiFeature::StudyPlan => "study plans",
+        AiFeature::WeeklyExplanation => "weekly explanations",
+        AiFeature::WeeklyNote => "weekly notes",
+        AiFeature::CourseCalendar => "syllabus reading",
+    };
+    format!("this version of {PRODUCT_NAME} doesn't have {name} yet. AI features here: {here}.")
+}
+
+/// Why a syllabus reading wouldn't start: it has no week, so "nothing to read" isn't about one.
+pub fn reading_block_reason(reason: BlockReason) -> String {
+    match reason {
+        BlockReason::NoReadableMaterials => format!(
+            "there is no readable outline or schedule (`{CLI_NAME} course calendar <course>` \
+             lists the materials a reading uses)."
+        ),
+        _ => block_reason(reason),
+    }
+}
 
 /// Why a run wouldn't start (`BlockReason`), with the command that changes it.
 pub fn block_reason(reason: BlockReason) -> String {
