@@ -5,6 +5,7 @@ import { Link } from "react-router";
 import { type EstimateRequest, materialSharing } from "@/api/ai";
 import { useCostEstimate } from "@/api/ai-queries";
 import { useCourseCalendar, useScanCourseCalendar } from "@/api/proposalQueries";
+import { useCourseOverview } from "@/api/queries";
 import type { Course } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { GenerateButton, GenerateSteps } from "@/features/ai/GenerateButton";
@@ -47,8 +48,13 @@ export function ReadSyllabus({ course }: { course: Course }) {
   // §7.12: without a model the button says so and leads to Settings, nothing more.
   const noModel = estimate.data?.would_block === "no_model_chosen";
   const { state, reminder, settle } = reading;
-  // Question (b) answered outside the app meanwhile: the reminder is done.
-  useCloseAnsweredReminders(new Map([[course.id, materialSharing(course)]]));
+  // Question (b) answered outside the app meanwhile: the reminder is done. (The page's own read of
+  // the course, with when it was read.)
+  const overview = useCourseOverview(course.id);
+  useCloseAnsweredReminders(
+    new Map(overview.data ? [[course.id, materialSharing(overview.data.course)]] : []),
+    overview.dataUpdatedAt,
+  );
 
   return (
     <div className="space-y-6">
