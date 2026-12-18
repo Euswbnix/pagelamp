@@ -313,8 +313,11 @@ impl Store {
             )?
             .flatten();
         if let Some(text) = stored {
-            // An unreadable value is treated as no choices (it is rewritten on the next edit).
-            signals.choices = serde_json::from_str(&text).unwrap_or_default();
+            // Not "no choices": what the student removed would be read again.
+            match serde_json::from_str(&text) {
+                Ok(choices) => signals.choices = choices,
+                Err(_) => signals.choices_unreadable = true,
+            }
         }
         Ok(signals)
     }

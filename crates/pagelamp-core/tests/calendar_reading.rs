@@ -13,7 +13,9 @@ use pagelamp_core::ai_gate::{
 };
 use pagelamp_core::calendar::CalendarWeek;
 use pagelamp_core::calendar::assemble::DateKind;
-use pagelamp_core::calendar::candidates::{CandidateLeftOut, CandidateSignals, course_candidates};
+use pagelamp_core::calendar::candidates::{
+    CandidateLeftOut, CandidateReason, CandidateSignals, course_candidates, course_sources,
+};
 use pagelamp_core::calendar::extraction::{
     CalendarExtraction, ClaimKind, ExtractedClaim, StatedTerm,
 };
@@ -318,7 +320,8 @@ fn a_model_extraction_is_checked_against_the_text_behind_its_handles() {
     assert!(inputs.propose(&empty, &by_handle, None).is_err());
 }
 
-/// A file posted on `posted`, its text one chunk per entry of `texts`.
+/// A file posted on `posted`, its text one chunk per entry of `texts` and its content hash its
+/// own (`copy_of` gives it another's).
 fn add_posted(
     store: &Store,
     id: &str,
@@ -342,7 +345,7 @@ fn add_posted(
         })
         .unwrap();
     store
-        .set_text_state(id, TextStatus::Ok, None, Some("h"))
+        .set_text_state(id, TextStatus::Ok, None, Some(&format!("hash of {id}")))
         .unwrap();
     let chunks: Vec<Chunk> = (0..)
         .zip(texts)
@@ -354,6 +357,58 @@ fn add_posted(
         })
         .collect();
     store.replace_chunks(id, &chunks).unwrap();
+}
+
+/// `id` has the content of `original` (the same file under two ids).
+fn copy_of(store: &Store, id: &str, original: &str) {
+    store
+        .set_text_state(
+            id,
+            TextStatus::Ok,
+            None,
+            Some(&format!("hash of {original}")),
+        )
+        .unwrap();
+}
+
+fn file(name: &str) -> String {
+    format!("canvas:lms.example.edu/file/{name}")
+}
+
+/// The materials the student sees listed: name, reason, read or not.
+fn listed(store: &Store, signals: &CandidateSignals) -> Vec<(String, CandidateReason, bool)> {
+    let course = store.get_course(COURSE).unwrap().unwrap();
+    course_sources(store, &course, as_of(), signals)
+        .unwrap()
+        .into_iter()
+        .map(|source| source.candidate)
+        .map(|c| {
+            let name = c.material_id.rsplit('/').next().unwrap().to_string();
+            (name, c.reason, c.included)
+        })
+        .collect()
+}
+
+/// The materials whose text a context holds, by name.
+fn sent(context: &GatedContext) -> Vec<String> {
+    let mut names: Vec<String> = context
+        .manifest()
+        .materials
+        .iter()
+        .map(|m| m.material_id.rsplit('/').next().unwrap().to_string())
+        .collect();
+    names.sort();
+    names
+}
+
+fn choose(choices: &[(&str, bool)]) -> CandidateSignals {
+    CandidateSignals {
+        choices: choices
+            .iter()
+            .map(|(name, include)| (file(name), *include))
+            .collect(),
+        ..CandidateSignals::default()
+    }
 }
 
 fn context(store: &Store, signals: &CandidateSignals) -> GatedContext {
@@ -575,25 +630,225 @@ fn a_candidate_that_is_not_read_sends_no_text_and_says_why() {
     assert!(prompt.user_text().contains("pastlimitcanary"));
 }
 
-/// No candidate's text fits: nothing is sent, as when there is no text at all.
+/// The same text under another id isn't a way around the student's list: a copy of a material
+/// they removed, or of a candidate that isn't read, gives nothing. A copy that is listed itself
+/// keeps its own tick, and a material without a hash is nobody's copy.
 #[test]
-fn a_budget_nothing_fits_blocks_the_reading() {
+fn a_copy_of_a_source_that_is_not_read_gives_nothing() {
     let (store, _) = demo_store();
-    let result = calendar_context(
+    let text = ["Classes begin September 15, 2026. Week 2 (Sept 22) copycanary"];
+    for (name, title) in [
+        ("schedule", "Class schedule"),
+        ("copy", "Handout"),
+        ("second", "Schedule for print"),
+    ] {
+        add_posted(&store, &file(name), title, None, "2026-09-08", &text);
+    }
+    copy_of(&store, &file("copy"), &file("schedule"));
+    copy_of(&store, &file("second"), &file("schedule"));
+    // Read once, under the names the student sees.
+    let both = context(&store, &CandidateSignals::default());
+    assert_eq!(sent(&both), ["101", "outline", "schedule", "second"]);
+    // One of them removed: the other is still ticked, and read.
+    let one = context(&store, &choose(&[("schedule", false)]));
+    assert_eq!(sent(&one), ["101", "outline", "second"]);
+    // Both removed: the handout with the same words doesn't bring them back.
+    let choices = choose(&[("schedule", false), ("second", false)]);
+    let none = context(&store, &choices);
+    assert_eq!(sent(&none), ["101", "outline"]);
+    assert!(!everything_of(&none).contains("copycanary"));
+    let names: Vec<String> = listed(&store, &choices).into_iter().map(|l| l.0).collect();
+    assert!(!names.contains(&"copy".to_string()), "{names:?}");
+    // Nor when the removed ones are no candidates (any more): then they aren't listed as such.
+    for (name, title) in [("schedule", "Lecture 1"), ("second", "Lecture 2")] {
+        add_posted(&store, &file(name), title, None, "2026-09-08", &text);
+    }
+    copy_of(&store, &file("second"), &file("schedule"));
+    assert!(!everything_of(&context(&store, &choices)).contains("copycanary"));
+
+    // Past the limit of 4: listed as not read, so its copy isn't read either.
+    let (store, _) = demo_store();
+    for part in ["a", "b"] {
+        let title = format!("Course outline {part}");
+        let basics = ["Week 1 basics"];
+        add_posted(&store, &file(part), &title, None, "2026-09-01", &basics);
+    }
+    for (name, title) in [("info", "Course information"), ("copy", "Handout")] {
+        add_posted(&store, &file(name), title, None, "2026-09-08", &text);
+    }
+    let apart = context(&store, &CandidateSignals::default());
+    assert_eq!(sent(&apart), ["101", "a", "b", "copy", "outline"]);
+    copy_of(&store, &file("copy"), &file("info"));
+    let same = context(&store, &CandidateSignals::default());
+    assert_eq!(sent(&same), ["101", "a", "b", "outline"]);
+    assert!(!everything_of(&same).contains("copycanary"));
+}
+
+/// What is sent is listed: a material that is no candidate but gives dated chunks is in the
+/// list with its own reason, takes none of the 4 places, and can be removed like the others.
+#[test]
+fn a_material_that_gives_only_dated_parts_is_listed_and_can_be_removed() {
+    use CandidateReason::{DatedParts, Syllabus, TitleInfo, TitleOutline};
+    let (store, course) = demo_store();
+    for part in ["a", "b"] {
+        let title = format!("Course outline {part}");
+        let basics = ["Week 1 basics"];
+        add_posted(&store, &file(part), &title, None, "2026-09-01", &basics);
+    }
+    let dated = "Midterm: October 14, 2026 datedcanary";
+    for (name, title, texts) in [
+        ("info", "Course information", vec![dated]),
+        ("slides", "Lecture 1", vec![dated, "Stomata plaincanary"]),
+        ("plain", "Lecture 2", vec!["Stomata open in light."]),
+        ("quiz", "Quiz 1", vec![dated]),
+    ] {
+        add_posted(&store, &file(name), title, None, "2026-09-08", &texts);
+    }
+    let none = CandidateSignals::default();
+    let expected = [
+        ("101", Syllabus, true),
+        ("a", TitleOutline, true),
+        ("b", TitleOutline, true),
+        ("outline", TitleOutline, true),
+        ("slides", DatedParts, true),
+        ("info", TitleInfo, false),
+    ]
+    .map(|(name, reason, read)| (name.to_string(), reason, read));
+    assert_eq!(listed(&store, &none), expected);
+    let slides = course_sources(&store, &course, as_of(), &none)
+        .unwrap()
+        .into_iter()
+        .map(|source| source.candidate)
+        .find(|c| c.material_id == file("slides"))
+        .unwrap();
+    assert_eq!(
+        (slides.has_text, slides.downloadable, slides.left_out),
+        (true, false, None)
+    );
+    let wire = serde_json::to_value(&slides).unwrap();
+    assert_eq!(wire["reason"], "dated_parts");
+    // Exactly the ticked ones are sent, the slides with their dated chunk only.
+    let all = context(&store, &none);
+    assert_eq!(sent(&all), ["101", "a", "b", "outline", "slides"]);
+    assert!(!everything_of(&all).contains("plaincanary"));
+    // The scan doesn't read them, so they don't change what a proposal was made from.
+    let inputs = reading_inputs(&store, &course, as_of(), &none).unwrap();
+    assert!(!inputs.sources.contains_key(&file("slides")));
+
+    // Removed: still listed, so that the student can take it back, and nothing of it is sent.
+    let removed = choose(&[("slides", false)]);
+    let last = listed(&store, &removed).pop().unwrap();
+    assert_eq!(last, ("slides".to_string(), DatedParts, false));
+    let left = context(&store, &removed);
+    assert_eq!(sent(&left), ["101", "a", "b", "outline"]);
+    assert!(!everything_of(&left).contains("Lecture 1"));
+
+    // With nothing else to read there is no reading for them to go along with.
+    let alone = CandidateSignals {
+        choices: [
+            (SYLLABUS.to_string(), false),
+            (OUTLINE.to_string(), false),
+            (file("a"), false),
+            (file("b"), false),
+            (file("info"), false),
+        ]
+        .into(),
+        ..CandidateSignals::default()
+    };
+    assert!(listed(&store, &alone).iter().all(|(.., read)| !read));
+    let blocked = calendar_context(
         &store,
         COURSE,
         as_of(),
-        Destination::Cloud,
-        ContextBudget { max_chars: 10 },
-        &CandidateSignals::default(),
+        Destination::OnDevice,
+        ContextBudget { max_chars: 60_000 },
+        &alone,
     );
     assert!(
         matches!(
-            result,
+            blocked,
             Err(GateError::Blocked(BlockReason::NoReadableMaterials))
         ),
-        "{result:?}"
+        "{blocked:?}"
     );
+}
+
+/// The budget goes to the candidates first, and dated chunks of other materials get what is
+/// left. When no candidate's text fits, nothing is sent, however well such a chunk would fit.
+#[test]
+fn the_candidates_come_before_the_dated_parts_in_the_budget() {
+    let (store, _) = demo_store();
+    let dated = ["Quiz week 5: October 9, 2026"];
+    add_posted(
+        &store,
+        &file("slides"),
+        "Lecture 1",
+        None,
+        "2026-09-08",
+        &dated,
+    );
+    let outline = "Week 1 (Sept 8) Basics of demo studies".len();
+    let syllabus = SYLLABUS_TEXT.len();
+    assert!(dated[0].len() < outline);
+    let with = |max_chars: usize| {
+        calendar_context(
+            &store,
+            COURSE,
+            as_of(),
+            Destination::Cloud,
+            ContextBudget { max_chars },
+            &CandidateSignals::default(),
+        )
+    };
+    // Room for all three, and one character less: the slides make way.
+    let all = outline + syllabus + dated[0].len();
+    assert_eq!(sent(&with(all).unwrap()), ["101", "outline", "slides"]);
+    let tight = with(all - 1).unwrap();
+    assert_eq!(sent(&tight), ["101", "outline"]);
+    let left_out: Vec<(&str, LeftOutReason)> = tight
+        .summary()
+        .left_out
+        .iter()
+        .map(|l| (l.title.as_str(), l.reason))
+        .collect();
+    assert_eq!(left_out, [("Lecture 1", LeftOutReason::OverBudget)]);
+    // No candidate fits; the slides' chunk would.
+    let nothing = with(dated[0].len());
+    assert!(
+        matches!(
+            nothing,
+            Err(GateError::Blocked(BlockReason::NoReadableMaterials))
+        ),
+        "{nothing:?}"
+    );
+}
+
+/// Source choices that can't be read back: nobody can tell what the student removed, so nothing
+/// is sent (not even to a model on this computer) and nothing is scanned; the list shows every
+/// material as removed.
+#[test]
+fn unreadable_source_choices_send_nothing() {
+    let (store, course) = demo_store();
+    let signals = CandidateSignals {
+        choices_unreadable: true,
+        ..CandidateSignals::default()
+    };
+    for destination in Destination::ALL {
+        let budget = ContextBudget { max_chars: 60_000 };
+        let result = calendar_context(&store, COURSE, as_of(), destination, budget, &signals);
+        assert!(
+            matches!(
+                result,
+                Err(GateError::Blocked(BlockReason::SourceChoicesUnreadable))
+            ),
+            "{result:?}"
+        );
+    }
+    let shown = listed(&store, &signals);
+    assert_eq!(shown.len(), 2);
+    assert!(shown.iter().all(|(.., read)| !read), "{shown:?}");
+    let inputs = reading_inputs(&store, &course, as_of(), &signals).unwrap();
+    assert!(inputs.sources.is_empty() && inputs.scan(None).is_none());
 }
 
 /// CAL-46 `structure_outputs_carry_no_calendar_text` (the prompt, evidence and digest half; the

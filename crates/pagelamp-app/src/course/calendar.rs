@@ -12,14 +12,16 @@
 //! - The student can download chosen Canvas files (D46), e.g. a syllabus candidate that isn't
 //!   downloaded yet.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::Utc;
 use pagelamp_core::ai::{AiFeature, BlockReason, Destination, MaterialSharing, ModelErrorKind};
 use pagelamp_core::ai_gate::{GateError, GatedContext, assemble, calendar_context};
 use pagelamp_core::calendar::assemble::{Assembled, CurrentCalendar, outcome_of};
-use pagelamp_core::calendar::candidates::{CalendarCandidate, ScoredCandidate, course_candidates};
+use pagelamp_core::calendar::candidates::{
+    CalendarCandidate, CandidateReason, ScoredCandidate, course_candidates, course_sources,
+};
 use pagelamp_core::calendar::extraction::CalendarExtraction;
 use pagelamp_core::calendar::proposal::{AcceptedCalendar, CalendarProposal};
 use pagelamp_core::calendar::reading::reading_inputs;
@@ -57,7 +59,8 @@ pub struct CourseCalendarView {
     /// Pending proposals, at most one per origin.
     pub proposals: Vec<CalendarProposal>,
     pub status: CalendarStatus,
-    /// The materials a reading would use, and why (read first, then by score).
+    /// The materials a reading would use, and why: read first, then by score; every material an
+    /// AI reading sends text of is here.
     pub candidates: Vec<CalendarCandidate>,
     /// Why AI reading can't run for this course now.
     pub blocked: Option<BlockReason>,
@@ -69,7 +72,7 @@ pub struct SyllabusOffer {
     pub course_id: String,
     /// Why it is offered: `no_calendar`.
     pub reason_code: String,
-    /// How many candidate materials it has.
+    /// How many candidate materials it has (without the `dated_parts` ones).
     pub candidates: u32,
     /// Some candidate has text to read.
     pub has_text: bool,
@@ -128,7 +131,7 @@ impl App {
     pub fn calendar_candidates(&self, course: &str) -> Result<Vec<CalendarCandidate>> {
         let store = self.read_store()?;
         let course = store.resolve_course_with(course, true)?;
-        Ok(candidates_of(&store, &course, AsOf::now_local())?
+        Ok(sources_of(&store, &course, AsOf::now_local())?
             .into_iter()
             .map(|c| c.candidate)
             .collect())
@@ -137,6 +140,8 @@ impl App {
     /// The student's add (`include`) and remove (`exclude`) of candidate materials; a material
     /// in neither list keeps its earlier choice. Ids must be the course's materials. Removing
     /// one stops this app's syllabus readings of the course (`stop_calendar_readings`).
+    /// Including a removed `dated_parts` material takes the removal back (its dated parts are
+    /// read again); one that isn't listed is added whole.
     pub fn set_calendar_sources(
         &self,
         course: &str,
@@ -156,19 +161,44 @@ impl App {
                 format!("{stray} is not a material of {}.", course.display_name()),
             ));
         }
-        let mut choices = store.calendar_signals(&course.id)?.choices;
-        for id in include {
-            choices.insert(id, true);
-        }
-        let mut removed = false;
-        for id in exclude {
-            removed |= choices.insert(id, false) != Some(false);
-        }
-        store.set_calendar_sources(&course.id, &choices)?;
+        // Read, changed and written in one go: another change made meanwhile isn't lost.
+        let at = AsOf::now_local();
+        let removed = store.in_transaction(|store| {
+            let signals = store.calendar_signals(&course.id)?;
+            let mut choices: BTreeMap<String, bool> = if signals.choices_unreadable {
+                // Listed as all removed: they stay so, but for what the student picks now.
+                own.iter().map(|id| (id.clone(), false)).collect()
+            } else {
+                signals.choices.clone()
+            };
+            let taken_back = |id: &String| signals.choice(id) == Some(false);
+            let dated_parts: BTreeSet<String> = if include.iter().any(taken_back) {
+                course_sources(store, &course, at, &signals)?
+                    .into_iter()
+                    .filter(|c| c.candidate.reason == CandidateReason::DatedParts)
+                    .map(|c| c.candidate.material_id)
+                    .collect()
+            } else {
+                BTreeSet::new()
+            };
+            for id in include {
+                if taken_back(&id) && dated_parts.contains(&id) {
+                    choices.remove(&id);
+                } else {
+                    choices.insert(id, true);
+                }
+            }
+            let mut removed = false;
+            for id in exclude {
+                removed |= choices.insert(id, false) != Some(false);
+            }
+            store.set_calendar_sources(&course.id, &choices)?;
+            Ok(removed)
+        })?;
         if removed {
             self.stop_calendar_readings(&course.id);
         }
-        Ok(candidates_of(&store, &course, AsOf::now_local())?
+        Ok(sources_of(&store, &course, at)?
             .into_iter()
             .map(|c| c.candidate)
             .collect())
@@ -321,7 +351,8 @@ impl App {
             {
                 continue;
             }
-            let candidates = candidates_of(&store, course, at)?;
+            let signals = store.calendar_signals(&course.id)?;
+            let candidates = course_candidates(&store, course, at, &signals)?;
             if !candidates.iter().any(|c| c.candidate.included) {
                 continue;
             }
@@ -712,7 +743,7 @@ impl App {
             }
             None => None,
         };
-        let candidates = candidates_of(store, course, at)?;
+        let candidates = sources_of(store, course, at)?;
         let blocked = self.reading_block(store, course, &candidates)?;
         Ok(CourseCalendarView {
             course_id: course.id.clone(),
@@ -725,7 +756,8 @@ impl App {
     }
 
     /// Why AI reading can't run for `course` now, in the gate's order: the course's own state,
-    /// no model, question (b), the disclosure or the weekly cap, and no readable candidate.
+    /// no model, question (b), source choices that can't be read, the disclosure or the weekly
+    /// cap, and no readable candidate.
     /// (A budget only shows in the estimate: it depends on the run's size.)
     fn reading_block(
         &self,
@@ -742,6 +774,9 @@ impl App {
         let (_, destination) = self.estimate_profile(&choice)?;
         if !course.material_sharing.allows(destination) {
             return Ok(Some(BlockReason::MaterialSharingNotAllowed));
+        }
+        if store.calendar_signals(&course.id)?.choices_unreadable {
+            return Ok(Some(BlockReason::SourceChoicesUnreadable));
         }
         if let Some(reason) = self.run_blocks(
             store,
@@ -834,10 +869,11 @@ struct GenerationSummary<'a> {
     manifest: &'a pagelamp_core::ai_gate::ContextManifest,
 }
 
-/// The course's candidates with the signals stored for it.
-fn candidates_of(store: &Store, course: &Course, at: AsOf) -> Result<Vec<ScoredCandidate>> {
+/// The materials of `course` a reading uses, as the student sees them listed, with the signals
+/// stored for it.
+fn sources_of(store: &Store, course: &Course, at: AsOf) -> Result<Vec<ScoredCandidate>> {
     let signals = store.calendar_signals(&course.id)?;
-    Ok(course_candidates(store, course, at, &signals)?)
+    Ok(course_sources(store, course, at, &signals)?)
 }
 
 /// A pending proposal row, or `NotFound`.
@@ -848,7 +884,6 @@ fn pending(store: &Store, id: i64) -> Result<CalendarRow> {
         .ok_or_else(|| no_proposal(id))
 }
 
-/// The checks a proposal is stored with.
 /// How a reading's store step ended (`read_one_calendar`); `reminded`: the course's sharing
 /// reminder was claimed by it.
 enum Ending {
@@ -868,6 +903,7 @@ enum Ending {
     },
 }
 
+/// The checks a proposal is stored with.
 fn checks_of(assembled: &Assembled, sharing_reminder: bool) -> CalendarChecks {
     CalendarChecks {
         conflicts: assembled.conflicts.clone(),
@@ -944,6 +980,9 @@ fn block_message(reason: BlockReason) -> &'static str {
         BlockReason::NoModelChosen => "Choose a model for reading syllabi first.",
         BlockReason::MaterialSharingNotAllowed => {
             "You said this course's materials may not be shared with an AI service."
+        }
+        BlockReason::SourceChoicesUnreadable => {
+            "PageLamp can't read which materials you picked for this course: pick them again."
         }
         BlockReason::NoReadableMaterials => "This course has no syllabus or outline to read.",
         BlockReason::DisclosureNotAcknowledged => "Review what is sent and to whom first.",

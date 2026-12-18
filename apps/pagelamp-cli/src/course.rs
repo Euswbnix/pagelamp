@@ -10,7 +10,7 @@ use pagelamp_app::{
 };
 use pagelamp_core::calendar::CourseCalendar;
 use pagelamp_core::calendar::assemble::DateKind;
-use pagelamp_core::calendar::candidates::CandidateLeftOut;
+use pagelamp_core::calendar::candidates::{CandidateLeftOut, CandidateReason};
 use pagelamp_core::model::{
     AiLabel, CalendarOrigin, Confidence, CourseGroup, CourseLifecycle, CoursePhase, CourseTimeline,
     EvidenceCode, EvidenceItem, LifecycleState, TermAnchorSource,
@@ -493,6 +493,9 @@ fn print_calendar_view(view: &CourseCalendarView) {
     println!("Materials a reading uses:");
     for candidate in &view.candidates {
         let state = match candidate.left_out {
+            None if candidate.reason == CandidateReason::DatedParts => {
+                "only its passages with dates, by AI".to_string()
+            }
             None => "read".to_string(),
             Some(reason) => format!("not read: {}", left_out_word(reason)),
         };

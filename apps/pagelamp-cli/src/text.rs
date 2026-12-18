@@ -200,6 +200,10 @@ pub fn block_reason(reason: BlockReason) -> String {
              this model runs in the cloud (`{CLI_NAME} course sharing <course> …`, or choose a \
              model on this computer)."
         ),
+        BlockReason::SourceChoicesUnreadable => format!(
+            "{PRODUCT_NAME} can't read which materials you picked for this course's dates; pick \
+             them again in the app."
+        ),
         BlockReason::CodingPlanKey => {
             "coding-plan keys may only be used in the vendor's own coding tools.".to_string()
         }

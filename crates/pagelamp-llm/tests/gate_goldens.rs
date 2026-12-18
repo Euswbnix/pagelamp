@@ -66,7 +66,7 @@ fn course(store: &Store, code: &str, canary: &str) -> String {
             })
             .unwrap();
         store
-            .set_text_state(&material, TextStatus::Ok, None, Some("hash"))
+            .set_text_state(&material, TextStatus::Ok, None, Some(&material))
             .unwrap();
         store
             .replace_chunks(

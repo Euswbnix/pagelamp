@@ -78,7 +78,12 @@ fn add_material(
         return;
     }
     store
-        .set_text_state(&material, TextStatus::Ok, None, Some("hash"))
+        .set_text_state(
+            &material,
+            TextStatus::Ok,
+            None,
+            Some(&format!("hash of {id}")),
+        )
         .unwrap();
     store
         .replace_chunks(
@@ -815,6 +820,141 @@ async fn changing_a_course_s_ai_settings_stops_its_reading() {
         .unwrap()
         .unwrap();
     assert!(proposal.is_ok(), "{proposal:?}");
+}
+
+/// Two sources unticked at the same moment, while a sync holds the database: both stay out.
+#[test]
+fn sources_unticked_at_the_same_time_both_stay_out() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let ids = ["syllabus/101", "file/outline"].map(|id| format!("{SOURCE}/{id}"));
+    let sync = rusqlite::Connection::open(app.db_path()).unwrap();
+    sync.execute_batch("BEGIN IMMEDIATE").unwrap();
+    std::thread::scope(|scope| {
+        let unticks = ids.clone().map(|id| {
+            let app = &app;
+            scope.spawn(move || app.set_calendar_sources("DEMO101", vec![], vec![id]))
+        });
+        // Both have read what they need by then, and wait to write.
+        std::thread::sleep(Duration::from_millis(500));
+        sync.execute_batch("COMMIT").unwrap();
+        for untick in unticks {
+            untick.join().unwrap().unwrap();
+        }
+    });
+    let signals = Store::open(&app.db_path())
+        .unwrap()
+        .calendar_signals(&course_id("101"))
+        .unwrap();
+    assert_eq!(signals.choices, ids.map(|id| (id, false)).into());
+}
+
+/// Lecture slides that give a reading only their dated parts are in the list with the others:
+/// out when unticked, and ticked again they give the same parts, not the whole text. Adding a
+/// material that isn't listed adds all of it.
+#[tokio::test]
+async fn a_source_of_dated_parts_is_unticked_and_ticked_like_the_others() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let store = Store::open(&app.db_path()).unwrap();
+    let midterm = format!("Midterm: {} datedcanary", spoken(day(20)));
+    for (id, title, text) in [
+        ("file/lecture", "Lecture 1", midterm.as_str()),
+        ("file/plain", "Lecture 2", "Stomata open in light."),
+    ] {
+        add_material(&store, "101", id, MaterialKind::File, title, text);
+    }
+    let lecture = format!("{SOURCE}/file/lecture");
+    let state = |candidates: Vec<pagelamp_core::calendar::candidates::CalendarCandidate>| {
+        candidates
+            .into_iter()
+            .find(|c| c.material_id == lecture)
+            .map(|c| (c.reason, c.included, c.student_choice))
+    };
+    let ticked = Some((CandidateReason::DatedParts, true, None));
+    let unticked = Some((CandidateReason::DatedParts, false, Some(false)));
+    let view = app.course_calendar("DEMO101").unwrap();
+    assert_eq!(view.candidates.len(), 4);
+    assert_eq!(state(view.candidates), ticked);
+    // The offer counts the materials that are read in full, as before.
+    let offers = app.syllabus_reading_offers().unwrap();
+    assert_eq!(offers[0].candidates, 3);
+
+    let out = app
+        .set_calendar_sources("DEMO101", vec![], vec![lecture.clone()])
+        .unwrap();
+    assert_eq!(state(out), unticked);
+    let back = app
+        .set_calendar_sources("DEMO101", vec![lecture.clone()], vec![])
+        .unwrap();
+    assert_eq!(state(back), ticked);
+
+    let plain = format!("{SOURCE}/file/plain");
+    let added = app
+        .set_calendar_sources("DEMO101", vec![plain.clone(), lecture.clone()], vec![])
+        .unwrap();
+    let whole = Some((CandidateReason::StudentAdded, true, Some(true)));
+    assert_eq!(state(added.clone()), whole);
+    assert!(added.iter().any(|c| c.material_id == plain && c.included));
+}
+
+/// What the student unticked can't be read back from the database: no model is asked, the
+/// screens learn why, and everything shows as unticked. Ticking a material again is a fresh
+/// start: only that one is read.
+#[tokio::test]
+async fn unreadable_source_choices_stop_ai_reading_until_chosen_again() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let server = with_local_model(&app).await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(answer(&good_extraction()))
+        .mount(&server)
+        .await;
+    rusqlite::Connection::open(app.db_path())
+        .unwrap()
+        .execute(
+            r#"UPDATE courses SET calendar_sources = '{"outline": "no"}' WHERE id = ?1"#,
+            [course_id("101")],
+        )
+        .unwrap();
+    let unreadable = Some(BlockReason::SourceChoicesUnreadable);
+    let view = app.course_calendar("DEMO101").unwrap();
+    assert_eq!(view.blocked, unreadable);
+    assert!(view.candidates.iter().all(|c| !c.included));
+    assert!(app.syllabus_reading_offers().unwrap().is_empty());
+    let estimate = app
+        .estimate_generation(&EstimateRequest::CourseCalendar {
+            courses: vec!["DEMO101".into()],
+        })
+        .unwrap();
+    assert_eq!(estimate.would_block, unreadable);
+    let err = app
+        .read_course_calendar("DEMO101", "gen-1", ReadCalendarOptions::default(), |_| {})
+        .await
+        .unwrap_err();
+    assert_eq!((err.kind, err.blocked), (AppErrorKind::Blocked, unreadable));
+    assert!(chats(&server).await.is_empty());
+
+    let outline = format!("{SOURCE}/file/outline");
+    let candidates = app
+        .set_calendar_sources("DEMO101", vec![outline.clone()], vec![])
+        .unwrap();
+    let read: Vec<&str> = candidates
+        .iter()
+        .filter(|c| c.included)
+        .map(|c| c.material_id.as_str())
+        .collect();
+    assert_eq!(read, [outline.as_str()]);
+    assert_eq!(app.course_calendar("DEMO101").unwrap().blocked, None);
+    // Its answer quotes the syllabus, which wasn't sent: no proposal comes of it.
+    let _ = app
+        .read_course_calendar("DEMO101", "gen-2", ReadCalendarOptions::default(), |_| {})
+        .await;
+    let sent = chats(&server).await;
+    assert_eq!(sent.len(), 1);
+    // (The answer's schema has "Classes begin" in it.)
+    assert!(sent[0].contains("Week 1 Basics") && !sent[0].contains("Office hours"));
 }
 
 #[tokio::test]
@@ -1884,7 +2024,7 @@ async fn an_unticked_source_never_reaches_the_model() {
     let store = Store::open(&app.db_path()).unwrap();
     let mut kept = chats(&server).await.split_off(1);
     assert_eq!(kept.len(), 2);
-    assert!(kept.iter().all(|sent| sent.contains("Classes begin")));
+    assert!(kept.iter().all(|sent| sent.contains("Office hours")));
     for id in ["single", "batch-0"] {
         let run = store.generation(id).unwrap().unwrap();
         let summary = run.summary_json.unwrap();
