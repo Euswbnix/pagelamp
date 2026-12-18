@@ -177,7 +177,6 @@ impl ClosedCourse {
         let Some(folder) = &self.folder else {
             return Ok(false);
         };
-        let has_it = |path: &PathBuf| ingest::sha256_file(path).is_ok_and(|now| now == hash);
         // Mostly it is where it was at the last sync (under the folder's name now).
         let start = file_prefix(source_id, &folder.key);
         for id in store.course_files_with(&self.course_id, hash)? {
@@ -185,8 +184,14 @@ impl ClosedCourse {
                 continue;
             };
             let path = folder.path.join(place);
-            if has_it(&path) {
-                return Ok(true);
+            match ingest::sha256_file(&path) {
+                Ok(now) if now == hash => return Ok(true),
+                // It can't be read at this moment (a cloud file while offline), which doesn't
+                // mean that it went: the next sync looks again.
+                Err(err) if err.kind() != io::ErrorKind::NotFound && is_file(&path) => {
+                    return Ok(true);
+                }
+                _ => {}
             }
         }
         if self.places.get().is_none() {
@@ -201,9 +206,15 @@ impl ClosedCourse {
             }
             let _ = self.places.set(places);
         }
+        let has_it = |path: &PathBuf| ingest::sha256_file(path).is_ok_and(|now| now == hash);
         let places = self.places.get().and_then(|places| places.get(hash));
         Ok(places.into_iter().flatten().any(has_it))
     }
+}
+
+/// Whether there is a file at `path` itself (a link isn't one).
+fn is_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|entry| entry.is_file())
 }
 
 /// Policy "prohibited", AI access off, hidden, or removed (which hides it).

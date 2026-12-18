@@ -1420,6 +1420,36 @@ fn a_copy_closes_a_course_when_the_original_goes() {
     }
 }
 
+/// A file that can't be read at the moment (a cloud file while offline) isn't gone.
+#[cfg(unix)]
+#[test]
+fn a_copy_closes_nothing_while_the_original_cant_be_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO101 Intro/a.txt", "one gammaword");
+    write(root, "Open/own.txt", "two");
+    sync(&store, root);
+    store
+        .set_course_ai_access(&id("DEMO101 Intro"), false)
+        .unwrap();
+    write(root, "Open/copy.txt", "one gammaword");
+    sync(&store, root);
+    let file = root.join("DEMO101 Intro/a.txt");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&file).is_ok() {
+        return; // This user reads everything (root).
+    }
+    for _ in 0..2 {
+        sync(&store, root);
+        assert!(readable(&store, "Open"));
+    }
+    // Gone, it is gone.
+    fs::remove_file(&file).unwrap();
+    sync(&store, root);
+    assert!(!readable(&store, "Open"));
+}
+
 /// A course the student opens (again) is opened with everything it holds, copies included.
 #[test]
 fn a_copy_in_a_course_the_student_opens_is_its_own() {
