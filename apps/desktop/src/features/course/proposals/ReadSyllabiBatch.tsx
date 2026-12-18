@@ -26,7 +26,12 @@ import { type BatchState, useCalendarBatch } from "./useCalendarBatch";
  * (D37) is listed with the question, each course on its own, and one held for another reason says
  * why. Proposals that passed every check can be accepted together; the rest wait on their course.
  */
-export function ReadSyllabiBatch() {
+export function ReadSyllabiBatch({
+  focusWhenGone,
+}: {
+  /** Where focus goes when an answer leaves nothing to read or ask, and the card goes with it. */
+  focusWhenGone: () => HTMLElement | null;
+}) {
   const { t } = useTranslation("proposals");
   const offers = useSyllabusReadingOffers();
   const courses = useCourses();
@@ -41,9 +46,6 @@ export function ReadSyllabiBatch() {
     ids.length > 0 ? { feature: "course_calendar", courses: ids } : null;
   const estimate = useCostEstimate(request);
   const quiet = state.phase === "idle";
-  if (quiet && ids.length === 0) return null;
-  // §7.12: no model, no nagging on the home screen (each Timeline tab says how to set it up).
-  if (quiet && estimate.data?.would_block === "no_model_chosen") return null;
   // What the estimate leaves out, in the order offered; nothing known yet = nothing left out.
   const offered = new Set(ids);
   const held = estimate.data?.held.filter((h) => offered.has(h.course_id)) ?? [];
@@ -51,72 +53,83 @@ export function ReadSyllabiBatch() {
   const others = held.filter((h) => !awaitsSharingAnswer(h.reason));
   const heldIds = new Set(held.map((h) => h.course_id));
   const reads = ids.filter((id) => !heldIds.has(id));
-  // Nothing to read and nothing to ask (e.g. every course "not allowed"): no nagging either.
-  if (quiet && reads.length === 0 && waiting.length === 0) return null;
+  const noCard =
+    quiet &&
+    // §7.12: no model, no nagging on the home screen (each Timeline tab says how to set it up).
+    (estimate.data?.would_block === "no_model_chosen" ||
+      // Nor with nothing to read and nothing to ask (e.g. every course "not allowed").
+      (reads.length === 0 && waiting.length === 0));
 
+  // Around the card: the question stays open when what is picked in it leaves no card behind it.
   return (
-    <Card aria-labelledby={headingId} role="region">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <FileSearch className="size-4 text-muted-foreground" aria-hidden />
-          <h2 id={headingId} ref={heading} tabIndex={-1} className="outline-none">
-            {t("batch.title")}
-          </h2>
-        </CardTitle>
-        {state.phase === "idle" && ids.length > 0 ? (
-          <CardDescription>{t("batch.description", { count: ids.length })}</CardDescription>
-        ) : null}
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {/* First: while idle it is only its (out of flow) status line, so the steps' box below
-            is the last one and adds no gap under Generate. */}
-        <BatchProgress state={state} byId={byId} onStop={() => void batch.stop()} />
-        <GenerateSteps fallbackFocus={() => heading.current}>
-          {state.phase === "idle" && ids.length > 0 ? (
-            <div className="space-y-4">
-              {reads.length > 0 ? (
-                <GenerateButton
-                  request={request}
-                  label={t("batch.read", { count: reads.length })}
-                  onGenerate={({ overrideBudget }) => void batch.start(reads, overrideBudget)}
-                />
-              ) : null}
-              {waiting.length > 0 ? (
-                <HeldCourses
-                  title={t("batch.waiting", { count: waiting.length })}
-                  hint={t("batch.waitingHint")}
-                  held={waiting}
-                  byId={byId}
-                />
-              ) : null}
-              {others.length > 0 ? (
-                <HeldCourses
-                  title={t("batch.leftOut", { count: others.length })}
-                  held={others}
-                  byId={byId}
-                />
-              ) : null}
-            </div>
-          ) : null}
-        </GenerateSteps>
-        {state.phase === "finished" ? (
-          <BatchResults
-            outcomes={state.outcomes}
-            stopped={state.stopped}
-            byId={byId}
-            onDone={batch.reset}
-          />
-        ) : null}
-        <BatchFailure state={state} />
-      </CardContent>
-    </Card>
+    <GenerateSteps fallbackFocus={() => heading.current ?? focusWhenGone()}>
+      {noCard ? null : (
+        <Card aria-labelledby={headingId} role="region">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <FileSearch className="size-4 text-muted-foreground" aria-hidden />
+              <h2 id={headingId} ref={heading} tabIndex={-1} className="outline-none">
+                {t("batch.title")}
+              </h2>
+            </CardTitle>
+            {state.phase === "idle" && ids.length > 0 ? (
+              <CardDescription>{t("batch.description", { count: ids.length })}</CardDescription>
+            ) : null}
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <BatchProgress state={state} byId={byId} onStop={() => void batch.stop()} />
+            {request && state.phase === "idle" ? (
+              <div className="space-y-4">
+                {reads.length > 0 ? (
+                  <GenerateButton
+                    request={request}
+                    label={t("batch.read", { count: reads.length })}
+                    onGenerate={({ overrideBudget }) => void batch.start(reads, overrideBudget)}
+                  />
+                ) : null}
+                {waiting.length > 0 ? (
+                  <HeldCourses
+                    title={t("batch.waiting", { count: waiting.length })}
+                    hint={t("batch.waitingHint")}
+                    held={waiting}
+                    request={request}
+                    byId={byId}
+                  />
+                ) : null}
+                {others.length > 0 ? (
+                  <HeldCourses
+                    title={t("batch.leftOut", { count: others.length })}
+                    held={others}
+                    request={request}
+                    byId={byId}
+                  />
+                ) : null}
+              </div>
+            ) : null}
+            {state.phase === "finished" ? (
+              <BatchResults
+                outcomes={state.outcomes}
+                stopped={state.stopped}
+                byId={byId}
+                onDone={batch.reset}
+              />
+            ) : null}
+            <BatchFailure state={state} />
+          </CardContent>
+        </Card>
+      )}
+    </GenerateSteps>
   );
 }
 
+/** The course's code, with its name when another course has the same code. */
 function courseLabel(byId: Map<string, CourseSummary>, id: string | null): string {
   if (!id) return "";
   const c = byId.get(id)?.course;
-  return c ? (c.code ?? c.name) : id;
+  if (!c) return id;
+  if (!c.code) return c.name;
+  const shared = [...byId.values()].some((o) => o.course.id !== id && o.course.code === c.code);
+  return shared ? `${c.code} — ${c.name}` : c.code;
 }
 
 /**
@@ -127,11 +140,14 @@ function HeldCourses({
   title,
   hint,
   held,
+  request,
   byId,
 }: {
   title: string;
   hint?: string;
   held: HeldCourse[];
+  /** The batch they are held out of. */
+  request: EstimateRequest;
   byId: Map<string, CourseSummary>;
 }) {
   const titleId = useId();
@@ -145,14 +161,27 @@ function HeldCourses({
       </div>
       <ul aria-labelledby={titleId} className="divide-y border-t">
         {held.map((h) => (
-          <HeldRow key={h.course_id} held={h} name={courseLabel(byId, h.course_id)} />
+          <HeldRow
+            key={h.course_id}
+            held={h}
+            request={request}
+            name={courseLabel(byId, h.course_id)}
+          />
         ))}
       </ul>
     </div>
   );
 }
 
-function HeldRow({ held: { course_id, reason }, name }: { held: HeldCourse; name: string }) {
+function HeldRow({
+  held: { course_id, reason },
+  request,
+  name,
+}: {
+  held: HeldCourse;
+  request: EstimateRequest;
+  name: string;
+}) {
   const { t } = useTranslation("proposals");
   const blockText = useBlockText();
   const ids = { name: useId(), why: useId(), ask: useId() };
@@ -184,8 +213,7 @@ function HeldRow({ held: { course_id, reason }, name }: { held: HeldCourse; name
             courseName: name,
             materials: <ReadingMaterials courseId={course_id} />,
           }}
-          feature="course_calendar"
-          reason={reason}
+          request={request}
         >
           {t("batch.answer")}
         </AskSharingButton>

@@ -1,5 +1,5 @@
 import { ExternalLink, FileText } from "lucide-react";
-import { useId } from "react";
+import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCourseCalendar } from "@/api/proposalQueries";
 import type { CalendarCandidate } from "@/api/types";
@@ -18,15 +18,22 @@ import { useLocalFile } from "./useLocalFile";
  * The materials whose text a reading would send, in the sharing question: the student decides by
  * looking at them. The candidates of the course with text, by title, each to be left out or
  * opened; the same choice as under "Materials to read dates from", saved at once. One without
- * text (not downloaded, a scan) isn't here: nothing of it would be sent.
+ * text (not downloaded, a scan) isn't here: no text of it would be sent (its title can still be
+ * in the course structure, which the service's note describes).
+ *
+ * Only so many are read, so one left out can bring in another, and one ticked can push another
+ * out: that is said, and every row stays where it was when the question was opened.
  */
 export function ReadingMaterials({ courseId }: { courseId: string }) {
   const { t } = useTranslation("proposals");
   const errorText = useApiErrorText();
   const view = useCourseCalendar(courseId);
   const headingId = useId();
-  const candidates = view.data?.candidates.filter((c) => c.has_text) ?? [];
-  const none = view.data !== undefined && !candidates.some((c) => c.included);
+  const now = view.data?.candidates;
+  const [shown, setShown] = useState<Shown>({ of: undefined, rows: [], byItself: [] });
+  if (now && now !== shown.of) setShown(follow(shown, now));
+  const { rows, byItself } = shown;
+  const none = now !== undefined && !rows.some((row) => row.included);
   return (
     <section aria-labelledby={headingId} className="space-y-2">
       <div className="space-y-1">
@@ -41,18 +48,62 @@ export function ReadingMaterials({ courseId }: { courseId: string }) {
           {errorText(view.error)}
         </p>
       ) : null}
-      {candidates.length > 0 ? (
+      {rows.length > 0 ? (
         <ul aria-labelledby={headingId} className="divide-y border-y">
-          {candidates.map((candidate) => (
+          {rows.map((candidate) => (
             <MaterialRow key={candidate.material_id} courseId={courseId} candidate={candidate} />
           ))}
         </ul>
       ) : null}
-      <p role="status" className={none ? undefined : "sr-only"}>
-        {none ? t("sources.question.none") : ""}
-      </p>
+      <div role="status" className={none || byItself.length > 0 ? undefined : "sr-only"}>
+        {byItself.map(({ material_id, title, included }) => (
+          <p key={material_id} className="wrap-anywhere">
+            {/* The title is plain text from the source: never interpolated. */}
+            {translateWithText(
+              t,
+              included ? "sources.question.nowRead" : "sources.question.noLongerRead",
+              {},
+              { title },
+            )}
+          </p>
+        ))}
+        {none ? <p>{t("sources.question.none")}</p> : null}
+      </div>
     </section>
   );
+}
+
+interface Shown {
+  /** The candidates `rows` were last brought up to date with. */
+  of: CalendarCandidate[] | undefined;
+  /** The ones with text, in the order each was first shown. */
+  rows: CalendarCandidate[];
+  /** What the last change ticked or unticked without the student choosing it. */
+  byItself: CalendarCandidate[];
+}
+
+/** The rows with the candidates as they are now: none moves, and none goes while it is shown. */
+function follow({ of: before, rows: shown, byItself }: Shown, now: CalendarCandidate[]): Shown {
+  const current = new Map(now.filter((c) => c.has_text).map((c) => [c.material_id, c]));
+  const rows = shown.map(
+    (row) =>
+      current.get(row.material_id) ?? {
+        // No candidate by itself: the student had added it, and left it out again.
+        ...row,
+        included: false,
+        student_choice: row.student_choice == null ? null : false,
+      },
+  );
+  const known = new Map(shown.map((row) => [row.material_id, row]));
+  rows.push(...[...current.values()].filter((c) => !known.has(c.material_id)));
+  const turned = rows.filter(
+    (row) => row.included !== (known.get(row.material_id)?.included ?? false),
+  );
+  if (before === undefined || turned.length === 0) return { of: now, rows, byItself };
+  // A choice that is as before isn't what turned it.
+  const same = (row: CalendarCandidate) =>
+    (known.get(row.material_id)?.student_choice ?? null) === (row.student_choice ?? null);
+  return { of: now, rows, byItself: turned.filter(same) };
 }
 
 function MaterialRow({ courseId, candidate }: { courseId: string; candidate: CalendarCandidate }) {

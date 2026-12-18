@@ -2,8 +2,15 @@ import { ScanSearch } from "lucide-react";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import type { EstimateRequest } from "@/api/ai";
+import {
+  type AwaitsSharingAnswer,
+  awaitsSharingAnswer,
+  type EstimateRequest,
+  type MaterialSharing,
+  materialSharing,
+} from "@/api/ai";
 import { useCostEstimate } from "@/api/ai-queries";
+import { toApiError } from "@/api/errors";
 import { useCourseCalendar, useScanCourseCalendar } from "@/api/proposalQueries";
 import type { Course } from "@/api/types";
 import { Button } from "@/components/ui/button";
@@ -84,10 +91,24 @@ export function ReadSyllabus({ course }: { course: Course }) {
             />
           )}
         </GenerateSteps>
-        <ReadingOutcome state={state} />
+        {/* A start held for an answer that was given since: the next step is above. */}
+        <ReadingOutcome state={answeredSince(state, course) ? { phase: "idle" } : state} />
       </section>
     </div>
   );
+}
+
+/** The answer each held start waited on. */
+const HELD_FOR: Record<AwaitsSharingAnswer, MaterialSharing> = {
+  material_sharing_unanswered: "unanswered",
+  material_sharing_not_sure: "not_sure",
+};
+
+/** Whether a start failed only for want of a "yes" and the course has another answer by now. */
+function answeredSince(state: ReadingState, course: Course): boolean {
+  if (state.phase !== "failed") return false;
+  const { blocked } = toApiError(state.error);
+  return awaitsSharingAnswer(blocked) && materialSharing(course) !== HELD_FOR[blocked];
 }
 
 /** What finds the dates of a course whose materials may not go to a cloud service. */

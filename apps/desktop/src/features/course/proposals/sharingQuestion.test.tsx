@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { GenEvent, MaterialSharing } from "@/api/ai";
@@ -135,8 +135,12 @@ describe("the sharing question where one syllabus is read", () => {
     await waitFor(() => expect(read).not.toHaveAttribute("aria-disabled"));
     expect(read).not.toHaveAttribute("aria-haspopup");
     expect(within(section).getByText(/tokens in/)).toBeInTheDocument();
-    await waitFor(() => expect(read).toHaveFocus());
+    // Focus goes to the section, not to the button that sends: the same key would press it.
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { level: 3, name: "Read with AI" })).toHaveFocus(),
+    );
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(read).not.toHaveFocus();
     expect(calls.read).not.toHaveBeenCalled();
 
     await user.click(read);
@@ -220,6 +224,76 @@ describe("the sharing question where one syllabus is read", () => {
     expect(calls.read).not.toHaveBeenCalled();
   });
 
+  it("names a material that comes in or goes out by itself, and keeps the rows in place", async () => {
+    // Five to read and four places: the last of them waits for one.
+    const api = mock("sharing-batch");
+    const { candidates } = await api.courseCalendar(COURSE);
+    const { user, sheet } = await openQuestion(api);
+    const tick = (title: string) => within(sheet).getByRole("checkbox", { name: title });
+    const titles = () =>
+      within(sheet)
+        .getAllByRole("checkbox")
+        .map((box) => box.getAttribute("id") && sheet.querySelector(`[for="${box.id}"]`))
+        .map((label) => (label as HTMLElement | null)?.textContent);
+    const said = () => within(sheet).getAllByRole("status")[0]?.textContent;
+    const rows = titles();
+    expect(rows).toEqual(candidates.map((c) => c.title));
+    expect(tick("Course information")).not.toBeChecked();
+    expect(tick("Course information")).toHaveAccessibleDescription(
+      "Not read: other materials come first. Tick it to read it",
+    );
+    expect(said()).toBe("");
+
+    await user.click(tick("Important dates"));
+    const line = await within(sheet).findByText("Now read as well: Course information");
+    expect(line.closest('[role="status"]')).not.toHaveClass("sr-only");
+    expect(tick("Course information")).toBeChecked();
+    expect(tick("Important dates")).not.toBeChecked();
+    expect(titles()).toEqual(rows);
+
+    await user.click(tick("Important dates"));
+    expect(await within(sheet).findByText("No longer read: Course information")).toBeVisible();
+    expect(within(sheet).queryByText(/^Now read as well/)).toBeNull();
+    expect(tick("Important dates")).toBeChecked();
+    expect(titles()).toEqual(rows);
+
+    // Nothing but the student's own choice: nothing to say.
+    await user.click(tick("Lecture schedule"));
+    await within(sheet).findByText("Now read as well: Course information");
+    await user.click(tick("Tutorial schedule"));
+    await waitFor(() => expect(tick("Tutorial schedule")).not.toBeChecked());
+    await waitFor(() => expect(said()).toBe(""));
+    expect(titles()).toEqual(rows);
+  });
+
+  it("keeps a material the student had added where it was when it is left out", async () => {
+    const api = mock("sharing-batch");
+    const { recent_materials } = await api.courseOverview(COURSE);
+    const own = recent_materials.find((m) => m.title === "Lecture slides — Measuring placeholders");
+    if (!own) throw new Error("no slides to add");
+    await api.setCalendarSources(COURSE, [own.id], []);
+    const { user, sheet } = await openQuestion(api);
+    const tick = (title: string) => within(sheet).getByRole("checkbox", { name: title });
+    const boxes = () =>
+      within(sheet)
+        .getAllByRole("checkbox")
+        .map((box) => box.id);
+    const before = boxes();
+    await user.click(tick(own.title));
+    // The facade no longer lists it: it was there only because the student had added it.
+    await within(sheet).findByText("Now read as well: Tutorial schedule");
+    expect((await api.courseCalendar(COURSE)).candidates.map((c) => c.title)).not.toContain(
+      own.title,
+    );
+    expect(tick(own.title)).not.toBeChecked();
+    expect(boxes()).toEqual(before);
+    await user.click(tick(own.title));
+    await within(sheet).findByText("No longer read: Tutorial schedule");
+    expect(within(sheet).queryByText(/^Now read as well/)).toBeNull();
+    expect(tick(own.title)).toBeChecked();
+    expect(boxes()).toEqual(before);
+  });
+
   it("opens each material: one online in the browser, a file here by the shell", async () => {
     const api = mock("sharing-unanswered");
     const real = api.courseCalendar;
@@ -272,10 +346,129 @@ describe("the sharing question where one syllabus is read", () => {
     expect(await within(sheet).findByRole("alert")).toBeInTheDocument();
     expect(await answerOf(api, COURSE)).toBe("unanswered");
     expect(screen.queryByText(/Answer saved/)).toBeNull();
+    // Said there, so not in a toast as well.
+    expect(screen.queryByText(/^Your answer for DEM240/)).toBeNull();
     expect(within(section).getByRole("button", { name: READ, hidden: true })).toHaveAttribute(
       "aria-haspopup",
       "dialog",
     );
+  });
+
+  it("says it is saving, and that a closed sheet's answer wasn't saved", async () => {
+    const api = mock("sharing-unanswered");
+    let fail = () => {};
+    vi.spyOn(api, "setCourseMaterialSharing").mockImplementation(
+      () =>
+        new Promise((_, reject) => {
+          fail = () => reject(new ApiError("busy", "busy"));
+        }),
+    );
+    const { user, sheet, section } = await openQuestion(api);
+    const saving = () => within(sheet).queryByText("Saving your answer…");
+    expect(saving()).toBeNull();
+    await user.click(within(sheet).getByRole("button", { name: "Yes, it's allowed" }));
+    await waitFor(() => expect(saving()).toHaveAttribute("role", "status"));
+    // An answer was given: the button no longer says there is none.
+    expect(within(sheet).queryByRole("button", { name: "Close without answering" })).toBeNull();
+    await user.click(within(sheet).getAllByRole("button", { name: "Close" })[0] as HTMLElement);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await act(async () => fail());
+    expect(await screen.findByText(/^Your answer for DEM240.* wasn't saved$/)).toBeInTheDocument();
+    expect(await answerOf(api, COURSE)).toBe("unanswered");
+    expect(within(section).getByRole("button", { name: READ })).toHaveAttribute("aria-haspopup");
+  });
+
+  it("no longer says why a start was held once the student has answered", async () => {
+    const api = mock("sharing-unanswered");
+    // Held only when it starts: the estimate took the model for one on this computer.
+    const estimate = api.estimateGeneration;
+    let started = false;
+    vi.spyOn(api, "estimateGeneration").mockImplementation(async (request) => {
+      const real = await estimate(request);
+      return started ? real : { ...real, would_block: null, held: [] };
+    });
+    vi.spyOn(api, "readCourseCalendar").mockImplementation(async () => {
+      started = true;
+      throw new ApiError("blocked", "Not answered.", { blocked: "material_sharing_unanswered" });
+    });
+    const { user, section } = await openReading(api);
+    const read = await within(section).findByRole("button", { name: READ });
+    await waitFor(() => expect(read).not.toHaveAttribute("aria-disabled"));
+    await user.click(read);
+    const alert = await within(section).findByRole("alert");
+    expect(alert).toHaveTextContent(/You haven't said whether this course's materials/);
+    const ask = await waitFor(() => {
+      const button = within(section).getByRole("button", { name: READ });
+      expect(button).toHaveAttribute("aria-haspopup", "dialog");
+      return button;
+    });
+    await user.click(ask);
+    const sheet = await screen.findByRole("dialog");
+    await user.click(within(sheet).getByRole("button", { name: "Yes, it's allowed" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await within(section).findByText(/tokens in/)).toBeInTheDocument();
+    expect(within(section).queryByRole("alert")).toBeNull();
+  });
+
+  it("isn't started by the Enter that said yes, held on", async () => {
+    const api = mock("sharing-unanswered");
+    const calls = watch(api);
+    const { user, sheet, section } = await openQuestion(api);
+    within(sheet).getByRole("button", { name: "Yes, it's allowed" }).focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const read = await waitFor(() => {
+      const button = within(section).getByRole("button", { name: READ });
+      expect(button).toHaveAttribute("data-generate");
+      expect(button).not.toHaveAttribute("aria-disabled");
+      return button;
+    });
+    await waitFor(() => expect(document.body).not.toHaveFocus());
+    // A second press goes nowhere, and a key still down does nothing on the button either.
+    await user.keyboard("{Enter}");
+    expect(calls.read).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(read, { key: "Enter", repeat: true })).toBe(false);
+    // A press of its own does.
+    expect(fireEvent.keyDown(read, { key: "Enter" })).toBe(true);
+    read.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(calls.read).toHaveBeenCalledTimes(1));
+  });
+
+  it("follows what was changed elsewhere when the student comes back to the window", async () => {
+    const api = mock("sharing-unanswered");
+    const { sheet } = await openQuestion(api);
+    expect(within(sheet).getByRole("heading", { name: "Your answer" })).toBeInTheDocument();
+    // From the command line, say.
+    await api.setFeatureModel("course_calendar", {
+      backend: { kind: "provider", provider_id: "openai" },
+      model: "gpt-5.4-mini",
+      effort: "lowest",
+    });
+    await api.setCourseMaterialSharing(COURSE, "not_sure");
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() =>
+      expect(sheet).toHaveAccessibleDescription(/to OpenAI \(model: gpt-5\.4-mini\)/),
+    );
+    expect(
+      await within(sheet).findByRole("heading", { name: "Your answer (so far: Not sure)" }),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["custom", "demo-model-large", /\(llm\.example\.edu:8443\) \(model: demo-model-large\)/],
+    ["lm_studio", "qwen3.5-4b", /to LM Studio \(llm\.example\.edu:8443\) \(model: qwen3\.5-4b\)/],
+  ] as const)("says whose server it is when the name doesn't (%s)", async (preset, model, says) => {
+    const api = mock("sharing-unanswered");
+    const url = "https://llm.example.edu:8443/v1";
+    const { provider_id } = await api.addModelProvider(preset, url, "demo-key-0000Zt3k");
+    await api.setFeatureModel("course_calendar", {
+      backend: { kind: "provider", provider_id },
+      model,
+      effort: "lowest",
+    });
+    const { sheet } = await openQuestion(api);
+    await waitFor(() => expect(sheet).toHaveAccessibleDescription(says));
   });
 
   it("isn't asked for a model on this computer, whatever the answer", async () => {
@@ -351,11 +544,17 @@ describe("the sharing question where one syllabus is read", () => {
       return button;
     });
     // The question went after its sheet did: focus isn't lost with it.
-    await waitFor(() => expect(start).toHaveFocus());
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { level: 3, name: "Read with AI" })).toHaveFocus(),
+    );
 
-    // Another answer on its way from the policy tab: no start until it is stored.
+    // Another answer on its way from the policy tab: no start until it is stored, from the
+    // moment it is picked, before it is sent to be saved.
     await user.click(screen.getByRole("tab", { name: "AI policy" }));
-    await user.click(await screen.findByRole("radio", { name: "No, it's not allowed" }));
+    const no = await screen.findByRole("radio", { name: "No, it's not allowed" });
+    fireEvent.click(no);
+    expect(finish).toHaveLength(1);
+    expect(start).toHaveAttribute("aria-disabled", "true");
     await waitFor(() => expect(finish).toHaveLength(2));
     await user.click(screen.getByRole("tab", { name: "Timeline" }));
     expect(start).toHaveAttribute("aria-disabled", "true");
@@ -366,6 +565,28 @@ describe("the sharing question where one syllabus is read", () => {
       await within(section).findByRole("region", { name: NOT_WITH_CLOUD }),
     ).toBeInTheDocument();
     expect(read).not.toHaveBeenCalled();
+  });
+
+  it("stays free after an answer on the policy tab is saved, also one given while leaving", async () => {
+    const api = mock("sharing-allowed");
+    const { user, section, router } = await openReading(api);
+    const save = vi.spyOn(api, "setCourseMaterialSharing");
+    const start = () => within(section).getByRole("button", { name: READ, hidden: true });
+    await waitFor(() => expect(start()).not.toHaveAttribute("aria-disabled"));
+    await user.click(screen.getByRole("tab", { name: "AI policy" }));
+    const radio = (name: string) => screen.getByRole("radio", { name });
+    fireEvent.click(radio("Not sure"));
+    fireEvent.click(radio("Yes, it's allowed"));
+    expect(start()).toHaveAttribute("aria-disabled", "true");
+    await waitFor(() => expect(save).toHaveBeenCalledWith(COURSE, "allowed"));
+    await waitFor(() => expect(start()).not.toHaveAttribute("aria-disabled"));
+
+    fireEvent.click(radio("Not sure"));
+    await act(() => router.navigate("/courses"));
+    await waitFor(() => expect(save).toHaveBeenLastCalledWith(COURSE, "not_sure"));
+    // Another course can be read: its Generate isn't held by an answer that is stored.
+    const read = await screen.findByRole("button", { name: "Read the syllabus for 1 course" });
+    await waitFor(() => expect(read).not.toHaveAttribute("aria-disabled"));
   });
 
   it("isn't closed by the late save of the one before it", async () => {
@@ -425,6 +646,10 @@ describe("leaving yes while a reading runs", () => {
       const { proposals } = await api.courseCalendar(COURSE);
       expect(proposals.filter((p) => p.origin === "ai")).toEqual([]);
       expect(within(section).getByText("Stopped. Nothing was changed.")).toBeInTheDocument();
+      // Some of it may have gone out: the tab beside it gives the rule, not what happened.
+      if (answer !== "Not sure") {
+        within(section).getByRole("region", { name: NOT_WITH_CLOUD, hidden: true });
+      }
 
       // Back to yes: nothing is said about a reading that isn't there.
       await user.click(within(group).getByRole("radio", { name: "Yes, it's allowed" }));
@@ -580,6 +805,75 @@ describe("the sharing question in Read syllabi for N courses", () => {
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       await waitFor(() => expect(last).toHaveFocus());
     }
+  });
+
+  /** DEM240 is the only one left to ask about: DEM332 said no. */
+  async function lastOne(api: Api) {
+    await api.setCourseMaterialSharing(OTHER, "not_allowed");
+    const { user } = renderRoute("/courses", { api });
+    const region = await card();
+    await user.click(await within(region).findByRole("button", { name: /^Answer….*DEM240/ }));
+    const sheet = await screen.findByRole("dialog", { name: /^Can DEM240/ });
+    const gone = () =>
+      waitFor(() =>
+        expect(screen.queryByRole("region", { name: "Read syllabi with AI", hidden: true })).toBe(
+          null,
+        ),
+      );
+    return { user, sheet, gone };
+  }
+
+  it("stays open when nothing is ticked any more and the card behind it goes", async () => {
+    const api = mock("sharing-unanswered");
+    const { user, sheet, gone } = await lastOne(api);
+    const tick = (title: string) => within(sheet).getByRole("checkbox", { name: title });
+    await within(sheet).findByRole("checkbox", { name: "Course outline" });
+    await user.click(tick("Lecture schedule"));
+    await waitFor(() => expect(tick("Lecture schedule")).not.toBeChecked());
+    await user.click(tick("Course outline"));
+    await gone();
+    expect(screen.getByRole("dialog")).toBe(sheet);
+    expect(within(sheet).getByText(/^Nothing is ticked/)).toBeInTheDocument();
+    // It can be undone there, and the card is back with the course.
+    await user.click(tick("Course outline"));
+    await waitFor(() => expect(tick("Course outline")).toBeChecked());
+    await user.keyboard("{Escape}");
+    const ask = await within(await card()).findByRole("button", { name: /^Answer….*DEM240/ });
+    await waitFor(() => expect(ask).toHaveFocus());
+  });
+
+  it("leaves focus at the courses when the last answer takes the card away", async () => {
+    const api = mock("sharing-unanswered");
+    const { user, sheet, gone } = await lastOne(api);
+    await user.click(within(sheet).getByRole("button", { name: "No, it's not allowed" }));
+    await gone();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await answerOf(api, COURSE)).toBe("not_allowed");
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { level: 2, name: "Your courses" })).toHaveFocus(),
+    );
+  });
+
+  it("tells two courses with one code apart", async () => {
+    const api = mock("sharing-unanswered");
+    const courses = api.listCourses;
+    vi.spyOn(api, "listCourses").mockImplementation(async () =>
+      (await courses()).map((c) => ({ ...c, course: { ...c.course, code: "DEM100" } })),
+    );
+    const { user } = renderRoute("/courses", { api });
+    const region = await card();
+    const first = await within(region).findByRole("button", {
+      name: "Answer… DEM100 — Methods of Demonstration",
+    });
+    await user.click(first);
+    expect(
+      await screen.findByRole("dialog", {
+        name: "Can DEM100 — Methods of Demonstration's materials be shared with an AI service?",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(region).getByRole("link", { name: "DEM100 — Placeholder Structures", hidden: true }),
+    ).toBeInTheDocument();
   });
 
   it("only asks when none can be read yet", async () => {

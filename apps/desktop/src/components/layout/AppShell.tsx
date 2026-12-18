@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Outlet, useLocation } from "react-router";
-import { useRefreshOnWindowFocus } from "@/api/queries";
+import { useRefreshOnWindowFocus } from "@/api/windowFocus";
 import { brand } from "@/brand";
 import { AccessoryBar } from "@/components/chrome/AccessoryBar";
 import { CrashNotice } from "@/features/diagnostics/CrashNotice";

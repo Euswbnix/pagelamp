@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useAiErrorText } from "@/features/ai/useAiErrorText";
 import { useCloudReading, useCloudReadings } from "@/stores/cloudReadings";
+import { useSharingAnswer } from "@/stores/sharingAnswer";
 
 /** The answers a student can give; "unanswered" is only the starting state. */
 export const SHARING_ANSWERS: readonly Exclude<MaterialSharing, "unanswered">[] = [
@@ -54,16 +55,24 @@ export function MaterialSharingSection({ course }: { course: Course }) {
   // What the radios show: the saved answer, or the one about to be saved.
   const [answer, setAnswer] = useState<MaterialSharing>(saved);
   const pending = useRef<{ value: Answer; timer: ReturnType<typeof setTimeout> } | null>(null);
+  // Why the last answer given here wasn't saved.
+  const [failure, setFailure] = useState<unknown>(null);
   const [lastSaved, setLastSaved] = useState(saved);
   if (saved !== lastSaved) {
     // Saved here or elsewhere: show it unless the student is mid-choice.
     setLastSaved(saved);
+    setFailure(null);
     if (!pending.current) setAnswer(saved);
   }
+  const notSaved =
+    saved === "unanswered"
+      ? t("sharing.notSavedUnanswered")
+      : t("sharing.notSaved", { answer: t(`sharing.option.${saved}`) });
 
   // The latest values for the timer and the unmount flush.
-  const latest = useRef({ save, courseId: course.id, t });
-  latest.current = { save, courseId: course.id, t };
+  const latest = useRef({ save, saved, courseId: course.id, notSaved, errorText, t });
+  latest.current = { save, saved, courseId: course.id, notSaved, errorText, t };
+  const mounted = useRef(false);
 
   function flush() {
     const next = pending.current;
@@ -72,22 +81,46 @@ export function MaterialSharingSection({ course }: { course: Course }) {
     clearTimeout(next.timer);
     const { save, courseId, t } = latest.current;
     // Also an answer that is the saved one: another may be on its way to be saved.
-    save.mutate(
-      { courseId, answer: next.value },
-      { onSuccess: () => toast.success(t("sharing.saved")) },
-    );
+    save
+      .mutateAsync(
+        { courseId, answer: next.value },
+        {
+          onSuccess: () => toast.success(t("sharing.saved")),
+          // Back to the answer that holds, so the same one can be picked again.
+          onError: (error) => {
+            if (pending.current) return;
+            setAnswer(latest.current.saved);
+            setFailure(error);
+          },
+        },
+      )
+      .catch((error: unknown) => {
+        const { notSaved, errorText } = latest.current;
+        if (!mounted.current) toast.error(notSaved, { description: errorText(error) });
+      });
+    // It is being saved from here on (useSavingMaterialSharing).
+    useSharingAnswer.getState().setChosen(false);
   }
 
-  // Leaving the tab mid-choice still saves the last answer.
+  // Leaving the page mid-choice still saves the last answer. (Both tabs stay mounted, so going
+  // to the other one doesn't: nothing starts there until the answer is saved.)
   // biome-ignore lint/correctness/useExhaustiveDependencies: flush reads refs only
-  useEffect(() => () => flush(), []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      flush();
+    };
+  }, []);
 
   function choose(value: string) {
     if (!isAnswer(value)) return;
     useCloudReadings.getState().forget(course.id);
     setAnswer(value);
+    setFailure(null);
     if (pending.current) clearTimeout(pending.current.timer);
     pending.current = { value, timer: setTimeout(flush, SAVE_AFTER_MS) };
+    useSharingAnswer.getState().setChosen(true);
   }
 
   return (
@@ -142,10 +175,11 @@ export function MaterialSharingSection({ course }: { course: Course }) {
           {t("sharing.unanswered")}
         </p>
       ) : null}
-      {save.error ? (
-        <p role="alert" className="text-sm text-destructive">
-          {errorText(save.error)}
-        </p>
+      {failure ? (
+        <div role="alert" className="text-sm">
+          <p className="text-destructive">{notSaved}</p>
+          <p className="text-muted-foreground">{errorText(failure)}</p>
+        </div>
       ) : null}
     </section>
   );

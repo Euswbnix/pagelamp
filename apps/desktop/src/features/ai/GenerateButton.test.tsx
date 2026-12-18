@@ -1,5 +1,5 @@
 import { defaultScheduler, notifyManager } from "@tanstack/react-query";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { type AiBackendStatus, backendKey, type EstimateRequest } from "@/api/ai";
 import { ApiError } from "@/api/errors";
@@ -184,13 +184,37 @@ describe("a screen that asks question (b) in place of Generate", () => {
     await user.click(within(sheet).getByRole("button", { name: "Yes, it's allowed" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(generate()).not.toHaveAttribute("aria-haspopup"));
-    await waitFor(() => expect(generate()).toHaveFocus());
+    // Near Generate, with no heading to go to, but not on it: the same key would press it.
+    await waitFor(() => expect(document.body).not.toHaveFocus());
+    expect(document.activeElement).toContainElement(generate());
+    expect(generate()).not.toHaveFocus();
     expect((await api.listCourses()).find((c) => c.course.id === DEMO101)?.course).toMatchObject({
       material_sharing: "allowed",
     });
     expect(onGenerate).not.toHaveBeenCalled();
     await user.click(generate());
     expect(onGenerate).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes a press of its own for each step: an Enter still held from the one before does nothing", async () => {
+    const { user, unmount } = renderWithProviders(
+      <GenerateButton request={reading(DEMO101)} onGenerate={() => {}} sharing={sharing} />,
+      { api: await held("unanswered") },
+    );
+    await waitFor(() => expect(generate()).toHaveAttribute("aria-haspopup", "dialog"));
+    expect(fireEvent.keyDown(generate(), { key: "Enter", repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(generate(), { key: "Enter" })).toBe(true);
+    // Only Enter presses a button while it is down.
+    expect(fireEvent.keyDown(generate(), { key: "Tab", repeat: true })).toBe(true);
+    await user.keyboard("{Escape}");
+    unmount();
+
+    renderWithProviders(<GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />, {
+      scenario: "ai-unpriced",
+    });
+    const unpriced = await screen.findByRole("button", { name: "Use it anyway" });
+    expect(fireEvent.keyDown(unpriced, { key: "Enter", repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(unpriced, { key: "Enter" })).toBe(true);
   });
 
   it("leads on to the service's note when that changed since it was accepted", async () => {
