@@ -391,7 +391,7 @@ pub(crate) fn last_migration_backup_in(data_dir: &Path) -> Option<MigrationBacku
         .ok()?
 }
 
-/// "schema 2 → 3 on 2026-10-01, backup ok" (codes only).
+/// "schema 2 → 3 on 2026-10-01 (UTC), backup ok" (codes only).
 pub fn describe_update(record: &MigrationBackupRecord) -> String {
     let outcome = match &record.outcome {
         MigrationBackupOutcome::Ok => "backup ok".to_string(),
@@ -399,7 +399,7 @@ pub fn describe_update(record: &MigrationBackupRecord) -> String {
         MigrationBackupOutcome::Failed { code } => format!("NO backup ({code})"),
     };
     format!(
-        "schema {} → {} on {}, {outcome}",
+        "schema {} → {} on {} (UTC), {outcome}",
         record.from_version,
         record.to_version,
         record.at.format("%Y-%m-%d")
@@ -1019,7 +1019,7 @@ mod tests {
             .unwrap_or_else(|| panic!("no update line:\n{report}"));
         let expected = format!("schema 2 → {}", pagelamp_core::store::SCHEMA_VERSION);
         assert!(line.contains(&expected), "{line}");
-        assert!(line.ends_with("backup ok"), "{line}");
+        assert!(line.ends_with(" (UTC), backup ok"), "{line}");
         assert!(
             !report.contains(".bak"),
             "no backup path in reports:\n{report}"

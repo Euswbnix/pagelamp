@@ -11,14 +11,14 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use chrono::{DateTime, Local, NaiveDate, TimeDelta, Utc};
+use chrono::{DateTime, FixedOffset, Local, NaiveDate, TimeDelta, Utc};
 use pagelamp_extract::FailureKind;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::auto_sync::{self, AutoSync, LightSync};
 use crate::coverage::{self, CoverageReason, CoverageView};
-use crate::dates::{Tz, course_date, time_zone};
+use crate::dates::{self, Tz, course_date, time_zone};
 use crate::lifecycle::{self, LifecycleInput};
 use crate::model::*;
 use crate::store::Store;
@@ -58,9 +58,10 @@ impl AsOf {
     /// Current instant; `today` and `tz` in the machine's time zone.
     ///
     /// Both come from the operating system's zone setting (`iana-time-zone`: CoreFoundation on
-    /// macOS, `/etc/localtime` on Linux, the Windows API), never from a `TZ` environment
-    /// variable, so the desktop app and every `pagelamp mcp` an AI app starts (possibly with
-    /// its own environment) compute the same `today` and the same course dates. Only when the
+    /// macOS, `/etc/localtime` on Linux, the Windows API), not from chrono's reading of a `TZ`
+    /// environment variable, so the desktop app and every `pagelamp mcp` an AI app starts
+    /// (possibly with its own environment) compute the same `today` and the same course dates.
+    /// (On macOS the system itself lets a `TZ` that names a zone win.) Only when the
     /// system zone can't be determined does `today` fall back to chrono's `Local`.
     pub fn now_local() -> Self {
         let now: DateTime<Utc> = Utc::now();
@@ -78,6 +79,53 @@ impl AsOf {
             now,
             today,
             tz: None,
+        }
+    }
+
+    /// `instant` as the student's clock shows it: the same moment, with the offset their time
+    /// zone has at that moment, so it is right on both sides of a change to summer time. A
+    /// deadline at 23:59 is already the next day in UTC for the Americas, and the day before
+    /// for much of Asia in the morning: whatever is read as a day or a time of day, by a
+    /// person or a model, goes through here. (Without a known zone: chrono's `Local`, as
+    /// `today` does.)
+    pub fn local(&self, instant: Timestamp) -> DateTime<FixedOffset> {
+        match self.tz {
+            Some(tz) => instant.with_timezone(&tz).fixed_offset(),
+            None => instant.with_timezone(&Local).fixed_offset(),
+        }
+    }
+
+    /// The student's calendar date at `instant` (see `local`).
+    pub fn local_date(&self, instant: Timestamp) -> NaiveDate {
+        self.local(instant).date_naive()
+    }
+
+    /// The last second of `day` on the student's clock: how something with a date and no time
+    /// is stored (`dates::end_of_day`).
+    pub fn end_of_day(&self, day: NaiveDate) -> Timestamp {
+        match self.tz {
+            Some(tz) => dates::end_of_day(day, &tz),
+            None => dates::end_of_day(day, &Local),
+        }
+    }
+
+    /// Where "the next `days` days" end for the student: with the day that many days from
+    /// today, not as many times 24 hours from now, which would leave out that day's evening
+    /// (when most work is due). 0 is the rest of today.
+    fn days_ahead(&self, days: u32) -> Timestamp {
+        self.end_of_day(dates::add_days(self.today, days.into()))
+    }
+
+    /// Where "the last `days` days" start: with the day that many days ago. 0 is now: what was
+    /// due earlier today is over.
+    fn days_back(&self, days: u32) -> Timestamp {
+        if days == 0 {
+            return self.now;
+        }
+        let first = dates::add_days(self.today, -i64::from(days));
+        match self.tz {
+            Some(tz) => dates::start_of_day(first, &tz),
+            None => dates::start_of_day(first, &Local),
         }
     }
 }
@@ -407,7 +455,7 @@ pub const MAX_READ_CHARS: usize = 50_000;
 /// toggle, the MCP server never does), ordered like `Store::list_courses`.
 pub fn list_courses(store: &Store, include_hidden: bool, at: AsOf) -> Result<Vec<CourseSummary>> {
     let sources = SourceIndex::load(store)?;
-    let upcoming = store.list_events(at.now, add_days(at.now, UPCOMING_DAYS), None)?;
+    let upcoming = store.list_events(at.now, at.days_ahead(UPCOMING_DAYS), None)?;
     let mut term_data = store.all_course_term_data()?;
     let confirmed = confirmed_courses(store)?;
     let copied = copied_courses(store)?;
@@ -580,7 +628,7 @@ pub fn course_overview(
         recent.into_iter().map(|m| data.view(m)).collect()
     };
     let upcoming_deadlines = store
-        .list_events(at.now, add_days(at.now, UPCOMING_DAYS), Some(&course.id))?
+        .list_events(at.now, at.days_ahead(UPCOMING_DAYS), Some(&course.id))?
         .iter()
         .map(|event| deadline(event, Some(&course)))
         .collect();
@@ -749,8 +797,9 @@ fn has_no_current_week(timeline: &CourseTimeline, lifecycle: &CourseLifecycle) -
     !lifecycle.state.in_week_views() && !own_dates_say_teaching
 }
 
-/// Events with `when()` in [now - days_back, now + days_ahead], soonest first, optionally for
-/// one course. Without a course filter, events of hidden and removed courses are excluded;
+/// Events from now to the end of the student's day `days_ahead` days from today (0: today), and
+/// with `days_back` those since the start of the day that many days ago; soonest first,
+/// optionally for one course. Without a course filter, events of hidden and removed courses are excluded;
 /// events not linked to any course are kept, except a feed's events naming a removed course's
 /// code (calendar design §8.3). With a filter, `course` is resolved with
 /// `include_hidden` (desktop: `true`, MCP: `false`).
@@ -762,8 +811,8 @@ pub fn deadlines(
     include_hidden: bool,
     at: AsOf,
 ) -> Result<Vec<Deadline>> {
-    let from = sub_days(at.now, days_back);
-    let to = add_days(at.now, days_ahead);
+    let from = at.days_back(days_back);
+    let to = at.days_ahead(days_ahead);
     if let Some(course) = course {
         let course = store.resolve_course_with(course, include_hidden)?;
         let events = store.list_events(from, to, Some(&course.id))?;
@@ -1568,14 +1617,8 @@ fn days(n: u32) -> TimeDelta {
     TimeDelta::days(i64::from(n))
 }
 
-/// `now + n days`, saturating at the largest representable instant (the store clamps
+/// `now - n days`, saturating at the smallest representable instant (the store clamps
 /// out-of-range bounds, so huge windows simply mean "everything").
-fn add_days(now: Timestamp, n: u32) -> Timestamp {
-    now.checked_add_signed(days(n))
-        .unwrap_or(DateTime::<Utc>::MAX_UTC)
-}
-
-/// `now - n days`, saturating at the smallest representable instant.
 fn sub_days(now: Timestamp, n: u32) -> Timestamp {
     now.checked_sub_signed(days(n))
         .unwrap_or(DateTime::<Utc>::MIN_UTC)

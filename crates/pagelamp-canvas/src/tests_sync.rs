@@ -10,6 +10,7 @@ use chrono::{TimeDelta, Utc};
 use pagelamp_core::model::*;
 use pagelamp_core::source::{SyncProgress, no_progress};
 use pagelamp_core::store::Store;
+use pagelamp_core::views::AsOf;
 use serde_json::{Value, json};
 use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Match, Mock, MockServer, Request, ResponseTemplate};
@@ -923,6 +924,59 @@ async fn link_addresses_are_stored_without_access_parameters() {
         news.contains(&format!("answers ({base}/courses/101/files/506/preview)")),
         "{news}"
     );
+}
+
+/// An all-day event of the planner is stored under its date on this computer's clock, by both
+/// kinds of sync: Canvas gives the midnight that day starts with where the course is.
+#[tokio::test]
+async fn an_all_day_planner_event_keeps_its_date() {
+    let f = Fixture::new().await;
+    f.standard().await;
+    // A course where the day starts earliest: its midnight is the day before nearly everywhere
+    // else, so only the course's own time zone says which day it is.
+    let zone = pagelamp_core::dates::time_zone("Pacific/Kiritimati").unwrap();
+    let day = Utc::now().date_naive() + TimeDelta::days(10);
+    let midnight = pagelamp_core::dates::local_to_utc(day.into(), &zone).unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/courses"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"id": 101, "name": "Intro to Demo Studies", "course_code": "DEMO101",
+             "time_zone": zone.name()}
+        ])))
+        .with_priority(1)
+        .mount(&f.canvas)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/planner/items"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"plannable_id": 802, "plannable_type": "calendar_event", "course_id": 101,
+             "plannable_date": midnight.to_rfc3339(),
+             "plannable": {"title": "No classes", "all_day": true, "start_at": midnight}},
+            {"plannable_id": 803, "plannable_type": "calendar_event",
+             "plannable_date": midnight.to_rfc3339(),
+             "plannable": {"title": "Moving day", "all_day": true, "start_at": midnight}}
+        ])))
+        .with_priority(1)
+        .mount(&f.canvas)
+        .await;
+    for options in [
+        f.options(false),
+        SyncOptions {
+            user_level_only: true,
+            automatic: true,
+            ..f.options(false)
+        },
+    ] {
+        f.sync(&options).await.unwrap();
+        let events = all_events(&f.store());
+        // The second one is the student's own, in no course: the zones of their courses tell.
+        for title in ["No classes", "Moving day"] {
+            let event = events.iter().find(|e| e.title == title).unwrap();
+            let at = AsOf::now_local();
+            assert_eq!(at.local_date(event.due_at.unwrap()), day, "{title}");
+            assert_eq!(event.due_at, Some(at.end_of_day(day)), "{title}");
+        }
+    }
 }
 
 /// A sync nobody is at the app for: Canvas may record a request for a course's modules, files,
