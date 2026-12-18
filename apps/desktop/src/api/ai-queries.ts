@@ -212,10 +212,12 @@ export function useSetMonthlyBudget() {
 }
 
 /** Question (b). Changes the course views too, so it refreshes everything. */
+/** Answers are saved one after the other, so the student's last one is the one that stays. */
 export function useSetCourseMaterialSharing() {
   const api = useApi();
   const client = useQueryClient();
   return useMutation({
+    scope: { id: "material-sharing" },
     mutationFn: (v: { courseId: string; answer: MaterialSharing }) =>
       api.setCourseMaterialSharing(v.courseId, v.answer),
     onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.all }),
