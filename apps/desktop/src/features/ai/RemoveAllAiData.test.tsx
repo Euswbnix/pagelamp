@@ -126,19 +126,23 @@ describe("Remove all AI data", () => {
   it.each([
     // Signing in elsewhere keeps Codex busy, and its sign-in reads as signed out meanwhile.
     ["reads as signed out", "codex-signed-out"],
-    ["can't be read", "codex-plus"],
-  ] as const)("doesn't say the rest was removed when Codex's sign-in %s", async (how, scenario) => {
-    const api = createMockApi({ latencyMs: 0, scenario });
-    if (how === "can't be read") {
-      vi.spyOn(api, "codexStatus").mockRejectedValue(new Error("Synthetic failure"));
-    }
-    vi.spyOn(api, "removeAllAiData").mockRejectedValue(
-      new ApiError("busy", "Codex is in use by another PageLamp window or command."),
-    );
-    const { user } = renderRoute("/settings", { api });
-    await user.click(await screen.findByRole("button", { name: "Remove all AI data" }));
-    const dialog = await screen.findByRole("alertdialog", { name: "Remove all AI data?" });
-    await user.click(within(dialog).getByRole("button", { name: "Remove all" }));
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent(CODEX_BUSY);
-  });
+    // The facade's codex_status waits for a reading of this app to finish: the error doesn't.
+    ["waits for a reading", "codex-plus"],
+  ] as const)(
+    "says at once that Codex may be running when its sign-in %s",
+    async (how, scenario) => {
+      const api = createMockApi({ latencyMs: 0, scenario });
+      if (how === "waits for a reading") {
+        vi.spyOn(api, "codexStatus").mockImplementation(() => new Promise(() => {}));
+      }
+      vi.spyOn(api, "removeAllAiData").mockRejectedValue(
+        new ApiError("busy", "Codex is in use by another PageLamp window or command."),
+      );
+      const { user } = renderRoute("/settings", { api });
+      await user.click(await screen.findByRole("button", { name: "Remove all AI data" }));
+      const dialog = await screen.findByRole("alertdialog", { name: "Remove all AI data?" });
+      await user.click(within(dialog).getByRole("button", { name: "Remove all" }));
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(CODEX_BUSY);
+    },
+  );
 });
