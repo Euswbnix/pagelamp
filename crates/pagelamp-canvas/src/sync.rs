@@ -93,7 +93,7 @@ use pagelamp_core::coverage::{
     self, CourseHomeKind, CourseHomeState, CoverageArea, CoverageListState, CoverageReason,
     FileSeen, FoundLink, NotRead, PageRead,
 };
-use pagelamp_core::dates::time_zone;
+use pagelamp_core::dates::{Tz, time_zone};
 use pagelamp_core::downloads::{self, Download};
 use pagelamp_core::ingest::{self, IndexOutcome};
 use pagelamp_core::model::{
@@ -637,15 +637,21 @@ impl<T: CanvasTransport> Syncer<'_, T> {
             })
             .await;
         let course_of = |id: &CanvasId| course_map.get(&id.0).cloned();
+        let zone = |course: &CourseUpsert| time_zone(course.lms.time_zone.as_deref()?);
         let zone_of = |id: &CanvasId| {
             let (_, course) = selected.iter().find(|(canvas, _)| canvas.id == *id)?;
-            time_zone(course.lms.time_zone.as_deref()?)
+            zone(course)
         };
+        let zones: Vec<Tz> = selected
+            .iter()
+            .filter_map(|(_, course)| zone(course))
+            .collect();
         let at = self.clock();
         let planner_refreshed = match planner {
             Ok(listing) if listing.complete() => {
                 new_events.extend(listing.items.iter().filter_map(|item| {
-                    map::planner_item(self.ids(), &self.api.base, item, course_of, zone_of, at)
+                    let (ids, base) = (self.ids(), &self.api.base);
+                    map::planner_item(ids, base, item, course_of, zone_of, &zones, at)
                 }));
                 if self.options.user_level_only {
                     // No course's assignments were read, so their due dates come from the

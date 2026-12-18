@@ -951,7 +951,10 @@ async fn an_all_day_planner_event_keeps_its_date() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([
             {"plannable_id": 802, "plannable_type": "calendar_event", "course_id": 101,
              "plannable_date": midnight.to_rfc3339(),
-             "plannable": {"title": "No classes", "all_day": true, "start_at": midnight}}
+             "plannable": {"title": "No classes", "all_day": true, "start_at": midnight}},
+            {"plannable_id": 803, "plannable_type": "calendar_event",
+             "plannable_date": midnight.to_rfc3339(),
+             "plannable": {"title": "Moving day", "all_day": true, "start_at": midnight}}
         ])))
         .with_priority(1)
         .mount(&f.canvas)
@@ -966,10 +969,13 @@ async fn an_all_day_planner_event_keeps_its_date() {
     ] {
         f.sync(&options).await.unwrap();
         let events = all_events(&f.store());
-        let event = events.iter().find(|e| e.title == "No classes").unwrap();
-        let at = AsOf::now_local();
-        assert_eq!(at.local_date(event.due_at.unwrap()), day);
-        assert_eq!(event.due_at, Some(at.end_of_day(day)));
+        // The second one is the student's own, in no course: the zones of their courses tell.
+        for title in ["No classes", "Moving day"] {
+            let event = events.iter().find(|e| e.title == title).unwrap();
+            let at = AsOf::now_local();
+            assert_eq!(at.local_date(event.due_at.unwrap()), day, "{title}");
+            assert_eq!(event.due_at, Some(at.end_of_day(day)), "{title}");
+        }
     }
 }
 
