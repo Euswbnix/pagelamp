@@ -1950,6 +1950,43 @@ fn owners_shape_in_alpha_2_ends_with_the_school_calendar() {
     assert_eq!(case.lifecycle("2027-01-20").state, LifecycleState::Ended);
 }
 
+/// §8.1 rule 2 is for the end the student gave. The school's exam period (or one lent by a
+/// course of the session) ends a course only after 21 quiet days, since grades still come, and
+/// never as "your dates".
+#[test]
+fn only_the_students_own_end_ends_a_course_a_week_after_its_exams() {
+    let mut own_start = uoft_window_term();
+    own_start.user_term_start = Some(date("2026-09-08"));
+    let lent_end = lent(
+        DonorKind::StudentDates,
+        "2026-09-08",
+        Some("2026-12-08"),
+        Some("2026-12-22"),
+    );
+    for (mut case, end) in [
+        (with_school(dem332(), uoft_window_term()), "2026-12-21"),
+        (with_school(dem332(), own_start), "2026-12-21"),
+        (borrower(uoft_window_term(), lent_end), "2026-12-22"),
+    ] {
+        case.materials = vec![material("g", "Grades are out", "2026-12-28T15:00:00Z")];
+        let lifecycle = case.lifecycle("2027-01-05");
+        assert_eq!(
+            (lifecycle.state, lifecycle.suggest_removal),
+            (LifecycleState::Finishing, false)
+        );
+        let codes = lifecycle_codes(&lifecycle);
+        assert!(codes.contains(&"dates_ended"), "{codes:?}");
+        assert!(!codes.contains(&"exams_over"), "{codes:?}");
+        let lifecycle = case.lifecycle("2027-01-19");
+        assert_eq!(
+            (lifecycle.state, lifecycle.confidence),
+            (LifecycleState::Ended, Confidence::Medium)
+        );
+        assert_eq!(lifecycle.since, Some(date(end)));
+        assert!(!lifecycle_codes(&lifecycle).contains(&"exams_over"));
+    }
+}
+
 /// The school's calendar only where the session hint applies (§6.3, D50): the UofT host, or a
 /// folder that says `institution = "uoft"`; never the same code elsewhere.
 #[test]

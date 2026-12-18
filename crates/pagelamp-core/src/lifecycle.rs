@@ -15,7 +15,7 @@ use crate::model::{
 };
 use crate::term::evidence::{EvidenceCode, EvidenceItem};
 use crate::term::phase::EXAM_PERIOD_DAYS;
-use crate::term::{CoursePhase, ResolvedTerm, TermAnchorSource};
+use crate::term::{CalendarStatus, CoursePhase, ResolvedTerm, TermAnchorSource};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -231,9 +231,11 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
 
     // Rule 2: strong end signals → Ended · High.
     let mut strong: Vec<EndSignal> = Vec::new();
-    // The student's own dates: exams end + 7 days, or (no exam date) last class + 28.
+    // The student's own dates: exams end + 7 days, or (no exam date) last class + 28. An end of
+    // exams without an accepted calendar is the school's, or another course's: rule 3's E1.
     let own_end = term
         .exams_end
+        .filter(|_| resolved.calendar == CalendarStatus::Accepted)
         .map(|end| (end, add_days(end, AFTER_EXAMS_DAYS)))
         .or_else(|| {
             resolved
@@ -293,8 +295,11 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
         || (term.anchor_confidence == Confidence::Low && !teaching_now);
     if weak_phase {
         let mut weak: Vec<EndSignal> = Vec::new();
-        // E1: dates that aren't the student's put the course past its end.
-        if phase == CoursePhase::Ended && term.anchor != TermAnchorSource::StudentConfirmed {
+        // E1: dates that aren't the student's put the course past its end (or an end that
+        // isn't, after a start that is).
+        if phase == CoursePhase::Ended
+            && (term.anchor != TermAnchorSource::StudentConfirmed || own_end.is_none())
+        {
             let since = timeline_end(term);
             weak.push(EndSignal {
                 item: EvidenceItem::new(EvidenceCode::DatesEnded).opt_date("date", since),

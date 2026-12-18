@@ -628,14 +628,16 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
         .iter()
         .find(|a| a.source == TermAnchorSource::LmsCourseDates)
         .map(|a| a.start);
-    // The course's own dates only: a lent end ends the course through its phase, not as a
-    // strong end signal of its own (lifecycle rule 2).
+    // The course's own dates only: a lent end, or the school's, ends the course through its
+    // phase, not as a strong end signal of its own (lifecycle rule 2).
     let plausible_end = plausible
         .iter()
         .filter(|a| {
             !matches!(
                 a.source,
-                TermAnchorSource::PublishedWeekLabels | TermAnchorSource::SameSession
+                TermAnchorSource::PublishedWeekLabels
+                    | TermAnchorSource::SameSession
+                    | TermAnchorSource::InstitutionCalendar
             ) && !a.end_clipped
         })
         .find_map(|a| Some((a.source, a.end?)));
