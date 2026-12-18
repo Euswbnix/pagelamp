@@ -11,9 +11,11 @@ export interface PendingReminder {
   service: string;
   /** Said during "Read syllabi for N courses": the batch card shows it too. */
   batch: boolean;
+  /** When it was said (ms): an answer read before that may be out of date, so it says nothing. */
+  at: number;
   /**
-   * The course's answer when the reminder was first shown: another answer since, given outside
-   * the app (the CLI), closes it. One given in the app closes it at once.
+   * The course's answer when the reminder was said, read after that: another answer since, given
+   * outside the app (the CLI), closes it. One given in the app closes it at once.
    */
   seen?: MaterialSharing;
 }
@@ -21,8 +23,8 @@ export interface PendingReminder {
 interface SharingRemindersState {
   /** By course id, in the order they were said. */
   pending: Record<string, PendingReminder>;
-  add: (courseId: string, reminder: PendingReminder) => void;
-  /** The answer the reminder is first shown with (kept once). */
+  add: (courseId: string, reminder: Pick<PendingReminder, "service" | "batch">) => void;
+  /** The answer the reminder was said with, read after it was said (kept once). */
   see: (courseId: string, answer: MaterialSharing) => void;
   /** Answered or dismissed (anywhere): gone everywhere. */
   settle: (courseId: string) => void;
@@ -35,7 +37,11 @@ export const useSharingReminders = create<SharingRemindersState>()((set) => ({
     set((s) => ({
       pending: {
         ...s.pending,
-        [courseId]: { ...reminder, batch: reminder.batch || !!s.pending[courseId]?.batch },
+        [courseId]: {
+          ...reminder,
+          batch: reminder.batch || !!s.pending[courseId]?.batch,
+          at: Date.now(),
+        },
       },
     })),
   see: (courseId, answer) =>

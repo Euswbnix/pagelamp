@@ -24,7 +24,7 @@
 "ai.backend.kind.claude_code" = "Claude plan";
 "ai.backend.kind.codex" = "ChatGPT plan";
 "ai.backend.kind.local" = "On this computer";
-"ai.backend.problem.disclosure_changed" = "What this service receives has changed since you last read it.";
+"ai.backend.problem.disclosure_changed" = "The note about this service has changed since you last read it.";
 "ai.backend.problem.key_missing" = "The key is missing from your keychain. Replace it to use this service again.";
 "ai.backend.problem.model_missing" = "A model you chose is no longer offered. Choose another below.";
 "ai.backend.problem.not_signed_in" = "Codex isn't signed in to ChatGPT. Sign in to use your plan.";
@@ -164,7 +164,7 @@
 "ai.disclosure.cost.plan_credits" = "Runs count toward your ChatGPT plan's usage limits. Past your plan limit, runs may use your ChatGPT credits.";
 "ai.disclosure.cost.self_hosted" = "Costs, if any, are set by whoever runs this server.";
 "ai.disclosure.freeTier.confirm" = "I understand that on the free tier, what's sent may be used to improve %1$@'s products and reviewed by people.";
-"ai.disclosure.gai.body" = "When you ask for a study plan or an explanation, PageLamp writes it with a generative AI model. Everything it writes is labelled AI-generated, with the service, the model and the date.";
+"ai.disclosure.gai.body" = "When you ask PageLamp to read a syllabus with AI, a generative AI model finds the course's dates in it. The dates it proposes are labelled AI-generated, with the service, the model and the date of the reading.";
 "ai.disclosure.gai.heading" = "PageLamp uses generative AI";
 "ai.disclosure.intro" = "This is what happens when PageLamp uses this service. If any of it changes, PageLamp asks you again.";
 "ai.disclosure.later" = "Not now";
@@ -176,13 +176,14 @@
 "ai.disclosure.retention.on_device" = "Nothing is stored outside this computer.";
 "ai.disclosure.retention.provider_terms" = "How long %1$@ keeps what's sent depends on its terms.";
 "ai.disclosure.sent.cloud" = "It goes to %1$@ and is handled under %1$@'s terms.";
-"ai.disclosure.sent.cloudModels" = "%1$@ runs on this computer, but PageLamp can't confirm that each of its models does: %1$@ may pass what PageLamp sends it on to a cloud service (Ollama does this for its cloud models). The materials of courses you answered “No, it's not allowed” for are never sent to it.";
-"ai.disclosure.sent.cloudViaLocal" = "%1$@ runs on this computer, but PageLamp can't confirm that this model does: %1$@ may pass what PageLamp sends it on to a cloud service (Ollama does this for its cloud models). The materials of courses you answered “No, it's not allowed” for are never sent to it.";
+"ai.disclosure.sent.cloudModels" = "%1$@ runs on this computer, but PageLamp can't confirm that each of its models does: %1$@ may pass what PageLamp sends it on to a cloud service (Ollama does this for its cloud models). The text of the materials of courses you answered “No, it's not allowed” for is never sent to it.";
+"ai.disclosure.sent.cloudViaLocal" = "%1$@ runs on this computer, but PageLamp can't confirm that this model does: %1$@ may pass what PageLamp sends it on to a cloud service (Ollama does this for its cloud models). The text of the materials of courses you answered “No, it's not allowed” for is never sent to it.";
 "ai.disclosure.sent.codex" = "It goes to %1$@ through Codex, signed in with your ChatGPT account, and is handled under %1$@'s terms and your ChatGPT settings.";
 "ai.disclosure.sent.heading" = "What is sent, and to whom";
-"ai.disclosure.sent.material_text" = "Text from your course materials (slides, notes), for explanations and course calendars, only from courses whose rules allow it.";
+"ai.disclosure.sent.materialTextCloud" = "The text of a course's materials isn't sent if you answered “No, it's not allowed” for the course. If you haven't answered, or aren't sure, it is sent, and PageLamp then reminds you, once per course, to check.";
+"ai.disclosure.sent.material_text" = "Text from your course materials, to read course calendars: the materials most likely to hold the dates (such as the syllabus, files it links to, the schedule, course information, the course home page, “Start here” modules and up to two announcements) and any you add, in full as far as they fit, plus passages with dates from other materials. Never from a course marked “No AI” or with AI access turned off.";
 "ai.disclosure.sent.onDevice" = "It goes to %1$@ on this computer and doesn't leave it.";
-"ai.disclosure.sent.structure" = "Course structure: titles, dates, deadlines and week numbers.";
+"ai.disclosure.sent.structure" = "Course structure: the course's name and term dates, and the titles, dates and week numbers of its modules, materials and class events (which can include some deadlines).";
 "ai.disclosure.sent.terms" = "Read %1$@'s terms";
 "ai.disclosure.title" = "Before PageLamp uses %1$@";
 "ai.disclosure.titleCloud" = "Before PageLamp uses cloud models through %1$@";
@@ -216,7 +217,7 @@
 "ai.features.effortName.low" = "Low";
 "ai.features.effortName.lowest" = "Lowest";
 "ai.features.effortName.medium" = "Medium";
-"ai.features.hint" = "A small, cheap model is enough for plans and notes. Explanations read your materials and do better with a stronger one.";
+"ai.features.hint" = "A small, cheap model is enough to read a syllabus: every date it finds is checked against the course's own words.";
 "ai.features.model" = "Model for %1$@";
 "ai.features.modelsFailed" = "Couldn't load the models from %1$@.";
 "ai.features.name.course_calendar" = "Reading course calendars";
@@ -295,7 +296,7 @@
 "ai.replaceKey.title" = "Replace the key for %1$@";
 "ai.settings.addKey" = "Add an API key";
 "ai.settings.backendsLabel" = "Your models";
-"ai.settings.description" = "Let PageLamp write study plans and explanations with a model you choose. Nothing is sent to an AI service until you set one up and read what it receives.";
+"ai.settings.description" = "Let PageLamp read course dates from your syllabi with a model you choose. Nothing is sent to an AI service until you set one up and read what it receives.";
 "ai.settings.empty" = "No model set up yet. Add an API key, or use a model on this computer.";
 "ai.settings.loadFailed" = "Couldn't load the AI settings.";
 "ai.settings.title" = "AI models";
@@ -309,7 +310,7 @@
 "ai.sharing.option.not_allowed" = "No, it's not allowed";
 "ai.sharing.option.not_sure" = "Not sure";
 "ai.sharing.optionHint.allowed" = "PageLamp may send text from this course's materials to the AI service you chose.";
-"ai.sharing.optionHint.not_allowed" = "PageLamp never sends this course's materials to a cloud service. A model on this computer still works.";
+"ai.sharing.optionHint.not_allowed" = "PageLamp never sends the text of this course's materials to a cloud service. A model on this computer still works.";
 "ai.sharing.optionHint.not_sure" = "PageLamp still sends material text; each result notes where it went.";
 "ai.sharing.question" = "Can this course's materials (slides, notes) be shared with an AI service?";
 "ai.sharing.reminder.answer" = "Is sharing this course's materials allowed?";
@@ -760,7 +761,7 @@
 "connect.empty.title" = "No setup steps available";
 "connect.errorTitle" = "Couldn't load the setup steps";
 "connect.howItWorks.background" = "Your AI app starts PageLamp in the background when it needs it. There's nothing to keep open.";
-"connect.howItWorks.local" = "Your data stays on this computer until your AI app reads it to answer your question.";
+"connect.howItWorks.local" = "Your data stays on this computer until your AI app reads it to answer your question, or you ask PageLamp to read a syllabus with a cloud model.";
 "connect.howItWorks.moved" = "If you move PageLamp to another folder, copy the setup here again — the path changes with it.";
 "connect.howItWorks.once" = "You only need to set this up once for each app.";
 "connect.howItWorks.title" = "How it works";
@@ -1501,7 +1502,7 @@
 "settings.help.openLogs" = "Open logs folder";
 "settings.help.reportHint" = "Version numbers, sync status and recent log lines. You'll see the whole report before anything is copied.";
 "settings.help.title" = "Help & feedback";
-"settings.privacy.aiProvider" = "Course text reaches an AI provider only when your AI app reads it to answer you.";
+"settings.privacy.aiProvider" = "Course text reaches an AI provider only when your AI app reads it to answer you, or when you ask PageLamp to read a syllabus with a cloud model you chose.";
 "settings.privacy.keychain" = "Your Canvas token and calendar feed addresses are kept in your system keychain, never in PageLamp's database.";
 "settings.privacy.notAcknowledged" = "You haven't confirmed this yet. You'll be asked when you set up a source.";
 "settings.privacy.perCourse" = "You can stop your AI app from reading any course's materials: open the course and use the switch on its “AI policy” tab.";
@@ -1662,7 +1663,7 @@
 "updates.errors.network" = "Couldn't reach the update server. Check your internet connection.";
 "updates.install.aiApp" = "Afterwards, quit and reopen your AI app so it uses the new PageLamp.";
 "updates.install.availableAfterCodexInstall" = "Available when the Codex download finishes";
-"updates.install.availableAfterGeneration" = "Available when the AI finishes reading a syllabus or writing a study plan";
+"updates.install.availableAfterGeneration" = "Available when the AI finishes reading a syllabus";
 "updates.install.availableAfterOtherSync" = "Available when the other sync (from the command line or another window) finishes";
 "updates.install.availableAfterSync" = "Available when the sync finishes";
 "updates.install.body" = "PageLamp downloads the update, checks its signature, installs it and restarts.";
@@ -1672,7 +1673,7 @@
 "updates.install.failed" = "The update couldn't be installed.";
 "updates.install.held" = "PageLamp will install the update when the sync finishes.";
 "updates.install.heldCodexInstall" = "PageLamp will install the update when the Codex download finishes.";
-"updates.install.heldGeneration" = "PageLamp will install the update when the AI finishes reading a syllabus or writing a study plan.";
+"updates.install.heldGeneration" = "PageLamp will install the update when the AI finishes reading a syllabus.";
 "updates.install.installing" = "Installing…";
 "updates.install.progressLabel" = "Update progress";
 "updates.install.restarting" = "Restarting PageLamp…";

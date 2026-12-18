@@ -1,0 +1,30 @@
+about = "Two single days off besides reading week"
+tags = ["prose", "holiday"]
+folder = "DEM223H7 Money"
+expected = "proposal"
+
+not_stated = ["final_exam", "weeks"]
+stated_term = { text = "Fall 2026", quote = "DEM223H7 Money — outline (Fall 2026)" }
+exam_period = { start = "2026-12-09", end = "2026-12-22", quote = "Exam period: December 9 to December 22" }
+
+[[segment]]
+first_class = { date = "2026-09-09", quote = "Classes start Wednesday, September 9" }
+last_class = { date = "2026-12-07", quote = "Classes end Monday, December 7" }
+
+[[break]]
+label = "Thanksgiving"
+start = "2026-10-12"
+end = "2026-10-12"
+quote = "No class on Monday, October 12 (Thanksgiving)"
+
+[[break]]
+label = "Reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+quote = "Reading week: Monday, October 26 to Friday, October 30"
+
+[[break]]
+label = "No class"
+start = "2026-11-11"
+end = "2026-11-11"
+quote = "No class on Wednesday, November 11"

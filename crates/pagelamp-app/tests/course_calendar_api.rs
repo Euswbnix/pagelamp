@@ -605,6 +605,78 @@ async fn a_model_reads_the_syllabus_into_a_proposal_the_student_accepts() {
     assert!(timeline.term.week_one_monday.is_some());
 }
 
+/// The notes' "class events (which can include some deadlines)": the events a calendar feed says
+/// are an assignment, a quiz or an exam stay here, but a due item it doesn't say that of is a
+/// class event, and goes with its title and day.
+#[tokio::test]
+async fn a_reading_sends_class_events_and_the_deadlines_no_feed_marks() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let server = with_local_model(&app).await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(answer(&good_extraction()))
+        .mount(&server)
+        .await;
+    let on = day(5);
+    let event = |id: &str, title: &str, end: &str| {
+        let on = on.format("%Y%m%d");
+        format!(
+            "BEGIN:VEVENT\r\nUID:{id}\r\nDTSTART:{on}T120000Z\r\nDTEND:{on}T{end}Z\r\n\
+             SUMMARY:{title} [DEMO101]\r\nEND:VEVENT\r\n"
+        )
+    };
+    // The same start and end: due then, as Canvas writes its assignments.
+    let due = "120000";
+    let feed = format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Demo//EN\r\n{}{}{}{}{}END:VCALENDAR\r\n",
+        event("tutorial", "Tutorial", "130000"),
+        event("essay", "Essay draft", due),
+        event("ps", "Problem set 2", due),
+        event("quiz", "Quiz 3", due),
+        event("exam", "Midterm exam", "140000"),
+    );
+    Mock::given(method("GET"))
+        .and(path("/feed.ics"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(feed))
+        .mount(&server)
+        .await;
+    let source = app
+        .add_ical_source(&format!("{}/feed.ics", server.uri()), None)
+        .await
+        .unwrap();
+    app.sync_source(&source.id, pagelamp_app::SyncRequest::default(), |_| {})
+        .await
+        .unwrap();
+    let listed = app.list_deadlines(Some("DEMO101"), 30, 0).unwrap();
+    let essay = listed
+        .iter()
+        .find(|d| d.event.title == "Essay draft")
+        .unwrap();
+    assert!(essay.event.due_at.is_some(), "a deadline: {listed:?}");
+
+    app.read_course_calendar("DEMO101", "gen-1", ReadCalendarOptions::default(), |_| {})
+        .await
+        .unwrap();
+    let chat = server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| r.url.path() == "/api/chat")
+        .unwrap();
+    let sent = String::from_utf8(chat.body).unwrap();
+    for title in ["Tutorial", "Essay draft"] {
+        assert!(
+            sent.contains(&format!("- {on}: {title}")),
+            "{title}: {sent}"
+        );
+    }
+    for title in ["Problem set 2", "Quiz 3", "Midterm exam"] {
+        assert!(!sent.contains(title), "{title}: {sent}");
+    }
+}
+
 #[tokio::test]
 async fn an_answer_without_supported_dates_is_bad_output() {
     let temp = tempfile::tempdir().unwrap();

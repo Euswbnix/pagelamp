@@ -6,6 +6,7 @@ import { toApiError } from "@/api/errors";
 import { queryKeys } from "@/api/queries";
 import type { CalendarRunOutcome } from "@/api/types";
 import { useSharingReminders } from "@/stores/sharingReminders";
+import { useAddSharingReminder } from "./useCalendarReading";
 
 export type BatchState =
   | { phase: "idle" }
@@ -39,7 +40,7 @@ export function useCalendarBatch() {
   const client = useQueryClient();
   const [state, setState] = useState<BatchState>({ phase: "idle" });
   const pending = useSharingReminders((s) => s.pending);
-  const addReminder = useSharingReminders((s) => s.add);
+  const addReminder = useAddSharingReminder();
   const settleReminder = useSharingReminders((s) => s.settle);
   // The batches' reminders still to answer, in the order said (on the course's page too).
   const reminders: CourseReminder[] = Object.entries(pending)

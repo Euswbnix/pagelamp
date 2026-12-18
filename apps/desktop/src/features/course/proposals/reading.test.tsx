@@ -4,6 +4,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { GenEvent } from "@/api/ai";
 import { ApiError } from "@/api/errors";
 import { createMockApi } from "@/api/mock";
+import { queryKeys } from "@/api/queries";
+import type { CourseOverview, CourseSummary } from "@/api/types";
+import { useSharingReminders } from "@/stores/sharingReminders";
 import { renderRoute } from "@/test/render";
 import { openCourse } from "../testing";
 
@@ -254,6 +257,60 @@ describe("Read the syllabus with AI", () => {
     );
   });
 
+  it.each(["unanswered", "allowed"] as const)(
+    'keeps question (b) said of "not sure", answered outside the app while the page still had "%s"',
+    async (before) => {
+      const api = mockApi();
+      await api.setCourseMaterialSharing(UNLABELLED, before);
+      const { user, section, queryClient } = await openReading(UNLABELLED, api);
+      const onPage = () =>
+        queryClient.getQueryData<CourseOverview>(queryKeys.course(UNLABELLED))?.course
+          .material_sharing;
+      // Answered with the CLI: the page doesn't know, the reading does (the facade reads it then).
+      await api.setCourseMaterialSharing(UNLABELLED, "not_sure");
+      expect(onPage()).toBe(before);
+      await user.click(within(section).getByRole("button", { name: "Read the syllabus with AI" }));
+      expect(await within(section).findByRole("region", { name: REMINDER })).toBeInTheDocument();
+      // Read again after the reading: still the answer it was said with, so it stays.
+      await waitFor(() => expect(onPage()).toBe("not_sure"));
+      await act(() => queryClient.invalidateQueries());
+      expect(within(section).getByRole("region", { name: REMINDER })).toBeInTheDocument();
+      // Another answer after that closes it.
+      await api.setCourseMaterialSharing(UNLABELLED, "unanswered");
+      await act(() => queryClient.invalidateQueries());
+      await waitFor(() =>
+        expect(within(section).queryByRole("region", { name: REMINDER })).toBeNull(),
+      );
+    },
+  );
+
+  it("closes question (b) said while its course wasn't open, once answered outside", async () => {
+    const api = mockApi();
+    let finish: () => void = () => {};
+    endingWith(
+      api,
+      () =>
+        new Promise((resolve) => {
+          finish = () => void badOutput().then(resolve);
+        }),
+    );
+    const { user, section, queryClient, router } = await openReading(UNLABELLED, api);
+    await user.click(within(section).getByRole("button", { name: "Read the syllabus with AI" }));
+    await within(section).findByRole("button", { name: "Stop" });
+    // Away while it reads, and what the page had read is gone.
+    await act(() => router.navigate("/connect"));
+    queryClient.removeQueries({ queryKey: queryKeys.course(UNLABELLED) });
+    await act(async () => finish());
+    await waitFor(() =>
+      expect(useSharingReminders.getState().pending[UNLABELLED]?.seen).toBe("unanswered"),
+    );
+    // Answered with the CLI meanwhile: back on the page, it is done.
+    await api.setCourseMaterialSharing(UNLABELLED, "not_sure");
+    await act(() => router.navigate(`/courses/${encodeURIComponent(UNLABELLED)}?tab=timeline`));
+    await screen.findByRole("region", { name: "Read with AI" });
+    await waitFor(() => expect(useSharingReminders.getState().pending[UNLABELLED]).toBeUndefined());
+  });
+
   it("keeps question (b) through another reading until it is answered", async () => {
     const api = mockApi();
     // Said once (the facade claims it): the first run says it, the next one doesn't.
@@ -372,6 +429,50 @@ describe("Read the syllabus with AI", () => {
       await within(second.section).findByRole("region", { name: "Not sent to an AI service" }),
     ).toBeInTheDocument();
     expect(within(second.section).queryByRole("button", { name: /Read the syllabus/ })).toBeNull();
+  });
+
+  const NO_OUTLINE =
+    "There's no readable outline or schedule yet. Download the outline file, or tick a material below.";
+
+  it("says there's no outline to read, not that a week has no materials", async () => {
+    const api = mockApi();
+    // A model whose note isn't read yet, and the outline not downloaded yet.
+    await api.addModelProvider("ollama", "http://127.0.0.1:11434", null);
+    await api.setFeatureModel("course_calendar", {
+      backend: { kind: "provider", provider_id: "ollama" },
+      model: "qwen3.5:9b",
+      effort: "lowest",
+    });
+    const { candidates } = await api.courseCalendar(UNLABELLED);
+    expect(candidates.some((c) => c.downloadable)).toBe(true);
+    const readable = candidates.filter((c) => c.included).map((c) => c.material_id);
+    await api.setCalendarSources(UNLABELLED, [], readable);
+    // The course's view says the first reason in the run's order, the estimate the materials'.
+    expect((await api.courseCalendar(UNLABELLED)).blocked).toBe("disclosure_not_acknowledged");
+    const estimate = await api.estimateGeneration({
+      feature: "course_calendar",
+      courses: [UNLABELLED],
+    });
+    expect(estimate.would_block).toBe("no_readable_materials");
+
+    const { section } = await openReading(UNLABELLED, api);
+    expect(await within(section).findByText(NO_OUTLINE)).toBeInTheDocument();
+    expect(
+      within(section).getByRole("button", { name: "Read the syllabus with AI" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    expect(within(section).queryByText(/This week/)).toBeNull();
+  });
+
+  it("says so too when the outline went between the estimate and the run", async () => {
+    const api = mockApi();
+    api.readCourseCalendar = vi.fn(async () => {
+      throw new ApiError("blocked", "No readable outline.", { blocked: "no_readable_materials" });
+    });
+    const { user, section } = await openReading(FITTED, api);
+    await user.click(within(section).getByRole("button", { name: "Read the syllabus with AI" }));
+    const alert = await within(section).findByRole("alert");
+    expect(alert).toHaveTextContent(NO_OUTLINE);
+    expect(alert).not.toHaveTextContent(/This week/);
   });
 
   it("finds dates without AI, or says there's nothing new", async () => {
@@ -537,6 +638,26 @@ describe("Read syllabi for N courses", () => {
         reminders.length - 2,
       ),
     );
+  });
+
+  it("keeps a reminder of a course answered outside the app while the list still had its old answer", async () => {
+    const api = mockApi();
+    const { user, queryClient } = renderRoute("/courses", { api });
+    const region = await screen.findByRole("region", { name: "Read syllabi with AI" });
+    const read = await within(region).findByRole("button", { name: /^Read syllabi for/ });
+    await waitFor(() => expect(read).not.toHaveAttribute("aria-disabled"));
+    const inList = () =>
+      queryClient
+        .getQueryData<CourseSummary[]>(queryKeys.courses())
+        ?.find((c) => c.course.id === UNLABELLED)?.course.material_sharing;
+    await api.setCourseMaterialSharing(UNLABELLED, "not_sure");
+    expect(inList()).toBe("unanswered");
+    await user.click(read);
+    expect(await within(region).findByText(/^Done: /)).toBeInTheDocument();
+    await waitFor(() => expect(inList()).toBe("not_sure"));
+    await act(() => queryClient.invalidateQueries());
+    const reminders = within(region).getAllByRole("region", { name: REMINDER });
+    expect(reminders.some((r) => /DEM240/.test(r.textContent ?? ""))).toBe(true);
   });
 
   it("keeps a course's reminder from a batch for its page, answered there once", async () => {
