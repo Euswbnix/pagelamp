@@ -313,6 +313,11 @@ public final class WeeklyNoteModel {
         await run.stop()
     }
 
+    /// Waits for Monday's run, if one goes, and what is read again once it has ended (tests).
+    public func settle() async {
+        await mondayRun?.value
+    }
+
     // MARK: - Delete
 
     /// Deletes a note (asked first). Returns whether it's gone; `deleteFailure` says why not.

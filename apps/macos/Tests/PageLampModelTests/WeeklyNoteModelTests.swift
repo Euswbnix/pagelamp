@@ -114,12 +114,12 @@ private struct FailingNotes: ForwardingService {
     }
 }
 
-/// Whether a run came before.
+/// Counts the runs, and says whether one came before.
 private actor Quiet {
-    private var ran = false
+    private(set) var runs = 0
     func again() -> Bool {
-        defer { ran = true }
-        return ran
+        runs += 1
+        return runs > 1
     }
 }
 
@@ -136,8 +136,6 @@ private struct SilentServer: ForwardingService {
         generationId: String, options: WeeklyNoteOptions, observer: any GenObserver
     ) async throws(PageLampFailure) -> WeeklyNote {
         if let quietly, await quietly.again(), options.automatic {
-            // Long enough to be seen running.
-            try? await Task.sleep(for: .milliseconds(20))
             throw PageLampFailure(kind: .invalid, message: "The weekly note isn't due to be prepared now.")
         }
         if afterStart {
@@ -374,16 +372,16 @@ struct WeeklyNoteModelTests {
         let time = TestTime(monday())
         let base = mock(.aiLocal, time: time)
         _ = try await base.setPrepareWeeklyNoteOnMonday(on: true)
-        let reads = Reads()
-        let note = noteModel(CountingReads(base: SilentServer(base: base, error: .network, quietly: Quiet()), reads: reads), time: time)
+        let (reads, quiet) = (Reads(), Quiet())
+        let note = noteModel(CountingReads(base: SilentServer(base: base, error: .network, quietly: quiet), reads: reads), time: time)
         await note.check()
-        #expect(await eventually { note.automaticProblem != nil && !note.run.isRunning })
-        #expect(note.automaticServer == "Ollama")
+        await note.settle()
+        #expect(note.automaticProblem?.modelError == .network && note.automaticServer == "Ollama")
         // Asked again and told it's due: the facade says "not due" (another app got there first).
         await reads.force(true)
         await note.check()
-        #expect(await eventually { note.run.isRunning })
-        #expect(await eventually { !note.run.isRunning })
+        await note.settle()
+        #expect(await quiet.runs == 2)
         #expect(note.automaticProblem?.modelError == .network && note.automaticServer == "Ollama")
         await note.load()
         await note.estimate.settle()
@@ -478,6 +476,7 @@ struct WeeklyNoteModelTests {
             return
         }
         // A click clears the line, whatever its end.
+        await note.settle()
         await note.load()
         await note.estimate.settle()
         #expect(note.estimate.block == .budgetReached)
@@ -550,6 +549,7 @@ struct WeeklyNoteModelTests {
         await note.check()
         #expect(await eventually { note.automaticProblem != nil })
         // The budget raised: a click, stopped before it writes.
+        await note.settle()
         try await base.setMonthlyBudget(microUsd: nil)
         await note.load()
         await note.estimate.settle()
