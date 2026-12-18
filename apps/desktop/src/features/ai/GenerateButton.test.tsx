@@ -187,21 +187,20 @@ describe("≈ $x before Generate", () => {
     expect(generate()).toHaveAttribute("aria-disabled", "true");
   });
 
-  it("speaks of a week only for a feature that has one", async () => {
-    // The week's materials for an explanation, the outline for a syllabus reading.
+  it("names what there is none of: readable materials, or an outline for a reading", async () => {
     const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-key" });
     const estimate = api.estimateGeneration;
     vi.spyOn(api, "estimateGeneration").mockImplementation(async (req) => ({
       ...(await estimate(req)),
       would_block: "no_readable_materials",
     }));
-    const WEEK = "This week has no materials PageLamp can read.";
+    const MATERIALS = "No materials PageLamp can read.";
     const OUTLINE = /^There's no readable outline or schedule yet\. /;
     const explain: EstimateRequest = { feature: "weekly_explanation", course: DEMO101 };
     const first = renderWithProviders(<GenerateButton request={explain} onGenerate={() => {}} />, {
       api,
     });
-    expect(await screen.findByText(WEEK)).toBeInTheDocument();
+    expect(await screen.findByText(MATERIALS)).toBeInTheDocument();
     expect(screen.queryByText(OUTLINE)).toBeNull();
     first.unmount();
 
@@ -209,7 +208,7 @@ describe("≈ $x before Generate", () => {
       api,
     });
     expect(await screen.findByText(OUTLINE)).toBeInTheDocument();
-    expect(screen.queryByText(WEEK)).toBeNull();
+    expect(screen.queryByText(MATERIALS)).toBeNull();
   });
 });
 

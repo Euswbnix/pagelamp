@@ -103,7 +103,8 @@ pub enum AiCommand {
         /// The feature.
         #[arg(long)]
         feature: FeatureArg,
-        /// The course (code, name or id); repeat it for several.
+        /// The course (code, name or id); repeat it for several: one for weekly-explanation, at
+        /// least one for course-calendar, any number for study-plan (default: all).
         #[arg(long = "course")]
         courses: Vec<String>,
         /// The course week (weekly-explanation; default: this week).

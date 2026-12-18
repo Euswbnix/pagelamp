@@ -246,7 +246,7 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
       route("openai", "gpt-6-luna");
       const costly = scenario === "ai-unpriced" ? "gpt-6-preview-0929" : "gpt-5.4-mini";
       route("openai", costly, "low", "weekly_explanation");
-      // These two show what stops a run: syllabus reading, what this build runs, meets it too.
+      // These two show what stops a run: a syllabus reading meets it too.
       if (scenario === "ai-budget" || scenario === "ai-unpriced") {
         route("openai", costly, "medium", "course_calendar");
       }

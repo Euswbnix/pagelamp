@@ -24,11 +24,11 @@ describe("Settings → AI usage", () => {
     const table = await within(section).findByRole("table", {
       name: `AI usage in ${monthName(0)}`,
     });
-    const readings = within(table).getByRole("row", { name: /gpt-6-luna/ });
-    expect(within(readings).getByText("Reading course calendars")).toBeInTheDocument();
-    expect(within(readings).getByText("6")).toBeInTheDocument();
-    expect(within(readings).getByText("85.2K in, 14.4K out")).toBeInTheDocument();
-    expect(within(readings).getByText("$0.40")).toBeInTheDocument();
+    const plans = within(table).getByRole("row", { name: /gpt-6-luna/ });
+    expect(within(plans).getByText("Study plans")).toBeInTheDocument();
+    expect(within(plans).getByText("6")).toBeInTheDocument();
+    expect(within(plans).getByText("45K in, 14.4K out")).toBeInTheDocument();
+    expect(within(plans).getByText("$0.40")).toBeInTheDocument();
     // An estimated cost is marked, and so is the total that includes it.
     expect(within(table).getByRole("row", { name: /gpt-5\.4-mini/ })).toHaveTextContent("≈ $1.60");
     expect(within(table).getByRole("row", { name: /Total/ })).toHaveTextContent("≈ $2.00");
@@ -51,7 +51,7 @@ describe("Settings → AI usage", () => {
     renderRoute("/settings", { scenario: "ai-local" });
     const section = await usageSection();
     const table = await within(section).findByRole("table");
-    expect(within(table).getByRole("row", { name: /qwen3\.5:9b/ })).toHaveTextContent("Free");
+    expect(within(table).getAllByText("Free")).toHaveLength(2);
     expect(within(table).getByRole("row", { name: /gpt-oss:120b-cloud/ })).toHaveTextContent(
       "No price",
     );

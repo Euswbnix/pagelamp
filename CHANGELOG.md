@@ -43,8 +43,9 @@ On the main branch for the next pre-release; in no release yet.
 - `pagelamp ai`: add model providers (with an API key, or a model server on this computer), list
   their models, test one, choose the model a feature uses, and set a monthly budget.
   `pagelamp course sharing` records whether a course's materials may be shared with AI
-  services. One feature uses a model so far: syllabus reading (the next item). The app's screens
-  for it are still turned off. Keys are kept in the system keychain (see
+  services. Four features use a model: syllabus reading (the next item), study plans (`pagelamp
+  plan`), weekly explanations (`pagelamp explain <course>`) and the weekly note (`pagelamp note`).
+  The app's screens for them are still turned off. Keys are kept in the system keychain (see
   [PRIVACY.md](PRIVACY.md)).
 - `pagelamp course calendar <course>` takes a course's dates from its own materials; on the command
   line only so far. `--scan` looks through the syllabus without a model. `--read` sends the

@@ -612,9 +612,9 @@ async fn a_model_reads_the_syllabus_into_a_proposal_the_student_accepts() {
     assert!(timeline.term.week_one_monday.is_some());
 }
 
-/// The notes' "class events (which can include some deadlines)": the events a calendar feed says
-/// are an assignment, a quiz or an exam stay here, but a due item it doesn't say that of is a
-/// class event, and goes with its title and day.
+/// The notes' "class events and deadlines", for a reading: the events a calendar feed says are an
+/// assignment, a quiz or an exam stay here, but a due item it doesn't say that of is a class
+/// event, and goes with its title and day.
 #[tokio::test]
 async fn a_reading_sends_class_events_and_the_deadlines_no_feed_marks() {
     let temp = tempfile::tempdir().unwrap();

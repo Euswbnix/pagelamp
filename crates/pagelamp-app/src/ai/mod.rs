@@ -50,12 +50,17 @@ use crate::{App, AppError, AppErrorKind, Result};
 /// counts for nothing here; removing its provider, or all AI data, clears it. A version that has
 /// the feature shows the choice again, and runs it only once its model's note is accepted in that
 /// version's wording.
-pub const AI_FEATURES: &[AiFeature] = &[AiFeature::CourseCalendar];
+pub const AI_FEATURES: &[AiFeature] = &[
+    AiFeature::StudyPlan,
+    AiFeature::WeeklyExplanation,
+    AiFeature::WeeklyNote,
+    AiFeature::CourseCalendar,
+];
 
 /// Bumped whenever the fixed disclosure paragraphs (what AI is used for, what is sent, limitations
 /// and risks, ownership) change in the UIs: part of every `DisclosureFacts::version`, so the
 /// student is asked again, for each note accepted before.
-const DISCLOSURE_WORDING_VERSION: u32 = 2;
+const DISCLOSURE_WORDING_VERSION: u32 = 3;
 
 /// How long `detect_local_servers` waits for a local server.
 const DETECT_TIMEOUT: Duration = Duration::from_secs(2);

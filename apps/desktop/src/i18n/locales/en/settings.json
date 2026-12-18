@@ -36,7 +36,7 @@
     "title": "Privacy",
     "keychain": "Your Canvas token and calendar feed addresses are kept in your system keychain, never in {{product}}'s database.",
     "readOnly": "{{product}} only reads from Canvas: it never posts or submits anything there.",
-    "aiProvider": "Course text reaches an AI provider only when your AI app reads it to answer you, or when you ask {{product}} to read a syllabus with a cloud model you chose.",
+    "aiProvider": "The text of your course materials reaches an AI provider only when your AI app reads it to answer you, or when you ask {{product}} to read a syllabus or explain a week with a cloud model you chose. Study plans and weekly notes send such a model titles and dates, not that text.",
     "perCourse": "You can stop your AI app from reading any course's materials: open the course and use the switch on its “AI policy” tab.",
     "notAcknowledged": "You haven't confirmed this yet. You'll be asked when you set up a source."
   },

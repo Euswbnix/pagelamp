@@ -1,7 +1,9 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import type { UserEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AI_FEATURES } from "@/api/ai";
 import { createMockApi } from "@/api/mock";
+import en from "@/i18n/locales/en/ai.json";
 import { useSyncStore } from "@/stores/sync";
 import { useUiStore } from "@/stores/ui";
 import { useUpdateStore } from "@/stores/updates";
@@ -437,9 +439,9 @@ describe("Settings → AI models", () => {
     const features = heading.closest("section");
     if (!features) throw new Error("no features");
     const models = within(features).getAllByRole("combobox", { name: /^Model for / });
-    expect(models.map((m) => m.getAttribute("aria-label"))).toEqual([
-      "Model for Reading course calendars",
-    ]);
+    expect(models.map((m) => m.getAttribute("aria-label"))).toEqual(
+      AI_FEATURES.map((feature) => `Model for ${en.features.name[feature]}`),
+    );
   });
 
   it("chooses and tests a model per feature", async () => {

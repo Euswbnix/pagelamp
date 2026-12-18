@@ -50,11 +50,18 @@ pub fn disclosure(facts: &DisclosureFacts, checked: bool) -> String {
     let name = &facts.recipient.name;
     let mut lines = vec![format!("What {PRODUCT_NAME} sends to {name}:")];
     lines.push(
-        "  • Your courses' names and term dates, the titles, dates and week numbers of their \
-         modules, materials and class events (which can include some deadlines), and for course \
+        "  • Your courses' names, term dates and current weeks, the titles, dates and week numbers \
+         of their modules, materials, class events and deadlines, and for explanations and course \
          calendars the text of course materials."
             .to_string(),
     );
+    lines.push(format!(
+        "  • A study plan or a weekly note covers several courses, also those AI may not read \
+         (which it says; their titles and dates go, never their text), and sends \
+         {PRODUCT_NAME}'s ids, which include your Canvas site's address or your folder and file \
+         names. A study plan also sends what you type with --note; a weekly note, how much of \
+         your study plan you've done and what it has for today."
+    ));
     lines.push(if facts.cost == CostKind::CloudViaLocal {
         format!(
             "  • {name} runs on this computer, but {PRODUCT_NAME} can't confirm that this model \

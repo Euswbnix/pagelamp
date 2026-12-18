@@ -379,6 +379,18 @@ fn a_not_allowed_course_is_blocked_for_a_cloud_model_from_the_cli() {
     assert_eq!(body["would_block"], "material_sharing_not_allowed");
     assert_eq!(body["input_tokens"], 0, "nothing would be sent");
     // `explain` itself is refused before anything is sent (M3 DoD 1, the CLI entry point).
+    ok(&pagelamp(
+        &home,
+        &[
+            "ai",
+            "use",
+            "weekly-explanation",
+            "school-llm",
+            "demo-model",
+            "--yes",
+            "--no-check",
+        ],
+    ));
     let refused = failed(&pagelamp(&home, &["explain", "DEMO101", "--week", "1"]));
     assert!(
         refused.contains("blocked: material_sharing_not_allowed"),
@@ -717,9 +729,19 @@ fn a_cloud_model_behind_a_local_server_is_disclosed_as_such() {
     // What this build sends, and nothing it doesn't do.
     assert!(
         shown.contains(
-            "Your courses' names and term dates, the titles, dates and week numbers of their \
-             modules, materials and class events (which can include some deadlines), and for \
-             course calendars the text of course materials."
+            "Your courses' names, term dates and current weeks, the titles, dates and week \
+             numbers of their modules, materials, class events and deadlines, and for \
+             explanations and course calendars the text of course materials."
+        ),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(
+            "A study plan or a weekly note covers several courses, also those AI may not read \
+             (which it says; their titles and dates go, never their text), and sends PageLamp's \
+             ids, which include your Canvas site's address or your folder and file names. A study \
+             plan also sends what you type with --note; a weekly note, how much of your study \
+             plan you've done and what it has for today."
         ),
         "{shown}"
     );

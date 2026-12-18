@@ -21,6 +21,7 @@ import zhUpdates from "@/i18n/locales/zh-CN/updates.json";
 const facadeSrc = join(process.cwd(), "../../crates/pagelamp-app/src");
 const candidatesRs = join(process.cwd(), "../../crates/pagelamp-core/src/calendar/candidates.rs");
 const buildersRs = join(process.cwd(), "../../crates/pagelamp-core/src/ai_gate/builders.rs");
+const viewsRs = join(process.cwd(), "../../crates/pagelamp-core/src/views.rs");
 const cliTexts = join(process.cwd(), "../pagelamp-cli/src/text.rs");
 const TEXTS = { en, "zh-CN": zh };
 const CONNECT = { en: enConnect, "zh-CN": zhConnect };
@@ -33,7 +34,7 @@ const snake = (variant: string) => variant.replace(/\B[A-Z]/g, "_$&").toLowerCas
 /** How a text names each feature (a Record, so a feature added in Rust fails to compile here). */
 const NAMES: Record<AiFeature, RegExp> = {
   study_plan: /study plans?|\bplans\b|计划/i,
-  weekly_explanation: /explanations?|讲解/i,
+  weekly_explanation: /explanations?|explain|讲解/i,
   weekly_note: /weekly notes?|plans and notes|小结|周记/i,
   course_calendar: /syllab(us|i)|course calendars?|课程大纲/i,
 };
@@ -66,7 +67,8 @@ const SOURCES: Record<CandidateReason, { en: RegExp; "zh-CN": RegExp }> = {
 
 /**
  * How the note names each part of the course structure sent with them (calendar_structure's
- * headings). The session's dates are the term's.
+ * headings). The session's dates are the term's, and what a calendar feed doesn't say is an
+ * assignment, a quiz or an exam goes as a class event (the facade's course_calendar_api.rs).
  */
 const STRUCTURE: Record<string, { en: RegExp; "zh-CN": RegExp }> = {
   Course: { en: /the course's name/, "zh-CN": /课程名称/ },
@@ -77,12 +79,31 @@ const STRUCTURE: Record<string, { en: RegExp; "zh-CN": RegExp }> = {
     en: /dates and week numbers of its .*materials/,
     "zh-CN": /资料.*标题、日期和周次/,
   },
-  // The events that aren't an assignment, a quiz or an exam; what a calendar feed doesn't say is
-  // one can be a deadline (the facade's course_calendar_api.rs pins both).
-  "Class events": {
-    en: /class events \(which can include some deadlines\)/,
-    "zh-CN": /上课日程.*（上课日程中可能有一些截止日期）/,
+  "Class events": { en: /titles, dates .* class events/, "zh-CN": /上课日程.*标题、日期/ },
+};
+
+/** How the note names each line a study plan, a weekly note and an explanation start with. */
+const LINES: Record<string, { en: RegExp; "zh-CN": RegExp }> = {
+  Course: { en: /the course's name/, "zh-CN": /课程名称/ },
+  "AI may read its materials": {
+    en: /whether AI may read its materials/,
+    "zh-CN": /AI 能否读取它的资料/,
   },
+  "Current week": { en: /current week/, "zh-CN": /当前周次/ },
+  Week: { en: /current week/, "zh-CN": /当前周次/ },
+  "Week materials": { en: /titles, dates .* materials/, "zh-CN": /资料.*标题、日期/ },
+  "Recent materials": { en: /titles, dates .* materials/, "zh-CN": /资料.*标题、日期/ },
+  "Deadlines in the next days": {
+    en: /titles, dates .* and deadlines/,
+    "zh-CN": /截止日期的标题、日期/,
+  },
+  Lifecycle: { en: /whether it is in classes/, "zh-CN": /课程正在上课/ },
+  Phase: { en: /in classes, a break or exams/, "zh-CN": /正在上课、放假还是考试/ },
+  "Study plan progress": {
+    en: /a weekly note also sends how much of your study plan you've done/,
+    "zh-CN": /每周小结还会发送学习计划完成了多少/,
+  },
+  Today: { en: /what it has for today/, "zh-CN": /今天的计划项/ },
 };
 
 describe("the features this build has", () => {
@@ -130,19 +151,16 @@ describe("the features this build has", () => {
         expect({ feature, named }).toEqual({ feature, named: [] });
         continue;
       }
-      // The disclosure names every feature it covers, and what each sends; what says when course
-      // text leaves this computer names each that sends it; an update waits for any to finish.
+      // The disclosure names every feature it covers, and each that sends the text of materials;
+      // what says when something leaves this computer names them all, and so does what says when
+      // an update can be installed.
       const needed = [
         "disclosure.gai.body",
+        "settings.privacy.aiProvider",
+        "connect.howItWorks.local",
         "updates.availableAfterGeneration",
         "updates.heldGeneration",
-        ...(SEND_TEXT.includes(feature)
-          ? [
-              "disclosure.sent.material_text",
-              "settings.privacy.aiProvider",
-              "connect.howItWorks.local",
-            ]
-          : []),
+        ...(SEND_TEXT.includes(feature) ? ["disclosure.sent.material_text"] : []),
       ];
       expect({ feature, missing: needed.filter((key) => !named.includes(key)) }).toEqual({
         feature,
@@ -161,7 +179,7 @@ describe("the features this build has", () => {
   });
 });
 
-describe("what the note says a syllabus reading sends", () => {
+describe("what the note says is sent", () => {
   it.each(["en", "zh-CN"] as const)("names every kind of material it takes (%s)", (lang) => {
     const rust = readFileSync(candidatesRs, "utf8");
     const body = /^pub enum CandidateReason \{([\s\S]*?)^\}/m.exec(rust)?.[1] ?? "";
@@ -184,15 +202,70 @@ describe("what the note says a syllabus reading sends", () => {
     );
   });
 
-  it.each(["en", "zh-CN"] as const)("names every part of the structure (%s)", (lang) => {
+  it.each(["en", "zh-CN"] as const)(
+    "names every part of a syllabus reading's structure (%s)",
+    (lang) => {
+      const rust = readFileSync(buildersRs, "utf8");
+      const body = /^fn calendar_structure\(([\s\S]*?)^\}/m.exec(rust)?.[1] ?? "";
+      // Its headings: "Course: …", "LMS term: …", "Modules:", …
+      const headings = [...body.matchAll(/"([A-Z][A-Za-z ]+?)(?: \{\})?:/g)].map(
+        ([, name]) => name,
+      );
+      expect(headings.sort()).toEqual(Object.keys(STRUCTURE).sort());
+      const text = TEXTS[lang].disclosure.sent.structure;
+      const unnamed = Object.entries(STRUCTURE).filter(([, name]) => !name[lang].test(text));
+      expect(unnamed.map(([heading]) => heading)).toEqual([]);
+    },
+  );
+
+  it.each(["en", "zh-CN"] as const)("names what plans, notes and explanations add (%s)", (lang) => {
     const rust = readFileSync(buildersRs, "utf8");
-    const body = /^fn calendar_structure\(([\s\S]*?)^\}/m.exec(rust)?.[1] ?? "";
-    // Its headings: "Course: …", "LMS term: …", "Modules:", …
-    const headings = [...body.matchAll(/"([A-Z][A-Za-z ]+?)(?: \{\})?:/g)].map(([, name]) => name);
-    expect(headings.sort()).toEqual(Object.keys(STRUCTURE).sort());
-    const text = TEXTS[lang].disclosure.sent.structure;
-    const unnamed = Object.entries(STRUCTURE).filter(([, name]) => !name[lang].test(text));
-    expect(unnamed.map(([heading]) => heading)).toEqual([]);
+    const built = new Set<string>();
+    for (const name of [
+      "plan_context",
+      "note_context",
+      "week_context_including",
+      "course_structure",
+      "list_deadlines",
+      "list_materials",
+    ]) {
+      const body = new RegExp(`^(?:pub )?fn ${name}\\(([\\s\\S]*?)^\\}`, "m")
+        .exec(rust)?.[1]
+        ?.replace(/\/\/.*/g, "");
+      expect(body, name).toBeDefined();
+      // The lines its strings write that start with a capital: "Week {n} materials" → "Week
+      // materials", "Course: {}" → "Course".
+      for (const [, string] of (body ?? "").matchAll(/"((?:[^"\\]|\\.)*)"/g)) {
+        for (const line of (string ?? "").split("\\n")) {
+          const start = line.split(":")[0]?.replace(/ ?\{\w*\}/g, "") ?? "";
+          if (/^[A-Z]/.test(start)) built.add(start);
+        }
+      }
+    }
+    expect([...built].sort()).toEqual(Object.keys(LINES).sort());
+
+    const { structure, material_text } = TEXTS[lang].disclosure.sent;
+    const unnamed = Object.entries(LINES).filter(([, name]) => !name[lang].test(structure));
+    expect(unnamed.map(([line]) => line)).toEqual([]);
+    // Plans and notes: the ids beside the titles, and courses no AI may read; a plan's own words.
+    expect(rust).toContain("[course_id: {}]");
+    const plansAndNotes = {
+      en: /including those marked “No AI” or with AI access turned off, and sends {{product}}'s ids for courses and materials, which include your Canvas site's address or your folder and file names\. A study plan also sends what you ask it to focus on;/,
+      "zh-CN":
+        /包括标为“禁止使用 AI”或已关闭 AI 读取资料的课程，并会发送 {{product}} 给课程和资料的编号，其中含有你的 Canvas 网站地址，或你的文件夹和文件的名称。学习计划还会发送你填写的想重点准备的内容；/,
+    };
+    expect(structure).toMatch(plansAndNotes[lang]);
+    // An explanation: one week, or the last days when the weeks aren't known; graded work only
+    // when included.
+    expect(/^pub const RECENT_DAYS: u32 = (\d+);/m.exec(readFileSync(viewsRs, "utf8"))?.[1]).toBe(
+      "14",
+    );
+    const explanation = {
+      en: /For an explanation: the week's materials \(those of the last 14 days, .*\), as far as they fit; those whose titles look like graded work only if you include them\./,
+      "zh-CN":
+        /讲解：发送那一周的资料（.*最近 14 天的资料），以篇幅允许为限；标题看起来像评分作业的资料，只有你选择包含时才发送。/,
+    };
+    expect(material_text).toMatch(explanation[lang]);
   });
 
   it("says what stops it for every model, and for one in the cloud, where no answer doesn't", () => {
@@ -237,8 +310,8 @@ describe("the disclosure's wording", () => {
     // Failing here: the paragraphs changed. Raise the version in Rust (so whoever accepted the
     // old ones is asked again), then both values here.
     expect({ version, sha256 }).toEqual({
-      version: 2,
-      sha256: "201da85ad498a6a002b9018d70c4447880911da00e5a64c0cadbcb4a9939877f",
+      version: 3,
+      sha256: "3b3b580bbb3b5acf045aeafae5e3e268c1236a1430456e7841a5edaab537fbed",
     });
   });
 
