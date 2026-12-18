@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CourseDatesInput } from "@/api/types";
 import { calendarToInput } from "@/lib/calendarInput";
+import { keepLegacyDates } from "@/test/legacyDates";
 import { createMockApi } from "./index";
 
 const FITTED = "canvas:canvas.demo.test/course/332";
@@ -10,6 +11,11 @@ const SUMMER = "canvas:canvas.demo.test/course/101";
 
 /** Nothing copied there before. */
 const noEarlier = { copied_from: null, calendar_id: null };
+
+/** What a copy of two dates from `FITTED` says it gave. */
+const given = (start: string | null, end: string | null) => ({
+  given: { from: FITTED, start, end, calendar_id: null },
+});
 
 const mock = () => createMockApi({ latencyMs: 0, scenario: "uoft-fall" });
 
@@ -37,6 +43,7 @@ describe("mock: the other courses of a session", () => {
       campus: null,
       courses: [],
       copy_refused: false,
+      copy_in_doubt: false,
     });
   });
 
@@ -59,7 +66,14 @@ describe("mock: the other courses of a session", () => {
     const report = await api.applyCourseDatesTo(FITTED, [UNLABELLED, SUMMER, "no-such-course"]);
     expect(report.applied).toEqual([UNLABELLED]);
     expect(report.replaced).toEqual([
-      { course_id: UNLABELLED, start: null, end: null, legacy: false, ...noEarlier },
+      {
+        course_id: UNLABELLED,
+        start: null,
+        end: null,
+        legacy: false,
+        ...noEarlier,
+        ...given("2026-09-08", "2026-12-04"),
+      },
     ]);
     expect(report.skipped).toEqual([
       { course_id: SUMMER, reason: "not_same_session" },
@@ -102,9 +116,7 @@ describe("mock: the other courses of a session", () => {
   it("knows unconfirmed dates by the confirmed list, a last day alone too, like the facade", async () => {
     const api = mock();
     // A 0.1 course with only a last day of classes: no anchor of its own says "legacy".
-    await api.restoreCourseDates([
-      { course_id: FITTED, start: null, end: "2026-12-04", legacy: true, ...noEarlier },
-    ]);
+    await keepLegacyDates(api, FITTED, { start: null, end: "2026-12-04" });
     const term = (await api.courseOverview(FITTED)).timeline.term;
     expect(term).toMatchObject({ student_end: "2026-12-04", student_dates_confirmed: false });
     expect(term.anchor_origin).not.toBe("legacy");
@@ -139,10 +151,11 @@ describe("mock: the other courses of a session", () => {
 
   it("restores from what it is given, like the facade", async () => {
     const api = mock();
-    await api.restoreCourseDates([
-      { course_id: UNLABELLED, start: "2026-09-01", end: null, legacy: true },
-      { course_id: "removed-since", start: null, end: null, legacy: false },
-    ]);
+    await api.setCourseTerm(FITTED, "2026-09-08", null);
+    const { replaced } = await api.applyCourseDatesTo(FITTED, [UNLABELLED]);
+    const there = replaced.map((r) => ({ ...r, start: "2026-09-01", legacy: true }));
+    const gone = replaced.map((r) => ({ ...r, course_id: "removed-since" }));
+    expect(await api.restoreCourseDates([...there, ...gone])).toEqual([UNLABELLED]);
     expect((await api.courseOverview(UNLABELLED)).timeline.term).toMatchObject({
       student_start: "2026-09-01",
       anchor_origin: "legacy",
@@ -152,13 +165,18 @@ describe("mock: the other courses of a session", () => {
 
   it("tells Undo of a last day kept alone from version 0.1, and puts it back unconfirmed", async () => {
     const api = mock();
-    await api.restoreCourseDates([
-      { course_id: UNLABELLED, start: null, end: "2026-12-11", legacy: true, ...noEarlier },
-    ]);
+    await keepLegacyDates(api, UNLABELLED, { start: null, end: "2026-12-11" });
     await api.setCourseTerm(FITTED, "2026-09-08", "2026-12-04");
     const report = await api.applyCourseDatesTo(FITTED, [UNLABELLED]);
     expect(report.replaced).toEqual([
-      { course_id: UNLABELLED, start: null, end: "2026-12-11", legacy: true, ...noEarlier },
+      {
+        course_id: UNLABELLED,
+        start: null,
+        end: "2026-12-11",
+        legacy: true,
+        ...noEarlier,
+        ...given("2026-09-08", "2026-12-04"),
+      },
     ]);
     await api.restoreCourseDates(report.replaced);
     expect((await api.courseOverview(UNLABELLED)).timeline.term).toMatchObject({
@@ -218,7 +236,7 @@ describe("mock: the other courses of a session", () => {
   });
 
   it("copies a calendar whole, whatever its shape, like the facade", async () => {
-    const reading = { kind: "reading_week", label: "Reading week" } as const;
+    const reading = { kind: "reading_week", label: null } as const;
     const days = { first_class: "2026-09-08", last_class: "2026-12-04", exams_end: "2026-12-22" };
     const calendars: CourseDatesInput[] = [
       { ...days, breaks: [] },
@@ -239,6 +257,18 @@ describe("mock: the other courses of a session", () => {
         },
         breaks: [],
       },
+      // The second one from a Week 0 of its own.
+      {
+        ...days,
+        exams_end: null,
+        second_segment: {
+          first_class: "2027-01-06",
+          last_class: "2027-04-02",
+          restart_numbering: true,
+          first_week_number: 0,
+        },
+        breaks: [],
+      },
       // No last day of classes.
       { first_class: "2026-09-08", breaks: [] },
     ];
@@ -254,7 +284,15 @@ describe("mock: the other courses of a session", () => {
       expect(to.breaks).toEqual(from.breaks);
       expect(to.exams_end).toBe(from.exams_end);
       expect(to.week_one_monday).toBe(from.week_one_monday);
-      expect(to).toMatchObject({ own_calendar: true, student_dates_confirmed: true });
+      expect(to).toMatchObject({
+        own_calendar: true,
+        copied_calendar: true,
+        student_dates_confirmed: true,
+      });
+      expect(from.copied_calendar).toBe(false);
+      expect(to.teaching[1]?.first_week_number).toBe(
+        calendar.second_segment?.first_week_number ?? from.teaching[1]?.first_week_number,
+      );
       await api.restoreCourseDates(report.replaced);
       expect((await api.courseOverview(LEGACY)).timeline.term).toMatchObject({
         own_calendar: false,
@@ -292,10 +330,13 @@ describe("mock: the other courses of a session", () => {
       await api.restoreCourseDates(second.replaced);
       expect((await api.courseOverview(UNLABELLED)).timeline).toEqual(copied);
     }
-    // An id that is no longer kept changes nothing.
-    await api.restoreCourseDates([
-      { course_id: UNLABELLED, start: null, end: null, legacy: false, calendar_id: 999 },
+    // An id that is no longer kept changes nothing, nor does a report that doesn't say what the
+    // copy gave.
+    const nothing = first.replaced.flatMap((r) => [
+      { ...r, calendar_id: 999 },
+      { ...r, given: null },
     ]);
+    expect(await api.restoreCourseDates(nothing)).toEqual([]);
     expect((await api.courseOverview(UNLABELLED)).timeline).toEqual(copied);
     // Saved there, it is the course's own; plain dates saved there end it.
     await api.setCourseTerm(UNLABELLED, "2026-09-21", null);
@@ -308,13 +349,23 @@ describe("mock: the other courses of a session", () => {
   });
 
   it("offers no course with a calendar in force for reading, saved or copied, like the facade", async () => {
-    const api = createMockApi({ latencyMs: 0, scenario: "proposals" });
+    // In the middle of the term: a course whose dates are over isn't offered either.
+    const now = () => new Date(2026, 9, 7, 12);
+    const api = createMockApi({ latencyMs: 0, scenario: "proposals", now });
     const offered = async () => (await api.syllabusReadingOffers()).map((o) => o.course_id);
     const [course] = await offered();
     if (!course) throw new Error("the scenario offers a course");
     await ownCalendar(api, course);
     expect(await offered()).not.toContain(course);
     await api.setCourseDates(course, null);
+    expect(await offered()).toContain(course);
+    // Copied from another course of its session, and undone.
+    const from = [FITTED, UNLABELLED].find((id) => id !== course) ?? FITTED;
+    await ownCalendar(api, from);
+    const report = await api.applyCourseDatesTo(from, [course]);
+    expect(report.applied).toEqual([course]);
+    expect(await offered()).not.toContain(course);
+    await api.restoreCourseDates(report.replaced);
     expect(await offered()).toContain(course);
   });
 
@@ -376,29 +427,114 @@ describe("mock: the other courses of a session", () => {
     expect(await week(0)).toBe(4);
   });
 
-  it("gives a name of a break along only from the student's own calendar, like the facade", async () => {
+  it("never gives a break's name along, whoever saved the calendar, like the facade", async () => {
     const api = createMockApi({ latencyMs: 0, scenario: "proposals" });
-    const names = async () =>
-      (await api.courseOverview(UNLABELLED)).timeline.term.breaks.map((b) => b.label);
+    const names = async (courseId: string) =>
+      (await api.courseOverview(courseId)).timeline.term.breaks.map((b) => b.label);
     // DEM205's calendar was read from its materials.
-    expect((await api.courseOverview(LEGACY)).timeline.term.breaks[0]?.label).toBe("Reading Week");
+    expect(await names(LEGACY)).toEqual(["Reading Week"]);
     await api.applyCourseDatesTo(LEGACY, [UNLABELLED]);
-    expect(await names()).toEqual([""]);
+    expect(await names(UNLABELLED)).toEqual([""]);
+    // Saved in the dates form, which gives the name back as it got it.
+    const { term } = (await api.courseOverview(LEGACY)).timeline;
     await api.setCourseDates(LEGACY, {
-      first_class: "2026-09-08",
-      last_class: "2026-12-04",
-      breaks: [
-        {
-          kind: "holiday",
-          label: "Demo Day",
-          start: "2026-10-12",
-          end: "2026-10-12",
-          numbered: false,
-        },
-      ],
+      first_class: term.teaching[0]?.first_class,
+      last_class: term.teaching[0]?.last_class,
+      breaks: term.breaks.map(({ kind, span, numbered, label }) => ({
+        kind,
+        ...span,
+        numbered,
+        label,
+      })),
     });
+    expect(await names(LEGACY)).toEqual(["Reading Week"]);
     await api.applyCourseDatesTo(LEGACY, [UNLABELLED]);
-    expect(await names()).toEqual(["Demo Day"]);
+    expect(await names(UNLABELLED)).toEqual([""]);
+  });
+
+  it("gives a doubt about the calendar along until it is saved there, like the facade", async () => {
+    const now = () => new Date(2026, 9, 7, 12);
+    const api = createMockApi({ latencyMs: 0, scenario: "proposals", now });
+    const there = async () => (await api.courseOverview(UNLABELLED)).timeline;
+    // DEM205's syllabus changed since its calendar was accepted.
+    expect((await api.sessionCourses(LEGACY)).copy_in_doubt).toBe(true);
+    expect((await api.courseOverview(LEGACY)).timeline.calendar).toBe("accepted_stale");
+    await api.applyCourseDatesTo(LEGACY, [UNLABELLED]);
+    expect((await there()).term).toMatchObject({
+      copied_calendar: true,
+      anchor_confidence: "medium",
+    });
+    expect((await there()).confidence).not.toBe("high");
+    // In doubt there too, so in a copy of the copy, until it is saved there.
+    expect((await api.sessionCourses(UNLABELLED)).copy_in_doubt).toBe(true);
+    await ownCalendar(api, UNLABELLED);
+    expect((await there()).term.anchor_confidence).toBe("high");
+    expect((await api.sessionCourses(UNLABELLED)).copy_in_doubt).toBe(false);
+    // And a calendar nobody doubts is copied as sure as it is.
+    await ownCalendar(api, LEGACY);
+    await api.setCourseDates(UNLABELLED, null);
+    await api.applyCourseDatesTo(LEGACY, [UNLABELLED]);
+    expect((await there()).term.anchor_confidence).toBe("high");
+  });
+
+  it("leaves alone in an Undo a course whose dates changed since, like the facade", async () => {
+    const copies = [
+      (api: ReturnType<typeof mock>) => api.setCourseTerm(FITTED, "2026-09-08", "2026-12-04"),
+      (api: ReturnType<typeof mock>) => ownCalendar(api, FITTED),
+    ];
+    const changes = [
+      (api: ReturnType<typeof mock>) => api.setCourseTerm(UNLABELLED, "2026-09-21", null),
+      // The same dates, now the student's own there.
+      (api: ReturnType<typeof mock>) => api.setCourseTerm(UNLABELLED, "2026-09-08", "2026-12-04"),
+      (api: ReturnType<typeof mock>) => api.setCourseTerm(UNLABELLED, null, null),
+      (api: ReturnType<typeof mock>) =>
+        api
+          .setCourseTerm(LEGACY, "2026-09-15", null)
+          .then(() => api.applyCourseDatesTo(LEGACY, [UNLABELLED])),
+    ];
+    for (const copy of copies) {
+      for (const change of changes) {
+        const api = mock();
+        await copy(api);
+        const { replaced } = await api.applyCourseDatesTo(FITTED, [UNLABELLED]);
+        await change(api);
+        const since = (await api.courseOverview(UNLABELLED)).timeline;
+        expect(await api.restoreCourseDates(replaced)).toEqual([]);
+        expect((await api.courseOverview(UNLABELLED)).timeline).toEqual(since);
+      }
+    }
+  });
+
+  it("puts back exactly a course that had only a last day of classes, like the facade", async () => {
+    const api = mock();
+    await api.setCourseTerm(UNLABELLED, null, "2026-12-11");
+    const { timeline: before, course } = await api.courseOverview(UNLABELLED);
+    for (const first_week_number of [1, 0]) {
+      await api.setCourseDates(FITTED, {
+        first_class: "2026-09-15",
+        first_week_number,
+        last_class: "2026-12-04",
+        breaks: [],
+      });
+      const { replaced } = await api.applyCourseDatesTo(FITTED, [UNLABELLED]);
+      expect((await api.courseOverview(UNLABELLED)).timeline).not.toEqual(before);
+      expect(await api.restoreCourseDates(replaced)).toEqual([UNLABELLED]);
+      const after = await api.courseOverview(UNLABELLED);
+      expect(after.timeline).toEqual(before);
+      expect(after.course).toEqual(course);
+    }
+    // And one with dates from version 0.1 to check, with all its timeline said of them.
+    const { timeline: legacy } = await api.courseOverview(LEGACY);
+    expect(legacy.term.student_dates_confirmed).toBe(false);
+    const report = await api.applyCourseDatesTo(FITTED, [LEGACY]);
+    expect(await api.restoreCourseDates(report.replaced)).toEqual([LEGACY]);
+    expect((await api.courseOverview(LEGACY)).timeline).toEqual(legacy);
+    // Saved over a copy, the last day alone keeps nothing of the copy either.
+    await api.applyCourseDatesTo(FITTED, [UNLABELLED]);
+    await api.setCourseTerm(UNLABELLED, null, "2026-12-11");
+    const { term } = (await api.courseOverview(UNLABELLED)).timeline;
+    expect(term.teaching).toEqual(before.term.teaching);
+    expect(term.week_one_monday).toEqual(before.term.week_one_monday);
   });
 
   it("leaves alone in an Undo a course with a calendar of its own since, like the facade", async () => {
@@ -490,14 +626,16 @@ describe("mock: the other courses of a session", () => {
     const before = (await api.courseOverview(LEGACY)).timeline.term;
     await api.setCourseTerm(FITTED, "2026-09-08", "2026-12-04");
     const report = await api.applyCourseDatesTo(FITTED, [UNLABELLED, LEGACY]);
+    const gave = given("2026-09-08", "2026-12-04");
     expect(report.replaced).toEqual([
-      { course_id: UNLABELLED, start: null, end: null, legacy: false, ...noEarlier },
+      { course_id: UNLABELLED, start: null, end: null, legacy: false, ...noEarlier, ...gave },
       {
         course_id: LEGACY,
         start: before.student_start,
         end: null,
         legacy: true,
         ...noEarlier,
+        ...gave,
       },
     ]);
     await api.restoreCourseDates(report.replaced);

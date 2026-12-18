@@ -1474,11 +1474,37 @@ export interface ReplacedDates {
   course_id: string;
   end?: string | null;
   /**
+   * What the copy gave the course. An undo touches it only while it still holds exactly
+   * that; `None` (never from `apply_course_dates_to`) is left alone.
+   */
+  given?: GivenDates | null;
+  /**
    * Those were dates from PageLamp 0.1 the student had never confirmed.
    */
   legacy: boolean;
   /**
    * The student's dates before (both `None`: it had none).
+   */
+  start?: string | null;
+}
+/**
+ * What `apply_course_dates_to` gave a course (`ReplacedDates::given`).
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "GivenDates".
+ */
+export interface GivenDates {
+  /**
+   * A whole calendar: the copy's id (then `start` and `end` are `None`).
+   */
+  calendar_id?: number | null;
+  end?: string | null;
+  /**
+   * The course they came from (its id).
+   */
+  from: string;
+  /**
+   * Plain dates: the first and last day of classes given.
    */
   start?: string | null;
 }
@@ -1960,7 +1986,8 @@ export interface CourseDatesInput {
   /**
    * The number of the first week of classes: 0 for a schedule that starts with "Week 0";
    * `None` is week 1. A calendar's own first week number (`TeachingSegment`) is sent back as
-   * it is, so saving its dates again numbers its weeks the same.
+   * it is, and so is its second part's (`SegmentInput::first_week_number`): saving its dates
+   * again then numbers its weeks the same.
    */
   first_week_number?: number | null;
   last_class?: string | null;
@@ -1992,6 +2019,12 @@ export interface BreakInput {
  */
 export interface SegmentInput {
   first_class: string;
+  /**
+   * The number of this segment's first week, whatever `restart_numbering` says: a second part
+   * can start at "Week 0", or at another number than the one after the first part's last
+   * week. `None`: `restart_numbering` decides.
+   */
+  first_week_number?: number | null;
   last_class?: string | null;
   /**
    * True: this segment's first week is week 1; false: numbering continues.
@@ -2373,6 +2406,12 @@ export interface TermResolution {
    */
   anchor_origin?: CalendarOrigin | null;
   breaks: CalendarBreak[];
+  /**
+   * That calendar was copied from another course of the session and not saved here since: it
+   * isn't the course's own, and any dates saved here (or copied here again) take its place.
+   * Its confidence is that of the calendar it was copied from, until then.
+   */
+  copied_calendar?: boolean;
   exams_end?: string | null;
   not_used: RejectedDates[];
   /**
@@ -3221,6 +3260,13 @@ export interface SessionCourses {
    */
   campus?: number | null;
   /**
+   * PageLamp doubts the course's calendar in force (the course's posted materials put its
+   * weeks elsewhere, or a date it was read from is gone from the syllabus), so it counts
+   * weeks at Medium. The doubt goes along with a copy, until the dates are saved in that
+   * course: say so before copying.
+   */
+  copy_in_doubt?: boolean;
+  /**
    * The course's calendar in force can't be copied, and `apply_course_dates_to` refuses it:
    * it has no first day of classes, so it counts no weeks. No calendar PageLamp makes is
    * like that (a reading without one is no proposal, the dates form asks for it); one
@@ -3639,6 +3685,12 @@ export interface TermResolution1 {
    */
   anchor_origin?: CalendarOrigin | null;
   breaks: CalendarBreak[];
+  /**
+   * That calendar was copied from another course of the session and not saved here since: it
+   * isn't the course's own, and any dates saved here (or copied here again) take its place.
+   * Its confidence is that of the calendar it was copied from, until then.
+   */
+  copied_calendar?: boolean;
   exams_end?: string | null;
   not_used: RejectedDates[];
   /**

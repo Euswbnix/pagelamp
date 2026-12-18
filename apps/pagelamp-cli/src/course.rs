@@ -584,6 +584,15 @@ fn phase_word(phase: CoursePhase) -> &'static str {
     }
 }
 
+/// Said before a copy of a calendar PageLamp doubts (`SessionCourses::copy_in_doubt`).
+fn copy_in_doubt(from: &str) -> String {
+    format!(
+        "PageLamp isn't sure about {from}'s calendar (its notes or its syllabus say something \
+         else): check it first. A copy is marked as an estimate too, until you save the dates in \
+         that course."
+    )
+}
+
 /// `pagelamp course copy-dates <from> [<to>…] [--same-session]`: the student's dates of one
 /// course (its whole calendar, when it has one) become the dates of other courses of its
 /// session. Without courses to copy to, it lists the session's courses.
@@ -660,6 +669,9 @@ pub fn copy_dates(
                      the breaks and the exam period."
                 );
             }
+            if session.copy_in_doubt {
+                println!("{}", copy_in_doubt(&from_name));
+            }
             println!("Name the courses to copy to, or use --same-session for all of them.");
         }
         return Ok(());
@@ -673,6 +685,14 @@ pub fn copy_dates(
     } else {
         to
     };
+    if session.copy_in_doubt {
+        // Never in the JSON, which is the report alone.
+        if json {
+            eprintln!("{}", copy_in_doubt(&from_name));
+        } else {
+            println!("{}", copy_in_doubt(&from_name));
+        }
+    }
     let report = app.apply_course_dates_to(&from_course.id, to)?;
     if json {
         return print_json(&report);

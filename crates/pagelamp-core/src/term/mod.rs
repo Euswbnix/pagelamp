@@ -335,6 +335,11 @@ pub struct TermResolution {
     /// changes nothing, except over a copied calendar, whose place they take. (Whether another
     /// copy leaves the calendar alone is `SessionCourse::own_calendar`, false for a copied one.)
     pub own_calendar: bool,
+    /// That calendar was copied from another course of the session and not saved here since: it
+    /// isn't the course's own, and any dates saved here (or copied here again) take its place.
+    /// Its confidence is that of the calendar it was copied from, until then.
+    #[serde(default)]
+    pub copied_calendar: bool,
 }
 
 impl Default for TermResolution {
@@ -354,6 +359,7 @@ impl Default for TermResolution {
             student_end: None,
             student_dates_confirmed: true,
             own_calendar: false,
+            copied_calendar: false,
         }
     }
 }

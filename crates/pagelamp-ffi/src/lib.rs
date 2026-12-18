@@ -365,7 +365,8 @@ impl PageLamp {
         blocking(move || app.apply_course_dates_to(&from, to)).await
     }
 
-    pub async fn restore_course_dates(&self, replaced: Vec<ReplacedDates>) -> Result<()> {
+    /// Returns the courses put back (ids): one whose dates changed since the copy keeps them.
+    pub async fn restore_course_dates(&self, replaced: Vec<ReplacedDates>) -> Result<Vec<String>> {
         let app = self.app.clone();
         blocking(move || app.restore_course_dates(replaced)).await
     }

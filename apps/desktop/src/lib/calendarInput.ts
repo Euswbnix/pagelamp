@@ -29,6 +29,8 @@ export function calendarToInput(calendar: CourseCalendar): CourseDatesInput {
           first_class: second.first_class,
           last_class: second.last_class ?? null,
           restart_numbering: second.first_week_number <= 1,
+          // Its own number, which needn't be 1 or the one after the first part's last week.
+          first_week_number: second.first_week_number,
         }
       : null,
   };
@@ -51,6 +53,7 @@ export function calendarAsTerm(calendar: CourseCalendar): TermResolution {
     student_end: null,
     student_dates_confirmed: true,
     own_calendar: false,
+    copied_calendar: false,
   };
 }
 

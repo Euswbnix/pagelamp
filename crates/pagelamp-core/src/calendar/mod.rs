@@ -76,10 +76,21 @@ pub struct CalendarInForce {
     /// Set when the dates came from an AI (origin `ai` or `ai_app`).
     pub ai_label: Option<AiLabel>,
     /// The proposal's V8 cross-checks disagreed (stored with it): the calendar counts weeks at
-    /// Medium, not High (design §7.5 V8).
+    /// Medium, not High (design §7.5 V8). Of a copy: the calendar it was copied from was in
+    /// doubt.
     pub disagrees_with_notes: bool,
     /// A quoted material changed and a quote is gone (§7.8): still in force, at Medium.
     pub stale: bool,
+    /// A copy of another course's calendar (`Store::copy_calendar`), not saved here since.
+    pub copied: bool,
+}
+
+impl CalendarInForce {
+    /// PageLamp doubts its dates (V8 disagreement, or a quote that is gone): it counts weeks at
+    /// Medium, and so does a copy of it until the student saves the dates in that course.
+    pub fn in_doubt(&self) -> bool {
+        self.disagrees_with_notes || self.stale
+    }
 }
 
 /// The course dates form, as core validates it (the facade's `CourseDatesInput`).
@@ -102,6 +113,9 @@ pub struct SecondSegment {
     pub last_class: Option<NaiveDate>,
     /// True: its first week is week 1; false: the numbering continues after the first half.
     pub restart_numbering: bool,
+    /// The number of its first week, whatever `restart_numbering` says: a schedule can restart
+    /// at "Week 0", or count on from another week than the first half's last one.
+    pub first_week_number: Option<u32>,
 }
 
 /// What is wrong with a dates draft (codes for UIs; `message()` for people).
@@ -129,7 +143,8 @@ pub enum DatesProblem {
     BreakTooLong,
     /// More than 4 breaks of 3 or more weekdays.
     TooManyBreaks,
-    /// The first week has a number past the longest course (36 weeks).
+    /// The first week has a number past the longest course (36 weeks), or the second half's
+    /// first week one more than 36 past that.
     FirstWeekTooHigh,
 }
 
@@ -157,7 +172,9 @@ impl DatesProblem {
                 "a break is longer than 3 weeks (5 weeks for a winter break)"
             }
             DatesProblem::TooManyBreaks => "more than 4 breaks of 3 or more weekdays",
-            DatesProblem::FirstWeekTooHigh => "the first week's number is higher than 36",
+            DatesProblem::FirstWeekTooHigh => {
+                "a first week's number is higher than a course can have"
+            }
         }
     }
 }
@@ -175,7 +192,7 @@ const MAX_BREAKS: usize = 4;
 /// The calendar a student's dates form describes (design §7.10), or every problem with it.
 /// The student's own dates are trusted within these sanity checks; labels are cleaned
 /// (control characters removed, 80 characters at most). A second half continues the week
-/// numbering after the first half unless it restarts at 1.
+/// numbering after the first half unless it restarts at 1 or names its first week's number.
 pub fn calendar_from_dates(draft: &DatesDraft) -> Result<CourseCalendar, Vec<DatesProblem>> {
     let mut problems = Vec::new();
     let first = TeachingSegment {
@@ -183,7 +200,15 @@ pub fn calendar_from_dates(draft: &DatesDraft) -> Result<CourseCalendar, Vec<Dat
         last_class: draft.last_class,
         first_week_number: draft.first_week_number,
     };
-    if draft.first_week_number > MAX_FIRST_WEEK {
+    let second_number = draft
+        .second_segment
+        .as_ref()
+        .and_then(|second| second.first_week_number);
+    // The second half's can be as high as a first half of the longest course leaves it, so a
+    // calendar whose numbering continues keeps its number when its dates are saved again.
+    if draft.first_week_number > MAX_FIRST_WEEK
+        || second_number.is_some_and(|n| n > draft.first_week_number + MAX_FIRST_WEEK)
+    {
         problems.push(DatesProblem::FirstWeekTooHigh);
     }
     if draft
@@ -209,7 +234,7 @@ pub fn calendar_from_dates(draft: &DatesDraft) -> Result<CourseCalendar, Vec<Dat
         segments.push(TeachingSegment {
             first_class: second.first_class,
             last_class: second.last_class,
-            first_week_number: 1,
+            first_week_number: second.first_week_number.unwrap_or(1),
         });
     }
     let course_last = segments.last().and_then(|s| s.last_class);
@@ -278,6 +303,7 @@ pub fn calendar_from_dates(draft: &DatesDraft) -> Result<CourseCalendar, Vec<Dat
     // A second half that continues the numbering starts after the first half's last week.
     if let Some(second) = &draft.second_segment
         && !second.restart_numbering
+        && second.first_week_number.is_none()
     {
         // Only breaks inside the first half count (the gap between the halves is the break
         // between them, not part of the first half's numbering).

@@ -1233,6 +1233,38 @@ fn one_course_s_dates_serve_and_copy_to_the_others_of_its_session() {
         "{listed}"
     );
 
+    // A calendar PageLamp isn't sure about: said in the listing and before a copy, which is an
+    // estimate too.
+    assert!(!listed.contains("isn't sure about"), "{listed}");
+    assert!(!copy.contains("isn't sure about"), "{copy}");
+    store
+        .conn()
+        .execute(
+            r#"UPDATE course_calendars SET checks_json = '{"disagrees_with_notes":true}'
+               WHERE course_id = ?1 AND state = 'accepted'"#,
+            [&from.id],
+        )
+        .unwrap();
+    let doubt = "PageLamp isn't sure about DEM240H7 F LEC0101 20289 — Demo course A's calendar";
+    let listed = ok(&pagelamp(
+        &home,
+        &["course", "copy-dates", "DEM240H7 F LEC0101 20289"],
+    ));
+    assert!(listed.contains(doubt), "{listed}");
+    let copy_again = [
+        "course",
+        "copy-dates",
+        "DEM240H7 F LEC0101 20289",
+        "DEM332H7 F LEC0102 20289",
+    ];
+    let copy = ok(&pagelamp(&home, &copy_again));
+    let (said, copied) = (copy.find(doubt), copy.find("now counts the weeks"));
+    assert!(said.is_some() && said < copied, "{copy}");
+    let json = pagelamp(&home, &[&copy_again[..], &["--json"]].concat());
+    assert!(String::from_utf8_lossy(&json.stderr).contains(doubt));
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(report["applied"].as_array().unwrap().len(), 1);
+
     // A calendar without a first day of classes (nothing in PageLamp makes one): the listing
     // says why it can't be copied instead of asking for courses, and a copy is refused.
     calendar.segments.clear();

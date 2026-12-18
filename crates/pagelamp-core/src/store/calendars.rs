@@ -29,6 +29,7 @@ use crate::calendar::text::{find_quote, rebuild_parts};
 use crate::calendar::validate::DropCount;
 use crate::calendar::{CalendarInForce, CourseCalendar};
 use crate::model::Timestamp;
+use crate::removal::dates_only;
 use crate::term::{CalendarOrigin, CoursePhase};
 
 /// Superseded rows kept per course (for undo).
@@ -99,7 +100,8 @@ pub struct CalendarChecks {
     pub dropped: Vec<DropCount>,
     pub low_quality: bool,
     pub passing: bool,
-    /// V8 found disagreement: once accepted, the calendar counts weeks at Medium.
+    /// V8 found disagreement: once accepted, the calendar counts weeks at Medium. Of a copy
+    /// (`Store::copy_calendar`): the calendar it was copied from was in doubt.
     pub disagrees_with_notes: bool,
     /// Show the one-time question (b) reminder with this proposal (D37 option 2).
     pub sharing_reminder: bool,
@@ -151,6 +153,13 @@ pub struct CalendarRow {
     pub provenance: Option<CalendarProvenance>,
     pub created_at: Timestamp,
     pub decided_at: Option<Timestamp>,
+}
+
+impl CalendarRow {
+    /// Copied from another course of the session (`Store::copy_calendar`).
+    pub fn is_copy(&self) -> bool {
+        self.fingerprint == COPIED_FINGERPRINT
+    }
 }
 
 const CALENDAR_COLUMNS: &str = "id, course_id, origin, state, calendar_json, evidence_json, \
@@ -242,20 +251,24 @@ fn mirrored_span(
 
 /// What another course of the session gets of a calendar: the dates both share (the segments
 /// with their week numbers, the breaks, the exam period). Not the schedule table's rows and the
-/// day of the final exam, which are the course's own, nor a break label a reader took from its
-/// materials (§7.11); labels in the student's own calendar are the student's words.
+/// day of the final exam, which are the course's own, nor any break label: whoever saved the
+/// calendar last, a label can be words of that course's materials (§7.11), which would outlive
+/// them here. The kind names the break.
 fn copied_dates(source: &CalendarInForce) -> CourseCalendar {
-    let mut calendar = CourseCalendar {
+    CourseCalendar {
         final_exam_on: None,
         weeks: Vec::new(),
-        ..source.calendar.clone()
-    };
-    if source.origin != CalendarOrigin::User {
-        for item in &mut calendar.breaks {
-            item.label.clear();
-        }
+        ..dates_only(source.calendar.clone())
     }
-    calendar
+}
+
+/// What `Store::copy_calendar` wrote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CalendarCopy {
+    /// The copied calendar, now in force.
+    pub id: i64,
+    /// The calendar it put out of force, if any.
+    pub replaced: Option<i64>,
 }
 
 /// Whether an accepted calendar's quotes are still in its materials (§7.8; computed when read,
@@ -548,21 +561,22 @@ impl Store {
     }
 
     /// Put a copy of `source`, the calendar in force of another course of the session, in force
-    /// for `course_id`: `copied_dates` as the student's own calendar, without quotes, checks or
-    /// a model's label. The calendar in force becomes superseded; returns its id, for
-    /// `undo_calendar_copy`.
+    /// for `course_id`: `copied_dates` as the student's own calendar, without quotes or a
+    /// model's label. A doubt about `source` (`CalendarInForce::in_doubt`) goes along: the copy
+    /// counts weeks at Medium too, until the student saves the dates there. The calendar in
+    /// force becomes superseded.
     pub fn copy_calendar(
         &self,
         course_id: &str,
         source: &CalendarInForce,
         now: Timestamp,
-    ) -> Result<Option<i64>> {
+    ) -> Result<CalendarCopy> {
         self.atomic(|| {
             let replaced = self.accepted_calendar(course_id)?.map(|row| row.id);
             self.supersede_calendar(course_id, now)?;
             let calendar = copied_dates(source);
             self.mirror_calendar(course_id, Some(&calendar))?;
-            self.insert_calendar_row(
+            let id = self.insert_calendar_row(
                 &NewCalendarRow {
                     course_id: course_id.to_string(),
                     origin: CalendarOrigin::User,
@@ -570,6 +584,7 @@ impl Store {
                     dates: Vec::new(),
                     checks: CalendarChecks {
                         passing: true,
+                        disagrees_with_notes: source.in_doubt(),
                         ..CalendarChecks::default()
                     },
                     manifest: Vec::new(),
@@ -581,7 +596,19 @@ impl Store {
                 Some(now),
             )?;
             self.prune_superseded(course_id)?;
-            Ok(replaced)
+            Ok(CalendarCopy { id, replaced })
+        })
+    }
+
+    /// Whether PageLamp doubts the course's calendar in force (`CalendarInForce::in_doubt`), for
+    /// the record a removal keeps: one that can't be read whole is in doubt.
+    pub(super) fn calendar_in_doubt(&self, course_id: &str) -> Result<bool> {
+        Ok(match self.accepted_calendar(course_id) {
+            Ok(Some(row)) => {
+                row.checks.disagrees_with_notes || self.calendar_staleness(&row)?.stale
+            }
+            Ok(None) => false,
+            Err(_) => true,
         })
     }
 
@@ -609,29 +636,37 @@ impl Store {
         })
     }
 
-    /// Undo a copy of dates: a copied calendar in force goes, and calendar `replaced`, which the
-    /// copy put out of force, is in force again as it was. `user_term_*` are the caller's.
-    /// `false`, with nothing changed, when that can't be done: the course has had a calendar of
-    /// its own since, or `replaced` is no longer kept.
-    pub fn undo_calendar_copy(&self, course_id: &str, replaced: Option<i64>) -> Result<bool> {
+    /// Undo a copy of dates: `copy`, the copied calendar (`None`: plain dates were copied), goes,
+    /// and calendar `replaced`, which the copy put out of force, is in force again as it was.
+    /// `user_term_*` are the caller's, and so is whether plain dates copied are still there.
+    /// `false`, with nothing changed, when that can't be done: another calendar is in force by
+    /// now (the course's own, or a later copy), `copy` isn't any more, or `replaced` is no
+    /// longer kept.
+    pub fn undo_calendar_copy(
+        &self,
+        course_id: &str,
+        copy: Option<i64>,
+        replaced: Option<i64>,
+    ) -> Result<bool> {
         self.atomic(|| {
             let in_force = self.accepted_calendar(course_id)?;
-            let copy = match &in_force {
-                Some(row) if row.fingerprint == COPIED_FINGERPRINT => Some(row.id),
+            let held = match (&in_force, copy) {
+                (Some(row), Some(id)) => row.id == id && row.is_copy(),
+                (None, Some(_)) => false,
                 // Copied dates leave the v4 data step's row in force, and replace it only with
                 // a calendar.
-                Some(row) if row.fingerprint != MIGRATED_FINGERPRINT || replaced.is_some() => {
-                    return Ok(false);
-                }
-                _ => None,
+                (Some(row), None) => row.fingerprint == MIGRATED_FINGERPRINT && replaced.is_none(),
+                (None, None) => true,
             };
+            if !held {
+                return Ok(false);
+            }
             if let Some(id) = replaced {
                 // A copy replaces an earlier copy or the v4 data step's row, nothing else.
                 let kept = self.calendar_row(id)?.is_some_and(|row| {
                     row.course_id == course_id
                         && row.state == CalendarState::Superseded
-                        && [COPIED_FINGERPRINT, MIGRATED_FINGERPRINT]
-                            .contains(&row.fingerprint.as_str())
+                        && (row.is_copy() || row.fingerprint == MIGRATED_FINGERPRINT)
                 });
                 if !kept {
                     return Ok(false);
@@ -1060,21 +1095,21 @@ mod tests {
             ai_label: None,
             disagrees_with_notes: true,
             stale: true,
+            copied: false,
         }
     }
 
     /// A copy holds the dates two courses share, as the student's own: never the final exam or
-    /// the weekly topics, and no words a reader took from the other course's materials.
+    /// the weekly topics, and no label, whoever saved the other course's calendar last (the
+    /// dates form keeps the words a reader took from its materials).
     #[test]
     fn a_copied_calendar_holds_the_shared_dates_only() {
         let store = demo_store();
         let source = read_calendar(CalendarOrigin::Ai);
-        assert_eq!(
-            store
-                .copy_calendar(COURSE, &source, at("2026-09-21"))
-                .unwrap(),
-            None
-        );
+        let copy = store
+            .copy_calendar(COURSE, &source, at("2026-09-21"))
+            .unwrap();
+        assert_eq!(copy.replaced, None);
         let row = store.accepted_calendar(COURSE).unwrap().unwrap();
         assert_eq!(row.origin, CalendarOrigin::User);
         assert_eq!(row.calendar.segments, source.calendar.segments);
@@ -1084,72 +1119,98 @@ mod tests {
         assert_eq!(row.calendar.final_exam_on, None);
         assert!(row.calendar.weeks.is_empty());
         assert!(row.dates.is_empty() && row.manifest.is_empty() && row.provenance.is_none());
-        // What the other course's checks found is about its materials, not this course's.
-        assert!(!row.checks.disagrees_with_notes);
         assert_eq!(
             user_term(&store),
             (Some(date("2026-09-08")), Some(date("2026-12-21"))),
             "the span, as every calendar mirrors it"
         );
         assert_eq!(store.copied_calendar(COURSE).unwrap(), Some(row.id));
+        assert_eq!(copy.id, row.id);
 
-        // Labels in the student's own calendar are the student's words.
+        // The dates form gives a label back as it got it, so the student's own calendar can
+        // hold the materials' words too.
         let own = read_calendar(CalendarOrigin::User);
-        assert_eq!(
-            store.copy_calendar(COURSE, &own, at("2026-09-22")).unwrap(),
-            Some(row.id)
-        );
+        let copy = store.copy_calendar(COURSE, &own, at("2026-09-22")).unwrap();
+        assert_eq!(copy.replaced, Some(row.id));
         let again = store.accepted_calendar(COURSE).unwrap().unwrap();
-        assert_eq!(again.calendar.breaks[0].label, "Demo break, no lab");
+        assert_eq!(again.calendar.breaks[0].label, "");
     }
 
-    /// Undoing a copy brings back only the calendar it replaced, as it was; with a calendar of
-    /// the course's own since, or the earlier one gone, nothing changes.
+    /// A doubt about the copied calendar goes along: disputed or stale at its own course, the
+    /// copy counts weeks at Medium too, and so does a copy of that copy.
+    #[test]
+    fn a_copy_of_a_calendar_in_doubt_is_in_doubt() {
+        let store = demo_store();
+        for (disputed, stale) in [(false, false), (true, false), (false, true)] {
+            let source = CalendarInForce {
+                disagrees_with_notes: disputed,
+                stale,
+                ..read_calendar(CalendarOrigin::Scan)
+            };
+            store
+                .copy_calendar(COURSE, &source, at("2026-09-21"))
+                .unwrap();
+            let copy = crate::views::calendar_of(&store, COURSE).unwrap().unwrap();
+            assert!(copy.copied);
+            assert_eq!(copy.in_doubt(), disputed || stale);
+            store
+                .copy_calendar(COURSE, &copy, at("2026-09-22"))
+                .unwrap();
+            let again = crate::views::calendar_of(&store, COURSE).unwrap().unwrap();
+            assert_eq!(again.in_doubt(), disputed || stale);
+        }
+        // Saved in the course itself, it is the student's word.
+        let calendar = read_calendar(CalendarOrigin::User).calendar;
+        store
+            .set_student_calendar(COURSE, Some(&calendar), at("2026-09-23"))
+            .unwrap();
+        let saved = crate::views::calendar_of(&store, COURSE).unwrap().unwrap();
+        assert!(!saved.in_doubt() && !saved.copied);
+    }
+
+    /// Undoing a copy brings back only the calendar it replaced, as it was; with another
+    /// calendar since (the course's own, or a later copy), or the earlier one gone, nothing
+    /// changes.
     #[test]
     fn undoing_a_copy_puts_back_the_calendar_it_replaced() {
         let store = demo_store();
         let source = read_calendar(CalendarOrigin::User);
-        store
-            .copy_calendar(COURSE, &source, at("2026-09-21"))
-            .unwrap();
-        let first = store.accepted_calendar(COURSE).unwrap().unwrap();
-        let replaced = store
-            .copy_calendar(COURSE, &source, at("2026-09-22"))
-            .unwrap();
-        assert_eq!(replaced, Some(first.id));
-        let second = store.copied_calendar(COURSE).unwrap().unwrap();
-        assert!(store.undo_calendar_copy(COURSE, replaced).unwrap());
-        assert_eq!(store.accepted_calendar(COURSE).unwrap(), Some(first));
-        assert!(store.calendar_row(second).unwrap().is_none());
-        assert!(store.undo_calendar_copy(COURSE, None).unwrap());
-        assert!(store.accepted_calendar(COURSE).unwrap().is_none());
+        let copy = |day: &str| store.copy_calendar(COURSE, &source, at(day)).unwrap();
+        let undo = |id: Option<i64>, replaced: Option<i64>| {
+            store.undo_calendar_copy(COURSE, id, replaced).unwrap()
+        };
+        let in_force = || store.accepted_calendar(COURSE).unwrap();
+        let first = copy("2026-09-21");
+        let first_row = in_force().unwrap();
+        let second = copy("2026-09-22");
+        assert_eq!(second.replaced, Some(first.id));
+        // The first copy isn't what the course holds any more.
+        let now = in_force();
+        assert!(!undo(Some(first.id), None));
+        assert!(!undo(None, None));
+        assert_eq!(in_force(), now);
+        assert!(undo(Some(second.id), second.replaced));
+        assert_eq!(in_force(), Some(first_row));
+        assert!(store.calendar_row(second.id).unwrap().is_none());
+        assert!(undo(Some(first.id), first.replaced));
+        assert!(in_force().is_none());
 
-        // An id that names no calendar a copy replaced.
-        assert!(!store.undo_calendar_copy(COURSE, Some(second)).unwrap());
+        // Gone already, and an id that names no calendar a copy replaced.
+        assert!(!undo(Some(first.id), None));
+        assert!(!undo(None, Some(second.id)));
         // A calendar of the course's own since stays, whatever the copy had replaced.
-        let copied = store
-            .copy_calendar(COURSE, &source, at("2026-09-23"))
-            .and_then(|_| store.copied_calendar(COURSE))
-            .unwrap();
+        let copied = copy("2026-09-23");
         let own = store
             .set_student_calendar(COURSE, Some(&source.calendar), at("2026-09-24"))
             .unwrap();
-        for replaced in [None, copied] {
-            assert!(!store.undo_calendar_copy(COURSE, replaced).unwrap());
-            assert_eq!(store.accepted_calendar(COURSE).unwrap(), own);
+        for (id, replaced) in [
+            (None, None),
+            (Some(copied.id), None),
+            (Some(copied.id), Some(copied.id)),
+        ] {
+            assert!(!undo(id, replaced));
+            assert_eq!(in_force(), own);
         }
-        // Nor does ending a copy touch it.
-        assert_eq!(
-            store.end_copied_calendar(COURSE, at("2026-09-25")).unwrap(),
-            None
-        );
-        assert_eq!(store.accepted_calendar(COURSE).unwrap(), own);
-        // A calendar the student had before is not one a copy replaced.
-        let own_id = own.unwrap().id;
-        store
-            .set_student_calendar(COURSE, None, at("2026-09-26"))
-            .unwrap();
-        assert!(!store.undo_calendar_copy(COURSE, Some(own_id)).unwrap());
     }
 
     #[test]

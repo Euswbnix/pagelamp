@@ -38,6 +38,12 @@ pub struct SessionCourses {
     /// written by something else can be. Any other calendar is copied whole.
     #[serde(default)]
     pub copy_refused: bool,
+    /// PageLamp doubts the course's calendar in force (the course's posted materials put its
+    /// weeks elsewhere, or a date it was read from is gone from the syllabus), so it counts
+    /// weeks at Medium. The doubt goes along with a copy, until the dates are saved in that
+    /// course: say so before copying.
+    #[serde(default)]
+    pub copy_in_doubt: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -105,6 +111,22 @@ pub struct ReplacedDates {
     /// student's 0.1 dates), which comes back into force.
     #[serde(default)]
     pub calendar_id: Option<i64>,
+    /// What the copy gave the course. An undo touches it only while it still holds exactly
+    /// that; `None` (never from `apply_course_dates_to`) is left alone.
+    #[serde(default)]
+    pub given: Option<GivenDates>,
+}
+
+/// What `apply_course_dates_to` gave a course (`ReplacedDates::given`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GivenDates {
+    /// The course they came from (its id).
+    pub from: String,
+    /// Plain dates: the first and last day of classes given.
+    pub start: Option<NaiveDate>,
+    pub end: Option<NaiveDate>,
+    /// A whole calendar: the copy's id (then `start` and `end` are `None`).
+    pub calendar_id: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -147,20 +169,23 @@ impl App {
                 anchor: other.term.anchor,
             });
         }
-        let copy_refused =
-            views::calendar_of(&store, &course.id)?.is_some_and(|in_force| !can_copy(&in_force));
+        let in_force = views::calendar_of(&store, &course.id)?;
+        let copy_refused = in_force.as_ref().is_some_and(|c| !can_copy(c));
+        let copy_in_doubt = !copy_refused && in_force.is_some_and(|c| c.in_doubt());
         Ok(SessionCourses {
             session: view.session,
             campus: view.campus,
             courses,
             copy_refused,
+            copy_in_doubt,
         })
     }
 
     /// Copy the student's dates of `from` to each course of `to` (codes, names or ids) of the
     /// same session, as that course's own confirmed dates, replacing any it had. With a calendar
     /// in force, `from` gives that calendar: its parts with their week numbers, its breaks and
-    /// its exam period, without quotes or a model's label (`Store::copy_calendar`). With plain
+    /// its exam period, without quotes, labels or a model's name (`Store::copy_calendar`), and
+    /// at Medium when PageLamp doubts it (`SessionCourses::copy_in_doubt`). With plain
     /// dates it gives its first and last day of classes; only confirmed ones are copied (0.1
     /// dates the student never confirmed are refused: saving them first confirms them). A course
     /// with a calendar of its own is skipped; a copied calendar isn't one, and is replaced. A
@@ -229,11 +254,22 @@ impl App {
                 }
                 let before = store.course_term_data(&target.id)?.unwrap_or_default();
                 let had_dates = before.user_term_start.is_some() || before.user_term_end.is_some();
+                let mut given = GivenDates {
+                    from: from.id.clone(),
+                    start: None,
+                    end: None,
+                    calendar_id: None,
+                };
                 let calendar_id = match &source_calendar {
-                    Some(in_force) => store.copy_calendar(&target.id, in_force, now)?,
+                    Some(in_force) => {
+                        let copy = store.copy_calendar(&target.id, in_force, now)?;
+                        given.calendar_id = Some(copy.id);
+                        copy.replaced
+                    }
                     None => {
                         let ended = store.end_copied_calendar(&target.id, now)?;
                         store.set_course_term(&target.id, start, end)?;
+                        (given.start, given.end) = (start, end);
                         ended
                     }
                 };
@@ -246,6 +282,7 @@ impl App {
                     legacy: had_dates && !confirmed.contains(&target.id),
                     copied_from: earlier,
                     calendar_id,
+                    given: Some(given),
                 });
                 report.applied.push(target.id);
             }
@@ -258,17 +295,27 @@ impl App {
 
     /// Undo `apply_course_dates_to`: each course gets back the dates it had (the calendar the
     /// copy put out of force included), confirmed or not as before, and where they had been
-    /// copied from, if anywhere. A course removed since (gone, or waiting to be purged) is left
-    /// alone, and so is one with a calendar of its own since (as applying leaves it alone), or
-    /// whose earlier calendar is no longer kept. One transaction.
-    pub fn restore_course_dates(&self, replaced: Vec<ReplacedDates>) -> Result<()> {
+    /// copied from, if anywhere. Only a course that still holds that copy (`ReplacedDates::given`)
+    /// is touched: one whose dates were saved, cleared, accepted or copied again since keeps
+    /// them, and so does one that was removed since (gone, or waiting to be purged) or whose
+    /// earlier calendar is no longer kept. Returns the courses put back (ids). One transaction.
+    pub fn restore_course_dates(&self, replaced: Vec<ReplacedDates>) -> Result<Vec<String>> {
         let store = self.write_store()?;
         Ok(store.in_transaction(|store| {
             let mut copied = copied_courses(store)?;
+            let mut restored = Vec::new();
             for dates in &replaced {
+                let Some(given) = &dates.given else {
+                    continue;
+                };
                 if store.get_course(&dates.course_id)?.is_none()
                     || store.tombstone(&dates.course_id)?.is_some()
-                    || !store.undo_calendar_copy(&dates.course_id, dates.calendar_id)?
+                    || !holds_copied_dates(store, &copied, &dates.course_id, given)?
+                    || !store.undo_calendar_copy(
+                        &dates.course_id,
+                        given.calendar_id,
+                        dates.calendar_id,
+                    )?
                 {
                     continue;
                 }
@@ -282,11 +329,31 @@ impl App {
                     }
                     _ => copied.remove(&dates.course_id),
                 };
+                restored.push(dates.course_id.clone());
             }
-            store.set_setting(COPIED_DATES_KEY, &copied)?;
-            Ok(())
+            if !restored.is_empty() {
+                store.set_setting(COPIED_DATES_KEY, &copied)?;
+            }
+            Ok(restored)
         })?)
     }
+}
+
+/// Whether the course's plain dates are still those `given` ones: its "copied from" line, which
+/// any save or clear there ends, names the same course, and the dates are the same. A copied
+/// calendar is known by its id (`Store::undo_calendar_copy`).
+fn holds_copied_dates(
+    store: &Store,
+    copied: &BTreeMap<String, String>,
+    course_id: &str,
+    given: &GivenDates,
+) -> pagelamp_core::Result<bool> {
+    if given.calendar_id.is_some() {
+        return Ok(true);
+    }
+    let dates = store.course_term_data(course_id)?.unwrap_or_default();
+    Ok(copied.get(course_id) == Some(&given.from)
+        && (dates.user_term_start, dates.user_term_end) == (given.start, given.end))
 }
 
 fn confirmed_courses(store: &Store) -> pagelamp_core::Result<BTreeSet<String>> {

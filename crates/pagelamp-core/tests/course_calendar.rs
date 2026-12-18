@@ -1204,6 +1204,7 @@ fn user_calendar(draft: &DatesDraft) -> CalendarInForce {
         ai_label: None,
         disagrees_with_notes: false,
         stale: false,
+        copied: false,
     }
 }
 
@@ -1386,6 +1387,7 @@ fn full_year_course() {
             first_class: date("2027-01-11"),
             last_class: Some(date("2027-04-09")),
             restart_numbering: restart,
+            first_week_number: None,
         }),
     };
     let mut case = Case::new(
@@ -1426,6 +1428,7 @@ fn the_dates_form_numbers_weeks_from_its_first_week() {
             first_class: date("2027-01-11"),
             last_class: Some(date("2027-04-09")),
             restart_numbering: false,
+            first_week_number: None,
         }),
     };
     let numbers = |first_week_number| -> Vec<u32> {
@@ -1439,6 +1442,25 @@ fn the_dates_form_numbers_weeks_from_its_first_week() {
     assert_eq!(numbers(1), [1, 15]);
     assert_eq!(numbers(0), [0, 14]);
     assert_eq!(numbers(36), [36, 50]);
+
+    // A second half's own number counts, whichever way the numbering goes: a schedule that
+    // restarts at "Week 0", or whose January says another week than the next one.
+    let second = |first, number, restart| {
+        let mut draft = draft(first);
+        let second = draft.second_segment.as_mut().unwrap();
+        second.restart_numbering = restart;
+        second.first_week_number = Some(number);
+        calendar_from_dates(&draft).map(|c| c.segments[1].first_week_number)
+    };
+    for restart in [true, false] {
+        for number in [0, 1, 13, 15] {
+            assert_eq!(second(1, number, restart), Ok(number));
+        }
+        // The number a first half leaves is always taken back, and one no course can have isn't.
+        assert_eq!(second(36, 50, restart), Ok(50));
+        let refused = second(1, 38, restart).unwrap_err();
+        assert_eq!(refused, [DatesProblem::FirstWeekTooHigh]);
+    }
     let mut wrong = draft(37);
     wrong.last_class = Some(date("2026-09-01"));
     let problems = calendar_from_dates(&wrong).unwrap_err();
@@ -1492,6 +1514,7 @@ fn dates_form_problems_are_reported_together() {
             first_class: date("2026-09-01"),
             last_class: Some(date("2026-08-01")),
             restart_numbering: true,
+            first_week_number: None,
         }),
     };
     let problems = calendar_from_dates(&overlapping).unwrap_err();

@@ -16,7 +16,8 @@ pub struct CourseDatesInput {
     pub first_class: Option<NaiveDate>,
     /// The number of the first week of classes: 0 for a schedule that starts with "Week 0";
     /// `None` is week 1. A calendar's own first week number (`TeachingSegment`) is sent back as
-    /// it is, so saving its dates again numbers its weeks the same.
+    /// it is, and so is its second part's (`SegmentInput::first_week_number`): saving its dates
+    /// again then numbers its weeks the same.
     #[serde(default)]
     pub first_week_number: Option<u32>,
     pub last_class: Option<NaiveDate>,
@@ -43,6 +44,11 @@ pub struct SegmentInput {
     pub last_class: Option<NaiveDate>,
     /// True: this segment's first week is week 1; false: numbering continues.
     pub restart_numbering: bool,
+    /// The number of this segment's first week, whatever `restart_numbering` says: a second part
+    /// can start at "Week 0", or at another number than the one after the first part's last
+    /// week. `None`: `restart_numbering` decides.
+    #[serde(default)]
+    pub first_week_number: Option<u32>,
 }
 
 impl CourseDatesInput {
@@ -87,6 +93,7 @@ impl CourseDatesInput {
                 first_class: s.first_class,
                 last_class: s.last_class,
                 restart_numbering: s.restart_numbering,
+                first_week_number: s.first_week_number,
             }),
         };
         calendar_from_dates(&draft).map_err(|problems| {

@@ -34,6 +34,7 @@ import {
   type Deadline,
   type MaterialView,
   type NotReadable,
+  type ReplacedDates,
   type SourceKind,
   type SourceRecord,
   type SourceSyncResult,
@@ -98,6 +99,15 @@ interface CourseDatesRecord {
   timeline: MockCourse["timeline"];
   lifecycle: MockCourse["lifecycle"];
   term: Pick<MockCourse["course"], "term_start" | "term_end" | "term_source">;
+}
+
+/** Names one copy by what its report says of it (`replacedRecords`). */
+function copyKey(r: ReplacedDates): string {
+  const { given } = r;
+  return JSON.stringify([
+    [r.course_id, r.start, r.end, r.legacy, r.copied_from, r.calendar_id],
+    [given?.from, given?.start, given?.end, given?.calendar_id],
+  ]);
 }
 
 /** The facade's refusal of a copy from a calendar that counts no weeks (session.rs). */
@@ -461,7 +471,11 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     // facade says it.
     const timeline = {
       ...c.timeline,
-      term: { ...c.timeline.term, own_calendar: hasCalendar(c) },
+      term: {
+        ...c.timeline.term,
+        own_calendar: hasCalendar(c),
+        copied_calendar: copiedCalendars.has(c.course.id),
+      },
     };
     if (inWeekViews(c)) return timeline;
     return {
@@ -487,8 +501,8 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
    * another copy, or plain dates, take its place.
    */
   const copiedCalendars = new Map<string, number>();
-  /** The copied calendars a later copy put out of force, by id: what its Undo puts back. */
-  const replacedCalendars = new Map<number, CourseDatesRecord>();
+  /** What each copy replaced, as it was (`copyKey` of its report): what its Undo puts back. */
+  const replacedRecords = new Map<string, CourseDatesRecord>();
   let nextCalendarId = 1;
 
   // Calendar proposals, candidates and syllabus reading (proposals.ts).
@@ -878,19 +892,51 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
 
   /**
    * What a copy gives the other courses of the calendar in force, like the facade: its parts
-   * with their week numbers, its breaks and its exams. A break's name goes along only from the
-   * student's own calendar: one read from materials is that course's material text.
+   * with their week numbers, its breaks and its exams. Never a break's name: it can be that
+   * course's material text, whoever saved the calendar last.
    */
   function copiedDates(c: MockCourse): CourseDatesInput {
-    const { teaching, breaks, exams_end, anchor_origin } = c.timeline.term;
-    const named = anchor_origin === "user";
+    const { teaching, breaks, exams_end } = c.timeline.term;
     return calendarToInput({
       segments: teaching,
-      breaks: breaks.map((b) => (named ? b : { ...b, label: "" })),
+      breaks: breaks.map((b) => ({ ...b, label: "" })),
       exam_period: exams_end ? { start: exams_end, end: exams_end } : null,
       final_exam_on: null,
       weeks: [],
     });
+  }
+
+  /**
+   * PageLamp doubts the calendar in force (its materials disagree, or changed since), so it
+   * counts weeks at Medium, and a copy of it does too: like the facade.
+   */
+  function inDoubt(c: MockCourse): boolean {
+    return hasCalendar(c) && c.timeline.term.anchor_confidence !== "high";
+  }
+
+  /** The calendar just copied here counts weeks at Medium, until it is saved here. */
+  function markInDoubt(c: MockCourse) {
+    const { timeline } = c;
+    c.timeline = {
+      ...timeline,
+      term: { ...timeline.term, anchor_confidence: "medium" },
+      confidence: timeline.confidence === "high" ? "medium" : timeline.confidence,
+      phase_confidence: timeline.phase_confidence === "high" ? "medium" : timeline.phase_confidence,
+    };
+  }
+
+  /** Whether the course still holds what a copy gave it: an Undo touches it only then. */
+  function holdsCopy(c: MockCourse, given: ReplacedDates["given"]): boolean {
+    const id = c.course.id;
+    if (!given) return false;
+    if (given.calendar_id != null) return copiedCalendars.get(id) === given.calendar_id;
+    const own = ownDates(c);
+    return (
+      !hasCalendar(c) &&
+      copiedFrom.get(id) === given.from &&
+      own.start === (given.start ?? null) &&
+      own.end === (given.end ?? null)
+    );
   }
 
   /** A course's dates as they are, to put back exactly. */
@@ -924,6 +970,8 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       clearStudentDates(c);
       return;
     }
+    // From what the source reported: nothing of the dates (or the copied calendar) these replace.
+    clearStudentDates(c);
     // COALESCE(user, synced), per field; the student's end is the last day of classes.
     c.course.term_start = start ?? c.synced.termStart;
     c.course.term_end = end ?? c.synced.termEnd;
@@ -1290,7 +1338,8 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       const key = sessionKey(c.course.code ?? null);
       // Like the facade: a calendar without a first day of classes counts no weeks to copy.
       const copy_refused = hasCalendar(c) && c.timeline.term.teaching.length === 0;
-      if (!key) return { session: null, campus: null, courses: [], copy_refused };
+      const copy_in_doubt = !copy_refused && inDoubt(c);
+      if (!key) return { session: null, campus: null, courses: [], copy_refused, copy_in_doubt };
       const courses = db.courses
         .filter((o) => o !== c && sessionKey(o.course.code ?? null)?.id === key.id)
         .map((o) => {
@@ -1308,7 +1357,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
             anchor: o.timeline.term.anchor,
           };
         });
-      return { session: key.session, campus: key.campus, courses, copy_refused };
+      return { session: key.session, campus: key.campus, courses, copy_refused, copy_in_doubt };
     },
 
     applyCourseDatesTo: async (from, to) => {
@@ -1318,6 +1367,8 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       // With a calendar in force, that calendar, whole; else the student's two dates.
       const calendar = hasCalendar(source) ? copiedDates(source) : null;
       if (calendar && !calendar.first_class) throw new ApiError("invalid", COPY_REFUSED);
+      // A doubt about that calendar goes along.
+      const doubtful = inDoubt(source);
       const dates = ownDates(source);
       // Dates from version 0.1 the student never confirmed aren't given on (like the facade);
       // a calendar accepted or saved is the student's own.
@@ -1345,22 +1396,30 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
         }
         // They become that course's own dates, as if the student had typed them there. What it
         // had is kept for Undo, exactly (dates from version 0.1 stay unconfirmed, an earlier
-        // copy's calendar comes back by its id).
+        // copy's calendar comes back by its id), and so is what it got: an Undo is for that.
         const before = ownDates(target);
-        const earlier = copiedCalendars.get(courseId);
-        if (earlier !== undefined) replacedCalendars.set(earlier, datesRecord(target));
-        copiedCalendars.delete(courseId);
-        report.replaced.push({
+        const calendarId = calendar ? nextCalendarId++ : null;
+        const entry: ReplacedDates = {
           course_id: courseId,
           start: before.start,
           end: before.end,
           legacy: !target.timeline.term.student_dates_confirmed,
           copied_from: copiedFrom.get(courseId) ?? null,
-          calendar_id: earlier ?? null,
-        });
-        if (calendar) {
+          calendar_id: copiedCalendars.get(courseId) ?? null,
+          given: {
+            from: source.course.id,
+            start: calendar ? null : dates.start,
+            end: calendar ? null : dates.end,
+            calendar_id: calendarId,
+          },
+        };
+        replacedRecords.set(copyKey(entry), datesRecord(target));
+        report.replaced.push(entry);
+        copiedCalendars.delete(courseId);
+        if (calendar && calendarId !== null) {
           setCalendar(target, calendar);
-          copiedCalendars.set(courseId, nextCalendarId++);
+          if (doubtful) markInDoubt(target);
+          copiedCalendars.set(courseId, calendarId);
         } else setStudentTerm(target, dates.start, dates.end);
         markCopied(target, source.course.id);
         report.applied.push(courseId);
@@ -1370,34 +1429,40 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
 
     restoreCourseDates: async (replaced) => {
       await sleep(latency);
-      // From what the apply reported, like the facade: a course removed since is left alone,
-      // and so is one with a calendar of its own since (as applying leaves it alone), or whose
-      // earlier calendar is no longer kept.
+      // From what the apply reported, like the facade: only a course that still holds that very
+      // copy is put back. One removed since, or whose dates changed since, is left alone, and so
+      // is one whose earlier calendar is no longer kept.
+      const restored: string[] = [];
       for (const r of replaced) {
         const c = db.courses.find((course) => course.course.id === r.course_id);
-        if (!c || hasOwnCalendar(c)) continue;
+        if (!c || !holdsCopy(c, r.given)) continue;
         const calendarId = r.calendar_id ?? null;
-        const earlier = calendarId === null ? undefined : replacedCalendars.get(calendarId);
-        if (calendarId !== null && !earlier) continue;
+        const record = replacedRecords.get(copyKey(r));
+        if (calendarId !== null && !record) continue;
+        replacedRecords.delete(copyKey(r));
         copiedCalendars.delete(r.course_id);
-        if (calendarId !== null && earlier) {
-          replacedCalendars.delete(calendarId);
-          copiedCalendars.set(r.course_id, calendarId);
-          c.timeline = earlier.timeline;
-          c.lifecycle = earlier.lifecycle;
-          Object.assign(c.course, earlier.term);
-        } else setStudentTerm(c, r.start ?? null, r.end ?? null);
-        if (r.legacy && (r.start || r.end)) {
-          // Dates kept from version 0.1, still for the student to check. Their anchor says so
-          // only with a start: a last day alone is no anchor of its own (like the facade).
-          const term = { ...c.timeline.term, student_dates_confirmed: false };
-          if (r.start) term.anchor_origin = "legacy";
-          c.timeline = { ...c.timeline, term };
+        if (calendarId !== null) copiedCalendars.set(r.course_id, calendarId);
+        if (record) {
+          c.timeline = record.timeline;
+          c.lifecycle = record.lifecycle;
+          Object.assign(c.course, record.term);
+        } else {
+          // No record of it: from the dates alone, as the facade's report has them.
+          setStudentTerm(c, r.start ?? null, r.end ?? null);
+          if (r.legacy && (r.start || r.end)) {
+            // Dates kept from version 0.1, still for the student to check. Their anchor says so
+            // only with a start: a last day alone is no anchor of its own (like the facade).
+            const term = { ...c.timeline.term, student_dates_confirmed: false };
+            if (r.start) term.anchor_origin = "legacy";
+            c.timeline = { ...c.timeline, term };
+          }
         }
         // An earlier copy's mark comes back with its dates.
         if (r.copied_from) markCopied(c, r.copied_from);
         else copiedFrom.delete(r.course_id);
+        restored.push(r.course_id);
       }
+      return restored;
     },
 
     setCourseHidden: async (courseId, hidden) => {

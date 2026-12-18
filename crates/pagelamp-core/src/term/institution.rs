@@ -197,6 +197,7 @@ impl InstitutionCalendar {
                     first_class: winter.first_class,
                     last_class: Some(winter.last_class),
                     restart_numbering: false,
+                    first_week_number: None,
                 }),
             }
         } else {

@@ -98,6 +98,7 @@ export function resolution(partial: Partial<TermResolution> = {}): TermResolutio
     student_end: null,
     student_dates_confirmed: true,
     own_calendar: false,
+    copied_calendar: false,
     ...partial,
   };
 }
@@ -325,7 +326,8 @@ export function withCourseDates(
               {
                 first_class: second.first_class,
                 last_class: second.last_class ?? null,
-                first_week_number: second.restart_numbering ? 1 : firstPartEnds + 1,
+                first_week_number:
+                  second.first_week_number ?? (second.restart_numbering ? 1 : firstPartEnds + 1),
               },
             ]
           : []),
@@ -382,7 +384,9 @@ export function datesProblem(input: CourseDatesInput): string | null {
   const last = second ? (second.last_class ?? null) : (input.last_class ?? null);
   const end = input.exams_end ?? last;
   const problems = [
-    (input.first_week_number ?? 1) > 36 && "the first week's number is higher than 36",
+    ((input.first_week_number ?? 1) > 36 ||
+      (second?.first_week_number ?? 0) > (input.first_week_number ?? 1) + 36) &&
+      "a first week's number is higher than a course can have",
     input.last_class && input.last_class < first && "the last day of classes is before the first",
     second &&
       (!input.last_class || second.first_class <= input.last_class) &&
