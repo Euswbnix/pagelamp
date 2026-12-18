@@ -378,9 +378,15 @@ describe("Settings → AI models", () => {
 
   it("offers a model only for what this build does, whatever else is routed", async () => {
     const api = createMockApi({ latencyMs: 0, scenario: "ai-key" });
-    // The facade lists every feature, also those another build runs (and routed here).
-    const routed = (await api.aiStatus()).features.filter((f) => f.choice).map((f) => f.feature);
-    expect(routed).toContain("study_plan");
+    const status = await api.aiStatus();
+    const choice = status.features[0]?.choice;
+    // As a status of every feature would have them, routed by a build that runs them.
+    vi.spyOn(api, "aiStatus").mockResolvedValue({
+      ...status,
+      features: (
+        ["study_plan", "weekly_explanation", "weekly_note", "course_calendar"] as const
+      ).map((feature) => ({ feature, choice })),
+    });
     renderRoute("/settings", { api });
     const section = await aiSection();
     const heading = await within(section).findByRole("heading", { name: "Which model does what" });

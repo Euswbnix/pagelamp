@@ -82,9 +82,9 @@ export type ModelDisclosure = [facts: DisclosureFacts, acknowledged: boolean];
 // ----- lists in display order (typed against the generated unions) ------------------------------
 
 /**
- * The features this build runs a model for: Settings offers a model for these only. `AiFeature`
- * (and `ai_status`) also has those still to come: one joins this list with the code that runs it,
- * and the AI texts then name it too (features/ai/aiTexts.test.ts checks both).
+ * The features this build runs a model for: the facade's `AI_FEATURES`, which `ai_status` goes by
+ * too. `AiFeature` also has those still to come: one joins both lists with the code that runs it,
+ * and the AI texts then name it (features/ai/aiTexts.test.ts checks all of it).
  */
 export const AI_FEATURES: readonly AiFeature[] = ["course_calendar"];
 

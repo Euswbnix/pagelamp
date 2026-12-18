@@ -9,7 +9,10 @@ import { renderWithProviders } from "@/test/render";
 import { GenerateButton } from "./GenerateButton";
 import { MaterialSharingReminder, SharingNotAllowedNotice } from "./MaterialSharingNotices";
 
-const explain = (course: string): EstimateRequest => ({ feature: "weekly_explanation", course });
+const reading = (course: string): EstimateRequest => ({
+  feature: "course_calendar",
+  courses: [course],
+});
 
 function generate() {
   return screen.getByRole("button", { name: "Generate" });
@@ -18,13 +21,19 @@ function generate() {
 describe("≈ $x before Generate", () => {
   it("shows the upper bound, rounded up to the cent, and generates", async () => {
     const onGenerate = vi.fn();
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-key" });
+    await api.setFeatureModel("course_calendar", {
+      backend: { kind: "provider", provider_id: "openai" },
+      model: "gpt-5.4-mini",
+      effort: "low",
+    });
     const { user } = renderWithProviders(
-      <GenerateButton request={explain(DEMO101)} onGenerate={onGenerate} />,
-      { scenario: "ai-key" },
+      <GenerateButton request={reading(DEMO101)} onGenerate={onGenerate} />,
+      { api },
     );
-    expect(await screen.findByText("≈ $0.07 at most")).toBeInTheDocument();
-    expect(generate()).toHaveAccessibleDescription("Estimated cost: ≈ $0.07 at most");
-    expect(screen.getByText("Up to 45K tokens in and 8K out")).toBeInTheDocument();
+    expect(await screen.findByText("≈ $0.04 at most")).toBeInTheDocument();
+    expect(generate()).toHaveAccessibleDescription("Estimated cost: ≈ $0.04 at most");
+    expect(screen.getByText("Up to 15K tokens in and 6K out")).toBeInTheDocument();
     await user.click(generate());
     expect(onGenerate).toHaveBeenCalledWith({ overrideBudget: false });
   });
@@ -32,7 +41,7 @@ describe("≈ $x before Generate", () => {
   it("goes over the budget only when the student says so, for this run", async () => {
     const onGenerate = vi.fn();
     const { user } = renderWithProviders(
-      <GenerateButton request={explain(DEMO101)} onGenerate={onGenerate} />,
+      <GenerateButton request={reading(DEMO101)} onGenerate={onGenerate} />,
       { scenario: "ai-budget" },
     );
     expect(await screen.findByText("This would go over this month's budget.")).toBeInTheDocument();
@@ -46,7 +55,7 @@ describe("≈ $x before Generate", () => {
 
   it("asks once before using a model with no price", async () => {
     const { user, api } = renderWithProviders(
-      <GenerateButton request={explain(DEMO101)} onGenerate={() => {}} />,
+      <GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />,
       { scenario: "ai-unpriced" },
     );
     const acknowledge = vi.spyOn(api, "acknowledgeUnpricedModel");
@@ -65,7 +74,7 @@ describe("≈ $x before Generate", () => {
     notifyManager.setScheduler((cb) => setTimeout(cb, 40));
     try {
       const { user } = renderWithProviders(
-        <GenerateButton request={explain(DEMO101)} onGenerate={() => {}} />,
+        <GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />,
         { scenario: "ai-unpriced" },
       );
       await user.click(await screen.findByRole("button", { name: "Use it anyway" }));
@@ -77,23 +86,21 @@ describe("≈ $x before Generate", () => {
   });
 
   it("is free on this computer", async () => {
-    renderWithProviders(<GenerateButton request={explain(DEMO205)} onGenerate={() => {}} />, {
+    renderWithProviders(<GenerateButton request={reading(DEMO205)} onGenerate={() => {}} />, {
       scenario: "ai-local",
     });
     expect(await screen.findByText("Free, on this computer")).toBeInTheDocument();
   });
 
   it("explains why it can't run, and where to fix it", async () => {
-    renderWithProviders(
-      <GenerateButton request={{ feature: "weekly_note" }} onGenerate={() => {}} />,
-    );
+    renderWithProviders(<GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />);
     expect(await screen.findByText(/Choose a model for this/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "AI models" })).toHaveAttribute("href", "/settings");
     expect(generate()).toHaveAttribute("aria-disabled", "true");
   });
 
   it("never sends a course whose materials may not be shared to a cloud model", async () => {
-    renderWithProviders(<GenerateButton request={explain(DEMO205)} onGenerate={() => {}} />, {
+    renderWithProviders(<GenerateButton request={reading(DEMO205)} onGenerate={() => {}} />, {
       scenario: "ai-key",
     });
     expect(
@@ -146,10 +153,10 @@ describe("a model that a server on this computer may run in the cloud", () => {
   const OLLAMA = { kind: "provider", provider_id: "ollama" } as const;
   const CLOUD = { backend: OLLAMA, model: "gpt-oss:120b-cloud", effort: "lowest" } as const;
 
-  /** Ollama set up and its own note read, with the explanations routed to its cloud model. */
+  /** Ollama set up and its own note read, with syllabus reading routed to its cloud model. */
   async function cloudViaLocal() {
     const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-local" });
-    await api.setFeatureModel("weekly_explanation", CLOUD);
+    await api.setFeatureModel("course_calendar", CLOUD);
     return api;
   }
 
@@ -160,7 +167,7 @@ describe("a model that a server on this computer may run in the cloud", () => {
     const note = vi.spyOn(api, "modelDisclosure");
     const read = vi.spyOn(api, "acknowledgeModelDisclosure");
     const { user } = renderWithProviders(
-      <GenerateButton request={explain(DEMO101)} onGenerate={onGenerate} />,
+      <GenerateButton request={reading(DEMO101)} onGenerate={onGenerate} />,
       { api },
     );
     // The server's own note ("nothing leaves this computer") doesn't cover this model.
@@ -224,7 +231,7 @@ describe("a model that a server on this computer may run in the cloud", () => {
     );
     const note = vi.spyOn(api, "modelDisclosure");
     const { user } = renderWithProviders(
-      <GenerateButton request={explain(DEMO101)} onGenerate={() => {}} />,
+      <GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />,
       { api },
     );
     await user.click(await screen.findByRole("button", { name: "Read it now" }));
@@ -236,7 +243,7 @@ describe("a model that a server on this computer may run in the cloud", () => {
 
   it("shows a service's own note the same way when that is the one to read", async () => {
     const { user, api } = renderWithProviders(
-      <GenerateButton request={explain(DEMO101)} onGenerate={() => {}} />,
+      <GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />,
       { scenario: "ai-disclosure-changed" },
     );
     const read = vi.spyOn(api, "acknowledgeModelDisclosure");
@@ -262,11 +269,11 @@ describe("a model that a server on this computer may run in the cloud", () => {
     const api = createMockApi({ latencyMs: 0, syncStepMs: 0 });
     await api.addModelProvider("ollama", "http://127.0.0.1:11434", null);
     const local = { backend: OLLAMA, model: "qwen3.5:9b", effort: "lowest" } as const;
-    await api.setFeatureModel("weekly_explanation", local);
+    await api.setFeatureModel("course_calendar", local);
     const note = vi.spyOn(api, "modelDisclosure");
     const read = vi.spyOn(api, "acknowledgeModelDisclosure");
     const { user } = renderWithProviders(
-      <GenerateButton request={explain(DEMO205)} onGenerate={() => {}} />,
+      <GenerateButton request={reading(DEMO205)} onGenerate={() => {}} />,
       { api },
     );
     await user.click(await screen.findByRole("button", { name: "Read it now" }));
@@ -286,7 +293,7 @@ describe("a model that a server on this computer may run in the cloud", () => {
   it("goes on to the next step when the note turns out read already", async () => {
     const api = await cloudViaLocal();
     const { user } = renderWithProviders(
-      <GenerateButton request={explain(DEMO101)} onGenerate={() => {}} />,
+      <GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />,
       { api },
     );
     const button = await screen.findByRole("button", { name: "Read it now" });
@@ -308,7 +315,7 @@ describe("a model that a server on this computer may run in the cloud", () => {
     });
     const estimate = vi.spyOn(api, "estimateGeneration");
     const { user } = renderWithProviders(
-      <GenerateButton request={explain(DEMO101)} onGenerate={() => {}} />,
+      <GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />,
       { api },
     );
     const button = await screen.findByRole("button", { name: "Read it now" });
@@ -328,7 +335,7 @@ describe("a model that a server on this computer may run in the cloud", () => {
 
   it("shows a ChatGPT plan's note in place once the plan is set up", async () => {
     const { user, api } = renderWithProviders(
-      <GenerateButton request={{ feature: "weekly_note" }} onGenerate={() => {}} />,
+      <GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />,
       { scenario: "codex-edu" },
     );
     const note = vi.spyOn(api, "modelDisclosure");
@@ -365,7 +372,7 @@ describe("a model that a server on this computer may run in the cloud", () => {
       cloud_disclosure_acknowledged: (b.cloud_disclosure?.version ?? 1) - 1,
     }));
     const { user } = renderWithProviders(
-      <GenerateButton request={explain(DEMO101)} onGenerate={() => {}} />,
+      <GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />,
       { api },
     );
     await user.click(await screen.findByRole("button", { name: "Read it now" }));
@@ -377,7 +384,7 @@ describe("a model that a server on this computer may run in the cloud", () => {
   it("doesn't say a note never read changed because the other one did", async () => {
     const api = createMockApi({ latencyMs: 0, syncStepMs: 0 });
     await api.addModelProvider("ollama", "http://127.0.0.1:11434", null);
-    await api.setFeatureModel("weekly_explanation", {
+    await api.setFeatureModel("course_calendar", {
       backend: OLLAMA,
       model: "qwen3.5:9b",
       effort: "lowest",
@@ -387,7 +394,7 @@ describe("a model that a server on this computer may run in the cloud", () => {
       cloud_disclosure_acknowledged: (b.cloud_disclosure?.version ?? 1) - 1,
     }));
     const { user } = renderWithProviders(
-      <GenerateButton request={explain(DEMO205)} onGenerate={() => {}} />,
+      <GenerateButton request={reading(DEMO205)} onGenerate={() => {}} />,
       { api },
     );
     await user.click(await screen.findByRole("button", { name: "Read it now" }));
@@ -399,7 +406,7 @@ describe("a model that a server on this computer may run in the cloud", () => {
   it("still says why and where to go when the AI status can't be read", async () => {
     const api = await cloudViaLocal();
     vi.spyOn(api, "aiStatus").mockRejectedValue(new ApiError("internal", "Synthetic failure"));
-    renderWithProviders(<GenerateButton request={explain(DEMO101)} onGenerate={() => {}} />, {
+    renderWithProviders(<GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />, {
       api,
     });
     expect(
@@ -413,7 +420,7 @@ describe("a model that a server on this computer may run in the cloud", () => {
     let release = () => {};
     const { user, api } = renderWithProviders(
       <>
-        <GenerateButton request={explain(DEMO101)} onGenerate={() => {}} />
+        <GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />
         <input aria-label="Elsewhere" />
       </>,
       { scenario: "ai-unpriced" },
@@ -445,7 +452,7 @@ describe("a model that a server on this computer may run in the cloud", () => {
       return read(...args);
     });
     const { user } = renderWithProviders(
-      <GenerateButton request={explain(DEMO101)} onGenerate={() => {}} />,
+      <GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />,
       { api },
     );
     await user.click(await screen.findByRole("button", { name: "Read it now" }));
@@ -459,12 +466,9 @@ describe("a model that a server on this computer may run in the cloud", () => {
   });
 
   it("sends a ChatGPT plan that isn't set up to Settings, not to its note", async () => {
-    renderWithProviders(
-      <GenerateButton request={{ feature: "weekly_note" }} onGenerate={() => {}} />,
-      {
-        scenario: "codex-free",
-      },
-    );
+    renderWithProviders(<GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />, {
+      scenario: "codex-free",
+    });
     expect(
       await screen.findByText(/^Read what this service receives, then turn it on\./),
     ).toBeInTheDocument();

@@ -180,7 +180,7 @@ describe("Use my ChatGPT plan (Codex)", () => {
   it("before Generate: the plan instead of a price, and the weekly cap", async () => {
     renderWithProviders(
       <GenerateButton
-        request={{ feature: "weekly_explanation", course: DEMO101 }}
+        request={{ feature: "course_calendar", courses: [DEMO101] }}
         onGenerate={() => {}}
       />,
       { scenario: "codex-plus" },
@@ -193,7 +193,7 @@ describe("Use my ChatGPT plan (Codex)", () => {
   it("blocks a run once the weekly cap is reached", async () => {
     renderWithProviders(
       <GenerateButton
-        request={{ feature: "weekly_explanation", course: DEMO101 }}
+        request={{ feature: "course_calendar", courses: [DEMO101] }}
         onGenerate={() => {}}
       />,
       { scenario: "codex-cap" },

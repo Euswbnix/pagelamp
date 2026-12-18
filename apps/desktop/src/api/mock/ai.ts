@@ -5,6 +5,7 @@
 
 import { isLoopbackUrl } from "@/lib/url";
 import {
+  AI_FEATURES,
   type AiBackendStatus,
   type AiFeature,
   type AiStatus,
@@ -93,8 +94,8 @@ export interface MockAiContext {
   forgetAiRecords: () => number;
   /** This app's AI readings stop (remove-all, the facade's cancel_all). */
   cancelReadings: () => void;
-  /** A course's readings that send to the cloud stop (answered "not allowed"). */
-  stopCourseReadings: (courseId: string) => void;
+  /** A course's readings stop; `cloudOnly` (answered "not allowed"): those sending to the cloud. */
+  stopCourseReadings: (courseId: string, cloudOnly: boolean) => void;
   /** Whether Codex is running for a reading now. */
   codexReads: () => boolean;
 }
@@ -157,7 +158,10 @@ function failedProbe(error: ModelErrorKind): ProbeReport {
 
 const REASONING: Record<Effort, number> = { lowest: 0, low: 2_000, medium: 8_000, high: 24_000 };
 
-export function createMockAi(ctx: MockAiContext): AiApi {
+export function createMockAi(ctx: MockAiContext): AiApi & {
+  /** `estimateGeneration` for a given choice: a run goes by the model it started with. */
+  estimateFor: (req: EstimateRequest, choice: ModelChoice | null) => Promise<CostEstimate>;
+} {
   const { scenario, now } = ctx;
   const created = (daysAgo: number) =>
     new Date(now().getTime() - daysAgo * 24 * 60 * 60 * 1000).toISOString();
@@ -215,12 +219,12 @@ export function createMockAi(ctx: MockAiContext): AiApi {
       record("openai", "openai", "https://api.openai.com/v1", openaiKey);
       acknowledged.set("provider:openai", presetOf("openai").data_policy.version);
       route("openai", "gpt-6-luna");
-      route(
-        "openai",
-        scenario === "ai-unpriced" ? "gpt-6-preview-0929" : "gpt-5.4-mini",
-        "low",
-        "weekly_explanation",
-      );
+      const costly = scenario === "ai-unpriced" ? "gpt-6-preview-0929" : "gpt-5.4-mini";
+      route("openai", costly, "low", "weekly_explanation");
+      // These two show what stops a run: syllabus reading, what this build runs, meets it too.
+      if (scenario === "ai-budget" || scenario === "ai-unpriced") {
+        route("openai", costly, "medium", "course_calendar");
+      }
       break;
     }
     case "ai-local":
@@ -280,9 +284,16 @@ export function createMockAi(ctx: MockAiContext): AiApi {
     }
     return findProvider(backend.provider_id);
   }
+  /**
+   * The choices a status goes by, like the facade's: those of the features this build runs. A
+   * model stored for another one counts for nothing.
+   */
+  function choicesHere(): (ModelChoice | null)[] {
+    return AI_FEATURES.map((feature) => features.get(feature) ?? null);
+  }
   /** Some feature is routed to the ChatGPT plan. */
   function codexChosen(): boolean {
-    return [...features.values()].some((c) => c?.backend.kind === "codex");
+    return choicesHere().some((c) => c?.backend.kind === "codex");
   }
   function codexBackend(): AiBackendStatus {
     // Not offered: models, "Test", the Codex choice and its disclosure all refuse.
@@ -386,7 +397,7 @@ export function createMockAi(ctx: MockAiContext): AiApi {
     const cloudOk = !!cloud && cloudAcked === cloud.version;
     let needsHere = false;
     let needsCloud = false;
-    for (const choice of features.values()) {
+    for (const choice of choicesHere()) {
       if (choice?.backend.kind !== "provider") continue;
       if (choice.backend.provider_id !== provider.provider_id) continue;
       // A routed model needs the cloud note only from a server that has one.
@@ -495,12 +506,12 @@ export function createMockAi(ctx: MockAiContext): AiApi {
   }
 
   // ----- the API -------------------------------------------------------------------------------
-  return {
+  const api: ReturnType<typeof createMockAi> = {
     setCourseMaterialSharing: async (courseId, answer) => {
       await ctx.delay();
       (ctx.findCourse(courseId).course as CourseWithSharing).material_sharing = answer;
       // Like the facade: "not allowed" stops the course's readings that send to the cloud.
-      if (answer === "not_allowed") ctx.stopCourseReadings(courseId);
+      if (answer === "not_allowed") ctx.stopCourseReadings(courseId, true);
     },
 
     aiStatus: async (): Promise<AiStatus> => {
@@ -515,7 +526,10 @@ export function createMockAi(ctx: MockAiContext): AiApi {
           ...providers.map(backendStatus),
         ].filter((b): b is AiBackendStatus => b !== null),
         providers,
-        features: FEATURES.map((feature) => ({ feature, choice: features.get(feature) ?? null })),
+        features: AI_FEATURES.map((feature) => ({
+          feature,
+          choice: features.get(feature) ?? null,
+        })),
         budget: budgetStatus(),
       });
     },
@@ -701,9 +715,10 @@ export function createMockAi(ctx: MockAiContext): AiApi {
       budget = microUsd;
     },
 
-    estimateGeneration: async (req): Promise<CostEstimate> => {
+    estimateGeneration: (req) => api.estimateFor(req, features.get(req.feature) ?? null),
+
+    estimateFor: async (req, choice): Promise<CostEstimate> => {
       await ctx.delay();
-      const choice = features.get(req.feature) ?? null;
       const { input, output } = workload(req);
       // Like the facade (pinned in its tests/ai_api.rs): no model and the gate's blocks
       // (question (b) included) carry no amount and 0 tokens; the other blocks leave the
@@ -851,4 +866,5 @@ export function createMockAi(ctx: MockAiContext): AiApi {
       }
     },
   };
+  return api;
 }
