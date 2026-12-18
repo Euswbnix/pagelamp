@@ -1,4 +1,4 @@
-//! The models this release suggests for each feature (`data/suggested-models.toml`; owner
+//! The models this release suggests for each feature (`data/suggested-models.toml`; design
 //! decision D22). Data, not code, and only a mark in the model list: the student picks.
 
 use std::sync::LazyLock;
@@ -63,14 +63,33 @@ mod tests {
         }
     }
 
-    /// Each provider with a price list has exactly one suggestion for a feature: current (the
-    /// refreshed snapshot still has it), read with a JSON schema, and cheap enough that a
+    /// What a suggested model is suggested for: everything but weekly explanations, which need a
+    /// stronger model, not measured yet.
+    const SUGGESTED: [AiFeature; 3] = [
+        AiFeature::StudyPlan,
+        AiFeature::WeeklyNote,
+        AiFeature::CourseCalendar,
+    ];
+
+    #[test]
+    fn nothing_is_suggested_for_explanations_before_it_is_measured() {
+        for s in SUGGESTIONS.iter() {
+            assert!(
+                !s.features.contains(&AiFeature::WeeklyExplanation),
+                "{}",
+                s.model
+            );
+        }
+    }
+
+    /// Each provider with a price list has exactly one suggestion for each other feature: current
+    /// (the refreshed snapshot still has it), read with a JSON schema, and cheap enough that a
     /// realistic month (design §3.5: 2.3M input and 0.15M output tokens) stays inside the
     /// default budget of US$5.
     #[test]
     fn every_priced_provider_has_one_small_current_model_per_feature() {
         for preset in ["openai", "anthropic", "gemini", "openrouter"] {
-            for feature in AiFeature::ALL {
+            for feature in SUGGESTED {
                 let models: Vec<&str> = SUGGESTIONS
                     .iter()
                     .filter(|s| s.preset == preset && s.features.contains(&feature))
@@ -96,14 +115,19 @@ mod tests {
 
     #[test]
     fn a_model_is_suggested_by_its_preset_and_id() {
-        assert_eq!(suggested_for("openai", "gpt-6-luna"), AiFeature::ALL);
+        assert_eq!(suggested_for("openai", "gpt-6-luna"), SUGGESTED);
         // A dated id of the same model, and never one that only starts like it.
         assert_eq!(
             suggested_for("anthropic", "claude-haiku-5-5-20261007"),
-            AiFeature::ALL
+            SUGGESTED
         );
+        // Pulled without a tag, Ollama lists one of them under another name.
+        for id in ["gemma4:latest", "qwen3.5:latest", "gpt-oss:latest"] {
+            assert_eq!(suggested_for("ollama", id), SUGGESTED, "{id}");
+        }
         assert!(suggested_for("openai", "gpt-6-luna-healthcare").is_empty());
         assert!(suggested_for("ollama", "gpt-oss:20b-cloud").is_empty());
+        assert!(suggested_for("ollama", "llama9:latest").is_empty());
         // Another provider's id, and a server PageLamp knows nothing about.
         assert!(suggested_for("openrouter", "gpt-6-luna").is_empty());
         assert!(suggested_for("custom", "gpt-6-luna").is_empty());

@@ -35,6 +35,21 @@ data_policy = { training = "no_training", retention = "provider_terms", location
 pattern = "claude-opus-5-5*"
 thinking_always_on = true
 
+# These three think unless a request turns it off, and PageLamp's requests (wire/anthropic.rs)
+# don't: the note that a model thinks before it answers, at a cost, is true of them too. The
+# price snapshot only knows that there is a switch. Gone once the requests use it.
+[[preset.quirks.models]]
+pattern = "claude-opus-5*"
+thinking_always_on = true
+
+[[preset.quirks.models]]
+pattern = "claude-haiku-5-5*"
+thinking_always_on = true
+
+[[preset.quirks.models]]
+pattern = "claude-sonnet-5*"
+thinking_always_on = true
+
 [[preset.quirks.models]]
 # Models without the effort parameter.
 pattern = "claude-haiku-4*"

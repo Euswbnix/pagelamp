@@ -61,7 +61,7 @@ export const MOCK_CODEX_MODELS: ModelInfo[] = [
     price_known: false,
     context_window: 400_000,
     reasoning_always_on: false,
-    suggested_for: ["weekly_explanation"],
+    suggested_for: [],
   },
 ];
 

@@ -1131,9 +1131,9 @@
     "thinking_always_on": false
    },
    "gemini-2.5-pro": {
-    "input": 750000,
-    "output": 3750000,
-    "cache_read": 75000,
+    "input": 1500000,
+    "output": 7500000,
+    "cache_read": 150000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
@@ -1238,9 +1238,9 @@
     "thinking_always_on": false
    },
    "gemini-3.6-flash": {
-    "input": 750000,
-    "output": 3750000,
-    "cache_read": 75000,
+    "input": 1500000,
+    "output": 7500000,
+    "cache_read": 150000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
@@ -1251,9 +1251,9 @@
     "thinking_always_on": false
    },
    "gemini-3.7-flash": {
-    "input": 750000,
-    "output": 3750000,
-    "cache_read": 75000,
+    "input": 1500000,
+    "output": 7500000,
+    "cache_read": 150000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
@@ -1264,9 +1264,9 @@
     "thinking_always_on": true
    },
    "gemini-3.8-flash": {
-    "input": 750000,
-    "output": 3750000,
-    "cache_read": 75000,
+    "input": 1500000,
+    "output": 7500000,
+    "cache_read": 150000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
@@ -1277,7 +1277,7 @@
     "thinking_always_on": true
    },
    "gemini-4-argon": {
-    "input": 4000000,
+    "input": 5000000,
     "output": 20000000,
     "cache_read": 200000,
     "cache_write": null,
@@ -1290,7 +1290,7 @@
     "thinking_always_on": true
    },
    "gemini-4-carbon": {
-    "input": 4000000,
+    "input": 5000000,
     "output": 20000000,
     "cache_read": 200000,
     "cache_write": null,
@@ -1303,7 +1303,7 @@
     "thinking_always_on": true
    },
    "gemini-4-hydrogen": {
-    "input": 1500000,
+    "input": 1875000,
     "output": 7500000,
     "cache_read": 75000,
     "cache_write": null,
@@ -1316,7 +1316,7 @@
     "thinking_always_on": true
    },
    "gemini-4-neon": {
-    "input": 3000000,
+    "input": 3750000,
     "output": 15000000,
     "cache_read": 150000,
     "cache_write": null,
@@ -1355,9 +1355,9 @@
     "thinking_always_on": false
    },
    "gemini-flash-latest": {
-    "input": 750000,
-    "output": 3750000,
-    "cache_read": 75000,
+    "input": 1500000,
+    "output": 7500000,
+    "cache_read": 150000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
@@ -1503,9 +1503,9 @@
     "thinking_always_on": false
    },
    "~deepseek/deepseek-flash-latest:tee": {
-    "input": 300000,
-    "output": 1200000,
-    "cache_read": 6000,
+    "input": 600000,
+    "output": 1450000,
+    "cache_read": 10000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
@@ -1516,9 +1516,9 @@
     "thinking_always_on": false
    },
    "~deepseek/deepseek-pro-latest": {
-    "input": 660000,
-    "output": 1980000,
-    "cache_read": 22000,
+    "input": 1320000,
+    "output": 3960000,
+    "cache_read": 44000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
@@ -1542,7 +1542,7 @@
     "thinking_always_on": false
    },
    "~google/gemini-carbon-latest": {
-    "input": 4000000,
+    "input": 5000000,
     "output": 20000000,
     "cache_read": 200000,
     "cache_write": 375000,
@@ -1555,7 +1555,7 @@
     "thinking_always_on": true
    },
    "~google/gemini-flash-latest": {
-    "input": 1500000,
+    "input": 1875000,
     "output": 7500000,
     "cache_read": 75000,
     "cache_write": 83333,
@@ -1568,7 +1568,7 @@
     "thinking_always_on": true
    },
    "~google/gemini-hydrogen-latest": {
-    "input": 1500000,
+    "input": 1875000,
     "output": 7500000,
     "cache_read": 75000,
     "cache_write": 83333,
@@ -1581,7 +1581,7 @@
     "thinking_always_on": true
    },
    "~google/gemini-neon-latest": {
-    "input": 3000000,
+    "input": 3750000,
     "output": 15000000,
     "cache_read": 150000,
     "cache_write": 83333,
@@ -1594,7 +1594,7 @@
     "thinking_always_on": true
    },
    "~google/gemini-pro-latest": {
-    "input": 4000000,
+    "input": 5000000,
     "output": 20000000,
     "cache_read": 200000,
     "cache_write": 375000,
@@ -1779,13 +1779,13 @@
     "thinking_always_on": true
    },
    "~z-ai/glm-flash-latest": {
-    "input": 42000,
-    "output": 184000,
-    "cache_read": 41000,
+    "input": 74000,
+    "output": 240000,
+    "cache_read": 20000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
-    "max_output": 943718,
+    "max_output": 131072,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
@@ -1896,9 +1896,9 @@
     "thinking_always_on": false
    },
    "amazon/ergo-1.0": {
-    "input": 1000000,
-    "output": 3000000,
-    "cache_read": 30000,
+    "input": 780000,
+    "output": 2340000,
+    "cache_read": 25740,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
@@ -1909,9 +1909,9 @@
     "thinking_always_on": true
    },
    "amazon/ergo-1.0:tee": {
-    "input": 637500,
-    "output": 1987500,
-    "cache_read": 21356,
+    "input": 850000,
+    "output": 2650000,
+    "cache_read": 28475,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
@@ -2513,9 +2513,9 @@
     "thinking_always_on": false
    },
    "deepseek/deepseek-v4-pro-0813": {
-    "input": 660000,
-    "output": 1980000,
-    "cache_read": 22000,
+    "input": 1320000,
+    "output": 3960000,
+    "cache_read": 44000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
@@ -2572,6 +2572,19 @@
     "tiers": [],
     "context": 1048576,
     "max_output": 393216,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
+    "thinking_always_on": false
+   },
+   "deepseek/deepseek-v4.1-flash-1214:tee": {
+    "input": 600000,
+    "output": 1450000,
+    "cache_read": 10000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 384000,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "none",
@@ -2745,9 +2758,9 @@
     "thinking_always_on": false
    },
    "google/gemini-3.6-flash": {
-    "input": 750000,
-    "output": 3750000,
-    "cache_read": 75000,
+    "input": 1500000,
+    "output": 7500000,
+    "cache_read": 150000,
     "cache_write": 41667,
     "tiers": [],
     "context": 1048576,
@@ -2758,9 +2771,9 @@
     "thinking_always_on": false
    },
    "google/gemini-3.7-flash": {
-    "input": 750000,
-    "output": 3750000,
-    "cache_read": 75000,
+    "input": 1500000,
+    "output": 7500000,
+    "cache_read": 150000,
     "cache_write": 41667,
     "tiers": [],
     "context": 1048576,
@@ -2771,9 +2784,9 @@
     "thinking_always_on": true
    },
    "google/gemini-3.8-flash": {
-    "input": 750000,
-    "output": 3750000,
-    "cache_read": 75000,
+    "input": 1500000,
+    "output": 7500000,
+    "cache_read": 150000,
     "cache_write": 41667,
     "tiers": [],
     "context": 1048576,
@@ -2784,7 +2797,7 @@
     "thinking_always_on": true
    },
    "google/gemini-4-argon": {
-    "input": 4000000,
+    "input": 5000000,
     "output": 20000000,
     "cache_read": 200000,
     "cache_write": 375000,
@@ -2797,7 +2810,7 @@
     "thinking_always_on": true
    },
    "google/gemini-4-carbon": {
-    "input": 4000000,
+    "input": 5000000,
     "output": 20000000,
     "cache_read": 200000,
     "cache_write": 375000,
@@ -2810,7 +2823,7 @@
     "thinking_always_on": true
    },
    "google/gemini-4-hydrogen": {
-    "input": 1500000,
+    "input": 1875000,
     "output": 7500000,
     "cache_read": 75000,
     "cache_write": 83333,
@@ -2823,7 +2836,7 @@
     "thinking_always_on": true
    },
    "google/gemini-4-neon": {
-    "input": 3000000,
+    "input": 3750000,
     "output": 15000000,
     "cache_read": 150000,
     "cache_write": 83333,
@@ -2888,9 +2901,9 @@
     "thinking_always_on": false
    },
    "google/gemma-4-26b-a4b-it": {
-    "input": 76500,
-    "output": 229500,
-    "cache_read": 38250,
+    "input": 32878,
+    "output": 120553,
+    "cache_read": 9225,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
@@ -2914,9 +2927,9 @@
     "thinking_always_on": false
    },
    "google/gemma-4-26b-a4b-it:tee": {
-    "input": 32000,
-    "output": 117000,
-    "cache_read": 8640,
+    "input": 40000,
+    "output": 146000,
+    "cache_read": 10800,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
@@ -2953,9 +2966,9 @@
     "thinking_always_on": false
    },
    "google/gemma-4-31b-it:tee": {
-    "input": 96000,
-    "output": 296000,
-    "cache_read": 56640,
+    "input": 120000,
+    "output": 370000,
+    "cache_read": 70800,
     "cache_write": null,
     "tiers": [],
     "context": 131072,
@@ -3395,9 +3408,9 @@
     "thinking_always_on": false
    },
    "minimax/minimax-m3.1-flash": {
-    "input": 75000,
-    "output": 300000,
-    "cache_read": 7500,
+    "input": 150000,
+    "output": 600000,
+    "cache_read": 15000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
@@ -3473,9 +3486,9 @@
     "thinking_always_on": false
    },
    "mistralai/mistral-5-flash": {
-    "input": 105000,
-    "output": 300000,
-    "cache_read": 12500,
+    "input": 84000,
+    "output": 240000,
+    "cache_read": 10000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
@@ -3486,9 +3499,9 @@
     "thinking_always_on": true
    },
    "mistralai/mistral-5-nano": {
-    "input": 52500,
-    "output": 150000,
-    "cache_read": 6250,
+    "input": 42000,
+    "output": 120000,
+    "cache_read": 5000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
@@ -5321,9 +5334,9 @@
     "thinking_always_on": false
    },
    "qwen/qwen3.5-27b:tee": {
-    "input": 180000,
-    "output": 1500000,
-    "cache_read": 45000,
+    "input": 225000,
+    "output": 1880000,
+    "cache_read": 56250,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
@@ -5455,9 +5468,9 @@
     "thinking_always_on": false
    },
    "qwen/qwen3.6-27b:tee": {
-    "input": 249000,
-    "output": 2430000,
-    "cache_read": 94620,
+    "input": 310000,
+    "output": 3040000,
+    "cache_read": 117800,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
@@ -5619,22 +5632,22 @@
     "thinking_always_on": true
    },
    "qwen/qwen3.8-27b": {
-    "input": 450000,
-    "output": 3000000,
-    "cache_read": 100000,
+    "input": 40000,
+    "output": 1350000,
+    "cache_read": 18000,
     "cache_write": null,
     "tiers": [],
     "context": 1024000,
-    "max_output": 131072,
+    "max_output": 65536,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "none",
     "thinking_always_on": false
    },
    "qwen/qwen3.8-27b:tee": {
-    "input": 60000,
-    "output": 1250000,
-    "cache_read": 16320,
+    "input": 75000,
+    "output": 1560000,
+    "cache_read": 20400,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
@@ -5697,9 +5710,9 @@
     "thinking_always_on": false
    },
    "qwen/qwen4-35b-a3b": {
-    "input": 20000,
-    "output": 150000,
-    "cache_read": null,
+    "input": 60000,
+    "output": 360000,
+    "cache_read": 3000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
@@ -5710,9 +5723,9 @@
     "thinking_always_on": false
    },
    "qwen/qwen4-35b-a3b:tee": {
-    "input": 29000,
-    "output": 175000,
-    "cache_read": 1450,
+    "input": 36000,
+    "output": 220000,
+    "cache_read": 1800,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
@@ -6130,9 +6143,9 @@
     "thinking_always_on": false
    },
    "thinkingmachines/inkling-2-mini": {
-    "input": 60000,
-    "output": 240000,
-    "cache_read": 12000,
+    "input": 24750,
+    "output": 99000,
+    "cache_read": 11760,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
@@ -6143,9 +6156,9 @@
     "thinking_always_on": false
    },
    "thinkingmachines/inkling-2-mini:tee": {
-    "input": 24100,
-    "output": 96500,
-    "cache_read": 11399,
+    "input": 60000,
+    "output": 240000,
+    "cache_read": 28380,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
@@ -6594,9 +6607,9 @@
     "thinking_always_on": true
    },
    "z-ai/glm-5.3-flash": {
-    "input": 42000,
-    "output": 184000,
-    "cache_read": 41000,
+    "input": 74000,
+    "output": 240000,
+    "cache_read": 20000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,

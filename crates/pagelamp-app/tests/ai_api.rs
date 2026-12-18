@@ -485,6 +485,7 @@ async fn suggested_models_are_marked_in_the_live_list() {
         .and(path("/api/tags"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"models": [
             {"name": "qwen3.5:9b"},
+            {"name": "qwen3.5:latest"},
             {"name": "gemma4:12b", "remote_host": "https://ollama.com:443"},
             {"name": "local-model"},
         ]})))
@@ -508,17 +509,23 @@ async fn suggested_models_are_marked_in_the_live_list() {
         })
         .await
         .unwrap();
-    let marks: Vec<(&str, usize)> = models
+    let marks: Vec<(&str, bool)> = models
         .iter()
-        .map(|m| (m.id.as_str(), m.suggested_for.len()))
+        .map(|m| (m.id.as_str(), !m.suggested_for.is_empty()))
         .collect();
     assert_eq!(
         marks,
         vec![
-            ("gemma4:12b", 0),
-            ("local-model", 0),
-            ("qwen3.5:9b", AiFeature::ALL.len())
+            ("gemma4:12b", false),
+            ("local-model", false),
+            ("qwen3.5:9b", true),
+            ("qwen3.5:latest", true),
         ]
+    );
+    assert!(
+        models
+            .iter()
+            .all(|m| { !m.suggested_for.contains(&AiFeature::WeeklyExplanation) })
     );
 }
 

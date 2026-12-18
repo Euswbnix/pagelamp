@@ -941,7 +941,12 @@ mod tests {
             ("openrouter", "openai/gpt-6-luna"),
         ] {
             let model = listed(preset, id);
-            assert_eq!(model.suggested_for, AiFeature::ALL, "{id}");
+            let marked = [
+                AiFeature::StudyPlan,
+                AiFeature::WeeklyNote,
+                AiFeature::CourseCalendar,
+            ];
+            assert_eq!(model.suggested_for, marked, "{id}");
             assert!(model.price_known && !model.runs_in_cloud, "{id}");
         }
         assert!(listed("openai", "gpt-6-astra").suggested_for.is_empty());

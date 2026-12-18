@@ -434,6 +434,29 @@ mod tests {
         assert_eq!(preset("lm_studio").unwrap().wire, Wire::OpenAiChat);
     }
 
+    /// A Claude model that thinks unless it is told not to, which the requests don't do, has the
+    /// note as one that can't be told; one that thinks only when asked to has none.
+    #[test]
+    fn a_claude_model_that_thinks_by_default_says_so() {
+        let thinks = |model: &str| {
+            let anthropic = preset("anthropic").unwrap();
+            anthropic.model_quirks(model).thinking_always_on
+        };
+        for model in [
+            "claude-opus-5",
+            "claude-haiku-5-5",
+            "claude-haiku-5-5-20261007",
+            "claude-sonnet-5",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+        ] {
+            assert!(thinks(model), "{model}");
+        }
+        for model in ["claude-opus-4-8", "claude-sonnet-4-6", "claude-haiku-4-5"] {
+            assert!(!thinks(model), "{model}");
+        }
+    }
+
     #[test]
     fn openrouter_denies_data_collection_and_names_the_app() {
         let quirks = &preset("openrouter").unwrap().quirks;
