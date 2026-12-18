@@ -696,6 +696,12 @@ fn a_course_whose_folder_is_gone_is_listed_as_not_found() {
     assert!(past.contains("folder not found"), "{past}");
     assert!(past.contains("ai_policy=prohibited"), "{past}");
     assert!(!past.contains("Canvas"), "{past}");
+    let timeline = ok(&pagelamp(&home, &["course", "timeline", "DEMO101"]));
+    assert!(
+        timeline.contains("Lifecycle: folder not found"),
+        "{timeline}"
+    );
+    assert!(!timeline.contains("suggested for removal"), "{timeline}");
 
     ok(&pagelamp(&home, &["course", "remove", "DEMO101", "--now"]));
     ok(&pagelamp(&home, &["sync"]));

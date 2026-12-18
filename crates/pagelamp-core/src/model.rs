@@ -281,6 +281,14 @@ pub struct Course {
     pub updated_at: Timestamp,
 }
 
+impl Course {
+    /// The course is a folder that isn't in the course folder right now. It is kept for what
+    /// the student set, without its materials; nothing says that the course is over.
+    pub fn folder_not_found(&self) -> bool {
+        !self.enrollment_active && self.source_id.starts_with("folder:")
+    }
+}
+
 /// Origin of a course's effective term dates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

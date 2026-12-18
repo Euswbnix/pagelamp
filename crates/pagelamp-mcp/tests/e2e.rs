@@ -1321,8 +1321,23 @@ async fn a_course_whose_folder_is_missing_says_so() {
     let overview = json_of(&call(&client, "course_overview", json!({"course": "DEM606"})).await);
     let why = overview["folder_not_found"].as_str().unwrap();
     assert!(why.contains("can't find this course's folder"), "{why}");
-    let other = json_of(&call(&client, "course_overview", json!({"course": "DEMO101"})).await);
-    assert!(other.get("folder_not_found").is_none());
+    // Its week and its materials say the same, and nothing of a course that is over, or that
+    // there are none.
+    for args in [
+        json!({"course": "DEM606"}),
+        json!({"course": "DEM606", "week": 3}),
+    ] {
+        let week = json_of(&call(&client, "week_materials", args).await);
+        assert_eq!(week["folder_not_found"], why);
+        assert!(week.get("note").is_none(), "{week}");
+    }
+    let list = json_of(&call(&client, "list_materials", json!({"course": "DEM606"})).await);
+    assert_eq!(list["folder_not_found"], why);
+    assert!(list.get("shown").is_none(), "{list}");
+    for tool in ["course_overview", "week_materials", "list_materials"] {
+        let other = json_of(&call(&client, tool, json!({"course": "DEMO101"})).await);
+        assert!(other.get("folder_not_found").is_none(), "{tool}");
+    }
     client.cancel().await.unwrap();
 }
 

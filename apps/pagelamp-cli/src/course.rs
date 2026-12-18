@@ -127,6 +127,15 @@ fn line(summary: &CourseSummary) -> String {
     )
 }
 
+/// The lifecycle's state in words: "ended", "current"…, or "folder not found".
+fn state_name(lifecycle: &CourseLifecycle) -> &'static str {
+    if lifecycle.state == LifecycleState::Ended && lifecycle.folder_not_found() {
+        "folder not found"
+    } else {
+        lifecycle.state.as_str()
+    }
+}
+
 /// "week 4 (medium)", "reading week", "exams (after week 12)", "ended", "starts 2027-01-11"…
 /// A course that is over, inactive or hasn't started has no week: its lifecycle says which. A
 /// course whose folder is missing is kept like one that ended, but nothing says that it did.
@@ -136,10 +145,7 @@ pub fn week_label(timeline: &CourseTimeline, lifecycle: &CourseLifecycle) -> Str
         None => "not started".to_string(),
     };
     match lifecycle.state {
-        LifecycleState::Ended if lifecycle.folder_not_found() => {
-            return "folder not found".to_string();
-        }
-        LifecycleState::Ended => return "ended".to_string(),
+        LifecycleState::Ended => return state_name(lifecycle).to_string(),
         LifecycleState::Inactive => return "inactive".to_string(),
         // (With a week: the student's own dates put an upcoming course in one; it is shown.)
         LifecycleState::Upcoming if timeline.current_week.is_none() => return starts(),
@@ -213,7 +219,7 @@ pub fn timeline(app: &App, course: &str, json: bool) -> anyhow::Result<()> {
     );
     println!(
         "  Lifecycle: {} ({}){}",
-        lifecycle.state.as_str(),
+        state_name(lifecycle),
         confidence(lifecycle.confidence),
         if lifecycle.suggest_removal {
             " — suggested for removal"
@@ -334,7 +340,7 @@ pub fn keep(
         None => println!(
             "{} is back to its own dates ({}).",
             course.display_name(),
-            lifecycle.state.as_str()
+            state_name(&lifecycle)
         ),
     }
     Ok(())

@@ -546,10 +546,7 @@ impl PageLampServer {
                     ai_materials: overview.ai_materials,
                     note: withheld_note(overview.ai_materials),
                     lifecycle: overview.lifecycle.state,
-                    folder_not_found: overview
-                        .lifecycle
-                        .folder_not_found()
-                        .then(text::folder_not_found),
+                    folder_not_found: folder_not_found(&overview.course),
                     timeline: TimelineInfo::from(overview.timeline),
                     current_modules: overview
                         .current_modules
@@ -615,18 +612,21 @@ impl PageLampServer {
                     })
                     .count();
                 let may_read = list.ai_materials.is_readable();
-                // A course whose materials haven't been read yet has none to count: its
-                // `structure_pending` text says they are missing, not that there are none.
-                let unread_yet = synced.structure_pending && list.total == 0;
+                // A course whose materials haven't been read yet, or whose folder is missing,
+                // has none to count: its `structure_pending` or `folder_not_found` text says
+                // they are missing, not that there are none.
+                let not_here =
+                    (synced.structure_pending || list.course.folder_not_found()) && list.total == 0;
                 json_result(&MaterialPage {
                     data_as_of: text::data_as_of(synced),
                     structure_pending: synced.structure_pending.then(text::structure_pending),
+                    folder_not_found: folder_not_found(&list.course),
                     course: list.course.code.unwrap_or(list.course.name),
                     ai_materials: list.ai_materials,
                     note: withheld_note(list.ai_materials),
-                    shown: (!unread_yet)
+                    shown: (!not_here)
                         .then(|| text::materials_page(first, last, list.total as usize, of_a_kind)),
-                    total: (!unread_yet).then_some(list.total),
+                    total: (!not_here).then_some(list.total),
                     not_downloaded: (may_read && waiting > 0)
                         .then(|| text::some_not_downloaded(waiting)),
                     materials: list
@@ -665,6 +665,7 @@ impl PageLampServer {
                     guidance: text::guidance(),
                     data_as_of: text::data_as_of(synced),
                     structure_pending: synced.structure_pending.then(text::structure_pending),
+                    folder_not_found: folder_not_found(&week.course),
                     course: CourseInfo::new(&week.course, &week.timeline),
                     ai_materials: week.ai_materials,
                     phase: week.timeline.phase,
@@ -672,8 +673,11 @@ impl PageLampServer {
                     requested_week: week.requested_week,
                     available_weeks: week.available_weeks,
                     // (A waiting course's week isn't empty, it is unread: the note about an
-                    // empty week would contradict `structure_pending`.)
-                    note: week.note.filter(|_| !synced.structure_pending),
+                    // empty week would contradict `structure_pending`. One whose folder is
+                    // missing says so in `folder_not_found`.)
+                    note: week
+                        .note
+                        .filter(|_| !synced.structure_pending && !week.course.folder_not_found()),
                     modules: week
                         .modules
                         .iter()
@@ -1314,6 +1318,11 @@ fn withheld_note(state: AiMaterialsState) -> Option<String> {
     (!state.is_readable()).then(|| text::withheld(state == AiMaterialsState::TurnedOff))
 }
 
+/// For a course whose folder is missing: why it has no materials and no week.
+fn folder_not_found(course: &Course) -> Option<String> {
+    course.folder_not_found().then(text::folder_not_found)
+}
+
 /// URLs worth giving the AI app: LMS links yes, `file://` paths no (they reveal local paths,
 /// e.g. the student's user name, and the AI app can't open them anyway).
 fn public_url(url: Option<&str>) -> Option<&str> {
@@ -1384,10 +1393,7 @@ impl From<&views::CourseSummary> for CourseLine {
             week_confidence: summary.timeline.confidence,
             phase: summary.timeline.phase,
             lifecycle: summary.lifecycle.state,
-            folder_not_found: summary
-                .lifecycle
-                .folder_not_found()
-                .then(text::folder_not_found),
+            folder_not_found: folder_not_found(&summary.course),
             outside_term: summary.timeline.outside_term,
             ai_policy: summary.course.ai_policy,
             ai_policy_note: summary.course.ai_policy_note.clone(),
@@ -1711,12 +1717,14 @@ struct MaterialPage {
     data_as_of: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     structure_pending: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder_not_found: Option<String>,
     course: String,
     ai_materials: AiMaterialsState,
     #[serde(skip_serializing_if = "Option::is_none")]
     note: Option<String>,
     /// Which materials these are, and how to get the next ones. (Absent, like `total`, for a
-    /// course whose materials haven't been read yet.)
+    /// course whose materials haven't been read yet, or whose folder is missing.)
     #[serde(skip_serializing_if = "Option::is_none")]
     shown: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1735,6 +1743,8 @@ struct Week {
     /// then means "not read", not "nothing there".
     #[serde(skip_serializing_if = "Option::is_none")]
     structure_pending: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder_not_found: Option<String>,
     course: CourseInfo,
     ai_materials: AiMaterialsState,
     phase: CoursePhase,

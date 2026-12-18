@@ -273,7 +273,10 @@ impl App {
                         let state = summaries
                             .iter()
                             .find(|s| s.course.id == course.id)
-                            .map(|s| s.lifecycle.state);
+                            .map(|s| &s.lifecycle)
+                            // (A missing folder alone doesn't say that the course is over.)
+                            .filter(|l| l.suggest_removal || !l.folder_not_found())
+                            .map(|l| l.state);
                         match state {
                             Some(LifecycleState::Ended) => RemovalReason::Ended,
                             Some(LifecycleState::Inactive) => RemovalReason::Inactive,

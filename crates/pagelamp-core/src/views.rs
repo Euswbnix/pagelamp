@@ -698,6 +698,7 @@ pub(crate) fn week_materials_with(
         }
     };
     let note = note_kind.map(|kind| match kind {
+        _ if course.folder_not_found() => folder_not_found_note(),
         // The real reason: such a course may be inside its term dates, or have none.
         WeekNoteKind::OutsideTerm if no_current_week => no_current_week_note(),
         _ => week_note_text(kind, shown_week),
@@ -1575,6 +1576,13 @@ fn no_current_week_note() -> String {
         "The course is over, inactive or hasn't started, so it has no current week; showing \
          materials published in the last {RECENT_DAYS} days."
     )
+}
+
+/// The note of a course whose folder is missing, whatever week was asked for.
+fn folder_not_found_note() -> String {
+    "The course's folder can't be found right now, so its materials aren't here. That doesn't \
+     mean that the course is over."
+        .to_string()
 }
 
 /// English text for `WeekMaterials.note` (UIs localise from `note_kind`).

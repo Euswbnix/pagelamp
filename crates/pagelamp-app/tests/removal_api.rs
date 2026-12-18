@@ -1229,6 +1229,9 @@ async fn a_course_whose_folder_is_gone_can_be_removed_and_restored() {
         .find(|c| c.course.code.as_deref() == Some("DEMO101"))
         .expect("the course is still listed");
     assert!(summary.lifecycle.folder_not_found());
+    assert!(!summary.lifecycle.suggest_removal);
+    let overview = f.app.lifecycle_summary().unwrap();
+    assert!(!overview.suggested.contains(&summary.course.id));
     assert_eq!(summary.timeline.current_week, None);
     let id = summary.course.id.clone();
     let store = Store::open(&f.app.db_path()).unwrap();
@@ -1239,6 +1242,7 @@ async fn a_course_whose_folder_is_gone_can_be_removed_and_restored() {
         .remove_courses(vec!["DEMO101".into()], purge_now())
         .await
         .unwrap();
+    assert_eq!(report.removed[0].reason, RemovalReason::Other);
     assert!(store.get_course(&id).unwrap().is_none());
     assert_eq!(
         store
