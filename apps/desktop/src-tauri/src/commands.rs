@@ -475,7 +475,8 @@ pub async fn purge_removed_courses(
         .await
 }
 
-/// A purged course only; the next sync brings it back.
+/// A purged course only, with the student's settings for it; the next sync adds it back if its
+/// source still lists it.
 #[tauri::command]
 pub async fn forget_removed_course(
     backend: State<'_, Backend>,

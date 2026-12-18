@@ -729,7 +729,7 @@ impl<T: CanvasTransport> Syncer<'_, T> {
                     // No row: it was removed (then a restore says why it doesn't come back), or
                     // never seen with its full fields (nothing to mark).
                     Err(pagelamp_core::Error::NotFound(_)) => {
-                        store.mark_removed_course_restricted(course)?;
+                        store.set_removed_course_restricted(course, true)?;
                     }
                     Err(err) => return Err(err),
                 }

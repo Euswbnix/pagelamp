@@ -251,7 +251,10 @@ export interface PageLampApi {
     removedIds: string[] | null,
     permanentIfNoTrash: boolean,
   ): Promise<PurgeReport>;
-  /** Purged courses only: the next sync brings the course back. */
+  /**
+   * Purged courses only, with the student's settings for them: the next sync adds the course back
+   * if its source still lists it.
+   */
   forgetRemovedCourse(removedId: string): Promise<void>;
 
   // ----- course calendar proposals (calendar design §7; F3) --------------------------------

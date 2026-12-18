@@ -1412,7 +1412,7 @@
 "removal.removed.movedToTrash" = "%1$@ 的文件已不在数据文件夹里，剩下的都移到了废纸篓。";
 "removal.removed.notDeletedError" = "因为意外错误，%1$@ 的数据还没有删除。请再试一次。";
 "removal.removed.notDeletedYet" = "%1$@ 的数据还没有删除：要保留的文件没能移到单独的文件夹。请关闭正在打开的文件，然后再试。";
-"removal.removed.pendingDue" = "%1$@ 移除 · 下次同步时删除数据";
+"removal.removed.pendingDue" = "%1$@ 移除 · 下次同步时删除数据（如果没有成功，PageLamp 会在每次同步时再试）";
 "removal.removed.pendingDueKeepFiles" = "%1$@ 移除 · 等要保留的文件移到单独的文件夹后，会在同步时删除数据（如果有文件正打开着，请先关闭）";
 "removal.removed.permanentFailed" = "%1$@ 的文件没能全部删除，剩下的还在数据文件夹里。";
 "removal.removed.purged" = "数据已于 %1$@ 删除";

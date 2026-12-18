@@ -325,7 +325,7 @@ describe("SourcesPage", () => {
         "The download folders of its courses go to the Trash with everything in them: 3 files (4.5 MB), including any you put there yourself.",
       ),
     ).toBeInTheDocument();
-    expect(within(dialog).queryByText(/another source|is a link/)).toBeNull();
+    expect(within(dialog).queryByText(/another source|is a link|Windows/)).toBeNull();
     // Except what the student kept when removing a course.
     expect(
       within(dialog).getByText(

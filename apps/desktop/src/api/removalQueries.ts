@@ -4,7 +4,7 @@
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "./context";
-import { queryKeys } from "./queries";
+import { queryKeys, removingCourses } from "./queries";
 import type { CourseDatesInput, RemoveOptions, RestoreOutcome, SnoozeKind } from "./types";
 
 export const removalKeys = {
@@ -89,6 +89,7 @@ export function useRemoveCourses() {
   const client = useQueryClient();
   const invalidate = useInvalidateAll();
   return useMutation({
+    mutationKey: removingCourses,
     mutationFn: (v: { courseIds: string[]; options: RemoveOptions }) =>
       api.removeCourses(v.courseIds, v.options),
     onSettled: (report) => {

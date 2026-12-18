@@ -220,10 +220,14 @@ impl App {
         let files_dir = paths::files_dir_in(self.data_dir());
         let owners = downloads::Owners::read(&store, &files_dir)?;
         // A folder that only courses to be removed use goes with the last of them, so one of them
-        // has to say so.
+        // has to say so. A folder source's course takes no folder along: where it goes together
+        // with the Canvas course, that one goes first (`purge_locked`), and the folder stays.
         let mut going = HashSet::new();
         for reference in &courses {
-            going.insert(store.resolve_course_with(reference, true)?.id);
+            let course = store.resolve_course_with(reference, true)?;
+            if self.source(&course.source_id)?.kind == SourceKind::Canvas {
+                going.insert(course.id);
+            }
         }
         let pending = store.tombstones()?.into_iter();
         going.extend(
@@ -477,8 +481,11 @@ impl App {
         };
         // A sync of its source, listed like `sync_source` (an update waits for it).
         let _activity = self.begin_activity(ActivityKind::Sync, Some(&tombstone.source_id));
-        self.write_store()?
-            .set_tombstone_state(removed_id, TombstoneState::Restoring)?;
+        let store = self.write_store()?;
+        // This sync finds out again.
+        store.set_removed_course_restricted(removed_id, false)?;
+        store.set_tombstone_state(removed_id, TombstoneState::Restoring)?;
+        drop(store);
         step();
         let cancel = self.begin_cancellable();
         let extractor = self.extractor(cancel.flag());
@@ -499,7 +506,6 @@ impl App {
             .tombstone(removed_id)?
             .is_some_and(|now| now.settings.access_restricted)
         {
-            // (This sync may have been the first to see that.)
             RestoreFailure::AccessRestricted
         } else if !result.ok {
             RestoreFailure::Other
@@ -704,14 +710,20 @@ impl App {
     /// Stage 2 for `targets` (`sync.lock` held), each on its own: a course that can't be purged
     /// is reported and the others go on (`purge_one`). Then the pre-update backup, if a purge
     /// asked for it, this one or an earlier one. A `restoring` course is left alone (its restore
-    /// runs, or is settled at the next sync).
+    /// runs, or is settled at the next sync). Of courses removed together, Canvas's go first: a
+    /// download folder that a folder source's course uses stays, as the question before said.
     fn purge_locked(
         &self,
         store: &Store,
-        targets: Vec<Tombstone>,
+        mut targets: Vec<Tombstone>,
         permanent_if_no_trash: bool,
     ) -> PurgeReport {
         let mut report = PurgeReport::default();
+        let canvas = |t: &Tombstone| {
+            let source = self.source(&t.source_id);
+            source.is_ok_and(|source| source.kind == SourceKind::Canvas)
+        };
+        targets.sort_by_cached_key(|t| (t.purge_after, !canvas(t)));
         for tombstone in targets {
             if tombstone.state == TombstoneState::Restoring {
                 continue;
@@ -909,8 +921,9 @@ fn settle_restore(store: &Store, removed_id: &str) -> Result<bool> {
     }
 }
 
-/// A course is back: a calendar feed read meanwhile left its events without a course. The course is
-/// back whatever happens here, and the next sync links them too.
+/// A course is back: a calendar feed read meanwhile left its events without a course, or with
+/// another one of its code. The course is back whatever happens here, and the next sync links them
+/// too.
 fn relink_events(store: &Store) {
     if let Err(err) = store.relink_events() {
         tracing::warn!(target: "pagelamp::removal", "could not link calendar events to courses: {err}");

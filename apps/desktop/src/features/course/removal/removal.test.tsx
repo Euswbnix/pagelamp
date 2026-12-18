@@ -345,6 +345,34 @@ describe("back in PageLamp's window", () => {
     ).toBeVisible();
   });
 
+  it("leaves the dialog alone while its removal runs", async () => {
+    const { mock, back } = away("demo");
+    const id = "canvas:canvas.demo.test/course/205";
+    const remove = mock.removeCourses;
+    let answer = () => {};
+    vi.spyOn(mock, "removeCourses").mockImplementation(async (ids, options) => {
+      const report = await remove(ids, options);
+      // The course is gone from here on; its files are still on their way to the Trash.
+      await new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      return report;
+    });
+    const { user } = await openCourse(id, { query: "tab=settings", api: mock });
+    await user.click(await screen.findByRole("button", { name: "Remove from PageLamp…" }));
+    const dialog = await screen.findByRole("dialog");
+    await previewed(dialog);
+    await user.click(within(dialog).getByRole("button", { name: "Remove 1 course" }));
+    await waitFor(async () => expect(await mock.removedCourses()).toHaveLength(1));
+    act(() => back());
+    await settled();
+    expect(screen.getByRole("button", { name: "Removing…" })).toBeInTheDocument();
+    expect(screen.queryByText("Course not found")).toBeNull();
+    act(() => answer());
+    expect(await screen.findByText(/ removed$/)).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Courses" })).toBeInTheDocument();
+  });
+
   it("counts the files again for an open question", async () => {
     const { mock, back } = away("demo");
     let files = 2;
@@ -497,6 +525,7 @@ describe("what the dialog offers", () => {
         /^2 files in the download folder \(.*\), including any you put there yourself$/,
       ),
     ).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Windows/)).toBeNull();
     expect(within(dialog).getByText("Some things can't be brought back:")).toBeInTheDocument();
     expect(
       within(dialog).getByText("Downloading files again counts as viewing them in Canvas."),
@@ -1463,7 +1492,11 @@ describe("Removed courses in Settings", () => {
       list.map((r) => (r.state === "pending" ? { ...r, purge_in_days: 0 } : r)),
     );
     renderRoute(paths.settings, { api: mock });
-    expect(await screen.findByText(/ · its data is deleted at the next sync$/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        / · its data is deleted at the next sync \(if that fails, PageLamp tries again at each sync\)$/,
+      ),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/in 0 days/)).toBeNull();
   });
 
@@ -1586,7 +1619,7 @@ describe("Removed courses in Settings", () => {
       const { unmount } = renderRoute(paths.settings, { api: mock });
       await screen.findByRole("list", { name: "Removed courses" });
       expect(screen.queryAllByText(held)).toHaveLength(shown ? 1 : 0);
-      expect(screen.queryAllByText(/ · its data is deleted at the next sync$/)).toHaveLength(
+      expect(screen.queryAllByText(/ · its data is deleted at the next sync \(/)).toHaveLength(
         shown ? 0 : 1,
       );
       unmount();

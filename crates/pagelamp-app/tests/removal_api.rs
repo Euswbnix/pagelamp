@@ -550,13 +550,13 @@ async fn a_restore_that_cant_bring_the_course_back_says_why() {
     let removed = &app.removed_courses().unwrap()[0];
     assert_eq!(removed.state, TombstoneState::Purged, "back to purged");
 
-    // It was restricted by date when it was removed: that is the reason.
+    // Also where it was restricted by date when it was removed: Canvas's list says what holds now.
     let temp = tempfile::tempdir().unwrap();
     let (app, id) = purged_canvas_course(temp.path(), &canvas.uri(), true).await;
     let outcome = app.restore_course(&id).await.unwrap();
     assert_eq!(
         outcome.failure,
-        Some(pagelamp_app::RestoreFailure::AccessRestricted)
+        Some(pagelamp_app::RestoreFailure::NotListed)
     );
 
     // Canvas can't be reached.
@@ -3260,6 +3260,41 @@ async fn a_course_that_comes_back_has_its_feed_s_deadlines() {
     }
 }
 
+/// Another folder with the same code had the deadlines meanwhile: they go back to the course they
+/// belonged to, as the next read of the feed would do.
+#[tokio::test]
+async fn a_course_that_comes_back_takes_its_deadlines_from_one_with_its_code() {
+    for options in [options(), purge_now()] {
+        let server = wiremock::MockServer::start().await;
+        let f = fixture().await;
+        let twin = f.temp.path().join("Courses/DEMO101 Winter");
+        std::fs::create_dir(&twin).unwrap();
+        std::fs::write(twin.join("notes.txt"), "Respiration").unwrap();
+        let feed = demo_feed(&f, &server).await;
+        for source in [&f.folder_source, &feed] {
+            let sync = f.app.sync_source(source, SyncRequest::default(), |_| {});
+            assert!(sync.await.unwrap().ok);
+        }
+        let courses = f.app.list_courses().unwrap();
+        let twins = courses.iter().map(|c| &c.course);
+        let twins: Vec<String> = twins
+            .filter(|c| c.code.as_deref() == Some("DEMO101"))
+            .map(|c| c.id.clone())
+            .collect();
+        assert_eq!(twins.len(), 2);
+        let deadlines = |id: &String| f.app.list_deadlines(Some(id), 365 * 10, 0).unwrap().len();
+        let (with, without): (Vec<String>, Vec<String>) =
+            twins.into_iter().partition(|id| deadlines(id) == 1);
+        let report = f.app.remove_courses(with.clone(), options);
+        let id = report.await.unwrap().removed[0].removed_id.clone();
+        let sync = f.app.sync_source(&feed, SyncRequest::default(), |_| {});
+        assert!(sync.await.unwrap().ok);
+        assert_eq!(deadlines(&without[0]), 1);
+        assert!(f.app.restore_course(&id).await.unwrap().restored);
+        assert_eq!((deadlines(&with[0]), deadlines(&without[0])), (1, 0));
+    }
+}
+
 /// Between a restore's sync and its end, or after a quit there, the course has its text again but
 /// not yet the student's settings: nothing of it is found or read until it has them.
 #[tokio::test]
@@ -3460,6 +3495,41 @@ async fn assert_downloads_shared(file: &str, prepare: impl Fn(&Fixture)) {
     }
 }
 
+/// Both courses of the folder go together, in whatever order, at once or after the 7 days: the
+/// folder source's takes no folder along, and the question says so.
+#[tokio::test]
+async fn a_folder_source_s_course_removed_too_leaves_the_folder() {
+    for (at_once, canvas_first) in [(true, true), (true, false), (false, true), (false, false)] {
+        let f = fixture().await;
+        downloads_as_course_folders(&f).await;
+        let canvas = format!("{CANVAS}/course/303");
+        let courses = f.app.list_courses().unwrap();
+        let folder = courses.iter().map(|c| &c.course.id);
+        let folder: Vec<&String> = folder.filter(|id| id.contains("DEMO303-303")).collect();
+        assert_eq!(folder.len(), 1);
+        let mut both = vec![canvas.clone(), folder[0].clone()];
+        if !canvas_first {
+            both.reverse();
+        }
+        let preview = f.app.removal_preview(both.clone()).unwrap();
+        let item = preview.items.iter().find(|i| i.course_id == canvas);
+        let item = item.unwrap();
+        assert_eq!(item.shared_folders, ["DEMO303-303"]);
+        assert_eq!(item.downloaded_files, 0);
+        if at_once {
+            f.app.remove_courses(both, purge_now()).await.unwrap();
+        } else {
+            f.app.remove_courses(both, options()).await.unwrap();
+            make_due(&f.app);
+            f.app.purge_removed_courses(None, false).await.unwrap();
+        }
+        let removed = f.app.removed_courses().unwrap();
+        assert!(removed.iter().all(|r| r.state == TombstoneState::Purged));
+        assert!(f.downloads.join("slides.txt").exists());
+        assert!(moved(&f.trash).is_empty());
+    }
+}
+
 #[tokio::test]
 async fn a_folder_source_on_the_downloads_shares_their_folders() {
     assert_downloads_shared("slides.txt", |_| ()).await;
@@ -3562,12 +3632,33 @@ async fn a_purge_says_which_waiting_files_the_trash_took() {
         assert!(report.purged.is_empty() && report.deleted_permanently.is_empty());
         // Nothing waits any more.
         assert!(purge().await.unwrap().moved_to_trash.is_empty());
-
-        let report = f.app.remove_courses(vec!["DEMO101".into()], options());
-        let id = report.await.unwrap().removed[0].removed_id.clone();
-        let purge = f.app.purge_removed_courses(Some(vec![id.clone()]), false);
-        let report = purge.await.unwrap();
-        assert_eq!(report.purged, [id]);
-        assert!(report.moved_to_trash.is_empty(), "not a course's purge");
     }
+}
+
+/// Not for a course whose data goes now, and not for files that the student took away meanwhile.
+#[tokio::test]
+async fn a_purge_says_nothing_of_the_trash_where_no_file_waited_for_it() {
+    let f = fixture().await;
+    f.app
+        .remove_courses(vec!["DEMO303".into()], options())
+        .await
+        .unwrap();
+    let id = format!("{CANVAS}/course/303");
+    let purge = || f.app.purge_removed_courses(Some(vec![id.clone()]), false);
+    let report = purge().await.unwrap();
+    assert_eq!(report.purged, std::slice::from_ref(&id));
+    assert_eq!(moved(&f.trash), std::slice::from_ref(&f.downloads));
+    assert!(report.moved_to_trash.is_empty());
+
+    let f = fixture().await;
+    f.trash.fail.store(true, Ordering::SeqCst);
+    f.app
+        .remove_courses(vec!["DEMO303".into()], purge_now())
+        .await
+        .unwrap();
+    std::fs::remove_dir_all(&f.downloads).unwrap();
+    f.trash.fail.store(false, Ordering::SeqCst);
+    let purge = f.app.purge_removed_courses(Some(vec![id]), false);
+    let report = purge.await.unwrap();
+    assert!(report.files_pending.is_empty() && report.moved_to_trash.is_empty());
 }

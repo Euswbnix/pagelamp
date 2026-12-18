@@ -41,7 +41,7 @@ import { evidenceText } from "../timeline/evidence";
 import { formatBytes } from "./format";
 import { useFilesKeptNote, useRestoreFailureText } from "./restoreText";
 
-/** What a later sync can't bring back (a course Canvas restricts has its own line, by name). */
+/** What a later sync can't bring back (a course that can't be synced again has its own line). */
 const LOST_ORDER: LostAfterPurge[] = ["old_announcements", "locked_files"];
 
 /** Also when the files couldn't be counted: there can be some. */

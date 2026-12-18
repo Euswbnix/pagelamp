@@ -376,14 +376,14 @@ impl Store {
         expect_changed(changed, "removed course", course_id)
     }
 
-    /// The LMS restricts the removed course by date now, which a restore that can't bring it back
-    /// says. Nothing to note for a course that wasn't removed.
-    pub fn mark_removed_course_restricted(&self, course_id: &str) -> Result<()> {
+    /// Whether the LMS restricts the removed course by date, which a restore that can't bring it
+    /// back says. Nothing to note for a course that wasn't removed.
+    pub fn set_removed_course_restricted(&self, course_id: &str, restricted: bool) -> Result<()> {
         self.conn.execute(
             "UPDATE course_tombstones
-             SET settings_json = json_set(settings_json, '$.access_restricted', json('true'))
+             SET settings_json = json_set(settings_json, '$.access_restricted', json(?2))
              WHERE course_id = ?1 AND json_valid(settings_json)",
-            [course_id],
+            params![course_id, if restricted { "true" } else { "false" }],
         )?;
         Ok(())
     }

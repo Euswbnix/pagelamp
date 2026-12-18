@@ -176,8 +176,9 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   PageLamp never changes or deletes a `(kept)` folder again,
   not even when you restore the course or remove its source; delete it yourself when you no longer
   need it.
-  If the course's folder can't be renamed (for example because a file in it is open), the course's
-  data isn't deleted yet, and PageLamp tries again at each sync. If you don't tick it and the move
+  If the course's folder can't be renamed (for example because a file in it is open), or the data
+  folder's `files/` can't be read (for example because it is on a disk that isn't connected), the
+  course's data isn't deleted yet, and PageLamp tries again at each sync. If you don't tick it and the move
   to the Trash fails, the files stay where they are and PageLamp tries again at each sync; before
   the course can come back, it tries the Trash once more and otherwise keeps the files in a folder
   whose name ends in `(kept)`. Files you put back from the Trash yourself are kept the same way. If

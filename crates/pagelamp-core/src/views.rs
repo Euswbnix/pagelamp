@@ -939,13 +939,14 @@ pub fn read_material(
 ) -> Result<MaterialText> {
     let not_found = || Error::NotFound(format!("material '{material_id}'"));
     let material = store.get_material(material_id)?.ok_or_else(not_found)?;
+    // Before the course: a restore's end puts the student's settings back as it deletes this.
+    if store.tombstone(&material.course_id)?.is_some() {
+        return Err(not_found());
+    }
     let course = store
         .get_course(&material.course_id)?
         .filter(|c| !c.hidden)
         .ok_or_else(not_found)?;
-    if store.tombstone(&course.id)?.is_some() {
-        return Err(not_found());
-    }
     let data = CourseData::load(store, &course)?;
     let ai_materials = course.ai_materials();
     let total_chunks = data.chunks_of(&material.id);

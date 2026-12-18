@@ -1742,25 +1742,30 @@ impl Store {
         )
     }
 
-    /// Link events that have no course yet but carry a `course_hint` to the course that hint
-    /// names (`model::course_for_hint`, over all courses including hidden ones). Run after a
-    /// folder/Canvas sync so calendar events synced before their course existed get linked.
-    /// Local only; returns how many events were linked.
+    /// Link the events that carry a `course_hint` (a calendar feed's) to the course that hint
+    /// names (`model::course_for_hint`, over all courses including hidden ones), as the next read
+    /// of the feed would. Run after a folder/Canvas sync, so that calendar events synced before
+    /// their course existed get linked, and when a removed course is back: another one with its
+    /// code may have had its events meanwhile. An event whose hint names no course keeps its
+    /// link. Local only; returns how many events were linked.
     pub fn relink_events(&self) -> Result<usize> {
         let courses = self.list_courses(true)?;
         if courses.is_empty() {
             return Ok(0);
         }
-        let pending: Vec<(String, String)> = self.query_list(
-            "SELECT id, course_hint FROM events
-             WHERE course_id IS NULL AND course_hint IS NOT NULL
+        let hinted: Vec<(String, String, Option<String>)> = self.query_list(
+            "SELECT id, course_hint, course_id FROM events
+             WHERE course_hint IS NOT NULL
              ORDER BY id",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
-        let links: Vec<(String, &str)> = pending
+        let links: Vec<(String, &str)> = hinted
             .into_iter()
-            .filter_map(|(id, hint)| Some((id, course_for_hint(&hint, &courses)?.id.as_str())))
+            .filter_map(|(id, hint, linked)| {
+                let course = course_for_hint(&hint, &courses)?.id.as_str();
+                (linked.as_deref() != Some(course)).then_some((id, course))
+            })
             .collect();
         if links.is_empty() {
             return Ok(0);

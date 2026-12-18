@@ -1412,7 +1412,7 @@
 "removal.removed.movedToTrash" = "%1$@'s files aren't in the data folder any more. What was left is in the Trash.";
 "removal.removed.notDeletedError" = "%1$@'s data isn't deleted yet because of an unexpected error. Try again.";
 "removal.removed.notDeletedYet" = "%1$@'s data isn't deleted yet: the files to keep couldn't be set aside. Close any that are open, then try again.";
-"removal.removed.pendingDue" = "Removed %1$@ · its data is deleted at the next sync";
+"removal.removed.pendingDue" = "Removed %1$@ · its data is deleted at the next sync (if that fails, PageLamp tries again at each sync)";
 "removal.removed.pendingDueKeepFiles" = "Removed %1$@ · its data is deleted at a sync, once the files to keep can be set aside (close any that are open)";
 "removal.removed.permanentFailed" = "Not all of %1$@'s files could be deleted. What's left is still in the data folder.";
 "removal.removed.purged" = "Data deleted %1$@";

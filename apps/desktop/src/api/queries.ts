@@ -38,6 +38,9 @@ export const queryKeys = {
   updaterStatus: () => ["updater-status"] as const,
 };
 
+/** `useRemoveCourses` while it runs. */
+export const removingCourses = ["removing-courses"] as const;
+
 // ----- reads ----------------------------------------------------------------------------------
 
 export function useStatus() {
@@ -119,6 +122,9 @@ export function useRefreshOnWindowFocus() {
   useEffect(
     () =>
       api.onWindowFocus(() => {
+        // A removal refreshes everything when it ends. Before that, the page that asked for it
+        // would find its course gone, and take the dialog with it.
+        if (client.isMutating({ mutationKey: removingCourses }) > 0) return;
         for (const queryKey of [
           queryKeys.studyPlan(),
           queryKeys.courses(),
