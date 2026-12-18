@@ -58,8 +58,7 @@ fn tombstone_from_row(row: &Row<'_>) -> rusqlite::Result<Tombstone> {
         keep_files: row.get("keep_files")?,
         files_pending: row.get("files_pending")?,
         delete_backup: row.get("delete_backup")?,
-        // An unreadable snapshot only loses what a restore would put back.
-        settings: serde_json::from_str(&settings).unwrap_or_default(),
+        settings: CourseSettings::read(&settings),
     })
 }
 
@@ -246,6 +245,11 @@ impl Store {
                 ));
             }
             self.set_course_hidden(course_id, tombstone.settings.hidden)?;
+            // The course still has its settings. Off here and not there: the record can't say
+            // whether the course was hidden (`CourseSettings::read`).
+            if tombstone.settings.ai_access == Some(false) {
+                self.set_course_ai_access(course_id, false)?;
+            }
             self.delete_tombstone(course_id)
         })
     }
