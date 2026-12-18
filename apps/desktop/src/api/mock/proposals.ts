@@ -104,7 +104,7 @@ export function createProposalsMock(deps: {
   /** Courses whose first cloud run already showed the question (b) reminder (D37, D49). */
   const reminded = new Set<string>();
   /** The readings running now, by generation id, and the batches. */
-  const running = new Map<string, { courseId: string; cloud: boolean }>();
+  const running = new Map<string, { courseId: string; cloud: boolean; codex: boolean }>();
   const runningBatches = new Set<string>();
 
   function stateOf(courseId: string): CourseState {
@@ -525,14 +525,20 @@ export function createProposalsMock(deps: {
     if (course)
       throw new ApiError("blocked", "AI reading can't run for this course.", { blocked: course });
     const { failure, backend, asksServer, ...run } = await deps.aiGate(courseId, overrideBudget);
-    running.set(generationId, { courseId, cloud: !run.on_device });
+    const codex = backend.kind === "codex";
+    // Not known to send to the cloud until the server here has answered (below).
+    running.set(generationId, { courseId, cloud: false, codex });
     try {
       if (asksServer) {
         // Asking the server here where the model runs: a stop then ends the reading before
         // anything was sent (nothing to remind of). Elsewhere it starts at once, like the facade.
         await deps.step();
         if (stopped()) throw stop();
+        // The facade's gate comes once that is known: "not allowed" answered meanwhile doesn't
+        // stop the reading (`stopCourse`), it blocks it here.
+        await deps.aiGate(courseId, overrideBudget);
       }
+      running.set(generationId, { courseId, cloud: !run.on_device, codex });
       onEvent({ type: "started", generation_id: generationId, ...run });
       // Once it started, however it ends (like the facade's last step): the course's first
       // cloud run with question (b) unanswered or "not sure" (D37 option 2), by the answer
@@ -612,7 +618,7 @@ export function createProposalsMock(deps: {
       }),
   } satisfies Pick<ProposalsApi, "readCourseCalendar" | "readCourseCalendars" | "cancelGeneration">;
 
-  /** A batch reading: one course after another until done or stopped. */
+  /** A batch reading: one course after another until done, or until one ends as cancelled. */
   async function readBatch(
     courseIds: string[],
     batchId: string,
@@ -646,6 +652,9 @@ export function createProposalsMock(deps: {
         }
         outcomes.push(outcome);
         onEvent({ type: "course_finished", outcome });
+        // Like the facade: any reading that ends as cancelled ends the batch (its course answered
+        // "not allowed", its provider removed), not only a stop of the batch itself.
+        if (outcome.error === "cancelled") break;
       }
     } finally {
       runningBatches.delete(batchId);
@@ -662,6 +671,11 @@ export function createProposalsMock(deps: {
   /** A course answered "not allowed": its readings that send to the cloud stop. */
   function stopCourse(courseId: string) {
     for (const [id, r] of running) if (r.courseId === courseId && r.cloud) cancelled.add(id);
+  }
+
+  /** Whether Codex is running for a reading (it keeps its home locked meanwhile). */
+  function codexReads(): boolean {
+    return [...running.values()].some((r) => r.codex);
   }
 
   /**
@@ -752,7 +766,13 @@ export function createProposalsMock(deps: {
       ),
   };
 
-  return { api: { ...api, ...runs } satisfies ProposalsApi, forgetAi, cancelAll, stopCourse };
+  return {
+    api: { ...api, ...runs } satisfies ProposalsApi,
+    forgetAi,
+    cancelAll,
+    stopCourse,
+    codexReads,
+  };
 }
 
 /** "September 8" in English, as a syllabus would write it (quotes are the material's words). */

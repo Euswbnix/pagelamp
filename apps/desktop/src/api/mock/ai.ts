@@ -95,6 +95,8 @@ export interface MockAiContext {
   cancelReadings: () => void;
   /** A course's readings that send to the cloud stop (answered "not allowed"). */
   stopCourseReadings: (courseId: string) => void;
+  /** Whether Codex is running for a reading now. */
+  codexReads: () => boolean;
 }
 
 /** D18: US$5 soft cap, warn at 80%. */
@@ -804,10 +806,17 @@ export function createMockAi(ctx: MockAiContext): AiApi {
 
     removeAllAiData: async () => {
       await ctx.delay(300);
-      // Like the facade: Codex's sign-in ends first; then the keys, and a provider whose key
-      // the keychain keeps stays (with its key); everything else goes, then it says so. This
-      // app's readings stop first.
+      // Like the facade: Codex's sign-in ends first, which a running Codex refuses, so nothing
+      // is stopped or removed then.
+      if (ctx.codexReads()) {
+        throw new ApiError(
+          "busy",
+          "Codex is in use by another PageLamp window or command. Try again when it has finished.",
+        );
+      }
       codex.forget();
+      // Then this app's readings stop, and the keys go; a provider whose key the keychain keeps
+      // stays (with its key); everything else goes, then it says so.
       ctx.cancelReadings();
       const kept = providers.filter((p) => p.key_last4 && lockedKeys.has(p.provider_id));
       const generations = ctx.forgetAiRecords();

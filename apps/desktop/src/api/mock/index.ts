@@ -792,6 +792,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     forgetAiRecords: () => courseProposals.forgetAi(),
     cancelReadings: () => courseProposals.cancelAll(),
     stopCourseReadings: (courseId) => courseProposals.stopCourse(courseId),
+    codexReads: () => courseProposals.codexReads(),
   });
 
   /** A material with a local file on this computer (and, to open it, a document type). */
