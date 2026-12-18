@@ -161,7 +161,7 @@ static WEEK_PATTERNS: LazyLock<[WeekPattern; 4]> = LazyLock::new(|| {
 ///   "DEMO101_W05_slides.pdf" must still match) and full-width digits "０".."９", which Chinese
 ///   input methods often produce, become ASCII digits.
 pub fn parse_week_hint(name: &str) -> Option<u32> {
-    let normalized: String = name.chars().map(normalize_char).collect();
+    let normalized = normalize_name(name);
     WEEK_PATTERNS.iter().find_map(|pattern| {
         pattern
             .regex
@@ -169,6 +169,11 @@ pub fn parse_week_hint(name: &str) -> Option<u32> {
             .filter_map(|captures| captures.get(1)?.as_str().parse::<u32>().ok())
             .find(|week| (1..=pattern.max_week).contains(week))
     })
+}
+
+/// A title or name as its week number is read from it (see `parse_week_hint`).
+pub(crate) fn normalize_name(name: &str) -> String {
+    name.chars().map(normalize_char).collect()
 }
 
 /// `_` → space, full-width digit → ASCII digit, anything else unchanged (see `parse_week_hint`).
@@ -462,7 +467,8 @@ fn calendar_confidence(
 
 /// Rule 1: the student's dates are High, unless at least 2 recent (non-bulk) observations are
 /// 2 or more weeks off. Materials consistently `k` weeks off (at least 3) are a numbering
-/// difference, not a disagreement.
+/// difference, not a disagreement: a week early or late is no difference in the week, a larger
+/// one leaves open which of the two counts is right.
 fn student_confidence(
     input: &TermInput<'_>,
     resolved: &ResolvedTerm,
@@ -484,7 +490,11 @@ fn student_confidence(
         && offsets.iter().all(|(_, offset)| *offset == k)
     {
         lines.item(EvidenceItem::new(EvidenceCode::NumberingOffset).number("offset", k));
-        return Confidence::High;
+        return if k.abs() == 1 {
+            Confidence::High
+        } else {
+            Confidence::Medium
+        };
     }
     let recent_off = offsets
         .iter()
@@ -546,7 +556,13 @@ fn phase_lines(state: &PhaseState, breaks: &[CalendarBreak], today: NaiveDate, l
         }
         CoursePhase::Break => {
             if let Some(kind) = state.break_kind {
-                lines.item(EvidenceItem::new(EvidenceCode::InBreak).kind(kind));
+                let days = state.break_span;
+                lines.item(
+                    EvidenceItem::new(EvidenceCode::InBreak)
+                        .kind(kind)
+                        .opt_date("start", days.map(|days| days.start))
+                        .opt_date("end", days.map(|days| days.end)),
+                );
             }
         }
         CoursePhase::Teaching => {
@@ -775,10 +791,8 @@ fn calendar_signal(term: &TermResolution, week: u32, today: NaiveDate) -> WeekSi
     {
         let monday = week_one_monday(segment.first_class);
         let from = segment.first_week_number;
-        evidence = format!(
-            "the second half started the week of {monday} with week {from}, so {today} is \
-             calendar week {week}"
-        );
+        evidence =
+            format!("the week of {monday} is week {from}, so {today} is calendar week {week}");
         item = EvidenceItem::new(EvidenceCode::WeekFromSecondHalf)
             .number("week", week)
             .date("monday", monday)

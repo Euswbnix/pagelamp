@@ -90,6 +90,7 @@
     "evidence": "我们是怎么判断的",
     "evidenceEmpty": "还没有线索。同步这门课，或在下面设置日期。",
     "fromCalendar": "来自学校校历",
+    "fromSource": "来自{{source}}",
     "setByYou": "由你设置",
     "startFromCalendar": "开始日期来自学校校历",
     "endSetByYou": "结束日期由你设置"
@@ -107,7 +108,7 @@
     "hint": {
       "upcoming": "还没开始上课。",
       "current": "这门课正在进行。",
-      "finishing": "课已经上完，可能还有考试、其他安排或新动态。",
+      "finishing": "这门课快要结束了，可能还有考试、其他安排或新动态。",
       "ended": "这门课看起来已经结束，已归入“往期课程”；它的截止日期仍会列出。",
       "inactive": "这门课很久没有动静，也没有日期。它会列在“往期课程”里。",
       "unknown": "暂时判断不出这门课是否在进行。"
@@ -223,6 +224,7 @@
     "student_end_used": "只采用了你设置的最后一天上课日期 {{end}}；第 1 周来自其他日期",
     "first_half_end": "你设置的最后一天上课日期 {{end}} 在这门全年课程的下半学年之前，所以按学校校历，这门课 1 月还会继续",
     "last_class_from": "最后一天上课的日期 {{end}} 来自{{source}}",
+    "start_in_break": "{{start}} 在学校校历的假期里，所以从 {{date}} 开始计周",
     "lms_course_dates": "采用 Canvas 课程日期：{{start}} 到 {{end}}",
     "lms_course_dates_no_end": "采用 Canvas 课程开始日期：{{start}}",
     "lms_term_dates": "采用 Canvas 学期“{{term_name}}”：{{start}} 到 {{end}}",
@@ -261,7 +263,7 @@
     "institution_calendar_missing": "此版本的校历里没有 {{session}} 学期的日期：只用学期月份来界定课程范围",
     "session_window_no_section": "{{session}} 学期在 {{start}} – {{end}} 之间",
     "week_from_dates": "第 1 周从 {{monday}} 那一周开始 → 第 {{week}} 周",
-    "week_from_second_half": "下半学年从 {{monday}} 那一周开始，记为第 {{from}} 周 → 第 {{week}} 周",
+    "week_from_second_half": "从 {{monday}} 那一周（第 {{from}} 周）算起 → 第 {{week}} 周",
     "week_from_module_unlock": "模块“{{title}}”于 {{date}} 解锁 → 第 {{week}} 周",
     "week_from_recent_materials": "最近 {{days}} 天的资料到了第 {{week}} 周（“{{title}}”，{{date}}）",
     "week_from_latest_material": "最近 {{days}} 天没有新内容；最新的带周数资料是第 {{week}} 周的（“{{title}}”，{{date}}）",
@@ -276,6 +278,7 @@
     "numbering_offset": "教授资料上的周数和日期对不上（相差 {{offset}}）：可能是提前或推后发布，也可能计周方式不同",
     "break_numbered": "教授的资料给阅读周也编了周数，所以这里也算一周",
     "second_half_numbering": "教授的资料从第 {{week}} 周开始下半学年，所以这里也这样计周",
+    "first_week_numbered": "教授的资料把 {{monday}} 那一周记为第 {{week}} 周，所以这里从这个数往后计周",
     "breaks_unknown": "还不知道阅读周和假期，所以周数可能偏大",
     "no_week_signal": "还没有线索能说明现在是第几周",
     "starts_on": "{{date}} 开课",

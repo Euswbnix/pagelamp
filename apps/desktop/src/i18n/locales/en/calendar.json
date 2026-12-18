@@ -90,6 +90,7 @@
     "evidence": "How we worked this out",
     "evidenceEmpty": "No clues yet. Sync this course or set its dates below.",
     "fromCalendar": "From the university's calendar",
+    "fromSource": "From {{source}}",
     "setByYou": "Set by you",
     "startFromCalendar": "Start from the university's calendar",
     "endSetByYou": "End set by you"
@@ -107,7 +108,7 @@
     "hint": {
       "upcoming": "Classes haven't started yet.",
       "current": "This course is under way.",
-      "finishing": "Classes are over. There may still be exams, other events or new posts.",
+      "finishing": "This course is coming to its end. There may still be exams, other events or new posts.",
       "ended": "This course looks finished. It's listed under Past courses; its deadlines are still listed.",
       "inactive": "Nothing has happened in this course for a long time, and it has no dates. It's listed under Past courses.",
       "unknown": "We can't tell yet whether this course is running."
@@ -223,6 +224,7 @@
     "student_end_used": "Only your last day of classes, {{end}}, is used; week 1 comes from other dates",
     "first_half_end": "Your last day of classes, {{end}}, falls before the second half of this full-year course, so the course goes on in January by the university's calendar",
     "last_class_from": "The last day of classes, {{end}}, comes from {{source}}",
+    "start_in_break": "{{start}} falls in a break of the university's calendar, so the weeks count from {{date}}",
     "lms_course_dates": "The Canvas course dates are used: {{start}} to {{end}}",
     "lms_course_dates_no_end": "The Canvas course start date is used: {{start}}",
     "lms_term_dates": "The Canvas term “{{term_name}}” is used: {{start}} to {{end}}",
@@ -261,7 +263,7 @@
     "institution_calendar_missing": "The school calendar in this version has no dates for session {{session}}: only its months bound the course",
     "session_window_no_section": "Session {{session}} runs within {{start}} – {{end}}",
     "week_from_dates": "Week 1 started the week of {{monday}} → week {{week}}",
-    "week_from_second_half": "The second half started with week {{from}} in the week of {{monday}} → week {{week}}",
+    "week_from_second_half": "Counted from the week of {{monday}}, which is week {{from}} → week {{week}}",
     "week_from_module_unlock": "Module “{{title}}” unlocked {{date}} → week {{week}}",
     "week_from_recent_materials": "Materials of the last {{days}} days go up to week {{week}} (“{{title}}”, {{date}})",
     "week_from_latest_material": "Nothing new in the last {{days}} days; the latest week-numbered material is for week {{week}} (“{{title}}”, {{date}})",
@@ -276,6 +278,7 @@
     "numbering_offset": "The week numbers on the professor's materials don't match the dates ({{offset}}): they're posted early or late, or counted differently",
     "break_numbered": "The professor's materials give the reading week a number, so it has one here too",
     "second_half_numbering": "The professor's materials start the second half at week {{week}}, so the weeks here do too",
+    "first_week_numbered": "The professor's materials call the week of {{monday}} week {{week}}, so the weeks here count from there",
     "breaks_unknown": "Reading weeks and breaks aren't known, so the week can run ahead",
     "no_week_signal": "Nothing names a current week yet",
     "starts_on": "Classes start {{date}}",

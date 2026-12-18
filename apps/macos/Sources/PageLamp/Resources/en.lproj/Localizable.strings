@@ -362,6 +362,7 @@
 "calendar.evidence.exam_period_estimated" = "The %1$@ days after the last class count as the exam period; the real exam dates may differ";
 "calendar.evidence.exams_over" = "By your dates, the course ended %1$@";
 "calendar.evidence.first_half_end" = "Your last day of classes, %1$@, falls before the second half of this full-year course, so the course goes on in January by the university's calendar";
+"calendar.evidence.first_week_numbered" = "The professor's materials call the week of %1$@ week %2$@, so the weeks here count from there";
 "calendar.evidence.folder_dates" = "The course folder's dates are used: %1$@ to %2$@";
 "calendar.evidence.folder_dates_no_end" = "The course folder's start date is used: %1$@";
 "calendar.evidence.in_break" = "%1$@: %2$@ – %3$@";
@@ -413,6 +414,7 @@
 "calendar.evidence.session_window_no_section" = "Session %1$@ runs within %2$@ – %3$@";
 "calendar.evidence.signal_agrees" = "Agrees with %1$@ (week %2$@)";
 "calendar.evidence.signal_disagrees" = "A weaker clue, %1$@, suggests week %2$@; the stronger one gives week %3$@";
+"calendar.evidence.start_in_break" = "%1$@ falls in a break of the university's calendar, so the weeks count from %2$@";
 "calendar.evidence.start_too_old" = "There's only a start date, %1$@, %2$@ weeks ago — longer than a term, so it no longer counts weeks";
 "calendar.evidence.starts_on" = "Classes start %1$@";
 "calendar.evidence.stays_until" = "By these dates, it stays with your current courses at least until %1$@";
@@ -431,7 +433,7 @@
 "calendar.evidence.week_from_latest_material" = "Nothing new in the last %1$@ days; the latest week-numbered material is for week %2$@ (“%3$@”, %4$@)";
 "calendar.evidence.week_from_module_unlock" = "Module “%1$@” unlocked %2$@ → week %3$@";
 "calendar.evidence.week_from_recent_materials" = "Materials of the last %1$@ days go up to week %2$@ (“%3$@”, %4$@)";
-"calendar.evidence.week_from_second_half" = "The second half started with week %1$@ in the week of %2$@ → week %3$@";
+"calendar.evidence.week_from_second_half" = "Counted from the week of %1$@, which is week %2$@ → week %3$@";
 "calendar.evidence.week_labels_fit" = "Week-numbered materials posted over %1$@ weeks put week 1 in the week of %2$@";
 "calendar.form.breaksNote" = "Reading weeks and exam dates can't be set here yet.";
 "calendar.form.clear" = "Clear my dates";
@@ -522,7 +524,7 @@
 "calendar.signal.recent_materials" = "recent materials";
 "calendar.status.hint.current" = "This course is under way.";
 "calendar.status.hint.ended" = "This course looks finished. It's listed under Past courses; its deadlines are still listed.";
-"calendar.status.hint.finishing" = "Classes are over. There may still be exams, other events or new posts.";
+"calendar.status.hint.finishing" = "This course is coming to its end. There may still be exams, other events or new posts.";
 "calendar.status.hint.inactive" = "Nothing has happened in this course for a long time, and it has no dates. It's listed under Past courses.";
 "calendar.status.hint.unknown" = "We can't tell yet whether this course is running.";
 "calendar.status.hint.upcoming" = "Classes haven't started yet.";
@@ -550,6 +552,7 @@
 "calendar.where.examsEnd" = "Exams end";
 "calendar.where.firstClass" = "First day of classes";
 "calendar.where.fromCalendar" = "From the university's calendar";
+"calendar.where.fromSource" = "From %1$@";
 "calendar.where.lastClass" = "Last day of classes";
 "calendar.where.noDates" = "No dates were found for this course yet. If the week shown is wrong, set the dates below.";
 "calendar.where.notUsedDates" = "%1$@: %2$@";

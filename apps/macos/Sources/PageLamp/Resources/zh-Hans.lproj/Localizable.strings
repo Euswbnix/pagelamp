@@ -362,6 +362,7 @@
 "calendar.evidence.exam_period_estimated" = "把最后一天上课后的 %1$@ 天算作考试期，实际考试日期可能不同";
 "calendar.evidence.exams_over" = "按你设置的日期，这门课已于 %1$@ 结束";
 "calendar.evidence.first_half_end" = "你设置的最后一天上课日期 %1$@ 在这门全年课程的下半学年之前，所以按学校校历，这门课 1 月还会继续";
+"calendar.evidence.first_week_numbered" = "教授的资料把 %1$@ 那一周记为第 %2$@ 周，所以这里从这个数往后计周";
 "calendar.evidence.folder_dates" = "采用课程文件夹设置的日期：%1$@ 到 %2$@";
 "calendar.evidence.folder_dates_no_end" = "采用课程文件夹设置的开始日期：%1$@";
 "calendar.evidence.in_break" = "%1$@：%2$@ – %3$@";
@@ -413,6 +414,7 @@
 "calendar.evidence.session_window_no_section" = "%1$@ 学期在 %2$@ – %3$@ 之间";
 "calendar.evidence.signal_agrees" = "与%1$@一致（第 %2$@ 周）";
 "calendar.evidence.signal_disagrees" = "较弱的线索（%1$@）显示第 %2$@ 周；更可靠的线索是第 %3$@ 周";
+"calendar.evidence.start_in_break" = "%1$@ 在学校校历的假期里，所以从 %2$@ 开始计周";
 "calendar.evidence.start_too_old" = "只有一个开始日期 %1$@，已经过去 %2$@ 周，超过一个学期，所以不再用它算周数";
 "calendar.evidence.starts_on" = "%1$@ 开课";
 "calendar.evidence.stays_until" = "按这些日期，它至少到 %1$@ 都算进行中的课程";
@@ -431,7 +433,7 @@
 "calendar.evidence.week_from_latest_material" = "最近 %1$@ 天没有新内容；最新的带周数资料是第 %2$@ 周的（“%3$@”，%4$@）";
 "calendar.evidence.week_from_module_unlock" = "模块“%1$@”于 %2$@ 解锁 → 第 %3$@ 周";
 "calendar.evidence.week_from_recent_materials" = "最近 %1$@ 天的资料到了第 %2$@ 周（“%3$@”，%4$@）";
-"calendar.evidence.week_from_second_half" = "下半学年从 %2$@ 那一周开始，记为第 %1$@ 周 → 第 %3$@ 周";
+"calendar.evidence.week_from_second_half" = "从 %1$@ 那一周（第 %2$@ 周）算起 → 第 %3$@ 周";
 "calendar.evidence.week_labels_fit" = "%1$@ 周里发布的带周数资料显示，第 1 周是 %2$@ 那一周";
 "calendar.form.breaksNote" = "阅读周和考试日期暂时还不能在这里设置。";
 "calendar.form.clear" = "清除我的日期";
@@ -522,7 +524,7 @@
 "calendar.signal.recent_materials" = "最近的资料";
 "calendar.status.hint.current" = "这门课正在进行。";
 "calendar.status.hint.ended" = "这门课看起来已经结束，已归入“往期课程”；它的截止日期仍会列出。";
-"calendar.status.hint.finishing" = "课已经上完，可能还有考试、其他安排或新动态。";
+"calendar.status.hint.finishing" = "这门课快要结束了，可能还有考试、其他安排或新动态。";
 "calendar.status.hint.inactive" = "这门课很久没有动静，也没有日期。它会列在“往期课程”里。";
 "calendar.status.hint.unknown" = "暂时判断不出这门课是否在进行。";
 "calendar.status.hint.upcoming" = "还没开始上课。";
@@ -550,6 +552,7 @@
 "calendar.where.examsEnd" = "考试结束";
 "calendar.where.firstClass" = "第一天上课";
 "calendar.where.fromCalendar" = "来自学校校历";
+"calendar.where.fromSource" = "来自%1$@";
 "calendar.where.lastClass" = "最后一天上课";
 "calendar.where.noDates" = "还没有找到这门课的日期。如果显示的周数不对，请在下面设置日期。";
 "calendar.where.notUsedDates" = "%1$@：%2$@";

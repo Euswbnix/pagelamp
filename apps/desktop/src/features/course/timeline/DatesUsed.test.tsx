@@ -87,6 +87,38 @@ describe("DatesUsed", () => {
     });
   });
 
+  it("names the source of an end that the student's dates don't have", () => {
+    const term = { anchor: "student_confirmed" as const, anchor_origin: "user" as const };
+    const from = (source: string) => ev("last_class_from", { end: "2026-12-08", source });
+    expect(
+      rows({ ...term, teaching: [fall], breaks: [] }, [ev("student_dates"), from("lms_term")]),
+    ).toMatchObject({ "Last day of classes": "Dec 8, 2026 | From the Canvas term dates" });
+    expect(
+      rows({ ...term, teaching: [fall] }, [
+        ev("student_dates"),
+        from("institution_calendar"),
+        ev("institution_breaks"),
+      ]),
+    ).toMatchObject({
+      "Last day of classes": "Dec 8, 2026 | From the university's calendar",
+      Breaks: expect.stringMatching(/ \| From the university's calendar$/),
+    });
+    // A start in the winter break counts from January's first class.
+    expect(
+      rows({ ...term, teaching: [winter] }, [
+        ev("student_dates"),
+        ev("start_in_break", { start: "2027-01-04", date: "2027-01-11" }),
+      ]),
+    ).toMatchObject({ "First day of classes": "Jan 11, 2027 | From the university's calendar" });
+  });
+
+  it("shows the student's last day when it is the only date", () => {
+    const only = { week_one_monday: null, breaks: [], teaching: [], student_end: "2026-12-11" };
+    expect(rows({ ...only, anchor: "none" }, [ev("student_dates", { end: "2026-12-11" })])).toEqual(
+      { "Last day of classes": "Dec 11, 2026 | Set by you" },
+    );
+  });
+
   it("adds no note to dates of one source", () => {
     const shown = rows({ anchor: "institution_calendar", teaching: [fall] }, [
       ev("institution_calendar"),

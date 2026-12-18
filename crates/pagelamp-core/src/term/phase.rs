@@ -11,7 +11,7 @@
 
 use chrono::NaiveDate;
 
-use super::{BreakKind, CalendarBreak, CoursePhase, TeachingSegment, TermResolution};
+use super::{BreakKind, CalendarBreak, CoursePhase, DateSpan, TeachingSegment, TermResolution};
 use crate::dates::{add_days, days_between, monday_of, week_one_monday};
 use crate::model::Confidence;
 
@@ -34,6 +34,8 @@ pub(crate) struct PhaseState {
     pub break_after_week: Option<u32>,
     pub last_teaching_week: Option<u32>,
     pub break_kind: Option<BreakKind>,
+    /// The break's days.
+    pub break_span: Option<DateSpan>,
     /// When classes start (NotStarted).
     pub starts_on: Option<NaiveDate>,
     /// Exam period: the last class. Ended: the day it ended.
@@ -57,6 +59,7 @@ impl PhaseState {
             break_after_week: None,
             last_teaching_week: None,
             break_kind: None,
+            break_span: None,
             starts_on: None,
             since: None,
             until: None,
@@ -122,6 +125,10 @@ pub(crate) fn phase_on(
             // Between two segments of a full-year course.
             let mut state = PhaseState::new(CoursePhase::Break, confidence);
             state.break_kind = Some(BreakKind::WinterBreak);
+            state.break_span = segment.last_class.map(|last| DateSpan {
+                start: add_days(last, 1),
+                end: add_days(next.first_class, -1),
+            });
             state.break_after_week = segment
                 .last_class
                 .and_then(|last| teaching_week_in(term, segment, last));
@@ -189,6 +196,7 @@ fn inside_segment(
     if let Some(found) = break_of_week(&term.breaks, monday_of(today)) {
         let mut state = PhaseState::new(CoursePhase::Break, confidence);
         state.break_kind = Some(found.kind);
+        state.break_span = Some(found.span);
         if found.numbered {
             state.week = week;
         } else {
@@ -301,7 +309,7 @@ pub fn teaching_week_on(term: &TermResolution, date: NaiveDate) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::term::{DateSpan, TermAnchorSource};
+    use crate::term::TermAnchorSource;
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()

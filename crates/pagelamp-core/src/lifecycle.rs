@@ -366,7 +366,7 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
                 since: Some(end),
             });
         }
-        // E2: an LMS term that isn't used, but has ended.
+        // E2: an LMS term that isn't used, but ended 21 days ago, as after any other end.
         let e2 = term
             .not_used
             .iter()
@@ -374,7 +374,7 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
             // A clipped end counts only once the end that replaced it has passed too.
             .filter(|r| !r.end_only || last_class.is_some_and(|last| last < today))
             .filter_map(|r| r.end)
-            .find(|end| *end < today);
+            .find(|end| add_days(*end, END_GRACE_DAYS) < today);
         if let Some(end) = e2 {
             weak.push(EndSignal {
                 item: EvidenceItem::new(EvidenceCode::TermEndPassed)

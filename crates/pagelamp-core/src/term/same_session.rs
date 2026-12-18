@@ -184,7 +184,7 @@ pub fn donor(input: &DonorInput<'_>) -> Option<Donor> {
         end,
         exams_end,
     };
-    // Dates from the second half of a full-year course don't say when the session started.
+    // Dates that start later in the term don't say when the session started.
     if resolved.joined_late {
         return None;
     }

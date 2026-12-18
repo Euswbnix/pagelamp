@@ -108,6 +108,9 @@ evidence_codes! {
     /// `source`, `end`: the last day of classes comes from `source`, because the dates used
     /// name none.
     LastClassFrom = "last_class_from",
+    /// `start`, `date`: the first day of classes, `start`, falls in a break of the school's
+    /// calendar, so the weeks count from `date`, the first class after it.
+    StartInBreak = "start_in_break",
     /// `start`, `end?`: the LMS course's own dates are used.
     LmsCourseDates = "lms_course_dates",
     /// `term_name?`, `start`, `end?`: the LMS term's dates are used.
@@ -171,8 +174,9 @@ evidence_codes! {
     // ----- the current week -----
     /// `week`, `monday`: counted from week 1 starting `monday`.
     WeekFromDates = "week_from_dates",
-    /// `week`, `monday`, `from`: counted from the second half of a full-year course, whose first
-    /// week, the week of `monday`, is week `from`.
+    /// `week`, `monday`, `from`: counted from a place where the numbers start anew, not from
+    /// week 1: the week of `monday`, which is week `from` (the second half of a full-year course,
+    /// or the course's own start later in the term).
     WeekFromSecondHalf = "week_from_second_half",
     /// `week`, `title`, `date`: the most recently unlocked module.
     WeekFromModuleUnlock = "week_from_module_unlock",
@@ -206,6 +210,9 @@ evidence_codes! {
     BreakNumbered = "break_numbered",
     /// `week`: the professor's materials start the second half of a full-year course at `week`.
     SecondHalfNumbering = "second_half_numbering",
+    /// `monday`, `week`: the course's own dates start later in the term, and the professor's
+    /// materials call that first week, of `monday`, week `week`.
+    FirstWeekNumbered = "first_week_numbered",
     /// Reading weeks and breaks are not known, so the week can run ahead of the teaching week.
     BreaksUnknown = "breaks_unknown",
     /// Nothing names a current week.
@@ -472,6 +479,11 @@ fn english(item: &EvidenceItem) -> String {
             p("end"),
             source_name(&p("source"))
         ),
+        EvidenceCode::StartInBreak => format!(
+            "{} falls in a break of the school calendar, so the weeks count from {}",
+            p("start"),
+            p("date")
+        ),
         EvidenceCode::LmsCourseDates => {
             format!("using the course dates from the LMS ({})", span())
         }
@@ -575,10 +587,10 @@ fn english(item: &EvidenceItem) -> String {
             p("monday")
         ),
         EvidenceCode::WeekFromSecondHalf => format!(
-            "week {} counted from the second half, which started with week {} on {}",
+            "week {}, counted from the week of {}, which is week {}",
             p("week"),
-            p("from"),
-            p("monday")
+            p("monday"),
+            p("from")
         ),
         EvidenceCode::WeekFromModuleUnlock => format!(
             "module '{}' unlocked {} (most recent unlock), so week {}",
@@ -665,6 +677,12 @@ fn english(item: &EvidenceItem) -> String {
             .to_string(),
         EvidenceCode::SecondHalfNumbering => format!(
             "the professor's materials start the second half at week {}, so the weeks here do too",
+            p("week")
+        ),
+        EvidenceCode::FirstWeekNumbered => format!(
+            "the professor's materials call the week of {} week {}, so the weeks here count from \
+             there",
+            p("monday"),
             p("week")
         ),
         EvidenceCode::BreaksUnknown => "reading weeks and breaks are not known, so the week can \

@@ -124,8 +124,8 @@ pub struct ResolvedTerm {
     /// The breaks are known: the count follows the school's calendar, even where no break of it
     /// lies in the course's dates.
     pub breaks_known: bool,
-    /// The course's own dates start in the second half of a full-year course: they don't say
-    /// when the session's week 1 is.
+    /// The course's own dates start in the second half of a full-year course, or in a week the
+    /// professor gives a later number: they don't say when the session's week 1 is.
     pub joined_late: bool,
     /// The dates in force have no end, but another source's end soon after the student's own
     /// start may be the course's: after it, the dates say nothing.
@@ -508,9 +508,10 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
         evidence.push(EvidenceItem::new(EvidenceCode::StudentEndUsed).date("end", end));
     }
     // A student start without an end borrows a plausible end from below (a calendar's segments
-    // say what they mean): a term's, at least 28 days later, or the school's, however close. An
-    // LMS course or a folder without an end takes the school's only, and so does one whose end
-    // was replaced by the session window's.
+    // say what they mean): a term's, at least 28 days later, or the school's, however close. It
+    // is the school's, too, where the other one lies after the school's last class (a site open
+    // to the end of the month). An LMS course or a folder without an end takes the school's only,
+    // and so does one whose end was replaced by the session window's.
     let mut school_end = false;
     if let Some(anchor) = anchor.as_mut()
         && input.calendar.is_none()
@@ -528,9 +529,17 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
             .filter(|lower| !lower.end_clipped)
             .find(usable)
             .or_else(|| plausible.iter().find(usable));
+        let school = plausible
+            .iter()
+            .find(|lower| lower.source == TermAnchorSource::InstitutionCalendar)
+            .filter(usable);
+        let lower = match (lower, school) {
+            (Some(lower), Some(school)) if lower.end > school.end => Some(school),
+            (lower, _) => lower,
+        };
         if let Some(lower) = lower {
             school_end = lower.source == TermAnchorSource::InstitutionCalendar;
-            if school_end {
+            if school_end && week_one_monday(lower.start) == week_one_monday(anchor.start) {
                 evidence.push(anchor_item(lower, &names));
             } else if !lower.end_clipped {
                 evidence.push(
@@ -541,7 +550,6 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
             }
             anchor.end = lower.end;
             anchor.end_clipped = lower.end_clipped;
-            stated_end = None;
         }
     }
 
@@ -572,6 +580,7 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
     // the folder's) count its reading weeks, and a full-year course's second half; their own
     // start and end stay. The school's exam period follows its own end, or one the LMS or the
     // folder puts next to it.
+    let mut from_term_start = None;
     let in_school_term = match (&anchor, &school_term) {
         (Some(anchor), Some(school)) if input.calendar.is_none() => match anchor.source {
             TermAnchorSource::InstitutionCalendar if !student_end => Some(school.clone()),
@@ -588,13 +597,38 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
                         && anchor
                             .end
                             .is_some_and(|end| school.exams_after(end).is_some());
-                let term = school.within(OwnDates {
+                let own = OwnDates {
                     first_class: Some(anchor.start),
                     last_class: anchor.end.filter(|_| !school_end),
                     exams,
                     whole: student_end && data.user_term_start.is_some(),
-                });
-                if !school_end
+                };
+                let term = school.within(own);
+                // (A start later in the term than its first week: the professor may count the
+                // weeks of the whole term.)
+                if term.as_ref().is_some_and(|term| {
+                    week_one_monday(term.first_class()) > week_one_monday(school.first_class())
+                }) {
+                    from_term_start = school.within(OwnDates {
+                        first_class: None,
+                        ..own
+                    });
+                }
+                if let Some(moved) = term
+                    .as_ref()
+                    .map(InstitutionTerm::first_class)
+                    .filter(|first| *first != anchor.start)
+                {
+                    evidence.push(
+                        EvidenceItem::new(EvidenceCode::StartInBreak)
+                            .date("start", anchor.start)
+                            .date("date", moved),
+                    );
+                }
+                let whole_calendar_said = evidence
+                    .iter()
+                    .any(|item| item.evidence_code() == Some(EvidenceCode::InstitutionCalendar));
+                if !whole_calendar_said
                     && term
                         .as_ref()
                         .is_some_and(|term| !term.breaks.is_empty() || term.segments.len() > 1)
@@ -625,14 +659,39 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
         school_end = true;
     }
     let breaks_known = in_school_term.is_some();
-    let joined = in_school_term.as_ref().and_then(|term| term.joined);
+    // The course's own dates start in the second half of a full-year course: they say nothing
+    // about the term's week 1.
+    let joined = in_school_term.as_ref().is_some_and(|term| {
+        let first_half = school_term
+            .as_ref()
+            .filter(|school| school.segments.len() > 1);
+        let first_half_end = first_half.and_then(|school| school.segments[0].last_class);
+        first_half_end.is_some_and(|last| last < term.first_class())
+    });
 
     // The term as the anchor counts it: the accepted calendar's segments and breaks; the
     // school's; else one segment without breaks. Where the breaks are the school's, the
     // professor's numbers decide whether they count (§6.7 rule 4).
     let mut numbering = Numbering::default();
     let named = fit::named_weeks(input.modules, input.materials, tz, input.today);
+    let school_resolution = |term: InstitutionTerm| TermResolution {
+        week_one_monday: Some(week_one_monday(term.first_class())),
+        teaching: term.segments,
+        breaks: term.breaks,
+        exams_end: term.exams_end,
+        ..TermResolution::default()
+    };
     let counted = anchor.as_ref().map(|anchor| {
+        if let Some(term) = in_school_term.filter(|_| input.calendar.is_none()) {
+            let mut term = school_resolution(term);
+            numbering = match from_term_start.map(school_resolution) {
+                Some(whole) => {
+                    fit::follow_from_own_start(&mut term, whole, &observations, &named, input.today)
+                }
+                None => fit::follow_numbering(&mut term, &observations, &named, input.today),
+            };
+            return term;
+        }
         let (teaching, breaks, exams_end) = if let Some(in_force) = input.calendar {
             let calendar = &in_force.calendar;
             (
@@ -640,8 +699,6 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
                 calendar.breaks.clone(),
                 calendar.exam_period.map(|period| period.end),
             )
-        } else if let Some(term) = in_school_term {
-            (term.segments, term.breaks, term.exams_end)
         } else {
             (
                 vec![TeachingSegment {
@@ -656,18 +713,13 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
                     .filter(|_| anchor.source == TermAnchorSource::SameSession && !student_end),
             )
         };
-        let mut term = TermResolution {
+        TermResolution {
             week_one_monday: Some(week_one_monday(anchor.start)),
             teaching,
             breaks,
             exams_end,
             ..TermResolution::default()
-        };
-        if breaks_known {
-            numbering =
-                fit::follow_numbering(&mut term, &observations, &named, joined, input.today);
         }
-        term
     });
 
     // Cross-check the anchor against the lower sources.
@@ -699,6 +751,15 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
         if let Some(week) = numbering.second_half_from {
             changed.push(EvidenceItem::new(EvidenceCode::SecondHalfNumbering).number("week", week));
         }
+        if let Some(week) = numbering.first_week
+            && let Some(first) = counted.teaching.first()
+        {
+            changed.push(
+                EvidenceItem::new(EvidenceCode::FirstWeekNumbered)
+                    .date("monday", week_one_monday(first.first_class))
+                    .number("week", week),
+            );
+        }
         for item in changed {
             english.push(item.english());
             evidence.push(item);
@@ -706,20 +767,23 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
         let school_week_one = school_term
             .as_ref()
             .map(|term| week_one_monday(term.first_class()));
+        let week_one = counted
+            .week_one_monday
+            .unwrap_or(week_one_monday(anchor.start));
         let mut disagreed = false;
         let lower = plausible
             .iter()
             .skip(lower_index)
             .filter(|lower| lower.source != anchor.source)
-            // (Dates that start in the second half of a full-year course say nothing about the
-            // week 1 the others give.)
-            .filter(|lower| {
-                joined.is_none() || days_between(lower.start, anchor.start) < MIN_TERM_DAYS
-            });
+            // (Where the professor counts the weeks of the whole term, the course's own start
+            // isn't week 1. Nor do dates that start in the second half of a full-year course say
+            // anything about the week 1 the others give.)
+            .filter(|_| numbering.first_week.is_none())
+            .filter(|lower| !joined || days_between(lower.start, anchor.start) < MIN_TERM_DAYS);
         for lower in lower {
             let mut monday = week_one_monday(lower.start);
             if lower.source == TermAnchorSource::PublishedWeekLabels {
-                if joined.is_some() {
+                if joined {
                     continue;
                 }
                 let Some(fitted) = fit::week_one_in_term(
@@ -727,13 +791,13 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
                     &observations,
                     counted,
                     numbering.open_from,
-                    school_week_one == Some(week_one_monday(anchor.start)),
+                    school_week_one == Some(week_one),
                 ) else {
                     continue;
                 };
                 monday = fitted;
             }
-            let days = days_between(week_one_monday(anchor.start), monday).abs();
+            let days = days_between(week_one, monday).abs();
             let item = if days >= DISAGREE_DAYS {
                 disagreed = true;
                 EvidenceItem::new(EvidenceCode::DatesMayBeWrong)
@@ -759,13 +823,12 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
             anchor.confidence = one_level_down(anchor.confidence);
         }
     } else {
-        evidence.insert(0, EvidenceItem::new(EvidenceCode::NoCourseDates));
         // A last day of classes with nothing else: an end-only date (§6.6).
-        if input.calendar.is_none()
-            && let Some(end) = data.user_term_end
-        {
-            evidence.push(EvidenceItem::new(EvidenceCode::StudentEndUsed).date("end", end));
-        }
+        let only = match data.user_term_end.filter(|_| input.calendar.is_none()) {
+            Some(end) => EvidenceItem::new(EvidenceCode::StudentDates).date("end", end),
+            None => EvidenceItem::new(EvidenceCode::NoCourseDates),
+        };
+        evidence.insert(0, only);
     }
 
     // What was not used, and why.
@@ -835,10 +898,14 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
         }),
     };
     // The school's exams, where the course ends with that term, whoever gave its last day (the
-    // LMS or the folder, where the dates in force have none).
+    // LMS or the folder, where the dates in force have none). After the student's own last day
+    // the exams are still to come, however early it is.
     let school_exams_end = school_term.as_ref().and_then(|school| {
         let last = resolution.teaching.last().and_then(|s| s.last_class);
-        school.exams_after(last.or(plausible_end.map(|(_, end)| end))?)
+        match student_last_class {
+            Some(last) => school.exams_following(last),
+            None => school.exams_after(last.or(plausible_end.map(|(_, end)| end))?),
+        }
     });
     ResolvedTerm {
         calendar: if input.calendar.is_some() {
@@ -855,7 +922,7 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
         school_exams_end,
         numbering_open: numbering.open,
         breaks_known,
-        joined_late: joined.is_some(),
+        joined_late: joined || numbering.first_week.is_some(),
         doubtful_end,
         session,
         full_year,

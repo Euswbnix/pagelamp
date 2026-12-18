@@ -56,14 +56,25 @@ export function DatesUsed({ term, evidence }: { term: TermResolution; evidence: 
   const provenance = useProvenance(term);
   const [first, second] = term.teaching;
   const said = (code: EvidenceCode) => evidence.find((item) => item.code === code);
-  const schoolEnd = !!said("institution_calendar") && term.anchor !== "institution_calendar";
+  const param = (code: EvidenceCode, key: string) =>
+    said(code)?.params.find((param) => param.key === key)?.value;
+  // Where the last day of classes comes from, when the source of the others names none.
+  const endFrom =
+    param("last_class_from", "source") ??
+    (said("institution_calendar") && term.anchor !== "institution_calendar"
+      ? "institution_calendar"
+      : undefined);
+  const schoolEnd = endFrom === "institution_calendar";
   const schoolBreaks = schoolEnd || !!said("institution_breaks");
   // The student's last day alone, next to another source's week 1: the course's, or only that
   // of the first half of a full-year course.
   const ownEnd = !!said("student_end_used");
-  const halfEnd = said("first_half_end")?.params.find((param) => param.key === "end")?.value;
+  const halfEnd = param("first_half_end", "end");
   const calendar = schoolBreaks ? t("where.fromCalendar") : null;
-  const endNote = ownEnd ? t("where.setByYou") : schoolEnd ? calendar : null;
+  const otherEnd = endFrom
+    ? t("where.fromSource", { source: t(`anchor.${endFrom}` as "anchor.none") })
+    : null;
+  const endNote = ownEnd ? t("where.setByYou") : schoolEnd ? calendar : otherEnd;
   const withNotes = (value: ReactNode, ...notes: (string | null)[]) => (
     <>
       {value}
@@ -97,7 +108,14 @@ export function DatesUsed({ term, evidence }: { term: TermResolution; evidence: 
     });
   }
   if (first) {
-    rows.push({ label: t("where.firstClass"), value: <DateText date={first.first_class} /> });
+    rows.push({
+      label: t("where.firstClass"),
+      // (The first class after the break that the given day falls in.)
+      value: withNotes(
+        <DateText date={first.first_class} />,
+        said("start_in_break") ? t("where.fromCalendar") : null,
+      ),
+    });
     if (first.last_class) {
       const half = halfEnd === first.last_class ? t("where.setByYou") : calendar;
       rows.push({
@@ -116,6 +134,12 @@ export function DatesUsed({ term, evidence }: { term: TermResolution; evidence: 
         start,
         ownEnd ? t("where.endSetByYou") : null,
       ),
+    });
+  }
+  if (!first && term.student_end) {
+    rows.push({
+      label: t("where.lastClass"),
+      value: withNotes(<DateText date={term.student_end} />, t("where.setByYou")),
     });
   }
   if (term.breaks.length > 0) {
