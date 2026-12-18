@@ -406,8 +406,8 @@ fn course_structure(
         state,
         text_included: false,
     });
-    // What the course's settings let AI read, never sent here (structure only): a course
-    // answered "not allowed" for question (b) keeps its materials on this computer.
+    // What the course's settings let AI read, never sent here (structure only): until question
+    // (b) is answered "allowed", a course keeps its materials on this computer (`text_block`).
     let mut text = format!(
         "Course: {} [course_id: {}]\nAI may read its materials: {}\n",
         course.display_name(),
@@ -416,7 +416,14 @@ fn course_structure(
             (AiMaterialsState::Readable, MaterialSharing::NotAllowed) => {
                 "on this computer only (the student said they may not be shared with an AI service)"
             }
-            (AiMaterialsState::Readable, _) => "yes",
+            (AiMaterialsState::Readable, MaterialSharing::NotSure) => {
+                "on this computer only (the student isn't sure they may be shared with an AI service)"
+            }
+            (AiMaterialsState::Readable, MaterialSharing::Unanswered) => {
+                "on this computer only (the student hasn't said whether they may be shared with an \
+                 AI service)"
+            }
+            (AiMaterialsState::Readable, MaterialSharing::Allowed) => "yes",
             (AiMaterialsState::TurnedOff, _) => "no (turned off by the student)",
             (AiMaterialsState::WithheldByPolicy, _) => "no (the course does not allow AI use)",
         }
@@ -500,7 +507,6 @@ fn list_materials(
     }
 }
 
-/// Why a week material is left out of an explanation, if it is.
 /// Why a week material stays out of an explanation, in this order: an external link, no
 /// readable text (not `ok`, or no chunks), then a title that looks like an assessment. Only the
 /// last one can be lifted ("include"), so an included material always has readable text.

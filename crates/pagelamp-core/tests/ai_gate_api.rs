@@ -230,29 +230,43 @@ fn courses_that_are_not_readable_are_blocked_with_their_reason() {
 /// A plan carries a course's structure only; it says what the course's settings let AI read,
 /// and a course answered "not allowed" isn't said to be readable.
 #[test]
-fn a_plan_says_a_not_allowed_course_keeps_its_materials_here() {
+fn a_plan_or_a_note_says_where_a_course_s_materials_may_be_read() {
     let store = demo_store();
-    let structure = |store: &Store| {
-        let context = plan_context(store, &PlanScope::default(), at()).unwrap();
-        assemble("Plan.", &context, None).user_text().to_string()
+    let id = format!("{SOURCE}/course/DEMO101");
+    let structures = |store: &Store| {
+        [
+            plan_context(store, &PlanScope::default(), at()).unwrap(),
+            note_context(store, at()).unwrap(),
+        ]
+        .map(|context| assemble("Plan.", &context, None).user_text().to_string())
     };
-    let readable = structure(&store);
-    assert!(
-        readable.contains("AI may read its materials: yes"),
-        "{readable}"
-    );
-    store
-        .set_course_material_sharing(
-            &format!("{SOURCE}/course/DEMO101"),
+    // Only "allowed" lets a cloud model read them, so only then they aren't said to stay here.
+    for (answer, said) in [
+        (MaterialSharing::Allowed, "yes\n"),
+        (
+            MaterialSharing::Unanswered,
+            "on this computer only (the student hasn't said whether they may be shared",
+        ),
+        (
+            MaterialSharing::NotSure,
+            "on this computer only (the student isn't sure they may be shared",
+        ),
+        (
             MaterialSharing::NotAllowed,
-        )
-        .unwrap();
-    let text = structure(&store);
-    assert!(
-        text.contains("AI may read its materials: on this computer only"),
-        "{text}"
-    );
-    assert!(!text.contains("readablecanary"), "structure only");
+            "on this computer only (the student said they may not be shared",
+        ),
+    ] {
+        store.set_course_material_sharing(&id, answer).unwrap();
+        for text in structures(&store) {
+            assert!(
+                text.contains(&format!(
+                    "[course_id: {id}]\nAI may read its materials: {said}"
+                )),
+                "{answer:?}: {text}"
+            );
+            assert!(!text.contains("readablecanary"), "structure only");
+        }
+    }
 }
 
 #[test]
