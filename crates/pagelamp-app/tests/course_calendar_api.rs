@@ -21,7 +21,7 @@ use pagelamp_core::ai::{
 };
 use pagelamp_core::calendar::candidates::{CandidateLeftOut, CandidateReason};
 use pagelamp_core::model::*;
-use pagelamp_core::secrets::MemorySecrets;
+use pagelamp_core::secrets::{MemorySecrets, SecretBackend};
 use pagelamp_core::store::{GenerationStatus, Store};
 use pagelamp_core::term::CalendarStatus;
 use serde_json::json;
@@ -1965,4 +1965,174 @@ async fn unticking_a_source_stops_the_reading_that_sends_it() {
         store.generation("batch-0").unwrap().unwrap().status,
         GenerationStatus::Cancelled
     );
+}
+
+/// CAL-47 `outline_download_is_explicit`: the download of an outline is offered, and done, for a
+/// current course, an upcoming one and one whose state is unknown; a hidden, over or inactive
+/// course gets neither the offer nor the download (Canvas is never asked), and a removed one
+/// isn't found. (That only the chosen file downloads is
+/// `only_the_files_the_student_chose_are_downloaded` in pagelamp-canvas.)
+#[tokio::test]
+async fn outline_download_is_explicit() {
+    let temp = tempfile::tempdir().unwrap();
+    drop(app_with_courses(temp.path()));
+    let secrets = Arc::new(MemorySecrets::new());
+    secrets.set(SOURCE, "demo-token-not-real").unwrap();
+    let app = App::open_at_with_secrets(temp.path().join("data"), secrets).unwrap();
+    // A Canvas that refuses everything: enough to see whether it was asked.
+    let canvas = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&canvas)
+        .await;
+    let store = Store::open(&app.db_path()).unwrap();
+    let mut source = store.get_source(SOURCE).unwrap().unwrap();
+    source.config = json!({ "base_url": canvas.uri() });
+    store.upsert_source(&source).unwrap();
+
+    type Term = (Option<NaiveDate>, Option<NaiveDate>);
+    let current: Term = (Some(day(-14)), Some(day(90)));
+    let over: Term = (Some(day(-200)), Some(day(-90)));
+    // (course, its term, when its outline was posted, hidden, its state, whether it may download)
+    let courses = [
+        ("611", current, None, false, LifecycleState::Current, true),
+        (
+            "612",
+            (Some(day(30)), Some(day(130))),
+            None,
+            false,
+            LifecycleState::Upcoming,
+            true,
+        ),
+        (
+            "613",
+            (None, None),
+            Some(Utc::now() - TimeDelta::days(40)),
+            false,
+            LifecycleState::Unknown,
+            true,
+        ),
+        ("614", current, None, true, LifecycleState::Current, false),
+        ("615", over, None, false, LifecycleState::Ended, false),
+        (
+            "616",
+            (None, None),
+            None,
+            false,
+            LifecycleState::Inactive,
+            false,
+        ),
+    ];
+    let file = |external: &str| format!("{SOURCE}/file/outline{external}");
+    for (external, (term_start, term_end), published_at, hidden, ..) in courses {
+        store
+            .upsert_course(&CourseUpsert {
+                id: course_id(external),
+                source_id: SOURCE.into(),
+                external_id: external.into(),
+                code: Some(format!("DEMO{external}")),
+                name: format!("Demo course {external}"),
+                term_start,
+                term_end,
+                url: None,
+                syllabus_text: None,
+                lms: Default::default(),
+            })
+            .unwrap();
+        store
+            .upsert_material(&MaterialUpsert {
+                id: file(external),
+                course_id: course_id(external),
+                module_id: None,
+                kind: MaterialKind::File,
+                title: "Course outline.pdf".into(),
+                url: None,
+                local_path: None,
+                mime: None,
+                published_at,
+                week_hint: None,
+            })
+            .unwrap();
+        store
+            .set_text_state(&file(external), TextStatus::NotDownloaded, None, None)
+            .unwrap();
+        app.set_course_hidden(&course_id(external), hidden).unwrap();
+    }
+    let offered = |course: &str| {
+        let candidates = app.calendar_candidates(course).unwrap();
+        assert_eq!(candidates.len(), 1, "{course}");
+        assert_eq!(
+            app.course_calendar(course).unwrap().candidates,
+            candidates,
+            "{course}"
+        );
+        candidates[0].downloadable
+    };
+    let asked = async || canvas.received_requests().await.unwrap().len();
+    let download = async |external: &str| {
+        app.download_material_files(&course_id(external), vec![file(external)], |_| {})
+            .await
+    };
+    let state = |external: &str| {
+        let summary = app.lifecycle_summary().unwrap();
+        let entry = summary
+            .courses
+            .into_iter()
+            .find(|c| c.course_id == course_id(external));
+        entry.unwrap().lifecycle.state
+    };
+
+    for (external, .., expected, allowed) in courses {
+        let course = format!("DEMO{external}");
+        assert_eq!(state(external), expected, "{course}");
+        assert_eq!(offered(&course), allowed, "{course} ({expected:?})");
+        assert_eq!(asked().await, 0, "{course}: looking asks Canvas nothing");
+        let result = download(external).await;
+        if allowed {
+            // Canvas was asked (this one refuses).
+            assert!(!result.unwrap().ok, "{course}");
+            assert!(asked().await > 0, "{course}");
+            canvas.reset().await;
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(403))
+                .mount(&canvas)
+                .await;
+        } else {
+            let err = result.unwrap_err();
+            assert_eq!(err.kind, AppErrorKind::Invalid, "{course}");
+            let why = if expected == LifecycleState::Current {
+                "is hidden"
+            } else {
+                "is over or inactive"
+            };
+            assert!(err.message.contains(why), "{course}: {}", err.message);
+            assert_eq!(asked().await, 0, "{course}");
+        }
+    }
+
+    // "I'm still taking this" and "Show" bring the offer and the download back.
+    app.keep_course_current("DEMO615", None).unwrap();
+    app.set_course_hidden("DEMO614", false).unwrap();
+    for external in ["614", "615"] {
+        assert!(offered(&format!("DEMO{external}")), "{external}");
+        download(external).await.unwrap();
+    }
+    assert!(asked().await > 0);
+
+    // A removed course isn't there to download for.
+    let options = pagelamp_app::RemoveOptions {
+        reason: None,
+        keep_downloaded_files: false,
+        purge_now: false,
+        delete_pre_update_backup: false,
+    };
+    app.remove_courses(vec!["DEMO611".into()], options)
+        .await
+        .unwrap();
+    let before = asked().await;
+    assert_eq!(
+        download("611").await.unwrap_err().kind,
+        AppErrorKind::NotFound
+    );
+    assert_eq!(asked().await, before);
 }

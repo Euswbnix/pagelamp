@@ -175,7 +175,8 @@ impl App {
     }
 
     /// Download the chosen files only (it counts as viewing them in Canvas; D46), e.g. the
-    /// syllabus candidates marked downloadable. Holds the sync lock like any sync.
+    /// syllabus candidates marked downloadable. Refused (`Invalid`) where no candidate is: a
+    /// hidden course, or one that is over or inactive. Holds the sync lock like any sync.
     pub async fn download_material_files(
         &self,
         course: &str,

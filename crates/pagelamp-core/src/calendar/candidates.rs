@@ -19,7 +19,8 @@
 //! - At most 4 candidates with text are read: the student's own adds first, then by score.
 //!   Further ones are listed as `over_budget`. A scanned file (read, no text in it) and a file
 //!   without text are listed with that reason and take no place; a file not downloaded yet is
-//!   `downloadable` (D46).
+//!   `downloadable` (D46), except in a hidden course or one that is over or inactive
+//!   (`may_download`).
 //! - Inside a candidate, chunks are chosen by date density and calendar words until its share
 //!   of the budget is full, then kept in their original order (`select_chunks`), so a schedule
 //!   on the last pages of a long outline isn't cut off. Up to 8 chunks of other materials that
@@ -41,6 +42,7 @@ use super::scan;
 use crate::ai_gate::looks_like_assessment;
 use crate::dates::parse::find_dates;
 use crate::dates::{Tz, course_date, days_between};
+use crate::lifecycle::{CourseGroup, CourseLifecycle};
 use crate::model::{Chunk, Course, Material, MaterialKind, TextStatus};
 use crate::store::Store;
 use crate::term::ResolvedTerm;
@@ -380,15 +382,33 @@ pub fn course_candidates(
 ) -> crate::Result<Vec<ScoredCandidate>> {
     let data = CourseData::load(store, course)?;
     let lend = data.session_lend(store, course, at, false)?;
-    let (resolved, _) = data.timeline(course, at, lend.as_ref(), false);
-    candidates_in(store, &data, &resolved, signals)
+    let (resolved, _, lifecycle) = data.state(course, at, lend.as_ref(), false);
+    candidates_in(store, course, &data, &resolved, &lifecycle, signals)
+}
+
+/// Whether files of `course` may be downloaded for its dates (D46): not for a hidden course, nor
+/// for one that is over or inactive (its Past group; "I'm still taking this" brings it back). An
+/// upcoming course and one whose state is unknown may: those are read too (§7.3), and an
+/// outline is what tells where they are.
+fn may_download(course: &Course, lifecycle: &CourseLifecycle) -> bool {
+    !course.hidden && lifecycle.group != CourseGroup::Past
+}
+
+/// `may_download` for a course read from the store.
+pub fn course_may_download(store: &Store, course: &Course, at: AsOf) -> crate::Result<bool> {
+    let data = CourseData::load(store, course)?;
+    let lend = data.session_lend(store, course, at, false)?;
+    let (_, _, lifecycle) = data.state(course, at, lend.as_ref(), false);
+    Ok(may_download(course, &lifecycle))
 }
 
 /// `course_candidates` over rows already loaded.
 pub(crate) fn candidates_in(
     store: &Store,
+    course: &Course,
     data: &CourseData,
     resolved: &ResolvedTerm,
+    lifecycle: &CourseLifecycle,
     signals: &CandidateSignals,
 ) -> crate::Result<Vec<ScoredCandidate>> {
     let resolution = &resolved.resolution;
@@ -431,12 +451,13 @@ pub(crate) fn candidates_in(
             names_calendar,
         });
     }
-    Ok(score_candidates(
-        &entries,
-        signals,
-        teaching_start,
-        resolved.tz,
-    ))
+    let mut candidates = score_candidates(&entries, signals, teaching_start, resolved.tz);
+    if !may_download(course, lifecycle) {
+        for scored in &mut candidates {
+            scored.candidate.downloadable = false;
+        }
+    }
+    Ok(candidates)
 }
 
 /// How much a chunk says about the calendar: its dates and calendar words.

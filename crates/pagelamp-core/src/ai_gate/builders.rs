@@ -469,8 +469,8 @@ pub fn calendar_context(
         let mut data = CourseData::load(store, &course)?;
         // As `course_candidates` works them out (a model never learns a hidden lender's name).
         let lend = data.session_lend(store, &course, at, false)?;
-        let (resolved, _) = data.timeline(&course, at, lend.as_ref(), false);
-        let candidates = candidates_in(store, &data, &resolved, signals)?;
+        let (resolved, _, lifecycle) = data.state(&course, at, lend.as_ref(), false);
+        let candidates = candidates_in(store, &course, &data, &resolved, &lifecycle, signals)?;
         // From here on the student's removed materials don't exist: everything below that names
         // or reads a material takes it from `data`.
         data.materials
