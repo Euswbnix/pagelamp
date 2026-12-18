@@ -15,7 +15,7 @@
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use chrono::{DateTime, Utc};
 use pagelamp_core::model::{
@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use super::downloads::{self, step};
 use crate::activity::ActivityKind;
 use crate::trash::FileTrash;
-use crate::{App, AppError, AppErrorKind, Result, SyncRequest};
+use crate::{App, AppError, AppErrorKind, Result, SyncEvent, SyncRequest};
 
 /// What a later sync can't bring back once a course is purged (§8.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -498,14 +498,23 @@ impl App {
         step();
         let cancel = self.begin_cancellable();
         let extractor = self.extractor(cancel.flag());
-        let result = self.sync_one(&source, &req, &extractor, &|_| {}).await;
+        // As it says them: the result of a sync that fails or is stopped has none of them.
+        let said = Mutex::new(Vec::new());
+        let on_event = |event| {
+            if let SyncEvent::Warning { message, .. } = event {
+                let mut said = said.lock().unwrap_or_else(PoisonError::into_inner);
+                said.push(message);
+            }
+        };
+        let result = self.sync_one(&source, &req, &extractor, &on_event).await;
+        let warnings = said.into_inner().unwrap_or_else(PoisonError::into_inner);
         step();
         let store = self.write_store()?;
         if settle_restore(&store, removed_id)? {
             return Ok(RestoreOutcome {
                 restored: true,
                 course_id: Some(tombstone.course_id),
-                warnings: result.warnings,
+                warnings,
                 failure: None,
                 files_kept,
             });
@@ -523,7 +532,7 @@ impl App {
             RestoreFailure::NotListed
         };
         Ok(RestoreOutcome {
-            warnings: result.warnings,
+            warnings,
             files_kept,
             ..not_restored(failure)
         })

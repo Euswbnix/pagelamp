@@ -3773,6 +3773,38 @@ async fn a_restore_passes_on_what_its_sync_said() {
     }
 }
 
+/// The same when that sync fails after it has said something.
+#[tokio::test]
+async fn a_restore_passes_on_what_its_sync_said_before_it_failed() {
+    let f = fixture().await;
+    let courses = f.temp.path().join("Courses");
+    f.app.set_course_ai_access("DEMO202", false).unwrap();
+    let report = f
+        .app
+        .remove_courses(vec!["DEMO101".into()], purge_now())
+        .await
+        .unwrap();
+    let id = &report.removed[0].removed_id;
+    std::fs::create_dir(courses.join("Archive")).unwrap();
+    std::fs::copy(
+        courses.join("DEMO202 Methods/notes.txt"),
+        courses.join("Archive/notes.txt"),
+    )
+    .unwrap();
+    refuse(&f.app, &format!("INSERT ON courses WHEN NEW.id = '{id}'"));
+    let outcome = f.app.restore_course(id).await.unwrap();
+    assert!(!outcome.restored);
+    assert_eq!(
+        outcome.failure,
+        Some(pagelamp_app::RestoreFailure::Other),
+        "the sync failed"
+    );
+    let about = |w: &String| w.starts_with("Archive: AI access is off");
+    assert!(outcome.warnings.iter().any(about), "{outcome:?}");
+    accept_again(&f.app);
+    assert!(f.app.restore_course(id).await.unwrap().restored);
+}
+
 /// Removed while its folder was already gone, then taken back before the purge: the course is
 /// there with its settings, and its text is still known when it turns up elsewhere.
 #[tokio::test]
