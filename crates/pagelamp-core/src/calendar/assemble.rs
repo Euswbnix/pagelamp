@@ -29,7 +29,7 @@ use super::{CalendarWeek, CourseCalendar};
 use crate::dates::{add_days, days_between, week_one_monday};
 use crate::model::Confidence;
 use crate::term::evidence::EvidenceParam;
-use crate::term::fit::{Observation, fit_in_term};
+use crate::term::fit::{Observation, week_one_in_term};
 use crate::term::phase::{phase_on, teaching_week_on};
 use crate::term::{
     BreakKind, CalendarBreak, CoursePhase, DateSpan, TeachingSegment, TermResolution,
@@ -632,14 +632,12 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         .iter()
         .map(|&(day, week)| Observation { day, week })
         .collect();
-    let fit_is_away = |monday| days_between(week_one, monday).abs() >= FIT_DISAGREE_DAYS;
     if let Some((fit_monday, fit_weeks)) = input.checks.fit
         && fit_weeks >= MIN_FIT_WEEKS
-        && fit_is_away(fit_monday)
         // The fit knows no breaks: after a reading week it is a week late, so the calendar's
         // own breaks count first.
-        && let fit_monday = fit_in_term(&observations, &term).map_or(fit_monday, |f| f.monday)
-        && fit_is_away(fit_monday)
+        && let Some(fit_monday) = week_one_in_term(fit_monday, &observations, &term)
+        && days_between(week_one, fit_monday).abs() >= FIT_DISAGREE_DAYS
     {
         disagrees = true;
         conflicts.push(CalendarConflict {

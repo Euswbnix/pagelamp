@@ -284,6 +284,15 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
         return ended(lifecycle, strong, Confidence::High, next_event, data, today);
     }
 
+    // The student's own end has passed, but not its days of grace: nothing weaker decides.
+    if phase == CoursePhase::Ended
+        && let Some((end, _)) = own_end
+    {
+        lifecycle.set(LifecycleState::Finishing, timeline.phase_confidence);
+        lifecycle.since = Some(end).filter(|end| *end <= today);
+        return finish(lifecycle, data, today);
+    }
+
     // Rules 3 and 3b: weaker end signals, only when the phase says nothing (Ended or
     // Unknown, or from a Low anchor). Teaching or a break from a Medium+ anchor blocks them.
     // While the course is teaching (or on a break) and its last class is still ahead, no weak
@@ -295,11 +304,8 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
         || (term.anchor_confidence == Confidence::Low && !teaching_now);
     if weak_phase {
         let mut weak: Vec<EndSignal> = Vec::new();
-        // E1: dates that aren't the student's put the course past its end (or an end that
-        // isn't, after a start that is).
-        if phase == CoursePhase::Ended
-            && (term.anchor != TermAnchorSource::StudentConfirmed || own_end.is_none())
-        {
+        // E1: an end that isn't the student's has passed.
+        if phase == CoursePhase::Ended {
             let since = timeline_end(term);
             weak.push(EndSignal {
                 item: EvidenceItem::new(EvidenceCode::DatesEnded).opt_date("date", since),

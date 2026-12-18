@@ -1987,6 +1987,185 @@ fn only_the_students_own_end_ends_a_course_a_week_after_its_exams() {
     }
 }
 
+/// The shipped Fall ends on a Tuesday, so its last, short week counts and Winter starts at week
+/// 14. In January a professor goes on at 14, at 13 (no class in that short week) or at 1 again:
+/// the numbering of the second half never makes a right week 1 look wrong. Fall materials that
+/// put week 1 elsewhere still do, in January too.
+#[test]
+fn how_the_second_half_is_numbered_is_no_wrong_date() {
+    let year = |weeks: &[(u32, &str)]| {
+        let mut case = Case::new(
+            course(UOFT, "DEM137Y5 Y LEC0101 20269", "Demo Year"),
+            uoft_window_term(),
+        );
+        case.school = None;
+        case.materials = weeks
+            .iter()
+            .map(|(week, day)| {
+                let title = format!("Week {week} slides");
+                material(
+                    &format!("{day}-{week}"),
+                    &title,
+                    &format!("{day}T15:00:00Z"),
+                )
+            })
+            .collect();
+        case.timeline("2027-01-28")
+    };
+    let fall = [(8, "2026-11-04"), (9, "2026-11-11"), (10, "2026-11-18")];
+    for first in [14, 13, 1] {
+        let winter = [
+            (first, "2027-01-13"),
+            (first + 1, "2027-01-20"),
+            (first + 2, "2027-01-27"),
+        ];
+        for weeks in [winter.to_vec(), [fall, winter].concat()] {
+            let t = year(&weeks);
+            assert_eq!(t.term.anchor, TermAnchorSource::InstitutionCalendar);
+            assert_eq!(t.term.anchor_confidence, Confidence::Medium, "{weeks:?}");
+            assert!(
+                !codes(&t).contains(&"dates_may_be_wrong"),
+                "{weeks:?}: {:?}",
+                t.evidence
+            );
+        }
+    }
+    let t = year(&[
+        (6, "2026-11-04"),
+        (7, "2026-11-11"),
+        (8, "2026-11-18"),
+        (12, "2027-01-13"),
+        (13, "2027-01-20"),
+        (14, "2027-01-27"),
+    ]);
+    assert_eq!(t.term.anchor_confidence, Confidence::Low);
+    assert!(codes(&t).contains(&"dates_may_be_wrong"));
+}
+
+/// The start of an LMS course or a folder without an end takes the school's end, reading week
+/// and exam period, as a student's start does: such a course ends with the term instead of
+/// counting on to "Week 16". The end stays the school's: it is never lent as the course's own.
+#[test]
+fn a_start_without_an_end_takes_the_school_calendar_s_end() {
+    let mut lms = uoft_window_term();
+    lms.lms.course_start = Some(date("2026-09-08"));
+    let folder = CourseTermData {
+        synced_term_start: Some(date("2026-09-08")),
+        institution: Some("uoft".into()),
+        ..CourseTermData::default()
+    };
+    let folder_course = course("folder:demo", "DEM332H5 F LEC0101 20269", "Demo Methods");
+    for (case, anchor) in [
+        (with_school(dem332(), lms), TermAnchorSource::LmsCourseDates),
+        (
+            with_school(folder_course, folder),
+            TermAnchorSource::FolderConfig,
+        ),
+    ] {
+        let mut case = case;
+        case.materials = weekly_slides();
+        let t = case.timeline("2026-10-28");
+        assert_eq!(t.term.anchor, anchor);
+        assert_eq!(t.current_break_kind, Some(BreakKind::ReadingWeek));
+        assert_eq!(t.term.exams_end, Some(date("2026-12-21")));
+        assert_eq!(case.timeline("2026-12-15").phase, CoursePhase::ExamPeriod);
+        let lifecycle = case.lifecycle("2027-01-05");
+        assert_eq!(
+            (lifecycle.state, lifecycle.confidence),
+            (LifecycleState::Ended, Confidence::Medium),
+            "{anchor:?}"
+        );
+        let donor = donor_of(&case, "2026-10-20").expect("its start is borne out");
+        assert_eq!((donor.end, donor.exams_end), (None, None), "{anchor:?}");
+    }
+}
+
+/// LMS course dates name no breaks. When they agree with the school's calendar on week 1, its
+/// reading week counts before the materials disagree with them.
+#[test]
+fn lms_dates_agree_with_materials_after_the_school_s_reading_week() {
+    let mut data = uoft_window_term();
+    data.lms.course_start = Some(date("2026-09-08"));
+    data.lms.course_end = Some(date("2026-12-04"));
+    let mut case = with_school(dem332(), data);
+    case.materials = [
+        (2, "2026-09-16"),
+        (8, "2026-11-04"),
+        (9, "2026-11-11"),
+        (10, "2026-11-18"),
+    ]
+    .iter()
+    .map(|(week, day)| {
+        let title = format!("Week {week} slides");
+        material(&format!("w{week}"), &title, &format!("{day}T15:00:00Z"))
+    })
+    .collect();
+    let t = case.timeline("2026-11-18");
+    assert_eq!(t.term.anchor, TermAnchorSource::LmsCourseDates);
+    assert_eq!(t.term.anchor_confidence, Confidence::Medium);
+    assert!(
+        !codes(&t).contains(&"dates_may_be_wrong"),
+        "{:?}",
+        t.evidence
+    );
+}
+
+/// An LMS range that ends too soon after the student's start to be its end doesn't end the
+/// course either: the school's end is the one in force.
+#[test]
+fn an_end_the_student_s_start_rules_out_ends_nothing() {
+    let mut data = uoft_window_term();
+    data.user_term_start = Some(date("2026-09-08"));
+    data.lms.course_start = Some(date("2026-09-01"));
+    data.lms.course_end = Some(date("2026-09-30"));
+    let mut case = with_school(dem332(), data);
+    case.materials = weekly_slides();
+    assert_eq!(case.timeline("2026-11-10").phase, CoursePhase::Teaching);
+    let lifecycle = case.lifecycle("2026-11-10");
+    assert_eq!(
+        lifecycle.state,
+        LifecycleState::Current,
+        "{:?}",
+        lifecycle_codes(&lifecycle)
+    );
+}
+
+/// Between the student's own end and the end of its grace a course is Finishing, never Unknown,
+/// and an end from elsewhere doesn't end it before the student's.
+#[test]
+fn nothing_ends_a_course_before_the_student_s_own_end_does() {
+    let mut own = uoft_window_term();
+    own.user_term_start = Some(date("2026-09-08"));
+    own.user_term_end = Some(date("2026-12-08"));
+    let mut case = with_school(dem332(), own);
+    case.confirmed = true;
+    for day in ["2026-12-20", "2026-12-31", "2027-01-05"] {
+        assert_eq!(
+            case.lifecycle(day).state,
+            LifecycleState::Finishing,
+            "{day}"
+        );
+    }
+    let lifecycle = case.lifecycle("2027-01-06");
+    assert_eq!(
+        (lifecycle.state, lifecycle.confidence),
+        (LifecycleState::Ended, Confidence::High)
+    );
+
+    // Only a last day of classes, later than the school's: the school's exams are over, but the
+    // student's course isn't.
+    let mut late = uoft_window_term();
+    late.user_term_end = Some(date("2027-01-29"));
+    let mut case = with_school(dem332(), late);
+    case.confirmed = true;
+    let lifecycle = case.lifecycle("2027-01-10");
+    assert_eq!(
+        (lifecycle.state, lifecycle.suggest_removal, lifecycle.since),
+        (LifecycleState::Finishing, false, None)
+    );
+    assert_eq!(case.lifecycle("2027-03-01").state, LifecycleState::Ended);
+}
+
 /// The school's calendar only where the session hint applies (§6.3, D50): the UofT host, or a
 /// folder that says `institution = "uoft"`; never the same code elsewhere.
 #[test]

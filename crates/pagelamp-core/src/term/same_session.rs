@@ -205,9 +205,12 @@ pub fn donor(input: &DonorInput<'_>) -> Option<Donor> {
         {
             let segment = term.teaching.first()?;
             // Only the LMS course's own end is stated by the course: a term's end is the
-            // school's, and a clipped end was replaced by the session window's.
+            // school's (or taken from its calendar), and a clipped end was replaced by the
+            // session window's.
             let end = segment.last_class.filter(|_| {
-                term.anchor == TermAnchorSource::LmsCourseDates && !resolved.end_clipped
+                term.anchor == TermAnchorSource::LmsCourseDates
+                    && !resolved.end_clipped
+                    && !resolved.school_end
             });
             Some(donor(
                 DonorKind::CourseDates,

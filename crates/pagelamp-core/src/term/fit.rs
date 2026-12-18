@@ -19,8 +19,8 @@
 //!
 //! Known bias: a professor who posts next week's slides early makes the fit a week early.
 //!
-//! Breaks aren't known here. Where the fit is compared with a term that has some, `fit_in_term`
-//! counts the weeks the way that term does.
+//! Breaks aren't known here. Where the fit is compared with a term that has some,
+//! `week_one_in_term` counts the weeks the way that term does.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,7 +29,7 @@ use chrono::{Datelike, NaiveDate, Timelike, Weekday};
 use super::phase::teaching_week_on;
 use super::resolve::MAX_YEAR_TERM_DAYS;
 use super::{DateSpan, TermResolution};
-use crate::dates::{Tz, add_days, course_datetime, days_between, monday_of};
+use crate::dates::{Tz, add_days, course_datetime, days_between, monday_of, week_one_monday};
 use crate::model::{Confidence, Material, Module};
 
 /// More distinct weeks than this on one posting day means a bulk upload.
@@ -111,7 +111,7 @@ pub(crate) fn fit(observations: &[Observation], frame: DateSpan) -> Option<Fit> 
     let kept = one_per_week(observations);
     // Latest weeks first.
     let mut latest: Vec<(NaiveDate, NaiveDate)> =
-        kept.iter().map(|o| (o.day, week_one_monday(*o))).collect();
+        kept.iter().map(|o| (o.day, implied_week_one(*o))).collect();
     latest.sort_by_key(|(day, _)| std::cmp::Reverse(*day));
     latest.truncate(FIT_WEEKS);
     let first = median(&latest)?;
@@ -139,17 +139,36 @@ pub(crate) fn fit(observations: &[Observation], frame: DateSpan) -> Option<Fit> 
     })
 }
 
-/// The fit with its weeks counted the way `term` counts them, to compare it with that term's
-/// week 1 (`None` when too few posting days fall in a teaching week).
+/// Week 1 by the fit, to compare it with the one of `term`; `fitted` is the plain fit's Monday.
+/// `None` when the materials say nothing about the term's week 1.
 ///
 /// `fit` takes every calendar week for a teaching week. Once a break that isn't numbered has
-/// passed (a reading week, the gap between the halves of a full-year course), it puts week 1
-/// that much later, though the term's dates are right. Here each posting day first moves back by
-/// the breaks before it; days outside the term's teaching weeks say nothing.
-pub(crate) fn fit_in_term(observations: &[Observation], term: &TermResolution) -> Option<Fit> {
-    let week_one = term.week_one_monday?;
+/// passed, it puts week 1 that much later, though the term's dates are right. So before it counts
+/// as disagreeing, each posting day moves back by the breaks before it; days outside the term's
+/// teaching weeks are left out.
+///
+/// Only the first half of a full-year course counts then: in January one professor goes on where
+/// the fall ended, another a week behind the school's count, a third starts at 1 again. That is
+/// the numbering of the second half, not a wrong week 1.
+pub(crate) fn week_one_in_term(
+    fitted: NaiveDate,
+    observations: &[Observation],
+    term: &TermResolution,
+) -> Option<NaiveDate> {
+    let Some(week_one) = term.week_one_monday else {
+        return Some(fitted);
+    };
+    if days_between(week_one, fitted).abs() < 7 {
+        return Some(fitted);
+    }
+    let second_half = term
+        .teaching
+        .get(1)
+        .map(|segment| week_one_monday(segment.first_class));
+    let in_first_half = |o: &&Observation| second_half.is_none_or(|monday| o.day < monday);
     let counted: Vec<Observation> = observations
         .iter()
+        .filter(in_first_half)
         .filter_map(|o| {
             let week = teaching_week_on(term, o.day)?;
             let monday = add_days(week_one, 7 * (i64::from(week) - 1));
@@ -163,7 +182,11 @@ pub(crate) fn fit_in_term(observations: &[Observation], term: &TermResolution) -
         start: add_days(week_one, -MAX_YEAR_TERM_DAYS),
         end: add_days(week_one, MAX_YEAR_TERM_DAYS),
     };
-    fit(&counted, frame)
+    match fit(&counted, frame) {
+        Some(fit) => Some(fit.monday),
+        None if observations.iter().all(|o| in_first_half(&o)) => Some(fitted),
+        None => None,
+    }
 }
 
 /// Step 5: per week, the earliest observation of its latest cluster.
@@ -190,7 +213,7 @@ fn one_per_week(observations: &[Observation]) -> Vec<Observation> {
 }
 
 /// Step 6.
-fn week_one_monday(o: Observation) -> NaiveDate {
+fn implied_week_one(o: Observation) -> NaiveDate {
     add_days(monday_of(o.day), -7 * (i64::from(o.week) - 1))
 }
 
