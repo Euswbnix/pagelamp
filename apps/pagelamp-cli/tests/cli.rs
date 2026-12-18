@@ -604,6 +604,70 @@ fn course_term_needs_dates_or_clear_and_report_speaks_json() {
     );
 }
 
+/// Setting one thing doesn't take back another: the other end of the term, the policy's note.
+#[test]
+fn one_date_keeps_the_other_and_a_policy_keeps_its_note() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let courses = temp.path().join("Courses");
+    demo_courses(&courses);
+    ok(&pagelamp(
+        &home,
+        &["folder", "add", courses.to_str().unwrap()],
+    ));
+    ok(&pagelamp(&home, &["sync"]));
+    let dates = || {
+        let out = json_out(&pagelamp(
+            &home,
+            &["--json", "course", "timeline", "DEMO101"],
+        ));
+        let term = &out["timeline"]["term"];
+        (term["student_start"].clone(), term["student_end"].clone())
+    };
+    let term = |args: &[&str]| pagelamp(&home, &[&["course", "term", "DEMO101"], args].concat());
+    ok(&term(&["--start", "2026-09-08"]));
+    ok(&term(&["--end", "2026-12-18"]));
+    assert_eq!(dates(), ("2026-09-08".into(), "2026-12-18".into()));
+    ok(&term(&["--start", "2026-09-09"]));
+    assert_eq!(dates(), ("2026-09-09".into(), "2026-12-18".into()));
+    // The date kept is checked against the new one.
+    let wrong = term(&["--end", "2026-08-01"]);
+    assert!(!wrong.status.success());
+    assert!(String::from_utf8_lossy(&wrong.stderr).contains("2026-09-09"));
+    assert_eq!(dates(), ("2026-09-09".into(), "2026-12-18".into()));
+    ok(&term(&["--clear"]));
+    assert_eq!(dates(), (Value::Null, Value::Null));
+    ok(&term(&["--end", "2026-12-18"]));
+    assert_eq!(dates(), (Value::Null, "2026-12-18".into()));
+
+    let policy = |args: &[&str]| {
+        ok(&pagelamp(
+            &home,
+            &[&["course", "policy", "DEMO101"], args].concat(),
+        ))
+    };
+    let saved = || {
+        let course = &json_out(&pagelamp(&home, &["--json", "courses"]))[0]["course"];
+        (
+            course["ai_policy"].clone(),
+            course["ai_policy_note"].clone(),
+        )
+    };
+    policy(&["prohibited", "--note", "syllabus p. 2"]);
+    policy(&["learning-aid"]);
+    assert_eq!(saved(), ("learning_aid".into(), "syllabus p. 2".into()));
+    policy(&["learning-aid", "--note", "said in class"]);
+    assert_eq!(saved(), ("learning_aid".into(), "said in class".into()));
+    policy(&["learning-aid", "--note", ""]);
+    assert_eq!(saved(), ("learning_aid".into(), Value::Null));
+
+    let help = ok(&pagelamp(&home, &["course", "term", "--help"]));
+    assert!(help.contains("keeps the other as you set it"), "{help}");
+    let help = ok(&pagelamp(&home, &["course", "policy", "--help"]));
+    assert!(help.contains("keeps the note it has"), "{help}");
+    assert!(help.contains("--note \"\""), "{help}");
+}
+
 #[test]
 fn help_explains_arguments_and_removal_prints_json() {
     let temp = tempfile::tempdir().unwrap();

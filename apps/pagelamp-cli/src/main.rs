@@ -196,13 +196,13 @@ enum SourcesCommand {
 
 #[derive(Subcommand)]
 enum CourseCommand {
-    /// Record the course's generative-AI policy.
+    /// Record the course's generative-AI policy. Without --note it keeps the note it has.
     Policy {
         /// The course's code, name or id.
         course: String,
         /// What the syllabus allows (learning_aid / allowed_with_citation also work).
         policy: PolicyArg,
-        /// Where the policy comes from, e.g. "syllabus §4".
+        /// Where the policy comes from, e.g. "syllabus §4" (--note "" clears it).
         #[arg(long)]
         note: Option<String>,
     },
@@ -274,7 +274,7 @@ enum CourseCommand {
         clear: bool,
     },
     /// Override the term dates: first and last day of classes (or --clear to use the synced
-    /// ones).
+    /// ones). Setting one of the two keeps the other as you set it before.
     #[command(group = clap::ArgGroup::new("dates").required(true).multiple(true).args(["start", "end", "clear"]))]
     Term {
         /// The course's code, name or id.
@@ -711,15 +711,29 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     course,
                     policy,
                     note,
-                } => app.set_course_policy(&course, policy.into(), note.as_deref())?,
+                } => {
+                    let note = match note {
+                        Some(note) => Some(note),
+                        None => app.course_overview(&course)?.course.ai_policy_note,
+                    };
+                    app.set_course_policy(&course, policy.into(), note.as_deref())?
+                }
                 // clap requires --start/--end or --clear (the "dates" group); --clear is
                 // the same as setting neither date.
                 CourseCommand::Term {
                     course,
                     start,
                     end,
-                    clear: _,
-                } => app.set_course_term(&course, start, end)?,
+                    clear,
+                } => {
+                    let (mut start, mut end) = (start, end);
+                    if !clear {
+                        let before = app.course_timeline(&course)?.term;
+                        start = start.or(before.student_start);
+                        end = end.or(before.student_end);
+                    }
+                    app.set_course_term(&course, start, end)?
+                }
                 CourseCommand::Hide { course } => app.set_course_hidden(&course, true)?,
                 CourseCommand::Show { course } => app.set_course_hidden(&course, false)?,
                 CourseCommand::AiAccess { course, access } => {
