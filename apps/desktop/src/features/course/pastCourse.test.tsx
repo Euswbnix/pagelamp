@@ -161,31 +161,43 @@ describe("a course whose folder can't be found", () => {
     expect(within(panel).queryByText(/looks finished/)).toBeNull();
   });
 
-  it("says why the week is empty when the student keeps the course current", async () => {
-    const api = createMockApi({ latencyMs: 0 });
-    const real = api.courseOverview.bind(api);
-    vi.spyOn(api, "courseOverview").mockImplementation(async (course) => {
-      const overview = await real(course);
-      return {
-        ...overview,
-        lifecycle: { ...overview.lifecycle, evidence_items: [ev("folder_not_found")] },
-      };
-    });
-    const week = api.weekMaterials.bind(api);
-    vi.spyOn(api, "weekMaterials").mockImplementation(async (...args) => ({
-      ...(await week(...args)),
-      materials: [],
-      modules: [],
-      note: "The course's folder can't be found right now.",
-      note_kind: "no_materials_this_week",
-    }));
-    await openCourse(DEMO101, { api });
-    expect(await screen.findByText("No materials found for week 4")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "This course's folder can't be found right now, so its materials aren't here.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/^Materials show up here/)).toBeNull();
-  });
+  // With a week, and without one: each note says something else.
+  it.each([
+    ["no_materials_this_week", "No materials found for week 4"],
+    ["current_week_unknown", null],
+    ["exam_period", null],
+  ] as const)(
+    "says why the week is empty when the student keeps the course current (%s)",
+    async (kind, title) => {
+      const api = createMockApi({ latencyMs: 0 });
+      const real = api.courseOverview.bind(api);
+      vi.spyOn(api, "courseOverview").mockImplementation(async (course) => {
+        const overview = await real(course);
+        return {
+          ...overview,
+          lifecycle: { ...overview.lifecycle, evidence_items: [ev("folder_not_found")] },
+        };
+      });
+      const week = api.weekMaterials.bind(api);
+      vi.spyOn(api, "weekMaterials").mockImplementation(async (...args) => {
+        const real = await week(...args);
+        return {
+          ...real,
+          week: title ? real.week : null,
+          materials: [],
+          modules: [],
+          note: "The course's folder can't be found right now.",
+          note_kind: kind,
+        };
+      });
+      await openCourse(DEMO101, { api });
+      expect(
+        await screen.findByText(
+          "This course's folder can't be found right now, so its materials aren't here.",
+        ),
+      ).toBeInTheDocument();
+      if (title) expect(screen.getByText(title)).toBeInTheDocument();
+      expect(screen.queryByText(/^Materials show up here/)).toBeNull();
+    },
+  );
 });

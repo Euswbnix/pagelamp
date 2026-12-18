@@ -160,8 +160,8 @@ function WeekView({
         <EmptyWeek
           week={week}
           pending={pending}
-          // (The note above says it already, if there is one.)
-          noFolder={!showNote && hasNoFolder(lifecycle)}
+          // (Without a current week the note above says it. Other notes don't.)
+          noFolder={noCurrentWeek === null && hasNoFolder(lifecycle)}
         />
       )}
     </div>
