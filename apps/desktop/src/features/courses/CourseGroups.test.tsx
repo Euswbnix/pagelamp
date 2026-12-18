@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createMockApi } from "@/api/mock";
+import { ev } from "@/api/mock/calendar";
 import { useUiStore } from "@/stores/ui";
 import { renderRoute } from "@/test/render";
 
@@ -47,6 +48,24 @@ describe("course list groups and phases", () => {
     expect(within(card(past, "PHS190")).getByText("Past course")).toBeInTheDocument();
     // Headings nest: groups are h3, course titles h4.
     expect(within(past).getAllByRole("heading", { level: 4 })).toHaveLength(2);
+  });
+
+  it("says that a course's folder can't be found, not that the course has ended", async () => {
+    useUiStore.setState({ showPastCourses: true });
+    const api = createMockApi({ latencyMs: 0, scenario: "phases" });
+    const courses = await api.listCourses();
+    vi.spyOn(api, "listCourses").mockResolvedValue(
+      courses.map((c) =>
+        c.course.code === "PHS150"
+          ? { ...c, lifecycle: { ...c.lifecycle, evidence_items: [ev("folder_not_found")] } }
+          : c,
+      ),
+    );
+    renderRoute("/courses", { api });
+    const past = group(await coursesRegion(), /^Past courses/);
+    expect(within(card(past, "PHS150")).getByText("Folder not found")).toBeInTheDocument();
+    expect(within(card(past, "PHS150")).queryByText("Ended")).toBeNull();
+    expect(within(card(past, "PHS190")).getByText("Inactive")).toBeInTheDocument();
   });
 
   it("never shows the wide Canvas term's week (the owner's case)", async () => {

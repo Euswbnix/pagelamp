@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockApi, type MockScenario } from "@/api/mock";
+import { ev } from "@/api/mock/calendar";
 import { paths } from "@/lib/routes";
 import { useUiStore } from "@/stores/ui";
 import { renderRoute } from "@/test/render";
@@ -74,6 +75,38 @@ describe("the 'courses look finished' banner", () => {
     await user.click(screen.getByRole("button", { name: "Undo" }));
     expect(await screen.findByText("Removal undone")).toBeInTheDocument();
     expect((await mock.listCourses()).some((c) => c.course.id === ENDED)).toBe(true);
+  });
+
+  it("names a missing folder first, and then what says that the course is over", async () => {
+    const mock = api("phases");
+    const real = mock.lifecycleSummary.bind(mock);
+    vi.spyOn(mock, "lifecycleSummary").mockImplementation(async () => {
+      const summary = await real();
+      return {
+        ...summary,
+        courses: summary.courses.map((c) =>
+          c.course_id === ENDED
+            ? {
+                ...c,
+                lifecycle: {
+                  ...c.lifecycle,
+                  evidence_items: [ev("folder_not_found"), ...c.lifecycle.evidence_items],
+                },
+              }
+            : c,
+        ),
+      };
+    });
+    const { user } = renderRoute(paths.courses, { api: mock });
+    const banner = await screen.findByRole("region", { name: /courses? looks? finished$/ });
+    await user.click(within(banner).getByRole("button", { name: "Review" }));
+    const list = within(await screen.findByRole("dialog")).getByRole("group", {
+      name: "Courses to remove",
+    });
+    expect(
+      within(list).getByText(/^Folder not found · By the course dates, it ended /),
+    ).toBeVisible();
+    expect(within(list).queryByText(/^Ended/)).toBeNull();
   });
 
   it("keeps a course out of the suggestions, and only removes what stays ticked", async () => {
