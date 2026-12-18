@@ -34,6 +34,9 @@ async function openReading(courseId: string, given?: Awaited<ReturnType<typeof m
   return { ...result, section };
 }
 
+/** The rule, whatever was sent before it was given. */
+const NOT_WITH_CLOUD = "PageLamp doesn't read this course's materials with a cloud model";
+
 describe("Read the syllabus with AI", () => {
   it("shows the cost first, runs and labels the proposal", async () => {
     const { user, section } = await openReading(UNLABELLED);
@@ -145,7 +148,7 @@ describe("Read the syllabus with AI", () => {
     }));
     await act(() => queryClient.invalidateQueries());
     expect(
-      await within(section).findByRole("region", { name: "Not sent to an AI service" }),
+      await within(section).findByRole("region", { name: NOT_WITH_CLOUD }),
     ).toBeInTheDocument();
     expect(within(section).queryByRole("button", { name: "Read it now" })).toBeNull();
     // The note is still there to finish, and focus then stays in the section.
@@ -179,7 +182,7 @@ describe("Read the syllabus with AI", () => {
     const { user, section } = await openReading(UNLABELLED, api);
     await user.click(await within(section).findByRole("button", { name: "Use it anyway" }));
     expect(
-      await within(section).findByRole("region", { name: "Not sent to an AI service" }),
+      await within(section).findByRole("region", { name: NOT_WITH_CLOUD }),
     ).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.getByRole("heading", { level: 3, name: "Read with AI" })).toHaveFocus(),
@@ -198,7 +201,7 @@ describe("Read the syllabus with AI", () => {
     await other.setCourseMaterialSharing(UNLABELLED, "not_allowed");
     const second = await openReading(UNLABELLED, other);
     expect(
-      await within(second.section).findByRole("region", { name: "Not sent to an AI service" }),
+      await within(second.section).findByRole("region", { name: NOT_WITH_CLOUD }),
     ).toBeInTheDocument();
     expect(within(second.section).queryByRole("button", { name: /Read the syllabus/ })).toBeNull();
   });
@@ -387,7 +390,7 @@ describe("Read syllabi for N courses", () => {
     ).toBeInTheDocument();
     const rows = within(region).getAllByRole("listitem");
     expect(rows).toHaveLength(offers.length);
-    expect(rows.map((row) => /Not read \(stopped\)$/.test(row.textContent ?? ""))).toEqual(
+    expect(rows.map((row) => /Stopped before it was done$/.test(row.textContent ?? ""))).toEqual(
       offers.map((_, index) => index === 0),
     );
     expect(within(region).queryByText(/^Stopped\./)).toBeNull();

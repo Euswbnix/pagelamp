@@ -686,9 +686,9 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>one</key>
-			<string>Stopped. %1$ld course has dates to check; the rest weren't read.</string>
+			<string>Stopped. %1$ld course has dates to check; the rest weren't finished.</string>
 			<key>other</key>
-			<string>Stopped. %1$ld courses have dates to check; the rest weren't read.</string>
+			<string>Stopped. %1$ld courses have dates to check; the rest weren't finished.</string>
 		</dict>
 	</dict>
 	<key>proposals.batch.waiting</key>

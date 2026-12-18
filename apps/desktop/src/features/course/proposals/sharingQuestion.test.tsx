@@ -14,6 +14,7 @@ import { openCourse } from "../testing";
 const COURSE = "canvas:canvas.demo.test/course/240"; // DEM240
 const OTHER = "canvas:canvas.demo.test/course/332"; // DEM332
 const READ = "Read the syllabus with AI";
+const NOT_WITH_CLOUD = "PageLamp doesn't read this course's materials with a cloud model";
 
 type Api = ReturnType<typeof createMockApi>;
 
@@ -126,7 +127,7 @@ describe("the sharing question where one syllabus is read", () => {
     expect(calls.answer.mock.calls).toEqual([[COURSE, "allowed"]]);
     expect(await answerOf(api, OTHER)).toBe("unanswered");
     expect(
-      await screen.findByText("Answer saved. Nothing is sent until you start it."),
+      await screen.findByText("Answer saved. PageLamp sends nothing until you start it."),
     ).toBeInTheDocument();
 
     // The button now starts it, with its cost; nothing has been read yet.
@@ -151,7 +152,7 @@ describe("the sharing question where one syllabus is read", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(await answerOf(api, COURSE)).toBe("not_sure");
     expect(
-      await within(section).findByText(/^You answered “Not sure”, so nothing is sent\./),
+      await within(section).findByText(/^You answered “Not sure”, so PageLamp sends nothing\./),
     ).toBeInTheDocument();
     const button = within(section).getByRole("button", { name: READ });
     await waitFor(() => expect(button).toHaveFocus());
@@ -168,9 +169,7 @@ describe("the sharing question where one syllabus is read", () => {
     const calls = watch(api);
     const { user, sheet, section } = await openQuestion(api);
     await user.click(within(sheet).getByRole("button", { name: "No, it's not allowed" }));
-    const notice = await within(section).findByRole("region", {
-      name: "Not sent to an AI service",
-    });
+    const notice = await within(section).findByRole("region", { name: NOT_WITH_CLOUD });
     expect(await answerOf(api, COURSE)).toBe("not_allowed");
     const ways = within(notice).getAllByRole("listitem");
     expect(ways.map((li) => li.textContent)).toEqual([
@@ -364,7 +363,7 @@ describe("the sharing question where one syllabus is read", () => {
     expect(read).not.toHaveBeenCalled();
     await act(async () => finish[1]?.());
     expect(
-      await within(section).findByRole("region", { name: "Not sent to an AI service" }),
+      await within(section).findByRole("region", { name: NOT_WITH_CLOUD }),
     ).toBeInTheDocument();
     expect(read).not.toHaveBeenCalled();
   });
@@ -385,7 +384,7 @@ describe("the sharing question where one syllabus is read", () => {
     await user.click(await within(section).findByRole("button", { name: READ }));
     const again = await screen.findByRole("dialog");
     await act(async () => finish());
-    expect(await screen.findByText(/^Answer saved\. Nothing is sent/)).toBeInTheDocument();
+    expect(await screen.findByText(/^Answer saved\. PageLamp sends nothing/)).toBeInTheDocument();
     expect(screen.getByRole("dialog")).toBe(again);
     // The last answer given is the one that stays.
     await user.click(within(again).getByRole("button", { name: "No, it's not allowed" }));
@@ -396,7 +395,7 @@ describe("the sharing question where one syllabus is read", () => {
 
 describe("leaving yes while a reading runs", () => {
   const STOPPED = /^The AI reading was stopped, and nothing was changed\./;
-  const RUNNING = /^A cloud AI is reading this course's materials now\./;
+  const RUNNING = /^A cloud model is reading this course's materials for PageLamp now\./;
 
   /** Started on the Timeline tab, then over to the question on the AI policy tab. */
   async function readThenPolicy(api: Api) {

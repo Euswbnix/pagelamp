@@ -6,11 +6,13 @@ import { AI_FEATURES, type AiFeature } from "@/api/ai";
 import type { CandidateReason } from "@/api/generated";
 import en from "@/i18n/locales/en/ai.json";
 import enConnect from "@/i18n/locales/en/connect.json";
+import enCourse from "@/i18n/locales/en/course.json";
 import enProposals from "@/i18n/locales/en/proposals.json";
 import enSettings from "@/i18n/locales/en/settings.json";
 import enUpdates from "@/i18n/locales/en/updates.json";
 import zh from "@/i18n/locales/zh-CN/ai.json";
 import zhConnect from "@/i18n/locales/zh-CN/connect.json";
+import zhCourse from "@/i18n/locales/zh-CN/course.json";
 import zhProposals from "@/i18n/locales/zh-CN/proposals.json";
 import zhSettings from "@/i18n/locales/zh-CN/settings.json";
 import zhUpdates from "@/i18n/locales/zh-CN/updates.json";
@@ -26,6 +28,7 @@ const buildersRs = join(process.cwd(), "../../crates/pagelamp-core/src/ai_gate/b
 const cliTexts = join(process.cwd(), "../pagelamp-cli/src/text.rs");
 const TEXTS = { en, "zh-CN": zh };
 const PROPOSALS = { en: enProposals, "zh-CN": zhProposals };
+const COURSE = { en: enCourse, "zh-CN": zhCourse };
 const CONNECT = { en: enConnect, "zh-CN": zhConnect };
 const SETTINGS = { en: enSettings, "zh-CN": zhSettings };
 const UPDATES = { en: enUpdates, "zh-CN": zhUpdates };
@@ -255,6 +258,38 @@ describe("the sharing question", () => {
     const all = JSON.stringify([TEXTS[l], SETTINGS[l], CONNECT[l], PROPOSALS[l]]);
     expect(all).not.toMatch(/remind|still sends|提醒|仍会发送/i);
   });
+
+  it.each(["en", "zh-CN"] as const)(
+    "speaks for the models PageLamp runs itself, not for the student's own AI app (%s)",
+    (l) => {
+      const { hint, ask } = TEXTS[l].sharing;
+      const { label } = COURSE[l].aiAccess;
+      for (const text of [hint, ask.scope]) {
+        expect(text).toMatch(
+          /cloud model(s)? \{\{product\}\} runs itself|\{\{product\}\} 自己运行的/,
+        );
+        expect(text).toMatch(/your own AI app|你自己的 AI 应用/i);
+      }
+      // The switch that does decide about that app, by the name it has on the tab.
+      expect(hint).toContain(`“${label}”`);
+      expect(ask.scope).toContain(`“${COURSE[l].tabs.policy}”`);
+    },
+  );
+
+  it.each(["en", "zh-CN"] as const)(
+    "says who sends nothing, never that nothing is sent (%s)",
+    (l) => {
+      const { batch, sources } = PROPOSALS[l];
+      const { settings, sharing, blocked } = TEXTS[l];
+      const texts = JSON.stringify([settings.description, sharing, blocked, batch, sources]);
+      expect(texts).not.toMatch(/nothing (is|was) sent|\bnot sent\b|weren't read|not read \(/i);
+      expect(texts).not.toMatch(/没有发送|没有读取|不会有任何内容/);
+      // In Chinese the subject is easily left out.
+      for (const [sentence] of texts.matchAll(/[^。"]*不会[^。"]*(发送|发给|发送给)[^。"]*/g)) {
+        expect(sentence).toMatch(/\{\{product\}\}|它/);
+      }
+    },
+  );
 
   it.each(["en", "zh-CN"] as const)("claims no knowledge of the rules, and no law (%s)", (l) => {
     const { ask } = TEXTS[l].sharing;

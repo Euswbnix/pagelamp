@@ -602,7 +602,7 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>other</key>
-			<string>已停止。有 %1$ld 门课的日期需要核对，其余的没有读取。</string>
+			<string>已停止。有 %1$ld 门课的日期需要核对，其余的没有读完。</string>
 		</dict>
 	</dict>
 	<key>proposals.batch.waiting</key>

@@ -1,7 +1,7 @@
 {
   "settings": {
     "title": "AI models",
-    "description": "Let {{product}} read course dates from your syllabi with a model you choose. Nothing is sent to an AI service until you set one up and read what it receives.",
+    "description": "Let {{product}} read course dates from your syllabi with a model you choose. {{product}} sends nothing to an AI service until you set one up and read what it receives.",
     "empty": "No model set up yet. Add an API key, or use a model on this computer.",
     "loadFailed": "Couldn't load the AI settings.",
     "addKey": "Add an API key",
@@ -283,10 +283,10 @@
     "course_ai_turned_off": "You turned AI off for this course's materials.",
     "course_hidden": "This course is hidden.",
     "no_readable_materials": "This week has no materials {{product}} can read.",
-    "material_sharing_unanswered": "You haven't said yet whether this course's materials may be shared with AI services, so nothing is sent. Answer on the course's “AI policy” tab.",
-    "material_sharing_not_sure": "You weren't sure whether this course's materials may be shared with AI services, so nothing is sent. Once you know, answer on the course's “AI policy” tab.",
-    "material_sharing_not_allowed": "You said this course's materials may not be shared with AI services, so nothing was sent.",
-    "source_choices_unreadable": "{{product}} can't read which of this course's materials you left out, so nothing was sent.",
+    "material_sharing_unanswered": "You haven't said yet whether this course's materials may be shared with AI services, so {{product}} sends nothing. Answer on the course's “AI policy” tab.",
+    "material_sharing_not_sure": "You weren't sure whether this course's materials may be shared with AI services, so {{product}} sends nothing. Once you know, answer on the course's “AI policy” tab.",
+    "material_sharing_not_allowed": "You said this course's materials may not be shared with AI services, so {{product}} doesn't send them to a cloud service.",
+    "source_choices_unreadable": "{{product}} can't read which of this course's materials you left out, so it sends nothing.",
     "coding_plan_key": "This key is from a coding plan, which {{product}} can't use.",
     "disclosure_not_acknowledged": "Read what this service receives, then turn it on.",
     "no_model_chosen": "Choose a model for this in Settings → AI models.",
@@ -319,7 +319,7 @@
   "sharing": {
     "title": "Sharing materials with AI services",
     "question": "Can this course's materials (slides, notes) be shared with an AI service?",
-    "hint": "Check your syllabus or ask your instructor. This is separate from whether AI use is allowed in the course.",
+    "hint": "Check your syllabus or ask your instructor. This is separate from whether AI use is allowed in the course. Your answer is for the cloud models {{product}} runs itself; your own AI app has its own switch, “Let my AI app read this course's materials”.",
     "option": {
       "allowed": "Yes, it's allowed",
       "not_sure": "Not sure",
@@ -332,12 +332,14 @@
     },
     "unanswered": "Not answered yet. Until you answer “Yes, it's allowed”, {{product}} sends none of the text of this course's materials to a cloud service.",
     "saved": "Answer saved",
-    "reading": "A cloud AI is reading this course's materials now. Any other answer stops it.",
+    "notSaved": "Your answer wasn't saved; “{{answer}}” still holds.",
+    "notSavedUnanswered": "Your answer wasn't saved; the question is still not answered.",
+    "reading": "A cloud model is reading this course's materials for {{product}} now. Any other answer stops it.",
     "readingStopped": "The AI reading was stopped, and nothing was changed. What was already sent can't be taken back.",
     "ask": {
       "first": {
-        "material_sharing_unanswered": "{{product}} first asks you whether this course's materials may be shared with an AI service. Nothing is sent until you have said yes and then started it yourself.",
-        "material_sharing_not_sure": "You answered “Not sure”, so nothing is sent. Check the syllabus or ask your instructor, and answer here once you know."
+        "material_sharing_unanswered": "{{product}} first asks you whether this course's materials may be shared with an AI service. It sends nothing until you have said yes and then started it yourself.",
+        "material_sharing_not_sure": "You answered “Not sure”, so {{product}} sends nothing. Check the syllabus or ask your instructor, and answer here once you know."
       },
       "title": "Can {{course}}'s materials be shared with an AI service?",
       "send": "{{product}} sends the text of the materials below to {{service}} (model: {{model}}) only if you say yes here and then start it yourself.",
@@ -347,17 +349,19 @@
       "rules": "What may be shared depends on your instructor and your university. {{product}} doesn't know this course's rules and can't give legal advice. If you don't know either, check the syllabus or ask your instructor.",
       "answer": "Your answer",
       "answerSoFar": "Your answer (so far: {{answer}})",
-      "scope": "For this course, whichever cloud AI service you use. Change it later under “AI policy”.",
+      "scope": "For this course, and for every cloud model {{product}} runs itself. Your own AI app isn't affected: it has its own switch under “AI policy”, where you can also change this answer.",
       "hint": {
-        "allowed": "Nothing is sent yet. You can then start it.",
-        "not_sure": "Nothing is sent. Answer again once you know.",
-        "not_allowed": "Nothing is sent to a cloud service. A model on this computer still works."
+        "allowed": "{{product}} sends nothing yet. You can then start it.",
+        "not_sure": "{{product}} sends nothing. Answer again once you know.",
+        "not_allowed": "{{product}} sends nothing to a cloud service. A model on this computer still works."
       },
-      "savedAllowed": "Answer saved. Nothing is sent until you start it.",
-      "later": "Close without answering"
+      "savedAllowed": "Answer saved. {{product}} sends nothing until you start it.",
+      "later": "Close without answering",
+      "saving": "Saving your answer…",
+      "notSaved": "Your answer for {{course}} wasn't saved"
     },
     "notAllowed": {
-      "title": "Not sent to an AI service",
+      "title": "{{product}} doesn't read this course's materials with a cloud model",
       "body": "You said {{course}}'s materials may not be shared with AI services, so {{product}} sends none of their text to a cloud service.",
       "useLocal": "Use a model on this computer",
       "structureOnly": "Get an overview from the course structure only",

@@ -120,7 +120,7 @@
     "leftOut": {
       "no_text": "No text to read yet",
       "scanned": "Scanned: no text could be extracted",
-      "over_budget": "Too long to read in full",
+      "over_budget": "Not read: other materials come first. Tick it to read it",
       "excluded_by_student": "Left out by you"
     },
     "download": "Download (counts as viewing in Canvas)",
@@ -134,6 +134,8 @@
       "title": "Materials whose text would be sent",
       "hint": "Untick any you don't want read. This is saved right away, for the scan too.",
       "none": "Nothing is ticked, so there is nothing to read.",
+      "nowRead": "Now read as well: {{title}}",
+      "noLongerRead": "No longer read: {{title}}",
       "open": "Open"
     },
     "blocked": {
@@ -141,8 +143,8 @@
       "course_ai_turned_off": "AI access to this course's materials is off, so AI doesn't read its syllabus. The scan and the dates form still work.",
       "course_hidden": "This course is hidden, so AI doesn't read its syllabus.",
       "no_readable_materials": "There's no readable outline or schedule yet. Download the outline file, or tick a material below.",
-      "material_sharing_unanswered": "You haven't said whether this course's materials may be shared with a cloud AI, so nothing was sent. You are asked when you start “Read the syllabus with AI” on its Timeline tab. A model on this computer, the scan and the dates form work without that.",
-      "material_sharing_not_sure": "You weren't sure whether this course's materials may be shared with a cloud AI, so nothing was sent. Once you know, answer on its Timeline tab, under “Read with AI”. A model on this computer, the scan and the dates form still work.",
+      "material_sharing_unanswered": "You haven't said whether this course's materials may be shared with a cloud AI, so {{product}} doesn't send them to one. You are asked when you start “Read the syllabus with AI” on its Timeline tab. A model on this computer, the scan and the dates form work without that.",
+      "material_sharing_not_sure": "You weren't sure whether this course's materials may be shared with a cloud AI, so {{product}} doesn't send them to one. Once you know, answer on its Timeline tab, under “Read with AI”. A model on this computer, the scan and the dates form still work.",
       "material_sharing_not_allowed": "You said this course doesn't allow sharing its materials with a cloud AI. A model on this computer, the scan and the dates form still work.",
       "source_choices_unreadable": "{{product}} can't read which materials you left out, so nothing is read. Tick the ones to read.",
       "no_model_chosen": "Set up AI to read syllabi in Settings → AI models."
@@ -191,7 +193,7 @@
     "read_other": "Read syllabi for {{count}} courses",
     "waiting_one": "{{count}} course waits for your answer",
     "waiting_other": "{{count}} courses wait for your answer",
-    "waitingHint": "Before the text of a course's materials goes to a cloud AI, {{product}} asks you whether it may be shared, for each course on its own.",
+    "waitingHint": "Before {{product}} sends the text of a course's materials to a cloud model, it asks you whether they may be shared, for each course on its own.",
     "leftOut_one": "{{count}} course isn't read",
     "leftOut_other": "{{count}} courses aren't read",
     "held": {
@@ -205,13 +207,13 @@
     "stop": "Stop the rest",
     "finished_one": "Done: {{count}} course has dates to check.",
     "finished_other": "Done: {{count}} courses have dates to check.",
-    "stopped_one": "Stopped. {{count}} course has dates to check; the rest weren't read.",
-    "stopped_other": "Stopped. {{count}} courses have dates to check; the rest weren't read.",
+    "stopped_one": "Stopped. {{count}} course has dates to check; the rest weren't finished.",
+    "stopped_other": "Stopped. {{count}} courses have dates to check; the rest weren't finished.",
     "outcome": {
       "passing": "Dates found; they passed every check",
       "choose": "Dates found; some need your choice",
       "accepted": "Dates accepted",
-      "stopped": "Not read (stopped)",
+      "stopped": "Stopped before it was done",
       "failed": "Couldn't be read",
       "nothing": "No dates found"
     },
