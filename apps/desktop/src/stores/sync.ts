@@ -41,6 +41,13 @@ export interface SourceProgress {
   stopped: boolean;
 }
 
+/** What a source said in an earlier sync (`SyncState.earlier`). */
+export interface EarlierWarnings {
+  sourceId: string;
+  label: string;
+  warnings: string[];
+}
+
 interface SyncState {
   running: boolean;
   /** How many sources this run covers (1 for a single-source sync), when known. */
@@ -48,6 +55,13 @@ interface SyncState {
   /** Source ids in the order they started. */
   order: string[];
   bySource: Record<string, SourceProgress>;
+  /**
+   * What sources said in the runs before the one on screen, or in the sync of a restore. A source
+   * can say a thing only once (a folder moved to another name, a course's AI access went off),
+   * also in a sync nobody watched: it stays until that source has synced again, or the student
+   * hides it.
+   */
+  earlier: Record<string, EarlierWarnings>;
   lastSummary: SyncSummary | null;
   /** Error that stopped the whole run (e.g. `busy`). Per-source failures live in bySource. */
   runError: ApiError | null;
@@ -55,8 +69,7 @@ interface SyncState {
   downloadCourseId: string | null;
   /**
    * What started the current or last run: null = the student, else the trigger of an automatic
-   * sync. Of an automatic run that goes wrong only what its other sources said stays (see
-   * `finish`).
+   * sync. One that goes wrong leaves no result, only what its sources said (see `finish`).
    */
   automatic: AutoSyncTrigger | null;
   /**
@@ -113,6 +126,8 @@ interface SyncState {
    * shown nothing yet (an automatic one) goes on untouched.
    */
   hideRun: () => void;
+  /** A sync that has no run here (a removed course was restored) said this. */
+  keepWarnings: (said: EarlierWarnings) => void;
   /**
    * The student opened the app or did something in its window (`by`: the kind of thing): just
    * now, or at `at` (ms) when it is noted afterwards (the launch, which happened when the page
@@ -122,8 +137,11 @@ interface SyncState {
    * the clock was set back since, and how long ago it was can't be told.
    */
   noteStudentAction: (by: StudentAction, at?: number) => void;
-  /** A source or a course was removed: the last run's lines may name what is gone. */
-  forgetCourseLines: () => void;
+  /**
+   * A source (`sourceId`) or a course was removed: the last run's lines may name what is gone.
+   * What a removed source said goes too: it never reports again.
+   */
+  forgetCourseLines: (sourceId?: string) => void;
   reset: () => void;
 }
 
@@ -187,12 +205,32 @@ function holdFrom(
     : { ...held, unattended: until };
 }
 
+/** `earlier` with what sources said since: by default in the run on screen, which goes. */
+function withWarnings(
+  { earlier, bySource }: Pick<SyncState, "earlier" | "bySource">,
+  said: EarlierWarnings[] = Object.values(bySource),
+): Record<string, EarlierWarnings> {
+  const kept = { ...earlier };
+  for (const { sourceId, label, warnings } of said) {
+    if (warnings.length === 0) continue;
+    const before = kept[sourceId]?.warnings ?? [];
+    kept[sourceId] = { sourceId, label, warnings: [...new Set([...before, ...warnings])] };
+  }
+  return kept;
+}
+
+function without<T>(record: Record<string, T>, key: string): Record<string, T> {
+  const { [key]: _, ...rest } = record;
+  return rest;
+}
+
 /** No run to show: before the first one, after "Hide", after an automatic run that went wrong. */
 const noRun = {
   running: false,
   total: null,
   order: [],
   bySource: {},
+  earlier: {},
   lastSummary: null,
   runError: null,
   downloadCourseId: null,
@@ -233,6 +271,7 @@ export const useSyncStore = create<SyncState>()((set) => ({
             total,
             order: [],
             bySource: {},
+            earlier: withWarnings(state),
             runError: null,
             downloadCourseId,
             stopping: false,
@@ -248,6 +287,7 @@ export const useSyncStore = create<SyncState>()((set) => ({
       const first = !state.started;
       const order = first ? [] : state.order;
       const bySource = first ? {} : state.bySource;
+      let earlier = first ? withWarnings(state) : state.earlier;
       const prev = bySource[event.source_id];
       const base: SourceProgress = prev ?? {
         sourceId: event.source_id,
@@ -288,12 +328,17 @@ export const useSyncStore = create<SyncState>()((set) => ({
               errorKind: event.error_kind ?? null,
             },
           };
+          // It has synced again (a download doesn't count): what it said before has had its time.
+          if (event.ok && state.downloadCourseId === null) {
+            earlier = without(earlier, event.source_id);
+          }
           break;
       }
       return {
         ...(first ? { started: true, runError: null, stoppedByUser: false } : null),
         order: prev ? order : [...order, event.source_id],
         bySource: { ...bySource, [event.source_id]: next },
+        earlier,
       };
     }),
   finish: (summary, error, recorded = false) =>
@@ -318,39 +363,24 @@ export const useSyncStore = create<SyncState>()((set) => ({
           noAutomaticBefore,
         };
       }
-      let { order, bySource, automaticProblem } = state;
-      let shown = summary;
-      // An automatic sync the student didn't ask for stays quiet when a source failed: that
-      // source's row doesn't stay on screen; what the student must fix is on the source itself.
-      // But the rows of the sources that finished stay if they say something. A folder says
-      // only once that a course moved to another name, or that its AI access went off.
-      // Stopping it, or watching it in the capsule, makes it end like any other run.
+      // An automatic sync the student didn't ask for stays quiet when a source failed: it leaves
+      // no result; what the student must fix is on the source itself. Only what its sources said
+      // stays. Stopping it, or watching it in the capsule, makes it end like any other run.
       if (state.automatic && !stoppedByUser && !state.watched) {
-        const sources = Object.values(bySource);
         const clean =
           !error &&
           summary !== null &&
           summary.ok &&
           summary.results.length > 0 &&
-          sources.every((p) => p.result === null || p.result.ok);
+          Object.values(state.bySource).every((p) => p.result === null || p.result.ok);
         if (!clean) {
-          const rows = Object.entries(bySource).filter(
-            ([, p]) => p.result?.ok && p.warnings.length > 0,
-          );
-          if (!summary || rows.length === 0) return { ...noRun, automaticProblem: recorded };
-          bySource = Object.fromEntries(rows);
-          order = order.filter((id) => id in bySource);
-          const results = summary.results.filter((r) => r.source_id in bySource);
-          shown = { ...summary, ok: true, results };
-          automaticProblem = recorded;
+          return { ...noRun, earlier: withWarnings(state), automaticProblem: recorded };
         }
       }
       return {
         running: false,
         downloadCourseId: null,
-        automaticProblem,
-        order,
-        lastSummary: shown,
+        lastSummary: summary,
         runError: stoppedByUser ? null : error,
         stopping: false,
         stoppedByUser,
@@ -358,7 +388,7 @@ export const useSyncStore = create<SyncState>()((set) => ({
         // Sources that never reported back didn't run to the end: mark them stopped so no
         // spinner keeps going after the run is over.
         bySource: Object.fromEntries(
-          Object.entries(bySource).map(([id, p]) => {
+          Object.entries(state.bySource).map(([id, p]) => {
             if (!p.result || (stoppedByUser && !p.result.ok && !p.result.errorKind)) {
               return [id, { ...p, result: null, stopped: true }];
             }
@@ -380,8 +410,16 @@ export const useSyncStore = create<SyncState>()((set) => ({
         ? noRun
         : state.started
           ? {}
-          : { order: [], bySource: {}, lastSummary: null, runError: null, stoppedByUser: false },
+          : {
+              order: [],
+              bySource: {},
+              earlier: {},
+              lastSummary: null,
+              runError: null,
+              stoppedByUser: false,
+            },
     ),
+  keepWarnings: (said) => set((state) => ({ earlier: withWarnings(state, [said]) })),
   noteStudentAction: (by, at) =>
     set((state) => {
       const now = Date.now();
@@ -401,11 +439,15 @@ export const useSyncStore = create<SyncState>()((set) => ({
       const later = studentKnownHere() && state.attendedUntilSteady >= noted.attendedUntilSteady;
       return later ? {} : noted;
     }),
-  forgetCourseLines: () =>
+  forgetCourseLines: (sourceId) =>
     set((state) => ({
       bySource: Object.fromEntries(
-        Object.entries(state.bySource).map(([id, { courses: _, ...row }]) => [id, row]),
+        Object.entries(state.bySource).map(([id, { courses: _, ...row }]) => [
+          id,
+          id === sourceId ? { ...row, warnings: [] } : row,
+        ]),
       ),
+      earlier: sourceId ? without(state.earlier, sourceId) : state.earlier,
     })),
   reset: () => set(idle),
 }));

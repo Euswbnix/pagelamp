@@ -275,6 +275,8 @@ describe("AccessoryBar", () => {
         store.finish(canvasSummary("auth_expired_or_revoked"), null, true);
       });
       expect(announced()).toContain("Sync finished with problems");
+      // Not as a sync that went well, with its green tick.
+      expect(screen.queryByRole("button", { name: /sync/i })).toBeNull();
     });
 
     it("names the source without a count: only the facade knows how many are due", async () => {

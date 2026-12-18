@@ -44,7 +44,7 @@ export function RemoveSourceButton({
     try {
       await remove.mutateAsync(source.id);
       // The last sync's lines may name courses that went with the source.
-      useSyncStore.getState().forgetCourseLines();
+      useSyncStore.getState().forgetCourseLines(source.id);
       setOpen(false);
       toast.success(t("remove.done", { label: source.label }));
     } catch (err) {

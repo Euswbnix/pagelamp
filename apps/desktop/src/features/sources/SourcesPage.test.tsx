@@ -277,6 +277,14 @@ describe("SourcesPage", () => {
 
   it("removes a source after confirmation", async () => {
     const { user } = renderRoute("/sources");
+    // What it said in an earlier sync goes with it.
+    act(() =>
+      useSyncStore.getState().keepWarnings({
+        sourceId: "ical:demo-calendar",
+        label: "Course calendar",
+        warnings: ["Said once"],
+      }),
+    );
 
     await user.click(await screen.findByRole("button", { name: "Remove Course calendar" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Remove Course calendar?" });
@@ -287,6 +295,7 @@ describe("SourcesPage", () => {
     await user.click(within(dialog).getByRole("button", { name: "Remove source" }));
 
     expect(await screen.findByText("Removed Course calendar")).toBeInTheDocument();
+    expect(useSyncStore.getState().earlier).toEqual({});
     await waitFor(() =>
       expect(
         screen.queryByRole("heading", { level: 2, name: "Course calendar" }),
@@ -461,6 +470,43 @@ describe("SourcesPage", () => {
 
     await user.click(screen.getByRole("button", { name: "Hide sync results" }));
     expect(screen.queryByRole("heading", { name: "Sync finished" })).not.toBeInTheDocument();
+  });
+
+  it("keeps what a source said in an earlier sync until it is hidden", async () => {
+    const { user } = renderRoute("/sources", {
+      api: createMockApi({ latencyMs: 0, syncStepMs: 0 }),
+    });
+    await screen.findByRole("heading", { level: 2, name: "Demo Canvas" });
+    const keep = () =>
+      act(() =>
+        useSyncStore.getState().keepWarnings({
+          sourceId: "folder:demo-courses",
+          label: "Course folder",
+          warnings: ["Archive: AI access is off for this course now"],
+        }),
+      );
+    // Without a result of its own (an automatic sync that failed for another source).
+    keep();
+    const title = "Warnings from earlier syncs";
+    const alone = await screen.findByRole("region", { name: title });
+    expect(within(alone).getByText("Course folder")).toBeInTheDocument();
+    expect(within(alone).getByText("1 warning")).toBeInTheDocument();
+    await user.click(
+      within(alone).getByRole("button", { name: "Technical details for Course folder" }),
+    );
+    expect(within(alone).getByText(/^Archive: AI access is off/)).toBeInTheDocument();
+    await user.click(within(alone).getByRole("button", { name: "Hide sync results" }));
+    expect(screen.queryByRole("region", { name: title })).toBeNull();
+
+    // Below the result of a sync that didn't include that source.
+    keep();
+    await user.click(screen.getByRole("button", { name: "Sync Demo Canvas" }));
+    const panel = await screen.findByRole("region", { name: "Sync finished" });
+    expect(within(panel).getByRole("heading", { level: 3, name: title })).toBeInTheDocument();
+    const rows = within(panel).getByRole("list", { name: title });
+    expect(within(rows).getByText("Course folder")).toBeInTheDocument();
+    await user.click(within(panel).getByRole("button", { name: "Hide sync results" }));
+    expect(screen.queryByText("1 warning")).toBeNull();
   });
 
   it("translates the step from its stage code, with the course as plain text", async () => {

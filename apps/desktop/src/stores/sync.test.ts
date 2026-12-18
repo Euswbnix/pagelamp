@@ -452,34 +452,6 @@ describe("a sync PageLamp started by itself", () => {
     expect(useSyncStore.getState().automaticProblem).toBe(false);
   });
 
-  it("keeps what a source that finished said, when another one failed", () => {
-    // Said once: the next sync doesn't repeat that a course's AI access went off.
-    const closed = "Archive: AI access is off for this course now";
-    const run = (warning: string | null) => {
-      const store = useSyncStore.getState();
-      automaticRun("auth_expired_or_revoked");
-      store.apply({ type: "source_started", source_id: "folder", label: "Course folder" });
-      if (warning) store.apply({ type: "warning", source_id: "folder", message: warning });
-      store.apply({ type: "source_finished", source_id: "folder", ok: true });
-      const failed = summaryOfA("auth_expired_or_revoked");
-      const [a] = failed.results;
-      if (!a) throw new Error("no result");
-      const folder = { ...a, source_id: "folder", ok: true, error: null, error_kind: null };
-      store.finish({ ...failed, results: [a, folder] }, null, true);
-      return useSyncStore.getState();
-    };
-    const kept = run(closed);
-    expect(kept.order).toEqual(["folder"]);
-    expect(kept.bySource.folder?.warnings).toEqual([closed]);
-    expect(kept.bySource.a).toBeUndefined();
-    expect(kept.lastSummary?.ok).toBe(true);
-    expect(kept.lastSummary?.results.map((r) => r.source_id)).toEqual(["folder"]);
-    expect(kept).toMatchObject({ running: false, runError: null, automaticProblem: true });
-
-    // A source that finished with nothing to say leaves nothing.
-    expect(run(null)).toMatchObject({ ...NO_RUN, automaticProblem: true });
-  });
-
   it("ends like any other when the student watches it, or stops it", () => {
     useSyncStore.setState({ watched: true });
     automaticRun("network");
@@ -634,6 +606,114 @@ describe("a run's lines for each course", () => {
     expect(state.downloadCourseId).toBeNull();
     expect(state.bySource.a?.result?.ok).toBe(true);
     expect(state.bySource.a?.courses).toBeUndefined();
+  });
+});
+
+// A folder sync says only once that a course's AI access went off: the next one doesn't repeat it.
+describe("what a source said", () => {
+  const CLOSED = "Archive: AI access is off for this course now";
+  const store = () => useSyncStore.getState();
+  const said = () =>
+    Object.fromEntries(
+      Object.values(store().earlier).map(({ sourceId, warnings }) => [sourceId, warnings]),
+    );
+
+  /** One source of the current run, up to its end (or not). */
+  function source(id: string, warnings: string[], kind: SourceErrorKind | null | "unfinished") {
+    store().apply({ type: "source_started", source_id: id, label: `Source ${id}` });
+    for (const message of warnings) store().apply({ type: "warning", source_id: id, message });
+    if (kind === "unfinished") return;
+    store().apply({ type: "source_finished", source_id: id, ok: kind === null, error_kind: kind });
+  }
+
+  /** An unattended run in which the folder had something to say, with Canvas next to it. */
+  function unattended(canvas: SourceErrorKind | null) {
+    store().begin(2, null, "unattended");
+    source("folder", [CLOSED], null);
+    source("a", [], canvas);
+    store().finish(summaryOfA(canvas), null, canvas !== null);
+  }
+
+  it("stays when the automatic run it was said in leaves no result", () => {
+    unattended("auth_expired_or_revoked");
+    expect(store()).toMatchObject({ ...NO_RUN, automaticProblem: true });
+    expect(said()).toEqual({ folder: [CLOSED] });
+    expect(store().earlier.folder?.label).toBe("Source folder");
+  });
+
+  it("stays when a run without that source follows, whoever starts it", () => {
+    for (const trigger of ["attended", null] as const) {
+      store().reset();
+      unattended(null);
+      expect(store().bySource.folder?.warnings).toEqual([CLOSED]);
+      expect(said()).toEqual({});
+      // Begun, an automatic run has nothing to show yet: the last one's rows stand.
+      store().begin(1, null, trigger);
+      expect(said()).toEqual(trigger ? {} : { folder: [CLOSED] });
+      source("a", ["Canvas said this"], null);
+      store().finish(summaryOfA(null), null);
+      expect(store().order).toEqual(["a"]);
+      expect(said()).toEqual({ folder: [CLOSED] });
+      // And the next: both, each once.
+      unattended("network");
+      expect(said()).toEqual({ a: ["Canvas said this"], folder: [CLOSED] });
+    }
+  });
+
+  it("goes when the source has synced again, not when it failed, was stopped or downloads", () => {
+    unattended("network");
+    store().begin(1);
+    source("folder", [], "other");
+    store().finish(summaryOfA("other"), null);
+    expect(said()).toEqual({ folder: [CLOSED] });
+
+    store().begin(1);
+    source("folder", [], "unfinished");
+    store().finish(null, new ApiError("cancelled", "Cancelled"));
+    expect(said()).toEqual({ folder: [CLOSED] });
+
+    store().begin(1, "folder:demo/course/DEMO101");
+    source("folder", [], null);
+    store().finish(summaryOfA(null), null);
+    expect(said()).toEqual({ folder: [CLOSED] });
+
+    store().begin(1);
+    source("folder", ["Something else"], null);
+    expect(said()).toEqual({});
+    expect(store().bySource.folder?.warnings).toEqual(["Something else"]);
+  });
+
+  it("goes when the student hides it, also while an automatic run is only on its way", () => {
+    unattended("network");
+    store().hideRun();
+    expect(said()).toEqual({});
+
+    unattended("network");
+    store().begin(1, null, "unattended");
+    store().hideRun();
+    expect(said()).toEqual({});
+  });
+
+  it("goes with the source, and stays when a course is removed", () => {
+    unattended("network");
+    store().begin(1);
+    source("folder", ["Something else"], "other");
+    store().finish(summaryOfA("other"), null);
+    store().forgetCourseLines();
+    expect(said()).toEqual({ folder: [CLOSED] });
+    expect(store().bySource.folder?.warnings).toEqual(["Something else"]);
+    store().forgetCourseLines("folder");
+    expect(said()).toEqual({});
+    expect(store().bySource.folder?.warnings).toEqual([]);
+  });
+
+  it("is kept from a sync without a run here (a restore), next to what was there", () => {
+    unattended("network");
+    const restore = { sourceId: "folder", label: "Courses", warnings: ["New", CLOSED, "New"] };
+    store().keepWarnings(restore);
+    expect(said()).toEqual({ folder: [CLOSED, "New"] });
+    store().keepWarnings({ ...restore, sourceId: "b", warnings: [] });
+    expect(said()).toEqual({ folder: [CLOSED, "New"] });
   });
 });
 

@@ -1587,6 +1587,7 @@
 "sources.progress.course.notReadLabel" = "%1$@ not read in %2$@";
 "sources.progress.dismiss" = "Hide";
 "sources.progress.dismissLabel" = "Hide sync results";
+"sources.progress.earlier" = "Warnings from earlier syncs";
 "sources.progress.expiredHint" = "Access expired. Replace the token or feed address to sync this source again.";
 "sources.progress.fixOnSources" = "Fix on Sources & sync";
 "sources.progress.ok" = "Done";

@@ -1653,6 +1653,7 @@ nonisolated enum L10nKeys {
         "sources.progress.course.notReadLabel",
         "sources.progress.dismiss",
         "sources.progress.dismissLabel",
+        "sources.progress.earlier",
         "sources.progress.expiredHint",
         "sources.progress.fixOnSources",
         "sources.progress.ok",

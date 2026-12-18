@@ -1587,6 +1587,7 @@
 "sources.progress.course.notReadLabel" = "%2$@ 有 %1$@ 项没有读取";
 "sources.progress.dismiss" = "隐藏";
 "sources.progress.dismissLabel" = "隐藏同步结果";
+"sources.progress.earlier" = "之前同步时的提示";
 "sources.progress.expiredHint" = "访问权限已过期。更换访问令牌或日历订阅地址后，才能继续同步这个来源。";
 "sources.progress.fixOnSources" = "去“数据来源与同步”处理";
 "sources.progress.ok" = "已完成";
