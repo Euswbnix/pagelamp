@@ -227,7 +227,8 @@ fn is_file(path: &Path) -> bool {
 /// The source's courses as the database knows them before this sync.
 struct Before {
     rows: Vec<Course>,
-    /// What each course's files contained (by id), also of those gone by now.
+    /// What each course's files contained (by id), also of those gone by now, and the closed text
+    /// recorded for it.
     contents: BTreeMap<String, BTreeSet<String>>,
     closed_text: ClosedTextRecord,
     /// For the courses `closed_text` says nothing about.
@@ -341,16 +342,19 @@ pub(crate) fn settle(
     let mut folders = identify(source_id, &listing.dirs, &known);
     let found: BTreeSet<String> = folders.iter().map(|f| f.course_id.clone()).collect();
     let recorded = store.file_record(REMEMBERED_FILES_KEY)?;
+    let closed_text = store.closed_text_record()?;
     let mut contents = BTreeMap::new();
     for course in &rows {
         let mut files = store.course_file_hashes(&course.id)?;
         files.extend(recorded.get(&course.id).into_iter().flatten().cloned());
+        let closed = closed_text.get(&course.id).map(|text| &text.files);
+        files.extend(closed.into_iter().flatten().cloned());
         contents.insert(course.id.clone(), files);
     }
     let before = Before {
         rows,
         contents,
-        closed_text: store.closed_text_record()?,
+        closed_text,
         no_closed_text: ClosedText::default(),
     };
     let rows = &before.rows;

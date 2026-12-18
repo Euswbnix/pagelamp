@@ -1093,11 +1093,11 @@ impl Store {
         self.atomic(|| {
             self.write_ai_access(course_id, allowed)?;
             self.change_closed_text(course_id, |text| {
-                text.files.clear();
                 let closers = std::mem::take(&mut text.closed_for);
                 if allowed {
                     text.allowed.extend(closers.into_keys());
                     text.copies.clear();
+                    text.files.clear();
                 }
             })
         })

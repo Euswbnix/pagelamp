@@ -34,7 +34,7 @@ pub struct ClosedText {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub closed_for: BTreeMap<String, String>,
     /// Which files (SHA-256) those are, once the course they are from is gone. Until then that
-    /// one knows them.
+    /// one knows them. They stay closed text when the student closes this course too.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub files: BTreeSet<String>,
     /// Closed courses (by id) whose files the student lets the AI app read here: AI access was
@@ -61,7 +61,10 @@ impl ClosedText {
     }
 
     fn is_empty(&self) -> bool {
-        self.copies.is_empty() && self.closed_for.is_empty() && self.allowed.is_empty()
+        self.copies.is_empty()
+            && self.closed_for.is_empty()
+            && self.files.is_empty()
+            && self.allowed.is_empty()
     }
 }
 
@@ -188,11 +191,13 @@ impl Store {
         self.set_closed_text_record(&record)
     }
 
-    /// What the course's files contain (SHA-256), with what is remembered of it.
+    /// What the course's files contain (SHA-256), with what is remembered of it and the closed
+    /// text of a course that is gone (`ClosedText::files`).
     pub(super) fn course_contents(&self, course_id: &str) -> Result<BTreeSet<String>> {
         let mut files = self.course_file_hashes(course_id)?;
         let remembered = self.file_record(REMEMBERED_FILES_KEY)?.remove(course_id);
         files.extend(remembered.into_iter().flatten());
+        files.extend(self.closed_text(course_id)?.files);
         Ok(files)
     }
 }

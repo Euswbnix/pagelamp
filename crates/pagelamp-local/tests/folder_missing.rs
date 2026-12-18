@@ -1385,6 +1385,80 @@ fn closed_text_is_known_after_the_course_it_is_from_was_deleted() {
     }
 }
 
+fn remove(store: &Store, dir: &str) {
+    store
+        .remove_course(&id(dir), RemovalReason::Other, true, false, Utc::now())
+        .unwrap();
+}
+
+/// "DEMO101 Intro" is closed, its files are in "Archive" now, and its data is deleted: only
+/// "Archive" knows that they are closed text.
+fn closed_text_in_archive(root: &Path) -> Store {
+    let store = store();
+    write(root, "DEMO101 Intro/f.txt", "one gammaword");
+    write(root, "DEMO101 Intro/g.txt", "two deltaword");
+    write(root, "DEM212 Methods/b.txt", "three");
+    write(root, "Open/own.txt", "four");
+    sync(&store, root);
+    let closed = id("DEMO101 Intro");
+    store.set_course_ai_access(&closed, false).unwrap();
+    for dir in ["DEMO101 Intro", "DEM212 Methods"] {
+        move_dir(root, dir, &format!("Archive/{dir}"));
+    }
+    sync(&store, root);
+    remove(&store, "DEMO101 Intro");
+    store.purge_course(&closed, Utc::now(), false).unwrap();
+    sync(&store, root);
+    assert!(store.closed_text(&id("Archive")).unwrap().closed_by_sync());
+    store
+}
+
+/// The student closes the course that alone knows the text, after one of those files left it:
+/// the text stays known, wherever the file turns up, and when this course's data goes too.
+#[test]
+fn closed_text_stays_known_when_the_student_closes_the_course_that_knows_it() {
+    let g = "Archive/DEMO101 Intro/g.txt";
+    for how in ["hidden", "no AI", "off", "removed"] {
+        let archive = id("Archive");
+        let close = |store: &Store| match how {
+            "hidden" => store.set_course_hidden(&archive, true).unwrap(),
+            "off" => store.set_course_ai_access(&archive, false).unwrap(),
+            "removed" => remove(store, "Archive"),
+            _ => store
+                .set_course_policy(&archive, AiPolicy::Prohibited, None)
+                .unwrap(),
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Courses");
+        let store = closed_text_in_archive(&root);
+        move_dir(temp.path(), &format!("Courses/{g}"), "g.txt");
+        sync(&store, &root);
+        close(&store);
+        sync(&store, &root);
+        move_dir(temp.path(), "g.txt", "Courses/Fresh/g.txt");
+        let report = sync(&store, &root);
+        assert!(!readable(&store, "Fresh"), "{how}");
+        assert_warns(&report, &["Fresh", "\"Archive\""]);
+
+        // Its data goes before another sync: the course it was closed for knows the text.
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let store = closed_text_in_archive(root);
+        move_dir(root, g, "Fresh/g.txt");
+        sync(&store, root);
+        assert!(!readable(&store, "Fresh"));
+        close(&store);
+        if how != "removed" {
+            remove(&store, "Archive");
+        }
+        store.purge_course(&archive, Utc::now(), false).unwrap();
+        move_dir(root, "Fresh/g.txt", "Other/g.txt");
+        sync(&store, root);
+        assert!(!readable(&store, "Other"), "{how}");
+        assert!(!ai_finds(&store, "deltaword"), "{how}");
+    }
+}
+
 /// Removed, deleted and synced back: closed by a sync it stays closed, for the same reason, and
 /// opened by the student it stays open.
 #[test]
