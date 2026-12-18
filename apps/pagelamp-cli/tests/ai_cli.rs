@@ -404,8 +404,9 @@ fn a_cloud_model_behind_a_local_server_is_disclosed_as_such() {
     // What this build sends, and nothing it doesn't do.
     assert!(
         shown.contains(
-            "Your courses' titles, dates, week numbers and deadlines, and for course calendars \
-             the text of course materials."
+            "Your courses' names and term dates, the titles, dates and week numbers of their \
+             modules, materials and class events (which can include some deadlines), and for \
+             course calendars the text of course materials."
         ),
         "{shown}"
     );
@@ -632,6 +633,17 @@ fn features_this_build_does_not_run_are_refused() {
         for text in [&status, &use_help, &estimate_help] {
             assert!(!text.contains(&name), "{name}: {text}");
         }
+        // What is missing is a model for it: the student's AI app makes study plans already.
+        let what = match feature {
+            AiFeature::StudyPlan => "study plans",
+            AiFeature::WeeklyExplanation => "weekly explanations",
+            AiFeature::WeeklyNote => "weekly notes",
+            AiFeature::CourseCalendar => "syllabus reading",
+        };
+        let refusal = format!(
+            "this version of PageLamp doesn't use a model for {what} yet. AI features here: {}.",
+            here.join(", ")
+        );
         for args in [
             &["ai", "use", &name, &id, "local-model", "--yes"][..],
             &["ai", "use", &name, &id],
@@ -639,11 +651,7 @@ fn features_this_build_does_not_run_are_refused() {
         ] {
             let output = pagelamp(&home, args);
             let err = failed(&output);
-            assert!(
-                err.contains("this version of PageLamp doesn't have ")
-                    && err.contains(&format!("yet. AI features here: {}.", here.join(", "))),
-                "{args:?}: {err}"
-            );
+            assert!(err.contains(&refusal), "{args:?}: {err}");
             assert!(!err.contains("What PageLamp sends"), "{args:?}: {err}");
             assert!(stdout(&output).is_empty(), "{args:?}");
         }

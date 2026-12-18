@@ -89,15 +89,17 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
     its models here. Any other server on this computer (`custom`) can't tell PageLamp where it
     runs a model, so its models count as in the cloud.
   - A syllabus reading sends the text of the course materials it reads (the ones most likely to hold
-    the dates and those you add, as far as they fit, and passages with dates from others), with the
+    the dates and those you add, as far as they fit, and passages with dates from others), each with
+    the material's title and, when known, where in it the text is (such as the page). With it go the
     course's name, today's date, its term and session with their dates, the names and unlock dates
     of its modules, the titles and posting dates of its week-numbered materials (also ones whose
-    text it doesn't read), and the titles and dates of its class events. No model gets the material
-    text of a course whose AI access you turned off or whose AI policy is "No AI", and a model in
-    the cloud doesn't get it if you answered `not-allowed` with `pagelamp course sharing`. If you
-    haven't answered, or answered `not-sure`, PageLamp reminds you once per course (again after
-    `pagelamp ai remove --all`), after the first reading that sent that course's material text to a
-    model in the cloud, or was sending it when it stopped or failed.
+    text it doesn't read), and the titles and dates of its class events (these can include a
+    deadline that PageLamp doesn't recognize as an assignment, a quiz or an exam). No model gets the
+    material text of a course whose AI access you turned off or whose AI policy is "No AI", and a
+    model in the cloud doesn't get it if you answered `not-allowed` with `pagelamp course sharing`.
+    If you haven't answered, or answered `not-sure`, PageLamp reminds you once per course (again
+    after `pagelamp ai remove --all`), after the first reading that sent that course's material text
+    to a model in the cloud, or was sending it when it stopped or failed.
 - **(v0.3) Update check:** once a day PageLamp downloads a small file from GitHub to see whether
   there's a new version. GitHub sees your IP address and your PageLamp version, as with any
   download; nothing about your courses is sent. The request carries only `User-Agent:

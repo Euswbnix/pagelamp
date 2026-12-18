@@ -93,8 +93,9 @@
     },
     "sent": {
       "heading": "What is sent, and to whom",
-      "structure": "Course structure: titles, dates, deadlines and week numbers.",
-      "material_text": "Text from your course materials, to read course calendars: the materials most likely to hold the dates (such as the syllabus, files it links to, the schedule, course information, the course home page, “Start here” modules and up to two announcements) and any you add, in full as far as they fit, plus passages with dates from other materials. Never from a course marked “No AI” or with AI access turned off, and not to a cloud service if you answered “No, it's not allowed” for the course. If you haven't answered, or aren't sure, it is sent to a cloud service too, and {{product}} then reminds you, once per course, to check.",
+      "structure": "Course structure: the course's name and term dates, and the titles, dates and week numbers of its modules, materials and class events (which can include some deadlines).",
+      "material_text": "Text from your course materials, to read course calendars: the materials most likely to hold the dates (such as the syllabus, files it links to, the schedule, course information, the course home page, “Start here” modules and up to two announcements) and any you add, in full as far as they fit, plus passages with dates from other materials. Never from a course marked “No AI” or with AI access turned off.",
+      "materialTextCloud": "The text of a course's materials isn't sent if you answered “No, it's not allowed” for the course. If you haven't answered, or aren't sure, it is sent, and {{product}} then reminds you, once per course, to check.",
       "cloud": "It goes to {{name}} and is handled under {{name}}'s terms.",
       "onDevice": "It goes to {{name}} on this computer and doesn't leave it.",
       "terms": "Read {{name}}'s terms",

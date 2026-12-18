@@ -180,9 +180,10 @@
 "ai.disclosure.sent.cloudViaLocal" = "%1$@ runs on this computer, but PageLamp can't confirm that this model does: %1$@ may pass what PageLamp sends it on to a cloud service (Ollama does this for its cloud models). The text of the materials of courses you answered “No, it's not allowed” for is never sent to it.";
 "ai.disclosure.sent.codex" = "It goes to %1$@ through Codex, signed in with your ChatGPT account, and is handled under %1$@'s terms and your ChatGPT settings.";
 "ai.disclosure.sent.heading" = "What is sent, and to whom";
-"ai.disclosure.sent.material_text" = "Text from your course materials, to read course calendars: the materials most likely to hold the dates (such as the syllabus, files it links to, the schedule, course information, the course home page, “Start here” modules and up to two announcements) and any you add, in full as far as they fit, plus passages with dates from other materials. Never from a course marked “No AI” or with AI access turned off, and not to a cloud service if you answered “No, it's not allowed” for the course. If you haven't answered, or aren't sure, it is sent to a cloud service too, and PageLamp then reminds you, once per course, to check.";
+"ai.disclosure.sent.materialTextCloud" = "The text of a course's materials isn't sent if you answered “No, it's not allowed” for the course. If you haven't answered, or aren't sure, it is sent, and PageLamp then reminds you, once per course, to check.";
+"ai.disclosure.sent.material_text" = "Text from your course materials, to read course calendars: the materials most likely to hold the dates (such as the syllabus, files it links to, the schedule, course information, the course home page, “Start here” modules and up to two announcements) and any you add, in full as far as they fit, plus passages with dates from other materials. Never from a course marked “No AI” or with AI access turned off.";
 "ai.disclosure.sent.onDevice" = "It goes to %1$@ on this computer and doesn't leave it.";
-"ai.disclosure.sent.structure" = "Course structure: titles, dates, deadlines and week numbers.";
+"ai.disclosure.sent.structure" = "Course structure: the course's name and term dates, and the titles, dates and week numbers of its modules, materials and class events (which can include some deadlines).";
 "ai.disclosure.sent.terms" = "Read %1$@'s terms";
 "ai.disclosure.title" = "Before PageLamp uses %1$@";
 "ai.disclosure.titleCloud" = "Before PageLamp uses cloud models through %1$@";

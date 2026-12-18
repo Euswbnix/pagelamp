@@ -20,6 +20,7 @@ import zhUpdates from "@/i18n/locales/zh-CN/updates.json";
 // Vitest runs from apps/desktop (vite.config.ts).
 const facadeSrc = join(process.cwd(), "../../crates/pagelamp-app/src");
 const candidatesRs = join(process.cwd(), "../../crates/pagelamp-core/src/calendar/candidates.rs");
+const buildersRs = join(process.cwd(), "../../crates/pagelamp-core/src/ai_gate/builders.rs");
 const cliTexts = join(process.cwd(), "../pagelamp-cli/src/text.rs");
 const TEXTS = { en, "zh-CN": zh };
 const CONNECT = { en: enConnect, "zh-CN": zhConnect };
@@ -56,6 +57,27 @@ const SOURCES: Record<CandidateReason, { en: RegExp; "zh-CN": RegExp }> = {
   start_module: { en: /“Start here” modules/, "zh-CN": /“从这里开始”模块/ },
   announcement: { en: /up to two announcements/, "zh-CN": /最多两条公告/ },
   student_added: { en: /any you add/, "zh-CN": /你添加的资料/ },
+};
+
+/**
+ * How the note names each part of the course structure sent with them (calendar_structure's
+ * headings). The session's dates are the term's.
+ */
+const STRUCTURE: Record<string, { en: RegExp; "zh-CN": RegExp }> = {
+  Course: { en: /the course's name/, "zh-CN": /课程名称/ },
+  "LMS term": { en: /term dates/, "zh-CN": /学期日期/ },
+  Session: { en: /term dates/, "zh-CN": /学期日期/ },
+  Modules: { en: /titles, dates .* modules/, "zh-CN": /模块.*标题、日期/ },
+  "Materials with week numbers": {
+    en: /dates and week numbers of its .*materials/,
+    "zh-CN": /资料.*标题、日期和周次/,
+  },
+  // The events that aren't an assignment, a quiz or an exam; what a calendar feed doesn't say is
+  // one can be a deadline (the facade's course_calendar_api.rs pins both).
+  "Class events": {
+    en: /class events \(which can include some deadlines\)/,
+    "zh-CN": /上课日程.*（上课日程中可能有一些截止日期）/,
+  },
 };
 
 describe("the features this build has", () => {
@@ -125,8 +147,9 @@ describe("the features this build has", () => {
   });
 
   it("are the ones the CLI's note says get material text, and no other", () => {
-    const rust = readFileSync(cliTexts, "utf8");
-    const line = /"( +• Your courses' titles[^"]*)"/.exec(rust)?.[1] ?? "";
+    // Its string's lines joined as Rust joins them.
+    const rust = readFileSync(cliTexts, "utf8").replace(/\\\r?\n\s*/g, "");
+    const line = /"( +• Your courses' names[^"]*)"/.exec(rust)?.[1] ?? "";
     expect(line).toMatch(/text of course materials/);
     const named = FEATURES.filter((feature) => NAMES[feature].test(line));
     expect(named).toEqual(FEATURES.filter((f) => AI_FEATURES.includes(f) && SEND_TEXT.includes(f)));
@@ -156,15 +179,41 @@ describe("what the note says a syllabus reading sends", () => {
     );
   });
 
-  it("says what stops it, and that no answer doesn't", () => {
+  it.each(["en", "zh-CN"] as const)("names every part of the structure (%s)", (lang) => {
+    const rust = readFileSync(buildersRs, "utf8");
+    const body = /^fn calendar_structure\(([\s\S]*?)^\}/m.exec(rust)?.[1] ?? "";
+    // Its headings: "Course: …", "LMS term: …", "Modules:", …
+    const headings = [...body.matchAll(/"([A-Z][A-Za-z ]+?)(?: \{\})?:/g)].map(([, name]) => name);
+    expect(headings.sort()).toEqual(Object.keys(STRUCTURE).sort());
+    const text = TEXTS[lang].disclosure.sent.structure;
+    const unnamed = Object.entries(STRUCTURE).filter(([, name]) => !name[lang].test(text));
+    expect(unnamed.map(([heading]) => heading)).toEqual([]);
+  });
+
+  it("says what stops it for every model, and for one in the cloud, where no answer doesn't", () => {
     // The gate (ai_gate's calendar_context): the course's policy and AI access, for every model;
     // "not allowed", for one in the cloud. Anything else is sent, with one reminder (D37).
-    expect(en.disclosure.sent.material_text).toMatch(
-      / Never from a course marked “No AI” or with AI access turned off, and not to a cloud service if you answered “No, it's not allowed” for the course\. If you haven't answered, or aren't sure, it is sent to a cloud service too, and {{product}} then reminds you, once per course, to check\.$/,
+    const sent = { en: en.disclosure.sent, zh: zh.disclosure.sent };
+    expect(sent.en.material_text).toMatch(
+      / Never from a course marked “No AI” or with AI access turned off\.$/,
     );
-    expect(zh.disclosure.sent.material_text).toMatch(
-      /。标为“禁止使用 AI”或已关闭 AI 读取资料的课程，绝不会发送；你回答“不可以”的课程，不会发给云端服务。如果你还没有回答，或回答了“不确定”，也会发给云端服务，之后 {{product}} 会提醒你确认，每门课只提醒一次。$/,
+    expect(sent.zh.material_text).toMatch(
+      /。标为“禁止使用 AI”或已关闭 AI 读取资料的课程，绝不会发送。$/,
     );
+    expect(sent.en.materialTextCloud).toBe(
+      "The text of a course's materials isn't sent if you answered “No, it's not allowed” for the " +
+        "course. If you haven't answered, or aren't sure, it is sent, and {{product}} then reminds " +
+        "you, once per course, to check.",
+    );
+    expect(sent.zh.materialTextCloud).toBe(
+      "你回答“不可以”的课程，不会发送资料中的文字。如果你还没有回答，或回答了“不确定”，则会发送，" +
+        "之后 {{product}} 会提醒你确认，每门课只提醒一次。",
+    );
+    // What every note says, a model's on this computer too, speaks of no cloud service and no
+    // reminder.
+    for (const { structure, material_text, onDevice } of Object.values(sent)) {
+      expect(`${structure} ${material_text} ${onDevice}`).not.toMatch(/cloud|remind|云端|提醒/i);
+    }
     // The same words as the choices it refers to.
     expect(en.sharing.option.not_allowed).toBe("No, it's not allowed");
     expect(zh.sharing.option).toMatchObject({ not_allowed: "不可以", not_sure: "不确定" });
@@ -184,7 +233,7 @@ describe("the disclosure's wording", () => {
     // old ones is asked again), then both values here.
     expect({ version, sha256 }).toEqual({
       version: 2,
-      sha256: "c58ef37c6042c7200a7505b2eeeceba5997980dae742cae8dd66b45ea727d5c2",
+      sha256: "201da85ad498a6a002b9018d70c4447880911da00e5a64c0cadbcb4a9939877f",
     });
   });
 

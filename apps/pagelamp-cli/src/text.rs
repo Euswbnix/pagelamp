@@ -50,8 +50,9 @@ pub fn disclosure(facts: &DisclosureFacts, checked: bool) -> String {
     let name = &facts.recipient.name;
     let mut lines = vec![format!("What {PRODUCT_NAME} sends to {name}:")];
     lines.push(
-        "  • Your courses' titles, dates, week numbers and deadlines, and for course calendars the \
-         text of course materials."
+        "  • Your courses' names and term dates, the titles, dates and week numbers of their \
+         modules, materials and class events (which can include some deadlines), and for course \
+         calendars the text of course materials."
             .to_string(),
     );
     lines.push(if facts.cost == CostKind::CloudViaLocal {
@@ -188,7 +189,10 @@ pub fn feature_not_here(feature: AiFeature, here: &str) -> String {
         AiFeature::WeeklyNote => "weekly notes",
         AiFeature::CourseCalendar => "syllabus reading",
     };
-    format!("this version of {PRODUCT_NAME} doesn't have {name} yet. AI features here: {here}.")
+    // Not "doesn't have": study plans made by the student's own AI app are in every version.
+    format!(
+        "this version of {PRODUCT_NAME} doesn't use a model for {name} yet. AI features here: {here}."
+    )
 }
 
 /// Why a syllabus reading wouldn't start: it has no week, so "nothing to read" isn't about one.
