@@ -207,7 +207,13 @@ pub fn message(fixtures: &[Fixture], request: &Request, manner: Manner) -> Respo
 }
 
 /// A streamed answer, in two pieces.
-fn stream(model: &str, text: &str, stop: &str, input: u64, output: u64) -> ResponseTemplate {
+pub(crate) fn stream(
+    model: &str,
+    text: &str,
+    stop: &str,
+    input: u64,
+    output: u64,
+) -> ResponseTemplate {
     let cut = text
         .char_indices()
         .nth(text.chars().count() / 2)
