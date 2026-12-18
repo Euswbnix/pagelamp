@@ -309,6 +309,54 @@ fn a_local_server_is_added_tested_chosen_and_removed() {
     assert!(ok(&pagelamp(&home, &["ai"])).contains("No model providers yet"));
 }
 
+/// "It stays on this computer" also with an HTTP proxy set: the list, the test and a reading of a
+/// course that isn't to be shared go straight to the server here. (The driver's own test, with
+/// the key: pagelamp-llm's `tests/proxy.rs`.)
+#[test]
+fn a_reading_on_this_computer_goes_past_an_http_proxy() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    synced_demo_course_with_syllabus(&home, &temp.path().join("Courses"));
+    ok(&pagelamp(
+        &home,
+        &["course", "sharing", "DEMO101", "not-allowed"],
+    ));
+    let (url, chats) = local_model_server_answering(Some(r#"{"ok":true}"#));
+    // As a proxy it gets whole addresses ("GET http://…"), which it keeps like chat requests.
+    let (proxy, through_proxy) = local_model_server_answering(None);
+    let proxy = Path::new(proxy.trim_end_matches("/v1"));
+    let mut env = vec![("NO_PROXY", Path::new("")), ("no_proxy", Path::new(""))];
+    for name in ["http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"] {
+        env.push((name, proxy));
+    }
+    let run = |args: &[&str]| pagelamp_with(&home, &env, args);
+    let added = json_out(&run(&[
+        "--json",
+        "ai",
+        "add",
+        "lm_studio",
+        "--base-url",
+        &url,
+    ]));
+    let id = added["provider_id"].as_str().unwrap();
+    assert!(ok(&run(&["ai", "models", id])).contains("local-model"));
+    ok(&run(&["ai", "test", id, "local-model"]));
+    ok(&run(&[
+        "ai",
+        "use",
+        "course-calendar",
+        id,
+        "local-model",
+        "--yes",
+    ]));
+    // (The stand-in's answer is no use, so the reading fails after it was sent.)
+    failed(&run(&["course", "calendar", "DEMO101", "--read"]));
+    let sent = chats.lock().unwrap();
+    let course_text = "The last day of classes is";
+    assert!(sent.iter().any(|s| s.contains(course_text)), "{sent:?}");
+    assert_eq!(*through_proxy.lock().unwrap(), [""; 0]);
+}
+
 #[test]
 fn only_an_allowed_course_is_read_by_a_cloud_model_from_the_cli() {
     let temp = tempfile::tempdir().unwrap();
@@ -564,6 +612,15 @@ fn synced_syllabus_courses(home: &Path, root: &Path, syllabus: &str) {
     ok(&pagelamp(home, &["sync"]));
 }
 
+/// `ai estimate` for reading the syllabi of `courses`.
+fn estimate_of<'a>(courses: &[&'a str]) -> Vec<&'a str> {
+    let mut command = vec!["ai", "estimate", "--feature", "course-calendar"];
+    for course in courses {
+        command.extend(["--course", course]);
+    }
+    command
+}
+
 /// CAL-44 from the command line: `course calendar --read` says why a course can't be read and
 /// sends nothing: a prohibited, turned-off or hidden course whichever model is chosen (one on this
 /// computer too, D17), a course with nothing to read, and with a model in the cloud one whose
@@ -592,6 +649,19 @@ fn blocked_calendar_readings_say_why_and_send_nothing() {
         assert!(proposals.iter().all(|p| p["origin"] == "scan"), "{course}");
     };
     blocked("DEMO101", "no_model_chosen");
+    // For several courses too: what no model could read is listed, the model is what is missing.
+    let both = ["DEMO202", "DEMO101"];
+    let estimate = pagelamp(&home, &estimate_of(&both));
+    let shown = stdout(&estimate);
+    assert!(
+        shown.contains("Counts 0 of 2 courses. Not read:") && shown.contains("DEMO202"),
+        "{shown}"
+    );
+    let message = failed(&estimate);
+    assert!(
+        message.contains("blocked: no_model_chosen — no model is chosen for this feature"),
+        "{message}"
+    );
 
     let (url, chats) = local_model_server_answering(Some(r#"{"ok":true}"#));
     let added = json_out(&pagelamp(
@@ -650,19 +720,7 @@ fn blocked_calendar_readings_say_why_and_send_nothing() {
 
     // Several courses: what is counted, and what the others need.
     course(&["sharing", "DEMO101", "not-sure"]);
-    let estimate = pagelamp(
-        &home,
-        &[
-            "ai",
-            "estimate",
-            "--feature",
-            "course-calendar",
-            "--course",
-            "DEMO202",
-            "--course",
-            "DEMO101",
-        ],
-    );
+    let estimate = pagelamp(&home, &estimate_of(&both));
     let shown = stdout(&estimate);
     assert!(
         shown.contains("Counts 0 of 2 courses; 1 waits for your answer. Not read:"),
@@ -682,6 +740,59 @@ fn blocked_calendar_readings_say_why_and_send_nothing() {
                 .iter()
                 .all(|s| s.contains("The last day of classes is"))
     );
+}
+
+/// Two courses with one code: the command an estimate prints is about the course it was asked
+/// for. (By its code it would answer for the other one, which is called just "DEMO101".)
+#[test]
+fn a_held_course_s_command_leads_back_to_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let syllabus = "# Syllabus\n\nClasses begin September 8, 2026.\n";
+    synced_syllabus_courses(&home, &temp.path().join("Courses"), syllabus);
+    let other = temp.path().join("Last year/DEMO101/Syllabus.md");
+    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+    std::fs::write(&other, syllabus).unwrap();
+    let last_year = temp.path().join("Last year");
+    ok(&pagelamp(
+        &home,
+        &["folder", "add", last_year.to_str().unwrap()],
+    ));
+    ok(&pagelamp(&home, &["sync"]));
+    let added = json_out(&pagelamp(
+        &home,
+        &[
+            "--json",
+            "ai",
+            "add",
+            "ollama",
+            "--base-url",
+            &local_model_server(),
+        ],
+    ));
+    let id = added["provider_id"].as_str().unwrap();
+    ok(&pagelamp(
+        &home,
+        &["ai", "use", "course-calendar", id, "big-model", "--yes"],
+    ));
+
+    let asked = "Intro to Demo";
+    let sharing = |course: &str| {
+        let shown = json_out(&pagelamp(&home, &["--json", "course", "sharing", course]));
+        let text = |key: &str| shown[key].as_str().unwrap().to_string();
+        (text("course_id"), text("material_sharing"))
+    };
+    let course = sharing(asked).0;
+    assert_ne!(sharing("DEMO101").0, course, "the code means the other one");
+    let message = failed(&pagelamp(&home, &estimate_of(&[asked])));
+    let command = message
+        .split('`')
+        .find(|part| part.starts_with("pagelamp course sharing "))
+        .unwrap_or_else(|| panic!("{message}"));
+    assert!(command.contains(&course), "{command}");
+    ok(&pagelamp(&home, &["course", "sharing", &course, "allowed"]));
+    assert_eq!(sharing(asked), (course, "allowed".into()));
+    assert_eq!(sharing("DEMO101").1, "unanswered");
 }
 
 /// `course calendar` lists every material a reading uses: those it reads, and lecture notes of

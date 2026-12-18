@@ -512,6 +512,12 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
                 FeatureArg::CourseCalendar => EstimateRequest::CourseCalendar { courses },
             };
             let estimate = app.estimate_generation(&request)?;
+            // Without a model the estimate says only which courses no model could read, not how
+            // many are left.
+            let asked = match &request {
+                EstimateRequest::CourseCalendar { courses } => courses.len(),
+                _ => 1,
+            };
             let why = |reason| match feature {
                 FeatureArg::CourseCalendar => text::reading_block_reason(reason),
                 _ => text::block_reason(reason),
@@ -519,21 +525,25 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
             // A course that would be left out: its name, and why with the commands for it.
             let left_out = |held: &HeldCourse| -> anyhow::Result<(String, String)> {
                 let course = app.course_overview(&held.course_id)?.course;
-                let named = course.code.as_deref().unwrap_or(&course.id);
+                // The code, if it means this course: another may have the same one.
+                let code = course.code.as_deref().filter(|code| {
+                    let found = app.course_overview(code);
+                    found.is_ok_and(|found| found.course.id == course.id)
+                });
+                let named = code.unwrap_or(&course.id);
                 Ok((
                     course.display_name(),
                     text::for_course(&why(held.reason), named),
                 ))
             };
-            let one_course = estimate.courses as usize + estimate.held.len() == 1;
             if json {
                 print_json(&estimate)?;
             } else {
                 if estimate.input_tokens > 0 {
                     println!("{}", estimate_line(&estimate));
                 }
-                if !one_course && !estimate.held.is_empty() {
-                    println!("{}", held_line(&estimate));
+                if asked > 1 && !estimate.held.is_empty() {
+                    println!("{}", held_line(&estimate, asked));
                     for held in &estimate.held {
                         let (course, why) = left_out(held)?;
                         println!("  {course}: {why}");
@@ -544,7 +554,7 @@ pub async fn run(app: &App, command: AiCommand, json: bool) -> anyhow::Result<()
                 // The facade's own code, so scripts and tests can match it.
                 Some(reason) => {
                     let why = match &estimate.held[..] {
-                        [held] if one_course => left_out(held)?.1,
+                        [held] if asked == 1 => left_out(held)?.1,
                         _ => why(reason),
                     };
                     anyhow::bail!("blocked: {} — {why}", reason.as_str())
@@ -930,15 +940,14 @@ fn confirm(question: &str, yes: bool) -> anyhow::Result<()> {
 }
 
 /// An estimate of several courses: how many it counts, and what the others need.
-fn held_line(estimate: &CostEstimate) -> String {
-    let all = estimate.courses as usize + estimate.held.len();
+fn held_line(estimate: &CostEstimate, asked: usize) -> String {
     let waiting = match estimate.awaiting_answer {
         0 => String::new(),
         1 => "; 1 waits for your answer".to_string(),
         n => format!("; {n} wait for your answer"),
     };
     format!(
-        "Counts {} of {all} courses{waiting}. Not read:",
+        "Counts {} of {asked} courses{waiting}. Not read:",
         estimate.courses
     )
 }
