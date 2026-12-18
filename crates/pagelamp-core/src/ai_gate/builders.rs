@@ -154,7 +154,7 @@ pub fn note_context(store: &Store, at: AsOf) -> Result<GatedContext, GateError> 
                         summary.course.id,
                         summary.lifecycle.state.as_str(),
                     );
-                    list_deadlines(&mut text, &deadlines, NOTE_DEADLINE_DAYS);
+                    list_deadlines(&mut text, &deadlines, NOTE_DEADLINE_DAYS, at);
                     context.blocks.push(Block::Structure(text));
                     continue;
                 }
@@ -449,17 +449,18 @@ fn course_structure(
         }
     }
     let deadlines = views::deadlines(store, Some(&course.id), days, 0, true, at)?;
-    list_deadlines(&mut text, &deadlines, days);
+    list_deadlines(&mut text, &deadlines, days, at);
     Ok(text)
 }
 
-fn list_deadlines(text: &mut String, deadlines: &[views::Deadline], days: u32) {
+fn list_deadlines(text: &mut String, deadlines: &[views::Deadline], days: u32, at: AsOf) {
     let _ = writeln!(text, "Deadlines in the next {days} days:");
     if deadlines.is_empty() {
         text.push_str("- none\n");
     }
     for deadline in deadlines {
-        let when = deadline.event.when().map(|t| t.date_naive());
+        // The student's day, as their calendar shows it (not the UTC date).
+        let when = deadline.event.when().map(|t| at.local_date(t));
         let _ = writeln!(
             text,
             "- {} {} ({})",
