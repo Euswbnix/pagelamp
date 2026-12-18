@@ -993,22 +993,53 @@ fn a_folder_whose_name_only_changes_case_is_the_same_course() {
     }
 }
 
+/// The same name, with an accented letter as one character or as a letter and its accent: what a
+/// folder copied from another computer or unpacked from an archive can have.
+#[test]
+fn a_folder_whose_name_only_changes_its_unicode_form_is_the_same_course() {
+    let (one, two) = ("Th\u{e9}orie", "The\u{301}orie");
+    assert_ne!(one, two);
+    for (before, now) in [(one, two), (two, one)] {
+        let temp = tempfile::tempdir().unwrap();
+        let (root, store) = (temp.path(), store());
+        write(root, &format!("{before}/notes.txt"), "one gammaword");
+        write(root, "DEM212 Methods/notes.txt", "two");
+        sync(&store, root);
+        store.set_course_ai_access(&id(before), false).unwrap();
+        move_dir(root, before, "between");
+        move_dir(root, "between", now);
+        // (With a new folder next to it nothing would be taken for a rename.)
+        write(root, "DEM301 New/notes.txt", "three");
+        let report = sync(&store, root);
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        assert_eq!(report.courses, 3);
+        assert_eq!(store.list_all_courses().unwrap().len(), 3);
+        assert!(course(&store, before).enrollment_active);
+        assert!(!readable(&store, before));
+    }
+}
+
 #[test]
 fn a_removed_course_stays_removed_when_its_folder_only_changes_case() {
-    let temp = tempfile::tempdir().unwrap();
-    let (root, store) = (temp.path(), store());
-    write(root, "DEMO101 intro/notes.txt", "one");
-    write(root, "DEM212 Methods/notes.txt", "two");
-    sync(&store, root);
-    let removed = id("DEMO101 intro");
-    store
-        .remove_course(&removed, RemovalReason::Other, true, false, Utc::now())
-        .unwrap();
-    store.purge_course(&removed, Utc::now(), false).unwrap();
-    move_dir(root, "DEMO101 intro", "between");
-    move_dir(root, "between", "DEMO101 Intro");
-    assert_eq!(sync(&store, root).courses, 1);
-    assert_eq!(store.list_all_courses().unwrap().len(), 1);
+    for (before, now) in [
+        ("DEMO101 intro", "DEMO101 Intro"),
+        ("Th\u{e9}orie", "The\u{301}orie"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let (root, store) = (temp.path(), store());
+        write(root, &format!("{before}/notes.txt"), "one");
+        write(root, "DEM212 Methods/notes.txt", "two");
+        sync(&store, root);
+        let removed = id(before);
+        store
+            .remove_course(&removed, RemovalReason::Other, true, false, Utc::now())
+            .unwrap();
+        store.purge_course(&removed, Utc::now(), false).unwrap();
+        move_dir(root, before, "between");
+        move_dir(root, "between", now);
+        assert_eq!(sync(&store, root).courses, 1);
+        assert_eq!(store.list_all_courses().unwrap().len(), 1);
+    }
 }
 
 /// The ways a student keeps a course's text from the AI app.

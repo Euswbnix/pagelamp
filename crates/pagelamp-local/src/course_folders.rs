@@ -7,8 +7,8 @@
 //! - The listing has an entry that can't be judged: no course is deleted, renamed or marked.
 //! - One course is gone, one folder is new, and they clearly are the same course
 //!   (`same_course`): the course moves to the new name with everything the student set. Any
-//!   other combination is not guessed. (A name that only changes case is no rename at all: the
-//!   course keeps its identity, see `CourseFolder::key`.)
+//!   other combination is not guessed. (A name that only changes case or its Unicode form is no
+//!   rename at all: the course keeps its identity, see `CourseFolder::key`.)
 //! - Another course is gone: it is deleted only if the student set nothing for it. Otherwise
 //!   its row stays, marked as not found, without its modules and materials.
 //!
@@ -29,6 +29,7 @@ use pagelamp_core::model::Course;
 use pagelamp_core::removal::TombstoneState;
 use pagelamp_core::source::SourceError;
 use pagelamp_core::store::{COPIED_FILES_KEY, REMEMBERED_FILES_KEY};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::folder::{CourseDir, course_code, is_hidden, read_course_meta};
 
@@ -130,7 +131,7 @@ pub(crate) struct CourseFolder {
     pub dir_name: String,
     pub path: PathBuf,
     /// The name the course is known by (its external id, part of every id): the folder's name,
-    /// or that name as it was spelt before if only the case changed since.
+    /// or that name as it was spelt before if only the case or the Unicode form changed since.
     pub key: String,
     pub course_id: String,
     /// The source had no course of this name before this sync. (So also for a course that only
@@ -450,9 +451,10 @@ impl Rename<'_> {
     }
 }
 
-/// The course each folder is. A name the source doesn't know is a known course that only
-/// changed case if exactly one course, whose own name isn't listed, can be meant: some disks
-/// ignore case, and a course must not lose its identity (or its removal) over it.
+/// The course each folder is. A name the source doesn't know is a known course whose name only
+/// changed case or Unicode form (an accented letter as one character or as two) if exactly one
+/// course, whose own name isn't listed, can be meant: some disks ignore both, and a course must
+/// not lose its identity (or its removal) over it.
 fn identify(
     source_id: &str,
     dirs: &[(String, PathBuf)],
@@ -463,8 +465,8 @@ fn identify(
         .map(|(name, path)| {
             let mut key = name.as_str();
             if !known.contains(key) {
-                let lower = name.to_lowercase();
-                let same = |other: &&str| other.to_lowercase() == lower;
+                let plain = |name: &str| name.nfc().collect::<String>().to_lowercase();
+                let same = |other: &&str| plain(other) == plain(name);
                 let mut before = known.difference(&listed).copied().filter(|k| same(k));
                 let alone = listed
                     .difference(known)
