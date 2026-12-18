@@ -125,7 +125,7 @@
     },
     "cost": {
       "heading": "费用",
-      "api_billing": "每次运行的费用都计入你的 API 账户。{{product}} 会在每次运行前显示预估费用，并遵守你设定的每月预算。",
+      "api_billing": "每次运行的费用都计入你的 API 账户。{{product}} 会在每次运行前显示预估费用，并遵守你设定的每月预算，没有价格信息的模型除外。",
       "plan_credits": "每次运行都计入你 ChatGPT 订阅的用量限额；超出订阅额度后，运行可能会消耗你的 ChatGPT 额度点数。",
       "free_on_device": "在这台电脑上运行是免费的，但会占用它的内存和电量。",
       "cloud_via_local": "这个模型可能通过 {{name}} 在云端运行，而不是在这台电脑上。适用 {{name}} 的条款和限额。",
@@ -206,7 +206,7 @@
       "noPrice": "无价格",
       "suggested": "推荐"
     },
-    "noPriceNote": "{{product}} 没有 {{model}} 的价格，所以无法对它执行预算。第一次使用它之前会请你确认。",
+    "noPriceNote": "{{product}} 没有 {{model}} 的价格，所以无法预估它的费用，也不会计入你的每月预算。第一次使用它之前会请你确认。",
     "thinkingNote": "{{model}} 回答前可能会先思考，费用会更高。",
     "cloudNote": "{{model}} 可能在云端运行，而不是在这台电脑上。",
     "turnOnFirst": "先在上面启用一个模型，才能在这里选择。",
@@ -271,7 +271,7 @@
     "cloudNoPrice": "可能在云端运行，无法预估费用",
     "details": "最多输入 {{input}} 个 token，输出 {{output}} 个",
     "useUnpriced": "仍然使用",
-    "useUnpricedHint": "对这个模型不执行预算，但它的运行仍会按 token 计数。",
+    "useUnpricedHint": "它的费用无法预估，也不会计入你的每月预算；运行仍会按 token 计数。",
     "overBudget": "这次运行会超出本月预算。",
     "overrideBudget": "这次允许超出预算",
     "generate": "生成",
@@ -291,7 +291,7 @@
     "disclosure_not_acknowledged": "先查看这个服务会收到哪些内容，然后启用它。",
     "no_model_chosen": "请在“设置 → AI 模型”中为这项功能选择模型。",
     "budget_reached": "这次运行会超出本月预算。",
-    "price_unknown_not_acknowledged": "{{product}} 没有这个模型的价格。确认后可在不执行预算的情况下使用。",
+    "price_unknown_not_acknowledged": "{{product}} 没有这个模型的价格，它的费用不会计入你的每月预算。确认后才能使用。",
     "weekly_run_cap_reached": "已达到本周的运行次数上限。",
     "backend_disabled_in_this_build": "这个版本的 {{product}} 不提供这个服务。"
   },

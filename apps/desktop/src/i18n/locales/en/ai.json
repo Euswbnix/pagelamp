@@ -125,7 +125,7 @@
     },
     "cost": {
       "heading": "Cost",
-      "api_billing": "Each run is billed to your API account. {{product}} shows an estimate before each run and keeps to a monthly budget you set.",
+      "api_billing": "Each run is billed to your API account. {{product}} shows an estimate before each run and keeps to a monthly budget you set, except with a model it has no price for.",
       "plan_credits": "Runs count toward your ChatGPT plan's usage limits. Past your plan limit, runs may use your ChatGPT credits.",
       "free_on_device": "Runs on this computer are free. They use its memory and battery.",
       "cloud_via_local": "This model may run in the cloud through {{name}}, not on this computer. {{name}}'s terms and limits apply.",
@@ -206,7 +206,7 @@
       "noPrice": "no price",
       "suggested": "suggested"
     },
-    "noPriceNote": "{{product}} has no price for {{model}}, so your budget can't be enforced for it. You'll be asked to confirm before its first run.",
+    "noPriceNote": "{{product}} has no price for {{model}}, so its cost can't be estimated and doesn't count toward your monthly budget. You'll be asked to confirm before its first run.",
     "thinkingNote": "{{model}} may think before it answers, which costs more.",
     "cloudNote": "{{model}} may run in the cloud, not on this computer.",
     "turnOnFirst": "Turn on a model above to choose it here.",
@@ -271,7 +271,7 @@
     "cloudNoPrice": "May run in the cloud; no cost estimate",
     "details": "Up to {{input}} tokens in and {{output}} out",
     "useUnpriced": "Use it anyway",
-    "useUnpricedHint": "Your budget isn't enforced for this model. Its runs are still counted in tokens.",
+    "useUnpricedHint": "Its cost can't be estimated and doesn't count toward your monthly budget. Its runs are still counted in tokens.",
     "overBudget": "This would go over this month's budget.",
     "overrideBudget": "Go over the budget this time",
     "generate": "Generate",
@@ -291,7 +291,7 @@
     "disclosure_not_acknowledged": "Read what this service receives, then turn it on.",
     "no_model_chosen": "Choose a model for this in Settings → AI models.",
     "budget_reached": "This would go over this month's budget.",
-    "price_unknown_not_acknowledged": "{{product}} has no price for this model. Confirm to use it without a budget.",
+    "price_unknown_not_acknowledged": "{{product}} has no price for this model, so its cost doesn't count toward your monthly budget. Confirm to use it.",
     "weekly_run_cap_reached": "You've reached this week's run limit.",
     "backend_disabled_in_this_build": "This service isn't available in this version of {{product}}."
   },
