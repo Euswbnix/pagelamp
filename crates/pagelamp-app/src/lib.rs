@@ -26,25 +26,34 @@
 
 mod activity;
 pub mod ai;
+mod auto_sync;
 mod course;
 pub mod diagnostics;
 mod lock;
 mod mcp_config;
 mod sync;
+pub mod trash;
 mod updates;
 
 pub use activity::{Activity, ActivityItem, ActivityKind};
+pub use course::calendar::{
+    CalendarBatchEvent, CalendarRunOutcome, CourseCalendarView, OFFER_NO_CALENDAR,
+    ReadCalendarOptions, SyllabusOffer,
+};
 pub use course::dates::{BreakInput, CourseDatesInput, SegmentInput};
 pub use course::removal::{
     BackupInfo, LostAfterPurge, PurgeReport, RemovalPreview, RemovalPreviewItem, RemovalReason,
     RemovalReport, RemoveOptions, RemovedCourse, RestoreFailure, RestoreOutcome, TombstoneState,
 };
+pub use course::session::{
+    ApplyDatesReport, ApplySkipReason, ReplacedDates, SessionCourse, SessionCourses, SkippedCourse,
+};
 pub use course::{
     CourseLifecycleEntry, KEEP_CURRENT_DAYS, LifecycleSummary, NOT_NOW_DAYS, keep_forever,
 };
 pub use updates::{
-    StartupTasks, UpdateChannel, UpdateCheckOutcome, UpdateCheckRecord, UpdatePrefs, WhatsNew,
-    WhatsNewTopic,
+    Shell, StartupTasks, SyncDue, UpdateChannel, UpdateCheckOutcome, UpdateCheckRecord,
+    UpdatePrefs, WhatsNew, WhatsNewTopic,
 };
 
 use std::collections::BTreeMap;
@@ -53,6 +62,7 @@ use std::sync::Arc;
 
 use chrono::NaiveDate;
 use pagelamp_canvas::CanvasConfig;
+pub use pagelamp_core::auto_sync::{AutoSync, AutoSyncTrigger, SyncPrefs};
 use pagelamp_core::model::{
     AiMaterialsState, AiPolicy, Course, SearchHit, SourceErrorKind, SourceKind, SourceRecord,
     StoreCounts, StoredStudyPlan, TermSource, Timestamp,
@@ -224,6 +234,12 @@ pub struct AppStatus {
     pub last_synced_at: Option<Timestamp>,
     /// True while any process holds `sync.lock`.
     pub sync_in_progress: bool,
+    /// How often PageLamp syncs by itself while it runs.
+    pub auto_sync: AutoSync,
+    /// Per source id: when its deadlines and announcements were last read, for a source an
+    /// automatic sync has read lightly since its last full sync (`sources[].last_synced_at`
+    /// keeps meaning the full sync). A source without an entry has that one clock.
+    pub deadlines_synced_at: BTreeMap<String, Timestamp>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -244,6 +260,12 @@ pub struct SyncRequest {
     pub max_file_mb: u32,
     /// Only sync these courses (ids or codes); empty = all.
     pub only_courses: Vec<String>,
+    /// PageLamp started this sync by itself (`StartupTasks.sync_due`), not the student, and
+    /// why. Only `sync_all` takes it: the run happens only if it is still due, is counted as an
+    /// attempt first, leaves out the sources that need the student, never downloads files (the
+    /// fields above are ignored) and keeps a failure that may pass by itself quiet
+    /// (`auto_sync`). `None`: the student started it.
+    pub automatic: Option<AutoSyncTrigger>,
 }
 
 impl Default for SyncRequest {
@@ -252,6 +274,7 @@ impl Default for SyncRequest {
             download_files: false,
             max_file_mb: 50,
             only_courses: Vec::new(),
+            automatic: None,
         }
     }
 }
@@ -443,12 +466,20 @@ pub struct App {
 pub(crate) struct AppState {
     /// This launch's classification (`updates`), computed once.
     launch: std::sync::Mutex<Option<updates::LaunchClass>>,
+    /// Which shell opened the app (`App::set_shell`); What's new is per shell.
+    shell: std::sync::Mutex<updates::Shell>,
     /// Running syncs and downloads (`activity`).
     activity: activity::Registry,
     /// The `pagelamp` executable that runs extraction workers (`set_extract_worker`).
     extract_worker: std::sync::RwLock<Option<PathBuf>>,
     /// The stop request of the sync this app is running, if any (`cancel_sync`).
     sync_cancel: std::sync::Mutex<Option<pagelamp_core::source::CancelFlag>>,
+    /// Whether the data dir had been used when this app opened it (sources, or a
+    /// pre-migration backup), for the launch classification (`updates`): read at open, since
+    /// the first-run screens add a source before the shell asks for its startup tasks.
+    used_before_at_open: bool,
+    /// Where removed courses' downloaded files go (`trash`).
+    pub(crate) trash: trash::TrashSlot,
 }
 
 impl std::fmt::Debug for App {
@@ -456,6 +487,32 @@ impl std::fmt::Debug for App {
         f.debug_struct("App")
             .field("data_dir", &self.data_dir)
             .finish_non_exhaustive()
+    }
+}
+
+/// Link addresses in text an earlier version stored may carry a parameter that gives access to
+/// a file. The stored text is cleaned once per version of the rules, here and when the MCP
+/// server starts (`Store::scrub_stored_text_once`, which says what that guarantees); new text
+/// is cleaned as it is stored.
+///
+/// When the clean-up can't be done, the data isn't opened: this process would otherwise show
+/// or print what must not be shown. The usual cause is another PageLamp process that holds
+/// the database; the error says so in words a student can act on.
+fn scrub_text_stored_earlier(store: &Store) -> Result<()> {
+    match store.scrub_stored_text_once() {
+        Ok(_) => Ok(()),
+        Err(err) if err.is_database_busy() => {
+            let product = pagelamp_core::brand::PRODUCT_NAME;
+            Err(AppError::new(
+                AppErrorKind::Busy,
+                format!(
+                    "{product} couldn't finish updating its stored text because another \
+                     {product} window or command is using the data. Wait for it to finish, or \
+                     close it, and try again."
+                ),
+            ))
+        }
+        Err(err) => Err(err.into()),
     }
 }
 
@@ -482,14 +539,25 @@ impl App {
                 ),
             )
         })?;
+        let db_path = paths::db_path_in(&data_dir);
+        // Create + migrate, then only read: the launch itself is classified (and the running
+        // version recorded) by the first `startup_tasks`, never by a CLI or MCP process.
+        let store = Store::open(&db_path)?;
+        let used_before_at_open =
+            !store.list_sources()?.is_empty() || store.last_migration_backup()?.is_some();
+        scrub_text_stored_earlier(&store)?;
+        drop(store);
         let app = App {
             data_dir,
             secrets,
-            state: Arc::default(),
+            state: Arc::new(AppState {
+                used_before_at_open,
+                ..AppState::default()
+            }),
         };
-        Store::open(&app.db_path())?; // create + migrate, then close
         // Courses synced by an older version are in its logs but not remembered yet.
         app.remember_course_names();
+        app.settle_restores_at_open();
         Ok(app)
     }
 
@@ -557,6 +625,9 @@ impl App {
             db_path: self.db_path().display().to_string(),
             last_synced_at: sources.iter().filter_map(|s| s.last_synced_at).max(),
             counts: store.counts()?,
+            auto_sync: pagelamp_core::auto_sync::auto_sync(&store)?,
+            deadlines_synced_at: pagelamp_core::auto_sync::light_sync(&store)?
+                .later_than_full(&sources),
             sources,
             sync_in_progress: lock::is_locked(&paths::sync_lock_path_in(&self.data_dir)),
         })
@@ -689,7 +760,17 @@ impl App {
             // Files first: if deleting fails, the source stays and removing can be retried.
             self.remove_downloaded_files(&store, source_id)?;
         }
-        store.remove_source(source_id)?;
+        // Before the row goes: if this fails the source stays and removing can be retried.
+        self.forget_light_sync(&store, source_id)?;
+        // What its courses' syncs noted as not read names those courses, and the dates records
+        // hold their ids (course ids start with the source's): they go with the source row, in
+        // one transaction.
+        let prefix = format!("{source_id}/");
+        store.in_transaction(|store| {
+            pagelamp_core::coverage::remove_for_source(store, source_id)?;
+            pagelamp_core::term::forget_dates_records(store, |id| id.starts_with(&prefix))?;
+            store.remove_source(source_id)
+        })?;
         if source.kind != SourceKind::Folder {
             self.secrets.delete(source_id)?;
         }
@@ -733,10 +814,9 @@ impl App {
                 let parent = material
                     .local_path
                     .as_deref()
-                    .and_then(|p| Path::new(p).parent())
-                    .filter(|parent| parent.parent() == Some(files_dir.as_path()));
+                    .and_then(|p| download_dir_of(&files_dir, Path::new(p)));
                 if let Some(parent) = parent {
-                    dirs.push(parent.to_path_buf());
+                    dirs.push(parent);
                 }
             }
             Ok(dirs)
@@ -747,7 +827,7 @@ impl App {
         let mut own_suffixes = std::collections::HashSet::new();
         let mut kept = std::collections::HashSet::new();
         let mut other_suffixes = std::collections::HashSet::new();
-        for course in store.list_courses(true)? {
+        for course in store.list_all_courses()? {
             let dirs = dirs_of(&course)?;
             if course.source_id == source_id {
                 own.extend(dirs);
@@ -772,7 +852,10 @@ impl App {
         }
         own.sort();
         own.dedup();
-        for dir in own.iter().filter(|dir| !kept.contains(&dir_key(dir))) {
+        for dir in own
+            .iter()
+            .filter(|dir| !kept.contains(&dir_key(dir)) && is_download_dir(&files_dir, dir))
+        {
             remove_download_dir(dir).map_err(|err| {
                 AppError::new(
                     AppErrorKind::Internal,
@@ -940,6 +1023,8 @@ impl App {
         let course = store.resolve_course_with(course, true)?;
         store.in_transaction(|store| {
             store.set_course_term(&course.id, start, end)?;
+            // Saved (or cleared) by the student here: no longer dates copied from another course.
+            course::session::forget_copied(store, &course.id)?;
             course::set_dates_confirmed(store, &course.id, start.is_some() || end.is_some())
         })?;
         Ok(())
@@ -1039,22 +1124,38 @@ impl App {
 
 // ----- facade helpers ---------------------------------------------------------------------------
 
+/// Whether `dir` can be a download directory: a direct child of `files_dir` whose name is a
+/// plain name (never `..` or `.`, which would reach `files_dir` itself or the data folder).
+pub(crate) fn is_download_dir(files_dir: &Path, dir: &Path) -> bool {
+    dir.parent() == Some(files_dir)
+        && matches!(
+            dir.components().next_back(),
+            Some(std::path::Component::Normal(_))
+        )
+}
+
+/// The download directory a material's local copy is in (see `is_download_dir`).
+pub(crate) fn download_dir_of(files_dir: &Path, local_path: &Path) -> Option<PathBuf> {
+    let dir = local_path.parent()?;
+    is_download_dir(files_dir, dir).then(|| dir.to_path_buf())
+}
+
 /// A download directory's name as the file system compares it: case-insensitive, NFC.
-fn dir_key(dir: &Path) -> String {
+pub(crate) fn dir_key(dir: &Path) -> String {
     dir.file_name()
         .map(|name| fold_name(&name.to_string_lossy()))
         .unwrap_or_default()
 }
 
 /// `name` in NFC and lower case.
-fn fold_name(name: &str) -> String {
+pub(crate) fn fold_name(name: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     name.nfc().collect::<String>().to_lowercase()
 }
 
 /// Remove one download directory: a directory with everything in it, a symbolic link itself
 /// (never what it points to); anything else (a stray file) is left alone.
-fn remove_download_dir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn remove_download_dir(dir: &Path) -> std::io::Result<()> {
     let metadata = match std::fs::symlink_metadata(dir) {
         Ok(metadata) => metadata,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -1186,6 +1287,10 @@ struct AppTypes {
     whats_new_topic: WhatsNewTopic,
     update_check_record: UpdateCheckRecord,
     update_check_outcome: UpdateCheckOutcome,
+    sync_prefs: SyncPrefs,
+    auto_sync: AutoSync,
+    auto_sync_trigger: AutoSyncTrigger,
+    sync_due: SyncDue,
     activity: Activity,
     activity_item: ActivityItem,
     activity_kind: ActivityKind,
@@ -1242,6 +1347,18 @@ struct AppTypes {
     restore_outcome: RestoreOutcome,
     purge_report: PurgeReport,
     course_dates_input: CourseDatesInput,
+    // alpha.2: the courses of one session ("apply these dates to my other courses")
+    session_courses: SessionCourses,
+    apply_dates_report: ApplyDatesReport,
+    replaced_dates: ReplacedDates,
+    // alpha.3 (F3: types first; AI reading and storage on the v4 line)
+    course_calendar_view: CourseCalendarView,
+    calendar_candidate: pagelamp_core::calendar::candidates::CalendarCandidate,
+    syllabus_offer: SyllabusOffer,
+    read_calendar_options: ReadCalendarOptions,
+    calendar_run_outcome: CalendarRunOutcome,
+    calendar_batch_event: CalendarBatchEvent,
+    calendar_proposal: pagelamp_core::calendar::proposal::CalendarProposal,
 }
 
 /// JSON Schema (draft 2020-12) of every type crossing the facade, as one document.

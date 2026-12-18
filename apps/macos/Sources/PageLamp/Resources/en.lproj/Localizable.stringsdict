@@ -35,6 +35,118 @@
 			<string>kept up to %1$ld days</string>
 		</dict>
 	</dict>
+	<key>calendar.sameSession.saved</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Saved, and used in %1$ld other course</string>
+			<key>other</key>
+			<string>Saved, and used in %1$ld other courses</string>
+		</dict>
+	</dict>
+	<key>calendar.sameSession.skipped.dates_not_confirmed</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Not used in %1$@: the dates here aren't confirmed yet. Save them, then try again.</string>
+			<key>other</key>
+			<string>Not used in %1$@: the dates here aren't confirmed yet. Save them, then try again.</string>
+		</dict>
+	</dict>
+	<key>calendar.sameSession.skipped.from_course</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Not used in %1$@: it's the course these dates are from.</string>
+			<key>other</key>
+			<string>Not used in %1$@: it's the course these dates are from.</string>
+		</dict>
+	</dict>
+	<key>calendar.sameSession.skipped.no_dates</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Not used in %1$@: there were no dates of yours here to give.</string>
+			<key>other</key>
+			<string>Not used in %1$@: there were no dates of yours here to give.</string>
+		</dict>
+	</dict>
+	<key>calendar.sameSession.skipped.not_same_session</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Not used in %1$@: it isn't a course of this term any more.</string>
+			<key>other</key>
+			<string>Not used in %1$@: they aren't courses of this term any more.</string>
+		</dict>
+	</dict>
+	<key>calendar.sameSession.skipped.unknown_course</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Not used in %1$@: it isn't among your courses any more.</string>
+			<key>other</key>
+			<string>Not used in %1$@: they aren't among your courses any more.</string>
+		</dict>
+	</dict>
+	<key>calendar.sameSession.undone</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$ld other course is back as it was</string>
+			<key>other</key>
+			<string>The %1$ld other courses are back as they were</string>
+		</dict>
+	</dict>
 	<key>common.aiMaterials.readable</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -97,6 +209,70 @@
 			<string>…and %1$ld more</string>
 			<key>other</key>
 			<string>…and %1$ld more</string>
+		</dict>
+	</dict>
+	<key>course.notRead.download</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$ld file in this course isn't downloaded yet.</string>
+			<key>other</key>
+			<string>%1$ld files in this course aren't downloaded yet.</string>
+		</dict>
+	</dict>
+	<key>course.notRead.lockedFiles</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$ld file is locked in Canvas.</string>
+			<key>other</key>
+			<string>%1$ld files are locked in Canvas.</string>
+		</dict>
+	</dict>
+	<key>course.notRead.more</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>…and %1$ld more that isn't listed here.</string>
+			<key>other</key>
+			<string>…and %1$ld more that aren't listed here.</string>
+		</dict>
+	</dict>
+	<key>course.notRead.tooLarge</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$ld file is too large to download.</string>
+			<key>other</key>
+			<string>%1$ld files are too large to download.</string>
 		</dict>
 	</dict>
 	<key>course.week.readableSections</key>
@@ -339,6 +515,118 @@
 			<string>%1$ld plan tasks today</string>
 		</dict>
 	</dict>
+	<key>proposals.batch.acceptPassing</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Accept the %1$ld that passed every check</string>
+			<key>other</key>
+			<string>Accept the %1$ld that passed every check</string>
+		</dict>
+	</dict>
+	<key>proposals.batch.accepted</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Dates accepted for %1$ld course.</string>
+			<key>other</key>
+			<string>Dates accepted for %1$ld courses.</string>
+		</dict>
+	</dict>
+	<key>proposals.batch.description</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$ld course has no confirmed dates yet. AI can read its outline and propose dates for you to check.</string>
+			<key>other</key>
+			<string>%1$ld courses have no confirmed dates yet. AI can read their outlines and propose dates for you to check.</string>
+		</dict>
+	</dict>
+	<key>proposals.batch.finished</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Done: %1$ld course has dates to check.</string>
+			<key>other</key>
+			<string>Done: %1$ld courses have dates to check.</string>
+		</dict>
+	</dict>
+	<key>proposals.batch.read</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Read the syllabus for %1$ld course</string>
+			<key>other</key>
+			<string>Read syllabi for %1$ld courses</string>
+		</dict>
+	</dict>
+	<key>proposals.batch.started</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Reading the syllabus for %1$ld course…</string>
+			<key>other</key>
+			<string>Reading syllabi for %1$ld courses…</string>
+		</dict>
+	</dict>
+	<key>proposals.batch.stopped</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Stopped. %1$ld course has dates to check; the rest weren't read.</string>
+			<key>other</key>
+			<string>Stopped. %1$ld courses have dates to check; the rest weren't read.</string>
+		</dict>
+	</dict>
 	<key>proposals.card.dropped</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -531,6 +819,54 @@
 			<string>%2$ld courses removed</string>
 		</dict>
 	</dict>
+	<key>sources.progress.course.linkedFiles</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$ld file</string>
+			<key>other</key>
+			<string>%1$ld files</string>
+		</dict>
+	</dict>
+	<key>sources.progress.course.linkedPages</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$ld page</string>
+			<key>other</key>
+			<string>%1$ld pages</string>
+		</dict>
+	</dict>
+	<key>sources.progress.course.notRead</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$ld not read</string>
+			<key>other</key>
+			<string>%1$ld not read</string>
+		</dict>
+	</dict>
 	<key>sources.progress.stage.saving_events</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -545,6 +881,22 @@
 			<string>Saving %1$ld calendar event</string>
 			<key>other</key>
 			<string>Saving %1$ld calendar events</string>
+		</dict>
+	</dict>
+	<key>sources.progress.warningCount</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$ld warning</string>
+			<key>other</key>
+			<string>%1$ld warnings</string>
 		</dict>
 	</dict>
 </dict>

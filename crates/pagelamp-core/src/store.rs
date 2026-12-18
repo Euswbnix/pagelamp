@@ -29,6 +29,7 @@
 //! Methods that run several statements (`replace_*`, `prune_*`) also use a SAVEPOINT, so they
 //! are all-or-nothing both when called on their own and inside `in_transaction`.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -41,7 +42,14 @@ use rusqlite::{
 use crate::model::*;
 use crate::{Error, Result};
 
-pub const SCHEMA_VERSION: i64 = 3;
+mod ai;
+mod migrate_v4;
+mod tombstones;
+
+pub use ai::USAGE_KEEP_DAYS;
+pub use migrate_v4::COURSE_DATES_CONFIRMED;
+
+pub const SCHEMA_VERSION: i64 = 4;
 
 /// Version-1 schema. Applied by `open` when `user_version` is 0.
 pub const SCHEMA_V1: &str = r#"
@@ -202,16 +210,137 @@ UPDATE courses SET user_term_start = NULL WHERE user_term_start = term_start;
 UPDATE courses SET user_term_end   = NULL WHERE user_term_end   = term_end;
 "#;
 
+/// Version 4 (v0.3 M1; docs/design/v0.3-model-access.md §5.4, v0.3-course-calendar.md §3.2), all
+/// additive, so `min_reader_version` stays 3 and a still-running v3 `pagelamp mcp` keeps working:
+/// - AI: `model_providers` (no keys: those live in the keychain), `generations` (validated
+///   output and a summary without text), the usage ledger `ai_usage` (counts and micro-USD
+///   only), `reminders_shown`, `courses.material_sharing` (question (b), written only by the
+///   student), `study_plans.origin` / `generation_id` / `ai_label_json` (the plan's
+///   "AI-generated · backend · model · date" label, kept with the plan);
+/// - course lane: `course_calendars` (proposed / accepted calendars, with evidence), the
+///   removal `course_tombstones`, `courses.calendar_sources` and `institution` (sync-written),
+///   `materials.linked_from_syllabus` / `is_front_page`; plus the data step
+///   `Store::migrate_legacy_calendars` for PageLamp 0.1 term overrides.
+pub const SCHEMA_V4: &str = r#"
+CREATE TABLE model_providers (
+    id              TEXT PRIMARY KEY,
+    preset          TEXT NOT NULL,
+    label           TEXT NOT NULL,
+    wire            TEXT NOT NULL,            -- openai_responses | openai_chat | anthropic_messages | ollama_native
+    base_url        TEXT NOT NULL,
+    created_at      TEXT NOT NULL,
+    last_probe_json TEXT                      -- the last "Test", no key
+);
+
+CREATE TABLE generations (
+    id             TEXT PRIMARY KEY,          -- the caller's generation id
+    feature        TEXT NOT NULL,             -- AiFeature
+    course_id      TEXT REFERENCES courses(id) ON DELETE CASCADE,
+    week           INTEGER,
+    backend        TEXT NOT NULL,
+    model          TEXT NOT NULL,
+    status         TEXT NOT NULL,             -- draft | accepted | failed | cancelled
+    created_at     TEXT NOT NULL,
+    prompt_version INTEGER NOT NULL,
+    output_json    TEXT,                      -- the validated answer
+    summary_json   TEXT,                      -- context summary + manifest (no text)
+    error_kind     TEXT,
+    week_starts_on TEXT                       -- the week's first day when written (staleness)
+);
+CREATE INDEX generations_course ON generations(course_id, feature, week);
+
+CREATE TABLE ai_usage (
+    id             INTEGER PRIMARY KEY,
+    at             TEXT NOT NULL,
+    backend        TEXT NOT NULL,
+    model          TEXT NOT NULL,
+    feature        TEXT NOT NULL,
+    input_uncached INTEGER NOT NULL,
+    cache_read     INTEGER NOT NULL,
+    cache_write    INTEGER NOT NULL,
+    output         INTEGER NOT NULL,
+    reasoning      INTEGER,
+    micro_usd      INTEGER,                   -- NULL: price unknown, or a plan
+    cost_basis     TEXT NOT NULL,             -- priced | free_on_device | unpriced | plan
+    estimated      INTEGER NOT NULL DEFAULT 0,
+    outcome        TEXT NOT NULL              -- ok | failed | cancelled
+);
+CREATE INDEX ai_usage_at ON ai_usage(at);
+
+CREATE TABLE reminders_shown (
+    id       TEXT PRIMARY KEY,
+    shown_at TEXT NOT NULL
+);
+
+ALTER TABLE courses     ADD COLUMN material_sharing TEXT NOT NULL DEFAULT 'unanswered';
+ALTER TABLE study_plans ADD COLUMN origin           TEXT NOT NULL DEFAULT 'ai_app';
+ALTER TABLE study_plans ADD COLUMN generation_id    TEXT;
+ALTER TABLE study_plans ADD COLUMN ai_label_json    TEXT;     -- origin pagelamp: AiLabel (JSON); stays after "Remove all AI data"
+
+CREATE TABLE course_calendars (
+    id              INTEGER PRIMARY KEY,
+    course_id       TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    origin          TEXT NOT NULL,            -- user | legacy | scan | ai | ai_app | restored
+    state           TEXT NOT NULL,            -- proposed | accepted | dismissed | superseded
+    calendar_json   TEXT NOT NULL,            -- validated CourseCalendar (dates, enums, short labels)
+    evidence_json   TEXT NOT NULL,            -- per date: material_id, locator, quote (≤ 300 chars)
+    checks_json     TEXT NOT NULL,            -- conflicts, drop counts per reason, agreement (no text)
+    manifest_json   TEXT NOT NULL,            -- [{material_id, content_hash, chunk_ords}]
+    fingerprint     TEXT NOT NULL,            -- hash of the candidate set, for dedupe
+    generation_id   TEXT REFERENCES generations(id) ON DELETE SET NULL,
+    backend         TEXT,
+    model           TEXT,
+    prompt_version  INTEGER,
+    created_at      TEXT NOT NULL,
+    decided_at      TEXT
+);
+CREATE UNIQUE INDEX course_calendars_accepted ON course_calendars(course_id) WHERE state = 'accepted';
+CREATE UNIQUE INDEX course_calendars_proposed ON course_calendars(course_id, origin) WHERE state = 'proposed';
+CREATE INDEX course_calendars_course ON course_calendars(course_id);
+
+CREATE TABLE course_tombstones (
+    source_id     TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    external_id   TEXT NOT NULL,
+    course_id     TEXT NOT NULL,
+    code          TEXT,
+    name          TEXT NOT NULL,
+    reason        TEXT NOT NULL,              -- ended | inactive | not_mine | other (display only)
+    state         TEXT NOT NULL,              -- pending | purged | restoring
+    removed_at    TEXT NOT NULL,
+    purge_after   TEXT,                       -- removed_at + 7 days
+    purged_at     TEXT,
+    keep_files    INTEGER NOT NULL DEFAULT 0,
+    files_pending INTEGER NOT NULL DEFAULT 0, -- files still to move to the Trash (or failed); retried
+    delete_backup INTEGER NOT NULL DEFAULT 0, -- delete the pre-update backup at the purge
+    settings_json TEXT NOT NULL,              -- the course's student settings, no quotes
+    PRIMARY KEY (source_id, external_id)
+);
+CREATE INDEX course_tombstones_course ON course_tombstones(course_id);
+
+ALTER TABLE courses   ADD COLUMN calendar_sources     TEXT;     -- the student's candidate edits (JSON)
+ALTER TABLE courses   ADD COLUMN institution          TEXT;     -- sync-written (course.toml), never by setters
+ALTER TABLE materials ADD COLUMN linked_from_syllabus INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE materials ADD COLUMN is_front_page        INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE materials ADD COLUMN named_outline        INTEGER NOT NULL DEFAULT 0;  -- course.toml `outline` (folders)
+
+-- Additive only: a v3 reader still reads this database.
+UPDATE schema_meta SET value = '3' WHERE key = 'min_reader_version';
+"#;
+
 /// Schema migrations, in order: `MIGRATIONS[i]` upgrades a database from `user_version` `i`
 /// to `i + 1`. To change the schema, APPEND a migration (never edit one that has shipped) and
 /// bump `SCHEMA_VERSION`; the assertion below keeps the two in step. A migration that only
 /// adds things keeps `schema_meta.min_reader_version` as it is (older readers can still read
 /// the database); one that changes what readers select must raise it.
-const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3];
+const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4];
 const _: () = assert!(MIGRATIONS.len() as i64 == SCHEMA_VERSION);
 
 /// Settings key of the last migration's backup outcome (`MigrationBackupRecord`).
 pub const LAST_MIGRATION_BACKUP: &str = "last_migration_backup";
+
+/// The `settings` key that records which version of the link-address rules
+/// (`pagelamp_extract::scrub`) the stored text was last cleaned under.
+pub const SCRUBBED_TEXT_KEY: &str = "text.scrubbed";
 
 /// How long a statement waits for another connection's lock before failing with "busy".
 const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
@@ -247,11 +376,12 @@ const COURSE_COLUMNS: &str = "id, source_id, external_id, code, name, \
      CASE WHEN user_term_start IS NOT NULL OR user_term_end IS NOT NULL THEN 'user' \
           WHEN term_start IS NOT NULL OR term_end IS NOT NULL THEN 'synced' \
           ELSE 'none' END AS term_source, \
-     url, ai_policy, ai_policy_note, ai_access, hidden, enrollment_active, updated_at";
+     url, ai_policy, ai_policy_note, ai_access, material_sharing, hidden, enrollment_active, \
+     updated_at";
 const TERM_DATA_COLUMNS: &str = "lms_term_name, lms_term_start, lms_term_end, \
      lms_course_start, lms_course_end, lms_time_zone, lms_concluded, lms_workflow_state, \
      lms_access_restricted, keep_current_until, removal_snoozed_until, term_start, term_end, \
-     user_term_start, user_term_end";
+     user_term_start, user_term_end, institution";
 const MODULE_COLUMNS: &str = "id, course_id, name, position, unlock_at, week_hint";
 const MATERIAL_COLUMNS: &str = "id, course_id, module_id, kind, title, url, local_path, mime, \
      published_at, week_hint, content_hash, text_status, text_error, text_error_kind, \
@@ -372,6 +502,14 @@ impl Store {
         if current == SCHEMA_VERSION {
             return Ok(());
         }
+        // Before the backup: text an older version stored may hold link addresses with access
+        // parameters, and the backup must not keep them. Best effort on the old schema (the
+        // recorded clean-up, `scrub_stored_text_once`, still runs after the migration).
+        if current > 0
+            && let Err(err) = self.in_transaction(|store| store.scrub_stored_text())
+        {
+            tracing::warn!("could not clean the stored text before the backup: {err}");
+        }
         // Outside the transaction (VACUUM can't run inside one); a copy made while another
         // process migrates is detected and dropped (`write_backup`).
         let backup = (current > 0)
@@ -381,9 +519,16 @@ impl Store {
             // Read again under the write lock: another process may have migrated meanwhile.
             let current = store.checked_user_version()?;
             // `checked_user_version` guarantees 0 <= current <= MIGRATIONS.len().
-            for migration in &MIGRATIONS[current as usize..] {
+            for (index, migration) in MIGRATIONS.iter().enumerate().skip(current as usize) {
                 store.conn.execute_batch(migration)?;
+                // Data steps that need Rust, right after their schema step.
+                if index + 1 == 4 {
+                    store.migrate_legacy_calendars()?;
+                }
             }
+            // After any upgrade: databases written before chunks were tied to `ok` (v0.1) may
+            // still hold the text of files locked or moved since.
+            store.drop_stale_chunks()?;
             // Part of the transaction: rolled back together with the schema on failure.
             store
                 .conn
@@ -497,7 +642,8 @@ impl Store {
 
     /// The last migration's backup outcome, if this database was ever migrated (schema 3+).
     pub fn last_migration_backup(&self) -> Result<Option<MigrationBackupRecord>> {
-        Ok(self.setting(LAST_MIGRATION_BACKUP).unwrap_or(None)) // unreadable (another version's shape): as if absent
+        // Unreadable (another version's shape): as if absent; a failed read is an error.
+        self.setting_or_absent(LAST_MIGRATION_BACKUP)
     }
 
     /// Run `f` inside `BEGIN IMMEDIATE … COMMIT` on this connection (ROLLBACK on error).
@@ -750,14 +896,26 @@ impl Store {
     }
 
     /// All courses (including hidden ones when `include_hidden`), ordered by code, name.
+    /// Removed courses (with a tombstone) are never listed: they show under "Removed courses".
     pub fn list_courses(&self, include_hidden: bool) -> Result<Vec<Course>> {
         self.query_list(
             &format!(
                 "SELECT {COURSE_COLUMNS} FROM courses
-                 WHERE hidden = 0 OR ?1
+                 WHERE (hidden = 0 OR ?1)
+                   AND id NOT IN (SELECT course_id FROM course_tombstones)
                  ORDER BY code, name, id"
             ),
             [include_hidden],
+            course_from_row,
+        )
+    }
+
+    /// Every course row, removed ones too (whose local data may still be there): for what
+    /// decides which downloaded folders are still in use.
+    pub fn list_all_courses(&self) -> Result<Vec<Course>> {
+        self.query_list(
+            &format!("SELECT {COURSE_COLUMNS} FROM courses ORDER BY code, name, id"),
+            [],
             course_from_row,
         )
     }
@@ -849,18 +1007,24 @@ impl Store {
         )?;
         Ok(())
     }
-    /// Delete courses of `source_id` whose id is not in `keep` (course dropped/ended).
-    /// Returns the number of deleted courses (their modules/materials/chunks cascade).
+    /// Delete courses of `source_id` whose id is not in `keep` (course dropped/ended), with
+    /// their entries in the dates records (`term::forget_dates_records`). Returns the number of
+    /// deleted courses (their modules/materials/chunks cascade).
     pub fn prune_courses(&self, source_id: &str, keep: &[String]) -> Result<usize> {
         // `keep` is bound as ONE JSON array and expanded by `json_each` — no SQL is built
         // from ids, and any number of ids fits in a single parameter.
         let keep_json = serde_json::to_string(keep)?;
+        let prefix = format!("{source_id}/");
         self.atomic(|| {
-            Ok(self.conn.execute(
+            let deleted = self.conn.execute(
                 "DELETE FROM courses
                  WHERE source_id = ?1 AND id NOT IN (SELECT value FROM json_each(?2))",
                 params![source_id, keep_json],
-            )?)
+            )?;
+            crate::term::forget_dates_records(self, |id| {
+                id.starts_with(&prefix) && !keep.iter().any(|k| k == id)
+            })?;
+            Ok(deleted)
         })
     }
 
@@ -916,6 +1080,221 @@ impl Store {
             params![course_id, hidden],
         )?;
         expect_changed(changed, "course", course_id)
+    }
+
+    /// Remove access parameters from the link addresses in text an earlier version stored
+    /// (`pagelamp_extract::scrub`): the chunks' text and locators (the search index follows
+    /// through its triggers), the courses' syllabus text, and the saved study plans (an AI app
+    /// can have copied an address from an earlier answer into one). Only rows that can hold
+    /// one are read. Returns how many materials, syllabuses and plans changed. Call it inside
+    /// a transaction.
+    ///
+    /// Chunks are cleaned a material at a time. An earlier version cut a text into chunks
+    /// without cleaning it, and a chunk can begin in the middle of an address (in text
+    /// without spaces the overlap starts inside a word): the name of the parameter is then in
+    /// the chunk before, and what this chunk begins with can't be told from a word. So the
+    /// material's text is put together again without the overlaps, cleaned, and cut again,
+    /// which is what this version stores for new text. That is done only when cutting the
+    /// uncleaned text again gives exactly the stored chunks; otherwise the material's chunks
+    /// are cleaned one by one, and nothing is cut again.
+    ///
+    /// Afterwards the search index is merged, so that the tokens of what was removed (now or
+    /// by an earlier delete) don't stay in its older segments and in a backup made from the
+    /// file.
+    ///
+    /// Not touched: a material's own `url`. For a link the instructor put in a module it is
+    /// the address they chose, and for a page or an announcement it is the address Canvas
+    /// gives for it; both are kept as they are (what is given out is cleaned on its way out).
+    pub fn scrub_stored_text(&self) -> Result<usize> {
+        use pagelamp_extract::scrub::{scrub_json, scrub_text};
+        // (`LIKE` ignores ASCII case; `_` matches any character, which only widens the net.)
+        const MAY_HOLD_ONE: &str = "({column} LIKE '%verifier%' OR {column} LIKE '%access_token%'
+            OR ({column} LIKE '%?%' AND {column} LIKE '%/files/%'))";
+        let may_hold_one = |column: &str| MAY_HOLD_ONE.replace("{column}", column);
+        let dirty = |text: &str| matches!(scrub_text(text), Cow::Owned(_));
+        let clean = |text: String| match scrub_text(&text) {
+            Cow::Owned(clean) => clean,
+            Cow::Borrowed(_) => text,
+        };
+        let mut changed = 0;
+
+        // Chunks, by material.
+        let materials: Vec<String> = {
+            let mut statement = self.conn.prepare(&format!(
+                "SELECT DISTINCT material_id FROM chunks WHERE {} OR {} ORDER BY material_id",
+                may_hold_one("text"),
+                may_hold_one("locator")
+            ))?;
+            let rows = statement.query_map([], |row| row.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let segments =
+            |parts: &[crate::calendar::text::TextPart]| -> Vec<pagelamp_extract::Segment> {
+                parts
+                    .iter()
+                    .map(|part| pagelamp_extract::Segment {
+                        locator: part.locator.clone(),
+                        text: part.text.clone(),
+                    })
+                    .collect()
+            };
+        for material_id in materials {
+            let chunks = self.get_chunks(&material_id, 0, None)?;
+            let parts = crate::calendar::text::rebuild_parts(&chunks);
+            // A parameter can also be cut by a chunk's end so that neither chunk shows it (an
+            // encoded address): the parts decide as well.
+            let chunk_dirty = chunks
+                .iter()
+                .any(|chunk| dirty(&chunk.text) || chunk.locator.as_deref().is_some_and(dirty));
+            let part_dirty = parts
+                .iter()
+                .any(|part| dirty(&part.text) || part.locator.as_deref().is_some_and(dirty));
+            if !chunk_dirty && !part_dirty {
+                continue;
+            }
+            // The parts are this material's text only if cutting them again gives the chunks
+            // that are stored. Putting chunks together is a guess at where they overlap (in
+            // text that repeats, a longer overlap can match than the real one), and a wrong
+            // guess would drop text for good: the material's content hash doesn't change, so
+            // no sync would bring it back.
+            let recut = crate::ingest::to_chunks(&material_id, &segments(&parts));
+            let exact = recut.len() == chunks.len()
+                && recut
+                    .iter()
+                    .zip(&chunks)
+                    .all(|(new, old)| new.locator == old.locator && new.text == old.text);
+            if exact {
+                let cleaned: Vec<pagelamp_extract::Segment> = parts
+                    .into_iter()
+                    .map(|part| pagelamp_extract::Segment {
+                        locator: part.locator.map(clean),
+                        text: clean(part.text),
+                    })
+                    .collect();
+                self.write_chunks(
+                    &material_id,
+                    &crate::ingest::to_chunks(&material_id, &cleaned),
+                )?;
+                changed += 1;
+            } else if chunk_dirty {
+                // Not put together with certainty: each chunk is cleaned where it is.
+                let mut update = self.conn.prepare_cached(
+                    "UPDATE chunks SET text = ?3, locator = ?4 WHERE material_id = ?1 AND ord = ?2",
+                )?;
+                for chunk in chunks {
+                    if dirty(&chunk.text) || chunk.locator.as_deref().is_some_and(dirty) {
+                        update.execute(params![
+                            material_id,
+                            chunk.ord,
+                            clean(chunk.text),
+                            chunk.locator.map(clean)
+                        ])?;
+                    }
+                }
+                changed += 1;
+            }
+        }
+        // Merge the search index whether or not a chunk changed here: a chunk deleted earlier
+        // (a page that lost its link, a removed course) leaves its tokens in an older segment
+        // as well. On an index of one segment this returns at once.
+        self.conn
+            .execute("INSERT INTO chunks_fts(chunks_fts) VALUES('optimize')", [])?;
+
+        // Syllabus text.
+        let rows: Vec<(i64, String)> = {
+            let mut statement = self.conn.prepare(&format!(
+                "SELECT rowid, syllabus_text FROM courses WHERE {}",
+                may_hold_one("syllabus_text")
+            ))?;
+            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for (rowid, text) in rows {
+            if let Cow::Owned(clean) = scrub_text(&text) {
+                self.conn.execute(
+                    "UPDATE courses SET syllabus_text = ?2 WHERE rowid = ?1",
+                    params![rowid, clean],
+                )?;
+                changed += 1;
+            }
+        }
+
+        // Saved study plans: JSON, cleaned by its string values (`scrub_json` says why).
+        let rows: Vec<(i64, String)> = {
+            let mut statement = self.conn.prepare(&format!(
+                "SELECT id, plan_json FROM study_plans WHERE {}",
+                may_hold_one("plan_json")
+            ))?;
+            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for (id, json) in rows {
+            let cleaned = match serde_json::from_str::<serde_json::Value>(&json) {
+                Ok(mut value) => scrub_json(&mut value)
+                    .then(|| serde_json::to_string(&value))
+                    .transpose()?,
+                Err(_) => {
+                    // Not a plan anyone can read back; as text it can't be made less valid.
+                    tracing::warn!("a stored study plan isn't JSON; cleaned as plain text");
+                    match scrub_text(&json) {
+                        Cow::Owned(clean) => Some(clean),
+                        Cow::Borrowed(_) => None,
+                    }
+                }
+            };
+            if let Some(cleaned) = cleaned {
+                self.conn.execute(
+                    "UPDATE study_plans SET plan_json = ?2 WHERE id = ?1",
+                    params![id, cleaned],
+                )?;
+                changed += 1;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Which version of the rules the stored text was last cleaned under (0: never).
+    pub fn scrubbed_text_version(&self) -> Result<u32> {
+        Ok(self.setting_or_absent(SCRUBBED_TEXT_KEY)?.unwrap_or(0))
+    }
+
+    /// Clean the stored text once per version of the rules (`scrub_stored_text`), and record
+    /// it. New text is cleaned as it is stored; this is for what an earlier version stored. An
+    /// app, the CLI and the MCP server call it when they start.
+    ///
+    /// One transaction: the record is read again under the write lock, so a second process
+    /// finds the work done and scans nothing. Returns whether this call did the clean-up.
+    ///
+    /// What this guarantees: once it has run, no stored text holds an access parameter as
+    /// long as every writer is this version or later. An older PageLamp that writes afterwards
+    /// (two installs on one data folder) can store one again; what is given out is cleaned
+    /// either way.
+    pub fn scrub_stored_text_once(&self) -> Result<bool> {
+        if self.scrubbed_text_version()? >= pagelamp_extract::scrub::VERSION {
+            return Ok(false);
+        }
+        self.in_transaction(|store| {
+            if store.scrubbed_text_version()? >= pagelamp_extract::scrub::VERSION {
+                return Ok(false);
+            }
+            let changed = store.scrub_stored_text()?;
+            if changed > 0 {
+                tracing::info!(
+                    "removed access parameters from {changed} stored materials, syllabuses or plans"
+                );
+            }
+            store.set_setting(SCRUBBED_TEXT_KEY, &pagelamp_extract::scrub::VERSION)?;
+            Ok(true)
+        })
+    }
+
+    /// The text of one chunk (`None`: no such chunk).
+    pub fn chunk_text(&self, material_id: &str, ord: u32) -> Result<Option<String>> {
+        self.query_opt(
+            "SELECT text FROM chunks WHERE material_id = ?1 AND ord = ?2",
+            params![material_id, ord],
+            |row| row.get(0),
+        )
     }
 
     /// `None` when the course has no syllabus text (or does not exist).
@@ -992,8 +1371,21 @@ impl Store {
     /// Insert (text_status = pending) or update the synced columns of a material.
     /// On update, content_hash/text_status/text_error(_kind) are preserved — EXCEPT when
     /// `local_path` changed, in which case text_status is reset to pending (and the now
-    /// stale text_error, text_error_kind and fingerprint are cleared). Sets updated_at = now.
+    /// stale text_error, text_error_kind and fingerprint are cleared) and the old chunks go
+    /// (chunks exist only for `ok` materials: `set_text_state`). Sets updated_at = now.
     pub fn upsert_material(&self, material: &MaterialUpsert) -> Result<()> {
+        self.atomic(|| {
+            self.upsert_material_row(material)?;
+            self.conn.execute(
+                "DELETE FROM chunks WHERE material_id = ?1
+                   AND NOT EXISTS (SELECT 1 FROM materials WHERE id = ?1 AND text_status = 'ok')",
+                [&material.id],
+            )?;
+            Ok(())
+        })
+    }
+
+    fn upsert_material_row(&self, material: &MaterialUpsert) -> Result<()> {
         // In the DO UPDATE clause `materials.x` is the stored (old) value and `excluded.x`
         // the new one; `IS` compares NULLs as equal.
         self.conn.execute(
@@ -1072,7 +1464,9 @@ impl Store {
 
     /// Update index state of one material. `content_hash = None` leaves the stored hash as is.
     /// Clears the worker failure (`set_text_error_kind` records one after this call).
-    /// Errors: `NotFound` if there is no such material.
+    /// Any status but `ok` also deletes the material's chunks: chunks exist only for `ok`
+    /// materials, so no reader (MCP, search, a model's context) can see the text of a file
+    /// that was locked, moved or failed since. Errors: `NotFound` if there is no such material.
     pub fn set_text_state(
         &self,
         material_id: &str,
@@ -1080,14 +1474,31 @@ impl Store {
         error: Option<&str>,
         content_hash: Option<&str>,
     ) -> Result<()> {
-        let changed = self.conn.execute(
-            "UPDATE materials
-             SET text_status = ?2, text_error = ?3, content_hash = COALESCE(?4, content_hash),
-                 text_error_kind = NULL, text_error_fingerprint = NULL
-             WHERE id = ?1",
-            params![material_id, status.as_str(), error, content_hash],
-        )?;
-        expect_changed(changed, "material", material_id)
+        self.atomic(|| {
+            let changed = self.conn.execute(
+                "UPDATE materials
+                 SET text_status = ?2, text_error = ?3, content_hash = COALESCE(?4, content_hash),
+                     text_error_kind = NULL, text_error_fingerprint = NULL
+                 WHERE id = ?1",
+                params![material_id, status.as_str(), error, content_hash],
+            )?;
+            expect_changed(changed, "material", material_id)?;
+            if status != TextStatus::Ok {
+                self.conn
+                    .execute("DELETE FROM chunks WHERE material_id = ?1", [material_id])?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Deletes the chunks of every material that isn't `ok` (the `set_text_state` invariant),
+    /// for databases written before it held. Idempotent. Returns how many chunks went.
+    pub(crate) fn drop_stale_chunks(&self) -> Result<usize> {
+        Ok(self.conn.execute(
+            "DELETE FROM chunks WHERE material_id IN
+                 (SELECT id FROM materials WHERE text_status <> 'ok')",
+            [],
+        )?)
     }
 
     /// Record why the extraction worker failed on the material's current content, and the
@@ -1123,6 +1534,27 @@ impl Store {
         Ok(counts)
     }
 
+    /// The outline a folder's `course.toml` names (`outline = "…"`): that material is flagged,
+    /// the course's others not (`None`: none named).
+    /// The school a folder course names in `course.toml` (`institution`; sync-written, never by a
+    /// setter the student uses): it opts the course into the session hint and the school's
+    /// calendar (calendar design §6.3, §6.4).
+    pub fn set_course_institution(&self, course_id: &str, institution: Option<&str>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE courses SET institution = ?2 WHERE id = ?1",
+            params![course_id, institution],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_named_outline(&self, course_id: &str, material_id: Option<&str>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE materials SET named_outline = (id IS ?2) WHERE course_id = ?1",
+            params![course_id, material_id],
+        )?;
+        Ok(())
+    }
+
     /// Record why a file cannot be downloaded on request (`None` clears it).
     pub fn set_download_blocked(
         &self,
@@ -1136,8 +1568,10 @@ impl Store {
         expect_changed(changed, "material", material_id)
     }
 
-    /// Replace all chunks of a material (FTS kept in sync by triggers).
-    /// Errors: `Invalid` if a chunk's `material_id` is not `material_id`.
+    /// Replace all chunks of a material (FTS kept in sync by triggers). Chunks belong only to
+    /// an `ok` material (`set_text_state`): set its text state first, as the ingest does.
+    /// Errors: `Invalid` if a chunk's `material_id` is not `material_id`, or if `chunks` isn't
+    /// empty and the material isn't `ok`; `NotFound` if there is no such material.
     pub fn replace_chunks(&self, material_id: &str, chunks: &[Chunk]) -> Result<()> {
         if let Some(chunk) = chunks.iter().find(|c| c.material_id != material_id) {
             return Err(Error::Invalid(format!(
@@ -1145,6 +1579,28 @@ impl Store {
                 chunk.ord, chunk.material_id
             )));
         }
+        if !chunks.is_empty() {
+            let status: Option<String> = self.query_opt(
+                "SELECT text_status FROM materials WHERE id = ?1",
+                [material_id],
+                |row| row.get(0),
+            )?;
+            match status.as_deref() {
+                Some("ok") => {}
+                Some(status) => {
+                    return Err(Error::Invalid(format!(
+                        "material '{material_id}' is {status}, not ok: set its text state first"
+                    )));
+                }
+                None => return Err(Error::NotFound(format!("material '{material_id}'"))),
+            }
+        }
+        self.write_chunks(material_id, chunks)
+    }
+
+    /// The chunks of `material_id` become `chunks`, whatever its text state is (the caller
+    /// has checked it, or rewrites chunks the material already had).
+    fn write_chunks(&self, material_id: &str, chunks: &[Chunk]) -> Result<()> {
         self.atomic(|| {
             self.conn
                 .execute("DELETE FROM chunks WHERE material_id = ?1", [material_id])?;
@@ -1390,8 +1846,19 @@ impl Store {
     /// Plans are written by AI clients over MCP, so storage is bounded: only the newest
     /// `MAX_STORED_STUDY_PLANS` plans are kept (older ones are deleted in the same step).
     pub fn save_study_plan(&self, plan: &StudyPlan) -> Result<StoredStudyPlan> {
-        validate_study_plan(plan)?;
-        let plan_json = serde_json::to_string(plan)?;
+        // An AI app can copy a link from an earlier answer into a plan: no address in a stored
+        // plan keeps a parameter that gives access to a file. What is returned is what is
+        // stored, and what is stored is what is validated (a title that is nothing but such
+        // a parameter is an empty title).
+        // (Cleaned by its string values, not as JSON text: `scrub_json` says why.)
+        let mut value = serde_json::to_value(plan)?;
+        let plan: StudyPlan = if pagelamp_extract::scrub::scrub_json(&mut value) {
+            serde_json::from_value(value)?
+        } else {
+            plan.clone()
+        };
+        validate_study_plan(&plan)?;
+        let plan_json = serde_json::to_string(&plan)?;
         // The per-field limits count characters, but JSON can make text up to 6× longer
         // (a control character becomes "\u0001"), so the total size is checked as well.
         if plan_json.len() > MAX_PLAN_JSON_BYTES {
@@ -1418,11 +1885,14 @@ impl Store {
         Ok(StoredStudyPlan {
             id,
             created_at,
-            plan: plan.clone(),
+            plan,
         })
     }
 
-    /// The most recently saved plan (highest id).
+    /// The most recently saved plan (highest id), without the items of removed courses: the
+    /// stored JSON keeps them (calendar design §8.3), every reader (the app, the MCP server,
+    /// the digest, the weekly note) leaves them out. A write by item index must read the
+    /// stored plan itself.
     pub fn latest_study_plan(&self) -> Result<Option<StoredStudyPlan>> {
         let row = self.query_opt(
             "SELECT id, created_at, plan_json FROM study_plans ORDER BY id DESC LIMIT 1",
@@ -1437,10 +1907,20 @@ impl Store {
         let Some((id, created_at, plan_json)) = row else {
             return Ok(None);
         };
+        let mut plan: StudyPlan = serde_json::from_str(&plan_json)?;
+        let removed: Vec<String> =
+            self.query_list("SELECT course_id FROM course_tombstones", [], |row| {
+                row.get(0)
+            })?;
+        plan.items.retain(|item| {
+            item.course_id
+                .as_ref()
+                .is_none_or(|id| !removed.contains(id))
+        });
         Ok(Some(StoredStudyPlan {
             id,
             created_at,
-            plan: serde_json::from_str(&plan_json)?,
+            plan,
         }))
     }
 
@@ -1458,6 +1938,28 @@ impl Store {
                 .map_err(|err| Error::Invalid(format!("setting '{key}' could not be read: {err}")))
         })
         .transpose()
+    }
+
+    /// Like `setting`, but a stored value that can't be parsed (another version's shape) counts
+    /// as absent, with a warning, while a failed read (a busy or damaged database) is still an
+    /// error. For settings whose default is right when the value is unreadable, but where a
+    /// failed read must never look like the default (consent, what the student turned off).
+    pub fn setting_or_absent<T: serde::de::DeserializeOwned>(
+        &self,
+        key: &str,
+    ) -> Result<Option<T>> {
+        let text: Option<String> =
+            self.query_opt("SELECT value FROM settings WHERE key = ?1", [key], |row| {
+                row.get(0)
+            })?;
+        Ok(text.and_then(|text| match serde_json::from_str(&text) {
+            Ok(value) => Some(value),
+            Err(err) => {
+                // The key and the kind of error only: never the stored value.
+                tracing::warn!(key, kind = ?err.classify(), "unreadable setting; using the default");
+                None
+            }
+        }))
     }
 
     /// Store `value` as JSON under `key`, replacing an earlier value.
@@ -1479,6 +1981,15 @@ impl Store {
         Ok(())
     }
 
+    /// Forget every value whose key starts with `prefix`; how many there were.
+    pub fn remove_settings_with_prefix(&self, prefix: &str) -> Result<usize> {
+        // (`substr`, not `LIKE`: a prefix can hold `%` or `_`.)
+        Ok(self.conn.execute(
+            "DELETE FROM settings WHERE substr(key, 1, length(?1)) = ?1",
+            [prefix],
+        )?)
+    }
+
     // ----- statistics ----------------------------------------------------------------------
 
     /// `PRAGMA user_version` of this database (see `SCHEMA_VERSION`).
@@ -1491,8 +2002,11 @@ impl Store {
     /// Row counts (see `StoreCounts` for what each number means).
     pub fn counts(&self) -> Result<StoreCounts> {
         let sql = "SELECT
-            (SELECT COUNT(*) FROM courses WHERE hidden = 0) AS courses,
-            (SELECT COUNT(*) FROM courses WHERE hidden <> 0) AS hidden_courses,
+            (SELECT COUNT(*) FROM courses WHERE hidden = 0
+               AND id NOT IN (SELECT course_id FROM course_tombstones)) AS courses,
+            (SELECT COUNT(*) FROM courses WHERE hidden <> 0
+               AND id NOT IN (SELECT course_id FROM course_tombstones)) AS hidden_courses,
+            (SELECT COUNT(*) FROM course_tombstones) AS removed_courses,
             (SELECT COUNT(*) FROM modules) AS modules,
             (SELECT COUNT(*) FROM materials) AS materials,
             (SELECT COUNT(*) FROM materials m
@@ -1512,6 +2026,7 @@ impl Store {
                 chunks: row.get("chunks")?,
                 events: row.get("events")?,
                 study_plans: row.get("study_plans")?,
+                removed_courses: row.get("removed_courses")?,
             })
         })?)
     }
@@ -1909,6 +2424,7 @@ fn course_from_row(row: &Row<'_>) -> rusqlite::Result<Course> {
         ai_policy: get_value(row, "ai_policy")?,
         ai_policy_note: row.get("ai_policy_note")?,
         ai_access: row.get("ai_access")?,
+        material_sharing: get_value(row, "material_sharing")?,
         enrollment_active: row.get("enrollment_active")?,
         hidden: row.get("hidden")?,
         updated_at: get_value(row, "updated_at")?,
@@ -1934,6 +2450,7 @@ fn term_data_from_row(row: &Row<'_>) -> rusqlite::Result<CourseTermData> {
         synced_term_end: get_opt_value(row, "term_end")?,
         user_term_start: get_opt_value(row, "user_term_start")?,
         user_term_end: get_opt_value(row, "user_term_end")?,
+        institution: row.get("institution")?,
     })
 }
 
@@ -2131,6 +2648,26 @@ impl TextValue for TextStatus {
 impl TextValue for TextErrorKind {
     fn parse_text(text: &str) -> Option<Self> {
         variant_named(text, &TextErrorKind::ALL, TextErrorKind::as_str)
+    }
+}
+
+impl TextValue for crate::ai::MaterialSharing {
+    fn parse_text(text: &str) -> Option<Self> {
+        variant_named(
+            text,
+            &crate::ai::MaterialSharing::ALL,
+            crate::ai::MaterialSharing::as_str,
+        )
+    }
+}
+
+impl TextValue for crate::ai::AiFeature {
+    fn parse_text(text: &str) -> Option<Self> {
+        variant_named(
+            text,
+            &crate::ai::AiFeature::ALL,
+            crate::ai::AiFeature::as_str,
+        )
     }
 }
 

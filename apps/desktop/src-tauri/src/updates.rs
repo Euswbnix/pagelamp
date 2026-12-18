@@ -7,14 +7,19 @@
 //! - Endpoints are static URLs from `tauri.conf.json` `plugins.pagelamp-updates` (no
 //!   `{{target}}`/`{{arch}}`/`{{current_version}}` templating), and requests carry a minimal
 //!   `User-Agent: PageLamp/<version>`. So GitHub sees the IP address and the app version, as
-//!   with any download, and nothing else. The rehearsal overlay (`tauri.rehearsal.conf.json`)
-//!   swaps the endpoints at build time; nothing can change them at runtime.
+//!   with any download, and nothing else. Every endpoint is on a host of GitHub's own:
+//!   each channel asks raw.githubusercontent.com (the `gh-pages` branch itself), and Stable
+//!   then falls back to the newest release's `latest.json` on github.com. The updater moves
+//!   to the next endpoint on a network error or an error status, but stops at an answer that
+//!   isn't JSON. The rehearsal overlay (`tauri.rehearsal.conf.json`) swaps the endpoints at
+//!   build time; nothing can change them at runtime.
 //! - Versions are compared with the real crate version (`CARGO_PKG_VERSION`, e.g.
 //!   `0.3.0-beta.2`), not `tauri.conf.json`'s numeric one, so betas are offered the release.
 //! - deb/rpm installs never auto-install: they read the AppImage entry only to learn the new
 //!   version and get a link to the release page (the manifest has no deb/rpm keys, by design).
 
-use std::sync::Mutex;
+use std::future::Future;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use pagelamp_app::{AppError, AppErrorKind, UpdateChannel, UpdateCheckOutcome, UpdateCheckRecord};
@@ -26,14 +31,23 @@ use tauri::utils::config::BundleType;
 use tauri::{AppHandle, Manager, Runtime, State, Url};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-use crate::backend::{Backend, internal};
+use crate::backend::{Backend, InstallGate, internal};
 
 type CmdResult<T> = Result<T, AppError>;
 
 /// The manifest entry deb/rpm installs read to learn the new version (never installed).
 const DOWNLOAD_ONLY_TARGET: &str = "linux-x86_64-appimage";
-/// A check or download that hangs shouldn't hold the UI forever.
+/// A check that hangs shouldn't hold the UI forever: this is for the whole request, the answer
+/// included. Not for the download: the plugin drops it from the update a check returns.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
+/// The download has no total time: a large package on a slow line must finish. It gives up when
+/// no connection is made in this time...
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// ...or when nothing has arrived for this long. A download that got stuck would otherwise keep
+/// the install dialog open, with Cancel off and every sync refused, until PageLamp is quit.
+/// Two minutes, not less: a scanner between PageLamp and the network may take the whole package
+/// (35 MB for macOS) before it lets the first byte through.
+const STALL_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The real version of this build.
 pub fn current_version() -> Version {
@@ -86,7 +100,10 @@ pub struct AvailableUpdate {
     pub version: String,
     pub date: Option<String>,
     pub notes: Option<String>,
-    /// The release page, for download-only installs.
+    /// The release's page. The window shows the notes as plain text and links here, where they
+    /// read as they were written.
+    pub release_page: String,
+    /// The release page again, only for download-only installs: where they get the package.
     pub download_url: Option<String>,
 }
 
@@ -105,9 +122,31 @@ pub enum UpdateEvent {
     Restarting,
 }
 
-/// The update the last check found (what "Install and restart" installs).
+/// The update the last check found (what "Install and restart" installs), and its package once
+/// downloaded: kept when work that started during the download held the install back, so trying
+/// again installs without downloading again.
 #[derive(Default)]
-pub struct PendingUpdate(Mutex<Option<Update>>);
+pub struct PendingUpdate {
+    update: Mutex<Option<Update>>,
+    package: Mutex<Option<Package>>,
+}
+
+/// A downloaded package; `Update::download` has checked its signature.
+struct Package {
+    /// The update it belongs to (`package_key`).
+    key: String,
+    bytes: Vec<u8>,
+}
+
+fn package_key(update: &Update) -> String {
+    format!("{} {}", update.version, update.download_url)
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 /// `tauri.conf.json` → `plugins.pagelamp-updates`.
 #[derive(Debug, Deserialize)]
@@ -135,6 +174,18 @@ fn endpoints(config: ChannelsConfig, channel: &UpdateChannel) -> Vec<Url> {
         UpdateChannel::Stable => config.stable,
         UpdateChannel::Beta => config.beta,
     }
+}
+
+/// The updater's HTTP client gives up on a connection that isn't made within `connect`, and on
+/// an answer of which nothing arrives for `stall` (the wait for its first byte included). The
+/// plugin builds a client for each request, the check's and the download's, and passes both
+/// through here.
+fn give_up_when_stuck(
+    client: reqwest::ClientBuilder,
+    connect: Duration,
+    stall: Duration,
+) -> reqwest::ClientBuilder {
+    client.connect_timeout(connect).read_timeout(stall)
 }
 
 /// A short code for the diagnostic report (never a message or URL).
@@ -165,11 +216,54 @@ fn error_code(err: &tauri_plugin_updater::Error) -> &'static str {
 }
 
 fn app_error(err: &tauri_plugin_updater::Error) -> AppError {
-    let kind = match error_code(err) {
-        "network" => AppErrorKind::Network,
+    let kind = match err {
+        // The server answered, with an error status. The window's line for a network failure
+        // says it couldn't be reached and to check the connection; neither is the case here.
+        tauri_plugin_updater::Error::Network(_) => AppErrorKind::Internal,
+        _ if error_code(err) == "network" => AppErrorKind::Network,
         _ => AppErrorKind::Internal,
     };
-    AppError::new(kind, err.to_string())
+    AppError::new(kind, error_text(err))
+}
+
+/// The error with what caused it, for the window's small print and the log. The HTTP client
+/// names only the outermost step ("error decoding response body" for a download that stopped
+/// arriving): why is in the causes ("operation timed out").
+fn error_text(err: &dyn std::error::Error) -> String {
+    let mut text = err.to_string();
+    let mut cause = err.source();
+    while let Some(err) = cause {
+        let part = err.to_string();
+        // Some errors repeat their cause in their own text.
+        if !text.contains(&part) {
+            text.push_str(": ");
+            text.push_str(&part);
+        }
+        cause = err.source();
+    }
+    text
+}
+
+/// A failed check, as the window hears it. For a test version on Stable, `ReleaseNotFound` (every
+/// address answered, none with update information) means no stable release has any yet. The
+/// window says that in its own words, so it gets its own kind; the diagnostic report keeps the
+/// "manifest" code.
+///
+/// Only for a pre-release build: a stable build was itself installed from a stable release, so
+/// for it the same answer is a real failure (an outage, a rate limit, a proxy in the way).
+fn check_error(
+    err: &tauri_plugin_updater::Error,
+    channel: UpdateChannel,
+    version: &Version,
+) -> AppError {
+    match (err, channel) {
+        (tauri_plugin_updater::Error::ReleaseNotFound, UpdateChannel::Stable)
+            if !version.pre.is_empty() =>
+        {
+            AppError::new(AppErrorKind::NotFound, err.to_string())
+        }
+        _ => app_error(err),
+    }
 }
 
 #[tauri::command]
@@ -210,6 +304,8 @@ pub async fn updates_check<R: Runtime>(
         .header("User-Agent", user_agent)
         .map_err(|err| app_error(&err))?
         .timeout(CHECK_TIMEOUT)
+        // Kept by the update the check returns, so the download has these too.
+        .configure_client(|client| give_up_when_stuck(client, CONNECT_TIMEOUT, STALL_TIMEOUT))
         // Windows: the installer takes over from here (Install is refused during syncs).
         .on_before_exit(
             || tracing::info!(target: "pagelamp::updates", "exiting for the installer"),
@@ -228,7 +324,7 @@ pub async fn updates_check<R: Runtime>(
         },
         Ok(None) => UpdateCheckOutcome::UpToDate,
         Err(err) => {
-            tracing::warn!(target: "pagelamp::updates", code = error_code(err), "update check failed: {err}");
+            tracing::warn!(target: "pagelamp::updates", code = error_code(err), "update check failed: {}", error_text(err));
             UpdateCheckOutcome::Error {
                 code: error_code(err).to_string(),
             }
@@ -246,15 +342,16 @@ pub async fn updates_check<R: Runtime>(
         tracing::warn!(target: "pagelamp::updates", "couldn't record the update check: {}", err.message);
     }
 
-    let found = result.map_err(|err| app_error(&err))?;
-    let mut slot = pending
-        .0
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let found = result.map_err(|err| check_error(&err, channel, &current_version()))?;
+    let mut slot = lock(&pending.update);
+    // A package kept for the same update stays; any other is dropped.
+    let key = found.as_ref().map(package_key);
+    lock(&pending.package).take_if(|package| Some(&package.key) != key.as_ref());
     let Some(update) = found else {
         *slot = None;
         return Ok(None);
     };
+    let page = release_page.replace("{version}", &update.version);
     let available = AvailableUpdate {
         version: update.version.clone(),
         date: update
@@ -263,15 +360,15 @@ pub async fn updates_check<R: Runtime>(
             .and_then(|date| date.as_str())
             .map(str::to_string),
         notes: update.body.clone(),
-        download_url: (mode == InstallMode::DownloadOnly)
-            .then(|| release_page.replace("{version}", &update.version)),
+        download_url: (mode == InstallMode::DownloadOnly).then(|| page.clone()),
+        release_page: page,
     };
     *slot = (mode == InstallMode::InApp).then_some(update);
     Ok(Some(available))
 }
 
 /// Downloads, verifies and installs the update the last check found, then restarts. Only
-/// called after the student confirmed; refused while any sync runs (M0 has no cancellation).
+/// called after the student confirmed; refused while anything runs that the restart would kill.
 #[tauri::command]
 pub async fn updates_install<R: Runtime>(
     app: AppHandle<R>,
@@ -285,54 +382,120 @@ pub async fn updates_install<R: Runtime>(
             "This install updates by downloading the new package.",
         ));
     }
-    // Without an open core (e.g. its database is from a newer PageLamp) nothing of ours can be
-    // syncing, and installing the update is the way out.
-    if let Ok(facade) = backend.app() {
-        let activity = facade.activity();
-        if !activity.items.is_empty() || activity.other_process_syncing {
-            return Err(AppError::new(
-                AppErrorKind::Busy,
-                "A sync is running. Install the update when it finishes.",
-            ));
-        }
-    }
-    let update = pending
-        .0
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    let update = lock(&pending.update)
         .clone()
         .ok_or_else(|| AppError::new(AppErrorKind::NotFound, "Check for updates first."))?;
 
     let mut downloaded: u64 = 0;
     let mut started = false;
     let progress = on_event.clone();
-    let finished = on_event.clone();
-    let result = update
-        .download_and_install(
-            move |chunk, total| {
-                if !started {
-                    started = true;
-                    let _ = progress.send(UpdateEvent::DownloadStarted { total_bytes: total });
-                }
-                downloaded += chunk as u64;
-                let _ = progress.send(UpdateEvent::Progress {
-                    downloaded_bytes: downloaded,
-                    total_bytes: total,
-                });
-            },
-            move || {
-                let _ = finished.send(UpdateEvent::Installing);
-            },
-        )
-        .await;
-    // On Windows the installer has already exited the process by now.
-    if let Err(err) = result {
-        tracing::warn!(target: "pagelamp::updates", code = error_code(&err), "update install failed: {err}");
-        return Err(app_error(&err));
-    }
+    let installing = on_event.clone();
+    let download = update.download(
+        move |chunk, total| {
+            if !started {
+                started = true;
+                let _ = progress.send(UpdateEvent::DownloadStarted { total_bytes: total });
+            }
+            downloaded += chunk as u64;
+            let _ = progress.send(UpdateEvent::Progress {
+                downloaded_bytes: downloaded,
+                total_bytes: total,
+            });
+        },
+        || {},
+    );
+    let install = |bytes: &[u8]| {
+        let _ = installing.send(UpdateEvent::Installing);
+        update.install(bytes)
+    };
+    let result = fetch_and_install(
+        &backend,
+        &pending.package,
+        package_key(&update),
+        async { download.await.map_err(Failure::Updater) },
+        |bytes| install(bytes).map_err(Failure::Updater),
+    )
+    .await;
+    // On Windows the installer has already exited the process by now. Elsewhere the gate stays
+    // closed until the restart.
+    let _gate = match result {
+        Ok(gate) => gate,
+        Err(Failure::Refused(err)) => return Err(err),
+        Err(Failure::Updater(err)) => {
+            tracing::warn!(target: "pagelamp::updates", code = error_code(&err), "update install failed: {}", error_text(&err));
+            return Err(app_error(&err));
+        }
+    };
     tracing::info!(target: "pagelamp::updates", version = %update.version, "update installed; restarting");
     let _ = on_event.send(UpdateEvent::Restarting);
     app.restart()
+}
+
+/// Why `fetch_and_install` stopped.
+enum Failure<E> {
+    /// Something runs that the restart would kill, or another install is under way.
+    Refused(AppError),
+    /// The download, its signature check or the install failed.
+    Updater(E),
+}
+
+/// "Install and restart" apart from the updater (tests pass fakes): hold new work back, check
+/// nothing runs, download unless the package was kept, check again, install. Work can start
+/// during the download: another process's sync, or one of ours that got past the gate as it
+/// closed. Then the package is kept and the install refused; trying again installs it. The gate
+/// is returned so it stays closed until the restart; every error drops it.
+async fn fetch_and_install<'a, E>(
+    backend: &'a Backend,
+    kept: &Mutex<Option<Package>>,
+    key: String,
+    download: impl Future<Output = Result<Vec<u8>, Failure<E>>>,
+    install: impl FnOnce(&[u8]) -> Result<(), Failure<E>>,
+) -> Result<InstallGate<'a>, Failure<E>> {
+    let gate = backend.hold_work_for_install().ok_or_else(|| {
+        Failure::Refused(AppError::new(
+            AppErrorKind::Busy,
+            "The update is already being installed.",
+        ))
+    })?;
+    refuse_while_busy(backend).map_err(Failure::Refused)?;
+    let kept_bytes = lock(kept)
+        .take_if(|package| package.key == key)
+        .map(|package| package.bytes);
+    let bytes = match kept_bytes {
+        Some(bytes) => bytes,
+        None => download.await?,
+    };
+    if let Err(busy) = refuse_while_busy(backend) {
+        *lock(kept) = Some(Package { key, bytes });
+        return Err(Failure::Refused(busy));
+    }
+    install(&bytes)?;
+    Ok(gate)
+}
+
+/// Busy while this app runs anything (a sync, a download, a model run) or another process
+/// syncs. Without an open core (e.g. its database is from a newer PageLamp) nothing of ours can
+/// run, and installing the update is the way out.
+fn refuse_while_busy(backend: &Backend) -> CmdResult<()> {
+    // Work that got past `spawn_work`'s gate check before it closed but hasn't registered in
+    // activity() yet (a retry with a kept package has no download to wait it out).
+    if backend.work_in_flight() > 0 {
+        return Err(AppError::new(
+            AppErrorKind::Busy,
+            "A sync, a download or an AI reading is starting. Install the update when it finishes.",
+        ));
+    }
+    let Ok(facade) = backend.app() else {
+        return Ok(());
+    };
+    let activity = facade.activity();
+    if activity.items.is_empty() && !activity.other_process_syncing {
+        return Ok(());
+    }
+    Err(AppError::new(
+        AppErrorKind::Busy,
+        "A sync is running. Install the update when it finishes.",
+    ))
 }
 
 /// Windows: the NSIS pre-install hook (windows/hooks.nsh) renames a running `pagelamp.exe` (an
@@ -387,6 +550,55 @@ mod tests {
     }
 
     #[test]
+    fn stable_without_a_release_is_not_a_failed_check() {
+        use pagelamp_app::{AppErrorKind, UpdateChannel};
+        use tauri_plugin_updater::Error;
+
+        use super::check_error;
+        let test_version = v("0.3.0-alpha.1");
+        assert_eq!(
+            check_error(
+                &Error::ReleaseNotFound,
+                UpdateChannel::Stable,
+                &test_version
+            )
+            .kind,
+            AppErrorKind::NotFound
+        );
+        // Beta always has a release (this build came from it): a missing one is a real failure.
+        assert_eq!(
+            check_error(&Error::ReleaseNotFound, UpdateChannel::Beta, &test_version).kind,
+            AppErrorKind::Internal
+        );
+        assert_eq!(
+            check_error(&Error::EmptyEndpoints, UpdateChannel::Stable, &test_version).kind,
+            AppErrorKind::Internal
+        );
+        // So does Stable for a stable build: it came from a stable release.
+        assert_eq!(
+            check_error(&Error::ReleaseNotFound, UpdateChannel::Stable, &v("0.3.0")).kind,
+            AppErrorKind::Internal
+        );
+    }
+
+    #[test]
+    fn an_error_status_is_not_a_server_that_couldnt_be_reached() {
+        use pagelamp_app::AppErrorKind;
+        use tauri_plugin_updater::Error;
+
+        use super::{app_error, error_code};
+        // What the plugin returns when the download is answered with an error status. The
+        // window has a line for a network failure ("couldn't reach the update server, check
+        // your connection"): that would be wrong here, so this gets the general line and its
+        // own text under it. The diagnostic report keeps the "network" code.
+        let status = Error::Network("Download request failed with status: 503".to_string());
+        assert_eq!(error_code(&status), "network");
+        let failure = app_error(&status);
+        assert_eq!(failure.kind, AppErrorKind::Internal);
+        assert!(failure.message.contains("503"), "{}", failure.message);
+    }
+
+    #[test]
     fn without_the_facade_a_pre_release_checks_beta() {
         use super::default_channel;
         use pagelamp_app::UpdateChannel;
@@ -429,18 +641,156 @@ mod tests {
             );
         }
         assert!(channels.release_page.contains("{version}"));
+        // The whole list, so that no address is added without this test being read: the
+        // gh-pages branch on raw.githubusercontent.com, and for Stable the newest release's
+        // manifest after it. Both hosts are GitHub's own and neither redirects to a host that
+        // isn't (see the module docs).
+        let raw = "https://raw.githubusercontent.com/Euswbnix/pagelamp/gh-pages/updates/";
+        let listed = |list: &[tauri::Url]| -> Vec<String> {
+            list.iter().map(|url| url.as_str().to_string()).collect()
+        };
+        assert_eq!(
+            listed(&channels.stable),
+            [
+                format!("{raw}stable.json"),
+                "https://github.com/Euswbnix/pagelamp/releases/latest/download/latest.json"
+                    .to_string(),
+            ]
+        );
+        assert_eq!(listed(&channels.beta), [format!("{raw}beta.json")]);
+        assert!(
+            channels
+                .release_page
+                .starts_with("https://github.com/Euswbnix/pagelamp/releases/")
+        );
 
-        // The rehearsal overlay only swaps the endpoints, and only to the test manifest.
+        // The rehearsal overlay only swaps the endpoints, and only to the test manifest at the
+        // same place.
         let overlay: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.rehearsal.conf.json")).expect("overlay");
         let test = &overlay["plugins"]["pagelamp-updates"];
         for channel in ["stable", "beta"] {
             let list: Vec<tauri::Url> =
                 serde_json::from_value(test[channel].clone()).expect("urls");
+            assert_eq!(listed(&list), [format!("{raw}test.json")]);
+        }
+    }
+
+    /// The download's client against a server on this computer (plain HTTP, no proxy).
+    mod stuck {
+        use std::io::{Read, Write};
+        use std::net::{TcpListener, TcpStream};
+        use std::sync::mpsc::{Receiver, Sender, channel};
+        use std::thread::{self, JoinHandle};
+        use std::time::{Duration, Instant};
+
+        use pagelamp_app::AppErrorKind;
+        use tauri::async_runtime::block_on;
+
+        use crate::updates::{app_error, give_up_when_stuck};
+
+        const STALL: Duration = Duration::from_millis(500);
+        /// How long the server keeps a connection it says nothing more on. Without the stall
+        /// timeout the client would wait this long, and the tests below fail on the time.
+        const HELD: Duration = Duration::from_secs(8);
+
+        /// Answers one request as `serve` says. The connection stays open until `serve` returns.
+        fn server(
+            serve: impl FnOnce(&mut TcpStream, &Receiver<()>) + Send + 'static,
+        ) -> (String, Sender<()>, JoinHandle<()>) {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+            let url = format!("http://{}/package", listener.local_addr().expect("address"));
+            let (done, wait) = channel();
+            let thread = thread::spawn(move || {
+                let (mut stream, _) = listener.accept().expect("accept");
+                let mut request = [0u8; 2048];
+                let _ = stream.read(&mut request);
+                serve(&mut stream, &wait);
+            });
+            (url, done, thread)
+        }
+
+        fn client() -> reqwest::Client {
+            give_up_when_stuck(
+                reqwest::Client::builder().no_proxy(),
+                Duration::from_secs(5),
+                STALL,
+            )
+            .build()
+            .expect("client")
+        }
+
+        #[test]
+        fn a_download_that_stops_arriving_ends_with_an_error() {
+            let (url, done, thread) = server(|stream, wait| {
+                // The start of a package, then nothing more.
+                let _ =
+                    stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n0123456789");
+                let _ = stream.flush();
+                let _ = wait.recv_timeout(HELD);
+            });
+            let started = Instant::now();
+            let result = block_on(async {
+                let response = client().get(&url).send().await.expect("the headers arrive");
+                response.bytes().await
+            });
+            let took = started.elapsed();
+            let _ = done.send(());
+            thread.join().expect("server");
+            let err = result.expect_err("a package of which 10 bytes in 1000 arrived");
+            assert!(err.is_timeout(), "{err:?}");
+            assert!(took < HELD / 2, "gave up only after {took:?}");
+            // As the window and the log get it: a network failure that says it timed out (the
+            // client's own text is only "error decoding response body").
+            let failure = app_error(&tauri_plugin_updater::Error::from(err));
+            assert_eq!(failure.kind, AppErrorKind::Network);
+            assert!(failure.message.contains("timed out"), "{}", failure.message);
+        }
+
+        #[test]
+        fn a_server_that_never_answers_ends_with_an_error() {
+            let (url, done, thread) = server(|_, wait| {
+                let _ = wait.recv_timeout(HELD);
+            });
+            let started = Instant::now();
+            let result = block_on(async { client().get(&url).send().await });
+            let took = started.elapsed();
+            let _ = done.send(());
+            thread.join().expect("server");
+            let err = result.expect_err("no answer");
+            assert!(err.is_timeout(), "{err:?}");
+            assert!(took < HELD / 2, "gave up only after {took:?}");
+            let failure = app_error(&tauri_plugin_updater::Error::from(err));
+            assert_eq!(failure.kind, AppErrorKind::Network);
+            assert!(failure.message.contains("timed out"), "{}", failure.message);
+        }
+
+        #[test]
+        fn a_slow_download_that_keeps_arriving_is_not_cut_off() {
+            // Fifteen pieces a tenth of the stall time apart: in all, longer than the stall
+            // time. A total time for the download would end it; a slow line must not.
+            const PIECES: usize = 15;
+            let (url, done, thread) = server(|stream, _| {
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {PIECES}\r\n\r\n");
+                let _ = stream.write_all(head.as_bytes());
+                for _ in 0..PIECES {
+                    let _ = stream.write_all(b"x");
+                    let _ = stream.flush();
+                    thread::sleep(STALL / 10);
+                }
+            });
+            let started = Instant::now();
+            let result = block_on(async {
+                let response = client().get(&url).send().await.expect("the headers arrive");
+                response.bytes().await
+            });
+            let took = started.elapsed();
+            let _ = done.send(());
+            thread.join().expect("server");
+            assert_eq!(result.expect("the whole package").len(), PIECES);
             assert!(
-                list.iter()
-                    .all(|u| u.as_str().ends_with("/updates/test.json")),
-                "{list:?}"
+                took > STALL,
+                "the download took {took:?}, less than the stall time"
             );
         }
     }
@@ -448,5 +798,280 @@ mod tests {
     #[test]
     fn the_running_version_is_the_crate_version() {
         assert_eq!(current_version().to_string(), env!("CARGO_PKG_VERSION"));
+    }
+
+    mod install {
+        use std::cell::Cell;
+        use std::fs::File;
+        use std::path::Path;
+        use std::sync::Mutex;
+
+        use pagelamp_app::{App, AppErrorKind};
+        use pagelamp_core::paths;
+        use tauri::async_runtime::block_on;
+
+        use crate::backend::Backend;
+        use crate::updates::{Failure, Package, fetch_and_install};
+
+        const KEY: &str = "0.3.1 https://example.invalid/PageLamp.app.tar.gz";
+
+        fn backend() -> (tempfile::TempDir, Backend) {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let app = App::open_at(dir.path().to_path_buf()).expect("open App in a temp dir");
+            (dir, Backend::from_app(app))
+        }
+
+        /// Another process (the CLI) syncing: it holds `sync.lock` until the file drops.
+        fn other_process_syncs(data_dir: &Path) -> File {
+            let file = File::options()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(paths::sync_lock_path_in(data_dir))
+                .expect("sync.lock");
+            file.lock().expect("lock sync.lock");
+            file
+        }
+
+        fn kept(key: &str, bytes: &[u8]) -> Mutex<Option<Package>> {
+            Mutex::new(Some(Package {
+                key: key.to_string(),
+                bytes: bytes.to_vec(),
+            }))
+        }
+
+        fn refused<T>(result: Result<T, Failure<&'static str>>) -> AppErrorKind {
+            match result {
+                Err(Failure::Refused(err)) => err.kind,
+                Err(Failure::Updater(err)) => panic!("refused expected, updater failed: {err}"),
+                Ok(_) => panic!("refused expected, installed"),
+            }
+        }
+
+        #[test]
+        fn work_not_yet_in_activity_holds_a_kept_package_back() {
+            use std::future::Future;
+            use std::task::{Context, Waker};
+
+            let (_dir, backend) = backend();
+            let package = kept(KEY, b"package");
+            // A sync got past spawn_work's gate check before the install closed it, and hasn't
+            // registered in activity() yet (this one never does: it waits to be let go).
+            let (release, wait) = std::sync::mpsc::channel::<()>();
+            let mut sync = Box::pin(backend.spawn_work(move |_| async move {
+                let _ = wait.recv();
+                Ok(())
+            }));
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(sync.as_mut().poll(&mut cx).is_pending());
+
+            let installed = Cell::new(false);
+            let result = block_on(fetch_and_install::<&'static str>(
+                &backend,
+                &package,
+                KEY.to_string(),
+                async { panic!("the kept package needs no download") },
+                |_| {
+                    installed.set(true);
+                    Ok(())
+                },
+            ));
+            assert!(matches!(refused(result), AppErrorKind::Busy));
+            assert!(!installed.get(), "nothing installed while the sync starts");
+            assert!(
+                package.lock().unwrap().is_some(),
+                "the package is still kept"
+            );
+
+            release.send(()).expect("let the sync go");
+            block_on(sync).expect("the sync ends");
+            let gate = block_on(fetch_and_install::<&'static str>(
+                &backend,
+                &package,
+                KEY.to_string(),
+                async { panic!("the kept package needs no download") },
+                |_| {
+                    installed.set(true);
+                    Ok(())
+                },
+            ));
+            assert!(
+                gate.is_ok() && installed.get(),
+                "then the retry installs it"
+            );
+        }
+
+        #[test]
+        fn new_work_is_refused_while_an_update_installs() {
+            let (_dir, backend) = backend();
+            let gate = backend.hold_work_for_install().expect("gate");
+            assert!(
+                backend.hold_work_for_install().is_none(),
+                "one install at a time"
+            );
+            let work = block_on(backend.spawn_work(|_| async { Ok(()) }));
+            assert!(matches!(work.unwrap_err().kind, AppErrorKind::Busy));
+            assert_eq!(backend.work_in_flight(), 0, "refused work isn't counted");
+            drop(gate);
+            block_on(backend.spawn_work(|_| async { Ok(()) })).expect("work runs again");
+        }
+
+        #[test]
+        fn a_sync_that_starts_during_the_download_holds_the_install_back() {
+            let (dir, backend) = backend();
+            let package = Mutex::new(None);
+            let lock = Cell::new(None);
+            let installed = Cell::new(false);
+            let result = block_on(fetch_and_install(
+                &backend,
+                &package,
+                KEY.to_string(),
+                async {
+                    lock.set(Some(other_process_syncs(dir.path())));
+                    Ok(b"package".to_vec())
+                },
+                |_| {
+                    installed.set(true);
+                    Ok(())
+                },
+            ));
+            assert!(matches!(refused(result), AppErrorKind::Busy));
+            assert!(!installed.get(), "nothing installed while a sync runs");
+            let kept = package.lock().unwrap();
+            let kept = kept.as_ref().expect("the package is kept");
+            assert_eq!(
+                (kept.key.as_str(), kept.bytes.as_slice()),
+                (KEY, &b"package"[..])
+            );
+            assert!(
+                backend.hold_work_for_install().is_some(),
+                "the gate is open again"
+            );
+        }
+
+        #[test]
+        fn trying_again_installs_the_kept_package_without_downloading() {
+            let (_dir, backend) = backend();
+            let package = kept(KEY, b"package");
+            let installed = Cell::new(None);
+            let gate = block_on(fetch_and_install::<&'static str>(
+                &backend,
+                &package,
+                KEY.to_string(),
+                async { panic!("the kept package must not be downloaded again") },
+                |bytes| {
+                    installed.set(Some(bytes.to_vec()));
+                    Ok(())
+                },
+            ));
+            let gate = gate.unwrap_or_else(|_| panic!("installed"));
+            assert_eq!(installed.take().as_deref(), Some(&b"package"[..]));
+            assert!(package.lock().unwrap().is_none());
+            assert!(
+                backend.hold_work_for_install().is_none(),
+                "the gate stays closed until the restart"
+            );
+            drop(gate);
+        }
+
+        #[test]
+        fn a_package_for_another_update_is_not_installed() {
+            let (_dir, backend) = backend();
+            let package = kept("0.3.0 https://example.invalid/old.tar.gz", b"old");
+            let installed = Cell::new(None);
+            let gate = block_on(fetch_and_install::<&'static str>(
+                &backend,
+                &package,
+                KEY.to_string(),
+                async { Ok(b"new".to_vec()) },
+                |bytes| {
+                    installed.set(Some(bytes.to_vec()));
+                    Ok(())
+                },
+            ));
+            assert!(gate.is_ok());
+            assert_eq!(installed.take().as_deref(), Some(&b"new"[..]));
+        }
+
+        #[test]
+        fn nothing_is_downloaded_while_a_sync_runs() {
+            let (dir, backend) = backend();
+            let _sync = other_process_syncs(dir.path());
+            let result = block_on(fetch_and_install::<&'static str>(
+                &backend,
+                &Mutex::new(None),
+                KEY.to_string(),
+                async { panic!("no download while a sync runs") },
+                |_| panic!("no install while a sync runs"),
+            ));
+            assert!(matches!(refused(result), AppErrorKind::Busy));
+            assert!(
+                backend.hold_work_for_install().is_some(),
+                "the gate is open again"
+            );
+        }
+
+        #[test]
+        fn the_gate_opens_again_after_a_failed_download_or_install() {
+            let (_dir, backend) = backend();
+            let package = Mutex::new(None);
+            let result = block_on(fetch_and_install(
+                &backend,
+                &package,
+                KEY.to_string(),
+                async { Err(Failure::Updater("network")) },
+                |_| panic!("nothing to install"),
+            ));
+            assert!(matches!(result, Err(Failure::Updater("network"))));
+            assert!(
+                backend.hold_work_for_install().is_some(),
+                "open after a failed download"
+            );
+
+            let result = block_on(fetch_and_install(
+                &backend,
+                &package,
+                KEY.to_string(),
+                async { Ok(b"package".to_vec()) },
+                |_| Err(Failure::Updater("install")),
+            ));
+            assert!(matches!(result, Err(Failure::Updater("install"))));
+            assert!(
+                backend.hold_work_for_install().is_some(),
+                "open after a failed install"
+            );
+            assert!(
+                package.lock().unwrap().is_none(),
+                "a package that failed to install is downloaded again"
+            );
+        }
+
+        #[test]
+        fn a_cancelled_install_opens_the_gate() {
+            use std::future::Future;
+            use std::task::{Context, Waker};
+
+            let (_dir, backend) = backend();
+            let package = Mutex::new(None);
+            // The command's future is dropped mid-download (e.g. the app quits).
+            let mut install = Box::pin(fetch_and_install::<&'static str>(
+                &backend,
+                &package,
+                KEY.to_string(),
+                std::future::pending(),
+                |_| panic!("nothing to install"),
+            ));
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(
+                install.as_mut().poll(&mut cx).is_pending(),
+                "still downloading"
+            );
+            assert!(
+                backend.hold_work_for_install().is_none(),
+                "held while downloading"
+            );
+            drop(install);
+            assert!(backend.hold_work_for_install().is_some());
+        }
     }
 }

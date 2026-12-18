@@ -39,6 +39,7 @@
 //! - `pdf_inflate` — refuses PDFs whose streams would inflate past `Limits`;
 //! - `ooxml` — zip + XML plumbing shared by `.pptx` and `.docx` (zip-bomb limits live here);
 //! - `chunk` — `chunk_segments`;
+//! - `failure` — `failure_kind`, the kind of a `Failed` message;
 //! - `util` — text decoding, whitespace normalisation, panic isolation.
 //!
 //! "MB" means 1024 × 1024 bytes. Text is never split inside a UTF-8 character.
@@ -51,20 +52,24 @@ use thiserror::Error;
 
 mod chunk;
 mod docx;
+mod failure;
 mod format;
 mod html;
+pub mod links;
 mod notebook;
 mod ooxml;
 mod pdf;
 mod pdf_check;
 mod pdf_inflate;
 mod pptx;
+pub mod scrub;
 #[cfg(test)]
 mod test_support;
 mod text;
 mod util;
 pub mod worker;
 
+pub use failure::{FailureKind, failure_kind};
 pub use util::panic_is_expected;
 
 use format::{FileFormat, describe_file_type};
@@ -240,7 +245,8 @@ fn finish_segments(segments: Vec<Segment>, max_text_bytes: usize) -> Vec<Segment
     let mut finished = Vec::new();
     let mut total_bytes = 0;
     for segment in segments {
-        let text = normalize_whitespace(&segment.text);
+        // No address in extracted text keeps a parameter that gives access to a file.
+        let text = normalize_whitespace(&scrub::scrub_text(&segment.text));
         if text.is_empty() {
             continue;
         }
@@ -279,8 +285,8 @@ fn truncation_note(max_text_bytes: usize) -> Segment {
 mod tests {
     use super::*;
     use crate::test_support::{
-        document_xml, notes_xml, para, pdf_bytes, pdf_bytes_compressed, presentation_xml, rels_xml,
-        slide_xml, styles_xml, write_file, zip_text,
+        document_xml, kind_of, notes_xml, para, pdf_bytes, pdf_bytes_compressed, presentation_xml,
+        rels_xml, slide_xml, styles_xml, write_file, zip_text,
     };
 
     fn locators(segments: &[Segment]) -> Vec<Option<&str>> {
@@ -328,6 +334,7 @@ mod tests {
                 matches!(result, Err(ExtractError::Failed(_))),
                 "{name}: {result:?}"
             );
+            assert_eq!(kind_of(&result), Some(FailureKind::Malformed), "{name}");
         }
     }
 
@@ -498,6 +505,7 @@ mod tests {
             matches!(&result, Err(ExtractError::Failed(m)) if m.contains("binary")),
             "{result:?}"
         );
+        assert_eq!(kind_of(&result), Some(FailureKind::Malformed));
     }
 
     #[test]
@@ -529,6 +537,7 @@ mod tests {
             ..Limits::DEFAULT
         };
         let result = extract_file_with_limits(&path, None, &limits);
+        assert_eq!(kind_of(&result), Some(FailureKind::TooLarge));
         assert!(matches!(result, Err(ExtractError::Failed(m)) if m.contains("too large")));
     }
 
@@ -548,6 +557,7 @@ mod tests {
             matches!(&result, Err(ExtractError::Failed(m)) if m.contains("would expand")),
             "{result:?}"
         );
+        assert_eq!(kind_of(&result), Some(FailureKind::TooLarge));
         // Within the default limits the same file is read normally.
         let segments = extract_file_with_limits(&path, None, &Limits::DEFAULT).unwrap();
         assert!(segments[0].text.contains("Alpha Alpha"));
@@ -565,6 +575,7 @@ mod tests {
         };
         let result = extract_file_with_limits(&path, None, &limits);
         assert!(matches!(result, Err(ExtractError::Failed(_))), "{result:?}");
+        assert_eq!(kind_of(&result), Some(FailureKind::TooLarge));
     }
 
     #[test]

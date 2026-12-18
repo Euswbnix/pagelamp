@@ -2,7 +2,7 @@
 
 How PageLamp releases are built, published and rolled back, from v0.3 on (the updater). The
 workflows, in `.github/workflows/`, are `release.yml` (build, sign, draft release),
-`channels.yml` (update channels on GitHub Pages) and the `release-config` job in `ci.yml`. The
+`channels.yml` (update channels on the `gh-pages` branch) and the `release-config` job in `ci.yml`. The
 design is in `docs/design/v0.3-plan.md` (M0.1, M0.3, M0.4, M0.6, M0.7).
 
 ## What runs where
@@ -15,10 +15,15 @@ design is in `docs/design/v0.3-plan.md` (M0.1, M0.3, M0.4, M0.6, M0.7).
 | `channels.yml` by hand | `promote` (point a channel at a published release: the rollback), `test-publish` / `test-delete` (the test channel) |
 | `gh-pages` branch | only what Pages serves: `.nojekyll`, `updates/*.json`, `updates/test/`. Each change replaces it with one commit |
 
-The update channels (D5): `https://euswbnix.github.io/pagelamp/updates/stable.json` (the app
-falls back to `releases/latest/download/latest.json`), `…/updates/beta.json` (default for
-pre-release installs, D3) and `…/updates/test.json` (only builds made with the rehearsal
-overlay read it).
+The update channels (D5): `updates/stable.json`, `updates/beta.json` (default for pre-release
+installs, D3) and `updates/test.json` (only builds made with the rehearsal overlay read it) on
+the `gh-pages` branch. The app asks
+`https://raw.githubusercontent.com/Euswbnix/pagelamp/gh-pages/updates/<channel>.json` (the
+branch itself; answers are cached for 5 minutes); stable then falls back to
+`releases/latest/download/latest.json`. The updater tries the next endpoint after a network
+error or an error status but stops at an answer that isn't JSON. A released app asks no other
+address for updates: both are on GitHub's own hosts. GitHub Pages serves the same branch, and
+only the test channel still uses it (a rehearsal build downloads its test update from there).
 
 **The updater is on** in a build when `apps/desktop/src-tauri/tauri.conf.json` has
 `bundle.createUpdaterArtifacts: true` and a real `plugins.updater.pubkey`. Until then a release
@@ -53,8 +58,10 @@ move.
    channels** → Run workflow → "Use workflow from": `main`, action `test-delete` (it creates
    `gh-pages` with `.nojekyll` when it is missing; any later channel change works too). Then
    Settings → Pages → Build and deployment → Source: **Deploy from a branch** → Branch:
-   **`gh-pages`**, folder **`/ (root)`** → Save. After the first channel update,
-   `https://euswbnix.github.io/pagelamp/updates/beta.json` answers.
+   **`gh-pages`**, folder **`/ (root)`** → Save. Pages is needed for the test channel only. After
+   the first channel update,
+   `https://raw.githubusercontent.com/Euswbnix/pagelamp/gh-pages/updates/beta.json` answers:
+   that is the address the app asks.
 3. The rest of A10 (plan §5.1): turn on immutable releases, and add a ruleset on `main` that
    blocks force pushes and deletion. The `release` environment (deployment rules: branch `main`
    and tags `v*`; required reviewer: you) is already in place.
@@ -75,6 +82,13 @@ move.
   fails after you approved the deployments. After editing the version run
   `cargo update --workspace --offline` (or any `cargo metadata --offline >/dev/null`), then
   `git add Cargo.toml Cargo.lock`. Release config fails when they disagree.
+- **What's new matches what ships.** Every feature this release turns on for students has its
+  `WhatsNewTopic` row in `crates/pagelamp-app/src/updates.rs` (`WHATS_NEW`, introduced in this
+  version) and its desktop copy, and no row names a feature that is still behind a switch
+  (`REMOVAL_UI`, `CALENDAR_UI`, `AI_SETUP_ENABLED`, `REMINDERS_UI`…) in this build. A row lands in
+  the same branch as its feature. A row that first ships in a later release than its
+  `introduced_in` version is never shown to people upgrading from that version, so fix the
+  version before tagging.
 - A rehearsal of that commit passed (next section).
 
 ## Rehearsal from main
@@ -112,7 +126,7 @@ back (a red `deny` still marks the run failed). Nothing is created or changed in
    | `.deb`, `.rpm` | Linux packages (download link in the app, D7) |
    | `pagelamp-<tag>-<target>.tar.gz` / `.zip` + `.sha256` | the CLI alone (4 targets) |
    | `latest.json` | the update manifest |
-   | `SHA256SUMS` | every file above (and attested) |
+   | `SHA256SUMS` | every installer, archive and updater file above, not the `.sha256` files or itself (the files it lists are attested) |
 
    With the updater off the same list without the `.app.tar.gz`, the `.sig` files and
    `latest.json`. Nothing else can be there: `checksums` refuses to write `SHA256SUMS` (and
@@ -121,9 +135,10 @@ back (a red `deny` still marks the run failed). Nothing is created or changed in
    attestation), then publish the draft. Never publish earlier: `channels.yml` refuses a release
    without `SHA256SUMS`, and once immutable releases are on, nothing can be added after
    publishing. `channels.yml` runs: check that
-   `https://euswbnix.github.io/pagelamp/updates/beta.json` (and for a full release `stable.json`)
-   now shows the new version. A channel that already serves a newer version stays where it is
-   (e.g. `beta` on `0.4.0-alpha.2` when you publish the patch `0.3.1`); the run says so.
+   `https://raw.githubusercontent.com/Euswbnix/pagelamp/gh-pages/updates/beta.json` (and for a
+   full release `stable.json`) shows the new version, at most 5 minutes later. A channel that
+   already serves a newer version stays where it is (e.g. `beta` on `0.4.0-alpha.2` when you
+   publish the patch `0.3.1`); the run says so.
 
 A failed job: "Re-run failed jobs" on the same run. A new run for an existing tag only with the
 tag as ref: `gh workflow run release.yml --ref v0.3.0-alpha.1`.
@@ -152,7 +167,8 @@ second round goes on with `.0.3` and `.0.4`).
    7 days of the rehearsal (the artifact expires).
 5. **Update:** on each machine, with Claude Desktop running, open N → Settings → Updates → Check
    now → Install and restart. Check the new version, the post-update banner, and that Claude
-   Desktop works again after you quit and reopen it (owner test A11).
+   Desktop works again after you quit and reopen it (owner test A11). The link under the release
+   notes leads to a page that doesn't exist: no release has a test version.
 6. **Clean up:** Update channels → action **`test-delete`**. The files leave `gh-pages` and its
    history. The test machines keep the rehearsal build, whose updater reads only `test.json`
    (now gone: each check reports an error) and never moves to a real channel. Uninstall it and
@@ -160,7 +176,7 @@ second round goes on with `.0.3` and `.0.4`).
 7. **Before the tag**, set the version to the real one (`0.3.0-alpha.1`), with `Cargo.lock`, as
    in "Before a tag".
 
-Linux isn't on the test channel: the AppImage (~95 MB) is too big for Pages. Its signature is
+Linux isn't on the test channel: the AppImage (~95 MB) is too big to keep in a branch. Its signature is
 still checked in every rehearsal.
 
 ## Bad release
@@ -171,8 +187,8 @@ still checked in every rehearsal.
    full release is on both channels). This stops further updates to the bad version; it can't roll
    anyone back (the updater only moves to a newer version). For a bad full release also run
    `gh release edit <last good tag> --latest`, because the stable channel falls back to
-   `releases/latest/download/latest.json` when Pages doesn't answer. Leave the bad release and its
-   files in place and add a warning to its notes.
+   `releases/latest/download/latest.json` when the channel's own address doesn't answer. Leave
+   the bad release and its files in place and add a warning to its notes.
 2. **Ship the fix from a new tag** (N+1, e.g. `v0.3.1` or the next `-beta.N`). Never move or reuse
    a tag: immutable releases forbid replacing files in place. Publishing it moves the channels
    forward again.

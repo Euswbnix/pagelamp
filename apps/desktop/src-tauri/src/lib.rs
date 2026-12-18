@@ -11,6 +11,7 @@
 //! data and logs folders are opened by commands that take no path from the UI.
 //! ─────────────────────────────────────────────────────────────────────────────────────────────
 
+mod auto_sync_log;
 pub mod backend;
 mod commands;
 pub mod updates;
@@ -21,6 +22,8 @@ pub use backend::Backend;
 /// Every command the UI can call (see `src/api/tauri.ts`). Kept apart from `run` so the IPC
 /// contract test (`tests/ipc_contract.rs`) builds the app with exactly the same handlers.
 pub fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
+    // What `first_page_load` answers from: with the handlers, so the contract test has it too.
+    let builder = builder.manage(window::PageLoads::default());
     builder.invoke_handler(tauri::generate_handler![
         commands::status,
         commands::list_sources,
@@ -47,6 +50,31 @@ pub fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Bu
         commands::keep_course_current,
         commands::clear_keep_course_current,
         commands::confirm_course_dates,
+        commands::set_course_dates,
+        commands::session_courses,
+        commands::apply_course_dates_to,
+        commands::restore_course_dates,
+        commands::lifecycle_summary,
+        commands::snooze_lifecycle_banner,
+        commands::snooze_removal_suggestions,
+        commands::clear_removal_snooze,
+        commands::removal_preview,
+        commands::remove_courses,
+        commands::removed_courses,
+        commands::restore_course,
+        commands::purge_removed_courses,
+        commands::forget_removed_course,
+        commands::course_calendar,
+        commands::set_calendar_sources,
+        commands::download_material_files,
+        commands::scan_course_calendar,
+        commands::accept_calendar_proposal,
+        commands::accept_passing_proposals,
+        commands::dismiss_calendar_proposal,
+        commands::syllabus_reading_offers,
+        commands::read_course_calendar,
+        commands::read_course_calendars,
+        commands::cancel_generation,
         commands::mcp_client_configs,
         commands::diagnostic_report,
         commands::doctor,
@@ -55,8 +83,12 @@ pub fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Bu
         commands::reveal_data_dir,
         commands::reveal_logs_dir,
         commands::log_ui_error,
+        auto_sync_log::log_auto_sync_start,
+        commands::first_page_load,
         commands::update_prefs,
         commands::set_update_prefs,
+        commands::sync_prefs,
+        commands::set_sync_prefs,
         commands::effective_update_channel,
         commands::startup_tasks,
         commands::acknowledge_whats_new,

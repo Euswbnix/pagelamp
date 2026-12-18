@@ -6,7 +6,9 @@
 //!
 //! HARD RULES
 //! - Never calls Canvas or any network API (Canvas API Policy §3(i)); serves the local DB only.
-//! - Read-only except `save_study_plan`.
+//! - The tools only read, except `save_study_plan`. Starting the server can write twice,
+//!   each once per database: it migrates an older database, and it removes access parameters
+//!   from text an earlier version stored (`clean_stored_text`).
 //! - No tool returns assignment instructions/solutions; deadlines are title + date + link.
 //! - All course text is returned inside
 //!   `<course_material id="…" title="…" locator="…">…</course_material>` wrappers, and the
@@ -19,19 +21,29 @@
 //!   data freshness (source last_synced_at).
 //! - `course_overview(course)` → timeline (week, confidence, evidence), current modules,
 //!   materials published in the last 14 days, deadlines in the next 21 days, announcements
-//!   of the last 14 days (titles + ids), ai_policy + note.
+//!   of the last 14 days (titles + ids), ai_policy + note; for a Canvas course also its Home
+//!   page and syllabus as materials and what PageLamp did not read in its last sync, with
+//!   reasons (`pagelamp_core::coverage`; structure only, so also given when the text is
+//!   withheld). The description explains each reason code.
 //! - `week_materials(course, week?)` → materials of that week (default current week):
 //!   id, title, kind, locator count, text_status, url.
+//! - `list_materials(course, kind?, offset?)` → every material of the course, 50 at a time:
+//!   id, title, kind, week, date, text state, and for one without text why a download won't
+//!   help (`download_blocked`) or why it wasn't read (`not_read`). Never assignments.
 //! - `read_material(material_id, from_chunk?, max_chars?)` → wrapped text with locators,
-//!   `next_chunk` for pagination.
+//!   `next_chunk` for pagination; for a material without text, why there is none.
 //! - `search_materials(query, course?, limit?)` → hits with snippet, material title,
 //!   locator, url (for citations).
 //! - `list_deadlines(course?, days_ahead? = 21, days_back? = 0)` → events for planning.
-//! - `get_announcements(course, days? = 14)` → wrapped announcement text.
+//! - `get_announcements(course, days? = 14, offset?)` → wrapped announcement text, after a
+//!   line that says which ones are shown of how many.
 //! - `get_study_plan()` / `save_study_plan(plan)` — plan per `model::StudyPlan`.
-//! - `sync_status()` → sources with last_synced_at / last_error; warns if > 24h stale and
-//!   tells the model the student can press Sync in the app or run `pagelamp sync` (the
-//!   server itself cannot sync).
+//! - `sync_status()` → sources with last_synced_at / last_error and a state (fresh, old,
+//!   never synced, failed, needs the student), whether PageLamp refreshes by itself while its
+//!   app is open (`auto_sync`) and when it last did. The hint says what to tell the student.
+//!   The server never syncs, and no tool starts, requests or schedules a sync: the texts tell
+//!   an AI app that can run commands not to sync or open the app for the student. Nothing an
+//!   MCP client can write is read by the automatic sync's rule.
 //!
 //! AI ACCESS (docs/ARCHITECTURE.md §3 rule 8): material TEXT (read_material, snippets,
 //! announcement bodies, anything a prompt would inline) is only returned for courses whose
@@ -66,12 +78,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use chrono::{Local, NaiveDate, TimeDelta};
+use pagelamp_core::auto_sync::{self, AutoSync};
 use pagelamp_core::brand;
+use pagelamp_core::coverage::{
+    CourseHomeKind, CoverageArea, CoverageReason, CoverageView, MaterialRef,
+};
 use pagelamp_core::diagnostics::redact;
 use pagelamp_core::model::{
     AiLabel, AiMaterialsState, AiPolicy, BreakKind, CalendarOrigin, CalendarStatus, Confidence,
-    CoursePhase, CourseTimeline, EventKind, LifecycleState, MaterialKind, SourceErrorKind,
-    SourceKind, StoreCounts, StudyPlan, TermAnchorSource, TextStatus, Timestamp,
+    Course, CoursePhase, CourseTimeline, DownloadBlock, EventKind, LifecycleState, MaterialKind,
+    SourceErrorKind, SourceKind, StoreCounts, StudyPlan, TermAnchorSource, TextStatus, Timestamp,
 };
 use pagelamp_core::store::Store;
 use pagelamp_core::views::{self, AsOf, Deadline, MaterialView};
@@ -92,14 +108,15 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::format::{
-    OUTPUT_CAP, cap_list, error_result, json_result, text_result, wrap, wrap_plan,
+    OUTPUT_CAP, cap_list, error_result, json_result, plan_result, text_result, wrap,
 };
 
 /// Run the MCP server over stdio until the client disconnects (or the process is told to
 /// stop). `db_path` is normally `pagelamp_core::paths::db_path()`. The server starts even
 /// when the database does not exist yet (tools then tell the student to sync); it never
-/// creates one, but migrates an older existing database once (`upgrade_database`). It never
-/// touches the network and never writes to stdout except protocol messages.
+/// creates one, but migrates an older existing database once (`upgrade_database`) and cleans
+/// the text an earlier version stored once (`clean_stored_text`). It never touches the
+/// network and never writes to stdout except protocol messages.
 ///
 /// Log file (`logs/mcp-*.log`): start, the client's name/version and protocol version, and
 /// exit (reason, tool calls, uptime) at info; one line per tool call (name, time, ok/error,
@@ -117,6 +134,7 @@ pub async fn serve_stdio(db_path: PathBuf) -> anyhow::Result<()> {
     // Registered first, so a stop request during startup is not lost.
     let mut stop = StopSignals::install();
     upgrade_database(&db_path).await;
+    clean_stored_text(&db_path).await;
     let server = PageLampServer::new(db_path);
     let tool_calls = Arc::clone(&server.tool_calls);
     let exit = |reason: &str| {
@@ -252,6 +270,69 @@ async fn upgrade_database(db_path: &std::path::Path) {
     }
 }
 
+/// Text an earlier version stored may hold link addresses with a parameter that gives access to
+/// a file (`pagelamp_core::scrub`). The app and the CLI clean it when they open the data; so
+/// does this server when it starts, in case it is the first to run after an update. The record
+/// is read with a read-only connection, and only when the clean-up is still to do is the
+/// database opened for writing (one transaction). A failure is logged and the server starts:
+/// what it gives out is cleaned on its way out either way (`format::text_result`, and
+/// `safe_snippets` for search results).
+async fn clean_stored_text(db_path: &std::path::Path) {
+    let db = db_path.to_path_buf();
+    let cleaned = tokio::task::spawn_blocking(move || -> pagelamp_core::Result<bool> {
+        if !db.is_file() {
+            return Ok(false);
+        }
+        if Store::open_read_only(&db)?.scrubbed_text_version()? >= pagelamp_core::scrub::VERSION {
+            return Ok(false);
+        }
+        Store::open(&db)?.scrub_stored_text_once()
+    })
+    .await;
+    match cleaned {
+        Ok(Ok(true)) => tracing::info!(target: LOG_TARGET, "cleaned the stored text"),
+        // Nothing to do, or no data yet.
+        Ok(Ok(false) | Err(pagelamp_core::Error::NotInitialised(_))) => {}
+        Ok(Err(err)) => tracing::warn!(
+            target: LOG_TARGET,
+            "could not clean the stored text; results are cleaned as they are given out: {err}"
+        ),
+        Err(_) => tracing::warn!(target: LOG_TARGET, "could not clean the stored text"),
+    }
+}
+
+/// A search snippet is cut out of a chunk by the search index, at a word: it can start in the
+/// middle of an address, after the part that says what follows is a parameter, and then
+/// nothing in the snippet shows that a value in it gives access to a file. So when the chunk
+/// a snippet comes from still holds an access parameter (the clean-up at start couldn't run),
+/// the snippet isn't used: the start of the cleaned text is given in its place.
+///
+/// Call it in the read transaction of the search itself: with a snapshot of its own, another
+/// process's clean-up between the two reads would make the chunk look clean while the snippet
+/// is still from the old text. A hit whose chunk can't be read gets no snippet.
+fn safe_snippets(
+    store: &Store,
+    hits: &mut [pagelamp_core::model::SearchHit],
+) -> pagelamp_core::Result<()> {
+    for hit in hits {
+        let Some(text) = store.chunk_text(&hit.material_id, hit.chunk_ord)? else {
+            hit.snippet.clear();
+            continue;
+        };
+        if let std::borrow::Cow::Owned(clean) = pagelamp_core::scrub::scrub_text(&text) {
+            let mut start: String = clean.chars().take(SAFE_SNIPPET_CHARS).collect();
+            if start.len() < clean.len() {
+                start.push('…');
+            }
+            hit.snippet = start;
+        }
+    }
+    Ok(())
+}
+
+/// How much of a chunk's cleaned text stands in for a snippet that can't be used.
+const SAFE_SNIPPET_CHARS: usize = 240;
+
 /// A fixed description of a failed handshake: at most the method name of the unexpected
 /// first message, never its parameters.
 fn handshake_failure(err: &rmcp::service::ServerInitializeError) -> String {
@@ -315,6 +396,8 @@ const MAX_SEARCH_LIMIT: u32 = 25;
 const MIN_READ_CHARS: u32 = 500;
 const MAX_DAYS: u32 = 365;
 const MAX_ANNOUNCEMENT_CHARS: usize = 4_000;
+/// The most announcements one call reads (fewer are given when their text is long).
+const MAX_ANNOUNCEMENTS_PER_CALL: usize = 20;
 const MAX_LISTED_MATERIALS: usize = 60;
 const MAX_LISTED_DEADLINES: usize = 60;
 const MAX_PLAN_DAYS: u32 = 120;
@@ -371,6 +454,18 @@ pub struct AnnouncementArgs {
     pub course: String,
     #[schemars(description = text::PARAM_DAYS)]
     pub days: Option<u32>,
+    #[schemars(description = text::PARAM_OFFSET)]
+    pub offset: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListMaterialsArgs {
+    #[schemars(description = text::PARAM_COURSE)]
+    pub course: String,
+    #[schemars(description = text::PARAM_KIND)]
+    pub kind: Option<MaterialKind>,
+    #[schemars(description = text::PARAM_OFFSET)]
+    pub offset: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -409,39 +504,44 @@ pub struct StudyPlanArgs {
 
 #[tool_router]
 impl PageLampServer {
-    #[tool(description = text::LIST_COURSES, annotations(read_only_hint = true))]
+    #[tool(description = text::LIST_COURSES, annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false))]
     async fn list_courses(&self) -> CallToolResult {
         let result = self
             .read(|store| {
                 let courses = views::list_courses(store, false, AsOf::now_local())?;
                 let status = views::sync_status(store, AsOf::now_local())?;
-                Ok((courses, status.stale, status.sources.is_empty()))
+                Ok((courses, sync_hint(&status), status.sources.is_empty()))
             })
             .await;
         match result {
             // Nothing to sync yet: "press Sync" would not help.
             Ok((_, _, true)) => error_result(text::not_initialised()),
-            Ok((courses, stale, false)) => json_result(&CourseList {
+            Ok((courses, hint, false)) => json_result(&CourseList {
                 courses: courses.iter().map(CourseLine::from).collect(),
-                hint: stale.then(text::stale_hint),
+                hint,
             }),
             Err(error) => error,
         }
     }
 
-    #[tool(description = text::COURSE_OVERVIEW, annotations(read_only_hint = true))]
+    #[tool(description = text::course_overview_description(), annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false))]
     async fn course_overview(&self, Parameters(args): Parameters<CourseArgs>) -> CallToolResult {
         let result = self
             .read(move |store| {
-                views::course_overview(store, &args.course, false, AsOf::now_local())
+                let overview =
+                    views::course_overview(store, &args.course, false, AsOf::now_local())?;
+                let synced = data_as_of(store, &overview.course)?;
+                Ok((overview, synced))
             })
             .await;
         match result {
-            Ok(overview) => {
+            Ok((overview, synced)) => {
                 let (recent_materials, _) =
                     cap_list(overview.recent_materials, MAX_LISTED_MATERIALS);
                 json_result(&Overview {
                     guidance: text::guidance(),
+                    data_as_of: text::data_as_of(synced),
+                    structure_pending: overview.structure_pending.then(text::structure_pending),
                     course: CourseInfo::new(&overview.course, &overview.timeline),
                     ai_materials: overview.ai_materials,
                     note: withheld_note(overview.ai_materials),
@@ -473,31 +573,103 @@ impl PageLampServer {
                         .collect(),
                     source: overview.source_label,
                     last_synced_at: overview.last_synced_at,
+                    coverage: overview.coverage.map(CoverageInfo::from),
                 })
             }
             Err(error) => error,
         }
     }
 
-    #[tool(description = text::WEEK_MATERIALS, annotations(read_only_hint = true))]
-    async fn week_materials(&self, Parameters(args): Parameters<WeekArgs>) -> CallToolResult {
+    #[tool(description = text::list_materials_description(), annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false))]
+    async fn list_materials(
+        &self,
+        Parameters(args): Parameters<ListMaterialsArgs>,
+    ) -> CallToolResult {
+        let offset = args.offset.unwrap_or(0);
+        let of_a_kind = args.kind.is_some();
         let result = self
             .read(move |store| {
-                views::week_materials(store, &args.course, args.week, false, AsOf::now_local())
+                let list = views::list_materials(store, &args.course, args.kind, offset)?;
+                let synced = data_as_of(store, &list.course)?;
+                Ok((list, synced))
             })
             .await;
         match result {
-            Ok(week) => {
+            Ok((list, synced)) => {
+                let first = list.offset as usize + 1;
+                let last = list.offset as usize + list.materials.len();
+                // Files the student can download in the app: not the ones that are locked,
+                // over the limit or gone. Only said when the AI app may read the text at all.
+                let waiting = list
+                    .materials
+                    .iter()
+                    .filter(|m| {
+                        m.kind == MaterialKind::File
+                            && m.text_status == TextStatus::NotDownloaded
+                            && m.download_blocked.is_none()
+                            && !list.not_read.contains_key(&m.id)
+                    })
+                    .count();
+                let may_read = list.ai_materials.is_readable();
+                // A course whose materials haven't been read yet has none to count: its
+                // `structure_pending` text says they are missing, not that there are none.
+                let unread_yet = synced.structure_pending && list.total == 0;
+                json_result(&MaterialPage {
+                    data_as_of: text::data_as_of(synced),
+                    structure_pending: synced.structure_pending.then(text::structure_pending),
+                    course: list.course.code.unwrap_or(list.course.name),
+                    ai_materials: list.ai_materials,
+                    note: withheld_note(list.ai_materials),
+                    shown: (!unread_yet)
+                        .then(|| text::materials_page(first, last, list.total as usize, of_a_kind)),
+                    total: (!unread_yet).then_some(list.total),
+                    not_downloaded: (may_read && waiting > 0)
+                        .then(|| text::some_not_downloaded(waiting)),
+                    materials: list
+                        .materials
+                        .iter()
+                        .map(|view| MaterialInfo {
+                            not_read: list.not_read.get(&view.id).copied(),
+                            ..MaterialInfo::from(view)
+                        })
+                        .collect(),
+                })
+            }
+            Err(error) => error,
+        }
+    }
+
+    #[tool(description = text::WEEK_MATERIALS, annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false))]
+    async fn week_materials(&self, Parameters(args): Parameters<WeekArgs>) -> CallToolResult {
+        let result = self
+            .read(move |store| {
+                let week = views::week_materials(
+                    store,
+                    &args.course,
+                    args.week,
+                    false,
+                    AsOf::now_local(),
+                )?;
+                let synced = data_as_of(store, &week.course)?;
+                Ok((week, synced))
+            })
+            .await;
+        match result {
+            Ok((week, synced)) => {
                 let (materials, omitted) = cap_list(week.materials, MAX_LISTED_MATERIALS);
                 json_result(&Week {
                     guidance: text::guidance(),
+                    data_as_of: text::data_as_of(synced),
+                    structure_pending: synced.structure_pending.then(text::structure_pending),
                     course: CourseInfo::new(&week.course, &week.timeline),
                     ai_materials: week.ai_materials,
                     phase: week.timeline.phase,
                     week: week.week,
                     requested_week: week.requested_week,
                     available_weeks: week.available_weeks,
-                    note: week.note,
+                    // (A waiting course's week isn't empty, it is unread: the note about an
+                    // empty week would contradict `structure_pending`.)
+                    note: week.note.filter(|_| !synced.structure_pending),
                     modules: week
                         .modules
                         .iter()
@@ -515,7 +687,7 @@ impl PageLampServer {
         }
     }
 
-    #[tool(description = text::READ_MATERIAL, annotations(read_only_hint = true))]
+    #[tool(description = text::READ_MATERIAL, annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false))]
     async fn read_material(&self, Parameters(args): Parameters<ReadArgs>) -> CallToolResult {
         let max_chars = args
             .max_chars
@@ -523,14 +695,18 @@ impl PageLampServer {
             .clamp(MIN_READ_CHARS, OUTPUT_CAP as u32) as usize;
         let from = args.from_chunk.unwrap_or(0);
         let result = self
-            .read(move |store| views::read_material(store, &args.material_id, from, max_chars))
+            .read(move |store| {
+                let material = views::read_material(store, &args.material_id, from, max_chars)?;
+                let course = store.resolve_course_with(&material.material.course_id, true)?;
+                Ok((material, data_as_of(store, &course)?))
+            })
             .await;
-        let material = match result {
-            Ok(material) => material,
+        let (material, synced) = match result {
+            Ok(read) => read,
             Err(error) => return error,
         };
         let view = &material.material;
-        let mut out = vec![text::guidance()];
+        let mut out = vec![text::guidance(), text::data_as_of(synced)];
         out.push(format!(
             "Material: \"{}\" ({}), course {}, {} part(s){}",
             format::escape_attr(&view.title),
@@ -548,7 +724,15 @@ impl PageLampServer {
             return text_result(out.join("\n"));
         }
         if material.total_chunks == 0 {
-            out.push(text::NO_TEXT.to_string());
+            // Why there is no text: what the last sync noted about it first (a page it didn't
+            // read, a file that is gone), then a file's own state.
+            out.push(match material.not_read {
+                Some(reason) => text::not_read(reason),
+                None if view.text_status == TextStatus::NotDownloaded => {
+                    text::not_downloaded(view.download_blocked)
+                }
+                None => text::NO_TEXT.to_string(),
+            });
             return text_result(out.join("\n"));
         }
         for chunk in &material.chunks {
@@ -570,7 +754,7 @@ impl PageLampServer {
         text_result(out.join("\n"))
     }
 
-    #[tool(description = text::SEARCH_MATERIALS, annotations(read_only_hint = true))]
+    #[tool(description = text::SEARCH_MATERIALS, annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false))]
     async fn search_materials(&self, Parameters(args): Parameters<SearchArgs>) -> CallToolResult {
         let limit = args
             .limit
@@ -579,10 +763,24 @@ impl PageLampServer {
         let query = args.query.clone();
         let result = self
             .read(move |store| {
-                views::search_for_ai(store, &args.query, args.course.as_deref(), limit)
+                // One snapshot for the hits and the chunks their snippets were cut from.
+                let results = store.in_read_transaction(|store| {
+                    let mut results =
+                        views::search_for_ai(store, &args.query, args.course.as_deref(), limit)?;
+                    safe_snippets(store, &mut results.hits)?;
+                    Ok(results)
+                })?;
+                // A course no full sync has read has nothing to find yet.
+                let unread = match args.course.as_deref() {
+                    Some(course) => auto_sync::light_sync(store)?
+                        .structure_pending
+                        .contains(&store.resolve_course(course)?.id),
+                    None => false,
+                };
+                Ok((results, unread))
             })
             .await;
-        let results = match result {
+        let (results, unread) = match result {
             Ok(results) => results,
             Err(error) => return error,
         };
@@ -613,7 +811,9 @@ impl PageLampServer {
             shown += 1;
             out.push(block);
         }
-        if results.hits.is_empty() {
+        if results.hits.is_empty() && unread {
+            out.push(text::structure_pending());
+        } else if results.hits.is_empty() {
             out.push(text::NO_HITS.to_string());
         } else if shown < results.hits.len() {
             out.push(text::output_capped(results.hits.len() - shown));
@@ -624,7 +824,7 @@ impl PageLampServer {
         text_result(out.join("\n"))
     }
 
-    #[tool(description = text::LIST_DEADLINES, annotations(read_only_hint = true))]
+    #[tool(description = text::LIST_DEADLINES, annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false))]
     async fn list_deadlines(&self, Parameters(args): Parameters<DeadlineArgs>) -> CallToolResult {
         let ahead = args
             .days_ahead
@@ -655,31 +855,41 @@ impl PageLampServer {
         }
     }
 
-    #[tool(description = text::GET_ANNOUNCEMENTS, annotations(read_only_hint = true))]
+    #[tool(description = text::GET_ANNOUNCEMENTS, annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false))]
     async fn get_announcements(
         &self,
         Parameters(args): Parameters<AnnouncementArgs>,
     ) -> CallToolResult {
         let days = args.days.unwrap_or(views::RECENT_DAYS).clamp(1, MAX_DAYS);
+        let offset = args.offset.unwrap_or(0);
         let result = self
             .read(move |store| {
-                views::announcements(
+                views::announcements_page(
                     store,
                     &args.course,
                     days,
+                    offset,
+                    MAX_ANNOUNCEMENTS_PER_CALL,
                     MAX_ANNOUNCEMENT_CHARS,
                     AsOf::now_local(),
                 )
             })
             .await;
-        let items = match result {
-            Ok(items) => items,
+        let page = match result {
+            Ok(page) => page,
             Err(error) => return error,
         };
-        if items.is_empty() {
+        let total = page.total as usize;
+        let start = page.offset as usize + 1;
+        let items = page.items;
+        if total == 0 {
             return text_result(text::NO_ANNOUNCEMENTS);
         }
-        let mut out = Vec::new();
+        if items.is_empty() {
+            return text_result(text::announcements_page(start, start - 1, total, days));
+        }
+        // The first line is put in once it is known how many fit.
+        let mut out = vec![String::new()];
         if let Some(first) = items.first()
             && !first.ai_materials.is_readable()
         {
@@ -697,9 +907,11 @@ impl PageLampServer {
                         .unwrap_or_default()
                 ));
             }
+            out[0] = text::announcements_page(start, start + items.len() - 1, total, days);
             return text_result(out.join("\n"));
         }
         let mut used = 0;
+        let mut given = 0;
         for (shown, item) in items.iter().enumerate() {
             let posted = item.material.published_at.map(|p| p.to_rfc3339());
             let block = wrap(
@@ -713,28 +925,26 @@ impl PageLampServer {
                 &item.text,
             );
             if used + block.len() > OUTPUT_CAP && shown > 0 {
-                out.push(text::output_capped(items.len() - shown));
                 break;
             }
             used += block.len();
+            given += 1;
             out.push(block);
         }
+        out[0] = text::announcements_page(start, start + given - 1, total, days);
         text_result(out.join("\n"))
     }
 
-    #[tool(description = text::GET_STUDY_PLAN, annotations(read_only_hint = true))]
+    #[tool(description = text::GET_STUDY_PLAN, annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false))]
     async fn get_study_plan(&self) -> CallToolResult {
         match self.read(|store| store.latest_study_plan()).await {
-            Ok(Some(plan)) => match serde_json::to_string(&plan) {
-                Ok(json) => text_result(wrap_plan(text::PLAN_PREFACE, &json)),
-                Err(err) => error_result(format!("internal error: {err}")),
-            },
+            Ok(Some(plan)) => plan_result(text::PLAN_PREFACE, &plan),
             Ok(None) => text_result(text::NO_PLAN),
             Err(error) => error,
         }
     }
 
-    #[tool(description = text::SAVE_STUDY_PLAN, annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false))]
+    #[tool(description = text::SAVE_STUDY_PLAN, annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
     async fn save_study_plan(&self, Parameters(args): Parameters<SavePlanArgs>) -> CallToolResult {
         let db = Arc::clone(&self.db_path);
         let saved = tokio::task::spawn_blocking(move || {
@@ -759,7 +969,7 @@ impl PageLampServer {
         }
     }
 
-    #[tool(description = text::sync_status_description(), annotations(read_only_hint = true))]
+    #[tool(description = text::sync_status_description(), annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false))]
     async fn sync_status(&self) -> CallToolResult {
         match self
             .read(|store| views::sync_status(store, AsOf::now_local()))
@@ -767,6 +977,7 @@ impl PageLampServer {
         {
             Ok(status) if status.sources.is_empty() => error_result(text::not_initialised()),
             Ok(status) => json_result(&SyncInfo {
+                hint: sync_hint(&status),
                 sources: status
                     .sources
                     .iter()
@@ -780,12 +991,15 @@ impl PageLampServer {
                         last_error: s.source.last_error.as_deref().map(redact),
                         last_error_kind: s.source.last_error_kind,
                         stale: s.stale,
+                        state: freshness(s),
+                        deadlines_synced_at: later(s.deadlines_synced_at, s.source.last_synced_at),
                     })
                     .collect(),
                 counts: status.counts,
                 last_synced_at: status.last_synced_at,
                 stale: status.stale,
-                hint: status.stale.then(text::stale_hint),
+                auto_sync: status.auto_sync,
+                last_automatic_sync_at: status.last_automatic_sync_at,
             }),
             Err(error) => error,
         }
@@ -982,6 +1196,57 @@ impl PageLampServer {
 #[cfg(test)]
 mod tests {
     use super::clip;
+    use pagelamp_core::store::Store;
+
+    /// The server cleans the text an earlier version stored when it starts: once, and never
+    /// creating a database.
+    #[tokio::test]
+    async fn the_stored_text_is_cleaned_when_the_server_starts() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = temp.path().join("pagelamp.db");
+        super::clean_stored_text(&db).await;
+        assert!(!db.exists(), "no database is created");
+
+        let syllabus = |db: &std::path::Path| -> String {
+            Store::open_read_only(db)
+                .unwrap()
+                .conn()
+                .query_row("SELECT syllabus_text FROM courses", [], |row| row.get(0))
+                .unwrap()
+        };
+        Store::open(&db)
+            .unwrap()
+            .conn()
+            .execute_batch(
+                "INSERT INTO sources (id, kind, label) VALUES ('canvas:demo', 'canvas', 'Demo');
+                 INSERT INTO courses (id, source_id, external_id, code, name, syllabus_text, updated_at)
+                 VALUES ('canvas:demo/course/1', 'canvas:demo', '1', 'DEMO101', 'Intro',
+                         'Outline: https://lms.example.edu/files/9/download?verifier=Ab12Cd34Zz',
+                         '2026-09-20T00:00:00Z');",
+            )
+            .unwrap();
+        super::clean_stored_text(&db).await;
+        assert_eq!(
+            syllabus(&db),
+            "Outline: https://lms.example.edu/files/9/download"
+        );
+        let store = Store::open(&db).unwrap();
+        assert_eq!(
+            store.scrubbed_text_version().unwrap(),
+            pagelamp_core::scrub::VERSION
+        );
+        // Recorded: a later start reads the record and writes nothing.
+        store
+            .conn()
+            .execute(
+                "UPDATE courses SET syllabus_text = 'https://lms.example.edu/files/9/download?verifier=Later'",
+                [],
+            )
+            .unwrap();
+        drop(store);
+        super::clean_stored_text(&db).await;
+        assert!(syllabus(&db).contains("verifier=Later"));
+    }
 
     #[test]
     fn client_text_is_redacted_flattened_and_clipped() {
@@ -1071,6 +1336,8 @@ struct CourseLine {
     id: String,
     code: Option<String>,
     name: String,
+    /// Null for a course whose lifecycle is ended, inactive or upcoming (an upcoming course
+    /// keeps the week the student's own term dates give).
     current_week: Option<u32>,
     week_confidence: Confidence,
     phase: CoursePhase,
@@ -1085,7 +1352,19 @@ struct CourseLine {
     readable_materials: u32,
     next_deadline: Option<DeadlineInfo>,
     source: String,
+    /// The last full sync of the course's source (modules, materials and their text).
     last_synced_at: Option<Timestamp>,
+    /// When its deadlines and announcements were last read, when that is later.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    deadlines_synced_at: Option<Timestamp>,
+    /// Present for a course whose modules and materials haven't been read yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    structure_pending: Option<String>,
+}
+
+/// `deadlines` when it says more than `materials` (it is later).
+fn later(deadlines: Option<Timestamp>, materials: Option<Timestamp>) -> Option<Timestamp> {
+    deadlines.filter(|at| materials.is_none_or(|full| *at > full))
 }
 
 impl From<&views::CourseSummary> for CourseLine {
@@ -1107,6 +1386,8 @@ impl From<&views::CourseSummary> for CourseLine {
             next_deadline: summary.next_deadline.as_ref().map(DeadlineInfo::from),
             source: summary.source_label.clone(),
             last_synced_at: summary.last_synced_at,
+            deadlines_synced_at: later(summary.deadlines_synced_at, summary.last_synced_at),
+            structure_pending: summary.structure_pending.then(text::structure_pending),
         }
     }
 }
@@ -1258,6 +1539,12 @@ struct MaterialInfo {
     /// Parts of text available to read_material (0 = no text).
     parts: u32,
     text: TextStatus,
+    /// Why a file that isn't downloaded can't be downloaded on request (too_large, locked).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    download_blocked: Option<DownloadBlock>,
+    /// Why there is no text, when the last sync noted it (`list_materials` gives it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    not_read: Option<CoverageReason>,
 }
 
 impl From<&MaterialView> for MaterialInfo {
@@ -1272,6 +1559,8 @@ impl From<&MaterialView> for MaterialInfo {
             url: public_url(view.url.as_deref()).map(str::to_string),
             parts: view.chunk_count,
             text: view.text_status,
+            download_blocked: view.download_blocked,
+            not_read: None,
         }
     }
 }
@@ -1320,6 +1609,10 @@ struct AnnouncementInfo {
 #[derive(Serialize)]
 struct Overview {
     guidance: String,
+    data_as_of: String,
+    /// Present for a course whose modules and materials haven't been read yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    structure_pending: Option<String>,
     course: CourseInfo,
     ai_materials: AiMaterialsState,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1332,11 +1625,103 @@ struct Overview {
     recent_announcements: Vec<AnnouncementInfo>,
     source: String,
     last_synced_at: Option<Timestamp>,
+    /// For a Canvas course a full sync has read: its Home page, its syllabus and what PageLamp
+    /// did not read. Structure only (given when the text is withheld too).
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    coverage: Option<CoverageInfo>,
+}
+
+/// What `course_overview` says about what PageLamp read of a course (`CoverageView`).
+#[derive(Serialize)]
+struct CoverageInfo {
+    /// What the course's Home shows in Canvas.
+    home_shows: CourseHomeKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    home: Option<MaterialRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    syllabus: Option<MaterialRef>,
+    /// Announcements PageLamp has of the course (get_announcements reads them).
+    announcements_synced: u32,
+    not_readable: Vec<NotReadableInfo>,
+    /// How many more there are than `not_readable` lists.
+    #[serde(skip_serializing_if = "is_zero")]
+    not_readable_more: u32,
+}
+
+#[derive(Serialize)]
+struct NotReadableInfo {
+    area: CoverageArea,
+    reason: CoverageReason,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
+    /// How many items the entry stands for, when more than one.
+    #[serde(skip_serializing_if = "is_one")]
+    count: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+fn is_one(n: &u32) -> bool {
+    *n == 1
+}
+
+impl From<CoverageView> for CoverageInfo {
+    fn from(view: CoverageView) -> Self {
+        CoverageInfo {
+            home_shows: view.home_kind,
+            home: view.home,
+            syllabus: view.syllabus,
+            announcements_synced: view.announcements_synced,
+            not_readable: view
+                .not_readable
+                .into_iter()
+                .map(|entry| NotReadableInfo {
+                    area: entry.area,
+                    reason: entry.reason,
+                    title: entry.title,
+                    url: public_url(entry.url.as_deref()).map(str::to_string),
+                    count: entry.count,
+                })
+                .collect(),
+            not_readable_more: view.not_readable_more,
+        }
+    }
+}
+
+/// `list_materials`: one page of a course's materials.
+#[derive(Serialize)]
+struct MaterialPage {
+    data_as_of: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    structure_pending: Option<String>,
+    course: String,
+    ai_materials: AiMaterialsState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
+    /// Which materials these are, and how to get the next ones. (Absent, like `total`, for a
+    /// course whose materials haven't been read yet.)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shown: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total: Option<u32>,
+    /// Present when the student could download some files here in the app.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    not_downloaded: Option<String>,
+    materials: Vec<MaterialInfo>,
 }
 
 #[derive(Serialize)]
 struct Week {
     guidance: String,
+    data_as_of: String,
+    /// Present for a course whose modules and materials haven't been read yet: an empty week
+    /// then means "not read", not "nothing there".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    structure_pending: Option<String>,
     course: CourseInfo,
     ai_materials: AiMaterialsState,
     phase: CoursePhase,
@@ -1372,8 +1757,63 @@ struct SyncInfo {
     counts: StoreCounts,
     last_synced_at: Option<Timestamp>,
     stale: bool,
+    /// How often PageLamp syncs by itself while its app is open ("off": only when the student
+    /// starts a sync). Read-only here: nothing an MCP client does changes it or starts a sync.
+    auto_sync: AutoSync,
+    /// When an automatic sync last ended with every source it could sync synced.
+    last_automatic_sync_at: Option<Timestamp>,
     #[serde(skip_serializing_if = "Option::is_none")]
     hint: Option<String>,
+}
+
+/// How fresh one source's data is: what only the student can fix first.
+fn freshness(status: &views::SourceStatus) -> text::Freshness {
+    let source = &status.source;
+    if auto_sync::needs_the_student(source) {
+        text::Freshness::NeedsStudent
+    } else if source.last_synced_at.is_none() {
+        text::Freshness::NeverSynced
+    } else if source.last_error.is_some() {
+        text::Freshness::Failed
+    } else if status.stale && !status.deadlines_stale {
+        text::Freshness::MaterialsOld
+    } else if status.stale {
+        text::Freshness::Old
+    } else {
+        text::Freshness::Fresh
+    }
+}
+
+/// What to tell the student when some data isn't fresh (the worst source decides).
+fn sync_hint(status: &views::SyncStatus) -> Option<String> {
+    let worst = status
+        .sources
+        .iter()
+        .map(freshness)
+        .min()
+        .unwrap_or(text::Freshness::Fresh);
+    text::freshness_hint(worst, status.auto_sync != AutoSync::Off)
+}
+
+/// What the "data as of" line of the read tools says about `course`: the two clocks of its
+/// source, and whether the course still waits for its first full sync.
+fn data_as_of(store: &Store, course: &Course) -> pagelamp_core::Result<text::DataAsOf> {
+    let light = auto_sync::light_sync(store)?;
+    let structure_pending = light.structure_pending.contains(&course.id);
+    let Some(source) = store.get_source(&course.source_id)? else {
+        return Ok(text::DataAsOf {
+            structure_pending,
+            ..text::DataAsOf::default()
+        });
+    };
+    // (A time after now tells nothing: the clock was set forward when it was recorded. Each of
+    // the two clocks is checked before the newer is taken.)
+    let now = chrono::Utc::now();
+    Ok(text::DataAsOf {
+        materials: auto_sync::known(source.last_synced_at, now),
+        deadlines: light.deadlines_synced_at_by(&source, now),
+        structure_pending,
+    })
 }
 
 #[derive(Serialize)]
@@ -1385,4 +1825,10 @@ struct SourceInfo {
     last_error: Option<String>,
     last_error_kind: Option<SourceErrorKind>,
     stale: bool,
+    /// fresh / old / never_synced / failed / needs_student (only the student can fix it).
+    state: text::Freshness,
+    /// When deadlines and announcements were last read, when that is later than the last
+    /// full sync (`last_synced_at`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    deadlines_synced_at: Option<Timestamp>,
 }

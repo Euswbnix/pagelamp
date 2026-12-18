@@ -7,6 +7,7 @@
 //! - `ingest`   — sync-time extract → chunk → FTS index (heavy work never runs in MCP calls).
 //! - `dates`    — instants to course calendar dates (course time zone), Monday alignment.
 //! - `calendar` — course calendars the student accepted or typed (types, legacy overrides).
+//! - `coverage` — what a sync read of a Canvas course and what it didn't, with reasons.
 //! - `term`     — which dates count a course's weeks (plausibility, anchors, phases).
 //! - `lifecycle` — upcoming / current / finishing / ended, and removal suggestions.
 //! - `timeline` — pure functions that infer "which week is this course in" with evidence.
@@ -24,8 +25,10 @@
 pub mod ai;
 pub mod ai_gate;
 pub mod ai_rules;
+pub mod auto_sync;
 pub mod brand;
 pub mod calendar;
+pub mod coverage;
 pub mod dates;
 pub mod diagnostics;
 pub mod error;
@@ -34,6 +37,7 @@ pub mod lifecycle;
 pub mod model;
 pub mod paths;
 pub mod planner;
+pub mod removal;
 pub mod secrets;
 pub mod source;
 pub mod store;
@@ -42,4 +46,6 @@ pub mod timeline;
 pub mod views;
 
 pub use error::{Error, Result};
+/// Removes access parameters from link addresses in text (`pagelamp_extract::scrub`).
+pub use pagelamp_extract::scrub;
 pub use store::Store;

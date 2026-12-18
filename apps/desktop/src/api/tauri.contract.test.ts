@@ -9,6 +9,7 @@
 
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, expect, it } from "vitest";
+import type { StudentAction } from "./client";
 import { createTauriApi } from "./tauri";
 
 afterEach(() => clearMocks());
@@ -21,6 +22,17 @@ const OFFLINE_CANVAS_URL = "contract-test-not-a-url";
 const OFFLINE_FEED_URL = "http://calendar.example.edu/feed.ics"; // plain http → invalid
 const OFFLINE_LLM_URL = "http://llm.example.edu/v1"; // plain http to another computer → invalid
 const PROVIDER = { kind: "provider", provider_id: "contract-test-provider" } as const; // not_found
+// Every kind of thing that notes the student (a new one fails to compile until it is here).
+const STUDENT_ACTIONS: Record<StudentAction, true> = {
+  launch: true,
+  press: true,
+  click: true,
+  key: true,
+  press_before_focus: true,
+  whats_new: true,
+  setting: true,
+  try_again: true,
+};
 
 it("sends the commands and arguments the Rust side expects", async () => {
   const calls: { cmd: string; args: unknown }[] = [];
@@ -41,6 +53,8 @@ it("sends the commands and arguments the Rust side expects", async () => {
   await api.updateSourceSecret(SOURCE, "contract-test-secret");
   await api.removeSource(SOURCE);
   await api.syncAll({}, onEvent);
+  await api.syncAll({ automatic: "unattended" }, onEvent);
+  await api.syncAll({ automatic: "attended" }, onEvent);
   await api.syncSource(SOURCE, { download_files: false }, onEvent);
   await api.downloadCourseFiles(COURSE, onEvent);
   await api.cancelSync();
@@ -59,6 +73,64 @@ it("sends the commands and arguments the Rust side expects", async () => {
   await api.setCourseMaterialSharing(COURSE, "not_sure");
   await api.keepCourseCurrent(COURSE, "2026-12-31");
   await api.keepCourseCurrent(COURSE, null);
+  await api.setCourseDates(COURSE, {
+    first_class: "2026-09-08",
+    last_class: "2026-12-04",
+    exams_end: null,
+    breaks: [],
+    second_segment: null,
+  });
+  await api.setCourseDates(COURSE, null);
+  await api.sessionCourses(COURSE);
+  await api.applyCourseDatesTo(COURSE, ["folder:contract-test/course/DEMO102"]);
+  await api.restoreCourseDates([
+    {
+      course_id: "folder:contract-test/course/DEMO102",
+      start: "2026-09-08",
+      end: null,
+      legacy: false,
+    },
+  ]);
+  await api.lifecycleSummary();
+  await api.snoozeLifecycleBanner();
+  await api.snoozeRemovalSuggestions([COURSE], "not_now");
+  await api.clearRemovalSnooze([COURSE]);
+  // Removal: the course and removed ids are made up, so the facade answers not_found (nothing is
+  // removed or moved to the Trash); purging every due removal finds none in the empty data dir.
+  await api.removalPreview([COURSE]);
+  await api.removeCourses([COURSE], {
+    reason: null,
+    keep_downloaded_files: false,
+    purge_now: false,
+    delete_pre_update_backup: false,
+  });
+  await api.removedCourses();
+  await api.restoreCourse("contract-test-removed");
+  await api.purgeRemovedCourses(["contract-test-removed"], false);
+  await api.purgeRemovedCourses(null, false);
+  await api.forgetRemovedCourse("contract-test-removed");
+  // Calendar: made-up material and proposal ids, which the facade refuses before any network.
+  await api.courseCalendar(COURSE);
+  await api.setCalendarSources(COURSE, ["contract-test-material"], []);
+  await api.downloadMaterialFiles(COURSE, ["contract-test-material"], onEvent);
+  await api.scanCourseCalendar(COURSE);
+  await api.acceptCalendarProposal(1, null);
+  await api.acceptPassingProposals([1]);
+  await api.dismissCalendarProposal(1);
+  await api.syllabusReadingOffers();
+  await api.readCourseCalendar(
+    COURSE,
+    "contract-test-generation",
+    { override_budget: false },
+    () => {},
+  );
+  await api.readCourseCalendars(
+    [COURSE],
+    "contract-test-batch",
+    { override_budget: false },
+    () => {},
+  );
+  await api.cancelGeneration("contract-test-generation");
   await api.clearKeepCourseCurrent(COURSE);
   await api.confirmCourseDates(COURSE);
   await api.mcpClientConfigs();
@@ -70,8 +142,16 @@ it("sends the commands and arguments the Rust side expects", async () => {
   await api.revealLogsDir();
   await api.logUiError("contract-test error", "Error: contract-test error\n    at render");
   await api.logUiError("contract-test error without a stack", null);
+  await api.logAutoSyncStart({ trigger: "unattended", noted_by: null, noted_ms_ago: null });
+  // Every kind the page can name, so that Rust knows each of them.
+  for (const noted_by of Object.keys(STUDENT_ACTIONS) as StudentAction[]) {
+    await api.logAutoSyncStart({ trigger: "attended", noted_by, noted_ms_ago: 412 });
+  }
+  await api.firstPageLoad();
   await api.updatePrefs();
   await api.setUpdatePrefs({ auto_check: true, channel: "beta" });
+  await api.syncPrefs();
+  await api.setSyncPrefs({ auto_sync: "daily" });
   await api.effectiveUpdateChannel();
   await api.startupTasks();
   await api.acknowledgeWhatsNew();

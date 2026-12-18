@@ -1,30 +1,30 @@
 import type { TFunction } from "i18next";
-import {
-  ChevronDown,
-  CircleAlert,
-  CircleCheck,
-  CircleMinus,
-  LoaderCircle,
-  TriangleAlert,
-} from "lucide-react";
+import { CircleAlert, CircleCheck, CircleMinus, LoaderCircle, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import type { SyncStage } from "@/api/types";
-import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { useCourses } from "@/api/queries";
+import type { CourseSyncSummary, SyncStage } from "@/api/types";
 import { Progress } from "@/components/ui/progress";
 import { translateWithText } from "@/features/course/timeline/evidence";
+import { listsNotShown } from "@/lib/canvasLists";
 import { paths } from "@/lib/routes";
 import type { SourceProgress } from "@/stores/sync";
+import { TechnicalDetails } from "./TechnicalDetails";
 
 /** One source in the sync panel: status, latest message, progress bar, warnings, failure. */
 export function SyncProgressRow({
   progress,
   showFixLink,
+  courseLines = true,
+  linkCourses = false,
 }: {
   progress: SourceProgress;
   /** Link to Sources & sync when access expired (the Sources screen has its own button). */
   showFixLink: boolean;
+  /** One line per course with something to say. Off where there is no room (the capsule). */
+  courseLines?: boolean;
+  /** "N not read" leads to the course's page. */
+  linkCourses?: boolean;
 }) {
   const { t, i18n } = useTranslation("sources");
   const { t: tc } = useTranslation();
@@ -59,6 +59,7 @@ export function SyncProgressRow({
     status = t("progress.stopped");
   }
   const inProgress = !result && !stopped;
+  const uniqueWarnings = [...new Set(warnings)];
 
   return (
     <li className="flex gap-3 py-3">
@@ -84,11 +85,6 @@ export function SyncProgressRow({
           />
         ) : null}
 
-        {result && !result.ok && result.error ? (
-          <p lang="en" className="text-xs text-destructive">
-            {result.error}
-          </p>
-        ) : null}
         {result?.errorKind === "auth_expired_or_revoked" ? (
           <p className="text-xs">
             {t("progress.expiredHint")}{" "}
@@ -100,37 +96,126 @@ export function SyncProgressRow({
           </p>
         ) : null}
 
-        {warnings.length > 0 ? <Warnings warnings={warnings} /> : null}
+        {courseLines && progress.courses ? (
+          <CourseLines
+            label={label}
+            sourceId={progress.sourceId}
+            courses={progress.courses}
+            link={linkCourses}
+          />
+        ) : null}
+
+        {uniqueWarnings.length > 0 ? (
+          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <TriangleAlert className="size-3.5 shrink-0 text-warning" aria-hidden />
+            {t("progress.warningCount", { count: uniqueWarnings.length })}
+          </p>
+        ) : null}
+        {/* The error and the warnings as the backend wrote them, for a bug report. */}
+        <TechnicalDetails
+          lines={[
+            ...(result && !result.ok && result.error ? [result.error] : []),
+            ...uniqueWarnings,
+          ]}
+          subject={label}
+        />
       </div>
     </li>
   );
 }
 
-/** Collapsed "Warnings (2)" list — skipped files and similar, not failures. */
-function Warnings({ warnings }: { warnings: string[] }) {
+/**
+ * What a full Canvas sync says about each course: which of its lists the course doesn't show,
+ * what was found through links, and how much of it wasn't read that went wrong or is for the
+ * student to act on (the course's page says what and why). A course with nothing to say has
+ * no line, and nothing is concluded from that (a light sync reports no course's lists at all).
+ */
+function CourseLines({
+  label,
+  sourceId,
+  courses,
+  link,
+}: {
+  label: string;
+  sourceId: string;
+  courses: CourseSyncSummary[];
+  link: boolean;
+}) {
   const { t } = useTranslation("sources");
-  const unique = [...new Set(warnings)];
+  const { t: tc } = useTranslation();
+  // The summary names a course by its code or name, not by its id: a link needs the one course
+  // of this source that carries it.
+  const known = useCourses().data;
+  const courseId = (name: string): string | null => {
+    const matches = (known ?? []).filter(
+      (c) => c.course.source_id === sourceId && (c.course.code ?? c.course.name) === name,
+    );
+    return matches.length === 1 ? (matches[0]?.course.id ?? null) : null;
+  };
+  const lines = courses
+    .map((course) => ({
+      course: course.course,
+      parts: courseParts(t, tc, course),
+      notRead: course.not_read ?? 0,
+    }))
+    .filter((line) => line.parts.length > 0 || line.notRead > 0);
+  if (lines.length === 0) return null;
   return (
-    <Collapsible>
-      <CollapsibleTrigger asChild>
-        <Button variant="ghost" size="xs" className="group -ml-2">
-          <TriangleAlert className="text-warning" aria-hidden />
-          {t("progress.warnings", { n: unique.length })}
-          <ChevronDown
-            className="transition-transform group-aria-expanded:rotate-180"
-            aria-hidden
-          />
-        </Button>
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <ul lang="en" className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
-          {unique.map((warning) => (
-            <li key={warning}>{warning}</li>
-          ))}
-        </ul>
-      </CollapsibleContent>
-    </Collapsible>
+    <ul
+      aria-label={t("progress.course.listLabel", { label })}
+      className="space-y-1 text-xs text-muted-foreground"
+    >
+      {lines.map((line, index) => {
+        const id = link && line.notRead > 0 ? courseId(line.course) : null;
+        const notRead = t("progress.course.notRead", { count: line.notRead });
+        return (
+          // The summary has no course id, and two courses can share a code: the place is the key.
+          // biome-ignore lint/suspicious/noArrayIndexKey: the list never reorders.
+          <li key={index}>
+            {/* The course's code or name is the instructor's text: a text node of its own. */}
+            <span className="font-medium text-foreground">{line.course}</span>
+            {tc("punctuation.colon")}
+            {line.parts.join(" · ")}
+            {line.notRead > 0 && line.parts.length > 0 ? " · " : null}
+            {line.notRead > 0 ? (
+              id ? (
+                <Link
+                  to={paths.courseNotRead(id)}
+                  aria-label={translateWithText(
+                    t,
+                    "progress.course.notReadLabel",
+                    { count: line.notRead },
+                    { course: line.course },
+                  )}
+                  className="font-medium text-foreground underline underline-offset-4"
+                >
+                  {notRead}
+                </Link>
+              ) : (
+                notRead
+              )
+            ) : null}
+          </li>
+        );
+      })}
+    </ul>
   );
+}
+
+function courseParts(t: TFunction<"sources">, tc: TFunction, course: CourseSyncSummary): string[] {
+  const parts: string[] = [];
+  const lists = listsNotShown(course.pages_hidden === true, course.files_hidden === true);
+  if (lists) parts.push(tc(`canvasLists.${lists}`));
+  const pages = course.linked_pages ?? 0;
+  const files = course.linked_files ?? 0;
+  const pageText = pages > 0 ? t("progress.course.linkedPages", { count: pages }) : null;
+  const fileText = files > 0 ? t("progress.course.linkedFiles", { count: files }) : null;
+  const items =
+    pageText && fileText
+      ? t("progress.course.linkedBoth", { pages: pageText, files: fileText })
+      : (pageText ?? fileText);
+  if (items) parts.push(t("progress.course.linked", { items }));
+  return parts;
 }
 
 /** Stages about one course; without the course they use their "_no_course" wording. */

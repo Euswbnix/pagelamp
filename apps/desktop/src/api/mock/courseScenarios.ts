@@ -218,6 +218,7 @@ function scenarioCourses(now: Date, scenario: CalendarScenario): MockCourse[] {
         outer_frame: wide,
         not_used: [wideNotUsed],
         student_start: on(-3, 1),
+        student_dates_confirmed: false,
       }),
       evidence_items: [
         ev("legacy_dates", { start: on(-3, 1) }),
@@ -546,9 +547,10 @@ function scenarioCourses(now: Date, scenario: CalendarScenario): MockCourse[] {
     key: "PHS190",
     code: "PHS190",
     name: "Orientation Site",
-    week: null,
+    // An old week-numbered material still names a week; an inactive course shows none.
+    week: 12,
     confidence: "low",
-    calendar: { phase: "unknown", phase_confidence: "low" },
+    calendar: { phase: "unknown", phase_confidence: "low", default_week: 12 },
     lifecycle: lifecycle({
       state: "inactive",
       last_activity: dayFrom(now, -150),

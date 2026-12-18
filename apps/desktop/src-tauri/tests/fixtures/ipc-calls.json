@@ -58,6 +58,24 @@
     }
   },
   {
+    "cmd": "sync_all",
+    "args": {
+      "req": {
+        "automatic": "unattended"
+      },
+      "onEvent": "__CHANNEL__:0"
+    }
+  },
+  {
+    "cmd": "sync_all",
+    "args": {
+      "req": {
+        "automatic": "attended"
+      },
+      "onEvent": "__CHANNEL__:0"
+    }
+  },
+  {
     "cmd": "sync_source",
     "args": {
       "sourceId": "folder:contract-test",
@@ -182,6 +200,220 @@
     }
   },
   {
+    "cmd": "set_course_dates",
+    "args": {
+      "course": "folder:contract-test/course/DEMO101",
+      "dates": {
+        "first_class": "2026-09-08",
+        "last_class": "2026-12-04",
+        "exams_end": null,
+        "breaks": [],
+        "second_segment": null
+      }
+    }
+  },
+  {
+    "cmd": "set_course_dates",
+    "args": {
+      "course": "folder:contract-test/course/DEMO101",
+      "dates": null
+    }
+  },
+  {
+    "cmd": "session_courses",
+    "args": {
+      "course": "folder:contract-test/course/DEMO101"
+    }
+  },
+  {
+    "cmd": "apply_course_dates_to",
+    "args": {
+      "from": "folder:contract-test/course/DEMO101",
+      "to": [
+        "folder:contract-test/course/DEMO102"
+      ]
+    }
+  },
+  {
+    "cmd": "restore_course_dates",
+    "args": {
+      "replaced": [
+        {
+          "course_id": "folder:contract-test/course/DEMO102",
+          "start": "2026-09-08",
+          "end": null,
+          "legacy": false
+        }
+      ]
+    }
+  },
+  {
+    "cmd": "lifecycle_summary",
+    "args": {}
+  },
+  {
+    "cmd": "snooze_lifecycle_banner",
+    "args": {}
+  },
+  {
+    "cmd": "snooze_removal_suggestions",
+    "args": {
+      "courses": [
+        "folder:contract-test/course/DEMO101"
+      ],
+      "kind": "not_now"
+    }
+  },
+  {
+    "cmd": "clear_removal_snooze",
+    "args": {
+      "courses": [
+        "folder:contract-test/course/DEMO101"
+      ]
+    }
+  },
+  {
+    "cmd": "removal_preview",
+    "args": {
+      "courses": [
+        "folder:contract-test/course/DEMO101"
+      ]
+    }
+  },
+  {
+    "cmd": "remove_courses",
+    "args": {
+      "courses": [
+        "folder:contract-test/course/DEMO101"
+      ],
+      "options": {
+        "reason": null,
+        "keep_downloaded_files": false,
+        "purge_now": false,
+        "delete_pre_update_backup": false
+      }
+    }
+  },
+  {
+    "cmd": "removed_courses",
+    "args": {}
+  },
+  {
+    "cmd": "restore_course",
+    "args": {
+      "removedId": "contract-test-removed"
+    }
+  },
+  {
+    "cmd": "purge_removed_courses",
+    "args": {
+      "removedIds": [
+        "contract-test-removed"
+      ],
+      "permanentIfNoTrash": false
+    }
+  },
+  {
+    "cmd": "purge_removed_courses",
+    "args": {
+      "removedIds": null,
+      "permanentIfNoTrash": false
+    }
+  },
+  {
+    "cmd": "forget_removed_course",
+    "args": {
+      "removedId": "contract-test-removed"
+    }
+  },
+  {
+    "cmd": "course_calendar",
+    "args": {
+      "course": "folder:contract-test/course/DEMO101"
+    }
+  },
+  {
+    "cmd": "set_calendar_sources",
+    "args": {
+      "course": "folder:contract-test/course/DEMO101",
+      "include": [
+        "contract-test-material"
+      ],
+      "exclude": []
+    }
+  },
+  {
+    "cmd": "download_material_files",
+    "args": {
+      "course": "folder:contract-test/course/DEMO101",
+      "materialIds": [
+        "contract-test-material"
+      ],
+      "onEvent": "__CHANNEL__:0"
+    }
+  },
+  {
+    "cmd": "scan_course_calendar",
+    "args": {
+      "course": "folder:contract-test/course/DEMO101"
+    }
+  },
+  {
+    "cmd": "accept_calendar_proposal",
+    "args": {
+      "proposalId": 1,
+      "edits": null
+    }
+  },
+  {
+    "cmd": "accept_passing_proposals",
+    "args": {
+      "proposalIds": [
+        1
+      ]
+    }
+  },
+  {
+    "cmd": "dismiss_calendar_proposal",
+    "args": {
+      "proposalId": 1
+    }
+  },
+  {
+    "cmd": "syllabus_reading_offers",
+    "args": {}
+  },
+  {
+    "cmd": "read_course_calendar",
+    "args": {
+      "course": "folder:contract-test/course/DEMO101",
+      "generationId": "contract-test-generation",
+      "options": {
+        "override_budget": false
+      },
+      "onEvent": "__CHANNEL__:0"
+    }
+  },
+  {
+    "cmd": "read_course_calendars",
+    "args": {
+      "courses": [
+        "folder:contract-test/course/DEMO101"
+      ],
+      "batchId": "contract-test-batch",
+      "options": {
+        "override_budget": false
+      },
+      "onEvent": "__CHANNEL__:0"
+    }
+  },
+  {
+    "cmd": "cancel_generation",
+    "args": {
+      "generationId": "contract-test-generation"
+    }
+  },
+  {
     "cmd": "clear_keep_course_current",
     "args": {
       "course": "folder:contract-test/course/DEMO101"
@@ -236,6 +468,82 @@
     }
   },
   {
+    "cmd": "log_auto_sync_start",
+    "args": {
+      "trigger": "unattended",
+      "notedBy": null,
+      "notedMsAgo": null
+    }
+  },
+  {
+    "cmd": "log_auto_sync_start",
+    "args": {
+      "trigger": "attended",
+      "notedBy": "launch",
+      "notedMsAgo": 412
+    }
+  },
+  {
+    "cmd": "log_auto_sync_start",
+    "args": {
+      "trigger": "attended",
+      "notedBy": "press",
+      "notedMsAgo": 412
+    }
+  },
+  {
+    "cmd": "log_auto_sync_start",
+    "args": {
+      "trigger": "attended",
+      "notedBy": "click",
+      "notedMsAgo": 412
+    }
+  },
+  {
+    "cmd": "log_auto_sync_start",
+    "args": {
+      "trigger": "attended",
+      "notedBy": "key",
+      "notedMsAgo": 412
+    }
+  },
+  {
+    "cmd": "log_auto_sync_start",
+    "args": {
+      "trigger": "attended",
+      "notedBy": "press_before_focus",
+      "notedMsAgo": 412
+    }
+  },
+  {
+    "cmd": "log_auto_sync_start",
+    "args": {
+      "trigger": "attended",
+      "notedBy": "whats_new",
+      "notedMsAgo": 412
+    }
+  },
+  {
+    "cmd": "log_auto_sync_start",
+    "args": {
+      "trigger": "attended",
+      "notedBy": "setting",
+      "notedMsAgo": 412
+    }
+  },
+  {
+    "cmd": "log_auto_sync_start",
+    "args": {
+      "trigger": "attended",
+      "notedBy": "try_again",
+      "notedMsAgo": 412
+    }
+  },
+  {
+    "cmd": "first_page_load",
+    "args": {}
+  },
+  {
     "cmd": "update_prefs",
     "args": {}
   },
@@ -245,6 +553,18 @@
       "prefs": {
         "auto_check": true,
         "channel": "beta"
+      }
+    }
+  },
+  {
+    "cmd": "sync_prefs",
+    "args": {}
+  },
+  {
+    "cmd": "set_sync_prefs",
+    "args": {
+      "prefs": {
+        "auto_sync": "daily"
       }
     }
   },

@@ -27,13 +27,41 @@ env:
 # Every action is pinned to a full commit SHA (the release-config job fails otherwise). To update
 # one, take the commit its version tag points at and keep the version in the comment.
 jobs:
+  # What a pull request changes decides how much runs for it (.github/scripts/ci-scope.mjs):
+  # only documentation skips the builds; only tests (and documentation) runs the Rust and desktop
+  # jobs on Linux alone; anything else, a push to main and a manual run get every job on every OS.
+  # A change to tests that depends on the OS can be run in full before it is merged:
+  #   gh workflow run ci.yml --ref <branch>
+  changes:
+    name: Changes
+    runs-on: ubuntu-22.04
+    outputs:
+      scope: ${{ steps.scope.outputs.scope }}
+      oses: ${{ steps.scope.outputs.oses }}
+      macos_app: ${{ steps.scope.outputs.macos_app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request is checked out as its merge commit: the base is its first parent.
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: What this run needs
+        id: scope
+        run: node .github/scripts/ci-scope.mjs
+
   # Rust core, sources, MCP server and CLI on every desktop OS we ship to.
   rust:
     name: Rust (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.scope != 'docs'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-latest, windows-latest]
+        os: ${{ fromJSON(needs.changes.outputs.oses) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -59,10 +87,12 @@ jobs:
   # Unsigned; the release builds are signed in release.yml. Windows too, since the app ships there.
   desktop:
     name: Desktop (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.scope != 'docs'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-latest, windows-latest]
+        os: ${{ fromJSON(needs.changes.outputs.oses) }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -92,8 +122,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libdbus-1-dev libwebkit2gtk-4.1-dev \
-            libappindicator3-dev librsvg2-dev patchelf
+            libayatana-appindicator3-dev librsvg2-dev patchelf
       - run: pnpm install --frozen-lockfile
+      # THIRD-PARTY-NOTICES.txt names the licences of everything the installers and archives
+      # contain; cargo and pnpm say what that is. It fails when a dependency changed and the
+      # file wasn't regenerated (`node .github/scripts/third-party-notices.mjs`).
+      - name: Third-party notices are current
+        if: runner.os == 'Linux'
+        working-directory: ${{ github.workspace }}
+        run: node .github/scripts/third-party-notices.mjs --check
       - name: Typecheck
         run: pnpm run typecheck
       - name: Lint
@@ -154,9 +191,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libdbus-1-dev libwebkit2gtk-4.1-dev \
-            libappindicator3-dev librsvg2-dev patchelf
+            libayatana-appindicator3-dev librsvg2-dev patchelf
       - run: pnpm install --frozen-lockfile
       - name: Build the unsigned installers (the sidecar is built by beforeBuildCommand)
+        # With the tray, the Tauri CLI adds the appindicator library to the .deb Depends and the
+        # AppImage; the ayatana one, which Debian 12 and Ubuntu 22.04+ ship (libappindicator3-1
+        # is gone from Debian 12).
+        env:
+          TAURI_LINUX_AYATANA_APPINDICATOR: 'true'
         run: pnpm tauri build --bundles ${{ matrix.bundles }} --config "$GITHUB_WORKSPACE/.github/tauri/updater-off.json" -- --locked
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -181,6 +223,8 @@ jobs:
   # installed Xcodes when there is none, instead of building with an older toolchain.
   macos-app:
     name: macOS app
+    needs: changes
+    if: needs.changes.outputs.macos_app == 'true'
     runs-on: ${{ vars.MACOS_APP_RUNNER || 'xcode-27' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

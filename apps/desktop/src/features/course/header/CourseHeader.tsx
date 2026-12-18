@@ -1,16 +1,18 @@
-import { ExternalLink as ExternalLinkIcon, Eye, EyeOff, LoaderCircle } from "lucide-react";
+import { ExternalLink as ExternalLinkIcon, Eye, EyeOff, ListX, LoaderCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useSources } from "@/api/queries";
 import type { Course, CourseOverview } from "@/api/types";
 import { PageHeader } from "@/components/common/PageHeader";
 import { PastCourseBadge } from "@/components/common/PastCourseBadge";
 import { PolicyBadge } from "@/components/common/PolicyBadge";
-import { SentenceWithTime, WHEN } from "@/components/common/SentenceWithTime";
+import { SentenceWithTime, WHEN, WHEN_2 } from "@/components/common/SentenceWithTime";
 import { useOpenExternal } from "@/components/common/useOpenExternal";
 import { WeekLabel } from "@/components/common/WeekLabel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { listsNotShown } from "@/lib/canvasLists";
 import { focusPageHeading } from "@/lib/focus";
+import { deadlinesReadSince } from "@/lib/freshness";
 import { isHttpUrl } from "@/lib/url";
 import { useSyncStore } from "@/stores/sync";
 import { BackToCourses } from "../BackToCourses";
@@ -21,7 +23,13 @@ import { SourceAlert } from "./SourceAlert";
 /** Back link, code + name (the page's h1), freshness, policy/week badges, source problems. */
 export function CourseHeader({ overview }: { overview: CourseOverview }) {
   const { t } = useTranslation("course");
+  const { t: tc } = useTranslation();
   const { course, timeline } = overview;
+  // From the last full sync's record; nothing is said while there is none.
+  const lists = listsNotShown(
+    overview.coverage?.pages_list === "hidden",
+    overview.coverage?.files_list === "hidden",
+  );
   return (
     <div className="pb-6">
       <PageHeader
@@ -44,7 +52,7 @@ export function CourseHeader({ overview }: { overview: CourseOverview }) {
           <PolicyBadge policy={course.ai_policy} />
         </li>
         <li>
-          <WeekLabel timeline={timeline} />
+          <WeekLabel timeline={timeline} lifecycle={overview.lifecycle} />
         </li>
         {overview.lifecycle.group === "past" ? (
           <li>
@@ -56,24 +64,50 @@ export function CourseHeader({ overview }: { overview: CourseOverview }) {
             <HiddenNotice course={course} />
           </li>
         ) : null}
+        {lists ? (
+          // Stays after the sync row's line has gone: what no module and no text of this
+          // course links to, PageLamp can't find.
+          <li className="flex items-center gap-1.5 text-muted-foreground">
+            <ListX className="size-4 shrink-0" aria-hidden />
+            {tc(`canvasLists.${lists}`)}
+          </li>
+        ) : null}
       </ul>
       <SourceAlert sourceId={course.source_id} />
     </div>
   );
 }
 
-/** "Data from Course folder · synced 2 hours ago", plus "Syncing now…" while its source syncs. */
+/**
+ * "Data from Course folder · synced 2 hours ago", plus "Syncing now…" while its source syncs.
+ * "Synced" is the source's last full sync: deadlines and announcements a lighter automatic sync
+ * has read since get their own time, and a course only such a sync has found says that its
+ * materials haven't been read yet.
+ */
 function Freshness({ overview }: { overview: CourseOverview }) {
   const { t } = useTranslation("course");
   const sourceId = overview.course.source_id;
   const syncing = useSyncStore((s) => {
     const progress = s.bySource[sourceId];
-    return s.running && !!progress && !progress.result;
+    // A row the last run left stopped isn't this run's (see SourceCard).
+    return s.running && !!progress && !progress.result && !progress.stopped;
   });
   const source = overview.source_label;
+  const deadlinesAt = deadlinesReadSince(overview.last_synced_at, overview.deadlines_synced_at);
   return (
     <>
-      {overview.last_synced_at ? (
+      {overview.structure_pending && overview.deadlines_synced_at ? (
+        <SentenceWithTime
+          text={t("header.freshnessPending", { source, when: WHEN })}
+          iso={overview.deadlines_synced_at}
+        />
+      ) : overview.last_synced_at && deadlinesAt ? (
+        <SentenceWithTime
+          text={t("header.freshnessWithDeadlines", { source, when: WHEN, deadlines: WHEN_2 })}
+          iso={overview.last_synced_at}
+          iso2={deadlinesAt}
+        />
+      ) : overview.last_synced_at ? (
         <SentenceWithTime
           text={t("header.freshness", { source, when: WHEN })}
           iso={overview.last_synced_at}

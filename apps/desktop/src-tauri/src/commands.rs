@@ -11,17 +11,27 @@ use std::path::PathBuf;
 
 use chrono::NaiveDate;
 use pagelamp_app::ai::{
-    AiStatus, BackendRef, CostEstimate, EstimateRequest, LocalServer, ModelChoice, ModelInfo,
-    ModelProviderRecord, ProbeReport, ProviderPreset, RemoveAiDataReport, UsageSummary,
+    AiStatus, BackendRef, CostEstimate, EstimateRequest, GenEvent, LocalServer, ModelChoice,
+    ModelInfo, ModelProviderRecord, ProbeReport, ProviderPreset, RemoveAiDataReport, UsageSummary,
 };
 use pagelamp_app::diagnostics::{self, CrashReport, DoctorReport};
 use pagelamp_app::{
     AppError, AppStatus, McpClientConfig, SourceSyncResult, SyncEvent, SyncRequest, SyncSummary,
 };
+use pagelamp_app::{ApplyDatesReport, ReplacedDates, SessionCourses};
+use pagelamp_app::{
+    CalendarBatchEvent, CalendarRunOutcome, CourseCalendarView, CourseDatesInput, LifecycleSummary,
+    ReadCalendarOptions, SyllabusOffer,
+};
+use pagelamp_app::{
+    PurgeReport, RemovalPreview, RemovalReport, RemoveOptions, RemovedCourse, RestoreOutcome,
+};
 use pagelamp_app::{StartupTasks, UpdateChannel, UpdateCheckRecord, UpdatePrefs};
 use pagelamp_core::ai::{AiFeature, MaterialSharing};
+use pagelamp_core::calendar::candidates::CalendarCandidate;
+use pagelamp_core::calendar::proposal::CalendarProposal;
 use pagelamp_core::model::{
-    AiPolicy, Course, CourseTimeline, SearchHit, SourceRecord, StoredStudyPlan,
+    AiPolicy, Course, CourseTimeline, SearchHit, SnoozeKind, SourceRecord, StoredStudyPlan,
 };
 use pagelamp_core::views::{CourseOverview, CourseSummary, Deadline, WeekMaterials};
 use tauri::State;
@@ -105,7 +115,7 @@ pub async fn sync_all(
     on_event: Channel<SyncEvent>,
 ) -> CmdResult<SyncSummary> {
     backend
-        .spawn(|app| async move {
+        .spawn_work(|app| async move {
             app.sync_all(req, move |event| {
                 // The UI may have gone away (window reload); the sync carries on regardless.
                 let _ = on_event.send(event);
@@ -123,7 +133,7 @@ pub async fn sync_source(
     on_event: Channel<SyncEvent>,
 ) -> CmdResult<SourceSyncResult> {
     backend
-        .spawn(|app| async move {
+        .spawn_work(|app| async move {
             app.sync_source(&source_id, req, move |event| {
                 let _ = on_event.send(event);
             })
@@ -141,7 +151,7 @@ pub async fn download_course_files(
     on_event: Channel<SyncEvent>,
 ) -> CmdResult<SourceSyncResult> {
     backend
-        .spawn(|app| async move {
+        .spawn_work(|app| async move {
             app.download_course_files(&course, move |event| {
                 let _ = on_event.send(event);
             })
@@ -310,6 +320,294 @@ pub async fn confirm_course_dates(
 ) -> CmdResult<CourseTimeline> {
     backend
         .blocking(move |app| app.confirm_course_dates(&course))
+        .await
+}
+
+/// The student's course dates (the dates form); `None` clears them.
+#[tauri::command]
+pub async fn set_course_dates(
+    backend: State<'_, Backend>,
+    course: String,
+    dates: Option<CourseDatesInput>,
+) -> CmdResult<CourseCalendarView> {
+    backend
+        .blocking(move |app| app.set_course_dates(&course, dates))
+        .await
+}
+
+/// The other courses of `course`'s session ("also use these dates in", in the dates form).
+#[tauri::command]
+pub async fn session_courses(
+    backend: State<'_, Backend>,
+    course: String,
+) -> CmdResult<SessionCourses> {
+    backend
+        .blocking(move |app| app.session_courses(&course))
+        .await
+}
+
+/// Copies `from`'s own dates to each course of `to` (one transaction).
+#[tauri::command]
+pub async fn apply_course_dates_to(
+    backend: State<'_, Backend>,
+    from: String,
+    to: Vec<String>,
+) -> CmdResult<ApplyDatesReport> {
+    backend
+        .blocking(move |app| app.apply_course_dates_to(&from, to))
+        .await
+}
+
+/// Undo for `apply_course_dates_to`: puts each course back exactly as it was.
+#[tauri::command]
+pub async fn restore_course_dates(
+    backend: State<'_, Backend>,
+    replaced: Vec<ReplacedDates>,
+) -> CmdResult<()> {
+    backend
+        .blocking(move |app| app.restore_course_dates(replaced))
+        .await
+}
+
+// ----- course lifecycle (calendar design §8) --------------------------------------------------------
+
+#[tauri::command]
+pub async fn lifecycle_summary(backend: State<'_, Backend>) -> CmdResult<LifecycleSummary> {
+    backend.blocking(|app| app.lifecycle_summary()).await
+}
+
+#[tauri::command]
+pub async fn snooze_lifecycle_banner(backend: State<'_, Backend>) -> CmdResult<()> {
+    backend.blocking(|app| app.snooze_lifecycle_banner()).await
+}
+
+#[tauri::command]
+pub async fn snooze_removal_suggestions(
+    backend: State<'_, Backend>,
+    courses: Vec<String>,
+    kind: SnoozeKind,
+) -> CmdResult<()> {
+    backend
+        .blocking(move |app| app.snooze_removal_suggestions(courses, kind))
+        .await
+}
+
+#[tauri::command]
+pub async fn clear_removal_snooze(
+    backend: State<'_, Backend>,
+    courses: Vec<String>,
+) -> CmdResult<()> {
+    backend
+        .blocking(move |app| app.clear_removal_snooze(courses))
+        .await
+}
+
+// ----- course removal (calendar design §8.3–§8.7; F2) ----------------------------------------------
+// Removing, purging and restoring take the sync lock in the facade: `Busy` while a sync runs.
+
+/// What removing `courses` would delete and keep (the removal dialog).
+#[tauri::command]
+pub async fn removal_preview(
+    backend: State<'_, Backend>,
+    courses: Vec<String>,
+) -> CmdResult<RemovalPreview> {
+    backend
+        .blocking(move |app| app.removal_preview(courses))
+        .await
+}
+
+/// Stage 1: hidden at once, deleted after the purge window (7 days), or now with `purge_now`.
+#[tauri::command]
+pub async fn remove_courses(
+    backend: State<'_, Backend>,
+    courses: Vec<String>,
+    options: RemoveOptions,
+) -> CmdResult<RemovalReport> {
+    backend
+        .spawn_work(|app| async move { app.remove_courses(courses, options).await })
+        .await
+}
+
+#[tauri::command]
+pub async fn removed_courses(backend: State<'_, Backend>) -> CmdResult<Vec<RemovedCourse>> {
+    backend.blocking(|app| app.removed_courses()).await
+}
+
+/// Undo a pending removal, or sync a purged course back.
+#[tauri::command]
+pub async fn restore_course(
+    backend: State<'_, Backend>,
+    removed_id: String,
+) -> CmdResult<RestoreOutcome> {
+    backend
+        .spawn_work(|app| async move { app.restore_course(&removed_id).await })
+        .await
+}
+
+/// Stage 2 now: `removed_ids`, or every due purge (`None`). `permanent_if_no_trash` is only
+/// ever true when the student chose "Delete permanently" after the Trash failed.
+#[tauri::command]
+pub async fn purge_removed_courses(
+    backend: State<'_, Backend>,
+    removed_ids: Option<Vec<String>>,
+    permanent_if_no_trash: bool,
+) -> CmdResult<PurgeReport> {
+    backend
+        .spawn_work(|app| async move {
+            app.purge_removed_courses(removed_ids, permanent_if_no_trash)
+                .await
+        })
+        .await
+}
+
+/// A purged course only; the next sync brings it back.
+#[tauri::command]
+pub async fn forget_removed_course(
+    backend: State<'_, Backend>,
+    removed_id: String,
+) -> CmdResult<()> {
+    backend
+        .blocking(move |app| app.forget_removed_course(&removed_id))
+        .await
+}
+
+// ----- course calendar (calendar design §7; F3) -----------------------------------------------------
+// Reading a syllabus with AI streams GenEvents (one course) or CalendarBatchEvents (several)
+// through a Channel, like sync events; `generation_id` / `batch_id` are made by the UI so
+// `cancel_generation` can stop a run before it returns.
+
+#[tauri::command]
+pub async fn course_calendar(
+    backend: State<'_, Backend>,
+    course: String,
+) -> CmdResult<CourseCalendarView> {
+    backend
+        .blocking(move |app| app.course_calendar(&course))
+        .await
+}
+
+#[tauri::command]
+pub async fn set_calendar_sources(
+    backend: State<'_, Backend>,
+    course: String,
+    include: Vec<String>,
+    exclude: Vec<String>,
+) -> CmdResult<Vec<CalendarCandidate>> {
+    backend
+        .blocking(move |app| app.set_calendar_sources(&course, include, exclude))
+        .await
+}
+
+/// Downloads the chosen outline files only on the student's click (D46): through Canvas, a
+/// download can count as viewing the file.
+#[tauri::command]
+pub async fn download_material_files(
+    backend: State<'_, Backend>,
+    course: String,
+    material_ids: Vec<String>,
+    on_event: Channel<SyncEvent>,
+) -> CmdResult<SourceSyncResult> {
+    backend
+        .spawn_work(|app| async move {
+            app.download_material_files(&course, material_ids, move |event| {
+                let _ = on_event.send(event);
+            })
+            .await
+        })
+        .await
+}
+
+/// The deterministic syllabus scan (no model).
+#[tauri::command]
+pub async fn scan_course_calendar(
+    backend: State<'_, Backend>,
+    course: String,
+) -> CmdResult<Option<CalendarProposal>> {
+    backend
+        .blocking(move |app| app.scan_course_calendar(&course))
+        .await
+}
+
+#[tauri::command]
+pub async fn accept_calendar_proposal(
+    backend: State<'_, Backend>,
+    proposal_id: i64,
+    edits: Option<CourseDatesInput>,
+) -> CmdResult<CourseCalendarView> {
+    backend
+        .blocking(move |app| app.accept_calendar_proposal(proposal_id, edits))
+        .await
+}
+
+#[tauri::command]
+pub async fn accept_passing_proposals(
+    backend: State<'_, Backend>,
+    proposal_ids: Vec<i64>,
+) -> CmdResult<Vec<CourseCalendarView>> {
+    backend
+        .blocking(move |app| app.accept_passing_proposals(proposal_ids))
+        .await
+}
+
+#[tauri::command]
+pub async fn dismiss_calendar_proposal(
+    backend: State<'_, Backend>,
+    proposal_id: i64,
+) -> CmdResult<()> {
+    backend
+        .blocking(move |app| app.dismiss_calendar_proposal(proposal_id))
+        .await
+}
+
+#[tauri::command]
+pub async fn syllabus_reading_offers(backend: State<'_, Backend>) -> CmdResult<Vec<SyllabusOffer>> {
+    backend.blocking(|app| app.syllabus_reading_offers()).await
+}
+
+#[tauri::command]
+pub async fn read_course_calendar(
+    backend: State<'_, Backend>,
+    course: String,
+    generation_id: String,
+    options: ReadCalendarOptions,
+    on_event: Channel<GenEvent>,
+) -> CmdResult<CalendarProposal> {
+    backend
+        .spawn_work(|app| async move {
+            app.read_course_calendar(&course, &generation_id, options, move |event| {
+                let _ = on_event.send(event);
+            })
+            .await
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn read_course_calendars(
+    backend: State<'_, Backend>,
+    courses: Vec<String>,
+    batch_id: String,
+    options: ReadCalendarOptions,
+    on_event: Channel<CalendarBatchEvent>,
+) -> CmdResult<Vec<CalendarRunOutcome>> {
+    backend
+        .spawn_work(|app| async move {
+            app.read_course_calendars(courses, &batch_id, options, move |event| {
+                let _ = on_event.send(event);
+            })
+            .await
+        })
+        .await
+}
+
+/// Stop a model run (one course or a batch) by the id the UI gave it.
+#[tauri::command]
+pub async fn cancel_generation(
+    backend: State<'_, Backend>,
+    generation_id: String,
+) -> CmdResult<()> {
+    backend
+        .blocking(move |app| app.cancel_generation(&generation_id))
         .await
 }
 
@@ -548,6 +846,13 @@ pub async fn log_ui_error(message: String, stack: Option<String>) {
     diagnostics::log_ui_error(&message, stack.as_deref());
 }
 
+/// Whether the page asking is the first one this process has loaded: the launch, not a reload
+/// (window.rs `PageLoads`). True once per process at most; the page asks once and keeps it.
+#[tauri::command]
+pub fn first_page_load(loads: State<'_, crate::window::PageLoads>) -> bool {
+    loads.first()
+}
+
 // ----- updates: preferences and what's due (the updater itself is in updates.rs) ----------------
 
 #[tauri::command]
@@ -560,6 +865,21 @@ pub async fn set_update_prefs(backend: State<'_, Backend>, prefs: UpdatePrefs) -
     backend
         .blocking(move |app| app.set_update_prefs(prefs))
         .await
+}
+
+// How often PageLamp syncs by itself (the setting only: `startup_tasks` says when one is due).
+
+#[tauri::command]
+pub async fn sync_prefs(backend: State<'_, Backend>) -> CmdResult<pagelamp_app::SyncPrefs> {
+    backend.blocking(|app| app.sync_prefs()).await
+}
+
+#[tauri::command]
+pub async fn set_sync_prefs(
+    backend: State<'_, Backend>,
+    prefs: pagelamp_app::SyncPrefs,
+) -> CmdResult<()> {
+    backend.blocking(move |app| app.set_sync_prefs(prefs)).await
 }
 
 #[tauri::command]

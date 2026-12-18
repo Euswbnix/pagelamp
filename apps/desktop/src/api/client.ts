@@ -1,9 +1,11 @@
+import type { StudentInput, StudentRelease } from "@/lib/studentInput";
 import type {
   AiFeature,
   AiStatus,
   BackendRef,
   CostEstimate,
   EstimateRequest,
+  GenEvent,
   LocalServer,
   MaterialSharing,
   ModelChoice,
@@ -23,9 +25,13 @@ import type {
 } from "./provisional/codex";
 import type {
   AiPolicy,
+  ApplyDatesReport,
   AppStatus,
+  AutoSyncTrigger,
+  CalendarBatchEvent,
   CalendarCandidate,
   CalendarProposal,
+  CalendarRunOutcome,
   CourseCalendarView,
   CourseDatesInput,
   CourseOverview,
@@ -37,12 +43,15 @@ import type {
   LifecycleSummary,
   McpClientConfig,
   PurgeReport,
+  ReadCalendarOptions,
   RemovalPreview,
   RemovalReport,
   RemovedCourse,
   RemoveOptions,
+  ReplacedDates,
   RestoreOutcome,
   SearchHit,
+  SessionCourses,
   SnoozeKind,
   SourceRecord,
   SourceSyncResult,
@@ -50,6 +59,7 @@ import type {
   StoredStudyPlan,
   SyllabusOffer,
   SyncEvent,
+  SyncPrefs,
   SyncRequest,
   SyncSummary,
   UpdateChannel,
@@ -57,6 +67,37 @@ import type {
   UpdatePrefs,
   WeekMaterials,
 } from "./types";
+
+// ----- automatic sync, for the log (desktop only: src-tauri, not the facade) ------------------
+
+/**
+ * What noted the student as being here (stores/sync `noteStudentAction`): the kind of thing
+ * they did, never which key or where.
+ * - `press_before_focus`: a press or click heard up to a second before the window's focus,
+ *   while the window was not known to have focus. Mostly the press that brought it to the
+ *   front; also one in a window whose focus was never heard (after a launch or a reload no
+ *   focus event may have come yet).
+ * - `click`: a click that counted by itself. Assistive technology's, with no press before it;
+ *   or an ordinary one, where the wait was on again after its press (something was in the
+ *   way, or the press was held).
+ */
+export type StudentAction =
+  | "launch"
+  | "press"
+  | "click"
+  | "key"
+  | "press_before_focus"
+  | "whats_new"
+  | "setting"
+  | "try_again";
+
+/** An automatic sync about to start, as the log gets it. */
+export interface AutoSyncStart {
+  trigger: AutoSyncTrigger;
+  /** For an attended start: what noted the student, and how long before (ms). */
+  noted_by: StudentAction | null;
+  noted_ms_ago: number | null;
+}
 
 // ----- updater (desktop only: src-tauri's updates.rs, not the facade) -------------------------
 
@@ -76,6 +117,8 @@ export interface AvailableUpdate {
   date?: string | null;
   /** Release notes (plain text / Markdown from the manifest). */
   notes?: string | null;
+  /** The release's page on GitHub, where the notes read as they were written. */
+  release_page?: string | null;
   /** Release page for "download only" installs (deb/rpm). */
   download_url?: string | null;
 }
@@ -165,8 +208,21 @@ export interface PageLampApi {
   /**
    * The course dates form v2: first and last day of classes, end of exams, breaks and a second
    * part for full-year courses. null = clear the student's dates (the calendar in force).
+   * Returns the course's calendar view as it is now.
    */
-  setCourseDates(courseId: string, dates: CourseDatesInput | null): Promise<void>;
+  setCourseDates(courseId: string, dates: CourseDatesInput | null): Promise<CourseCalendarView>;
+  /**
+   * The other courses of `courseId`'s session, for "also use these dates in" in the dates form.
+   * Empty when the course has no session (not a school the facade knows sessions for).
+   */
+  sessionCourses(courseId: string): Promise<SessionCourses>;
+  /**
+   * Copies `from`'s own dates (the student's) to each of `to`, where they become that course's
+   * own dates. One transaction; what can't be applied is listed in `skipped`.
+   */
+  applyCourseDatesTo(from: string, to: string[]): Promise<ApplyDatesReport>;
+  /** Undo for `applyCourseDatesTo`: puts each course back exactly as it was. One transaction. */
+  restoreCourseDates(replaced: ReplacedDates[]): Promise<void>;
 
   // ----- course lifecycle and removal (calendar design §8) ---------------------------------
   /** Every course's lifecycle, which ones are suggested for removal, and the banner state. */
@@ -218,6 +274,22 @@ export interface PageLampApi {
   dismissCalendarProposal(proposalId: number): Promise<void>;
   /** The courses "Read syllabi for N courses" would read (the facade decides). */
   syllabusReadingOffers(): Promise<SyllabusOffer[]>;
+  /** "Read the syllabus with AI" (design §7.3): gated like every AI run; makes a proposal. */
+  readCourseCalendar(
+    courseId: string,
+    generationId: string,
+    options: ReadCalendarOptions,
+    onEvent: (event: GenEvent) => void,
+  ): Promise<CalendarProposal>;
+  /** "Read syllabi for N courses": one course after another, each gated on its own. */
+  readCourseCalendars(
+    courseIds: string[],
+    batchId: string,
+    options: ReadCalendarOptions,
+    onEvent: (event: CalendarBatchEvent) => void,
+  ): Promise<CalendarRunOutcome[]>;
+  /** Stop a running generation or batch (by its id); the run ends with `cancelled`. */
+  cancelGeneration(generationId: string): Promise<void>;
   /** "Let my AI app read this course's materials" (§3 rule 8). "No AI" still wins over it. */
   setCourseAiAccess(courseId: string, allowed: boolean): Promise<void>;
 
@@ -299,6 +371,9 @@ export interface PageLampApi {
   // ----- updates (facade: preferences, what's due now, the last check) ---------------------
   updatePrefs(): Promise<UpdatePrefs>;
   setUpdatePrefs(prefs: UpdatePrefs): Promise<void>;
+  /** How often PageLamp syncs by itself while it's open (off, once or twice a day). */
+  syncPrefs(): Promise<SyncPrefs>;
+  setSyncPrefs(prefs: SyncPrefs): Promise<void>;
   /** The chosen channel, else beta for a pre-release build, else stable (decision D3). */
   effectiveUpdateChannel(): Promise<UpdateChannel>;
   /** What to do at launch: the "What's new" sheet, an automatic check, the post-update banner. */
@@ -313,6 +388,13 @@ export interface PageLampApi {
   pickFolder(): Promise<string | null>;
   /** Open an http(s) link in the default browser. Other schemes are rejected. */
   openExternal(url: string): Promise<void>;
+  /**
+   * Open a material's local file with the system's app (material_local_file, Rust-side; the
+   * page never sees the path). false: no document of it on this computer.
+   */
+  openMaterial(materialId: string): Promise<boolean>;
+  /** Show a material's local file in Finder / Explorer. false: not on this computer. */
+  revealMaterial(materialId: string): Promise<boolean>;
   /** Show the PageLamp data folder in Finder / Explorer. */
   revealDataDir(): Promise<void>;
   /**
@@ -320,6 +402,39 @@ export interface PageLampApi {
    * plan in their AI app. Returns a function that stops listening.
    */
   onWindowFocus(onFocus: () => void): () => void;
+  /**
+   * Calls `onBlur` whenever the app window loses focus: what the student does next, they do
+   * somewhere else. Returns a function that stops listening.
+   */
+  onWindowBlur(onBlur: () => void): () => void;
+  /**
+   * Calls `onInput` whenever the student does something in the window, with its kind: a press,
+   * a click, a key (lib/studentInput; never scrolling). A window gaining focus is not that: it
+   * can happen with nobody at the computer. `onRelease`: the pointer or a key came up again.
+   * Returns a function that stops listening.
+   */
+  onStudentInput(
+    onInput: (kind: StudentInput) => void,
+    onRelease?: (what: StudentRelease) => void,
+  ): () => void;
+  /**
+   * The window was started without being shown to the student (a start at login). Its launch
+   * then isn't the student opening PageLamp; their first input after the window gains focus is.
+   */
+  startedHidden(): boolean;
+  /**
+   * Whether this page load is the launch: the first page this process has loaded. A later one
+   * is a reload, which can happen with nobody at the app (the system restarts the page after
+   * ending its content process). Asked once per page and kept. Resolves false when it can't be
+   * answered: unsure is never "the student just opened PageLamp".
+   */
+  firstPageLoad(): Promise<boolean>;
+  /**
+   * When this page was loaded (ms, wall clock), taken once as the page starts. The launch is the student's action at that
+   * moment, not whenever the app's shell first appears: a start page that only gets through
+   * hours later, by itself, is not the student opening PageLamp.
+   */
+  pageLoadedAt(): number;
   /** Show the folder with PageLamp's log files in Finder / Explorer. */
   revealLogsDir(): Promise<void>;
   /**
@@ -327,6 +442,12 @@ export interface PageLampApi {
    * Never rejects — logging must not cause a second error.
    */
   logUiError(message: string, stack: string | null): Promise<void>;
+  /**
+   * Write to the log that PageLamp is starting a sync by itself: the trigger and, for an
+   * attended one, the kind of thing that noted the student and how long before. Kinds only,
+   * never a key or a place. Never rejects: a line in the log must not get in a sync's way.
+   */
+  logAutoSyncStart(start: AutoSyncStart): Promise<void>;
   updaterStatus(): Promise<UpdaterStatus>;
   /** Checks the effective channel; the result is recorded (codes only) for diagnostics. */
   checkForUpdate(): Promise<AvailableUpdate | null>;

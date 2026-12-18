@@ -6,7 +6,7 @@
 import Foundation
 import PageLampKit
 
-public struct FixtureService: PageLampService {
+public struct FixtureService: ForwardingService {
     /// A call that can be made to fail (S14).
     public enum Part: Hashable, Sendable {
         /// `list_courses()`.
@@ -91,7 +91,8 @@ public struct FixtureService: PageLampService {
             id: course.id, sourceId: course.sourceId, externalId: course.externalId, code: course.code,
             name: course.name, termStart: course.termStart, termEnd: course.termEnd, termSource: course.termSource,
             url: course.url, aiPolicy: course.aiPolicy, aiPolicyNote: course.aiPolicyNote, aiAccess: false,
-            hidden: course.hidden, enrollmentActive: course.enrollmentActive, updatedAt: course.updatedAt
+            materialSharing: course.materialSharing, hidden: course.hidden, enrollmentActive: course.enrollmentActive,
+            updatedAt: course.updatedAt
         )
     }
 
@@ -129,7 +130,9 @@ public struct FixtureService: PageLampService {
             ),
             nextDeadline: summary.nextDeadline,
             sourceLabel: summary.sourceLabel,
-            lastSyncedAt: summary.lastSyncedAt
+            lastSyncedAt: summary.lastSyncedAt,
+            deadlinesSyncedAt: summary.deadlinesSyncedAt,
+            structurePending: summary.structurePending
         )
     }
 
@@ -140,7 +143,8 @@ public struct FixtureService: PageLampService {
         guard let syncInProgress else { return status }
         return AppStatus(
             version: status.version, dataDir: status.dataDir, dbPath: status.dbPath, sources: status.sources,
-            counts: status.counts, lastSyncedAt: status.lastSyncedAt, syncInProgress: syncInProgress
+            counts: status.counts, lastSyncedAt: status.lastSyncedAt, syncInProgress: syncInProgress,
+            autoSync: status.autoSync, deadlinesSyncedAt: status.deadlinesSyncedAt
         )
     }
 
@@ -148,10 +152,6 @@ public struct FixtureService: PageLampService {
         try fail(.courses)
         if let courses { return courses.map(summary) }
         return try await base.listCourses().map(summary)
-    }
-
-    public func listSources() async throws(PageLampFailure) -> [SourceRecord] {
-        try await base.listSources()
     }
 
     public func listDeadlines(course: String?, daysAhead: UInt32, daysBack: UInt32) async throws(PageLampFailure) -> [Deadline] {
@@ -185,7 +185,8 @@ public struct FixtureService: PageLampService {
             currentModules: overview.currentModules,
             recentMaterials: overview.recentMaterials, upcomingDeadlines: overview.upcomingDeadlines,
             recentAnnouncements: overview.recentAnnouncements, sourceLabel: overview.sourceLabel,
-            lastSyncedAt: overview.lastSyncedAt, downloadableFiles: overview.downloadableFiles
+            lastSyncedAt: overview.lastSyncedAt, downloadableFiles: overview.downloadableFiles,
+            deadlinesSyncedAt: overview.deadlinesSyncedAt, structurePending: overview.structurePending
         )
     }
 
@@ -204,37 +205,25 @@ public struct FixtureService: PageLampService {
         )
     }
 
-    public func syncAll(request: SyncRequest, observer: any SyncObserver) async throws(PageLampFailure) -> SyncSummary {
-        try await base.syncAll(request: request, observer: observer)
+    public func courseTimeline(course: String) async throws(PageLampFailure) -> CourseTimeline {
+        timeline(try await base.courseTimeline(course: course))
     }
 
-    public func syncSource(sourceId: String, request: SyncRequest, observer: any SyncObserver) async throws(PageLampFailure) -> SourceSyncResult {
-        try await base.syncSource(sourceId: sourceId, request: request, observer: observer)
+    public func keepCourseCurrent(course: String, until: String?) async throws(PageLampFailure) -> Course {
+        self.course(try await base.keepCourseCurrent(course: course, until: until))
+    }
+
+    public func clearKeepCourseCurrent(course: String) async throws(PageLampFailure) -> Course {
+        self.course(try await base.clearKeepCourseCurrent(course: course))
+    }
+
+    public func confirmCourseDates(course: String) async throws(PageLampFailure) -> CourseTimeline {
+        timeline(try await base.confirmCourseDates(course: course))
     }
 
     public func mcpClientConfigs(pagelampBinary: String) async throws(PageLampFailure) -> [McpClientConfig] {
         try fail(.clientConfigs)
         return try await base.mcpClientConfigs(pagelampBinary: pagelampBinary)
-    }
-
-    public func mcpLaunch(pagelampBinary: String) async throws(PageLampFailure) -> McpLaunch {
-        try await base.mcpLaunch(pagelampBinary: pagelampBinary)
-    }
-
-    public func doctor() async throws(PageLampFailure) -> DoctorReport {
-        try await base.doctor()
-    }
-
-    public func diagnosticReport() async throws(PageLampFailure) -> String {
-        try await base.diagnosticReport()
-    }
-
-    public func logsDir() async throws(PageLampFailure) -> String {
-        try await base.logsDir()
-    }
-
-    public func lastCrash() async throws(PageLampFailure) -> CrashReport? {
-        try await base.lastCrash()
     }
 
     public func clearLastCrash() async throws(PageLampFailure) {

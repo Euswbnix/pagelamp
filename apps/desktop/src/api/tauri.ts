@@ -11,6 +11,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { listenForStudentInput } from "@/lib/studentInput";
 import { isHttpUrl } from "@/lib/url";
 import type { PageLampApi } from "./client";
 import { ApiError, toApiError } from "./errors";
@@ -30,7 +31,36 @@ function eventChannel<E = SyncEvent>(onEvent: (event: E) => void): Channel<E> {
   return channel;
 }
 
+/** Calls `then` whenever the app window gains (`focused`) or loses focus; returns the stop. */
+function whenFocusBecomes(focused: boolean, then: () => void): () => void {
+  let unlisten: (() => void) | null = null;
+  let stopped = false;
+  // Events need no extra capability (core:default). If listening fails, nothing says so:
+  // the UI doesn't refresh on focus, and the automatic sync hears neither a focus nor the
+  // loss of one (no wait for the student's input begins, or one that began doesn't end).
+  Promise.resolve()
+    .then(() =>
+      getCurrentWindow().onFocusChanged(({ payload: now }) => {
+        if (now === focused) then();
+      }),
+    )
+    .then((stop) => {
+      if (stopped) stop();
+      else unlisten = stop;
+    })
+    .catch(() => {});
+  return () => {
+    stopped = true;
+    unlisten?.();
+  };
+}
+
 export function createTauriApi(): PageLampApi {
+  // Taken once, as the page starts. (Not read later from performance.timeOrigin: WebKit works
+  // that out anew on each read, and it moves by however long the computer has slept since.)
+  const loadedAt = Date.now();
+  // Rust says "first" once per process, to the first ask: one ask per page, the answer kept.
+  let firstPageLoad: Promise<boolean> | null = null;
   return {
     status: () => call("status"),
     listSources: () => call("list_sources"),
@@ -68,6 +98,9 @@ export function createTauriApi(): PageLampApi {
     clearKeepCourseCurrent: (courseId) => call("clear_keep_course_current", { course: courseId }),
     confirmCourseDates: (courseId) => call("confirm_course_dates", { course: courseId }),
     setCourseDates: (courseId, dates) => call("set_course_dates", { course: courseId, dates }),
+    sessionCourses: (courseId) => call("session_courses", { course: courseId }),
+    applyCourseDatesTo: (from, to) => call("apply_course_dates_to", { from, to }),
+    restoreCourseDates: (replaced) => call("restore_course_dates", { replaced }),
 
     lifecycleSummary: () => call("lifecycle_summary"),
     snoozeLifecycleBanner: () => call("snooze_lifecycle_banner"),
@@ -97,6 +130,21 @@ export function createTauriApi(): PageLampApi {
     acceptPassingProposals: (proposalIds) => call("accept_passing_proposals", { proposalIds }),
     dismissCalendarProposal: (proposalId) => call("dismiss_calendar_proposal", { proposalId }),
     syllabusReadingOffers: () => call("syllabus_reading_offers"),
+    readCourseCalendar: (courseId, generationId, options, onEvent) =>
+      call("read_course_calendar", {
+        course: courseId,
+        generationId,
+        options,
+        onEvent: eventChannel(onEvent),
+      }),
+    readCourseCalendars: (courseIds, batchId, options, onEvent) =>
+      call("read_course_calendars", {
+        courses: courseIds,
+        batchId,
+        options,
+        onEvent: eventChannel(onEvent),
+      }),
+    cancelGeneration: (generationId) => call("cancel_generation", { generationId }),
     setCourseAiAccess: (courseId, allowed) =>
       call("set_course_ai_access", { course: courseId, allowed }),
     setCourseMaterialSharing: (courseId, answer) =>
@@ -140,6 +188,8 @@ export function createTauriApi(): PageLampApi {
 
     updatePrefs: () => call("update_prefs"),
     setUpdatePrefs: (prefs) => call("set_update_prefs", { prefs }),
+    syncPrefs: () => call("sync_prefs"),
+    setSyncPrefs: (prefs) => call("set_sync_prefs", { prefs }),
     effectiveUpdateChannel: () => call("effective_update_channel"),
     startupTasks: () => call("startup_tasks"),
     acknowledgeWhatsNew: () => call("acknowledge_whats_new"),
@@ -161,6 +211,8 @@ export function createTauriApi(): PageLampApi {
         throw toApiError(error);
       }
     },
+    openMaterial: (materialId) => call("open_material", { materialId }),
+    revealMaterial: (materialId) => call("reveal_material", { materialId }),
     openExternal: async (url) => {
       // The opener capability is scoped to http(s) too; this check gives a clearer error.
       if (!isHttpUrl(url)) throw new ApiError("invalid", "Only web links can be opened");
@@ -172,26 +224,20 @@ export function createTauriApi(): PageLampApi {
       }
     },
     revealDataDir: () => call("reveal_data_dir"),
-    onWindowFocus: (onFocus) => {
-      let unlisten: (() => void) | null = null;
-      let stopped = false;
-      // Events need no extra capability (core:default). If listening fails, the UI just
-      // doesn't refresh on focus; that's not worth an error.
-      Promise.resolve()
-        .then(() =>
-          getCurrentWindow().onFocusChanged(({ payload: focused }) => {
-            if (focused) onFocus();
-          }),
-        )
-        .then((stop) => {
-          if (stopped) stop();
-          else unlisten = stop;
-        })
-        .catch(() => {});
-      return () => {
-        stopped = true;
-        unlisten?.();
-      };
+    onWindowFocus: (onFocus) => whenFocusBecomes(true, onFocus),
+    onWindowBlur: (onBlur) => whenFocusBecomes(false, onBlur),
+    // Only the browser's own events: nothing a script dispatches is the student.
+    onStudentInput: (onInput, onRelease) =>
+      listenForStudentInput(onInput, true, onRelease, (onBlur) => whenFocusBecomes(false, onBlur)),
+    startedHidden: () => window.__PAGELAMP_WINDOW__?.hidden === true,
+    pageLoadedAt: () => loadedAt,
+    firstPageLoad: () => {
+      // A failed call counts as a reload: never the student opening PageLamp.
+      firstPageLoad ??= call<boolean>("first_page_load").then(
+        (first) => first === true,
+        () => false,
+      );
+      return firstPageLoad;
     },
     revealLogsDir: () => call("reveal_logs_dir"),
     updaterStatus: () => call("updates_status"),
@@ -202,6 +248,18 @@ export function createTauriApi(): PageLampApi {
         await call("log_ui_error", { message, stack });
       } catch {
         // Nowhere left to report it; the UI already shows the original error.
+      }
+    },
+    logAutoSyncStart: async ({ trigger, noted_by, noted_ms_ago }) => {
+      try {
+        // (It answers with the line it wrote, which only the contract test reads.)
+        await call("log_auto_sync_start", {
+          trigger,
+          notedBy: noted_by,
+          notedMsAgo: noted_ms_ago,
+        });
+      } catch {
+        // Only a line in the log: the sync goes on without it.
       }
     },
   };

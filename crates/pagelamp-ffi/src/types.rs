@@ -23,28 +23,43 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::SystemTime;
 
 use pagelamp_app::ai::{
-    AiBackendStatus, AiStatus, BackendKind, BackendProblem, BackendRef, BackendState, BudgetStatus,
-    CostBasis, CostEstimate, CostKind, DisclosureFacts, EstimateRequest, FeatureRouting, GenEvent,
-    GenNoticeCode, GenStage, GenerationMeta, LocalServer, LocalServerKind, ModelChoice, ModelInfo,
-    ModelProviderRecord, ProbeReport, ProviderPreset, ProviderWire, Recipient, RemoveAiDataReport,
-    RetentionFact, SentData, StructuredOutputTier, TokenUsage, TrainingFact, UsageRow,
-    UsageSummary,
+    AiBackendStatus, AiDoctor, AiProviderCheck, AiStatus, BackendKind, BackendProblem, BackendRef,
+    BackendState, BudgetStatus, CostBasis, CostEstimate, CostKind, DisclosureFacts,
+    EstimateRequest, FeatureRouting, GenEvent, GenNoticeCode, GenStage, GenerationMeta,
+    LocalServer, LocalServerKind, ModelChoice, ModelInfo, ModelProviderRecord, ProbeReport,
+    ProviderPreset, ProviderWire, Recipient, RemoveAiDataReport, RetentionFact, SentData,
+    StructuredOutputTier, TokenUsage, TrainingFact, UsageRow, UsageSummary,
 };
 use pagelamp_app::diagnostics::{
     CrashReport, DoctorReport, DoctorSource, ExtractWorkerCheck, ExtractWorkerStatus,
     McpClientPresence, ProcessKind, UnreadableFiles,
 };
 use pagelamp_app::{
-    Activity, ActivityItem, ActivityKind, AppStatus, BackupInfo, BreakInput, CourseDatesInput,
-    CourseLifecycleEntry, InstallKind, LifecycleSummary, LostAfterPurge, McpClient,
-    McpClientConfig, McpLaunch, McpNoteCode, PurgeReport, RemovalPreview, RemovalPreviewItem,
-    RemovalReason, RemovalReport, RemoveOptions, RemovedCourse, RestoreFailure, RestoreOutcome,
-    SegmentInput, SourceSyncResult, StartupTasks, SyncEvent, SyncRequest, SyncSummary,
-    TemporaryLocation, TombstoneState, UpdateChannel, UpdateCheckOutcome, UpdateCheckRecord,
-    UpdatePrefs, WhatsNew, WhatsNewTopic,
+    Activity, ActivityItem, ActivityKind, AppErrorKind, AppStatus, ApplyDatesReport,
+    ApplySkipReason, AutoSync, AutoSyncTrigger, BackupInfo, BreakInput, CalendarBatchEvent,
+    CalendarRunOutcome, CourseCalendarView, CourseDatesInput, CourseLifecycleEntry, InstallKind,
+    LifecycleSummary, LostAfterPurge, McpClient, McpClientConfig, McpLaunch, McpNoteCode,
+    PurgeReport, ReadCalendarOptions, RemovalPreview, RemovalPreviewItem, RemovalReason,
+    RemovalReport, RemoveOptions, RemovedCourse, ReplacedDates, RestoreFailure, RestoreOutcome,
+    SegmentInput, SessionCourse, SessionCourses, SkippedCourse, SourceSyncResult, StartupTasks,
+    SyllabusOffer, SyncDue, SyncEvent, SyncPrefs, SyncRequest, SyncSummary, TemporaryLocation,
+    TombstoneState, UpdateChannel, UpdateCheckOutcome, UpdateCheckRecord, UpdatePrefs, WhatsNew,
+    WhatsNewTopic,
 };
 use pagelamp_core::ai::{AiFeature, BlockReason, Effort, MaterialSharing, ModelErrorKind};
 use pagelamp_core::ai_gate::{ContextCourse, ContextSummary, LeftOutMaterial, LeftOutReason};
+use pagelamp_core::calendar::assemble::{
+    AlternativeDate, CalendarChange, CalendarConflict, ChangeCode, ConflictCode, DateKind,
+    ProposedDate,
+};
+use pagelamp_core::calendar::candidates::{CalendarCandidate, CandidateLeftOut, CandidateReason};
+use pagelamp_core::calendar::proposal::{AcceptedCalendar, CalendarProposal};
+use pagelamp_core::calendar::validate::{DateEvidence, DropCount, DropReason};
+use pagelamp_core::calendar::{CalendarWeek, CourseCalendar};
+use pagelamp_core::coverage::{
+    CourseHomeKind, CourseHomeState, CoverageArea, CoverageCounts, CoverageListState,
+    CoverageReason, CoverageView, MaterialRef, NotReadable,
+};
 use pagelamp_core::model::{
     AiLabel, AiMaterialsState, AiPolicy, BreakKind, CalendarBreak, CalendarOrigin, CalendarStatus,
     Confidence, Course, CourseGroup, CourseLifecycle, CoursePhase, CourseTimeline, DateSpan,
@@ -56,8 +71,8 @@ use pagelamp_core::model::{
 };
 use pagelamp_core::source::{CourseSyncSummary, SyncStage};
 use pagelamp_core::views::{
-    CourseCounts, CourseOverview, CourseSummary, Deadline, MaterialView, WeekMaterials,
-    WeekNoteKind,
+    CourseCounts, CourseOverview, CourseSummary, Deadline, MaterialView, TextProblem,
+    WeekMaterials, WeekNoteKind,
 };
 
 use crate::PageLampError;
@@ -94,6 +109,14 @@ uniffi::custom_type!(JsonString, String, {
 /// map; the order of environment variables carries no meaning.
 pub type EnvMap = BTreeMap<String, String>;
 uniffi::custom_type!(EnvMap, HashMap<String, String>, {
+    remote,
+    lower: |map| map.into_iter().collect(),
+    try_lift: |map| Ok(map.into_iter().collect()),
+});
+
+/// Times by source id (`AppStatus.deadlines_synced_at`). Swift: `[String: Date]`.
+pub type SyncTimes = BTreeMap<String, Timestamp>;
+uniffi::custom_type!(SyncTimes, HashMap<String, Timestamp>, {
     remote,
     lower: |map| map.into_iter().collect(),
     try_lift: |map| Ok(map.into_iter().collect()),
@@ -184,6 +207,7 @@ pub struct Course {
     pub ai_policy: AiPolicy,
     pub ai_policy_note: Option<String>,
     pub ai_access: bool,
+    pub material_sharing: MaterialSharing,
     pub hidden: bool,
     pub enrollment_active: bool,
     pub updated_at: Timestamp,
@@ -337,6 +361,7 @@ pub enum TermAnchorSource {
     LmsTerm,
     FolderConfig,
     InstitutionCalendar,
+    SameSession,
     PublishedWeekLabels,
     NoAnchor,
 }
@@ -429,6 +454,8 @@ pub struct TermResolution {
     pub not_used: Vec<RejectedDates>,
     pub student_start: Option<IsoDate>,
     pub student_end: Option<IsoDate>,
+    #[uniffi(default = true)]
+    pub student_dates_confirmed: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -454,14 +481,20 @@ pub enum EvidenceCode {
     LmsTermDates,
     FolderDates,
     InstitutionCalendar,
+    SameSessionAnchor,
+    SameSessionUnlocks,
+    DatesCopiedFrom,
     WeekLabelsFit,
     NoCourseDates,
     TermLooksLikeEnrollmentWindow,
     DatesNotUsed,
     EndNotUsed,
     DatesAgree,
+    SameSessionDisagrees,
+    SameSessionSplit,
     DatesMayBeWrong,
     SessionWindow,
+    InstitutionCalendarMissing,
     WeekFromDates,
     WeekFromModuleUnlock,
     WeekFromRecentMaterials,
@@ -561,6 +594,8 @@ pub struct StoreCounts {
     pub chunks: u32,
     pub events: u32,
     pub study_plans: u32,
+    #[uniffi(default)]
+    pub removed_courses: u32,
 }
 
 #[uniffi::remote(Record)]
@@ -619,6 +654,10 @@ pub struct CourseSummary {
     pub next_deadline: Option<Deadline>,
     pub source_label: String,
     pub last_synced_at: Option<Timestamp>,
+    #[uniffi(default = None)]
+    pub deadlines_synced_at: Option<Timestamp>,
+    #[uniffi(default)]
+    pub structure_pending: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -636,6 +675,25 @@ pub struct MaterialView {
     pub text_error: Option<String>,
     pub download_blocked: Option<DownloadBlock>,
     pub chunk_count: u32,
+    #[uniffi(default)]
+    pub text_problem: Option<TextProblem>,
+}
+
+/// Why a material's text can't be read.
+#[uniffi::remote(Enum)]
+pub enum TextProblem {
+    NoText,
+    TooLarge,
+    PasswordProtected,
+    Malformed,
+    TimedOut,
+    CpuLimit,
+    MemoryLimit,
+    Crashed,
+    BadOutput,
+    SpawnFailed,
+    ProtocolMismatch,
+    Other,
 }
 
 #[uniffi::remote(Record)]
@@ -651,6 +709,116 @@ pub struct CourseOverview {
     pub source_label: String,
     pub last_synced_at: Option<Timestamp>,
     pub downloadable_files: u32,
+    #[uniffi(default = None)]
+    pub deadlines_synced_at: Option<Timestamp>,
+    #[uniffi(default)]
+    pub structure_pending: bool,
+    #[uniffi(default = None)]
+    pub coverage: Option<CoverageView>,
+}
+
+// ----- what a sync read of a Canvas course, and what it didn't --------------------------------
+
+#[uniffi::remote(Enum)]
+pub enum CoverageReason {
+    IndexHidden,
+    NeedsDownload,
+    TooLarge,
+    Locked,
+    WouldMarkViewed,
+    ByRule,
+    OutsideCanvas,
+    NotRead,
+    OtherCourse,
+    Capped,
+    FailedThisSync,
+    NoLongerInCanvas,
+    Other,
+}
+
+#[uniffi::remote(Enum)]
+pub enum CoverageArea {
+    Home,
+    Syllabus,
+    Modules,
+    Pages,
+    Files,
+    Announcements,
+    Assignments,
+    Quizzes,
+    Discussions,
+    Grades,
+    People,
+    ExternalTool,
+    Other,
+}
+
+#[uniffi::remote(Enum)]
+pub enum CourseHomeKind {
+    Page,
+    Modules,
+    Syllabus,
+    Assignments,
+    Activity,
+    Unknown,
+}
+
+#[uniffi::remote(Enum)]
+pub enum CourseHomeState {
+    Read,
+    Locked,
+    NotAPage,
+    Missing,
+    Failed,
+    Unknown,
+}
+
+#[uniffi::remote(Enum)]
+pub enum CoverageListState {
+    Read,
+    Hidden,
+    Failed,
+    Unknown,
+}
+
+#[uniffi::remote(Record)]
+pub struct MaterialRef {
+    pub id: String,
+    pub title: String,
+}
+
+#[uniffi::remote(Record)]
+pub struct NotReadable {
+    pub area: CoverageArea,
+    pub reason: CoverageReason,
+    pub title: Option<String>,
+    pub url: Option<String>,
+    pub count: u32,
+}
+
+#[uniffi::remote(Record)]
+pub struct CoverageCounts {
+    pub pages: u32,
+    pub linked_pages: u32,
+    pub files: u32,
+    pub linked_files: u32,
+    pub capped: u32,
+    pub off_site_links: u32,
+}
+
+#[uniffi::remote(Record)]
+pub struct CoverageView {
+    pub home_kind: CourseHomeKind,
+    pub home_state: CourseHomeState,
+    pub home: Option<MaterialRef>,
+    pub syllabus: Option<MaterialRef>,
+    pub pages_list: CoverageListState,
+    pub files_list: CoverageListState,
+    pub not_readable: Vec<NotReadable>,
+    pub not_readable_more: u32,
+    pub announcements_synced: u32,
+    pub counts: CoverageCounts,
+    pub written_at: Option<Timestamp>,
 }
 
 #[uniffi::remote(Enum)]
@@ -684,6 +852,16 @@ pub struct CourseSyncSummary {
     pub files: u32,
     pub events: u32,
     pub warnings: u32,
+    #[uniffi(default)]
+    pub linked_pages: u32,
+    #[uniffi(default)]
+    pub linked_files: u32,
+    #[uniffi(default)]
+    pub not_read: u32,
+    #[uniffi(default)]
+    pub pages_hidden: bool,
+    #[uniffi(default)]
+    pub files_hidden: bool,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -699,6 +877,36 @@ pub struct AppStatus {
     pub counts: StoreCounts,
     pub last_synced_at: Option<Timestamp>,
     pub sync_in_progress: bool,
+    pub auto_sync: AutoSync,
+    pub deadlines_synced_at: SyncTimes,
+}
+
+/// How often PageLamp syncs by itself while it runs.
+#[uniffi::remote(Enum)]
+pub enum AutoSync {
+    Off,
+    Daily,
+    TwiceDaily,
+}
+
+/// The student's sync settings.
+#[uniffi::remote(Record)]
+pub struct SyncPrefs {
+    pub auto_sync: AutoSync,
+}
+
+/// Why PageLamp starts a sync by itself.
+#[uniffi::remote(Enum)]
+pub enum AutoSyncTrigger {
+    Unattended,
+    Attended,
+}
+
+/// Whether an automatic sync is due, by trigger.
+#[uniffi::remote(Record)]
+pub struct SyncDue {
+    pub unattended: bool,
+    pub attended: bool,
 }
 
 /// Options for a sync run; `SyncRequest()` in Swift equals the facade's `SyncRequest::default()`
@@ -712,6 +920,8 @@ pub struct SyncRequest {
     pub max_file_mb: u32,
     #[uniffi(default)]
     pub only_courses: Vec<String>,
+    #[uniffi(default = None)]
+    pub automatic: Option<AutoSyncTrigger>,
 }
 
 /// What a sync step is doing (translate it; `SyncEvent.progress`'s message is English).
@@ -894,6 +1104,12 @@ pub struct DoctorReport {
     pub last_crash: Option<CrashReport>,
     pub extract_worker: ExtractWorkerCheck,
     pub unreadable_files: Vec<UnreadableFiles>,
+    #[uniffi(default)]
+    pub ai: AiDoctor,
+    #[uniffi(default)]
+    pub enrollment_window_terms: u32,
+    #[uniffi(default)]
+    pub removals_waiting: u32,
 }
 
 /// Whether the extraction worker works (`spawn_failed`: blocked by antivirus or Smart App
@@ -919,7 +1135,24 @@ pub struct UnreadableFiles {
     pub count: u32,
 }
 
-// ----- updates and activity (v0.3 M0.4; methods are wired by the leader) ----------------------
+/// `AiDoctor()` in Swift is the empty report (every field has a default).
+#[uniffi::remote(Record)]
+pub struct AiDoctor {
+    #[uniffi(default)]
+    pub providers: Vec<AiProviderCheck>,
+    #[uniffi(default)]
+    pub local_servers: Vec<LocalServer>,
+}
+
+#[uniffi::remote(Record)]
+pub struct AiProviderCheck {
+    pub preset: String,
+    pub on_device: bool,
+    pub key_present: Option<bool>,
+    pub reachable: Option<bool>,
+}
+
+// ----- updates and activity (v0.3 M0.4; `PageLamp::startup_tasks` and friends) ----------------
 
 #[uniffi::remote(Enum)]
 pub enum UpdateChannel {
@@ -937,6 +1170,9 @@ pub struct UpdatePrefs {
 pub enum WhatsNewTopic {
     UpdateCheck,
     CourseWeeks,
+    AutoSync,
+    CanvasCoverage,
+    CourseRemoval,
 }
 
 #[uniffi::remote(Record)]
@@ -950,6 +1186,7 @@ pub struct StartupTasks {
     pub whats_new: Option<WhatsNew>,
     pub update_check_due: bool,
     pub updated_from: Option<String>,
+    pub sync_due: SyncDue,
 }
 
 #[uniffi::remote(Enum)]
@@ -985,7 +1222,7 @@ pub struct Activity {
     pub other_process_syncing: bool,
 }
 
-// ----- AI (v0.3 M1; methods are wired by the leader) ------------------------------------------
+// ----- AI (v0.3 M1) ---------------------------------------------------------------------------
 
 #[uniffi::remote(Enum)]
 pub enum AiFeature {
@@ -1170,6 +1407,7 @@ pub enum CostKind {
     PlanCredits,
     FreeOnDevice,
     CloudViaLocal,
+    SelfHosted,
 }
 
 #[uniffi::remote(Enum)]
@@ -1518,6 +1756,8 @@ pub struct RemovalReport {
     pub removed: Vec<RemovedCourse>,
     pub purged_now: bool,
     pub backup_deleted: bool,
+    #[uniffi(default)]
+    pub backup_failed: bool,
 }
 
 #[uniffi::remote(Enum)]
@@ -1539,6 +1779,10 @@ pub struct RestoreOutcome {
 pub struct PurgeReport {
     pub purged: Vec<String>,
     pub files_pending: Vec<String>,
+    #[uniffi(default)]
+    pub backup_deleted: bool,
+    #[uniffi(default)]
+    pub backup_failed: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -1564,4 +1808,307 @@ pub struct SegmentInput {
     pub first_class: IsoDate,
     pub last_class: Option<IsoDate>,
     pub restart_numbering: bool,
+}
+
+// ----- the courses of one session ("apply these dates to my other courses") ------------------
+
+#[uniffi::remote(Record)]
+pub struct SessionCourses {
+    pub session: Option<String>,
+    pub campus: Option<u8>,
+    pub courses: Vec<SessionCourse>,
+}
+
+#[uniffi::remote(Record)]
+pub struct SessionCourse {
+    pub course_id: String,
+    pub name: String,
+    pub code: Option<String>,
+    pub hidden: bool,
+    pub own_dates: bool,
+    pub student_start: Option<IsoDate>,
+    pub student_end: Option<IsoDate>,
+    pub week_one_monday: Option<IsoDate>,
+    pub anchor: TermAnchorSource,
+}
+
+#[uniffi::remote(Enum)]
+pub enum ApplySkipReason {
+    NotSameSession,
+    FromCourse,
+    NoDates,
+    DatesNotConfirmed,
+    UnknownCourse,
+}
+
+#[uniffi::remote(Record)]
+pub struct SkippedCourse {
+    pub course_id: String,
+    pub reason: ApplySkipReason,
+}
+
+#[uniffi::remote(Record)]
+pub struct ReplacedDates {
+    pub course_id: String,
+    pub start: Option<IsoDate>,
+    pub end: Option<IsoDate>,
+    pub legacy: bool,
+    pub copied_from: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ApplyDatesReport {
+    pub applied: Vec<String>,
+    pub skipped: Vec<SkippedCourse>,
+    pub replaced: Vec<ReplacedDates>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Course calendar proposals (v0.3 F3; calendar design §4, §7)
+// ---------------------------------------------------------------------------------------------
+
+/// The kind of a facade error, where a record carries one (`CalendarRunOutcome.error`); errors
+/// themselves arrive as `PageLampError`.
+#[uniffi::remote(Enum)]
+pub enum AppErrorKind {
+    Auth,
+    Network,
+    Invalid,
+    NotFound,
+    Ambiguous,
+    Busy,
+    SchemaTooNew,
+    SchemaTooOld,
+    Blocked,
+    Model,
+    Cancelled,
+    Internal,
+}
+
+#[uniffi::remote(Record)]
+pub struct CourseCalendar {
+    pub segments: Vec<TeachingSegment>,
+    pub breaks: Vec<CalendarBreak>,
+    pub exam_period: Option<DateSpan>,
+    pub final_exam_on: Option<IsoDate>,
+    pub weeks: Vec<CalendarWeek>,
+}
+
+#[uniffi::remote(Record)]
+pub struct CalendarWeek {
+    pub number: u32,
+    pub starts_on: IsoDate,
+    pub topic: Option<String>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DateKind {
+    FirstClass,
+    LastClass,
+    BreakSpan,
+    ExamPeriod,
+    FinalExam,
+    WeekStart,
+}
+
+#[uniffi::remote(Record)]
+pub struct DateEvidence {
+    pub material_id: String,
+    pub title: String,
+    pub locator: Option<String>,
+    pub quote: Option<String>,
+    pub url: Option<String>,
+    pub derived: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct AlternativeDate {
+    pub date: IsoDate,
+    pub end: Option<IsoDate>,
+    pub label: String,
+    pub evidence: Vec<DateEvidence>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ProposedDate {
+    pub kind: DateKind,
+    pub segment: u32,
+    pub date: IsoDate,
+    pub end: Option<IsoDate>,
+    pub label: String,
+    pub evidence: Vec<DateEvidence>,
+    pub alternatives: Vec<AlternativeDate>,
+    pub week: Option<u32>,
+    pub break_kind: Option<BreakKind>,
+    pub numbered: Option<bool>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum ConflictCode {
+    SyllabusFromAnotherYear,
+    Inconsistent,
+    DisagreesWithNotes,
+    DisagreesWithLmsDates,
+    DisagreesWithClassEvent,
+    DiffersFromInstitutionCalendar,
+}
+
+#[uniffi::remote(Record)]
+pub struct CalendarConflict {
+    pub code: ConflictCode,
+    pub kind: DateKind,
+    pub segment: u32,
+    pub options: Vec<AlternativeDate>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum DropReason {
+    UnknownSource,
+    UnsupportedQuote,
+    DateNotInQuote,
+    AmbiguousYear,
+    OutsideFrame,
+    Inconsistent,
+    TableDropped,
+}
+
+#[uniffi::remote(Record)]
+pub struct DropCount {
+    pub reason: DropReason,
+    pub count: u32,
+}
+
+#[uniffi::remote(Enum)]
+pub enum ChangeCode {
+    NewCalendar,
+    FirstClassMoved,
+    LastClassMoved,
+    BreakAdded,
+    BreakRemoved,
+    ExamsEndMoved,
+    WeekTodayChanges,
+    PhaseChanges,
+}
+
+#[uniffi::remote(Record)]
+pub struct CalendarChange {
+    pub code: ChangeCode,
+    pub params: Vec<EvidenceParam>,
+}
+
+#[uniffi::remote(Record)]
+pub struct CalendarProposal {
+    pub id: i64,
+    pub course_id: String,
+    pub origin: CalendarOrigin,
+    pub calendar: CourseCalendar,
+    pub dates: Vec<ProposedDate>,
+    pub conflicts: Vec<CalendarConflict>,
+    pub dropped: Vec<DropCount>,
+    pub low_quality: bool,
+    pub passing: bool,
+    pub ai_label: Option<AiLabel>,
+    pub sharing_reminder: bool,
+    pub resulting_week_today: Option<u32>,
+    pub resulting_phase: CoursePhase,
+    pub changes: Vec<CalendarChange>,
+    pub created_at: Timestamp,
+}
+
+#[uniffi::remote(Record)]
+pub struct AcceptedCalendar {
+    pub id: i64,
+    pub origin: CalendarOrigin,
+    pub calendar: CourseCalendar,
+    pub dates: Vec<ProposedDate>,
+    pub ai_label: Option<AiLabel>,
+    pub accepted_at: Timestamp,
+    pub stale: bool,
+    pub stale_since: Option<IsoDate>,
+    pub changed_materials: Vec<String>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum CandidateReason {
+    Syllabus,
+    LinkedFromSyllabus,
+    TitleOutline,
+    TitleSchedule,
+    TitleInfo,
+    FrontPage,
+    StartModule,
+    Announcement,
+    NamedInCourseToml,
+    StudentAdded,
+}
+
+#[uniffi::remote(Enum)]
+pub enum CandidateLeftOut {
+    NoText,
+    Scanned,
+    OverBudget,
+    ExcludedByStudent,
+}
+
+#[uniffi::remote(Record)]
+pub struct CalendarCandidate {
+    pub material_id: String,
+    pub title: String,
+    pub kind: MaterialKind,
+    pub reason: CandidateReason,
+    pub included: bool,
+    pub student_choice: Option<bool>,
+    pub has_text: bool,
+    pub downloadable: bool,
+    pub left_out: Option<CandidateLeftOut>,
+    pub url: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct CourseCalendarView {
+    pub course_id: String,
+    pub accepted: Option<AcceptedCalendar>,
+    pub proposals: Vec<CalendarProposal>,
+    pub status: CalendarStatus,
+    pub candidates: Vec<CalendarCandidate>,
+    pub blocked: Option<BlockReason>,
+}
+
+#[uniffi::remote(Record)]
+pub struct SyllabusOffer {
+    pub course_id: String,
+    pub reason_code: String,
+    pub candidates: u32,
+    pub has_text: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct ReadCalendarOptions {
+    #[uniffi(default)]
+    pub override_budget: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct CalendarRunOutcome {
+    pub course_id: String,
+    pub proposal_id: Option<i64>,
+    pub passing: bool,
+    pub blocked: Option<BlockReason>,
+    pub error: Option<AppErrorKind>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum CalendarBatchEvent {
+    CourseStarted {
+        course_id: String,
+        index: u32,
+        total: u32,
+    },
+    Gen {
+        course_id: String,
+        event: GenEvent,
+    },
+    CourseFinished {
+        outcome: CalendarRunOutcome,
+    },
 }

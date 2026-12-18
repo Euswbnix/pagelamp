@@ -92,10 +92,10 @@ fn fixture(dir: &Path) -> PathBuf {
                     text: (*text).into(),
                 })
                 .collect();
-            store.replace_chunks(&mid(name), &chunks).unwrap();
             store
                 .set_text_state(&mid(name), TextStatus::Ok, None, Some("h"))
                 .unwrap();
+            store.replace_chunks(&mid(name), &chunks).unwrap();
         };
     material(
         "101",
@@ -225,6 +225,7 @@ async fn tools_prompts_and_server_info_come_from_the_contract() {
             "get_study_plan",
             "list_courses",
             "list_deadlines",
+            "list_materials",
             "read_material",
             "save_study_plan",
             "search_materials",
@@ -241,20 +242,39 @@ async fn tools_prompts_and_server_info_come_from_the_contract() {
             .to_string()
     };
     assert_eq!(description("list_courses"), text::LIST_COURSES);
-    assert_eq!(description("course_overview"), text::COURSE_OVERVIEW);
+    assert_eq!(
+        description("course_overview"),
+        text::course_overview_description()
+    );
     assert_eq!(description("week_materials"), text::WEEK_MATERIALS);
     assert_eq!(description("read_material"), text::READ_MATERIAL);
+    assert_eq!(
+        description("list_materials"),
+        text::list_materials_description()
+    );
     assert_eq!(description("search_materials"), text::SEARCH_MATERIALS);
     assert_eq!(description("list_deadlines"), text::LIST_DEADLINES);
     assert_eq!(description("get_announcements"), text::GET_ANNOUNCEMENTS);
     assert_eq!(description("get_study_plan"), text::GET_STUDY_PLAN);
     assert_eq!(description("save_study_plan"), text::SAVE_STUDY_PLAN);
     assert_eq!(description("sync_status"), text::sync_status_description());
+    // Every tool declares all four hints explicitly (strict tool directories reject a missing
+    // one): only the writes aren't read-only or idempotent, and nothing reaches the network.
+    const WRITES: &[&str] = &["save_study_plan"];
     for tool in &tools {
-        let read_only = tool.annotations.as_ref().and_then(|a| a.read_only_hint);
+        let hints = tool
+            .annotations
+            .as_ref()
+            .unwrap_or_else(|| panic!("{} has no annotations", tool.name));
+        let writes = WRITES.contains(&tool.name.as_ref());
         assert_eq!(
-            read_only,
-            Some(tool.name != "save_study_plan"),
+            (
+                hints.read_only_hint,
+                hints.destructive_hint,
+                hints.idempotent_hint,
+                hints.open_world_hint
+            ),
+            (Some(!writes), Some(false), Some(!writes), Some(false)),
             "{}",
             tool.name
         );
@@ -313,9 +333,11 @@ async fn course_listing_overview_and_week() {
 
     // Unknown and hidden courses are tool errors listing what exists.
     for course in ["NOPE999", "DEMO303"] {
-        let result = call(&client, "course_overview", json!({ "course": course })).await;
-        assert!(is_error(&result));
-        assert!(text_of(&result).contains("DEMO101"), "{}", text_of(&result));
+        for tool in ["course_overview", "list_materials"] {
+            let result = call(&client, tool, json!({ "course": course })).await;
+            assert!(is_error(&result), "{tool} {course}");
+            assert!(text_of(&result).contains("DEMO101"), "{}", text_of(&result));
+        }
     }
     client.cancel().await.unwrap();
 }
@@ -725,6 +747,603 @@ async fn the_course_a_prompt_names_is_accepted_by_the_tools_it_names() {
     client.cancel().await.unwrap();
 }
 
+/// `sync_status` says whether PageLamp refreshes by itself, and tells apart old data, a
+/// source that never synced and one only the student can fix. No text tells an AI app to
+/// sync: one that can run commands or open apps must not do it for the student.
+#[tokio::test]
+async fn sync_status_reports_automatic_sync_and_what_each_source_needs() {
+    use pagelamp_core::auto_sync::{AutoSync, SYNC_PREFS_KEY, SyncPrefs};
+    use text::Freshness;
+
+    let temp = tempfile::tempdir().unwrap();
+    let db = fixture(temp.path());
+    let client = connect(db.clone()).await;
+    let status = || async { json_of(&call(&client, "sync_status", json!({})).await) };
+
+    let fresh = status().await;
+    assert_eq!(fresh["auto_sync"], "twice_daily");
+    assert_eq!(fresh["last_automatic_sync_at"], Value::Null);
+    assert_eq!(fresh["sources"][0]["state"], "fresh");
+    assert!(fresh.get("hint").is_none());
+
+    // 30 hours old with automatic sync on: the student only has to open PageLamp.
+    set(&db, |s| {
+        s.record_sync(SOURCE, Utc::now() - TimeDelta::hours(30), None)
+            .unwrap()
+    });
+    let old = status().await;
+    assert_eq!(
+        (&old["stale"], &old["sources"][0]["state"]),
+        (&json!(true), &json!("old"))
+    );
+    assert_eq!(
+        old["hint"],
+        text::freshness_hint(Freshness::Old, true).unwrap()
+    );
+    let list = json_of(&call(&client, "list_courses", json!({})).await);
+    assert_eq!(list["hint"], old["hint"], "the same hint on list_courses");
+    // With nobody at the app only deadlines and announcements are read: an hour ago here.
+    // Then the materials are old and the deadlines aren't, and the hint says so, never "it
+    // refreshes while the app is open" (the app was open all along).
+    use pagelamp_core::auto_sync::{LIGHT_SYNC_KEY, LightSync};
+    let mut light = LightSync::default();
+    light.light_run_ended(SOURCE, Utc::now() - TimeDelta::hours(1), &[]);
+    set(&db, |s| s.set_setting(LIGHT_SYNC_KEY, &light).unwrap());
+    let partly = status().await;
+    assert_eq!(
+        (&partly["stale"], &partly["sources"][0]["state"]),
+        (&json!(true), &json!("materials_old"))
+    );
+    let hint = text::freshness_hint(Freshness::MaterialsOld, true).unwrap();
+    assert_eq!(partly["hint"], hint);
+    assert!(hint.starts_with("Deadlines and announcements are current"));
+    assert!(!hint.contains("by itself"));
+    // With automatic sync off, opening the window reads nothing: the student presses Sync.
+    set(&db, |s| {
+        s.set_setting(
+            SYNC_PREFS_KEY,
+            &SyncPrefs {
+                auto_sync: AutoSync::Off,
+            },
+        )
+        .unwrap()
+    });
+    let partly_off = status().await;
+    assert_eq!(partly_off["sources"][0]["state"], "materials_old");
+    let hint_off = text::freshness_hint(Freshness::MaterialsOld, false).unwrap();
+    assert_eq!(partly_off["hint"], hint_off);
+    assert!(
+        hint_off.contains("press Sync") && !hint_off.contains("opens its window"),
+        "{hint_off}"
+    );
+    set(&db, |s| {
+        s.remove_setting(SYNC_PREFS_KEY).unwrap();
+        s.remove_setting(LIGHT_SYNC_KEY).unwrap();
+    });
+    // Once a day, 30 hours isn't stale yet (the threshold follows the setting).
+    set(&db, |s| {
+        s.set_setting(
+            SYNC_PREFS_KEY,
+            &SyncPrefs {
+                auto_sync: AutoSync::Daily,
+            },
+        )
+        .unwrap()
+    });
+    let daily = status().await;
+    assert_eq!(
+        (&daily["auto_sync"], &daily["stale"]),
+        (&json!("daily"), &json!(false))
+    );
+    assert!(daily.get("hint").is_none());
+    // Off: old again, and the student has to press Sync.
+    set(&db, |s| {
+        s.set_setting(
+            SYNC_PREFS_KEY,
+            &SyncPrefs {
+                auto_sync: AutoSync::Off,
+            },
+        )
+        .unwrap()
+    });
+    let off = status().await;
+    assert_eq!(off["auto_sync"], "off");
+    assert_eq!(
+        off["hint"],
+        text::freshness_hint(Freshness::Old, false).unwrap()
+    );
+
+    // An expired token: only the student can fix it, and that comes first.
+    set(&db, |s| {
+        s.record_sync(
+            SOURCE,
+            Utc::now(),
+            Some((SourceErrorKind::AuthExpiredOrRevoked, "the token expired")),
+        )
+        .unwrap();
+        s.upsert_source(&SourceRecord {
+            id: "folder:new".into(),
+            kind: SourceKind::Folder,
+            label: "New folder".into(),
+            config: json!({ "path": "/demo/new" }),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+    });
+    let needs = status().await;
+    let states: Vec<&str> = needs["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["state"].as_str().unwrap())
+        .collect();
+    assert_eq!(states, ["needs_student", "never_synced"]);
+    assert_eq!(
+        needs["hint"],
+        text::freshness_hint(Freshness::NeedsStudent, false).unwrap()
+    );
+
+    // Nothing tells the AI app to sync, and every hint tells it not to.
+    let mut texts = vec![
+        text::instructions(),
+        text::sync_status_description(),
+        text::not_initialised(),
+        text::structure_pending(),
+        // What the tools say about a material without text, and where they are described.
+        text::course_overview_description(),
+        text::list_materials_description(),
+        text::READ_MATERIAL.to_string(),
+        text::some_not_downloaded(2),
+        text::not_downloaded(None),
+        text::not_downloaded(Some(DownloadBlock::TooLarge)),
+        text::not_downloaded(Some(DownloadBlock::Locked)),
+    ];
+    texts.extend(pagelamp_core::coverage::CoverageReason::ALL.map(text::not_read));
+    for structure_pending in [true, false] {
+        let read_at = Some(Utc::now());
+        for (materials, deadlines) in [(None, None), (read_at, None), (None, read_at)] {
+            texts.push(text::data_as_of(text::DataAsOf {
+                materials,
+                deadlines,
+                structure_pending,
+            }));
+        }
+    }
+    for worst in [
+        Freshness::NeedsStudent,
+        Freshness::NeverSynced,
+        Freshness::Failed,
+        Freshness::Old,
+        Freshness::MaterialsOld,
+    ] {
+        for on in [true, false] {
+            let hint = text::freshness_hint(worst, on).unwrap();
+            assert!(hint.ends_with(text::NEVER_SYNC_FOR_THE_STUDENT), "{hint}");
+            texts.push(hint);
+        }
+    }
+    assert_eq!(text::freshness_hint(Freshness::Fresh, true), None);
+    for text in &texts {
+        assert!(
+            !text.contains(&format!("{} sync", brand::CLI_NAME)),
+            "{text}"
+        );
+        assert!(!text.contains("run `"), "{text}");
+    }
+    client.cancel().await.unwrap();
+}
+
+/// The read tools say how old their data is in one line.
+#[tokio::test]
+async fn read_tools_carry_one_data_as_of_line() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = fixture(temp.path());
+    let synced = "2026-09-28T14:03:00Z".parse().unwrap();
+    set(&db, |s| s.record_sync(SOURCE, synced, None).unwrap());
+    let line = "Data as of 2026-09-28 14:03 UTC (the last sync of this course's source).";
+    let as_of = |materials, deadlines| {
+        text::data_as_of(text::DataAsOf {
+            materials,
+            deadlines,
+            structure_pending: false,
+        })
+    };
+    assert_eq!(as_of(Some(synced), None), line);
+    assert_eq!(as_of(Some(synced), Some(synced)), line);
+    let client = connect(db.clone()).await;
+    let overview = json_of(&call(&client, "course_overview", json!({"course": "DEMO101"})).await);
+    assert_eq!(overview["data_as_of"], line);
+    let week = json_of(&call(&client, "week_materials", json!({"course": "DEMO101"})).await);
+    assert_eq!(week["data_as_of"], line);
+    let read = text_of(
+        &call(
+            &client,
+            "read_material",
+            json!({"material_id": mid("week3-slides")}),
+        )
+        .await,
+    );
+    assert_eq!(
+        read.lines().filter(|l| l.starts_with("Data as of")).count(),
+        1
+    );
+    assert!(read.contains(line), "{read}");
+    assert_eq!(
+        as_of(None, None),
+        "This course's source has never finished a full sync."
+    );
+
+    // An automatic sync read the deadlines and announcements later: both clocks are named.
+    use pagelamp_core::auto_sync::{LIGHT_SYNC_KEY, LightSync};
+    let read_at: chrono::DateTime<Utc> = "2026-09-29T02:10:00Z".parse().unwrap();
+    let mut light = LightSync::default();
+    light.synced_at.insert(SOURCE.to_string(), read_at);
+    set(&db, |s| s.set_setting(LIGHT_SYNC_KEY, &light).unwrap());
+    let two = "Materials as of 2026-09-28 14:03 UTC (the last full sync of this course's \
+               source); deadlines and announcements as of 2026-09-29 02:10 UTC.";
+    assert_eq!(as_of(Some(synced), Some(read_at)), two);
+    assert_eq!(
+        as_of(None, Some(read_at)),
+        "This course's source has never finished a full sync; deadlines and announcements as \
+         of 2026-09-29 02:10 UTC."
+    );
+    let overview = json_of(&call(&client, "course_overview", json!({"course": "DEMO101"})).await);
+    assert_eq!(overview["data_as_of"], two);
+    assert!(overview.get("structure_pending").is_none());
+    let week = json_of(&call(&client, "week_materials", json!({"course": "DEMO101"})).await);
+    assert_eq!(week["data_as_of"], two);
+    assert!(week.get("structure_pending").is_none());
+    let list = json_of(&call(&client, "list_courses", json!({})).await);
+    let row = |list: &Value, code: &str| -> Value {
+        let courses = list["courses"].as_array().unwrap();
+        courses.iter().find(|c| c["code"] == code).unwrap().clone()
+    };
+    assert_eq!(
+        row(&list, "DEMO101")["last_synced_at"],
+        "2026-09-28T14:03:00Z"
+    );
+    assert_eq!(
+        row(&list, "DEMO101")["deadlines_synced_at"],
+        "2026-09-29T02:10:00Z"
+    );
+    assert!(row(&list, "DEMO101").get("structure_pending").is_none());
+    let status = json_of(&call(&client, "sync_status", json!({})).await);
+    assert_eq!(
+        status["sources"][0]["last_synced_at"],
+        "2026-09-28T14:03:00Z"
+    );
+    assert_eq!(
+        status["sources"][0]["deadlines_synced_at"],
+        "2026-09-29T02:10:00Z"
+    );
+    assert!(text::sync_status_description().contains("deadlines_synced_at"));
+
+    // That sync also found a course no full sync has read. Every tool that would show its
+    // (missing) modules and materials says they haven't been read: nothing calls them
+    // complete, empty or "as of" the source's last full sync.
+    let today = Local::now().date_naive();
+    set(&db, |s| {
+        s.upsert_course(&CourseUpsert {
+            id: cid("404"),
+            source_id: SOURCE.into(),
+            external_id: "404".into(),
+            code: Some("DEMO404".into()),
+            name: "Demo Seminar".into(),
+            // With term dates the week is known (week 3, from a Monday two weeks ago), and an
+            // empty week would get its note.
+            term_start: Some(
+                today - TimeDelta::days(i64::from(today.weekday().num_days_from_monday()) + 14),
+            ),
+            term_end: Some(today + TimeDelta::days(80)),
+            url: None,
+            syllabus_text: None,
+            lms: Default::default(),
+        })
+        .unwrap();
+        light.structure_pending.insert(cid("404"));
+        s.set_setting(LIGHT_SYNC_KEY, &light).unwrap();
+    });
+    let unread = "This course's modules and materials haven't been read yet; deadlines and \
+                  announcements as of 2026-09-29 02:10 UTC.";
+    assert!(text::structure_pending().ends_with(text::NEVER_SYNC_FOR_THE_STUDENT));
+    assert!(text::structure_pending().contains("missing here, not empty"));
+    let list = json_of(&call(&client, "list_courses", json!({})).await);
+    assert_eq!(
+        row(&list, "DEMO404")["structure_pending"],
+        text::structure_pending()
+    );
+    assert!(row(&list, "DEMO101").get("structure_pending").is_none());
+    for tool in ["course_overview", "week_materials"] {
+        let answer = json_of(&call(&client, tool, json!({"course": "DEMO404"})).await);
+        assert_eq!(answer["data_as_of"], unread, "{tool}");
+        assert_eq!(
+            answer["structure_pending"],
+            text::structure_pending(),
+            "{tool}"
+        );
+        // Not "no modules or materials are assigned to week N": they weren't read.
+        assert!(answer.get("note").is_none(), "{tool}: {answer}");
+    }
+    // list_materials doesn't count what wasn't read either: no "0", no "no materials".
+    let waiting = json_of(&call(&client, "list_materials", json!({"course": "DEMO404"})).await);
+    assert_eq!(waiting["data_as_of"], unread);
+    assert_eq!(waiting["structure_pending"], text::structure_pending());
+    assert_eq!(waiting["materials"], json!([]));
+    assert!(
+        waiting.get("shown").is_none() && waiting.get("total").is_none(),
+        "{waiting}"
+    );
+    // (The same course once it has been read: an empty week says so, and so does the list.)
+    light.structure_pending.clear();
+    set(&db, |s| s.set_setting(LIGHT_SYNC_KEY, &light).unwrap());
+    let read = json_of(&call(&client, "week_materials", json!({"course": "DEMO404"})).await);
+    assert!(
+        read["note"]
+            .as_str()
+            .is_some_and(|note| note.contains("No modules or materials")),
+        "{read}"
+    );
+    let empty = json_of(&call(&client, "list_materials", json!({"course": "DEMO404"})).await);
+    assert_eq!(
+        (&empty["shown"], &empty["total"]),
+        (&json!("No materials."), &json!(0))
+    );
+    let no_files = json_of(
+        &call(
+            &client,
+            "list_materials",
+            json!({"course": "DEMO404", "kind": "file"}),
+        )
+        .await,
+    );
+    assert_eq!(no_files["shown"], "No materials of that kind.");
+    light.structure_pending.insert(cid("404"));
+    set(&db, |s| s.set_setting(LIGHT_SYNC_KEY, &light).unwrap());
+    let found = text_of(
+        &call(
+            &client,
+            "search_materials",
+            json!({"query": "stomata", "course": "DEMO404"}),
+        )
+        .await,
+    );
+    assert!(found.contains(&text::structure_pending()), "{found}");
+    assert!(!found.contains(text::NO_HITS), "{found}");
+    light.structure_pending.clear();
+
+    // A full sync later: one clock again, and the fields that said otherwise are gone.
+    let later: chrono::DateTime<Utc> = "2026-09-29T09:00:00Z".parse().unwrap();
+    set(&db, |s| {
+        s.record_sync(SOURCE, later, None).unwrap();
+        s.set_setting(LIGHT_SYNC_KEY, &light).unwrap();
+    });
+    let overview = json_of(&call(&client, "course_overview", json!({"course": "DEMO101"})).await);
+    assert_eq!(
+        overview["data_as_of"],
+        "Data as of 2026-09-29 09:00 UTC (the last sync of this course's source)."
+    );
+    assert!(overview.get("structure_pending").is_none());
+    let status = json_of(&call(&client, "sync_status", json!({})).await);
+    assert!(status["sources"][0].get("deadlines_synced_at").is_none());
+    client.cancel().await.unwrap();
+}
+
+/// Nothing an MCP client can do changes what the automatic sync's rule reads (ARCHITECTURE
+/// rule 1): after every tool was called, the setting, the attempts record and the sources'
+/// sync times are as they were. A new tool has to be added here.
+#[tokio::test]
+async fn no_tool_call_touches_what_the_automatic_sync_reads() {
+    use pagelamp_core::auto_sync::{
+        AUTO_SYNC_ATTEMPTS_KEY, AutoSync, LIGHT_SYNC_KEY, SYNC_PREFS_KEY, SyncPrefs,
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let db = fixture(temp.path());
+    set(&db, |s| {
+        s.set_setting(
+            LIGHT_SYNC_KEY,
+            &json!({
+                "synced_at": { SOURCE: "2026-10-03T09:00:00Z" },
+                "structure_pending": [cid("202")]
+            }),
+        )
+        .unwrap();
+        s.set_setting(
+            SYNC_PREFS_KEY,
+            &SyncPrefs {
+                auto_sync: AutoSync::Daily,
+            },
+        )
+        .unwrap();
+        s.set_setting(
+            AUTO_SYNC_ATTEMPTS_KEY,
+            &json!({
+                "last_at": "2026-10-03T08:00:00Z",
+                "failed": 2,
+                "last_ok_at": "2026-10-02T08:00:00Z",
+                "by_source": { SOURCE: ["2026-10-03T08:00:00Z"] }
+            }),
+        )
+        .unwrap();
+    });
+    // A source that needs the student: clearing its error would let the automatic sync try
+    // it again.
+    set(&db, |s| {
+        s.upsert_source(&SourceRecord {
+            id: "folder:gone".into(),
+            kind: SourceKind::Folder,
+            label: "Gone".into(),
+            config: json!({ "path": "/demo/gone" }),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+        s.record_sync(
+            "folder:gone",
+            Utc::now(),
+            Some((SourceErrorKind::NotFound, "the folder is gone")),
+        )
+        .unwrap();
+    });
+    // The whole settings table, and of every source what the rule reads.
+    let snapshot = |db: &Path| -> Vec<Vec<String>> {
+        let raw = rusqlite::Connection::open(db).unwrap();
+        let mut rows = Vec::new();
+        for (sql, columns) in [
+            (
+                "SELECT key, value, updated_at FROM settings ORDER BY key",
+                3,
+            ),
+            (
+                "SELECT id, kind, COALESCE(last_synced_at, ''), COALESCE(last_error, ''),
+                        COALESCE(last_error_kind, '')
+                 FROM sources ORDER BY id",
+                5,
+            ),
+        ] {
+            let mut statement = raw.prepare(sql).unwrap();
+            let found = statement
+                .query_map([], |row| {
+                    (0..columns)
+                        .map(|column| row.get::<_, String>(column))
+                        .collect::<rusqlite::Result<Vec<String>>>()
+                })
+                .unwrap();
+            rows.extend(found.map(Result::unwrap));
+        }
+        rows
+    };
+    let before = snapshot(&db);
+    assert!(
+        before
+            .iter()
+            .filter(|row| row[0].starts_with("sync."))
+            .count()
+            == 3
+            && before
+                .iter()
+                .any(|row| row[0] == "folder:gone" && row[4] == "not_found"),
+        "{before:?}"
+    );
+
+    let client = connect(db.clone()).await;
+    let plan = json!({ "plan": {
+        "horizon_start": "2026-10-01", "horizon_end": "2026-10-07",
+        "items": [{ "date": "2026-10-01", "course_id": cid("101"), "title": "Review week 3",
+                    "material_ids": [mid("week3-slides")], "minutes": 45 }]
+    }});
+    for tool in client.list_all_tools().await.unwrap() {
+        let args = match tool.name.as_ref() {
+            "list_courses" | "sync_status" | "get_study_plan" | "list_deadlines" => json!({}),
+            "course_overview" | "week_materials" | "get_announcements" | "list_materials" => {
+                json!({"course": "DEMO101"})
+            }
+            "read_material" => json!({"material_id": mid("week3-slides")}),
+            "search_materials" => json!({"query": "stomata sync automatic"}),
+            "save_study_plan" => plan.clone(),
+            other => panic!("add the new tool `{other}` to this test"),
+        };
+        let mut params = CallToolRequestParams::new(tool.name.clone());
+        if let Value::Object(map) = args {
+            params = params.with_arguments(map);
+        }
+        let result = client.call_tool(params).await.unwrap();
+        assert!(!is_error(&result), "{}: {}", tool.name, text_of(&result));
+    }
+    // The prompts too.
+    let prompts = client.list_all_prompts().await.unwrap();
+    assert_eq!(prompts.len(), 3);
+    for prompt in prompts {
+        let arguments = match prompt.name.as_ref() {
+            "weekly_review" => json!({"course": "DEMO101", "week": "3"}),
+            "catch_up" => json!({"course": "DEMO101", "since": "2026-09-01"}),
+            "study_plan" => json!({"days": "7"}),
+            other => panic!("add the new prompt `{other}` to this test"),
+        };
+        let Value::Object(arguments) = arguments else {
+            unreachable!()
+        };
+        client
+            .get_prompt(GetPromptRequestParams::new(prompt.name.clone()).with_arguments(arguments))
+            .await
+            .unwrap();
+    }
+    assert_eq!(snapshot(&db), before);
+    client.cancel().await.unwrap();
+}
+
+/// A course that is over or inactive has no current week for the AI app (calendar design
+/// D43): a site whose last material, two years ago, was "Week 12" isn't in week 12 now. Asked
+/// for by number, the week still reads.
+#[tokio::test]
+async fn a_finished_course_has_no_current_week() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = fixture(temp.path());
+    set(&db, |s| {
+        s.upsert_course(&CourseUpsert {
+            id: cid("909"),
+            source_id: SOURCE.into(),
+            external_id: "909".into(),
+            code: Some("OLD909".into()),
+            name: "Old Demo Site".into(),
+            term_start: None,
+            term_end: None,
+            url: None,
+            syllabus_text: None,
+            lms: Default::default(),
+        })
+        .unwrap();
+        s.upsert_material(&MaterialUpsert {
+            id: mid("old-week-12"),
+            course_id: cid("909"),
+            module_id: None,
+            kind: MaterialKind::File,
+            title: "Week 12 notes".into(),
+            url: None,
+            local_path: None,
+            mime: None,
+            published_at: Some(Utc::now() - TimeDelta::days(700)),
+            week_hint: Some(12),
+        })
+        .unwrap();
+    });
+    let client = connect(db).await;
+
+    let list = json_of(&call(&client, "list_courses", json!({})).await);
+    let old = list["courses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|course| course["code"] == "OLD909")
+        .expect("ended courses stay listed");
+    assert_eq!(old["lifecycle"], "inactive");
+    assert_eq!(old["current_week"], Value::Null);
+
+    let overview = json_of(&call(&client, "course_overview", json!({"course": "OLD909"})).await);
+    assert_eq!(overview["lifecycle"], "inactive");
+    assert_eq!(overview["timeline"]["current_week"], Value::Null);
+    assert!(overview["timeline"].get("default_week").is_none());
+
+    let week = json_of(&call(&client, "week_materials", json!({"course": "OLD909"})).await);
+    assert_eq!(week["week"], Value::Null);
+    assert_eq!(week["materials"], json!([]));
+    assert_eq!(week["available_weeks"], json!([12]));
+    let asked = json_of(
+        &call(
+            &client,
+            "week_materials",
+            json!({"course": "OLD909", "week": 12}),
+        )
+        .await,
+    );
+    assert_eq!(asked["week"], 12);
+    assert_eq!(asked["materials"][0]["title"], "Week 12 notes");
+    client.cancel().await.unwrap();
+}
+
 #[tokio::test]
 async fn an_old_database_that_could_not_be_updated_asks_to_open_the_app() {
     let temp = tempfile::tempdir().unwrap();
@@ -796,6 +1415,8 @@ async fn local_file_paths_never_reach_the_ai_app() {
             week_hint: Some(3),
         })
         .unwrap();
+        s.set_text_state(&mid("local-notes"), TextStatus::Ok, None, Some("h"))
+            .unwrap();
         s.replace_chunks(
             &mid("local-notes"),
             &[Chunk {
@@ -806,8 +1427,6 @@ async fn local_file_paths_never_reach_the_ai_app() {
             }],
         )
         .unwrap();
-        s.set_text_state(&mid("local-notes"), TextStatus::Ok, None, Some("h"))
-            .unwrap();
     });
     // An error text quoting a path in the home folder (an older version wrote those).
     let home = std::env::var("HOME")
@@ -843,6 +1462,15 @@ async fn local_file_paths_never_reach_the_ai_app() {
             .await,
         ),
         text_of(&call(&client, "search_materials", json!({"query": "stomata"})).await),
+        text_of(&call(&client, "list_materials", json!({"course": "DEMO101"})).await),
+        text_of(
+            &call(
+                &client,
+                "list_materials",
+                json!({"course": "DEMO101", "kind": "file"}),
+            )
+            .await,
+        ),
     ];
     for output in outputs {
         assert!(output.contains("local notes"), "{output}");
@@ -937,4 +1565,513 @@ async fn mcp_course_info_uses_resolved_dates() {
     let week = json_of(&call(&client, "week_materials", json!({"course": "DEMO101"})).await);
     assert_eq!(week["phase"], "teaching");
     assert_eq!(week["course"]["term_dates_source"], "lms_term");
+}
+
+/// Text an earlier version stored can hold a link address with a parameter that gives access
+/// to a file. This is the worst case: the clean-up at the server's start didn't happen (the
+/// test serves without it), so the stored text still holds the parameters. Nothing the server
+/// gives out carries one, also not a search snippet that starts after the "?", where nothing
+/// in the snippet shows what the value is.
+#[tokio::test]
+async fn no_tool_gives_out_an_access_parameter() {
+    // Values without a word break. The search index cuts a snippet of 16 words that starts 7
+    // words before a single hit, and "wrap", "1" and "x" are words to it. So after each value
+    // the sixth word (kiwi, mango, olive) makes a snippet start at the last piece of the
+    // parameter's name: `verifier=`, `verifier=` (of sf_verifier) and `token=` (of
+    // access_token). The first two are names the cleaning of the output knows by itself;
+    // `token=` isn't one, so only the check of the whole chunk catches it. The seventh word
+    // (lemon, nectar, papaya) makes a snippet start at the value itself, where nothing shows
+    // what it is. Eight more words follow the last hit, so its snippet isn't pulled back
+    // from the end of the text.
+    const VALUES: [&str; 3] = ["Ab12Cd34Zz", "Ef56Gh78Yy", "Ij90Kl12Xx"];
+    let temp = tempfile::tempdir().unwrap();
+    let db = fixture(temp.path());
+    set(&db, |s| {
+        s.conn()
+            .execute(
+                "UPDATE chunks SET text = text || ' — zebrafish handout \
+                 (https://lms.example.edu/courses/101/files/7/download?verifier=Ab12Cd34Zz&wrap=1) \
+                 one two three kiwi lemon six seven eight nine ten. Page \
+                 https://lms.example.edu/courses/101/pages/9?sf_verifier=Ef56Gh78Yy&x=1 one two \
+                 three mango nectar six seven eight nine ten. Video \
+                 https://media.example.edu/v?t=5&access_token=Ij90Kl12Xx one two three four five \
+                 olive papaya eight more words follow the last hit here \"today\"'",
+                [],
+            )
+            .unwrap();
+        // Something for the tools that answer in JSON: a material's own link with a
+        // parameter, and a plan saved by an earlier version whose JSON escapes a line break
+        // right before one.
+        s.conn()
+            .execute_batch(
+                r#"UPDATE materials SET url = url || '?verifier=Ab12Cd34Zz&wrap=1'
+                       WHERE url IS NOT NULL;
+                   INSERT INTO study_plans (created_at, plan_json) VALUES
+                   ('2026-09-20T00:00:00Z',
+                    '{"horizon_start":"2026-09-21","horizon_end":"2026-09-27","items":[],"notes":"read https://lms.example.edu/pages/4?\nverifier=Ef56Gh78Yy&x=1 first"}');"#,
+            )
+            .unwrap();
+    });
+    // What a replaced snippet is: the start of the chunk's cleaned text.
+    let cleaned_start: String = {
+        let store = Store::open_read_only(&db).unwrap();
+        let text = store.chunk_text(&mid("week3-slides"), 0).unwrap().unwrap();
+        let clean = pagelamp_core::scrub::scrub_text(&text).into_owned();
+        assert_ne!(clean, text);
+        let mut start: String = clean.chars().take(240).collect();
+        start.push('…');
+        start
+    };
+    let client = connect(db.clone()).await;
+    let search = |query: &'static str| ("search_materials", json!({"query": query}));
+    let mut outputs = Vec::new();
+    for (tool, args) in [
+        ("read_material", json!({"material_id": mid("week3-slides")})),
+        search("zebrafish"),
+        // After each address: at the name, then at the bare value.
+        search("kiwi"),
+        search("lemon"),
+        search("mango"),
+        search("nectar"),
+        search("olive"),
+        search("papaya"),
+        // For the parameter itself, and for a value: the match marks cut the address.
+        search("verifier"),
+        search("access_token"),
+        search("Ab12Cd34Zz"),
+        search("Ij90Kl12Xx"),
+        ("get_announcements", json!({"course": "DEMO101"})),
+        ("course_overview", json!({"course": "DEMO101"})),
+        ("week_materials", json!({"course": "DEMO101"})),
+        ("get_study_plan", json!({})),
+        ("list_materials", json!({"course": "DEMO101"})),
+    ] {
+        let result = call(&client, tool, args.clone()).await;
+        assert!(!is_error(&result), "{tool}: {}", text_of(&result));
+        // Without the match marks, which would hide a value they cut, and without the first
+        // line of a search, which repeats the query the client sent.
+        let text = text_of(&result);
+        let text = match tool {
+            "search_materials" => text.split_once('\n').map_or("", |(_, rest)| rest),
+            _ => text.as_str(),
+        };
+        let text: String = text.chars().filter(|c| !matches!(c, '«' | '»')).collect();
+        outputs.push((format!("{tool} {args}"), text));
+    }
+    for (call, text) in &outputs {
+        for gone in VALUES.iter().chain(&["verifier=", "access_token="]) {
+            assert!(!text.contains(gone), "{gone} in {call}: {text}");
+        }
+    }
+    // The addresses themselves stay, with their other parameters.
+    let read = &outputs[0].1;
+    for kept in [
+        "zebrafish handout (https://lms.example.edu/courses/101/files/7/download) one two",
+        "https://lms.example.edu/courses/101/pages/9?x=1 one two",
+        "https://media.example.edu/v?t=5 one two",
+    ] {
+        assert!(read.contains(kept), "{kept}: {read}");
+    }
+    // What is given as JSON is still JSON after the cleaning, with the links kept.
+    let json_of_call = |tool: &str| -> Value {
+        let (_, text) = outputs
+            .iter()
+            .find(|(call, _)| call.starts_with(tool))
+            .unwrap();
+        let json = match text.split_once("<study_plan>\n") {
+            Some((_, rest)) => rest.split_once("\n</study_plan>").unwrap().0,
+            None => text.as_str(),
+        };
+        serde_json::from_str(json).unwrap_or_else(|err| panic!("{tool}: {err}: {json}"))
+    };
+    let week = json_of_call("week_materials");
+    let links: Vec<&str> = week["materials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|material| material["url"].as_str())
+        .collect();
+    assert!(!links.is_empty(), "{week}");
+    // (The fixture's links aren't file addresses with an id: only the parameter goes.)
+    assert!(
+        links.iter().all(|link| {
+            link.starts_with("https://lms.example.edu/files/") && link.ends_with("?wrap=1")
+        }),
+        "{links:?}"
+    );
+    json_of_call("course_overview");
+    assert_eq!(
+        json_of_call("get_study_plan")["plan"]["notes"],
+        "read https://lms.example.edu/pages/4?\nx=1 first"
+    );
+    // A search still finds the chunk, and says where. Its snippet was cut from text that
+    // holds a parameter, so the start of the cleaned text is given in its place.
+    for (call, text) in &outputs[1..12] {
+        assert!(text.contains("week3-slides"), "{call}: {text}");
+        assert!(text.contains(&cleaned_start), "{call}: {text}");
+    }
+    client.cancel().await.unwrap();
+}
+
+/// What PageLamp read of a course and what it didn't reaches the AI app with reasons, as
+/// structure: also for a course whose text the student doesn't share. A file that isn't
+/// downloaded says so wherever it is named, and long lists come in pages.
+#[tokio::test]
+async fn what_was_not_read_is_said_and_lists_come_in_pages() {
+    use pagelamp_core::coverage::{
+        self, CourseCoverage, CourseHomeKind, CourseHomeState, CoverageArea, CoverageListState,
+        CoverageReason, FileSeen, Home, NotRead,
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let db = fixture(temp.path());
+    let home = mid("welcome");
+    let handout = mid("handout");
+    let big = mid("recording");
+    let closed = mid("solutions");
+    let gone = mid("old-handout");
+    let must_view = mid("read-me-first");
+    let locked_page = mid("week-9-notes");
+    let failed_page = mid("week-2-notes");
+    set(&db, |s| {
+        let add = |id: &str, kind: MaterialKind, title: &str, days_ago: i64| {
+            s.upsert_material(&MaterialUpsert {
+                id: id.into(),
+                course_id: cid("101"),
+                module_id: None,
+                kind,
+                title: title.into(),
+                url: Some("https://lms.example.edu/courses/101/x?verifier=SECRET-LIST".into()),
+                local_path: None,
+                mime: None,
+                published_at: Some(Utc::now() - TimeDelta::days(days_ago)),
+                week_hint: None,
+            })
+            .unwrap();
+        };
+        add(&home, MaterialKind::Page, "Welcome", 30);
+        s.set_text_state(&home, TextStatus::Ok, None, Some("h"))
+            .unwrap();
+        add(&handout, MaterialKind::File, "Mock exam", 20);
+        s.set_text_state(&handout, TextStatus::NotDownloaded, None, None)
+            .unwrap();
+        add(&big, MaterialKind::File, "Lecture recording", 20);
+        s.set_text_state(&big, TextStatus::NotDownloaded, None, None)
+            .unwrap();
+        s.set_download_blocked(&big, Some(DownloadBlock::TooLarge))
+            .unwrap();
+        // A file the LMS locks, one it no longer has, and three pages the last sync didn't
+        // read: by a rule, because it is locked, and after a failed request.
+        add(&closed, MaterialKind::File, "Solutions", 20);
+        s.set_text_state(&closed, TextStatus::NotDownloaded, None, None)
+            .unwrap();
+        s.set_download_blocked(&closed, Some(DownloadBlock::Locked))
+            .unwrap();
+        add(&gone, MaterialKind::File, "Old handout", 20);
+        s.set_text_state(&gone, TextStatus::NotDownloaded, None, None)
+            .unwrap();
+        for (id, title) in [
+            (&must_view, "Read me first"),
+            (&locked_page, "Week 9 notes"),
+            (&failed_page, "Week 2 notes"),
+        ] {
+            add(id, MaterialKind::Page, title, 20);
+        }
+        // Enough materials and announcements for a second page.
+        for n in 0..60 {
+            add(
+                &mid(&format!("extra-{n:02}")),
+                MaterialKind::ExternalLink,
+                &format!("Extra link {n:02}"),
+                40,
+            );
+        }
+        for n in 0..25 {
+            let id = mid(&format!("news-{n:02}"));
+            add(
+                &id,
+                MaterialKind::Announcement,
+                &format!("News {n:02}"),
+                n + 1,
+            );
+            s.set_text_state(&id, TextStatus::Ok, None, Some("h"))
+                .unwrap();
+            s.replace_chunks(
+                &id,
+                &[Chunk {
+                    material_id: id.clone(),
+                    ord: 0,
+                    locator: None,
+                    text: format!("Announcement text number {n}."),
+                }],
+            )
+            .unwrap();
+        }
+        let mut record = CourseCoverage::new(Utc::now());
+        record.home = Home {
+            kind: CourseHomeKind::Page,
+            state: CourseHomeState::Read,
+            material_id: Some(home.clone()),
+        };
+        record.pages_list = CoverageListState::Hidden;
+        record.note(NotRead::new(
+            CoverageArea::Pages,
+            CoverageReason::IndexHidden,
+            None,
+            None,
+        ));
+        record.note(NotRead::new(
+            CoverageArea::Pages,
+            CoverageReason::WouldMarkViewed,
+            Some("Read me first"),
+            Some("https://lms.example.edu/courses/101/modules/items/3?verifier=SECRET-ENTRY"),
+        ));
+        for n in 0..30 {
+            record.note(NotRead::new(
+                CoverageArea::Assignments,
+                CoverageReason::ByRule,
+                Some(&format!("Problem set {n}")),
+                Some(&format!(
+                    "https://lms.example.edu/courses/101/assignments/{n}"
+                )),
+            ));
+        }
+        record.unread = [
+            (must_view.clone(), CoverageReason::WouldMarkViewed),
+            (locked_page.clone(), CoverageReason::Locked),
+            (failed_page.clone(), CoverageReason::FailedThisSync),
+        ]
+        .into();
+        record.followed.files.insert(
+            gone.clone(),
+            FileSeen {
+                checked_at: Some(Utc::now()),
+                gone: true,
+            },
+        );
+        coverage::write(s, &cid("101"), &record).unwrap();
+    });
+    let client = connect(db.clone()).await;
+
+    // course_overview: the Home page as a material, the files that aren't downloaded as one
+    // entry per reason, then what the sync noted; the rest is counted.
+    let overview = json_of(&call(&client, "course_overview", json!({"course": "DEMO101"})).await);
+    assert_eq!(overview["home_shows"], "page");
+    assert_eq!(overview["home"], json!({ "id": home, "title": "Welcome" }));
+    // (The fixture has one of its own.)
+    assert_eq!(overview["announcements_synced"], 26);
+    let entries = overview["not_readable"].as_array().unwrap();
+    assert_eq!(entries.len(), 20);
+    assert_eq!(
+        entries[0],
+        json!({ "area": "files", "reason": "needs_download" })
+    );
+    assert_eq!(
+        entries[1],
+        json!({ "area": "files", "reason": "too_large" })
+    );
+    assert_eq!(entries[2], json!({ "area": "files", "reason": "locked" }));
+    assert_eq!(
+        entries[3],
+        json!({ "area": "pages", "reason": "index_hidden" })
+    );
+    assert_eq!(
+        entries[4],
+        json!({ "area": "pages", "reason": "would_mark_viewed", "title": "Read me first",
+                "url": "https://lms.example.edu/courses/101/modules/items/3" })
+    );
+    assert_eq!(overview["not_readable_more"], 15);
+    // A course without a record says nothing about it.
+    let other = json_of(&call(&client, "course_overview", json!({"course": "DEMO202"})).await);
+    assert!(other.get("not_readable").is_none() && other.get("home_shows").is_none());
+
+    // list_materials: 50 at a time, in a fixed order, with a line about the next ones and
+    // one about the files that aren't downloaded. Never an assignment.
+    let first = json_of(&call(&client, "list_materials", json!({"course": "DEMO101"})).await);
+    let total = first["total"].as_u64().unwrap();
+    assert!(total > 88, "{total}");
+    assert_eq!(first["materials"].as_array().unwrap().len(), 50);
+    assert_eq!(
+        first["shown"],
+        format!("Materials 1–50 of {total}. For the next ones pass offset=50.")
+    );
+    let second = json_of(
+        &call(
+            &client,
+            "list_materials",
+            json!({"course": "DEMO101", "offset": 50}),
+        )
+        .await,
+    );
+    let ids = |page: &Value| -> Vec<String> {
+        page["materials"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert!(ids(&first).iter().all(|id| !ids(&second).contains(id)));
+    let files = json_of(
+        &call(
+            &client,
+            "list_materials",
+            json!({"course": "DEMO101", "kind": "file"}),
+        )
+        .await,
+    );
+    let listed = files["materials"].as_array().unwrap();
+    assert!(listed.iter().all(|m| m["kind"] == "file"), "{files}");
+    let item = |id: &str| listed.iter().find(|m| m["id"] == id).unwrap();
+    assert_eq!(item(&handout)["text"], "not_downloaded");
+    // Only the file the student can download counts in the line about downloading; each
+    // other one says why a download won't help.
+    assert_eq!(files["not_downloaded"], text::some_not_downloaded(1));
+    for (id, key, why) in [
+        (&big, "download_blocked", "too_large"),
+        (&closed, "download_blocked", "locked"),
+        (&gone, "not_read", "no_longer_in_canvas"),
+    ] {
+        assert_eq!(item(id)[key], why, "{}", item(id));
+    }
+    assert!(
+        item(&handout).get("download_blocked").is_none()
+            && item(&handout).get("not_read").is_none(),
+        "{}",
+        item(&handout)
+    );
+    // A page the last sync didn't read says why, not just "pending".
+    let pages = json_of(
+        &call(
+            &client,
+            "list_materials",
+            json!({"course": "DEMO101", "kind": "page"}),
+        )
+        .await,
+    );
+    let page = |id: &str| {
+        pages["materials"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(page(&must_view)["not_read"], "would_mark_viewed");
+    assert_eq!(page(&locked_page)["not_read"], "locked");
+    assert_eq!(page(&failed_page)["not_read"], "failed_this_sync");
+    assert!(page(&home).get("not_read").is_none());
+    assert!(pages.get("not_downloaded").is_none(), "{pages}");
+    assert!(
+        text_of(&call(&client, "list_materials", json!({"course": "DEMO101"})).await)
+            .contains("Extra link 00")
+    );
+    let past = json_of(
+        &call(
+            &client,
+            "list_materials",
+            json!({"course": "DEMO101", "offset": 5000}),
+        )
+        .await,
+    );
+    assert_eq!(past["materials"], json!([]));
+    assert_eq!(
+        past["shown"],
+        format!("No more materials: there are {total}.")
+    );
+    for page in [&first, &second, &files] {
+        let text = page.to_string();
+        assert!(!text.contains("Problem Set"), "assignments are deadlines");
+        assert!(!text.contains("SECRET-"), "{text}");
+    }
+
+    // read_material says why there is no text, per reason.
+    let read = |id: &str| {
+        let client = &client;
+        let id = id.to_string();
+        async move { text_of(&call(client, "read_material", json!({"material_id": id})).await) }
+    };
+    assert!(read(&handout).await.contains(&text::not_downloaded(None)));
+    assert!(
+        read(&big)
+            .await
+            .contains(&text::not_downloaded(Some(DownloadBlock::TooLarge)))
+    );
+    for (id, reason) in [
+        (&must_view, CoverageReason::WouldMarkViewed),
+        (&locked_page, CoverageReason::Locked),
+        (&failed_page, CoverageReason::FailedThisSync),
+        (&gone, CoverageReason::NoLongerInCanvas),
+    ] {
+        let answer = read(id).await;
+        assert!(answer.contains(&text::not_read(reason)), "{answer}");
+        assert!(!answer.contains(text::NO_TEXT), "{answer}");
+        assert!(!answer.contains("Ask the student to download"), "{answer}");
+    }
+    // The description explains every reason code, by the product's name.
+    let description = text::course_overview_description();
+    for reason in CoverageReason::ALL {
+        assert!(
+            description.contains(&format!("\n- {}: ", reason.as_str())),
+            "{}",
+            reason.as_str()
+        );
+    }
+    assert_eq!(
+        text::explained_reasons(),
+        CoverageReason::ALL.map(CoverageReason::as_str)
+    );
+    assert!(!description.contains("{name}"), "{description}");
+    assert!(!description.contains("isn't in"), "{description}");
+
+    // get_announcements: which ones are shown of how many, and the next ones by offset.
+    let news = |args: Value| {
+        let client = &client;
+        async move { text_of(&call(client, "get_announcements", args).await) }
+    };
+    let recent = news(json!({"course": "DEMO101", "days": 365})).await;
+    let first_line = recent.lines().next().unwrap();
+    assert!(
+        first_line.starts_with("Announcements 1–20 of ")
+            && first_line.ends_with("from the last 365 days. For the next ones pass offset=20."),
+        "{first_line}"
+    );
+    assert!(recent.contains("Announcement text number 0."));
+    assert!(!recent.contains("Announcement text number 24."));
+    let later = news(json!({"course": "DEMO101", "days": 365, "offset": 20})).await;
+    assert!(later.starts_with("Announcements 21–"), "{later}");
+    assert!(later.contains("Announcement text number 24."));
+    assert!(
+        news(json!({"course": "DEMO101", "days": 365, "offset": 900}))
+            .await
+            .starts_with("No more announcements: there are ")
+    );
+
+    // The student turns AI access off: the text goes, the structure and the reasons stay.
+    set(&db, |s| {
+        s.set_course_ai_access(&cid("101"), false).unwrap();
+    });
+    let overview = json_of(&call(&client, "course_overview", json!({"course": "DEMO101"})).await);
+    assert_eq!(overview["ai_materials"], "turned_off");
+    assert_eq!(overview["not_readable"].as_array().unwrap().len(), 20);
+    assert_eq!(overview["home"]["title"], "Welcome");
+    let list = json_of(&call(&client, "list_materials", json!({"course": "DEMO101"})).await);
+    assert_eq!(list["materials"].as_array().unwrap().len(), 50);
+    assert_eq!(list["note"], text::withheld(true));
+    // Nothing to download for the AI app's sake while the text isn't shared; the reasons stay.
+    let files = json_of(
+        &call(
+            &client,
+            "list_materials",
+            json!({"course": "DEMO101", "kind": "file"}),
+        )
+        .await,
+    );
+    assert!(files.get("not_downloaded").is_none(), "{files}");
+    assert!(files.to_string().contains("no_longer_in_canvas"), "{files}");
+    let withheld = news(json!({"course": "DEMO101", "days": 365})).await;
+    assert!(withheld.starts_with("Announcements 1–20 of "), "{withheld}");
+    assert!(!withheld.contains("Announcement text number"));
+    client.cancel().await.unwrap();
 }

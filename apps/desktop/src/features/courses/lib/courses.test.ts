@@ -13,6 +13,7 @@ function summary(id: string, code: string | null, hidden = false): CourseSummary
       source_id: "folder:test",
       hidden,
       ai_access: true,
+      material_sharing: "unanswered",
       term_source: "none",
       enrollment_active: true,
       ai_policy: "unknown",
@@ -30,6 +31,7 @@ function summary(id: string, code: string | null, hidden = false): CourseSummary
     ai_materials: "readable",
     counts: { indexed_materials: 0, materials: 0, modules: 0, upcoming_deadlines: 0 },
     source_label: "Course folder",
+    structure_pending: false,
   };
 }
 

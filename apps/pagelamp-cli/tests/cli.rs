@@ -613,6 +613,12 @@ fn help_explains_arguments_and_removal_prints_json() {
         help.contains("Folder and calendar sources always sync fully"),
         "{help}"
     );
+    // What Canvas records is its own matter: the help says what can happen, not what does.
+    assert!(
+        help.contains("can count as viewing them in Canvas"),
+        "{help}"
+    );
+    assert!(!help.contains("(counts as viewing"), "{help}");
     let help = ok(&pagelamp(&home, &["course", "term", "--help"]));
     assert!(help.contains("Last day of the term (YYYY-MM-DD)"), "{help}");
 
@@ -646,9 +652,211 @@ fn canvas_urls_with_a_path_are_rejected_before_any_network_use() {
     }
 }
 
+/// A course that is over, inactive or not started shows its lifecycle, never a week
+/// (`courses`, `course timeline`): a site whose last file, two years ago, was "Week 12" isn't
+/// in week 12 now; a course Canvas marks concluded isn't in a week although its dates say so;
+/// a site named for a later term hasn't started.
+#[test]
+fn a_finished_course_shows_its_lifecycle_not_a_week() {
+    use chrono::{Datelike, Local, TimeDelta, Utc};
+    use pagelamp_core::model::{
+        CourseUpsert, LmsCourseInfo, MaterialKind, MaterialUpsert, SourceKind, SourceRecord,
+    };
+    use pagelamp_core::store::Store;
+
+    const SOURCE: &str = "canvas:lms.example.edu";
+    // Session codes ("… 20271") count only on this host.
+    const UOFT: &str = "canvas:q.utoronto.ca";
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let store = Store::open(&pagelamp_core::paths::db_path_in(&home)).unwrap();
+    for (id, host) in [(SOURCE, "lms.example.edu"), (UOFT, "q.utoronto.ca")] {
+        store
+            .upsert_source(&SourceRecord {
+                id: id.into(),
+                kind: SourceKind::Canvas,
+                label: host.into(),
+                config: json!({ "base_url": format!("https://{host}") }),
+                last_synced_at: None,
+                last_error: None,
+                last_error_kind: None,
+            })
+            .unwrap();
+    }
+    let today = Local::now().date_naive();
+    // Next year's winter session: its window (January to April) is always ahead.
+    // (Campus digit 7: no school calendar file holds it, so no shipped dates ever reach it.)
+    let winter = format!("DEM210H7 S LEC0101 {}1", today.year() + 1);
+    // (source, external id, code, Canvas's facts, a week-numbered file and its age in days)
+    let courses = [
+        // No dates at all, nothing for two years.
+        (
+            SOURCE,
+            "909",
+            "OLD909",
+            LmsCourseInfo::default(),
+            "Week 12 notes",
+            700,
+        ),
+        // Its dates say teaching (week 3), but Canvas marks the course concluded.
+        (
+            SOURCE,
+            "777",
+            "DONE777",
+            LmsCourseInfo {
+                course_start: Some(today - TimeDelta::days(20)),
+                course_end: Some(today + TimeDelta::days(60)),
+                concluded: Some(true),
+                ..LmsCourseInfo::default()
+            },
+            "Week 3 notes",
+            3,
+        ),
+        // Named for a later session, with a file left from an earlier year.
+        (
+            UOFT,
+            "210",
+            winter.as_str(),
+            LmsCourseInfo::default(),
+            "Week 12 review",
+            200,
+        ),
+    ];
+    for (source, external, code, lms, title, days_ago) in courses {
+        let id = format!("{source}/course/{external}");
+        store
+            .upsert_course(&CourseUpsert {
+                id: id.clone(),
+                source_id: source.into(),
+                external_id: external.into(),
+                code: Some(code.into()),
+                name: format!("{code} Demo"),
+                term_start: None,
+                term_end: None,
+                url: None,
+                syllabus_text: None,
+                lms,
+            })
+            .unwrap();
+        store
+            .upsert_material(&MaterialUpsert {
+                id: format!("{source}/file/{external}"),
+                course_id: id,
+                module_id: None,
+                kind: MaterialKind::File,
+                title: title.into(),
+                url: None,
+                local_path: None,
+                mime: None,
+                published_at: Some(Utc::now() - TimeDelta::days(days_ago)),
+                week_hint: pagelamp_core::timeline::parse_week_hint(title),
+            })
+            .unwrap();
+    }
+    drop(store);
+
+    let all = ok(&pagelamp(&home, &["courses", "--all"]));
+    let line = |code: &str| {
+        all.lines()
+            .find(|line| line.contains(code))
+            .unwrap_or_else(|| panic!("{code}: {all}"))
+    };
+    for (code, label) in [
+        ("OLD909", "inactive"),
+        ("DONE777", "ended"),
+        ("DEM210H7", "starts "),
+    ] {
+        assert!(line(code).contains(label), "{}", line(code));
+        assert!(!line(code).contains("week"), "{}", line(code));
+    }
+    let listed = json_out(&pagelamp(&home, &["--json", "courses", "--all"]));
+    let states: Vec<(&str, &str, &Value)> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c["course"]["external_id"].as_str().unwrap(),
+                c["lifecycle"]["state"].as_str().unwrap(),
+                &c["timeline"]["current_week"],
+            )
+        })
+        .collect();
+    assert_eq!(
+        states,
+        [
+            ("210", "upcoming", &Value::Null),
+            ("777", "ended", &Value::Null),
+            ("909", "inactive", &Value::Null),
+        ]
+    );
+    let timeline = json_out(&pagelamp(
+        &home,
+        &["--json", "course", "timeline", "OLD909"],
+    ));
+    assert_eq!(timeline["timeline"]["current_week"], Value::Null);
+    assert_eq!(timeline["timeline"]["default_week"], Value::Null);
+    assert_eq!(timeline["lifecycle"]["suggest_removal"], true);
+    // The text names the lifecycle once, and says the course is suggested for removal.
+    let text = ok(&pagelamp(&home, &["course", "timeline", "OLD909"]));
+    assert!(text.contains("Now:       inactive (phase"), "{text}");
+    assert!(text.contains("Lifecycle: inactive ("), "{text}");
+    assert!(text.contains("— suggested for removal"), "{text}");
+    // Concluded while its dates still say teaching: "ended", not "ended · teaching".
+    let done = ok(&pagelamp(&home, &["course", "timeline", "DONE777"]));
+    assert!(done.contains("Now:       ended (phase"), "{done}");
+}
+
 /// Course weeks and lifecycle groups (calendar design §7.13): `courses` shows Current and
 /// Upcoming with a count of the past courses, `--past` / `--all` the rest, `course timeline`
 /// the dates used and why, `course keep` "I'm still taking this".
+/// `status` says how often the app syncs by itself; `sync --auto` only changes that setting
+/// (it syncs nothing, and can't be combined with a sync's own options).
+#[test]
+fn sync_auto_sets_the_setting_and_status_shows_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let status = ok(&pagelamp(&home, &["status"]));
+    assert!(
+        status.contains("Automatic sync: twice a day, while the PageLamp app is open."),
+        "{status}"
+    );
+    assert_eq!(
+        json_out(&pagelamp(&home, &["--json", "status"]))["auto_sync"],
+        "twice_daily"
+    );
+
+    let off = ok(&pagelamp(&home, &["sync", "--auto", "off"]));
+    assert_eq!(
+        off.trim(),
+        "Automatic sync: off (PageLamp syncs only when you start a sync)."
+    );
+    assert!(
+        ok(&pagelamp(&home, &["status"])).contains("Automatic sync: off"),
+        "stored"
+    );
+    assert_eq!(
+        json_out(&pagelamp(&home, &["--json", "sync", "--auto", "daily"])),
+        json!("daily")
+    );
+    let daily = ok(&pagelamp(&home, &["status"]));
+    assert!(daily.contains("Automatic sync: once a day"), "{daily}");
+    assert_eq!(
+        json_out(&pagelamp(&home, &["--json", "status"]))["auto_sync"],
+        "daily"
+    );
+    // It is a setting, not a sync: no sync option goes with it, and other words are refused.
+    for args in [
+        &["sync", "--auto", "daily", "--download-files"][..],
+        &["sync", "--auto", "daily", "--source", "folder:x"],
+        &["sync", "--auto", "hourly"],
+        &["sync", "--if-due"],
+    ] {
+        assert!(!pagelamp(&home, args).status.success(), "{args:?}");
+    }
+}
+
 #[test]
 fn courses_are_grouped_by_lifecycle_with_timeline_and_keep() {
     use chrono::{Datelike, Local, TimeDelta};
@@ -749,4 +957,191 @@ fn courses_are_grouped_by_lifecycle_with_timeline_and_keep() {
         ],
     );
     assert!(!conflict.status.success());
+}
+
+/// Text an earlier version stored may hold a link address with a parameter that gives access
+/// to a file. Any command cleans the stored text first, so `search` never prints one: not
+/// when the snippet starts after the address's "?", and not for a search for the value.
+#[test]
+fn search_never_prints_an_access_parameter() {
+    use pagelamp_core::store::Store;
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let courses = temp.path().join("Courses");
+    demo_courses(&courses);
+    ok(&pagelamp(
+        &home,
+        &["folder", "add", courses.to_str().unwrap()],
+    ));
+    ok(&pagelamp(&home, &["sync"]));
+    {
+        let store = Store::open(&pagelamp_core::paths::db_path_in(&home)).unwrap();
+        store
+            .conn()
+            .execute(
+                "UPDATE chunks SET text = text || ' zebrafish handout \
+                 (https://lms.example.edu/courses/1/files/7/download?verifier=Ab12Cd34Zz&wrap=1) \
+                 one two three four five kiwi lemon and the video \
+                 https://media.example.edu/v?t=5&access_token=Ij90Kl12Xx one two three four five \
+                 olive papaya'",
+                [],
+            )
+            .unwrap();
+        store.remove_setting("text.scrubbed").unwrap();
+    }
+    for args in [
+        &["search", "zebrafish"][..],
+        &["--json", "search", "zebrafish"],
+        &["search", "kiwi"],
+        &["search", "lemon"],
+        &["search", "olive"],
+        &["search", "papaya"],
+        &["search", "verifier"],
+        &["--json", "search", "Ab12Cd34Zz"],
+        &["search", "Ij90Kl12Xx"],
+    ] {
+        let out = pagelamp(&home, args);
+        // Without the match marks, which would hide a value they cut.
+        let text: String = format!("{}{}", ok(&out), String::from_utf8_lossy(&out.stderr))
+            .chars()
+            .filter(|c| !matches!(c, '«' | '»'))
+            .collect();
+        for gone in ["Ab12Cd34Zz", "Ij90Kl12Xx", "verifier=", "access_token="] {
+            assert!(!text.contains(gone), "{gone} in {args:?}: {text}");
+        }
+    }
+    assert!(ok(&pagelamp(&home, &["search", "zebrafish"])).contains("handout"));
+    assert!(ok(&pagelamp(&home, &["search", "kiwi"])).contains("lemon"));
+}
+
+/// One course's dates count the weeks of the other courses of its session, and can be copied to
+/// them as their own (folder courses that name their school, so their session codes count;
+/// campus digits 7 and 8, which no school calendar file holds).
+#[test]
+fn one_course_s_dates_serve_and_copy_to_the_others_of_its_session() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let courses = temp.path().join("Courses");
+    for (folder, code, school) in [
+        ("A", "DEM240H7 F LEC0101 20289", true),
+        ("B", "DEM332H7 F LEC0102 20289", true),
+        ("C", "DEM101H8 F LEC0101 20289", true),
+        ("D", "DEMO999 20289", true),
+        ("E", "DEM250H7 F LEC0101 20289", false),
+        ("F", "DEM260H7 F LEC0101", true),
+    ] {
+        let institution = if school {
+            "institution = \"uoft\"\n"
+        } else {
+            ""
+        };
+        write(
+            &courses,
+            &format!("{folder}/course.toml"),
+            &format!("code = \"{code}\"\nname = \"Demo course {folder}\"\n{institution}"),
+        );
+    }
+    ok(&pagelamp(
+        &home,
+        &["folder", "add", courses.to_str().unwrap()],
+    ));
+    ok(&pagelamp(&home, &["sync"]));
+    ok(&pagelamp(
+        &home,
+        &[
+            "course",
+            "term",
+            "DEM240H7 F LEC0101 20289",
+            "--start",
+            "2028-09-05",
+            "--end",
+            "2028-12-05",
+        ],
+    ));
+
+    // The course of the same session counts the same weeks already, and says from where.
+    let timeline = ok(&pagelamp(
+        &home,
+        &["course", "timeline", "DEM332H7 F LEC0102 20289"],
+    ));
+    assert!(
+        timeline.contains(
+            "Dates:     2028-09-05 → 2028-12-05 from DEM240H7 F LEC0101 20289 (same session, \
+             medium)"
+        ),
+        "{timeline}"
+    );
+
+    let listed = ok(&pagelamp(
+        &home,
+        &["course", "copy-dates", "DEM240H7 F LEC0101 20289"],
+    ));
+    assert!(
+        listed.contains("Courses of session 20289 besides DEM240H7 F LEC0101 20289"),
+        "{listed}"
+    );
+    assert!(listed.contains("  DEM332H7 F LEC0102 20289\n"), "{listed}");
+    assert!(!listed.contains("DEM101H8"), "{listed}");
+
+    let copied = ok(&pagelamp(
+        &home,
+        &[
+            "course",
+            "copy-dates",
+            "DEM240H7 F LEC0101 20289",
+            "DEM332H7 F LEC0102 20289",
+            "DEM101H8 F LEC0101 20289",
+        ],
+    ));
+    assert!(
+        copied.contains(
+            "The dates of DEM240H7 F LEC0101 20289 — Demo course A are now also the dates \
+             of:\n  DEM332H7 F LEC0102 20289\n"
+        ),
+        "{copied}"
+    );
+    // A skipped course is named by its code, not its id.
+    assert!(
+        copied.contains("  Skipped DEM101H8 F LEC0101 20289: not a course of the same session"),
+        "{copied}"
+    );
+    let timeline = ok(&pagelamp(
+        &home,
+        &["course", "timeline", "DEM332H7 F LEC0102 20289"],
+    ));
+    assert!(
+        timeline.contains("Dates:     2028-09-05 → 2028-12-05 from your dates (high)"),
+        "{timeline}"
+    );
+    assert!(
+        timeline.contains("your dates were copied from DEM240H7 F LEC0101 20289"),
+        "{timeline}"
+    );
+
+    // A code without a campus digit: what is missing is said.
+    let no_campus = pagelamp(&home, &["course", "copy-dates", "DEMO999 20289"]);
+    assert!(!no_campus.status.success());
+    let message = String::from_utf8_lossy(&no_campus.stderr);
+    assert!(message.contains("doesn't say its campus"), "{message}");
+    // A session code, but a course of a school whose sessions PageLamp doesn't read (a folder
+    // course that doesn't name it): that is what is said.
+    let no_school = pagelamp(&home, &["course", "copy-dates", "DEM250H7 F LEC0101 20289"]);
+    assert!(!no_school.status.success());
+    let message = String::from_utf8_lossy(&no_school.stderr);
+    assert!(
+        message.contains(
+            "DEM250H7 F LEC0101 20289 — Demo course E's school isn't one PageLamp reads session \
+             codes for"
+        ),
+        "{message}"
+    );
+    // No session code at all.
+    let no_code = pagelamp(&home, &["course", "copy-dates", "DEM260H7 F LEC0101"]);
+    assert!(!no_code.status.success());
+    let message = String::from_utf8_lossy(&no_code.stderr);
+    assert!(
+        message.contains("has no session code at the end of its code or name"),
+        "{message}"
+    );
 }

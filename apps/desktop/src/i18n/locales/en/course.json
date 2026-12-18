@@ -11,6 +11,8 @@
     "statusLabel": "Course status",
     "freshness": "Data from {{source}} · synced {{when}}",
     "freshnessNever": "Data from {{source}} · not synced yet",
+    "freshnessWithDeadlines": "Data from {{source}} · synced {{when}} · deadlines and announcements checked {{deadlines}}",
+    "freshnessPending": "Data from {{source}} · materials not read yet · deadlines and announcements checked {{when}}",
     "syncing": "Syncing now…",
     "openWebsite": "Open course website",
     "hidden": "Hidden",
@@ -55,6 +57,10 @@
       "description": "Materials show up here after a sync when they're in a module or folder for that week.",
       "action": "Open Sources & sync"
     },
+    "pending": {
+      "title": "This course's materials haven't been read yet",
+      "description": "{{product}} found this course while checking deadlines and announcements. Its modules and materials are read by the next full sync. To read them now, press Sync on Sources & sync."
+    },
     "announcements": {
       "title": "Recent announcements",
       "empty": "No announcements in the last two weeks."
@@ -64,7 +70,13 @@
       "outside_term": "Today is outside this course's term dates, so there's no current week.",
       "no_materials_this_week": "There are no modules or materials for this week.",
       "exam_period": "Classes are over, so there's no teaching week. These are the materials from the last 14 days.",
-      "break": "It's a break week. These are the materials of the week before it."
+      "break": "It's a break week. These are the materials of the week before it.",
+      "no_current_week": {
+        "ended": "This course is over, so it has no current week.",
+        "inactive": "Nothing has happened in this course for a long time, so it has no current week.",
+        "upcoming": "This course hasn't started yet, so it has no current week.",
+        "pick_week": "Pick a week above to see its materials."
+      }
     }
   },
   "timeline": {
@@ -134,7 +146,7 @@
     "availableAfterSync": "Available when the sync finishes",
     "dialogTitle": "Download this course's files?",
     "viewingNotice": "Downloading files through Canvas can count as viewing them (e.g. module 'must view' requirements).",
-    "dialogDetail": "{{product}} downloads the course's files to this computer and extracts their text. Nothing is submitted or changed in Canvas.",
+    "dialogDetail": "{{product}} downloads the course's files to this computer and extracts their text. It doesn't post or submit anything in Canvas.",
     "confirm": "Download",
     "done_one": "Downloaded {{count}} file",
     "done_other": "Downloaded {{count}} files",
@@ -142,5 +154,62 @@
     "someSkipped": "Some files couldn't be downloaded",
     "moreWarnings_one": "…and {{count}} more",
     "moreWarnings_other": "…and {{count}} more"
+  },
+  "notRead": {
+    "title": "What {{product}} didn't read",
+    "asOf": "{{product}} last read this course in full {{when}}.",
+    "home": {
+      "read": "{{product}} read this course's Home page.",
+      "locked": "This course's Home page is locked in Canvas, so {{product}} has only its title."
+    },
+    "lists": {
+      "pages": "This course doesn't show its Pages list in Canvas. {{product}} found the pages that its modules and links point to; it can't see any others.",
+      "files": "This course doesn't show its Files list in Canvas. {{product}} found the files that its modules and links point to; it can't see any others.",
+      "both": "This course doesn't show its Pages and Files lists in Canvas. {{product}} found the pages and files that its modules and links point to; it can't see any others."
+    },
+    "linkedNote": "Pages and files found through links may not appear under a week above.",
+    "download_one": "{{count}} file in this course isn't downloaded yet.",
+    "download_other": "{{count}} files in this course aren't downloaded yet.",
+    "onlyNever": "Only the parts {{product}} never reads, such as assignments, quizzes and grades.",
+    "homeTitle": "The course's Home page",
+    "group": {
+      "yours": "Waiting for you",
+      "failed": "Couldn't be read last time",
+      "cant": "{{product}} can't read these",
+      "gone": "No longer in Canvas",
+      "never": "{{product}} never reads these"
+    },
+    "mustView": "A module asks you to view these pages. {{product}} reads each one at the next full sync after you've viewed it in Canvas; reading it for you could mark it as viewed.",
+    "mustViewLink": "A link that could open such a page",
+    "failedNote": "They're tried again on the next full sync.",
+    "failed": {
+      "pagesList": "The Pages list",
+      "filesList": "The Files list",
+      "modulesList": "The module list",
+      "pagesAll": "This course's pages: {{product}} couldn't check which ones a module asks you to view, so it read none of them this time."
+    },
+    "lockedPages": "Locked in Canvas. {{product}} has only their titles.",
+    "lockedFiles_one": "{{count}} file is locked in Canvas.",
+    "lockedFiles_other": "{{count}} files are locked in Canvas.",
+    "tooLarge_one": "{{count}} file is too large to download.",
+    "tooLarge_other": "{{count}} files are too large to download.",
+    "pastLimit": "{{product}} opens a limited number of links in each course and doesn't follow links from a linked page. These are beyond that. Some are reached by a later sync; most are not.",
+    "cutShort": "{{product}} read these, but they hold more links than it looks at in one text; it left the rest of them:",
+    "goneNote": "{{product}} keeps what it already has of them.",
+    "never": {
+      "assignments": "Assignments and quizzes: {{product}} keeps only their title, due date and link.",
+      "parts": "Grades, People and Discussions: {{product}} doesn't read these.",
+      "menu": "Other items in the course menu: {{product}} doesn't read them.",
+      "tools": "Tools from other services open outside Canvas, and {{product}} doesn't read them:",
+      "otherCourse": "Links to other courses ({{product}} reads each course on its own):"
+    },
+    "other": "Other things {{product}} didn't read",
+    "untitled": {
+      "page": "A page",
+      "file": "A file",
+      "item": "An item"
+    },
+    "more_one": "…and {{count}} more that isn't listed here.",
+    "more_other": "…and {{count}} more that aren't listed here."
   }
 }

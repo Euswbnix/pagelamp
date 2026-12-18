@@ -5,83 +5,123 @@
 [![CI](https://github.com/Euswbnix/pagelamp/actions/workflows/ci.yml/badge.svg)](https://github.com/Euswbnix/pagelamp/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-> **Beta.** v0.1 is new — please [report anything odd](https://github.com/Euswbnix/pagelamp/issues/new/choose).
+> **v0.1.0 is the latest stable release.** It doesn't update itself: when a new version is out,
+> install it from the [releases page](https://github.com/Euswbnix/pagelamp/releases/latest)
+> (on macOS, open PageLamp once), then quit your AI app completely and open it again. Known issues
+> in v0.1.0 — a wrong week for some Canvas terms, and old courses that keep syncing — have
+> workarounds in the [release notes](https://github.com/Euswbnix/pagelamp/releases/tag/v0.1.0).
+> v0.1.0 also keeps access parameters (such as `verifier=`) in the link addresses it stores and
+> can pass them to your AI app; v0.3.0-alpha.1 removes them.
+>
+> **v0.3.0-alpha.1 is a pre-release for testers.** It isn't finished and it can have bugs. Get it
+> from its own [release page](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-alpha.1):
+> the "latest release" links on this page lead to v0.1.0, and v0.1.0 won't offer it. Read its
+> release notes first. It moves your data to a format v0.1.0 can't open, it syncs by itself, and
+> it reads more of a Canvas course. In this README, **(v0.3)** marks text about the pre-release.
+>
+> Please [report anything odd](https://github.com/Euswbnix/pagelamp/issues/new/choose).
 
 ![PageLamp demo](docs/assets/demo.gif)
 
 PageLamp keeps a local, searchable picture of your courses — which week each course is in, this
 week's materials, upcoming deadlines — and hands it to the AI app you already use (Claude Desktop,
-ChatGPT desktop, Claude Code, Codex) through [MCP](https://modelcontextprotocol.io). Ask
-*"What's happening in my courses this week?"*, *"Explain this week's lecture and cite the slides"*,
-or *"Make me a study plan for the next two weeks"* — without re-uploading anything.
+Claude Code, Codex, or ChatGPT desktop in Work/Codex mode) through
+[MCP](https://modelcontextprotocol.io). Ask *"What's happening in my courses this week?"*,
+*"Explain this week's lecture and cite the slides"*, or *"Make me a study plan for the next two
+weeks"* — without re-uploading anything.
 
 [中文说明 ↓](#中文说明)
 
 ## Principles
 
-- **Local-first.** Your course data lives in a database on your computer. PageLamp runs no server,
-  has no account and collects nothing. See [PRIVACY.md](PRIVACY.md).
-- **Your AI, your account.** PageLamp doesn't run or resell a model; your own AI app reads your
-  local course data when you ask it something.
-- **Read-only and learning-first.** PageLamp never submits, posts or marks anything, and never
-  fetches assignment instructions to solve them. It tells your AI app to tutor, cite its sources and
-  respect each course's AI policy — and for courses you mark "No AI", it doesn't share the materials.
-- **Works with any LMS.** A course folder + your LMS calendar feed works everywhere; Canvas sync with
-  your own token is available for personal use.
+- **Local-first.** Your course data lives in a database on your computer. There is no PageLamp
+  server online (its MCP server runs only on your computer, started by your AI app), no account,
+  and nothing is collected. See [PRIVACY.md](PRIVACY.md).
+- **Your AI, your account.** PageLamp calls no AI model itself (v0.1.0 and v0.3.0-alpha.1): your
+  own AI app reads your local course data when you ask it something. PageLamp never resells or
+  pays for AI usage, and
+  never reads, stores or sends the credentials (passwords or tokens) you use to sign in to your AI
+  account.
+- **Read-only and learning-first.** PageLamp only reads: it never submits or posts anything, and
+  it never asks Canvas to mark anything. Reading can still leave a mark: as far as we can tell,
+  Canvas may count a page PageLamp reads, or a file you ask it to download, as viewed by you
+  ([what Canvas may record](#canvas-access-tokens)). Of a Canvas assignment or quiz it keeps only
+  the title, due date and link. It tells your AI app to tutor, cite its sources and respect each
+  course's AI policy — and for courses you mark "No AI", it doesn't share the materials.
+- **Not tied to one LMS.** A course folder plus your LMS's calendar feed (iCal) works with most
+  systems. If your school uses Canvas, you can also sync from it with a personal access token you
+  create in Canvas ([how](#canvas-access-tokens)).
 
 ## Install
 
 ### Desktop app (recommended)
 
 Download the installer for your system from the
-[latest release](https://github.com/Euswbnix/pagelamp/releases): for macOS the `.dmg`
-(`PageLamp_<version>_universal.dmg`, one disk image for Apple silicon and Intel; v0.1.0 has
-`aarch64` = Apple silicon and `x64` = Intel instead), for Windows the `-setup.exe` (v0.1.0 also
-has an `.msi`), for Linux the `.deb`, `.rpm` or `.AppImage`. The desktop app includes the
-`pagelamp` command-line tool your AI app needs.
+[latest release](https://github.com/Euswbnix/pagelamp/releases/latest): for macOS the `.dmg`
+(`aarch64` = Apple silicon, `x64` = Intel), for Windows the `-setup.exe` (or the `.msi`), for
+Linux the `.deb`, `.rpm` or `.AppImage` (Windows and Linux: x86_64 only). The desktop app includes
+the `pagelamp` command-line tool your AI app needs.
+
+**Pre-release (v0.3.0-alpha.1).** Download it from the [v0.3.0-alpha.1 release
+page](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-alpha.1). Its files differ from
+v0.1.0's: macOS has one `.dmg` for Apple silicon and Intel (`universal`), and Windows has only the
+`-setup.exe` (no `.msi`). Installer names say `0.3.0`; the app says `0.3.0-alpha.1`. The notes
+below apply to it too. Once installed, it looks for a new version once a day (you can turn that
+off). Nothing is installed until you choose to; a copy installed from the `.deb` or `.rpm` gets a
+link to the new version's page instead. To go back to v0.1.0, follow "Going back to v0.1.0" in the
+pre-release's release notes.
 
 - **macOS:** open the `.dmg` and **drag PageLamp into Applications**, then open it from there —
   your AI app is pointed at that location, so don't run PageLamp from the disk image or Downloads.
-  From v0.1.0 the app is signed with a Developer ID and notarized by Apple, so it opens like any
-  other app: the first time, macOS asks whether to open an app downloaded from the internet —
-  click **Open**.
-- **Windows:** from v0.1.0 the installers, the app and the `pagelamp.exe` inside it are signed
-  (Azure Artifact Signing), so Windows shows the maintainer as the verified publisher. SmartScreen
-  may still show "Windows protected your PC" for a new release until the signing certificate has
-  built up reputation: check that it names that publisher, then click **More info → Run anyway**.
-  The `-setup.exe` installs for your account only (no administrator rights needed).
+  The app is signed with a Developer ID and notarized by Apple, so it opens like any other app: the
+  first time, macOS asks whether to open an app downloaded from the internet — click **Open**.
+- **Windows:** the installers, the app and the `pagelamp.exe` inside it are signed (Azure Artifact
+  Signing), so Windows shows the maintainer as the verified publisher. SmartScreen may still show
+  "Windows protected your PC" for a new release until the signing certificate has built up
+  reputation: click **More info**, check that the publisher shown is the maintainer — the same
+  verified publisher on every PageLamp release, not "Unknown publisher" ([how to
+  check](SECURITY.md#verifying-downloads)) — then click **Run anyway**. The `-setup.exe` installs
+  for your account only (no administrator rights needed). One exception for the pre-release: if
+  you installed v0.1.0 from the `.msi`, installing over it may need an administrator's permission.
+  Nobody has tried that path by hand yet; see "Installing" in the pre-release's release notes
+  first.
 - **Linux:** the `.deb`/`.rpm` also install `pagelamp` as `/usr/bin/pagelamp`. The `.AppImage` runs
-  the app, but in this beta your AI app can't use the `pagelamp` inside it — use the `.deb`/`.rpm`
-  or the command-line archive for that.
+  the app, but your AI app can't use the `pagelamp` inside it (the AppImage moves to a new place
+  every time it starts) — use the `.deb`/`.rpm` or the command-line archive for that. Linux
+  packages aren't code-signed: check them against `SHA256SUMS`
+  ([how](SECURITY.md#verifying-downloads)). On Linux, saving a Canvas token or calendar-feed link
+  (in the app or the command-line tool) needs a desktop keyring (GNOME Keyring or KWallet); course
+  folders work without one.
 
 On macOS and Windows the desktop app doesn't add `pagelamp` to your PATH. You don't need it to
 connect your AI app — *Connect your AI app* shows the full path. To run the `pagelamp …` commands
-in this README on macOS, use the full path, for example
+in this README, use that full path — on macOS, for example,
 `/Applications/PageLamp.app/Contents/MacOS/pagelamp doctor`.
 
 ### Command-line tool only
 
 **From a release.** Download the archive for your system from the
-[releases page](https://github.com/Euswbnix/pagelamp/releases), unpack it, and put `pagelamp`
-(`pagelamp.exe` on Windows) in a folder on your PATH (e.g. `~/.local/bin`). On macOS the binary
-is signed and notarized from v0.1.0; macOS checks that with Apple the first time it runs, so be
-online for that first run. On Windows `pagelamp.exe` is signed from v0.1.0. Check with
-`pagelamp --version`.
+[latest release](https://github.com/Euswbnix/pagelamp/releases/latest), unpack it, and put
+`pagelamp` (`pagelamp.exe` on Windows) in a folder on your PATH (e.g. `~/.local/bin`). On macOS the
+binary is signed and notarized; macOS checks that with Apple the first time it runs, so be online
+for that first run. On Windows `pagelamp.exe` is signed. Check with `pagelamp --version`. On
+Linux, saving a Canvas token or calendar-feed link needs a desktop keyring (GNOME Keyring or
+KWallet); course folders work without one.
 
 **From source.** You need Rust 1.90 or newer ([rustup.rs](https://rustup.rs)) and a C compiler
 (Xcode Command Line Tools on macOS, Visual Studio Build Tools on Windows, `build-essential` on
 Linux). On Windows also install NASM, or set `AWS_LC_SYS_PREBUILT_NASM=1`. Then:
 
 ```bash
-git clone https://github.com/Euswbnix/pagelamp
+git clone --branch v0.1.0 https://github.com/Euswbnix/pagelamp
 cd pagelamp
 cargo install --path apps/pagelamp-cli --locked
 ```
 
-This installs `pagelamp` into `~/.cargo/bin`.
-
-On Linux, saving a Canvas token or calendar-feed link needs a desktop keyring (GNOME Keyring or
-KWallet); course folders work without one.
+This builds the released version (use the tag of the latest release, or `v0.3.0-alpha.1` for the
+pre-release) and installs `pagelamp` into `~/.cargo/bin`. The pre-release and `main`, the
+development branch, move your database to a newer format that v0.1.0 can't open (a backup is
+kept next to it).
 
 ## Quick start
 
@@ -117,27 +157,81 @@ KWallet); course folders work without one.
    ```
 
 4. **Connect your AI app.** Open *Connect your AI app* in the desktop app, or, with the
-   command-line tool, run `pagelamp mcp-config claude-desktop` (also `claude-code`, `codex`), and
-   follow the steps. For Claude Desktop, **quit it completely before editing its config file** — it
-   saves over the file when it quits, so changes made while it's open are lost.
+   command-line tool, run `pagelamp mcp-config claude-desktop` (also `claude-code`, `codex`, or
+   `generic` for any other MCP client that can start a local server), and follow the steps. For
+   Claude Desktop, **quit it completely before editing its config file** — it saves over the file
+   when it quits, so changes made while it's open are lost.
    Then restart your AI app and ask: *"Using PageLamp, where is each of my courses this week?"*
 
 | AI app | How it connects | Plans |
 |---|---|---|
-| Claude Desktop | local MCP server in `claude_desktop_config.json` | every Claude plan, including Free |
-| ChatGPT desktop (Work/Codex mode), Codex CLI | `[mcp_servers.pagelamp]` in `~/.codex/config.toml` | documented for Plus and above and Edu |
-| Claude Code | the `claude mcp add …` command printed by `pagelamp mcp-config claude-code` | paid Claude plans |
+| Claude Desktop | local MCP server in `claude_desktop_config.json` | as far as we know, every Claude plan, including Free; on Team, Enterprise and Education plans an admin may have turned extensions off |
+| ChatGPT desktop (Work/Codex mode), Codex CLI | `[mcp_servers.pagelamp]` in `~/.codex/config.toml` | the ChatGPT plans that include Codex (see OpenAI's plans page; limits vary by plan) |
+| Claude Code | the `claude mcp add …` command printed by `pagelamp mcp-config claude-code` | as far as we know, a paid Claude plan (Pro or higher; not Free) |
+
+This table is about your own AI app reading PageLamp over MCP; PageLamp doesn't run any of these
+apps. Plans are set by each vendor and can change — check their plans pages.
 
 ### Canvas access tokens
 
-Canvas personal access tokens are for **your own use only** — Canvas's API policy doesn't allow apps
-to ask other people to create them. Tokens expire (Canvas shows the maximum when you create one).
-If you share PageLamp with classmates, point them to the course folder + calendar feed setup.
+To sync straight from Canvas, create a personal access token in Canvas:
+
+1. In Canvas, open **Account → Settings**, scroll to **Approved Integrations** and click
+   **+ New Access Token**.
+2. Fill in the purpose (e.g. "personal study planner, read-only") and pick an expiry date. Canvas
+   shows the longest expiry it allows.
+3. Click **Generate Token** and copy the token right away: Canvas shows it only once.
+4. In PageLamp, open **Sources & sync → Add source → Canvas access token**, enter your Canvas address
+   (the address you open Canvas at, e.g. `https://canvas.school.edu`) and paste the token. With the
+   command-line tool, `pagelamp canvas add --base-url https://canvas.school.edu` asks for it.
+   PageLamp checks the token with Canvas, then stores it in your system keychain.
+
+If you don't see **+ New Access Token**, your school has turned off student tokens — use the course
+folder + calendar feed instead. The token acts as you in Canvas, so keep it to yourself. When it
+expires, create a new one and use **Replace token** on the source; to end PageLamp's access, delete
+the token on the same Canvas page.
+
 Canvas sync never downloads files unless you ask, because downloads can count as "viewed" in
-module requirements. Canvas records a sync like any other access: your course access report (which
-instructors can see) will show the Modules, Pages, Assignments and Files lists, plus each page
-PageLamp reads (only new or changed ones). Reading doesn't complete module requirements;
-downloading files can.
+module requirements. Canvas may record a sync like any other access: as far as we know, your
+course access report (which instructors can see) may list each area PageLamp reads — modules,
+pages, assignments, files and announcements — plus each page it reads, and a sync may refresh
+the "Last Activity" time shown for you in the course. We can't see Canvas's records.
+
+Paragraphs marked (v0.3) describe the pre-release v0.3.0-alpha.1. v0.1.0, the latest stable
+release, reads less of a course (only the pages its Pages list or its modules name: it follows no
+links, has no rule for pages a module asks you to view, and keeps no list of what it didn't read),
+and it never syncs by itself.
+
+(v0.3) What PageLamp reads of a course: its modules, the pages and files its lists show, the page
+its Home shows, and the pages of the same course that those texts, the syllabus and announcements
+link to (one step, within limits). Files that are linked are listed; like any other file, they are
+downloaded only when you ask. A page that Canvas lists with a change date is read only when it is
+new or has changed. (Once after the update to v0.3, an unchanged page is read again in a course
+that doesn't show its Files list, to find the files it links to.) A page PageLamp has no change
+date for (in a course that doesn't show its Pages list: the Home page, the pages its modules name,
+and linked pages) is read again each time you press Sync or run `pagelamp sync`, and by an
+automatic sync at most once a day. PageLamp doesn't ask for a course's Pages list or Files list
+when the course doesn't show it. Assignments and quizzes stay title, due date and link.
+
+(v0.3) PageLamp doesn't read a page that a module asks you to view until you have viewed it in
+Canvas: as far as we can tell, reading it for you could mark it as viewed. In two cases it can't
+know beforehand: the first time it reads a course's Home page, and when a link uses another
+address of such a page. If it opened one, the sync says so, and it doesn't read that page again until you
+have viewed it. v0.1.0 has no such rule: it reads every page of a module.
+
+(v0.3) What PageLamp didn't read of a course is recorded with a reason. `pagelamp sync` shows what
+it found through links and how many things it couldn't read; your AI app gets the list with the
+reasons and is told not to guess at it.
+
+(v0.3) While the PageLamp app is running it also syncs by itself, twice a day unless you choose
+once a day or off. With nobody at the app it checks your token and asks Canvas only for your
+course list (with each course's syllabus), your deadlines and your courses' announcements; it
+makes no request for a course's modules, pages, file list or assignments. The full sync described
+above runs when you start a sync. It also runs by itself when the last full sync is old enough (or
+a newly found course is waiting for its first full sync) and you are at the app: you open
+PageLamp, come back to its window and click or type (scrolling doesn't count), close "What's new" after an update,
+or change the automatic sync setting (*Sources & sync → Automatic sync*). A window that only comes
+to the front doesn't count. An automatic sync never downloads files.
 
 ### Course AI policies
 
@@ -191,7 +285,7 @@ an issue — even if something seems to be missing from the report.
 ## How it works
 
 ```
-your AI app (Claude Desktop / ChatGPT desktop / Claude Code / Codex)
+your AI app (Claude Desktop / Claude Code / Codex / ChatGPT desktop in Work/Codex mode)
         │  local MCP (stdio)
         ▼
 pagelamp mcp  ──reads──▶  pagelamp.db (on your computer)  ◀──writes── pagelamp sync
@@ -199,18 +293,42 @@ pagelamp mcp  ──reads──▶  pagelamp.db (on your computer)  ◀──wri
                               course folder · calendar feed · Canvas (read-only)
 ```
 
-- `crates/` — Rust core: data model & SQLite store, text extraction, Canvas / folder / iCal
-  sources, MCP server, app facade.
+`pagelamp mcp` never connects to Canvas or the internet: it reads the database on your computer.
+It writes to it when your AI app asks it to save something for you (a study plan), and once after
+an update, to move your data to the new format and (v0.3) to clean stored link addresses. Syncing
+is a separate step (with your own token for Canvas): you start it, or (v0.3) the PageLamp app does
+while it runs, under your setting. The MCP server gives your AI app no way to start a sync. (v0.3)
+It also tells your AI app not to run one for you. v0.1.0 doesn't tell it that, so an AI app that
+can run commands could run `pagelamp sync` itself.
+
+- `crates/` — Rust core: data model and SQLite store, text extraction, Canvas / folder / iCal
+  sources, the MCP server, the shared layer the command-line tool and apps call, and model access
+  for v0.3 (`pagelamp-llm`, in development).
 - `apps/pagelamp-cli` — the `pagelamp` command.
-- `apps/desktop` — Tauri 2 + React desktop app.
-- `docs/` — [architecture & team contract](docs/ARCHITECTURE.md), design notes.
+- `apps/desktop` — Tauri 2 + React desktop app (the one in the releases).
+- `apps/macos` — native macOS app, a developer preview that isn't in the releases.
+- `docs/` — [architecture](docs/ARCHITECTURE.md) and design notes.
 
 ## Roadmap
 
-v0.1 MCP-first core, signed releases · v0.3 automatic updates, reminders, and PageLamp generates
-plans and explanations itself (bring your ChatGPT/Claude subscription, an API key, or a local
-model); it also reads the syllabus to work out each course's week. Details:
-[docs/ARCHITECTURE.md §7](docs/ARCHITECTURE.md).
+- **v0.1** (released September 2026): your AI app reads your courses over MCP; signed builds for
+  macOS and Windows.
+- **v0.3.0-alpha.1** (pre-release): automatic updates, automatic sync, course weeks that follow
+  the real teaching dates, finished courses grouped under "Past courses", a wider and more
+  careful reading of Canvas with a list of what wasn't read, and a new look. Its
+  [release notes](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-alpha.1) say what it
+  can't do.
+- **Planned for v0.3, not in the pre-release:** removing finished courses (with undo), weekly
+  reminders, and PageLamp itself writing study plans, plus weekly explanations that cite your
+  course materials, using a model you choose: your own API key or a model running on your
+  computer. With a model, it could also read a course's syllabus and suggest dates for you to
+  confirm. Connecting your own AI app over MCP stays available.
+
+The planned features would use your API key or a model on your computer; they won't run on a
+ChatGPT plan. To use a ChatGPT plan with PageLamp, connect Codex or ChatGPT desktop as your AI
+app over MCP (see the table above). A Claude plan isn't offered for them either; it would be
+only if Anthropic confirms in writing that it's allowed. Plans can change before a release — the
+[CHANGELOG](CHANGELOG.md) lists what is already done.
 
 ## Contributing
 
@@ -219,28 +337,63 @@ Security issues: see [SECURITY.md](SECURITY.md).
 
 ## 中文说明
 
-PageLamp（"读书灯"：为每门课点一盏读书灯）把你的课程——每门课讲到第几周、本周材料、截止日期——整理成一份**存在你电脑上**的课程知识库，
-再通过 MCP 交给你已经在用的 AI（Claude Desktop、ChatGPT 桌面版、Claude Code、Codex）。它只读、不提交任何东西、
-不替你写作业；会提醒 AI 标注出处、以辅导为主，并遵守每门课的 AI 政策。
+> v0.1.0 是 PageLamp 目前最新的正式版本，还不会自动更新：有新版本时从 [Releases](https://github.com/Euswbnix/pagelamp/releases/latest) 下载安装（macOS 上先打开一次 PageLamp），然后完全退出并重新打开你的 AI 应用。v0.1.0 的已知问题（部分 Canvas 学期周数不对、往期课程仍被同步）及临时解决办法见[发布说明](https://github.com/Euswbnix/pagelamp/releases/tag/v0.1.0)。v0.1.0 还会把链接地址里的访问参数（例如 `verifier=`）存进数据库，并可能交给你的 AI 应用；v0.3.0-alpha.1 已去掉这些参数。
+>
+> v0.3.0-alpha.1 是给测试者用的预发布版本，还没有做完，可能有问题。请到它自己的[发布页](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-alpha.1)下载：本页的 Releases 链接指向 v0.1.0，v0.1.0 也不会提示你更新到它。安装前请先读它的发布说明：它会把你的数据改成 v0.1.0 打不开的格式，会自己同步，读取 Canvas 课程的范围也更大。下文标有（v0.3）的内容讲的是预发布版本。v0.1.0 读得更少：只读“页面”列表和模块里列出的页面，不跟随链接，没有“模块要求查看”的规则，不记录没读到的部分，也不会自己同步。
 
-**安装**：从 [Releases](https://github.com/Euswbnix/pagelamp/releases) 下载对应系统的安装包。
+PageLamp（"读书灯"：为每门课点一盏读书灯）把你的课程——每门课讲到第几周、本周材料、截止日期——整理成一份**存在你电脑上**的课程知识库，
+再通过 MCP 交给你已经在用的 AI 应用（Claude Desktop、Claude Code、Codex，或 ChatGPT 桌面版的 Work/Codex 模式）。它只读：从不提交或发布任何东西，也从不要求 Canvas 标记任何东西。但读取本身可能留下记录：就我们所知，PageLamp 读取的页面、你让它下载的文件，Canvas 可能会算作你已查看（见下文“Canvas 访问令牌”）。它
+也从不为了解题去抓取作业要求；会提醒 AI 以辅导为主、标注出处，并遵守每门课的 AI 政策。
+
+**安装**：从 [Releases](https://github.com/Euswbnix/pagelamp/releases/latest) 下载对应系统的安装包（macOS 的 `.dmg`：`aarch64` 对应 Apple 芯片，`x64` 对应 Intel；Windows 的 `-setup.exe`）。
 macOS 请先把 PageLamp **拖进「应用程序」文件夹**再打开（AI 应用会指向这个位置，不要直接在磁盘映像或「下载」里运行）。
-从 v0.1.0 起，macOS 版已用 Developer ID 签名并经过 Apple 公证，可以直接打开（第一次打开时 macOS 会问是否打开从互联网下载的应用，点「打开」即可）；Windows 版的安装包、应用和其中的 `pagelamp.exe` 也从 v0.1.0 起签名（Azure Artifact Signing）。新版本刚发布时 SmartScreen 仍可能提示「Windows 已保护你的电脑」（签名证书还在积累信誉），确认发布者是维护者本人后点「更多信息 → 仍要运行」。
+macOS 版已用 Developer ID 签名并经过 Apple 公证，可以直接打开（第一次打开时 macOS 会问是否打开从互联网下载的应用，点「打开」即可）；Windows 版的安装包、应用和其中的 `pagelamp.exe` 也已签名（Azure Artifact Signing）。新版本刚发布时 SmartScreen 仍可能提示「Windows 已保护你的电脑」（签名证书还在积累信誉）：先点「更多信息」，确认显示的发布者是维护者本人、与以往 PageLamp 版本相同（而不是「未知发布者」，核对方法见 [SECURITY.md](SECURITY.md#verifying-downloads)），再点「仍要运行」。
+Linux 请用 `.deb`/`.rpm`（会同时安装 `/usr/bin/pagelamp`）；`.AppImage` 能运行应用，但 AI 应用用不了里面的 `pagelamp`。Linux 包没有代码签名，请用 `SHA256SUMS` 核对（[方法](SECURITY.md#verifying-downloads)）；保存 Canvas 令牌或日历订阅链接需要 GNOME Keyring 或 KWallet。
+
+**预发布版本（v0.3.0-alpha.1）**：从 [v0.3.0-alpha.1 发布页](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-alpha.1)下载。文件和 v0.1.0 不同：macOS 只有一个 `.dmg`（`universal`，Apple 芯片和 Intel 通用），Windows 只有 `-setup.exe`（没有 `.msi`）。安装包文件名里写的是 `0.3.0`，应用里显示的是 `0.3.0-alpha.1`。装好以后它每天自己检查一次有没有新版本（可以关闭）；在你选择安装之前不会安装任何东西。用 `.deb`/`.rpm` 安装的只会得到新版本页面的链接。想退回 v0.1.0，请按预发布版本发布说明里的“Going back to v0.1.0”一节操作。
+
+在 macOS 和 Windows 上，桌面应用不会把 `pagelamp` 加进 PATH。连接 AI 应用不需要它（「连接 AI 应用」里会显示完整路径）；要运行文中的 `pagelamp …` 命令，请用那个完整路径，例如 macOS 上的 `/Applications/PageLamp.app/Contents/MacOS/pagelamp doctor`。
 
 **上手**：
 1. 把课件放进一个文件夹，每门课一个子文件夹，里面可以按「Week 1」「Week 2」分周（支持 PDF、.pptx、.docx、Markdown、文本等；旧版 .ppt/.doc 和扫描版 PDF 只列出、不能搜索）；
 2. （可选）在 Canvas 的 **Calendar → Calendar Feed** 复制日历订阅链接，用来导入截止日期；
 3. 在桌面应用的引导页添加文件夹和日历订阅并同步；
-4. 打开「连接 AI 应用」，按提示把 PageLamp 加到 Claude Desktop 等应用里（改 Claude Desktop 配置前要先**完全退出** Claude Desktop），重新打开后问：「用 PageLamp 看看我这周各门课在讲什么？」
+4. 打开「连接 AI 应用」，按提示把 PageLamp 加到 Claude Desktop 等应用里（改 Claude Desktop 配置前要先**完全退出** Claude Desktop），重新打开后问：「用 PageLamp 看看我这周各门课在讲什么？」这一步是让你自己的 AI 应用通过 MCP 读取 PageLamp；PageLamp 本身不会运行这些应用。
+
+**课程 AI 政策**：很多大学规定，除非任课老师允许，课程里不能使用生成式 AI——请先看 syllabus。在课程的「AI 使用规定」页记录每门课的政策（命令行：`pagelamp course policy`）；标为「禁止使用 AI」的课，PageLamp 不会把课件正文交给 AI（标题、截止日期和学习计划仍可用于规划）。任何课程都可以在同一页关掉「允许 AI 应用读取这门课的资料」。
 
 **遇到问题**：在「设置 → 帮助与反馈 → 复制诊断报告…」先查看再复制报告（课程名已替换为 Course 1、Course 2，令牌和日历链接已去除），贴到 [GitHub issue](https://github.com/Euswbnix/pagelamp/issues/new/choose)。不要贴令牌、日历订阅链接或课件。
 
-**关于 Canvas 令牌**：个人访问令牌仅供你本人使用，不要让同学生成令牌填进来；推荐给同学时请用「课程文件夹 + 日历订阅」方式。
-同步时 Canvas 会像记录其他访问一样记录下来：课程访问报告（老师能看到）里会出现模块、页面、作业、文件列表，以及 PageLamp 读取的每个页面（只读新增或有变化的页面）。读取页面不会完成模块要求；下载文件可能会，所以默认不下载。
+**Canvas 访问令牌**：想直接从 Canvas 同步，需要在 Canvas 里生成一个个人访问令牌：
+1. 在 Canvas 中打开 **Account → Settings**，往下找到 **Approved Integrations**，点 **+ New Access Token**；
+2. 用途（Purpose）如实填写，例如“个人学习规划，只读”，并选好到期日期（Canvas 会显示允许的最长期限）；
+3. 点 **Generate Token**，马上复制令牌——它只显示一次；
+4. 在 PageLamp 里打开「数据来源与同步 → 添加数据来源 → Canvas 访问令牌」，填入你平时打开 Canvas 用的地址（例如 `https://canvas.school.edu`），粘贴令牌；命令行用 `pagelamp canvas add --base-url https://canvas.school.edu`。PageLamp 会先向 Canvas 验证令牌，再把它保存在系统钥匙串中。
 
-**隐私**：数据只存在你的电脑上；只有你向 AI 提问时，AI 读取的课程内容才会发到你自己的 AI 账号。详见 [PRIVACY.md](PRIVACY.md)。
+如果看不到 **+ New Access Token**，说明你的学校关闭了学生访问令牌，请改用「课程文件夹 + 日历订阅」。令牌代表你本人访问 Canvas，不要交给别人；过期后生成一个新的，在这个来源上点「更换访问令牌」；想停止 PageLamp 的访问，在同一个 Canvas 页面删除这个令牌即可。
+
+
+Canvas 可能会像记录其他访问一样记录同步：就我们所知，课程访问报告（老师能看到）里可能出现 PageLamp 读取的模块、页面、作业、文件和公告列表，以及它读取的每个页面；同步也可能刷新课程里显示的你的“上次活动”时间。Canvas 自己的记录我们看不到。下载文件可能会让模块要求算作“已查看”，所以默认不下载。
+
+（v0.3）PageLamp 读一门课的这些部分：模块、列表里的页面和文件、课程首页显示的页面，以及这些文字、教学大纲和公告里链接到的同一门课的页面（只跟一层，有数量上限）。链接到的文件只登记；和其他文件一样，只有你要求下载时才会下载。Canvas 列表里带修改时间的页面，只在新增或有变化时读取（升级到 v0.3 后有一次例外：在没有显示“文件”列表的课程里，没有变化的页面会再读一次，用来找出它链接的文件）；没有修改时间可查的页面（课程没有显示“页面”列表时的首页、模块里的页面和链接到的页面），在你每次点“同步”或运行 `pagelamp sync` 时重新读取，自动同步最多一天读一次。课程没有显示的“页面”列表和“文件”列表，PageLamp 不会去请求。作业和测验仍然只保留标题、截止日期和链接。
+
+（v0.3）模块要求你“查看”而你还没看过的页面，PageLamp 不读：就我们所知，替你读可能会让它算作已查看。有两种情况它事先无法知道：第一次读一门课的首页时，以及链接用的是这种页面的另一个地址时。如果它因此打开了这样的页面，同步结果里会说明，之后在你看过之前不会再读。v0.1.0 没有这条规则，会读取模块里的所有页面。
+
+（v0.3）每门课里 PageLamp 没读到的部分会连同原因记录下来。`pagelamp sync` 会显示通过链接找到了什么、有多少项没能读取；带原因的清单会交给你的 AI 应用，并告诉它不要猜测这些内容。
+
+（v0.3）PageLamp 应用运行期间也会自己同步，默认每天两次，可以改成每天一次或关闭。你不在应用前时，它先验证令牌，然后只向 Canvas 请求你的课程列表（含每门课的教学大纲）、截止日期和各门课的公告，不请求任何课程的模块、页面、文件列表或作业。上面说的完整同步在你发起同步时进行。上次完整同步已经够久（或有新发现的课程还没读过）、而你正在使用应用时，它也会自己进行：你打开 PageLamp，切回它并在窗口里点击或按键（滚动不算），更新后关闭“有哪些新变化”，或更改自动同步设置（「数据来源与同步 → 自动同步」）。窗口只是被切到前台不算。自动同步从不下载文件。
+
+PageLamp 的 MCP 服务从不连接 Canvas 或互联网：它读取你电脑上的数据库。它只在两种情况下写入：你的 AI 应用请求保存内容时（学习计划）；以及更新之后有一次，用来把数据转成新格式、（v0.3）清理已保存的链接地址。同步是单独的一步，用的是你自己的 Canvas 令牌：由你发起，或者（v0.3）由运行中的 PageLamp 应用按你的设置发起。MCP 服务不给你的 AI 应用任何发起同步的途径。（v0.3）它还会告诉 AI 应用不要替你同步；v0.1.0 没有这句提示，能执行命令的 AI 应用有可能自己运行 `pagelamp sync`。
+
+**隐私**：数据只存在你的电脑上；只有你向 AI 提问时，AI 读取的课程内容才会发到你自己的 AI 账号。PageLamp 自己不调用任何 AI 模型（v0.1.0 和 v0.3.0-alpha.1 都是如此）；它从不转售或代付 AI 用量，也从不读取、保存或发送你登录 AI 账号所用的凭据（密码或令牌）。详见 [PRIVACY.md](PRIVACY.md)。
+
+**路线图**：v0.1（2026 年 9 月发布）：AI 应用通过 MCP 读取你的课程，macOS 和 Windows 安装包已签名。v0.3.0-alpha.1（预发布）：自动更新；自动同步；按真实上课日期推算周次；已结束的课程归入「往期课程」；读取 Canvas 课程的范围更大也更谨慎，并列出没有读取的部分；新的界面。它做不到的事见它的[发布说明](https://github.com/Euswbnix/pagelamp/releases/tag/v0.3.0-alpha.1)。v0.3 还在计划中、预发布版本里没有的：删除已结束的课程（可撤销）；每周提醒；由 PageLamp 用你选择的模型（你自己的 API key 或本机模型）直接生成学习计划，以及标注出处的每周讲解；有了模型，它还可以读取教学大纲，提出日期建议由你确认。通过 MCP 连接你自己的 AI 应用会继续可用。计划中的这些功能会使用你自己的 API key 或本机模型，不使用 ChatGPT 套餐；想用 ChatGPT 套餐，可以把 Codex 或 ChatGPT 桌面版作为你的 AI 应用，通过 MCP 连接 PageLamp。这些功能也不提供 Claude 套餐；只有 Anthropic 书面确认允许才会提供。发布前计划可能调整，已完成的内容见 [CHANGELOG](CHANGELOG.md)。
+
+**声明**：PageLamp 是独立的开源项目，与 OpenAI、Anthropic、Instructure（Canvas）以及任何大学都没有关联，也没有得到它们的认可或赞助。文中提到 Claude、ChatGPT、Codex、Canvas，只是为了说明 PageLamp 能配合哪些应用和服务使用；Claude 是 Anthropic 的商标，ChatGPT 和 Codex 是 OpenAI 的商标，Canvas 是 Instructure, Inc. 的商标。
 
 ## License
 
-[Apache-2.0](LICENSE). Not affiliated with, endorsed by, or sponsored by any university or
-Instructure (Canvas). Canvas is a trademark of Instructure, Inc.
+[Apache-2.0](LICENSE). PageLamp is an independent open-source project. It is not affiliated with,
+endorsed by, or sponsored by OpenAI, Anthropic, Instructure or any university. Claude is a
+trademark of Anthropic; ChatGPT and Codex are trademarks of OpenAI; Canvas is a trademark of
+Instructure, Inc. They are named here only to say which apps and services PageLamp works with.

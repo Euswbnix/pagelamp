@@ -3,7 +3,7 @@ import { type ReactNode, useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { useWeekMaterials } from "@/api/queries";
-import type { CourseOverview, WeekMaterials } from "@/api/types";
+import type { CourseLifecycle, CourseOverview, WeekMaterials } from "@/api/types";
 import { ErrorState } from "@/components/common/ErrorState";
 import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -16,8 +16,10 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
+import { outsideWeekViews } from "@/lib/phase";
 import { paths } from "@/lib/routes";
 import { cn } from "@/lib/utils";
+import { NotReadSection } from "../notRead/NotReadSection";
 import { useSelectedWeek } from "../useCourseParams";
 import { AnnouncementList } from "./AnnouncementList";
 import { DownloadFilesCallout } from "./DownloadFilesCallout";
@@ -55,6 +57,8 @@ export function WeekTab({
     body = (
       <WeekView
         data={query.data}
+        lifecycle={overview.lifecycle}
+        pending={overview.structure_pending}
         onSelectWeek={selectWeek}
         onSetTermDates={onSetTermDates}
         // Previous week's list stays visible (dimmed) while the next one loads.
@@ -69,25 +73,45 @@ export function WeekTab({
     <div className="space-y-10">
       {body}
       <AnnouncementList announcements={overview.recent_announcements} />
+      <NotReadSection overview={overview} />
     </div>
   );
 }
 
 function WeekView({
   data,
+  lifecycle,
+  pending,
   onSelectWeek,
   onSetTermDates,
   stale,
 }: {
   data: WeekMaterials;
+  lifecycle: CourseLifecycle;
+  /** No full sync has read this course's modules and materials yet: they are missing, not none. */
+  pending: boolean;
   onSelectWeek: (week: number | null) => void;
   onSetTermDates: () => void;
   stale: boolean;
 }) {
   const { t } = useTranslation("course");
   const week = data.week ?? null;
-  // "No materials this week" is already what the empty state below says.
-  const showNote = !!data.note && data.note_kind !== "no_materials_this_week";
+  // "No materials this week" is already what the empty state below says. And for a course
+  // whose materials haven't been read yet, "these are the materials from the last 14 days"
+  // would announce a list that was never looked for: the empty state says what is the case.
+  const unread = pending && data.materials.length === 0;
+  const showNote =
+    !!data.note &&
+    data.note_kind !== "no_materials_this_week" &&
+    !(unread && (data.note_kind === "current_week_unknown" || data.note_kind === "exam_period"));
+  // A course that is over, inactive or not started has no current week: the note gives that
+  // reason. Term dates can't bring a week back for a course that has ended. They can for an
+  // inactive one (with dates it is current again) and for one that hasn't started (its own
+  // dates count), so those two keep the "Set term dates" button.
+  const noCurrentWeek =
+    data.note_kind === "outside_term" && outsideWeekViews(data.timeline, lifecycle)
+      ? lifecycle.state
+      : null;
   return (
     <div className={cn("space-y-6 transition-opacity", stale && "opacity-60")} aria-busy={stale}>
       <WeekSwitcher
@@ -101,9 +125,23 @@ function WeekView({
           <Info aria-hidden />
           <AlertDescription>
             {/* Localised by code; a note without a known code is the backend's English text. */}
-            {data.note_kind ? t(`week.note.${data.note_kind}`) : <span lang="en">{data.note}</span>}
+            {noCurrentWeek === "ended" ||
+            noCurrentWeek === "inactive" ||
+            noCurrentWeek === "upcoming" ? (
+              <>
+                {t(`week.note.no_current_week.${noCurrentWeek}`)}
+                {/* Only when there is a week to pick: a site with no week-numbered material has none. */}
+                {data.available_weeks.length > 0 ? (
+                  <> {t("week.note.no_current_week.pick_week")}</>
+                ) : null}
+              </>
+            ) : data.note_kind ? (
+              t(`week.note.${data.note_kind}`)
+            ) : (
+              <span lang="en">{data.note}</span>
+            )}
           </AlertDescription>
-          {week === null || data.note_kind === "outside_term" ? (
+          {noCurrentWeek !== "ended" && (week === null || data.note_kind === "outside_term") ? (
             <AlertAction>
               <Button size="xs" variant="outline" onClick={onSetTermDates}>
                 {t("week.setTermDates")}
@@ -117,7 +155,7 @@ function WeekView({
       {data.materials.length > 0 ? (
         <MaterialList materials={data.materials} aiMaterials={data.ai_materials} />
       ) : (
-        <EmptyWeek week={week} />
+        <EmptyWeek week={week} pending={pending} />
       )}
     </div>
   );
@@ -146,7 +184,7 @@ function ModuleList({ modules }: { modules: WeekMaterials["modules"] }) {
   );
 }
 
-function EmptyWeek({ week }: { week: number | null }) {
+function EmptyWeek({ week, pending }: { week: number | null; pending: boolean }) {
   const { t } = useTranslation("course");
   return (
     <Empty className="border">
@@ -154,10 +192,18 @@ function EmptyWeek({ week }: { week: number | null }) {
         <EmptyMedia variant="icon">
           <FolderOpen aria-hidden />
         </EmptyMedia>
+        {/* A course a light automatic sync found: nothing was looked for yet, so "none found"
+            would be wrong. */}
         <EmptyTitle>
-          {week !== null ? t("week.empty.title", { week }) : t("week.empty.titleRecent")}
+          {pending
+            ? t("week.pending.title")
+            : week !== null
+              ? t("week.empty.title", { week })
+              : t("week.empty.titleRecent")}
         </EmptyTitle>
-        <EmptyDescription>{t("week.empty.description")}</EmptyDescription>
+        <EmptyDescription>
+          {pending ? t("week.pending.description") : t("week.empty.description")}
+        </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
         <Button asChild variant="outline">

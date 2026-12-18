@@ -4,7 +4,8 @@
 // the same AppError kinds, sync streams SyncEvents over time, and settings persist for the
 // session. Pick a state to look at with `?scenario=` in the URL, e.g.
 //   http://localhost:1420/?scenario=expired#/sources
-// Scenarios: demo (default) · empty · expired · error · busy · crashed; updates (M0.4):
+// Scenarios: demo (default) · empty · expired · error · busy · crashed · auto-sync-due ·
+// light-synced · canvas-old · canvas-hidden-lists; updates (M0.4):
 // update-available · upgrader · upgrader-from-01 · updated · deb; worker-blocked (M0.5); AI setup
 // (M1): ai-key · ai-local · ai-unpriced · ai-budget · ai-disclosure-changed · ai-errors; the
 // ChatGPT plan (M2): codex-signed-out · codex-plus · codex-edu · codex-api-key ·
@@ -14,17 +15,28 @@
 // Secrets passed to this mock (tokens, feed URLs) are validated and then dropped — never stored,
 // never logged.
 
+import { listenForStudentInput } from "@/lib/studentInput";
+import { sameBackend } from "../ai";
 import type { AvailableUpdate, PageLampApi } from "../client";
 import { ApiError } from "../errors";
 import {
+  type ApplyDatesReport,
   type AppStatus,
+  type AutoSync,
   aiMaterialsState,
   type CourseSummary,
+  type CourseSyncSummary,
+  type CourseTimeline,
+  type CoverageView,
   type Deadline,
+  type MaterialView,
+  type NotReadable,
   type SourceKind,
   type SourceRecord,
   type SourceSyncResult,
+  type SyncDue,
   type SyncEvent,
+  type SyncPrefs,
   type SyncRequest,
   type SyncSummary,
   type UpdateChannel,
@@ -33,6 +45,7 @@ import {
 import { createMockAi } from "./ai";
 import {
   defaultKeepUntil,
+  ev,
   isoOf,
   withCourseDates,
   withoutStudentDates,
@@ -50,9 +63,12 @@ import {
   type MockDb,
   type MockScenario,
   mcpClientConfigs,
+  plainCoverage,
 } from "./fixtures";
 import { createProposalsMock } from "./proposals";
 import { createLifecycleMock } from "./removal";
+import { sessionKey } from "./sessions";
+import { whatsNewSince } from "./whatsNew";
 
 export { MOCK_SCENARIOS, type MockScenario } from "./fixtures";
 
@@ -62,6 +78,10 @@ export interface MockOptions {
   latencyMs?: number;
   /** Delay between streamed sync events in ms. */
   syncStepMs?: number;
+  /** The window was started without being shown (a start at login). */
+  startedHidden?: boolean;
+  /** This page load is a reload: the process had loaded the page before. */
+  reloaded?: boolean;
   /** Fixed clock for deterministic tests. */
   now?: () => Date;
 }
@@ -138,7 +158,16 @@ function canvasAddress(input: string): URL {
   return url;
 }
 
+/** The browser tab losing focus stands in for the desktop window's. */
+function onWindowBlur(onBlur: () => void): () => void {
+  const handler = () => onBlur();
+  window.addEventListener("blur", handler);
+  return () => window.removeEventListener("blur", handler);
+}
+
 export function createMockApi(options: MockOptions = {}): PageLampApi {
+  // The mock stands for one page load: it "loaded" when it was made.
+  const loadedAt = Date.now();
   const scenario = options.scenario ?? "demo";
   const latency = options.latencyMs ?? 250;
   const syncStep = options.syncStepMs ?? 350;
@@ -164,19 +193,182 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
           outcome: { kind: "up_to_date" },
         }) as UpdateCheckRecord | null,
   };
+  // Automatic sync: the facade's rule, as far as the UI can tell the difference. Due when the
+  // setting is on, What's new is dismissed, no sync runs, and a source that can be tried was last
+  // synced an interval or more ago, and no wait after an attempt that didn't end well (here: one
+  // the student stopped; the sources that fail in this mock are left out of automatic runs).
+  //
+  // Two clocks. With the student at the app (`attended`) the run is a full sync, due by the last
+  // full sync. From the timer (`unattended`) Canvas is read lightly (deadlines and announcements
+  // only; folders and feeds in full), due by the later of the full sync and the last light read.
+  const autoSync = {
+    mode: (scenario === "light-synced" || scenario === "canvas-old"
+      ? "off"
+      : "twice_daily") as AutoSync,
+    /** No automatic sync before this time (ms). */
+    retryAt: 0,
+  };
+  /** Sources an automatic run tries: not the ones only the student can fix. */
+  function triedAutomatically(): SourceRecord[] {
+    return db.sources.filter(
+      (s) => s.last_error_kind !== "auth_expired_or_revoked" && s.last_error_kind !== "not_found",
+    );
+  }
+  function syncDue(): SyncDue {
+    const mode = autoSync.mode;
+    const tried = triedAutomatically();
+    const may =
+      mode !== "off" &&
+      updates.whatsNewSeen &&
+      !syncing &&
+      !db.externalSyncRunning &&
+      tried.length > 0 &&
+      now().getTime() >= autoSync.retryAt;
+    return {
+      attended: may && dueSources("attended").length > 0,
+      unattended: may && dueSources("unattended").length > 0,
+    };
+  }
+  /** The sources a run with this trigger would sync: the ones its own clock calls old. */
+  function dueSources(trigger: "attended" | "unattended"): SourceRecord[] {
+    const cutoff = now().getTime() - (autoSync.mode === "daily" ? DAY : DAY / 2);
+    const old = (at: string | null | undefined) => !at || Date.parse(at) <= cutoff;
+    return triedAutomatically().filter((s) =>
+      old(
+        trigger === "attended"
+          ? s.last_synced_at
+          : (db.deadlinesSyncedAt[s.id] ?? s.last_synced_at),
+      ),
+    );
+  }
+
+  /** What the timer's run does to Canvas: its deadlines and announcements, nothing per course. */
+  function lightSync(source: SourceRecord, onEvent: (event: SyncEvent) => void): SourceSyncResult {
+    const startedAt = now().toISOString();
+    onEvent({ type: "source_started", source_id: source.id, label: source.label });
+    db.deadlinesSyncedAt[source.id] = now().toISOString();
+    onEvent({ type: "source_finished", source_id: source.id, ok: true });
+    const courses = db.courses.filter((c) => c.course.source_id === source.id);
+    return {
+      source_id: source.id,
+      label: source.label,
+      kind: source.kind,
+      ok: true,
+      error: null,
+      error_kind: null,
+      started_at: startedAt,
+      finished_at: now().toISOString(),
+      courses: courses.length,
+      modules: 0,
+      materials: 0,
+      files_downloaded: 0,
+      files_indexed: 0,
+      events: courses.reduce((n, c) => n + c.deadlines.length, 0),
+      warnings: [],
+      // Like the facade: each course is there, and nothing of what a full sync reads is counted.
+      course_summaries: courses.map((c) => ({
+        course: c.course.code ?? c.course.name,
+        modules: 0,
+        pages: 0,
+        files: 0,
+        events: 0,
+        warnings: 0,
+        linked_pages: 0,
+        linked_files: 0,
+        not_read: 0,
+        pages_hidden: false,
+        files_hidden: false,
+      })),
+    };
+  }
+
+  /**
+   * The reasons that count in a summary's `not_read`: what went wrong or what the student can
+   * act on, not what PageLamp never reads by rule.
+   */
+  const GAPS: ReadonlySet<NotReadable["reason"]> = new Set([
+    "would_mark_viewed",
+    "failed_this_sync",
+    "capped",
+    "locked",
+    "no_longer_in_canvas",
+  ]);
+
+  /** One course's line in a full sync's summary; its record is rewritten by that sync. */
+  function courseSummary(c: MockCourse): CourseSyncSummary {
+    const counts = {
+      course: c.course.code ?? c.course.name,
+      modules: c.modules.length,
+      pages: c.materials.filter((m) => m.kind === "page").length,
+      files: c.materials.filter((m) => m.kind === "file").length,
+      events: c.deadlines.length,
+      warnings: 0,
+    };
+    // Like the facade: a full sync writes the course's record, also when there was none (the
+    // first one after the update).
+    c.coverage ??= plainCoverage(c, now());
+    c.coverage.writtenAt = now().toISOString();
+    return {
+      ...counts,
+      linked_pages: c.coverage.linkedPages,
+      linked_files: c.coverage.linkedFiles,
+      not_read: c.coverage.notRead.filter((n) => GAPS.has(n.reason)).length,
+      pages_hidden: c.coverage.pagesList === "hidden",
+      files_hidden: c.coverage.filesList === "hidden",
+    };
+  }
+
+  /** `CourseOverview.coverage`: the record, with the files that aren't downloaded counted now. */
+  function coverageView(c: MockCourse): CoverageView | null {
+    const record = c.coverage;
+    if (!record) return null;
+    const files = c.materials.filter(
+      (m) => m.kind === "file" && m.text_status === "not_downloaded",
+    );
+    const group = (reason: NotReadable["reason"], count: number): NotReadable[] =>
+      count > 0 ? [{ area: "files", reason, title: null, url: null, count }] : [];
+    const all = [
+      ...group("needs_download", files.filter((m) => !m.download_blocked).length),
+      ...group("too_large", files.filter((m) => m.download_blocked === "too_large").length),
+      ...group("locked", files.filter((m) => m.download_blocked === "locked").length),
+      ...record.notRead,
+    ];
+    const shown = all.slice(0, 20);
+    const home = c.materials.find((m) => m.id === record.homeId);
+    return {
+      home_kind: record.homeKind,
+      home_state: record.homeState,
+      home: home ? { id: home.id, title: home.title } : null,
+      syllabus: null,
+      pages_list: record.pagesList,
+      files_list: record.filesList,
+      not_readable: shown,
+      not_readable_more: all.length - shown.length,
+      announcements_synced: c.announcements.length,
+      counts: {
+        pages: c.materials.filter((m) => m.kind === "page").length,
+        linked_pages: record.linkedPages,
+        files: c.materials.filter((m) => m.kind === "file").length,
+        linked_files: record.linkedFiles,
+        capped: record.notRead.filter((n) => n.reason === "capped").length,
+        off_site_links: 0,
+      },
+      written_at: record.writtenAt,
+    };
+  }
+
   function effectiveChannel(): UpdateChannel {
     return updates.prefs.channel ?? (MOCK_APP_VERSION.includes("-") ? "beta" : "stable");
   }
   function mockUpdate(): AvailableUpdate {
+    const releasePage = `https://github.com/Euswbnix/pagelamp/releases/tag/v${MOCK_UPDATE_VERSION}`;
     return {
       version: MOCK_UPDATE_VERSION,
       date: new Date(now().getTime() - DAY).toISOString(),
       notes:
         "- Every course shows its week and phase.\n- Finished courses move to a “Past” group.\n- Fixes for syncing large course folders.",
-      download_url:
-        scenario === "deb"
-          ? `https://github.com/Euswbnix/pagelamp/releases/tag/v${MOCK_UPDATE_VERSION}`
-          : null,
+      release_page: releasePage,
+      download_url: scenario === "deb" ? releasePage : null,
     };
   }
 
@@ -206,6 +398,11 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     return db.sources.find((s) => s.id === sourceId)?.last_synced_at ?? null;
   }
 
+  /** When the source's deadlines were last read: a light read since, else its full sync. */
+  function deadlinesSyncedAt(sourceId: string) {
+    return db.deadlinesSyncedAt[sourceId] ?? sourceSyncedAt(sourceId);
+  }
+
   function deadlinesWithin(courses: MockCourse[], daysAhead: number, daysBack: number) {
     const t = now().getTime();
     return courses
@@ -221,8 +418,9 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
   function availableWeeks(c: MockCourse): number[] {
     const weeks = new Set<number>();
     for (const m of [...c.modules, ...c.materials]) if (m.week_hint) weeks.add(m.week_hint);
-    if (c.timeline.current_week) weeks.add(c.timeline.current_week);
-    if (c.timeline.default_week) weeks.add(c.timeline.default_week);
+    const timeline = timelineOf(c);
+    if (timeline.current_week) weeks.add(timeline.current_week);
+    if (timeline.default_week) weeks.add(timeline.default_week);
     return [...weeks].sort((a, b) => a - b);
   }
 
@@ -231,6 +429,26 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
   // taking this" and snoozes, as the facade computes them per read.
   const courseLifecycle = createLifecycleMock({ db, scenario, now, respond, findCourse });
   const lifecycleOf = courseLifecycle.lifecycleOf;
+
+  /** Ended, Inactive and Upcoming courses leave the week-based views (the facade's D43 rule). */
+  function inWeekViews(c: MockCourse): boolean {
+    const state = lifecycleOf(c).state;
+    return state !== "ended" && state !== "inactive" && state !== "upcoming";
+  }
+  /**
+   * The timeline every view shows, as the facade computes it: a course that is over, inactive
+   * or not started has no current week, default week or current modules.
+   */
+  function timelineOf(c: MockCourse): CourseTimeline {
+    if (inWeekViews(c)) return c.timeline;
+    return {
+      ...c.timeline,
+      current_week: null,
+      default_week: null,
+      current_module_ids: [],
+      confidence: "low",
+    };
+  }
   // Calendar proposals, candidates and syllabus reading (proposals.ts).
   const courseProposals = createProposalsMock({
     db,
@@ -238,6 +456,31 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     now,
     respond,
     findCourse,
+    step: () => sleep(syncStep),
+    // The AI mock's estimate is the gate, as in the facade (created below; called later).
+    aiGate: async (courseId, overrideBudget) => {
+      const estimate = await ai.estimateGeneration({
+        feature: "course_calendar",
+        courses: [courseId],
+      });
+      const block = estimate.would_block ?? null;
+      if (block && !(block === "budget_reached" && overrideBudget)) {
+        throw new ApiError("blocked", "The AI gate stopped this run.", { blocked: block });
+      }
+      const status = await ai.aiStatus();
+      const choice = status.features.find((f) => f.feature === "course_calendar")?.choice;
+      const backend = choice
+        ? status.backends.find((b) => sameBackend(b.backend, choice.backend))
+        : undefined;
+      if (!choice || !backend) {
+        throw new ApiError("blocked", "No model chosen.", { blocked: "no_model_chosen" });
+      }
+      return {
+        backend_label: backend.label,
+        model: choice.model,
+        on_device: backend.kind === "local",
+      };
+    },
     applyCalendar: (c, input, origin, aiLabel) => {
       const next = withCourseDates(c.timeline, input, isoOf(now()));
       c.timeline = {
@@ -255,27 +498,28 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     const aiMaterials = aiMaterialsState(c.course);
     return {
       course: c.course,
-      timeline: c.timeline,
+      timeline: timelineOf(c),
       lifecycle: lifecycleOf(c),
       ai_materials: aiMaterials,
       counts: {
         modules: c.modules.length,
         materials: c.materials.length,
         // Like the facade: "readable by your AI app" is 0 unless the AI may read materials.
-        indexed_materials:
-          aiMaterials === "readable" ? c.materials.filter((m) => m.text_status === "ok").length : 0,
+        indexed_materials: aiMaterials === "readable" ? c.materials.filter(hasText).length : 0,
         upcoming_deadlines: upcoming.length,
       },
       next_deadline: upcoming[0] ?? null,
       source_label: sourceLabel(c.course.source_id),
       last_synced_at: sourceSyncedAt(c.course.source_id),
+      deadlines_synced_at: deadlinesSyncedAt(c.course.source_id),
+      structure_pending: c.structurePending ?? false,
     };
   }
 
   function status(): AppStatus {
     const visible = db.courses.filter((c) => !c.course.hidden);
     const materials = db.courses.flatMap((c) => c.materials);
-    const indexed = materials.filter((m) => m.text_status === "ok");
+    const indexed = materials.filter(hasText);
     const synced = db.sources
       .map((s) => s.last_synced_at)
       .filter((v): v is string => !!v)
@@ -284,6 +528,8 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       version: MOCK_APP_VERSION,
       data_dir: db.dataDir,
       db_path: `${db.dataDir}/pagelamp.db`,
+      // The mock's syncs are all full ones.
+      deadlines_synced_at: { ...db.deadlinesSyncedAt },
       sources: db.sources,
       counts: {
         courses: visible.length,
@@ -298,6 +544,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       },
       last_synced_at: synced.at(-1) ?? null,
       sync_in_progress: syncing || db.externalSyncRunning,
+      auto_sync: autoSync.mode,
     };
   }
 
@@ -349,13 +596,26 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     db.courses = buildMockDb(now(), "demo").courses.map((c) => ({
       ...c,
       course: { ...c.course, source_id: source.id },
+      // A folder's files are on this computer: none of them is "not downloaded".
+      materials:
+        source.kind === "folder"
+          ? c.materials.map((m) =>
+              m.text_status === "not_downloaded"
+                ? { ...m, text_status: "unsupported" as const, download_blocked: null }
+                : m,
+            )
+          : c.materials,
     }));
   }
 
   async function runSync(
     sourceIds: string[],
     onEvent: (event: SyncEvent) => void,
+    // A run of one course ("Download this course's files") reads only that course: the source's
+    // own "last synced" stays where it was, and only that course has a line and warnings.
+    onlyCourse: MockCourse | null = null,
   ): Promise<SourceSyncResult[]> {
+    const wholeSource = onlyCourse === null;
     if (syncing || db.externalSyncRunning) {
       await sleep(latency);
       throw new ApiError("busy", "Another PageLamp process is already syncing.");
@@ -369,7 +629,9 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
         const startedAt = now().toISOString();
         onEvent({ type: "source_started", source_id: source.id, label: source.label });
         seedCoursesOnFirstSync(source);
-        const courses = db.courses.filter((c) => c.course.source_id === source.id);
+        const courses = onlyCourse
+          ? [onlyCourse]
+          : db.courses.filter((c) => c.course.source_id === source.id);
         const total = Math.max(courses.length, 1) * 3;
         const warnings: string[] = [];
         for (let step = 1; step <= total; step++) {
@@ -415,9 +677,14 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
             error_kind: failure.kind,
           });
         } else {
-          source.last_synced_at = now().toISOString();
-          source.last_error = null;
-          source.last_error_kind = null;
+          if (wholeSource) {
+            source.last_synced_at = now().toISOString();
+            source.last_error = null;
+            source.last_error_kind = null;
+            // A full sync reads everything: one clock again, and no course is left unread.
+            delete db.deadlinesSyncedAt[source.id];
+            for (const c of courses) c.structurePending = false;
+          }
           onEvent({ type: "source_finished", source_id: source.id, ok: true });
         }
         results.push({
@@ -437,17 +704,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
           events: courses.reduce((n, c) => n + c.deadlines.length, 0),
           warnings,
           // Per-course details come from Canvas only.
-          course_summaries:
-            source.kind === "canvas" && !failure
-              ? courses.map((c) => ({
-                  course: c.course.code ?? c.course.name,
-                  modules: c.modules.length,
-                  pages: c.materials.filter((m) => m.kind === "page").length,
-                  files: c.materials.filter((m) => m.kind === "file").length,
-                  events: c.deadlines.length,
-                  warnings: 0,
-                }))
-              : [],
+          course_summaries: source.kind === "canvas" && !failure ? courses.map(courseSummary) : [],
         });
       }
     } finally {
@@ -466,6 +723,55 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     courses: () => db.courses,
     findCourse,
   });
+
+  /** A material with a local file on this computer (and, to open it, a document type). */
+  function localDocument(materialId: string, open: boolean): boolean {
+    const m = db.courses.flatMap((c) => c.materials).find((x) => x.id === materialId);
+    if (!m || (m.kind !== "file" && m.kind !== "syllabus")) return false;
+    if (m.text_status === "not_downloaded") return false;
+    return !open || m.text_status !== "unsupported";
+  }
+
+  /** Which course a course's dates were copied from ("also use these dates in"), by id. */
+  const copiedFrom = new Map<string, string>();
+
+  /** The course's dates came from `fromId`: remembered, and said in its evidence. */
+  function markCopied(c: MockCourse, fromId: string) {
+    copiedFrom.set(c.course.id, fromId);
+    const from = db.courses.find((o) => o.course.id === fromId);
+    c.timeline = {
+      ...c.timeline,
+      evidence_items: [
+        from
+          ? ev("dates_copied_from", { course: from.course.code ?? from.course.name })
+          : ev("dates_copied_from"),
+        ...c.timeline.evidence_items,
+      ],
+    };
+  }
+
+  /** The student's dates for a course, as the dates form saves them (null, null: clear them). */
+  function setStudentTerm(c: MockCourse, start: string | null, end: string | null) {
+    if (start === null && end === null) {
+      clearStudentDates(c);
+      return;
+    }
+    // COALESCE(user, synced), per field; the student's end is the last day of classes.
+    c.course.term_start = start ?? c.synced.termStart;
+    c.course.term_end = end ?? c.synced.termEnd;
+    c.course.term_source = "user";
+    const next = withStudentDates(c.timeline, start, end, isoOf(now()));
+    c.timeline = next.timeline;
+    c.lifecycle = next.lifecycle;
+  }
+
+  /** The dates the student set in a course (also ones kept from version 0.1). */
+  function ownDates(c: MockCourse): { start: string | null; end: string | null } {
+    return {
+      start: c.timeline.term.student_start ?? null,
+      end: c.timeline.term.student_end ?? null,
+    };
+  }
 
   /** The student's dates cleared: back to what the source reported (like the facade). */
   function clearStudentDates(c: MockCourse) {
@@ -565,8 +871,35 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       if (syncing) cancelRequested = true;
     },
 
-    syncAll: async (_req: SyncRequest, onEvent) => {
+    syncAll: async (req: SyncRequest, onEvent) => {
       const startedAt = now().toISOString();
+      if (req.automatic) {
+        // Not due any more (the student or another window got there first): nothing happens.
+        if (!syncDue()[req.automatic]) {
+          return { started_at: startedAt, finished_at: startedAt, ok: true, results: [] };
+        }
+        // The attempt counts before it runs: one that is stopped or refused waits an hour.
+        autoSync.retryAt = now().getTime() + 60 * 60 * 1000;
+        // Only the sources that are due. From the timer, Canvas is only read lightly;
+        // everything else syncs in full.
+        const due = dueSources(req.automatic);
+        const light = req.automatic === "unattended" ? due.filter((s) => s.kind === "canvas") : [];
+        const tried = [
+          ...(await runSync(
+            due.filter((s) => !light.includes(s)).map((s) => s.id),
+            onEvent,
+          )),
+          ...light.map((s) => lightSync(s, onEvent)),
+        ];
+        if (tried.every((r) => r.ok)) autoSync.retryAt = 0;
+        const summary: SyncSummary = {
+          started_at: startedAt,
+          finished_at: now().toISOString(),
+          ok: tried.every((r) => r.ok),
+          results: tried,
+        };
+        return clone(summary);
+      }
       const results = await runSync(
         db.sources.map((s) => s.id),
         onEvent,
@@ -597,7 +930,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
           "Only Canvas courses have files to download; folder courses are always indexed.",
         );
       }
-      const [result] = await runSync([source.id], onEvent);
+      const [result] = await runSync([source.id], onEvent, c);
       if (!result) throw new ApiError("internal", "Sync produced no result");
       let downloaded = 0;
       const warnings = [...result.warnings];
@@ -634,11 +967,12 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
         const t = now().getTime();
         const recent = (m: { published_at?: string | null }) =>
           !!m.published_at && Date.parse(m.published_at) >= t - 14 * DAY;
+        const timeline = timelineOf(c);
         return {
           course: c.course,
-          timeline: c.timeline,
+          timeline,
           lifecycle: lifecycleOf(c),
-          current_modules: c.modules.filter((m) => c.timeline.current_module_ids.includes(m.id)),
+          current_modules: c.modules.filter((m) => timeline.current_module_ids.includes(m.id)),
           recent_materials: c.materials
             .filter(recent)
             .sort((a, b) => Date.parse(b.published_at ?? "") - Date.parse(a.published_at ?? "")),
@@ -646,6 +980,10 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
           recent_announcements: c.announcements.filter(recent),
           source_label: sourceLabel(c.course.source_id),
           last_synced_at: sourceSyncedAt(c.course.source_id),
+          deadlines_synced_at: deadlinesSyncedAt(c.course.source_id),
+          structure_pending: c.structurePending ?? false,
+          // Null until a full sync has recorded what it read (the facade's `coverage` contract).
+          coverage: coverageView(c),
           ai_materials: aiMaterialsState(c.course),
           // Like the backend: what a course-wide download would fetch (all weeks).
           downloadable_files: c.materials.filter(
@@ -657,7 +995,8 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     weekMaterials: (courseId, week) =>
       respond(() => {
         const c = findCourse(courseId);
-        const shown = week ?? c.timeline.default_week ?? c.timeline.current_week ?? null;
+        const timeline = timelineOf(c);
+        const shown = week ?? timeline.default_week ?? timeline.current_week ?? null;
         if (shown === null) {
           const t = now().getTime();
           return {
@@ -666,13 +1005,21 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
             requested_week: week ?? null,
             ai_materials: aiMaterialsState(c.course),
             available_weeks: availableWeeks(c),
-            timeline: c.timeline,
+            timeline,
             modules: [],
             materials: c.materials.filter(
               (m) => !!m.published_at && Date.parse(m.published_at) >= t - 14 * DAY,
             ),
-            note: "Current week unknown — showing materials of the last 14 days.",
-            note_kind: "current_week_unknown",
+            // A course outside the week views has no current week to be unknown.
+            ...(inWeekViews(c)
+              ? {
+                  note: "Current week unknown — showing materials of the last 14 days.",
+                  note_kind: "current_week_unknown" as const,
+                }
+              : {
+                  note: "The course is over, inactive or hasn't started, so it has no current week; showing materials published in the last 14 days.",
+                  note_kind: "outside_term" as const,
+                }),
           };
         }
         return {
@@ -681,7 +1028,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
           requested_week: week ?? null,
           ai_materials: aiMaterialsState(c.course),
           available_weeks: availableWeeks(c),
-          timeline: c.timeline,
+          timeline,
           modules: c.modules.filter((m) => m.week_hint === shown),
           materials: c.materials.filter((m) => m.week_hint === shown),
           ...(c.materials.some((m) => m.week_hint === shown)
@@ -743,19 +1090,96 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       if (start && end && end < start) {
         throw new ApiError("invalid", "The term can't end before it starts.");
       }
+      setStudentTerm(findCourse(courseId), start, end);
+      // The student's own dates now: no longer the ones copied from another course.
+      copiedFrom.delete(courseId);
+    },
+
+    sessionCourses: async (courseId) => {
+      await sleep(latency);
       const c = findCourse(courseId);
-      const today = isoOf(now());
-      if (start === null && end === null) {
-        clearStudentDates(c);
-        return;
+      const key = sessionKey(c.course.code ?? null);
+      if (!key) return { session: null, campus: null, courses: [] };
+      const courses = db.courses
+        .filter((o) => o !== c && sessionKey(o.course.code ?? null)?.id === key.id)
+        .map((o) => {
+          const own = ownDates(o);
+          return {
+            course_id: o.course.id,
+            name: o.course.name,
+            code: o.course.code ?? null,
+            hidden: o.course.hidden,
+            own_dates: own.start !== null || own.end !== null,
+            student_start: own.start,
+            student_end: own.end,
+            week_one_monday: o.timeline.term.week_one_monday ?? null,
+            anchor: o.timeline.term.anchor,
+          };
+        });
+      return { session: key.session, campus: key.campus, courses };
+    },
+
+    applyCourseDatesTo: async (from, to) => {
+      await sleep(latency);
+      const source = findCourse(from);
+      const key = sessionKey(source.course.code ?? null);
+      const dates = ownDates(source);
+      // Dates from version 0.1 the student never confirmed aren't given on (like the facade).
+      const unconfirmed = !source.timeline.term.student_dates_confirmed;
+      const report: ApplyDatesReport = { applied: [], skipped: [], replaced: [] };
+      // A course asked for twice is given the dates once.
+      for (const courseId of [...new Set(to)]) {
+        const target = db.courses.find((c) => c.course.id === courseId);
+        const reason = !target
+          ? "unknown_course"
+          : target === source
+            ? "from_course"
+            : !key || sessionKey(target.course.code ?? null)?.id !== key.id
+              ? "not_same_session"
+              : dates.start === null && dates.end === null
+                ? "no_dates"
+                : unconfirmed
+                  ? "dates_not_confirmed"
+                  : null;
+        if (reason || !target) {
+          report.skipped.push({ course_id: courseId, reason: reason ?? "unknown_course" });
+          continue;
+        }
+        // They become that course's own dates, as if the student had typed them there. What it
+        // had is kept for Undo, exactly (dates from version 0.1 stay unconfirmed).
+        const before = ownDates(target);
+        report.replaced.push({
+          course_id: courseId,
+          start: before.start,
+          end: before.end,
+          legacy: !target.timeline.term.student_dates_confirmed,
+          copied_from: copiedFrom.get(courseId) ?? null,
+        });
+        setStudentTerm(target, dates.start, dates.end);
+        markCopied(target, source.course.id);
+        report.applied.push(courseId);
       }
-      // COALESCE(user, synced), per field; the student's end is the last day of classes.
-      c.course.term_start = start ?? c.synced.termStart;
-      c.course.term_end = end ?? c.synced.termEnd;
-      c.course.term_source = "user";
-      const next = withStudentDates(c.timeline, start, end, today);
-      c.timeline = next.timeline;
-      c.lifecycle = next.lifecycle;
+      return report;
+    },
+
+    restoreCourseDates: async (replaced) => {
+      await sleep(latency);
+      // From what the apply reported, like the facade: a course removed since is left alone.
+      for (const r of replaced) {
+        const c = db.courses.find((course) => course.course.id === r.course_id);
+        if (!c) continue;
+        setStudentTerm(c, r.start ?? null, r.end ?? null);
+        if (r.legacy && (r.start || r.end)) {
+          // Dates kept from version 0.1, still for the student to check. Their anchor says so
+          // only with a start: a last day alone is no anchor of its own (like the facade).
+          const term = { ...c.timeline.term, student_dates_confirmed: false };
+          if (r.start) term.anchor_origin = "legacy";
+          c.timeline = { ...c.timeline, term };
+        }
+        // An earlier copy's mark comes back with its dates.
+        if (r.copied_from) markCopied(c, r.copied_from);
+        else copiedFrom.delete(r.course_id);
+      }
     },
 
     setCourseHidden: async (courseId, hidden) => {
@@ -781,8 +1205,13 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     confirmCourseDates: async (courseId) => {
       await sleep(latency);
       const c = findCourse(courseId);
-      if (c.timeline.term.anchor_origin === "legacy") {
-        c.timeline = { ...c.timeline, term: { ...c.timeline.term, anchor_origin: "user" } };
+      const { term } = c.timeline;
+      if (!term.student_dates_confirmed) {
+        const origin = term.anchor_origin === "legacy" ? "user" : term.anchor_origin;
+        c.timeline = {
+          ...c.timeline,
+          term: { ...term, student_dates_confirmed: true, anchor_origin: origin },
+        };
       }
     },
 
@@ -791,7 +1220,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       const c = findCourse(courseId);
       if (dates === null) {
         clearStudentDates(c);
-        return;
+        return courseProposals.api.courseCalendar(courseId);
       }
       const inOrder = (...dates: (string | null | undefined)[]) => {
         const set = dates.filter((d): d is string => !!d);
@@ -817,6 +1246,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       c.course.term_source = "user";
       c.timeline = next.timeline;
       c.lifecycle = next.lifecycle;
+      return courseProposals.api.courseCalendar(courseId);
     },
 
     setCourseAiAccess: async (courseId, allowed) => {
@@ -832,17 +1262,19 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       respond(() => {
         updates.prefs = { auto_check: prefs.auto_check, channel: prefs.channel ?? null };
       }),
+    syncPrefs: (): Promise<SyncPrefs> => respond(() => ({ auto_sync: autoSync.mode })),
+    setSyncPrefs: (prefs) =>
+      respond(() => {
+        autoSync.mode = prefs.auto_sync ?? "twice_daily";
+      }),
     startupTasks: () =>
       respond(() => {
         const last = updates.lastCheck ? Date.parse(updates.lastCheck.at) : null;
         return {
+          // 0.1 never recorded its version, so upgraders from it have none.
           whats_new: updates.whatsNewSeen
             ? null
-            : {
-                // 0.1 never recorded its version, so upgraders from it have none.
-                since: scenario === "upgrader" ? MOCK_PREVIOUS_VERSION : null,
-                topics: ["update_check" as const, "course_weeks" as const],
-              },
+            : whatsNewSince(scenario === "upgrader" ? MOCK_PREVIOUS_VERSION : null),
           update_check_due:
             updates.prefs.auto_check &&
             updates.disclosureSeen &&
@@ -850,6 +1282,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
             (last === null || last <= now().getTime() - DAY),
           updated_from:
             scenario === "updated" || scenario === "upgrader" ? MOCK_PREVIOUS_VERSION : null,
+          sync_due: syncDue(),
         };
       }),
     acknowledgeWhatsNew: () =>
@@ -899,6 +1332,8 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
                 { kind: "timed_out" as const, count: 1 },
               ]
             : [],
+          enrollment_window_terms: 0,
+          removals_waiting: 0,
         };
       }),
     lastCrash: () => respond(() => db.lastCrash),
@@ -912,12 +1347,28 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       // Mock mode never leaves the page: demo links point at *.demo.test.
     },
     revealDataDir: async () => {},
+    // Like material_local_file: a downloaded document of a file material (never a page or link).
+    openMaterial: async (materialId) => {
+      await sleep(latency);
+      return localDocument(materialId, true);
+    },
+    revealMaterial: async (materialId) => {
+      await sleep(latency);
+      return localDocument(materialId, false);
+    },
     onWindowFocus: (onFocus) => {
       // The browser tab's focus stands in for the desktop window's.
       const handler = () => onFocus();
       window.addEventListener("focus", handler);
       return () => window.removeEventListener("focus", handler);
     },
+    onWindowBlur,
+    // A test can only dispatch events of its own, so those count here.
+    onStudentInput: (onInput, onRelease) =>
+      listenForStudentInput(onInput, false, onRelease, onWindowBlur),
+    startedHidden: () => options.startedHidden ?? false,
+    firstPageLoad: async () => !(options.reloaded ?? false),
+    pageLoadedAt: () => loadedAt,
     revealLogsDir: async () => {},
     updaterStatus: () =>
       respond(() => ({
@@ -929,6 +1380,11 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       await sleep(latency + 300);
       const at = now().toISOString();
       const channel = effectiveChannel();
+      // Stable has no release yet: every release so far is a test version, like this mock's.
+      if (channel === "stable") {
+        updates.lastCheck = { at, channel, outcome: { kind: "error", code: "manifest" } };
+        throw new ApiError("not_found", "Could not fetch a valid release JSON from the remote");
+      }
       if (offersUpdate) {
         updates.lastCheck = {
           at,
@@ -962,6 +1418,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       onEvent({ type: "restarting" });
     },
     logUiError: async () => {},
+    logAutoSyncStart: async () => {},
   };
 }
 
@@ -979,4 +1436,9 @@ function stepOf(
     case "ical":
       return { stage: "downloading_feed", course: null, message: "Downloading the calendar feed" };
   }
+}
+
+/** Text to read, like the facade's count: indexed ("ok") and at least one chunk (not a scan). */
+function hasText(m: MaterialView): boolean {
+  return m.text_status === "ok" && m.chunk_count > 0;
 }

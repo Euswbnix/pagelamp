@@ -15,10 +15,27 @@ describe("mock updates", () => {
     expect(await api.effectiveUpdateChannel()).toBe("stable");
   });
 
+  it("has no stable release yet: a check there finds none and is recorded", async () => {
+    const api = createMockApi({ ...fast, scenario: "update-available" });
+    await api.setUpdatePrefs({ auto_check: true, channel: "stable" });
+    await expect(api.checkForUpdate()).rejects.toMatchObject({ kind: "not_found" });
+    expect(await api.lastUpdateCheck()).toMatchObject({
+      channel: "stable",
+      outcome: { kind: "error", code: "manifest" },
+    });
+  });
+
   it("shows upgraders 'What's new' first and only then makes a check due", async () => {
     const api = createMockApi({ ...fast, scenario: "upgrader" });
     const first = await api.startupTasks();
-    expect(first.whats_new?.topics).toEqual(["update_check", "course_weeks"]);
+    // From alpha.0: every topic since, the update check first (the facade's table).
+    expect(first.whats_new?.topics).toEqual([
+      "update_check",
+      "course_weeks",
+      "auto_sync",
+      "canvas_coverage",
+      "course_removal",
+    ]);
     expect(first.whats_new?.since).toBe("0.3.0-alpha.0");
     expect(first.update_check_due).toBe(false);
     await api.acknowledgeWhatsNew();

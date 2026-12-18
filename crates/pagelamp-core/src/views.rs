@@ -9,18 +9,25 @@
 //! `<course_material>` wrappers, the `guidance` string, output caps in characters) live in
 //! `pagelamp-mcp`.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::{DateTime, Local, NaiveDate, TimeDelta, Utc};
+use pagelamp_extract::FailureKind;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::auto_sync::{self, AutoSync, LightSync};
+use crate::coverage::{self, CoverageReason, CoverageView};
 use crate::dates::{Tz, course_date, time_zone};
 use crate::lifecycle::{self, LifecycleInput};
 use crate::model::*;
 use crate::store::Store;
 use crate::term::phase::teaching_week_on;
-use crate::term::{CONFIRMED_DATES_KEY, ResolvedTerm, TermInput, resolve_term};
+use crate::term::same_session::{self, Donor, DonorInput, Lend};
+use crate::term::session::{SessionKey, session_hint};
+use crate::term::{
+    CONFIRMED_DATES_KEY, COPIED_DATES_KEY, ResolvedTerm, TermInput, TermResolution, resolve_term,
+};
 use crate::timeline;
 use crate::{Error, Result};
 
@@ -32,7 +39,8 @@ pub use digest::{DigestCourse, DigestPlan, WeeklyDigest, weekly_digest};
 pub const RECENT_DAYS: u32 = 14;
 /// Window for "upcoming" deadlines in overviews and course summaries.
 pub const UPCOMING_DAYS: u32 = 21;
-/// A source whose last successful sync is older than this is reported as stale.
+/// A source whose last successful sync is older than this is reported as stale, unless the
+/// automatic sync's interval asks for longer (`AutoSync::stale_after`).
 pub const STALE_AFTER_HOURS: i64 = 24;
 
 /// The moment a view is computed for.
@@ -116,8 +124,16 @@ pub struct CourseSummary {
     pub next_deadline: Option<Deadline>,
     /// Label of the source this course came from (e.g. "Quercus", "~/Courses").
     pub source_label: String,
-    /// When that source last synced successfully (data freshness).
+    /// When that source last synced in full (the freshness of the course's modules and
+    /// materials).
     pub last_synced_at: Option<Timestamp>,
+    /// When the source's deadlines and announcements were last read: `last_synced_at`, or a
+    /// later automatic sync that read only those (`auto_sync::LightSync`).
+    pub deadlines_synced_at: Option<Timestamp>,
+    /// An automatic sync found this course, and no full sync has read it yet: it is listed
+    /// with its deadlines and announcements, but its modules and materials are still missing
+    /// (not empty). The next full sync reads them.
+    pub structure_pending: bool,
 }
 
 /// A material as listed in views (no text; use `read_material` for text).
@@ -140,6 +156,82 @@ pub struct MaterialView {
     pub download_blocked: Option<DownloadBlock>,
     /// Number of text chunks (pages/slides/sections) available via `read_material`.
     pub chunk_count: u32,
+    /// Why there is no text to read, in a word the app can show; `None` when the text is
+    /// there or was never tried (`pending`, `unsupported`, `not_downloaded`).
+    pub text_problem: Option<TextProblem>,
+}
+
+/// Why a material's text can't be read (`MaterialView::text_problem`). It is worked out when
+/// the view is built, from `text_status`, the chunk count, `text_error_kind` and the
+/// extractor's message, so it also covers failures that earlier versions recorded.
+/// `text_error` keeps the full message for the CLI, logs and MCP.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TextProblem {
+    /// Read, but there is no text in it (e.g. a scanned PDF).
+    NoText,
+    /// Over a size, page or part limit.
+    TooLarge,
+    /// A PDF that needs a password to open.
+    PasswordProtected,
+    /// Damaged, not the format its name says, or something the reader can't handle.
+    Malformed,
+    /// The extraction worker was still running at its time limit.
+    TimedOut,
+    /// The extraction worker used up its CPU-time budget.
+    CpuLimit,
+    /// The extraction worker went past its memory cap.
+    MemoryLimit,
+    /// The extraction worker died without an answer.
+    Crashed,
+    /// The extraction worker answered something unreadable.
+    BadOutput,
+    /// The extraction worker could not be started (e.g. blocked by antivirus).
+    SpawnFailed,
+    /// An extraction worker from another version answered.
+    ProtocolMismatch,
+    /// Any other failure; `text_error` says what.
+    Other,
+}
+
+impl TextProblem {
+    /// The problem with `material`'s text, which has `chunk_count` chunks.
+    pub fn of(material: &Material, chunk_count: u32) -> Option<TextProblem> {
+        match material.text_status {
+            TextStatus::Ok if chunk_count == 0 => Some(TextProblem::NoText),
+            TextStatus::Error => Some(match material.text_error_kind {
+                Some(kind) => TextProblem::from(kind),
+                None => match material
+                    .text_error
+                    .as_deref()
+                    .and_then(pagelamp_extract::failure_kind)
+                {
+                    Some(FailureKind::TooLarge) => TextProblem::TooLarge,
+                    Some(FailureKind::PasswordProtected) => TextProblem::PasswordProtected,
+                    Some(FailureKind::Malformed) => TextProblem::Malformed,
+                    None => TextProblem::Other,
+                },
+            }),
+            TextStatus::Ok
+            | TextStatus::Pending
+            | TextStatus::Unsupported
+            | TextStatus::NotDownloaded => None,
+        }
+    }
+}
+
+impl From<TextErrorKind> for TextProblem {
+    fn from(kind: TextErrorKind) -> Self {
+        match kind {
+            TextErrorKind::TimedOut => TextProblem::TimedOut,
+            TextErrorKind::CpuLimit => TextProblem::CpuLimit,
+            TextErrorKind::MemoryLimit => TextProblem::MemoryLimit,
+            TextErrorKind::Crashed => TextProblem::Crashed,
+            TextErrorKind::BadOutput => TextProblem::BadOutput,
+            TextErrorKind::SpawnFailed => TextProblem::SpawnFailed,
+            TextErrorKind::ProtocolMismatch => TextProblem::ProtocolMismatch,
+        }
+    }
 }
 
 /// Everything needed to answer "what's going on in this course right now".
@@ -158,10 +250,19 @@ pub struct CourseOverview {
     /// Announcements posted in the last `RECENT_DAYS` days, newest first (titles + ids only).
     pub recent_announcements: Vec<MaterialView>,
     pub source_label: String,
+    /// When the course's source last synced in full (modules and materials).
     pub last_synced_at: Option<Timestamp>,
     /// Files a "download this course's files" action would fetch: kind `file`, text status
-    /// `not_downloaded` and no `download_blocked` reason (all weeks).
+    /// `not_downloaded`, no `download_blocked` reason, and not one Canvas no longer has (all
+    /// weeks).
     pub downloadable_files: u32,
+    /// When its deadlines and announcements were last read (`CourseSummary`).
+    pub deadlines_synced_at: Option<Timestamp>,
+    /// Its modules and materials haven't been read yet (`CourseSummary`).
+    pub structure_pending: bool,
+    /// What PageLamp read of a Canvas course and what it didn't (`coverage`). `None`: no full
+    /// sync has recorded it yet, or the course isn't from Canvas.
+    pub coverage: Option<CoverageView>,
 }
 
 /// Materials of one teaching week.
@@ -194,7 +295,8 @@ pub enum WeekNoteKind {
     /// No week requested and the current week could not be inferred — showing the materials
     /// of the last `RECENT_DAYS` days instead (`week` is None).
     CurrentWeekUnknown,
-    /// Today is before the term start or after the term end.
+    /// Today is before the term start or after the term end; or the course is over, inactive
+    /// or not started by its lifecycle, whatever its dates (`note` then says so).
     OutsideTerm,
     /// The week is known but has no modules or materials.
     NoMaterialsThisWeek,
@@ -220,6 +322,11 @@ pub struct MaterialText {
     pub total_chunks: u32,
     /// True when the single chunk returned was longer than the limit and was cut.
     pub truncated: bool,
+    /// Why there is no text, when the course's coverage record says
+    /// (`CourseCoverage::why_no_text`): a page PageLamp didn't read by a rule or after a
+    /// failed request, or a file Canvas no longer has. `None` for a material that has text.
+    #[serde(default)]
+    pub not_read: Option<CoverageReason>,
 }
 
 /// An announcement with its text.
@@ -251,9 +358,17 @@ pub struct AiSearchResults {
 pub struct SourceStatus {
     #[serde(flatten)]
     pub source: SourceRecord,
-    /// Never synced, last successful sync older than `STALE_AFTER_HOURS`, or the last sync
-    /// failed.
+    /// Never synced, last successful sync older than the stale threshold (24 hours, or more
+    /// when the automatic sync's interval asks for it), or the last sync failed.
     pub stale: bool,
+    /// When the source's deadlines and announcements were last read: its last full sync
+    /// (`last_synced_at`, which is what `stale` is about), or a later automatic sync that read
+    /// only those.
+    pub deadlines_synced_at: Option<Timestamp>,
+    /// `deadlines_synced_at` is older than the stale threshold too (or there is none). False
+    /// with `stale` true: the modules and materials are old, the deadlines and announcements
+    /// aren't.
+    pub deadlines_stale: bool,
 }
 
 /// Data freshness overview (MCP `sync_status`, desktop status screen).
@@ -265,6 +380,11 @@ pub struct SyncStatus {
     pub last_synced_at: Option<Timestamp>,
     /// True when there are no sources or any source is stale / failing.
     pub stale: bool,
+    /// How often PageLamp syncs by itself while it runs (`Off`: only when the student starts
+    /// a sync).
+    pub auto_sync: AutoSync,
+    /// When an automatic sync last ended with every source it could sync synced.
+    pub last_automatic_sync_at: Option<Timestamp>,
 }
 
 /// Bounds for `read_material`'s `max_chars` (smaller/larger requests are clamped).
@@ -281,17 +401,29 @@ pub fn list_courses(store: &Store, include_hidden: bool, at: AsOf) -> Result<Vec
     let sources = SourceIndex::load(store)?;
     let upcoming = store.list_events(at.now, add_days(at.now, UPCOMING_DAYS), None)?;
     let mut term_data = store.all_course_term_data()?;
-    let confirmed = confirmed_courses(store);
-    let mut summaries = Vec::new();
-    for course in store.list_courses(include_hidden)? {
+    let confirmed = confirmed_courses(store)?;
+    let copied = copied_courses(store)?;
+    // Hidden courses lend their dates too, so all are loaded; the hidden ones are listed only
+    // when asked for.
+    let mut courses = Vec::new();
+    for course in store.list_courses(true)? {
         let data = CourseData::load_with(
             store,
             &course,
             term_data.remove(&course.id).unwrap_or_default(),
             &confirmed,
+            &copied,
         )?;
-        let (resolved, timeline) = data.timeline(&course, at);
-        let lifecycle = data.lifecycle(&course, &resolved, &timeline, at);
+        courses.push((course, data));
+    }
+    let lends = SessionLends::of(&courses, at, include_hidden);
+    let mut summaries = Vec::new();
+    for (course, data) in courses {
+        if course.hidden && !include_hidden {
+            continue;
+        }
+        let lend = lends.for_course(&course);
+        let (_, timeline, lifecycle) = data.state(&course, at, lend.as_ref(), include_hidden);
         let ai_materials = course.ai_materials();
         let course_deadlines: Vec<&Event> = upcoming
             .iter()
@@ -315,24 +447,88 @@ pub fn list_courses(store: &Store, include_hidden: bool, at: AsOf) -> Result<Vec
         let next_deadline = course_deadlines
             .first()
             .map(|event| deadline(event, Some(&course)));
-        let (source_label, last_synced_at) = sources.info(&course.source_id);
+        let synced = sources.info(&course);
         summaries.push(CourseSummary {
             ai_materials,
             timeline,
             lifecycle,
             counts,
             next_deadline,
-            source_label,
-            last_synced_at,
+            source_label: synced.label,
+            last_synced_at: synced.last_synced_at,
+            deadlines_synced_at: synced.deadlines_synced_at,
+            structure_pending: synced.structure_pending,
             course,
         });
     }
     Ok(summaries)
 }
 
-/// Timeline of one course: its resolved dates, phase and week (see `timeline`).
+/// One course of a session, as `session_courses` lists it.
+#[derive(Clone, Debug)]
+pub struct SessionCourseView {
+    pub course: Course,
+    /// The student's own first and last day of classes as saved (0.1 dates included).
+    pub student_start: Option<NaiveDate>,
+    pub student_end: Option<NaiveDate>,
+    /// The dates that count its weeks now, lent ones included.
+    pub term: TermResolution,
+}
+
+/// A course's session and the other courses in it (`session_courses`).
+#[derive(Clone, Debug)]
+pub struct SessionCoursesView {
+    /// The session code its code or name ends in; `None` without one (or on another school's
+    /// host, where such codes mean nothing).
+    pub session: Option<String>,
+    /// The campus digit of its course code; without one there is no session key, so no other
+    /// course.
+    pub campus: Option<u8>,
+    /// The other courses of the session (removed ones left out, hidden ones in), each with the
+    /// dates it counts its weeks from now.
+    pub courses: Vec<SessionCourseView>,
+}
+
+/// The other courses of `course`'s session, for "apply these dates to my other courses this
+/// term" (`same_session`).
+pub fn session_courses(store: &Store, course: &Course, at: AsOf) -> Result<SessionCoursesView> {
+    let term_data = store.course_term_data(&course.id)?.unwrap_or_default();
+    let hint = session_hint(course, term_data.institution.as_deref());
+    let mut view = SessionCoursesView {
+        session: hint.as_ref().map(|h| h.session.clone()),
+        campus: hint.as_ref().and_then(|h| h.campus),
+        courses: Vec::new(),
+    };
+    let Some(key) = hint.and_then(|h| h.key()) else {
+        return Ok(view);
+    };
+    let lends = SessionLends::load(store, at, true, Some(&key))?;
+    for id in lends.courses_of(&key) {
+        if *id == course.id {
+            continue;
+        }
+        let Some(other) = store.get_course(id)? else {
+            continue;
+        };
+        let data = CourseData::load(store, &other)?;
+        let lend = lends.for_course(&other);
+        let (resolved, _) = data.timeline(&other, at, lend.as_ref(), true);
+        view.courses.push(SessionCourseView {
+            student_start: data.term_data.user_term_start,
+            student_end: data.term_data.user_term_end,
+            term: resolved.resolution,
+            course: other,
+        });
+    }
+    Ok(view)
+}
+
+/// Timeline of one course: its resolved dates, phase and week (see `timeline`), without a
+/// week when the course's lifecycle leaves the week-based views (`CourseData::state`).
 pub fn course_timeline(store: &Store, course: &Course, at: AsOf) -> Result<CourseTimeline> {
-    Ok(CourseData::load(store, course)?.timeline(course, at).1)
+    let data = CourseData::load(store, course)?;
+    let lend = data.session_lend(store, course, at, true)?;
+    Ok(data.state(course, at, lend.as_ref(), true).1)
 }
 
 /// "What's going on in this course right now". `course` is resolved with
@@ -346,8 +542,8 @@ pub fn course_overview(
 ) -> Result<CourseOverview> {
     let course = store.resolve_course_with(course, include_hidden)?;
     let data = CourseData::load(store, &course)?;
-    let (resolved, timeline) = data.timeline(&course, at);
-    let lifecycle = data.lifecycle(&course, &resolved, &timeline, at);
+    let lend = data.session_lend(store, &course, at, include_hidden)?;
+    let (_, timeline, lifecycle) = data.state(&course, at, lend.as_ref(), include_hidden);
     let current_modules = data
         .modules
         .iter()
@@ -374,7 +570,9 @@ pub fn course_overview(
         .iter()
         .map(|event| deadline(event, Some(&course)))
         .collect();
-    let (source_label, last_synced_at) = SourceIndex::load(store)?.info(&course.source_id);
+    let synced = SourceIndex::load(store)?.info(&course);
+    let record = coverage::read(store, &course.id)?;
+    // (A file Canvas no longer has can't be downloaded: a download would fetch nothing.)
     let downloadable_files = data
         .materials
         .iter()
@@ -382,6 +580,7 @@ pub fn course_overview(
             m.kind == MaterialKind::File
                 && m.text_status == TextStatus::NotDownloaded
                 && m.download_blocked.is_none()
+                && !record.as_ref().is_some_and(|record| record.is_gone(&m.id))
         })
         .count();
     Ok(CourseOverview {
@@ -392,9 +591,14 @@ pub fn course_overview(
         recent_materials: recent(false),
         upcoming_deadlines,
         recent_announcements: recent(true),
-        source_label,
-        last_synced_at,
+        source_label: synced.label,
+        last_synced_at: synced.last_synced_at,
+        deadlines_synced_at: synced.deadlines_synced_at,
+        structure_pending: synced.structure_pending,
         downloadable_files: u32::try_from(downloadable_files).unwrap_or(u32::MAX),
+        coverage: record
+            .as_ref()
+            .map(|record| coverage::view_of(record, &data.materials)),
         course,
     })
 }
@@ -406,7 +610,8 @@ pub fn course_overview(
 ///
 /// `course` is resolved with `include_hidden` like `course_overview`. When no week is given
 /// and the current week is unknown, the materials of the last `RECENT_DAYS` days are shown
-/// instead (`note_kind = CurrentWeekUnknown`).
+/// instead (`note_kind = CurrentWeekUnknown`; `OutsideTerm` for a course that is over, inactive
+/// or hasn't started, which has no current week).
 pub fn week_materials(
     store: &Store,
     course: &str,
@@ -414,9 +619,27 @@ pub fn week_materials(
     include_hidden: bool,
     at: AsOf,
 ) -> Result<WeekMaterials> {
+    week_materials_with(store, course, week, include_hidden, at, None)
+}
+
+/// `week_materials`, with what the sessions lend worked out once by the caller (a loop over
+/// many courses), or `None` to work it out for this course's session alone.
+pub(crate) fn week_materials_with(
+    store: &Store,
+    course: &str,
+    week: Option<u32>,
+    include_hidden: bool,
+    at: AsOf,
+    lends: Option<&SessionLends>,
+) -> Result<WeekMaterials> {
     let course = store.resolve_course_with(course, include_hidden)?;
     let data = CourseData::load(store, &course)?;
-    let (resolved, timeline) = data.timeline(&course, at);
+    let lend = match lends {
+        Some(lends) => lends.for_course(&course),
+        None => data.session_lend(store, &course, at, include_hidden)?,
+    };
+    let (resolved, timeline, lifecycle) = data.state(&course, at, lend.as_ref(), include_hidden);
+    let no_current_week = has_no_current_week(&timeline, &lifecycle);
     let content: Vec<&Material> = data
         .materials
         .iter()
@@ -466,6 +689,7 @@ pub fn week_materials(
             });
             let materials = recent.into_iter().map(|m| data.view(m)).collect();
             let note_kind = match timeline.phase {
+                _ if no_current_week => WeekNoteKind::OutsideTerm,
                 CoursePhase::ExamPeriod => WeekNoteKind::ExamPeriod,
                 CoursePhase::NotStarted | CoursePhase::Ended => WeekNoteKind::OutsideTerm,
                 _ => WeekNoteKind::CurrentWeekUnknown,
@@ -473,7 +697,11 @@ pub fn week_materials(
             (None, Vec::new(), materials, Some(note_kind))
         }
     };
-    let note = note_kind.map(|kind| week_note_text(kind, shown_week));
+    let note = note_kind.map(|kind| match kind {
+        // The real reason: such a course may be inside its term dates, or have none.
+        WeekNoteKind::OutsideTerm if no_current_week => no_current_week_note(),
+        _ => week_note_text(kind, shown_week),
+    });
     Ok(WeekMaterials {
         ai_materials: course.ai_materials(),
         week: shown_week,
@@ -488,9 +716,23 @@ pub fn week_materials(
     })
 }
 
+/// Whether the course's lifecycle leaves it without a current week (`CourseData::state`): Ended,
+/// Inactive and Upcoming courses, with one exception. The student's own dates are the highest
+/// authority: when they put the course in a teaching or break week, it keeps that week even if
+/// its lifecycle is Upcoming, which only a session code naming a later term can make it (rule
+/// 5). Its lifecycle isn't changed here: that would regroup the course, which is a larger change
+/// than the week this rule is about.
+fn has_no_current_week(timeline: &CourseTimeline, lifecycle: &CourseLifecycle) -> bool {
+    let own_dates_say_teaching = lifecycle.state == LifecycleState::Upcoming
+        && timeline.term.anchor == TermAnchorSource::StudentConfirmed
+        && matches!(timeline.phase, CoursePhase::Teaching | CoursePhase::Break);
+    !lifecycle.state.in_week_views() && !own_dates_say_teaching
+}
+
 /// Events with `when()` in [now - days_back, now + days_ahead], soonest first, optionally for
-/// one course. Without a course filter, events of hidden courses are excluded (events not
-/// linked to any course are kept). With a filter, `course` is resolved with
+/// one course. Without a course filter, events of hidden and removed courses are excluded;
+/// events not linked to any course are kept, except a feed's events naming a removed course's
+/// code (calendar design §8.3). With a filter, `course` is resolved with
 /// `include_hidden` (desktop: `true`, MCP: `false`).
 pub fn deadlines(
     store: &Store,
@@ -512,12 +754,29 @@ pub fn deadlines(
         .into_iter()
         .map(|c| (c.id.clone(), c))
         .collect();
+    let removed_codes: Vec<String> = store
+        .tombstones()?
+        .into_iter()
+        .filter_map(|t| t.code)
+        .collect();
     let mut result = Vec::new();
     for event in store.list_events(from, to, None)? {
-        let course = event.course_id.as_ref().and_then(|id| courses.get(id));
-        if course.is_some_and(|c| c.hidden) {
-            continue;
-        }
+        let course = match &event.course_id {
+            // A course that isn't listed was removed.
+            Some(id) => match courses.get(id) {
+                Some(course) if !course.hidden => Some(course),
+                _ => continue,
+            },
+            None => {
+                let names_removed = event.course_hint.as_deref().is_some_and(|hint| {
+                    removed_codes.iter().any(|code| hint_names_code(hint, code))
+                });
+                if names_removed {
+                    continue;
+                }
+                None
+            }
+        };
         result.push(deadline(&event, course));
     }
     Ok(result)
@@ -534,6 +793,30 @@ pub fn announcements(
     max_chars: usize,
     at: AsOf,
 ) -> Result<Vec<Announcement>> {
+    Ok(announcements_page(store, course, days, 0, usize::MAX, max_chars, at)?.items)
+}
+
+/// Some of a course's announcements (`announcements_page`).
+#[derive(Clone, Debug)]
+pub struct AnnouncementPage {
+    /// How many announcements the period holds.
+    pub total: u32,
+    /// How many newer ones come before `items`.
+    pub offset: u32,
+    pub items: Vec<Announcement>,
+}
+
+/// Like `announcements`, from the `offset`-th newest on and at most `limit` of them: only
+/// their texts are read.
+pub fn announcements_page(
+    store: &Store,
+    course: &str,
+    days: u32,
+    offset: u32,
+    limit: usize,
+    max_chars: usize,
+    at: AsOf,
+) -> Result<AnnouncementPage> {
     let course = store.resolve_course(course)?;
     let ai_materials = course.ai_materials();
     let data = CourseData::load(store, &course)?;
@@ -549,8 +832,9 @@ pub fn announcements(
             .cmp(&a.published_at)
             .then(a.title.cmp(&b.title))
     });
+    let total = u32::try_from(items.len()).unwrap_or(u32::MAX);
     let mut result = Vec::new();
-    for item in items {
+    for item in items.into_iter().skip(offset as usize).take(limit) {
         let (text, truncated) = if ai_materials.is_readable() {
             let full: Vec<String> = store
                 .get_chunks(&item.id, 0, None)?
@@ -568,7 +852,78 @@ pub fn announcements(
             truncated,
         });
     }
-    Ok(result)
+    Ok(AnnouncementPage {
+        total,
+        offset: offset.min(total),
+        items: result,
+    })
+}
+
+/// How many materials `list_materials` gives at a time.
+pub const MATERIALS_PER_PAGE: usize = 50;
+
+/// Some of a course's materials (`list_materials`).
+#[derive(Clone, Debug)]
+pub struct MaterialList {
+    pub course: Course,
+    /// Effective AI access to this course's material text (`Course::ai_materials`).
+    pub ai_materials: AiMaterialsState,
+    /// How many materials the course has (of `kind`, when one was asked for).
+    pub total: u32,
+    /// How many come before `materials`.
+    pub offset: u32,
+    pub materials: Vec<MaterialView>,
+    /// By material id, for those of `materials` that have no text: why, when the course's
+    /// coverage record says (`CourseCoverage::why_no_text`).
+    pub not_read: HashMap<String, CoverageReason>,
+}
+
+/// Every material of a course, `MATERIALS_PER_PAGE` at a time from the `offset`-th on: files,
+/// pages, the syllabus, links and announcements, each with its kind, week, date and whether
+/// its text can be read. Never assignments (they are deadlines). In a fixed order: by week
+/// (materials without one last), then title, then id. `course` is resolved with
+/// `Store::resolve_course` (hidden excluded — this view serves the MCP server). It holds
+/// structure only, so it is given for a course whose text is withheld too (rule 8).
+pub fn list_materials(
+    store: &Store,
+    course: &str,
+    kind: Option<MaterialKind>,
+    offset: u32,
+) -> Result<MaterialList> {
+    let course = store.resolve_course(course)?;
+    let data = CourseData::load(store, &course)?;
+    let mut views: Vec<MaterialView> = data
+        .materials
+        .iter()
+        .filter(|material| kind.is_none_or(|kind| material.kind == kind))
+        .map(|material| data.view(material))
+        .collect();
+    views.sort_by(|a, b| {
+        (a.week_hint.is_none(), a.week_hint)
+            .cmp(&(b.week_hint.is_none(), b.week_hint))
+            .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    let total = u32::try_from(views.len()).unwrap_or(u32::MAX);
+    let materials: Vec<MaterialView> = views
+        .into_iter()
+        .skip(offset as usize)
+        .take(MATERIALS_PER_PAGE)
+        .collect();
+    let record = coverage::read(store, &course.id)?;
+    let not_read = materials
+        .iter()
+        .filter(|view| view.chunk_count == 0)
+        .filter_map(|view| Some((view.id.clone(), record.as_ref()?.why_no_text(&view.id)?)))
+        .collect();
+    Ok(MaterialList {
+        ai_materials: course.ai_materials(),
+        total,
+        offset: offset.min(total),
+        materials,
+        not_read,
+        course,
+    })
 }
 
 /// Chunks starting at `from_chunk` until adding the next chunk would exceed `max_chars`
@@ -591,6 +946,11 @@ pub fn read_material(
     let data = CourseData::load(store, &course)?;
     let ai_materials = course.ai_materials();
     let total_chunks = data.chunks_of(&material.id);
+    let not_read = if total_chunks == 0 {
+        coverage::read(store, &course.id)?.and_then(|record| record.why_no_text(&material.id))
+    } else {
+        None
+    };
     let mut text = MaterialText {
         material: data.view(&material),
         course_code: course.code.clone(),
@@ -600,6 +960,7 @@ pub fn read_material(
         next_chunk: None,
         total_chunks,
         truncated: false,
+        not_read,
     };
     if !ai_materials.is_readable() {
         return Ok(text);
@@ -686,14 +1047,24 @@ pub fn search_for_ai(
 
 /// Sources with freshness verdicts, store counts and the latest successful sync.
 pub fn sync_status(store: &Store, at: AsOf) -> Result<SyncStatus> {
-    let stale_before = at.now - TimeDelta::hours(STALE_AFTER_HOURS);
+    let auto_sync = auto_sync::auto_sync(store)?;
+    let stale_before = at.now - auto_sync.stale_after();
+    let light = auto_sync::light_sync(store)?;
     let sources: Vec<SourceStatus> = store
         .list_sources()?
         .into_iter()
-        .map(|source| SourceStatus {
-            stale: source.last_error.is_some()
-                || source.last_synced_at.is_none_or(|at| at < stale_before),
-            source,
+        .map(|source| {
+            let deadlines_synced_at = light.deadlines_synced_at(&source);
+            // (A time after now tells nothing: the clock was set forward when it was recorded.
+            // Each clock is checked before the newer of the two is taken.)
+            let stale_at = |synced: Option<Timestamp>| synced.is_none_or(|at| at < stale_before);
+            SourceStatus {
+                stale: source.last_error.is_some()
+                    || stale_at(auto_sync::known(source.last_synced_at, at.now)),
+                deadlines_stale: stale_at(light.deadlines_synced_at_by(&source, at.now)),
+                deadlines_synced_at,
+                source,
+            }
         })
         .collect();
     let last_synced_at = sources.iter().filter_map(|s| s.source.last_synced_at).max();
@@ -703,6 +1074,8 @@ pub fn sync_status(store: &Store, at: AsOf) -> Result<SyncStatus> {
         sources,
         last_synced_at,
         stale,
+        auto_sync,
+        last_automatic_sync_at: auto_sync::attempts(store)?.last_ok_at,
     })
 }
 
@@ -714,31 +1087,207 @@ pub fn sync_status(store: &Store, at: AsOf) -> Result<SyncStatus> {
 const READ_BATCH: u32 = 64;
 
 /// Everything one course view needs, loaded once.
-struct CourseData {
-    modules: Vec<Module>,
-    materials: Vec<Material>,
+/// One course's rows, loaded once for its views (and the calendar's candidates).
+pub(crate) struct CourseData {
+    pub(crate) modules: Vec<Module>,
+    pub(crate) materials: Vec<Material>,
     /// Every event of the course (deadlines, class events), any date.
-    events: Vec<Event>,
-    term_data: CourseTermData,
+    pub(crate) events: Vec<Event>,
+    pub(crate) term_data: CourseTermData,
     dates_confirmed: bool,
+    /// The course the student's dates were copied from, while they are the copied ones
+    /// (`COPIED_DATES_KEY`): its code or name, and whether it is hidden.
+    copied_from: Option<(String, bool)>,
     module_names: HashMap<String, String>,
     module_weeks: HashMap<String, u32>,
     chunk_counts: HashMap<String, u32>,
 }
 
-/// The courses whose student dates are confirmed (`CONFIRMED_DATES_KEY`); unreadable → none.
-fn confirmed_courses(store: &Store) -> BTreeSet<String> {
-    store
-        .setting::<BTreeSet<String>>(CONFIRMED_DATES_KEY)
-        .ok()
-        .flatten()
-        .unwrap_or_default()
+/// The courses whose student dates are confirmed (`CONFIRMED_DATES_KEY`). A value that
+/// doesn't parse counts as none; a failed read is an error.
+fn confirmed_courses(store: &Store) -> Result<BTreeSet<String>> {
+    Ok(store
+        .setting_or_absent::<BTreeSet<String>>(CONFIRMED_DATES_KEY)?
+        .unwrap_or_default())
+}
+
+/// The courses whose student dates were copied from another course (`COPIED_DATES_KEY`): {course
+/// id: from course id}. A value that doesn't parse counts as none; a failed read is an error.
+fn copied_courses(store: &Store) -> Result<BTreeMap<String, String>> {
+    Ok(store
+        .setting_or_absent::<BTreeMap<String, String>>(COPIED_DATES_KEY)?
+        .unwrap_or_default())
+}
+
+/// The course's session key (`same_session`), when it has one.
+fn session_key(course: &Course, data: &CourseTermData) -> Option<SessionKey> {
+    session_hint(course, data.institution.as_deref())?.key()
+}
+
+/// What `course` lends the other courses of its session, from its own rows with nothing lent to
+/// it (`same_session::donor`; no chains).
+fn donor_of(
+    course: &Course,
+    term_data: &CourseTermData,
+    dates_confirmed: bool,
+    modules: &[Module],
+    materials: &[Material],
+    events: &[Event],
+    at: AsOf,
+) -> Option<Donor> {
+    let input = TermInput {
+        fallback_tz: at.tz,
+        course,
+        data: term_data,
+        dates_confirmed,
+        // Accepted calendars reach the views with schema v4's B6 (`CourseData::input`).
+        calendar: None,
+        modules,
+        materials,
+        events,
+        today: at.today,
+        institution: None,
+        same_session: None,
+        copied_from: None,
+    };
+    let resolved = resolve_term(&input);
+    same_session::donor(&DonorInput {
+        course,
+        data: term_data,
+        calendar: None,
+        resolved: &resolved,
+        modules,
+        today: at.today,
+    })
+}
+
+/// What the courses of each session lend, worked out once per call: every course whose session
+/// key it shares with another course, and what it can lend from its own evidence.
+pub(crate) struct SessionLends {
+    /// Course id → its key and what it can lend.
+    courses: HashMap<String, (SessionKey, Option<Donor>)>,
+    /// Key → its course ids, in the store's order.
+    by_key: HashMap<SessionKey, Vec<String>>,
+    /// The reader shows hidden courses: a hidden lender may be named.
+    show_hidden: bool,
+}
+
+impl SessionLends {
+    fn new(show_hidden: bool) -> SessionLends {
+        SessionLends {
+            courses: HashMap::new(),
+            by_key: HashMap::new(),
+            show_hidden,
+        }
+    }
+
+    fn add(&mut self, id: &str, key: SessionKey, donor: Option<Donor>) {
+        self.by_key
+            .entry(key.clone())
+            .or_default()
+            .push(id.to_string());
+        self.courses.insert(id.to_string(), (key, donor));
+    }
+
+    /// From courses already loaded in full (`list_courses`).
+    fn of(courses: &[(Course, CourseData)], at: AsOf, show_hidden: bool) -> SessionLends {
+        let keys: Vec<Option<SessionKey>> = courses
+            .iter()
+            .map(|(course, data)| session_key(course, &data.term_data))
+            .collect();
+        let mut sizes: HashMap<&SessionKey, usize> = HashMap::new();
+        for key in keys.iter().flatten() {
+            *sizes.entry(key).or_default() += 1;
+        }
+        let mut lends = SessionLends::new(show_hidden);
+        for ((course, data), key) in courses.iter().zip(&keys) {
+            if let Some(key) = key
+                && sizes.get(key).is_some_and(|n| *n > 1)
+            {
+                lends.add(&course.id, key.clone(), data.donor(course, at));
+            }
+        }
+        lends
+    }
+
+    /// From the store: every session (`only`: that one) of two or more courses, each course
+    /// loaded with what its offer needs (modules, materials and events; nothing else). Removed
+    /// courses neither lend nor borrow.
+    pub(crate) fn load(
+        store: &Store,
+        at: AsOf,
+        show_hidden: bool,
+        only: Option<&SessionKey>,
+    ) -> Result<SessionLends> {
+        let mut term_data = store.all_course_term_data()?;
+        let confirmed = confirmed_courses(store)?;
+        let mut keyed: Vec<(Course, CourseTermData, SessionKey)> = Vec::new();
+        for course in store.list_courses(true)? {
+            let data = term_data.remove(&course.id).unwrap_or_default();
+            if let Some(key) = session_key(&course, &data)
+                && only.is_none_or(|only| *only == key)
+            {
+                keyed.push((course, data, key));
+            }
+        }
+        let mut sizes: HashMap<SessionKey, usize> = HashMap::new();
+        for (_, _, key) in &keyed {
+            *sizes.entry(key.clone()).or_default() += 1;
+        }
+        let mut lends = SessionLends::new(show_hidden);
+        for (course, data, key) in keyed {
+            if sizes.get(&key).is_none_or(|n| *n < 2) {
+                continue;
+            }
+            let modules = store.list_modules(&course.id)?;
+            let materials = store.list_materials(&course.id)?;
+            let events = store.list_events(
+                DateTime::<Utc>::MIN_UTC,
+                DateTime::<Utc>::MAX_UTC,
+                Some(&course.id),
+            )?;
+            let donor = donor_of(
+                &course,
+                &data,
+                confirmed.contains(&course.id),
+                &modules,
+                &materials,
+                &events,
+                at,
+            );
+            lends.add(&course.id, key, donor);
+        }
+        Ok(lends)
+    }
+
+    /// What the other courses of `course`'s session lend it.
+    pub(crate) fn for_course(&self, course: &Course) -> Option<Lend> {
+        let (key, own) = self.courses.get(&course.id)?;
+        let others: Vec<Donor> = self
+            .courses_of(key)
+            .iter()
+            .filter(|id| **id != course.id)
+            .filter_map(|id| self.courses.get(id)?.1.clone())
+            .collect();
+        same_session::lend(&key.session, own.as_ref(), &others, self.show_hidden)
+    }
+
+    /// The ids of the courses with `key`, in the store's order.
+    fn courses_of(&self, key: &SessionKey) -> &[String] {
+        self.by_key.get(key).map_or(&[], Vec::as_slice)
+    }
 }
 
 impl CourseData {
-    fn load(store: &Store, course: &Course) -> Result<Self> {
+    pub(crate) fn load(store: &Store, course: &Course) -> Result<Self> {
         let term_data = store.course_term_data(&course.id)?.unwrap_or_default();
-        Self::load_with(store, course, term_data, &confirmed_courses(store))
+        Self::load_with(
+            store,
+            course,
+            term_data,
+            &confirmed_courses(store)?,
+            &copied_courses(store)?,
+        )
     }
 
     fn load_with(
@@ -746,7 +1295,14 @@ impl CourseData {
         course: &Course,
         term_data: CourseTermData,
         confirmed: &BTreeSet<String>,
+        copied: &BTreeMap<String, String>,
     ) -> Result<Self> {
+        let copied_from = match copied.get(&course.id) {
+            Some(from) => store
+                .get_course(from)?
+                .map(|from| (same_session::course_label(&from), from.hidden)),
+            None => None,
+        };
         let modules = store.list_modules(&course.id)?;
         let module_names = modules
             .iter()
@@ -764,6 +1320,7 @@ impl CourseData {
                 Some(&course.id),
             )?,
             dates_confirmed: confirmed.contains(&course.id),
+            copied_from,
             term_data,
             chunk_counts: store.material_chunk_counts(&course.id)?,
             modules,
@@ -772,7 +1329,28 @@ impl CourseData {
         })
     }
 
-    fn input<'a>(&'a self, course: &'a Course, at: AsOf) -> TermInput<'a> {
+    /// What the other courses of this course's session lend it, read from the store for its
+    /// session alone. `show_hidden`: whether the reader may see a hidden lender's name.
+    pub(crate) fn session_lend(
+        &self,
+        store: &Store,
+        course: &Course,
+        at: AsOf,
+        show_hidden: bool,
+    ) -> Result<Option<Lend>> {
+        let Some(key) = session_key(course, &self.term_data) else {
+            return Ok(None);
+        };
+        Ok(SessionLends::load(store, at, show_hidden, Some(&key))?.for_course(course))
+    }
+
+    fn input<'a>(
+        &'a self,
+        course: &'a Course,
+        at: AsOf,
+        lend: Option<&'a Lend>,
+        show_hidden: bool,
+    ) -> TermInput<'a> {
         TermInput {
             fallback_tz: at.tz,
             course,
@@ -784,18 +1362,72 @@ impl CourseData {
             materials: &self.materials,
             events: &self.events,
             today: at.today,
+            institution: None,
+            same_session: lend,
+            // A hidden course isn't named to a reader that never shows one.
+            copied_from: self
+                .copied_from
+                .as_ref()
+                .filter(|(_, hidden)| show_hidden || !hidden)
+                .map(|(label, _)| label.as_str()),
         }
     }
 
-    /// The resolved dates and the timeline (`term::resolve_term`, `timeline::infer_timeline`).
-    fn timeline(&self, course: &Course, at: AsOf) -> (ResolvedTerm, CourseTimeline) {
-        let input = self.input(course, at);
+    /// The resolved dates, the timeline and the lifecycle, as every view shows them, with what
+    /// the other courses of the session lend (`session_lend`, or `SessionLends` for many
+    /// courses). A course that is over, inactive or hasn't started (by its lifecycle) has no
+    /// current week, no default week and no current modules, whatever the week signals say
+    /// (design §8.2, D43): without usable dates, the week number of a material posted years ago
+    /// would otherwise stay "the current week". The signals stay in the evidence, and "I'm
+    /// still taking this" (a Current lifecycle) brings the week back.
+    pub(crate) fn state(
+        &self,
+        course: &Course,
+        at: AsOf,
+        lend: Option<&Lend>,
+        show_hidden: bool,
+    ) -> (ResolvedTerm, CourseTimeline, CourseLifecycle) {
+        let (resolved, mut timeline) = self.timeline(course, at, lend, show_hidden);
+        // The lifecycle reads the phase and the dates, never the week.
+        let lifecycle = self.lifecycle(course, &resolved, &timeline, at);
+        if has_no_current_week(&timeline, &lifecycle) {
+            timeline.current_week = None;
+            timeline.default_week = None;
+            timeline.current_module_ids.clear();
+            timeline.confidence = Confidence::Low;
+        }
+        (resolved, timeline, lifecycle)
+    }
+
+    /// The resolved dates and the timeline (`term::resolve_term`, `timeline::infer_timeline`),
+    /// before the lifecycle is applied: views use `state`.
+    pub(crate) fn timeline(
+        &self,
+        course: &Course,
+        at: AsOf,
+        lend: Option<&Lend>,
+        show_hidden: bool,
+    ) -> (ResolvedTerm, CourseTimeline) {
+        let input = self.input(course, at, lend, show_hidden);
         let resolved = resolve_term(&input);
         let timeline = timeline::infer_timeline(&input, &resolved);
         (resolved, timeline)
     }
 
-    fn chunks_of(&self, material_id: &str) -> u32 {
+    /// What this course lends the other courses of its session.
+    fn donor(&self, course: &Course, at: AsOf) -> Option<Donor> {
+        donor_of(
+            course,
+            &self.term_data,
+            self.dates_confirmed,
+            &self.modules,
+            &self.materials,
+            &self.events,
+            at,
+        )
+    }
+
+    pub(crate) fn chunks_of(&self, material_id: &str) -> u32 {
         self.chunk_counts.get(material_id).copied().unwrap_or(0)
     }
 
@@ -830,6 +1462,7 @@ impl CourseData {
     }
 
     fn view(&self, material: &Material) -> MaterialView {
+        let chunk_count = self.chunks_of(&material.id);
         MaterialView {
             id: material.id.clone(),
             course_id: material.course_id.clone(),
@@ -846,29 +1479,53 @@ impl CourseData {
             text_status: material.text_status,
             text_error: material.text_error.clone(),
             download_blocked: material.download_blocked,
-            chunk_count: self.chunks_of(&material.id),
+            chunk_count,
+            text_problem: TextProblem::of(material, chunk_count),
         }
     }
 }
 
-/// Source labels and sync times by source id.
-struct SourceIndex(HashMap<String, SourceRecord>);
+/// Source labels and sync times by source id, with what the light automatic syncs left.
+struct SourceIndex {
+    sources: HashMap<String, SourceRecord>,
+    light: LightSync,
+}
+
+/// A course's source and how fresh the course's data is.
+struct SourceInfo {
+    label: String,
+    last_synced_at: Option<Timestamp>,
+    deadlines_synced_at: Option<Timestamp>,
+    structure_pending: bool,
+}
 
 impl SourceIndex {
     fn load(store: &Store) -> Result<Self> {
-        Ok(SourceIndex(
-            store
+        Ok(SourceIndex {
+            sources: store
                 .list_sources()?
                 .into_iter()
                 .map(|s| (s.id.clone(), s))
                 .collect(),
-        ))
+            light: auto_sync::light_sync(store)?,
+        })
     }
 
-    fn info(&self, source_id: &str) -> (String, Option<Timestamp>) {
-        match self.0.get(source_id) {
-            Some(source) => (source.label.clone(), source.last_synced_at),
-            None => (source_id.to_string(), None),
+    fn info(&self, course: &Course) -> SourceInfo {
+        let structure_pending = self.light.structure_pending.contains(&course.id);
+        match self.sources.get(&course.source_id) {
+            Some(source) => SourceInfo {
+                label: source.label.clone(),
+                last_synced_at: source.last_synced_at,
+                deadlines_synced_at: self.light.deadlines_synced_at(source),
+                structure_pending,
+            },
+            None => SourceInfo {
+                label: course.source_id.clone(),
+                last_synced_at: None,
+                deadlines_synced_at: None,
+                structure_pending,
+            },
         }
     }
 }
@@ -910,6 +1567,14 @@ fn truncate_chars(text: &str, max_chars: usize) -> (String, bool) {
         Some((byte, _)) => (text[..byte].to_string(), true),
         None => (text.to_string(), false),
     }
+}
+
+/// The note of a course whose lifecycle leaves it without a current week (`OutsideTerm`).
+fn no_current_week_note() -> String {
+    format!(
+        "The course is over, inactive or hasn't started, so it has no current week; showing \
+         materials published in the last {RECENT_DAYS} days."
+    )
 }
 
 /// English text for `WeekMaterials.note` (UIs localise from `note_kind`).

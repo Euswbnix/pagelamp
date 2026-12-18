@@ -14,6 +14,15 @@
     "replaceTokenFor": "Replace token for {{label}}",
     "replaceFeedFor": "Replace feed address for {{label}}"
   },
+  "autoSync": {
+    "label": "Automatic sync",
+    "option": {
+      "off": "Off",
+      "daily": "Once a day",
+      "twice_daily": "Twice a day"
+    },
+    "hint": "Runs only while {{product}} is open. When you open {{product}} or come back to it and the last full sync is as old as your choice above, it syncs everything, the same as pressing Sync; Canvas may record that as your activity in each course. In between, it only refreshes your course list, deadlines and announcements, without opening any course."
+  },
   "list": {
     "loading": "Loading your sources…"
   },
@@ -32,7 +41,8 @@
     "termStart": "Term starts",
     "feed": "Feed address",
     "feedPrivate": "Private feed address (stored in your keychain)",
-    "lastSynced": "Last synced"
+    "lastSynced": "Last synced",
+    "deadlinesChecked": "Deadlines and announcements checked {{when}}"
   },
   "status": {
     "label": "Status",
@@ -45,6 +55,12 @@
     "expiredTitle": "Access expired",
     "expiredCanvas": "Your Canvas token has expired or was revoked. Create a new one in Canvas (Account → Settings → Approved Integrations → + New Access Token) and replace it here.",
     "expiredFeed": "The calendar no longer accepts this feed address. Copy the address again from your LMS and replace it here."
+  },
+  "technical": {
+    "title": "Technical details",
+    "titleFor": "Technical details for {{subject}}",
+    "note": "The original message, for a bug report.",
+    "copyFor": "Copy technical details for {{subject}}"
   },
   "replace": {
     "titleToken": "Replace token",
@@ -117,6 +133,7 @@
   "canvasForm": {
     "noticeTitle": "For your own use",
     "shareHint": "Helping classmates set up? Point them to the course folder + calendar feed option instead.",
+    "autoSync": "{{product}} syncs by itself while it's open. You can turn that off on Sources & sync.",
     "urlLabel": "Canvas address",
     "urlPlaceholder": "https://canvas.example.edu",
     "urlHint": "The address you open Canvas at in your browser — just the address, not a link to a course.",
@@ -164,6 +181,8 @@
     "running": "Syncing…",
     "ok": "Done",
     "warnings": "Warnings ({{n}})",
+    "warningCount_one": "{{count}} warning",
+    "warningCount_other": "{{count}} warnings",
     "expiredHint": "Access expired. Replace the token or feed address to sync this source again.",
     "fixOnSources": "Fix on Sources & sync",
     "stopped": "Stopped",
@@ -181,6 +200,18 @@
       "downloading_feed": "Downloading the calendar feed",
       "saving_events_one": "Saving {{count}} calendar event",
       "saving_events_other": "Saving {{count}} calendar events"
+    },
+    "course": {
+      "listLabel": "Courses in {{label}}",
+      "linked": "Found through links: {{items}}",
+      "linkedBoth": "{{pages}} and {{files}}",
+      "linkedPages_one": "{{count}} page",
+      "linkedPages_other": "{{count}} pages",
+      "linkedFiles_one": "{{count}} file",
+      "linkedFiles_other": "{{count}} files",
+      "notRead_one": "{{count}} not read",
+      "notRead_other": "{{count}} not read",
+      "notReadLabel": "{{count}} not read in {{course}}"
     }
   }
 }
