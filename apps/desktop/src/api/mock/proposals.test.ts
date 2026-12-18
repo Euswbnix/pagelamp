@@ -51,6 +51,36 @@ describe("the mock's sharing scenarios", () => {
     }
   });
 
+  it("reads the first four, the student's own first, like the core's score_candidates", async () => {
+    const api = createMockApi({ ...fast, scenario: "sharing-batch" });
+    const read = async () => {
+      const { candidates } = await api.courseCalendar(UNLABELLED);
+      return {
+        in: candidates.filter((c) => c.included).map((c) => c.title),
+        out: candidates.filter((c) => !c.included).map((c) => [c.title, c.left_out]),
+        id: (title: string) => candidates.find((c) => c.title === title)?.material_id ?? "",
+      };
+    };
+    const first = await read();
+    expect(first.in).toEqual([
+      "Course outline",
+      "Important dates",
+      "Lecture schedule",
+      "Tutorial schedule",
+    ]);
+    expect(first.out).toEqual([["Course information", "over_budget"]]);
+    // One left out gives its place to the next.
+    await api.setCalendarSources(UNLABELLED, [], [first.id("Important dates")]);
+    const second = await read();
+    expect(second.in).toContain("Course information");
+    expect(second.out).toEqual([["Important dates", "excluded_by_student"]]);
+    // One ticked is read whatever its rank, and takes the place of the last.
+    await api.setCalendarSources(UNLABELLED, [first.id("Important dates")], []);
+    const third = await read();
+    expect(third.in[0]).toBe("Important dates");
+    expect(third.out).toEqual([["Course information", "over_budget"]]);
+  });
+
   it("sharing-batch holds some courses and reads the rest", async () => {
     const api = createMockApi({ ...fast, scenario: "sharing-batch" });
     const offers = (await api.syllabusReadingOffers()).map((o) => o.course_id);

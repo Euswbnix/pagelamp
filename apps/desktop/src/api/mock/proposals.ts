@@ -75,6 +75,16 @@ const CANDIDATE_TITLE: [RegExp, CalendarCandidate["reason"]][] = [
   [/course information|info sheet/i, "title_info"],
 ];
 
+/** The core's scores, for the reasons this mock gives: the order the candidates take places in. */
+const SCORES: Partial<Record<CalendarCandidate["reason"], number>> = {
+  syllabus: 100,
+  title_outline: 80,
+  title_schedule: 70,
+  title_info: 50,
+};
+/** The core's MAX_CANDIDATES_WITH_TEXT. */
+const PLACES = 4;
+
 export function createProposalsMock(deps: {
   db: MockDb;
   scenario: MockScenario;
@@ -129,6 +139,7 @@ export function createProposalsMock(deps: {
     return CANDIDATE_TITLE.find(([re]) => re.test(m.title))?.[1] ?? null;
   }
 
+  /** Like the core's score_candidates and course_sources: the first readable ones are read. */
   function candidatesOf(c: MockCourse): CalendarCandidate[] {
     const state = stateOf(c.course.id);
     const list: CalendarCandidate[] = [];
@@ -160,7 +171,26 @@ export function createProposalsMock(deps: {
         url: m.url ?? null,
       });
     }
-    return list;
+    const added = (x: CalendarCandidate) => Number(x.student_choice === true);
+    const score = (x: CalendarCandidate) => SCORES[x.reason] ?? 0;
+    list.sort(
+      (a, b) =>
+        added(b) - added(a) ||
+        score(b) - score(a) ||
+        a.title.localeCompare(b.title) ||
+        a.material_id.localeCompare(b.material_id),
+    );
+    let places = 0;
+    for (const x of list) {
+      if (!x.included) continue;
+      if (x.student_choice === true || places < PLACES) {
+        places += 1;
+      } else {
+        x.included = false;
+        x.left_out = "over_budget";
+      }
+    }
+    return list.sort((a, b) => Number(b.included) - Number(a.included));
   }
 
   /** The course's own state (the facade's course_block). */
@@ -496,6 +526,12 @@ export function createProposalsMock(deps: {
       if (c.lifecycle.group === "past") continue;
       addMaterial(c, "Course outline", "syllabus", 8);
       addMaterial(c, "Lecture schedule", "page", 5);
+      // One course with more of them than a reading takes: leaving one out brings in the last.
+      if (deps.scenario === "sharing-batch" && c.course.external_id.startsWith("DEM240")) {
+        addMaterial(c, "Important dates", "page", 1);
+        addMaterial(c, "Tutorial schedule", "page", 2);
+        addMaterial(c, "Course information", "page", 3);
+      }
     }
   }
 

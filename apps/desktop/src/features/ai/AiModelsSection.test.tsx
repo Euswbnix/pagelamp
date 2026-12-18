@@ -158,13 +158,14 @@ describe("Settings → AI models", () => {
   });
 
   it("adds a custom server on this computer without a key, and asks one of any other", async () => {
+    const OTHER = "Other (OpenAI-compatible)";
     const { user, api } = renderRoute("/settings");
     const add = vi.spyOn(api, "addModelProvider");
     const section = await aiSection();
     await user.click(await within(section).findByRole("button", { name: "Add an API key" }));
     const dialog = await screen.findByRole("dialog", { name: "Add an API key" });
     await user.click(within(dialog).getByRole("combobox", { name: "Provider" }));
-    await user.click(await screen.findByRole("option", { name: "Custom (OpenAI-compatible)" }));
+    await user.click(await screen.findByRole("option", { name: OTHER }));
     const address = within(dialog).getByLabelText("Address");
     // Elsewhere, the key is needed.
     await user.type(address, "https://llm.example.edu/v1");
@@ -183,23 +184,21 @@ describe("Settings → AI models", () => {
     expect(add).toHaveBeenCalledWith("custom", "http://localhost:8080/v1", null);
     // Its models may run anywhere: the note to read is the one of its cloud models.
     const sheet = await screen.findByRole("dialog", {
-      name: "Before PageLamp uses cloud models through localhost:8080",
+      name: `Before PageLamp uses cloud models through ${OTHER}`,
     });
     expect(
       within(sheet).getByText(
-        /^localhost:8080 runs on this computer, but PageLamp can't confirm that each of its models does/,
+        /^Other \(OpenAI-compatible\) runs on this computer, but PageLamp can't confirm that each of its models does/,
       ),
     ).toBeInTheDocument();
     expect(
       within(sheet).getByText(/^A model may run in the cloud through .+, not on this computer/),
     ).toBeInTheDocument();
     await user.click(
-      within(sheet).getByRole("button", { name: "Allow cloud models through localhost:8080" }),
+      within(sheet).getByRole("button", { name: `Allow cloud models through ${OTHER}` }),
     );
     // Set up without a key, and nothing says one is missing.
-    const row = (await within(section).findByRole("heading", { name: "localhost:8080" })).closest(
-      "li",
-    );
+    const row = (await within(section).findByRole("heading", { name: OTHER })).closest("li");
     if (!row) throw new Error("no row");
     expect(within(row).queryByText(/key is missing/)).toBeNull();
     expect(within(row).getByText("Ready")).toBeInTheDocument();
@@ -214,7 +213,7 @@ describe("Settings → AI models", () => {
     // A key can still be given later.
     await user.click(within(row).getByRole("button", { name: "Add a key" }));
     expect(
-      await screen.findByRole("dialog", { name: "Add a key for localhost:8080" }),
+      await screen.findByRole("dialog", { name: `Add a key for ${OTHER}` }),
     ).toBeInTheDocument();
   });
 

@@ -201,7 +201,7 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
     const rec: ModelProviderRecord = {
       provider_id: providerId,
       preset: preset.id,
-      label: preset.id === "custom" ? url.host : preset.label,
+      label: preset.label,
       wire: preset.wire,
       base_url: baseUrl,
       on_device: isLoopback(url),
