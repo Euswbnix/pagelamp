@@ -221,6 +221,9 @@ pub(crate) struct File {
     pub display_name: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     pub filename: Option<String>,
+    /// The folder it is in. An upload of the same name into that folder can replace it.
+    #[serde(default, deserialize_with = "lenient")]
+    pub folder_id: Option<CanvasId>,
     #[serde(rename = "content-type", default, deserialize_with = "lenient")]
     pub content_type: Option<String>,
     #[serde(default, deserialize_with = "lenient")]

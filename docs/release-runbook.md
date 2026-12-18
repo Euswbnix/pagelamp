@@ -197,7 +197,9 @@ still checked in every rehearsal.
    the newest copy is kept). The data folder is `~/Library/Application Support/dev.PageLamp.PageLamp`
    on macOS, `%APPDATA%\PageLamp\PageLamp\data` on Windows, `$XDG_DATA_HOME/pagelamp` (usually
    `~/.local/share/pagelamp`) on Linux, or `PAGELAMP_HOME` if set. To go back:
-   1. Quit PageLamp and every AI app that runs `pagelamp mcp` (Claude Desktop, Codex, …).
+   1. Quit PageLamp and every AI app that runs `pagelamp mcp` (Claude Desktop, Codex, …). If the
+      last good release is v0.3.0-alpha.1 or older, copy the data folder's `files/` somewhere else
+      first: their sync deletes the files there that the restored database doesn't know.
    2. Install the last good release by hand (after step 1 of this list, it won't be updated to the
       bad one again).
    3. In the data folder, rename `pagelamp.db` to `pagelamp.db.broken` (and `pagelamp.db-wal`,

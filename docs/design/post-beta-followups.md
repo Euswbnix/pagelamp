@@ -15,8 +15,8 @@ names where it lives; pick one, fix it with a test, and strike it through here.
   rows; a failure part-way leaves earlier courses' files gone. Stage deletions with renames into
   `files/.removing-<hash>/`, then commit. `crates/pagelamp-app/src/lib.rs`
 - **Old course-code folders during sync.** After a Canvas course code changes, sync keeps the old
-  `files/<OLDCODE>-<id>/` copy until the source is removed; prune or move it during sync.
-  `crates/pagelamp-canvas/src/sync.rs`
+  `files/<OLDCODE>-<id>/` copy until the source is removed. Never prune it during sync: the folder
+  is open to the student, whose own files may be in it (`crates/pagelamp-canvas/src/copies.rs`).
 - **Relink on hide/show.** Calendar events are linked when courses sync; hiding or showing a course
   doesn't re-run the tie-break (visible course wins). `crates/pagelamp-core/src/store.rs`
 - **`course.toml` TOCTOU.** The symlink check and the open are separate syscalls; open with
