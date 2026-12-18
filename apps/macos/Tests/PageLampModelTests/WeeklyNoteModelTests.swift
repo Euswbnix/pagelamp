@@ -1076,6 +1076,14 @@ struct WeeklyNoteSettingsTests {
         )
         #expect(await cost(EditedLists(base: base) { _ in [] })?.onDevice == true)
         #expect(await cost(NoModelLists(base: base))?.onDevice == true)
+        // An API key: only the model's facts say whether it has a price (and counts toward the budget).
+        let key = try await base.addModelProvider(preset: "openai", baseUrl: nil, apiKey: "sk-demo-key-7731")
+        try await base.setFeatureModel(
+            feature: .weeklyNote,
+            choice: ModelChoice(backend: .provider(providerId: key.providerId), model: "gpt-6-preview-0929", effort: .lowest)
+        )
+        #expect(await cost(base)?.priceKnown == false)
+        #expect(await cost(NoModelLists(base: base)) == nil)
     }
 
     @Test("a model removed from Ollama: its new list says so at once, whatever the older estimate says")

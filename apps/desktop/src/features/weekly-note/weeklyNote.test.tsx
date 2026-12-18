@@ -661,6 +661,21 @@ describe("Settings → Weekly note", () => {
     },
   );
 
+  it("promises nothing about the budget in a week with nothing to write about, without the model's facts", async () => {
+    const api = mockApi({ scenario: "all-past" });
+    await withNoteModel(api, "gpt-6-preview-0929");
+    const list = vi.spyOn(api, "listModels").mockRejectedValue(new ApiError("model", "Offline."));
+    const estimate = vi.spyOn(api, "estimateGeneration");
+    renderRoute("/settings", { api });
+    const toggle = await prepareSwitch();
+    await waitFor(() => {
+      expect(list).toHaveBeenCalled();
+      expect(estimate).toHaveBeenCalledWith({ feature: "weekly_note" });
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(toggle).not.toHaveAccessibleDescription();
+  });
+
   it("says a model Ollama runs here is on this computer, and one it runs in the cloud isn't", async () => {
     const api = mockApi({ scenario: "ai-local" });
     const first = renderRoute("/settings", { api });

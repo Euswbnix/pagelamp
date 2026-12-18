@@ -56,7 +56,8 @@ export function WeeklyNoteSettingsSection() {
  * its list doesn't have counts as the cloud, as a run counts it (except with a server that never
  * uses the cloud: LM Studio has no note about it). Without the list, the estimate's "free" says it.
  * A week with nothing to write about has no estimate: without the list, nothing is said then. A
- * model without a price never counts toward the budget: in such a week its own facts say so.
+ * model without a price never counts toward the budget: in such a week only its own facts say
+ * whether it has one.
  */
 function CostLine() {
   const { t, i18n } = useTranslation("weeklyNote");
@@ -89,11 +90,8 @@ function CostLine() {
     return t(here ? "settings.costLocal" : "settings.costCloudViaLocal", names);
   }
   if (weekEmpty) {
-    if (models.isPending) return null;
-    return t(
-      listed?.price_known === false ? "settings.costUnpriced" : "settings.costWeekEmpty",
-      names,
-    );
+    if (!listed) return null;
+    return t(listed.price_known ? "settings.costWeekEmpty" : "settings.costUnpriced", names);
   }
   if (upper === null) {
     return estimate ? t("settings.costUnpriced", names) : null;

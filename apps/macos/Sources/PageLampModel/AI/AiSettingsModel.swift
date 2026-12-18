@@ -194,13 +194,16 @@ public final class AiSettingsModel {
     }
 
     /// Monday's note's model and cost; nil without a model for the note, or when nothing says
-    /// where it runs (`noteOnDevice`). The price from "≈ $x" for a note, else the model's facts.
+    /// where it runs (`noteOnDevice`). The price from "≈ $x" for a note, else the model's facts; a
+    /// week with nothing to write about has no estimate, so without facts nil too (a model without
+    /// a price never counts toward the budget).
     public var noteCost: NoteCost? {
         guard let choice = choice(for: .weeklyNote), let backend = backend(key: AiCodes.key(choice.backend)) else {
             return nil
         }
         guard let onDevice = noteOnDevice(backend) else { return nil }
         let facts = chosenModel(for: .weeklyNote)
+        if noteWeekEmpty, backend.kind != .local, facts == nil { return nil }
         return NoteCost(
             backend: backend.label, model: choice.model, onDevice: onDevice,
             priceKnown: noteEstimate?.priceKnown ?? facts?.priceKnown ?? true, upper: noteEstimate?.microUsdUpper,
