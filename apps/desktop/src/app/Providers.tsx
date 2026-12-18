@@ -10,13 +10,19 @@ import i18n from "@/i18n";
 import { useAppearance } from "./useAppearance";
 import { usePreferences } from "./usePreferences";
 
+/**
+ * Every call goes to the backend on this computer, so none waits for the internet. By default the
+ * library holds reads and saves back while the computer is offline, and loses the held ones when
+ * the app quits. What does need the internet (a sync, an update check) fails with its own message.
+ */
+const networkMode = "always";
+
 export function createQueryClient() {
   return new QueryClient({
     defaultOptions: {
-      // Every call goes to this computer, not the network: being offline must not pause one.
-      mutations: { networkMode: "always" },
+      mutations: { networkMode },
       queries: {
-        networkMode: "always",
+        networkMode,
         // Local data: no need to hammer the backend when the window regains focus.
         refetchOnWindowFocus: false,
         // One retry for transient failures; "not found" won't change, so show it right away.

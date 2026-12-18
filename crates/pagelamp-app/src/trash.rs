@@ -1,4 +1,5 @@
-//! Moving downloaded course files to the system Trash (calendar design §8.3, D44).
+//! Moving downloaded course files to the system Trash (calendar design §8.3, D44): those of a
+//! removed course, and a copy nobody changed when a Canvas sync downloaded its newer version.
 //!
 //! - macOS: `NSFileManager.trashItem` only (the `trash` crate's `NsFileManager` method), never
 //!   the Finder/AppleScript method, which asks for the Automation permission and plays a sound.

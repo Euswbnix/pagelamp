@@ -380,8 +380,11 @@ describe("Timeline tab — also use these dates in", () => {
   it("confirms a last day of classes kept alone from version 0.1 before giving it on", async () => {
     // No anchor of its own says "legacy" for an end alone: the term says it isn't confirmed.
     const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "uoft-fall" });
+    // An end after week 1, whatever today is: the form shows both and refuses a start after it.
+    const monday = (await api.courseOverview(FITTED)).timeline.term.week_one_monday;
+    const end = shiftIso(monday as string, 12 * 7 + 4);
     await api.restoreCourseDates([
-      { course_id: FITTED, start: null, end: "2026-12-04", legacy: true, copied_from: null },
+      { course_id: FITTED, start: null, end, legacy: true, copied_from: null },
     ]);
     const { user } = await openCourse(FITTED, { query: "tab=timeline", api });
     expect(screen.getByText("Check this course's dates")).toBeInTheDocument();
@@ -389,9 +392,9 @@ describe("Timeline tab — also use these dates in", () => {
     const setTerm = vi.spyOn(api, "setCourseTerm");
     await user.click(screen.getByRole("button", { name: "Save dates" }));
     expect(await screen.findByText("Saved, and used in 1 other course")).toBeInTheDocument();
-    expect(setTerm).toHaveBeenCalledWith(FITTED, null, "2026-12-04");
+    expect(setTerm).toHaveBeenCalledWith(FITTED, null, end);
     expect((await api.courseOverview(FITTED)).timeline.term.student_dates_confirmed).toBe(true);
-    expect((await api.courseOverview(UNLABELLED)).timeline.term.student_end).toBe("2026-12-04");
+    expect((await api.courseOverview(UNLABELLED)).timeline.term.student_end).toBe(end);
     await waitFor(() => expect(screen.queryByText("Check this course's dates")).toBeNull());
   });
 
