@@ -595,15 +595,19 @@ impl App {
         // One store step, and only while the run's provider is still there (`ai remove`, from
         // this or another process, discards what the run brought back): the one reminder per
         // course whose sharing answer is open (after the first reading that sent, or tried to
-        // send, its materials to the cloud, whatever came back), the run and the proposal.
+        // send, its materials to the cloud, whatever came back), the run and the proposal. A
+        // reading stopped after its answer came (a setting changed, a source removed, the
+        // course removed) keeps no proposal either.
         let store = self.write_store()?;
         let ending = store.in_transaction(|store| {
             // The materials went out (or were on their way) whatever became of the provider:
             // the reminder isn't its data. It follows the answer as it is now (the student may
             // have answered while the model read).
-            let sharing = store
-                .get_course(&course.id)?
-                .map_or(course.material_sharing, |now| now.material_sharing);
+            let Some(now) = store.get_course(&course.id)? else {
+                // Deleted while the model read: nothing of it is kept, the reminder included.
+                return Ok(Ending::Stopped { reminded: false });
+            };
+            let sharing = now.material_sharing;
             let reminded = destination == Destination::Cloud
                 && sent
                 && matches!(
@@ -630,6 +634,19 @@ impl App {
                     return Ok(Ending::Failed { reminded });
                 }
             };
+            // A change that stops a reading is stored before the reading is stopped
+            // (`set_calendar_sources`), by another process perhaps: so the choices count too.
+            // Only a removal does; adding a material leaves the reading as it was.
+            let signals = store.calendar_signals(&course.id)?;
+            let source_removed = context
+                .manifest()
+                .materials
+                .iter()
+                .any(|sent| signals.choice(&sent.material_id) == Some(false));
+            if cancel.is_cancelled() || source_removed {
+                store.record_generation(&generation(GenerationStatus::Cancelled, None, None))?;
+                return Ok(Ending::Stopped { reminded });
+            }
             let extraction: Option<CalendarExtraction> = run
                 .json
                 .clone()
@@ -673,6 +690,7 @@ impl App {
             Ok(Ending::Proposal { id, reminded })
         })?;
         if let Ending::Discarded { reminded: true }
+        | Ending::Stopped { reminded: true }
         | Ending::Failed { reminded: true }
         | Ending::BadOutput { reminded: true }
         | Ending::Proposal { reminded: true, .. } = ending
@@ -687,6 +705,7 @@ impl App {
                 "AI data was removed while the syllabus was read: the model's answer wasn't \
                  kept.",
             )),
+            Ending::Stopped { .. } => Err(AppError::cancelled()),
             Ending::Failed { .. } => match run {
                 Err(err) => Err(err),
                 Ok(_) => unreachable!("only a failed run ends as Failed"),
@@ -889,6 +908,10 @@ fn pending(store: &Store, id: i64) -> Result<CalendarRow> {
 enum Ending {
     /// The run's provider was removed meanwhile: its answer wasn't kept.
     Discarded {
+        reminded: bool,
+    },
+    /// Stopped after its answer came, or its course is gone: the answer wasn't kept.
+    Stopped {
         reminded: bool,
     },
     Failed {

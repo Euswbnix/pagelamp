@@ -11,7 +11,7 @@ use std::time::Duration;
 use chrono::{Local, NaiveDate, SubsecRound, TimeDelta, Utc};
 use pagelamp_app::ai::{
     BackendRef, BackendState, CostBasis, CostKind, EstimateRequest, GenEvent, GenNoticeCode,
-    ModelChoice, RetentionFact,
+    GenStage, ModelChoice, RetentionFact,
 };
 use pagelamp_app::{
     ActivityItem, ActivityKind, App, AppErrorKind, CalendarBatchEvent, ReadCalendarOptions,
@@ -820,6 +820,171 @@ async fn changing_a_course_s_ai_settings_stops_its_reading() {
         .unwrap()
         .unwrap();
     assert!(proposal.is_ok(), "{proposal:?}");
+}
+
+/// Removing a course, or its whole source, while the model is being asked stops the reading: a
+/// retry would send a removed course's text again. Nothing is kept of it once the course's data
+/// is deleted.
+#[tokio::test]
+async fn removing_a_course_or_its_source_stops_its_reading() {
+    for removal in ["pending", "purged", "source"] {
+        let temp = tempfile::tempdir().unwrap();
+        let app = app_with_courses(temp.path());
+        let server = with_local_model(&app).await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(answer(&good_extraction()).set_delay(Duration::from_secs(30)))
+            .mount(&server)
+            .await;
+        let task = {
+            let app = app.clone();
+            tokio::spawn(async move {
+                app.read_course_calendar("DEMO101", "gen-1", ReadCalendarOptions::default(), |_| {})
+                    .await
+            })
+        };
+        wait_for_request(&server).await;
+        if removal == "source" {
+            app.remove_source(SOURCE).unwrap();
+        } else {
+            let options = pagelamp_app::RemoveOptions {
+                reason: None,
+                keep_downloaded_files: true,
+                purge_now: removal == "purged",
+                delete_pre_update_backup: false,
+            };
+            app.remove_courses(vec!["DEMO101".into()], options)
+                .await
+                .unwrap();
+        }
+        let err = tokio::time::timeout(Duration::from_secs(10), task)
+            .await
+            .expect(removal)
+            .unwrap()
+            .unwrap_err();
+        let kind = (err.kind, err.message);
+        assert_eq!(kind.0, AppErrorKind::Cancelled, "{removal}: {}", kind.1);
+        let store = Store::open(&app.db_path()).unwrap();
+        let kept = store.generation("gen-1").unwrap().map(|run| run.status);
+        let expected = (removal == "pending").then_some(GenerationStatus::Cancelled);
+        assert_eq!(kept, expected, "{removal}");
+    }
+}
+
+/// What happens to a reading whose answer is there, before its proposal is stored (`change` runs
+/// on the "validating" stage): its result, whether the sharing reminder was given, the stored
+/// run's status, how many usage rows and proposals there are.
+async fn changed_before_the_last_step(
+    change: impl Fn(&App) + Send + Sync,
+) -> (
+    std::result::Result<(), AppErrorKind>,
+    bool,
+    Option<GenerationStatus>,
+    usize,
+    usize,
+) {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let server = with_cloud_model(&app).await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(answer(&good_extraction()))
+        .mount(&server)
+        .await;
+    let reminded = std::sync::atomic::AtomicBool::new(false);
+    let changed = std::sync::atomic::AtomicBool::new(false);
+    let result = app
+        .read_course_calendar(
+            "DEMO101",
+            "gen-1",
+            ReadCalendarOptions::default(),
+            |event| match event {
+                GenEvent::Stage {
+                    stage: GenStage::Validating,
+                } => {
+                    change(&app);
+                    changed.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                GenEvent::Notice {
+                    code: GenNoticeCode::MaterialSharingReminder,
+                } => reminded.store(true, std::sync::atomic::Ordering::Relaxed),
+                _ => {}
+            },
+        )
+        .await;
+    assert!(changed.into_inner(), "the answer never came: {result:?}");
+    let store = Store::open(&app.db_path()).unwrap();
+    let (from, to) = (
+        Utc::now() - TimeDelta::days(1),
+        Utc::now() + TimeDelta::days(1),
+    );
+    (
+        result.map(|_| ()).map_err(|err| err.kind),
+        reminded.into_inner(),
+        store.generation("gen-1").unwrap().map(|run| run.status),
+        store.ai_usage_between(from, to).unwrap().len(),
+        store.calendar_proposals(&course_id("101")).unwrap().len(),
+    )
+}
+
+/// A source unticked after the model's answer came, but before its proposal is stored: the
+/// reading ends as stopped and leaves no proposal that quotes the source, also when the change
+/// came from another process (which can't stop this one's reading). The text did go out, so the
+/// usage row and the sharing reminder stay. Ticking a source at that moment changes nothing.
+#[tokio::test]
+async fn a_source_unticked_before_the_last_step_gives_no_proposal() {
+    let outline = format!("{SOURCE}/file/outline");
+    let schedule = format!("{SOURCE}/file/schedule");
+    let stopped = (
+        Err(AppErrorKind::Cancelled),
+        true,
+        Some(GenerationStatus::Cancelled),
+        1,
+        0,
+    );
+    let ended = changed_before_the_last_step(|app| {
+        app.set_calendar_sources("DEMO101", vec![], vec![outline.clone()])
+            .unwrap();
+    });
+    assert_eq!(ended.await, stopped);
+
+    let ended = changed_before_the_last_step(|app| {
+        Store::open(&app.db_path())
+            .unwrap()
+            .set_calendar_sources(&course_id("101"), &[(outline.clone(), false)].into())
+            .unwrap();
+    });
+    assert_eq!(ended.await, stopped);
+
+    // Stopped by its own id, as from the screen.
+    let ended = changed_before_the_last_step(|app| {
+        app.cancel_generation("gen-1").unwrap();
+    });
+    assert_eq!(ended.await, stopped);
+
+    // A source ticked, and one unticked that gave this reading nothing (no text yet).
+    let ended = changed_before_the_last_step(|app| {
+        Store::open(&app.db_path())
+            .unwrap()
+            .set_calendar_sources(
+                &course_id("101"),
+                &[(outline.clone(), true), (schedule.clone(), false)].into(),
+            )
+            .unwrap();
+    });
+    let kept = (Ok(()), true, Some(GenerationStatus::Accepted), 1, 1);
+    assert_eq!(ended.await, kept);
+
+    // The course deleted by another process: nothing is kept, not even that it reminded.
+    let ended = changed_before_the_last_step(|app| {
+        let store = Store::open(&app.db_path()).unwrap();
+        let (id, now) = (course_id("101"), Utc::now());
+        let other = pagelamp_core::removal::RemovalReason::Other;
+        store.remove_course(&id, other, true, false, now).unwrap();
+        store.purge_course(&id, now, false).unwrap();
+    });
+    let nothing = (Err(AppErrorKind::Cancelled), false, None, 1, 0);
+    assert_eq!(ended.await, nothing);
 }
 
 /// Two sources unticked at the same moment, while a sync holds the database: both stay out.

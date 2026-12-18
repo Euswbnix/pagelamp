@@ -7,9 +7,9 @@
 //!   HTTP driver drops the request, Codex gets SIGINT and then a kill.
 //! - A run that reads a course's materials says so (`run_reads_course`), before its gate reads
 //!   the course's AI settings: a later change to them stops it (`stop_course_runs`), whichever
-//!   window or process made the change in this app. A syllabus reading stops too when the student
-//!   removes a material from the ones it reads (`stop_calendar_readings`): a retry or a repair
-//!   would send its text again.
+//!   window or process made the change in this app; so does removing the course or its source.
+//!   A syllabus reading stops too when the student removes a material from the ones it reads
+//!   (`stop_calendar_readings`). In each case a retry or a repair would send the text again.
 //! - Events: `started`, `stage waiting_for_model`, the JSON-fallback notice and the repair
 //!   stage, answer text (text answers only) and `usage`. The feature sends `finished` once it
 //!   has checked and stored the answer.
@@ -270,9 +270,10 @@ impl App {
         self.state.runs.reads_course(id, course_id, destination);
     }
 
-    /// The course's AI settings changed (after the change is stored): stop this process's runs
-    /// that read it. `cloud_only` (question (b) became "not allowed"): only those sending to a
-    /// cloud model; a run whose destination isn't known yet meets the new answer at its gate.
+    /// The course's AI settings changed, or it was removed (after that is stored): stop this
+    /// process's runs that read it. `cloud_only` (question (b) became "not allowed"): only those
+    /// sending to a cloud model; a run whose destination isn't known yet meets the new answer at
+    /// its gate.
     pub(crate) fn stop_course_runs(&self, course_id: &str, cloud_only: bool) -> usize {
         self.state.runs.cancel_course(course_id, cloud_only)
     }
