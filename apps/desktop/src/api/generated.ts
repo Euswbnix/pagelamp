@@ -2101,8 +2101,8 @@ export interface Course {
   id: string;
   /**
    * The student's answer to "May this course's materials be shared with an AI service?"
-   * (question (b)). Only `not_allowed` keeps material text from cloud models PageLamp runs
-   * itself; the student's own AI app over MCP is unaffected.
+   * (question (b)). Only `allowed` lets material text go to cloud models PageLamp runs
+   * itself; a model on this computer and the student's own AI app over MCP are unaffected.
    */
   material_sharing: "unanswered" | "allowed" | "not_sure" | "not_allowed";
   name: string;
