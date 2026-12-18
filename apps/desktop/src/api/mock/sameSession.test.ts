@@ -8,6 +8,9 @@ const UNLABELLED = "canvas:canvas.demo.test/course/240";
 const LEGACY = "canvas:canvas.demo.test/course/205";
 const SUMMER = "canvas:canvas.demo.test/course/101";
 
+/** Nothing copied there before. */
+const noEarlier = { copied_from: null, calendar_id: null };
+
 const mock = () => createMockApi({ latencyMs: 0, scenario: "uoft-fall" });
 
 describe("mock: the other courses of a session", () => {
@@ -38,31 +41,16 @@ describe("mock: the other courses of a session", () => {
   });
 
   it("says when the course's calendar can't be copied, like the facade", async () => {
-    const api = mock();
+    const api = createMockApi({ latencyMs: 0, scenario: "uoft-fall" });
     const refused = async () => (await api.sessionCourses(FITTED)).copy_refused;
     expect(await refused()).toBe(false);
-    await ownCalendar(api, FITTED);
+    // Any calendar the form can save is copied whole...
+    await api.setCourseDates(FITTED, { first_class: "2026-09-08", breaks: [] });
     expect(await refused()).toBe(false);
-    await api.setCourseDates(FITTED, {
-      first_class: "2026-09-08",
-      last_class: "2026-12-04",
-      exams_end: "2026-12-22",
-      breaks: [
-        {
-          kind: "reading_week",
-          label: "Reading week",
-          start: "2026-11-09",
-          end: "2026-11-13",
-          numbered: false,
-        },
-      ],
-    });
-    expect(await refused()).toBe(true);
-    // And for a course of no session too.
-    const plain = createMockApi({ latencyMs: 0 });
-    const folder = "folder:demo-courses/course/DEMO101";
-    await plain.setCourseDates(folder, { first_class: "2026-09-08", breaks: [] });
-    expect((await plain.sessionCourses(folder)).copy_refused).toBe(true);
+    // ...and it saves none without a first day of classes, the one kind that can't be.
+    await expect(
+      api.setCourseDates(FITTED, { last_class: "2026-12-04", breaks: [] }),
+    ).rejects.toMatchObject({ kind: "invalid", message: "Set the first day of classes." });
   });
 
   it("copies a course's own dates to the courses chosen, and skips what it can't", async () => {
@@ -71,7 +59,7 @@ describe("mock: the other courses of a session", () => {
     const report = await api.applyCourseDatesTo(FITTED, [UNLABELLED, SUMMER, "no-such-course"]);
     expect(report.applied).toEqual([UNLABELLED]);
     expect(report.replaced).toEqual([
-      { course_id: UNLABELLED, start: null, end: null, legacy: false, copied_from: null },
+      { course_id: UNLABELLED, start: null, end: null, legacy: false, ...noEarlier },
     ]);
     expect(report.skipped).toEqual([
       { course_id: SUMMER, reason: "not_same_session" },
@@ -115,7 +103,7 @@ describe("mock: the other courses of a session", () => {
     const api = mock();
     // A 0.1 course with only a last day of classes: no anchor of its own says "legacy".
     await api.restoreCourseDates([
-      { course_id: FITTED, start: null, end: "2026-12-04", legacy: true, copied_from: null },
+      { course_id: FITTED, start: null, end: "2026-12-04", legacy: true, ...noEarlier },
     ]);
     const term = (await api.courseOverview(FITTED)).timeline.term;
     expect(term).toMatchObject({ student_end: "2026-12-04", student_dates_confirmed: false });
@@ -165,12 +153,12 @@ describe("mock: the other courses of a session", () => {
   it("tells Undo of a last day kept alone from version 0.1, and puts it back unconfirmed", async () => {
     const api = mock();
     await api.restoreCourseDates([
-      { course_id: UNLABELLED, start: null, end: "2026-12-11", legacy: true, copied_from: null },
+      { course_id: UNLABELLED, start: null, end: "2026-12-11", legacy: true, ...noEarlier },
     ]);
     await api.setCourseTerm(FITTED, "2026-09-08", "2026-12-04");
     const report = await api.applyCourseDatesTo(FITTED, [UNLABELLED]);
     expect(report.replaced).toEqual([
-      { course_id: UNLABELLED, start: null, end: "2026-12-11", legacy: true, copied_from: null },
+      { course_id: UNLABELLED, start: null, end: "2026-12-11", legacy: true, ...noEarlier },
     ]);
     await api.restoreCourseDates(report.replaced);
     expect((await api.courseOverview(UNLABELLED)).timeline.term).toMatchObject({
@@ -229,23 +217,17 @@ describe("mock: the other courses of a session", () => {
     expect((await plain.courseOverview(folder)).timeline.term.own_calendar).toBe(true);
   });
 
-  it("copies a calendar's own days of classes, not the end of its exams", async () => {
-    const api = mock();
-    await ownCalendar(api, FITTED);
-    expect((await api.applyCourseDatesTo(FITTED, [UNLABELLED])).applied).toEqual([UNLABELLED]);
-    expect((await api.courseOverview(UNLABELLED)).timeline.term).toMatchObject({
-      student_start: "2026-09-08",
-      student_end: "2026-12-04",
-    });
-  });
-
-  it("refuses a copy from a calendar two dates can't carry, like the facade", async () => {
-    const api = mock();
-    const term = async () => (await api.courseOverview(LEGACY)).timeline.term;
-    const before = await term();
-    const days = { first_class: "2026-09-08", last_class: "2026-12-04", exams_end: "2026-12-22" };
+  it("copies a calendar whole, whatever its shape, like the facade", async () => {
     const reading = { kind: "reading_week", label: "Reading week" } as const;
-    const refused: CourseDatesInput[] = [
+    const days = { first_class: "2026-09-08", last_class: "2026-12-04", exams_end: "2026-12-22" };
+    const calendars: CourseDatesInput[] = [
+      { ...days, breaks: [] },
+      // A schedule from "Week 0", with a break its weeks skip.
+      {
+        ...days,
+        first_week_number: 0,
+        breaks: [{ ...reading, start: "2026-11-09", end: "2026-11-13", numbered: false }],
+      },
       // Two parts (a full-year calendar).
       {
         ...days,
@@ -257,42 +239,166 @@ describe("mock: the other courses of a session", () => {
         },
         breaks: [],
       },
-      // A break its weeks skip.
-      {
-        ...days,
-        breaks: [{ ...reading, start: "2026-11-09", end: "2026-11-13", numbered: false }],
-      },
       // No last day of classes.
       { first_class: "2026-09-08", breaks: [] },
     ];
-    for (const calendar of refused) {
+    for (const calendar of calendars) {
+      const api = mock();
+      const before = (await api.courseOverview(LEGACY)).timeline.term;
       await api.setCourseDates(FITTED, calendar);
-      await expect(api.applyCourseDatesTo(FITTED, [LEGACY])).rejects.toMatchObject({
-        kind: "invalid",
-        message: expect.stringContaining("Two dates can't carry this course's calendar"),
+      const report = await api.applyCourseDatesTo(FITTED, [LEGACY]);
+      expect(report.applied).toEqual([LEGACY]);
+      const from = (await api.courseOverview(FITTED)).timeline.term;
+      const to = (await api.courseOverview(LEGACY)).timeline.term;
+      expect(to.teaching).toEqual(from.teaching);
+      expect(to.breaks).toEqual(from.breaks);
+      expect(to.exams_end).toBe(from.exams_end);
+      expect(to.week_one_monday).toBe(from.week_one_monday);
+      expect(to).toMatchObject({ own_calendar: true, student_dates_confirmed: true });
+      await api.restoreCourseDates(report.replaced);
+      expect((await api.courseOverview(LEGACY)).timeline.term).toMatchObject({
+        own_calendar: false,
+        student_start: before.student_start,
+        student_dates_confirmed: false,
+        breaks: [],
       });
-      expect(await term()).toEqual(before);
     }
-    // A numbered break, or a holiday shorter than a week's three weekdays, changes no week.
-    const carried: CourseDatesInput[] = [
-      { ...days, breaks: [{ ...reading, start: "2026-11-09", end: "2026-11-13", numbered: true }] },
-      {
-        ...days,
-        breaks: [
-          {
-            kind: "holiday",
-            label: "Thanksgiving",
-            start: "2026-10-12",
-            end: "2026-10-13",
-            numbered: false,
-          },
-        ],
-      },
-    ];
-    for (const calendar of carried) {
-      await api.setCourseDates(FITTED, calendar);
-      expect((await api.applyCourseDatesTo(FITTED, [LEGACY])).applied).toEqual([LEGACY]);
+  });
+
+  it("offers and replaces a copied calendar, and brings it back by its id, like the facade", async () => {
+    const api = mock();
+    await ownCalendar(api, FITTED);
+    const first = await api.applyCourseDatesTo(FITTED, [UNLABELLED]);
+    expect(first.replaced[0]?.calendar_id).toBeNull();
+    // In force there, but not a calendar of its own: another copy may replace it.
+    const row = async () =>
+      (await api.sessionCourses(LEGACY)).courses.find((c) => c.course_id === UNLABELLED);
+    expect(await row()).toMatchObject({ own_dates: true, own_calendar: false });
+    const copied = (await api.courseOverview(UNLABELLED)).timeline;
+    expect(copied.term.own_calendar).toBe(true);
+    for (const save of [
+      () => ownCalendar(api, LEGACY),
+      // Plain dates take its place too.
+      () =>
+        api.setCourseDates(LEGACY, null).then(() => api.setCourseTerm(LEGACY, "2026-09-15", null)),
+    ]) {
+      await save();
+      const second = await api.applyCourseDatesTo(LEGACY, [UNLABELLED]);
+      expect(second.replaced[0]).toMatchObject({
+        copied_from: FITTED,
+        calendar_id: expect.any(Number),
+      });
+      expect((await api.courseOverview(UNLABELLED)).timeline).not.toEqual(copied);
+      await api.restoreCourseDates(second.replaced);
+      expect((await api.courseOverview(UNLABELLED)).timeline).toEqual(copied);
     }
+    // An id that is no longer kept changes nothing.
+    await api.restoreCourseDates([
+      { course_id: UNLABELLED, start: null, end: null, legacy: false, calendar_id: 999 },
+    ]);
+    expect((await api.courseOverview(UNLABELLED)).timeline).toEqual(copied);
+    // Saved there, it is the course's own; plain dates saved there end it.
+    await api.setCourseTerm(UNLABELLED, "2026-09-21", null);
+    expect((await api.courseOverview(UNLABELLED)).timeline.term).toMatchObject({
+      own_calendar: false,
+      student_start: "2026-09-21",
+    });
+    await ownCalendar(api, UNLABELLED);
+    expect((await row())?.own_calendar).toBe(true);
+  });
+
+  it("offers no course with a calendar in force for reading, saved or copied, like the facade", async () => {
+    const api = createMockApi({ latencyMs: 0, scenario: "proposals" });
+    const offered = async () => (await api.syllabusReadingOffers()).map((o) => o.course_id);
+    const [course] = await offered();
+    if (!course) throw new Error("the scenario offers a course");
+    await ownCalendar(api, course);
+    expect(await offered()).not.toContain(course);
+    await api.setCourseDates(course, null);
+    expect(await offered()).toContain(course);
+  });
+
+  it("makes a copied calendar the course's own once saved or accepted there, and ends it when cleared", async () => {
+    const api = createMockApi({ latencyMs: 0, scenario: "proposals" });
+    await ownCalendar(api, UNLABELLED);
+    const row = async () => {
+      const listed = (await api.sessionCourses(UNLABELLED)).courses;
+      const inForce = (await api.courseOverview(FITTED)).timeline.term.own_calendar;
+      return [inForce, listed.find((c) => c.course_id === FITTED)?.own_calendar];
+    };
+    const copy = async () => {
+      expect((await api.applyCourseDatesTo(UNLABELLED, [FITTED])).applied).toEqual([FITTED]);
+      expect(await row()).toEqual([true, false]);
+    };
+    await copy();
+    await api.setCourseDates(FITTED, null);
+    expect(await row()).toEqual([false, false]);
+    await copy();
+    await ownCalendar(api, FITTED);
+    expect(await row()).toEqual([true, true]);
+    await api.setCourseDates(FITTED, null);
+    await copy();
+    const pending = (await api.courseCalendar(FITTED)).proposals[0];
+    if (!pending) throw new Error("the scenario has a proposal for DEM332");
+    await api.acceptCalendarProposal(pending.id, calendarToInput(pending.calendar));
+    expect(await row()).toEqual([true, true]);
+  });
+
+  it("refuses to copy a calendar without a first day of classes, like the facade", async () => {
+    const api = createMockApi({ latencyMs: 0, scenario: "proposals" });
+    const pending = (await api.courseCalendar(UNLABELLED)).proposals[0];
+    if (!pending) throw new Error("the scenario has a proposal for DEM240");
+    // The mock accepts what it is given: the way to such a calendar here.
+    await api.acceptCalendarProposal(pending.id, { exams_end: "2026-12-22", breaks: [] });
+    expect((await api.sessionCourses(UNLABELLED)).copy_refused).toBe(true);
+    await expect(api.applyCourseDatesTo(UNLABELLED, [FITTED])).rejects.toMatchObject({
+      kind: "invalid",
+      message: expect.stringContaining("no first day of classes"),
+    });
+  });
+
+  it("counts the weeks from the first week's number, like the facade", async () => {
+    const week = async (first_week_number?: number) => {
+      const api = createMockApi({
+        latencyMs: 0,
+        scenario: "uoft-fall",
+        now: () => new Date(2026, 9, 7, 12),
+      });
+      await api.setCourseDates(FITTED, {
+        first_class: "2026-09-08",
+        first_week_number,
+        last_class: "2026-12-04",
+        breaks: [],
+      });
+      return (await api.courseOverview(FITTED)).timeline.current_week;
+    };
+    expect(await week()).toBe(5);
+    expect(await week(0)).toBe(4);
+  });
+
+  it("gives a name of a break along only from the student's own calendar, like the facade", async () => {
+    const api = createMockApi({ latencyMs: 0, scenario: "proposals" });
+    const names = async () =>
+      (await api.courseOverview(UNLABELLED)).timeline.term.breaks.map((b) => b.label);
+    // DEM205's calendar was read from its materials.
+    expect((await api.courseOverview(LEGACY)).timeline.term.breaks[0]?.label).toBe("Reading Week");
+    await api.applyCourseDatesTo(LEGACY, [UNLABELLED]);
+    expect(await names()).toEqual([""]);
+    await api.setCourseDates(LEGACY, {
+      first_class: "2026-09-08",
+      last_class: "2026-12-04",
+      breaks: [
+        {
+          kind: "holiday",
+          label: "Demo Day",
+          start: "2026-10-12",
+          end: "2026-10-12",
+          numbered: false,
+        },
+      ],
+    });
+    await api.applyCourseDatesTo(LEGACY, [UNLABELLED]);
+    expect(await names()).toEqual(["Demo Day"]);
   });
 
   it("leaves alone in an Undo a course with a calendar of its own since, like the facade", async () => {
@@ -324,23 +430,14 @@ describe("mock: the other courses of a session", () => {
     expect(report.replaced[0]?.copied_from ?? null).toBeNull();
   });
 
-  it("counts an accepted calendar as the course's own, and copies from its days of classes", async () => {
+  it("counts an accepted calendar as the course's own, and copies from it", async () => {
     const api = createMockApi({ latencyMs: 0, scenario: "proposals" });
     // DEM205 starts with an accepted calendar (gone stale): its own, like the facade says.
     expect((await api.courseCalendar(LEGACY)).status).toBe("accepted_stale");
     expect((await api.courseOverview(LEGACY)).timeline.term.own_calendar).toBe(true);
     const pending = (await api.courseCalendar(FITTED)).proposals[0];
     if (!pending) throw new Error("the scenario has a proposal for DEM332");
-    // Its calendar has a reading week its weeks skip: a copy from it is refused.
-    const stale = (await api.courseOverview(LEGACY)).timeline.term;
-    expect(stale.breaks.some((b) => !b.numbered)).toBe(true);
-    await expect(api.applyCourseDatesTo(LEGACY, [UNLABELLED])).rejects.toMatchObject({
-      kind: "invalid",
-    });
-    expect((await api.courseOverview(UNLABELLED)).timeline.term.student_start ?? null).toBeNull();
-    // Accepted without such a break: a copy from it takes its first and last day of classes.
-    const edits = { ...calendarToInput(pending.calendar), breaks: [] };
-    await api.acceptCalendarProposal(pending.id, edits);
+    await api.acceptCalendarProposal(pending.id, calendarToInput(pending.calendar));
     const listed = (await api.sessionCourses(UNLABELLED)).courses;
     expect(listed.find((c) => c.course_id === FITTED)?.own_calendar).toBe(true);
     expect(listed.find((c) => c.course_id === LEGACY)?.own_calendar).toBe(true);
@@ -352,10 +449,10 @@ describe("mock: the other courses of a session", () => {
     const segments = pending.calendar.segments;
     expect(segments[0]?.first_class).not.toBe("2026-09-15");
     expect((await api.applyCourseDatesTo(FITTED, [UNLABELLED])).applied).toEqual([UNLABELLED]);
-    expect((await api.courseOverview(UNLABELLED)).timeline.term).toMatchObject({
-      student_start: segments[0]?.first_class,
-      student_end: segments.at(-1)?.last_class ?? null,
-    });
+    const there = (await api.courseOverview(UNLABELLED)).timeline.term;
+    expect(there.teaching).toEqual(segments);
+    expect(there.breaks).toHaveLength(pending.calendar.breaks.length);
+    expect(there.exams_end).toBe(pending.calendar.exam_period?.end);
   });
 
   it("keeps a course's own calendar when its term dates are saved, like the facade", async () => {
@@ -380,6 +477,12 @@ describe("mock: the other courses of a session", () => {
     if (!course) throw new Error("the phases scenario has PHS180Y");
     expect(course.timeline.calendar).toBe("accepted");
     expect((await api.courseOverview(course.course.id)).timeline.term.own_calendar).toBe(true);
+    // Cleared with the dates form, it is gone.
+    await api.setCourseDates(course.course.id, null);
+    expect((await api.courseOverview(course.course.id)).timeline).toMatchObject({
+      calendar: "none",
+      term: { own_calendar: false, teaching: [] },
+    });
   });
 
   it("puts every course back exactly, unconfirmed dates from version 0.1 included", async () => {
@@ -388,13 +491,13 @@ describe("mock: the other courses of a session", () => {
     await api.setCourseTerm(FITTED, "2026-09-08", "2026-12-04");
     const report = await api.applyCourseDatesTo(FITTED, [UNLABELLED, LEGACY]);
     expect(report.replaced).toEqual([
-      { course_id: UNLABELLED, start: null, end: null, legacy: false, copied_from: null },
+      { course_id: UNLABELLED, start: null, end: null, legacy: false, ...noEarlier },
       {
         course_id: LEGACY,
         start: before.student_start,
         end: null,
         legacy: true,
-        copied_from: null,
+        ...noEarlier,
       },
     ]);
     await api.restoreCourseDates(report.replaced);

@@ -14,6 +14,7 @@ export function calendarToInput(calendar: CourseCalendar): CourseDatesInput {
   const [first, second] = calendar.segments;
   return {
     first_class: first?.first_class ?? null,
+    first_week_number: first?.first_week_number ?? null,
     last_class: first?.last_class ?? null,
     exams_end: calendar.exam_period?.end ?? null,
     breaks: calendar.breaks.map((b) => ({
