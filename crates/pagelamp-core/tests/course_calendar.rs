@@ -1257,6 +1257,46 @@ fn folder_course_dates_use_the_machine_time_zone() {
     assert_eq!(resolve_term(&input).last_activity, Some(date("2026-09-29")));
 }
 
+/// An event's day is the student's: an all-day event is stored as the end of its day on their
+/// clock, which is already the next day where a course further east is.
+#[test]
+fn an_events_day_is_the_students() {
+    let mut case = Case::new(dem332(), CourseTermData::default());
+    case.data.lms.time_zone = Some(TORONTO.into());
+    // The end of 2026-10-12 in Vancouver.
+    case.events = vec![event(
+        "holiday",
+        EventKind::ClassEvent,
+        "No classes",
+        "2026-10-13T06:59:59Z",
+    )];
+    let student = |today: &str, zone: Option<&str>| {
+        let input = TermInput {
+            fallback_tz: zone.and_then(pagelamp_core::dates::time_zone),
+            ..case.input(today)
+        };
+        let resolved = resolve_term(&input);
+        let timeline = infer_timeline(&input, &resolved);
+        let lifecycle = course_lifecycle(&LifecycleInput {
+            course: &case.course,
+            data: &case.data,
+            resolved: &resolved,
+            timeline: &timeline,
+            events: &case.events,
+            today: date(today),
+        });
+        (lifecycle.next_event, lifecycle.last_activity)
+    };
+    let vancouver = Some("America/Vancouver");
+    let holiday = Some(date("2026-10-12"));
+    assert_eq!(student("2026-10-10", vancouver), (holiday, None));
+    // On the day after, it is over: the last thing that happened, not the next.
+    assert_eq!(student("2026-10-13", vancouver), (None, holiday));
+    // Without the student's zone, the course's.
+    let next_day = Some(date("2026-10-13"));
+    assert_eq!(student("2026-10-10", None), (next_day, None));
+}
+
 /// A term that "starts" on a Saturday teaches from the next Monday.
 #[test]
 fn weekend_start_counts_from_the_next_monday() {
