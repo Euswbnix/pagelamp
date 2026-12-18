@@ -11,7 +11,7 @@
 //!   `'static`.
 
 use chrono::{NaiveDate, Utc};
-use pagelamp_canvas::{CanvasConfig, SyncOptions};
+use pagelamp_canvas::{CanvasConfig, SyncOptions, Trash};
 use pagelamp_core::auto_sync::SyncScope;
 use pagelamp_core::ingest::Extractor;
 use pagelamp_core::model::{SourceKind, SourceRecord};
@@ -462,10 +462,12 @@ impl App {
             base_url,
             token: self.stored_secret(source, "Canvas access token")?,
         };
+        let trash = self.state.trash.get();
         let options = SyncOptions {
             download_files: req.download_files,
             max_file_bytes: u64::from(req.max_file_mb) * 1024 * 1024,
             files_dir: paths::files_dir_in(self.data_dir()),
+            trash: Some(Trash::new(move |file| trash.trash(file))),
             only_courses: req.only_courses.clone(),
             extractor: extractor.clone(),
             automatic: req.automatic.is_some(),

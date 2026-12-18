@@ -537,6 +537,32 @@ fn mcp_sessions_are_logged_without_arguments_or_output() {
     }
 }
 
+/// An AI app may only ask what the server is and close the pipe again: nothing failed.
+#[test]
+fn mcp_probe_without_a_session_is_no_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let mut mcp = McpSession::start(&home, &["mcp"]);
+    let answer = mcp.request(
+        "server/discover",
+        json!({"_meta": {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": {"name": "demo-client", "version": "9.9"},
+            "io.modelcontextprotocol/clientCapabilities": {},
+        }}),
+    );
+    assert!(answer.get("result").is_some(), "{answer}");
+    let (status, stderr) = mcp.finish();
+    assert!(status.success(), "{stderr}");
+    assert_eq!(stderr, "");
+    let log = log_text(&home, "mcp-");
+    assert!(
+        log.contains("MCP server stopped (client disconnected before a session)"),
+        "{log}"
+    );
+    assert!(!log.contains("failed"), "{log}");
+}
+
 #[cfg(unix)]
 #[test]
 fn mcp_logs_being_terminated() {
