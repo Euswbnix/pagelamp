@@ -1226,6 +1226,79 @@ fn courses_whose_dates_disagree_name_each_other() {
     assert!(!three.contains("same session, puts week 1"), "{three}");
 }
 
+/// "The next 7 days" end with that day on the student's clock: an all-day event and work due at
+/// 23:59 on its last day are in it, in every list. 0 days are the rest of today, and days back
+/// start with that day's morning.
+#[test]
+fn deadline_windows_go_by_the_students_days() {
+    use pagelamp_core::dates::{local_to_utc, time_zone};
+
+    for zone in [
+        "America/Toronto",
+        "Pacific/Kiritimati",
+        "Pacific/Pago_Pago",
+        "UTC",
+    ] {
+        let tz = time_zone(zone).unwrap();
+        let moment = |text: &str| local_to_utc(text.parse().unwrap(), &tz).unwrap();
+        // A Saturday morning, ten days before the clocks change in Toronto.
+        let at = AsOf {
+            now: moment("2026-10-24T10:00:00"),
+            today: date("2026-10-24"),
+            tz: Some(tz),
+        };
+        let store = demo_store();
+        let rows: Vec<Event> = [
+            ("22 morning", "2026-10-22T00:00:00"),
+            ("23 morning", "2026-10-23T08:00:00"),
+            ("24 morning", "2026-10-24T09:00:00"),
+            ("24 evening", "2026-10-24T23:59:00"),
+            ("25 all day", "2026-10-25T23:59:59"),
+            ("26 midnight", "2026-10-26T00:00:00"),
+            ("14 all day", "2026-11-14T23:59:59"),
+            ("15 midnight", "2026-11-15T00:00:00"),
+        ]
+        .iter()
+        .map(|(title, due)| {
+            let mut row = event(title, Some("101"), title, "2026-10-24T00:00:00Z");
+            row.due_at = Some(moment(due));
+            row
+        })
+        .collect();
+        store.replace_events(SOURCE, &rows).unwrap();
+        let listed = |ahead: u32, back: u32| {
+            let course = Some("DEMO101");
+            deadline_titles(&views::deadlines(&store, course, ahead, back, false, at).unwrap())
+                .iter()
+                .map(|title| title.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(listed(0, 0), ["24 evening"], "{zone}");
+        assert_eq!(listed(1, 0), ["24 evening", "25 all day"], "{zone}");
+        assert_eq!(
+            listed(0, 1),
+            ["23 morning", "24 morning", "24 evening"],
+            "{zone}"
+        );
+        let coming = ["24 evening", "25 all day", "26 midnight", "14 all day"];
+        assert_eq!(listed(views::UPCOMING_DAYS, 0), coming, "{zone}");
+        // The other two lists of what is coming have the same end.
+        let overview = views::course_overview(&store, "DEMO101", false, at).unwrap();
+        assert_eq!(
+            deadline_titles(&overview.upcoming_deadlines),
+            coming,
+            "{zone}"
+        );
+        let courses = views::list_courses(&store, false, at).unwrap();
+        let demo = courses
+            .iter()
+            .find(|c| c.course.name == "Intro to Demo Studies");
+        assert_eq!(demo.unwrap().counts.upcoming_deadlines, 4, "{zone}");
+        // No end at all.
+        assert_eq!(listed(u32::MAX, u32::MAX).len(), 8, "{zone}");
+    }
+}
+
 /// The student's clock: the same moment with the offset of their zone at that moment, on both
 /// sides of a change to or from summer time, and the day their calendar shows.
 #[test]
