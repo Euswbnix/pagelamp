@@ -253,7 +253,7 @@ describe("Downloading Canvas files", () => {
     const { user, api } = await openCourse(DEMO205);
     const real = api.downloadCourseFiles.bind(api);
     const kept =
-      'DEMO205: slides.pdf has a new version. Your earlier copy may have your changes, so it is kept beside it as "501-slides (my copy).pdf"';
+      'DEMO205: slides.pdf was downloaded again. Your earlier copy may have your changes, so it is kept beside it as "501-slides (my copy).pdf"';
     vi.spyOn(api, "downloadCourseFiles").mockImplementation(async (courseId, onEvent) => {
       const result = await real(courseId, onEvent);
       onEvent({ type: "warning", source_id: result.source_id, message: kept });

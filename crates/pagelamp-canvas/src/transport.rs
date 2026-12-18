@@ -37,7 +37,7 @@ use tokio::sync::Semaphore;
 use url::Url;
 
 use crate::Trash;
-use crate::copies::{self, Saved};
+use crate::copies::{self, Known, Saved};
 use crate::endpoint::{Next, next_link, same_origin};
 
 /// Why a request failed. Mapped to `SourceError` (or a per-course warning) by the sync.
@@ -102,14 +102,14 @@ pub(crate) trait CanvasTransport: Send + Sync {
     fn get_json(&self, url: Url) -> impl Future<Output = Result<JsonPage, CanvasError>> + Send;
 
     /// GET a file into `dest` (following redirects safely), at most `max_bytes`. A file that
-    /// is already there goes to `trash` if it is what was downloaded last time (`known`, its
-    /// SHA-256), and stays beside the new one otherwise (`copies::place`).
+    /// is already there goes to `trash` if it is what was downloaded last time (`known`), and
+    /// stays otherwise, as a rule beside the new one (`copies::place`).
     fn download(
         &self,
         url: Url,
         dest: PathBuf,
         max_bytes: u64,
-        known: Option<String>,
+        known: Option<Known>,
         trash: Option<Trash>,
     ) -> impl Future<Output = Result<Saved, CanvasError>> + Send;
 
@@ -314,7 +314,7 @@ impl CanvasTransport for TokenTransport {
         url: Url,
         dest: PathBuf,
         max_bytes: u64,
-        known: Option<String>,
+        known: Option<Known>,
         trash: Option<Trash>,
     ) -> Result<Saved, CanvasError> {
         if !same_origin(&url, &self.base) || !is_file_link(&url) {
@@ -456,7 +456,7 @@ async fn save_body(
     mut response: reqwest::Response,
     dest: PathBuf,
     max_bytes: u64,
-    known: Option<String>,
+    known: Option<Known>,
     trash: Option<Trash>,
 ) -> Result<Saved, CanvasError> {
     if response.content_length().is_some_and(|len| len > max_bytes) {
@@ -482,8 +482,7 @@ async fn save_body(
     drop(file);
     tokio::task::spawn_blocking(move || {
         let sha256 = pagelamp_core::ingest::sha256_file(&partial.0)?;
-        let known = known.as_deref();
-        let placed = copies::place(&partial.0, &dest, &sha256, known, trash.as_ref())?;
+        let placed = copies::place(&partial.0, &dest, &sha256, known.as_ref(), trash.as_ref())?;
         Ok(Saved { sha256, placed })
     })
     .await

@@ -82,7 +82,7 @@
 //! - Only an expired/revoked token, persistent throttling, a network failure on an API call
 //!   or a local database error aborts the sync; a failed file download is a warning.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -102,7 +102,7 @@ use pagelamp_core::source::{CourseSyncSummary, ProgressFn, SourceError, SyncProg
 use pagelamp_core::store::Store;
 
 use crate::api::{Api, Listing};
-use crate::copies::{self, Placed, Saved};
+use crate::copies::{self, Known, Placed, Saved};
 use crate::cover::{self, Cover, Rank};
 use crate::endpoint::Endpoint;
 use crate::json::{self, CanvasId};
@@ -275,6 +275,19 @@ struct ReindexJob {
     mime: Option<String>,
 }
 
+impl ReindexJob {
+    /// Read the material's copy. `None` if it has none on this computer.
+    fn of(material: &Material) -> Option<ReindexJob> {
+        let path = PathBuf::from(material.local_path.as_deref()?);
+        path.is_file().then(|| ReindexJob {
+            material_id: material.id.clone(),
+            title: material.title.clone(),
+            path,
+            mime: material.mime.clone(),
+        })
+    }
+}
+
 impl<T: CanvasTransport> Syncer<'_, T> {
     fn ids(&self) -> Ids<'_> {
         Ids {
@@ -312,7 +325,7 @@ impl<T: CanvasTransport> Syncer<'_, T> {
         self.warn(
             report,
             format!(
-                "{title} has a new version. Your earlier copy may have your changes, so it is \
+                "{title} was downloaded again. Your earlier copy may have your changes, so it is \
                  kept {place}"
             ),
         );
@@ -2075,6 +2088,9 @@ impl<T: CanvasTransport> Syncer<'_, T> {
         let mut downloads: Vec<DownloadJob> = Vec::new();
         let mut reindex: Vec<ReindexJob> = Vec::new();
         let mut not_downloaded: Vec<String> = Vec::new();
+        // Said after the downloads: it is the same at every one, and a changed copy that got
+        // another name is news (the app shows only the first few notes of a download).
+        let mut too_large: Vec<String> = Vec::new();
         // Why a not-downloaded file can't be downloaded on request; other files are cleared.
         let mut blocked: HashMap<String, DownloadBlock> = HashMap::new();
         for (id, material) in materials.iter_mut() {
@@ -2091,22 +2107,11 @@ impl<T: CanvasTransport> Syncer<'_, T> {
                         .is_some_and(|p| Path::new(p).is_file())
             });
             let unread = copy.filter(|m| m.text_status == TextStatus::Pending);
-            let mut read_again = |copy: &Material| {
-                if let Some(path) = &copy.local_path {
-                    reindex.push(ReindexJob {
-                        material_id: id.clone(),
-                        title: copy.title.clone(),
-                        path: PathBuf::from(path),
-                        mime: copy.mime.clone(),
-                    });
-                }
-            };
             let same_version = copy.is_some_and(|m| m.published_at == material.published_at);
             if same_version {
                 material.local_path = copy.and_then(|m| m.local_path.clone());
-                if let Some(old) = unread.or(copy.filter(|m| ingest::needs_retry(m))) {
-                    read_again(old);
-                }
+                let read_again = unread.or(copy.filter(|m| ingest::needs_retry(m)));
+                reindex.extend(read_again.and_then(ReindexJob::of));
                 continue;
             }
             let downloadable = self.options.download_files
@@ -2147,13 +2152,10 @@ impl<T: CanvasTransport> Syncer<'_, T> {
                     if self.options.download_files
                         && file.size.is_some_and(|s| s > self.options.max_file_bytes)
                     {
-                        self.warn(
-                            report,
-                            format!(
-                                "{label}: {} skipped (larger than the download limit)",
-                                material.title
-                            ),
-                        );
+                        too_large.push(format!(
+                            "{label}: {} skipped (larger than the download limit)",
+                            material.title
+                        ));
                     }
                     match copy {
                         // Keep the earlier text (and its version date, so a later download
@@ -2161,9 +2163,7 @@ impl<T: CanvasTransport> Syncer<'_, T> {
                         Some(copy) => {
                             material.local_path = copy.local_path.clone();
                             material.published_at = copy.published_at;
-                            if let Some(unread) = unread {
-                                read_again(unread);
-                            }
+                            reindex.extend(unread.and_then(ReindexJob::of));
                         }
                         None => {
                             not_downloaded.push(id.clone());
@@ -2218,6 +2218,19 @@ impl<T: CanvasTransport> Syncer<'_, T> {
         let needs_attention = cover.needs_attention();
         let mut record = cover.finish();
         keep.extend(record.followed.keep().map(str::to_string));
+        // An unread copy of a file Canvas didn't describe in this sync is read now as well: a
+        // file known only from a link is asked about once a week, or Canvas has it no more.
+        if full {
+            let kept: BTreeSet<&String> = keep.iter().collect();
+            let unread = kept.into_iter().filter_map(|id| {
+                existing.get(id).filter(|m| {
+                    m.kind == MaterialKind::File
+                        && m.text_status == TextStatus::Pending
+                        && !file_objects.contains_key(id)
+                })
+            });
+            reindex.extend(unread.filter_map(ReindexJob::of));
+        }
         let result_modules = modules.as_ref().map_or(0, Vec::len);
         let result_materials = materials.len();
         let result_pages = materials
@@ -2364,7 +2377,21 @@ impl<T: CanvasTransport> Syncer<'_, T> {
                 Some(total),
             );
             let title = job.material.title.clone();
-            let known = known.remove(&job.material.id).map(|old| old.sha256);
+            let known = match known.remove(&job.material.id) {
+                Some(Download { sha256, .. }) => {
+                    let (material, hash) = (job.material.clone(), sha256.clone());
+                    let is_read = with_store(self.db, move |store| {
+                        // The same path as a string: any other makes `upsert_material` forget
+                        // the text.
+                        Ok(store.get_material(&material.id)?.is_some_and(|row| {
+                            row.local_path == material.local_path && is_read_from(&row, &hash)
+                        }))
+                    })
+                    .await?;
+                    Some(Known { sha256, is_read })
+                }
+                None => None,
+            };
             match api
                 .transport
                 .download(
@@ -2391,17 +2418,16 @@ impl<T: CanvasTransport> Syncer<'_, T> {
                     // Point the row at the new copy, with its version date, and record what was
                     // downloaded. A text that was read from other bytes goes: from here on the
                     // row is unread until the new text is there.
-                    let has_this_text = {
+                    let has_text = {
                         let (course_id, material) = (course_id.clone(), material.clone());
                         let download = download.clone();
                         with_store(self.db, move |store| {
                             store.in_transaction(|store| {
                                 store.upsert_material(&material)?;
                                 downloads::record(store, &course_id, &material.id, &download)?;
-                                let row = store.get_material(&material.id)?.filter(|row| {
-                                    row.text_status != TextStatus::Pending
-                                        && row.content_hash.as_ref() == Some(&download.sha256)
-                                });
+                                let row = store
+                                    .get_material(&material.id)?
+                                    .filter(|row| is_read_from(row, &download.sha256));
                                 if row.is_none() {
                                     let unread = TextStatus::Pending;
                                     store.set_text_state(&material.id, unread, None, None)?;
@@ -2412,6 +2438,7 @@ impl<T: CanvasTransport> Syncer<'_, T> {
                         .await?
                     };
                     // What of the copies it takes the place of, under other names?
+                    let known = known.map(|known| known.sha256);
                     let earlier = job.copy.filter(|old| *old != dest).map(|old| (old, known));
                     let kept = self
                         .retire_earlier(&course_id, &material.id, &download, earlier)
@@ -2419,10 +2446,10 @@ impl<T: CanvasTransport> Syncer<'_, T> {
                     for old in kept {
                         self.warn_kept(report, &format!("{label}: {title}"), &old, &dest);
                     }
-                    // The text of this very file is known, and the one on disk has the
-                    // student's changes: those aren't the course's material.
-                    if placed == Placed::Changed && has_this_text {
-                        files_indexed += 1;
+                    // The file on disk has the student's changes, which aren't the course's
+                    // material; its text from before them is known.
+                    if placed == Placed::Changed {
+                        files_indexed += usize::from(has_text);
                         continue;
                     }
                     let extractor = self.options.extractor.clone();
@@ -2462,6 +2489,10 @@ impl<T: CanvasTransport> Syncer<'_, T> {
                     );
                 }
             }
+        }
+
+        for message in too_large {
+            self.warn(report, message);
         }
 
         // ---- read copies again whose text wasn't read last time ----------------------------------
@@ -2509,6 +2540,11 @@ impl<T: CanvasTransport> Syncer<'_, T> {
             files_hidden,
         })
     }
+}
+
+/// Whether this file's text, or that it has none, was read from the bytes with this SHA-256.
+fn is_read_from(row: &Material, sha256: &str) -> bool {
+    row.text_status != TextStatus::Pending && row.content_hash.as_deref() == Some(sha256)
 }
 
 /// Read a copy's text. One that can't be read now stays unread, and the next sync tries again.

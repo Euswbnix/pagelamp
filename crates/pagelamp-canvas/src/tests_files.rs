@@ -28,6 +28,9 @@ async fn serve_as(f: &Fixture, code: &str, files: &[Served<'_>]) {
             let mut file = f.file(*id, name, 20);
             file["updated_at"] = json!(updated_at);
             file["folder_id"] = json!(if *id < 700 { 900 } else { 901 });
+            if name.ends_with(".png") {
+                file["content-type"] = json!("image/png");
+            }
             file
         })
         .collect();
@@ -46,20 +49,25 @@ async fn serve_as(f: &Fixture, code: &str, files: &[Served<'_>]) {
     f.get("/announcements", json!([])).await;
     f.get("/planner/items", json!([])).await;
     for (id, _, _, text) in files {
-        Mock::given(method("GET"))
-            .and(path(format!("/files/{id}/download")))
-            .respond_with(ResponseTemplate::new(302).insert_header(
-                "Location",
-                format!("{}/blob/{id}", f.storage.uri()).as_str(),
-            ))
-            .mount(&f.canvas)
-            .await;
-        Mock::given(method("GET"))
-            .and(path(format!("/blob/{id}")))
-            .respond_with(ResponseTemplate::new(200).set_body_string(*text))
-            .mount(&f.storage)
-            .await;
+        content(f, *id, text).await;
     }
+}
+
+/// What a download of file `id` gives.
+async fn content(f: &Fixture, id: u64, text: &str) {
+    Mock::given(method("GET"))
+        .and(path(format!("/files/{id}/download")))
+        .respond_with(ResponseTemplate::new(302).insert_header(
+            "Location",
+            format!("{}/blob/{id}", f.storage.uri()).as_str(),
+        ))
+        .mount(&f.canvas)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/blob/{id}")))
+        .respond_with(ResponseTemplate::new(200).set_body_string(text))
+        .mount(&f.storage)
+        .await;
 }
 
 async fn serve(f: &Fixture, files: &[Served<'_>]) {
@@ -133,6 +141,11 @@ fn names(took: &Mutex<Vec<PathBuf>>) -> Vec<String> {
     took.iter()
         .map(|file| file.file_name().unwrap().to_string_lossy().to_string())
         .collect()
+}
+
+/// How many materials have this word in their text.
+fn found(f: &Fixture, word: &str) -> usize {
+    f.store().search(word, None, 5).unwrap().len()
 }
 
 /// How many of the sync's warnings name this.
@@ -317,6 +330,128 @@ async fn a_new_date_without_new_content_leaves_a_changed_copy_where_it_is() {
     // The new date is recorded: it isn't downloaded a third time.
     let report = f.sync(&f.options(true)).await.unwrap();
     assert_eq!(report.files_downloaded, 0);
+}
+
+/// A file without text in it (a scan, a picture, one that can't be read) is known to have none:
+/// what the student adds to it stays in place as well.
+#[tokio::test]
+async fn a_changed_copy_of_a_file_without_text_stays_where_it_is_too() {
+    let f = Fixture::new().await;
+    let at = |date| {
+        [
+            (501, "scan.txt", date, "  "),
+            (502, "photo.png", date, "a picture"),
+            (503, "broken.pdf", date, "not a PDF"),
+        ]
+    };
+    serve(&f, &at(V1)).await;
+    f.sync(&f.options(true)).await.unwrap();
+    let states = || [501, 502, 503].map(|id| (row(&f, id).text_status, row(&f, id).content_hash));
+    let read = states();
+    assert_eq!(
+        read.clone().map(|(status, _)| status),
+        [TextStatus::Ok, TextStatus::Unsupported, TextStatus::Error]
+    );
+    let changed = texts(&[
+        ("501-scan.txt", "handwritten 1"),
+        ("502-photo.png", "handwritten 2"),
+        ("503-broken.pdf", "handwritten 3"),
+    ]);
+    for (name, text) in &changed {
+        std::fs::write(folder(&f).join(name), text).unwrap();
+    }
+    for date in [V2, V3] {
+        serve(&f, &at(date)).await;
+        let report = f.sync(&f.options(true)).await.unwrap();
+        assert_eq!(report.files_downloaded, 3);
+        assert_eq!(report.warnings, Vec::<String>::new());
+        assert_eq!(on_disk(&f), changed);
+        assert_eq!(states(), read);
+        assert_eq!(found(&f, "handwritten"), 0);
+    }
+}
+
+/// The instructor hides a file and shows it again: PageLamp forgot its text in between, so it
+/// needs a copy without the student's notes to read.
+#[tokio::test]
+async fn a_file_that_comes_back_to_canvas_is_read_without_the_students_notes() {
+    let f = Fixture::new().await;
+    serve(&f, &[SLIDES, NOTES]).await;
+    f.sync(&f.options(true)).await.unwrap();
+    std::fs::write(folder(&f).join("501-slides.txt"), "slides + handwritten").unwrap();
+    serve(&f, &[]).await;
+    plain_syncs(&f).await;
+    assert!(!has_material(&f, "/file/501") && !has_material(&f, "/file/502"));
+
+    serve(&f, &[SLIDES, NOTES]).await;
+    plain_syncs(&f).await;
+    let report = f.sync(&f.options(true)).await.unwrap();
+    assert_eq!(
+        on_disk(&f),
+        texts(&[
+            ("501-slides.txt", "chlorophyll slides"),
+            ("501-slides (my copy).txt", "slides + handwritten"),
+            ("502-notes.txt", "stomata notes"),
+        ])
+    );
+    assert_eq!(found(&f, "handwritten"), 0);
+    assert_eq!((found(&f, "chlorophyll"), found(&f, "stomata")), (1, 1));
+    // The student is told, and not that the file changed: it didn't.
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    assert_eq!(
+        named(&report, "beside it as \"501-slides (my copy).txt\""),
+        1
+    );
+    assert_eq!(named(&report, "slides.txt was downloaded again."), 1);
+    assert_eq!(named(&report, "new version"), 0);
+}
+
+/// Canvas names the file "Week 3" and later "slides" again: the copy under the first name is
+/// the student's since the first change, whatever the file's content does meanwhile.
+#[tokio::test]
+async fn a_changed_copy_is_not_the_files_again_when_its_old_name_comes_back() {
+    for text in ["chlorophyll slides", "chlorophyll revised"] {
+        let f = Fixture::new().await;
+        let (bin, took) = trash();
+        let options = SyncOptions {
+            trash: Some(bin),
+            ..f.options(true)
+        };
+        serve(&f, &[SLIDES]).await;
+        f.sync(&options).await.unwrap();
+        std::fs::write(
+            folder(&f).join("501-slides.txt"),
+            "old slides + handwritten",
+        )
+        .unwrap();
+        serve(&f, &[(501, "Week 3.txt", V2, text)]).await;
+        f.sync(&options).await.unwrap();
+        assert_eq!(
+            on_disk(&f),
+            texts(&[
+                ("501-slides.txt", "old slides + handwritten"),
+                ("501-Week 3.txt", text),
+            ])
+        );
+
+        serve(&f, &[(501, "slides.txt", V3, text)]).await;
+        let report = f.sync(&options).await.unwrap();
+        assert_eq!(
+            on_disk(&f),
+            texts(&[
+                ("501-slides (my copy).txt", "old slides + handwritten"),
+                ("501-slides.txt", text),
+            ])
+        );
+        assert_eq!(names(&took), ["501-Week 3.txt"]);
+        assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+        assert_eq!(named(&report, "as \"501-slides (my copy).txt\""), 1);
+        let now = row(&f, 501);
+        assert!(now.local_path.unwrap().ends_with("501-slides.txt"));
+        assert_eq!(now.text_status, TextStatus::Ok);
+        assert_eq!(found(&f, "handwritten"), 0);
+        assert_eq!(found(&f, "chlorophyll"), 1);
+    }
 }
 
 #[tokio::test]
@@ -537,6 +672,27 @@ async fn names_are_compared_as_the_disk_does() {
     );
 }
 
+/// On a disk that ignores letter case the new name is the student's copy. Its text was recorded
+/// for the old spelling, which is another path to the database.
+#[tokio::test]
+async fn a_new_spelling_of_a_name_does_not_bring_in_the_students_notes() {
+    let f = Fixture::new().await;
+    serve(&f, &[SLIDES]).await;
+    f.sync(&f.options(true)).await.unwrap();
+    std::fs::write(folder(&f).join("501-slides.txt"), "slides + handwritten").unwrap();
+    serve(&f, &[(501, "Slides.txt", V2, "chlorophyll slides")]).await;
+    let report = f.sync(&f.options(true)).await.unwrap();
+    let copy = row(&f, 501).local_path.unwrap();
+    assert_eq!(std::fs::read_to_string(copy).unwrap(), "chlorophyll slides");
+    let now = on_disk(&f);
+    assert!(
+        now.len() == 2 && now.values().any(|text| text == "slides + handwritten"),
+        "{now:?}"
+    );
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    assert_eq!((found(&f, "handwritten"), found(&f, "chlorophyll")), (0, 1));
+}
+
 #[tokio::test]
 async fn files_an_older_or_new_database_does_not_know_stay() {
     let f = Fixture::new().await;
@@ -584,11 +740,21 @@ async fn files_stay_when_the_data_folder_moves() {
     f.files = moved;
     plain_syncs(&f).await;
     assert_eq!(on_disk(&f), before);
-    f.sync(&f.options(true)).await.unwrap();
-    let now = on_disk(&f);
-    for text in before.values() {
-        assert!(now.values().any(|t| t == text), "{text} is gone: {now:?}");
-    }
+    // The database forgot the files' text with their place: it is read from clean copies.
+    let report = f.sync(&f.options(true)).await.unwrap();
+    assert_eq!(
+        on_disk(&f),
+        texts(&[
+            ("501-slides.txt", "chlorophyll slides"),
+            ("501-slides (my copy).txt", "slides + handwritten"),
+            ("502-notes.txt", "stomata notes"),
+            ("my notes.txt", "exam tips"),
+        ])
+    );
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    assert_eq!(named(&report, "501-slides (my copy).txt"), 1);
+    assert_eq!(found(&f, "handwritten"), 0);
+    assert_eq!((found(&f, "chlorophyll"), found(&f, "stomata")), (1, 1));
 }
 
 #[cfg(unix)]
@@ -725,6 +891,130 @@ async fn a_new_version_whose_reading_was_stopped_is_read_by_the_next_sync() {
     assert_eq!(f.store().search("stomata", None, 5).unwrap().len(), 1);
     let report = f.sync(&f.options(true)).await.unwrap();
     assert_eq!(report.files_downloaded, 0);
+}
+
+/// The student wrote in a copy before its text was read, and then it is downloaded again: now
+/// there is a clean one to read, even if nothing changed in Canvas but the date.
+#[tokio::test]
+async fn a_copy_changed_before_it_was_read_makes_way_for_a_clean_one() {
+    for renamed in [false, true] {
+        let f = Fixture::new().await;
+        if renamed {
+            // Its text was read under another name, from the same bytes.
+            serve(&f, &[(501, "Week 3.txt", V1, "chlorophyll slides")]).await;
+            f.sync(&f.options(true)).await.unwrap();
+        }
+        serve(&f, &[(501, "slides.txt", V2, "chlorophyll slides")]).await;
+        download_stopped_while_reading(&f).await;
+        assert_eq!(row(&f, 501).text_status, TextStatus::Pending);
+        std::fs::write(folder(&f).join("501-slides.txt"), "slides + handwritten").unwrap();
+
+        serve(&f, &[(501, "slides.txt", V3, "chlorophyll slides")]).await;
+        f.sync(&f.options(true)).await.unwrap();
+        assert_eq!(on_disk(&f)["501-slides.txt"], "chlorophyll slides");
+        assert_eq!(
+            on_disk(&f)["501-slides (my copy).txt"],
+            "slides + handwritten"
+        );
+        assert_eq!(row(&f, 501).text_status, TextStatus::Ok);
+        assert_eq!(found(&f, "handwritten"), 0);
+        assert_eq!(found(&f, "chlorophyll"), 1);
+    }
+}
+
+/// A course that hides its Files list, with file 701 in this version linked from its syllabus.
+async fn serve_linked(f: &Fixture, updated_at: &str, text: &str) {
+    f.canvas.reset().await;
+    f.storage.reset().await;
+    f.get("/users/self", json!({"id": 1, "name": "Demo Student"}))
+        .await;
+    f.get(
+        "/courses",
+        json!([{"id": 101, "name": "Intro to Demo Studies", "course_code": "DEMO101",
+                "syllabus_body": "<p>The <a href=\"/courses/101/files/701\">handout</a>.</p>"}]),
+    )
+    .await;
+    f.get("/courses/101/tabs", json!([{"id": "modules"}])).await;
+    f.get("/courses/101/modules", json!([])).await;
+    f.get("/courses/101/assignments", json!([])).await;
+    f.get("/announcements", json!([])).await;
+    f.get("/planner/items", json!([])).await;
+    let mut file = f.file(701, "handout.txt", 20);
+    file["updated_at"] = json!(updated_at);
+    f.get("/courses/101/files/701", file).await;
+    content(f, 701, text).await;
+}
+
+/// Canvas is asked about a file it doesn't list only once a week. That is no reason to leave
+/// the text of its copy unread until then.
+#[tokio::test]
+async fn a_linked_file_whose_reading_was_stopped_is_read_by_the_next_sync() {
+    let f = Fixture::new().await;
+    serve_linked(&f, V1, "xylem handout").await;
+    f.sync(&f.options(true)).await.unwrap();
+    assert_eq!(found(&f, "xylem"), 1);
+    serve_linked(&f, V2, "phloem handout").await;
+    download_stopped_while_reading(&f).await;
+    assert_eq!(row(&f, 701).text_status, TextStatus::Pending);
+    let about_the_file = async || {
+        let requests = f.canvas.received_requests().await.unwrap();
+        requests
+            .iter()
+            .filter(|request| request.url.path().contains("/files/701"))
+            .count()
+    };
+    let before = about_the_file().await;
+
+    f.sync(&f.options(false)).await.unwrap();
+    assert_eq!(row(&f, 701).text_status, TextStatus::Ok);
+    assert_eq!(row(&f, 701).published_at, dated(V2));
+    assert_eq!((found(&f, "xylem"), found(&f, "phloem")), (0, 1));
+    assert_eq!(about_the_file().await, before, "Canvas isn't asked again");
+}
+
+/// The file left Canvas before its copy was read: there is no material to read it for.
+#[tokio::test]
+async fn an_unread_copy_of_a_file_that_left_canvas_stays_unread() {
+    let f = Fixture::new().await;
+    serve(&f, &[SLIDES]).await;
+    download_stopped_while_reading(&f).await;
+    assert_eq!(row(&f, 501).text_status, TextStatus::Pending);
+    let before = on_disk(&f);
+    serve(&f, &[NOTES]).await;
+    let report = f.sync(&f.options(false)).await.unwrap();
+    assert_eq!(report.warnings, Vec::<String>::new());
+    assert!(!has_material(&f, "/file/501") && has_material(&f, "/file/502"));
+    assert_eq!(on_disk(&f), before);
+    assert_eq!(found(&f, "chlorophyll"), 0);
+}
+
+/// The app shows only the first lines of a download's notes. Files over the size limit are
+/// named at every download; where the student's copy is now is said once.
+#[tokio::test]
+async fn where_a_changed_copy_is_comes_before_the_files_over_the_size_limit() {
+    let f = Fixture::new().await;
+    serve(&f, &[SLIDES]).await;
+    f.sync(&f.options(true)).await.unwrap();
+    std::fs::write(folder(&f).join("501-slides.txt"), "slides + handwritten").unwrap();
+    serve(&f, &[(501, "slides.txt", V2, "chlorophyll revised")]).await;
+    let mut slides = f.file(501, "slides.txt", 20);
+    slides["updated_at"] = json!(V2);
+    let recording = |id| f.file(id, &format!("lecture {id}.mp4"), 5000);
+    Mock::given(method("GET"))
+        .and(path("/api/v1/courses/101/files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            recording(401),
+            recording(402),
+            recording(403),
+            slides
+        ])))
+        .with_priority(1)
+        .mount(&f.canvas)
+        .await;
+    let report = f.sync(&f.options(true)).await.unwrap();
+    assert_eq!(report.warnings.len(), 4, "{:?}", report.warnings);
+    assert!(report.warnings[0].contains("501-slides (my copy).txt"));
+    assert_eq!(named(&report, "larger than the download limit"), 3);
 }
 
 #[tokio::test]

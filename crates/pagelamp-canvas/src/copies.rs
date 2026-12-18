@@ -7,6 +7,9 @@
 //! - What is already at that name is moved aside first (`place`). If it still is, byte for
 //!   byte, what PageLamp downloaded (`pagelamp_core::downloads`), it goes to the system Trash.
 //!   Anything else may have the student's changes and stays beside the new version.
+//! - A changed file keeps the name only if the download brought nothing new and its text was
+//!   read before the change (`Placed::Changed`). Otherwise there must be a clean copy to read:
+//!   what the student wrote is never taken for the course's text here.
 //! - The old version can be under another name: Canvas renamed the file, or a new upload with
 //!   an id of its own replaced it. The same rule holds for that copy (`retire`).
 //! - A copy whose file left Canvas, or was locked or hidden there, stays.
@@ -28,6 +31,16 @@ use crate::Trash;
 /// start with their Canvas id), so one that a killed sync left behind is PageLamp's own.
 pub(crate) const PARTIAL_NAME: &str = ".pagelamp-download.part";
 
+/// What PageLamp knows of a file it downloads again.
+#[derive(Clone, Debug)]
+pub(crate) struct Known {
+    /// SHA-256 of what Canvas sent last time.
+    pub sha256: String,
+    /// Whether the material's copy is the one at the name this download gets, and its text (or
+    /// that it has none) was read from those very bytes.
+    pub is_read: bool,
+}
+
 /// A finished download.
 #[derive(Debug)]
 pub(crate) struct Saved {
@@ -44,18 +57,19 @@ pub(crate) enum Placed {
     /// It is there; the file that had the name is here now.
     Beside(PathBuf),
     /// Canvas sent the same file as last time (only its date moved), and the one there is that
-    /// file with the student's changes: it stays, and the download was not needed.
+    /// file with the student's changes: it stays, and the download was not needed. Nor is
+    /// reading it: its text is known from before the changes (`Known::is_read`).
     Changed,
 }
 
-/// Give the finished download at `partial` (`sha256`) its name, `dest`. `known` is the SHA-256
-/// of what PageLamp downloaded for this file last time. `partial` is left for the caller to
-/// remove when there is nothing to write.
+/// Give the finished download at `partial` (`sha256`) its name, `dest`. `known` is what PageLamp
+/// knows of this file from last time. `partial` is left for the caller to remove when there is
+/// nothing to write.
 pub(crate) fn place(
     partial: &Path,
     dest: &Path,
     sha256: &str,
-    known: Option<&str>,
+    known: Option<&Known>,
     trash: Option<&Trash>,
 ) -> io::Result<Placed> {
     match fs::symlink_metadata(dest) {
@@ -69,7 +83,7 @@ pub(crate) fn place(
     if sha256_of(dest).as_deref() == Some(sha256) {
         return Ok(Placed::There);
     }
-    if known == Some(sha256) && dest.is_file() {
+    if known.is_some_and(|known| known.is_read && known.sha256 == sha256) && dest.is_file() {
         return Ok(Placed::Changed);
     }
     let aside = free_name(dest)?;
@@ -86,6 +100,7 @@ pub(crate) fn place(
     }
     // Looked at only now, under its new name: what a program saved until the last moment
     // counts too.
+    let known = known.map(|known| known.sha256.as_str());
     if is_unchanged(&aside, known) && to_trash(&aside, trash) {
         return Ok(Placed::There);
     }
@@ -269,6 +284,15 @@ mod tests {
         ingest::sha256_hex(text.as_bytes())
     }
 
+    /// Last time, this was downloaded, and the student changed it before it was read (or it was
+    /// put somewhere else).
+    fn known(text: &str) -> Known {
+        Known {
+            sha256: sha(text),
+            is_read: false,
+        }
+    }
+
     /// A Trash that only notes what it was given, or refuses it.
     fn trash(works: bool) -> (Trash, Arc<Mutex<Vec<PathBuf>>>) {
         let given = Arc::new(Mutex::new(Vec::new()));
@@ -307,7 +331,7 @@ mod tests {
         fs::create_dir(f.path("501-a (my copy 2)")).unwrap();
         let partial = f.write(PARTIAL_NAME, "v2");
         let dest = f.write("501-a", "changed");
-        let placed = place(&partial, &dest, &sha("v2"), Some(&sha("v1")), None).unwrap();
+        let placed = place(&partial, &dest, &sha("v2"), Some(&known("v1")), None).unwrap();
         assert_eq!(placed, Placed::Beside(f.path("501-a (my copy 3)")));
         assert_eq!(f.read("501-a (my copy)"), "mine");
         assert_eq!(f.read("501-a (my copy 3)"), "changed");
@@ -318,7 +342,7 @@ mod tests {
         let f = Folder::new();
         let dest = f.write("501-a.pdf", "changed");
         let missing = f.path(PARTIAL_NAME);
-        place(&missing, &dest, &sha("v2"), Some(&sha("v1")), None).unwrap_err();
+        place(&missing, &dest, &sha("v2"), Some(&known("v1")), None).unwrap_err();
         assert_eq!(f.read("501-a.pdf"), "changed");
         assert!(!f.path("501-a (my copy).pdf").exists());
     }
@@ -337,7 +361,8 @@ mod tests {
             let partial = f.write(PARTIAL_NAME, "v2");
             let dest = f.path(&format!("{name}.pdf"));
             let (bin, _) = trash(true);
-            let placed = place(&partial, &dest, &sha("v2"), Some(&sha("v1")), Some(&bin)).unwrap();
+            let placed =
+                place(&partial, &dest, &sha("v2"), Some(&known("v1")), Some(&bin)).unwrap();
             let aside = f.path(&format!("{name} (my copy).pdf"));
             assert_eq!(placed, Placed::Beside(aside));
             assert_eq!(fs::read_to_string(dest).unwrap(), "v2");
@@ -347,15 +372,44 @@ mod tests {
         assert!(f.path("502-b (my copy).pdf").is_dir());
     }
 
+    /// Canvas sends the same file again. Is the one at the name that file with changes, and was
+    /// its text read before them? Then it stays. Else a clean one has to take the name.
+    #[test]
+    fn a_changed_file_keeps_its_name_only_when_its_text_is_known() {
+        let read = |text| Known {
+            is_read: true,
+            ..known(text)
+        };
+        for (last_time, stays) in [
+            (read("v1"), true),
+            (known("v1"), false),
+            (read("v0"), false),
+        ] {
+            let f = Folder::new();
+            let dest = f.write("501-a.pdf", "changed");
+            let partial = f.write(PARTIAL_NAME, "v1");
+            let placed = place(&partial, &dest, &sha("v1"), Some(&last_time), None).unwrap();
+            let aside = f.path("501-a (my copy).pdf");
+            assert_eq!(aside.exists(), !stays);
+            if stays {
+                assert_eq!(placed, Placed::Changed);
+                assert_eq!(f.read("501-a.pdf"), "changed");
+            } else {
+                assert_eq!(placed, Placed::Beside(aside));
+                assert_eq!(f.read("501-a.pdf"), "v1");
+                assert_eq!(f.read("501-a (my copy).pdf"), "changed");
+            }
+        }
+    }
+
     /// Nothing is deleted for good, not even what PageLamp downloaded itself.
     #[test]
     fn an_unchanged_copy_goes_to_the_trash_when_its_new_version_takes_the_name() {
         let f = Folder::new();
-        let v1 = sha("v1");
         let dest = f.write("501-a.pdf", "v1");
         let partial = f.write(PARTIAL_NAME, "v2");
         let (bin, given) = trash(true);
-        let placed = place(&partial, &dest, &sha("v2"), Some(&v1), Some(&bin)).unwrap();
+        let placed = place(&partial, &dest, &sha("v2"), Some(&known("v1")), Some(&bin)).unwrap();
         assert_eq!(placed, Placed::There);
         assert_eq!(given.lock().unwrap().len(), 1);
         assert_eq!(f.read("501-a.pdf"), "v2");
@@ -367,7 +421,14 @@ mod tests {
             let _ = fs::remove_file(&aside);
             f.write("501-a.pdf", "v1");
             let partial = f.write(PARTIAL_NAME, "v2");
-            let placed = place(&partial, &dest, &sha("v2"), Some(&v1), bin.as_ref()).unwrap();
+            let placed = place(
+                &partial,
+                &dest,
+                &sha("v2"),
+                Some(&known("v1")),
+                bin.as_ref(),
+            )
+            .unwrap();
             assert_eq!(placed, Placed::Beside(aside));
             assert_eq!(f.read("501-a.pdf"), "v2");
             assert_eq!(f.read("501-a (my copy).pdf"), "v1");
@@ -390,7 +451,7 @@ mod tests {
         }
         let (bin, given) = trash(true);
         let partial = f.write(PARTIAL_NAME, "v2");
-        let placed = place(&partial, &dest, &sha("v2"), Some(&v1), Some(&bin)).unwrap();
+        let placed = place(&partial, &dest, &sha("v2"), Some(&known("v1")), Some(&bin)).unwrap();
         let aside = f.path("501-a (my copy).pdf");
         assert_eq!(placed, Placed::Beside(aside.clone()));
         let kept = xattr::get(&aside, note).unwrap();
@@ -400,7 +461,7 @@ mod tests {
         assert!(given.lock().unwrap().is_empty());
         // Only the date moved in Canvas: the file with the notes stays where it is.
         let partial = f.write(PARTIAL_NAME, "v1");
-        let placed = place(&partial, &aside, &v1, Some(&v1), Some(&bin)).unwrap();
+        let placed = place(&partial, &aside, &v1, Some(&known("v1")), Some(&bin)).unwrap();
         assert_eq!(placed, Placed::There);
         assert!(xattr::get(&aside, note).unwrap().is_some());
     }
