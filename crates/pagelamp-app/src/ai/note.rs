@@ -37,7 +37,7 @@ use serde::{Deserialize, Serialize};
 
 use super::estimate::NOTE_MAX_OUTPUT;
 use super::prompts::{PROMPT_VERSION, WEEKLY_NOTE};
-use super::run::RunRequest;
+use super::run::{RunRequest, not_asked_again};
 use super::settings::{NOTE_ON_MONDAY, NOTE_TRIED_ON, backend_key};
 use super::{BackendRef, GenEvent, GenStage, GenerationMeta, ModelChoice, feature_choice};
 use crate::{App, AppError, AppErrorKind, Result};
@@ -358,6 +358,7 @@ impl App {
                 RunRequest {
                     generation_id,
                     cancel: &cancel,
+                    may_send: not_asked_again(),
                     feature: AiFeature::WeeklyNote,
                     choice: &choice,
                     destination,

@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use chrono::{SubsecRound, Utc};
 use pagelamp_app::ai::{
-    BackendProblem, BackendRef, BackendState, CostBasis, EstimateRequest, ExplainOptions,
-    LocalServerKind, ModelChoice, OutputLanguage, StructuredOutputTier,
+    AI_FEATURES, BackendProblem, BackendRef, BackendState, CostBasis, EstimateRequest,
+    ExplainOptions, LocalServerKind, ModelChoice, OutputLanguage, StructuredOutputTier,
 };
 use pagelamp_app::{App, AppErrorKind};
 use pagelamp_core::ai::{
@@ -259,7 +259,7 @@ async fn status_asks_for_the_disclosure_then_is_ready() {
         Some(5_000_000),
         "D18 default"
     );
-    assert_eq!(status.features.len(), 4);
+    assert_eq!(status.features.len(), AI_FEATURES.len());
 
     let version = openai.disclosure.version;
     let stale = app
@@ -273,7 +273,7 @@ async fn status_asks_for_the_disclosure_then_is_ready() {
     );
     // A model routed to it needs the same note: still ready.
     app.set_feature_model(
-        AiFeature::WeeklyExplanation,
+        AiFeature::CourseCalendar,
         Some(ModelChoice {
             backend: backend.clone(),
             model: "gpt-6-luna".into(),
@@ -630,6 +630,62 @@ async fn a_model_on_this_computer_still_gets_a_not_allowed_course_and_costs_noth
         Some(BlockReason::MaterialSharingNotAllowed)
     );
     assert_eq!(remote.micro_usd_upper, None);
+}
+
+/// The models this release suggests are marked in a live list: on this computer the ones that
+/// run here, never one of the same name that the server runs in the cloud.
+#[tokio::test]
+async fn suggested_models_are_marked_in_the_live_list() {
+    let temp = tempfile::tempdir().unwrap();
+    let (app, _) = app_in(temp.path());
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/tags"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"models": [
+            {"name": "qwen3.5:9b"},
+            {"name": "qwen3.5:latest"},
+            {"name": "gemma4:12b", "remote_host": "https://ollama.com:443"},
+            {"name": "local-model"},
+        ]})))
+        .mount(&server)
+        .await;
+    Store::open(&app.db_path())
+        .unwrap()
+        .insert_model_provider(&ProviderRow {
+            id: "ollama".into(),
+            preset: "ollama".into(),
+            label: "Ollama".into(),
+            wire: "ollama_native".into(),
+            base_url: server.uri(),
+            created_at: Utc::now().trunc_subsecs(0),
+            last_probe_json: None,
+        })
+        .unwrap();
+    let models = app
+        .list_models(&BackendRef::Provider {
+            provider_id: "ollama".into(),
+        })
+        .await
+        .unwrap();
+    let marks: Vec<(&str, bool)> = models
+        .iter()
+        .map(|m| (m.id.as_str(), !m.suggested_for.is_empty()))
+        .collect();
+    assert_eq!(
+        marks,
+        vec![
+            ("gemma4:12b", false),
+            ("local-model", false),
+            ("qwen3.5:9b", true),
+            ("qwen3.5:latest", true),
+        ]
+    );
+    assert!(
+        models
+            .iter()
+            .flat_map(|m| &m.suggested_for)
+            .all(|feature| *feature == AiFeature::CourseCalendar)
+    );
 }
 
 /// A `custom` server on this computer may take no key (many local servers don't): nothing goes

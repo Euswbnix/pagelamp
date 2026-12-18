@@ -1,48 +1,9 @@
 {
  "source": "https://models.dev/api.json (MIT licence: data/models-dev.LICENSE)",
- "fetched": "2026-09-29",
+ "fetched": "2026-12-18",
  "unit": "micro-USD per million tokens",
  "providers": {
   "openai": {
-   "gpt-3.5-turbo": {
-    "input": 500000,
-    "output": 1500000,
-    "cache_read": 0,
-    "cache_write": null,
-    "tiers": [],
-    "context": 16385,
-    "max_output": 4096,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "gpt-4": {
-    "input": 30000000,
-    "output": 60000000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 8192,
-    "max_output": 8192,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "gpt-4-turbo": {
-    "input": 10000000,
-    "output": 30000000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 128000,
-    "max_output": 4096,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
    "gpt-4.1": {
     "input": 2000000,
     "output": 8000000,
@@ -69,19 +30,6 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "gpt-4.1-nano": {
-    "input": 100000,
-    "output": 400000,
-    "cache_read": 25000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 1047576,
-    "max_output": 32768,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
    "gpt-4o": {
     "input": 2500000,
     "output": 10000000,
@@ -90,19 +38,6 @@
     "tiers": [],
     "context": 128000,
     "max_output": 16384,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "gpt-4o-2024-05-13": {
-    "input": 5000000,
-    "output": 15000000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 128000,
-    "max_output": 4096,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
@@ -147,58 +82,6 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "gpt-5": {
-    "input": 1250000,
-    "output": 10000000,
-    "cache_read": 125000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 400000,
-    "max_output": 128000,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": "minimal",
-    "thinking_always_on": false
-   },
-   "gpt-5-mini": {
-    "input": 250000,
-    "output": 2000000,
-    "cache_read": 25000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 400000,
-    "max_output": 128000,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": "minimal",
-    "thinking_always_on": false
-   },
-   "gpt-5-nano": {
-    "input": 50000,
-    "output": 400000,
-    "cache_read": 5000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 400000,
-    "max_output": 128000,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": "minimal",
-    "thinking_always_on": false
-   },
-   "gpt-5-pro": {
-    "input": 15000000,
-    "output": 120000000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 400000,
-    "max_output": 272000,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": null,
-    "thinking_always_on": true
-   },
    "gpt-5.1": {
     "input": 1250000,
     "output": 10000000,
@@ -225,19 +108,6 @@
     "lowest_effort": "none",
     "thinking_always_on": false
    },
-   "gpt-5.2-chat-latest": {
-    "input": 1750000,
-    "output": 14000000,
-    "cache_read": 175000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 128000,
-    "max_output": 16384,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": null,
-    "thinking_always_on": true
-   },
    "gpt-5.2-pro": {
     "input": 21000000,
     "output": 168000000,
@@ -251,19 +121,6 @@
     "lowest_effort": null,
     "thinking_always_on": true
    },
-   "gpt-5.3-chat-latest": {
-    "input": 1750000,
-    "output": 14000000,
-    "cache_read": 175000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 128000,
-    "max_output": 16384,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
    "gpt-5.3-codex": {
     "input": 1750000,
     "output": 14000000,
@@ -272,19 +129,6 @@
     "tiers": [],
     "context": 400000,
     "max_output": 128000,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": "none",
-    "thinking_always_on": false
-   },
-   "gpt-5.3-codex-spark": {
-    "input": 1750000,
-    "output": 14000000,
-    "cache_read": 175000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 128000,
-    "max_output": 32000,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "none",
@@ -429,24 +273,24 @@
     "thinking_always_on": true
    },
    "gpt-5.6": {
-    "input": 4000000,
-    "output": 20000000,
-    "cache_read": 400000,
-    "cache_write": 5000000,
+    "input": 5000000,
+    "output": 30000000,
+    "cache_read": 500000,
+    "cache_write": 6250000,
     "tiers": [
      {
       "above": 200000,
-      "input": 8000000,
-      "output": 30000000,
-      "cache_read": 800000,
-      "cache_write": 10000000
+      "input": 10000000,
+      "output": 45000000,
+      "cache_read": 1000000,
+      "cache_write": 12500000
      },
      {
       "above": 272000,
-      "input": 8000000,
-      "output": 30000000,
-      "cache_read": 800000,
-      "cache_write": 10000000
+      "input": 10000000,
+      "output": 45000000,
+      "cache_read": 1000000,
+      "cache_write": 12500000
      }
     ],
     "context": 1050000,
@@ -485,24 +329,24 @@
     "thinking_always_on": false
    },
    "gpt-5.6-sol": {
-    "input": 4000000,
-    "output": 20000000,
-    "cache_read": 400000,
-    "cache_write": 5000000,
+    "input": 5000000,
+    "output": 30000000,
+    "cache_read": 500000,
+    "cache_write": 6250000,
     "tiers": [
      {
       "above": 200000,
-      "input": 8000000,
-      "output": 30000000,
-      "cache_read": 800000,
-      "cache_write": 10000000
+      "input": 10000000,
+      "output": 45000000,
+      "cache_read": 1000000,
+      "cache_write": 12500000
      },
      {
       "above": 272000,
-      "input": 8000000,
-      "output": 30000000,
-      "cache_read": 800000,
-      "cache_write": 10000000
+      "input": 10000000,
+      "output": 45000000,
+      "cache_read": 1000000,
+      "cache_write": 12500000
      }
     ],
     "context": 1050000,
@@ -568,7 +412,63 @@
     "lowest_effort": "low",
     "thinking_always_on": true
    },
+   "gpt-6-astra-healthcare": {
+    "input": 10000000,
+    "output": 50000000,
+    "cache_read": 1000000,
+    "cache_write": null,
+    "tiers": [
+     {
+      "above": 200000,
+      "input": 20000000,
+      "output": 75000000,
+      "cache_read": 2000000,
+      "cache_write": null
+     },
+     {
+      "above": 272000,
+      "input": 20000000,
+      "output": 75000000,
+      "cache_read": 2000000,
+      "cache_write": null
+     }
+    ],
+    "context": 1050000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
    "gpt-6-luna": {
+    "input": 100000,
+    "output": 500000,
+    "cache_read": 10000,
+    "cache_write": 125000,
+    "tiers": [
+     {
+      "above": 200000,
+      "input": 200000,
+      "output": 750000,
+      "cache_read": 20000,
+      "cache_write": 250000
+     },
+     {
+      "above": 272000,
+      "input": 200000,
+      "output": 750000,
+      "cache_read": 20000,
+      "cache_write": 250000
+     }
+    ],
+    "context": 1050000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
+    "thinking_always_on": false
+   },
+   "gpt-6-luna-healthcare": {
     "input": 100000,
     "output": 500000,
     "cache_read": 10000,
@@ -624,25 +524,305 @@
     "lowest_effort": "none",
     "thinking_always_on": false
    },
-   "gpt-daybreak-blue-latest": {
-    "input": 4000000,
-    "output": 20000000,
-    "cache_read": 400000,
-    "cache_write": 5000000,
+   "gpt-6.1-sol": {
+    "input": 2000000,
+    "output": 10000000,
+    "cache_read": 100000,
+    "cache_write": 2500000,
     "tiers": [
      {
       "above": 200000,
-      "input": 8000000,
-      "output": 30000000,
-      "cache_read": 800000,
-      "cache_write": 10000000
+      "input": 4000000,
+      "output": 15000000,
+      "cache_read": 200000,
+      "cache_write": 5000000
      },
      {
       "above": 272000,
-      "input": 8000000,
-      "output": 30000000,
+      "input": 4000000,
+      "output": 15000000,
+      "cache_read": 200000,
+      "cache_write": 5000000
+     }
+    ],
+    "context": 1050000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "gpt-6.1-sol-healthcare": {
+    "input": 2000000,
+    "output": 10000000,
+    "cache_read": 100000,
+    "cache_write": null,
+    "tiers": [
+     {
+      "above": 200000,
+      "input": 4000000,
+      "output": 15000000,
+      "cache_read": 200000,
+      "cache_write": null
+     },
+     {
+      "above": 272000,
+      "input": 4000000,
+      "output": 15000000,
+      "cache_read": 200000,
+      "cache_write": null
+     }
+    ],
+    "context": 1050000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "gpt-6.1-terra": {
+    "input": 1000000,
+    "output": 5000000,
+    "cache_read": 50000,
+    "cache_write": 1250000,
+    "tiers": [
+     {
+      "above": 200000,
+      "input": 2000000,
+      "output": 7500000,
+      "cache_read": 100000,
+      "cache_write": 2500000
+     },
+     {
+      "above": 272000,
+      "input": 2000000,
+      "output": 7500000,
+      "cache_read": 100000,
+      "cache_write": 2500000
+     }
+    ],
+    "context": 1050000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
+    "thinking_always_on": false
+   },
+   "gpt-6.1-terra-healthcare": {
+    "input": 1000000,
+    "output": 5000000,
+    "cache_read": 50000,
+    "cache_write": 1250000,
+    "tiers": [
+     {
+      "above": 200000,
+      "input": 2000000,
+      "output": 7500000,
+      "cache_read": 100000,
+      "cache_write": 2500000
+     },
+     {
+      "above": 272000,
+      "input": 2000000,
+      "output": 7500000,
+      "cache_read": 100000,
+      "cache_write": 2500000
+     }
+    ],
+    "context": 1050000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
+    "thinking_always_on": false
+   },
+   "gpt-6.2-astra": {
+    "input": 8000000,
+    "output": 40000000,
+    "cache_read": 400000,
+    "cache_write": 10000000,
+    "tiers": [
+     {
+      "above": 200000,
+      "input": 16000000,
+      "output": 60000000,
       "cache_read": 800000,
-      "cache_write": 10000000
+      "cache_write": 20000000
+     },
+     {
+      "above": 272000,
+      "input": 16000000,
+      "output": 60000000,
+      "cache_read": 800000,
+      "cache_write": 20000000
+     }
+    ],
+    "context": 1050000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "gpt-6.2-astra-healthcare": {
+    "input": 8000000,
+    "output": 40000000,
+    "cache_read": 400000,
+    "cache_write": 10000000,
+    "tiers": [
+     {
+      "above": 200000,
+      "input": 16000000,
+      "output": 60000000,
+      "cache_read": 800000,
+      "cache_write": 20000000
+     },
+     {
+      "above": 272000,
+      "input": 16000000,
+      "output": 60000000,
+      "cache_read": 800000,
+      "cache_write": 20000000
+     }
+    ],
+    "context": 1050000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "gpt-6.2-sol": {
+    "input": 2000000,
+    "output": 10000000,
+    "cache_read": 100000,
+    "cache_write": 2500000,
+    "tiers": [
+     {
+      "above": 200000,
+      "input": 4000000,
+      "output": 15000000,
+      "cache_read": 200000,
+      "cache_write": 5000000
+     },
+     {
+      "above": 272000,
+      "input": 4000000,
+      "output": 15000000,
+      "cache_read": 200000,
+      "cache_write": 5000000
+     }
+    ],
+    "context": 1050000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "gpt-6.2-sol-healthcare": {
+    "input": 2000000,
+    "output": 10000000,
+    "cache_read": 100000,
+    "cache_write": 2500000,
+    "tiers": [
+     {
+      "above": 200000,
+      "input": 4000000,
+      "output": 15000000,
+      "cache_read": 200000,
+      "cache_write": 5000000
+     },
+     {
+      "above": 272000,
+      "input": 4000000,
+      "output": 15000000,
+      "cache_read": 200000,
+      "cache_write": 5000000
+     }
+    ],
+    "context": 1050000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "gpt-6.3-astra": {
+    "input": 8000000,
+    "output": 40000000,
+    "cache_read": 400000,
+    "cache_write": 10000000,
+    "tiers": [
+     {
+      "above": 200000,
+      "input": 16000000,
+      "output": 60000000,
+      "cache_read": 800000,
+      "cache_write": 20000000
+     },
+     {
+      "above": 272000,
+      "input": 16000000,
+      "output": 60000000,
+      "cache_read": 800000,
+      "cache_write": 20000000
+     }
+    ],
+    "context": 1050000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "gpt-6.3-astra-healthcare": {
+    "input": 8000000,
+    "output": 40000000,
+    "cache_read": 400000,
+    "cache_write": 10000000,
+    "tiers": [
+     {
+      "above": 200000,
+      "input": 16000000,
+      "output": 60000000,
+      "cache_read": 800000,
+      "cache_write": 20000000
+     },
+     {
+      "above": 272000,
+      "input": 16000000,
+      "output": 60000000,
+      "cache_read": 800000,
+      "cache_write": 20000000
+     }
+    ],
+    "context": 1050000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "gpt-daybreak-blue-latest": {
+    "input": 5000000,
+    "output": 30000000,
+    "cache_read": 500000,
+    "cache_write": 6250000,
+    "tiers": [
+     {
+      "above": 200000,
+      "input": 10000000,
+      "output": 45000000,
+      "cache_read": 1000000,
+      "cache_write": 12500000
+     },
+     {
+      "above": 272000,
+      "input": 10000000,
+      "output": 45000000,
+      "cache_read": 1000000,
+      "cache_write": 12500000
      }
     ],
     "context": 1050000,
@@ -664,84 +844,6 @@
     "effort": true,
     "lowest_effort": "none",
     "thinking_always_on": false
-   },
-   "o1": {
-    "input": 15000000,
-    "output": 60000000,
-    "cache_read": 7500000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 200000,
-    "max_output": 100000,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": "low",
-    "thinking_always_on": true
-   },
-   "o1-pro": {
-    "input": 150000000,
-    "output": 600000000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 200000,
-    "max_output": 100000,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": "low",
-    "thinking_always_on": true
-   },
-   "o3": {
-    "input": 2000000,
-    "output": 8000000,
-    "cache_read": 500000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 200000,
-    "max_output": 100000,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": "low",
-    "thinking_always_on": true
-   },
-   "o3-mini": {
-    "input": 1100000,
-    "output": 4400000,
-    "cache_read": 550000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 200000,
-    "max_output": 100000,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": "low",
-    "thinking_always_on": true
-   },
-   "o3-pro": {
-    "input": 20000000,
-    "output": 80000000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 200000,
-    "max_output": 100000,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": "low",
-    "thinking_always_on": true
-   },
-   "o4-mini": {
-    "input": 1100000,
-    "output": 4400000,
-    "cache_read": 275000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 200000,
-    "max_output": 100000,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": "low",
-    "thinking_always_on": true
    },
    "text-embedding-3-large": {
     "input": 130000,
@@ -810,6 +912,19 @@
     "lowest_effort": "low",
     "thinking_always_on": true
    },
+   "claude-fable-5-2": {
+    "input": 8000000,
+    "output": 40000000,
+    "cache_read": 200000,
+    "cache_write": 10000000,
+    "tiers": [],
+    "context": 1000000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
    "claude-haiku-4-5": {
     "input": 1000000,
     "output": 5000000,
@@ -836,6 +951,27 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
+   "claude-haiku-5-5": {
+    "input": 100000,
+    "output": 500000,
+    "cache_read": 10000,
+    "cache_write": 125000,
+    "tiers": [
+     {
+      "above": 100000,
+      "input": 500000,
+      "output": 2500000,
+      "cache_read": 50000,
+      "cache_write": 625000
+     }
+    ],
+    "context": 1000000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": false
+   },
    "claude-opus-4-5": {
     "input": 5000000,
     "output": 25000000,
@@ -847,7 +983,7 @@
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
-    "thinking_always_on": true
+    "thinking_always_on": false
    },
    "claude-opus-4-5-20251101": {
     "input": 5000000,
@@ -860,7 +996,7 @@
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
-    "thinking_always_on": true
+    "thinking_always_on": false
    },
    "claude-opus-4-6": {
     "input": 5000000,
@@ -873,7 +1009,7 @@
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
-    "thinking_always_on": true
+    "thinking_always_on": false
    },
    "claude-opus-4-7": {
     "input": 5000000,
@@ -886,7 +1022,7 @@
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
-    "thinking_always_on": true
+    "thinking_always_on": false
    },
    "claude-opus-4-8": {
     "input": 5000000,
@@ -899,7 +1035,7 @@
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
-    "thinking_always_on": true
+    "thinking_always_on": false
    },
    "claude-opus-5": {
     "input": 5000000,
@@ -912,7 +1048,7 @@
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
-    "thinking_always_on": true
+    "thinking_always_on": false
    },
    "claude-opus-5-5": {
     "input": 4000000,
@@ -927,32 +1063,6 @@
     "lowest_effort": "low",
     "thinking_always_on": true
    },
-   "claude-sonnet-4-5": {
-    "input": 3000000,
-    "output": 15000000,
-    "cache_read": 300000,
-    "cache_write": 3750000,
-    "tiers": [],
-    "context": 1000000,
-    "max_output": 64000,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "claude-sonnet-4-5-20250929": {
-    "input": 3000000,
-    "output": 15000000,
-    "cache_read": 300000,
-    "cache_write": 3750000,
-    "tiers": [],
-    "context": 1000000,
-    "max_output": 64000,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
    "claude-sonnet-4-6": {
     "input": 3000000,
     "output": 15000000,
@@ -964,7 +1074,7 @@
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
-    "thinking_always_on": true
+    "thinking_always_on": false
    },
    "claude-sonnet-5": {
     "input": 2000000,
@@ -982,7 +1092,7 @@
    "claude-sonnet-5-5": {
     "input": 2000000,
     "output": 10000000,
-    "cache_read": 200000,
+    "cache_read": 100000,
     "cache_write": 2500000,
     "tiers": [],
     "context": 1000000,
@@ -994,27 +1104,6 @@
    }
   },
   "gemini": {
-   "gemini-2.5-computer-use-preview-10-2025": {
-    "input": 1250000,
-    "output": 10000000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [
-     {
-      "above": 200000,
-      "input": 2500000,
-      "output": 15000000,
-      "cache_read": null,
-      "cache_write": null
-     }
-    ],
-    "context": 128000,
-    "max_output": 64000,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
    "gemini-2.5-flash": {
     "input": 300000,
     "output": 2500000,
@@ -1042,19 +1131,11 @@
     "thinking_always_on": false
    },
    "gemini-2.5-pro": {
-    "input": 1250000,
-    "output": 10000000,
-    "cache_read": 125000,
+    "input": 1500000,
+    "output": 7500000,
+    "cache_read": 150000,
     "cache_write": null,
-    "tiers": [
-     {
-      "above": 200000,
-      "input": 2500000,
-      "output": 15000000,
-      "cache_read": 250000,
-      "cache_write": null
-     }
-    ],
+    "tiers": [],
     "context": 1048576,
     "max_output": 65536,
     "structured_output": true,
@@ -1076,19 +1157,6 @@
     "thinking_always_on": false
    },
    "gemini-3.1-flash-lite": {
-    "input": 250000,
-    "output": 1500000,
-    "cache_read": 25000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 1048576,
-    "max_output": 65536,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": "minimal",
-    "thinking_always_on": false
-   },
-   "gemini-3.1-flash-lite-preview": {
     "input": 250000,
     "output": 1500000,
     "cache_read": 25000,
@@ -1170,9 +1238,9 @@
     "thinking_always_on": false
    },
    "gemini-3.6-flash": {
-    "input": 750000,
-    "output": 3750000,
-    "cache_read": 75000,
+    "input": 1500000,
+    "output": 7500000,
+    "cache_read": 150000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
@@ -1183,9 +1251,9 @@
     "thinking_always_on": false
    },
    "gemini-3.7-flash": {
-    "input": 750000,
-    "output": 3750000,
-    "cache_read": 75000,
+    "input": 1500000,
+    "output": 7500000,
+    "cache_read": 150000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
@@ -1196,9 +1264,61 @@
     "thinking_always_on": true
    },
    "gemini-3.8-flash": {
-    "input": 750000,
-    "output": 3750000,
+    "input": 1500000,
+    "output": 7500000,
+    "cache_read": 150000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 65536,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "gemini-4-argon": {
+    "input": 5000000,
+    "output": 20000000,
+    "cache_read": 200000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 32768,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "gemini-4-carbon": {
+    "input": 5000000,
+    "output": 20000000,
+    "cache_read": 200000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 32768,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "gemini-4-hydrogen": {
+    "input": 1875000,
+    "output": 7500000,
     "cache_read": 75000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 65536,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "gemini-4-neon": {
+    "input": 3750000,
+    "output": 15000000,
+    "cache_read": 150000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
@@ -1235,9 +1355,9 @@
     "thinking_always_on": false
    },
    "gemini-flash-latest": {
-    "input": 750000,
-    "output": 3750000,
-    "cache_read": 75000,
+    "input": 1500000,
+    "output": 7500000,
+    "cache_read": 150000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
@@ -1259,14 +1379,61 @@
     "effort": true,
     "lowest_effort": "minimal",
     "thinking_always_on": false
+   },
+   "gemini-pro-latest": {
+    "input": 2000000,
+    "output": 12000000,
+    "cache_read": 200000,
+    "cache_write": null,
+    "tiers": [
+     {
+      "above": 200000,
+      "input": 4000000,
+      "output": 18000000,
+      "cache_read": 400000,
+      "cache_write": null
+     }
+    ],
+    "context": 1048576,
+    "max_output": 65536,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "gemma-4-26b-a4b-it": {
+    "input": 0,
+    "output": 0,
+    "cache_read": null,
+    "cache_write": null,
+    "tiers": [],
+    "context": 262144,
+    "max_output": 32768,
+    "structured_output": true,
+    "effort": false,
+    "lowest_effort": null,
+    "thinking_always_on": false
+   },
+   "gemma-4-31b-it": {
+    "input": 0,
+    "output": 0,
+    "cache_read": null,
+    "cache_write": null,
+    "tiers": [],
+    "context": 262144,
+    "max_output": 32768,
+    "structured_output": true,
+    "effort": false,
+    "lowest_effort": null,
+    "thinking_always_on": false
    }
   },
   "openrouter": {
    "~anthropic/claude-fable-latest": {
-    "input": 10000000,
-    "output": 50000000,
-    "cache_read": 250000,
-    "cache_write": 12500000,
+    "input": 8000000,
+    "output": 40000000,
+    "cache_read": 200000,
+    "cache_write": 10000000,
     "tiers": [],
     "context": 1000000,
     "max_output": 128000,
@@ -1276,16 +1443,24 @@
     "thinking_always_on": true
    },
    "~anthropic/claude-haiku-latest": {
-    "input": 1000000,
-    "output": 5000000,
-    "cache_read": 100000,
-    "cache_write": 1250000,
-    "tiers": [],
-    "context": 200000,
-    "max_output": 64000,
+    "input": 100000,
+    "output": 500000,
+    "cache_read": 10000,
+    "cache_write": 125000,
+    "tiers": [
+     {
+      "above": 100000,
+      "input": 500000,
+      "output": 2500000,
+      "cache_read": 50000,
+      "cache_write": 625000
+     }
+    ],
+    "context": 1000000,
+    "max_output": 128000,
     "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
+    "effort": true,
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "~anthropic/claude-opus-latest": {
@@ -1304,7 +1479,7 @@
    "~anthropic/claude-sonnet-latest": {
     "input": 2000000,
     "output": 10000000,
-    "cache_read": 200000,
+    "cache_read": 100000,
     "cache_write": 2500000,
     "tiers": [],
     "context": 1000000,
@@ -1315,8 +1490,21 @@
     "thinking_always_on": true
    },
    "~deepseek/deepseek-flash-latest": {
-    "input": 20000,
-    "output": 600000,
+    "input": 34000,
+    "output": 460000,
+    "cache_read": 9000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 393216,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
+    "thinking_always_on": false
+   },
+   "~deepseek/deepseek-flash-latest:tee": {
+    "input": 600000,
+    "output": 1450000,
     "cache_read": 10000,
     "cache_write": null,
     "tiers": [],
@@ -1324,101 +1512,145 @@
     "max_output": 943718,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": "low",
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "~deepseek/deepseek-pro-latest": {
-    "input": 225920,
-    "output": 1958400,
-    "cache_read": 74880,
+    "input": 1320000,
+    "output": 3960000,
+    "cache_read": 44000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
-    "max_output": 943718,
+    "max_output": 393216,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": "low",
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "~deepseek/deepseek-v4-flash-latest": {
-    "input": 18000,
-    "output": 320000,
-    "cache_read": 10000,
+    "input": 60000,
+    "output": 180000,
+    "cache_read": 15000,
     "cache_write": null,
     "tiers": [],
-    "context": 1310720,
+    "context": 1048576,
+    "max_output": 384000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
+    "thinking_always_on": false
+   },
+   "~google/gemini-carbon-latest": {
+    "input": 5000000,
+    "output": 20000000,
+    "cache_read": 200000,
+    "cache_write": 375000,
+    "tiers": [],
+    "context": 1048576,
     "max_output": 943718,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
-    "thinking_always_on": false
+    "thinking_always_on": true
    },
    "~google/gemini-flash-latest": {
-    "input": 750000,
-    "output": 3750000,
+    "input": 1875000,
+    "output": 7500000,
     "cache_read": 75000,
-    "cache_write": 41667,
+    "cache_write": 83333,
     "tiers": [],
     "context": 1048576,
-    "max_output": 65536,
+    "max_output": 943718,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "~google/gemini-hydrogen-latest": {
+    "input": 1875000,
+    "output": 7500000,
+    "cache_read": 75000,
+    "cache_write": 83333,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 943718,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "~google/gemini-neon-latest": {
+    "input": 3750000,
+    "output": 15000000,
+    "cache_read": 150000,
+    "cache_write": 83333,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 943718,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
     "thinking_always_on": true
    },
    "~google/gemini-pro-latest": {
-    "input": 2000000,
-    "output": 12000000,
+    "input": 5000000,
+    "output": 20000000,
     "cache_read": 200000,
     "cache_write": 375000,
-    "tiers": [
-     {
-      "above": 200000,
-      "input": 4000000,
-      "output": 18000000,
-      "cache_read": 400000,
-      "cache_write": 375000
-     }
-    ],
-    "context": 1048576,
-    "max_output": 65536,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": "low",
-    "thinking_always_on": true
-   },
-   "~moonshotai/kimi-latest": {
-    "input": 858250,
-    "output": 11106200,
-    "cache_read": 290000,
-    "cache_write": null,
     "tiers": [],
     "context": 1048576,
     "max_output": 943718,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "~moonshotai/kimi-latest": {
+    "input": 192000,
+    "output": 15900000,
+    "cache_read": 182000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 943718,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
+    "thinking_always_on": false
+   },
+   "~moonshotai/kimi-pro-latest": {
+    "input": 207000,
+    "output": 8100000,
+    "cache_read": 155000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 693000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "~openai/gpt-astra-latest": {
-    "input": 10000000,
-    "output": 50000000,
-    "cache_read": 1000000,
-    "cache_write": 12500000,
+    "input": 8000000,
+    "output": 40000000,
+    "cache_read": 400000,
+    "cache_write": 10000000,
     "tiers": [
      {
       "above": 200000,
-      "input": 20000000,
-      "output": 75000000,
-      "cache_read": 2000000,
-      "cache_write": 25000000
+      "input": 16000000,
+      "output": 60000000,
+      "cache_read": 800000,
+      "cache_write": 20000000
      },
      {
       "above": 272000,
-      "input": 20000000,
-      "output": 75000000,
-      "cache_read": 2000000,
-      "cache_write": 25000000
+      "input": 16000000,
+      "output": 60000000,
+      "cache_read": 800000,
+      "cache_write": 20000000
      }
     ],
     "context": 1050000,
@@ -1472,21 +1704,21 @@
    "~openai/gpt-sol-latest": {
     "input": 2000000,
     "output": 10000000,
-    "cache_read": 200000,
+    "cache_read": 100000,
     "cache_write": 2500000,
     "tiers": [
      {
       "above": 200000,
       "input": 4000000,
       "output": 15000000,
-      "cache_read": 400000,
+      "cache_read": 200000,
       "cache_write": 5000000
      },
      {
       "above": 272000,
       "input": 4000000,
       "output": 15000000,
-      "cache_read": 400000,
+      "cache_read": 200000,
       "cache_write": 5000000
      }
     ],
@@ -1494,28 +1726,28 @@
     "max_output": 128000,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": "none",
-    "thinking_always_on": false
+    "lowest_effort": "low",
+    "thinking_always_on": true
    },
    "~openai/gpt-terra-latest": {
-    "input": 2000000,
-    "output": 12000000,
-    "cache_read": 200000,
-    "cache_write": 2500000,
+    "input": 1000000,
+    "output": 5000000,
+    "cache_read": 50000,
+    "cache_write": 1250000,
     "tiers": [
      {
       "above": 200000,
-      "input": 4000000,
-      "output": 18000000,
-      "cache_read": 400000,
-      "cache_write": 5000000
+      "input": 2000000,
+      "output": 7500000,
+      "cache_read": 100000,
+      "cache_write": 2500000
      },
      {
       "above": 272000,
-      "input": 4000000,
-      "output": 18000000,
-      "cache_read": 400000,
-      "cache_write": 5000000
+      "input": 2000000,
+      "output": 7500000,
+      "cache_read": 100000,
+      "cache_write": 2500000
      }
     ],
     "context": 1050000,
@@ -1547,26 +1779,39 @@
     "thinking_always_on": true
    },
    "~z-ai/glm-flash-latest": {
-    "input": 40000,
-    "output": 500000,
-    "cache_read": 15000,
+    "input": 74000,
+    "output": 240000,
+    "cache_read": 20000,
     "cache_write": null,
     "tiers": [],
-    "context": 1310720,
+    "context": 1048576,
     "max_output": 131072,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
     "thinking_always_on": true
    },
-   "~z-ai/glm-latest": {
-    "input": 195000,
-    "output": 4000000,
-    "cache_read": 195000,
+   "~z-ai/glm-flash-latest:tee": {
+    "input": 80000,
+    "output": 500000,
+    "cache_read": 12000,
     "cache_write": null,
     "tiers": [],
-    "context": 1310720,
-    "max_output": 131072,
+    "context": 1048576,
+    "max_output": 943718,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "~z-ai/glm-latest": {
+    "input": 1400000,
+    "output": 4400000,
+    "cache_read": 260000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 943718,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
@@ -1650,9 +1895,35 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
+   "amazon/ergo-1.0": {
+    "input": 780000,
+    "output": 2340000,
+    "cache_read": 25740,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 131072,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "amazon/ergo-1.0:tee": {
+    "input": 850000,
+    "output": 2650000,
+    "cache_read": 28475,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 131072,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
    "amazon/nova-2-lite-v1": {
-    "input": 300000,
-    "output": 2500000,
+    "input": 330000,
+    "output": 2750000,
     "cache_read": null,
     "cache_write": null,
     "tiers": [],
@@ -1689,19 +1960,6 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "amazon/nova-premier-v1": {
-    "input": 2500000,
-    "output": 12500000,
-    "cache_read": 625000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 1000000,
-    "max_output": 32000,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
    "amazon/nova-pro-v1": {
     "input": 800000,
     "output": 3200000,
@@ -1711,19 +1969,6 @@
     "context": 300000,
     "max_output": 5120,
     "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "anthracite-org/magnum-v4-72b": {
-    "input": 2500000,
-    "output": 5000000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 32768,
-    "max_output": 4096,
-    "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
@@ -1754,6 +1999,19 @@
     "lowest_effort": "low",
     "thinking_always_on": true
    },
+   "anthropic/claude-fable-5.2": {
+    "input": 8000000,
+    "output": 40000000,
+    "cache_read": 200000,
+    "cache_write": 10000000,
+    "tiers": [],
+    "context": 1000000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
    "anthropic/claude-haiku-4.5": {
     "input": 1000000,
     "output": 5000000,
@@ -1765,6 +2023,27 @@
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
+    "thinking_always_on": false
+   },
+   "anthropic/claude-haiku-5.5": {
+    "input": 100000,
+    "output": 500000,
+    "cache_read": 10000,
+    "cache_write": 125000,
+    "tiers": [
+     {
+      "above": 100000,
+      "input": 500000,
+      "output": 2500000,
+      "cache_read": 50000,
+      "cache_write": 625000
+     }
+    ],
+    "context": 1000000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "anthropic/claude-opus-4.1": {
@@ -1798,20 +2077,12 @@
     "output": 25000000,
     "cache_read": 500000,
     "cache_write": 6250000,
-    "tiers": [
-     {
-      "above": 200000,
-      "input": 10000000,
-      "output": 37500000,
-      "cache_read": 1000000,
-      "cache_write": 12500000
-     }
-    ],
+    "tiers": [],
     "context": 1000000,
     "max_output": 128000,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": "low",
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "anthropic/claude-opus-4.7": {
@@ -1819,20 +2090,12 @@
     "output": 25000000,
     "cache_read": 500000,
     "cache_write": 6250000,
-    "tiers": [
-     {
-      "above": 200000,
-      "input": 10000000,
-      "output": 37500000,
-      "cache_read": 1000000,
-      "cache_write": 12500000
-     }
-    ],
+    "tiers": [],
     "context": 1000000,
     "max_output": 128000,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": "low",
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "anthropic/claude-opus-4.8": {
@@ -1845,7 +2108,7 @@
     "max_output": 128000,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": "low",
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "anthropic/claude-opus-5": {
@@ -1858,7 +2121,7 @@
     "max_output": 128000,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": "low",
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "anthropic/claude-opus-5.5": {
@@ -1873,27 +2136,6 @@
     "effort": true,
     "lowest_effort": "low",
     "thinking_always_on": true
-   },
-   "anthropic/claude-sonnet-4": {
-    "input": 3000000,
-    "output": 15000000,
-    "cache_read": 300000,
-    "cache_write": 3750000,
-    "tiers": [
-     {
-      "above": 200000,
-      "input": 6000000,
-      "output": 22500000,
-      "cache_read": 600000,
-      "cache_write": 7500000
-     }
-    ],
-    "context": 200000,
-    "max_output": 64000,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
    },
    "anthropic/claude-sonnet-4.5": {
     "input": 3000000,
@@ -1921,20 +2163,12 @@
     "output": 15000000,
     "cache_read": 300000,
     "cache_write": 3750000,
-    "tiers": [
-     {
-      "above": 200000,
-      "input": 6000000,
-      "output": 22500000,
-      "cache_read": 600000,
-      "cache_write": 7500000
-     }
-    ],
+    "tiers": [],
     "context": 1000000,
     "max_output": 128000,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": "low",
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "anthropic/claude-sonnet-5": {
@@ -1947,13 +2181,13 @@
     "max_output": 128000,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": "low",
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "anthropic/claude-sonnet-5.5": {
     "input": 2000000,
     "output": 10000000,
-    "cache_read": 200000,
+    "cache_read": 100000,
     "cache_write": 2500000,
     "tiers": [],
     "context": 1000000,
@@ -1963,72 +2197,30 @@
     "lowest_effort": "low",
     "thinking_always_on": true
    },
-   "arcee-ai/trinity-large-thinking": {
-    "input": 250000,
-    "output": 800000,
-    "cache_read": 60000,
+   "baidu/ernie-5.5-flash-preview": {
+    "input": 280000,
+    "output": 1130000,
+    "cache_read": 28000,
     "cache_write": null,
     "tiers": [],
-    "context": 262144,
-    "max_output": 80000,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
+    "context": 1024000,
+    "max_output": 921600,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
-   "baidu/ernie-4.5-vl-424b-a47b": {
-    "input": 420000,
-    "output": 1250000,
-    "cache_read": null,
+   "baidu/ernie-light-dt-1.0-intl": {
+    "input": 1130000,
+    "output": 3940000,
+    "cache_read": 113000,
     "cache_write": null,
     "tiers": [],
-    "context": 123000,
-    "max_output": 16000,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "bytedance-seed/seed-1.6": {
-    "input": 250000,
-    "output": 2000000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [
-     {
-      "above": 128000,
-      "input": 500000,
-      "output": 4000000,
-      "cache_read": null,
-      "cache_write": null
-     }
-    ],
-    "context": 262144,
-    "max_output": 32768,
+    "context": 1024000,
+    "max_output": 131072,
     "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "bytedance-seed/seed-1.6-flash": {
-    "input": 75000,
-    "output": 300000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [
-     {
-      "above": 128000,
-      "input": 100000,
-      "output": 800000,
-      "cache_read": null,
-      "cache_write": null
-     }
-    ],
-    "context": 262144,
-    "max_output": 32768,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
+    "effort": true,
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "bytedance-seed/seed-2-1-turbo": {
@@ -2038,31 +2230,10 @@
     "cache_write": null,
     "tiers": [],
     "context": 262144,
-    "max_output": 235929,
+    "max_output": 262144,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "bytedance-seed/seed-2.0-code": {
-    "input": 500000,
-    "output": 3000000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [
-     {
-      "above": 128000,
-      "input": 1000000,
-      "output": 6000000,
-      "cache_read": null,
-      "cache_write": null
-     }
-    ],
-    "context": 262144,
-    "max_output": 131072,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": "low",
     "thinking_always_on": false
    },
    "bytedance-seed/seed-2.0-lite": {
@@ -2083,7 +2254,7 @@
     "max_output": 131072,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": "minimal",
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "bytedance-seed/seed-2.0-mini": {
@@ -2104,7 +2275,7 @@
     "max_output": 131072,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": "minimal",
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "bytedance/ui-tars-1.5-7b": {
@@ -2198,36 +2369,23 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "cohere/north-mini-code:free": {
-    "input": 0,
-    "output": 0,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 256000,
-    "max_output": 64000,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
    "deepseek/deepseek-chat": {
-    "input": 257400,
-    "output": 1028700,
+    "input": 320000,
+    "output": 890000,
     "cache_read": null,
     "cache_write": null,
     "tiers": [],
     "context": 163840,
-    "max_output": 16000,
+    "max_output": 16384,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
    "deepseek/deepseek-chat-v3-0324": {
-    "input": 290000,
-    "output": 1140000,
-    "cache_read": 110000,
+    "input": 250000,
+    "output": 1000000,
+    "cache_read": null,
     "cache_write": null,
     "tiers": [],
     "context": 163840,
@@ -2250,19 +2408,6 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "deepseek/deepseek-r1": {
-    "input": 700000,
-    "output": 2500000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 64000,
-    "max_output": 16000,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
    "deepseek/deepseek-r1-0528": {
     "input": 500000,
     "output": 2150000,
@@ -2277,68 +2422,68 @@
     "thinking_always_on": false
    },
    "deepseek/deepseek-v3.1-terminus": {
-    "input": 300000,
+    "input": 270000,
     "output": 1000000,
-    "cache_read": 135000,
+    "cache_read": null,
     "cache_write": null,
     "tiers": [],
     "context": 163840,
-    "max_output": 65536,
+    "max_output": 163840,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
    "deepseek/deepseek-v3.2": {
-    "input": 280000,
-    "output": 420000,
-    "cache_read": 28000,
+    "input": 260000,
+    "output": 380000,
+    "cache_read": 130000,
     "cache_write": null,
     "tiers": [],
     "context": 163840,
-    "max_output": 65536,
+    "max_output": 64000,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
    "deepseek/deepseek-v3.2-exp": {
-    "input": 134400,
-    "output": 201600,
-    "cache_read": 67200,
+    "input": 270000,
+    "output": 410000,
+    "cache_read": null,
     "cache_write": null,
     "tiers": [],
     "context": 163840,
-    "max_output": 147456,
+    "max_output": 163840,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
    "deepseek/deepseek-v4-flash": {
-    "input": 140000,
-    "output": 280000,
-    "cache_read": 28000,
+    "input": 90000,
+    "output": 180000,
+    "cache_read": 18000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
-    "max_output": 131072,
+    "max_output": 393216,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": null,
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "deepseek/deepseek-v4-flash-0731": {
-    "input": 18000,
-    "output": 320000,
-    "cache_read": 10000,
+    "input": 60000,
+    "output": 180000,
+    "cache_read": 15000,
     "cache_write": null,
     "tiers": [],
-    "context": 1310720,
-    "max_output": 943718,
+    "context": 1048576,
+    "max_output": 384000,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": "low",
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "deepseek/deepseek-v4-flash-vision-exp": {
@@ -2351,56 +2496,108 @@
     "max_output": 262144,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": "low",
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "deepseek/deepseek-v4-pro": {
-    "input": 955260,
-    "output": 1910520,
-    "cache_read": 79605,
+    "input": 888188,
+    "output": 1508200,
+    "cache_read": 200000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 393216,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
+    "thinking_always_on": false
+   },
+   "deepseek/deepseek-v4-pro-0813": {
+    "input": 1320000,
+    "output": 3960000,
+    "cache_read": 44000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 393216,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
+    "thinking_always_on": false
+   },
+   "deepseek/deepseek-v4.1-flash": {
+    "input": 50000,
+    "output": 480000,
+    "cache_read": 18000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
     "max_output": 384000,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": null,
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
-   "deepseek/deepseek-v4-pro-0813": {
-    "input": 400000,
-    "output": 4200000,
-    "cache_read": 320000,
+   "deepseek/deepseek-v4.1-flash-1017": {
+    "input": 100000,
+    "output": 400000,
+    "cache_read": 2000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
-    "max_output": 943718,
+    "max_output": 384000,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": "low",
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
-   "deepseek/deepseek-v4.1-flash": {
+   "deepseek/deepseek-v4.1-flash-1017:tee": {
     "input": 300000,
     "output": 1200000,
     "cache_read": 6000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
-    "max_output": 943718,
+    "max_output": 384000,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": "low",
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
-   "dots-studio/dots-3-note-preview:free": {
-    "input": 0,
-    "output": 0,
-    "cache_read": null,
+   "deepseek/deepseek-v4.1-flash-1214": {
+    "input": 34000,
+    "output": 460000,
+    "cache_read": 9000,
     "cache_write": null,
     "tiers": [],
-    "context": 512000,
-    "max_output": 460800,
+    "context": 1048576,
+    "max_output": 393216,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
+    "thinking_always_on": false
+   },
+   "deepseek/deepseek-v4.1-flash-1214:tee": {
+    "input": 600000,
+    "output": 1450000,
+    "cache_read": 10000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 384000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
+    "thinking_always_on": false
+   },
+   "elorian/glimpse": {
+    "input": 600000,
+    "output": 3000000,
+    "cache_read": 60000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 262144,
+    "max_output": 256000,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
@@ -2413,23 +2610,10 @@
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
-    "max_output": 943718,
+    "max_output": 131072,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": "low",
-    "thinking_always_on": false
-   },
-   "google/gemini-2.5-flash": {
-    "input": 300000,
-    "output": 2500000,
-    "cache_read": 30000,
-    "cache_write": 83333,
-    "tiers": [],
-    "context": 1048576,
-    "max_output": 65535,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "google/gemini-2.5-flash-lite": {
@@ -2440,27 +2624,6 @@
     "tiers": [],
     "context": 1048576,
     "max_output": 65535,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "google/gemini-2.5-pro": {
-    "input": 1250000,
-    "output": 10000000,
-    "cache_read": 125000,
-    "cache_write": 375000,
-    "tiers": [
-     {
-      "above": 200000,
-      "input": 2500000,
-      "output": 15000000,
-      "cache_read": 250000,
-      "cache_write": 375000
-     }
-    ],
-    "context": 1048576,
-    "max_output": 65536,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
@@ -2497,7 +2660,7 @@
     "max_output": 65536,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": "minimal",
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "google/gemini-3.1-flash-lite": {
@@ -2510,7 +2673,7 @@
     "max_output": 65536,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": "minimal",
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "google/gemini-3.1-flash-lite-preview": {
@@ -2523,7 +2686,7 @@
     "max_output": 65536,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": "minimal",
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "google/gemini-3.1-pro-preview": {
@@ -2595,9 +2758,9 @@
     "thinking_always_on": false
    },
    "google/gemini-3.6-flash": {
-    "input": 750000,
-    "output": 3750000,
-    "cache_read": 75000,
+    "input": 1500000,
+    "output": 7500000,
+    "cache_read": 150000,
     "cache_write": 41667,
     "tiers": [],
     "context": 1048576,
@@ -2608,9 +2771,9 @@
     "thinking_always_on": false
    },
    "google/gemini-3.7-flash": {
-    "input": 750000,
-    "output": 3750000,
-    "cache_read": 75000,
+    "input": 1500000,
+    "output": 7500000,
+    "cache_read": 150000,
     "cache_write": 41667,
     "tiers": [],
     "context": 1048576,
@@ -2621,10 +2784,62 @@
     "thinking_always_on": true
    },
    "google/gemini-3.8-flash": {
-    "input": 750000,
-    "output": 3750000,
-    "cache_read": 75000,
+    "input": 1500000,
+    "output": 7500000,
+    "cache_read": 150000,
     "cache_write": 41667,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 65536,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "google/gemini-4-argon": {
+    "input": 5000000,
+    "output": 20000000,
+    "cache_read": 200000,
+    "cache_write": 375000,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 65536,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "google/gemini-4-carbon": {
+    "input": 5000000,
+    "output": 20000000,
+    "cache_read": 200000,
+    "cache_write": 375000,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 65536,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "google/gemini-4-hydrogen": {
+    "input": 1875000,
+    "output": 7500000,
+    "cache_read": 75000,
+    "cache_write": 83333,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 65536,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "google/gemini-4-neon": {
+    "input": 3750000,
+    "output": 15000000,
+    "cache_read": 150000,
+    "cache_write": 83333,
     "tiers": [],
     "context": 1048576,
     "max_output": 65536,
@@ -2661,12 +2876,12 @@
    },
    "google/gemma-3-27b-it": {
     "input": 80000,
-    "output": 450000,
-    "cache_read": 40000,
+    "output": 160000,
+    "cache_read": null,
     "cache_write": null,
     "tiers": [],
     "context": 131072,
-    "max_output": 117964,
+    "max_output": 16384,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
@@ -2686,13 +2901,13 @@
     "thinking_always_on": false
    },
    "google/gemma-4-26b-a4b-it": {
-    "input": 76500,
-    "output": 255000,
-    "cache_read": 42500,
+    "input": 32878,
+    "output": 120553,
+    "cache_read": 9225,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
-    "max_output": 235929,
+    "max_output": 32768,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
@@ -2711,10 +2926,23 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
+   "google/gemma-4-26b-a4b-it:tee": {
+    "input": 40000,
+    "output": 146000,
+    "cache_read": 10800,
+    "cache_write": null,
+    "tiers": [],
+    "context": 262144,
+    "max_output": 65536,
+    "structured_output": true,
+    "effort": false,
+    "lowest_effort": null,
+    "thinking_always_on": false
+   },
    "google/gemma-4-31b-it": {
-    "input": 90000,
-    "output": 340000,
-    "cache_read": 50000,
+    "input": 200000,
+    "output": 400000,
+    "cache_read": null,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
@@ -2737,66 +2965,40 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
+   "google/gemma-4-31b-it:tee": {
+    "input": 120000,
+    "output": 370000,
+    "cache_read": 70800,
+    "cache_write": null,
+    "tiers": [],
+    "context": 131072,
+    "max_output": 65536,
+    "structured_output": true,
+    "effort": false,
+    "lowest_effort": null,
+    "thinking_always_on": false
+   },
    "gryphe/mythomax-l2-13b": {
     "input": 80000,
     "output": 110000,
     "cache_read": null,
     "cache_write": null,
     "tiers": [],
-    "context": 8192,
-    "max_output": 3686,
+    "context": 4096,
+    "max_output": 3200,
     "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "ibm-granite/granite-4.0-h-micro": {
-    "input": 17000,
-    "output": 112000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 131000,
-    "max_output": 117900,
-    "structured_output": false,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
    "ibm-granite/granite-4.2-8b": {
     "input": 60000,
-    "output": 250000,
+    "output": 150000,
     "cache_read": 15000,
     "cache_write": null,
     "tiers": [],
     "context": 131072,
     "max_output": 117964,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": "none",
-    "thinking_always_on": false
-   },
-   "inception/mercury-2": {
-    "input": 250000,
-    "output": 750000,
-    "cache_read": 25000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 128000,
-    "max_output": 50000,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": "none",
-    "thinking_always_on": false
-   },
-   "inception/mercury-2.5": {
-    "input": 40000,
-    "output": 150000,
-    "cache_read": 4000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 260000,
-    "max_output": 65536,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "none",
@@ -2810,28 +3012,28 @@
     "tiers": [],
     "context": 262144,
     "max_output": 32768,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "inclusionai/ling-3.0-flash-fin": {
-    "input": 60000,
-    "output": 180000,
-    "cache_read": 12000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 262144,
-    "max_output": 235929,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "inclusionai/ling-3.0-flash-sante:free": {
-    "input": 0,
-    "output": 0,
-    "cache_read": null,
+   "inclusionai/ling-3.1-flash": {
+    "input": 75000,
+    "output": 225000,
+    "cache_read": 15000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 262144,
+    "structured_output": true,
+    "effort": false,
+    "lowest_effort": null,
+    "thinking_always_on": false
+   },
+   "inclusionai/ling-3.2-air": {
+    "input": 500000,
+    "output": 1000000,
+    "cache_read": 50000,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
@@ -2841,13 +3043,26 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "inclusionai/ling-3.0-flash-vl": {
-    "input": 21000,
-    "output": 61600,
-    "cache_read": 4200,
+   "inclusionai/ling-3.2-flash": {
+    "input": 300000,
+    "output": 900000,
+    "cache_read": 60000,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
+    "max_output": 32768,
+    "structured_output": true,
+    "effort": false,
+    "lowest_effort": null,
+    "thinking_always_on": false
+   },
+   "inclusionai/lingsante-3.1-air-vl": {
+    "input": 120000,
+    "output": 360000,
+    "cache_read": 24000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 131072,
     "max_output": 32768,
     "structured_output": true,
     "effort": false,
@@ -2861,7 +3076,7 @@
     "cache_write": null,
     "tiers": [],
     "context": 128000,
-    "max_output": 4096,
+    "max_output": 8192,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
@@ -2880,67 +3095,80 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "kwaipilot/kat-coder-pro-v2.5": {
-    "input": 740000,
-    "output": 2960000,
-    "cache_read": 150000,
+   "juice/juice-1": {
+    "input": 3200000,
+    "output": 17600000,
+    "cache_read": null,
     "cache_write": null,
     "tiers": [],
-    "context": 262144,
-    "max_output": 235929,
+    "context": 32000,
+    "max_output": 32000,
+    "structured_output": false,
+    "effort": false,
+    "lowest_effort": null,
+    "thinking_always_on": false
+   },
+   "kt/midm-k-3.0-pro": {
+    "input": 200000,
+    "output": 800000,
+    "cache_read": 40000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 261795,
+    "max_output": 235615,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "liquid/lfm-2.5-2.6b:free": {
-    "input": 0,
-    "output": 0,
-    "cache_read": null,
+   "liquid/lfm-2.5-24b-a2b": {
+    "input": 50000,
+    "output": 700000,
+    "cache_read": 25000,
     "cache_write": null,
     "tiers": [],
-    "context": 65536,
+    "context": 128000,
     "max_output": 8192,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "mancer/weaver": {
-    "input": 400000,
-    "output": 750000,
-    "cache_read": null,
+   "liquid/lfm-3-1.7b": {
+    "input": 80000,
+    "output": 200000,
+    "cache_read": 20000,
     "cache_write": null,
     "tiers": [],
-    "context": 8000,
-    "max_output": 6000,
-    "structured_output": false,
+    "context": 262144,
+    "max_output": 8192,
+    "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "meituan/longcat-2.0": {
-    "input": 300000,
-    "output": 1200000,
-    "cache_read": 6000,
+   "liquid/lfm-3-1.7b:free": {
+    "input": 0,
+    "output": 0,
+    "cache_read": null,
     "cache_write": null,
     "tiers": [],
-    "context": 1048756,
-    "max_output": 262144,
-    "structured_output": false,
+    "context": 262144,
+    "max_output": 8192,
+    "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
    "meta-llama/llama-3.1-70b-instruct": {
-    "input": 400000,
-    "output": 400000,
+    "input": 720000,
+    "output": 720000,
     "cache_read": null,
     "cache_write": null,
     "tiers": [],
     "context": 131072,
-    "max_output": 16384,
-    "structured_output": true,
+    "max_output": 8192,
+    "structured_output": false,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
@@ -2952,21 +3180,8 @@
     "cache_write": null,
     "tiers": [],
     "context": 131072,
-    "max_output": 117964,
+    "max_output": 4096,
     "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "meta-llama/llama-3.2-1b-instruct": {
-    "input": 27000,
-    "output": 201000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 60000,
-    "max_output": 54000,
-    "structured_output": false,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
@@ -2978,33 +3193,33 @@
     "cache_write": null,
     "tiers": [],
     "context": 131072,
-    "max_output": 117964,
+    "max_output": 131072,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
    "meta-llama/llama-3.3-70b-instruct": {
-    "input": 100000,
-    "output": 320000,
-    "cache_read": null,
+    "input": 590000,
+    "output": 790000,
+    "cache_read": 295000,
     "cache_write": null,
     "tiers": [],
     "context": 131072,
-    "max_output": 16384,
+    "max_output": 32768,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
    "meta-llama/llama-4-maverick": {
-    "input": 187500,
-    "output": 652500,
-    "cache_read": null,
+    "input": 350000,
+    "output": 1000000,
+    "cache_read": 170000,
     "cache_write": null,
     "tiers": [],
-    "context": 1048576,
-    "max_output": 16384,
+    "context": 524288,
+    "max_output": 32768,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
@@ -3016,7 +3231,7 @@
     "cache_read": null,
     "cache_write": null,
     "tiers": [],
-    "context": 1310720,
+    "context": 327680,
     "max_output": 16384,
     "structured_output": true,
     "effort": false,
@@ -3036,14 +3251,40 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
+   "meta/muse-ember": {
+    "input": 100000,
+    "output": 500000,
+    "cache_read": 4000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 524288,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "minimal",
+    "thinking_always_on": false
+   },
+   "meta/muse-ember-1.1": {
+    "input": 70000,
+    "output": 350000,
+    "cache_read": 2000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 524288,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "minimal",
+    "thinking_always_on": false
+   },
    "meta/muse-glimmer-30b": {
-    "input": 300000,
-    "output": 1200000,
-    "cache_read": 40000,
+    "input": 130000,
+    "output": 900000,
+    "cache_read": 20000,
     "cache_write": null,
     "tiers": [],
     "context": 131072,
-    "max_output": 16384,
+    "max_output": 131072,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
@@ -3056,7 +3297,7 @@
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
-    "max_output": 943718,
+    "max_output": 131072,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "minimal",
@@ -3069,20 +3310,7 @@
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
-    "max_output": 943718,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": "minimal",
-    "thinking_always_on": false
-   },
-   "meta/muse-spark-1.2-contributor": {
-    "input": 100000,
-    "output": 200000,
-    "cache_read": 2000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 1048576,
-    "max_output": 943718,
+    "max_output": 131072,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "minimal",
@@ -3095,20 +3323,33 @@
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
-    "max_output": 943718,
+    "max_output": 131072,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "minimal",
     "thinking_always_on": false
    },
-   "meta/muse-spark-1.3-contributor": {
-    "input": 100000,
-    "output": 200000,
-    "cache_read": 2000,
+   "meta/muse-spark-open": {
+    "input": 1250000,
+    "output": 4250000,
+    "cache_read": 150000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
-    "max_output": 943718,
+    "max_output": 131072,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "meta/muse-wonder": {
+    "input": 4000000,
+    "output": 20000000,
+    "cache_read": 200000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 131072,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "minimal",
@@ -3121,112 +3362,34 @@
     "cache_write": null,
     "tiers": [],
     "context": 16384,
-    "max_output": 14745,
+    "max_output": 16384,
     "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "microsoft/wizardlm-2-8x22b": {
-    "input": 620000,
-    "output": 620000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 65535,
-    "max_output": 8000,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "minimax/minimax-01": {
-    "input": 200000,
-    "output": 1100000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 1000192,
-    "max_output": 40000,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "minimax/minimax-m1": {
-    "input": 400000,
-    "output": 2200000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 1000000,
-    "max_output": 40000,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "minimax/minimax-m2": {
-    "input": 300000,
-    "output": 1200000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 204800,
-    "max_output": 176947,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "minimax/minimax-m2-her": {
-    "input": 300000,
-    "output": 1200000,
-    "cache_read": 30000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 65536,
-    "max_output": 2048,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "minimax/minimax-m2.1": {
-    "input": 300000,
-    "output": 1200000,
-    "cache_read": 30000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 204800,
-    "max_output": 131072,
-    "structured_output": false,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
    "minimax/minimax-m2.5": {
-    "input": 270000,
-    "output": 1080000,
-    "cache_read": 27000,
+    "input": 300000,
+    "output": 1200000,
+    "cache_read": 60000,
     "cache_write": null,
     "tiers": [],
-    "context": 204800,
-    "max_output": 128000,
+    "context": 65536,
+    "max_output": 65536,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
    "minimax/minimax-m2.7": {
-    "input": 210000,
-    "output": 840000,
-    "cache_read": 42000,
+    "input": 600000,
+    "output": 1800000,
+    "cache_read": null,
     "cache_write": null,
     "tiers": [],
-    "context": 204800,
-    "max_output": 176947,
-    "structured_output": true,
+    "context": 196608,
+    "max_output": 131072,
+    "structured_output": false,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
@@ -3244,6 +3407,32 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
+   "minimax/minimax-m3.1-flash": {
+    "input": 150000,
+    "output": 600000,
+    "cache_read": 15000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 524288,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "minimax/minimax-m4": {
+    "input": 800000,
+    "output": 3100000,
+    "cache_read": 50000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 524288,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
    "mistralai/codestral-2508": {
     "input": 300000,
     "output": 900000,
@@ -3252,19 +3441,6 @@
     "tiers": [],
     "context": 256000,
     "max_output": 204800,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "mistralai/devstral-2512": {
-    "input": 400000,
-    "output": 2000000,
-    "cache_read": 40000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 262144,
-    "max_output": 209715,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
@@ -3309,31 +3485,31 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "mistralai/mistral-large": {
-    "input": 2000000,
-    "output": 6000000,
-    "cache_read": 200000,
+   "mistralai/mistral-5-flash": {
+    "input": 84000,
+    "output": 240000,
+    "cache_read": 10000,
     "cache_write": null,
     "tiers": [],
-    "context": 128000,
-    "max_output": 102400,
+    "context": 1048576,
+    "max_output": 262144,
     "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
    },
-   "mistralai/mistral-large-2407": {
-    "input": 2000000,
-    "output": 6000000,
-    "cache_read": 200000,
+   "mistralai/mistral-5-nano": {
+    "input": 42000,
+    "output": 120000,
+    "cache_read": 5000,
     "cache_write": null,
     "tiers": [],
-    "context": 131072,
-    "max_output": 104857,
+    "context": 1048576,
+    "max_output": 262144,
     "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
    },
    "mistralai/mistral-large-2512": {
     "input": 500000,
@@ -3348,18 +3524,18 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "mistralai/mistral-medium-3": {
-    "input": 400000,
-    "output": 2000000,
-    "cache_read": 40000,
+   "mistralai/mistral-large-4-0": {
+    "input": 700000,
+    "output": 2100000,
+    "cache_read": 70000,
     "cache_write": null,
     "tiers": [],
-    "context": 131072,
-    "max_output": 104857,
+    "context": 1048576,
+    "max_output": 262144,
     "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
    },
    "mistralai/mistral-medium-3-5": {
     "input": 1500000,
@@ -3374,40 +3550,14 @@
     "lowest_effort": "none",
     "thinking_always_on": false
    },
-   "mistralai/mistral-medium-3.1": {
-    "input": 400000,
-    "output": 2000000,
-    "cache_read": 40000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 131072,
-    "max_output": 104857,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
    "mistralai/mistral-nemo": {
-    "input": 19000,
+    "input": 29000,
     "output": 30000,
     "cache_read": null,
     "cache_write": null,
     "tiers": [],
     "context": 131072,
     "max_output": 16384,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "mistralai/mistral-saba": {
-    "input": 200000,
-    "output": 600000,
-    "cache_read": 20000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 32768,
-    "max_output": 26214,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
@@ -3447,33 +3597,33 @@
     "tiers": [],
     "context": 128000,
     "max_output": 102400,
-    "structured_output": false,
+    "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
    "mistralai/mistral-small-3.2-24b-instruct": {
-    "input": 93750,
-    "output": 250000,
+    "input": 75000,
+    "output": 200000,
     "cache_read": null,
     "cache_write": null,
     "tiers": [],
-    "context": 256000,
+    "context": 131072,
     "max_output": 16384,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "mistralai/mixtral-8x22b-instruct": {
+   "mistralai/pixtral-large-2502": {
     "input": 2000000,
     "output": 6000000,
-    "cache_read": 200000,
+    "cache_read": null,
     "cache_write": null,
     "tiers": [],
-    "context": 65536,
-    "max_output": 52428,
-    "structured_output": true,
+    "context": 128000,
+    "max_output": 102400,
+    "structured_output": false,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
@@ -3491,53 +3641,14 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "moonshotai/kimi-k2": {
-    "input": 570000,
-    "output": 2300000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 131072,
-    "max_output": 98304,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "moonshotai/kimi-k2-0905": {
-    "input": 600000,
-    "output": 2500000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 262144,
-    "max_output": 98304,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "moonshotai/kimi-k2-thinking": {
-    "input": 600000,
+   "moonshotai/kimi-k2.5": {
+    "input": 500000,
     "output": 2500000,
     "cache_read": 150000,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
-    "max_output": 98304,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "moonshotai/kimi-k2.5": {
-    "input": 450000,
-    "output": 2250000,
-    "cache_read": 70000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 262144,
-    "max_output": 235929,
+    "max_output": 262144,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
@@ -3550,36 +3661,49 @@
     "cache_write": null,
     "tiers": [],
     "context": 262144,
-    "max_output": 235929,
+    "max_output": 262144,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
    "moonshotai/kimi-k2.7-code": {
-    "input": 656200,
-    "output": 3300000,
-    "cache_read": 180000,
+    "input": 630000,
+    "output": 3500000,
+    "cache_read": 150000,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
-    "max_output": 235929,
+    "max_output": 262144,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
    "moonshotai/kimi-k3": {
-    "input": 3000000,
-    "output": 15000000,
-    "cache_read": 300000,
+    "input": 192000,
+    "output": 15900000,
+    "cache_read": 182000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
-    "max_output": 943718,
+    "max_output": 1048576,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": "low",
+    "lowest_effort": "none",
+    "thinking_always_on": false
+   },
+   "moonshotai/kimi-k3.1-pro": {
+    "input": 207000,
+    "output": 8100000,
+    "cache_read": 155000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 770000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "morph/morph-v3-fast": {
@@ -3588,9 +3712,9 @@
     "cache_read": null,
     "cache_write": null,
     "tiers": [],
-    "context": 81920,
-    "max_output": 38000,
-    "structured_output": false,
+    "context": 262144,
+    "max_output": 131072,
+    "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
@@ -3608,53 +3732,14 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "nex-agi/nex-n2.5-mini": {
-    "input": 25000,
-    "output": 100000,
-    "cache_read": 2500,
+   "motif-technologies/motif-3": {
+    "input": 300000,
+    "output": 1200000,
+    "cache_read": 60000,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
     "max_output": 235929,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": "none",
-    "thinking_always_on": false
-   },
-   "nex-agi/nex-n2.5-pro": {
-    "input": 75000,
-    "output": 250000,
-    "cache_read": 15000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 262144,
-    "max_output": 235929,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": "none",
-    "thinking_always_on": false
-   },
-   "nousresearch/hermes-3-llama-3.1-405b": {
-    "input": 1000000,
-    "output": 1000000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 131072,
-    "max_output": 16384,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "nousresearch/hermes-3-llama-3.1-70b": {
-    "input": 700000,
-    "output": 700000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 131072,
-    "max_output": 16384,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
@@ -3663,24 +3748,24 @@
    "nousresearch/hermes-4-405b": {
     "input": 1000000,
     "output": 3000000,
-    "cache_read": null,
+    "cache_read": 200000,
     "cache_write": null,
     "tiers": [],
     "context": 131072,
     "max_output": 117964,
-    "structured_output": false,
+    "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
    "nvidia/nemotron-3-nano-30b-a3b": {
-    "input": 50000,
-    "output": 200000,
-    "cache_read": 30000,
+    "input": 60000,
+    "output": 240000,
+    "cache_read": 12000,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
-    "max_output": 235929,
+    "max_output": 262144,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
@@ -3700,42 +3785,29 @@
     "thinking_always_on": false
    },
    "nvidia/nemotron-3-super-120b-a12b": {
-    "input": 80000,
-    "output": 450000,
+    "input": 75000,
+    "output": 400000,
     "cache_read": null,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
-    "max_output": 235929,
+    "max_output": 16384,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": "low",
-    "thinking_always_on": false
-   },
-   "nvidia/nemotron-3-super-120b-a12b:free": {
-    "input": 0,
-    "output": 0,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 262144,
-    "max_output": 235929,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": "low",
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "nvidia/nemotron-3-ultra-550b-a55b": {
-    "input": 600000,
-    "output": 2400000,
-    "cache_read": 120000,
+    "input": 300000,
+    "output": 1200000,
+    "cache_read": 60000,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
-    "max_output": 182520,
+    "max_output": 128000,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": null,
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "nvidia/nemotron-3-ultra-550b-a55b:free": {
@@ -3748,43 +3820,17 @@
     "max_output": 65536,
     "structured_output": false,
     "effort": true,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "nvidia/nemotron-3.5-content-safety": {
-    "input": 200000,
-    "output": 200000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 131072,
-    "max_output": 117964,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "nvidia/nemotron-3.5-content-safety:free": {
-    "input": 0,
-    "output": 0,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 128000,
-    "max_output": 8192,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "nvidia/nemotron-3.5-lightning": {
-    "input": 60000,
-    "output": 160000,
-    "cache_read": 30000,
+    "input": 30000,
+    "output": 150000,
+    "cache_read": 6000,
     "cache_write": null,
     "tiers": [],
-    "context": 1000000,
-    "max_output": 32768,
+    "context": 1048576,
+    "max_output": 262144,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
@@ -3803,79 +3849,27 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "openai/gpt-3.5-turbo": {
-    "input": 500000,
-    "output": 1500000,
-    "cache_read": null,
+   "nvidia/nemotron-3.5-super-vl": {
+    "input": 150000,
+    "output": 470000,
+    "cache_read": 20000,
     "cache_write": null,
     "tiers": [],
-    "context": 16385,
-    "max_output": 4096,
+    "context": 1048576,
+    "max_output": 8192,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "openai/gpt-3.5-turbo-0613": {
-    "input": 1000000,
-    "output": 2000000,
+   "nvidia/nemotron-3.5-super-vl:free": {
+    "input": 0,
+    "output": 0,
     "cache_read": null,
     "cache_write": null,
     "tiers": [],
-    "context": 4095,
-    "max_output": 3685,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "openai/gpt-3.5-turbo-16k": {
-    "input": 3000000,
-    "output": 4000000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 16385,
-    "max_output": 4096,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "openai/gpt-3.5-turbo-instruct": {
-    "input": 1500000,
-    "output": 2000000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 4095,
-    "max_output": 3685,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "openai/gpt-4": {
-    "input": 30000000,
-    "output": 60000000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 8191,
-    "max_output": 4096,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "openai/gpt-4-turbo": {
-    "input": 10000000,
-    "output": 30000000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 128000,
-    "max_output": 4096,
+    "context": 1000000,
+    "max_output": 131072,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
@@ -3910,7 +3904,7 @@
    "openai/gpt-4.1-nano": {
     "input": 100000,
     "output": 400000,
-    "cache_read": 25000,
+    "cache_read": 30000,
     "cache_write": null,
     "tiers": [],
     "context": 1047576,
@@ -4014,7 +4008,7 @@
    "openai/gpt-5-mini": {
     "input": 250000,
     "output": 2000000,
-    "cache_read": 25000,
+    "cache_read": 30000,
     "cache_write": null,
     "tiers": [],
     "context": 400000,
@@ -4027,7 +4021,7 @@
    "openai/gpt-5-nano": {
     "input": 50000,
     "output": 400000,
-    "cache_read": 5000,
+    "cache_read": 10000,
     "cache_write": null,
     "tiers": [],
     "context": 400000,
@@ -4036,19 +4030,6 @@
     "effort": true,
     "lowest_effort": "minimal",
     "thinking_always_on": false
-   },
-   "openai/gpt-5-pro": {
-    "input": 15000000,
-    "output": 120000000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 400000,
-    "max_output": 128000,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": null,
-    "thinking_always_on": true
    },
    "openai/gpt-5.1": {
     "input": 1250000,
@@ -4100,7 +4081,7 @@
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
-    "thinking_always_on": false
+    "thinking_always_on": true
    },
    "openai/gpt-5.2": {
     "input": 1750000,
@@ -4113,19 +4094,6 @@
     "structured_output": true,
     "effort": true,
     "lowest_effort": "none",
-    "thinking_always_on": false
-   },
-   "openai/gpt-5.2-chat": {
-    "input": 1750000,
-    "output": 14000000,
-    "cache_read": 175000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 128000,
-    "max_output": 32000,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
     "thinking_always_on": false
    },
    "openai/gpt-5.2-codex": {
@@ -4362,24 +4330,24 @@
     "thinking_always_on": false
    },
    "openai/gpt-5.6-sol": {
-    "input": 2000000,
-    "output": 10000000,
-    "cache_read": 200000,
-    "cache_write": 2500000,
+    "input": 5000000,
+    "output": 30000000,
+    "cache_read": 500000,
+    "cache_write": 6250000,
     "tiers": [
      {
       "above": 200000,
-      "input": 4000000,
-      "output": 15000000,
-      "cache_read": 400000,
-      "cache_write": 5000000
+      "input": 10000000,
+      "output": 45000000,
+      "cache_read": 1000000,
+      "cache_write": 12500000
      },
      {
       "above": 272000,
-      "input": 4000000,
-      "output": 15000000,
-      "cache_read": 400000,
-      "cache_write": 5000000
+      "input": 10000000,
+      "output": 45000000,
+      "cache_read": 1000000,
+      "cache_write": 12500000
      }
     ],
     "context": 1050000,
@@ -4390,24 +4358,24 @@
     "thinking_always_on": false
    },
    "openai/gpt-5.6-sol-pro": {
-    "input": 4000000,
-    "output": 20000000,
-    "cache_read": 400000,
-    "cache_write": 5000000,
+    "input": 5000000,
+    "output": 30000000,
+    "cache_read": 500000,
+    "cache_write": 6250000,
     "tiers": [
      {
       "above": 200000,
-      "input": 8000000,
-      "output": 30000000,
-      "cache_read": 800000,
-      "cache_write": 10000000
+      "input": 10000000,
+      "output": 45000000,
+      "cache_read": 1000000,
+      "cache_write": 12500000
      },
      {
       "above": 272000,
-      "input": 8000000,
-      "output": 30000000,
-      "cache_read": 800000,
-      "cache_write": 10000000
+      "input": 10000000,
+      "output": 45000000,
+      "cache_read": 1000000,
+      "cache_write": 12500000
      }
     ],
     "context": 1050000,
@@ -4641,6 +4609,258 @@
     "lowest_effort": "none",
     "thinking_always_on": false
    },
+   "openai/gpt-6.1-sol": {
+    "input": 2000000,
+    "output": 10000000,
+    "cache_read": 100000,
+    "cache_write": 2500000,
+    "tiers": [
+     {
+      "above": 200000,
+      "input": 4000000,
+      "output": 15000000,
+      "cache_read": 200000,
+      "cache_write": 5000000
+     },
+     {
+      "above": 272000,
+      "input": 4000000,
+      "output": 15000000,
+      "cache_read": 200000,
+      "cache_write": 5000000
+     }
+    ],
+    "context": 1050000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "openai/gpt-6.1-sol-pro": {
+    "input": 2000000,
+    "output": 10000000,
+    "cache_read": 100000,
+    "cache_write": 2500000,
+    "tiers": [
+     {
+      "above": 200000,
+      "input": 4000000,
+      "output": 15000000,
+      "cache_read": 200000,
+      "cache_write": 5000000
+     },
+     {
+      "above": 272000,
+      "input": 4000000,
+      "output": 15000000,
+      "cache_read": 200000,
+      "cache_write": 5000000
+     }
+    ],
+    "context": 1050000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "openai/gpt-6.1-terra": {
+    "input": 1000000,
+    "output": 5000000,
+    "cache_read": 50000,
+    "cache_write": 1250000,
+    "tiers": [
+     {
+      "above": 200000,
+      "input": 2000000,
+      "output": 7500000,
+      "cache_read": 100000,
+      "cache_write": 2500000
+     },
+     {
+      "above": 272000,
+      "input": 2000000,
+      "output": 7500000,
+      "cache_read": 100000,
+      "cache_write": 2500000
+     }
+    ],
+    "context": 1050000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
+    "thinking_always_on": false
+   },
+   "openai/gpt-6.1-terra-pro": {
+    "input": 1000000,
+    "output": 5000000,
+    "cache_read": 50000,
+    "cache_write": 1250000,
+    "tiers": [
+     {
+      "above": 200000,
+      "input": 2000000,
+      "output": 7500000,
+      "cache_read": 100000,
+      "cache_write": 2500000
+     },
+     {
+      "above": 272000,
+      "input": 2000000,
+      "output": 7500000,
+      "cache_read": 100000,
+      "cache_write": 2500000
+     }
+    ],
+    "context": 1050000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "openai/gpt-6.2-astra": {
+    "input": 8000000,
+    "output": 40000000,
+    "cache_read": 400000,
+    "cache_write": 10000000,
+    "tiers": [
+     {
+      "above": 200000,
+      "input": 16000000,
+      "output": 60000000,
+      "cache_read": 800000,
+      "cache_write": 20000000
+     },
+     {
+      "above": 272000,
+      "input": 16000000,
+      "output": 60000000,
+      "cache_read": 800000,
+      "cache_write": 20000000
+     }
+    ],
+    "context": 1050000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "openai/gpt-6.2-astra-pro": {
+    "input": 8000000,
+    "output": 40000000,
+    "cache_read": 400000,
+    "cache_write": 10000000,
+    "tiers": [
+     {
+      "above": 200000,
+      "input": 16000000,
+      "output": 60000000,
+      "cache_read": 800000,
+      "cache_write": 20000000
+     },
+     {
+      "above": 272000,
+      "input": 16000000,
+      "output": 60000000,
+      "cache_read": 800000,
+      "cache_write": 20000000
+     }
+    ],
+    "context": 1050000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "openai/gpt-6.2-sol": {
+    "input": 2000000,
+    "output": 10000000,
+    "cache_read": 100000,
+    "cache_write": 2500000,
+    "tiers": [
+     {
+      "above": 200000,
+      "input": 4000000,
+      "output": 15000000,
+      "cache_read": 200000,
+      "cache_write": 5000000
+     },
+     {
+      "above": 272000,
+      "input": 4000000,
+      "output": 15000000,
+      "cache_read": 200000,
+      "cache_write": 5000000
+     }
+    ],
+    "context": 1050000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "openai/gpt-6.2-sol-pro": {
+    "input": 2000000,
+    "output": 10000000,
+    "cache_read": 100000,
+    "cache_write": 2500000,
+    "tiers": [
+     {
+      "above": 200000,
+      "input": 4000000,
+      "output": 15000000,
+      "cache_read": 200000,
+      "cache_write": 5000000
+     },
+     {
+      "above": 272000,
+      "input": 4000000,
+      "output": 15000000,
+      "cache_read": 200000,
+      "cache_write": 5000000
+     }
+    ],
+    "context": 1050000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "openai/gpt-6.3-astra": {
+    "input": 8000000,
+    "output": 40000000,
+    "cache_read": 400000,
+    "cache_write": 10000000,
+    "tiers": [
+     {
+      "above": 200000,
+      "input": 16000000,
+      "output": 60000000,
+      "cache_read": 800000,
+      "cache_write": 20000000
+     },
+     {
+      "above": 272000,
+      "input": 16000000,
+      "output": 60000000,
+      "cache_read": 800000,
+      "cache_write": 20000000
+     }
+    ],
+    "context": 1050000,
+    "max_output": 128000,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
    "openai/gpt-chat-latest": {
     "input": 5000000,
     "output": 30000000,
@@ -4655,35 +4875,35 @@
     "thinking_always_on": false
    },
    "openai/gpt-oss-120b": {
-    "input": 150000,
-    "output": 600000,
-    "cache_read": 75000,
+    "input": 90000,
+    "output": 360000,
+    "cache_read": null,
     "cache_write": null,
     "tiers": [],
     "context": 131072,
-    "max_output": 65536,
+    "max_output": 131072,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
     "thinking_always_on": true
    },
    "openai/gpt-oss-20b": {
-    "input": 18000,
-    "output": 90000,
-    "cache_read": 9000,
+    "input": 30000,
+    "output": 130000,
+    "cache_read": 30000,
     "cache_write": null,
     "tiers": [],
     "context": 131072,
-    "max_output": 32768,
+    "max_output": 131072,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
     "thinking_always_on": true
    },
    "openai/gpt-oss-safeguard-20b": {
-    "input": 75000,
-    "output": 300000,
-    "cache_read": 37500,
+    "input": 170000,
+    "output": 360000,
+    "cache_read": 90000,
     "cache_write": null,
     "tiers": [],
     "context": 131072,
@@ -4691,110 +4911,6 @@
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
-    "thinking_always_on": true
-   },
-   "openai/o1": {
-    "input": 15000000,
-    "output": 60000000,
-    "cache_read": 7500000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 200000,
-    "max_output": 100000,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "openai/o1-pro": {
-    "input": 150000000,
-    "output": 600000000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 200000,
-    "max_output": 100000,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "openai/o3": {
-    "input": 2000000,
-    "output": 8000000,
-    "cache_read": 500000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 200000,
-    "max_output": 100000,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "openai/o3-mini": {
-    "input": 1100000,
-    "output": 4400000,
-    "cache_read": 550000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 200000,
-    "max_output": 100000,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "openai/o3-mini-high": {
-    "input": 1100000,
-    "output": 4400000,
-    "cache_read": 550000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 200000,
-    "max_output": 100000,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": null,
-    "thinking_always_on": true
-   },
-   "openai/o3-pro": {
-    "input": 20000000,
-    "output": 80000000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 200000,
-    "max_output": 100000,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "openai/o4-mini": {
-    "input": 1100000,
-    "output": 4400000,
-    "cache_read": 275000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 200000,
-    "max_output": 100000,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "openai/o4-mini-high": {
-    "input": 1100000,
-    "output": 4400000,
-    "cache_read": 275000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 200000,
-    "max_output": 100000,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": null,
     "thinking_always_on": true
    },
    "openrouter/free": {
@@ -4808,6 +4924,19 @@
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
+    "thinking_always_on": false
+   },
+   "particle-ai/particle-1": {
+    "input": 70000,
+    "output": 500000,
+    "cache_read": 30000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 131072,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "perceptron/perceptron-mk1": {
@@ -4901,58 +5030,6 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "poolside/laguna-s-2.1": {
-    "input": 90000,
-    "output": 180000,
-    "cache_read": 9000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 1048576,
-    "max_output": 131072,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "poolside/laguna-s-2.1:free": {
-    "input": 0,
-    "output": 0,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 262144,
-    "max_output": 32768,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "poolside/laguna-xs-2.1": {
-    "input": 60000,
-    "output": 120000,
-    "cache_read": 30000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 262144,
-    "max_output": 32768,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "poolside/laguna-xs-2.1:free": {
-    "input": 0,
-    "output": 0,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 262144,
-    "max_output": 32768,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
    "prism-ml/ternary-bonsai-2-27b": {
     "input": 75000,
     "output": 500000,
@@ -4963,6 +5040,19 @@
     "max_output": 32768,
     "structured_output": true,
     "effort": true,
+    "lowest_effort": "none",
+    "thinking_always_on": false
+   },
+   "prism-ml/ternary-bonsai-2-9b": {
+    "input": 80000,
+    "output": 130000,
+    "cache_read": 40000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 262144,
+    "max_output": 65536,
+    "structured_output": true,
+    "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
@@ -4979,19 +5069,6 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "qwen/qwen-2.5-7b-instruct": {
-    "input": 100000,
-    "output": 200000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 32768,
-    "max_output": 29491,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
    "qwen/qwen-2.5-coder-32b-instruct": {
     "input": 660000,
     "output": 1000000,
@@ -4999,7 +5076,7 @@
     "cache_write": null,
     "tiers": [],
     "context": 32768,
-    "max_output": 29491,
+    "max_output": 8192,
     "structured_output": false,
     "effort": false,
     "lowest_effort": null,
@@ -5033,34 +5110,6 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "qwen/qwen-plus-2025-07-28": {
-    "input": 260000,
-    "output": 780000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [
-     {
-      "above": 200000,
-      "input": 780000,
-      "output": 2340000,
-      "cache_read": null,
-      "cache_write": null
-     },
-     {
-      "above": 256000,
-      "input": 780000,
-      "output": 2340000,
-      "cache_read": null,
-      "cache_write": null
-     }
-    ],
-    "context": 1000000,
-    "max_output": 32768,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
    "qwen/qwen2.5-vl-72b-instruct": {
     "input": 800000,
     "output": 1000000,
@@ -5068,7 +5117,7 @@
     "cache_write": null,
     "tiers": [],
     "context": 128000,
-    "max_output": 115200,
+    "max_output": 8192,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
@@ -5080,87 +5129,48 @@
     "cache_read": null,
     "cache_write": null,
     "tiers": [],
-    "context": 131072,
+    "context": 40960,
     "max_output": 16384,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "qwen/qwen3-235b-a22b": {
-    "input": 455000,
-    "output": 1820000,
+   "qwen/qwen3-235b-a22b-2507": {
+    "input": 90000,
+    "output": 550000,
     "cache_read": null,
     "cache_write": null,
     "tiers": [],
-    "context": 131072,
-    "max_output": 8192,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "qwen/qwen3-235b-a22b-2507": {
-    "input": 87500,
-    "output": 350000,
-    "cache_read": 17500,
-    "cache_write": null,
-    "tiers": [],
     "context": 262144,
-    "max_output": 235929,
+    "max_output": 16384,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "qwen/qwen3-235b-a22b-thinking-2507": {
-    "input": 230000,
-    "output": 2300000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 131072,
-    "max_output": 117964,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
    "qwen/qwen3-30b-a3b": {
-    "input": 130000,
-    "output": 520000,
+    "input": 120000,
+    "output": 500000,
     "cache_read": null,
     "cache_write": null,
     "tiers": [],
-    "context": 131072,
-    "max_output": 8192,
+    "context": 40960,
+    "max_output": 16384,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
    "qwen/qwen3-30b-a3b-instruct-2507": {
-    "input": 48150,
-    "output": 193050,
-    "cache_read": null,
+    "input": 100000,
+    "output": 300000,
+    "cache_read": 100000,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
-    "max_output": 32000,
+    "max_output": 16384,
     "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "qwen/qwen3-30b-a3b-thinking-2507": {
-    "input": 200000,
-    "output": 2400000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 81920,
-    "max_output": 32768,
-    "structured_output": false,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
@@ -5174,19 +5184,6 @@
     "context": 131072,
     "max_output": 16384,
     "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "qwen/qwen3-8b": {
-    "input": 117000,
-    "output": 455000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 131072,
-    "max_output": 8192,
-    "structured_output": false,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
@@ -5205,13 +5202,13 @@
     "thinking_always_on": false
    },
    "qwen/qwen3-coder-30b-a3b-instruct": {
-    "input": 70000,
-    "output": 280000,
+    "input": 150000,
+    "output": 600000,
     "cache_read": null,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
-    "max_output": 235929,
+    "max_output": 65536,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
@@ -5252,90 +5249,6 @@
     "cache_write": null,
     "tiers": [],
     "context": 262144,
-    "max_output": 235929,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "qwen/qwen3-coder-plus": {
-    "input": 650000,
-    "output": 3250000,
-    "cache_read": 130000,
-    "cache_write": 812500,
-    "tiers": [
-     {
-      "above": 32000,
-      "input": 1170000,
-      "output": 5850000,
-      "cache_read": 234000,
-      "cache_write": 1462500
-     },
-     {
-      "above": 128000,
-      "input": 1950000,
-      "output": 9750000,
-      "cache_read": 390000,
-      "cache_write": 2437500
-     }
-    ],
-    "context": 1000000,
-    "max_output": 65536,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "qwen/qwen3-max": {
-    "input": 780000,
-    "output": 3900000,
-    "cache_read": 156000,
-    "cache_write": 975000,
-    "tiers": [
-     {
-      "above": 32000,
-      "input": 1560000,
-      "output": 7800000,
-      "cache_read": 312000,
-      "cache_write": 1950000
-     },
-     {
-      "above": 128000,
-      "input": 1950000,
-      "output": 9750000,
-      "cache_read": 390000,
-      "cache_write": 2437500
-     }
-    ],
-    "context": 262144,
-    "max_output": 65536,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "qwen/qwen3-max-thinking": {
-    "input": 780000,
-    "output": 3900000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [
-     {
-      "above": 32000,
-      "input": 1560000,
-      "output": 7800000,
-      "cache_read": null,
-      "cache_write": null
-     },
-     {
-      "above": 128000,
-      "input": 1950000,
-      "output": 9750000,
-      "cache_read": null,
-      "cache_write": null
-     }
-    ],
-    "context": 262144,
     "max_output": 65536,
     "structured_output": true,
     "effort": false,
@@ -5349,20 +5262,7 @@
     "cache_write": null,
     "tiers": [],
     "context": 262144,
-    "max_output": 235929,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "qwen/qwen3-next-80b-a3b-thinking": {
-    "input": 150000,
-    "output": 1200000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 262144,
-    "max_output": 235929,
+    "max_output": 32768,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
@@ -5375,19 +5275,6 @@
     "cache_write": null,
     "tiers": [],
     "context": 262144,
-    "max_output": 32768,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "qwen/qwen3-vl-235b-a22b-thinking": {
-    "input": 400000,
-    "output": 4000000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 131072,
     "max_output": 32768,
     "structured_output": true,
     "effort": false,
@@ -5407,52 +5294,13 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "qwen/qwen3-vl-30b-a3b-thinking": {
-    "input": 200000,
-    "output": 2400000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 262144,
-    "max_output": 32768,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "qwen/qwen3-vl-32b-instruct": {
-    "input": 104000,
-    "output": 416000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 131072,
-    "max_output": 32768,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
    "qwen/qwen3-vl-8b-instruct": {
-    "input": 117000,
-    "output": 455000,
-    "cache_read": null,
+    "input": 250000,
+    "output": 750000,
+    "cache_read": 120000,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
-    "max_output": 32768,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "qwen/qwen3-vl-8b-thinking": {
-    "input": 180000,
-    "output": 2100000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 131072,
     "max_output": 32768,
     "structured_output": true,
     "effort": false,
@@ -5466,16 +5314,29 @@
     "cache_write": null,
     "tiers": [],
     "context": 262144,
-    "max_output": 235929,
+    "max_output": 65536,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
    "qwen/qwen3.5-27b": {
-    "input": 195000,
-    "output": 1560000,
+    "input": 260000,
+    "output": 2600000,
     "cache_read": null,
+    "cache_write": null,
+    "tiers": [],
+    "context": 262144,
+    "max_output": 81920,
+    "structured_output": true,
+    "effort": false,
+    "lowest_effort": null,
+    "thinking_always_on": false
+   },
+   "qwen/qwen3.5-27b:tee": {
+    "input": 225000,
+    "output": 1880000,
+    "cache_read": 56250,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
@@ -5486,39 +5347,39 @@
     "thinking_always_on": false
    },
    "qwen/qwen3.5-35b-a3b": {
-    "input": 162500,
-    "output": 1300000,
-    "cache_read": null,
+    "input": 65000,
+    "output": 750000,
+    "cache_read": 32500,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
-    "max_output": 65536,
+    "max_output": 131072,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
    "qwen/qwen3.5-397b-a17b": {
-    "input": 550000,
-    "output": 3500000,
-    "cache_read": 225000,
+    "input": 450000,
+    "output": 3000000,
+    "cache_read": 220000,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
-    "max_output": 235929,
+    "max_output": 81920,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
    "qwen/qwen3.5-9b": {
-    "input": 100000,
-    "output": 150000,
-    "cache_read": null,
+    "input": 85000,
+    "output": 125000,
+    "cache_read": 76500,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
-    "max_output": 32768,
+    "max_output": 40960,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
@@ -5606,14 +5467,27 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "qwen/qwen3.6-35b-a3b": {
-    "input": 150000,
-    "output": 1000000,
-    "cache_read": 50000,
+   "qwen/qwen3.6-27b:tee": {
+    "input": 310000,
+    "output": 3040000,
+    "cache_read": 117800,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
-    "max_output": 235929,
+    "max_output": 65536,
+    "structured_output": true,
+    "effort": false,
+    "lowest_effort": null,
+    "thinking_always_on": false
+   },
+   "qwen/qwen3.6-35b-a3b": {
+    "input": 120000,
+    "output": 900000,
+    "cache_read": 108000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 262144,
+    "max_output": 65536,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
@@ -5641,27 +5515,6 @@
      }
     ],
     "context": 1000000,
-    "max_output": 65536,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "qwen/qwen3.6-max-preview": {
-    "input": 1027000,
-    "output": 6162000,
-    "cache_read": null,
-    "cache_write": 1283750,
-    "tiers": [
-     {
-      "above": 128000,
-      "input": 1580000,
-      "output": 9480000,
-      "cache_read": null,
-      "cache_write": 1975000
-     }
-    ],
-    "context": 262144,
     "max_output": 65536,
     "structured_output": true,
     "effort": false,
@@ -5771,7 +5624,7 @@
     "cache_read": 250000,
     "cache_write": null,
     "tiers": [],
-    "context": 1048576,
+    "context": 1000000,
     "max_output": 131072,
     "structured_output": true,
     "effort": true,
@@ -5779,29 +5632,29 @@
     "thinking_always_on": true
    },
    "qwen/qwen3.8-27b": {
-    "input": 44900,
-    "output": 4400000,
-    "cache_read": 35900,
+    "input": 40000,
+    "output": 1350000,
+    "cache_read": 18000,
     "cache_write": null,
     "tiers": [],
-    "context": 1000000,
-    "max_output": 235929,
+    "context": 1024000,
+    "max_output": 65536,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": "low",
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
-   "qwen/qwen3.8-27b:free": {
-    "input": 0,
-    "output": 0,
-    "cache_read": null,
+   "qwen/qwen3.8-27b:tee": {
+    "input": 75000,
+    "output": 1560000,
+    "cache_read": 20400,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
-    "max_output": 235929,
+    "max_output": 65536,
     "structured_output": true,
     "effort": true,
-    "lowest_effort": "low",
+    "lowest_effort": "none",
     "thinking_always_on": false
    },
    "qwen/qwen3.8-flash": {
@@ -5856,6 +5709,84 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
+   "qwen/qwen4-35b-a3b": {
+    "input": 60000,
+    "output": 360000,
+    "cache_read": 3000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 65536,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
+    "thinking_always_on": false
+   },
+   "qwen/qwen4-35b-a3b:tee": {
+    "input": 36000,
+    "output": 220000,
+    "cache_read": 1800,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 65536,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
+    "thinking_always_on": false
+   },
+   "qwen/qwen4-max": {
+    "input": 1425000,
+    "output": 4275000,
+    "cache_read": 71250,
+    "cache_write": 1781250,
+    "tiers": [],
+    "context": 1000000,
+    "max_output": 131072,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
+    "thinking_always_on": false
+   },
+   "radixark/daisyrose-27b": {
+    "input": 200000,
+    "output": 2500000,
+    "cache_read": 50000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 262144,
+    "max_output": 262144,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
+    "thinking_always_on": false
+   },
+   "recursive/flint-v1.1:free": {
+    "input": 0,
+    "output": 0,
+    "cache_read": null,
+    "cache_write": null,
+    "tiers": [],
+    "context": 262144,
+    "max_output": 235929,
+    "structured_output": false,
+    "effort": false,
+    "lowest_effort": null,
+    "thinking_always_on": false
+   },
+   "reflection/beam-1.0-501b-a23b": {
+    "input": 125000,
+    "output": 400000,
+    "cache_read": 15000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 131072,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
    "rekaai/reka-edge": {
     "input": 100000,
     "output": 100000,
@@ -5904,6 +5835,19 @@
     "context": 256000,
     "max_output": 128000,
     "structured_output": false,
+    "effort": false,
+    "lowest_effort": null,
+    "thinking_always_on": false
+   },
+   "ricursiveai/ripple-65b-preview": {
+    "input": 200000,
+    "output": 600000,
+    "cache_read": 20000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 131072,
+    "max_output": 131072,
+    "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
@@ -5978,9 +5922,9 @@
     "thinking_always_on": true
    },
    "sakana/sakana-namazu": {
-    "input": 950000,
-    "output": 4000000,
-    "cache_read": 150000,
+    "input": 1900000,
+    "output": 6000000,
+    "cache_read": 300000,
     "cache_write": null,
     "tiers": [],
     "context": 262144,
@@ -6003,53 +5947,53 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "sao10k/l3.1-euryale-70b": {
-    "input": 850000,
-    "output": 850000,
+   "scaledown/extract": {
+    "input": 40000,
+    "output": 0,
     "cache_read": null,
     "cache_write": null,
     "tiers": [],
-    "context": 131072,
-    "max_output": 16384,
-    "structured_output": true,
+    "context": 1000000,
+    "max_output": 900000,
+    "structured_output": false,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "sao10k/l3.3-euryale-70b": {
-    "input": 650000,
-    "output": 750000,
+   "scaledown/summarize": {
+    "input": 40000,
+    "output": 0,
     "cache_read": null,
     "cache_write": null,
     "tiers": [],
-    "context": 131072,
-    "max_output": 16384,
-    "structured_output": true,
+    "context": 1000000,
+    "max_output": 4000,
+    "structured_output": false,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "stealth/space-bunny-alpha": {
+   "scaledown/toolcall-fast:free": {
+    "input": 0,
+    "output": 0,
+    "cache_read": null,
+    "cache_write": null,
+    "tiers": [],
+    "context": 100000,
+    "max_output": 90000,
+    "structured_output": false,
+    "effort": false,
+    "lowest_effort": null,
+    "thinking_always_on": false
+   },
+   "scaledown/toolcall:free": {
     "input": 0,
     "output": 0,
     "cache_read": null,
     "cache_write": null,
     "tiers": [],
     "context": 1000000,
-    "max_output": 524288,
-    "structured_output": false,
-    "effort": true,
-    "lowest_effort": "low",
-    "thinking_always_on": true
-   },
-   "stepfun/step-3.5-flash": {
-    "input": 100000,
-    "output": 300000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 262144,
-    "max_output": 65536,
+    "max_output": 900000,
     "structured_output": false,
     "effort": false,
     "lowest_effort": null,
@@ -6061,25 +6005,25 @@
     "cache_read": 40000,
     "cache_write": null,
     "tiers": [],
-    "context": 262144,
-    "max_output": 230400,
+    "context": 256000,
+    "max_output": 256000,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
     "thinking_always_on": true
    },
-   "tencent/hunyuan-a13b-instruct": {
-    "input": 140000,
-    "output": 570000,
-    "cache_read": null,
+   "stepfun/step-5": {
+    "input": 1000000,
+    "output": 2700000,
+    "cache_read": 100000,
     "cache_write": null,
     "tiers": [],
-    "context": 131072,
-    "max_output": 117964,
+    "context": 1048576,
+    "max_output": 65536,
     "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
    },
    "tencent/hy-mt2-1.8b": {
     "input": 44000,
@@ -6120,43 +6064,30 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "tencent/hy3": {
-    "input": 132000,
-    "output": 528000,
-    "cache_read": 33000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 262144,
-    "max_output": 128000,
-    "structured_output": true,
-    "effort": true,
-    "lowest_effort": "none",
-    "thinking_always_on": false
-   },
-   "tencent/hy3-preview": {
-    "input": 180000,
-    "output": 600000,
-    "cache_read": 60000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 262144,
-    "max_output": 235929,
-    "structured_output": false,
-    "effort": true,
-    "lowest_effort": "none",
-    "thinking_always_on": false
-   },
-   "tencent/hy4-preview": {
-    "input": 834000,
-    "output": 2501000,
-    "cache_read": 42000,
+   "tencent/hy4": {
+    "input": 417000,
+    "output": 1250500,
+    "cache_read": 21000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
-    "max_output": 64000,
+    "max_output": 65536,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "none",
+    "thinking_always_on": false
+   },
+   "tencent/hy4-flash": {
+    "input": 70000,
+    "output": 281000,
+    "cache_read": 3000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 65536,
+    "structured_output": true,
+    "effort": false,
+    "lowest_effort": null,
     "thinking_always_on": false
    },
    "thedrummer/cydonia-24b-v4.1": {
@@ -6199,16 +6130,55 @@
     "thinking_always_on": false
    },
    "thinkingmachines/inkling": {
-    "input": 1000000,
-    "output": 4050000,
-    "cache_read": 170000,
+    "input": 1200000,
+    "output": 5000000,
+    "cache_read": 270000,
     "cache_write": null,
     "tiers": [],
-    "context": 524288,
-    "max_output": 471859,
+    "context": 1048576,
+    "max_output": 262144,
     "structured_output": false,
     "effort": true,
     "lowest_effort": "none",
+    "thinking_always_on": false
+   },
+   "thinkingmachines/inkling-2-mini": {
+    "input": 24750,
+    "output": 99000,
+    "cache_read": 11760,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 65536,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
+    "thinking_always_on": false
+   },
+   "thinkingmachines/inkling-2-mini:tee": {
+    "input": 60000,
+    "output": 240000,
+    "cache_read": 28380,
+    "cache_write": null,
+    "tiers": [],
+    "context": 262144,
+    "max_output": 65536,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
+    "thinking_always_on": false
+   },
+   "thinkingmachines/inkling-2-small": {
+    "input": 150000,
+    "output": 500000,
+    "cache_read": 30000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 262144,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "minimal",
     "thinking_always_on": false
    },
    "thinkingmachines/inkling-small": {
@@ -6224,62 +6194,23 @@
     "lowest_effort": "none",
     "thinking_always_on": false
    },
-   "thinkingmachines/inkling-small:free": {
-    "input": 0,
-    "output": 0,
-    "cache_read": null,
+   "tngtech/deepseek-r1t2-chimera": {
+    "input": 1000000,
+    "output": 2625000,
+    "cache_read": 20000,
     "cache_write": null,
     "tiers": [],
-    "context": 1048576,
-    "max_output": 262144,
-    "structured_output": false,
-    "effort": true,
-    "lowest_effort": "none",
-    "thinking_always_on": false
-   },
-   "thinkingmachines/inkling:free": {
-    "input": 0,
-    "output": 0,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 1048576,
-    "max_output": 262144,
-    "structured_output": false,
-    "effort": true,
-    "lowest_effort": "none",
-    "thinking_always_on": false
-   },
-   "unbiased/pareto": {
-    "input": 2500000,
-    "output": 7500000,
-    "cache_read": 250000,
-    "cache_write": null,
-    "tiers": [],
-    "context": 262144,
-    "max_output": 131072,
-    "structured_output": false,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "undi95/remm-slerp-l2-13b": {
-    "input": 350000,
-    "output": 650000,
-    "cache_read": null,
-    "cache_write": null,
-    "tiers": [],
-    "context": 6144,
-    "max_output": 5529,
+    "context": 131072,
+    "max_output": 32768,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "upstage/solar-mini4": {
-    "input": 50000,
-    "output": 200000,
-    "cache_read": 5000,
+   "upstage/solar-mini-4-5": {
+    "input": 30000,
+    "output": 120000,
+    "cache_read": 3000,
     "cache_write": null,
     "tiers": [],
     "context": 524288,
@@ -6289,23 +6220,23 @@
     "lowest_effort": "none",
     "thinking_always_on": false
    },
-   "upstage/solar-pro-3": {
-    "input": 150000,
-    "output": 600000,
-    "cache_read": 15000,
+   "upstage/solar-pro-4-contributor": {
+    "input": 90000,
+    "output": 360000,
+    "cache_read": 18000,
     "cache_write": null,
     "tiers": [],
-    "context": 131072,
-    "max_output": 117964,
+    "context": 524288,
+    "max_output": 131072,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "none",
     "thinking_always_on": false
    },
    "upstage/solar-pro4": {
-    "input": 90000,
-    "output": 360000,
-    "cache_read": 18000,
+    "input": 150000,
+    "output": 600000,
+    "cache_read": 30000,
     "cache_write": null,
     "tiers": [],
     "context": 524288,
@@ -6364,7 +6295,7 @@
      }
     ],
     "context": 2000000,
-    "max_output": 1800000,
+    "max_output": 30000,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
@@ -6385,7 +6316,7 @@
      }
     ],
     "context": 1000000,
-    "max_output": 900000,
+    "max_output": 30000,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "none",
@@ -6406,7 +6337,7 @@
      }
     ],
     "context": 500000,
-    "max_output": 450000,
+    "max_output": 500000,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
@@ -6427,7 +6358,7 @@
      }
     ],
     "context": 500000,
-    "max_output": 450000,
+    "max_output": 500000,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
@@ -6448,58 +6379,11 @@
      }
     ],
     "context": 500000,
-    "max_output": 450000,
+    "max_output": 500000,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
     "thinking_always_on": true
-   },
-   "x-ai/grok-build-0.1": {
-    "input": 1000000,
-    "output": 2000000,
-    "cache_read": 200000,
-    "cache_write": null,
-    "tiers": [
-     {
-      "above": 200000,
-      "input": 2000000,
-      "output": 4000000,
-      "cache_read": 400000,
-      "cache_write": null
-     }
-    ],
-    "context": 256000,
-    "max_output": 230400,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "xiaomi/mimo-v2.5": {
-    "input": 140000,
-    "output": 280000,
-    "cache_read": 2800,
-    "cache_write": null,
-    "tiers": [],
-    "context": 1050000,
-    "max_output": 131072,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
-   },
-   "xiaomi/mimo-v2.5-pro": {
-    "input": 435000,
-    "output": 870000,
-    "cache_read": 3600,
-    "cache_write": null,
-    "tiers": [],
-    "context": 1050000,
-    "max_output": 131072,
-    "structured_output": true,
-    "effort": false,
-    "lowest_effort": null,
-    "thinking_always_on": false
    },
    "xiaomi/mimo-v2.6-flash": {
     "input": 140000,
@@ -6514,13 +6398,26 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
+   "xiaomi/mimo-v2.6-flash-mopd": {
+    "input": 500000,
+    "output": 1000000,
+    "cache_read": 50000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 32768,
+    "structured_output": true,
+    "effort": false,
+    "lowest_effort": null,
+    "thinking_always_on": false
+   },
    "xiaomi/mimo-v2.6-pro": {
     "input": 435000,
     "output": 870000,
     "cache_read": 3600,
     "cache_write": null,
     "tiers": [],
-    "context": 1050000,
+    "context": 1048576,
     "max_output": 131072,
     "structured_output": true,
     "effort": false,
@@ -6554,9 +6451,9 @@
     "thinking_always_on": false
    },
    "z-ai/glm-4.5-air": {
-    "input": 130000,
-    "output": 850000,
-    "cache_read": 25000,
+    "input": 200000,
+    "output": 1100000,
+    "cache_read": 30000,
     "cache_write": null,
     "tiers": [],
     "context": 131072,
@@ -6580,13 +6477,13 @@
     "thinking_always_on": false
    },
    "z-ai/glm-4.6": {
-    "input": 430000,
-    "output": 1750000,
-    "cache_read": 80000,
+    "input": 500000,
+    "output": 2000000,
+    "cache_read": 100000,
     "cache_write": null,
     "tiers": [],
-    "context": 204800,
-    "max_output": 16384,
+    "context": 202752,
+    "max_output": 131072,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
@@ -6611,7 +6508,7 @@
     "cache_read": 110000,
     "cache_write": null,
     "tiers": [],
-    "context": 204800,
+    "context": 202752,
     "max_output": 131072,
     "structured_output": true,
     "effort": false,
@@ -6624,21 +6521,21 @@
     "cache_read": null,
     "cache_write": null,
     "tiers": [],
-    "context": 200000,
-    "max_output": 117964,
+    "context": 131072,
+    "max_output": 131072,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
    "z-ai/glm-5": {
-    "input": 600000,
-    "output": 1920000,
-    "cache_read": 120000,
+    "input": 1000000,
+    "output": 3200000,
+    "cache_read": 200000,
     "cache_write": null,
     "tiers": [],
     "context": 204800,
-    "max_output": 128000,
+    "max_output": 131072,
     "structured_output": true,
     "effort": false,
     "lowest_effort": null,
@@ -6670,40 +6567,66 @@
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "z-ai/glm-5.2": {
-    "input": 324900,
-    "output": 3520000,
-    "cache_read": 259900,
+   "z-ai/glm-5.1:tee": {
+    "input": 940000,
+    "output": 2950000,
+    "cache_read": 170140,
     "cache_write": null,
     "tiers": [],
-    "context": 1048576,
-    "max_output": 943718,
+    "context": 202752,
+    "max_output": 65535,
     "structured_output": true,
-    "effort": true,
+    "effort": false,
     "lowest_effort": null,
     "thinking_always_on": false
    },
-   "z-ai/glm-5.3": {
-    "input": 1400000,
-    "output": 4400000,
-    "cache_read": 260000,
+   "z-ai/glm-5.2": {
+    "input": 620000,
+    "output": 2420000,
+    "cache_read": 140000,
     "cache_write": null,
     "tiers": [],
-    "context": 1310720,
-    "max_output": 943717,
+    "context": 1048576,
+    "max_output": 131072,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "none",
+    "thinking_always_on": false
+   },
+   "z-ai/glm-5.3": {
+    "input": 69700,
+    "output": 1400000,
+    "cache_read": 68900,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 131072,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
     "thinking_always_on": true
    },
    "z-ai/glm-5.3-flash": {
-    "input": 150000,
-    "output": 500000,
-    "cache_read": 30000,
+    "input": 74000,
+    "output": 240000,
+    "cache_read": 20000,
     "cache_write": null,
     "tiers": [],
-    "context": 1310720,
-    "max_output": 943717,
+    "context": 1048576,
+    "max_output": 131072,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "z-ai/glm-5.3-flash:tee": {
+    "input": 80000,
+    "output": 500000,
+    "cache_read": 12000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 131072,
     "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
@@ -6712,25 +6635,64 @@
    "z-ai/glm-5.3-flashx": {
     "input": 370000,
     "output": 1250000,
-    "cache_read": 90000,
+    "cache_read": 75000,
     "cache_write": null,
     "tiers": [],
     "context": 1048576,
+    "max_output": 131072,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "z-ai/glm-5.3-flashx-legal": {
+    "input": 370000,
+    "output": 1250000,
+    "cache_read": 75000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 131072,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "z-ai/glm-5.3-prime": {
+    "input": 1680000,
+    "output": 5280000,
+    "cache_read": 336000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1000000,
     "max_output": 131072,
     "structured_output": false,
     "effort": true,
     "lowest_effort": "low",
     "thinking_always_on": true
    },
-   "z-ai/glm-5.3-prime": {
-    "input": 2800000,
-    "output": 8800000,
-    "cache_read": 560000,
+   "z-ai/glm-5.3:free": {
+    "input": 0,
+    "output": 0,
+    "cache_read": null,
     "cache_write": null,
     "tiers": [],
-    "context": 1000000,
+    "context": 1048576,
     "max_output": 131072,
-    "structured_output": false,
+    "structured_output": true,
+    "effort": true,
+    "lowest_effort": "low",
+    "thinking_always_on": true
+   },
+   "z-ai/glm-5.4": {
+    "input": 1400000,
+    "output": 4400000,
+    "cache_read": 260000,
+    "cache_write": null,
+    "tiers": [],
+    "context": 1048576,
+    "max_output": 131072,
+    "structured_output": true,
     "effort": true,
     "lowest_effort": "low",
     "thinking_always_on": true

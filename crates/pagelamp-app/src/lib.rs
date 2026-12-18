@@ -49,7 +49,8 @@ pub use course::removal::{
     TombstoneState,
 };
 pub use course::session::{
-    ApplyDatesReport, ApplySkipReason, ReplacedDates, SessionCourse, SessionCourses, SkippedCourse,
+    ApplyDatesReport, ApplySkipReason, GivenDates, ReplacedDates, SessionCourse, SessionCourses,
+    SkippedCourse,
 };
 pub use course::{
     CourseLifecycleEntry, KEEP_CURRENT_DAYS, LifecycleSummary, NOT_NOW_DAYS, keep_forever,
@@ -758,8 +759,9 @@ impl App {
     }
 
     /// Removes the source, everything synced from it, the files downloaded for its Canvas
-    /// courses and its keychain secret. A folder source has no secret, and the student's own
-    /// folder is never touched. `Busy` while a sync runs (it could write those files).
+    /// courses and its keychain secret; this app's model runs that read its courses stop. A
+    /// folder source has no secret, and the student's own folder is never touched. `Busy` while
+    /// a sync runs (it could write those files).
     pub fn remove_source(&self, source_id: &str) -> Result<()> {
         let _lock = SyncLock::acquire(&paths::sync_lock_path_in(self.data_dir()))?;
         let store = self.write_store()?;
@@ -778,11 +780,17 @@ impl App {
         // hold their ids (course ids start with the source's): they go with the source row, in
         // one transaction.
         let prefix = format!("{source_id}/");
-        store.in_transaction(|store| {
+        let courses = store.in_transaction(|store| {
+            let mut courses = store.list_courses(true)?;
+            courses.retain(|course| course.source_id == source_id);
             pagelamp_core::coverage::remove_for_source(store, source_id)?;
             pagelamp_core::term::forget_dates_records(store, |id| id.starts_with(&prefix))?;
-            store.remove_source(source_id)
+            store.remove_source(source_id)?;
+            Ok(courses)
         })?;
+        for course in &courses {
+            self.stop_course_runs(&course.id, false);
+        }
         if source.kind != SourceKind::Folder {
             self.secrets.delete(source_id)?;
         }

@@ -1,0 +1,103 @@
+about = "Only Week 1 has a date; the other weeks follow from it, past a reading week without a number"
+tags = ["week_table", "follows", "no_year"]
+folder = "DEM209H7 Clay"
+expected = "proposal"
+
+not_stated = ["exam_period", "final_exam"]
+known_limit = "weeks without a date of their own are counted on from Week 1 without skipping the reading week, so Weeks 8 to 12 come out a week early"
+stated_term = { text = "Fall 2026", quote = "Fall 2026. Tuesdays." }
+
+[[segment]]
+first_class = { date = "2026-09-08", quote = "Classes begin September 8" }
+last_class = { date = "2026-12-01", quote = "Classes begin September 8 and end December 1" }
+first_week = 1
+
+[[break]]
+label = "Reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = false
+quote = "Reading week (no class, and no week number): October 26-30"
+
+[[week]]
+week = 1
+date = "2026-09-08"
+topic = "Clay"
+quote = "Week 1 (Sept 8): Clay"
+
+[[week]]
+week = 2
+date = "2026-09-15"
+follows = true
+topic = "Wheel"
+quote = "Week 2: Wheel"
+
+[[week]]
+week = 3
+date = "2026-09-22"
+follows = true
+topic = "Kiln"
+quote = "Week 3: Kiln"
+
+[[week]]
+week = 4
+date = "2026-09-29"
+follows = true
+topic = "Glaze"
+quote = "Week 4: Glaze"
+
+[[week]]
+week = 5
+date = "2026-10-06"
+follows = true
+topic = "Porcelain"
+quote = "Week 5: Porcelain"
+
+[[week]]
+week = 6
+date = "2026-10-13"
+follows = true
+topic = "Brick"
+quote = "Week 6: Brick"
+
+[[week]]
+week = 7
+date = "2026-10-20"
+follows = true
+topic = "Tile"
+quote = "Week 7: Tile"
+
+[[week]]
+week = 8
+date = "2026-11-03"
+follows = true
+topic = "Trade"
+quote = "Week 8: Trade"
+
+[[week]]
+week = 9
+date = "2026-11-10"
+follows = true
+topic = "Pots in graves"
+quote = "Week 9: Pots in graves"
+
+[[week]]
+week = 10
+date = "2026-11-17"
+follows = true
+topic = "Factory ware"
+quote = "Week 10: Factory ware"
+
+[[week]]
+week = 11
+date = "2026-11-24"
+follows = true
+topic = "Repair"
+quote = "Week 11: Repair"
+
+[[week]]
+week = 12
+date = "2026-12-01"
+follows = true
+topic = "Show"
+quote = "Week 12: Show"

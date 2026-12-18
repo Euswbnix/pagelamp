@@ -4,6 +4,7 @@
 
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { useSharingReminders } from "@/stores/sharingReminders";
 import type { CodexSource } from "./ai";
 import {
   type AiFeature,
@@ -223,7 +224,11 @@ export function useSetCourseMaterialSharing() {
   return useMutation({
     mutationFn: (v: { courseId: string; answer: MaterialSharing }) =>
       api.setCourseMaterialSharing(v.courseId, v.answer),
-    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.all }),
+    onSuccess: (_, v) => {
+      // Answered, wherever in the app: the course's pending question (b) reminder is done.
+      useSharingReminders.getState().settle(v.courseId);
+      return client.invalidateQueries({ queryKey: queryKeys.all });
+    },
   });
 }
 
@@ -232,8 +237,12 @@ export function useRemoveAllAiData() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => api.removeAllAiData(),
-    // Also when it fails: a key the keychain kept leaves its provider, the rest is gone.
-    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.all }),
+    // Also when it fails: a key the keychain kept leaves its provider, the rest is gone. Not
+    // waited for, so its end is said at once: `codex_status` waits for a Codex reading to finish,
+    // and that reading is just why it can end as busy.
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.all });
+    },
   });
 }
 

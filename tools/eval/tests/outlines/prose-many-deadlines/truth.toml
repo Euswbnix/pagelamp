@@ -1,0 +1,11 @@
+about = "Many due dates and tests around two dates that matter"
+tags = ["prose", "distractors"]
+folder = "DEM225H7 Letters"
+expected = "proposal"
+
+not_stated = ["breaks", "exam_period", "final_exam", "weeks"]
+stated_term = { text = "Fall 2026", quote = "DEM225H7 Letters: course outline, Fall 2026" }
+
+[[segment]]
+first_class = { date = "2026-09-10", quote = "The first class is on September 10" }
+last_class = { date = "2026-12-03", quote = "The last class is on December 3" }

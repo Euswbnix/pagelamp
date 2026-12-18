@@ -7,7 +7,11 @@
 //!   HTTP driver drops the request, Codex gets SIGINT and then a kill.
 //! - A run that reads a course's materials says so (`run_reads_course`), before its gate reads
 //!   the course's AI settings: a later change to them stops it (`stop_course_runs`), whichever
-//!   window or process made the change in this app.
+//!   window or process made the change in this app; so does removing the course or its source.
+//!   A syllabus reading stops too when the student removes a material from the ones it reads
+//!   (`stop_calendar_readings`). In each case a retry or a repair would send the text again.
+//!   A change made by another process can't stop the token here: the feature's gate is asked
+//!   again before every request (`RunRequest::may_send`), and before the answer is stored.
 //! - Events: `started`, `stage waiting_for_model`, the JSON-fallback notice and the repair
 //!   stage, answer text (text answers only) and `usage`. The feature sends `finished` once it
 //!   has checked and stored the answer.
@@ -17,7 +21,7 @@
 //! - The store is only opened before and after the model call, never across it.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 use pagelamp_core::ai::{AiFeature, BlockReason, Destination, UsageRecord};
@@ -25,7 +29,9 @@ use pagelamp_core::ai_gate::RenderedPrompt;
 use pagelamp_core::store::usage_cutoff;
 use pagelamp_llm::estimate::{cjk_tenths, count_tokens_upper, usage_cost};
 use pagelamp_llm::request::Notice;
-use pagelamp_llm::{CancellationToken, GenerateRequest, LlmError, OutputSpec, StreamEvent, Usage};
+use pagelamp_llm::{
+    CancellationToken, GenerateRequest, LlmError, MaySend, OutputSpec, StreamEvent, Usage,
+};
 
 use super::settings::backend_key;
 use super::{BackendRef, GenEvent, GenNoticeCode, GenStage, ModelChoice, TokenUsage};
@@ -45,6 +51,8 @@ struct Running {
     course: Option<String>,
     /// Where they go, once the model setup is known.
     destination: Option<Destination>,
+    /// It reads the materials the student picked for the course's calendar.
+    calendar_sources: bool,
 }
 
 impl Runs {
@@ -72,6 +80,7 @@ impl Runs {
                 cancel: cancel.clone(),
                 course: None,
                 destination: None,
+                calendar_sources: false,
             },
         );
         Ok((
@@ -112,6 +121,24 @@ impl Runs {
         }
     }
 
+    /// Run `id` is a syllabus reading: it reads the student's calendar sources.
+    pub(crate) fn reads_calendar_sources(&self, id: &str) {
+        let mut running = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(run) = running.get_mut(id) {
+            run.calendar_sources = true;
+        }
+    }
+
+    /// Stop the syllabus readings of `course_id`; returns how many.
+    pub(crate) fn cancel_calendar_readings(&self, course_id: &str) -> usize {
+        let running = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        running
+            .values()
+            .filter(|run| run.calendar_sources && run.course.as_deref() == Some(course_id))
+            .inspect(|run| run.cancel.cancel())
+            .count()
+    }
+
     /// Stop the runs that read `course_id` (with `cloud_only`, those sending to the cloud);
     /// returns how many.
     pub(crate) fn cancel_course(&self, course_id: &str, cloud_only: bool) -> usize {
@@ -150,6 +177,9 @@ pub(crate) struct RunRequest<'a> {
     pub generation_id: &'a str,
     /// The run's token (`App::register_run`).
     pub cancel: &'a CancellationToken,
+    /// The feature's gate once more, before the prompt is sent each time: another process may
+    /// have changed what it decides since (the token only knows this one).
+    pub may_send: MaySend,
     pub feature: AiFeature,
     pub choice: &'a ModelChoice,
     /// Where the model runs, as the run decided it before building its context
@@ -159,6 +189,13 @@ pub(crate) struct RunRequest<'a> {
     pub prompt: RenderedPrompt,
     pub output: OutputSpec,
     pub max_output_tokens: u32,
+}
+
+/// The `may_send` of a feature whose gate is asked only before its run starts: its token alone
+/// stops it between requests, on a change made in this process (study plans, explanations and
+/// weekly notes so far).
+pub(crate) fn not_asked_again() -> MaySend {
+    Arc::new(|| true)
 }
 
 /// A finished run: the answer as it came (the feature validates it) and its provenance.
@@ -259,11 +296,18 @@ impl App {
         self.state.runs.reads_course(id, course_id, destination);
     }
 
-    /// The course's AI settings changed (after the change is stored): stop this process's runs
-    /// that read it. `cloud_only` (question (b) became "not allowed"): only those sending to a
-    /// cloud model; a run whose destination isn't known yet meets the new answer at its gate.
+    /// The course's AI settings changed, or it was removed (after that is stored): stop this
+    /// process's runs that read it. `cloud_only` (question (b) became "not allowed"): only those
+    /// sending to a cloud model; a run whose destination isn't known yet meets the new answer at
+    /// its gate.
     pub(crate) fn stop_course_runs(&self, course_id: &str, cloud_only: bool) -> usize {
         self.state.runs.cancel_course(course_id, cloud_only)
+    }
+
+    /// The student removed a material from a course's calendar sources (after the change is
+    /// stored): stop this process's syllabus readings of it, other runs go on.
+    pub(crate) fn stop_calendar_readings(&self, course_id: &str) -> usize {
+        self.state.runs.cancel_calendar_readings(course_id)
     }
 
     async fn http_run(
@@ -276,7 +320,7 @@ impl App {
         let backend_label = provider.row.label.clone();
         let profile = provider.profile.clone();
         let on_device = request.destination == Destination::OnDevice;
-        let backend = provider.backend()?;
+        let backend = provider.backend()?.with_may_send(request.may_send);
         let model = request.choice.model.clone();
         on_event(GenEvent::Started {
             generation_id: request.generation_id.to_string(),
@@ -494,6 +538,22 @@ mod tests {
         assert_eq!(runs.cancel_course("C", false), 0);
         drop(guards);
         assert_eq!(runs.cancel_course("B", false), 0, "finished runs are gone");
+    }
+
+    #[test]
+    fn a_removed_calendar_source_stops_only_that_course_s_syllabus_readings() {
+        let runs = Runs::default();
+        let (_reading, reading) = runs.register("reading", None).unwrap();
+        runs.reads_course("reading", "A", None);
+        runs.reads_calendar_sources("reading");
+        let (_other, other) = runs.register("other-course", None).unwrap();
+        runs.reads_course("other-course", "B", None);
+        runs.reads_calendar_sources("other-course");
+        let (_explaining, explaining) = runs.register("not-a-reading", None).unwrap();
+        runs.reads_course("not-a-reading", "A", None);
+        assert_eq!(runs.cancel_calendar_readings("A"), 1);
+        assert!(reading.is_cancelled());
+        assert!(!other.is_cancelled() && !explaining.is_cancelled());
     }
 
     #[test]

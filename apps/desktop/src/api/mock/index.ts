@@ -19,6 +19,7 @@
 // Secrets passed to this mock (tokens, feed URLs) are validated and then dropped — never stored,
 // never logged.
 
+import { calendarToInput } from "@/lib/calendarInput";
 import { listenForStudentInput } from "@/lib/studentInput";
 import { type EstimateRequest, sameBackend } from "../ai";
 import type { AvailableUpdate, PageLampApi } from "../client";
@@ -28,6 +29,7 @@ import {
   type AppStatus,
   type AutoSync,
   aiMaterialsState,
+  type CourseDatesInput,
   type CourseSummary,
   type CourseSyncSummary,
   type CourseTimeline,
@@ -35,6 +37,7 @@ import {
   type Deadline,
   type MaterialView,
   type NotReadable,
+  type ReplacedDates,
   type SourceKind,
   type SourceRecord,
   type SourceSyncResult,
@@ -47,13 +50,13 @@ import {
   type UpdateCheckRecord,
 } from "../types";
 import { createMockActivity } from "./activity";
-import { createMockAi } from "./ai";
+import { createMockAi, type MockGatedRun } from "./ai";
 import {
   addDays,
+  datesProblem,
   defaultKeepUntil,
   ev,
   isoOf,
-  skipsAWeek,
   withCourseDates,
   withoutStudentDates,
   withStudentDates,
@@ -74,7 +77,7 @@ import {
   plainCoverage,
 } from "./fixtures";
 import { createPlanMock } from "./plan";
-import { createProposalsMock, type MockAiRun } from "./proposals";
+import { createProposalsMock } from "./proposals";
 import { createRemindersMock } from "./reminders";
 import { createLifecycleMock } from "./removal";
 import { sessionKey } from "./sessions";
@@ -104,11 +107,25 @@ const DAY = 24 * 60 * 60 * 1000;
 /** startup_tasks lists at most this many offers and suggestions (the facade's STARTUP_LIST_MAX). */
 const STARTUP_LIST_MAX = 20;
 
-/** The facade's refusal of a copy from a calendar two dates can't carry (session.rs). */
+/** What a course's dates are made of in the mock (`datesRecord`). */
+interface CourseDatesRecord {
+  timeline: MockCourse["timeline"];
+  lifecycle: MockCourse["lifecycle"];
+  term: Pick<MockCourse["course"], "term_start" | "term_end" | "term_source">;
+}
+
+/** Names one copy by what its report says of it (`replacedRecords`). */
+function copyKey(r: ReplacedDates): string {
+  const { given } = r;
+  return JSON.stringify([
+    [r.course_id, r.start, r.end, r.legacy, r.copied_from, r.calendar_id],
+    [given?.from, given?.start, given?.end, given?.calendar_id],
+  ]);
+}
+
+/** The facade's refusal of a copy from a calendar that counts no weeks (session.rs). */
 const COPY_REFUSED =
-  "Two dates can't carry this course's calendar (it has two parts, a first week other than " +
-  "week 1, no last day of classes, or a break that skips a week): set the other courses' " +
-  "dates on their own.";
+  "This course's calendar has no first day of classes, so it can't be copied: set its dates first.";
 
 function sleep(ms: number): Promise<void> {
   return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
@@ -474,10 +491,15 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
    * or not started has no current week, default week or current modules.
    */
   function timelineOf(c: MockCourse): CourseTimeline {
-    // Whether the course counts its weeks from a calendar of its own, as the facade says it.
+    // Whether the course counts its weeks from a calendar in force (a copied one too), as the
+    // facade says it.
     const timeline = {
       ...c.timeline,
-      term: { ...c.timeline.term, own_calendar: hasOwnCalendar(c) },
+      term: {
+        ...c.timeline.term,
+        own_calendar: hasCalendar(c),
+        copied_calendar: copiedCalendars.has(c.course.id),
+      },
     };
     if (inWeekViews(c)) return timeline;
     return {
@@ -540,7 +562,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
    * override a reached budget), then who the feature's model runs on. `ai` is created below;
    * this is only called later.
    */
-  async function aiGate(request: EstimateRequest, overrideBudget: boolean): Promise<MockAiRun> {
+  async function aiGate(request: EstimateRequest, overrideBudget: boolean): Promise<MockGatedRun> {
     const status = await ai.aiStatus();
     const choice = status.features.find((f) => f.feature === request.feature)?.choice;
     const backend = choice
@@ -623,6 +645,16 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     },
   });
 
+  /**
+   * The calendars in force that were copied from another course, by course id, as the id the
+   * copy's Undo names one with (`calendar_id`). Not the course's own until it is saved there:
+   * another copy, or plain dates, take its place.
+   */
+  const copiedCalendars = new Map<string, number>();
+  /** What each copy replaced, as it was (`copyKey` of its report): what its Undo puts back. */
+  const replacedRecords = new Map<string, CourseDatesRecord>();
+  let nextCalendarId = 1;
+
   // Calendar proposals, candidates and syllabus reading (proposals.ts).
   const courseProposals = createProposalsMock({
     db,
@@ -632,13 +664,55 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     reminded,
     respond,
     findCourse,
+    hasCalendar,
     step: () => sleep(syncStep),
-    // The AI mock's estimate is the gate, as in the facade (created below; called later).
-    aiGate: (courseId, overrideBudget) =>
-      aiGate({ feature: "course_calendar", courses: [courseId] }, overrideBudget),
+    // The AI mock's routing (created below; called later).
+    readingBlock: (courseId) => readingBlock(courseId),
+    readingModel: async () => {
+      const status = await ai.aiStatus();
+      const choice = status.features.find((f) => f.feature === "course_calendar")?.choice;
+      const backend = choice
+        ? status.backends.find((b) => sameBackend(b.backend, choice.backend))
+        : undefined;
+      if (!choice || !backend) {
+        throw new ApiError("blocked", "No model chosen.", { blocked: "no_model_chosen" });
+      }
+      // Where the run goes, decided first (a server that can't be asked fails the run here),
+      // as the facade's reading does; then its blocks (readingGate).
+      const onDevice = await ai.modelRunsHere(choice, true);
+      // The "ai-errors" endpoint fails every request it gets, a reading's too.
+      const failure =
+        scenario === "ai-errors"
+          ? new ApiError("model", "The provider is limiting requests.", {
+              model_error: "rate_limited",
+            })
+          : null;
+      // Asked of a server on this computer: Ollama (the facade asks its list where a model runs).
+      const ref = choice.backend;
+      const provider =
+        ref.kind === "provider"
+          ? status.providers.find((p) => p.provider_id === ref.provider_id)
+          : undefined;
+      const asksServer = provider?.preset === "ollama" && provider.on_device;
+      return { backend_label: backend.label, on_device: onDevice, failure, choice, asksServer };
+    },
+    // The AI mock's estimate for the model the reading started with, as in the facade.
+    readingGate: async (courseId, choice, overrideBudget) => {
+      const estimate = await estimateFor(
+        { feature: "course_calendar", courses: [courseId] },
+        choice,
+      );
+      const block = estimate.would_block ?? null;
+      if (block && !(block === "budget_reached" && overrideBudget)) {
+        throw new ApiError("blocked", "The AI gate stopped this run.", { blocked: block });
+      }
+    },
+    backendExists: async (backend) =>
+      (await ai.aiStatus()).backends.some((b) => sameBackend(b.backend, backend)),
     applyCalendar: (c, input, origin, aiLabel) => {
       // Accepted: the course's own calendar, and its dates no longer the copied ones.
       ownCalendars.add(c.course.id);
+      copiedCalendars.delete(c.course.id);
       copiedFrom.delete(c.course.id);
       const next = withCourseDates(c.timeline, input, isoOf(now()));
       // What accepting doesn't change, like the facade: the notes' week comes from the
@@ -887,7 +961,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     return results;
   }
 
-  const ai = createMockAi({
+  const { estimateFor, readingBlock, ...ai } = createMockAi({
     scenario,
     now,
     activity,
@@ -900,6 +974,10 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     noteHasNothingToWrite,
     planCourses,
     forgetAiRecords: () => courseProposals.forgetAi(),
+    cancelReadings: () => courseProposals.cancelAll(),
+    stopCourseReadings: (courseId, cloudOnly) => courseProposals.stopCourse(courseId, cloudOnly),
+    codexReads: () => courseProposals.codexReads(),
+    hasReadableOutline: (courseId) => courseProposals.hasReadableOutline(courseId),
   });
 
   /** A material with a local file on this computer (and, to open it, a document type). */
@@ -911,23 +989,33 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
   }
 
   /**
-   * The course counts its weeks from a calendar of its own (the facade's calendar in force):
-   * one saved with the dates form v2, one accepted here, or one the scenario starts with
-   * (accepted, fresh or stale). A copy leaves such a course alone, and from it copies the
-   * calendar's own days of classes.
+   * The course counts its weeks from a calendar in force, like the facade's: one saved with the
+   * dates form v2, one accepted here, one the scenario starts with (accepted, fresh or stale),
+   * or one copied from another course.
    */
-  function hasOwnCalendar(c: MockCourse): boolean {
+  function hasCalendar(c: MockCourse): boolean {
     const status = c.timeline.calendar;
-    return ownCalendars.has(c.course.id) || status === "accepted" || status === "accepted_stale";
+    return (
+      ownCalendars.has(c.course.id) ||
+      copiedCalendars.has(c.course.id) ||
+      status === "accepted" ||
+      status === "accepted_stale"
+    );
+  }
+
+  /** That calendar is the course's own, not a copied one: a copy leaves the course alone. */
+  function hasOwnCalendar(c: MockCourse): boolean {
+    return hasCalendar(c) && !copiedCalendars.has(c.course.id);
   }
 
   /**
    * The student's term dates for a course, as set_course_term writes them: with a calendar of
    * its own only the dates change (the calendar still counts the weeks, like the facade); else
-   * the timeline follows them.
+   * the timeline follows them, in place of a copied calendar too.
    */
   function setTermDates(c: MockCourse, start: string | null, end: string | null) {
     if (!hasOwnCalendar(c)) {
+      copiedCalendars.delete(c.course.id);
       setStudentTerm(c, start, end);
       return;
     }
@@ -942,29 +1030,75 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     };
   }
 
+  /** Puts `dates` in force as the course's calendar (the dates form v2, and a copy). */
+  function setCalendar(c: MockCourse, dates: CourseDatesInput) {
+    const next = withCourseDates(c.timeline, dates, isoOf(now()));
+    c.course.term_start = dates.first_class ?? c.synced.termStart;
+    c.course.term_end =
+      dates.exams_end ?? dates.second_segment?.last_class ?? dates.last_class ?? c.synced.termEnd;
+    c.course.term_source = "user";
+    // What saving dates doesn't change, like the facade (and applyCalendar): the notes' week
+    // comes from the materials, the last activity from the course's activity.
+    c.timeline = { ...next.timeline, notes_week: c.timeline.notes_week };
+    c.lifecycle = { ...next.lifecycle, last_activity: c.lifecycle.last_activity };
+  }
+
   /**
-   * Whether two dates carry the course's calendar to another course, like the facade's
-   * CourseCalendar::carried_by_two_dates: not with two parts, a first week other than week 1,
-   * no last day of classes, or an unnumbered break that skips a week. A copy from such a
-   * calendar is refused.
+   * What a copy gives the other courses of the calendar in force, like the facade: its parts
+   * with their week numbers, its breaks and its exams. Never a break's name: it can be that
+   * course's material text, whoever saved the calendar last.
    */
-  function carriedByTwoDates(c: MockCourse): boolean {
-    const { teaching, breaks } = c.timeline.term;
-    const last = teaching.at(-1);
+  function copiedDates(c: MockCourse): CourseDatesInput {
+    const { teaching, breaks, exams_end } = c.timeline.term;
+    return calendarToInput({
+      segments: teaching,
+      breaks: breaks.map((b) => ({ ...b, label: "" })),
+      exam_period: exams_end ? { start: exams_end, end: exams_end } : null,
+      final_exam_on: null,
+      weeks: [],
+    });
+  }
+
+  /**
+   * PageLamp doubts the calendar in force (its materials disagree, or changed since), so it
+   * counts weeks at Medium, and a copy of it does too: like the facade.
+   */
+  function inDoubt(c: MockCourse): boolean {
+    return hasCalendar(c) && c.timeline.term.anchor_confidence !== "high";
+  }
+
+  /** The calendar just copied here counts weeks at Medium, until it is saved here. */
+  function markInDoubt(c: MockCourse) {
+    const { timeline } = c;
+    c.timeline = {
+      ...timeline,
+      term: { ...timeline.term, anchor_confidence: "medium" },
+      confidence: timeline.confidence === "high" ? "medium" : timeline.confidence,
+      phase_confidence: timeline.phase_confidence === "high" ? "medium" : timeline.phase_confidence,
+    };
+  }
+
+  /** Whether the course still holds what a copy gave it: an Undo touches it only then. */
+  function holdsCopy(c: MockCourse, given: ReplacedDates["given"]): boolean {
+    const id = c.course.id;
+    if (!given) return false;
+    if (given.calendar_id != null) return copiedCalendars.get(id) === given.calendar_id;
+    const own = ownDates(c);
     return (
-      teaching.length <= 1 &&
-      (teaching[0]?.first_week_number ?? 1) === 1 &&
-      (!last || !!last.last_class) &&
-      breaks.every((b) => b.numbered || !skipsAWeek(b.span))
+      !hasCalendar(c) &&
+      copiedFrom.get(id) === given.from &&
+      own.start === (given.start ?? null) &&
+      own.end === (given.end ?? null)
     );
   }
 
-  /** A calendar's first and last day of classes: its first part's first, its last part's last. */
-  function calendarDates(c: MockCourse): { start: string | null; end: string | null } {
-    const { teaching } = c.timeline.term;
+  /** A course's dates as they are, to put back exactly. */
+  function datesRecord(c: MockCourse): CourseDatesRecord {
+    const { term_start, term_end, term_source } = c.course;
     return {
-      start: teaching[0]?.first_class ?? null,
-      end: teaching.at(-1)?.last_class ?? null,
+      timeline: c.timeline,
+      lifecycle: c.lifecycle,
+      term: { term_start, term_end, term_source },
     };
   }
 
@@ -978,7 +1112,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
         from
           ? ev("dates_copied_from", { course: from.course.code ?? from.course.name })
           : ev("dates_copied_from"),
-        ...c.timeline.evidence_items,
+        ...c.timeline.evidence_items.filter((item) => item.code !== "dates_copied_from"),
       ],
     };
   }
@@ -989,6 +1123,8 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       clearStudentDates(c);
       return;
     }
+    // From what the source reported: nothing of the dates (or the copied calendar) these replace.
+    clearStudentDates(c);
     // COALESCE(user, synced), per field; the student's end is the last day of classes.
     c.course.term_start = start ?? c.synced.termStart;
     c.course.term_end = end ?? c.synced.termEnd;
@@ -1349,6 +1485,8 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       const c = findCourse(courseId);
       c.course.ai_policy = policy;
       c.course.ai_policy_note = note?.trim() ? note.trim() : null;
+      // Like the facade: "No AI" stops the course's readings, wherever they go.
+      if (policy === "prohibited") courseProposals.stopCourse(courseId, false);
     },
 
     setCourseTerm: async (courseId, start, end) => {
@@ -1368,9 +1506,10 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       await sleep(latency);
       const c = findCourse(courseId);
       const key = sessionKey(c.course.code ?? null);
-      // Like the facade: a calendar in force that two dates can't carry can't be copied.
-      const copy_refused = hasOwnCalendar(c) && !carriedByTwoDates(c);
-      if (!key) return { session: null, campus: null, courses: [], copy_refused };
+      // Like the facade: a calendar without a first day of classes counts no weeks to copy.
+      const copy_refused = hasCalendar(c) && c.timeline.term.teaching.length === 0;
+      const copy_in_doubt = !copy_refused && inDoubt(c);
+      if (!key) return { session: null, campus: null, courses: [], copy_refused, copy_in_doubt };
       const courses = db.courses
         .filter((o) => o !== c && sessionKey(o.course.code ?? null)?.id === key.id)
         .map((o) => {
@@ -1388,18 +1527,19 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
             anchor: o.timeline.term.anchor,
           };
         });
-      return { session: key.session, campus: key.campus, courses, copy_refused };
+      return { session: key.session, campus: key.campus, courses, copy_refused, copy_in_doubt };
     },
 
     applyCourseDatesTo: async (from, to) => {
       await sleep(latency);
       const source = findCourse(from);
       const key = sessionKey(source.course.code ?? null);
-      // With a calendar of its own, that calendar's first and last day of classes (like the
-      // facade: the term dates there can end with the exams).
-      const calendar = hasOwnCalendar(source);
-      if (calendar && !carriedByTwoDates(source)) throw new ApiError("invalid", COPY_REFUSED);
-      const dates = calendar ? calendarDates(source) : ownDates(source);
+      // With a calendar in force, that calendar, whole; else the student's two dates.
+      const calendar = hasCalendar(source) ? copiedDates(source) : null;
+      if (calendar && !calendar.first_class) throw new ApiError("invalid", COPY_REFUSED);
+      // A doubt about that calendar goes along.
+      const doubtful = inDoubt(source);
+      const dates = ownDates(source);
       // Dates from version 0.1 the student never confirmed aren't given on (like the facade);
       // a calendar accepted or saved is the student's own.
       const unconfirmed = !calendar && !source.timeline.term.student_dates_confirmed;
@@ -1413,7 +1553,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
             ? "from_course"
             : !key || sessionKey(target.course.code ?? null)?.id !== key.id
               ? "not_same_session"
-              : dates.start === null && dates.end === null
+              : !calendar && dates.start === null && dates.end === null
                 ? "no_dates"
                 : unconfirmed
                   ? "dates_not_confirmed"
@@ -1425,16 +1565,32 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
           continue;
         }
         // They become that course's own dates, as if the student had typed them there. What it
-        // had is kept for Undo, exactly (dates from version 0.1 stay unconfirmed).
+        // had is kept for Undo, exactly (dates from version 0.1 stay unconfirmed, an earlier
+        // copy's calendar comes back by its id), and so is what it got: an Undo is for that.
         const before = ownDates(target);
-        report.replaced.push({
+        const calendarId = calendar ? nextCalendarId++ : null;
+        const entry: ReplacedDates = {
           course_id: courseId,
           start: before.start,
           end: before.end,
           legacy: !target.timeline.term.student_dates_confirmed,
           copied_from: copiedFrom.get(courseId) ?? null,
-        });
-        setStudentTerm(target, dates.start, dates.end);
+          calendar_id: copiedCalendars.get(courseId) ?? null,
+          given: {
+            from: source.course.id,
+            start: calendar ? null : dates.start,
+            end: calendar ? null : dates.end,
+            calendar_id: calendarId,
+          },
+        };
+        replacedRecords.set(copyKey(entry), datesRecord(target));
+        report.replaced.push(entry);
+        copiedCalendars.delete(courseId);
+        if (calendar && calendarId !== null) {
+          setCalendar(target, calendar);
+          if (doubtful) markInDoubt(target);
+          copiedCalendars.set(courseId, calendarId);
+        } else setStudentTerm(target, dates.start, dates.end);
         markCopied(target, source.course.id);
         report.applied.push(courseId);
       }
@@ -1443,28 +1599,46 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
 
     restoreCourseDates: async (replaced) => {
       await sleep(latency);
-      // From what the apply reported, like the facade: a course removed since is left alone,
-      // and so is one with a calendar of its own since (as applying leaves it alone).
+      // From what the apply reported, like the facade: only a course that still holds that very
+      // copy is put back. One removed since, or whose dates changed since, is left alone, and so
+      // is one whose earlier calendar is no longer kept.
+      const restored: string[] = [];
       for (const r of replaced) {
         const c = db.courses.find((course) => course.course.id === r.course_id);
-        if (!c || hasOwnCalendar(c)) continue;
-        setStudentTerm(c, r.start ?? null, r.end ?? null);
-        if (r.legacy && (r.start || r.end)) {
-          // Dates kept from version 0.1, still for the student to check. Their anchor says so
-          // only with a start: a last day alone is no anchor of its own (like the facade).
-          const term = { ...c.timeline.term, student_dates_confirmed: false };
-          if (r.start) term.anchor_origin = "legacy";
-          c.timeline = { ...c.timeline, term };
+        if (!c || !holdsCopy(c, r.given)) continue;
+        const calendarId = r.calendar_id ?? null;
+        const record = replacedRecords.get(copyKey(r));
+        if (calendarId !== null && !record) continue;
+        replacedRecords.delete(copyKey(r));
+        copiedCalendars.delete(r.course_id);
+        if (calendarId !== null) copiedCalendars.set(r.course_id, calendarId);
+        if (record) {
+          c.timeline = record.timeline;
+          c.lifecycle = record.lifecycle;
+          Object.assign(c.course, record.term);
+        } else {
+          // No record of it: from the dates alone, as the facade's report has them.
+          setStudentTerm(c, r.start ?? null, r.end ?? null);
+          if (r.legacy && (r.start || r.end)) {
+            // Dates kept from version 0.1, still for the student to check. Their anchor says so
+            // only with a start: a last day alone is no anchor of its own (like the facade).
+            const term = { ...c.timeline.term, student_dates_confirmed: false };
+            if (r.start) term.anchor_origin = "legacy";
+            c.timeline = { ...c.timeline, term };
+          }
         }
         // An earlier copy's mark comes back with its dates.
         if (r.copied_from) markCopied(c, r.copied_from);
         else copiedFrom.delete(r.course_id);
+        restored.push(r.course_id);
       }
+      return restored;
     },
 
     setCourseHidden: async (courseId, hidden) => {
       await sleep(latency);
       findCourse(courseId).course.hidden = hidden;
+      if (hidden) courseProposals.stopCourse(courseId, false);
     },
 
     keepCourseCurrent: async (courseId, until) => {
@@ -1503,43 +1677,23 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       if (dates === null) {
         copiedFrom.delete(courseId);
         ownCalendars.delete(courseId);
+        copiedCalendars.delete(courseId);
         clearStudentDates(c);
         return courseProposals.api.courseCalendar(courseId);
       }
-      const inOrder = (...dates: (string | null | undefined)[]) => {
-        const set = dates.filter((d): d is string => !!d);
-        return set.every((d, i) => i === 0 || (set[i - 1] ?? d) <= d);
-      };
-      const segment = dates.second_segment;
-      if (
-        !inOrder(
-          dates.first_class,
-          dates.last_class,
-          segment?.first_class,
-          segment?.last_class,
-          dates.exams_end,
-        ) ||
-        dates.breaks.some((b) => b.end < b.start)
-      ) {
-        throw new ApiError("invalid", "These dates are out of order.");
-      }
+      const problem = datesProblem(dates);
+      if (problem) throw new ApiError("invalid", problem);
       copiedFrom.delete(courseId);
+      copiedCalendars.delete(courseId);
       ownCalendars.add(courseId);
-      const next = withCourseDates(c.timeline, dates, isoOf(now()));
-      c.course.term_start = dates.first_class ?? c.synced.termStart;
-      c.course.term_end =
-        dates.exams_end ?? segment?.last_class ?? dates.last_class ?? c.synced.termEnd;
-      c.course.term_source = "user";
-      // What saving dates doesn't change, like the facade (and applyCalendar): the notes' week
-      // comes from the materials, the last activity from the course's activity.
-      c.timeline = { ...next.timeline, notes_week: c.timeline.notes_week };
-      c.lifecycle = { ...next.lifecycle, last_activity: c.lifecycle.last_activity };
+      setCalendar(c, dates);
       return courseProposals.api.courseCalendar(courseId);
     },
 
     setCourseAiAccess: async (courseId, allowed) => {
       await sleep(latency);
       findCourse(courseId).course.ai_access = allowed;
+      if (!allowed) courseProposals.stopCourse(courseId, false);
     },
 
     mcpClientConfigs: () => respond(() => mcpClientConfigs(MOCK_BINARY_PATH)),

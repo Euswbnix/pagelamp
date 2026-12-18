@@ -1,6 +1,11 @@
 //! The vendored price and capability snapshot (`data/prices.json`, from models.dev, MIT; see
 //! `data/models-dev.LICENSE`). Refreshed per release by `scripts/refresh-prices.mjs`; never
 //! fetched at runtime (owner decision D20). Money is integer micro-USD throughout.
+//!
+//! The price of a provider PageLamp calls directly is never too low: `data/price-overlay.json`
+//! (reviewed by hand) has the higher ones the catalog doesn't know, announced for later or asked
+//! at the busiest hours, and the refresh raises the snapshot to them. A price of OpenRouter's is
+//! one host's: several can serve a model, so what OpenRouter bills can differ, also upwards.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -95,6 +100,11 @@ pub fn lookup(preset: &str, model: &str) -> Option<&'static CatalogModel> {
         .or_else(|| models.get(without_date(model)?))
 }
 
+/// Whether the id a provider lists is `model`, with or without a trailing date.
+pub(crate) fn same_model(listed: &str, model: &str) -> bool {
+    listed == model || without_date(listed) == Some(model)
+}
+
 fn without_date(model: &str) -> Option<&str> {
     let (stem, last) = model.rsplit_once('-')?;
     if last.len() == 8 && last.bytes().all(|b| b.is_ascii_digit()) {
@@ -132,6 +142,60 @@ mod tests {
                     .get(preset)
                     .is_some_and(|m| !m.is_empty()),
                 "{preset}"
+            );
+        }
+    }
+
+    /// The snapshot has no price below the reviewed ones, for any prompt size, and no line there
+    /// is of a model the snapshot lost. (A refresh does both: `scripts/refresh-prices.mjs`.)
+    #[test]
+    fn no_price_is_below_the_reviewed_overlay() {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Line {
+            preset: String,
+            model: String,
+            input: u64,
+            output: u64,
+            cache_read: u64,
+            reason: String,
+            source: String,
+            /// `YYYY-MM-DD` in UTC, as `fetched()`.
+            checked: String,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Overlay {
+            #[serde(rename = "about")]
+            _about: Vec<String>,
+            models: Vec<Line>,
+        }
+        let overlay: Overlay =
+            serde_json::from_str(include_str!("../data/price-overlay.json")).unwrap();
+        assert!(!overlay.models.is_empty());
+        for line in &overlay.models {
+            let name = format!("{} {}", line.preset, line.model);
+            let model = SNAPSHOT
+                .providers
+                .get(&line.preset)
+                .and_then(|models| models.get(&line.model))
+                .unwrap_or_else(|| panic!("{name}: not in the snapshot, remove the line"));
+            let sizes = std::iter::once(0).chain(model.tiers.iter().map(|tier| tier.above + 1));
+            for prices in sizes.map(|tokens| model.prices(tokens)) {
+                assert!(prices.input >= line.input, "{name}: input");
+                assert!(prices.output >= line.output, "{name}: output");
+                assert!(prices.cache_read >= line.cache_read, "{name}: cache_read");
+            }
+            assert!(!line.reason.is_empty(), "{name}: why");
+            assert!(line.source.starts_with("https://"), "{name}: from where");
+            // Looked at again with every refresh, also when its price stays.
+            assert_eq!(line.checked.len(), fetched().len(), "{name}");
+            assert!(
+                line.checked.as_str() >= fetched(),
+                "{name}: check it again, then set `checked` to the UTC date (`date -u +%F`): \
+                 {} is before {}, the snapshot's",
+                line.checked,
+                fetched()
             );
         }
     }

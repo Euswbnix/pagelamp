@@ -35,6 +35,22 @@
 			<string>kept up to %1$ld days</string>
 		</dict>
 	</dict>
+	<key>calendar.sameSession.ownCalendarThere</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Not used in %1$@: it counts its weeks from a calendar of its own. Change that calendar under Course dates, on that course's Timeline tab.</string>
+			<key>other</key>
+			<string>Not used in %1$@: they count their weeks from calendars of their own. Change those calendars under Course dates, on each course's Timeline tab.</string>
+		</dict>
+	</dict>
 	<key>calendar.sameSession.saved</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -145,6 +161,22 @@
 			<string>Not used in %1$@: it isn't among your courses any more.</string>
 			<key>other</key>
 			<string>Not used in %1$@: they aren't among your courses any more.</string>
+		</dict>
+	</dict>
+	<key>calendar.sameSession.undoLeft</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Left as it is: %1$@. Its dates changed since they were copied there.</string>
+			<key>other</key>
+			<string>Left as they are: %1$@. Their dates changed since they were copied there.</string>
 		</dict>
 	</dict>
 	<key>calendar.sameSession.undone</key>

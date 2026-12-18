@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 
 use super::estimate::{EXPLANATION_MAX_OUTPUT, explanation_budget};
 use super::prompts::{PROMPT_VERSION, WEEKLY_EXPLANATION};
-use super::run::RunRequest;
+use super::run::{RunRequest, not_asked_again};
 use super::settings::{OUTPUT_LANGUAGE, backend_key};
 use super::{GenEvent, GenNoticeCode, GenStage, GenerationMeta, feature_choice};
 use crate::course::calendar::course_block;
@@ -376,6 +376,7 @@ impl App {
                 RunRequest {
                     generation_id,
                     cancel: &cancel,
+                    may_send: not_asked_again(),
                     feature: AiFeature::WeeklyExplanation,
                     choice: &choice,
                     destination,

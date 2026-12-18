@@ -360,7 +360,10 @@ describe("installing an update", () => {
   });
 
   it.each([
-    ["generation", "Available when the AI finishes reading a syllabus or writing a study plan"],
+    [
+      "generation",
+      "Available when the AI finishes reading a syllabus or writing a study plan, an explanation or a weekly note",
+    ],
     ["codex_install", "Available when the Codex download finishes"],
   ] as const)("waits while a %s runs, and says so", async (kind, hint) => {
     const api = mockApi({ scenario: "update-available" });
@@ -441,7 +444,7 @@ describe("installing an update", () => {
     await user.click(within(dialog).getByRole("button", { name: "Install and restart" }));
 
     const held =
-      "PageLamp will install the update when the AI finishes reading a syllabus or writing a study plan.";
+      "PageLamp will install the update when the AI finishes reading a syllabus or writing a study plan, an explanation or a weekly note.";
     expect(await within(dialog).findByText(held)).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Install and restart" })).toHaveAttribute(
       "aria-disabled",

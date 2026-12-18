@@ -81,6 +81,19 @@ it("sends the commands and arguments the Rust side expects", async () => {
     breaks: [],
     second_segment: null,
   });
+  await api.setCourseDates(COURSE, {
+    first_class: "2026-09-08",
+    first_week_number: 0,
+    last_class: "2026-12-04",
+    exams_end: "2027-04-23",
+    breaks: [],
+    second_segment: {
+      first_class: "2027-01-11",
+      last_class: "2027-04-09",
+      restart_numbering: false,
+      first_week_number: 12,
+    },
+  });
   await api.setCourseDates(COURSE, null);
   await api.sessionCourses(COURSE);
   await api.applyCourseDatesTo(COURSE, ["folder:contract-test/course/DEMO102"]);
@@ -90,6 +103,15 @@ it("sends the commands and arguments the Rust side expects", async () => {
       start: "2026-09-08",
       end: null,
       legacy: false,
+    },
+    {
+      course_id: "folder:contract-test/course/DEMO103",
+      start: null,
+      end: null,
+      legacy: false,
+      copied_from: COURSE,
+      calendar_id: 4,
+      given: { from: COURSE, start: "2026-09-08", end: "2026-12-04", calendar_id: 5 },
     },
   ]);
   await api.lifecycleSummary();
