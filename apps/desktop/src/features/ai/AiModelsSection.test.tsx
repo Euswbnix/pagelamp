@@ -284,9 +284,8 @@ describe("Settings → AI models", () => {
 
   it("says what question (b) changes in the notes about the cloud, not in an on-device one", async () => {
     const CLOUD_RULE =
-      "The text of a course's materials isn't sent if you answered “No, it's not allowed” for the " +
-      "course. If you haven't answered, or aren't sure, it is sent, and PageLamp then reminds you, " +
-      "once per course, to check.";
+      "The text of a course's materials is sent only if you answered “Yes, it's allowed” for the " +
+      "course. Before you answer, or if you aren't sure, none of it is sent.";
     const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-local" });
     await api.addModelProvider("openai", null, "sk-demo-typed-key-7Qx2");
     await api.setFeatureModel("course_calendar", {
@@ -313,8 +312,8 @@ describe("Settings → AI models", () => {
     const own = await note("Ollama", "What's shared", "Before PageLamp uses Ollama");
     expect(own.rule).toBeNull();
     expect(own.text).toContain("It goes to Ollama on this computer and doesn't leave it.");
-    // Nothing of a cloud service, of the answer that only such a service goes by, or of a reminder.
-    expect(own.text).not.toMatch(/cloud|not allowed|haven't answered|reminds/);
+    // Nothing of a cloud service, or of the answer that only such a service goes by.
+    expect(own.text).not.toMatch(/cloud|it's allowed|Before you answer/);
 
     const cloudModels = await note(
       "Ollama",

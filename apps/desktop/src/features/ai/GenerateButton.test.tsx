@@ -1,5 +1,5 @@
 import { defaultScheduler, notifyManager } from "@tanstack/react-query";
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { type AiBackendStatus, backendKey, type EstimateRequest } from "@/api/ai";
 import { ApiError } from "@/api/errors";
@@ -143,8 +143,12 @@ describe("question (b) notices", () => {
   it("offers what still works when sharing isn't allowed", async () => {
     const onUseLocal = vi.fn();
     const { user } = renderWithProviders(
-      <SharingNotAllowedNotice courseId={DEMO205} courseName="DEMO205" onUseLocal={onUseLocal} />,
+      <SharingNotAllowedNotice courseId={DEMO205} courseName="DEMO205" onUseLocal={onUseLocal}>
+        <p>You can still do this.</p>
+      </SharingNotAllowedNotice>,
     );
+    expect(screen.getByText("You can still do this.")).toBeInTheDocument();
+    expect(screen.getByText(/sends none of their text to a cloud service\.$/)).toBeInTheDocument();
     expect(screen.getByText(/DEMO205's materials may not be shared/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /structure only/ })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Use a model on this computer" }));
@@ -153,6 +157,85 @@ describe("question (b) notices", () => {
       "href",
       `/courses/${encodeURIComponent(DEMO205)}?tab=policy`,
     );
+  });
+});
+
+describe("a screen that asks question (b) in place of Generate", () => {
+  const sharing = { courseId: DEMO101, courseName: "DEMO101", materials: <p>Its notes</p> };
+
+  async function held(answer: "unanswered" | "not_allowed") {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-key" });
+    await api.setCourseMaterialSharing(DEMO101, answer);
+    return api;
+  }
+
+  it("asks it with the screen's own materials, then offers Generate", async () => {
+    const onGenerate = vi.fn();
+    const { user, api } = renderWithProviders(
+      <GenerateButton request={reading(DEMO101)} onGenerate={onGenerate} sharing={sharing} />,
+      { api: await held("unanswered") },
+    );
+    await waitFor(() => expect(generate()).toHaveAttribute("aria-haspopup", "dialog"));
+    expect(generate()).not.toHaveAttribute("aria-disabled");
+    expect(generate()).toHaveAccessibleDescription(/^PageLamp first asks you whether/);
+    await user.click(generate());
+    const sheet = await screen.findByRole("dialog", { name: /^Can DEMO101's materials/ });
+    expect(within(sheet).getByText("Its notes")).toBeInTheDocument();
+    await user.click(within(sheet).getByRole("button", { name: "Yes, it's allowed" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(generate()).not.toHaveAttribute("aria-haspopup"));
+    await waitFor(() => expect(generate()).toHaveFocus());
+    expect((await api.listCourses()).find((c) => c.course.id === DEMO101)?.course).toMatchObject({
+      material_sharing: "allowed",
+    });
+    expect(onGenerate).not.toHaveBeenCalled();
+    await user.click(generate());
+    expect(onGenerate).toHaveBeenCalledTimes(1);
+  });
+
+  it("leads on to the service's note when that changed since it was accepted", async () => {
+    const onGenerate = vi.fn();
+    const api = createMockApi({
+      latencyMs: 0,
+      syncStepMs: 0,
+      scenario: "ai-disclosure-changed",
+    });
+    await api.setCourseMaterialSharing(DEMO101, "unanswered");
+    const { user } = renderWithProviders(
+      <GenerateButton request={reading(DEMO101)} onGenerate={onGenerate} sharing={sharing} />,
+      { api },
+    );
+    await waitFor(() => expect(generate()).toHaveAttribute("aria-haspopup", "dialog"));
+    // One thing at a time: the course's question first.
+    expect(screen.queryByRole("button", { name: "Read it now" })).toBeNull();
+    await user.click(generate());
+    const sheet = await screen.findByRole("dialog");
+    await user.click(within(sheet).getByRole("button", { name: "Yes, it's allowed" }));
+    const note = await screen.findByRole("button", { name: "Read it now" });
+    await waitFor(() => expect(note).toHaveFocus());
+    expect(generate()).toHaveAttribute("aria-disabled", "true");
+    await user.click(generate());
+    expect(onGenerate).not.toHaveBeenCalled();
+  });
+
+  it("gives the reason, and asks nothing, when the screen gives no course", async () => {
+    const { user } = renderWithProviders(
+      <GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />,
+      { api: await held("unanswered") },
+    );
+    await waitFor(() => expect(generate()).toHaveAccessibleDescription(/You haven't said whether/));
+    expect(generate()).toHaveAttribute("aria-disabled", "true");
+    await user.click(generate());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("doesn't ask again after no", async () => {
+    renderWithProviders(
+      <GenerateButton request={reading(DEMO101)} onGenerate={() => {}} sharing={sharing} />,
+      { api: await held("not_allowed") },
+    );
+    await waitFor(() => expect(generate()).toHaveAttribute("aria-disabled", "true"));
+    expect(generate()).not.toHaveAttribute("aria-haspopup");
   });
 });
 
@@ -190,10 +273,10 @@ describe("a model that a server on this computer may run in the cloud", () => {
     );
     await user.click(screen.getByRole("button", { name: "Read it now" }));
     const sheet = await screen.findByRole("dialog", { name: "Before PageLamp uses Ollama" });
-    // Only the text of their materials is withheld: what it promises, no more.
+    // What it waits for: the text of the materials, no more.
     expect(
       within(sheet).getByText(
-        /The text of the materials of courses you answered “No, it's not allowed” for is never sent to it\.$/,
+        /It gets the text of a course's materials only if you answered “Yes, it's allowed” for the course\.$/,
       ),
     ).toBeInTheDocument();
     // Never read before: nothing changed (the server's own note was read, in its own version).

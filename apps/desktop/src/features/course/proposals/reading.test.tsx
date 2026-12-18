@@ -98,29 +98,6 @@ describe("Read the syllabus with AI", () => {
     expect(await within(section).findByRole("alert")).toHaveTextContent(/limiting requests/);
   });
 
-  it.each([
-    ["unanswered", /^Say first whether this course's materials may be shared with a cloud AI/],
-    ["not_sure", /^You weren't sure whether this course's materials may be shared/],
-  ] as const)(
-    'holds a course whose sharing is "%s", and says where to answer',
-    async (answer, why) => {
-      const api = await mockApi();
-      await api.setCourseMaterialSharing(UNLABELLED, answer);
-      const run = vi.spyOn(api, "readCourseCalendar");
-      const { user, section, queryClient } = await openReading(UNLABELLED, api);
-      expect(await within(section).findByText(why)).toHaveTextContent(/“AI policy” tab/);
-      const read = within(section).getByRole("button", { name: "Read the syllabus with AI" });
-      expect(read).toHaveAttribute("aria-disabled", "true");
-      await user.click(read);
-      expect(run).not.toHaveBeenCalled();
-
-      await api.setCourseMaterialSharing(UNLABELLED, "allowed");
-      await act(() => queryClient.invalidateQueries());
-      await waitFor(() => expect(read).not.toHaveAttribute("aria-disabled"));
-      expect(within(section).queryByText(why)).toBeNull();
-    },
-  );
-
   it("reads with a model a server here runs in the cloud: its note, then its price", async () => {
     const api = await mockApi();
     const ollama = { kind: "provider", provider_id: "ollama" } as const;
@@ -437,10 +414,15 @@ describe("Read syllabi for N courses", () => {
     expect(await within(region).findByText(/^Stopped\. 0 courses/)).toBeInTheDocument();
   });
 
-  it("goes on past a course that waits for an answer, and says so", async () => {
+  it("goes on past a course whose answer changed as it was started, and says so", async () => {
     const api = await mockApi();
     const offers = await api.syllabusReadingOffers();
-    await api.setCourseMaterialSharing(UNLABELLED, "unanswered");
+    const real = api.readCourseCalendars;
+    // Taken back elsewhere after the card was shown: the gate holds it.
+    api.readCourseCalendars = vi.fn<typeof real>(async (...args) => {
+      await api.setCourseMaterialSharing(UNLABELLED, "unanswered");
+      return real(...args);
+    });
     const { user } = renderRoute("/courses", { api });
     const region = await screen.findByRole("region", { name: "Read syllabi with AI" });
     const read = await within(region).findByRole("button", { name: /^Read syllabi for/ });
@@ -451,7 +433,7 @@ describe("Read syllabi for N courses", () => {
     ).toBeInTheDocument();
     const held = within(region)
       .getAllByRole("listitem")
-      .filter((row) => /Say first whether this course's materials/.test(row.textContent ?? ""));
+      .filter((row) => /^.*You haven't said whether this course's/.test(row.textContent ?? ""));
     expect(held.map((row) => within(row).getByRole("link").textContent)).toEqual([
       expect.stringMatching(/^DEM240/),
     ]);

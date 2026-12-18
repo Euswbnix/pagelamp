@@ -1,13 +1,13 @@
 import { Info } from "lucide-react";
-import { useId } from "react";
+import { type ReactNode, useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import { paths } from "@/lib/routes";
 
 /**
- * The facade refused a cloud run with `material_sharing_not_allowed`: nothing was sent. Offers
- * what still works (a model on this computer, a structure-only overview) and a way to change the
+ * The student answered question (b) with "not allowed", so a cloud run is held. Offers what still
+ * works (`children`, a model on this computer, a structure-only overview) and a way to change the
  * answer. Neutral styling: respecting the answer is not an error.
  */
 export function SharingNotAllowedNotice({
@@ -15,6 +15,7 @@ export function SharingNotAllowedNotice({
   courseName,
   onUseLocal,
   onStructureOnly,
+  children,
 }: {
   courseId: string;
   courseName: string;
@@ -22,6 +23,8 @@ export function SharingNotAllowedNotice({
   onUseLocal?: () => void;
   /** Present where the feature has a structure-only variant. */
   onStructureOnly?: () => void;
+  /** What else the feature still does without it. */
+  children?: ReactNode;
 }) {
   const { t } = useTranslation("ai");
   const headingId = useId();
@@ -35,6 +38,7 @@ export function SharingNotAllowedNotice({
         <p className="text-muted-foreground">
           {t("sharing.notAllowed.body", { course: courseName })}
         </p>
+        {children}
         <div className="flex flex-wrap gap-2">
           {onUseLocal ? (
             <Button type="button" size="sm" onClick={onUseLocal}>

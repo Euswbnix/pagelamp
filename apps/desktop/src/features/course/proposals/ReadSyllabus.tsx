@@ -14,6 +14,7 @@ import { paths } from "@/lib/routes";
 import { useApiErrorText } from "@/lib/useApiErrorText";
 import { translateWithText } from "../timeline/evidence";
 import { COURSE_BLOCKS, useBlockText } from "./blockText";
+import { ReadingMaterials } from "./ReadingMaterials";
 import { type ReadingState, useCalendarReading } from "./useCalendarReading";
 
 /** The "Read with AI" heading: where the stale banner's "Read the syllabus again" goes. */
@@ -22,8 +23,9 @@ export const READ_SYLLABUS_HEADING = "read-syllabus-heading";
 /**
  * The two ways to read dates from the candidates (calendar design §7.2, §7.3): the scan (no
  * model, nothing sent) and "Read the syllabus with AI" with its cost, the gate's reasons and the
- * progress with Stop. Both only propose: the proposal card at the top of the tab is where the
- * student decides.
+ * progress with Stop. With a cloud model the button asks first whether the course's materials may
+ * be shared, until the student has said they may; starting stays a click of its own (D37). Both
+ * ways only propose: the proposal card at the top of the tab is where the student decides.
  */
 export function ReadSyllabus({ course }: { course: Course }) {
   const { t } = useTranslation("proposals");
@@ -60,7 +62,9 @@ export function ReadSyllabus({ course }: { course: Course }) {
           {courseBlock ? (
             <p className="text-sm">{blockText(courseBlock)}</p>
           ) : sharingNotAllowed ? (
-            <SharingNotAllowedNotice courseId={course.id} courseName={name} />
+            <SharingNotAllowedNotice courseId={course.id} courseName={name}>
+              <WithoutCloud />
+            </SharingNotAllowedNotice>
           ) : state.phase === "running" ? (
             <ReadingProgress state={state} onStop={() => void reading.stop()} />
           ) : noModel ? (
@@ -71,6 +75,11 @@ export function ReadSyllabus({ course }: { course: Course }) {
             <GenerateButton
               request={request}
               label={t("reading.readWithAi")}
+              sharing={{
+                courseId: course.id,
+                courseName: name,
+                materials: <ReadingMaterials courseId={course.id} />,
+              }}
               onGenerate={({ overrideBudget }) => void reading.start(overrideBudget)}
             />
           )}
@@ -78,6 +87,25 @@ export function ReadSyllabus({ course }: { course: Course }) {
         <ReadingOutcome state={state} />
       </section>
     </div>
+  );
+}
+
+/** What finds the dates of a course whose materials may not go to a cloud service. */
+function WithoutCloud() {
+  const { t } = useTranslation("proposals");
+  return (
+    <>
+      <p>{t("reading.withoutCloud.title")}</p>
+      <ul className="list-disc space-y-1 pl-5">
+        <li>{t("reading.withoutCloud.scan")}</li>
+        <li>
+          <Link to={paths.settings} className="underline underline-offset-4">
+            {t("reading.withoutCloud.local")}
+          </Link>
+        </li>
+        <li>{t("reading.withoutCloud.form")}</li>
+      </ul>
+    </>
   );
 }
 

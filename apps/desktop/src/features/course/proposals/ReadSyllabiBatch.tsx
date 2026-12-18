@@ -2,26 +2,29 @@ import { CircleAlert, CircleCheck, CircleMinus, FileSearch } from "lucide-react"
 import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import type { EstimateRequest } from "@/api/ai";
+import { awaitsSharingAnswer, type EstimateRequest, type HeldCourse } from "@/api/ai";
 import { useCostEstimate } from "@/api/ai-queries";
 import { useAcceptPassingProposals, useSyllabusReadingOffers } from "@/api/proposalQueries";
 import { useCourses } from "@/api/queries";
 import type { CalendarRunOutcome, CourseSummary } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { GenerateButton, GenerateSteps } from "@/features/ai/GenerateButton";
+import { AskSharingButton, GenerateButton, GenerateSteps } from "@/features/ai/GenerateButton";
 import { useAiErrorText } from "@/features/ai/useAiErrorText";
 import { paths } from "@/lib/routes";
 import { useApiErrorText } from "@/lib/useApiErrorText";
 import { translateWithText } from "../timeline/evidence";
 import { useBlockText } from "./blockText";
+import { ReadingMaterials } from "./ReadingMaterials";
 import { type BatchState, useCalendarBatch } from "./useCalendarBatch";
 
 /**
  * "Read syllabi for N courses" on the Courses page (calendar design §7.3): the courses the facade
  * offers (Current, Upcoming or Unknown, without an accepted calendar), the total "≈ $x" first,
  * then one course after another with Stop, and each course's outcome with a link to check it.
- * Proposals that passed every check can be accepted together; the rest wait on their course.
+ * Only the courses a run would read are counted and read: one that waits for its sharing question
+ * (D37) is listed with the question, each course on its own, and one held for another reason says
+ * why. Proposals that passed every check can be accepted together; the rest wait on their course.
  */
 export function ReadSyllabiBatch() {
   const { t } = useTranslation("proposals");
@@ -41,6 +44,15 @@ export function ReadSyllabiBatch() {
   if (quiet && ids.length === 0) return null;
   // §7.12: no model, no nagging on the home screen (each Timeline tab says how to set it up).
   if (quiet && estimate.data?.would_block === "no_model_chosen") return null;
+  // What the estimate leaves out, in the order offered; nothing known yet = nothing left out.
+  const offered = new Set(ids);
+  const held = estimate.data?.held.filter((h) => offered.has(h.course_id)) ?? [];
+  const waiting = held.filter((h) => awaitsSharingAnswer(h.reason));
+  const others = held.filter((h) => !awaitsSharingAnswer(h.reason));
+  const heldIds = new Set(held.map((h) => h.course_id));
+  const reads = ids.filter((id) => !heldIds.has(id));
+  // Nothing to read and nothing to ask (e.g. every course "not allowed"): no nagging either.
+  if (quiet && reads.length === 0 && waiting.length === 0) return null;
 
   return (
     <Card aria-labelledby={headingId} role="region">
@@ -61,11 +73,30 @@ export function ReadSyllabiBatch() {
         <BatchProgress state={state} byId={byId} onStop={() => void batch.stop()} />
         <GenerateSteps fallbackFocus={() => heading.current}>
           {state.phase === "idle" && ids.length > 0 ? (
-            <GenerateButton
-              request={request}
-              label={t("batch.read", { count: ids.length })}
-              onGenerate={({ overrideBudget }) => void batch.start(ids, overrideBudget)}
-            />
+            <div className="space-y-4">
+              {reads.length > 0 ? (
+                <GenerateButton
+                  request={request}
+                  label={t("batch.read", { count: reads.length })}
+                  onGenerate={({ overrideBudget }) => void batch.start(reads, overrideBudget)}
+                />
+              ) : null}
+              {waiting.length > 0 ? (
+                <HeldCourses
+                  title={t("batch.waiting", { count: waiting.length })}
+                  hint={t("batch.waitingHint")}
+                  held={waiting}
+                  byId={byId}
+                />
+              ) : null}
+              {others.length > 0 ? (
+                <HeldCourses
+                  title={t("batch.leftOut", { count: others.length })}
+                  held={others}
+                  byId={byId}
+                />
+              ) : null}
+            </div>
           ) : null}
         </GenerateSteps>
         {state.phase === "finished" ? (
@@ -86,6 +117,81 @@ function courseLabel(byId: Map<string, CourseSummary>, id: string | null): strin
   if (!id) return "";
   const c = byId.get(id)?.course;
   return c ? (c.code ?? c.name) : id;
+}
+
+/**
+ * Courses this batch doesn't read, each with its link. One that waits for its sharing question
+ * has the question's button: about that course alone, never one answer for all of them.
+ */
+function HeldCourses({
+  title,
+  hint,
+  held,
+  byId,
+}: {
+  title: string;
+  hint?: string;
+  held: HeldCourse[];
+  byId: Map<string, CourseSummary>;
+}) {
+  const titleId = useId();
+  return (
+    <div className="space-y-2 text-sm">
+      <div className="space-y-1">
+        <p id={titleId} className="font-medium">
+          {title}
+        </p>
+        {hint ? <p className="text-muted-foreground">{hint}</p> : null}
+      </div>
+      <ul aria-labelledby={titleId} className="divide-y border-t">
+        {held.map((h) => (
+          <HeldRow key={h.course_id} held={h} name={courseLabel(byId, h.course_id)} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function HeldRow({ held: { course_id, reason }, name }: { held: HeldCourse; name: string }) {
+  const { t } = useTranslation("proposals");
+  const blockText = useBlockText();
+  const ids = { name: useId(), why: useId(), ask: useId() };
+  const asks = awaitsSharingAnswer(reason);
+  return (
+    <li className="flex items-start justify-between gap-3 py-2.5">
+      <div className="min-w-0">
+        <Link
+          id={ids.name}
+          to={`${paths.course(course_id)}?tab=timeline`}
+          className="font-medium underline-offset-4 hover:underline"
+        >
+          {name}
+        </Link>
+        <p id={ids.why} className="text-muted-foreground">
+          {asks ? t(`batch.held.${reason}`) : blockText(reason)}
+        </p>
+      </div>
+      {asks ? (
+        <AskSharingButton
+          id={ids.ask}
+          size="sm"
+          variant="outline"
+          // Named with its course: the card can ask about several.
+          aria-labelledby={`${ids.ask} ${ids.name}`}
+          aria-describedby={ids.why}
+          question={{
+            courseId: course_id,
+            courseName: name,
+            materials: <ReadingMaterials courseId={course_id} />,
+          }}
+          feature="course_calendar"
+          reason={reason}
+        >
+          {t("batch.answer")}
+        </AskSharingButton>
+      ) : null}
+    </li>
+  );
 }
 
 /** "Reading 2 of 5 · DEM332", the stage and Stop; announced when it starts, not per stage. */

@@ -130,13 +130,19 @@
     "included": "Read by the scan and the AI",
     "excluded": "{{title}} is left out",
     "readded": "{{title}} is read again",
+    "question": {
+      "title": "Materials whose text would be sent",
+      "hint": "Untick any you don't want read. This is saved right away, for the scan too.",
+      "none": "Nothing is ticked, so there is nothing to read.",
+      "open": "Open"
+    },
     "blocked": {
       "course_policy_prohibited": "This course is marked “No AI”, so AI doesn't read its syllabus. The scan and the dates form still work.",
       "course_ai_turned_off": "AI access to this course's materials is off, so AI doesn't read its syllabus. The scan and the dates form still work.",
       "course_hidden": "This course is hidden, so AI doesn't read its syllabus.",
       "no_readable_materials": "There's no readable outline or schedule yet. Download the outline file, or tick a material below.",
-      "material_sharing_unanswered": "Say first whether this course's materials may be shared with a cloud AI, on its “AI policy” tab. A model on this computer, the scan and the dates form work without that.",
-      "material_sharing_not_sure": "You weren't sure whether this course's materials may be shared with a cloud AI. Once you know, answer on its “AI policy” tab. A model on this computer, the scan and the dates form still work.",
+      "material_sharing_unanswered": "You haven't said whether this course's materials may be shared with a cloud AI, so nothing was sent. You are asked when you start “Read the syllabus with AI” on its Timeline tab. A model on this computer, the scan and the dates form work without that.",
+      "material_sharing_not_sure": "You weren't sure whether this course's materials may be shared with a cloud AI, so nothing was sent. Once you know, answer on its Timeline tab, under “Read with AI”. A model on this computer, the scan and the dates form still work.",
       "material_sharing_not_allowed": "You said this course doesn't allow sharing its materials with a cloud AI. A model on this computer, the scan and the dates form still work.",
       "source_choices_unreadable": "{{product}} can't read which materials you left out, so nothing is read. Tick the ones to read.",
       "no_model_chosen": "Set up AI to read syllabi in Settings → AI models."
@@ -169,7 +175,13 @@
     "stopped": "Stopped. Nothing was changed.",
     "failed": "The syllabus couldn't be read",
     "setUp": "Set up AI to read syllabi",
-    "runningOnDevice": "Reading on this computer with {{backend}} · {{model}}"
+    "runningOnDevice": "Reading on this computer with {{backend}} · {{model}}",
+    "withoutCloud": {
+      "title": "You can still:",
+      "scan": "find dates without AI, with the button above;",
+      "local": "let a model on this computer read them (choose one in Settings → AI models);",
+      "form": "enter the dates yourself, under “Course dates” further down."
+    }
   },
   "batch": {
     "title": "Read syllabi with AI",
@@ -177,6 +189,16 @@
     "description_other": "{{count}} courses have no confirmed dates yet. AI can read their outlines and propose dates for you to check.",
     "read_one": "Read the syllabus for {{count}} course",
     "read_other": "Read syllabi for {{count}} courses",
+    "waiting_one": "{{count}} course waits for your answer",
+    "waiting_other": "{{count}} courses wait for your answer",
+    "waitingHint": "Before the text of a course's materials goes to a cloud AI, {{product}} asks you whether it may be shared, for each course on its own.",
+    "leftOut_one": "{{count}} course isn't read",
+    "leftOut_other": "{{count}} courses aren't read",
+    "held": {
+      "material_sharing_unanswered": "Not answered yet",
+      "material_sharing_not_sure": "You answered “Not sure”"
+    },
+    "answer": "Answer…",
     "started_one": "Reading the syllabus for {{count}} course…",
     "started_other": "Reading syllabi for {{count}} courses…",
     "progress": "Reading {{done}} of {{total}} · {{course}}",

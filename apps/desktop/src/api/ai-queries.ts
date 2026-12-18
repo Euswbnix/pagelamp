@@ -2,7 +2,13 @@
 // readable. Same rules: screens read through these hooks, keys never hold a secret, and API keys
 // travel only as mutation variables with `gcTime: 0` (dropped as soon as the call settles).
 
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useIsMutating,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { CodexSource } from "./ai";
 import {
@@ -222,6 +228,14 @@ export function useSetCourseMaterialSharing() {
       api.setCourseMaterialSharing(v.courseId, v.answer),
     onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.all }),
   });
+}
+
+/**
+ * Whether an answer to question (b) is still being saved, here or on another screen: until it is
+ * stored, a run would go by the answer before it.
+ */
+export function useSavingMaterialSharing(): boolean {
+  return useIsMutating({ predicate: (m) => m.options.scope?.id === "material-sharing" }) > 0;
 }
 
 export function useRemoveAllAiData() {

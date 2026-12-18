@@ -15,7 +15,9 @@ describe("question (b): sharing materials with AI services", () => {
     const radios = within(group).getAllByRole("radio");
     expect(radios).toHaveLength(3);
     for (const radio of radios) expect(radio).not.toBeChecked();
-    expect(group).toHaveAccessibleDescription(/Not answered yet\. The first time PageLamp sends/);
+    expect(group).toHaveAccessibleDescription(
+      /Not answered yet\. Until you answer “Yes, it's allowed”, PageLamp sends none of the text/,
+    );
 
     await user.click(within(group).getByRole("radio", { name: "Not sure" }));
     await vi.waitFor(() => expect(save).toHaveBeenCalledWith(DEMO101, "not_sure"));

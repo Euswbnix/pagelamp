@@ -42,7 +42,7 @@ pub const AI_FEATURES: &[AiFeature] = &[AiFeature::CourseCalendar];
 /// Bumped whenever the fixed disclosure paragraphs (what AI is used for, what is sent, limitations
 /// and risks, ownership) change in the UIs: part of every `DisclosureFacts::version`, so the
 /// student is asked again, for each note accepted before.
-const DISCLOSURE_WORDING_VERSION: u32 = 2;
+const DISCLOSURE_WORDING_VERSION: u32 = 3;
 
 /// How long `detect_local_servers` waits for a local server.
 const DETECT_TIMEOUT: Duration = Duration::from_secs(2);

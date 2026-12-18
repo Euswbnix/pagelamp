@@ -627,6 +627,22 @@
 			<string>Done: %1$ld courses have dates to check.</string>
 		</dict>
 	</dict>
+	<key>proposals.batch.leftOut</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$ld course isn't read</string>
+			<key>other</key>
+			<string>%1$ld courses aren't read</string>
+		</dict>
+	</dict>
 	<key>proposals.batch.read</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -673,6 +689,22 @@
 			<string>Stopped. %1$ld course has dates to check; the rest weren't read.</string>
 			<key>other</key>
 			<string>Stopped. %1$ld courses have dates to check; the rest weren't read.</string>
+		</dict>
+	</dict>
+	<key>proposals.batch.waiting</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$ld course waits for your answer</string>
+			<key>other</key>
+			<string>%1$ld courses wait for your answer</string>
 		</dict>
 	</dict>
 	<key>proposals.card.dropped</key>
