@@ -136,6 +136,11 @@ impl CourseLifecycle {
             .iter()
             .any(|item| item.code == EvidenceCode::FolderNotFound.as_str())
     }
+
+    /// The missing folder is all that is known: the course's dates don't say that it is over.
+    pub fn only_folder_missing(&self) -> bool {
+        self.folder_not_found() && self.evidence_items.len() == 1
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -189,19 +194,21 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
         return lifecycle;
     }
     let missing = EvidenceItem::new(EvidenceCode::FolderNotFound);
+    // What was posted in it isn't known any more.
+    lifecycle.last_activity = None;
     if lifecycle.kept_current_until.is_some() {
         lifecycle.evidence_items.push(missing);
         return lifecycle;
     }
+    // (Since when its classes are over isn't since when the folder is missing.)
+    lifecycle.since = None;
     if lifecycle.state == LifecycleState::Ended {
-        // (What was posted in it isn't known any more.)
         let activity = [EvidenceCode::QuietSince, EvidenceCode::NoActivity].map(|c| c.as_str());
         lifecycle
             .evidence_items
             .retain(|item| !activity.contains(&item.code.as_str()));
     } else {
         lifecycle.evidence_items.clear();
-        lifecycle.since = None;
         lifecycle.suggest_removal = false;
     }
     lifecycle.evidence_items.insert(0, missing);
@@ -425,10 +432,15 @@ fn by_the_rules(input: &LifecycleInput<'_>) -> CourseLifecycle {
                 since: Some(end),
             });
         }
-        // E3: the session window ended, which counts only with E2 or 60 quiet days.
+        // E3: the session window ended, which counts only with E2 or 60 quiet days. (Where the
+        // folder is missing, 60 days after the window: something may have been posted until then.)
+        let silent = |window_end: NaiveDate| match input.course.folder_not_found() {
+            true => add_days(window_end, LONG_QUIET_DAYS) < today,
+            false => quiet_for(LONG_QUIET_DAYS),
+        };
         if let Some(session) = &resolved.session
             && add_days(session.window.end, END_GRACE_DAYS) < today
-            && (e2.is_some() || quiet_for(LONG_QUIET_DAYS))
+            && (e2.is_some() || silent(session.window.end))
         {
             weak.push(EndSignal {
                 item: EvidenceItem::new(EvidenceCode::SessionEnded)

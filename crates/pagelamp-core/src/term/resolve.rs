@@ -206,8 +206,10 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
             .as_deref()
             .is_some_and(|name| FULL_YEAR_NAME.is_match(name));
     let (first_activity, last_activity) = activity(input, tz);
+    let folder_missing = input.course.folder_not_found();
     let ctx = Context {
-        first_activity,
+        // (The materials of a missing folder are gone: what is left isn't the first.)
+        first_activity: first_activity.filter(|_| !folder_missing),
         session: session.as_ref(),
         full_year,
     };
@@ -671,6 +673,7 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
     // school's; else one segment without breaks. Where the breaks are the school's, the
     // professor's numbers decide whether they count (§6.7 rule 4).
     let mut numbering = Numbering::default();
+    let starts_late = from_term_start.is_some();
     let named = fit::named_weeks(input.modules, input.materials, tz, input.today);
     let school_resolution = |term: InstitutionTerm| TermResolution {
         week_one_monday: Some(week_one_monday(term.first_class())),
@@ -720,8 +723,13 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
         }
     });
 
+    // A start later in the term, of a course whose folder is missing: how the professor numbers
+    // the weeks from there can't be seen.
+    let unheard = folder_missing && starts_late;
+    numbering.open |= unheard;
     // Where the course's own start isn't the term's week 1, it says nothing against the others'.
-    if joined || numbering.first_week.is_some() {
+    let joined_late = joined || numbering.first_week.is_some() || unheard;
+    if joined_late {
         let others =
             |item: &EvidenceItem| item.evidence_code() == Some(EvidenceCode::SameSessionDisagrees);
         let lines: Vec<String> = evidence
@@ -933,7 +941,7 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
         school_exams_end,
         numbering_open: numbering.open,
         breaks_known,
-        joined_late: joined || numbering.first_week.is_some(),
+        joined_late,
         doubtful_end,
         session,
         full_year,

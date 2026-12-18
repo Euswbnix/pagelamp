@@ -756,6 +756,14 @@ fn a_folder_course_that_is_not_found_says_so() {
     let codes = lifecycle_codes(&over);
     assert_eq!(codes[0], "folder_not_found");
     assert!(codes.len() > 1, "{codes:?}");
+    assert!(!over.only_folder_missing() && gone.only_folder_missing());
+    // (Not "since" the end of its classes: that isn't when the folder went.)
+    assert_eq!(over.since, None);
+    // "Not now" only silences the suggestion.
+    case.data.removal_snoozed_until = Some(date("2026-10-19"));
+    let snoozed = case.lifecycle("2026-10-05");
+    assert!(!snoozed.suggest_removal && !snoozed.only_folder_missing());
+    case.data.removal_snoozed_until = None;
     // A weaker sign, the end of its session, counts with a long silence. But that nothing was
     // posted there isn't said: its materials just aren't here.
     let mut session = Case::new(
@@ -770,6 +778,9 @@ fn a_folder_course_that_is_not_found_says_so() {
         },
     );
     session.course.enrollment_active = false;
+    // (Not before 60 days after it: until then something may have been posted.)
+    assert!(!session.lifecycle("2026-08-29").suggest_removal);
+    assert!(session.lifecycle("2026-08-30").suggest_removal);
     let weak = session.lifecycle("2026-11-05");
     assert!(weak.suggest_removal);
     assert_eq!(
@@ -781,6 +792,36 @@ fn a_folder_course_that_is_not_found_says_so() {
     let unknown = case.lifecycle("2026-10-05");
     assert_eq!(lifecycle_codes(&unknown), ["folder_not_found"]);
     assert!(!unknown.suggest_removal);
+
+    // A calendar feed still has its events. They don't say when the course began, nor when
+    // something was last posted there.
+    let mut feed = Case::new(
+        course("folder:demo", "DEMO101", "DEMO101 Intro"),
+        CourseTermData {
+            synced_term_start: Some(date("2026-09-08")),
+            synced_term_end: Some(date("2026-12-08")),
+            keep_current_until: Some(date("2026-11-30")),
+            ..CourseTermData::default()
+        },
+    );
+    feed.course.enrollment_active = false;
+    feed.events = vec![event(
+        "midterm",
+        EventKind::AssignmentDue,
+        "Midterm",
+        "2026-10-20T16:00:00Z",
+    )];
+    let kept = feed.timeline("2026-11-12");
+    assert_eq!(
+        (kept.current_week, kept.term.not_used.len()),
+        (Some(10), 0),
+        "{:?}",
+        kept.term.not_used
+    );
+    assert_eq!(feed.lifecycle("2026-11-12").last_activity, None);
+    assert_eq!(feed.lifecycle("2026-12-01").last_activity, None);
+    assert!(!feed.lifecycle("2026-12-29").suggest_removal);
+    assert!(feed.lifecycle("2026-12-30").suggest_removal);
 
     let mut canvas = Case::new(
         course(UOFT, "DEMO101", "Intro"),
@@ -3953,6 +3994,26 @@ fn a_start_later_in_the_term_disagrees_with_no_session_course() {
     let first = [(1, "09-23"), (2, "09-30"), (3, "10-07")];
     assert!(!disagrees(fall, "2026-09-21", &third, "2026-10-08"));
     assert!(disagrees(fall, "2026-09-21", &first, "2026-10-08"));
+    // The folder is missing, and with it the professor's numbers: the own start isn't said to be
+    // the term's week 1, here or to another course.
+    let mut missing = Case::new(
+        course("folder:demo", fall, "Demo"),
+        CourseTermData {
+            institution: Some("uoft".into()),
+            ..own_dates(Some("2026-09-21"), None)
+        },
+    );
+    missing.school = None;
+    missing.confirmed = true;
+    missing.lend = Some(others.clone());
+    missing.data.keep_current_until = Some(date("2026-12-08"));
+    let lends = |case: &Case| donor_of(case, "2026-10-08").is_some();
+    assert_eq!(cell(&missing, "2026-10-08"), "3 H");
+    assert!(lends(&missing), "nothing was ever posted");
+    missing.course.enrollment_active = false;
+    assert_eq!(cell(&missing, "2026-10-08"), "3 M");
+    assert!(!lends(&missing));
+    assert!(!codes(&missing.timeline("2026-10-08")).contains(&"same_session_disagrees"));
     let year = "DEM137Y5 Y LEC0101 20269";
     assert!(!disagrees(
         year,
