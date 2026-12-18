@@ -1,9 +1,8 @@
 // A course's Explain section (design §5.2, §7; the Tauri app's ExplainTab and useExplanation):
 // the week to explain, "≈ $x" and the facade's block (for Generate, and for Include It and Write
 // Again priced with the include each sends), the run with its stages and Stop, the
-// explanation shown (the run's new one, or one the student picked from the history), Delete, and
-// the one-time question about sharing the course's materials. It lives as long as the student
-// is on the course (the section can be left and come back to while a run goes on); leaving the
+// explanation shown (the run's new one, or one the student picked from the history) and Delete.
+// It lives as long as the student is on the course (the section can be left and come back to while a run goes on); leaving the
 // course stops a run in flight. The facade decides everything; this keeps the student's choices.
 
 import Foundation
@@ -47,10 +46,6 @@ public final class ExplainModel {
     public private(set) var deleted: Set<String> = []
     public private(set) var deleting = false
     public private(set) var deleteFailure: PageLampFailure?
-    /// The explanation whose sharing question the student closed (not kept).
-    public private(set) var reminderClosed: String?
-    public private(set) var savingSharing = false
-    public private(set) var sharingFailure: PageLampFailure?
 
     @ObservationIgnored private let service: any PageLampService
     @ObservationIgnored private var savedLoads = 0
@@ -284,39 +279,6 @@ public final class ExplainModel {
         deleted.insert(id)
         shownId = nil
         await loadSaved(week: week)
-        return true
-    }
-
-    // MARK: - Sharing the course's materials (question (b))
-
-    /// Whether `explanation` asks the one-time question (the first cloud run of a course whose
-    /// answer is missing or "not sure"), until the student closes it.
-    public func asksAboutSharing(_ explanation: WeeklyExplanation) -> Bool {
-        explanation.sharingReminder && reminderClosed != explanation.meta.generationId
-    }
-
-    public func dismissSharingQuestion(_ explanation: WeeklyExplanation) {
-        reminderClosed = explanation.meta.generationId
-    }
-
-    /// Saves the student's answer; the question closes. The caller reads the course again (its
-    /// answer changes what may be sent).
-    public func answerSharing(_ answer: MaterialSharing, for explanation: WeeklyExplanation) async -> Bool {
-        guard !savingSharing else { return false }
-        savingSharing = true
-        sharingFailure = nil
-        defer { savingSharing = false }
-        do throws(PageLampFailure) {
-            try await service.setCourseMaterialSharing(course: courseId, answer: answer)
-        } catch {
-            sharingFailure = error
-            return false
-        }
-        reminderClosed = explanation.meta.generationId
-        // What may be sent changed: every line is priced again (Include It and Write Again too).
-        await estimate.refresh()
-        await includeEstimate.refresh()
-        await againEstimate.refresh()
         return true
     }
 }

@@ -287,6 +287,7 @@ const MIRRORED: &[&str] = &[
     "ProbeReport",
     "EstimateRequest",
     "CostEstimate",
+    "HeldCourse",
     "TokenUsage",
     "UsageRow",
     "CostBasis",

@@ -18,6 +18,11 @@ pub enum BlockReason {
     CourseAiTurnedOff,
     CourseHidden,
     NoReadableMaterials,
+    /// A cloud backend, and the student hasn't said yet whether the course's materials may be
+    /// shared: ask, nothing is sent before the answer.
+    MaterialSharingUnanswered,
+    /// A cloud backend, and the student answered "not sure" for the course.
+    MaterialSharingNotSure,
     /// A cloud backend, and the student answered "may not be shared" for the course.
     MaterialSharingNotAllowed,
     /// Which materials the student removed from a syllabus reading can't be read back: nothing
@@ -44,11 +49,13 @@ pub enum BlockReason {
 }
 
 impl BlockReason {
-    pub const ALL: [BlockReason; 15] = [
+    pub const ALL: [BlockReason; 17] = [
         BlockReason::CoursePolicyProhibited,
         BlockReason::CourseAiTurnedOff,
         BlockReason::CourseHidden,
         BlockReason::NoReadableMaterials,
+        BlockReason::MaterialSharingUnanswered,
+        BlockReason::MaterialSharingNotSure,
         BlockReason::MaterialSharingNotAllowed,
         BlockReason::SourceChoicesUnreadable,
         BlockReason::CodingPlanKey,
@@ -68,6 +75,8 @@ impl BlockReason {
             BlockReason::CourseAiTurnedOff => "course_ai_turned_off",
             BlockReason::CourseHidden => "course_hidden",
             BlockReason::NoReadableMaterials => "no_readable_materials",
+            BlockReason::MaterialSharingUnanswered => "material_sharing_unanswered",
+            BlockReason::MaterialSharingNotSure => "material_sharing_not_sure",
             BlockReason::MaterialSharingNotAllowed => "material_sharing_not_allowed",
             BlockReason::SourceChoicesUnreadable => "source_choices_unreadable",
             BlockReason::CodingPlanKey => "coding_plan_key",
@@ -80,6 +89,15 @@ impl BlockReason {
             BlockReason::NothingToWrite => "nothing_to_write",
             BlockReason::NoCourseToPlan => "no_course_to_plan",
         }
+    }
+
+    /// Whether the course waits for the student to answer question (b): not asked yet, or "not
+    /// sure" so far. ("Not allowed" is an answer.)
+    pub fn awaits_sharing_answer(self) -> bool {
+        matches!(
+            self,
+            BlockReason::MaterialSharingUnanswered | BlockReason::MaterialSharingNotSure
+        )
     }
 }
 
@@ -229,8 +247,9 @@ impl AiFeature {
 }
 
 /// The student's answer to "May this course's materials be shared with an AI service?"
-/// (design §4.1, question (b); `courses.material_sharing`, schema v4). Only `not_allowed` stops
-/// material text from going to a cloud backend (owner decision D37, option 2).
+/// (design §4.1, question (b); `courses.material_sharing`, schema v4). Only `allowed` lets
+/// material text go to a cloud backend (decision D37, changed on 2026-12-18); the rule is
+/// `ai_gate::text_block`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MaterialSharing {
@@ -256,12 +275,6 @@ impl MaterialSharing {
             MaterialSharing::NotSure => "not_sure",
             MaterialSharing::NotAllowed => "not_allowed",
         }
-    }
-
-    /// Whether material text may go to a model at `destination`: everything but `not_allowed`
-    /// with a cloud model.
-    pub fn allows(self, destination: Destination) -> bool {
-        !(self == MaterialSharing::NotAllowed && destination == Destination::Cloud)
     }
 }
 

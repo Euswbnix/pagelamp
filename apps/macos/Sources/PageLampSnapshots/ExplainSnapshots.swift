@@ -1,6 +1,5 @@
 // A course's Explain section (M3, preview builds) for the snapshot catalogue: "≈ $x" and Explain
-// Week 4; the explanation (with what wasn't read, Include, the sharing question and an earlier
-// one); the run in progress; no model chosen; a course whose policy says no AI; AI turned off;
+// Week 4; the explanation (with what wasn't read, Include and an earlier one); the run in progress; no model chosen; a course whose policy says no AI; AI turned off;
 // and the minimum window. The section's model is made and loaded beforehand (`.task` and
 // `.onAppear` can't be relied on offscreen).
 
@@ -10,10 +9,13 @@ import PageLampKit
 import PageLampModel
 
 enum ExplainSnapshots {
+    /// DEMO101's materials may be shared, so a model in the cloud explains it.
+    private static let allowed: [String: MaterialSharing] = ["DEMO101": .allowed]
+
     static let pages: [SnapshotPage] = [
-        page("course-DEMO101-explain", code: "DEMO101", setup: SnapshotSetup(scenario: .aiKey), prepare: nothing),
-        page("course-DEMO101-explain-result", code: "DEMO101", setup: SnapshotSetup(scenario: .aiKey), prepare: explainTwice),
-        page("course-DEMO101-explain-running", code: "DEMO101", setup: SnapshotSetup(scenario: .aiKey, syncStep: .seconds(30)), prepare: startAndHold),
+        page("course-DEMO101-explain", code: "DEMO101", setup: SnapshotSetup(scenario: .aiKey, sharing: allowed), prepare: nothing),
+        page("course-DEMO101-explain-result", code: "DEMO101", setup: SnapshotSetup(scenario: .aiKey, sharing: allowed), prepare: explainTwice),
+        page("course-DEMO101-explain-running", code: "DEMO101", setup: SnapshotSetup(scenario: .aiKey, sharing: allowed, syncStep: .seconds(30)), prepare: startAndHold),
         page("course-DEMO101-explain-nomodel", code: "DEMO101", setup: SnapshotSetup(scenario: .demo), prepare: nothing),
         page("course-DEMO310-explain-noai", code: "DEMO310", setup: SnapshotSetup(scenario: .aiKey), prepare: nothing),
         page(
@@ -22,7 +24,7 @@ enum ExplainSnapshots {
             prepare: nothing
         ),
         page(
-            "course-DEMO101-explain-narrow", code: "DEMO101", setup: SnapshotSetup(scenario: .aiKey), width: CourseSnapshots.narrowWidth,
+            "course-DEMO101-explain-narrow", code: "DEMO101", setup: SnapshotSetup(scenario: .aiKey, sharing: allowed), width: CourseSnapshots.narrowWidth,
             prepare: explainTwice
         ),
     ]
@@ -31,8 +33,7 @@ enum ExplainSnapshots {
 
     private static func nothing(_ explain: ExplainModel, _ week: UInt32?, _ model: AppModel) async {}
 
-    /// Two explanations of the week; the first (the course's first cloud run, so with the sharing
-    /// question) is picked from the history over the newest.
+    /// Two explanations of the week; the first is picked from the history over the newest.
     private static func explainTwice(_ explain: ExplainModel, _ week: UInt32?, _ model: AppModel) async {
         for _ in 0..<2 {
             await explain.generate(week: week, uiLanguage: model.localization)

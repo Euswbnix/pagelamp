@@ -29,7 +29,7 @@ pub const DEADLINE_HOURS: [u32; 2] = [48, 24];
 pub const DIGEST_MAX_AGE_DAYS: i64 = 3;
 /// How far back `due` looks: the longest maximum age of any kind.
 pub const CATCH_UP_DAYS: i64 = DIGEST_MAX_AGE_DAYS;
-/// The id prefixes of reminders (`reminders_shown` also holds other one-time notices).
+/// The id prefixes of reminders, one per kind (the only ids a UI may record as shown).
 pub const REMINDER_ID_PREFIXES: [&str; 3] = ["deadline_soon:", "weekly_digest:", "plan_today:"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]

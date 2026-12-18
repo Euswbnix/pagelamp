@@ -207,12 +207,6 @@ extension MockService {
         try await explanationStep(generationId, 2, observer)
         observer.onEvent(event: .finished(ok: true))
 
-        // Question (b) once per course: a cloud model, and the student hasn't said yes or no.
-        let sharing = db.features.sharing[id] ?? course.course.materialSharing
-        let reminder = !run.onDevice && (sharing == .unanswered || sharing == .notSure)
-            && !db.features.runs.sharingReminded.contains(id)
-        if reminder { db.features.runs.sharingReminded.insert(id) }
-
         let explanation = WeeklyExplanation(
             meta: GenerationMeta(
                 generationId: generationId, feature: .weeklyExplanation, backendLabel: run.backendLabel,
@@ -237,7 +231,6 @@ extension MockService {
             checkQuestions: read.map { "What is the main point of \($0.title)?" },
             leftOut: leftOut,
             stale: false,
-            sharingReminder: reminder,
             droppedCitations: 0,
             citeAiUse: course.course.aiPolicy == .allowedWithCitation
         )

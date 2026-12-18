@@ -11,10 +11,11 @@ import Testing
 private let en = L10n(locale: Locale(identifier: "en_US"), table: .app)
 private let zh = L10n(locale: Locale(identifier: "zh-Hans_CN"), table: .app)
 
+/// DEMO101's materials may be shared, so a model in the cloud explains its weeks.
 private func mock(_ scenario: MockScenario, gate: SyncStepGate? = nil) -> MockService {
     MockService(
         scenario: scenario, timing: MockService.Timing(latency: .zero, syncStep: .zero, gate: gate),
-        calendar: TestClock.calendar, now: { TestClock.now }
+        sharing: ["DEMO101": .allowed], calendar: TestClock.calendar, now: { TestClock.now }
     )
 }
 
@@ -123,7 +124,7 @@ struct ExplainTextTests {
                     ExplanationParagraph(text: "No source.", citations: []),
                 ]),
             ],
-            checkQuestions: ["What is a frame?", "Why sample?"], leftOut: [], stale: false, sharingReminder: false,
+            checkQuestions: ["What is a frame?", "Why sample?"], leftOut: [], stale: false,
             droppedCitations: 0, citeAiUse: false
         )
         #expect(text.copyText(explanation) == """
@@ -247,23 +248,6 @@ struct ExplainModelTests {
         #expect(try await service.savedExplanations(course: summary.course.id, week: week).count == 1)
         // Deleting it again: the facade says not found, and the reason is kept.
         #expect(await explain.delete(newest, week: week) == false && explain.deleteFailure?.kind == .notFound)
-    }
-
-    @Test("the sharing question: on the first cloud run, closed by an answer or Dismiss")
-    func sharing() async throws {
-        let service = mock(.aiKey)
-        let summary = try await course(service, "DEMO101")
-        let (explain, week) = await model(service, summary)
-        await explain.generate(week: week, uiLanguage: "en")
-        let shown = try #require(explain.shown(week: week))
-        #expect(shown.sharingReminder && explain.asksAboutSharing(shown))
-        #expect(await explain.answerSharing(.allowed, for: shown))
-        #expect(!explain.asksAboutSharing(shown))
-        #expect(try await course(service, "DEMO101").course.materialSharing == .allowed)
-        // Dismissing closes it too, without an answer.
-        let other = ExplainModel(courseId: summary.course.id, service: service, debounce: .zero)
-        other.dismissSharingQuestion(shown)
-        #expect(!other.asksAboutSharing(shown))
     }
 
     /// A run of DEMO101's week held at its first step (before `started`), counting cancels.
@@ -401,7 +385,7 @@ struct ExplainModelTests {
     func leave() async throws {
         let gate = SyncStepGate()
         let cancels = Cancels()
-        let (app, _) = makeModel(scenario: .aiKey, gate: gate) { CountingCancels(base: $0, cancels: cancels) }
+        let (app, _) = makeModel(scenario: .aiKey, gate: gate, sharing: ["DEMO101": .allowed]) { CountingCancels(base: $0, cancels: cancels) }
         let summary = try await course(app.service, "DEMO101")
         let detail = CourseDetailModel(courseId: summary.course.id)
         let explain = detail.explainModel(using: app)

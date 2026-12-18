@@ -3,16 +3,15 @@
 //! digest (cron-friendly). Every policy is the facade's; this only prints.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::Utc;
 use clap::ValueEnum;
 use pagelamp_app::ai::{
-    BackendRef, ExplainOptions, GenEvent, GenNoticeCode, GeneratedStudyPlan, PlanWarningCode,
-    StudyPlanRequest, WeeklyExplanation, WeeklyNote, WeeklyNoteOptions,
+    BackendRef, ExplainOptions, GenEvent, GeneratedStudyPlan, PlanWarningCode, StudyPlanRequest,
+    WeeklyExplanation, WeeklyNote, WeeklyNoteOptions,
 };
 use pagelamp_app::{App, DayOfWeek, Reminder, ReminderKind};
-use pagelamp_core::ai::AiFeature;
+use pagelamp_core::ai::{AiFeature, BlockReason};
 use pagelamp_core::ai_gate::LeftOutReason;
 use pagelamp_core::model::{PlanOrigin, StoredStudyPlan, StudyPlan};
 use pagelamp_core::planner::UnscheduledReason;
@@ -63,13 +62,24 @@ pub struct PlanArgs {
 /// to fix it (like `ai estimate`).
 fn said(err: pagelamp_app::AppError) -> anyhow::Error {
     match err.blocked {
-        Some(reason) => anyhow::anyhow!(
-            "blocked: {} — {}",
-            reason.as_str(),
-            crate::text::block_reason(reason)
+        Some(reason) => refused(reason, crate::text::block_reason(reason)),
+        None => err.into(),
+    }
+}
+
+/// `said` for a run about one course: the commands it names are about that course.
+fn said_of(err: pagelamp_app::AppError, course: &str) -> anyhow::Error {
+    match err.blocked {
+        Some(reason) => refused(
+            reason,
+            crate::text::for_course(&crate::text::block_reason(reason), course),
         ),
         None => err.into(),
     }
+}
+
+fn refused(reason: BlockReason, why: String) -> anyhow::Error {
+    anyhow::anyhow!("blocked: {} — {why}", reason.as_str())
 }
 
 /// PageLamp starts runs on the ChatGPT and Claude plans only when the student starts them (plan
@@ -297,28 +307,10 @@ pub async fn explain(app: &App, args: ExplainArgs, json: bool) -> anyhow::Result
         ui_language: Some("en".to_string()),
         override_budget: args.over_budget,
     };
-    let reminded = AtomicBool::new(false);
-    let explained = app
-        .explain_week(&args.course, args.week, &id, options, |event| match event {
-            GenEvent::Notice {
-                code: GenNoticeCode::MaterialSharingReminder,
-            } => reminded.store(true, Ordering::Relaxed),
-            other => progress(other),
-        })
-        .await;
-    // An explanation that failed after sending still reminds, before its error.
-    let explanation = match explained {
-        Ok(explanation) => explanation,
-        Err(err) => {
-            if reminded.load(Ordering::Relaxed) {
-                eprintln!(
-                    "{}",
-                    crate::text::sharing_reminder_after_failed_explanation_note()
-                );
-            }
-            return Err(said(err));
-        }
-    };
+    let explanation = app
+        .explain_week(&args.course, args.week, &id, options, progress)
+        .await
+        .map_err(|err| said_of(err, &args.course))?;
     if json {
         return print_json(&explanation);
     }
@@ -383,9 +375,6 @@ fn print_explanation(explanation: &WeeklyExplanation) {
     );
     if explanation.cite_ai_use {
         println!("This course asks you to cite AI use: follow its rules.");
-    }
-    if explanation.sharing_reminder {
-        println!("{}", crate::text::sharing_reminder_note());
     }
 }
 

@@ -3,13 +3,14 @@ import type { ApiError } from "../errors";
 import { createMockApi } from ".";
 
 const NOW = new Date(2026, 8, 28, 10, 0); // Monday 2026-09-28
-const FITTED = "canvas:canvas.demo.test/course/332"; // "proposals": AI reading can run
+const FITTED = "canvas:canvas.demo.test/course/332"; // "proposals": AI reading can run once it is allowed
 // Steps long enough that a run is still going when activity() answers.
 const slow = { latencyMs: 0, syncStepMs: 20, now: () => NOW };
 
 describe("mock activity", () => {
   it("lists a reading while it runs, a batch as one item, and drops a stopped one", async () => {
     const api = createMockApi({ ...slow, scenario: "proposals" });
+    await api.setCourseMaterialSharing(FITTED, "allowed");
     const options = { override_budget: false };
 
     const reading = api.readCourseCalendar(FITTED, "gen-1", options, () => {});

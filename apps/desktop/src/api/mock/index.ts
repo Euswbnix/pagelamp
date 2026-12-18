@@ -609,17 +609,12 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     planCourses,
   });
 
-  // Courses whose question (b) reminder (D37, D49) a run already claimed: one claim a course,
-  // whichever run sent its text (a reading or an explanation), as the facade's store keeps it.
-  const reminded = new Set<string>();
-
   // Weekly explanations (explain.ts).
   const explanations = createExplainMock({
     now,
     respond,
     step: () => sleep(syncStep),
     activity,
-    reminded,
     gate: (courseId, week, include, overrideBudget) =>
       aiGate({ feature: "weekly_explanation", course: courseId, week, include }, overrideBudget),
     findCourse,
@@ -661,7 +656,6 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     scenario,
     now,
     activity,
-    reminded,
     respond,
     findCourse,
     hasCalendar,
@@ -974,11 +968,20 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     noteHasNothingToWrite,
     planCourses,
     forgetAiRecords: () => courseProposals.forgetAi(),
-    cancelReadings: () => courseProposals.cancelAll(),
-    stopCourseReadings: (courseId, cloudOnly) => courseProposals.stopCourse(courseId, cloudOnly),
+    cancelRuns: () => {
+      courseProposals.cancelAll();
+      explanations.cancelAll();
+    },
+    stopCourseRuns,
     codexReads: () => courseProposals.codexReads(),
     hasReadableOutline: (courseId) => courseProposals.hasReadableOutline(courseId),
   });
+
+  /** A course's AI settings changed: its readings and explanations stop (see each mock). */
+  function stopCourseRuns(courseId: string, cloudOnly: boolean) {
+    courseProposals.stopCourse(courseId, cloudOnly);
+    explanations.stopCourse(courseId, cloudOnly);
+  }
 
   /** A material with a local file on this computer (and, to open it, a document type). */
   function localDocument(materialId: string, open: boolean): boolean {
@@ -1486,7 +1489,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       c.course.ai_policy = policy;
       c.course.ai_policy_note = note?.trim() ? note.trim() : null;
       // Like the facade: "No AI" stops the course's readings, wherever they go.
-      if (policy === "prohibited") courseProposals.stopCourse(courseId, false);
+      if (policy === "prohibited") stopCourseRuns(courseId, false);
     },
 
     setCourseTerm: async (courseId, start, end) => {
@@ -1638,7 +1641,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     setCourseHidden: async (courseId, hidden) => {
       await sleep(latency);
       findCourse(courseId).course.hidden = hidden;
-      if (hidden) courseProposals.stopCourse(courseId, false);
+      if (hidden) stopCourseRuns(courseId, false);
     },
 
     keepCourseCurrent: async (courseId, until) => {
@@ -1693,7 +1696,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     setCourseAiAccess: async (courseId, allowed) => {
       await sleep(latency);
       findCourse(courseId).course.ai_access = allowed;
-      if (!allowed) courseProposals.stopCourse(courseId, false);
+      if (!allowed) stopCourseRuns(courseId, false);
     },
 
     mcpClientConfigs: () => respond(() => mcpClientConfigs(MOCK_BINARY_PATH)),

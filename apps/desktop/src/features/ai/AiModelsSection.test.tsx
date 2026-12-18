@@ -160,13 +160,14 @@ describe("Settings → AI models", () => {
   });
 
   it("adds a custom server on this computer without a key, and asks one of any other", async () => {
+    const OTHER = "Other (OpenAI-compatible)";
     const { user, api } = renderRoute("/settings");
     const add = vi.spyOn(api, "addModelProvider");
     const section = await aiSection();
     await user.click(await within(section).findByRole("button", { name: "Add an API key" }));
     const dialog = await screen.findByRole("dialog", { name: "Add an API key" });
     await user.click(within(dialog).getByRole("combobox", { name: "Provider" }));
-    await user.click(await screen.findByRole("option", { name: "Custom (OpenAI-compatible)" }));
+    await user.click(await screen.findByRole("option", { name: OTHER }));
     const address = within(dialog).getByLabelText("Address");
     // Elsewhere, the key is needed.
     await user.type(address, "https://llm.example.edu/v1");
@@ -185,23 +186,21 @@ describe("Settings → AI models", () => {
     expect(add).toHaveBeenCalledWith("custom", "http://localhost:8080/v1", null);
     // Its models may run anywhere: the note to read is the one of its cloud models.
     const sheet = await screen.findByRole("dialog", {
-      name: "Before PageLamp uses cloud models through localhost:8080",
+      name: `Before PageLamp uses cloud models through ${OTHER}`,
     });
     expect(
       within(sheet).getByText(
-        /^localhost:8080 runs on this computer, but PageLamp can't confirm that each of its models does/,
+        /^Other \(OpenAI-compatible\) runs on this computer, but PageLamp can't confirm that each of its models does/,
       ),
     ).toBeInTheDocument();
     expect(
       within(sheet).getByText(/^A model may run in the cloud through .+, not on this computer/),
     ).toBeInTheDocument();
     await user.click(
-      within(sheet).getByRole("button", { name: "Allow cloud models through localhost:8080" }),
+      within(sheet).getByRole("button", { name: `Allow cloud models through ${OTHER}` }),
     );
     // Set up without a key, and nothing says one is missing.
-    const row = (await within(section).findByRole("heading", { name: "localhost:8080" })).closest(
-      "li",
-    );
+    const row = (await within(section).findByRole("heading", { name: OTHER })).closest("li");
     if (!row) throw new Error("no row");
     expect(within(row).queryByText(/key is missing/)).toBeNull();
     expect(within(row).getByText("Ready")).toBeInTheDocument();
@@ -216,7 +215,7 @@ describe("Settings → AI models", () => {
     // A key can still be given later.
     await user.click(within(row).getByRole("button", { name: "Add a key" }));
     expect(
-      await screen.findByRole("dialog", { name: "Add a key for localhost:8080" }),
+      await screen.findByRole("dialog", { name: `Add a key for ${OTHER}` }),
     ).toBeInTheDocument();
   });
 
@@ -286,9 +285,8 @@ describe("Settings → AI models", () => {
 
   it("says what question (b) changes in the notes about the cloud, not in an on-device one", async () => {
     const CLOUD_RULE =
-      "The text of a course's materials isn't sent if you answered “No, it's not allowed” for the " +
-      "course. If you haven't answered, or aren't sure, it is sent, and PageLamp then reminds you, " +
-      "once per course, to check.";
+      "The text of a course's materials is sent only if you answered “Yes, it's allowed” for the " +
+      "course. Before you answer, or if you aren't sure, none of it is sent.";
     const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-local" });
     await api.addModelProvider("openai", null, "sk-demo-typed-key-7Qx2");
     await api.setFeatureModel("course_calendar", {
@@ -315,8 +313,8 @@ describe("Settings → AI models", () => {
     const own = await note("Ollama", "What's shared", "Before PageLamp uses Ollama");
     expect(own.rule).toBeNull();
     expect(own.text).toContain("It goes to Ollama on this computer and doesn't leave it.");
-    // Nothing of a cloud service, of the answer that only such a service goes by, or of a reminder.
-    expect(own.text).not.toMatch(/cloud|not allowed|haven't answered|reminds/);
+    // Nothing of a cloud service, or of the answer that only such a service goes by.
+    expect(own.text).not.toMatch(/cloud|it's allowed|Before you answer/);
 
     const cloudModels = await note(
       "Ollama",

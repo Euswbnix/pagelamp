@@ -5,7 +5,6 @@
 
 import { calendarToInput } from "@/lib/calendarInput";
 import type { BackendRef, BlockReason, GenEvent, ModelChoice } from "../ai";
-import { materialSharing } from "../ai";
 import type { PageLampApi } from "../client";
 import { ApiError } from "../errors";
 import type {
@@ -27,7 +26,13 @@ import type {
 import { aiMaterialsState } from "../types";
 import type { MockActivity } from "./activity";
 import { addDays, dayFrom, isoOf, mondayFrom } from "./calendar";
-import { type MockCourse, type MockDb, type MockScenario, material } from "./fixtures";
+import {
+  isSharingScenario,
+  type MockCourse,
+  type MockDb,
+  type MockScenario,
+  material,
+} from "./fixtures";
 
 type ProposalsApi = Pick<
   PageLampApi,
@@ -72,21 +77,29 @@ const CANDIDATE_TITLE: [RegExp, CalendarCandidate["reason"]][] = [
   [/course information|info sheet/i, "title_info"],
 ];
 
+/** The core's scores, for the reasons this mock gives: the order the candidates take places in. */
+const SCORES: Partial<Record<CalendarCandidate["reason"], number>> = {
+  syllabus: 100,
+  title_outline: 80,
+  title_schedule: 70,
+  title_info: 50,
+};
+/** The core's MAX_CANDIDATES_WITH_TEXT. */
+const PLACES = 4;
+
 export function createProposalsMock(deps: {
   db: MockDb;
   scenario: MockScenario;
   now: () => Date;
   /** Readings are listed as generations while they run (a batch as one). */
   activity: MockActivity;
-  /** Courses whose first cloud run already claimed the question (b) reminder (D37, D49). */
-  reminded: Set<string>;
   respond: <T>(value: T | (() => T), extraLatency?: number) => Promise<T>;
   findCourse: (courseId: string) => MockCourse;
   /** The course has a calendar in force, a saved or copied one too: no reading is offered. */
   hasCalendar: (c: MockCourse) => boolean;
   /** One step of a run (the mock's sync step; 0 in tests). */
   step: () => Promise<void>;
-  /** What stops every reading of a course whose own state allows one (the AI mock's). */
+  /** What stops every reading of a course that could be read (the AI mock's). */
   readingBlock: (courseId: string) => BlockReason | null;
   /** The model chosen for syllabus reading now; an ApiError `blocked` without one. */
   readingModel: () => Promise<MockAiRun>;
@@ -106,7 +119,7 @@ export function createProposalsMock(deps: {
     aiLabel: AiLabel | null,
   ) => void;
 }) {
-  const { db, now, respond, findCourse, reminded } = deps;
+  const { db, now, respond, findCourse } = deps;
   const states = new Map<string, CourseState>();
   let nextId = 1;
   /** Generation and batch ids the student stopped (cancel_generation). */
@@ -130,6 +143,7 @@ export function createProposalsMock(deps: {
     return CANDIDATE_TITLE.find(([re]) => re.test(m.title))?.[1] ?? null;
   }
 
+  /** Like the core's score_candidates and course_sources: the first readable ones are read. */
   function candidatesOf(c: MockCourse): CalendarCandidate[] {
     const state = stateOf(c.course.id);
     const list: CalendarCandidate[] = [];
@@ -161,7 +175,26 @@ export function createProposalsMock(deps: {
         url: m.url ?? null,
       });
     }
-    return list;
+    const added = (x: CalendarCandidate) => Number(x.student_choice === true);
+    const score = (x: CalendarCandidate) => SCORES[x.reason] ?? 0;
+    list.sort(
+      (a, b) =>
+        added(b) - added(a) ||
+        score(b) - score(a) ||
+        a.title.localeCompare(b.title) ||
+        a.material_id.localeCompare(b.material_id),
+    );
+    let places = 0;
+    for (const x of list) {
+      if (!x.included) continue;
+      if (x.student_choice === true || places < PLACES) {
+        places += 1;
+      } else {
+        x.included = false;
+        x.left_out = "over_budget";
+      }
+    }
+    return list.sort((a, b) => Number(b.included) - Number(a.included));
   }
 
   /** The course's own state (the facade's course_block). */
@@ -200,9 +233,8 @@ export function createProposalsMock(deps: {
       proposals: state.proposals,
       status: statusOf(state),
       candidates,
-      // In the facade's order (reading_block): nothing to read is said last, unlike in the
-      // estimate, which says it before what stops every run.
-      blocked: courseBlock(c) ?? deps.readingBlock(c.course.id) ?? unreadable(candidates),
+      // In the facade's order (reading_block): what no model could read first.
+      blocked: blockedOf(c, candidates) ?? deps.readingBlock(c.course.id),
       sources_unreadable: false,
     };
   }
@@ -350,7 +382,6 @@ export function createProposalsMock(deps: {
       low_quality: false,
       passing: true,
       ai_label: null,
-      sharing_reminder: false,
       resulting_week_today: 4,
       resulting_phase: "teaching",
       changes: [],
@@ -373,7 +404,7 @@ export function createProposalsMock(deps: {
     if (fitted) {
       const outline = addMaterial(fitted, "Course outline", "syllabus", 8);
       const schedule = addMaterial(fitted, "Lecture schedule", "page", 5);
-      const base = proposal(fitted, "ai", outline, { ai_label: aiLabel, sharing_reminder: true });
+      const base = proposal(fitted, "ai", outline, { ai_label: aiLabel });
       // The outline and the schedule page disagree about the first class (V9), and the exam
       // period starts before the last class in one of them (V7): the student chooses.
       const first = base.dates[0];
@@ -493,6 +524,21 @@ export function createProposalsMock(deps: {
     }
   }
 
+  if (isSharingScenario(deps.scenario)) {
+    // Every current course has an outline and a schedule to read, and no dates from them yet.
+    for (const c of db.courses) {
+      if (c.lifecycle.group === "past") continue;
+      addMaterial(c, "Course outline", "syllabus", 8);
+      addMaterial(c, "Lecture schedule", "page", 5);
+      // One course with more of them than a reading takes: leaving one out brings in the last.
+      if (deps.scenario === "sharing-batch" && c.course.external_id.startsWith("DEM240")) {
+        addMaterial(c, "Important dates", "page", 1);
+        addMaterial(c, "Tutorial schedule", "page", 2);
+        addMaterial(c, "Course information", "page", 3);
+      }
+    }
+  }
+
   function addMaterial(
     c: MockCourse,
     title: string,
@@ -552,12 +598,12 @@ export function createProposalsMock(deps: {
       const gate = () => deps.readingGate(courseId, choice, overrideBudget);
       if (asksServer) {
         // Asking the server here where the model runs: a stop then ends the reading before
-        // anything was sent (nothing to remind of), and so does one before it has started
-        // (whatever the gate says of it). Elsewhere it starts at once, like the facade.
+        // anything was sent, and so does one before it has started (whatever the gate says of
+        // it). Elsewhere it starts at once, like the facade.
         await deps.step();
         if (stopped()) throw stop();
-        // The facade's gate comes once that is known: "not allowed" answered meanwhile doesn't
-        // stop the reading (`stopCourse`), it blocks it here.
+        // The facade's gate comes once that is known: an answer other than "allowed" given
+        // meanwhile doesn't stop the reading (`stopCourse`), it blocks it here.
         await gate().catch((error) => {
           throw stopped() ? stop() : error;
         });
@@ -568,21 +614,9 @@ export function createProposalsMock(deps: {
       const codex = choice.backend.kind === "codex";
       running.set(generationId, { courseId, cloud: !run.on_device, codex });
       onEvent({ type: "started", generation_id: generationId, ...run });
-      // Once it started, however it ends (like the facade's last step): the course's first
-      // cloud run with question (b) unanswered or "not sure" (D37 option 2), by the answer
-      // stored then (one given meanwhile counts), is claimed and said; a reading whose provider
+      // Once it started, however it ends (like the facade's last step): a reading whose provider
       // went meanwhile keeps nothing; else the run's own end.
-      let reminder = false;
       const end = async (outcome: ApiError | null): Promise<void> => {
-        const answer = materialSharing(c.course);
-        reminder =
-          !run.on_device &&
-          (answer === "unanswered" || answer === "not_sure") &&
-          !reminded.has(courseId);
-        if (reminder) {
-          reminded.add(courseId);
-          onEvent({ type: "notice", code: "material_sharing_reminder" });
-        }
         if (!(await deps.backendExists(choice.backend))) {
           throw new ApiError(
             "cancelled",
@@ -618,7 +652,6 @@ export function createProposalsMock(deps: {
           model: run.model,
           created_at: now().toISOString(),
         },
-        sharing_reminder: reminder,
         created_at: now().toISOString(),
       });
       state.proposals = [...state.proposals.filter((p) => p.origin !== "ai"), made];
@@ -735,7 +768,7 @@ export function createProposalsMock(deps: {
 
   /**
    * A course's AI settings changed: its readings stop (the facade's stop_course_runs).
-   * `cloudOnly` (answered "not allowed"): only those that send to the cloud.
+   * `cloudOnly` (an answer other than "allowed"): only those that send to the cloud.
    */
   function stopCourse(courseId: string, cloudOnly: boolean) {
     for (const [id, r] of running) {
@@ -750,7 +783,7 @@ export function createProposalsMock(deps: {
 
   /**
    * "Remove all AI data", as the facade does it (also when a key stays): the AI calendars not
-   * accepted go, and so do the reminders' claims. Returns how many proposals went.
+   * accepted go. Returns how many proposals went.
    */
   function forgetAi(): number {
     let removed = 0;
@@ -763,7 +796,6 @@ export function createProposalsMock(deps: {
         sync(c);
       }
     }
-    reminded.clear();
     return removed;
   }
 

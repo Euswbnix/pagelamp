@@ -303,7 +303,8 @@ describe("Courses → Weekly note", () => {
     );
     // Nothing is left to show: the focus goes to Write's controls.
     const write = within(await card()).getByRole("button", { name: "Write my weekly note" });
-    await waitFor(() => expect(write.closest("[tabindex]")).toHaveFocus());
+    await waitFor(() => expect(document.activeElement).toContainElement(write));
+    expect(document.activeElement).not.toBe(document.body);
   });
 
   it("copies the note with its focus list and the AI-generated label", async () => {

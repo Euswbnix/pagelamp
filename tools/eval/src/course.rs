@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, Result, bail};
 use chrono::{NaiveDate, NaiveTime};
 use pagelamp_app::{App, SyncRequest};
+use pagelamp_core::ai::MaterialSharing;
 use pagelamp_core::secrets::SecretBackend;
 use tempfile::TempDir;
 
@@ -21,7 +22,8 @@ pub struct Course {
 
 impl Course {
     /// Put `fixture` into a new data folder and sync it. (The sync also runs PageLamp's own
-    /// scan, the proposal without a model.)
+    /// scan, the proposal without a model.) Its materials may be shared with an AI service:
+    /// this project wrote them.
     pub async fn prepare(fixture: &Fixture, secrets: Arc<dyn SecretBackend>) -> Result<Course> {
         let temp = tempfile::Builder::new()
             .prefix("pagelamp-eval-")
@@ -46,6 +48,7 @@ impl Course {
             bail!("{}: the sync warned: {warning}", fixture.id);
         }
         let course_id = format!("{}/course/{}", source.id, fixture.truth.folder);
+        app.set_course_material_sharing(&course_id, MaterialSharing::Allowed)?;
         Ok(Course {
             app,
             course_id,

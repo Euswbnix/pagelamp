@@ -1,6 +1,6 @@
 // Weekly explanations in the mock, like the Tauri mock's explain.ts: the course's rules, then the
 // gate, refused before any event; the stages with Stop between them; what is read and left out,
-// and why; the reminder about sharing, once per course; the last 5 kept per course and week. Plus
+// and why; a cloud model only once the course's materials may be shared; the last 5 kept per course and week. Plus
 // the facade's rules the Tauri mock lacks: links and materials without chunks are left out, "≈ $x"
 // refuses a week with nothing to read, and removing AI data drops the explanations.
 
@@ -9,10 +9,13 @@ import PageLampKit
 @testable import PageLampModel
 import Testing
 
-private func mock(_ scenario: MockScenario, gate: SyncStepGate? = nil) -> MockService {
+/// DEMO101's materials may be shared unless `answer` says otherwise.
+private func mock(
+    _ scenario: MockScenario, answer: MaterialSharing = .allowed, gate: SyncStepGate? = nil
+) -> MockService {
     MockService(
         scenario: scenario, timing: MockService.Timing(latency: .zero, syncStep: .zero, gate: gate),
-        calendar: TestClock.calendar, now: { TestClock.now }
+        sharing: ["DEMO101": answer], calendar: TestClock.calendar, now: { TestClock.now }
     )
 }
 
@@ -138,7 +141,7 @@ struct ExplainMockTests {
             context: context, promptVersion: 1
         ))
         #expect(seen.contains(.context(summary: context, inputTokens: 12_800)) && seen.contains(.usage(usage: usage)))
-        #expect(!explanation.stale && explanation.sharingReminder && explanation.droppedCitations == 0)
+        #expect(!explanation.stale && explanation.droppedCitations == 0)
         #expect(!explanation.citeAiUse)
         #expect(try await saved(service, week: 4) == ["ex-1"])
     }
@@ -261,26 +264,29 @@ struct ExplainMockTests {
         }
     }
 
-    @Test("the reminder about sharing: once per course, for a cloud model and no answer or 'not sure'")
-    func sharingReminder() async throws {
-        let key = mock(.aiKey)
-        #expect(try await explain(key, "ex-1").sharingReminder)
-        #expect(try await !explain(key, "ex-2").sharingReminder)
-        // Each course has its own: DEMO205, answered "not sure" now.
-        try await key.setCourseMaterialSharing(course: "DEMO205", answer: .notSure)
-        let other = try await key.explainWeek(
-            course: "DEMO205", week: 1, generationId: "ex-3", options: ExplainOptions(), observer: GenEventStream()
-        )
-        #expect(other.sharingReminder)
-        // On this computer nothing is shared.
-        #expect(try await !explain(mock(.aiLocal), "ex-1").sharingReminder)
-        // Answered yes: no reminder; "not sure": one.
-        let allowed = mock(.aiKey)
-        try await allowed.setCourseMaterialSharing(course: "DEMO101", answer: .allowed)
-        #expect(try await !explain(allowed, "ex-1").sharingReminder)
-        let notSure = mock(.aiKey)
-        try await notSure.setCourseMaterialSharing(course: "DEMO101", answer: .notSure)
-        #expect(try await explain(notSure, "ex-1").sharingReminder)
+    @Test("a cloud model explains a course only once the answer is “allowed”; one on this computer always does",
+          arguments: [
+              (MaterialSharing.unanswered, BlockReason.materialSharingUnanswered),
+              (.notSure, .materialSharingNotSure), (.notAllowed, .materialSharingNotAllowed),
+          ])
+    func sharingGate(answer: MaterialSharing, reason: BlockReason) async throws {
+        let cloud = mock(.aiKey, answer: answer)
+        let request = EstimateRequest.weeklyExplanation(course: "DEMO101", week: 4)
+        let estimate = try await cloud.estimateGeneration(request: request)
+        #expect(estimate.wouldBlock == reason && estimate.microUsdUpper == nil && estimate.inputTokens == 0)
+        let stream = GenEventStream()
+        do {
+            _ = try await explain(cloud, "ex-1", observer: stream)
+            Issue.record("expected blocked")
+        } catch {
+            #expect((error as? PageLampFailure)?.blocked == reason)
+        }
+        #expect(await events(stream).isEmpty)
+        #expect(try await saved(cloud, week: nil).isEmpty)
+        // Each course has its own answer, and a model on this computer needs none.
+        #expect(try await explain(mock(.aiLocal, answer: answer), "ex-1").meta.onDevice)
+        try await cloud.setCourseMaterialSharing(course: "DEMO101", answer: .allowed)
+        #expect(try await !explain(cloud, "ex-2").meta.onDevice)
     }
 
     @Test("DEMO205's materials may not go to a cloud model; on this computer they may")
@@ -296,7 +302,7 @@ struct ExplainMockTests {
         let local = try await mock(.aiLocal).explainWeek(
             course: "DEMO205", week: 1, generationId: "ex-1", options: ExplainOptions(), observer: GenEventStream()
         )
-        #expect(local.meta.onDevice && local.meta.estCostMicroUsd == nil && !local.sharingReminder)
+        #expect(local.meta.onDevice && local.meta.estCostMicroUsd == nil)
         #expect(local.meta.backendLabel == "Ollama" && local.meta.model == "qwen3.5:9b")
         #expect(local.sections.map(\.heading) == ["Unit A notes"])
     }
@@ -306,7 +312,8 @@ struct ExplainMockTests {
         let service = mock(.aiKey)
         let courses = try await service.listCourses()
         #expect(courses.first { $0.course.code == "DEMO205" }?.course.materialSharing == .notAllowed)
-        #expect(courses.first { $0.course.code == "DEMO101" }?.course.materialSharing == .unanswered)
+        #expect(courses.first { $0.course.code == "DEMO101" }?.course.materialSharing == .allowed)
+        #expect(courses.first { $0.course.code == "DEMO310" }?.course.materialSharing == .unanswered)
         try await service.setCourseMaterialSharing(course: "DEMO101", answer: .notAllowed)
         #expect(try await service.listCourses().first { $0.course.code == "DEMO101" }?.course.materialSharing == .notAllowed)
         #expect(try await service.courseOverview(course: "DEMO101").course.materialSharing == .notAllowed)
@@ -354,7 +361,7 @@ struct ExplainMockTests {
         let clock = SetClock()
         let service = MockService(
             scenario: .aiKey, timing: MockService.Timing(latency: .zero, syncStep: .zero),
-            calendar: TestClock.calendar, now: { clock.now }
+            sharing: ["DEMO101": .allowed], calendar: TestClock.calendar, now: { clock.now }
         )
         clock.set(TestClock.now.addingTimeInterval(120))
         _ = try await explain(service, "ex-later", week: 3)
@@ -451,8 +458,9 @@ struct ExplainMockTests {
         let empty = try await key.estimateGeneration(request: .weeklyExplanation(course: "DEMO101", week: 5))
         #expect(empty.wouldBlock == .noReadableMaterials && empty.microUsdUpper == nil && empty.inputTokens == 0)
         #expect(try await key.estimateGeneration(request: .weeklyExplanation(course: "DEMO101", week: nil)).microUsdUpper == 69_750)
-        // The course's rules come first: for a cloud model, DEMO205's answer about sharing.
-        #expect(try await key.estimateGeneration(request: .weeklyExplanation(course: "DEMO205", week: 4)).wouldBlock == .materialSharingNotAllowed)
+        // Nothing to read comes before the answer about sharing.
+        #expect(try await key.estimateGeneration(request: .weeklyExplanation(course: "DEMO205", week: 4)).wouldBlock == .noReadableMaterials)
+        #expect(try await key.estimateGeneration(request: .weeklyExplanation(course: "DEMO205", week: 1)).wouldBlock == .materialSharingNotAllowed)
         // On this computer, its week 4 has nothing to read, and its week 1 is free.
         let local = mock(.aiLocal)
         #expect(try await local.estimateGeneration(request: .weeklyExplanation(course: "DEMO205", week: nil)).wouldBlock == .noReadableMaterials)
@@ -462,25 +470,25 @@ struct ExplainMockTests {
         #expect(try await mock(.demo).estimateGeneration(request: .weeklyExplanation(course: "DEMO101", week: 5)).wouldBlock == .noModelChosen)
     }
 
-    @Test("the answers' language stays; removing all AI data drops the explanations and the reminders, not the answers")
+    @Test("the answers' language stays; removing all AI data drops the explanations, not the answers about sharing")
     func removeAllAiData() async throws {
         let service = mock(.aiKey)
         #expect(try await service.aiOutputLanguage() == .ui)
         try await service.setAiOutputLanguage(language: .course)
         #expect(try await service.aiOutputLanguage() == .course)
-        #expect(try await explain(service, "ex-1").sharingReminder)
+        _ = try await explain(service, "ex-1")
         _ = try await explain(service, "ex-2", week: 3)
         #expect(try await service.removeAllAiData().generationsRemoved == 2)
         #expect(try await service.aiOutputLanguage() == .ui)
         #expect(try await saved(service, week: nil).isEmpty)
-        // Set up again: the reminder shows again; DEMO205's answer stayed.
+        // Set up again: the courses' answers stayed.
         let openai = BackendRef.provider(providerId: "openai")
         _ = try await service.addModelProvider(preset: "openai", baseUrl: nil, apiKey: "sk-demo-1234")
         try await service.acknowledgeAiDisclosure(backend: openai, version: 3101)
         try await service.setFeatureModel(
             feature: .weeklyExplanation, choice: ModelChoice(backend: openai, model: "gpt-6-luna", effort: .lowest)
         )
-        #expect(try await explain(service, "ex-3").sharingReminder)
+        _ = try await explain(service, "ex-3")
         #expect(try await service.listCourses().first { $0.course.code == "DEMO205" }?.course.materialSharing == .notAllowed)
     }
 

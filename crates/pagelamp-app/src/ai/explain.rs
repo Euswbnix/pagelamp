@@ -2,9 +2,9 @@
 //! materials' text, every paragraph citing the material it comes from.
 //!
 //! - `explain_week`: registered as a run from the start; gated (the course must be visible and
-//!   `readable`; on a cloud backend question (b) `not_allowed` blocks it, `unanswered` and
-//!   `not_sure` go ahead with the course's one-time reminder, D37 option 2 and D49); the
-//!   materials that look like assessments are left out unless the student includes them. The
+//!   `readable`; a cloud model reads it only once the student answered question (b) with
+//!   "allowed", D37); the materials that look like assessments are left out unless the student
+//!   includes them. The
 //!   answer is schema-constrained JSON: each paragraph's citation handles are resolved
 //!   locally, unknown ones are dropped and counted, a paragraph left without one is dropped,
 //!   and too many drops make it `bad_output`. Written in the output language (a setting: the
@@ -14,16 +14,15 @@
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::{SubsecRound, Utc};
-use pagelamp_core::ai::{AiFeature, BlockReason, Destination, MaterialSharing, ModelErrorKind};
+use pagelamp_core::ai::{AiFeature, BlockReason, ModelErrorKind};
 use pagelamp_core::ai_gate::{
     AnswerLanguage, ContextManifest, ContextSummary, GateError, GatedContext, LeftOutMaterial,
-    assemble_in, week_changed, week_context_including,
+    assemble_in, course_block, week_changed, week_context_including,
 };
 use pagelamp_core::model::AiPolicy;
-use pagelamp_core::store::{GenerationRecord, GenerationStatus, Store};
+use pagelamp_core::store::{GenerationRecord, GenerationStatus};
 use pagelamp_core::term::phase::week_starts_on;
 use pagelamp_core::views::{self, AsOf, SessionLends};
 use pagelamp_llm::OutputSpec;
@@ -34,8 +33,7 @@ use super::estimate::{EXPLANATION_MAX_OUTPUT, explanation_budget};
 use super::prompts::{PROMPT_VERSION, WEEKLY_EXPLANATION};
 use super::run::{RunRequest, not_asked_again};
 use super::settings::{OUTPUT_LANGUAGE, backend_key};
-use super::{GenEvent, GenNoticeCode, GenStage, GenerationMeta, feature_choice};
-use crate::course::calendar::course_block;
+use super::{GenEvent, GenStage, GenerationMeta, feature_choice};
 use crate::{App, AppError, AppErrorKind, Result};
 
 /// The most check questions kept.
@@ -78,8 +76,6 @@ pub struct WeeklyExplanation {
     pub left_out: Vec<LeftOutMaterial>,
     /// Its materials changed or new ones appeared since it was written: regenerate?
     pub stale: bool,
-    /// This run carried the course's one-time question (b) reminder.
-    pub sharing_reminder: bool,
     /// Citations of handles the materials don't have, dropped (with any paragraph left
     /// without a citation).
     pub dropped_citations: u32,
@@ -140,9 +136,9 @@ struct Summary {
 
 impl App {
     /// Explain one week of `course` (`week`: default the course's default week). See the
-    /// module docs. `Blocked` with the course's reason (hidden, prohibited, turned off,
-    /// `material_sharing_not_allowed` on a cloud backend, no readable materials) or what stops
-    /// a run; `NotFound` for an unknown course; `Busy` while `generation_id` runs.
+    /// module docs. `Blocked` with the course's reason (hidden, prohibited, turned off, no
+    /// readable materials, question (b) not answered "allowed" on a cloud backend) or what
+    /// stops a run; `NotFound` for an unknown course; `Busy` while `generation_id` runs.
     pub async fn explain_week(
         &self,
         course: &str,
@@ -310,8 +306,8 @@ impl App {
             (course, choice, setting)
         };
         // Where the model runs, decided by this run now (a model server here is asked for its
-        // list), never an estimate's answer: question (b), the text it may carry and the
-        // reminder follow it.
+        // list), never an estimate's answer: question (b) and how much text it may carry follow
+        // it.
         let destination = self.run_destination(&choice, &cancel).await?;
         let (course, week, week_starts, context, prompt, output) = {
             let store = self.read_store()?;
@@ -329,7 +325,9 @@ impl App {
                 &options.include,
             ) {
                 Ok(context) => context,
-                Err(GateError::Blocked(reason)) => return Err(blocked(reason)),
+                Err(GateError::Blocked(reason)) => {
+                    return Err(blocked(self.gate_block(&choice, reason)));
+                }
                 Err(GateError::Store(err)) => return Err(err.into()),
             };
             let week = views::week_materials(&store, &course.id, week, true, at)?.week;
@@ -363,14 +361,6 @@ impl App {
             });
             (course, week, week_starts, context, prompt, output)
         };
-        // Once the run has started, the material text went out or was on its way.
-        let sent = AtomicBool::new(false);
-        let forward = |event: GenEvent| {
-            if matches!(event, GenEvent::Started { .. }) {
-                sent.store(true, Ordering::Relaxed);
-            }
-            on_event(event);
-        };
         let run = self
             .run_model(
                 RunRequest {
@@ -384,28 +374,9 @@ impl App {
                     output,
                     max_output_tokens: EXPLANATION_MAX_OUTPUT,
                 },
-                &forward,
+                on_event,
             )
             .await;
-        // D37 option 2 and D49, as a syllabus reading does: the course's first cloud run that
-        // sent (or was sending) its material text reminds once, however it ends, by the answer
-        // stored then (the student may have answered while the model wrote); claimed with the
-        // run's own row.
-        let claim = |store: &Store| -> pagelamp_core::Result<bool> {
-            let sharing = store
-                .get_course(&course.id)?
-                .map_or(course.material_sharing, |now| now.material_sharing);
-            Ok(sent.load(Ordering::Relaxed)
-                && reminds_about_sharing(destination, sharing)
-                && store.claim_sharing_reminder(&course.id, Utc::now())?)
-        };
-        let remind = |reminded: bool| {
-            if reminded {
-                on_event(GenEvent::Notice {
-                    code: GenNoticeCode::MaterialSharingReminder,
-                });
-            }
-        };
         let summary = serde_json::to_string(&Summary {
             context: context.summary().clone(),
             manifest: context.manifest().clone(),
@@ -436,12 +407,8 @@ impl App {
                         err.model_error.map(|kind| kind.as_str()),
                     ),
                 };
-                let reminded = self.write_store()?.in_transaction(|store| {
-                    let reminded = claim(store)?;
-                    store.record_generation(&record(status, None, kind))?;
-                    Ok(reminded)
-                })?;
-                remind(reminded);
+                self.write_store()?
+                    .record_generation(&record(status, None, kind))?;
                 return Err(err);
             }
         };
@@ -455,16 +422,11 @@ impl App {
             .and_then(|answer| ground(answer, &context));
         let Some((sections, check_questions, dropped_citations)) = grounded else {
             let bad = ModelErrorKind::BadOutput;
-            let reminded = self.write_store()?.in_transaction(|store| {
-                let reminded = claim(store)?;
-                store.record_generation(&record(
-                    GenerationStatus::Failed,
-                    None,
-                    Some(bad.as_str()),
-                ))?;
-                Ok(reminded)
-            })?;
-            remind(reminded);
+            self.write_store()?.record_generation(&record(
+                GenerationStatus::Failed,
+                None,
+                Some(bad.as_str()),
+            ))?;
             return Err(AppError {
                 model_error: Some(bad),
                 ..AppError::new(
@@ -473,40 +435,34 @@ impl App {
                 )
             });
         };
-        let explanation = self.write_store()?.in_transaction(|store| {
-            let sharing_reminder = claim(store)?;
-            let explanation = WeeklyExplanation {
-                meta: GenerationMeta {
-                    generation_id: generation_id.to_string(),
-                    feature: AiFeature::WeeklyExplanation,
-                    backend_label: run.backend_label,
-                    model: run.model,
-                    on_device: run.on_device,
-                    created_at: started,
-                    usage: run.cost.usage,
-                    est_cost_micro_usd: run.cost.micro_usd,
-                    estimated: run.cost.estimated,
-                    context: context.summary().clone(),
-                    prompt_version: PROMPT_VERSION,
-                },
-                course_id: course.id.clone(),
-                week,
-                sections,
-                check_questions,
-                left_out: context.summary().left_out.clone(),
-                stale: false,
-                sharing_reminder,
-                dropped_citations,
-                cite_ai_use: course.ai_policy == AiPolicy::AllowedWithCitation,
-            };
-            store.record_generation(&record(
-                GenerationStatus::Accepted,
-                serde_json::to_string(&explanation).ok(),
-                None,
-            ))?;
-            Ok(explanation)
-        })?;
-        remind(explanation.sharing_reminder);
+        let explanation = WeeklyExplanation {
+            meta: GenerationMeta {
+                generation_id: generation_id.to_string(),
+                feature: AiFeature::WeeklyExplanation,
+                backend_label: run.backend_label,
+                model: run.model,
+                on_device: run.on_device,
+                created_at: started,
+                usage: run.cost.usage,
+                est_cost_micro_usd: run.cost.micro_usd,
+                estimated: run.cost.estimated,
+                context: context.summary().clone(),
+                prompt_version: PROMPT_VERSION,
+            },
+            course_id: course.id.clone(),
+            week,
+            sections,
+            check_questions,
+            left_out: context.summary().left_out.clone(),
+            stale: false,
+            dropped_citations,
+            cite_ai_use: course.ai_policy == AiPolicy::AllowedWithCitation,
+        };
+        self.write_store()?.record_generation(&record(
+            GenerationStatus::Accepted,
+            serde_json::to_string(&explanation).ok(),
+            None,
+        ))?;
         Ok(explanation)
     }
 }
@@ -572,17 +528,6 @@ fn ground(
     Some((sections, check_questions, dropped))
 }
 
-/// Whether a run with material text going to `destination` carries question (b)'s one-time
-/// reminder (D37 option 2, D49): a cloud run of a course answered `unanswered` or `not_sure`.
-/// (`not_allowed` never gets here on a cloud backend: the gate blocks it.)
-fn reminds_about_sharing(destination: Destination, sharing: MaterialSharing) -> bool {
-    destination == Destination::Cloud
-        && matches!(
-            sharing,
-            MaterialSharing::Unanswered | MaterialSharing::NotSure
-        )
-}
-
 /// The explanation's answer format (the estimate prices the same one).
 pub(crate) fn explanation_output() -> OutputSpec {
     OutputSpec::for_type::<ExplanationAnswer>("weekly_explanation").unwrap_or(OutputSpec::Text)
@@ -612,9 +557,17 @@ fn blocked(reason: BlockReason) -> AppError {
                 "This course's AI policy is \"prohibited\", so its materials aren't sent to a model."
             }
             BlockReason::CourseAiTurnedOff => "AI access is turned off for this course.",
+            BlockReason::MaterialSharingUnanswered => {
+                "Say first whether this course's materials may be shared with an AI service: \
+                 PageLamp sends none of their text to a cloud model before you allow it."
+            }
+            BlockReason::MaterialSharingNotSure => {
+                "You weren't sure whether this course's materials may be shared with an AI \
+                 service: PageLamp sends none of their text to a cloud model until you allow it."
+            }
             BlockReason::MaterialSharingNotAllowed => {
-                "This course's materials may not be shared with an AI service: use a model on \
-                 this computer."
+                "You said this course's materials may not be shared with an AI service: use a \
+                 model on this computer."
             }
             BlockReason::NoReadableMaterials => "This week has no material PageLamp can read.",
             BlockReason::NoModelChosen => "Choose a model for explanations first.",
@@ -644,17 +597,5 @@ mod tests {
             answer_language(OutputLanguage::Course, Some("zh-CN")),
             CourseLanguage
         );
-    }
-
-    /// Question (b), D37 option 2 and D49: which runs carry the one-time reminder.
-    #[test]
-    fn only_cloud_runs_of_unanswered_or_unsure_courses_remind() {
-        use MaterialSharing::*;
-        for sharing in MaterialSharing::ALL {
-            assert!(!reminds_about_sharing(Destination::OnDevice, sharing));
-        }
-        assert!(reminds_about_sharing(Destination::Cloud, Unanswered));
-        assert!(reminds_about_sharing(Destination::Cloud, NotSure));
-        assert!(!reminds_about_sharing(Destination::Cloud, Allowed));
     }
 }

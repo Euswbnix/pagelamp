@@ -1,8 +1,7 @@
 // A course's Explain section (design §5.2, §7; the Tauri app's Explain tab; M3, preview builds):
 // the week to explain, "≈ $x" and the facade's block, Explain Week N; while it runs, the
 // headline, the materials read, the stage and Stop; then the explanation (ExplanationView), with
-// the stale banner and the one-time question about sharing the course's materials, and the
-// earlier explanations of the week. A course the AI may not read says why instead.
+// the stale banner, and the earlier explanations of the week. A course the AI may not read says why instead.
 //
 // The run belongs to the course (CourseDetailModel.explain): it goes on while another section
 // shows and stops when the student leaves the course. VoiceOver hears the stages and how a run
@@ -267,9 +266,6 @@ private struct ExplainContent: View {
                 Text(l10n.sentences(l10n("explain.result.deleteFailed"), failure.localizedDescription(in: l10n)))
                     .foregroundStyle(PLColor.danger)
                     .fixedSize(horizontal: false, vertical: true)
-            }
-            if explain.asksAboutSharing(shown) {
-                ExplainSharingQuestion(explain: explain, explanation: shown, summary: summary)
             }
         }
         .accessibilityElement(children: .contain)

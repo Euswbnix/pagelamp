@@ -3,15 +3,23 @@ import { describe, expect, it, vi } from "vitest";
 import { createMockApi } from "@/api/mock";
 import i18n from "@/i18n";
 import { paths } from "@/lib/routes";
-import { useSharingReminders } from "@/stores/sharingReminders";
 import { useUiStore } from "@/stores/ui";
 import { renderRoute } from "@/test/render";
 
 const READABLE = "canvas:canvas.demo.test/course/205"; // "proposals": week 4 has one material
 const WITHHELD = "folder:demo-courses/course/DEMO310"; // "demo": the AI policy withholds it
+const DEMO101 = "folder:demo-courses/course/DEMO101"; // "ai-key": week 4 has one graded-looking
 
-function mockApi(options: Parameters<typeof createMockApi>[0] = {}) {
-  return createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals", ...options });
+const NO_WEEK = "canvas:canvas.demo.test/course/240"; // "proposals": weeks unknown
+
+/** The courses explained here may be shared (question (b)): their runs go to a cloud model. */
+async function mockApi(options: Parameters<typeof createMockApi>[0] = {}) {
+  const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals", ...options });
+  const courses = (await api.listCourses()).map((c) => c.course.id);
+  for (const id of [READABLE, NO_WEEK, DEMO101]) {
+    if (courses.includes(id)) await api.setCourseMaterialSharing(id, "allowed");
+  }
+  return api;
 }
 
 async function explainButton() {
@@ -22,7 +30,7 @@ async function explainButton() {
 
 describe("Course → Explain", () => {
   it("explains the week with cited paragraphs, check questions and the AI-generated line", async () => {
-    const api = mockApi();
+    const api = await mockApi();
     const explain = vi.spyOn(api, "explainWeek");
     const { user } = renderRoute(`${paths.course(READABLE)}?tab=explain`, { api });
     await user.click(await explainButton());
@@ -43,15 +51,10 @@ describe("Course → Explain", () => {
     expect(
       within(article).getByRole("heading", { name: "Check your understanding" }),
     ).toBeInTheDocument();
-    // The course's first cloud run: the question (b) reminder (the hidden Timeline tab's reading
-    // section shows it too).
-    expect(
-      screen.getByRole("region", { name: /^Check whether your instructor/ }),
-    ).toBeInTheDocument();
   });
 
   it("opens a citation's file on this computer", async () => {
-    const api = mockApi();
+    const api = await mockApi();
     const open = vi.spyOn(api, "openMaterial");
     const { user } = renderRoute(`${paths.course(READABLE)}?tab=explain`, { api });
     await user.click(await explainButton());
@@ -64,7 +67,7 @@ describe("Course → Explain", () => {
   });
 
   it("deletes an explanation after asking", async () => {
-    const api = mockApi();
+    const api = await mockApi();
     const { user } = renderRoute(`${paths.course(READABLE)}?tab=explain`, { api });
     await user.click(await explainButton());
     await user.click(await screen.findByRole("button", { name: "Delete…" }));
@@ -76,7 +79,7 @@ describe("Course → Explain", () => {
   });
 
   it("stops a run, and nothing is saved", async () => {
-    const api = mockApi({ syncStepMs: 200 });
+    const api = await mockApi({ syncStepMs: 200 });
     const { user } = renderRoute(`${paths.course(READABLE)}?tab=explain`, { api });
     await user.click(await explainButton());
     const stop = await screen.findByRole("button", { name: "Stop" });
@@ -84,57 +87,6 @@ describe("Course → Explain", () => {
     await user.keyboard("{Enter}");
     expect(await screen.findByText("Stopped. Nothing was saved.")).toBeInTheDocument();
     expect(await api.savedExplanations(READABLE, 4)).toEqual([]);
-  });
-
-  it("shows the reminder with the run's explanation until closed, then not again", async () => {
-    const api = mockApi();
-    const { user } = renderRoute(`${paths.course(READABLE)}?tab=explain`, { api });
-    await user.click(await explainButton());
-    const result = await screen.findByRole("region", { name: "Explanation of week 4" });
-    const reminder = within(result).getByRole("region", { name: /^Check whether your instructor/ });
-    await user.click(within(reminder).getByRole("button", { name: /^Dismiss/ }));
-    expect(screen.queryByText(/Check whether your instructor allows sharing/)).toBeNull();
-    // Not to the page: back to the explanation.
-    await waitFor(() => expect(result).toHaveFocus());
-    // Said once a course: the next run doesn't say it again.
-    await user.click(await explainButton());
-    expect(await screen.findByText("The explanation is ready.")).toBeInTheDocument();
-    expect(screen.queryByText(/Check whether your instructor allows sharing/)).toBeNull();
-  });
-
-  it("keeps a reminder another run said out of an explanation that didn't say it", async () => {
-    const api = mockApi();
-    // A syllabus reading said it (and claimed it): the explanation after it doesn't say it.
-    await api.readCourseCalendar(READABLE, "reading", { override_budget: false }, () => {});
-    useSharingReminders.getState().add(READABLE, { service: "OpenAI", batch: false });
-    const { user } = renderRoute(`${paths.course(READABLE)}?tab=explain`, { api });
-    await user.click(await explainButton());
-    const result = await screen.findByRole("region", { name: "Explanation of week 4" });
-    expect(
-      within(result).queryByRole("region", { name: /^Check whether your instructor/ }),
-    ).toBeNull();
-    // Still the course's, under the run's outcome; closing it goes back to the heading.
-    const reminder = screen.getByRole("region", { name: /^Check whether your instructor/ });
-    await user.click(within(reminder).getByRole("button", { name: /^Dismiss/ }));
-    await waitFor(() =>
-      expect(screen.getByRole("heading", { name: "Explain a week" })).toHaveFocus(),
-    );
-  });
-
-  it("keeps the reminder a run stopped after it sent said; closing it goes back to the heading", async () => {
-    const api = mockApi({ syncStepMs: 200 });
-    const { user } = renderRoute(`${paths.course(READABLE)}?tab=explain`, { api });
-    await user.click(await explainButton());
-    // Started: the text is on its way.
-    await screen.findByText(/^Writing with /, undefined, { timeout: 5000 });
-    await user.click(screen.getByRole("button", { name: "Stop" }));
-    expect(await screen.findByText("Stopped. Nothing was saved.")).toBeInTheDocument();
-    const reminder = screen.getByRole("region", { name: /^Check whether your instructor/ });
-    await user.click(within(reminder).getByRole("button", { name: /^Dismiss/ }));
-    expect(screen.queryByText(/Check whether your instructor allows sharing/)).toBeNull();
-    await waitFor(() =>
-      expect(screen.getByRole("heading", { name: "Explain a week" })).toHaveFocus(),
-    );
   });
 
   it("says why a course's weeks can't be explained, and leads to its AI policy", async () => {
@@ -152,7 +104,7 @@ describe("Course → Explain", () => {
   });
 
   it("keeps a run going on another tab, and stops it when the course is left", async () => {
-    const api = mockApi({ syncStepMs: 300 });
+    const api = await mockApi({ syncStepMs: 300 });
     const cancel = vi.spyOn(api, "cancelGeneration");
     const { user, router } = renderRoute(`${paths.course(READABLE)}?tab=explain`, { api });
     await user.click(await explainButton());
@@ -168,7 +120,7 @@ describe("Course → Explain", () => {
   });
 
   it("moves the focus to what Show shows, and to the heading when the last one is deleted", async () => {
-    const api = mockApi();
+    const api = await mockApi();
     const { user } = renderRoute(`${paths.course(READABLE)}?tab=explain`, { api });
     await user.click(await explainButton());
     await screen.findByRole("region", { name: "Explanation of week 4" });
@@ -196,10 +148,8 @@ describe("Course → Explain", () => {
 });
 
 describe("Course → Explain: what the facade does", () => {
-  const DEMO101 = "folder:demo-courses/course/DEMO101"; // "ai-key": week 4 has one graded-looking
-
   it("offers to include what looks like graded work, and sends only that", async () => {
-    const api = mockApi({ scenario: "ai-key" });
+    const api = await mockApi({ scenario: "ai-key" });
     const explain = vi.spyOn(api, "explainWeek");
     const { user } = renderRoute(`${paths.course(DEMO101)}?tab=explain`, { api });
     const button = await screen.findByRole("button", { name: "Explain week 4" });
@@ -235,7 +185,7 @@ describe("Course → Explain: what the facade does", () => {
   const INCLUDE = "Not graded work? Include it and write again";
   /** The GenerateButton line a button sits in (its own "≈ $x" and tick). */
   const lineOf = (button: HTMLElement) => button.closest("div.space-y-2") as HTMLElement;
-  async function assignmentOf(api: ReturnType<typeof mockApi>) {
+  async function assignmentOf(api: Awaited<ReturnType<typeof mockApi>>) {
     const found = (await api.weekMaterials(DEMO101, 4)).materials.find((m) =>
       m.title.startsWith("Assignment 4"),
     );
@@ -255,7 +205,7 @@ describe("Course → Explain: what the facade does", () => {
   }
 
   it("prices Include with what it sends: blocked on its own line until its own tick, used once", async () => {
-    const api = mockApi({ scenario: "ai-key" });
+    const api = await mockApi({ scenario: "ai-key" });
     await api.setMonthlyBudget(1);
     const assignment = await assignmentOf(api);
     const explain = vi.spyOn(api, "explainWeek");
@@ -301,7 +251,7 @@ describe("Course → Explain: what the facade does", () => {
   });
 
   it("a stopped Include leaves no tick behind: going over the budget is chosen for each run", async () => {
-    const api = mockApi({ scenario: "ai-key", syncStepMs: 400 });
+    const api = await mockApi({ scenario: "ai-key", syncStepMs: 400 });
     await api.setMonthlyBudget(1);
     const explain = vi.spyOn(api, "explainWeek");
     const { user } = renderRoute(`${paths.course(DEMO101)}?tab=explain`, { api });
@@ -324,7 +274,7 @@ describe("Course → Explain: what the facade does", () => {
   });
 
   it("a tick answers one request: Show another explanation, and Include's box starts unticked", async () => {
-    const api = mockApi({ scenario: "ai-key" });
+    const api = await mockApi({ scenario: "ai-key" });
     await api.setMonthlyBudget(1);
     const original = api.explainWeek.bind(api);
     let plain = 0;
@@ -365,7 +315,7 @@ describe("Course → Explain: what the facade does", () => {
   });
 
   it("Include adds to what the explanation's run included", async () => {
-    const api = mockApi({ scenario: "ai-key" });
+    const api = await mockApi({ scenario: "ai-key" });
     const assignment = await assignmentOf(api);
     const original = api.explainWeek.bind(api);
     // The included run's explanation leaves out one more graded-looking material (the facade's
@@ -412,7 +362,7 @@ describe("Course → Explain: what the facade does", () => {
   });
 
   it("Regenerate of an explanation whose run included materials sends them again, at its own price", async () => {
-    const api = mockApi({ scenario: "ai-key" });
+    const api = await mockApi({ scenario: "ai-key" });
     const assignment = await assignmentOf(api);
     const original = api.explainWeek.bind(api);
     const explain = vi.spyOn(api, "explainWeek").mockImplementation(async (...args) => {
@@ -444,7 +394,7 @@ describe("Course → Explain: what the facade does", () => {
   });
 
   it("Regenerate's tick goes with its run: the next stale explanation's line starts unticked", async () => {
-    const api = mockApi({ scenario: "ai-key" });
+    const api = await mockApi({ scenario: "ai-key" });
     await api.setMonthlyBudget(1);
     const assignment = await assignmentOf(api);
     const original = api.explainWeek.bind(api);
@@ -481,7 +431,7 @@ describe("Course → Explain: what the facade does", () => {
     useUiStore.setState({ locale: "zh-CN" });
     await i18n.changeLanguage("zh-CN");
     const { user } = renderRoute(`${paths.course(DEMO101)}?tab=explain`, {
-      api: mockApi({ scenario: "ai-key" }),
+      api: await mockApi({ scenario: "ai-key" }),
     });
     const button = await screen.findByRole("button", { name: "讲解第 4 周" });
     await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled"));
@@ -494,7 +444,7 @@ describe("Course → Explain: what the facade does", () => {
   });
 
   it("stops a run when AI access is turned off from the policy tab", async () => {
-    const api = mockApi({ syncStepMs: 300 });
+    const api = await mockApi({ syncStepMs: 300 });
     const explain = vi.spyOn(api, "explainWeek");
     const cancel = vi.spyOn(api, "cancelGeneration");
     const { user } = renderRoute(`${paths.course(READABLE)}?tab=explain`, { api });
@@ -511,7 +461,7 @@ describe("Course → Explain: what the facade does", () => {
 
   it("stops a cloud run when sharing the materials is answered “not allowed”", async () => {
     // Slow enough to outlast the answer's save (it waits 600 ms for a change of mind).
-    const api = mockApi({ syncStepMs: 1500 });
+    const api = await mockApi({ syncStepMs: 1500 });
     const explain = vi.spyOn(api, "explainWeek");
     const cancel = vi.spyOn(api, "cancelGeneration");
     const { user } = renderRoute(`${paths.course(READABLE)}?tab=explain`, { api });
@@ -528,8 +478,7 @@ describe("Course → Explain: what the facade does", () => {
   });
 
   it("explains the recent materials of a course with no week, and keeps them", async () => {
-    const NO_WEEK = "canvas:canvas.demo.test/course/240"; // "proposals": weeks unknown
-    const api = mockApi();
+    const api = await mockApi();
     const explain = vi.spyOn(api, "explainWeek");
     const first = renderRoute(`${paths.course(NO_WEEK)}?tab=explain`, { api });
     const button = await screen.findByRole("button", { name: "Explain the recent materials" });
@@ -561,7 +510,7 @@ describe("Course → Explain: what the facade does", () => {
 
   it("tells same-day explanations apart by their time", async () => {
     let clock = new Date(2026, 8, 29, 10, 5);
-    const api = mockApi({ now: () => clock });
+    const api = await mockApi({ now: () => clock });
     const { user } = renderRoute(`${paths.course(READABLE)}?tab=explain`, { api });
     await user.click(await explainButton());
     await screen.findByRole("region", { name: "Explanation of week 4" });
@@ -575,7 +524,7 @@ describe("Course → Explain: what the facade does", () => {
 
 describe("Settings → Language of AI explanations", () => {
   it("switches to the course materials' language", async () => {
-    const api = mockApi();
+    const api = await mockApi();
     const { user } = renderRoute("/settings", { api });
     const heading = await screen.findByRole("heading", {
       level: 2,

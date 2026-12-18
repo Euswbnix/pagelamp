@@ -28,7 +28,7 @@ use pagelamp_app::ai::{
     CodexLoginMethod, CodexLoginState, CodexOutdatedAction, CodexRuntime, CodexRuntimeState,
     CodexSource, CodexStatus, CostBasis, CostEstimate, CostKind, DisclosureFacts, EstimateRequest,
     FeatureRouting, GenEvent, GenNoticeCode, GenStage, GeneratedStudyPlan, GenerationMeta,
-    LocalServer, LocalServerKind, LoginEvent, ModeAUsage, ModelChoice, ModelInfo,
+    HeldCourse, LocalServer, LocalServerKind, LoginEvent, ModeAUsage, ModelChoice, ModelInfo,
     ModelProviderRecord, PlanLimits, PlanWarning, PlanWarningCode, ProbeReport, ProviderPreset,
     ProviderWire, Recipient, RemoveAiDataReport, RetentionFact, RuntimeEvent, SentData,
     StructuredOutputTier, StudyPlanRequest, SystemCodex, TokenUsage, TrainingFact, UsageRow,
@@ -1429,7 +1429,6 @@ pub struct WeeklyExplanation {
     pub check_questions: Vec<String>,
     pub left_out: Vec<LeftOutMaterial>,
     pub stale: bool,
-    pub sharing_reminder: bool,
     pub dropped_citations: u32,
     pub cite_ai_use: bool,
 }
@@ -1522,6 +1521,8 @@ pub enum BlockReason {
     CourseAiTurnedOff,
     CourseHidden,
     NoReadableMaterials,
+    MaterialSharingUnanswered,
+    MaterialSharingNotSure,
     MaterialSharingNotAllowed,
     SourceChoicesUnreadable,
     CodingPlanKey,
@@ -1815,6 +1816,18 @@ pub struct CostEstimate {
     pub repair_possible: bool,
     pub price_known: bool,
     pub would_block: Option<BlockReason>,
+    #[uniffi(default = 0)]
+    pub courses: u32,
+    #[uniffi(default)]
+    pub held: Vec<HeldCourse>,
+    #[uniffi(default = 0)]
+    pub awaiting_answer: u32,
+}
+
+#[uniffi::remote(Record)]
+pub struct HeldCourse {
+    pub course_id: String,
+    pub reason: BlockReason,
 }
 
 #[uniffi::remote(Record)]
@@ -1888,7 +1901,6 @@ pub enum GenNoticeCode {
     CoursesStructureOnly,
     MaterialsLeftOut,
     ApiKeyBilling,
-    MaterialSharingReminder,
 }
 
 #[uniffi::remote(Enum)]
@@ -2473,7 +2485,6 @@ pub struct CalendarProposal {
     pub low_quality: bool,
     pub passing: bool,
     pub ai_label: Option<AiLabel>,
-    pub sharing_reminder: bool,
     pub resulting_week_today: Option<u32>,
     pub resulting_phase: CoursePhase,
     pub changes: Vec<CalendarChange>,

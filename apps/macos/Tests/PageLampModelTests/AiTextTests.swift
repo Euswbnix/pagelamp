@@ -17,7 +17,8 @@ struct AiTextTests {
     func codesHaveStrings() {
         let blocked: [BlockReason] = [
             .coursePolicyProhibited, .courseAiTurnedOff, .courseHidden, .noReadableMaterials,
-            .materialSharingNotAllowed, .sourceChoicesUnreadable, .codingPlanKey, .disclosureNotAcknowledged,
+            .materialSharingUnanswered, .materialSharingNotSure, .materialSharingNotAllowed,
+            .sourceChoicesUnreadable, .codingPlanKey, .disclosureNotAcknowledged,
             .noModelChosen, .budgetReached, .priceUnknownNotAcknowledged, .weeklyRunCapReached,
             .backendDisabledInThisBuild, .nothingToWrite, .noCourseToPlan,
         ]

@@ -1,11 +1,12 @@
 // Weekly explanations in the mock (M3; design §5.2): the course's rules first (a course that isn't
-// readable is blocked with its reason), the AI gate, the run's events (no text before the end),
+// readable is blocked with its reason), the AI gate (question (b) included: a cloud model reads a
+// course only once it is answered "allowed"), the run's events (no text before the end),
 // an explanation of the week's readable materials with every paragraph cited, and the last 5 kept
 // per course and week, newest first. Like the facade: `week: null` explains the week it resolves
 // to, else the materials of the last 14 days (weeks unknown); saved(null) is every week; what
 // looks like graded work is left out unless included, and nothing brings back one over budget.
 
-import { type GenEvent, materialSharing } from "../ai";
+import type { GenEvent } from "../ai";
 import type { PageLampApi } from "../client";
 import { ApiError } from "../errors";
 import type { WeeklyExplanation } from "../explain";
@@ -154,8 +155,6 @@ export function createExplainMock(deps: {
   respond: <T>(value: T | (() => T), extraLatency?: number) => Promise<T>;
   step: () => Promise<void>;
   activity: MockActivity;
-  /** Courses whose first cloud run already claimed the question (b) reminder (shared). */
-  reminded: Set<string>;
   /** `include`: the materials the run sends although they look like assessments. */
   gate: (
     courseId: string,
@@ -164,11 +163,16 @@ export function createExplainMock(deps: {
     overrideBudget: boolean,
   ) => Promise<MockGatedRun>;
   findCourse: (courseId: string) => MockCourse;
-}): ExplainApi & { cancel: (generationId: string) => void } {
-  const { now, respond, reminded } = deps;
+}): ExplainApi & {
+  cancel: (generationId: string) => void;
+  cancelAll: () => void;
+  stopCourse: (courseId: string, cloudOnly: boolean) => void;
+} {
+  const { now, respond } = deps;
   const saved = new Map<string, WeeklyExplanation[]>();
   const cancelled = new Set<string>();
-  const running = new Set<string>();
+  /** The runs, by generation id. Not known to send to the cloud until their gate has passed. */
+  const running = new Map<string, { courseId: string; cloud: boolean }>();
   let language: "ui" | "course" = "ui";
 
   const key = (courseId: string, week: number | null) => `${courseId}#${week ?? "recent"}`;
@@ -205,26 +209,8 @@ export function createExplainMock(deps: {
     }
     // Priced with what the run sends, as the facade's run checks its own prompt.
     const run = await deps.gate(c.course.id, week, liftedOf(read, include), overrideBudget);
-    // Once it started (the text went out or was on its way): the course's first cloud run with
-    // question (b) unanswered or "not sure" (D37 option 2), by the answer stored when the run
-    // ends (one given meanwhile counts), claimed then and said before it ends, however it ends
-    // (like the facade).
-    let started = false;
-    const remind = () => {
-      const answer = materialSharing(c.course);
-      const reminder =
-        started &&
-        !run.on_device &&
-        (answer === "unanswered" || answer === "not_sure") &&
-        !reminded.has(c.course.id);
-      if (reminder) {
-        reminded.add(c.course.id);
-        onEvent({ type: "notice", code: "material_sharing_reminder" });
-      }
-      return reminder;
-    };
+    running.set(generationId, { courseId: c.course.id, cloud: !run.on_device });
     function fail(error: ApiError): never {
-      remind();
       onEvent({ type: "finished", ok: false });
       throw error;
     }
@@ -246,7 +232,6 @@ export function createExplainMock(deps: {
     // Who it runs on, nothing else of the gate's answer.
     const { backend_label, model, on_device } = run;
     onEvent({ type: "started", generation_id: generationId, backend_label, model, on_device });
-    started = true;
     onEvent({ type: "stage", stage: "waiting_for_model" });
     await deps.step();
     stop();
@@ -261,7 +246,6 @@ export function createExplainMock(deps: {
     onEvent({ type: "stage", stage: "validating" });
     await deps.step();
     stop();
-    const reminder = remind();
     onEvent({ type: "finished", ok: true });
 
     const explanation: WeeklyExplanation = {
@@ -296,7 +280,6 @@ export function createExplainMock(deps: {
       check_questions: read.map((m) => `What is the main point of ${m.title}?`),
       left_out: leftOut,
       stale: false,
-      sharing_reminder: reminder,
       dropped_citations: 0,
       cite_ai_use: c.course.ai_policy === "allowed_with_citation",
     };
@@ -309,7 +292,7 @@ export function createExplainMock(deps: {
     explainWeek: async (courseId, week, generationId, options, onEvent) => {
       if (running.has(generationId))
         throw new ApiError("busy", "This explanation is being written.");
-      running.add(generationId);
+      running.set(generationId, { courseId, cloud: false });
       try {
         return await deps.activity.during("generation", { generation_id: generationId }, () =>
           write(
@@ -354,6 +337,19 @@ export function createExplainMock(deps: {
       }),
     cancel: (generationId) => {
       if (running.has(generationId)) cancelled.add(generationId);
+    },
+    /** "Remove all AI data" stops this app's runs first (the facade's cancel_all). */
+    cancelAll: () => {
+      for (const id of running.keys()) cancelled.add(id);
+    },
+    /**
+     * A course's AI settings changed: its explanations stop (the facade's stop_course_runs).
+     * `cloudOnly` (an answer other than "allowed"): only those that send to the cloud.
+     */
+    stopCourse: (courseId, cloudOnly) => {
+      for (const [id, r] of running) {
+        if (r.courseId === courseId && (r.cloud || !cloudOnly)) cancelled.add(id);
+      }
     },
   };
 }

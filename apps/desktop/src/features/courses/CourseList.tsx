@@ -15,6 +15,9 @@ import { sourceErrors } from "./lib/courses";
 import { groupCourses } from "./lib/groups";
 import { Section } from "./parts/Section";
 
+/** The list's heading: where focus goes when what was above it is done and gone. */
+export const COURSE_LIST_HEADING = "course-list-heading";
+
 /**
  * The courses as a contents page, grouped by the facade's lifecycle: Current, Upcoming, and "Past courses"
  * (collapsed by default). Hidden courses appear, in their group, only when "Show hidden
@@ -38,6 +41,7 @@ export function CourseList({ courses }: { courses: CourseSummary[] }) {
   return (
     <Section
       title={t("list.title")}
+      headingId={COURSE_LIST_HEADING}
       actions={
         hiddenCount > 0 ? (
           <div className="flex items-center gap-2">
