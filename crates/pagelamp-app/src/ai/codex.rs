@@ -636,14 +636,7 @@ impl App {
                 })
             }
             Err(err) => {
-                // Busy, a runtime that couldn't start and a run stopped before that never
-                // reached OpenAI: no run to count.
-                let never_sent = match err {
-                    CodexError::Busy | CodexError::Start(_) => true,
-                    CodexError::Cancelled => !sent.get(),
-                    _ => false,
-                };
-                if !never_sent {
+                if counts_as_run(&err, sent.get()) {
                     let outcome = if matches!(err, CodexError::Cancelled) {
                         "cancelled"
                     } else {
@@ -951,9 +944,39 @@ fn failure_text(kind: ModelErrorKind) -> &'static str {
     }
 }
 
+/// Whether a run that ended in `err` is one to count. Busy and stopped ones are if a try of it
+/// was let go (`sent`): the second try, after a model that was not found, can end so when the
+/// first has sent its prompt to OpenAI. A try whose runtime couldn't start was let go as well,
+/// but sent nothing.
+fn counts_as_run(err: &CodexError, sent: bool) -> bool {
+    match err {
+        CodexError::Busy | CodexError::Cancelled => sent,
+        CodexError::Start(_) => false,
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The weekly cap counts what reached OpenAI, also when only the first of two tries did.
+    #[test]
+    fn a_run_counts_once_a_try_of_it_was_sent() {
+        for err in [CodexError::Busy, CodexError::Cancelled] {
+            assert!(
+                !counts_as_run(&err, false),
+                "{err:?}: stopped before any try was sent"
+            );
+            assert!(counts_as_run(&err, true), "{err:?}: the first try was sent");
+        }
+        assert!(!counts_as_run(
+            &CodexError::Start("no such file".into()),
+            true
+        ));
+        let kind = ModelErrorKind::ModelNotFound;
+        assert!(counts_as_run(&CodexError::Failed { kind }, true));
+    }
 
     /// The default for every feature, marked for all but explanations, and only for what this
     /// build has.
