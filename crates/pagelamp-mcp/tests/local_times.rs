@@ -205,7 +205,8 @@ async fn deadlines_name_the_students_own_day() {
             list["now"],
             format!(
                 "Today is Monday, 2026-09-28, 09:30 (UTC{summer}) on the student's clock. Times \
-                 here are the student's local time, with its UTC offset."
+                 with a UTC offset are the student's local time; a date or time written in \
+                 course text is the course's own."
             )
         );
         let times = |field: &str| -> Vec<(String, String)> {
@@ -380,13 +381,26 @@ async fn no_tool_gives_a_time_in_utc() {
                 for said in ["student's local time", "today's date"] {
                     assert!(description.contains(said), "{}: {said}", tool.name);
                 }
+                // A time a lecturer wrote isn't one of them, and both tools give such text.
+                let gives_text = out.contains("<course_material ");
+                assert_eq!(
+                    gives_text,
+                    matches!(tool.name.as_ref(), "read_material" | "get_announcements"),
+                    "{}",
+                    tool.name
+                );
+                assert_eq!(
+                    description.contains("in the text is the course's own"),
+                    gives_text
+                );
             }
         }
         assert!(with_times > 10, "only {with_times} times seen");
         client.cancel().await.unwrap();
     }
     let instructions = text::instructions();
-    assert!(instructions.contains("the student's local time"));
+    assert!(instructions.contains("Times with a UTC offset are the student's local time"));
+    assert!(instructions.contains("written in course text is the course's own"));
     assert!(instructions.contains("today's date"));
 }
 
