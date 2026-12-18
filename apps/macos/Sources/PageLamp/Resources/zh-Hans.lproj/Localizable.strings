@@ -476,12 +476,17 @@
 "calendar.form2.exams" = "考试结束（可不填）";
 "calendar.form2.examsHint" = "不填的话，最后一天上课之后的三周算作考试期。";
 "calendar.form2.invalid" = "这些日期顺序不对。每个日期都要在前一个之后，每个假期的结束日期要在开始日期之后。";
+"calendar.form2.moreOptions" = "更多选项";
+"calendar.form2.needsFirst" = "请填写第一天上课的日期。";
 "calendar.form2.noBreaks" = "还没有添加假期。";
 "calendar.form2.numbering" = "第二部分的周数";
+"calendar.form2.refused" = "这些日期无法保存。课程最长 36 周。每个假期都要在课程期间内，最长 3 周（寒假最长 5 周）；含 3 个或更多工作日的假期最多 4 个。填写考试结束日期时，要先填最后一天上课的日期，两者相隔不超过 8 周。";
 "calendar.form2.removeBreak" = "删除假期 %1$@";
 "calendar.form2.restart" = "从第 1 周重新开始";
 "calendar.form2.secondLegend" = "第二部分";
 "calendar.form2.secondPart" = "这门课还有第二部分（全年课程）";
+"calendar.form2.weekZero" = "上课的第一周是第 0 周";
+"calendar.form2.weekZeroHint" = "适用于从第 0 周开始编号的课表：它的下一周才是第 1 周。";
 "calendar.groups.current" = "进行中";
 "calendar.groups.noCurrent" = "没有进行中的课程。已结束的课程在“往期课程”里。";
 "calendar.groups.past" = "往期课程（%1$@）";
@@ -529,6 +534,7 @@
 "calendar.sameSession.failed" = "日期已保存到这门课，其他课没有改动。";
 "calendar.sameSession.hidden" = "已隐藏";
 "calendar.sameSession.hint" = "本学期的其他课。不想改动的课请取消勾选。";
+"calendar.sameSession.hintCalendar" = "本学期的其他课。假期、周数和考试结束日期会一并带过去。不想改动的课请取消勾选。";
 "calendar.sameSession.legend" = "这些日期也用于";
 "calendar.sameSession.listFailed" = "没能列出本学期的其他课，这些日期只用于这门课。";
 "calendar.sameSession.ownCalendar" = "按自己的日历计算周数，复制不会改动它。";

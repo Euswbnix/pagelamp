@@ -16,19 +16,25 @@ import { Label } from "@/components/ui/label";
  * says that ticking it replaces them. A hidden course is offered like the others (its dates say
  * nothing about it), and says that it is hidden. Every line can be ticked or unticked, except a
  * course with a calendar of its own: its calendar counts its weeks whatever its term dates say,
- * so a copy leaves it alone (the facade skips it), and its line says so, unticked.
+ * so a copy leaves it alone (the facade skips it), and its line says so, unticked. A calendar
+ * copied from another course isn't its own (the facade's `own_calendar` is false for it): it is
+ * offered like any dates, and replaced when ticked.
+ *
+ * Both dates forms use it. From a course with a calendar in force a copy gives that calendar,
+ * whole: form v2 edits the calendar and offers the list; v1 can't, and names the command.
  */
 export interface SameSessionChoice {
   courses: SessionCourse[];
   /**
-   * This course counts its weeks from a calendar of its own (its timeline says so): what the
-   * facade would copy from it is that calendar's days of classes, not the dates in this form,
-   * so the form offers no list.
+   * Form v1 on a course that counts its weeks from a calendar in force (its timeline says so):
+   * what the facade would copy is that calendar, not the dates in the form, so the form offers
+   * no list. Always false in form v2, whose dates are that calendar.
    */
   ownCalendar: boolean;
   /**
-   * That calendar can't be copied (the facade's `copy_refused`: two dates can't carry it), so
-   * no command is offered for it either.
+   * That calendar can't be copied (the facade's `copy_refused`: it has no first day of
+   * classes), so v1 offers no command for it either, and v2 gives nothing until a first day is
+   * saved.
    */
   copyRefused: boolean;
   /** The listing couldn't be had: the form says so instead of listing nothing. */
@@ -110,9 +116,12 @@ export function useSameSession(
 export function SameSessionCourses({
   choice,
   disabled = false,
+  wholeCalendar = false,
 }: {
   choice: SameSessionChoice;
   disabled?: boolean;
+  /** Form v2: the hint says that breaks, week numbers and exams go along. */
+  wholeCalendar?: boolean;
 }) {
   const { t } = useTranslation("calendar");
   if (choice.failed) {
@@ -143,7 +152,9 @@ export function SameSessionCourses({
     <fieldset disabled={disabled} className="space-y-1">
       <legend className="text-sm font-medium">{t("sameSession.legend")}</legend>
       <p className="text-sm text-muted-foreground">
-        {noneTickable ? t("sameSession.allOwnCalendar") : t("sameSession.hint")}
+        {noneTickable
+          ? t("sameSession.allOwnCalendar")
+          : t(wholeCalendar ? "sameSession.hintCalendar" : "sameSession.hint")}
       </p>
       <ul className="divide-y">
         {choice.courses.map((course) => (
@@ -214,9 +225,13 @@ function CourseRow({
  * put back, once they are read again. A course the dates couldn't be used in is named with the
  * reason, one sentence per reason.
  * Resolves to the courses that got them, or null when the apply failed (this course's dates
- * are saved all the same).
+ * are saved all the same; `failed` is told why). `changedInApp`: form v2 is the one shown, so a
+ * course's own calendar is changed in the app, with that form, not with the CLI.
  */
-export function useApplyToSession(courseId: string) {
+export function useApplyToSession(
+  courseId: string,
+  { changedInApp = false }: { changedInApp?: boolean } = {},
+) {
   const { t } = useTranslation("calendar");
   const api = useApi();
   const client = useQueryClient();
@@ -224,12 +239,13 @@ export function useApplyToSession(courseId: string) {
 
   /**
    * Why `courses` didn't get the dates. A course with a calendar of its own is told where that
-   * calendar is changed: with the CLI, the one place there is while this form (v1) is the one
-   * shown (the dates form v2 changes it in the app, and gets this list after B6).
+   * calendar is changed: in its dates form (v2), or with the CLI, the one place there is while
+   * form v1 is the one shown.
    */
   function skippedLine(reason: ApplySkipReason, courses: string[]): ReactNode {
     const values = { count: courses.length, courses: courses.join(", ") };
     if (reason !== "own_calendar") return t(`sameSession.skipped.${reason}`, values);
+    if (changedInApp) return t("sameSession.ownCalendarThere", values);
     // The command in code style: the sentence stays text, so nothing in a course's name or
     // code is ever read as markup.
     return (
@@ -254,7 +270,11 @@ export function useApplyToSession(courseId: string) {
 
   return async (
     targets: SessionCourse[],
-    options: { saved: boolean; afterUndo: (courseIds: string[]) => void },
+    options: {
+      saved: boolean;
+      afterUndo: (courseIds: string[]) => void;
+      failed?: (error: unknown) => void;
+    },
   ) => {
     // The listing read again with the save failed: the form says the dates stay in this course,
     // so they do (what was listed before may be out of date).
@@ -265,7 +285,8 @@ export function useApplyToSession(courseId: string) {
     let report: Awaited<ReturnType<typeof apply.mutateAsync>>;
     try {
       report = await apply.mutateAsync({ from: courseId, to: targets.map((c) => c.course_id) });
-    } catch {
+    } catch (error) {
+      options.failed?.(error);
       return null;
     }
     const applied = targets.filter((c) => report.applied.includes(c.course_id));

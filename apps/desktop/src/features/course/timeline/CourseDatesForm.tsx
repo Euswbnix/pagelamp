@@ -1,8 +1,9 @@
-import { Plus, Trash2 } from "lucide-react";
-import { type FormEvent, type Ref, useId, useRef, useState } from "react";
+import { ChevronDown, Plus, Trash2 } from "lucide-react";
+import { type FormEvent, type ReactNode, type Ref, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { type ApiError, toApiError } from "@/api/errors";
+import { useConfirmCourseDates } from "@/api/queries";
 import { useSetCourseDates } from "@/api/removalQueries";
 import type {
   BreakKind,
@@ -13,6 +14,7 @@ import type {
 } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -24,6 +26,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { TechnicalDetails } from "@/features/sources/TechnicalDetails";
+import { useApiErrorText } from "@/lib/useApiErrorText";
+import { SameSessionCourses, useApplyToSession, useSameSession } from "./SameSessionCourses";
 
 const BREAK_KINDS: BreakKind[] = ["reading_week", "holiday", "winter_break", "other"];
 
@@ -38,6 +43,8 @@ interface BreakRow {
 
 interface DatesState {
   first: string;
+  /** The number of the first week: 1, 0 ("Week 0"), or another the calendar came with. */
+  firstWeek: number;
   last: string;
   examsEnd: string;
   breaks: BreakRow[];
@@ -52,6 +59,7 @@ function initialState(term: TermResolution): DatesState {
   const [first, second] = term.teaching;
   return {
     first: first?.first_class ?? term.week_one_monday ?? "",
+    firstWeek: first?.first_week_number ?? 1,
     last: first?.last_class ?? "",
     examsEnd: term.exams_end ?? "",
     breaks: term.breaks.map((b, i) => ({
@@ -67,6 +75,16 @@ function initialState(term: TermResolution): DatesState {
     secondLast: second?.last_class ?? "",
     restart: second ? second.first_week_number <= 1 : false,
   };
+}
+
+/** A key no break row has yet. */
+function freeKey(breaks: BreakRow[]): number {
+  return Math.max(-1, ...breaks.map((b) => b.key)) + 1;
+}
+
+/** The dates of a state, without the keys of its break rows. */
+function datesOf(s: DatesState): string {
+  return JSON.stringify({ ...s, breaks: s.breaks.map(({ key: _, ...row }) => row) });
 }
 
 /** Dates in order, and every break ending on or after its start (the facade checks the rest). */
@@ -85,6 +103,7 @@ function inOrder(s: DatesState): boolean {
 function toInput(s: DatesState): CourseDatesInput {
   return {
     first_class: s.first || null,
+    first_week_number: s.firstWeek,
     last_class: s.last || null,
     exams_end: s.examsEnd || null,
     breaks: s.breaks.map((b) => ({
@@ -109,6 +128,11 @@ function toInput(s: DatesState): CourseDatesInput {
  * The course dates form v2 (calendar design §7.10; F2): first and last day of classes, end of
  * exams, breaks, and a second part for full-year courses. Prefilled from the resolver; saving
  * writes the student's calendar (the top authority), "Clear my dates" removes it.
+ *
+ * With other courses of the same session ticked ("also use these dates in"), they get what the
+ * student has here once saved: the whole calendar, or the first and last day of classes where
+ * that is all there is. Without a change, Save gives on the dates the student already has; a
+ * prefill nobody saved isn't theirs to give.
  */
 export function CourseDatesForm({
   course,
@@ -134,8 +158,10 @@ export function CourseDatesForm({
 }) {
   const { t } = useTranslation("calendar");
   const { t: tc } = useTranslation();
+  const errorText = useApiErrorText();
   const ids = {
     heading: useId(),
+    rows: useId(),
     first: useId(),
     last: useId(),
     exams: useId(),
@@ -145,33 +171,68 @@ export function CourseDatesForm({
     error: useId(),
   };
   const mutation = useSetCourseDates();
+  const confirm = useConfirmCourseDates();
   const saveRef = useRef<HTMLButtonElement>(null);
   const addBreakRef = useRef<HTMLButtonElement>(null);
-  const nextKey = useRef(1000);
   const term = edit?.term ?? timeline.term;
-  const own = !edit && term.anchor === "student_confirmed";
+  // The student's own dates: a calendar in force, or term dates (a last day alone too).
+  const own =
+    !edit &&
+    (term.anchor === "student_confirmed" ||
+      term.own_calendar ||
+      !!(term.student_start || term.student_end));
+  // Dates kept from version 0.1 the student hasn't confirmed: given to the others only once
+  // confirmed here, which Save does.
+  const unconfirmed = !term.student_dates_confirmed;
+  const session = useSameSession(course.id, { ownCalendar: false });
+  const applyToSession = useApplyToSession(course.id, { changedInApp: true });
 
   const initial = initialState(term);
-  const initialKey = JSON.stringify(initial);
+  const initialDates = datesOf(initial);
   const [state, setState] = useState(initial);
-  const [shown, setShown] = useState(initialKey);
-  // When the dates in force change (saved, cleared, synced), start again from them.
-  if (shown !== initialKey) {
-    setShown(initialKey);
-    setState(initial);
+  const [shown, setShown] = useState(initialDates);
+  /** What the form found wrong before sending anything: a missing first day, or the order. */
+  const [problem, setProblem] = useState<"needsFirst" | "invalid" | null>(null);
+  /** Why the save here failed; `applyError`: why the copy to the others did, after the save. */
+  const [saveError, setSaveError] = useState<ApiError | null>(null);
+  const [applyError, setApplyError] = useState<ApiError | null>(null);
+  const [pending, setPending] = useState(false);
+  // When the dates in force change (saved, cleared, synced), start again from them. A break that
+  // is still there keeps its row, so focus stays in it after Enter.
+  if (shown !== initialDates) {
+    setShown(initialDates);
+    const free = [...state.breaks];
+    const firstFree = freeKey(state.breaks);
+    setState({
+      ...initial,
+      breaks: initial.breaks.map((row, i) => {
+        const at = free.findIndex((b) => b.start === row.start && b.end === row.end);
+        const kept = at >= 0 ? free.splice(at, 1)[0] : undefined;
+        return { ...row, key: kept?.key ?? firstFree + i };
+      }),
+    });
+    // What was wrong with the dates typed before goes with them. (A copy that failed is said
+    // until the next change here: it comes right after the save that changed these dates.)
+    setProblem(null);
+    setSaveError(null);
   }
-  const [outOfOrder, setOutOfOrder] = useState(false);
 
   // A proposal can be accepted as shown; the student's own dates only once changed.
-  const changed = !!edit || JSON.stringify({ ...state }) !== initialKey;
-  const [saveError, setSaveError] = useState<ApiError | null>(null);
-  const [pending, setPending] = useState(false);
-  const apiError = saveError;
-  const invalid = outOfOrder || apiError?.kind === "invalid";
+  const changed = !!edit || datesOf(state) !== initialDates;
+  // What goes to the courses ticked: what is saved here, or else the dates the student already
+  // has (not a calendar the facade can't copy).
+  const applying = !edit && session.ticked.length > 0 && (changed || (own && !session.copyRefused));
+  const canSave = changed || applying;
+  const invalid = problem !== null || saveError?.kind === "invalid";
+
+  function clearErrors() {
+    setProblem(null);
+    setSaveError(null);
+    setApplyError(null);
+  }
 
   function update(patch: Partial<DatesState>) {
-    if (saveError) setSaveError(null);
-    setOutOfOrder(false);
+    clearErrors();
     setState((s) => ({ ...s, ...patch }));
   }
 
@@ -180,8 +241,7 @@ export function CourseDatesForm({
   }
 
   function addBreak() {
-    nextKey.current += 1;
-    const key = nextKey.current;
+    const key = freeKey(state.breaks);
     update({
       breaks: [
         ...state.breaks,
@@ -189,7 +249,7 @@ export function CourseDatesForm({
       ],
     });
     // Focus the new row's first date field once it exists.
-    requestAnimationFrame(() => document.getElementById(`break-${key}-start`)?.focus());
+    requestAnimationFrame(() => document.getElementById(`${ids.rows}-${key}-start`)?.focus());
   }
 
   function removeBreak(key: number) {
@@ -198,6 +258,7 @@ export function CourseDatesForm({
   }
 
   async function save(dates: CourseDatesInput | null, message: string) {
+    clearErrors();
     setPending(true);
     try {
       if (edit && dates) await edit.save(dates);
@@ -211,23 +272,53 @@ export function CourseDatesForm({
     }
   }
 
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    if (!changed || pending) return;
-    if (!inOrder(state)) {
-      setOutOfOrder(true);
-      return;
+  // Saved here, then given to the courses ticked; one toast says what happened to both.
+  async function saveAndApply() {
+    const saving = changed || unconfirmed;
+    clearErrors();
+    setPending(true);
+    try {
+      if (changed) await mutation.mutateAsync({ courseId: course.id, dates: toInput(state) });
+      else if (unconfirmed) await confirm.mutateAsync({ courseId: course.id });
+      const applied = await applyToSession(session.ticked, {
+        saved: saving,
+        afterUndo: session.offerAgain,
+        failed: (error) => setApplyError(toApiError(error)),
+      });
+      if (applied) session.untick(applied);
+    } catch (error) {
+      // The save failed: shown inline below, and nothing was given away.
+      setSaveError(toApiError(error));
+    } finally {
+      setPending(false);
     }
-    void save(toInput(state), edit ? edit.savedMessage : t("form.saved"));
   }
 
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!canSave || pending) return;
+    if (changed && !state.first) {
+      setProblem("needsFirst");
+      document.getElementById(ids.first)?.focus();
+      return;
+    }
+    if (changed && !inOrder(state)) {
+      setProblem("invalid");
+      return;
+    }
+    if (applying) void saveAndApply();
+    else void save(toInput(state), edit ? edit.savedMessage : t("form.saved"));
+  }
+
+  // A missing first day is that field's alone; anything else can be any date's.
+  const datesInvalid = invalid && problem !== "needsFirst";
   const describedBy = (...extra: (string | false)[]) =>
-    [...extra, invalid && ids.error].filter(Boolean).join(" ") || undefined;
+    [...extra, datesInvalid && ids.error].filter(Boolean).join(" ") || undefined;
   const dateInput = (
     id: string,
     value: string,
     onChange: (value: string) => void,
-    options: { min?: string; hint?: string; ref?: Ref<HTMLInputElement> } = {},
+    options: { min?: string; hint?: string; ref?: Ref<HTMLInputElement>; missing?: boolean } = {},
   ) => (
     <Input
       ref={options.ref}
@@ -236,10 +327,28 @@ export function CourseDatesForm({
       value={value}
       min={options.min || undefined}
       onChange={(event) => onChange(event.target.value)}
-      aria-invalid={invalid || undefined}
-      aria-describedby={describedBy(options.hint ?? false)}
+      aria-invalid={datesInvalid || options.missing || undefined}
+      aria-describedby={describedBy(options.hint ?? false, !!options.missing && ids.error)}
     />
   );
+
+  const weekZero = (
+    <WeekZeroField
+      checked={state.firstWeek === 0}
+      onChange={(checked) => update({ firstWeek: checked ? 0 : 1 })}
+    />
+  );
+  // What failed, in the student's language; the facade's own words (English) under details.
+  const failure = saveError ?? applyError;
+  const message = problem
+    ? t(`form2.${problem}`)
+    : saveError
+      ? saveError.kind === "invalid"
+        ? t("form2.refused")
+        : errorText(saveError)
+      : applyError
+        ? t("sameSession.failed")
+        : null;
 
   return (
     <form onSubmit={submit} aria-labelledby={ids.heading} noValidate className="space-y-5">
@@ -256,14 +365,17 @@ export function CourseDatesForm({
       <div className="grid gap-4 sm:grid-cols-3">
         <Field data-invalid={invalid || undefined}>
           <FieldLabel htmlFor={ids.first}>{t("form.start")}</FieldLabel>
-          {dateInput(ids.first, state.first, (first) => update({ first }), { ref: startRef })}
+          {dateInput(ids.first, state.first, (first) => update({ first }), {
+            ref: startRef,
+            missing: problem === "needsFirst",
+          })}
         </Field>
-        <Field data-invalid={invalid || undefined}>
+        <Field data-invalid={datesInvalid || undefined}>
           <FieldLabel htmlFor={ids.last}>{t("form.end")}</FieldLabel>
           {/* No "three weeks after" hint here: the end of exams (next field) says it. */}
           {dateInput(ids.last, state.last, (last) => update({ last }), { min: state.first })}
         </Field>
-        <Field data-invalid={invalid || undefined}>
+        <Field data-invalid={datesInvalid || undefined}>
           <FieldLabel htmlFor={ids.exams}>{t("form2.exams")}</FieldLabel>
           {dateInput(ids.exams, state.examsEnd, (examsEnd) => update({ examsEnd }), {
             min: state.secondLast || state.last,
@@ -286,9 +398,10 @@ export function CourseDatesForm({
           state.breaks.map((row, i) => (
             <BreakFields
               key={row.key}
+              startId={`${ids.rows}-${row.key}-start`}
               row={row}
               index={i + 1}
-              invalid={invalid}
+              invalid={datesInvalid}
               describedBy={describedBy()}
               onChange={(patch) => updateBreak(row.key, patch)}
               onRemove={() => removeBreak(row.key)}
@@ -311,29 +424,29 @@ export function CourseDatesForm({
           <Label htmlFor={ids.second}>{t("form2.secondPart")}</Label>
         </div>
         {state.hasSecond ? (
-          <SecondPart state={state} invalid={invalid} update={update} dateInput={dateInput} />
+          <SecondPart state={state} invalid={datesInvalid} update={update} dateInput={dateInput} />
         ) : null}
       </div>
 
-      {invalid ? (
-        <FieldError id={ids.error}>
-          {outOfOrder || !apiError?.message ? (
-            t("form2.invalid")
-          ) : (
-            <>
-              {t("form2.invalid")} <span lang="en">{apiError.message}</span>
-            </>
-          )}
-        </FieldError>
-      ) : apiError ? (
-        <FieldError id={ids.error}>{tc(`errors.${apiError.kind}`)}</FieldError>
+      {/* Shown where the calendar has a Week 0 already; few schedules do, so else on request. */}
+      {initial.firstWeek === 0 ? weekZero : <MoreOptions>{weekZero}</MoreOptions>}
+
+      {edit ? null : <SameSessionCourses choice={session} disabled={pending} wholeCalendar />}
+
+      {message ? (
+        <div className="space-y-1">
+          <FieldError id={ids.error}>{message}</FieldError>
+          {failure ? (
+            <TechnicalDetails lines={[failure.message]} subject={course.code ?? course.name} />
+          ) : null}
+        </div>
       ) : null}
 
       <div className="flex flex-wrap gap-2">
         <Button
           ref={saveRef}
           type="submit"
-          aria-disabled={!changed || pending}
+          aria-disabled={!canSave || pending}
           className="aria-disabled:opacity-50"
         >
           {pending ? tc("actions.saving") : edit ? edit.saveLabel : t("form.save")}
@@ -362,7 +475,56 @@ export function CourseDatesForm({
   );
 }
 
+/** "The first week of classes is Week 0", for the few schedules that start so. */
+function WeekZeroField({
+  checked,
+  onChange,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  const { t } = useTranslation("calendar");
+  const id = useId();
+  return (
+    <div className="flex items-start gap-3">
+      <Checkbox
+        id={id}
+        checked={checked}
+        onCheckedChange={(value) => onChange(value === true)}
+        aria-describedby={`${id}-hint`}
+        className="mt-0.5"
+      />
+      <div className="space-y-1">
+        <Label htmlFor={id}>{t("form2.weekZero")}</Label>
+        <p id={`${id}-hint`} className="text-sm text-muted-foreground">
+          {t("form2.weekZeroHint")}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** What few courses need, behind a button. */
+function MoreOptions({ children }: { children: ReactNode }) {
+  const { t } = useTranslation("calendar");
+  return (
+    <Collapsible className="space-y-3">
+      <CollapsibleTrigger asChild>
+        <Button type="button" variant="ghost" size="sm" className="group -ml-2">
+          {t("form2.moreOptions")}
+          <ChevronDown
+            className="transition-transform group-aria-expanded:rotate-180 motion-reduce:transition-none"
+            aria-hidden
+          />
+        </Button>
+      </CollapsibleTrigger>
+      <CollapsibleContent>{children}</CollapsibleContent>
+    </Collapsible>
+  );
+}
+
 function BreakFields({
+  startId,
   row,
   index,
   invalid,
@@ -370,6 +532,8 @@ function BreakFields({
   onChange,
   onRemove,
 }: {
+  /** The id of the row's first date field, which gets the focus when the row is added. */
+  startId: string;
   row: BreakRow;
   index: number;
   invalid: boolean;
@@ -379,7 +543,6 @@ function BreakFields({
 }) {
   const { t } = useTranslation("calendar");
   const ids = { kind: useId(), end: useId(), label: useId(), numbered: useId() };
-  const startId = `break-${row.key}-start`;
   return (
     <fieldset className="relative space-y-3 rounded-row bg-muted p-3">
       {/* The legend must be the fieldset's first child to name the group. */}
@@ -474,7 +637,7 @@ function SecondPart({
     value: string,
     onChange: (value: string) => void,
     options?: { min?: string },
-  ) => React.ReactNode;
+  ) => ReactNode;
 }) {
   const { t } = useTranslation("calendar");
   const ids = { first: useId(), last: useId(), numbering: useId() };
