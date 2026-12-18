@@ -14,15 +14,16 @@ On the main branch for the next pre-release; in no release yet.
   *Courses* page suggests it. For 7 days (not with *Delete now instead of in 7 days*, `--now`)
   *Undo* in *Settings → Removed courses* (or `pagelamp course restore`) brings it back; after that
   the course's data is deleted at the next sync (or at once with *Delete now* there, or `pagelamp
-  course purge`), and the files PageLamp downloaded for it go to the Trash unless you tick *Keep
-  downloaded files* (`--keep-files`; they then stay in the data folder, in a folder ending in
-  `(kept)`). If the pre-update backup was made while the course was in PageLamp, it still holds the
-  course's text unless you tick *Also delete the pre-update backup* (`--delete-backup`). A small
-  record of the course (its name, code and your settings for it) stays so that a sync doesn't add it
-  back (see [PRIVACY.md](PRIVACY.md)). *Removed courses* (`pagelamp course removed`) lists them.
+  course purge`), and the course's download folder goes to the Trash, with any files you put there
+  yourself, unless you tick *Keep downloaded files* (`--keep-files`; it then stays in the data
+  folder, under a name ending in `(kept)`, and no sync, restore or source removal touches it). If
+  the pre-update backup was made while the course was in PageLamp, it still holds the course's text
+  unless you tick *Also delete the pre-update backup* (`--delete-backup`). A small record of the
+  course (its name, code and your settings for it) stays so that a sync doesn't add it back (see
+  [PRIVACY.md](PRIVACY.md)). *Removed courses* (`pagelamp course removed`) lists them.
   After a course's data is deleted, *Restore* (`pagelamp course restore <id>`) can bring it back by
   syncing it again, with your saved settings; its files come back as not downloaded (not if Canvas
-  no longer lists it or restricts access to it, or while you're offline). A plain sync leaves a
+  no longer lists it or restricts access to it, or while Canvas can't be reached). A plain sync leaves a
   removed course out; after *Forget* (`pagelamp course forget`), the next sync adds it back, without
   your saved settings.
 - Courses of one school session count the same weeks. A course without dates of its own, whose term
@@ -54,6 +55,23 @@ On the main branch for the next pre-release; in no release yet.
   computer answer; and, when there are any, how many courses have a Canvas term that looks like
   an enrollment window (so it isn't used to count weeks) and how many removed courses are still
   waiting for their purge or for their files to go to the Trash (counts only, never names).
+
+### Changed
+- **Removing a Canvas source moves its courses' download folders to the system Trash.** v0.1.0 and
+  v0.3.0-alpha.1 delete these folders for good, with everything in them: the files PageLamp
+  downloaded, copies you annotated, and any files you put there yourself. If you still use one of
+  those versions, copy what you want to keep somewhere else before you remove a source. Now nothing
+  in them is deleted for good: a folder the Trash refuses stays in the data folder, under a name
+  ending in `(kept)`, and PageLamp never touches it again, also if you add the source again. If it
+  can't be renamed either (a file in it is open, say), it stays under its own name, and adding the
+  source again uses it again. The app says before you confirm that your own files go along, and how
+  many files there are; afterwards the app and `pagelamp sources remove` say where each folder is.
+  A folder stays as it is if it is a link, or as long as a course of another source uses it. If
+  Windows asks whether to delete a folder for good because the Recycle Bin can't hold it, answer
+  *No*: PageLamp then keeps it.
+- A source whose token or feed link can't be deleted from the keychain, or whose removal can't
+  delete the pre-update backup, is removed all the same, and the app and `pagelamp sources remove`
+  say what is left. Before, they reported that the removal had failed.
 
 ### Upgrading from 0.3.0-alpha.1
 - The first start of this version upgrades the database to format 4. It saves a copy as

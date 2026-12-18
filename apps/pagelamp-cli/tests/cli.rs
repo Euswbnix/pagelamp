@@ -631,6 +631,7 @@ fn help_explains_arguments_and_removal_prints_json() {
     let id = added["id"].as_str().unwrap();
     let removed = json_out(&pagelamp(&home, &["--json", "sources", "remove", id]));
     assert_eq!(removed["removed"], id);
+    assert_eq!(removed["folders"], serde_json::json!([]));
 }
 
 #[test]

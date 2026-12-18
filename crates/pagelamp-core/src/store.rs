@@ -2148,8 +2148,22 @@ pub fn database_backup(db: &Path) -> Option<DatabaseBackup> {
 /// Delete every pre-migration backup next to `db`, and copies left half-written. Returns how
 /// many files were removed.
 pub fn delete_database_backups(db: &Path) -> std::io::Result<usize> {
+    delete_backups_where(db, |_| true)
+}
+
+/// The same for the ones made by `before`: a later update's backup stays.
+pub fn delete_database_backups_made_by(db: &Path, before: SystemTime) -> std::io::Result<usize> {
+    delete_backups_where(db, |made_at| made_at <= before)
+}
+
+/// Whether one of those is there.
+pub fn has_database_backup_made_by(db: &Path, before: SystemTime) -> std::io::Result<bool> {
+    Ok(!backups_where(db, |made_at| made_at <= before)?.is_empty())
+}
+
+fn delete_backups_where(db: &Path, chosen: impl Fn(SystemTime) -> bool) -> std::io::Result<usize> {
     let mut removed = 0;
-    for (path, _) in backup_files(db).into_iter().chain(backup_temp_files(db)) {
+    for path in backups_where(db, chosen)? {
         match std::fs::remove_file(&path) {
             Ok(()) => removed += 1,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
@@ -2159,41 +2173,58 @@ pub fn delete_database_backups(db: &Path) -> std::io::Result<usize> {
     Ok(removed)
 }
 
+/// The backups, unfinished copies too, whose time `chosen` takes. An error when the folder can't
+/// be read: that isn't "none".
+fn backups_where(db: &Path, chosen: impl Fn(SystemTime) -> bool) -> std::io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    for (path, rest) in backup_siblings(db)? {
+        if backup_version(&rest).is_none() && !is_backup_temp(&rest) {
+            continue;
+        }
+        match std::fs::symlink_metadata(&path).and_then(|meta| meta.modified()) {
+            Ok(made_at) if chosen(made_at) => found.push(path),
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(found)
+}
+
 /// `(path, version)` of every `<db>.v<N>.bak` next to `db`.
 fn backup_files(db: &Path) -> Vec<(PathBuf, i64)> {
     backup_siblings(db)
+        .unwrap_or_default()
         .into_iter()
-        .filter_map(|(path, rest)| Some((path, rest.strip_suffix(".bak")?.parse().ok()?)))
+        .filter_map(|(path, rest)| Some((path, backup_version(&rest)?)))
         .collect()
 }
 
-/// `<db>.v<N>.bak.<pid>.tmp` files: copies a process didn't finish.
-fn backup_temp_files(db: &Path) -> Vec<(PathBuf, i64)> {
-    backup_siblings(db)
-        .into_iter()
-        .filter(|(_, rest)| rest.contains(".bak.") && rest.ends_with(".tmp"))
-        .map(|(path, _)| (path, 0))
-        .collect()
+/// The `<N>` of `<db>.v<N>.bak`, from the text after `.v`.
+fn backup_version(rest: &str) -> Option<i64> {
+    rest.strip_suffix(".bak")?.parse().ok()
+}
+
+/// `<db>.v<N>.bak.<pid>.tmp`: a copy a process didn't finish.
+fn is_backup_temp(rest: &str) -> bool {
+    rest.contains(".bak.") && rest.ends_with(".tmp")
 }
 
 /// Files next to `db` named `<db name>.v…`, with the text after `.v`.
-fn backup_siblings(db: &Path) -> Vec<(PathBuf, String)> {
+fn backup_siblings(db: &Path) -> std::io::Result<Vec<(PathBuf, String)>> {
     let prefix = format!("{}.v", db.file_name().unwrap_or_default().to_string_lossy());
     let dir = match db.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir,
         _ => Path::new("."),
     };
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    entries
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let rest = name.strip_prefix(&prefix)?.to_string();
-            Some((entry.path(), rest))
-        })
-        .collect()
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if let Some(rest) = entry.file_name().to_string_lossy().strip_prefix(&prefix) {
+            found.push((entry.path(), rest.to_string()));
+        }
+    }
+    Ok(found)
 }
 
 /// A short code for why a backup failed (no path, no message).

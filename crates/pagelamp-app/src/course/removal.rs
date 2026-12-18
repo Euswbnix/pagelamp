@@ -7,18 +7,20 @@
 //!   start): the database first (marked `files_pending` in the same transaction), then the
 //!   course's downloaded Canvas files to the Trash (never files in the student's own folders;
 //!   a failed move or a quit is retried, never deleted permanently unless the student asks),
-//!   and the pre-update backup if the student chose so;
+//!   or, where the student keeps them, into a folder of their own first (`course::downloads`),
+//!   and the pre-update backup if the student chose so (tried until it is gone);
 //! - `removed_courses`, `restore_course` (undo while pending; after a purge, the course is
 //!   synced back and gets its settings back; a restore a quit interrupted is settled at the
 //!   next sync or launch), `forget_removed_course`.
 
-use std::path::{Path, PathBuf};
+use std::collections::HashSet;
+use std::path::Path;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use pagelamp_core::model::{
-    CourseLifecycle, LifecycleState, MaterialKind, MigrationBackupOutcome, SourceErrorKind,
-    SourceKind, Timestamp,
+    CourseLifecycle, LifecycleState, Material, MaterialKind, MigrationBackupOutcome,
+    SourceErrorKind, SourceKind, Timestamp,
 };
 use pagelamp_core::paths;
 use pagelamp_core::removal::Tombstone;
@@ -28,6 +30,7 @@ use pagelamp_core::views::{self, AsOf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use super::downloads::{self, step};
 use crate::activity::ActivityKind;
 use crate::trash::FileTrash;
 use crate::{App, AppError, AppErrorKind, Result, SyncRequest};
@@ -65,8 +68,18 @@ pub struct RemovalPreviewItem {
     pub source_kind: SourceKind,
     pub lifecycle: CourseLifecycle,
     pub materials: u32,
+    /// The files in the course's folders of downloads, which go to the Trash (or are kept): all
+    /// that are on disk there, so also the student's own, and copies of files that Canvas no
+    /// longer lists. Not those that stay where they are: in a folder that another source's
+    /// course uses too, or behind a link the student put in place of the folder.
     pub downloaded_files: u32,
     pub downloaded_bytes: u64,
+    /// Names of the course's folders that stay where they are, as long as another source's course
+    /// uses them. Their files aren't in the count above. (A removed course that keeps its files
+    /// counts too. Any other one counts as going: a folder it shares is in the count above, and
+    /// goes when the data of both is deleted.)
+    pub shared_folders: Vec<String>,
+    /// The course's own deadlines. A calendar feed's events aren't deleted with it.
     pub deadlines: u32,
     pub generated_items: u32,
     /// The student changed the course's settings (AI policy, access, dates…).
@@ -123,9 +136,13 @@ pub struct RemovedCourse {
 pub struct RemovalReport {
     pub removed: Vec<RemovedCourse>,
     pub purged_now: bool,
+    /// As in `PurgeReport`: removed, but their data isn't deleted yet (`purge_now`).
+    pub not_set_aside: Vec<String>,
+    pub failed: Vec<String>,
     /// The pre-update backup was deleted now (`purge_now`; otherwise it goes with the purge).
     pub backup_deleted: bool,
-    /// Deleting the pre-update backup failed (the courses are removed all the same).
+    /// Deleting the pre-update backup failed (the courses are removed all the same). It is tried
+    /// again at each sync.
     pub backup_failed: bool,
 }
 
@@ -138,6 +155,10 @@ pub enum RestoreFailure {
     /// The LMS restricts the course by date.
     AccessRestricted,
     Offline,
+    /// Its downloaded files couldn't be moved (one may be open), so the course wasn't restored.
+    /// An undo has to give a kept folder its name back; a restore has to clear away what is
+    /// still in the course's folder, which the course's next downloads go to.
+    FilesNotMoved,
     Other,
 }
 
@@ -146,19 +167,37 @@ pub struct RestoreOutcome {
     pub restored: bool,
     pub course_id: Option<String>,
     pub failure: Option<RestoreFailure>,
+    /// Files of the course were still in its folder (they waited for the Trash, which failed
+    /// again, or the student had put them back from there). They are kept in the data folder, in
+    /// a folder whose name ends in "(kept)".
+    pub files_kept: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PurgeReport {
     /// `removed_id`s purged now.
     pub purged: Vec<String>,
-    /// `removed_id`s whose files couldn't be moved to the Trash (kept; retried later).
+    /// `removed_id`s whose files couldn't be moved to the Trash, or not all of them (kept; tried
+    /// again at each sync).
     pub files_pending: Vec<String>,
+    /// `removed_id`s not purged: the files to keep couldn't be set aside (one may be open).
+    /// Tried again at each sync, like `failed`.
+    pub not_set_aside: Vec<String>,
+    /// `removed_id`s not purged because of another error (the database is busy or the disk is
+    /// full, say).
+    pub failed: Vec<String>,
+    /// `removed_id`s whose files the Trash didn't take, deleted for good (`permanent_if_no_trash`).
+    pub deleted_permanently: Vec<String>,
     /// A purged course asked for the pre-update backup to go, and it did.
     pub backup_deleted: bool,
-    /// Deleting the pre-update backup failed (the purge went ahead).
+    /// Deleting the pre-update backup failed (the purge went ahead). Tried again at each start and
+    /// each sync.
     pub backup_failed: bool,
 }
+
+/// The warning of a sync that tried again to delete the pre-update backup.
+const BACKUP_NOT_DELETED: &str = "The pre-update backup you asked to delete with a removed course \
+     couldn't be deleted. It is still in the data folder; the next sync tries again.";
 
 /// A pre-update backup this old or older is deleted by default with a removal.
 pub const BACKUP_DELETE_BY_DEFAULT_DAYS: i64 = 14;
@@ -171,6 +210,20 @@ impl App {
         let at = AsOf::now_local();
         let summaries = views::list_courses(&store, true, at)?;
         let files_dir = paths::files_dir_in(self.data_dir());
+        let owners = downloads::Owners::read(&store, &files_dir)?;
+        // A folder that only courses to be removed use goes with the last of them, so one of them
+        // has to say so.
+        let mut going = HashSet::new();
+        for reference in &courses {
+            going.insert(store.resolve_course_with(reference, true)?.id);
+        }
+        let pending = store.tombstones()?.into_iter();
+        going.extend(
+            pending
+                .filter(|t| t.state == TombstoneState::Pending && !t.keep_files)
+                .map(|t| t.course_id),
+        );
+        let mut counted = HashSet::new();
         let mut items = Vec::new();
         for reference in &courses {
             let course = store.resolve_course_with(reference, true)?;
@@ -180,28 +233,29 @@ impl App {
                 .ok_or_else(|| AppError::new(AppErrorKind::NotFound, "course not found"))?;
             let source = self.source(&course.source_id)?;
             let materials = store.list_materials(&course.id)?;
-            let (mut downloaded_files, mut downloaded_bytes) = (0u32, 0u64);
-            if source.kind == SourceKind::Canvas {
-                for material in materials.iter().filter(|m| m.kind == MaterialKind::File) {
-                    let Some(path) = material.local_path.as_deref().map(Path::new) else {
-                        continue;
-                    };
-                    if let Ok(meta) = std::fs::metadata(path)
-                        && meta.is_file()
-                        && path.starts_with(&files_dir)
-                    {
-                        downloaded_files += 1;
-                        downloaded_bytes += meta.len();
-                    }
-                }
-            }
+            let mut found = match source.kind {
+                SourceKind::Canvas => owners.downloads_of(
+                    &files_dir,
+                    &course.id,
+                    course.code.as_deref(),
+                    &course.external_id,
+                    &going,
+                )?,
+                SourceKind::Folder | SourceKind::Ical => Default::default(),
+            };
+            found
+                .folders
+                .retain(|folder| counted.insert(folder.clone()));
+            let (downloaded_files, downloaded_bytes) = found.count()?;
             let deadlines = store
                 .list_events(
                     DateTime::<Utc>::MIN_UTC,
                     DateTime::<Utc>::MAX_UTC,
                     Some(&course.id),
                 )?
-                .len();
+                .iter()
+                .filter(|event| event.source_id == course.source_id)
+                .count();
             let restricted = store
                 .course_term_data(&course.id)?
                 .and_then(|data| data.lms.access_restricted)
@@ -215,7 +269,11 @@ impl App {
                     if restricted {
                         lost.push(LostAfterPurge::WholeCourse);
                     }
-                    if downloaded_files > 0 {
+                    // (Also files behind a link or in a folder that stays: they come back as not
+                    // downloaded.)
+                    let downloaded =
+                        |m: &Material| m.kind == MaterialKind::File && m.local_path.is_some();
+                    if materials.iter().any(downloaded) {
                         lost.push(LostAfterPurge::RedownloadCountsAsViewing);
                     }
                     lost
@@ -232,6 +290,7 @@ impl App {
                 materials: u32::try_from(materials.len()).unwrap_or(u32::MAX),
                 downloaded_files,
                 downloaded_bytes,
+                shared_folders: downloads::names(&found.shared),
                 deadlines: u32::try_from(deadlines).unwrap_or(u32::MAX),
                 generated_items: store.course_generation_count(&course.id)?,
                 custom_settings: store.course_settings(&course.id)?.customised(),
@@ -264,6 +323,10 @@ impl App {
             .iter()
             .map(|c| store.resolve_course_with(c, true))
             .collect::<std::result::Result<Vec<_>, _>>()?;
+        let kinds = resolved
+            .iter()
+            .map(|course| Ok(self.source(&course.source_id)?.kind))
+            .collect::<Result<Vec<_>>>()?;
         let now = Utc::now();
         let tombstones = store.in_transaction(|store| {
             resolved
@@ -280,32 +343,43 @@ impl App {
                             _ => RemovalReason::Other,
                         }
                     });
-                    store.remove_course(
+                    let tombstone = store.remove_course(
                         &course.id,
                         reason,
                         options.keep_downloaded_files,
                         options.delete_pre_update_backup,
                         now,
-                    )
+                    )?;
+                    if options.purge_now {
+                        store.make_purge_due(&course.id, now)?;
+                    }
+                    Ok(tombstone)
                 })
                 .collect::<pagelamp_core::Result<Vec<_>>>()
         })?;
-        // The backup is deleted with the purge, never in this undoable stage.
+        step();
+        // They are removed now, whatever the purge meets: no error from here on. (The backup is
+        // deleted with the purge, never in the undoable stage.)
         let purge = if options.purge_now {
-            Some(self.purge_locked(&store, tombstones.clone(), false)?)
+            self.purge_locked(&store, tombstones.clone(), false)
         } else {
-            None
+            PurgeReport::default()
         };
         let removed = tombstones
-            .iter()
-            .filter_map(|t| store.tombstone(&t.course_id).ok().flatten())
-            .map(|t| self.removed_course(&store, t))
-            .collect::<Result<Vec<_>>>()?;
+            .into_iter()
+            .zip(kinds)
+            .map(|(t, kind)| {
+                let current = store.tombstone(&t.course_id).ok().flatten().unwrap_or(t);
+                removed_course(current, kind)
+            })
+            .collect();
         Ok(RemovalReport {
             removed,
             purged_now: options.purge_now,
-            backup_deleted: purge.as_ref().is_some_and(|p| p.backup_deleted),
-            backup_failed: purge.as_ref().is_some_and(|p| p.backup_failed),
+            not_set_aside: purge.not_set_aside,
+            failed: purge.failed,
+            backup_deleted: purge.backup_deleted,
+            backup_failed: purge.backup_failed,
         })
     }
 
@@ -315,31 +389,63 @@ impl App {
         store
             .tombstones()?
             .into_iter()
-            .map(|t| self.removed_course(&store, t))
+            .map(|t| {
+                let kind = store
+                    .get_source(&t.source_id)?
+                    .map_or(SourceKind::Canvas, |source| source.kind);
+                Ok(removed_course(t, kind))
+            })
             .collect()
     }
 
     /// Undo a removal that isn't purged yet (everything comes back at once), or bring a purged
     /// course back by syncing its source: its settings and calendar come back, its Canvas
-    /// files as not downloaded. A `restoring` course (a restore a quit interrupted) is tried
-    /// again. `Busy` while a sync runs.
+    /// files as not downloaded. What is still in its folder is cleared away first (`free_folder`).
+    /// A `restoring` course (a restore a quit interrupted) is settled, or tried again. `Busy`
+    /// while a sync runs.
     pub async fn restore_course(&self, removed_id: &str) -> Result<RestoreOutcome> {
         let _lock = self.acquire_sync_lock()?;
         let tombstone = self
             .read_store()?
             .tombstone(removed_id)?
             .ok_or_else(|| no_removed_course(removed_id))?;
+        let files_dir = paths::files_dir_in(self.data_dir());
+        let not_restored = |failure| RestoreOutcome {
+            restored: false,
+            course_id: None,
+            failure: Some(failure),
+            files_kept: false,
+        };
         if tombstone.state == TombstoneState::Pending {
-            self.write_store()?.undo_removal(removed_id)?;
+            let store = self.write_store()?;
+            // A purge that a quit stopped may have renamed the folders to keep.
+            if downloads::put_back(&store, &files_dir, removed_id)?.is_err() {
+                return Ok(not_restored(RestoreFailure::FilesNotMoved));
+            }
+            store.in_transaction(|store| store.undo_removal(removed_id))?;
             return Ok(RestoreOutcome {
                 restored: true,
                 course_id: Some(tombstone.course_id),
                 failure: None,
+                files_kept: false,
+            });
+        }
+        if tombstone.state == TombstoneState::Restoring
+            && settle_restore(&self.write_store()?, removed_id)?
+        {
+            return Ok(RestoreOutcome {
+                restored: true,
+                course_id: Some(tombstone.course_id),
+                failure: None,
+                files_kept: false,
             });
         }
         // What can fail comes before the `restoring` mark; a mark a quit leaves behind is
-        // settled at the next sync or launch (`settle_restores`).
+        // settled at the next sync or launch (`settle`).
         let source = self.source(&tombstone.source_id)?;
+        let Some(files_kept) = self.free_folder(&self.write_store()?, &tombstone)? else {
+            return Ok(not_restored(RestoreFailure::FilesNotMoved));
+        };
         let req = SyncRequest {
             only_courses: match source.kind {
                 SourceKind::Canvas => vec![tombstone.course_id.clone()],
@@ -351,15 +457,18 @@ impl App {
         let _activity = self.begin_activity(ActivityKind::Sync, Some(&tombstone.source_id));
         self.write_store()?
             .set_tombstone_state(removed_id, TombstoneState::Restoring)?;
+        step();
         let cancel = self.begin_cancellable();
         let extractor = self.extractor(cancel.flag());
         let result = self.sync_one(&source, &req, &extractor, &|_| {}).await;
+        step();
         let store = self.write_store()?;
         if settle_restore(&store, removed_id)? {
             return Ok(RestoreOutcome {
                 restored: true,
                 course_id: Some(tombstone.course_id),
                 failure: None,
+                files_kept,
             });
         }
         let failure = if result.error_kind == Some(SourceErrorKind::Network) {
@@ -372,10 +481,44 @@ impl App {
             RestoreFailure::NotListed
         };
         Ok(RestoreOutcome {
-            restored: false,
-            course_id: None,
-            failure: Some(failure),
+            files_kept,
+            ..not_restored(failure)
         })
+    }
+
+    /// Before a sync may bring a purged Canvas course back: its next downloads go to the course's
+    /// folder, and a later removal takes all that is in it. Files that still wait for the Trash go
+    /// there now; what it doesn't take, and what the student put back from there, is kept for good
+    /// under another name. `Some`: the folder is free, and whether anything was kept. `None`:
+    /// something couldn't be moved, and it stays where it is.
+    fn free_folder(&self, store: &Store, tombstone: &Tombstone) -> Result<Option<bool>> {
+        if self.source(&tombstone.source_id)?.kind != SourceKind::Canvas {
+            return Ok(Some(false));
+        }
+        let files_dir = paths::files_dir_in(self.data_dir());
+        let trash = self.state.trash.get();
+        let found = downloads::course_downloads(store, &files_dir, tombstone)?;
+        let mut left = found.links;
+        for folder in found.folders {
+            if downloads::keeps_files(tombstone) {
+                left.push(folder);
+                continue;
+            }
+            if let Err(reason) = trash.trash(&folder) {
+                tracing::warn!(target: "pagelamp::removal", "moving to the Trash failed: {reason}");
+                left.push(folder);
+            }
+            step();
+        }
+        if let Err(err) = downloads::keep_for_good(&files_dir, &left) {
+            tracing::warn!(target: "pagelamp::removal", "setting files aside failed: {err}");
+            return Ok(None);
+        }
+        if tombstone.files_pending {
+            store.set_tombstone_files_pending(&tombstone.course_id, false)?;
+            step();
+        }
+        Ok(Some(!left.is_empty()))
     }
 
     /// Stage 2 now: the removals in `removed_ids` ("Delete now", or trying a failed Trash move
@@ -391,18 +534,25 @@ impl App {
         let _lock = self.acquire_sync_lock()?;
         let store = self.write_store()?;
         let targets = match removed_ids {
-            Some(ids) => ids
-                .iter()
-                .map(|id| store.tombstone(id)?.ok_or_else(|| no_removed_course(id)))
-                .collect::<Result<Vec<_>>>()?,
+            Some(ids) => {
+                let targets = ids
+                    .iter()
+                    .map(|id| store.tombstone(id)?.ok_or_else(|| no_removed_course(id)))
+                    .collect::<Result<Vec<_>>>()?;
+                for id in &ids {
+                    store.make_purge_due(id, Utc::now())?;
+                }
+                targets
+            }
             None => due_or_waiting(&store)?,
         };
-        self.purge_locked(&store, targets, permanent_if_no_trash)
+        Ok(self.purge_locked(&store, targets, permanent_if_no_trash))
     }
 
     /// Forget a purged course: the next sync brings it back. A removal that isn't purged yet
     /// is undone with `restore_course` instead, and files still waiting for the Trash are
-    /// moved (or deleted) first (`Invalid`). `Busy` while a sync runs.
+    /// moved (or deleted) first (`Invalid`). Files the student put back from there are kept
+    /// (`free_folder`). `Busy` while a sync runs.
     pub fn forget_removed_course(&self, removed_id: &str) -> Result<()> {
         let _lock = self.acquire_sync_lock()?;
         let store = self.write_store()?;
@@ -422,6 +572,13 @@ impl App {
                  delete them permanently, before forgetting it.",
             ));
         }
+        if self.free_folder(&store, &tombstone)?.is_none() {
+            return Err(AppError::new(
+                AppErrorKind::Invalid,
+                "The files in this course's folder of downloads couldn't be set aside. Close any \
+                 that are open, then try again.",
+            ));
+        }
         Ok(store.delete_tombstone(removed_id)?)
     }
 
@@ -431,40 +588,53 @@ impl App {
         self.state.trash.set(trash);
     }
 
-    /// S8, at a sync's start (the sync holds `sync.lock`): restores a quit interrupted are
-    /// settled (before the sync reads the tombstones), then due purges run, and files a failed
-    /// Trash move left. Problems are logged; they never stop the sync.
-    pub(crate) fn purge_due_at_sync_start(&self) {
+    /// S8, at a sync's start (the sync holds `sync.lock`): what a quit interrupted is settled
+    /// (before the sync reads the tombstones), then due purges run, and what earlier ones
+    /// left: files a failed Trash move left, the pre-update backup. Problems are logged; they
+    /// never stop the sync. Returns a warning for the sync's result, if there is one to give.
+    #[must_use]
+    pub(crate) fn purge_due_at_sync_start(&self) -> Option<String> {
         let result = self
             .write_store()
             .and_then(|store| {
-                settle_restores(&store)?;
+                self.settle(&store)?;
                 Ok((due_or_waiting(&store)?, store))
             })
-            .and_then(|(targets, store)| self.purge_locked(&store, targets, false));
-        match result {
-            Ok(report) if !report.purged.is_empty() || !report.files_pending.is_empty() => {
-                tracing::info!(
-                    target: "pagelamp::removal",
-                    "purged {} course(s); {} with files still waiting",
-                    report.purged.len(),
-                    report.files_pending.len()
-                )
+            .map(|(targets, store)| self.purge_locked(&store, targets, false));
+        let report = match result {
+            Ok(report) => report,
+            Err(err) => {
+                tracing::warn!(target: "pagelamp::removal", "purge failed: {:?}", err.kind);
+                return None;
             }
-            Ok(_) => {}
-            Err(err) => tracing::warn!(target: "pagelamp::removal", "purge failed: {:?}", err.kind),
+        };
+        if !report.purged.is_empty() || !report.files_pending.is_empty() {
+            tracing::info!(
+                target: "pagelamp::removal",
+                "purged {} course(s); {} with files still waiting",
+                report.purged.len(),
+                report.files_pending.len()
+            );
         }
+        report.backup_failed.then(|| BACKUP_NOT_DELETED.to_string())
     }
 
-    /// At launch: settle a restore a quit interrupted (`settle_restores`), when there is one
-    /// and `sync.lock` is free (a running restore holds it). Only a read when there is none;
-    /// problems are logged.
-    pub(crate) fn settle_restores_at_open(&self) {
+    /// At launch: settle what a quit interrupted (`settle`), and try again to delete the
+    /// pre-update backup if that failed (without a source there is no sync that would), when there
+    /// is anything and `sync.lock` is free (whatever runs holds it). Only a read when there is
+    /// nothing; problems are logged.
+    pub(crate) fn settle_at_open(&self) {
         let interrupted = self.read_store().and_then(|store| {
-            Ok(store
-                .tombstones()?
-                .iter()
-                .any(|t| t.state == TombstoneState::Restoring))
+            let restoring = |t: &Tombstone| t.state == TombstoneState::Restoring;
+            if store.tombstones()?.iter().any(restoring) || store.backup_deletion()?.is_some() {
+                return Ok(true);
+            }
+            for source in store.list_sources()? {
+                if !store.set_aside_record(&source.id)?.is_empty() {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
         });
         if !matches!(interrupted, Ok(true)) {
             return;
@@ -472,121 +642,215 @@ impl App {
         let Ok(_lock) = self.acquire_sync_lock() else {
             return;
         };
-        if let Err(err) = self.write_store().and_then(|store| settle_restores(&store)) {
-            tracing::warn!(target: "pagelamp::removal", "settling a restore failed: {:?}", err.kind);
+        let store = match self.write_store() {
+            Ok(store) => store,
+            Err(err) => {
+                tracing::warn!(target: "pagelamp::removal", "settling a removal or restore failed: {:?}", err.kind);
+                return;
+            }
+        };
+        if let Err(err) = self.settle(&store) {
+            tracing::warn!(target: "pagelamp::removal", "settling a removal or restore failed: {:?}", err.kind);
+        }
+        if let Err(err) = self.delete_requested_backup(&store) {
+            tracing::warn!(target: "pagelamp::removal", "could not delete the pre-update backup: {:?}", err.kind);
         }
     }
 
-    /// Stage 2 for `targets` (`sync.lock` held): the database first, marked `files_pending`
-    /// in the same transaction when downloaded Canvas files are left; then the files to the
-    /// Trash (a failure, or a quit before the end, is retried; deleted permanently only with
-    /// `permanent_if_no_trash`, and a failed delete is kept as pending too); `files_pending`
-    /// is cleared only once every folder is handled. Files the student keeps are set aside
-    /// before anything goes (`set_aside`); where that fails (a file open on Windows), the course
-    /// stays `pending` with everything it has. Then the pre-update backup, if a purged
-    /// course asked for it: a failure is reported, never an error. A `restoring` course is
-    /// left alone (its restore runs, or is settled at the next sync).
+    /// Settle what a quit interrupted (`sync.lock` held, so nothing of it runs): every
+    /// `restoring` tombstone (`settle_restore`), and the folders of a source whose removal had
+    /// renamed them, which get their names back.
+    pub(crate) fn settle(&self, store: &Store) -> Result<()> {
+        for tombstone in store.tombstones()? {
+            if tombstone.state == TombstoneState::Restoring {
+                settle_restore(store, &tombstone.course_id)?;
+            }
+        }
+        let files_dir = paths::files_dir_in(self.data_dir());
+        for source in store.list_sources()? {
+            // (A folder that can't be renamed now is logged, and stays recorded for the next try.)
+            let _ = downloads::put_back(store, &files_dir, &source.id)?;
+        }
+        Ok(())
+    }
+
+    /// Stage 2 for `targets` (`sync.lock` held), each on its own: a course that can't be purged
+    /// is reported and the others go on (`purge_one`). Then the pre-update backup, if a purge
+    /// asked for it, this one or an earlier one. A `restoring` course is left alone (its restore
+    /// runs, or is settled at the next sync).
     fn purge_locked(
         &self,
         store: &Store,
         targets: Vec<Tombstone>,
         permanent_if_no_trash: bool,
-    ) -> Result<PurgeReport> {
-        let files_dir = paths::files_dir_in(self.data_dir());
-        let trash = self.state.trash.get();
-        let mut report = PurgeReport {
-            purged: Vec::new(),
-            files_pending: Vec::new(),
-            backup_deleted: false,
-            backup_failed: false,
-        };
-        let mut delete_backup = false;
+    ) -> PurgeReport {
+        let mut report = PurgeReport::default();
         for tombstone in targets {
             if tombstone.state == TombstoneState::Restoring {
                 continue;
             }
-            let canvas = self.source(&tombstone.source_id)?.kind == SourceKind::Canvas;
-            // Before the rows go: their local paths say which folders are the course's.
-            let mut dirs = if canvas {
-                download_dirs(store, &files_dir, &tombstone)?
-            } else {
-                Vec::new()
-            };
-            if tombstone.keep_files {
-                if tombstone.state == TombstoneState::Pending
-                    && let Err(err) = set_aside(&dirs)
-                {
-                    tracing::warn!(target: "pagelamp::removal", "setting the kept files aside failed: {err}");
-                    continue;
+            if let Err(err) = self.purge_one(store, &tombstone, permanent_if_no_trash, &mut report)
+            {
+                tracing::warn!(target: "pagelamp::removal", "a purge failed: {:?}", err.kind);
+                match tombstone.state {
+                    // Its data is deleted already; only its files wait.
+                    TombstoneState::Purged => report.files_pending.push(tombstone.course_id),
+                    _ => report.failed.push(tombstone.course_id),
                 }
-                dirs.clear();
-            }
-            if tombstone.state == TombstoneState::Pending {
-                store.purge_course(&tombstone.course_id, Utc::now(), !dirs.is_empty())?;
-                report.purged.push(tombstone.course_id.clone());
-                delete_backup |= tombstone.delete_backup;
-            } else if !dirs.is_empty() && !tombstone.files_pending {
-                store.set_tombstone_files_pending(&tombstone.course_id, true)?;
-            }
-            let mut waiting = false;
-            for dir in &dirs {
-                let Err(reason) = trash.trash(dir) else {
-                    continue;
-                };
-                if permanent_if_no_trash {
-                    if let Err(err) = crate::remove_download_dir(dir) {
-                        tracing::warn!(target: "pagelamp::removal", "deleting the downloaded files failed: {err}");
-                        waiting = true;
-                    }
-                } else {
-                    tracing::warn!(target: "pagelamp::removal", "moving to the Trash failed: {reason}");
-                    waiting = true;
-                }
-            }
-            // Also clears a mark whose folders are gone meanwhile (e.g. deleted by hand).
-            store.set_tombstone_files_pending(&tombstone.course_id, waiting)?;
-            if waiting {
-                report.files_pending.push(tombstone.course_id);
             }
         }
         store.checkpoint_after_purge();
-        if delete_backup {
-            match pagelamp_core::store::delete_database_backups(&self.db_path()) {
-                Ok(deleted) => report.backup_deleted = deleted > 0,
-                Err(err) => {
-                    tracing::warn!(target: "pagelamp::removal", "deleting the pre-update backup failed: {err}");
-                    report.backup_failed = true;
-                }
+        match self.delete_requested_backup(store) {
+            Ok(deleted) => report.backup_deleted = deleted,
+            Err(err) => {
+                tracing::warn!(target: "pagelamp::removal", "deleting the pre-update backup failed: {:?}", err.kind);
+                report.backup_failed = true;
             }
         }
-        Ok(report)
+        report
     }
 
-    fn removed_course(&self, store: &Store, tombstone: Tombstone) -> Result<RemovedCourse> {
-        let source_kind = store
-            .get_source(&tombstone.source_id)?
-            .map_or(SourceKind::Canvas, |s| s.kind);
-        let purge_in_days = tombstone.purge_after.map(|after| {
-            let seconds = (after - Utc::now()).num_seconds().max(0);
-            u32::try_from((seconds + 86_399) / 86_400).unwrap_or(u32::MAX)
-        });
-        Ok(RemovedCourse {
-            removed_id: tombstone.course_id.clone(),
-            source_id: tombstone.source_id,
-            source_kind,
-            external_id: tombstone.external_id,
-            course_id: tombstone.course_id,
-            code: tombstone.code,
-            name: tombstone.name,
-            reason: tombstone.reason,
-            state: tombstone.state,
-            removed_at: tombstone.removed_at,
-            purge_after: tombstone.purge_after,
-            purged_at: tombstone.purged_at,
-            purge_in_days,
-            keep_files: tombstone.keep_files,
-            files_pending: tombstone.files_pending,
-        })
+    /// One course's stage 2: the database first, marked `files_pending` in the same transaction
+    /// when downloaded Canvas files are left; then the files to the Trash (a failure, or a quit
+    /// before the end, is retried; deleted permanently only with `permanent`, and a failed delete
+    /// is kept as pending too); `files_pending` is cleared only once every folder is handled.
+    /// Files the student keeps are set aside before anything goes; where that fails (a file open
+    /// on Windows), the course stays `pending` with everything it has. An error means the same.
+    /// A purged course whose files wait for nothing has nothing left to purge: what is in its
+    /// folder now, the student put back there.
+    fn purge_one(
+        &self,
+        store: &Store,
+        tombstone: &Tombstone,
+        permanent: bool,
+        report: &mut PurgeReport,
+    ) -> Result<()> {
+        let id = &tombstone.course_id;
+        let purged = tombstone.state == TombstoneState::Purged;
+        if purged && !tombstone.files_pending && !tombstone.keep_files {
+            return Ok(());
+        }
+        let files_dir = paths::files_dir_in(self.data_dir());
+        // Before the rows go: their local paths say which folders are the course's.
+        let found = match self.source(&tombstone.source_id)?.kind {
+            SourceKind::Canvas => downloads::course_downloads(store, &files_dir, tombstone)?,
+            SourceKind::Folder | SourceKind::Ical => Default::default(),
+        };
+        let mut aside = found.links;
+        let folders = if tombstone.keep_files {
+            aside.extend(found.folders);
+            Vec::new()
+        } else {
+            found.folders
+        };
+        if tombstone.state == TombstoneState::Pending {
+            let shared = match tombstone.keep_files {
+                true => found.shared,
+                false => Vec::new(),
+            };
+            let copies = match downloads::keep(store, &files_dir, id, &aside, &shared)? {
+                Ok(copies) => copies,
+                Err(err) => {
+                    tracing::warn!(target: "pagelamp::removal", "setting the kept files aside failed: {err}");
+                    report.not_set_aside.push(id.clone());
+                    return Ok(());
+                }
+            };
+            store
+                .in_transaction(|store| store.purge_course(id, Utc::now(), !folders.is_empty()))
+                // Still pending, so it can be undone: its files go back where they were.
+                .inspect_err(|_| downloads::give_back(store, &files_dir, id, &copies))?;
+            report.purged.push(id.clone());
+            step();
+        }
+        let trash = self.state.trash.get();
+        let (mut waiting, mut deleted) = (false, false);
+        // Purged earlier: what took the place of its folder since then (a link, or files the
+        // student put back although they were kept).
+        if purged && let Err(err) = downloads::keep_for_good(&files_dir, &aside) {
+            tracing::warn!(target: "pagelamp::removal", "setting files aside failed: {err}");
+            waiting = true;
+        }
+        for folder in &folders {
+            if let Err(reason) = trash.trash(folder) {
+                if !permanent {
+                    tracing::warn!(target: "pagelamp::removal", "moving to the Trash failed: {reason}");
+                    waiting = true;
+                } else if let Err(err) = crate::remove_download_dir(folder) {
+                    tracing::warn!(target: "pagelamp::removal", "deleting the downloaded files failed: {err}");
+                    waiting = true;
+                } else {
+                    deleted = true;
+                }
+            }
+            step();
+        }
+        if deleted {
+            report.deleted_permanently.push(id.clone());
+        }
+        // Also clears a mark whose folders are gone meanwhile (e.g. deleted by hand). Where this
+        // fails, the mark stays and the next purge clears it.
+        if let Err(err) = store.set_tombstone_files_pending(id, waiting) {
+            tracing::warn!(target: "pagelamp::removal", "could not record the files' state: {err}");
+            waiting = true;
+        }
+        if waiting {
+            report.files_pending.push(id.clone());
+        }
+        Ok(())
+    }
+
+    /// Delete the pre-update backup if a purge asked for that and it isn't done yet. Whether it
+    /// was deleted now; an error is noted (`AppStatus::backup_deletion_failed`) and tried again
+    /// at the next start, purge or sync.
+    pub(crate) fn delete_requested_backup(&self, store: &Store) -> Result<bool> {
+        let Some(mut request) = store.backup_deletion()? else {
+            return Ok(false);
+        };
+        match pagelamp_core::store::delete_database_backups_made_by(
+            &self.db_path(),
+            request.requested_at.into(),
+        ) {
+            Ok(deleted) => {
+                // Where this fails, the next try finds nothing to delete and clears it.
+                if let Err(err) = store.set_backup_deletion(None) {
+                    tracing::warn!(target: "pagelamp::removal", "could not clear the backup's request: {err}");
+                }
+                Ok(deleted > 0)
+            }
+            Err(err) => {
+                request.failed = true;
+                store.set_backup_deletion(Some(&request))?;
+                Err(AppError::new(
+                    AppErrorKind::Internal,
+                    format!("Could not delete the pre-update backup: {err}"),
+                ))
+            }
+        }
+    }
+}
+
+fn removed_course(tombstone: Tombstone, source_kind: SourceKind) -> RemovedCourse {
+    let purge_in_days = tombstone.purge_after.map(|after| {
+        let seconds = (after - Utc::now()).num_seconds().max(0);
+        u32::try_from((seconds + 86_399) / 86_400).unwrap_or(u32::MAX)
+    });
+    RemovedCourse {
+        removed_id: tombstone.course_id.clone(),
+        source_id: tombstone.source_id,
+        source_kind,
+        external_id: tombstone.external_id,
+        course_id: tombstone.course_id,
+        code: tombstone.code,
+        name: tombstone.name,
+        reason: tombstone.reason,
+        state: tombstone.state,
+        removed_at: tombstone.removed_at,
+        purge_after: tombstone.purge_after,
+        purged_at: tombstone.purged_at,
+        purge_in_days,
+        keep_files: tombstone.keep_files,
+        files_pending: tombstone.files_pending,
     }
 }
 
@@ -602,105 +866,12 @@ fn due_or_waiting(store: &Store) -> Result<Vec<Tombstone>> {
     Ok(targets)
 }
 
-/// The folders under `files_dir` holding a removed Canvas course's downloads: its own
-/// `<CODE>-<id>` folder, the folders its materials' files are in, and the same course under
-/// older codes (`…-<id>`). Every other course, of any source, owns what it uses: such a folder
-/// is kept, and the older-code sweep is skipped when another course shares the Canvas id.
-/// Only real folders that are direct children of `files_dir` (never a symbolic link, never
-/// `..`) are returned.
-fn download_dirs(store: &Store, files_dir: &Path, tombstone: &Tombstone) -> Result<Vec<PathBuf>> {
-    let parents = |course_id: &str| -> Result<Vec<PathBuf>> {
-        Ok(store
-            .list_materials(course_id)?
-            .into_iter()
-            .filter_map(|m| crate::download_dir_of(files_dir, Path::new(m.local_path.as_deref()?)))
-            .collect())
-    };
-    let suffix = crate::fold_name(&pagelamp_canvas::course_dir_suffix(&tombstone.external_id));
-    let mut own = vec![pagelamp_canvas::course_files_dir(
-        files_dir,
-        tombstone.code.as_deref(),
-        &tombstone.external_id,
-    )];
-    own.extend(parents(&tombstone.course_id)?);
-    let mut kept = std::collections::HashSet::new();
-    let mut shared_suffix = false;
-    for other in store
-        .list_all_courses()?
-        .into_iter()
-        .filter(|c| c.id != tombstone.course_id)
-    {
-        kept.insert(crate::dir_key(&pagelamp_canvas::course_files_dir(
-            files_dir,
-            other.code.as_deref(),
-            &other.external_id,
-        )));
-        for dir in parents(&other.id)? {
-            kept.insert(crate::dir_key(&dir));
-        }
-        shared_suffix |=
-            crate::fold_name(&pagelamp_canvas::course_dir_suffix(&other.external_id)) == suffix;
-    }
-    if !shared_suffix && let Ok(entries) = std::fs::read_dir(files_dir) {
-        for entry in entries.flatten() {
-            if crate::fold_name(&entry.file_name().to_string_lossy()).ends_with(&suffix) {
-                own.push(entry.path());
-            }
-        }
-    }
-    own.sort();
-    own.dedup();
-    own.retain(|dir| {
-        !kept.contains(&crate::dir_key(dir))
-            && crate::is_download_dir(files_dir, dir)
-            && std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir())
-    });
-    Ok(own)
-}
-
-/// Give each folder of downloads the student keeps a name of its own, `<name> (kept)`: all of
-/// them or none. A sync owns the course's folder: if the course comes back (a restore, or a sync
-/// once it is forgotten or its source is added again), it deletes the files there that no
-/// material refers to, for good.
-fn set_aside(dirs: &[PathBuf]) -> std::io::Result<()> {
-    let mut done: Vec<(&PathBuf, PathBuf)> = Vec::new();
-    for dir in dirs {
-        let name = dir.file_name().unwrap_or_default().to_string_lossy();
-        let aside = (1u32..)
-            .map(|n| match n {
-                1 => dir.with_file_name(format!("{name} (kept)")),
-                n => dir.with_file_name(format!("{name} (kept {n})")),
-            })
-            .find(|path| std::fs::symlink_metadata(path).is_err())
-            .expect("a free name");
-        if let Err(err) = std::fs::rename(dir, &aside) {
-            for (dir, aside) in done {
-                let _ = std::fs::rename(aside, dir);
-            }
-            return Err(err);
-        }
-        done.push((dir, aside));
-    }
-    Ok(())
-}
-
-/// Settle every `restoring` tombstone (`sync.lock` held, no restore running): see
-/// `settle_restore`.
-fn settle_restores(store: &Store) -> Result<()> {
-    for tombstone in store.tombstones()? {
-        if tombstone.state == TombstoneState::Restoring {
-            settle_restore(store, &tombstone.course_id)?;
-        }
-    }
-    Ok(())
-}
-
 /// The end of a restore, also one a quit interrupted: the course is back (its row exists, so
 /// the sync brought it) and gets the student's settings, or it goes back to `purged`. Whether
 /// it is back.
 fn settle_restore(store: &Store, removed_id: &str) -> Result<bool> {
     if store.get_course(removed_id)?.is_some() {
-        store.apply_restored_settings(removed_id, Utc::now())?;
+        store.in_transaction(|store| store.apply_restored_settings(removed_id, Utc::now()))?;
         Ok(true)
     } else {
         store.set_tombstone_state(removed_id, TombstoneState::Purged)?;
@@ -734,24 +905,4 @@ fn no_removed_course(id: &str) -> AppError {
         AppErrorKind::NotFound,
         format!("There is no removed course {id}."),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// One of two folders can't be renamed (gone here; open on Windows): the other keeps its
-    /// name, so an undo finds the files where the materials say they are.
-    #[test]
-    fn kept_folders_are_set_aside_all_or_none() {
-        let temp = tempfile::tempdir().unwrap();
-        let dir = |name: &str| temp.path().join(name);
-        std::fs::create_dir(dir("DEMO1-1")).unwrap();
-        assert!(set_aside(&[dir("DEMO1-1"), dir("OLD1-1")]).is_err());
-        assert!(dir("DEMO1-1").exists() && !dir("DEMO1-1 (kept)").exists());
-
-        std::fs::create_dir(dir("OLD1-1")).unwrap();
-        set_aside(&[dir("DEMO1-1"), dir("OLD1-1")]).unwrap();
-        assert!(dir("DEMO1-1 (kept)").exists() && dir("OLD1-1 (kept)").exists());
-    }
 }
