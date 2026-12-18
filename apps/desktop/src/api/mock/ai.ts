@@ -98,6 +98,8 @@ export interface MockAiContext {
   stopCourseReadings: (courseId: string, cloudOnly: boolean) => void;
   /** Whether Codex is running for a reading now. */
   codexReads: () => boolean;
+  /** Whether a course has an outline or a schedule a syllabus reading can read. */
+  hasReadableOutline: (courseId: string) => boolean;
 }
 
 /** D18: US$5 soft cap, warn at 80%. */
@@ -161,6 +163,12 @@ const REASONING: Record<Effort, number> = { lowest: 0, low: 2_000, medium: 8_000
 export function createMockAi(ctx: MockAiContext): AiApi & {
   /** `estimateGeneration` for a given choice: a run goes by the model it started with. */
   estimateFor: (req: EstimateRequest, choice: ModelChoice | null) => Promise<CostEstimate>;
+  /**
+   * What stops every syllabus reading of a course whose own state allows one (the facade's
+   * reading_block): no model, question (b), then the note, an unpriced model or the weekly cap.
+   * Not the budget, which goes by a run's size.
+   */
+  readingBlock: (courseId: string) => BlockReason | null;
 } {
   const { scenario, now } = ctx;
   const created = (daysAgo: number) =>
@@ -505,6 +513,42 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
     return null;
   }
 
+  /** Where a run would go, as the run decides it (a server here may run a model elsewhere). */
+  function placed(choice: ModelChoice): boolean {
+    return choice.backend.kind === "provider" && runsHere(providerOf(choice.backend), choice.model);
+  }
+
+  /** What stops any run of this model: its note, the weekly cap, or a price never acknowledged. */
+  function choiceBlock(choice: ModelChoice, onDevice: boolean): BlockReason | null {
+    // A Codex routing stored while the plan was offered blocks instead of running.
+    if (choice.backend.kind === "codex" && !codex.offered) return "backend_disabled_in_this_build";
+    const status = statusOf(choice.backend);
+    // The note of where it runs: a model a server here may run in the cloud has its own.
+    const note = status.kind === "codex" ? null : noteOf(choice.backend, onDevice);
+    // This model's note only (the status asks for every routed model's), by its version alone,
+    // like the facade: a sign-in or a key missing is the run's to say, not the note's.
+    const read = note
+      ? acknowledged.get(note.key) === note.facts.version
+      : acknowledged.get("codex") === status.disclosure.version;
+    if (!read) return "disclosure_not_acknowledged";
+    // Mode A has no money budget; PageLamp's runs per week are capped instead.
+    if (status.kind === "codex") return codex.capReached() ? "weekly_run_cap_reached" : null;
+    // An unpriced cloud model, also one a server here runs in the cloud.
+    if (
+      !onDevice &&
+      !isPriced(choice) &&
+      !unpricedAcks.has(`${backendKey(choice.backend)}/${choice.model}`)
+    ) {
+      return "price_unknown_not_acknowledged";
+    }
+    return null;
+  }
+
+  /** A cloud model PageLamp knows the price of (the models of an API key). */
+  function isPriced(choice: ModelChoice): boolean {
+    return choice.model in MOCK_PRICES && statusOf(choice.backend).kind === "api_key";
+  }
+
   // ----- the API -------------------------------------------------------------------------------
   const api: ReturnType<typeof createMockAi> = {
     setCourseMaterialSharing: async (courseId, answer) => {
@@ -717,9 +761,18 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
 
     estimateGeneration: (req) => api.estimateFor(req, features.get(req.feature) ?? null),
 
+    readingBlock: (courseId) => {
+      const choice = features.get("course_calendar") ?? null;
+      if (!choice) return "no_model_chosen";
+      const onDevice = placed(choice);
+      return courseGate(courseId, onDevice) ?? choiceBlock(choice, onDevice);
+    },
+
     estimateFor: async (req, choice): Promise<CostEstimate> => {
       await ctx.delay();
-      const { input, output } = workload(req);
+      if (req.feature === "course_calendar" && req.courses.length === 0) {
+        throw new ApiError("invalid", "Choose at least one course.");
+      }
       // Like the facade (pinned in its tests/ai_api.rs): no model and the gate's blocks
       // (question (b) included) carry no amount and 0 tokens; the other blocks leave the
       // estimate complete, since only an acknowledgement or a cap stops the run.
@@ -733,26 +786,29 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
         would_block: reason,
       });
       if (!choice) return gateBlocked("no_model_chosen");
-      // A Codex routing stored while the plan was offered blocks instead of running.
       if (choice.backend.kind === "codex" && !codex.offered) {
         return gateBlocked("backend_disabled_in_this_build");
       }
       const info = modelsFor(choice.backend).find((m) => m.id === choice.model) ?? null;
-      // Where the run would go, as the run decides it (a server here may run a model elsewhere).
-      const onDevice =
-        choice.backend.kind === "provider" && runsHere(providerOf(choice.backend), choice.model);
-      const courses =
-        req.feature === "weekly_explanation"
-          ? [req.course]
-          : req.feature === "course_calendar"
-            ? req.courses
-            : [];
-      for (const course of courses) {
-        const gate = courseGate(course, onDevice);
+      const onDevice = placed(choice);
+      let counted = req;
+      if (req.feature === "weekly_explanation") {
+        const gate = courseGate(req.course, onDevice);
         if (gate) return gateBlocked(gate);
+      } else if (req.feature === "course_calendar") {
+        // Like the facade's: the courses a reading can read are counted; blocked only when there
+        // is none, for the first one's reason, and before what stops every run.
+        const gates = req.courses.map(
+          (course) =>
+            courseGate(course, onDevice) ??
+            (ctx.hasReadableOutline(course) ? null : "no_readable_materials"),
+        );
+        const courses = req.courses.filter((_, i) => gates[i] === null);
+        if (courses.length === 0) return gateBlocked(gates[0] ?? "no_readable_materials");
+        counted = { ...req, courses };
       }
 
-      const status = statusOf(choice.backend);
+      const { input, output } = workload(counted);
       const reasoning = Math.max(REASONING[choice.effort], info?.reasoning_always_on ? 8_000 : 0);
       const record =
         choice.backend.kind === "provider" ? findProvider(choice.backend.provider_id) : null;
@@ -760,32 +816,14 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
       const price = MOCK_PRICES[choice.model];
       let upper: number | null = null;
       if (onDevice) upper = 0;
-      else if (price && status.kind === "api_key") {
+      else if (price && isPriced(choice)) {
         upper = Math.ceil(
           ((input * price[0] + (output + reasoning) * price[1]) / 1_000_000) * (repair ? 2 : 1),
         );
       }
       const priceKnown = upper !== null;
 
-      let block: BlockReason | null = null;
-      // The note of where it runs: a model a server here may run in the cloud has its own.
-      const note = status.kind === "codex" ? null : noteOf(choice.backend, onDevice);
-      // This model's note only (the status asks for every routed model's), by its version alone,
-      // like the facade: a sign-in or a key missing is the run's to say, not the note's.
-      const read = note
-        ? acknowledged.get(note.key) === note.facts.version
-        : acknowledged.get("codex") === statusOf(choice.backend).disclosure.version;
-      if (!read) block = "disclosure_not_acknowledged";
-      // Mode A has no money budget; PageLamp's runs per week are capped instead.
-      if (!block && status.kind === "codex" && codex.capReached()) {
-        block = "weekly_run_cap_reached";
-      }
-      // An unpriced cloud model, also one a server here runs in the cloud.
-      if (!block && status.kind !== "codex" && !onDevice && !priceKnown) {
-        if (!unpricedAcks.has(`${backendKey(choice.backend)}/${choice.model}`)) {
-          block = "price_unknown_not_acknowledged";
-        }
-      }
+      let block = choiceBlock(choice, onDevice);
       if (!block && upper !== null && upper > 0 && budget !== null) {
         if (spentThisMonth() + upper > budget) block = "budget_reached";
       }

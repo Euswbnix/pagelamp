@@ -150,7 +150,7 @@ function ReadingProgress({
  */
 function ReadingOutcome({ state }: { state: ReadingState }) {
   const { t } = useTranslation("proposals");
-  const errorText = useAiErrorText();
+  const errorText = useAiErrorText("course_calendar");
   let text = "";
   if (state.phase === "running") text = t("reading.readingNow");
   else if (state.phase === "done") text = t("reading.done");

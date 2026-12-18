@@ -431,6 +431,50 @@ describe("Read the syllabus with AI", () => {
     expect(within(second.section).queryByRole("button", { name: /Read the syllabus/ })).toBeNull();
   });
 
+  const NO_OUTLINE =
+    "There's no readable outline or schedule yet. Download the outline file, or tick a material below.";
+
+  it("says there's no outline to read, not that a week has no materials", async () => {
+    const api = mockApi();
+    // A model whose note isn't read yet, and the outline not downloaded yet.
+    await api.addModelProvider("ollama", "http://127.0.0.1:11434", null);
+    await api.setFeatureModel("course_calendar", {
+      backend: { kind: "provider", provider_id: "ollama" },
+      model: "qwen3.5:9b",
+      effort: "lowest",
+    });
+    const { candidates } = await api.courseCalendar(UNLABELLED);
+    expect(candidates.some((c) => c.downloadable)).toBe(true);
+    const readable = candidates.filter((c) => c.included).map((c) => c.material_id);
+    await api.setCalendarSources(UNLABELLED, [], readable);
+    // The course's view says the first reason in the run's order, the estimate the materials'.
+    expect((await api.courseCalendar(UNLABELLED)).blocked).toBe("disclosure_not_acknowledged");
+    const estimate = await api.estimateGeneration({
+      feature: "course_calendar",
+      courses: [UNLABELLED],
+    });
+    expect(estimate.would_block).toBe("no_readable_materials");
+
+    const { section } = await openReading(UNLABELLED, api);
+    expect(await within(section).findByText(NO_OUTLINE)).toBeInTheDocument();
+    expect(
+      within(section).getByRole("button", { name: "Read the syllabus with AI" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    expect(within(section).queryByText(/This week/)).toBeNull();
+  });
+
+  it("says so too when the outline went between the estimate and the run", async () => {
+    const api = mockApi();
+    api.readCourseCalendar = vi.fn(async () => {
+      throw new ApiError("blocked", "No readable outline.", { blocked: "no_readable_materials" });
+    });
+    const { user, section } = await openReading(FITTED, api);
+    await user.click(within(section).getByRole("button", { name: "Read the syllabus with AI" }));
+    const alert = await within(section).findByRole("alert");
+    expect(alert).toHaveTextContent(NO_OUTLINE);
+    expect(alert).not.toHaveTextContent(/This week/);
+  });
+
   it("finds dates without AI, or says there's nothing new", async () => {
     const { user } = await openReading(FITTED);
     await user.click(screen.getByRole("button", { name: "Find dates without AI" }));

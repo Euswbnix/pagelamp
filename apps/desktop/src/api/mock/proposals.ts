@@ -80,6 +80,8 @@ export function createProposalsMock(deps: {
   findCourse: (courseId: string) => MockCourse;
   /** One step of a run (the mock's sync step; 0 in tests). */
   step: () => Promise<void>;
+  /** What stops every reading of a course whose own state allows one (the AI mock's). */
+  readingBlock: (courseId: string) => BlockReason | null;
   /** The model chosen for syllabus reading now; an ApiError `blocked` without one. */
   readingModel: () => Promise<MockAiRun>;
   /**
@@ -158,13 +160,21 @@ export function createProposalsMock(deps: {
     return list;
   }
 
-  function blockedOf(c: MockCourse, candidates: CalendarCandidate[]): BlockReason | null {
+  /** The course's own state (the facade's course_block). */
+  function courseBlock(c: MockCourse): BlockReason | null {
     if (c.course.hidden) return "course_hidden";
     const materials = aiMaterialsState(c.course);
     if (materials === "withheld_by_policy") return "course_policy_prohibited";
     if (materials === "turned_off") return "course_ai_turned_off";
-    if (!candidates.some((x) => x.included)) return "no_readable_materials";
     return null;
+  }
+
+  function unreadable(candidates: CalendarCandidate[]): BlockReason | null {
+    return candidates.some((x) => x.included) ? null : "no_readable_materials";
+  }
+
+  function blockedOf(c: MockCourse, candidates: CalendarCandidate[]): BlockReason | null {
+    return courseBlock(c) ?? unreadable(candidates);
   }
 
   function statusOf(state: CourseState): CalendarStatus {
@@ -186,7 +196,9 @@ export function createProposalsMock(deps: {
       proposals: state.proposals,
       status: statusOf(state),
       candidates,
-      blocked: blockedOf(c, candidates),
+      // In the facade's order (reading_block): nothing to read is said last, unlike in the
+      // estimate, which says it before what stops every run.
+      blocked: courseBlock(c) ?? deps.readingBlock(c.course.id) ?? unreadable(candidates),
     };
   }
 
@@ -787,6 +799,8 @@ export function createProposalsMock(deps: {
     forgetAi,
     cancelAll,
     stopCourse,
+    hasReadableOutline: (courseId: string) =>
+      unreadable(candidatesOf(findCourse(courseId))) === null,
     codexReads,
   };
 }

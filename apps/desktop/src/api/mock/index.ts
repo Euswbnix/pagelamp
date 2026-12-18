@@ -483,6 +483,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     findCourse,
     step: () => sleep(syncStep),
     // The AI mock's routing (created below; called later).
+    readingBlock: (courseId) => readingBlock(courseId),
     readingModel: async () => {
       const status = await ai.aiStatus();
       const choice = status.features.find((f) => f.feature === "course_calendar")?.choice;
@@ -775,7 +776,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     return results;
   }
 
-  const { estimateFor, ...ai } = createMockAi({
+  const { estimateFor, readingBlock, ...ai } = createMockAi({
     scenario,
     now,
     activity,
@@ -789,6 +790,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     cancelReadings: () => courseProposals.cancelAll(),
     stopCourseReadings: (courseId, cloudOnly) => courseProposals.stopCourse(courseId, cloudOnly),
     codexReads: () => courseProposals.codexReads(),
+    hasReadableOutline: (courseId) => courseProposals.hasReadableOutline(courseId),
   });
 
   /** A material with a local file on this computer (and, to open it, a document type). */

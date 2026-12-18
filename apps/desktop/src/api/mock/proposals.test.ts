@@ -118,6 +118,68 @@ describe("mock calendar proposals", () => {
     });
   });
 
+  it("says why it can't read in the facade's two orders: the view's and the estimate's", async () => {
+    const api = createMockApi(fast);
+    const view = async () => (await api.courseCalendar(UNLABELLED)).blocked ?? null;
+    const estimate = async (courses = [UNLABELLED]) =>
+      (await api.estimateGeneration({ feature: "course_calendar", courses })).would_block ?? null;
+    const { candidates } = await api.courseCalendar(UNLABELLED);
+    const readable = candidates.filter((c) => c.included).map((c) => c.material_id);
+    await api.setCalendarSources(UNLABELLED, [], readable);
+    expect([await view(), await estimate()]).toEqual([
+      "no_readable_materials",
+      "no_readable_materials",
+    ]);
+
+    // A note not read: the view says it before the materials, the estimate after.
+    const ollama = { kind: "provider", provider_id: "ollama" } as const;
+    await api.addModelProvider("ollama", "http://127.0.0.1:11434", null);
+    await api.setFeatureModel("course_calendar", {
+      backend: ollama,
+      model: "gpt-oss:120b-cloud",
+      effort: "lowest",
+    });
+    expect([await view(), await estimate()]).toEqual([
+      "disclosure_not_acknowledged",
+      "no_readable_materials",
+    ]);
+    const [note] = await api.modelDisclosure(ollama, false);
+    await api.acknowledgeModelDisclosure(ollama, false, note.version);
+    expect(await view()).toBe("price_unknown_not_acknowledged");
+    await api.acknowledgeUnpricedModel(ollama, "gpt-oss:120b-cloud");
+    expect(await view()).toBe("no_readable_materials");
+    // Question (b), and a course's own state, come before all of them in both.
+    await api.setCourseMaterialSharing(UNLABELLED, "not_allowed");
+    expect([await view(), await estimate()]).toEqual([
+      "material_sharing_not_allowed",
+      "material_sharing_not_allowed",
+    ]);
+    await api.setCoursePolicy(UNLABELLED, "prohibited", null);
+    expect([await view(), await estimate()]).toEqual([
+      "course_policy_prohibited",
+      "course_policy_prohibited",
+    ]);
+    await api.setCoursePolicy(UNLABELLED, "unknown", null);
+    await api.setFeatureModel("course_calendar", null);
+    expect([await view(), await estimate()]).toEqual(["no_model_chosen", "no_model_chosen"]);
+  });
+
+  it("estimates the courses a batch can read; blocked only when there is none", async () => {
+    const api = createMockApi(fast);
+    const estimate = (courses: string[]) =>
+      api.estimateGeneration({ feature: "course_calendar", courses });
+    const one = await estimate([FITTED]);
+    expect(one.would_block ?? null).toBeNull();
+    await api.setCourseMaterialSharing(UNLABELLED, "not_allowed");
+    expect(await estimate([UNLABELLED, FITTED])).toEqual(one);
+    await api.setCoursePolicy(FITTED, "prohibited", null);
+    expect(await estimate([UNLABELLED, FITTED])).toMatchObject({
+      would_block: "material_sharing_not_allowed",
+      input_tokens: 0,
+    });
+    await expect(estimate([])).rejects.toMatchObject({ kind: "invalid" });
+  });
+
   it("scans a course once", async () => {
     const api = createMockApi({ ...fast, scenario: "uoft-fall" });
     // No outline in plain uoft-fall: nothing to scan.

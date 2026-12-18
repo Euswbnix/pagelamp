@@ -85,28 +85,57 @@ describe("≈ $x before Generate", () => {
     }
   });
 
-  it("is free on this computer", async () => {
-    renderWithProviders(<GenerateButton request={reading(DEMO205)} onGenerate={() => {}} />, {
-      scenario: "ai-local",
+  it("is free on this computer, also for a course not to be shared with the cloud", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-local" });
+    await api.setCourseMaterialSharing(DEMO101, "not_allowed");
+    renderWithProviders(<GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />, {
+      api,
     });
     expect(await screen.findByText("Free, on this computer")).toBeInTheDocument();
   });
 
   it("explains why it can't run, and where to fix it", async () => {
     renderWithProviders(<GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />);
-    expect(await screen.findByText(/Choose a model for this/)).toBeInTheDocument();
+    expect(await screen.findByText(/^Set up AI to read syllabi/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "AI models" })).toHaveAttribute("href", "/settings");
     expect(generate()).toHaveAttribute("aria-disabled", "true");
   });
 
   it("never sends a course whose materials may not be shared to a cloud model", async () => {
-    renderWithProviders(<GenerateButton request={reading(DEMO205)} onGenerate={() => {}} />, {
-      scenario: "ai-key",
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-key" });
+    await api.setCourseMaterialSharing(DEMO101, "not_allowed");
+    renderWithProviders(<GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />, {
+      api,
     });
     expect(
-      await screen.findByText(/may not be shared with AI services, so nothing was sent/),
+      await screen.findByText(/^You said this course doesn't allow sharing its materials/),
     ).toBeInTheDocument();
     expect(generate()).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("speaks of a week only for a feature that has one", async () => {
+    // The week's materials for an explanation, the outline for a syllabus reading.
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-key" });
+    const estimate = api.estimateGeneration;
+    vi.spyOn(api, "estimateGeneration").mockImplementation(async (req) => ({
+      ...(await estimate(req)),
+      would_block: "no_readable_materials",
+    }));
+    const WEEK = "This week has no materials PageLamp can read.";
+    const OUTLINE = /^There's no readable outline or schedule yet\. /;
+    const explain: EstimateRequest = { feature: "weekly_explanation", course: DEMO101 };
+    const first = renderWithProviders(<GenerateButton request={explain} onGenerate={() => {}} />, {
+      api,
+    });
+    expect(await screen.findByText(WEEK)).toBeInTheDocument();
+    expect(screen.queryByText(OUTLINE)).toBeNull();
+    first.unmount();
+
+    renderWithProviders(<GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />, {
+      api,
+    });
+    expect(await screen.findByText(OUTLINE)).toBeInTheDocument();
+    expect(screen.queryByText(WEEK)).toBeNull();
   });
 });
 
@@ -273,7 +302,7 @@ describe("a model that a server on this computer may run in the cloud", () => {
     const note = vi.spyOn(api, "modelDisclosure");
     const read = vi.spyOn(api, "acknowledgeModelDisclosure");
     const { user } = renderWithProviders(
-      <GenerateButton request={reading(DEMO205)} onGenerate={() => {}} />,
+      <GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />,
       { api },
     );
     await user.click(await screen.findByRole("button", { name: "Read it now" }));
@@ -394,7 +423,7 @@ describe("a model that a server on this computer may run in the cloud", () => {
       cloud_disclosure_acknowledged: (b.cloud_disclosure?.version ?? 1) - 1,
     }));
     const { user } = renderWithProviders(
-      <GenerateButton request={reading(DEMO205)} onGenerate={() => {}} />,
+      <GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />,
       { api },
     );
     await user.click(await screen.findByRole("button", { name: "Read it now" }));
