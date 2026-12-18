@@ -1220,6 +1220,16 @@ fn calendar_events_go_to_the_visible_course_when_a_hidden_one_has_the_same_code(
         course_for_hint("DEMO101 F LEC0101", &courses).map(|c| c.id.as_str()),
         Some(course_id("101").as_str())
     );
+    // Not hidden, but no longer listed (or its folder is missing): this year's still wins.
+    store.set_course_hidden(&course_id("999"), false).unwrap();
+    store
+        .mark_enrollment_active(SOURCE, &[course_id("101")])
+        .unwrap();
+    let courses = store.list_courses(true).unwrap();
+    assert_eq!(
+        course_for_hint("DEMO101 F LEC0101", &courses).map(|c| c.id.as_str()),
+        Some(course_id("101").as_str())
+    );
 
     let mut quiz = event("ev-quiz", FEED, None, "Quiz 1");
     quiz.due_at = Some(ts("2026-10-01T10:00:00Z"));

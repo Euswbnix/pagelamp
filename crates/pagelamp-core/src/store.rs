@@ -43,10 +43,12 @@ use crate::model::*;
 use crate::{Error, Result};
 
 mod ai;
+mod folder_courses;
 mod migrate_v4;
 mod tombstones;
 
 pub use ai::USAGE_KEEP_DAYS;
+pub use folder_courses::MISSING_FILES_KEY;
 pub use migrate_v4::COURSE_DATES_CONFIRMED;
 
 pub const SCHEMA_VERSION: i64 = 4;
@@ -994,9 +996,10 @@ impl Store {
         Err(course_not_found(query, &courses))
     }
 
-    /// Record which courses of `source_id` the LMS still lists as active: those in `active`
-    /// get `enrollment_active = 1`, the others 0. Nothing is deleted — a course that ended is
-    /// exactly what a student needs during exams (v0.2 can offer "Remove old courses").
+    /// Record which courses of `source_id` the LMS still lists as active (for a folder source:
+    /// whose folder is there): those in `active` get `enrollment_active = 1`, the others 0.
+    /// Nothing is deleted — a course that ended is exactly what a student needs during exams
+    /// (v0.2 can offer "Remove old courses").
     pub fn mark_enrollment_active(&self, source_id: &str, active: &[String]) -> Result<()> {
         let active = serde_json::to_string(active)?;
         self.conn.execute(
@@ -1008,6 +1011,7 @@ impl Store {
         Ok(())
     }
     /// Delete courses of `source_id` whose id is not in `keep` (course dropped/ended), with
+    /// everything the student set for them (check `has_student_settings` first) and
     /// their entries in the dates records (`term::forget_dates_records`). Returns the number of
     /// deleted courses (their modules/materials/chunks cascade).
     pub fn prune_courses(&self, source_id: &str, keep: &[String]) -> Result<usize> {

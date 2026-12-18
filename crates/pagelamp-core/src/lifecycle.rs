@@ -128,6 +128,14 @@ impl CourseLifecycle {
             kept_current_until: None,
         }
     }
+
+    /// The course is a folder that isn't there right now: kept like a course the LMS no longer
+    /// lists (Ended), but nothing says that the course itself is over.
+    pub fn folder_not_found(&self) -> bool {
+        self.evidence_items
+            .iter()
+            .any(|item| item.code == EvidenceCode::FolderNotFound.as_str())
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -220,12 +228,20 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
         _ => EvidenceItem::new(EvidenceCode::NoActivity),
     };
 
+    let folder_not_found =
+        !input.course.enrollment_active && input.course.source_id.starts_with("folder:");
+
     // Rule 1: "I'm still taking this".
     if let Some(until) = data.keep_current_until.filter(|until| *until >= today) {
         lifecycle.set(LifecycleState::Current, Confidence::High);
         lifecycle
             .evidence_items
             .push(EvidenceItem::new(EvidenceCode::KeptCurrent).date("until", until));
+        if folder_not_found {
+            lifecycle
+                .evidence_items
+                .push(EvidenceItem::new(EvidenceCode::FolderNotFound));
+        }
         return finish(lifecycle, data, today);
     }
 
@@ -262,7 +278,11 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
     }
     if !input.course.enrollment_active {
         strong.push(EndSignal {
-            item: EvidenceItem::new(EvidenceCode::NoLongerListed),
+            item: EvidenceItem::new(if folder_not_found {
+                EvidenceCode::FolderNotFound
+            } else {
+                EvidenceCode::NoLongerListed
+            }),
             since: None,
         });
     }

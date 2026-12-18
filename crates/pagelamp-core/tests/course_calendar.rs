@@ -686,6 +686,45 @@ fn past_courses_end_with_evidence() {
     assert!(case.lifecycle("2026-09-28").suggest_removal);
 }
 
+/// A course whose folder isn't there is kept the way Canvas courses are that left the enrolment
+/// list, and says which of the two it is (§5.1).
+#[test]
+fn a_folder_course_that_is_not_found_says_so() {
+    let mut case = Case::new(
+        course("folder:demo", "DEMO101", "DEMO101 Intro"),
+        CourseTermData {
+            synced_term_start: Some(date("2026-09-07")),
+            ..CourseTermData::default()
+        },
+    );
+    let there = case.lifecycle("2026-10-05");
+    assert_eq!(there.state, LifecycleState::Current);
+    assert!(!there.folder_not_found());
+
+    case.course.enrollment_active = false;
+    let gone = case.lifecycle("2026-10-05");
+    assert_eq!(
+        (gone.state, gone.confidence, gone.group),
+        (LifecycleState::Ended, Confidence::High, CourseGroup::Past)
+    );
+    assert_eq!(lifecycle_codes(&gone), ["folder_not_found"]);
+    assert!(gone.folder_not_found() && gone.suggest_removal);
+    // "I'm still taking this" keeps it current; that its folder is missing is still said.
+    case.data.keep_current_until = Some(date("2026-12-18"));
+    let kept = case.lifecycle("2026-10-05");
+    assert_eq!(kept.state, LifecycleState::Current);
+    assert_eq!(lifecycle_codes(&kept), ["kept_current", "folder_not_found"]);
+
+    let mut canvas = Case::new(
+        course(UOFT, "DEMO101", "Intro"),
+        canvas_term("Fall 2026", "2026-09-08", "2026-12-18"),
+    );
+    canvas.course.enrollment_active = false;
+    let ended = canvas.lifecycle("2026-10-05");
+    assert_eq!(lifecycle_codes(&ended), ["no_longer_listed"]);
+    assert!(!ended.folder_not_found());
+}
+
 /// CAL-12: the session window alone never ends a course.
 #[test]
 fn session_hint_alone_cannot_end_a_course() {

@@ -521,6 +521,7 @@ pub enum EvidenceCode {
     LmsConcluded,
     LmsCompleted,
     NoLongerListed,
+    FolderNotFound,
     ExamsOver,
     CourseEndPassed,
     DatesEnded,
