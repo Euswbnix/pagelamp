@@ -54,13 +54,13 @@ static KEYWORDS: LazyLock<Vec<(ClaimKind, Regex)>> = LazyLock::new(|| {
         (
             ClaimKind::FirstClass,
             regex(
-                r"(?i)(?-u:\b)(?:classes\s+(?:begin|start)|first\s+(?:class|lecture|day\s+of\s+classes|meet(?:s|ing)?|session|seminar)|meet\s+for\s+the\s+first\s+time|lectures?\s+(?:begin|start))(?-u:\b)|开课|第一次课|首次课",
+                r"(?i)(?-u:\b)(?:class(?:es)?\s+(?:begin|start)s?|first\s+(?:class|lecture|day\s+of\s+class(?:es)?|meet(?:s|ing)?|session|seminar)|meet\s+for\s+the\s+first\s+time|lectures?\s+(?:begin|start))(?-u:\b)|开课|第一次课|首次课",
             ),
         ),
         (
             ClaimKind::LastClass,
             regex(
-                r"(?i)(?-u:\b)(?:last\s+day\s+of\s+classes|(?:last|final)\s+(?:(?:fall|autumn|winter|spring|summer)\s+)?(?:class|lecture|meeting|session|seminar)|classes\s+end|lectures\s+end)(?-u:\b)|最后一次课|最后一节课",
+                r"(?i)(?-u:\b)(?:last\s+day\s+of\s+class(?:es)?|(?:last|final)\s+(?:(?:fall|autumn|winter|spring|summer)\s+)?(?:class|lecture|meeting|session|seminar)|classes\s+end|lectures\s+end)(?-u:\b)|最后一次课|最后一节课",
             ),
         ),
         (
@@ -76,7 +76,7 @@ static KEYWORDS: LazyLock<Vec<(ClaimKind, Regex)>> = LazyLock::new(|| {
         (
             ClaimKind::Break,
             regex(
-                r"(?i)(?-u:\b)(?:reading\s+(?:week|break)|study\s+break|fall\s+break|winter\s+break|spring\s+break|mid-?term\s+break|no\s+(?:class|classes|lectures?|tutorials?)|holiday|thanksgiving|family\s+day)(?-u:\b)|阅读周|閱讀週|放假|停课",
+                r"(?i)(?-u:\b)(?:reading\s+(?:weeks?|break)|study\s+break|fall\s+break|winter\s+break|spring\s+break|mid-?(?:term|semester)\s+(?:break|recess)|no\s+(?:class|classes|lectures?|teaching)|holiday|thanksgiving|family\s+day)(?-u:\b)|阅读周|閱讀週|放假|停课",
             ),
         ),
     ]
@@ -126,6 +126,11 @@ static HEADER_LINE: LazyLock<Regex> = LazyLock::new(|| {
 /// The first cell of a one-cell-per-line table's header.
 static HEADER_CELL: LazyLock<Regex> =
     LazyLock::new(|| regex(r"(?i)^\s*(?:week|wk|semaine|sem\.?|周次|周|週)\s*$"));
+
+/// The terms a text states ("Fall 2026").
+pub(super) fn stated_terms(text: &str) -> impl Iterator<Item = &str> {
+    STATED_TERM.find_iter(text).map(|found| found.as_str())
+}
 
 /// Scan `sources` (keyed by the handle the claims will name, e.g. the material id).
 pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
@@ -188,16 +193,14 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
                 } else {
                     header = None;
                     // Running text that the page cut into lines is one line again.
-                    let starts_row = |line: &&str| {
+                    let starts_row = |line: &str| {
                         let first = line.chars().find(|c| c.is_alphabetic());
                         !first.is_some_and(char::is_lowercase)
                             && (HEADER_LINE.is_match(line)
                                 || HEADER_CELL.is_match(line)
                                 || ROW_WEEK_TOKEN.is_match(line))
                     };
-                    let rest = &lines[index + 1..];
-                    let until = rest.iter().position(starts_row).unwrap_or(rest.len());
-                    let count = wording::wrapped(&lines[index..=index + until]);
+                    let count = wording::wrapped(&lines[index..], starts_row);
                     let text: Vec<&str> = lines[index..index + count]
                         .iter()
                         .map(|l| l.trim())
@@ -388,7 +391,9 @@ impl Rows<'_> {
         let mut claims = line_claims(&row, self.order, self.source);
         let exam =
             |c: &ExtractedClaim| matches!(c.kind, ClaimKind::ExamPeriod | ClaimKind::FinalExam);
-        let kind = if wording::names_break(cells) == Some(true) {
+        let kind = if wording::names_break(cells) == Some(true)
+            || wording::names_week_off(cells, self.order)
+        {
             WeekKind::Break
         } else if claims.iter().any(exam) {
             WeekKind::Exam
@@ -398,7 +403,11 @@ impl Rows<'_> {
         // "Week 2 | Sep 7–11 | … | Monday: no class": the row's own days are no break.
         let headings = header.and_then(wording::headings);
         let own = wording::week_dates(cells, headings.as_deref(), self.order);
-        let own: Vec<String> = own.iter().map(|date| date_text(&date.start)).collect();
+        let own: Vec<String> = own
+            .dates
+            .iter()
+            .map(|date| date_text(&date.start))
+            .collect();
         claims.retain(|claim| {
             kind == WeekKind::Break || claim.kind != ClaimKind::Break || !own.contains(&claim.date)
         });
@@ -422,7 +431,7 @@ impl Rows<'_> {
             return false;
         }
         let headings = header.and_then(wording::headings);
-        let dates = wording::week_dates(cells, headings.as_deref(), self.order);
+        let dates = wording::week_dates(cells, headings.as_deref(), self.order).dates;
         self.weeks.push(ExtractedWeek {
             week: i64::from(week),
             starts_on: dates.first().map(|mention| date_text(&mention.start)),
@@ -468,9 +477,11 @@ fn line_claims(line: &str, order: Option<NumericOrder>, source: &str) -> Vec<Ext
     if mentions.is_empty() {
         return Vec::new();
     }
+    // "The week after reading week" names no break.
+    let own = wording::without_references(line);
     let mut keywords: Vec<(ClaimKind, std::ops::Range<usize>, String)> = Vec::new();
     for (kind, pattern) in KEYWORDS.iter() {
-        for found in pattern.find_iter(line) {
+        for found in pattern.find_iter(&own) {
             // "final exam period" is the exam period, not a final exam.
             let covered = keywords
                 .iter()
@@ -481,11 +492,23 @@ fn line_claims(line: &str, order: Option<NumericOrder>, source: &str) -> Vec<Ext
         }
     }
     keywords.sort_by_key(|(_, range, _)| range.start);
+    let is_class = |kind: ClaimKind| matches!(kind, ClaimKind::FirstClass | ClaimKind::LastClass);
+    let classes: Vec<(ClaimKind, usize)> = keywords
+        .iter()
+        .filter(|(kind, ..)| is_class(*kind))
+        .map(|(kind, range, _)| (*kind, range.start))
+        .collect();
     let mut used: BTreeSet<usize> = BTreeSet::new();
     let mut out = Vec::new();
     for (kind, range, label) in keywords {
-        // A day on which something is due is no class and no break.
-        let own = |m: &DateMention| !wording::is_deadline_for(kind, line, m);
+        // A day on which something is due is no class and no break; a date past the words for
+        // the last class isn't the first one's.
+        let others = |m: &DateMention| {
+            let between = range.end.min(m.range.end)..range.start.max(m.range.start);
+            let mut classes = classes.iter();
+            is_class(kind) && classes.any(|(other, at)| *other != kind && between.contains(at))
+        };
+        let own = |m: &DateMention| !wording::is_deadline_for(kind, line, m) && !others(m);
         let after = mentions.iter().enumerate().find(|(i, m)| {
             !used.contains(i)
                 && own(m)

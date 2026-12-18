@@ -34,6 +34,7 @@ use super::numbering::{Numbering, Row, Stated, Table};
 use super::validate::{
     DateEvidence, DropCount, DropReason, MAX_TOPIC_CHARS, ValidDate, ValidWeek, Validated,
 };
+use super::wording;
 use super::{CalendarWeek, CourseCalendar};
 use crate::dates::{add_days, days_between, monday_of, week_one_monday};
 use crate::model::Confidence;
@@ -457,17 +458,17 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         cluster.push(date);
     }
     first_fields.extend(Field::from_dates(cluster));
-    // No first-class claim: the first dated week 0/1 row (V10 guarantees one), by the material
-    // published last.
-    if first_fields.is_empty() {
-        let rows = validated.weeks.iter().filter(|w| w.week <= 1 && w.run == 0);
-        let dated = rows.filter_map(|w| Some((w.starts_on?, w)));
-        let row = dated
-            .min_by_key(|(date, w)| (w.evidence.derived, std::cmp::Reverse(w.published_at), *date))
-            .ok_or(BadOutput)?;
-        let field = Field::from_row(row);
-        if row.1.evidence.derived || row.1.week_of {
+    // No first-class claim: the first dated week 0/1 row (V10 guarantees one).
+    let by_row = first_fields.is_empty();
+    if by_row {
+        let (field, others, is_class) = first_of_rows(&validated.weeks).ok_or(BadOutput)?;
+        if !is_class {
             conflicts.push(conflict(DateKind::FirstClass, 0, vec![field.as_option()]));
+        }
+        // Materials that put their Week 1 in different weeks.
+        if !others.is_empty() {
+            let options = [vec![field.as_option()], others].concat();
+            conflicts.push(conflict(DateKind::FirstClass, 0, options));
         }
         first_fields.push(field);
     }
@@ -540,6 +541,10 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
     let mut break_groups: Vec<(NaiveDate, NaiveDate, Vec<&ValidDate>)> = Vec::new();
     for claim in break_claims {
         let span = (claim.date, claim.end.unwrap_or(claim.date));
+        // "Week 1 | Sep 7 | Labour Day": a day off before the first class is none of the course.
+        if by_row && span.1 < first_fields[0].date {
+            continue;
+        }
         let kind = break_kind(&claim.label, span.0, span.1);
         let max = if kind == BreakKind::WinterBreak {
             MAX_WINTER_BREAK_DAYS
@@ -662,20 +667,49 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
             first_week_number: 1,
         })
         .collect();
-    let mut rows: Vec<Row> = weeks.iter().map(row_of).collect();
-    // "Reading week: Week 8 (October 26 to 30)" numbers that week as a row does.
-    let numbered_breaks = of_kind(ClaimKind::Break);
-    rows.extend(numbered_breaks.iter().filter_map(|b| {
+    // "Reading week: Week 8 (October 26 to 30)", "First seminar: October 6 (Week 2)" number
+    // that week as a row does.
+    let by_claims = validated.dates.iter().filter_map(|date| {
+        let is_break = date.kind == ClaimKind::Break;
         Some(Row {
-            number: b.week?,
+            number: date.week?,
             restarted: false,
             stated: Some(Stated {
-                on: b.date,
-                monday: monday_of(b.date),
+                on: date.date,
+                monday: match date.kind {
+                    ClaimKind::Break => first_week_of(&date.span()),
+                    _ => week_one_monday(date.date),
+                },
             }),
-            week_off: Some(weekdays(b.span()) >= LONG_BREAK_WEEKDAYS),
+            week_off: Some(is_break && weekdays(date.span()) >= LONG_BREAK_WEEKDAYS),
         })
-    }));
+    });
+    let by_claims: Vec<Row> = by_claims.collect();
+    let rows_of = |weeks: &[ValidWeek]| -> Vec<Row> {
+        weeks
+            .iter()
+            .map(row_of)
+            .chain(by_claims.iter().copied())
+            .collect()
+    };
+    // Dates that only occur in the rows' words are the weeks' where all of them fit the count.
+    let in_words =
+        |row: &ValidWeek| row.starts_on.is_some() && !row.own_date && !row.evidence.derived;
+    let mut rows = rows_of(&weeks);
+    if weeks.iter().any(in_words) {
+        let table = Table {
+            halves: &segments,
+            breaks: &breaks,
+            rows: &rows,
+            noted: &validated.noted_breaks,
+        };
+        if !table.solve().fits {
+            for row in weeks.iter_mut().filter(|row| in_words(row)) {
+                (row.starts_on, row.monday) = (None, None);
+            }
+            rows = rows_of(&weeks);
+        }
+    }
     let table = Table {
         halves: &segments,
         breaks: &breaks,
@@ -1173,6 +1207,69 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
     })
 }
 
+/// The first class by the schedules' Week 0 or 1: the earliest of its days in the materials,
+/// and the other weeks they give (the newest material's is taken); and whether the date is a
+/// day of class by itself. A row that is only about a day off isn't it, the next one is.
+fn first_of_rows(weeks: &[ValidWeek]) -> Option<(Field, Vec<AlternativeDate>, bool)> {
+    let dated = || {
+        let rows = weeks.iter().filter(|row| row.run == 0);
+        rows.filter_map(|row| Some((row.starts_on?, row)))
+    };
+    // The row's own date comes before one in its words, and that before one worked out.
+    let rank = |row: &ValidWeek| (row.evidence.derived, !row.own_date);
+    let mut firsts: BTreeMap<&str, DatedRow<'_>> = BTreeMap::new();
+    let best = dated()
+        .filter(|(_, row)| row.week <= 1)
+        .map(|(_, row)| rank(row))
+        .min()?;
+    for (date, row) in dated().filter(|(_, row)| row.week <= 1 && rank(row) == best) {
+        let first = firsts
+            .entry(&row.evidence.material_id)
+            .or_insert((date, row));
+        if date < first.0 {
+            *first = (date, row);
+        }
+    }
+    let newest = firsts
+        .values()
+        .min_by_key(|(date, row)| (std::cmp::Reverse(row.published_at), *date))?;
+    let monday = newest.1.monday;
+    let (same, others): (Vec<DatedRow<'_>>, Vec<DatedRow<'_>>) =
+        firsts.values().partition(|(_, row)| row.monday == monday);
+    let mut first = *same.iter().min_by_key(|(date, _)| *date)?;
+    let day_off = |row: &ValidWeek| {
+        let quote = row.evidence.quote.as_deref().unwrap_or_default();
+        wording::names_break(quote) == Some(true)
+    };
+    if day_off(first.1) {
+        let material = &first.1.evidence.material_id;
+        let after = dated().filter(|(date, row)| {
+            row.evidence.material_id == *material && *date > first.0 && !day_off(row)
+        });
+        first = after.min_by_key(|(date, _)| *date).unwrap_or(first);
+    }
+    let (_, row) = first;
+    let is_class = row.own_date && !row.week_of && row.week <= 1;
+    let others = others
+        .into_iter()
+        .map(|row| Field::from_row(row).as_option());
+    Some((Field::from_row(first), others.collect(), is_class))
+}
+
+/// The Monday of the first week a break takes; of one that takes none, the week it is in. (One
+/// that starts on a weekend takes the week after it.)
+fn first_week_of(span: &DateSpan) -> NaiveDate {
+    let monday = monday_of(span.start);
+    let weeks = (0..=1).map(|week| add_days(monday, 7 * week));
+    weeks
+        .into_iter()
+        .find(|monday| makes_break_week(span, *monday))
+        .unwrap_or_else(|| match span.start.weekday() {
+            Weekday::Sat | Weekday::Sun => add_days(monday, 7),
+            _ => monday,
+        })
+}
+
 /// The half a date is in: the last one whose first class isn't after it.
 fn segment_in(firsts: &[Field], date: NaiveDate) -> usize {
     firsts.iter().rposition(|f| f.date <= date).unwrap_or(0)
@@ -1301,10 +1398,25 @@ fn same_break(a: &Field, b: &Field) -> bool {
     let apart = days_between(one.end.min(other.end), one.start.max(other.start));
     let kind = |field: &Field| break_kind(&field.label, field.span().start, field.span().end);
     let name = |field: &Field| field.label.trim().to_lowercase();
-    let same_name = name(a) == name(b)
-        || kind(a) == BreakKind::ReadingWeek && kind(b) == BreakKind::ReadingWeek;
+    let mid_term = |field: &Field| {
+        kind(field) == BreakKind::ReadingWeek || wording::break_week(&field.label).is_some()
+    };
+    let same_name = name(a) == name(b) || mid_term(a) && mid_term(b);
+    if lists_both(a, b) {
+        return false;
+    }
     same_name && apart <= SAME_BREAK_DAYS
         || (a.worked_out() || b.worked_out()) && apart <= NEAR_BREAK_DAYS
+}
+
+/// Whether the material lists both breaks in one go ("Reading weeks: October 12–16 and November
+/// 16–20").
+fn lists_both(a: &Field, b: &Field) -> bool {
+    let day = |field: &Field| (field.date.month(), field.date.day());
+    let quotes = a.evidence.iter().chain(&b.evidence);
+    quotes
+        .filter_map(|evidence| evidence.quote.as_deref())
+        .any(|quote| wording::lists_both(quote, day(a), day(b)))
 }
 
 /// The table's rows in date order, or none when the dated rows of one material break V7 (week
@@ -1633,6 +1745,7 @@ mod tests {
             evidence: evidence("outline"),
             published_at: at(2026, 8, 20),
             week: None,
+            week_of: false,
             named: true,
             day: None,
         }
@@ -1822,6 +1935,7 @@ mod tests {
             starts_on: Some(starts),
             monday: Some(monday_of(starts)),
             kind,
+            own_date: true,
             week_of: false,
             week_off: Some(kind == WeekKind::Break),
             topic: None,

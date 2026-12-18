@@ -2,7 +2,9 @@
 //!
 //! - A date beside "due", "quiz" or "exam" is no week's start, no first or last class and no
 //!   break, unless the row's own date column gives it.
-//! - Words that name a break: one that takes a whole week ("Reading week"), or any.
+//! - Words that name a break: one that takes a whole week ("Reading week"), or any. A name that
+//!   only dates something else ("the week after reading week") or counts ("Autumn Week 1",
+//!   "Reading Week 1") names none.
 //!
 //! Positions are bytes of text that `dates::parse::normalise` has been through.
 
@@ -13,7 +15,7 @@ use regex::Regex;
 
 use super::extraction::{ClaimKind, WeekKind};
 use super::scan::break_phrase;
-use crate::dates::parse::{DateMention, NumericOrder, find_dates};
+use crate::dates::parse::{DateMention, NumericOrder, find_dates, normalise, numeric_order};
 
 /// A heading line longer than this is no table's.
 const MAX_HEADER_CHARS: usize = 120;
@@ -35,7 +37,9 @@ static DEADLINE: LazyLock<Regex> = LazyLock::new(|| {
 
 /// After such a word: a stretch of days, or something that isn't the test itself.
 static NO_DEADLINE: LazyLock<Regex> = LazyLock::new(|| {
-    regex(r"(?i)^(?:\s+(?:breaks?|periods?|weeks?|season|reviews?|preparation)(?-u:\b)|[周週])")
+    regex(
+        r"(?i)^(?:\s+(?:breaks?|recess|vacation|holidays?|periods?|weeks?|season|reviews?|preparation)(?-u:\b)|[周週])",
+    )
 });
 
 /// Words between a date and the words it belongs to ("Quiz 1 is on", "Last class:").
@@ -52,25 +56,41 @@ static CLASS: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-/// A break that takes a whole week. ("Midterm week" has classes.)
+/// A break that takes a whole week. ("Midterm week" and "Spring Week 5" have classes.)
 static BREAK_WEEK: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)(?-u:\b)(?:(?:reading|study)\s+(?:weeks?|breaks?)|mid-?term\s+break|(?:fall|autumn|spring)\s+(?:reading\s+)?(?:weeks?|breaks?|recess)|break\s+week|week\s+off|semaines?\s+de\s+(?:lecture|cong[ée]s?|rel[âa]che))(?-u:\b)|阅读周|閱讀週",
+        r"(?i)(?-u:\b)(?:(?:reading|study)\s+(?:weeks?|breaks?|recess)|(?:mid-?\s?)?(?:term|semester|session)\s+(?:breaks?|recess)|(?:fall|autumn|spring)\s+(?:breaks?|recess)|half[-\s]term|(?:break|recess)\s+week|weeks?\s+off|semaines?\s+de\s+(?:lecture|cong[ée]s?|rel[âa]che))(?-u:\b)|阅读周|閱讀週",
     )
 });
 
+/// Of these, the ones some schools give a day or two ("Fall break: Friday, October 16").
+static SHORT_BREAK: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"(?i)^(?:fall|autumn|spring)\s+(?:breaks?|recess)$"));
+
+/// A break's name that only dates something else: "the week after reading week", "before
+/// Thanksgiving", "阅读周后".
+static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)(?-u:\b)(?:after|before|following|follows|since|until|till|preceding|precedes|prior\s+to|apr[èe]s|avant|depuis|jusqu['’][àa])\s+",
+        r"(?:(?:the|our|your|this|la|le|les|notre)\s+|l['’])?(?:(?:fall|autumn|winter|spring|mid-?\s?term|reading|study|term|semester|christmas|easter|summer)\s+)*",
+        r"(?:weeks?|breaks?|recess|vacations?|holidays?|half[-\s]term|thanksgiving|easter|christmas|semaines?\s+de\s+(?:lecture|cong[ée]s?|rel[âa]che)|vacances|rel[âa]che)(?-u:\b)",
+        r"|(?:阅读周|閱讀週|假期|放假)\s*(?:之?[前后後])",
+    ))
+});
+
 /// Any word for days without class. Wider than the scan's keywords: what it finds may also be
-/// about something else ("loops and break statements").
+/// about something else ("loops and break statements"). "No tutorials" isn't one: the lectures
+/// go on.
 static BREAK_WORD: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)(?-u:\b)(?:breaks?|recess|vacations?|holidays?|closed|closure|no\s+(?:class(?:es)?|lectures?|tutorials?|meetings?|school|sessions?|seminars?|labs?)|(?:do|does|will)\s+not\s+meet|(?:do|does|wo)n['’]t\s+meet|study\s+(?:weeks?|days?)|reading\s+(?:weeks?|days?)|day\s+off|days\s+off|week\s+off|thanksgiving|easter|good\s+friday|labou?r\s+day|family\s+day|remembrance\s+day|christmas|new\s+year|vacances|pause|pas\s+de\s+cours|rel[âa]che|semaines?\s+de\s+lecture)(?-u:\b)|(?-u:\b)cong[ée]s?|(?-u:\b)f[ée]ri[ée]s?|阅读周|閱讀週|放假|停课|停課|假期|寒假|春假|休息|国庆|國慶|中秋",
+        r"(?i)(?-u:\b)(?:breaks?|recess|vacations?|holidays?|closed|closure|no\s+(?:class(?:es)?|lectures?|teaching|instruction|meetings?|school|sessions?)|class(?:es)?\s+(?:is\s+|are\s+)?cancell?ed|(?:do|does|will)\s+not\s+meet|(?:do|does|wo)n['’]t\s+meet|study\s+(?:weeks?|days?)|reading\s+(?:weeks?|days?)|day\s+off|days\s+off|week\s+off|thanksgiving|easter|good\s+friday|labou?r\s+day|family\s+day|remembrance\s+day|christmas|new\s+year|vacances|pause|pas\s+de\s+cours|rel[âa]che|semaines?\s+de\s+lecture)(?-u:\b)|(?-u:\b)cong[ée]s?|(?-u:\b)f[ée]ri[ée]s?|阅读周|閱讀週|放假|停课|停課|假期|寒假|春假|休息|国庆|國慶|中秋",
     )
 });
 
 /// Words that go with a break's name and say nothing of their own.
 static BREAK_FILLER: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)(?-u:\b)(?:fall|autumn|winter|spring|reading|study|mid-?term|the|and|or|university|campus|college|is|on|from|to|all|week|wk|semaine|lectures?|tutorials?|labs?|class(?:es)?|no)(?-u:\b)",
+        r"(?i)(?-u:\b)(?:fall|autumn|winter|spring|reading|study|mid-?term|the|and|or|university|campus|college|is|on|from|to|all|week|wk|semaine|lectures?|tutorials?|seminars?|labs?|class(?:es)?|no)(?-u:\b)",
     )
 });
 
@@ -78,6 +98,13 @@ static BREAK_FILLER: LazyLock<Regex> = LazyLock::new(|| {
 static BEFORE_OWN_DATE: LazyLock<Regex> = LazyLock::new(|| {
     regex(
         r"(?i)^[\s|]*(?:\*\*|__)?(?:(?:(?:week|wk|semaine)\s*[-–—.:#]?\s*)?\d{1,2}(?-u:\b)|第\s*\d{1,2}\s*[周週])(?:\*\*|__)?(?:[\s|:：.,()（）\-–—]|(?-u:\b)(?:week|of|the|starting|starts|beginning|begins|from|du|le)(?-u:\b))*$",
+    )
+});
+
+/// The week's number a row starts with.
+static BEFORE_OWN_DATE_START: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)^[\s|]*(?:\*\*|__)?(?:(?:week|wk|semaine)\s*[-–—.:#]?\s*\d{1,2}(?-u:\b)|第\s*\d{1,2}\s*[周週])",
     )
 });
 
@@ -181,11 +208,12 @@ fn starts_anew(line: &str) -> bool {
     line.trim().is_empty() || MARK.is_match(line) || cells(line).len() > 1
 }
 
-/// How many of `lines`, from the first one, are one wrapped line of running text.
-pub(super) fn wrapped(lines: &[&str]) -> usize {
+/// How many of `lines`, from the first one, are one wrapped line of running text; a line that
+/// `starts_row` isn't.
+pub(super) fn wrapped(lines: &[&str], starts_row: impl Fn(&str) -> bool) -> usize {
     let more = lines
         .windows(2)
-        .take_while(|pair| runs_on(pair[0]) && !starts_anew(pair[1]));
+        .take_while(|pair| runs_on(pair[0]) && !starts_anew(pair[1]) && !starts_row(pair[1]));
     1 + more.count()
 }
 
@@ -319,25 +347,36 @@ pub(super) fn headings(before: &str) -> Option<Vec<String>> {
     })
 }
 
+/// The dates of a schedule row that may be its week's.
+pub(super) struct WeekDates {
+    pub dates: Vec<DateMention>,
+    /// They are the row's own: in its date column, right after its number, or a cell by
+    /// themselves. Else they only occur in its words ("Week 1: Introduction, tutorials start
+    /// Sept 17").
+    pub own: bool,
+}
+
 /// The dates of a schedule row that may be the start of its week: those of its own date column,
 /// or right after the week's number; without any, those that aren't a deadline's.
 pub(super) fn week_dates(
     row: &str,
     headings: Option<&[String]>,
     order: Option<NumericOrder>,
-) -> Vec<DateMention> {
+) -> WeekDates {
     let mentions = find_dates(row, order);
     let cells = row_cells(row, headings);
     let columns = headings.filter(|headings| headings.len() == cells.len());
     if let Some(columns) = columns {
-        let dated =
-            |at: usize| DATE_HEADING.is_match(&columns[at]) && !DEADLINE.is_match(&columns[at]);
+        let dated = |at: usize| DATE_HEADING.is_match(&columns[at]) && !heads_work(&columns[at]);
         if (0..columns.len()).any(dated) {
             let in_column = mentions.into_iter().filter(|mention| {
                 let cell = cells.iter().position(|cell| holds(cell, mention));
                 cell.is_some_and(dated) || is_after_number(row, mention)
             });
-            return in_column.collect();
+            return WeekDates {
+                dates: in_column.collect(),
+                own: true,
+            };
         }
     }
     let own = |mention: &DateMention| {
@@ -347,18 +386,34 @@ pub(super) fn week_dates(
     };
     let (own, others): (Vec<_>, Vec<_>) = mentions.into_iter().partition(own);
     if !own.is_empty() {
-        return own;
+        return WeekDates {
+            dates: own,
+            own: true,
+        };
     }
     let in_deadline_column = |mention: &DateMention| {
         let cell = cells.iter().position(|cell| holds(cell, mention));
         columns
             .zip(cell)
-            .is_some_and(|(columns, at)| DEADLINE.is_match(&columns[at]))
+            .is_some_and(|(columns, at)| heads_work(&columns[at]))
     };
-    others
+    let others = others
         .into_iter()
-        .filter(|mention| !in_deadline_column(mention) && !is_deadline(row, mention, &CLASS))
-        .collect()
+        .filter(|mention| !in_deadline_column(mention) && !is_deadline(row, mention, &CLASS));
+    WeekDates {
+        dates: others.collect(),
+        own: false,
+    }
+}
+
+/// Whether a column is about work that is due or tests.
+fn heads_work(heading: &str) -> bool {
+    static WORK: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:homework|hw|assignments?|problem\s+sets?|exercises?|(?:lab|work|exercise)\s*sheets?|devoirs?|travaux)(?-u:\b)|作业|作業",
+        )
+    });
+    DEADLINE.is_match(heading) || WORK.is_match(heading)
 }
 
 fn holds(cell: &Range<usize>, mention: &DateMention) -> bool {
@@ -396,13 +451,13 @@ fn is_whole_cell(
     cells.len() > 1
         && alone
         && !asked_for
-        && !columns.is_some_and(|columns| DEADLINE.is_match(&columns[at]))
+        && !columns.is_some_and(|columns| heads_work(&columns[at]))
 }
 
 /// The last thing in a row whose cells can't be told apart, under a last heading for dates.
 fn ends_row_under_date(row: &str, mention: &DateMention, headings: Option<&[String]>) -> bool {
     let last = headings.and_then(|headings| headings.last());
-    last.is_some_and(|last| DATE_HEADING.is_match(last) && !DEADLINE.is_match(last))
+    last.is_some_and(|last| DATE_HEADING.is_match(last) && !heads_work(last))
         && !row[mention.range.end..].chars().any(char::is_alphanumeric)
 }
 
@@ -434,14 +489,28 @@ fn is_exam_periods(text: &str, mention: &DateMention) -> bool {
         && !around.iter().any(|words| CLASS.is_match(words))
 }
 
-/// Whether a text says that its classes are on Mondays.
+/// Whether a text says that its classes are on Mondays (not its office hours).
 pub(super) fn says_mondays(text: &str) -> bool {
     static MONDAYS: LazyLock<Regex> = LazyLock::new(|| {
         regex(
             r"(?i)(?-u:\b)(?:mondays|mon\s*(?:/|,|&|and)|lundis|(?:every|each|on)\s+monday|monday,?\s+(?:from\s+)?\d{1,2}(?:[:.]\d{2}|\s*(?:[-–]|to|a\.?m|p\.?m))|tous\s+les\s+lundis|le\s+lundi|(?-i:M/?[WT]/?F?)(?-u:\b))|(?:每?[周週]|星期)一",
         )
     });
-    MONDAYS.is_match(text)
+    static CLASSES: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:class(?:es)?|lectures?|seminars?|sessions?|meets?|meeting|course|cours|s[ée]ances?)(?-u:\b)|[课課]",
+        )
+    });
+    static OTHER: LazyLock<Regex> = LazyLock::new(|| {
+        regex(r"(?i)(?-u:\b)(?:office|drop-?in|tutorials?|labs?|bureau|permanence)(?-u:\b)|答疑")
+    });
+    let statements = text.lines().flat_map(sentences);
+    statements.into_iter().any(|statement| {
+        MONDAYS.is_match(statement)
+            && CLASSES.is_match(statement)
+            && !OTHER.is_match(statement)
+            && !DEADLINE.is_match(statement)
+    })
 }
 
 /// The words right beside the date decide, those before it first; else the nearest before it,
@@ -469,7 +538,13 @@ fn is_deadline(text: &str, mention: &DateMention, subject: &Regex) -> bool {
     static BY: LazyLock<Regex> = LazyLock::new(|| {
         regex(r"(?i)(?-u:\b)(?:by|before|no\s+later\s+than|avant\s+le|au\s+plus\s+tard\s+le)\s*$")
     });
-    if BY.is_match(&before) {
+    // "HW 1 (Sep 15)", "Problem set 3, Sept 22".
+    static NUMBERED_WORK: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?:(?-u:\b)(?:hw|homework|assignment|problem\s+set|pset|devoir)|作业|作業)\s*(?:#|no\.?\s*)?\d{1,2}\s*[(（:：,，–—-]?\s*$",
+        )
+    });
+    if BY.is_match(&before) || NUMBERED_WORK.is_match(&before) {
         return true;
     }
     if beside_before(&about) && !ends_later(&due, &about) {
@@ -582,6 +657,7 @@ fn ends_statement(text: &str, index: usize, c: char) -> bool {
 /// Whether a schedule row is a break's by its words: they name a break and little else. `None`
 /// when they mention one among other things ("Review; no class on Monday").
 pub(super) fn names_break(row: &str) -> Option<bool> {
+    let row = &*without_references(row);
     if !BREAK_WORD.is_match(row) && break_phrase(row).is_none() {
         return Some(false);
     }
@@ -594,9 +670,30 @@ pub(super) fn names_break(row: &str) -> Option<bool> {
         .filter(|word| word.chars().count() > 1)
         .filter(|word| !in_date(word.as_ptr() as usize - rest.as_ptr() as usize));
     // "Break" alone may be about something else ("Loops and break").
-    let named = BREAK_WEEK.is_match(row) || break_phrase(row).is_some();
+    let named = break_week(row).is_some() || break_phrase(row).is_some();
     let most = if named { MAX_OTHER_WORDS } else { 0 };
     (words.count() <= most).then_some(true)
+}
+
+/// Whether a schedule row's week is off, whatever else the row says ("Week 8 (Oct 26): Mid-term
+/// break. Catch up on the novels"): one of its cells, or the statement right after its number and
+/// date, is only a week off's name.
+pub(super) fn names_week_off(row: &str, order: Option<NumericOrder>) -> bool {
+    let is_name = |part: &str| names_break(part) == Some(true) && break_week(part).is_some();
+    let cells = cells(row);
+    if is_name(row) || cells.len() > 1 && cells.iter().any(|cell| is_name(&row[cell.clone()])) {
+        return true;
+    }
+    let dates = find_dates(row, order);
+    let after_date = dates.iter().find(|date| is_after_number(row, date));
+    let number = || BEFORE_OWN_DATE_START.find(row).map(|found| found.end());
+    let Some(from) = after_date.map(|date| date.range.end).or_else(number) else {
+        return false;
+    };
+    let rest = row[from..].trim_start_matches(|c: char| !c.is_alphanumeric());
+    let first = sentences(rest).into_iter().next().unwrap_or_default();
+    let parts = first.split([',', ':', '(', '–', '—']);
+    is_name(first) || parts.into_iter().next().is_some_and(is_name)
 }
 
 /// Whether a schedule row's week is off, by its words and what the reader made of it; `None`
@@ -622,12 +719,14 @@ pub(super) fn week_off(kind: WeekKind, row: &str) -> Option<bool> {
 
 /// Whether the words say there is no class at all (any language the materials are in).
 pub(super) fn mentions_break(text: &str) -> bool {
-    BREAK_WORD.is_match(text) || break_phrase(text).is_some()
+    let own = without_references(text);
+    BREAK_WORD.is_match(&own) || break_phrase(&own).is_some()
 }
 
 /// The name of a break that takes a whole week.
 pub(super) fn break_week(text: &str) -> Option<&str> {
-    BREAK_WEEK.find(text).map(|found| found.as_str())
+    let name = week_names(text).into_iter().next()?;
+    Some(&text[name])
 }
 
 /// "The weeks are counted from 1 again": a second half that doesn't go on counting.
@@ -641,16 +740,94 @@ pub(super) fn says_restarts(text: &str) -> bool {
     RESTARTS.is_match(&joined)
 }
 
-/// Whether a date's own statement names a break that takes a whole week, with no other date in
-/// between.
+/// `text` with the break names that only date something else blanked (positions stay).
+pub(super) fn without_references(text: &str) -> String {
+    REFERENCE
+        .replace_all(text, |found: &regex::Captures<'_>| {
+            " ".repeat(found[0].len())
+        })
+        .into_owned()
+}
+
+/// Where a break that takes a whole week is named.
+fn week_names(text: &str) -> Vec<Range<usize>> {
+    let own = without_references(text);
+    let names: Vec<Range<usize>> = BREAK_WEEK.find_iter(&own).map(|m| m.range()).collect();
+    if names.is_empty() {
+        return names;
+    }
+    // "Reading Week 3" is the third of them; "Reading week 26–30 October" isn't.
+    static COUNTED: LazyLock<Regex> = LazyLock::new(|| regex(r"^\s+\d{1,2}(?-u:\b)"));
+    let dates = find_dates(text, None);
+    let counted = |name: &Range<usize>| {
+        COUNTED.find(&text[name.end..]).is_some_and(|number| {
+            let digits = number.as_str().trim_start().len();
+            let at = name.end + number.end() - digits;
+            !dates.iter().any(|date| date.range.start == at)
+        })
+    };
+    names.into_iter().filter(|name| !counted(name)).collect()
+}
+
+/// "The week of", "w/c": the date after it stands for its week.
+static WEEK_OF: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?:(?-u:\b)week\s+(?:of|beginning|commencing|starting)|(?-u:\b)w/[cb]|(?-u:\b)semaine\s+du|(?-u:\b)week\s+that\s+(?:begins|starts)(?:\s+on)?)[\s:]*(?:the\s+)?$",
+    )
+});
+
+/// "No class the week of October 12": the date names the whole week.
+pub(super) fn is_week_of(text: &str, mention: &DateMention) -> bool {
+    mention.end.is_none() && WEEK_OF.is_match(&text[..mention.range.start])
+}
+
+/// "Classes resume on November 2": no day of the break before it.
+fn is_return(text: &str, mention: &DateMention) -> bool {
+    static RETURN: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:resum(?:e|es|ing)|return(?:s|ing)?|(?:begin|start|meet)s?\s+again|reprennent|reprend|reprise(?:\s+des\s+cours)?)(?-u:\b)[\s:]*(?:(?:on|le|the)\s+)?$",
+        )
+    });
+    RETURN.is_match(&text[..mention.range.start])
+}
+
+/// Whether a date stands for the whole week of a break: its own statement names one that takes
+/// a week, with no other date in between, or names the week by the date ("no class the week of
+/// October 12"). "Fall break: Friday, October 16 (no class)" is that day.
 pub(super) fn is_break_weeks_date(text: &str, mention: &DateMention, all: &[DateMention]) -> bool {
+    if is_return(text, mention) {
+        return false;
+    }
     let clause = clause(text, &mention.range);
-    BREAK_WEEK.find_iter(&text[clause.clone()]).any(|found| {
-        let name = clause.start + found.start()..clause.start + found.end();
-        let between = name.end.min(mention.range.end)..name.start.max(mention.range.start);
-        !all.iter()
-            .any(|other| between.contains(&other.range.start) && other.range != mention.range)
-    })
+    let own = without_references(text);
+    if is_week_of(text, mention) {
+        return mentions_break(&text[clause]);
+    }
+    let one_day = || {
+        static NO_CLASS: LazyLock<Regex> = LazyLock::new(|| {
+            regex(r"(?i)(?-u:\b)(?:no\s+(?:class(?:es)?|lectures?)|closed)(?-u:\b)")
+        });
+        mention.start.weekday.is_some() || NO_CLASS.is_match(&own[clause.clone()])
+    };
+    week_names(text)
+        .into_iter()
+        .filter(|name| clause.start <= name.start && name.end <= clause.end)
+        .filter(|name| !(SHORT_BREAK.is_match(&text[name.clone()]) && one_day()))
+        .any(|name| {
+            let between = name.end.min(mention.range.end)..name.start.max(mention.range.start);
+            !all.iter()
+                .any(|other| between.contains(&other.range.start) && other.range != mention.range)
+        })
+}
+
+/// Whether the break a date is of by name always takes a whole week ("Reading week: October
+/// 27"), so that one of its days stands for it; a "break" may be that day alone.
+pub(super) fn is_named_week(text: &str) -> bool {
+    static WEEK: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?i)(?-u:\b)(?:weeks?|semaines?)(?-u:\b)|[周週]"));
+    week_names(text)
+        .into_iter()
+        .any(|name| WEEK.is_match(&text[name]))
 }
 
 /// Whether the words are a schedule row that names a break's week, and the date is its own
@@ -661,22 +838,35 @@ pub(super) fn is_break_rows_date(
     order: Option<NumericOrder>,
 ) -> bool {
     cells(text).len() > 1
-        && BREAK_WEEK.is_match(text)
-        && week_dates(text, None, order).contains(mention)
+        && break_week(text).is_some()
+        && week_dates(text, None, order).dates.contains(mention)
 }
 
 /// Whether the words name a break that takes `mention`'s days: the words before it, since the
 /// date before; else those after it, when the words before name nothing else and no later date
-/// takes them. One date needs a break that takes a whole week.
+/// takes them. One date needs a break that takes a whole week, or to name the week ("the week
+/// of"). A date listed with the one before it ("October 12–16 and November 23–27") is of the
+/// same kind.
 pub(super) fn is_breaks_date(text: &str, mention: &DateMention, all: &[DateMention]) -> bool {
+    if is_return(text, mention) {
+        return false;
+    }
+    let listed_before = all.iter().rfind(|other| {
+        other.range.end <= mention.range.start
+            && AND_ALSO.is_match(&text[other.range.end..mention.range.start])
+    });
+    if let Some(other) = listed_before {
+        return is_breaks_date(text, other, all);
+    }
+    let own = without_references(text);
+    let text = own.as_str();
     static STRETCH: LazyLock<Regex> = LazyLock::new(|| {
         regex(
-            r"(?i)(?-u:\b)(?:breaks?|recess|vacations?|holidays?|no\s+(?:class(?:es)?|lectures?|meetings?|school|sessions?)|(?:do|does|will)\s+not\s+meet|(?:do|does|wo)n['’]t\s+meet|vacances|rel[âa]che|pas\s+de\s+cours)(?-u:\b)|(?-u:\b)cong[ée]s?|放假|停课|停課|寒假|春假",
+            r"(?i)(?-u:\b)(?:breaks?|recess|vacations?|holidays?|no\s+(?:class(?:es)?|lectures?|teaching|instruction|meetings?|school|sessions?)|(?:do|does|will)\s+not\s+meet|(?:do|does|wo)n['’]t\s+meet|vacances|rel[âa]che|pas\s+de\s+cours)(?-u:\b)|(?-u:\b)cong[ée]s?|放假|停课|停課|寒假|春假",
         )
     });
-    let names = |words: &str| {
-        BREAK_WEEK.is_match(words) || mention.end.is_some() && STRETCH.is_match(words)
-    };
+    let whole_week = mention.end.is_some() || is_week_of(text, mention);
+    let names = |words: &str| break_week(words).is_some() || whole_week && STRETCH.is_match(words);
     let end_before = |m: &DateMention| (m.range.end <= mention.range.start).then_some(m.range.end);
     let start_after =
         |m: &DateMention| (m.range.start >= mention.range.end).then_some(m.range.start);
@@ -696,6 +886,23 @@ pub(super) fn is_breaks_date(text: &str, mention: &DateMention, all: &[DateMenti
         && !is_deadline_for(ClaimKind::Break, text, mention)
 }
 
+/// Between two dates of one list.
+static AND_ALSO: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?i)^\s*(?:,|,?\s*(?-u:\b)(?:and|et)(?-u:\b)|&|和|及|、)\s*(?:(?:on|from|du|le)\s+)?$")
+});
+
+/// Whether a statement lists both dates (month, day) one after the other: two breaks, not one
+/// read twice.
+pub(super) fn lists_both(text: &str, one: (u32, u32), other: (u32, u32)) -> bool {
+    let text = normalise(text);
+    let dates = find_dates(&text, numeric_order(&text));
+    let is = |date: &DateMention, day| (date.start.month, date.start.day) == day;
+    dates.windows(2).any(|pair| {
+        (is(&pair[0], one) && is(&pair[1], other) || is(&pair[0], other) && is(&pair[1], one))
+            && AND_ALSO.is_match(&text[pair[0].range.end..pair[1].range.start])
+    })
+}
+
 /// The number in a cell that holds only a week's number ("3", "Week 3").
 pub(super) fn cell_number(cell: &str) -> Option<u32> {
     let number = NUMBER_CELL.captures(cell)?;
@@ -712,9 +919,48 @@ pub(super) fn is_date_cell(cell: &str, order: Option<NumericOrder>) -> bool {
         .any(|part| part.chars().any(char::is_alphanumeric))
 }
 
+/// "Week 7", not "weeks 1–3" or "12 weeks".
+static WEEK_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?-u:\b)(?:week|wk|semaine|woche)\s*(?:no\.?\s*|#\s*)?(?P<n>\d{1,2})(?-u:\b)|第\s*(?P<zh>\d{1,2})\s*[周週]",
+    )
+});
+
+/// The weeks `text` names by number, with their places. ("Reading week 26 October" names none.)
+pub(super) fn week_tokens(text: &str, dates: &[DateMention]) -> Vec<(u32, Range<usize>)> {
+    static MORE: LazyLock<Regex> = LazyLock::new(|| {
+        regex(r"(?i)^\s*(?:[-–—/&,、]|to|and|et|à|至|到)\s*(?P<n>\d{1,2})(?:\D|$)")
+    });
+    let in_date = |at: usize| dates.iter().any(|date| date.range.contains(&at));
+    let tokens = WEEK_TOKEN.captures_iter(text).filter_map(|found| {
+        let number = found.name("n").or_else(|| found.name("zh"))?;
+        let whole = found.get(0)?.range();
+        let more = MORE
+            .captures(&text[whole.end..])
+            .and_then(|more| more.name("n"));
+        let stretch = more.is_some_and(|more| !in_date(whole.end + more.start()));
+        let number = (!in_date(number.start()) && !stretch).then_some(number)?;
+        Some((number.as_str().parse().ok()?, whole))
+    });
+    tokens.collect()
+}
+
+/// The week number a statement gives its date: right beside it, or the only one it names
+/// ("Reading week falls in Week 7 and runs from 9 to 13 November").
+pub(super) fn week_of_statement(statement: &str, mention: &DateMention) -> Option<u32> {
+    if let Some(number) = week_beside(statement, mention) {
+        return Some(number);
+    }
+    let dates = find_dates(statement, None);
+    let [(number, _)] = &week_tokens(statement, &dates)[..] else {
+        return None;
+    };
+    (dates.len() == 1).then_some(*number)
+}
+
 /// The week number that words give right beside a date: "Week 6 (2–6 November)", "February 5
 /// (week 5): no class".
-pub(super) fn week_beside(text: &str, mention: &DateMention) -> Option<u32> {
+fn week_beside(text: &str, mention: &DateMention) -> Option<u32> {
     static BEFORE: LazyLock<Regex> = LazyLock::new(|| {
         regex(
             r"(?i)(?:(?-u:\b)(?:week|wk|semaine)\s*(?P<n>\d{1,2})|第\s*(?P<zh>\d{1,2})\s*[周週])\s*[(（,:：–—-]\s*$",
@@ -763,7 +1009,7 @@ pub(super) fn break_dates(
     };
     find_dates(row, order)
         .into_iter()
-        .filter(|mention| in_named_cell(mention) || own.contains(mention))
+        .filter(|mention| in_named_cell(mention) || own.dates.contains(mention))
         .collect()
 }
 
@@ -814,7 +1060,8 @@ mod tests {
             ("Week 2: Sampling, Sept 15", None, &[(9, 15)]),
         ];
         for (row, columns, expected) in cases {
-            assert_eq!(days(&week_dates(row, *columns, None)), *expected, "{row}");
+            let found = week_dates(row, *columns, None);
+            assert_eq!(days(&found.dates), *expected, "{row}");
         }
     }
 
