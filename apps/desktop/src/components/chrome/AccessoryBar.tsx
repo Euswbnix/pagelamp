@@ -73,16 +73,11 @@ export function AccessoryBar() {
     setEnding(next);
     // A stopped run leaves quietly on screen, but screen readers hear that it stopped. So does an
     // automatic run that found something only the student can fix: the pill now says "Needs
-    // attention", and the pill isn't a live region.
-    setAnnouncement(
-      next
-        ? tc(HEADLINE[next])
-        : outcome === "stopped"
-          ? tc("sync.stopped")
-          : useSyncStore.getState().automaticProblem
-            ? tc("sync.doneWithErrors")
-            : "",
-    );
+    // attention", and the pill isn't a live region. (Said also when the rest of that run, which
+    // had something to say, shows as finished.)
+    const problem = useSyncStore.getState().automaticProblem;
+    const said = problem && (next === null || next === "done") ? "doneWithErrors" : next;
+    setAnnouncement(outcome === "stopped" ? tc("sync.stopped") : said ? tc(HEADLINE[said]) : "");
   }, [running, outcome, tc]);
 
   // "Sync finished" leaves after 4 s, unless its details are open or the student is on it.

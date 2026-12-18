@@ -452,6 +452,34 @@ describe("a sync PageLamp started by itself", () => {
     expect(useSyncStore.getState().automaticProblem).toBe(false);
   });
 
+  it("keeps what a source that finished said, when another one failed", () => {
+    // Said once: the next sync doesn't repeat that a course's AI access went off.
+    const closed = "Archive: AI access is off for this course now";
+    const run = (warning: string | null) => {
+      const store = useSyncStore.getState();
+      automaticRun("auth_expired_or_revoked");
+      store.apply({ type: "source_started", source_id: "folder", label: "Course folder" });
+      if (warning) store.apply({ type: "warning", source_id: "folder", message: warning });
+      store.apply({ type: "source_finished", source_id: "folder", ok: true });
+      const failed = summaryOfA("auth_expired_or_revoked");
+      const [a] = failed.results;
+      if (!a) throw new Error("no result");
+      const folder = { ...a, source_id: "folder", ok: true, error: null, error_kind: null };
+      store.finish({ ...failed, results: [a, folder] }, null, true);
+      return useSyncStore.getState();
+    };
+    const kept = run(closed);
+    expect(kept.order).toEqual(["folder"]);
+    expect(kept.bySource.folder?.warnings).toEqual([closed]);
+    expect(kept.bySource.a).toBeUndefined();
+    expect(kept.lastSummary?.ok).toBe(true);
+    expect(kept.lastSummary?.results.map((r) => r.source_id)).toEqual(["folder"]);
+    expect(kept).toMatchObject({ running: false, runError: null, automaticProblem: true });
+
+    // A source that finished with nothing to say leaves nothing.
+    expect(run(null)).toMatchObject({ ...NO_RUN, automaticProblem: true });
+  });
+
   it("ends like any other when the student watches it, or stops it", () => {
     useSyncStore.setState({ watched: true });
     automaticRun("network");

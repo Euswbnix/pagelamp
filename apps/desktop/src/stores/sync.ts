@@ -55,7 +55,8 @@ interface SyncState {
   downloadCourseId: string | null;
   /**
    * What started the current or last run: null = the student, else the trigger of an automatic
-   * sync. An automatic run that goes wrong leaves no trace here (see `finish`).
+   * sync. Of an automatic run that goes wrong only what its other sources said stays (see
+   * `finish`).
    */
   automatic: AutoSyncTrigger | null;
   /**
@@ -317,23 +318,39 @@ export const useSyncStore = create<SyncState>()((set) => ({
           noAutomaticBefore,
         };
       }
-      // An automatic sync the student didn't ask for stays quiet when a source failed too.
-      // Nothing of the run stays on screen; what the student must fix is on the source itself.
+      let { order, bySource, automaticProblem } = state;
+      let shown = summary;
+      // An automatic sync the student didn't ask for stays quiet when a source failed: that
+      // source's row doesn't stay on screen; what the student must fix is on the source itself.
+      // But the rows of the sources that finished stay if they say something. A folder says
+      // only once that a course moved to another name, or that its AI access went off.
       // Stopping it, or watching it in the capsule, makes it end like any other run.
       if (state.automatic && !stoppedByUser && !state.watched) {
-        const sources = Object.values(state.bySource);
+        const sources = Object.values(bySource);
         const clean =
           !error &&
           summary !== null &&
           summary.ok &&
           summary.results.length > 0 &&
           sources.every((p) => p.result === null || p.result.ok);
-        if (!clean) return { ...noRun, automaticProblem: recorded };
+        if (!clean) {
+          const rows = Object.entries(bySource).filter(
+            ([, p]) => p.result?.ok && p.warnings.length > 0,
+          );
+          if (!summary || rows.length === 0) return { ...noRun, automaticProblem: recorded };
+          bySource = Object.fromEntries(rows);
+          order = order.filter((id) => id in bySource);
+          const results = summary.results.filter((r) => r.source_id in bySource);
+          shown = { ...summary, ok: true, results };
+          automaticProblem = recorded;
+        }
       }
       return {
         running: false,
         downloadCourseId: null,
-        lastSummary: summary,
+        automaticProblem,
+        order,
+        lastSummary: shown,
         runError: stoppedByUser ? null : error,
         stopping: false,
         stoppedByUser,
@@ -341,7 +358,7 @@ export const useSyncStore = create<SyncState>()((set) => ({
         // Sources that never reported back didn't run to the end: mark them stopped so no
         // spinner keeps going after the run is over.
         bySource: Object.fromEntries(
-          Object.entries(state.bySource).map(([id, p]) => {
+          Object.entries(bySource).map(([id, p]) => {
             if (!p.result || (stoppedByUser && !p.result.ok && !p.result.errorKind)) {
               return [id, { ...p, result: null, stopped: true }];
             }
