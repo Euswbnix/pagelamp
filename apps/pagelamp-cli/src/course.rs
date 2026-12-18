@@ -10,7 +10,7 @@ use pagelamp_app::{
 };
 use pagelamp_core::calendar::CourseCalendar;
 use pagelamp_core::calendar::assemble::DateKind;
-use pagelamp_core::calendar::candidates::CandidateLeftOut;
+use pagelamp_core::calendar::candidates::{CandidateLeftOut, CandidateReason};
 use pagelamp_core::model::{
     AiLabel, CalendarOrigin, Confidence, CourseGroup, CourseLifecycle, CoursePhase, CourseTimeline,
     EvidenceCode, EvidenceItem, LifecycleState, TermAnchorSource,
@@ -378,7 +378,13 @@ pub async fn calendar(
                 println!("Proposal #{} from the syllabus scan.", proposal.id)
             }
             Some(_) => {}
-            None if !json => println!("The scan found nothing new to propose."),
+            None if !json => {
+                if app.course_calendar(course)?.sources_unreadable {
+                    println!("The scan had nothing to read.");
+                } else {
+                    println!("The scan found nothing new to propose.");
+                }
+            }
             None => {}
         },
         CalendarAction::Read { over_budget } => {
@@ -490,9 +496,15 @@ fn print_calendar_view(view: &CourseCalendarView) {
             println!("  {dropped} item(s) left out: their words weren't in the materials");
         }
     }
+    if view.sources_unreadable {
+        println!("{}", crate::text::sources_unreadable());
+    }
     println!("Materials a reading uses:");
     for candidate in &view.candidates {
         let state = match candidate.left_out {
+            None if candidate.reason == CandidateReason::DatedParts => {
+                "only its passages with dates, by AI".to_string()
+            }
             None => "read".to_string(),
             Some(reason) => format!("not read: {}", left_out_word(reason)),
         };

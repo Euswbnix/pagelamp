@@ -53,6 +53,7 @@
 "ai.blocked.no_model_chosen" = "Choose a model for this in Settings → AI models.";
 "ai.blocked.no_readable_materials" = "This week has no materials PageLamp can read.";
 "ai.blocked.price_unknown_not_acknowledged" = "PageLamp has no price for this model. Confirm to use it without a budget.";
+"ai.blocked.source_choices_unreadable" = "PageLamp can't read which of this course's materials you left out, so nothing was sent.";
 "ai.blocked.weekly_run_cap_reached" = "You've reached this week's run limit.";
 "ai.budget.amount" = "Budget in US dollars";
 "ai.budget.hint" = "PageLamp checks each run's estimate against it and asks before going over. It's a safety net, not a hard limit: also set a spending limit in your provider's dashboard.";
@@ -1348,6 +1349,7 @@
 "proposals.sources.blocked.material_sharing_not_allowed" = "You said this course doesn't allow sharing its materials with a cloud AI. A model on this computer, the scan and the dates form still work.";
 "proposals.sources.blocked.no_model_chosen" = "Set up AI to read syllabi in Settings → AI models.";
 "proposals.sources.blocked.no_readable_materials" = "There's no readable outline or schedule yet. Download the outline file, or tick a material below.";
+"proposals.sources.blocked.source_choices_unreadable" = "PageLamp can't read which materials you left out, so nothing is read. Tick the ones to read.";
 "proposals.sources.description" = "PageLamp picks the course outline and schedule pages. Add or remove materials if it picked the wrong ones.";
 "proposals.sources.download" = "Download (counts as viewing in Canvas)";
 "proposals.sources.downloadLabel" = "Download %1$@ (counts as viewing in Canvas)";
@@ -1363,6 +1365,7 @@
 "proposals.sources.none" = "No outline or schedule found yet.";
 "proposals.sources.readded" = "%1$@ is read again";
 "proposals.sources.reason.announcement" = "Announcement";
+"proposals.sources.reason.dated_parts" = "AI gets only its passages with dates";
 "proposals.sources.reason.front_page" = "Course home page";
 "proposals.sources.reason.linked_from_syllabus" = "Linked from the syllabus";
 "proposals.sources.reason.named_in_course_toml" = "Named in course.toml";

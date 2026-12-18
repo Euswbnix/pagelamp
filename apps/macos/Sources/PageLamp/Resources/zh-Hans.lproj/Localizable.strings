@@ -53,6 +53,7 @@
 "ai.blocked.no_model_chosen" = "请在“设置 → AI 模型”中为这项功能选择模型。";
 "ai.blocked.no_readable_materials" = "这一周没有 PageLamp 能读取的资料。";
 "ai.blocked.price_unknown_not_acknowledged" = "PageLamp 没有这个模型的价格。确认后可在不执行预算的情况下使用。";
+"ai.blocked.source_choices_unreadable" = "PageLamp 读不出你排除了这门课的哪些资料，所以没有发送任何内容。";
 "ai.blocked.weekly_run_cap_reached" = "已达到本周的运行次数上限。";
 "ai.budget.amount" = "预算（美元）";
 "ai.budget.hint" = "PageLamp 会把每次运行的预估费用与预算比较，超出之前先问你。这只是一道保险，不是硬性上限：请同时在服务商的控制台里设置消费上限。";
@@ -1348,6 +1349,7 @@
 "proposals.sources.blocked.material_sharing_not_allowed" = "你说过这门课不允许把资料分享给云端 AI。本机上的模型、扫描和日期表单仍然可用。";
 "proposals.sources.blocked.no_model_chosen" = "请在“设置 → AI 模型”中设置用于读取教学大纲的 AI。";
 "proposals.sources.blocked.no_readable_materials" = "还没有可读取的课程大纲或课程安排。请下载大纲文件，或在下面勾选一份资料。";
+"proposals.sources.blocked.source_choices_unreadable" = "PageLamp 读不出你排除了哪些资料，所以什么都不会读取。请重新勾选要读取的资料。";
 "proposals.sources.description" = "PageLamp 会挑出课程大纲和课程安排页面。如果挑错了，可以增减资料。";
 "proposals.sources.download" = "下载（在 Canvas 中算作查看）";
 "proposals.sources.downloadLabel" = "下载 %1$@（在 Canvas 中算作查看）";
@@ -1363,6 +1365,7 @@
 "proposals.sources.none" = "还没找到课程大纲或课程安排。";
 "proposals.sources.readded" = "会重新读取 %1$@";
 "proposals.sources.reason.announcement" = "公告";
+"proposals.sources.reason.dated_parts" = "AI 只读取其中带日期的段落";
 "proposals.sources.reason.front_page" = "课程主页";
 "proposals.sources.reason.linked_from_syllabus" = "教学大纲里链接的文件";
 "proposals.sources.reason.named_in_course_toml" = "在 course.toml 中指定";

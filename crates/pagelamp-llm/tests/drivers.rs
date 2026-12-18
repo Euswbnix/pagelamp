@@ -2,6 +2,7 @@
 //! each shaped after the vendor's documented stream format, see its header). Live coverage is
 //! the owner's smoke test with their own key.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -926,6 +927,45 @@ async fn an_answer_off_the_format_is_repaired_once_with_the_static_instruction()
             .unwrap()
             .starts_with("Your previous answer did not match")
     );
+}
+
+/// Every request with the prompt is sent only if it still may be: the first, a retry after a
+/// rate limit, the next answer format and the repair. Otherwise the run ends as cancelled.
+#[tokio::test]
+async fn each_request_of_a_run_is_sent_only_while_it_may_be() {
+    for allowed in 0..=4 {
+        let server = MockServer::start().await;
+        let error = json!({"error": {"message": "no"}});
+        for answer in [
+            ResponseTemplate::new(429)
+                .insert_header("retry-after", "0")
+                .set_body_json(&error),
+            ResponseTemplate::new(422).set_body_json(&error),
+            sse(fixture("openai_chat/json_invalid.sse")),
+            sse(fixture("openai_chat/json.sse")),
+        ] {
+            Mock::given(method("POST"))
+                .respond_with(answer)
+                .up_to_n_times(1)
+                .mount(&server)
+                .await;
+        }
+        let asked = AtomicUsize::new(0);
+        let backend =
+            driver("custom", &format!("{}/v1", server.uri())).with_may_send(Arc::new(move || {
+                asked.fetch_add(1, Ordering::Relaxed) < allowed
+            }));
+        let (result, _) = run(&backend, request("local-model", json_output())).await;
+        assert_eq!(server.received_requests().await.unwrap().len(), allowed);
+        if allowed == 4 {
+            assert!(result.unwrap().repaired);
+        } else {
+            assert!(
+                matches!(result, Err(LlmError::Cancelled)),
+                "{allowed}: {result:?}"
+            );
+        }
+    }
 }
 
 #[tokio::test]

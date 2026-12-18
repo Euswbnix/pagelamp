@@ -584,6 +584,61 @@ describe("Read syllabi for N courses", () => {
     expect(await within(region).findByText(/^Stopped\. 0 courses have dates/)).toBeInTheDocument();
   });
 
+  it("isn't stopped by one course whose own reading was", async () => {
+    const api = mockApi();
+    const offers = await api.syllabusReadingOffers();
+    const real = api.readCourseCalendars;
+    // Its AI access goes off while it is read: only its own reading ends.
+    const read = vi.fn<typeof real>(async (ids, batchId, options, onEvent) => {
+      let turnedOff: Promise<unknown> | null = null;
+      const outcomes = await real(ids, batchId, options, (event) => {
+        if (event.type === "gen" && event.event.type === "started" && !turnedOff) {
+          turnedOff = api.setCourseAiAccess(event.course_id, false);
+        }
+        onEvent(event);
+      });
+      await turnedOff;
+      return outcomes;
+    });
+    api.readCourseCalendars = read;
+    const { user } = renderRoute("/courses", { api });
+    const region = await screen.findByRole("region", { name: "Read syllabi with AI" });
+    const start = await within(region).findByRole("button", { name: /^Read syllabi for/ });
+    await waitFor(() => expect(start).not.toHaveAttribute("aria-disabled"));
+    await user.click(start);
+
+    expect(
+      await within(region).findByText(new RegExp(`^Done: ${offers.length - 1} courses? ha`)),
+    ).toBeInTheDocument();
+    const rows = within(region).getAllByRole("listitem");
+    expect(rows).toHaveLength(offers.length);
+    expect(rows.map((row) => /Not read \(stopped\)$/.test(row.textContent ?? ""))).toEqual(
+      offers.map((_, index) => index === 0),
+    );
+    expect(within(region).queryByText(/^Stopped\./)).toBeNull();
+  });
+
+  it("is stopped when the last course's reading is the one stopped", async () => {
+    const api = mockApi();
+    const real = api.readCourseCalendars;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    api.readCourseCalendars = vi.fn<typeof real>(async (ids) => {
+      await gate;
+      return ids.map((course_id) => ({ course_id, passing: false, error: "cancelled" }));
+    });
+    const { user } = renderRoute("/courses", { api });
+    const region = await screen.findByRole("region", { name: "Read syllabi with AI" });
+    const start = await within(region).findByRole("button", { name: /^Read syllabi for/ });
+    await waitFor(() => expect(start).not.toHaveAttribute("aria-disabled"));
+    await user.click(start);
+    await user.click(await within(region).findByRole("button", { name: "Stop the rest" }));
+    release();
+    expect(await within(region).findByText(/^Stopped\. 0 courses/)).toBeInTheDocument();
+  });
+
   // Named by its title and its course.
   const REMINDER =
     /^Check whether your instructor allows sharing course materials with AI services /;

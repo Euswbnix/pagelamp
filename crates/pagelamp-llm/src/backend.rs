@@ -1,6 +1,7 @@
 //! The closed set of backends (enum dispatch; no plugin surface) and the HTTP driver that runs a
 //! request: retries before the first byte, time limits, cancellation, streaming.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use pagelamp_core::ai::{BlockReason, ModelErrorKind};
@@ -68,6 +69,11 @@ impl Default for Timeouts {
     }
 }
 
+/// Asked before every request that carries a run's prompt (the first, a retry, another answer
+/// format, a repair); false ends the run as cancelled. A wait between two tries can be a minute
+/// long, and what the prompt holds may no longer be sent after it.
+pub type MaySend = Arc<dyn Fn() -> bool + Send + Sync>;
+
 /// Where a model runs. v0.3.0 M1 has the HTTP drivers; the Codex runtime joins in M2.
 #[derive(Debug)]
 pub enum Backend {
@@ -75,6 +81,13 @@ pub enum Backend {
 }
 
 impl Backend {
+    /// The same backend, asking `may_send` before each request of a run.
+    pub fn with_may_send(self, may_send: MaySend) -> Backend {
+        match self {
+            Backend::Http(driver) => Backend::Http(driver.with_may_send(may_send)),
+        }
+    }
+
     /// Run one request, reporting text and usage through `on_event` as they arrive.
     pub async fn generate(
         &self,
@@ -116,6 +129,7 @@ pub struct HttpDriver {
     key: Option<ApiKey>,
     client: reqwest::Client,
     timeouts: Timeouts,
+    may_send: Option<MaySend>,
 }
 
 impl std::fmt::Debug for HttpDriver {
@@ -153,12 +167,19 @@ impl HttpDriver {
             key,
             client: build_client().map_err(LlmError::Model)?,
             timeouts: Timeouts::default(),
+            may_send: None,
         })
     }
 
     /// The same driver with other time limits (tests).
     pub fn with_timeouts(mut self, timeouts: Timeouts) -> HttpDriver {
         self.timeouts = timeouts;
+        self
+    }
+
+    /// See `Backend::with_may_send`.
+    pub fn with_may_send(mut self, may_send: MaySend) -> HttpDriver {
+        self.may_send = Some(may_send);
         self
     }
 
@@ -450,7 +471,7 @@ impl HttpDriver {
         Ok(headers)
     }
 
-    /// One request with retries before the first byte.
+    /// One request with retries before the first byte, each only if it still may be sent.
     async fn run<D: Dialect>(
         &self,
         request: &GenerateRequest,
@@ -469,6 +490,9 @@ impl HttpDriver {
         let mut tries = 0;
         loop {
             tries += 1;
+            if self.may_send.as_ref().is_some_and(|may_send| !may_send()) {
+                return Err(LlmError::Cancelled);
+            }
             let mut call = Call::default();
             let result = self
                 .attempt::<D>(&url, &headers, &body, &mut call, used.on_event, cancel)
