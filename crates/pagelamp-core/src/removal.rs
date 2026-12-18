@@ -105,6 +105,10 @@ pub struct CourseSettings {
     /// record written before these were kept has `None`: it comes back as `restored`.
     pub calendar_origin: Option<CalendarOrigin>,
     pub calendar_fingerprint: Option<String>,
+    /// The materials the student added to or removed from its syllabus readings, as stored
+    /// (`courses.calendar_sources`: their ids with true or false). Kept as text, so choices
+    /// that can't be read stay that way instead of turning into "nothing removed".
+    pub calendar_sources: Option<String>,
     /// Canvas listed the course as restricted by date when it was removed: a sync can't bring
     /// it back (a restore says so).
     pub access_restricted: bool,
@@ -123,6 +127,7 @@ impl CourseSettings {
             || self.user_term_end.is_some()
             || self.keep_current_until.is_some()
             || self.calendar.is_some()
+            || self.calendar_sources.is_some()
     }
 }
 

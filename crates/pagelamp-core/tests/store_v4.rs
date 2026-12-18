@@ -528,6 +528,79 @@ fn a_restored_course_keeps_its_calendar_s_origin() {
     );
 }
 
+/// The materials the student added to or removed from a course's syllabus readings come back
+/// with it (their ids and true or false are all the record holds of them): what was removed
+/// isn't read again. Choices that can't be read stay so, rather than turn into none.
+#[test]
+fn a_restored_course_keeps_its_source_choices() {
+    use std::collections::BTreeMap;
+
+    use pagelamp_core::removal::RemovalReason;
+
+    let (_dir, path) = temp_db();
+    version_3_db(&path);
+    let store = Store::open(&path).unwrap();
+    let now = Utc.with_ymd_and_hms(2026, 10, 19, 12, 0, 0).unwrap();
+    let id = "folder:demo/course/NONE";
+    let restore = || {
+        store
+            .remove_course(id, RemovalReason::Other, false, false, now)
+            .unwrap();
+        store.purge_course(id, now, false).unwrap();
+        let kept = store.tombstone(id).unwrap().unwrap().settings;
+        store
+            .upsert_course(&CourseUpsert {
+                id: id.into(),
+                source_id: "folder:demo".into(),
+                external_id: id.into(),
+                code: Some(id.into()),
+                name: "Demo".into(),
+                term_start: None,
+                term_end: None,
+                url: None,
+                syllabus_text: None,
+                lms: Default::default(),
+            })
+            .unwrap();
+        // The row the sync made has none until the record is applied.
+        assert!(store.calendar_signals(id).unwrap().choices.is_empty());
+        store.apply_restored_settings(id, now).unwrap();
+        kept
+    };
+    let untouched = restore();
+    assert_eq!(untouched.calendar_sources, None);
+    assert!(!untouched.customised());
+
+    let choices: BTreeMap<String, bool> = [
+        ("folder:demo/file/outline.md".to_string(), false),
+        ("folder:demo/file/notes.md".to_string(), true),
+    ]
+    .into();
+    store.set_calendar_sources(id, &choices).unwrap();
+    let kept = restore();
+    assert!(kept.customised());
+    assert_eq!(
+        kept.calendar_sources.as_deref(),
+        Some(r#"{"folder:demo/file/notes.md":true,"folder:demo/file/outline.md":false}"#)
+    );
+    assert_eq!(store.calendar_signals(id).unwrap().choices, choices);
+
+    store
+        .conn()
+        .execute(
+            "UPDATE courses SET calendar_sources = '[\"outline.md\"]' WHERE id = ?1",
+            [id],
+        )
+        .unwrap();
+    restore();
+    let signals = store.calendar_signals(id).unwrap();
+    assert!(signals.choices_unreadable);
+    assert_eq!(signals.choice("folder:demo/file/new.md"), Some(false));
+    // Choosing again makes them readable.
+    store.set_calendar_sources(id, &choices).unwrap();
+    assert!(!store.calendar_signals(id).unwrap().choices_unreadable);
+}
+
 /// A removal record written before the calendar's origin and fingerprint were kept brings the
 /// calendar back as `restored`.
 #[test]

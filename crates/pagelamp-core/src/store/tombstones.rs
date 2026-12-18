@@ -152,6 +152,13 @@ impl Store {
                 .map(|(calendar, ..)| dates_only(calendar.clone())),
             calendar_origin: accepted.as_ref().and_then(|(_, origin, _)| *origin),
             calendar_fingerprint: accepted.map(|(.., fingerprint)| fingerprint),
+            calendar_sources: self
+                .query_opt(
+                    "SELECT calendar_sources FROM courses WHERE id = ?1",
+                    [course_id],
+                    |row| row.get(0),
+                )?
+                .flatten(),
             access_restricted: data.lms.access_restricted == Some(true),
         })
     }
@@ -321,8 +328,9 @@ impl Store {
 
     /// A restored course gets the student's settings back: AI policy and note, access, the
     /// materials question, hidden, term dates (confirmed again if they were), "I'm still taking
-    /// this", and its calendar in force as it was, with its origin and fingerprint (a record
-    /// that kept neither brings it back as `restored`). Then the tombstone goes.
+    /// this", the materials they added to or removed from its syllabus readings, and its calendar
+    /// in force as it was, with its origin and fingerprint (a record that kept neither brings it
+    /// back as `restored`). Then the tombstone goes.
     pub fn apply_restored_settings(&self, course_id: &str, now: Timestamp) -> Result<()> {
         self.atomic(|| {
             let tombstone = self.require_tombstone(course_id)?;
@@ -339,13 +347,14 @@ impl Store {
             self.set_course_hidden(course_id, s.hidden)?;
             self.conn.execute(
                 "UPDATE courses SET user_term_start = ?2, user_term_end = ?3,
-                     keep_current_until = ?4
+                     keep_current_until = ?4, calendar_sources = ?5
                  WHERE id = ?1",
                 params![
                     course_id,
                     opt_date_text(s.user_term_start),
                     opt_date_text(s.user_term_end),
-                    opt_date_text(s.keep_current_until)
+                    opt_date_text(s.keep_current_until),
+                    s.calendar_sources
                 ],
             )?;
             if s.dates_confirmed && (s.user_term_start.is_some() || s.user_term_end.is_some()) {
