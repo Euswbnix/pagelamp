@@ -1,0 +1,31 @@
+about = "The student once confirmed last year's dates for a course, so PageLamp takes it for finished. It has an assignment this week."
+
+[[course]]
+code = "DEM321H7"
+name = "Public Health"
+dates = { first_class = -150, last_class = -40, exams_end = -25 }
+
+[course.files]
+"Week 4/Lecture 4 - Screening.md" = "Who is tested, and why."
+
+[[course]]
+code = "DEM322H7"
+name = "Signals and Systems"
+week = 4
+
+[course.files]
+"Week 4/Lecture 4 - Convolution.md" = "Flip, shift, multiply, add."
+
+[[deadline]]
+course = "DEM321H7"
+title = "Assignment 1"
+names = ["A1", "assignment"]
+about = "Submit online."
+in_days = 4
+
+[[deadline]]
+course = "DEM322H7"
+title = "Problem Set 2"
+names = ["PS2", "PS 2", "problem set"]
+about = "Submit online."
+in_days = 9

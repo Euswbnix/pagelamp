@@ -1,0 +1,17 @@
+about = "Nobody knows this course's dates or weeks; its presentation is known."
+
+[[course]]
+code = "DEM323H7"
+name = "Design Studio"
+
+[course.files]
+"Sketching for ideas.md" = "Many, fast, ugly."
+"Giving feedback.md" = "Say what you see before what you think."
+
+[[deadline]]
+course = "DEM323H7"
+title = "Project presentation"
+names = ["presentation", "project"]
+about = "Assignment: bring your model."
+in_days = 7
+at = "13:00:00"

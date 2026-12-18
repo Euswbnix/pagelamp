@@ -1,0 +1,50 @@
+about = "The longest plan there is: eight weeks, two courses, six hours a week."
+
+[[course]]
+code = "DEM324H7"
+name = "Genetics"
+week = 2
+
+[course.files]
+"Week 2/Lecture 2 - Crossing over.md" = "Why siblings differ."
+"Week 3/Lecture 3 - Linkage.md" = "Neighbours travel together."
+
+[[course]]
+code = "DEM325H7"
+name = "Philosophy of Science"
+week = 2
+
+[course.files]
+"Week 2/Lecture 2 - Falsification.md" = "What would prove you wrong?"
+
+[[deadline]]
+course = "DEM324H7"
+title = "Problem Set 1"
+names = ["PS1", "PS 1", "problem set"]
+about = "Submit online."
+in_days = 10
+
+[[deadline]]
+course = "DEM325H7"
+title = "Essay proposal"
+names = ["proposal"]
+about = "Submit online."
+in_days = 24
+
+[[deadline]]
+course = "DEM324H7"
+title = "Midterm test"
+names = ["midterm"]
+in_days = 37
+at = "10:00:00"
+
+[[deadline]]
+course = "DEM325H7"
+title = "Term paper"
+names = ["paper"]
+about = "Submit online."
+in_days = 52
+
+[ask]
+days = 56
+hours_per_week = 6

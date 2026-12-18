@@ -379,6 +379,10 @@ impl<'a> Pricing<'a> {
         Pricing { settings, model }
     }
 
+    pub(crate) fn is_known(&self) -> bool {
+        self.prices(0).is_some()
+    }
+
     /// PageLamp's estimate (its tokens are priced here where the facade has no price), and the
     /// most each call can cost. `None`: no price is known.
     pub(crate) fn estimate(&self, facade: &CostEstimate) -> (Estimate, Option<CallCosts>) {

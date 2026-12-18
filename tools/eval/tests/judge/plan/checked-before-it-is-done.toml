@@ -1,0 +1,14 @@
+about = "One task needs what a later one produces."
+case = "one-course"
+mistake = "order"
+passage = "Compare your solutions to the ten practice problems with a classmate's"
+text = '''
+Study plan from {day:0} to {day:13} (today is {day:0})
+
+{day:0}, 45 minutes, DEM301H7: Re-read Lecture 5 on hash tables. Write down in your own words what happens when two keys land in the same bucket.
+{day:1}, 30 minutes, DEM301H7: Compare your solutions to the ten practice problems with a classmate's. Talk about every difference.
+{day:3}, 45 minutes, DEM301H7: Read the questions of Problem Set 3. Note for each one which part of Lecture 5 it needs.
+{day:5}, 45 minutes, DEM301H7: Last look at Problem Set 3. Check that you have tackled every question before you hand it in.
+{day:6}, 90 minutes, DEM301H7: Do the ten practice problems for the first time. Use your notes where you need them.
+{day:8}, 45 minutes, DEM301H7: Prepare for Quiz 2. Read Lecture 6 and draw one rotation step by step.
+'''

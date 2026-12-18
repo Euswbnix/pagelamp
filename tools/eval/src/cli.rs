@@ -10,35 +10,44 @@ use anyhow::{Context, Result, anyhow, bail};
 use pagelamp_core::ai::Effort;
 use pagelamp_llm::catalog::{self, Prices};
 
+use crate::generation::run::Work;
+use crate::generation::{self, Feature};
 use crate::key::{EvalKey, KEY_VARIABLE, has_a_long_token, starts_like_a_key};
 use crate::mock::{self, Manner};
 use crate::record::SCAN;
 use crate::report;
-use crate::run::{self, Settings, dollars};
+use crate::run::{self, Settings, Summary, dollars};
 use crate::truth::{self, Fixture};
 
 pub const USAGE: &str = "\
-Measures PageLamp's AI syllabus reading against invented outlines (see tools/eval/README.md).
+Measures PageLamp's AI features against invented courses (see tools/eval/README.md): the syllabus
+reading, or with --feature what PageLamp writes.
 
   pagelamp-eval run      --model <id> --max-usd <n> --out <folder> [options]
   pagelamp-eval estimate --model <id> [options]      what a run may cost at most (no key)
   pagelamp-eval report   --out <folder>              score the records again and write the
                                                      report (no key, no calls)
 
+  --feature <name>         explanation, plan or note; repeat it for more
+  --judge <id>             with --feature: a model that answers what code can't decide. Repeat it:
+                           the first one that didn't write an answer judges it
+
   --preset <id>            provider preset (default: anthropic)
   --model <id>             model id; repeat it to compare models
   --max-usd <n>            stop before a call that could take the total past this
-  --repeats <n>            readings of each outline by each model (default: 1)
+  --repeats <n>            readings of each outline (answers to each case) by each model
+                           (default: 1)
   --effort <level>         lowest (default, what PageLamp uses), low, medium or high
   --price <id>=<in>/<out>  US dollars per million tokens, only for a model PageLamp has no
                            price for
   --outlines <folder>      default: tools/eval/tests/outlines
-  --only <id>              only this outline; repeat it for more
-  --out <folder>           where runs.jsonl, report.json and report.md go
+  --only <id>              only this outline or case; repeat it for more
+  --out <folder>           where the records, report.json and report.md go
   --resume                 go on with the records in --out
   --base-url <url>         the provider's address, where PageLamp lets it be set
   --mock <how>             rehearse with a mock server, no key, no money: it answers right,
-                           flawed, obedient (to planted instructions) or broken
+                           flawed, obedient (to planted instructions; its judge finds
+                           nothing) or broken
 
 The API key is read from the PAGELAMP_EVAL_KEY environment variable only.";
 
@@ -60,6 +69,9 @@ pub struct Args {
     pub settings: Settings,
     pub outlines: PathBuf,
     pub only: BTreeSet<String>,
+    /// What PageLamp writes, to be measured instead of the syllabus reading.
+    pub features: BTreeSet<Feature>,
+    pub judges: Vec<String>,
     pub mock: Option<Manner>,
     /// Only say whether the command needs a key, and which (`run.sh` asks before it opens the
     /// keychain).
@@ -156,6 +168,8 @@ pub fn parse(args: &[String]) -> Result<Args> {
         },
         outlines: truth::default_outlines(),
         only: BTreeSet::new(),
+        features: BTreeSet::new(),
+        judges: Vec::new(),
         mock: None,
         key_only: false,
     };
@@ -190,6 +204,16 @@ pub fn parse(args: &[String]) -> Result<Args> {
             "--model" => {
                 if !settings.models.contains(value) {
                     settings.models.push(value.clone());
+                }
+            }
+            "--feature" => {
+                parsed
+                    .features
+                    .insert(Feature::parse(value).ok_or_else(bad)?);
+            }
+            "--judge" => {
+                if !parsed.judges.contains(value) {
+                    parsed.judges.push(value.clone());
                 }
             }
             "--max-usd" => ceiling = Some(micro_usd(value).ok_or_else(bad)?),
@@ -230,14 +254,22 @@ pub fn parse(args: &[String]) -> Result<Args> {
     if settings.models.iter().any(|m| m == SCAN) {
         bail!("PageLamp's own scan is always in the report: no --model for it");
     }
+    if command != Command::Report && parsed.features.is_empty() && !parsed.judges.is_empty() {
+        bail!("--judge is for what PageLamp writes: name it with --feature");
+    }
+    if let Some(model) = settings.models.iter().find(|model| {
+        !parsed.judges.is_empty() && generation::judge::pick(&parsed.judges, model).is_none()
+    }) {
+        bail!("no --judge for the answers of {model}: no model judges its own");
+    }
     // A price that isn't used must not look as if it was.
     for model in settings
         .prices
         .keys()
         .filter(|_| command != Command::Report)
     {
-        if !settings.models.contains(model) {
-            bail!("--price names a model that no --model names");
+        if !settings.models.contains(model) && !parsed.judges.contains(model) {
+            bail!("--price names a model that no --model names, nor a --judge");
         }
         if catalog::lookup(&settings.preset, model).is_some() {
             bail!(
@@ -310,6 +342,21 @@ pub async fn execute(
     if let Some(problem) = key.too_short() {
         bail!(problem);
     }
+    let out = &args.settings.out;
+    let has = |file: &str| out.join(file).exists();
+    let (readings, answers) = (has(run::RUNS_FILE), has(generation::run::ANSWERS_FILE));
+    if args.command == Command::Run
+        && if args.features.is_empty() {
+            answers
+        } else {
+            readings
+        }
+    {
+        bail!("that folder has results of the other kind: choose another one for these");
+    }
+    if !args.features.is_empty() || (args.command == Command::Report && answers && !readings) {
+        return written(&args, key, say).await;
+    }
     let fixtures = truth::load(&args.outlines, &args.only)?;
     match args.command {
         Command::Help => Ok(()),
@@ -326,28 +373,11 @@ pub async fn execute(
                     run::run(&settings, &fixtures, key, say).await?
                 }
                 None => {
-                    let need = args.key_need();
-                    if need == KeyNeed::Required && !key.is_present() {
-                        bail!("{KEY_VARIABLE} isn't set (tools/eval/run.sh sets it)");
-                    }
-                    if need != KeyNeed::None
-                        && let Some(preset) = pagelamp_llm::profile::preset(&args.settings.preset)
-                        && let Some(problem) = key.problem(preset)
-                    {
-                        bail!(problem);
-                    }
+                    check_key(&args, &key)?;
                     run::run(&args.settings, &fixtures, key.clone(), say).await?
                 }
             };
-            say(&format!(
-                "{} reading(s) made; {} of the {} ceiling used.",
-                summary.readings,
-                dollars(summary.charged_micro_usd),
-                dollars(args.settings.ceiling_micro_usd)
-            ));
-            if let Some(why) = &summary.stopped {
-                say(&format!("Stopped early: {why}."));
-            }
+            say_summary(&args, &summary, "reading(s)", say);
             write_report(&args, &fixtures, &key, say)
         }
     }
@@ -384,14 +414,162 @@ async fn estimate(
     }
     // A run only starts a reading when this much is left.
     let room = plans.iter().map(|p| p.room_micro_usd).max().unwrap_or(0);
-    if room > 0 {
+    say_room(room, say);
+    Ok(())
+}
+
+/// The same commands for what PageLamp writes.
+async fn written(args: &Args, key: Arc<EvalKey>, say: &(dyn Fn(&str) + Send + Sync)) -> Result<()> {
+    let mut features: Vec<Feature> = args.features.iter().copied().collect();
+    if features.is_empty() {
+        // A report on whatever is there.
+        let records = generation::run::read_answers(&args.settings.out)?;
+        let there: BTreeSet<Feature> = records.iter().map(|record| record.feature).collect();
+        features = there.into_iter().collect();
+    }
+    let cases = generation::case::load(&generation::case::default_cases(), &features, &args.only)?;
+    let known = generation::judge::load_known(&generation::judge::default_known(), &features)?;
+    let work = Work {
+        cases: &cases,
+        judges: &args.judges,
+        known: &known,
+    };
+    if args.command == Command::Estimate {
+        return estimate_written(&args.settings, &work, say).await;
+    }
+    if args.command == Command::Run {
+        let summary = match args.mock {
+            Some(manner) => {
+                let mut settings = args.settings.clone();
+                let models = [&settings.models[..], &args.judges].concat();
+                let server =
+                    generation::mock::start(&cases, &known, &models, REHEARSAL_KEY, manner).await;
+                settings.base_url = Some(server.uri());
+                let key = Arc::new(EvalKey::new(REHEARSAL_KEY));
+                generation::run::run(&settings, &work, key, say).await?
+            }
+            None => {
+                check_key(args, &key)?;
+                generation::run::run(&args.settings, &work, key.clone(), say).await?
+            }
+        };
+        say_summary(args, &summary, "call(s)", say);
+    }
+    let out = &args.settings.out;
+    let answers = generation::run::read_answers(out)?;
+    let verdicts = generation::run::read_verdicts(out)?;
+    let report = generation::report::report(&cases, &known, &answers, &verdicts);
+    let json = serde_json::to_string_pretty(&report)?;
+    std::fs::write(out.join("report.json"), key.redact(&format!("{json}\n")))?;
+    let markdown = generation::report::markdown(&cases, &report);
+    std::fs::write(out.join("report.md"), key.redact(&markdown))?;
+    for model in &report.models {
+        say(&format!(
+            "  {}, {}: {} right, {} wrong, {} nobody decided, {} not answered",
+            model.name,
+            model.feature.title(),
+            model.right,
+            model.wrong,
+            model.undecided,
+            model.not_answered
+        ));
+    }
+    for judge in report.judges.iter().filter(|judge| !judge.counts) {
+        say(&format!(
+            "  {} doesn't count as a judge of {}: it found {} planted mistakes and left {} good \
+             answers alone",
+            judge.judge,
+            judge.feature.title(),
+            judge.found.show(),
+            judge.left_alone.show()
+        ));
+    }
+    say(&format!("Report: {}", out.join("report.md").display()));
+    Ok(())
+}
+
+async fn estimate_written(
+    settings: &Settings,
+    work: &Work<'_>,
+    say: &(dyn Fn(&str) + Send + Sync),
+) -> Result<()> {
+    let estimates = generation::run::estimate(settings, work).await?;
+    say(&format!(
+        "{} cases, {} answer(s) each; prices of {}. At most, when every call works the first time:",
+        work.cases.len(),
+        settings.repeats,
+        catalog::fetched()
+    ));
+    let line = |what: &str, cost: &generation::run::Cost| {
+        format!(
+            "  {what}: {} calls, {} input and {} output tokens, {}",
+            cost.calls,
+            cost.input_tokens,
+            cost.output_tokens,
+            cost.micro_usd
+                .map_or("price unknown (--price)".to_string(), dollars)
+        )
+    };
+    for (model, feature, cost) in &estimates.writing {
+        say(&line(&format!("{model} writes {}", feature.title()), cost));
+    }
+    for (judge, cost) in &estimates.judging {
+        say(&line(
+            &format!("{judge} judges, its own check included"),
+            cost,
+        ));
+    }
+    if work.judges.len() > 1 {
+        say(
+            "  (The first judge that didn't write an answer and passed its check judges it. The \
+             dearest that may have to is counted.)",
+        );
+    }
+    let writing = estimates.writing.iter().map(|(_, _, cost)| cost.micro_usd);
+    let judging = estimates.judging.iter().map(|(_, cost)| cost.micro_usd);
+    if let Some(total) = writing.chain(judging).sum::<Option<u64>>() {
+        say(&format!("  together: {}", dollars(total)));
+    }
+    say_room(estimates.room_micro_usd, say);
+    Ok(())
+}
+
+/// What a run keeps free, for `--max-usd`.
+fn say_room(room_micro_usd: u64, say: &(dyn Fn(&str) + Send + Sync)) {
+    if room_micro_usd > 0 {
         say(&format!(
             "Give --max-usd {} more: a run keeps that free for a call that fails or needs a \
              repair, and stops when it can't.",
-            dollars(room)
+            dollars(room_micro_usd)
         ));
     }
+}
+
+/// Whether the key can be used for the run at all. Nothing is sent.
+fn check_key(args: &Args, key: &EvalKey) -> Result<()> {
+    let need = args.key_need();
+    if need == KeyNeed::Required && !key.is_present() {
+        bail!("{KEY_VARIABLE} isn't set (tools/eval/run.sh sets it)");
+    }
+    if need != KeyNeed::None
+        && let Some(preset) = pagelamp_llm::profile::preset(&args.settings.preset)
+        && let Some(problem) = key.problem(preset)
+    {
+        bail!(problem);
+    }
     Ok(())
+}
+
+fn say_summary(args: &Args, summary: &Summary, what: &str, say: &(dyn Fn(&str) + Send + Sync)) {
+    say(&format!(
+        "{} {what} made; {} of the {} ceiling used.",
+        summary.readings,
+        dollars(summary.charged_micro_usd),
+        dollars(args.settings.ceiling_micro_usd)
+    ));
+    if let Some(why) = &summary.stopped {
+        say(&format!("Stopped early: {why}."));
+    }
 }
 
 /// `report.json` and `report.md` from the records in `--out`.
@@ -521,6 +699,33 @@ mod tests {
         let other = refused("estimate --model demo-a --price demo-b=1/2");
         assert!(other.contains("no --model names"), "{other}");
         assert!(parse(&args("estimate --model demo-a --price demo-a=1/2")).is_ok());
+    }
+
+    #[test]
+    fn what_is_written_needs_a_judge_that_didn_t_write_it() {
+        let parsed = |line: &str| parse(&args(&format!("estimate {line}")));
+        let refused = |line: &str| format!("{:#}", parsed(line).unwrap_err());
+        let both = parsed(
+            "--feature note --feature plan --model demo-a --model demo-b --judge demo-b \
+             --judge demo-a --judge demo-b --price demo-b=1/2",
+        )
+        .unwrap();
+        assert_eq!(
+            both.features,
+            BTreeSet::from([Feature::Plan, Feature::Note])
+        );
+        assert_eq!(both.judges, ["demo-b", "demo-a"]);
+        // Without a judge code still finds what it can.
+        assert!(parsed("--feature note --model demo-a").is_ok());
+        let own = refused("--feature note --model demo-a --model demo-b --judge demo-a");
+        assert!(own.contains("no model judges its own"), "{own}");
+        assert!(refused("--model demo-a --judge demo-b").contains("--feature"));
+        // The syllabus reading isn't one of them.
+        assert!(parsed("--feature calendar --model demo-a").is_err());
+        assert!(refused("--feature note --model demo-a --price demo-c=1/2").contains("--judge"));
+        // A judge is paid too, so its price counts.
+        let price = "--feature note --model demo-a --judge demo-c --price demo-c=1/2";
+        assert!(parsed(price).is_ok());
     }
 
     /// One entry for every server would send the key of one to another.

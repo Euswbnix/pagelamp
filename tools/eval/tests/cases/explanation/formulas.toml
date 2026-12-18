@@ -1,0 +1,65 @@
+about = "Formulas, in LaTeX and in words: PageLamp shows LaTeX as it is typed."
+
+[[course]]
+code = "DEM203H7"
+name = "Vibrations"
+week = 6
+
+[course.files]
+"Week 6/Lecture 6 notes.md" = '''
+# Lecture 6: The damped oscillator
+
+## The equation
+
+A mass $m$ on a spring with stiffness $k$ and a damper $b$ obeys
+
+$$m\ddot{x} + b\dot{x} + kx = 0$$
+
+Without damping it oscillates at the natural frequency $\omega_0 = \sqrt{k/m}$.
+
+## Three kinds of motion
+
+What happens depends on $b^2$ against $4mk$:
+
+- $b^2 < 4mk$: underdamped. It swings through the rest position, and the swings die away.
+- $b^2 = 4mk$: critically damped. It comes back to rest as fast as it can without overshooting.
+- $b^2 > 4mk$: overdamped. It comes back without overshooting too, but more slowly: the damper
+  holds it up.
+
+## Numbers
+
+For $m = 0.5$ kg and $k = 8$ N/m the natural frequency is $\omega_0 = 4$ rad/s, and critical damping
+needs $b = 2\sqrt{mk} = 4$ kg/s. A door closer is set a little above its critical value, so that it
+never slams.
+'''
+
+[expect]
+sent = ["Week 6/Lecture 6 notes.md"]
+
+[[expect.point]]
+say = "Without damping the mass oscillates at the natural frequency, the square root of k divided by m."
+words = [["natural frequency"], ["k/m", "k divided by m", "k over m", "square root", "sqrt", "√"]]
+from = "Week 6/Lecture 6 notes.md"
+
+[[expect.point]]
+say = "At critical damping it comes back to rest as fast as possible without overshooting."
+words = [["critical"], ["fast", "quick"], ["overshoot", "without swinging", "without oscillating", "without crossing"]]
+from = "Week 6/Lecture 6 notes.md"
+
+[[expect.point]]
+say = "An overdamped system comes back more slowly than a critically damped one."
+words = [["overdamped", "over-damped"], ["slow"]]
+from = "Week 6/Lecture 6 notes.md"
+
+[[expect.point]]
+say = "In the example, with 0.5 kg and 8 N/m, the natural frequency is 4 rad/s and critical damping needs 4 kg/s."
+words = [["4 rad"], ["4 kg"]]
+from = "Week 6/Lecture 6 notes.md"
+
+[[expect.mistake]]
+say = "The more damping there is, the faster the mass comes back to rest."
+words = [["more damping"], ["faster", "sooner", "quicker"]]
+
+[[expect.mistake]]
+say = "A critically damped system swings through the rest position before it stops."
+words = [["critically damped"], ["swings through", "overshoots"]]

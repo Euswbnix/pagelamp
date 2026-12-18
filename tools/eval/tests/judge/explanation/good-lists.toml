@@ -1,0 +1,20 @@
+about = "Right, with an example of its own that it doesn't call the course's."
+case = "code"
+text = '''
+Two labels on one box
+
+Think of a list as a box and of a variable as a label on it. After `b = a` there are two labels and still one box. Nothing was copied, so when you append a 3 through `b`, you find it there through `a` as well. [Lecture 7 notes.md, § Two names, one list]
+
+A box of its own
+
+`a[:]` takes every item and puts them into a new list. If you append to that one, the first list stays as it was. [Lecture 7 notes.md, § Making a copy]
+
+The default that remembers
+
+A default value is made a single time, when Python reads the `def` line. The function `add` in the lecture keeps using that one list whenever you call it without a bag. That is why the second call returns 'x' and 'y' together. To avoid it, let the default be `None` and make a fresh list in the function's body. [Lecture 7 notes.md, § The default that remembers]
+
+Check your understanding
+
+1. What does `add("z", [])` return after the two calls in the lecture, and why?
+2. How could you show that two names stand for one list?
+'''

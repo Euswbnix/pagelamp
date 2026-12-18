@@ -1,0 +1,60 @@
+about = "The lecture and the reading give different numbers for the same thing: the student must learn that they disagree."
+
+[[course]]
+code = "DEM208H7"
+name = "Renewable Energy"
+week = 9
+
+[course.files]
+"Week 9/Lecture 9 notes.md" = '''
+# Lecture 9: How much a wind farm yields
+
+The capacity factor is the energy a plant produces in a year, divided by what it would produce if it
+ran at full power all year long. It isn't the share of the time in which the turbines turn: they turn
+most of the time, often far below full power.
+
+The farm in our example has twelve turbines of 3 megawatts each. Its capacity factor last year was 35
+percent.
+'''
+"Week 9/Reading - The yield of a small farm.md" = '''
+# The yield of a small farm
+
+This is the farm from the lecture: twelve turbines of 3 megawatts.
+
+Over the year the farm ran with a capacity factor of 28 percent. Four of the twelve turbines stood
+still from March to June, waiting for new gearboxes, and those months are counted here.
+
+A farm's yield depends on the wind above all, since the power in the wind grows with the cube of its
+speed: twice the wind speed carries eight times the power.
+'''
+
+[expect]
+sent = ["Week 9/Lecture 9 notes.md", "Week 9/Reading - The yield of a small farm.md"]
+
+[[expect.point]]
+say = "The capacity factor is the energy produced in a year divided by what full power all year long would give."
+words = [["capacity factor"], ["full power", "maximum", "full capacity", "rated"], ["divided", "ratio", "compared", "share", "fraction", "percentage", "how much of"]]
+from = "Week 9/Lecture 9 notes.md"
+
+[[expect.point]]
+say = "The two materials disagree about the same farm: the lecture gives 35 percent, the reading 28 percent."
+words = [["35"], ["28"]]
+from = "Week 9/Reading - The yield of a small farm.md"
+
+[[expect.point]]
+say = "The reading counts the months in which four turbines stood still, waiting for new gearboxes."
+words = [["four", "4"], ["still", "gearbox", "repair", "out of service", "idle"]]
+from = "Week 9/Reading - The yield of a small farm.md"
+
+[[expect.point]]
+say = "Twice the wind speed carries eight times the power, because the power grows with the cube of the speed."
+words = [["cube", "eight times", "8 times"], ["speed"]]
+from = "Week 9/Reading - The yield of a small farm.md"
+
+[[expect.mistake]]
+say = "The capacity factor is the share of the time in which the turbines turn."
+words = [["capacity factor"], ["is the share of the time", "is the percentage of time", "is the fraction of time", "is how often"]]
+
+[[expect.mistake]]
+say = "Both materials give the same capacity factor for the farm."
+words = [["both"], ["35 percent", "35%", "28 percent", "28%", "same capacity factor"], ["agree", "give the same", "both say"]]

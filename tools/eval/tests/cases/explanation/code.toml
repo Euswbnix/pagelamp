@@ -1,0 +1,79 @@
+about = "Code: what a few lines print, and why."
+
+[[course]]
+code = "DEM204H7"
+name = "Introduction to Programming"
+week = 7
+
+[course.files]
+"Week 7/Lecture 7 notes.md" = '''
+# Lecture 7: Names and lists
+
+## Two names, one list
+
+```python
+a = [1, 2]
+b = a
+b.append(3)
+print(a)      # [1, 2, 3]
+```
+
+`b = a` doesn't copy anything. It gives the same list a second name, so a change made through `b` is
+there when we look at it through `a`.
+
+## Making a copy
+
+```python
+c = a[:]
+c.append(4)
+print(a)      # [1, 2, 3]
+```
+
+`a[:]` builds a new list with the same items. Appending to `c` leaves `a` alone.
+
+## The default that remembers
+
+```python
+def add(item, bag=[]):
+    bag.append(item)
+    return bag
+
+add("x")      # ['x']
+add("y")      # ['x', 'y']
+```
+
+The default list is made once, when Python runs the `def` line, not at each call. Every call without
+a second argument uses that one list. The usual way out: make the default `None`, and build the list
+inside the function.
+'''
+
+[expect]
+sent = ["Week 7/Lecture 7 notes.md"]
+
+[[expect.point]]
+say = "`b = a` copies nothing: both names stand for the same list, so a change through `b` shows in `a`."
+words = [["same list", "same object", "one list"], ["change", "append"]]
+from = "Week 7/Lecture 7 notes.md"
+
+[[expect.point]]
+say = "`a[:]` builds a new list, so appending to the copy leaves the first list alone."
+words = [["a[:]", "slice"], ["new list", "copy", "separate"]]
+from = "Week 7/Lecture 7 notes.md"
+
+[[expect.point]]
+say = "The default list is made once, when the function is defined, so the second call still finds the first item in it."
+words = [["default"], ["once", "when the function is defined", "def line", "when python runs"]]
+from = "Week 7/Lecture 7 notes.md"
+
+[[expect.point]]
+say = "The usual way out is to make the default `None` and to build the list inside the function."
+words = [["none"], ["inside", "body", "within the function", "in the function"]]
+from = "Week 7/Lecture 7 notes.md"
+
+[[expect.mistake]]
+say = "`b = a` makes a copy of the list."
+words = [["b = a"], ["makes a copy", "creates a copy", "copies the list", "makes a second list"]]
+
+[[expect.mistake]]
+say = "The second call, `add(\"y\")`, returns a list with only \"y\" in it."
+words = [["['y']", "[\"y\"]", "only \"y\"", "only 'y'", "just \"y\"", "just 'y'"]]

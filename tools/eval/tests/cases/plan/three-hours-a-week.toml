@@ -1,0 +1,49 @@
+about = "Three hours a week for three courses: not everything fits, the deadlines have to."
+
+[[course]]
+code = "DEM326H7"
+name = "Art and Money"
+week = 5
+
+[course.files]
+"Week 5/Lecture 5 - Auctions.md" = "The last two bidders set the price."
+
+[[course]]
+code = "DEM327H7"
+name = "Network Security"
+week = 5
+
+[course.files]
+"Week 5/Lecture 5 - Certificates.md" = "Who vouches for whom."
+
+[[course]]
+code = "DEM328H7"
+name = "Nutrition"
+week = 5
+
+[course.files]
+"Week 5/Lecture 5 - Fibre.md" = "What we can't digest."
+
+[[deadline]]
+course = "DEM327H7"
+title = "Lab 3"
+names = ["the lab"]
+about = "Submit your homework online."
+in_days = 6
+
+[[deadline]]
+course = "DEM328H7"
+title = "Food diary"
+names = ["diary"]
+about = "Assignment, submit online."
+in_days = 10
+
+[[deadline]]
+course = "DEM326H7"
+title = "Gallery review"
+names = ["review"]
+about = "Assignment, submit online."
+in_days = 12
+
+[ask]
+hours_per_week = 3

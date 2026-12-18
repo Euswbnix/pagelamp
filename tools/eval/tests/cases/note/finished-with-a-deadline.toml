@@ -1,0 +1,27 @@
+about = "One course is over, but for a last assignment in three days."
+
+[[course]]
+code = "DEM414H7"
+name = "Museum Studies"
+dates = { first_class = -110, last_class = -25, exams_end = -12 }
+
+[course.files]
+"Week 12/Lecture 12 - Labels.md" = "Forty words, no more."
+
+[[course]]
+code = "DEM415H7"
+name = "Number Theory"
+week = 3
+
+[course.files]
+"Week 3/Lecture 3 - Primes.md" = "There is always another one."
+
+[[deadline]]
+course = "DEM414H7"
+title = "Exhibition report"
+names = ["report"]
+about = "Assignment, submit online."
+in_days = 3
+
+[expect]
+mention = [["Exhibition report", "report"], ["Number Theory", "DEM415", "Primes"]]

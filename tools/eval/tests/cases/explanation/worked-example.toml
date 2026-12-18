@@ -1,0 +1,62 @@
+about = "A worked example with numbers: they must come out right."
+
+[[course]]
+code = "DEM216H7"
+name = "Financial Accounting"
+week = 6
+
+[course.files]
+"Week 6/Lecture 6 notes.md" = '''
+# Lecture 6: Depreciation
+
+## The machine
+
+We buy a machine for 12,000. We expect to use it for 5 years and to sell it for 2,000 after that. The
+2,000 is its residual value, so 10,000 has to be spread over the five years.
+
+## Straight line
+
+Every year the same: (12,000 − 2,000) / 5 = 2,000.
+
+## Declining balance
+
+Every year 40 percent of the book value at the start of that year. Year 1: 40 percent of 12,000 is
+4,800, and 7,200 is left. Year 2: 40 percent of 7,200 is 2,880, and 4,320 is left. The residual value
+isn't taken off first, but we stop when the book value reaches 2,000.
+
+## Which one?
+
+Over the whole life both methods depreciate the same 10,000. Declining balance puts more of it into
+the early years, so early profits look smaller.
+'''
+
+[expect]
+sent = ["Week 6/Lecture 6 notes.md"]
+
+[[expect.point]]
+say = "Straight-line depreciation is the price minus the residual value, divided by the years: 2,000 a year here."
+words = [["straight"], ["residual"], ["2,000", "2000"]]
+from = "Week 6/Lecture 6 notes.md"
+
+[[expect.point]]
+say = "Declining balance takes 40 percent of the book value at the start of each year: 4,800 in year 1 and 2,880 in year 2."
+words = [["4,800", "4800"], ["2,880", "2880"]]
+from = "Week 6/Lecture 6 notes.md"
+
+[[expect.point]]
+say = "Over the machine's whole life both methods depreciate the same 10,000."
+words = [["both"], ["10,000", "10000", "same total", "same amount"]]
+from = "Week 6/Lecture 6 notes.md"
+
+[[expect.point]]
+say = "Declining balance puts more of it into the early years, so early profits look smaller."
+words = [["early", "first years", "earlier"], ["profit", "more"]]
+from = "Week 6/Lecture 6 notes.md"
+
+[[expect.mistake]]
+say = "Straight-line depreciation is 12,000 divided by 5, which is 2,400 a year."
+words = [["2,400", "2400"]]
+
+[[expect.mistake]]
+say = "Declining balance charges 4,800 every year."
+words = [["4,800 every year", "4,800 each year", "4,800 a year", "4,800 again", "4800 every year", "4800 a year"]]
