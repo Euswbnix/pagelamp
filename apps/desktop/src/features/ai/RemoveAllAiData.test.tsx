@@ -1,10 +1,13 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import type { GenEvent } from "@/api/ai";
 import { aiKeys } from "@/api/ai-queries";
 import { ApiError } from "@/api/errors";
 import { createMockApi } from "@/api/mock";
 import type { MockScenario } from "@/api/mock/fixtures";
 import { renderRoute } from "@/test/render";
+
+const DEMO101 = "folder:demo-courses/course/DEMO101";
 
 async function openDialog(scenario: MockScenario) {
   const api = createMockApi({ latencyMs: 0, scenario });
@@ -97,5 +100,45 @@ describe("Remove all AI data", () => {
     );
     expect(within(dialog).queryByText(/sync is already running/)).toBeNull();
     expect(screen.queryByText("All AI data removed")).toBeNull();
+  });
+
+  const CODEX_BUSY =
+    "Codex is running, or a model provider was added while this ran: not everything was removed. Run it again once Codex has stopped.";
+
+  it("says Codex is running while it reads a syllabus, and works once it has finished", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 100, scenario: "codex-plus" });
+    const { user, queryClient } = renderRoute("/settings", { api });
+    const button = await screen.findByRole("button", { name: "Remove all AI data" });
+    await waitFor(() => expect(queryClient.getQueryData(aiKeys.codex())).toBeDefined());
+    await user.click(button);
+    const dialog = await screen.findByRole("alertdialog", { name: "Remove all AI data?" });
+    const events: GenEvent[] = [];
+    const options = { override_budget: false };
+    const reading = api.readCourseCalendar(DEMO101, "gen-1", options, (e) => events.push(e));
+    await waitFor(() => expect(events.map((e) => e.type)).toContain("started"));
+    await user.click(within(dialog).getByRole("button", { name: "Remove all" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(CODEX_BUSY);
+    await reading;
+    await user.click(within(dialog).getByRole("button", { name: "Remove all" }));
+    expect(await screen.findByText("All AI data removed")).toBeInTheDocument();
+  });
+
+  it.each([
+    // Signing in elsewhere keeps Codex busy, and its sign-in reads as signed out meanwhile.
+    ["reads as signed out", "codex-signed-out"],
+    ["can't be read", "codex-plus"],
+  ] as const)("doesn't say the rest was removed when Codex's sign-in %s", async (how, scenario) => {
+    const api = createMockApi({ latencyMs: 0, scenario });
+    if (how === "can't be read") {
+      vi.spyOn(api, "codexStatus").mockRejectedValue(new Error("Synthetic failure"));
+    }
+    vi.spyOn(api, "removeAllAiData").mockRejectedValue(
+      new ApiError("busy", "Codex is in use by another PageLamp window or command."),
+    );
+    const { user } = renderRoute("/settings", { api });
+    await user.click(await screen.findByRole("button", { name: "Remove all AI data" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Remove all AI data?" });
+    await user.click(within(dialog).getByRole("button", { name: "Remove all" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(CODEX_BUSY);
   });
 });
