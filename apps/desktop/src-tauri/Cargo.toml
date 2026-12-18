@@ -24,7 +24,10 @@ tauri = { version = "2.11", features = [] }
 tauri-plugin-dialog = "2.7"
 tauri-plugin-opener = "2.5"
 # In-app updates (M0.4): Rust only, the webview gets no updater permission.
-tauri-plugin-updater = "~2.12"
+# Without its `zip` feature: it only unpacks zipped Windows installers and gzipped AppImages,
+# which our releases never offer (a plain -setup.exe and .AppImage; macOS's .app.tar.gz doesn't
+# need it), and it brings an old `zip`.
+tauri-plugin-updater = { version = "~2.12", default-features = false, features = ["rustls-tls", "system-proxy"] }
 # The updater plugin's own HTTP client, already in the tree through it: only to name the type
 # its `configure_client` hands over (the download's timeouts). Must stay the plugin's version.
 reqwest = { version = "0.13", default-features = false }
