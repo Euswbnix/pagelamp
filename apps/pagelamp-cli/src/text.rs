@@ -60,10 +60,10 @@ pub fn disclosure(facts: &DisclosureFacts, checked: bool) -> String {
              does: {name} may pass what {PRODUCT_NAME} sends it on to a cloud service (Ollama \
              does this for its cloud models). {}",
             if checked {
-                "The materials of courses you answered not-allowed for are never sent to it."
+                "The material text of courses you answered not-allowed for is never sent to it."
             } else {
-                "If it runs this model in the cloud, the materials of courses you answered \
-                 not-allowed for are never sent to it."
+                "If it runs this model in the cloud, the material text of courses you answered \
+                 not-allowed for is never sent to it."
             }
         )
     } else if facts.on_device {
@@ -176,9 +176,9 @@ pub fn unpriced_model(unchecked: bool) -> String {
 }
 
 pub const REMOVE_ALL_AI_DATA: &str = "Remove all AI data: providers and their keys, model \
-    choices, acknowledgements, usage records, generated texts, the calendar proposals AI read \
-    that you haven't accepted, and the pre-update database backup? A calendar you accepted keeps \
-    its AI label.";
+    choices, acknowledgements, usage records, generated texts, the calendar proposals PageLamp's \
+    AI read that you haven't accepted, and the pre-update database backup? A calendar you \
+    accepted keeps its AI label. Proposals your own AI app sent stay.";
 
 /// Why a run wouldn't start (`BlockReason`), with the command that changes it.
 pub fn block_reason(reason: BlockReason) -> String {
