@@ -832,10 +832,18 @@ fn listed_model(profile: &ProviderProfile, model: pagelamp_llm::request::ModelIn
         suggested_for: if runs_in_cloud {
             Vec::new()
         } else {
-            pagelamp_llm::suggest::suggested_for(&profile.id, &model.id)
+            suggested_in(AI_FEATURES, &profile.id, &model.id)
         },
         id: model.id,
     }
+}
+
+/// Those of `features` (this build's, `AI_FEATURES`) that the release suggests `model` of
+/// `preset` for: never one the student can't use here.
+fn suggested_in(features: &[AiFeature], preset: &str, model: &str) -> Vec<AiFeature> {
+    let mut suggested = pagelamp_llm::suggest::suggested_for(preset, model);
+    suggested.retain(|feature| features.contains(feature));
+    suggested
 }
 
 /// The disclosure facts of an API-key or local provider.
@@ -953,15 +961,29 @@ mod tests {
             ("openrouter", "openai/gpt-6-luna"),
         ] {
             let model = listed(preset, id);
+            // The file suggests it for these; of them, this build has those in `AI_FEATURES`.
             let marked = [
                 AiFeature::StudyPlan,
                 AiFeature::WeeklyNote,
                 AiFeature::CourseCalendar,
             ];
-            assert_eq!(model.suggested_for, marked, "{id}");
+            assert_eq!(suggested_in(&AiFeature::ALL, preset, id), marked, "{id}");
+            let here = marked.into_iter().filter(|f| AI_FEATURES.contains(f));
+            assert_eq!(model.suggested_for, here.collect::<Vec<_>>(), "{id}");
             assert!(model.price_known && !model.runs_in_cloud, "{id}");
         }
         assert!(listed("openai", "gpt-6-astra").suggested_for.is_empty());
+    }
+
+    /// A build without any of a model's features marks it for nothing.
+    #[test]
+    fn nothing_is_suggested_for_a_feature_this_build_does_not_have() {
+        let luna = |features: &[AiFeature]| suggested_in(features, "openai", "gpt-6-luna");
+        assert_eq!(
+            luna(&[AiFeature::WeeklyExplanation, AiFeature::WeeklyNote]),
+            [AiFeature::WeeklyNote]
+        );
+        assert_eq!(luna(&[]), []);
     }
 
     /// Ollama on this computer, set up without asking it anything.

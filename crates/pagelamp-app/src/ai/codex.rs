@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use chrono::{Datelike, Duration, Local, TimeZone, Utc};
-use pagelamp_core::ai::{Effort, ModelErrorKind};
+use pagelamp_core::ai::{AiFeature, Effort, ModelErrorKind};
 use pagelamp_core::ai_gate::{GatedContext, assemble};
 use pagelamp_core::paths;
 use pagelamp_llm::CancellationToken;
@@ -27,7 +27,7 @@ use pagelamp_llm::codex::{
 
 use super::settings::{self, OutdatedSeen, WeeklyCap};
 use super::{
-    AdminVisibility, ChatGptPlanType, CodexLogin, CodexLoginMethod, CodexLoginState,
+    AI_FEATURES, AdminVisibility, ChatGptPlanType, CodexLogin, CodexLoginMethod, CodexLoginState,
     CodexOutdatedAction, CodexRuntime, CodexRuntimeState, CodexSource, CodexStatus, CostKind,
     DisclosureFacts, LoginEvent, ModelInfo, ProbeReport, Recipient, RetentionFact, RuntimeEvent,
     SentData, StructuredOutputTier, SystemCodex, TrainingFact, with_version,
@@ -495,11 +495,7 @@ impl App {
                 price_known: false,
                 context_window: None,
                 reasoning_always_on: false,
-                suggested_for: super::AI_FEATURES
-                    .iter()
-                    .copied()
-                    .filter(|f| pin.models.default.get(*f) == id)
-                    .collect(),
+                suggested_for: suggested_in(AI_FEATURES, id),
             })
             .collect()
     }
@@ -767,6 +763,18 @@ pub(crate) fn codex_disclosure(plan: Option<ChatGptPlanType>) -> DisclosureFacts
     })
 }
 
+/// Those of `features` (this build's, `AI_FEATURES`) that a pinned model is marked as suggested
+/// for: the ones it is the default for, except explanations. Their default does for a run, but
+/// which model is worth it there isn't measured yet, so no provider's list marks one.
+fn suggested_in(features: &[AiFeature], model: &str) -> Vec<AiFeature> {
+    let defaults = &codex::pin().models.default;
+    features
+        .iter()
+        .copied()
+        .filter(|f| *f != AiFeature::WeeklyExplanation && defaults.get(*f) == model)
+        .collect()
+}
+
 /// A model a run may name (`Invalid` otherwise: runs never use the account's default).
 pub(crate) fn check_codex_model(model: &str) -> Result<()> {
     if codex::pin().is_supported_model(model) {
@@ -939,6 +947,28 @@ fn failure_text(kind: ModelErrorKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The default for every feature, marked for all but explanations, and only for what this
+    /// build has.
+    #[test]
+    fn a_pinned_model_is_suggested_for_what_it_is_the_default_for_but_explanations() {
+        for feature in AiFeature::ALL {
+            assert_eq!(codex::pin().models.default.get(feature), "gpt-6-luna");
+        }
+        assert_eq!(
+            suggested_in(&AiFeature::ALL, "gpt-6-luna"),
+            [
+                AiFeature::StudyPlan,
+                AiFeature::WeeklyNote,
+                AiFeature::CourseCalendar
+            ]
+        );
+        assert_eq!(
+            suggested_in(&[AiFeature::CourseCalendar], "gpt-6-luna"),
+            [AiFeature::CourseCalendar]
+        );
+        assert_eq!(suggested_in(&AiFeature::ALL, "gpt-6-sol"), []);
+    }
 
     #[test]
     fn a_newer_version_error_says_install_the_pin_or_update_pagelamp() {
