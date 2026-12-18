@@ -154,6 +154,11 @@ pub async fn serve_stdio(db_path: PathBuf) -> anyhow::Result<()> {
     };
     let service = match serving {
         Ok(service) => service,
+        // It may only have asked what the server is (`server/discover`), which starts no session.
+        Err(rmcp::service::ServerInitializeError::ConnectionClosed(_)) => {
+            exit("client disconnected before a session");
+            return Ok(());
+        }
         Err(err) => {
             // rmcp's own message would include the whole first message, arguments too.
             let what = handshake_failure(&err);
@@ -346,7 +351,6 @@ fn handshake_failure(err: &rmcp::service::ServerInitializeError) -> String {
                 |method| format!("the first message was \"{method}\", not initialize"),
             ),
         E::ExpectedInitializeRequest(None) => "the client closed the connection first".into(),
-        E::ConnectionClosed(_) => "the connection closed".into(),
         E::UnexpectedInitializeResponse(_) => "unexpected initialize response".into(),
         E::InitializeFailed(_) => "initialize failed".into(),
         E::TransportError { .. } => "transport error".into(),
