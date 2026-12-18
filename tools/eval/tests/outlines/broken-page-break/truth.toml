@@ -12,6 +12,7 @@ final_exam = { date = "2026-12-14", quote = "The final examination is on Decembe
 [[segment]]
 first_class = { date = "2026-09-09", quote = "The first class meets on September 9" }
 last_class = { date = "2026-12-02", quote = "the last on Decem-\nber 2." }
+first_week = 1
 
 [[break]]
 label = "Reading week"

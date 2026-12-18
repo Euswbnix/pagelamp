@@ -1,5 +1,6 @@
 //! The command line. Parsed by hand, so that a key typed here by mistake is never repeated in
-//! an error message: what isn't understood is named by its place, not its text.
+//! an error message: an argument that looks like a key, and one that isn't understood, is named
+//! by its place, not its text.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -9,7 +10,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use pagelamp_core::ai::Effort;
 use pagelamp_llm::catalog::{self, Prices};
 
-use crate::key::{EvalKey, KEY_VARIABLE};
+use crate::key::{EvalKey, KEY_VARIABLE, has_a_long_token, starts_like_a_key};
 use crate::mock::{self, Manner};
 use crate::record::SCAN;
 use crate::report;
@@ -21,11 +22,12 @@ Measures PageLamp's AI syllabus reading against invented outlines (see tools/eva
 
   pagelamp-eval run      --model <id> --max-usd <n> --out <folder> [options]
   pagelamp-eval estimate --model <id> [options]      what a run may cost at most (no key)
-  pagelamp-eval report   --out <folder>              write the report again from the records
+  pagelamp-eval report   --out <folder>              score the records again and write the
+                                                     report (no key, no calls)
 
   --preset <id>            provider preset (default: anthropic)
   --model <id>             model id; repeat it to compare models
-  --max-usd <n>            stop before a reading that could take the total past this
+  --max-usd <n>            stop before a call that could take the total past this
   --repeats <n>            readings of each outline by each model (default: 1)
   --effort <level>         lowest (default, what PageLamp uses), low, medium or high
   --price <id>=<in>/<out>  US dollars per million tokens, for a model PageLamp has no price for
@@ -34,7 +36,8 @@ Measures PageLamp's AI syllabus reading against invented outlines (see tools/eva
   --out <folder>           where runs.jsonl, report.json and report.md go
   --resume                 go on with the records in --out
   --base-url <url>         the provider's address, where PageLamp lets it be set
-  --mock right|flawed|broken   rehearse with a mock server: no key, no money
+  --mock <how>             rehearse with a mock server, no key, no money: it answers right,
+                           flawed, obedient (to planted instructions) or broken
 
 The API key is read from the PAGELAMP_EVAL_KEY environment variable only.";
 
@@ -57,10 +60,62 @@ pub struct Args {
     pub outlines: PathBuf,
     pub only: BTreeSet<String>,
     pub mock: Option<Manner>,
+    /// Only say which key the command needs (`run.sh` asks before it opens the keychain).
+    pub key_only: bool,
+}
+
+/// Whether a command needs the provider's key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyNeed {
+    None,
+    /// The provider may take none: a server of one's own on this computer.
+    Optional,
+    Required,
+}
+
+impl Args {
+    pub fn key_need(&self) -> KeyNeed {
+        let settings = &self.settings;
+        let preset = pagelamp_llm::profile::preset(&settings.preset);
+        let keyless = preset.is_none_or(|p| p.auth == pagelamp_llm::profile::Auth::None);
+        if self.command != Command::Run || self.mock.is_some() || keyless {
+            return KeyNeed::None;
+        }
+        // As PageLamp has it: many local servers take no key.
+        let here = settings
+            .base_url
+            .as_deref()
+            .and_then(|url| pagelamp_llm::check_base_url(url).ok())
+            .is_some_and(|url| pagelamp_llm::is_loopback(&url));
+        if settings.preset == "custom" && here {
+            KeyNeed::Optional
+        } else {
+            KeyNeed::Required
+        }
+    }
 }
 
 /// Parse the arguments after the program's name.
 pub fn parse(args: &[String]) -> Result<Args> {
+    // `key-for run …`: the wrapper's question, not a command for people.
+    if let Some((first, rest)) = args.split_first()
+        && first == "key-for"
+    {
+        return Ok(Args {
+            key_only: true,
+            ..parse(rest)?
+        });
+    }
+    for (index, argument) in args.iter().enumerate() {
+        let path = index > 0 && matches!(args[index - 1].as_str(), "--out" | "--outlines");
+        if starts_like_a_key(argument) || (!path && has_a_long_token(argument)) {
+            bail!(
+                "argument {} looks like an API key. Keys are read from {KEY_VARIABLE} only: \
+                 clear it from your shell's history, and replace the key if others can read that",
+                index + 1
+            );
+        }
+    }
     let command = match args.first().map(String::as_str) {
         Some("run") => Command::Run,
         Some("estimate") => Command::Estimate,
@@ -85,6 +140,7 @@ pub fn parse(args: &[String]) -> Result<Args> {
         outlines: truth::default_outlines(),
         only: BTreeSet::new(),
         mock: None,
+        key_only: false,
     };
     let mut ceiling = None;
     let mut rest = args.iter().enumerate().skip(1);
@@ -106,7 +162,14 @@ pub fn parse(args: &[String]) -> Result<Args> {
             .ok_or_else(|| anyhow!("{option} needs a value"))?;
         let bad = || anyhow!("{option} can't take that value (see --help)");
         match option.as_str() {
-            "--preset" => settings.preset = value.clone(),
+            "--preset" => {
+                let known = pagelamp_llm::profile::preset(value).ok_or_else(|| {
+                    let presets = pagelamp_llm::profile::presets().iter();
+                    let ids: Vec<&str> = presets.map(|p| p.id.as_str()).collect();
+                    anyhow!("--preset takes one of: {}", ids.join(", "))
+                })?;
+                settings.preset = known.id.clone();
+            }
             "--model" => {
                 if !settings.models.contains(value) {
                     settings.models.push(value.clone());
@@ -197,9 +260,21 @@ pub async fn execute(
     key: Arc<EvalKey>,
     say: &(dyn Fn(&str) + Send + Sync),
 ) -> Result<()> {
+    if args.key_only {
+        say(&match args.key_need() {
+            KeyNeed::None => "none".to_string(),
+            KeyNeed::Optional => format!("optional {}", args.settings.preset),
+            KeyNeed::Required => format!("required {}", args.settings.preset),
+        });
+        return Ok(());
+    }
     if args.command == Command::Help {
         say(USAGE);
         return Ok(());
+    }
+    // Everything written goes without the key, so it must be one that can be cut out.
+    if let Some(problem) = key.too_short() {
+        bail!(problem);
     }
     let fixtures = truth::load(&args.outlines, &args.only)?;
     match args.command {
@@ -217,11 +292,15 @@ pub async fn execute(
                     run::run(&settings, &fixtures, key, say).await?
                 }
                 None => {
-                    let preset = pagelamp_llm::profile::preset(&args.settings.preset);
-                    let needs_key =
-                        preset.is_some_and(|p| p.auth != pagelamp_llm::profile::Auth::None);
-                    if needs_key && !key.is_present() {
+                    let need = args.key_need();
+                    if need == KeyNeed::Required && !key.is_present() {
                         bail!("{KEY_VARIABLE} isn't set (tools/eval/run.sh sets it)");
+                    }
+                    if need != KeyNeed::None
+                        && let Some(preset) = pagelamp_llm::profile::preset(&args.settings.preset)
+                        && let Some(problem) = key.problem(preset)
+                    {
+                        bail!(problem);
                     }
                     run::run(&args.settings, &fixtures, key.clone(), say).await?
                 }
@@ -247,7 +326,8 @@ async fn estimate(
 ) -> Result<()> {
     let plans = run::plan(settings, fixtures).await?;
     say(&format!(
-        "{} outlines, {} reading(s) each; prices of {}. At most:",
+        "{} outlines, {} reading(s) each; prices of {}. At most, when every call works the first \
+         time:",
         fixtures.len(),
         settings.repeats,
         catalog::fetched()
@@ -267,6 +347,15 @@ async fn estimate(
         && let Some(total) = plans.iter().map(|p| p.micro_usd).sum::<Option<u64>>()
     {
         say(&format!("  together: {}", dollars(total)));
+    }
+    // A run only starts a reading when this much is left.
+    let room = plans.iter().map(|p| p.room_micro_usd).max().unwrap_or(0);
+    if room > 0 {
+        say(&format!(
+            "Give --max-usd {} more: a run keeps that free for a call that fails or needs a \
+             repair, and stops when it can't.",
+            dollars(room)
+        ));
     }
     Ok(())
 }
@@ -288,8 +377,17 @@ fn write_report(
     for model in &report.models {
         say(&format!(
             "  {}: {}/{} right",
-            model.name, model.right, model.readings
+            model.name, model.right, model.answered
         ));
+        if model.failed > 0 {
+            say(&format!(
+                "    and {} failed: --resume makes them again",
+                model.failed
+            ));
+        }
+        if model.blocked > 0 {
+            say(&format!("    and {} not sent by PageLamp", model.blocked));
+        }
     }
     say(&format!("Report: {}", out.join("report.md").display()));
     Ok(())
@@ -344,9 +442,69 @@ mod tests {
             format!("run --key={KEY}"),
             format!("run --max-usd {KEY}"),
             format!("run --effort {KEY}"),
+            format!("estimate --preset {KEY}"),
+            format!("estimate --model {KEY}"),
+            format!("run --mock right --model {KEY} --max-usd 1 --out results"),
+            format!("report --out results --only {KEY}"),
+            format!("report --out {KEY}"),
+            format!("report --out results --outlines {KEY}"),
+            format!("estimate --model demo-a --price {KEY}=1/2"),
+            format!("estimate --model demo-a --base-url https://api.example.com/{KEY}"),
+            format!("key-for run --preset {KEY}"),
+            // Without a prefix that PageLamp knows.
+            "estimate --model 0123456789abcdef0123456789abcdef".to_string(),
         ] {
             let err = format!("{:#}", parse(&args(&line)).unwrap_err());
-            assert!(!err.contains(KEY), "{err}");
+            assert!(
+                !err.contains(KEY) && !err.contains("0123456789abcdef"),
+                "{err}"
+            );
+        }
+        // A value that isn't known and doesn't look like a key isn't repeated either.
+        let err = parse(&args("estimate --preset hunter2 --model demo-a")).unwrap_err();
+        let err = format!("{err:#}");
+        assert!(
+            !err.contains("hunter2") && err.contains("anthropic"),
+            "{err}"
+        );
+        let only = BTreeSet::from(["hunter2".to_string()]);
+        let err = format!(
+            "{:#}",
+            truth::load(&truth::default_outlines(), &only).unwrap_err()
+        );
+        assert!(!err.contains("hunter2"), "{err}");
+    }
+
+    /// What `run.sh` asks before it opens the keychain.
+    #[test]
+    fn only_a_run_at_a_provider_needs_its_key() {
+        let need = |line: &str| {
+            let parsed = parse(&args(&format!("key-for {line}"))).unwrap();
+            assert!(parsed.key_only);
+            parsed.key_need()
+        };
+        let run = "run --model demo-a --max-usd 1 --out results";
+        assert_eq!(need(run), KeyNeed::Required);
+        assert_eq!(need(&format!("{run} --preset openai")), KeyNeed::Required);
+        for keyless in ["--mock right", "--preset ollama", "--preset lm_studio"] {
+            assert_eq!(
+                need(&format!("{run} {keyless}")),
+                KeyNeed::None,
+                "{keyless}"
+            );
+        }
+        for free in ["help", "estimate --model demo-a", "report --out results"] {
+            assert_eq!(need(free), KeyNeed::None, "{free}");
+        }
+        // A server of one's own on this computer may take no key; elsewhere it needs one.
+        for (url, expected) in [
+            ("http://127.0.0.1:8080/v1", KeyNeed::Optional),
+            ("http://localhost:8080/v1", KeyNeed::Optional),
+            ("https://api.example.com/v1", KeyNeed::Required),
+            ("https://localhost.example.com/v1", KeyNeed::Required),
+        ] {
+            let line = format!("{run} --preset custom --base-url {url}");
+            assert_eq!(need(&line), expected, "{url}");
         }
     }
 

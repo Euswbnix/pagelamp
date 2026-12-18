@@ -18,5 +18,7 @@ serde_json.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
 toml = "0.9"
+# The model calls are counted from the driver's log (`calls`).
+tracing.workspace = true
 # The rehearsal server (`--mock`): the Anthropic Messages format on this computer.
 wiremock = "0.6"

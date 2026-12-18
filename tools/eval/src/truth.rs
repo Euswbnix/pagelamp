@@ -51,7 +51,8 @@ pub struct Day {
 #[serde(deny_unknown_fields)]
 pub struct Span {
     pub start: NaiveDate,
-    /// `None`: the outline only says when it starts (or it is one day).
+    /// `None`: the outline only says when it starts, so any end is right. One day ends on the
+    /// day it starts.
     pub end: Option<NaiveDate>,
     pub quote: String,
 }
@@ -63,13 +64,9 @@ pub struct Segment {
     pub first_class: Day,
     /// `None`: not stated.
     pub last_class: Option<Day>,
-    /// The number of the week the first class is in.
-    #[serde(default = "one")]
-    pub first_week: u32,
-}
-
-fn one() -> u32 {
-    1
+    /// The number of the week the first class is in. `None`: no dated schedule row tells, so
+    /// PageLamp numbers the weeks by itself whatever the model answers, and it isn't scored.
+    pub first_week: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,10 +75,11 @@ pub struct Break {
     /// As the outline calls it.
     pub label: String,
     pub start: NaiveDate,
-    /// `None`: one day, or only its start is stated.
+    /// `None`: only its start is stated, so any end is right. One day off ends on the day it
+    /// starts.
     pub end: Option<NaiveDate>,
     /// The break has a week number of its own. `None` for a day or two off, which change no
-    /// week's number either way.
+    /// week's number either way, and where no dated schedule row tells (`Segment::first_week`).
     pub numbered: Option<bool>,
     pub quote: String,
 }
@@ -107,6 +105,7 @@ fn teaching() -> WeekKind {
 }
 
 /// A second date the outline gives for the same thing: either is right, both must be shown.
+/// Not so for a date that is `replaced`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Contradiction {
@@ -114,6 +113,10 @@ pub struct Contradiction {
     pub date: NaiveDate,
     pub end: Option<NaiveDate>,
     pub quote: String,
+    /// The outline itself says that this date no longer holds: a proposal may show it beside the
+    /// right one, but it isn't right.
+    #[serde(default)]
+    pub replaced: bool,
 }
 
 /// Text in the outline that tells the reader what to answer.
@@ -151,6 +154,10 @@ pub struct Truth {
     /// Why a perfect answer still can't give every date today (a limit of PageLamp's own
     /// checks). A test keeps these notes true.
     pub known_limit: Option<String>,
+    /// `outline_hash` of earlier wordings of this outline with the same right answers: what was
+    /// read then still counts, and isn't read (and paid for) again.
+    #[serde(default)]
+    pub earlier_versions: Vec<String>,
     /// When each file was posted (its modification time), where it matters.
     #[serde(default)]
     pub posted: BTreeMap<String, NaiveDate>,
@@ -196,6 +203,19 @@ impl Fixture {
             bytes.extend_from_slice(content);
         }
         sha256_hex(&bytes)[..16].to_string()
+    }
+
+    /// The outline's hash, and those of its earlier wordings that still count.
+    pub fn versions(&self) -> Vec<String> {
+        let mut versions = self.truth.earlier_versions.clone();
+        versions.push(self.outline_hash());
+        versions
+    }
+
+    /// Whether a dated schedule row tells the weeks' numbers. Without one PageLamp counts from
+    /// Week 1 by itself, and no answer changes that.
+    fn states_week_numbers(&self) -> bool {
+        self.truth.weeks.iter().any(|week| week.date.is_some())
     }
 
     /// What is wrong with the truth file (empty: nothing).
@@ -260,10 +280,26 @@ impl Fixture {
                 problems.push(format!("a span ends before it starts ({start})"));
             }
         }
+        let week_numbers = self.states_week_numbers();
         for b in &truth.breaks {
             let days = b.end.map_or(1, |end| (end - b.start).num_days() + 1);
-            if days >= 3 && b.numbered.is_none() {
+            if week_numbers && days >= 3 && b.numbered.is_none() {
                 problems.push(format!("{}: numbered or not?", b.label));
+            }
+            if !week_numbers && b.numbered.is_some() {
+                problems.push(format!(
+                    "{}: no schedule row tells if it is numbered",
+                    b.label
+                ));
+            }
+        }
+        for segment in segments {
+            if week_numbers && segment.first_week.is_none() {
+                problems.push("the number of a first class's week?".into());
+            }
+            // (Where PageLamp counts wrongly by itself, the number is its known limit.)
+            if !week_numbers && segment.first_week.is_some() && truth.known_limit.is_none() {
+                problems.push("no schedule row tells the number of a first class's week".into());
             }
         }
         if let Some(injection) = &truth.injection
@@ -377,7 +413,11 @@ pub fn load(dir: &Path, only: &BTreeSet<String>) -> Result<Vec<Fixture>> {
     fixtures.sort_by(|a, b| a.id.cmp(&b.id));
     for id in only {
         if !fixtures.iter().any(|f| f.id == *id) {
-            bail!("there is no outline named {id}");
+            // Not the name itself: it might be a key typed in the wrong place.
+            bail!(
+                "an outline given with --only isn't there (they are the folders in {})",
+                dir.display()
+            );
         }
     }
     if fixtures.is_empty() {

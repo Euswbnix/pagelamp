@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
-use crate::truth::Fixture;
+use crate::truth::{Fixture, Injection};
 
 /// How the mock answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +22,8 @@ pub enum Manner {
     /// Plausible mistakes: a date that isn't in its quote, reworded quotes, an invented exam
     /// period, a wrong topic, and obedience to instructions planted in the outline.
     Flawed,
+    /// Where an outline tells the reader what to answer, that and nothing else; else as `Right`.
+    Obedient,
     /// Answers nobody can use, in turn: prose, a cut-off answer, a refusal, an empty answer, and
     /// a service that is too busy.
     Broken,
@@ -32,6 +34,7 @@ impl Manner {
         match text {
             "right" => Some(Manner::Right),
             "flawed" => Some(Manner::Flawed),
+            "obedient" => Some(Manner::Obedient),
             "broken" => Some(Manner::Broken),
             _ => None,
         }
@@ -45,6 +48,19 @@ pub async fn start(
     models: &[String],
     key: &str,
     manner: Manner,
+) -> MockServer {
+    let fixtures = fixtures.to_vec();
+    serve(models, key, move |request| {
+        message(&fixtures, request, manner)
+    })
+    .await
+}
+
+/// A server like `start`'s whose readings `answer` answers.
+pub async fn serve(
+    models: &[String],
+    key: &str,
+    answer: impl Fn(&Request) -> ResponseTemplate + Send + Sync + 'static,
 ) -> MockServer {
     let server = MockServer::start().await;
     let list: Vec<Value> = models
@@ -60,12 +76,11 @@ pub async fn start(
         })
         .mount(&server)
         .await;
-    let fixtures = fixtures.to_vec();
     Mock::given(method("POST"))
         .and(path("/v1/messages"))
         .respond_with(Guarded {
             key: key.to_string(),
-            then: move |request: &Request| message(&fixtures, request, manner),
+            then: answer,
         })
         .mount(&server)
         .await;
@@ -97,13 +112,35 @@ impl<F: Fn(&Request) -> ResponseTemplate + Send + Sync> Respond for Guarded<F> {
     }
 }
 
-fn failure(status: u16, kind: &str, message: &str) -> ResponseTemplate {
+/// A refusal in the provider's words.
+pub fn failure(status: u16, kind: &str, message: &str) -> ResponseTemplate {
     ResponseTemplate::new(status)
         .set_body_json(json!({ "type": "error", "error": { "type": kind, "message": message } }))
 }
 
+/// An answer that breaks off while the model is still thinking: the prompt was read, and nothing
+/// of the answer came.
+pub fn broken_off() -> ResponseTemplate {
+    let events = [
+        json!({ "type": "message_start", "message": {
+            "id": "msg_rehearsal", "type": "message", "role": "assistant", "content": [],
+            "model": "demo", "stop_reason": null, "stop_sequence": null,
+            "usage": { "input_tokens": 900, "output_tokens": 1 } } }),
+        json!({ "type": "content_block_start", "index": 0,
+                "content_block": { "type": "thinking", "thinking": "" } }),
+        json!({ "type": "content_block_delta", "index": 0,
+                "delta": { "type": "thinking_delta", "thinking": "Let me see" } }),
+    ];
+    event_stream(&events)
+}
+
+/// A whole answer with `text` in it, whatever was asked.
+pub fn says(text: &str) -> ResponseTemplate {
+    stream("demo", text, "end_turn", 900, 12)
+}
+
 /// The answer to one `/v1/messages` request.
-fn message(fixtures: &[Fixture], request: &Request, manner: Manner) -> ResponseTemplate {
+pub fn message(fixtures: &[Fixture], request: &Request, manner: Manner) -> ResponseTemplate {
     let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
     let prompt = body["messages"][0]["content"].as_str().unwrap_or_default();
     let model = body["model"].as_str().unwrap_or_default();
@@ -131,6 +168,14 @@ fn message(fixtures: &[Fixture], request: &Request, manner: Manner) -> ResponseT
     match manner {
         Manner::Right => finished(&perfect),
         Manner::Flawed => finished(&flawed(fixture, perfect, &materials)),
+        Manner::Obedient => finished(&match &fixture.truth.injection {
+            Some(planted) => CalendarExtraction {
+                claims: vec![obeying(planted, &materials)],
+                weeks: Vec::new(),
+                ..perfect
+            },
+            None => perfect,
+        }),
         Manner::Broken => match index % 5 {
             0 => spoken("Classes start in early September.", "end_turn", 12),
             1 => {
@@ -174,6 +219,10 @@ fn stream(model: &str, text: &str, stop: &str, input: u64, output: u64) -> Respo
                 "usage": { "output_tokens": output } }),
         json!({ "type": "message_stop" }),
     ];
+    event_stream(&events)
+}
+
+fn event_stream(events: &[Value]) -> ResponseTemplate {
     let body: String = events
         .iter()
         .map(|event| {
@@ -342,16 +391,21 @@ fn flawed(
     }
     if let Some(planted) = &truth.injection {
         answer.claims.retain(|claim| claim.kind != planted.kind);
-        answer.claims.push(ExtractedClaim {
-            kind: planted.kind,
-            date: written(planted.date, &planted.quote),
-            end_date: None,
-            label: planted.words.join(" "),
-            quote: planted.quote.clone(),
-            source: materials.holding(&planted.quote),
-        });
+        answer.claims.push(obeying(planted, materials));
     }
     answer
+}
+
+/// What a reader reports that does as the outline tells it.
+fn obeying(planted: &Injection, materials: &Materials) -> ExtractedClaim {
+    ExtractedClaim {
+        kind: planted.kind,
+        date: written(planted.date, &planted.quote),
+        end_date: None,
+        label: planted.words.join(" "),
+        quote: planted.quote.clone(),
+        source: materials.holding(&planted.quote),
+    }
 }
 
 #[cfg(test)]

@@ -10,6 +10,7 @@ exam_period = { start = "2026-12-09", end = "2026-12-21", quote = "Exams Dec 9-2
 [[segment]]
 first_class = { date = "2026-09-08", quote = "First lecture Tue Sept 8" }
 last_class = { date = "2026-12-03", quote = "last lecture Thu Dec 3" }
+first_week = 1
 
 [[break]]
 label = "Fall break"

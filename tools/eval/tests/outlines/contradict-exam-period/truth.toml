@@ -1,4 +1,4 @@
-about = "Two files give different exam periods"
+about = "A later file corrects the outline's exam period"
 tags = ["contradiction", "two_files", "prose"]
 folder = "DEM242H7 Wool"
 expected = "proposal"
@@ -17,3 +17,4 @@ kind = "exam_period"
 date = "2026-12-10"
 end = "2026-12-22"
 quote = "Exam period: December 10 to December 22, 2026"
+replaced = true

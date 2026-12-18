@@ -1,6 +1,6 @@
 # DEM291H7 More Tools
 
-Course outline, Fall 2026. The dates are in the last section.
+Course outline, Fall 2026. The dates are in the section called Dates.
 
 ## 1. Handing things in
 

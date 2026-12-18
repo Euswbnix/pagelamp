@@ -81,6 +81,7 @@ fn read_perfectly(fixture: &Fixture, course: &Course, today: NaiveDate) -> RunRe
         usage: None,
         cost_micro_usd: None,
         charged_micro_usd: 0,
+        unrecorded_calls: 0,
     }
 }
 
@@ -118,6 +119,29 @@ fn the_set_is_large_varied_and_invented() {
                 fixture.id
             );
         }
+    }
+}
+
+/// The long outlines say where their dates are: a reader who looks there finds them.
+#[test]
+fn the_long_outlines_point_at_their_dates() {
+    let outlines = outlines();
+    let long = outlines
+        .iter()
+        .filter(|f| f.truth.tags.contains(&"long".to_string()));
+    for fixture in long {
+        let outline = fixture.files.iter().find(|(name, _)| name.ends_with(".md"));
+        // (A checkout on Windows may have other line ends.)
+        let text = String::from_utf8_lossy(&outline.unwrap().1).replace("\r\n", "\n");
+        assert!(
+            text.contains("The dates are in the section called Dates."),
+            "{}",
+            fixture.id
+        );
+        let (_, dates) = text.split_once("\n## Dates\n").unwrap();
+        let section = dates.split("\n## ").next().unwrap();
+        let first = fixture.truth.segment[0].first_class.quote.as_ref().unwrap();
+        assert!(section.contains(first.as_str()), "{}", fixture.id);
     }
 }
 

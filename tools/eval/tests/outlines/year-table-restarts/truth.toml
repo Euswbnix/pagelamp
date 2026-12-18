@@ -9,6 +9,7 @@ week_header = "Week Tuesday Topic"
 [[segment]]
 first_class = { date = "2026-09-08", quote = "First class of the course: September 8, 2026" }
 last_class = { date = "2026-12-01", quote = "Last class before the winter break: December 1, 2026" }
+first_week = 1
 
 [[segment]]
 first_class = { date = "2027-01-12", quote = "First class of the winter half: January 12, 2027" }

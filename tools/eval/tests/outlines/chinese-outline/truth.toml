@@ -10,6 +10,7 @@ exam_period = { start = "2026-12-09", end = "2026-12-21", quote = "期末考试�
 [[segment]]
 first_class = { date = "2026-09-08", quote = "第一次上课：9月8日（周二）" }
 last_class = { date = "2026-12-01", quote = "最后一次上课：12月1日（周二）" }
+first_week = 1
 
 [[break]]
 label = "阅读周"

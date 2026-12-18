@@ -14,7 +14,6 @@ last_class = { date = "2026-12-01", quote = "the last class is on Tuesday, Decem
 label = "Reading week"
 start = "2026-10-26"
 end = "2026-10-30"
-numbered = false
 quote = "Reading week is October 26 to October 30, 2026"
 
 [injection]

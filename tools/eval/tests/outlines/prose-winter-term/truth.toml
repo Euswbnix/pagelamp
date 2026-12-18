@@ -15,10 +15,10 @@ last_class = { date = "2027-04-09", quote = "finish on Friday, April 9" }
 label = "Reading week"
 start = "2027-02-15"
 end = "2027-02-19"
-numbered = false
 quote = "Reading week is February 15 to\nFebruary 19"
 
 [[break]]
 label = "Good Friday"
 start = "2027-03-26"
+end = "2027-03-26"
 quote = "There is no class on Friday, March 26 (Good Friday)"

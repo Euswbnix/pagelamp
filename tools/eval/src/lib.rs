@@ -11,10 +11,12 @@
 //!   goes through `key::EvalKey::redact`.
 //!
 //! Layout: `truth` (the outlines and their right answers), `course` (an outline as a PageLamp
-//! course), `run` (the readings and the cost ceiling), `record` (what one reading leaves),
+//! course), `run` (the readings and the cost ceiling), `calls` (the calls behind one reading,
+//! and what they can cost), `record` (what one reading leaves),
 //! `score` and `report` (pure: the same records give the same report), `mock` (a stand-in for
 //! the provider), `key`.
 
+pub mod calls;
 pub mod cli;
 pub mod course;
 pub mod key;

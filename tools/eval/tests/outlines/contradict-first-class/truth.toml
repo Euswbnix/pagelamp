@@ -10,6 +10,7 @@ stated_term = { text = "Fall 2026", quote = "Fall 2026. Classes begin" }
 [[segment]]
 first_class = { date = "2026-09-10", quote = "The first lecture is on Thursday, September 10, 2026" }
 last_class = { date = "2026-12-03", quote = "The last class is on Thursday, December 3, 2026" }
+first_week = 1
 
 [[break]]
 label = "Reading week"

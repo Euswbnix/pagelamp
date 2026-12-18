@@ -20,19 +20,16 @@ first_week = 13
 label = "Fall reading week"
 start = "2026-10-26"
 end = "2026-10-30"
-numbered = false
 quote = "Fall reading week is October 26 to October 30, 2026"
 
 [[break]]
 label = "Winter break"
 start = "2026-12-23"
 end = "2027-01-08"
-numbered = false
 quote = "The winter break is from December 23, 2026 to January 8, 2027"
 
 [[break]]
 label = "Winter reading week"
 start = "2027-02-15"
 end = "2027-02-19"
-numbered = false
 quote = "Winter reading week is February 15 to February 19, 2027"

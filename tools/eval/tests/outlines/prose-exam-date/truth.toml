@@ -16,5 +16,4 @@ last_class = { date = "2026-12-03", quote = "The last class is Thursday, Decembe
 label = "Reading week"
 start = "2026-10-26"
 end = "2026-10-30"
-numbered = false
 quote = "October 26 to October 30 is reading week"

@@ -14,5 +14,4 @@ last_class = { date = "2026-12-01", quote = "Dernier cours : 2026-12-01" }
 label = "Semaine de lecture"
 start = "2026-10-26"
 end = "2026-10-30"
-numbered = false
 quote = "Semaine de lecture (pas de cours) : 2026-10-26 au 2026-10-30"

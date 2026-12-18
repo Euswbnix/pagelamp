@@ -14,9 +14,11 @@ last_class = { date = "2027-07-28", quote = "Last class: Wednesday, July 28, 202
 [[break]]
 label = "Holiday"
 start = "2027-05-24"
+end = "2027-05-24"
 quote = "except Monday, May 24, 2027, which is a holiday"
 
 [[break]]
 label = "Building closed"
 start = "2027-06-30"
+end = "2027-06-30"
 quote = "Wednesday, June 30, 2027, when the building is closed"

@@ -47,9 +47,14 @@ pub struct RunRecord {
     pub usage: Option<UsageCounts>,
     /// What the recorded tokens cost; `None` when no tokens were recorded or no price is known.
     pub cost_micro_usd: Option<u64>,
-    /// What the reading counts against the ceiling: its cost, or the whole estimate when it may
-    /// have been billed without PageLamp recording tokens.
+    /// What the reading counts against the ceiling: its cost, and the most that each of
+    /// `unrecorded_calls` can have cost.
     pub charged_micro_usd: u64,
+    /// Calls of this reading that may have been billed without PageLamp recording their tokens:
+    /// tries that broke off, and answers it threw away. (Records made before this was counted
+    /// don't have it.)
+    #[serde(default)]
+    pub unrecorded_calls: u32,
 }
 
 /// How a reading ended.
@@ -84,7 +89,8 @@ impl Outcome {
         }
     }
 
-    /// The reading says something about the model (else it is worth another try).
+    /// The model answered, so the reading says something about it. A call that failed and an
+    /// outline PageLamp didn't send are neither right nor wrong.
     pub fn is_answer(&self) -> bool {
         matches!(
             self,

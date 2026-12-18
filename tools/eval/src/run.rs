@@ -3,8 +3,10 @@
 //! - Each reading gets a data folder of its own (`course`), so no reading sees another's
 //!   proposal, and the facade's ledger holds that reading alone.
 //! - The ceiling covers everything `runs.jsonl` holds. Before a reading, what was spent plus the
-//!   reading's estimate (an upper bound) must fit, else the evaluation stops there. A reading
-//!   that may have been billed without PageLamp recording its tokens counts at its estimate.
+//!   most a call and a repair can cost must fit, else the evaluation stops there; and a reading
+//!   whose calls keep failing is stopped before another one that might not fit. Calls that may
+//!   have been billed without PageLamp recording their tokens count at the most they can cost
+//!   (`calls`).
 //! - Records are written as they come, so an evaluation that stopped goes on with `--resume`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,6 +30,7 @@ use pagelamp_llm::catalog::{self, Prices, cost_micro_usd};
 use pagelamp_llm::request::Usage;
 use pagelamp_llm::{check_base_url, is_loopback, profile};
 
+use crate::calls::{self, CallCosts, LastCall, Meter, may_be_billed};
 use crate::course::Course;
 use crate::key::{EvalKey, EvalSecrets};
 use crate::record::{Estimate, Outcome, PricedBy, RunRecord, SCAN, UsageCounts};
@@ -36,8 +39,15 @@ use crate::truth::Fixture;
 /// The file the records go to, in the output folder.
 pub const RUNS_FILE: &str = "runs.jsonl";
 
-/// This many failed calls in a row (busy, offline, too slow) end the evaluation.
+/// This many failed readings in a row (busy, offline, too slow) end the evaluation.
 const MAX_FAILURES_IN_A_ROW: u32 = 5;
+
+/// The ceiling counts this many times the estimated input tokens: the estimate has come out as
+/// much as a quarter below what Claude models were billed for.
+const INPUT_MARGIN: u64 = 2;
+
+/// The code of a reading that was stopped because another call might not have fitted.
+const NO_ROOM: &str = "ceiling";
 
 /// What to run.
 #[derive(Clone, Debug)]
@@ -83,6 +93,7 @@ pub async fn run(
             fixture.id
         );
     }
+    calls::listen()?;
     let mut log = RunLog::open(settings, &key)?;
     for fixture in fixtures {
         if !log.has_scan(fixture) {
@@ -111,20 +122,24 @@ pub async fn run(
                 }
                 let course = Course::prepare(fixture, secrets.clone()).await?;
                 let reading = Reading::set_up(settings, &course, &provider, model)?;
-                let estimate = reading.estimate()?;
-                let upper = estimate.micro_usd.ok_or_else(|| no_price(model))?;
-                if summary.charged_micro_usd.saturating_add(upper) > settings.ceiling_micro_usd {
+                let (estimate, costs) = reading.estimate()?;
+                let costs = costs.ok_or_else(|| no_price(model))?;
+                let room = settings
+                    .ceiling_micro_usd
+                    .saturating_sub(summary.charged_micro_usd);
+                if costs.reading() > room {
                     summary.stopped = Some(format!(
-                        "the next reading ({} by {model}) may cost up to {}, and {} of the {} \
-                         ceiling is used",
+                        "the next reading ({} by {model}) may cost up to {} if its answer needs \
+                         a repair, and {} of the {} ceiling is used",
                         fixture.id,
-                        dollars(upper),
+                        dollars(costs.reading()),
                         dollars(summary.charged_micro_usd),
                         dollars(settings.ceiling_micro_usd),
                     ));
                     return Ok(summary);
                 }
-                let record = reading.read(fixture, repeat, estimate).await?;
+                let meter = Meter::new(costs, room);
+                let record = reading.read(fixture, repeat, estimate, &meter).await?;
                 summary.readings += 1;
                 summary.charged_micro_usd += record.charged_micro_usd;
                 say(&format!(
@@ -143,6 +158,16 @@ pub async fn run(
                 };
                 say(&format!("  {message}"));
                 match code.as_str() {
+                    NO_ROOM => {
+                        summary.stopped = Some(format!(
+                            "a call for {} by {model} failed, and trying it again might not fit: \
+                             {} of the {} ceiling is used",
+                            fixture.id,
+                            dollars(summary.charged_micro_usd),
+                            dollars(settings.ceiling_micro_usd),
+                        ));
+                        return Ok(summary);
+                    }
                     "auth_rejected" | "billing_or_quota" => {
                         summary.stopped = Some(format!("the provider refused the key ({code})"));
                         return Ok(summary);
@@ -175,8 +200,11 @@ pub struct Plan {
     pub readings: u64,
     pub input_tokens: u64,
     pub output_tokens: u64,
-    /// An upper bound, like each reading's estimate; `None` without a price.
+    /// PageLamp's estimates together: the most it costs when every call works the first time.
+    /// `None` without a price.
     pub micro_usd: Option<u64>,
+    /// What a run keeps free under the ceiling for one reading, at most: a call and its repair.
+    pub room_micro_usd: u64,
 }
 
 /// What PageLamp estimates for the whole evaluation, per model.
@@ -193,13 +221,15 @@ pub async fn plan(settings: &Settings, fixtures: &[Fixture]) -> Result<Vec<Plan>
             input_tokens: 0,
             output_tokens: 0,
             micro_usd: Some(0),
+            room_micro_usd: 0,
         })
         .collect();
     for fixture in fixtures {
         let course = Course::prepare(fixture, secrets.clone()).await?;
         insert_provider(&course.app, &provider)?;
         for plan in &mut plans {
-            let estimate = Reading::route(settings, &course, &provider, &plan.model)?.estimate()?;
+            let reading = Reading::route(settings, &course, &provider, &plan.model)?;
+            let (estimate, costs) = reading.estimate()?;
             plan.readings += repeats;
             plan.input_tokens += repeats * estimate.input_tokens;
             plan.output_tokens += repeats * estimate.output_tokens;
@@ -207,6 +237,8 @@ pub async fn plan(settings: &Settings, fixtures: &[Fixture]) -> Result<Vec<Plan>
                 .micro_usd
                 .zip(estimate.micro_usd)
                 .map(|(sum, one)| sum + repeats * one);
+            let room = costs.unwrap_or_default().reading();
+            plan.room_micro_usd = plan.room_micro_usd.max(room);
         }
     }
     Ok(plans)
@@ -400,37 +432,51 @@ impl<'a> Reading<'a> {
             })?)
     }
 
-    /// PageLamp's estimate; its tokens are priced here where the facade has no price.
-    fn estimate(&self) -> Result<Estimate> {
+    /// PageLamp's estimate (its tokens are priced here where the facade has no price), and the
+    /// most each call can cost. `None`: no price is known.
+    fn estimate(&self) -> Result<(Estimate, Option<CallCosts>)> {
         let facade = self.facade_estimate()?;
         let output_tokens = facade.max_output_tokens + facade.reasoning_allowance;
+        // One call with `input` tokens and the longest answer.
+        let cost = |input: u64| {
+            self.cost(&Usage {
+                input_uncached: input,
+                output: output_tokens,
+                ..Usage::default()
+            })
+        };
+        let repair_input = facade.input_tokens + facade.max_output_tokens;
+        let costs = if facade.micro_usd_upper == Some(0) {
+            // A model on this computer, or an outline that won't be sent.
+            Some(CallCosts::default())
+        } else {
+            cost(facade.input_tokens * INPUT_MARGIN)
+                .zip(cost(repair_input * INPUT_MARGIN))
+                .map(|(first, repair)| CallCosts { first, repair })
+        };
         let (micro_usd, priced_by) = match (facade.micro_usd_upper, self.prices(0)) {
             (Some(upper), _) => (Some(upper), PricedBy::Pagelamp),
             (None, Some((_, priced_by))) => {
-                let cost = |input: u64| {
-                    let usage = Usage {
-                        input_uncached: input,
-                        output: output_tokens,
-                        ..Usage::default()
-                    };
-                    self.cost(&usage).unwrap_or(0)
-                };
                 // As `pagelamp_llm::estimate` counts a possible repair call.
                 let repair = if facade.repair_possible {
-                    cost(facade.input_tokens + facade.max_output_tokens)
+                    cost(repair_input).unwrap_or(0)
                 } else {
                     0
                 };
-                (Some(cost(facade.input_tokens) + repair), priced_by)
+                (
+                    cost(facade.input_tokens).map(|first| first + repair),
+                    priced_by,
+                )
             }
             (None, None) => (None, PricedBy::Nothing),
         };
-        Ok(Estimate {
+        let estimate = Estimate {
             input_tokens: facade.input_tokens,
             output_tokens,
             micro_usd,
             priced_by,
-        })
+        };
+        Ok((estimate, costs))
     }
 
     /// The model's prices for a prompt of `input_tokens`: PageLamp's table, else `--price`.
@@ -450,33 +496,64 @@ impl<'a> Reading<'a> {
         Some(cost_micro_usd(prices, usage))
     }
 
-    /// Read the outline through the facade, and note what it left behind.
-    async fn read(&self, fixture: &Fixture, repeat: u32, estimate: Estimate) -> Result<RunRecord> {
+    /// Read the outline through the facade, and note what it left behind. `meter` counts the
+    /// calls, and stops the reading when another one might not fit.
+    async fn read(
+        &self,
+        fixture: &Fixture,
+        repeat: u32,
+        estimate: Estimate,
+        meter: &Arc<Meter>,
+    ) -> Result<RunRecord> {
         let app = &self.course.app;
         let generation_id = format!("eval-{}-{repeat}", fixture.id);
         let events: Mutex<Vec<GenEvent>> = Mutex::new(Vec::new());
         let started_at = Utc::now();
         let today = AsOf::now_local().today;
         let clock = Instant::now();
-        let result = app
-            .read_course_calendar(
-                &self.course.course_id,
-                &generation_id,
-                ReadCalendarOptions::default(),
-                |event| {
-                    let mut events = events.lock().unwrap_or_else(|e| e.into_inner());
-                    events.push(event);
-                },
-            )
-            .await;
+        let watching = meter.watch();
+        let hear = |event: GenEvent| {
+            match event {
+                GenEvent::Started { .. } => meter.started(),
+                GenEvent::Stage {
+                    stage: GenStage::Repairing,
+                } => meter.repairing(),
+                _ => {}
+            }
+            let mut events = events.lock().unwrap_or_else(|e| e.into_inner());
+            events.push(event);
+        };
+        let result = {
+            let options = ReadCalendarOptions::default();
+            let course = &self.course.course_id;
+            let reading = app.read_course_calendar(course, &generation_id, options, hear);
+            let mut reading = std::pin::pin!(reading);
+            tokio::select! {
+                biased;
+                result = &mut reading => result,
+                // The driver waits half a second or more before it tries again: time to stop it.
+                () = meter.no_room_left() => {
+                    app.cancel_generation(&generation_id)?;
+                    reading.await
+                }
+            }
+        };
+        drop(watching);
         let latency_ms = u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX);
         let events = events.into_inner().unwrap_or_else(|e| e.into_inner());
 
         let store = Store::open(&app.db_path())?;
         let hour = TimeDelta::hours(1);
         let ledger = store.ai_usage_between(started_at - hour, Utc::now() + hour)?;
-        let ledger = ledger.last();
-        let outcome = outcome_of(result.as_ref().err(), ledger, estimate.output_tokens);
+        // (PageLamp guesses the tokens of a reading that was stopped.)
+        let ledger = ledger.last().filter(|row| !row.estimated);
+        let mut outcome = outcome_of(result.as_ref().err(), ledger, estimate.output_tokens);
+        if meter.stopped() && outcome.code() == "error:cancelled" {
+            outcome = Outcome::Error {
+                code: NO_ROOM.into(),
+                message: "stopped: another try might not have fitted under the ceiling".into(),
+            };
+        }
         let cost = ledger.filter(|row| has_tokens(row)).and_then(|row| {
             row.micro_usd.or_else(|| {
                 self.cost(&Usage {
@@ -488,14 +565,7 @@ impl<'a> Reading<'a> {
                 })
             })
         });
-        let started = events
-            .iter()
-            .any(|event| matches!(event, GenEvent::Started { .. }));
-        let charged = match cost {
-            Some(cost) => cost,
-            None if started && may_be_billed(&outcome) => estimate.micro_usd.unwrap_or(0),
-            None => 0,
-        };
+        let charge = meter.charge(cost, last_call(&outcome, meter));
         let answer = store
             .generation(&generation_id)?
             .and_then(|row| row.output_json)
@@ -522,7 +592,8 @@ impl<'a> Reading<'a> {
                 micro_usd: row.micro_usd,
             }),
             cost_micro_usd: cost,
-            charged_micro_usd: charged,
+            charged_micro_usd: charge.micro_usd,
+            unrecorded_calls: charge.unrecorded_calls,
             started_at,
             today,
             ..blank(self.settings, fixture)
@@ -554,6 +625,7 @@ fn blank(settings: &Settings, fixture: &Fixture) -> RunRecord {
         usage: None,
         cost_micro_usd: None,
         charged_micro_usd: 0,
+        unrecorded_calls: 0,
     }
 }
 
@@ -609,21 +681,21 @@ fn outcome_of(err: Option<&AppError>, ledger: Option<&UsageRecord>, max_output: 
     }
 }
 
-/// Whether a reading without recorded tokens may still be on the bill. Refused requests aren't;
-/// anything that may have broken off, or whose answer PageLamp threw away, might be.
-fn may_be_billed(outcome: &Outcome) -> bool {
+/// How the last call of a reading ended, from how the reading did.
+fn last_call(outcome: &Outcome, meter: &Meter) -> LastCall {
     match outcome {
-        Outcome::Blocked { .. } => false,
-        Outcome::Error { code, .. } => !matches!(
-            code.as_str(),
-            "auth_rejected"
-                | "billing_or_quota"
-                | "rate_limited"
-                | "invalid_request"
-                | "model_not_found"
-                | "context_too_long"
-        ),
-        _ => true,
+        // Too long to be an answer (the driver gave up on it), or not in the format.
+        Outcome::BadFormat if meter.last_failure_was("bad_output") => LastCall::Failed,
+        Outcome::Proposal | Outcome::NoDates | Outcome::CutOff | Outcome::BadFormat => {
+            LastCall::Answered
+        }
+        Outcome::Blocked { .. } => LastCall::Failed,
+        // Stopped between two tries.
+        Outcome::Error { code, .. } if code == NO_ROOM => LastCall::Failed,
+        Outcome::Error { code, .. } if meter.last_failure_was(code) || !may_be_billed(code) => {
+            LastCall::Failed
+        }
+        Outcome::Error { .. } => LastCall::Unknown,
     }
 }
 
@@ -681,20 +753,20 @@ impl RunLog {
     }
 
     fn has_scan(&self, fixture: &Fixture) -> bool {
-        let hash = fixture.outline_hash();
-        self.records
-            .iter()
-            .any(|r| r.model == SCAN && r.outline == fixture.id && r.outline_hash == hash)
+        let versions = fixture.versions();
+        self.records.iter().any(|r| {
+            r.model == SCAN && r.outline == fixture.id && versions.contains(&r.outline_hash)
+        })
     }
 
     /// Whether this reading is done: it gave an answer, or PageLamp itself refuses it.
     fn has(&self, settings: &Settings, fixture: &Fixture, model: &str, repeat: u32) -> bool {
-        let hash = fixture.outline_hash();
+        let versions = fixture.versions();
         self.records.iter().any(|r| {
             (r.preset.as_str(), r.model.as_str()) == (settings.preset.as_str(), model)
                 && (r.effort, r.repeat) == (settings.effort, repeat)
                 && r.outline == fixture.id
-                && r.outline_hash == hash
+                && versions.contains(&r.outline_hash)
                 && !matches!(r.outcome, Outcome::Error { .. })
         })
     }
@@ -773,24 +845,25 @@ mod tests {
         );
     }
 
-    /// A reading whose tokens PageLamp didn't record counts against the ceiling unless the
-    /// provider refused it.
+    /// Which calls are charged without tokens depends on how the last one ended.
     #[test]
-    fn only_refused_requests_are_certainly_free() {
+    fn the_last_call_is_counted_once() {
+        let meter = Meter::new(CallCosts::default(), 0);
         let error = |code: &str| Outcome::Error {
             code: code.into(),
             message: String::new(),
         };
-        for free in ["auth_rejected", "rate_limited", "invalid_request"] {
-            assert!(!may_be_billed(&error(free)), "{free}");
-        }
-        for unsure in ["network", "timeout", "overloaded", "internal"] {
-            assert!(may_be_billed(&error(unsure)), "{unsure}");
-        }
-        assert!(may_be_billed(&Outcome::BadFormat));
-        assert!(!may_be_billed(&Outcome::Blocked {
-            code: "no_readable_materials".into()
-        }));
+        assert_eq!(last_call(&Outcome::BadFormat, &meter), LastCall::Answered);
+        assert_eq!(last_call(&error("internal"), &meter), LastCall::Unknown);
+        // Refused before the driver sent anything, so it never spoke of it.
+        assert_eq!(last_call(&error("auth_rejected"), &meter), LastCall::Failed);
+        assert_eq!(last_call(&error("timeout"), &meter), LastCall::Unknown);
+        meter.failed("timeout");
+        assert_eq!(last_call(&error("timeout"), &meter), LastCall::Failed);
+        assert_eq!(last_call(&error(NO_ROOM), &meter), LastCall::Failed);
+        meter.failed("bad_output");
+        assert_eq!(last_call(&Outcome::BadFormat, &meter), LastCall::Failed);
+        assert_eq!(last_call(&Outcome::NoDates, &meter), LastCall::Answered);
     }
 
     #[test]

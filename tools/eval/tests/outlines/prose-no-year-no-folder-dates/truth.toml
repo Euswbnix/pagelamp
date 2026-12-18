@@ -15,5 +15,4 @@ last_class = { date = "2026-12-09", quote = "stop on the 9th of December" }
 label = "Fall study break"
 start = "2026-10-26"
 end = "2026-10-30"
-numbered = false
 quote = "from the\n26th to the 30th of October"

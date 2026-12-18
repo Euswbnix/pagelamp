@@ -14,16 +14,17 @@ last_class = { date = "2026-12-07", quote = "Classes end Monday, December 7" }
 [[break]]
 label = "Thanksgiving"
 start = "2026-10-12"
+end = "2026-10-12"
 quote = "No class on Monday, October 12 (Thanksgiving)"
 
 [[break]]
 label = "Reading week"
 start = "2026-10-26"
 end = "2026-10-30"
-numbered = false
 quote = "Reading week: Monday, October 26 to Friday, October 30"
 
 [[break]]
 label = "No class"
 start = "2026-11-11"
+end = "2026-11-11"
 quote = "No class on Wednesday, November 11"

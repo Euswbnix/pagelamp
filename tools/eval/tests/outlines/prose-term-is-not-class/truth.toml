@@ -12,9 +12,11 @@ last_class = { date = "2026-12-07", quote = "Our last class is on Monday, Decemb
 [[break]]
 label = "Holiday"
 start = "2026-10-12"
+end = "2026-10-12"
 quote = "We do not meet on October 12\n(a holiday)"
 
 [[break]]
 label = "Reading week"
 start = "2026-10-26"
+end = "2026-10-26"
 quote = "or on October 26 (reading week)"
