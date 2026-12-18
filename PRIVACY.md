@@ -1,6 +1,6 @@
 # Privacy
 
-*Last updated: 2026-10-18 · applies to PageLamp v0.1.0 (the latest stable release), v0.3.0-alpha.1
+*Last updated: 2026-12-18 · applies to PageLamp v0.1.0 (the latest stable release), v0.3.0-alpha.1
 (a pre-release) and the main branch. Items marked **(v0.3)** are true from v0.3.0-alpha.1 on;
 v0.1.0 doesn't have them. Items marked **(next)** are on the main branch for the next pre-release
 and in no release yet.*
@@ -19,6 +19,7 @@ who build PageLamp never receive your data.
 | **(v0.3)** Your update settings, the result of the last update check, and the version you last ran | the same database | to know when the next check is due and to show "What's new" once |
 | **(v0.3)** Your automatic sync setting, and when PageLamp last synced or tried to | the same database | to know when the next sync is due |
 | **(v0.3)** For each Canvas course, a list of what PageLamp didn't read and why: the title Canvas shows for the item (a tab, a module item, a page or a file), its link and a reason; and which pages and files the texts it read link to (addresses only, never a link's words) | the same database; deleted when you remove the source | to tell you and your AI app what isn't in PageLamp, and to avoid reading a page again just to follow its links |
+| **(next)** For a course whose folder is missing from your course folder: a checksum (SHA-256) of each of its files | the same database; deleted when the folder is back, when you remove the source, or with the course | to know the text again if it turns up in another folder, so that text your AI app may not read stays closed |
 | **(v0.3)** A backup of the database, made before an update changes its format | `pagelamp.db.v<N>.bak` next to the database (on macOS and Linux its permissions let only your account read it); only the newest is kept, and it is deleted when you remove your last source | so a failed update can be undone. It holds the same course data as the database |
 | **(next)** For each course you removed: its name and code, its ID at its source (the Canvas course ID or the folder's name) and which source it came from, why and when you removed it, when its data is to be or was deleted, your choices for deleting it, whether its downloaded files still wait for the Trash, whether Canvas restricts access to it by date, and your settings for it (AI policy and its note, AI access, your answer about sharing its materials with AI services, whether it was hidden, the dates you set (and that you confirmed them), that you are still taking it (and until when), and its calendar's dates (and where they came from) without break labels or week topics); no material text | the same database, until you undo the removal, a restore brings the course back, you run `pagelamp course forget`, or you remove its source | so a sync doesn't add the course back, and restoring it brings your settings back |
 | **(next)** The model providers you add (their kind, name and address, when you added them and the result of their last test), which model each of PageLamp's AI features would use and how hard it thinks, your monthly AI budget, for each provider which version of PageLamp's note on its use of your data you accepted, and when, and the models without a known price you accepted | the same database | to use the providers you set up the way you chose |
@@ -105,6 +106,16 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   **(next)** Its dates can still set the weeks of the other courses of its school session, and you
   can copy them to those courses; your AI app is never told which course they come from (dates it
   lends are described as another course's of the same session, and copied dates as your own).
+- **If you rename, move or lose sight of a course's folder:** **v0.1.0 and v0.3.0-alpha.1 forget
+  these settings.** When a sync doesn't find the folder under its name, they delete the course with
+  everything you set for it, and your AI app can read it again when the folder is back or has its
+  new name. With those versions, check both settings after you change something in your course
+  folder. **(next)** PageLamp keeps the course with your settings as "Folder not found", without
+  its materials, until its folder is back or you remove it, and a folder that clearly is the same
+  course under a new name keeps them. If files of a course your AI app may not read turn up in
+  another folder of the same course folder, the course they are in now has AI access off from the
+  start (a course you already had: from that sync on), and the sync says so; you can turn it on.
+  PageLamp knows them by their content: a file you changed in between isn't recognised.
 - **(next) Sharing a course's materials with AI services:** `pagelamp course sharing <course>
   allowed|not-sure|not-allowed` (the app's screens for it are still turned off) records your
   answer, for example from the syllabus. With

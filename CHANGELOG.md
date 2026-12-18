@@ -51,6 +51,34 @@ On the main branch for the next pre-release; in no release yet.
   an enrollment window (so it isn't used to count weeks) and how many removed courses are still
   waiting for their purge or for their files to go to the Trash (counts only, never names).
 
+### Fixed
+- **Your settings for a course no longer go when its folder is renamed, moved or missing.** In
+  v0.1.0 and v0.3.0-alpha.1, the next sync (in v0.3.0-alpha.1 also one that started by itself)
+  deleted a course of your course folder, with everything you had set for it, when the course's
+  own folder was renamed (even if only upper and lower case changed), moved, replaced by a link or
+  away for a while. It deleted all of them at once when the course folder was empty, for example
+  because its disk wasn't connected. When the folder was back, the course started again with the
+  defaults: your AI app could read a course you had marked "No AI" or switched off. PageLamp can't
+  bring those settings back, so check the AI policy, the AI access, the dates and the hidden
+  courses if you use a course folder. Now:
+  - A course for which you set anything stays, without its materials, as "Folder not found" among
+    the past courses. When its folder is back, everything is as it was. To get rid of the course,
+    remove it, or put its settings back to the defaults. A course without any settings still goes
+    with its folder.
+  - If there is no course in the course folder at all, nothing is deleted, and the sync says so.
+    Nor is any course when an entry there can't be read.
+  - A course keeps its settings under a new name if it is clear which course it is: one folder is
+    gone, one is new, and the two have the same course code or mostly the same files. The sync
+    tells you. Otherwise PageLamp doesn't guess. A change of upper and lower case is no new name.
+  - If files of a course that your AI app may not read ("No AI", AI access off, or hidden) turn up
+    in another folder, for example because you moved the course into "Archive", AI access is off
+    for the course they are in now, before any of its text can be read. The sync tells you, and you
+    can turn it on.
+  - The sync says when it doesn't read a course because there is only a link to its folder.
+- `pagelamp course term <course> --end <date>` keeps the start date you set before, and `--start`
+  the end date. `pagelamp course policy <course> <policy>` without `--note` keeps the note;
+  `--note ""` clears it. Both used to clear what you left out.
+
 ### Upgrading from 0.3.0-alpha.1
 - The first start of this version upgrades the database to format 4. It saves a copy as
   `pagelamp.db.v3.bak` next to it first; if the copy can't be written, the upgrade still goes
