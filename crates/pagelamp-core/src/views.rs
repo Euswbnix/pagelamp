@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::auto_sync::{self, AutoSync, LightSync};
 use crate::coverage::{self, CoverageReason, CoverageView};
-use crate::dates::{Tz, course_date, time_zone};
+use crate::dates::{self, Tz, course_date, time_zone};
 use crate::lifecycle::{self, LifecycleInput};
 use crate::model::*;
 use crate::store::Store;
@@ -97,6 +97,15 @@ impl AsOf {
     /// The student's calendar date at `instant` (see `local`).
     pub fn local_date(&self, instant: Timestamp) -> NaiveDate {
         self.local(instant).date_naive()
+    }
+
+    /// The last second of `day` on the student's clock: how something with a date and no time
+    /// is stored (`dates::end_of_day`).
+    pub fn end_of_day(&self, day: NaiveDate) -> Timestamp {
+        match self.tz {
+            Some(tz) => dates::end_of_day(day, &tz),
+            None => dates::end_of_day(day, &Local),
+        }
     }
 }
 

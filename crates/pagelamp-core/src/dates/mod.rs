@@ -12,7 +12,7 @@
 
 pub mod parse;
 
-use chrono::{Datelike, NaiveDate, NaiveDateTime, TimeDelta};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, TimeDelta, TimeZone, Utc};
 
 pub use chrono_tz::Tz;
 
@@ -34,6 +34,28 @@ pub fn course_datetime(instant: Timestamp, tz: Option<Tz>) -> NaiveDateTime {
 /// The calendar date of `instant` in the course's time zone (UTC without one).
 pub fn course_date(instant: Timestamp, tz: Option<Tz>) -> NaiveDate {
     course_datetime(instant, tz).date()
+}
+
+/// The instant of a wall-clock time in `tz`. In the hour a change to summer time skips there
+/// is no such time: the one an hour later is used. In the hour that comes twice in autumn, the
+/// first.
+pub fn local_to_utc<Z: TimeZone>(naive: NaiveDateTime, tz: &Z) -> Option<Timestamp> {
+    tz.from_local_datetime(&naive)
+        .earliest()
+        .or_else(|| {
+            tz.from_local_datetime(&(naive + TimeDelta::hours(1)))
+                .earliest()
+        })
+        .map(|local| local.with_timezone(&Utc))
+}
+
+/// The last second of `day` in `tz`. Something that has a date and no time (an all-day event,
+/// a due date without a time) is stored as this instant in the student's zone, so it shows as
+/// that day there. Midnight in UTC, or at the start of the day somewhere else, would show as
+/// the day before in the Americas.
+pub fn end_of_day<Z: TimeZone>(day: NaiveDate, tz: &Z) -> Timestamp {
+    let last = day.and_hms_opt(23, 59, 59).expect("a valid time");
+    local_to_utc(last, tz).unwrap_or_else(|| last.and_utc())
 }
 
 /// The Monday of `date`'s week (weeks run Monday to Sunday).
