@@ -82,6 +82,8 @@ export function createProposalsMock(deps: {
   reminded: Set<string>;
   respond: <T>(value: T | (() => T), extraLatency?: number) => Promise<T>;
   findCourse: (courseId: string) => MockCourse;
+  /** The course has a calendar in force, a saved or copied one too: no reading is offered. */
+  hasCalendar: (c: MockCourse) => boolean;
   /** One step of a run (the mock's sync step; 0 in tests). */
   step: () => Promise<void>;
   /** What stops every reading of a course whose own state allows one (the AI mock's). */
@@ -694,9 +696,7 @@ export function createProposalsMock(deps: {
       .filter((c) => {
         const candidates = candidatesOf(c);
         return (
-          c.lifecycle.group !== "past" &&
-          !stateOf(c.course.id).accepted &&
-          blockedOf(c, candidates) === null
+          c.lifecycle.group !== "past" && !deps.hasCalendar(c) && blockedOf(c, candidates) === null
         );
       })
       .map((c) => {

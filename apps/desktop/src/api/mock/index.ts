@@ -664,6 +664,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     reminded,
     respond,
     findCourse,
+    hasCalendar,
     step: () => sleep(syncStep),
     // The AI mock's routing (created below; called later).
     readingBlock: (courseId) => readingBlock(courseId),
@@ -1177,13 +1178,6 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     acceptStudyPlan: studyPlans.acceptStudyPlan,
     setStudyPlanItemDone: studyPlans.setStudyPlanItemDone,
     ...remindersApi,
-
-    // Like the facade: a course with a calendar in force isn't offered, a saved or copied one's
-    // too (the proposals mock knows only the accepted ones).
-    syllabusReadingOffers: async () =>
-      (await courseProposals.api.syllabusReadingOffers()).filter(
-        (offer) => !hasCalendar(findCourse(offer.course_id)),
-      ),
 
     downloadMaterialFiles: async (courseId, materialIds, onEvent) => {
       const c = findCourse(courseId);
