@@ -128,13 +128,17 @@ pub fn estimate(
             return Some(0);
         }
         let entry = entry?;
-        let call = |input_uncached: u64| {
+        let call = |input: u64| {
+            let mut prices = entry.prices(input);
+            if caches_unasked(profile.wire, model) {
+                prices.input = prices.input.max(prices.cache_write);
+            }
             let usage = Usage {
-                input_uncached,
+                input_uncached: input,
                 output: max_output + reasoning_allowance,
                 ..Usage::default()
             };
-            cost_micro_usd(entry.prices(input_uncached), &usage)
+            cost_micro_usd(prices, &usage)
         };
         // A repair re-sends the prompt plus the first answer.
         let repair = if repair_possible {
@@ -157,11 +161,35 @@ pub fn estimate(
     }
 }
 
-/// What `usage` of `model` cost (the ledger), if its price is known; 0 on this computer.
+/// Whether the provider writes a prompt to its cache without being asked, at a price of its
+/// own: OpenAI does, natively and through OpenRouter. From GPT-5.6 on a write costs 1.25 times
+/// the input price; earlier models have no such price in the list. Anthropic and Qwen cache only
+/// what they are asked to, and PageLamp doesn't ask; the others' writes cost no more than input.
+/// [https://developers.openai.com/api/docs/guides/prompt-caching and
+/// https://openrouter.ai/docs/features/prompt-caching, read 2026-12-18]
+fn caches_unasked(wire: Wire, model: &str) -> bool {
+    match wire {
+        Wire::OpenAiResponses => true,
+        // (`~openai/…-latest` is OpenRouter's name for the newest of a family.)
+        Wire::OpenAiChat => model.trim_start_matches('~').starts_with("openai/"),
+        Wire::AnthropicMessages | Wire::OllamaNative => false,
+    }
+}
+
+/// What `usage` of `model` cost (the ledger), if its price is known: by the price list, or what
+/// the provider said where that was more. 0 on this computer.
 pub fn usage_cost(profile: &ProviderProfile, model: &str, usage: &Usage) -> Option<u64> {
     if profile.on_device() {
         return Some(0);
     }
+    match list_cost(profile, model, usage) {
+        Some(listed) => Some(listed.saturating_add(usage.above_list)),
+        None => (usage.above_list > 0).then_some(usage.above_list),
+    }
+}
+
+/// What `usage` of `model` costs by the price list.
+pub(crate) fn list_cost(profile: &ProviderProfile, model: &str, usage: &Usage) -> Option<u64> {
     let entry = catalog::lookup(&profile.id, model)?;
     Some(cost_micro_usd(entry.prices(usage.input()), usage))
 }

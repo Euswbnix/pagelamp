@@ -140,6 +140,9 @@ impl Dialect for OpenAiChat {
         }
         if data["usage"].is_object() {
             steps.push(Step::Usage(usage(&data["usage"])));
+            if let Some(dollars) = data["usage"]["cost"].as_f64() {
+                steps.push(Step::Cost(micro_usd(dollars)));
+            }
         }
         Ok(steps)
     }
@@ -204,20 +207,28 @@ fn from_code(code: Option<&str>, message: Option<&str>, fallback: ModelErrorKind
     ModelError::new(kind, message.unwrap_or_default()).with_code(code.map(str::to_string))
 }
 
-/// `usage` of a Chat Completions stream (`prompt_tokens` includes cached ones). Some services
+/// Dollars as whole micro-dollars, rounded up (but for what binary fractions add).
+fn micro_usd(dollars: f64) -> u64 {
+    (dollars * 1_000_000.0 - 0.001).ceil() as u64
+}
+
+/// `usage` of a Chat Completions stream (`prompt_tokens` includes those read from a cache and
+/// those written to one, which OpenRouter counts as `cache_write_tokens`). Some services
 /// (Gemini's compatible endpoint) leave the thinking tokens they bill out of
 /// `completion_tokens` and count them in `total_tokens` only: the larger count is the output.
 fn usage(usage: &Value) -> Usage {
     let input = count(&usage["prompt_tokens"]);
     let beyond_input = count(&usage["total_tokens"]).saturating_sub(input);
     let cached = count(&usage["prompt_tokens_details"]["cached_tokens"]);
+    let written = count(&usage["prompt_tokens_details"]["cache_write_tokens"]);
     Usage {
-        input_uncached: input.saturating_sub(cached),
+        input_uncached: input.saturating_sub(cached + written),
         cache_read: cached,
-        cache_write: 0,
+        cache_write: written,
         output: count(&usage["completion_tokens"]).max(beyond_input),
         reasoning: usage["completion_tokens_details"]["reasoning_tokens"].as_u64(),
         estimated: false,
+        above_list: 0,
     }
 }
 
@@ -258,6 +269,34 @@ mod tests {
                 (900, 4000, reasoning),
                 "{shape}"
             );
+        }
+    }
+
+    /// Input written to a cache has its own price, so it is told apart.
+    #[test]
+    fn cache_writes_are_told_from_other_input() {
+        let usage = usage(&json!({
+            "prompt_tokens": 12000, "completion_tokens": 40, "total_tokens": 12040,
+            "prompt_tokens_details": { "cached_tokens": 4000, "cache_write_tokens": 7000 }
+        }));
+        assert_eq!(
+            (usage.input_uncached, usage.cache_read, usage.cache_write),
+            (1000, 4000, 7000)
+        );
+    }
+
+    #[test]
+    fn dollars_become_whole_micro_dollars() {
+        for (dollars, micro) in [
+            (0.0, 0),
+            (0.00006, 60),
+            (0.000123, 123), // a little more than that in binary
+            (0.0000301, 31),
+            (1.25, 1_250_000),
+            (-1.0, 0),
+            (f64::NAN, 0),
+        ] {
+            assert_eq!(micro_usd(dollars), micro, "{dollars}");
         }
     }
 

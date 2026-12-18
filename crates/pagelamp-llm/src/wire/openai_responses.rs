@@ -180,16 +180,39 @@ fn from_code(code: Option<&str>, message: Option<&str>, fallback: ModelErrorKind
     ModelError::new(kind, message.unwrap_or_default()).with_code(code.map(str::to_string))
 }
 
-/// `usage` of a completed response (`input_tokens` includes the cached ones).
+/// `usage` of a completed response (`input_tokens` includes those read from the cache and those
+/// written to it, which have prices of their own).
 fn usage(usage: &Value) -> Usage {
     let input = count(&usage["input_tokens"]);
     let cached = count(&usage["input_tokens_details"]["cached_tokens"]);
+    let written = count(&usage["input_tokens_details"]["cache_write_tokens"]);
     Usage {
-        input_uncached: input.saturating_sub(cached),
+        input_uncached: input.saturating_sub(cached + written),
         cache_read: cached,
-        cache_write: 0,
+        cache_write: written,
         output: count(&usage["output_tokens"]),
         reasoning: usage["output_tokens_details"]["reasoning_tokens"].as_u64(),
         estimated: false,
+        above_list: 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The example of OpenAI's page on prompt caching: of 12,000 input tokens 4,000 were read
+    /// from the cache and 7,000 written to it.
+    #[test]
+    fn cache_writes_are_told_from_other_input() {
+        let usage = usage(&json!({
+            "input_tokens": 12000, "output_tokens": 40,
+            "input_tokens_details": { "cached_tokens": 4000, "cache_write_tokens": 7000 }
+        }));
+        assert_eq!(
+            (usage.input_uncached, usage.cache_read, usage.cache_write),
+            (1000, 4000, 7000)
+        );
+        assert_eq!((usage.input(), usage.output), (12000, 40));
     }
 }

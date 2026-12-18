@@ -92,6 +92,7 @@ impl Dialect for OllamaNative {
                 output: count(&data["eval_count"]),
                 reasoning: None,
                 estimated: false,
+                above_list: 0,
             }));
             let stop = match data["done_reason"].as_str() {
                 Some("length") => StopReason::MaxTokens,

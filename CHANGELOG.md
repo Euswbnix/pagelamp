@@ -43,9 +43,10 @@ On the main branch for the next pre-release; in no release yet.
 - `pagelamp ai`: add model providers (with an API key, or a model server on this computer), list
   their models, test one, choose the model a feature uses, and set a monthly budget.
   The budget counts runs that failed, were stopped or were cut off too, for what the provider may
-  bill, and leaves a margin for text that is longer than estimated. An answer cut off at its length
-  limit says so, and an Anthropic key that covers a whole organization says to create one for a
-  single workspace instead.
+  bill (with OpenRouter, what it says it charged if that is more than the listed price), and leaves
+  a margin for text that is longer than estimated. An answer cut off at its length limit says so,
+  and an Anthropic key that covers a whole organization says to create one for a single workspace
+  instead.
   `pagelamp course sharing` records whether a course's materials may be shared with AI
   services. One feature uses a model so far: syllabus reading (the next item). The app's screens
   for it are still turned off. Keys are kept in the system keychain (see

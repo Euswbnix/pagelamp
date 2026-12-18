@@ -92,6 +92,9 @@ pub struct Quirks {
     pub effort_param: EffortParam,
     /// Don't send `stream_options: {include_usage: true}` (Chat Completions).
     pub no_stream_usage: bool,
+    /// `usage.cost` is what the call cost in US dollars (OpenRouter). Other servers may mean
+    /// something else by it.
+    pub cost_in_usage: bool,
     /// Extra JSON merged into every request body (e.g. OpenRouter's privacy routing).
     pub extra_body: Option<toml::Table>,
     /// Extra headers, `{product}` replaced by the product name.

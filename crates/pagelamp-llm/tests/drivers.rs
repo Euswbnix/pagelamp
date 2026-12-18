@@ -139,7 +139,8 @@ async fn openai_streams_text_and_usage_with_store_off() {
             cache_write: 0,
             output: 90,
             reasoning: Some(64),
-            estimated: false
+            estimated: false,
+            above_list: 0,
         }
     );
     assert_eq!(
@@ -380,7 +381,8 @@ async fn anthropic_streams_text_skips_thinking_and_counts_cache() {
             cache_write: 1000,
             output: 95,
             reasoning: None,
-            estimated: false
+            estimated: false,
+            above_list: 0,
         }
     );
     assert_eq!(
@@ -685,7 +687,8 @@ async fn openrouter_streams_with_privacy_routing_attribution_and_usage() {
             cache_write: 0,
             output: 90,
             reasoning: Some(64),
-            estimated: false
+            estimated: false,
+            above_list: 0,
         }
     );
     assert_eq!(outcome.model_reported.as_deref(), Some("openai/gpt-6-luna"));
@@ -1279,6 +1282,80 @@ async fn thinking_that_used_up_the_limit_is_a_cut_off_answer() {
         ),
         (None, 900, 1000)
     );
+}
+
+/// OpenRouter says what it charged: the host it chose may be dearer than the listed price, which
+/// then counts call by call. Nothing is taken from a lower figure, nor from another server's
+/// `cost`, which may be anything.
+#[tokio::test]
+async fn what_openrouter_charged_counts_where_it_is_more() {
+    // 1,000 tokens in at $0.10 and 100 out at $0.50 per million: 150 micro-dollars.
+    let counts =
+        |cost: Value| json!({ "prompt_tokens": 1000, "completion_tokens": 100, "cost": cost });
+    for (preset, model, cost, spent) in [
+        ("openrouter", "openai/gpt-6-luna", json!(0.00048), Some(480)),
+        ("openrouter", "openai/gpt-6-luna", json!(0.00009), Some(150)),
+        ("openrouter", "openai/gpt-6-luna", Value::Null, Some(150)),
+        // Not in the price list: what it charged is all there is to know.
+        ("openrouter", "demo/new-model", json!(0.0000301), Some(31)),
+        ("openrouter", "demo/new-model", Value::Null, None),
+        ("custom", "openai/gpt-6-luna", json!(0.00048), None),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(chat_answer("Yes.", "stop", counts(cost.clone())))
+            .mount(&server)
+            .await;
+        // (A server on this computer costs nothing, so the cost is asked of the real address.)
+        let backend = driver(preset, &format!("{}/api/v1", server.uri()));
+        let outcome = run(&backend, request(model, OutputSpec::Text)).await.0;
+        let usage = outcome.unwrap().usage;
+        let real = match preset {
+            "custom" => "https://models.example.com/v1",
+            _ => "https://openrouter.ai/api/v1",
+        };
+        let profile = pagelamp_llm::profile::preset(preset)
+            .unwrap()
+            .with_base_url(check_base_url(real).unwrap());
+        assert_eq!(
+            pagelamp_llm::estimate::usage_cost(&profile, model, &usage),
+            spent,
+            "{preset} {model} {cost}"
+        );
+    }
+}
+
+/// Two calls, one of them dearer than listed: the cheaper one doesn't make up for it.
+#[tokio::test]
+async fn what_each_call_cost_adds_up() {
+    let server = MockServer::start().await;
+    let answer = |text: &str, cost: f64| {
+        let counts = json!({ "prompt_tokens": 1000, "completion_tokens": 100, "cost": cost });
+        chat_answer(text, "stop", counts)
+    };
+    Mock::given(method("POST"))
+        .respond_with(answer("Not JSON.", 0.0004))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(answer(
+            r#"{"summary":"Week 3","citations":["c1"]}"#,
+            0.00001,
+        ))
+        .mount(&server)
+        .await;
+    let mut profile = preset("openrouter")
+        .unwrap()
+        .with_base_url(check_base_url(&format!("{}/api/v1", server.uri())).unwrap());
+    profile.quirks.json_object_only = true;
+    let key = ApiKey::new(KEY);
+    let backend = Backend::Http(HttpDriver::new(profile, Some(key)).unwrap());
+    let sent = request("openai/gpt-6-luna", json_output());
+    let outcome = run(&backend, sent).await.0.unwrap();
+    assert!(outcome.repaired);
+    // Listed 150 each, charged 400 and 10.
+    assert_eq!(outcome.usage.above_list, 250);
 }
 
 /// A repair that is cut off says so, not "wrong format", and both calls count.

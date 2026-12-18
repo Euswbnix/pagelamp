@@ -82,7 +82,7 @@ pub enum StreamEvent {
 /// Token counts of one call, or of all calls of a run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Usage {
-    /// Input tokens not read from a cache.
+    /// Input tokens neither read from a cache nor written to one.
     pub input_uncached: u64,
     pub cache_read: u64,
     pub cache_write: u64,
@@ -93,6 +93,9 @@ pub struct Usage {
     /// Estimated by us, at least in part (a call was cancelled or broke off before the
     /// provider reported all it used).
     pub estimated: bool,
+    /// What the provider says the calls cost beyond the listed prices, in micro-dollars.
+    /// (OpenRouter says what it charged, which depends on the host it chose.)
+    pub above_list: u64,
 }
 
 /// Why the model stopped.
@@ -144,6 +147,7 @@ impl Usage {
                 (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
             },
             estimated: self.estimated || other.estimated,
+            above_list: self.above_list + other.above_list,
         }
     }
 }

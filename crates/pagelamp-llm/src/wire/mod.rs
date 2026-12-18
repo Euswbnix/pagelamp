@@ -64,6 +64,8 @@ pub(crate) struct ListedModel {
 pub(crate) enum Step {
     Text(String),
     Usage(Usage),
+    /// What the provider says the call cost, in micro-dollars.
+    Cost(u64),
     /// The answer is complete.
     Done {
         stop: StopReason,

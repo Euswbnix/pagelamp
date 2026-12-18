@@ -388,6 +388,7 @@ impl EventParser {
                         .as_i64()
                         .map(|v| v.max(0) as u64),
                     estimated: false,
+                    above_list: 0,
                 };
             }
             "turn.failed" => {

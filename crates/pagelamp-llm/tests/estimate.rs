@@ -101,12 +101,16 @@ fn the_estimate_bounds_recorded_usage_in_english_and_chinese() {
                 "{id}: {} < {recorded_input}",
                 estimate.input_tokens
             );
-            // The model wrote its whole output budget: still within the bound.
-            let recorded = Usage {
+            // The model wrote its whole output budget: still within the bound. OpenAI writes a
+            // prompt to its cache without being asked, and that costs more than other input.
+            let mut recorded = Usage {
                 input_uncached: recorded_input,
                 output: 2000,
                 ..Usage::default()
             };
+            if id == "openai" {
+                recorded.cache_write = std::mem::take(&mut recorded.input_uncached);
+            }
             let spent = usage_cost(&provider, model, &recorded).unwrap();
             let upper = estimate.micro_usd_upper.unwrap();
             assert!(upper >= spent, "{id}: {upper} < {spent}");
@@ -114,6 +118,45 @@ fn the_estimate_bounds_recorded_usage_in_english_and_chinese() {
             // And it is not wildly above: at most 3× the recorded cost.
             assert!(upper <= spent * 3, "{id}: {upper} vs {spent}");
         }
+    }
+}
+
+/// Only where the provider writes the prompt to a cache unasked is the input priced like that.
+#[test]
+fn the_estimate_uses_the_price_of_a_cache_write_where_one_happens_unasked() {
+    let openrouter = "https://openrouter.ai/api/v1";
+    for (id, base, model, unasked) in [
+        ("openai", "https://api.openai.com/v1", "gpt-6-luna", true),
+        ("openrouter", openrouter, "openai/gpt-6-luna", true),
+        ("openrouter", openrouter, "~openai/gpt-luna-latest", true),
+        ("openrouter", openrouter, "anthropic/claude-sonnet-5", false),
+        (
+            "anthropic",
+            "https://api.anthropic.com",
+            "claude-sonnet-5",
+            false,
+        ),
+    ] {
+        let provider = profile(id, base);
+        let prompt = RenderedPrompt::for_tests(INSTRUCTIONS, &english_material());
+        let (text, lowest) = (OutputSpec::Text, Effort::Lowest);
+        let estimate = estimate(&provider, model, &prompt, &text, lowest, 2000);
+        let (read, written) = if unasked {
+            (0, estimate.input_tokens)
+        } else {
+            (estimate.input_tokens, 0)
+        };
+        let most = Usage {
+            input_uncached: read,
+            cache_write: written,
+            output: estimate.max_output_tokens + estimate.reasoning_allowance,
+            ..Usage::default()
+        };
+        assert_eq!(
+            estimate.micro_usd_upper,
+            usage_cost(&provider, model, &most),
+            "{id} {model}"
+        );
     }
 }
 
@@ -178,8 +221,9 @@ fn the_budget_check_allows_for_more_input_than_shown() {
             2000,
         );
         let calls = if json_object_only { 2 } else { 1 };
+        // (At the price of a cache write: OpenAI writes the prompt to its cache unasked.)
         let margin = Usage {
-            input_uncached: calls * shown.input_tokens.div_ceil(4),
+            cache_write: calls * shown.input_tokens.div_ceil(4),
             ..Usage::default()
         };
         let margin = usage_cost(&openai, "gpt-6-luna", &margin).unwrap();

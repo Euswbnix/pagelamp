@@ -14,7 +14,7 @@ use crate::client::{
     auth_headers, build_client, join_path, request_id, retry_after, transport_error,
 };
 use crate::error::{LlmError, ModelError};
-use crate::estimate::{cjk_tenths, count_tokens_upper, input_tokens};
+use crate::estimate::{cjk_tenths, count_tokens_upper, input_tokens, list_cost};
 use crate::profile::{ApiKey, EndpointCheck, ProviderProfile, Wire, check_endpoint};
 use crate::request::{
     GenerateRequest, JsonTier, ModelInfo, Notice, Outcome, OutputSpec, ProbeReport, StopReason,
@@ -497,7 +497,12 @@ impl HttpDriver {
             let result = self
                 .attempt::<D>(&url, &headers, &body, &mut call, used.on_event, cancel)
                 .await;
-            used.add(call.counts(result.is_ok(), prompt_tokens, cjk_tenths(wire)));
+            let mut counts = call.counts(result.is_ok(), prompt_tokens, cjk_tenths(wire));
+            if let Some(charged) = call.cost.filter(|_| self.profile.quirks.cost_in_usage) {
+                let listed = list_cost(&self.profile, &request.model, &counts);
+                counts.above_list = charged.saturating_sub(listed.unwrap_or(0));
+            }
+            used.add(counts);
             let error = match result {
                 Ok(outcome) => return Ok(outcome),
                 Err(Attempt::Cancelled) => return Err(LlmError::Cancelled),
@@ -661,6 +666,8 @@ struct Call {
     text: String,
     /// The provider's latest counts.
     usage: Usage,
+    /// What the provider says it cost, in micro-dollars.
+    cost: Option<u64>,
     /// It may be billed: sent, and not refused with an error status.
     billed: bool,
 }
@@ -703,6 +710,7 @@ fn apply(
             on_event(StreamEvent::TextDelta(delta));
         }
         Step::Usage(new) => call.usage = new,
+        Step::Cost(new) => call.cost = Some(new),
         Step::Done { stop, model } => *finished = Some((stop, model)),
     }
     Ok(())
