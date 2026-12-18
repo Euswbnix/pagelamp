@@ -1887,3 +1887,82 @@ async fn an_unticked_source_never_reaches_the_model() {
         }
     }
 }
+
+/// Unticking a source while a reading runs stops that reading: a retry or a repair would send the
+/// source again. Ticking one, or unticking one that was out already, doesn't. In a batch only
+/// that course's reading stops; the next course is still read.
+#[tokio::test]
+async fn unticking_a_source_stops_the_reading_that_sends_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let store = Store::open(&app.db_path()).unwrap();
+    let syllabus = format!(
+        "{} {} {}",
+        first_class_words(),
+        last_class_words(),
+        "Office hours are posted on the course page every week. ".repeat(4)
+    );
+    add_material(
+        &store,
+        "202",
+        "syllabus/202",
+        MaterialKind::Syllabus,
+        "Syllabus",
+        &syllabus,
+    );
+    let outline = format!("{SOURCE}/file/outline");
+    let schedule = format!("{SOURCE}/file/schedule");
+    app.set_calendar_sources("DEMO101", vec![], vec![schedule.clone()])
+        .unwrap();
+    let server = with_local_model(&app).await;
+    // The first answer (DEMO101's) never comes in time; the next one does.
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(answer(&good_extraction()).set_delay(Duration::from_secs(30)))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(answer(&good_extraction()))
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    let task = {
+        let app = app.clone();
+        tokio::spawn(async move {
+            app.read_course_calendars(
+                vec!["DEMO101".into(), "DEMO202".into()],
+                "batch",
+                ReadCalendarOptions::default(),
+                |_| {},
+            )
+            .await
+        })
+    };
+    wait_for_request(&server).await;
+    app.set_calendar_sources("DEMO101", vec![outline.clone()], vec![schedule])
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(chats(&server).await.len(), 1, "still reading DEMO101");
+    assert!(!task.is_finished());
+
+    app.set_calendar_sources("DEMO101", vec![], vec![outline])
+        .unwrap();
+    let outcomes = tokio::time::timeout(Duration::from_secs(10), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(outcomes.len(), 2, "{outcomes:?}");
+    assert_eq!(
+        (outcomes[0].proposal_id, outcomes[0].error),
+        (None, Some(AppErrorKind::Cancelled))
+    );
+    assert!(outcomes[1].proposal_id.is_some(), "{outcomes:?}");
+    assert_eq!(
+        store.generation("batch-0").unwrap().unwrap().status,
+        GenerationStatus::Cancelled
+    );
+}

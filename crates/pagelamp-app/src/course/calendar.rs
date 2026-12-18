@@ -135,7 +135,8 @@ impl App {
     }
 
     /// The student's add (`include`) and remove (`exclude`) of candidate materials; a material
-    /// in neither list keeps its earlier choice. Ids must be the course's materials.
+    /// in neither list keeps its earlier choice. Ids must be the course's materials. Removing
+    /// one stops this app's syllabus readings of the course (`stop_calendar_readings`).
     pub fn set_calendar_sources(
         &self,
         course: &str,
@@ -159,10 +160,14 @@ impl App {
         for id in include {
             choices.insert(id, true);
         }
+        let mut removed = false;
         for id in exclude {
-            choices.insert(id, false);
+            removed |= choices.insert(id, false) != Some(false);
         }
         store.set_calendar_sources(&course.id, &choices)?;
+        if removed {
+            self.stop_calendar_readings(&course.id);
+        }
         Ok(candidates_of(&store, &course, AsOf::now_local())?
             .into_iter()
             .map(|c| c.candidate)
@@ -347,7 +352,8 @@ impl App {
     }
 
     /// "Read syllabi for N courses": one course after another, each gated on its own. Stopping
-    /// the batch (`cancel_generation(batch_id)`) stops the course being read and the rest.
+    /// the batch (`cancel_generation(batch_id)`) stops the course being read and the rest; a
+    /// change to one course's settings or sources stops that course's reading only.
     pub async fn read_course_calendars(
         &self,
         courses: Vec<String>,
@@ -411,11 +417,7 @@ impl App {
             on_event(CalendarBatchEvent::CourseFinished {
                 outcome: outcome.clone(),
             });
-            let stop = outcome.error == Some(AppErrorKind::Cancelled);
             outcomes.push(outcome);
-            if stop {
-                break;
-            }
         }
         Ok(outcomes)
     }
@@ -449,6 +451,8 @@ impl App {
             // From here a change to the course's AI settings stops this reading; the gate
             // reads them again after that, so no change slips between the two.
             self.run_reads_course(generation_id, &course.id, None);
+            // Likewise the materials the student picked, read further down.
+            self.state.runs.reads_calendar_sources(generation_id);
             let course = store.resolve_course_with(&course.id, true)?;
             // The gate's order: the course's own state before the model setup.
             if let Some(reason) = course_block(&course) {

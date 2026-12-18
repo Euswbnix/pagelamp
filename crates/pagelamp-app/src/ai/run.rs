@@ -7,7 +7,9 @@
 //!   HTTP driver drops the request, Codex gets SIGINT and then a kill.
 //! - A run that reads a course's materials says so (`run_reads_course`), before its gate reads
 //!   the course's AI settings: a later change to them stops it (`stop_course_runs`), whichever
-//!   window or process made the change in this app.
+//!   window or process made the change in this app. A syllabus reading stops too when the student
+//!   removes a material from the ones it reads (`stop_calendar_readings`): a retry or a repair
+//!   would send its text again.
 //! - Events: `started`, `stage waiting_for_model`, the JSON-fallback notice and the repair
 //!   stage, answer text (text answers only) and `usage`. The feature sends `finished` once it
 //!   has checked and stored the answer.
@@ -45,6 +47,8 @@ struct Running {
     course: Option<String>,
     /// Where they go, once the model setup is known.
     destination: Option<Destination>,
+    /// It reads the materials the student picked for the course's calendar.
+    calendar_sources: bool,
 }
 
 impl Runs {
@@ -72,6 +76,7 @@ impl Runs {
                 cancel: cancel.clone(),
                 course: None,
                 destination: None,
+                calendar_sources: false,
             },
         );
         Ok((
@@ -110,6 +115,24 @@ impl Runs {
                 run.destination = destination;
             }
         }
+    }
+
+    /// Run `id` is a syllabus reading: it reads the student's calendar sources.
+    pub(crate) fn reads_calendar_sources(&self, id: &str) {
+        let mut running = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(run) = running.get_mut(id) {
+            run.calendar_sources = true;
+        }
+    }
+
+    /// Stop the syllabus readings of `course_id`; returns how many.
+    pub(crate) fn cancel_calendar_readings(&self, course_id: &str) -> usize {
+        let running = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        running
+            .values()
+            .filter(|run| run.calendar_sources && run.course.as_deref() == Some(course_id))
+            .inspect(|run| run.cancel.cancel())
+            .count()
     }
 
     /// Stop the runs that read `course_id` (with `cloud_only`, those sending to the cloud);
@@ -252,6 +275,12 @@ impl App {
     /// cloud model; a run whose destination isn't known yet meets the new answer at its gate.
     pub(crate) fn stop_course_runs(&self, course_id: &str, cloud_only: bool) -> usize {
         self.state.runs.cancel_course(course_id, cloud_only)
+    }
+
+    /// The student removed a material from a course's calendar sources (after the change is
+    /// stored): stop this process's syllabus readings of it, other runs go on.
+    pub(crate) fn stop_calendar_readings(&self, course_id: &str) -> usize {
+        self.state.runs.cancel_calendar_readings(course_id)
     }
 
     async fn http_run(
@@ -477,6 +506,22 @@ mod tests {
         assert_eq!(runs.cancel_course("C", false), 0);
         drop(guards);
         assert_eq!(runs.cancel_course("B", false), 0, "finished runs are gone");
+    }
+
+    #[test]
+    fn a_removed_calendar_source_stops_only_that_course_s_syllabus_readings() {
+        let runs = Runs::default();
+        let (_reading, reading) = runs.register("reading", None).unwrap();
+        runs.reads_course("reading", "A", None);
+        runs.reads_calendar_sources("reading");
+        let (_other, other) = runs.register("other-course", None).unwrap();
+        runs.reads_course("other-course", "B", None);
+        runs.reads_calendar_sources("other-course");
+        let (_explaining, explaining) = runs.register("not-a-reading", None).unwrap();
+        runs.reads_course("not-a-reading", "A", None);
+        assert_eq!(runs.cancel_calendar_readings("A"), 1);
+        assert!(reading.is_cancelled());
+        assert!(!other.is_cancelled() && !explaining.is_cancelled());
     }
 
     #[test]
