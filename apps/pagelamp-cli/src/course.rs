@@ -585,8 +585,8 @@ fn phase_word(phase: CoursePhase) -> &'static str {
 }
 
 /// `pagelamp course copy-dates <from> [<to>…] [--same-session]`: the student's dates of one
-/// course become the dates of other courses of its session. Without courses to copy to, it
-/// lists the session's courses.
+/// course (its whole calendar, when it has one) become the dates of other courses of its
+/// session. Without courses to copy to, it lists the session's courses.
 pub fn copy_dates(
     app: &App,
     from: &str,
@@ -594,7 +594,10 @@ pub fn copy_dates(
     same_session: bool,
     json: bool,
 ) -> anyhow::Result<()> {
-    let from_course = app.course_overview(from)?.course;
+    let overview = app.course_overview(from)?;
+    // What a copy gives the others: its calendar in force, or its first and last day of classes.
+    let has_calendar = overview.timeline.term.own_calendar;
+    let from_course = overview.course;
     let from_name = from_course.display_name();
     let session = app.session_courses(&from_course.id)?;
     let Some(code) = &session.session else {
@@ -647,11 +650,16 @@ pub fn copy_dates(
         }
         if session.copy_refused {
             println!(
-                "Two dates can't carry {from_name}'s calendar (it has two parts, a first week \
-                 other than week 1, no last day of classes, or a break that skips a week): set \
-                 these courses' dates on their own."
+                "{from_name}'s calendar has no first day of classes, so it can't be copied: set \
+                 its dates first."
             );
         } else {
+            if has_calendar {
+                println!(
+                    "A copy gives them its whole calendar: the days of classes, the week numbers, \
+                     the breaks and the exam period."
+                );
+            }
             println!("Name the courses to copy to, or use --same-session for all of them.");
         }
         return Ok(());
@@ -689,7 +697,11 @@ pub fn copy_dates(
     if report.applied.is_empty() {
         println!("No course got the dates of {from_name}.");
     } else {
-        println!("The dates of {from_name} are now also the dates of:");
+        if has_calendar {
+            println!("The calendar of {from_name} now counts the weeks of these courses too:");
+        } else {
+            println!("The dates of {from_name} are now also the dates of:");
+        }
         for id in &report.applied {
             println!("  {}", label(id));
         }

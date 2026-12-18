@@ -354,8 +354,8 @@ impl PageLamp {
         blocking(move || app.session_courses(&course)).await
     }
 
-    /// Copies the course's own dates to the given courses of its session (undo:
-    /// `restore_course_dates` with the report's `replaced`).
+    /// Copies the course's own dates (its whole calendar, when it has one) to the given courses
+    /// of its session (undo: `restore_course_dates` with the report's `replaced`).
     pub async fn apply_course_dates_to(
         &self,
         from: String,

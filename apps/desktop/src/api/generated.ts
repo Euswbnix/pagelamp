@@ -1463,6 +1463,11 @@ export interface ApplyDatesReport {
  */
 export interface ReplacedDates {
   /**
+   * The calendar the copy put out of force (an earlier copy, or the one made from the
+   * student's 0.1 dates), which comes back into force.
+   */
+  calendar_id?: number | null;
+  /**
    * They were themselves copied from this course (its id).
    */
   copied_from?: string | null;
@@ -3208,9 +3213,10 @@ export interface SessionCourses {
    */
   campus?: number | null;
   /**
-   * The course's calendar in force can't be copied (two parts, a first week other than
-   * week 1, no last day of classes, or a break that skips a week:
-   * `CourseCalendar::carried_by_two_dates`): `apply_course_dates_to` refuses it.
+   * The course's calendar in force can't be copied, and `apply_course_dates_to` refuses it:
+   * it has no first day of classes, so it counts no weeks. No calendar PageLamp makes is
+   * like that (a reading without one is no proposal, the dates form asks for it); one
+   * written by something else can be. Any other calendar is copied whole.
    */
   copy_refused?: boolean;
   /**
@@ -3236,18 +3242,19 @@ export interface SessionCourse {
   name: string;
   /**
    * It counts its weeks from a calendar of its own (accepted from its syllabus or saved with
-   * the dates form): applying leaves it alone (`ApplySkipReason::OwnCalendar`).
+   * the dates form): applying leaves it alone (`ApplySkipReason::OwnCalendar`). A calendar
+   * copied from another course isn't its own until it is saved there: applying replaces it.
    */
   own_calendar: boolean;
   /**
-   * The student set dates in that course (dates from PageLamp 0.1 included): applying
-   * replaces them, unless the course has a calendar of its own (`own_calendar`).
+   * The student set dates in that course (dates from PageLamp 0.1 and copied ones included):
+   * applying replaces them, unless the course has a calendar of its own (`own_calendar`).
    */
   own_dates: boolean;
   student_end?: string | null;
   /**
-   * Those dates as saved; both `None` without own dates. With a calendar of its own, its
-   * span as mirrored there (the end can be the end of exams).
+   * Those dates as saved; both `None` without own dates. With a calendar, its own or a
+   * copied one, its span as mirrored there (the end can be the end of exams).
    */
   student_start?: string | null;
   /**

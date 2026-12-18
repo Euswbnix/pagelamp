@@ -337,7 +337,7 @@ pub fn copy_skipped(reason: ApplySkipReason, course: &str) -> String {
         ApplySkipReason::OwnCalendar => {
             let arg = shell_arg(course);
             format!(
-                "its dates come from a calendar you accepted (`{CLI_NAME} course calendar \
+                "its dates come from a calendar of its own (`{CLI_NAME} course calendar \
                  {arg}`), which a copy doesn't change."
             )
         }
@@ -357,7 +357,7 @@ mod tests {
     fn a_course_with_a_calendar_is_skipped_with_the_command_that_shows_it() {
         assert_eq!(
             copy_skipped(ApplySkipReason::OwnCalendar, "DEM240H7 F LEC0101 20289"),
-            "  Skipped DEM240H7 F LEC0101 20289: its dates come from a calendar you accepted \
+            "  Skipped DEM240H7 F LEC0101 20289: its dates come from a calendar of its own \
              (`pagelamp course calendar \"DEM240H7 F LEC0101 20289\"`), which a copy doesn't \
              change."
         );
@@ -368,7 +368,7 @@ mod tests {
         assert_eq!(super::shell_arg("Field (Lab)"), r#""Field (Lab)""#);
         assert_eq!(
             copy_skipped(ApplySkipReason::OwnCalendar, "DEMO101"),
-            "  Skipped DEMO101: its dates come from a calendar you accepted (`pagelamp course \
+            "  Skipped DEMO101: its dates come from a calendar of its own (`pagelamp course \
              calendar DEMO101`), which a copy doesn't change."
         );
     }

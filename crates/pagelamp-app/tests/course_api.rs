@@ -445,14 +445,16 @@ fn the_dates_of_one_course_apply_to_the_others_of_its_session_and_undo_exactly()
                 start: None,
                 end: None,
                 legacy: false,
-                copied_from: None
+                copied_from: None,
+                calendar_id: None
             },
             ReplacedDates {
                 course_id: session_id("3"),
                 start: Some(date("2026-09-15")),
                 end: None,
                 legacy: true,
-                copied_from: None
+                copied_from: None,
+                calendar_id: None
             },
         ]
     );
@@ -613,10 +615,9 @@ fn dates_form(first: &str, last: &str, exams_end: Option<&str>) -> pagelamp_app:
     }
 }
 
-/// A copy from a course with a calendar in force gives the others its first and last day of
-/// classes (not the end of its exams). A course with a calendar of its own is skipped: its
-/// calendar counts its weeks whatever its term dates say, so nothing is copied there and it
-/// doesn't say its dates were copied.
+/// A copy from a course with a calendar in force gives the others that calendar, its exam
+/// period included. A course with a calendar of its own is skipped: that calendar counts its
+/// weeks, so nothing is copied there and it doesn't say its dates were copied.
 #[test]
 fn copies_read_a_calendar_in_force_and_leave_a_course_s_own_calendar_alone() {
     let temp = tempfile::tempdir().unwrap();
@@ -633,7 +634,7 @@ fn copies_read_a_calendar_in_force_and_leave_a_course_s_own_calendar_alone() {
     .unwrap();
 
     let listed = app.session_courses(&session_id("1")).unwrap();
-    // The course copied from has a calendar of its own: a copy takes that calendar's days.
+    // The course copied from has a calendar of its own: a copy takes that calendar.
     assert!(
         app.course_timeline(&session_id("1"))
             .unwrap()
@@ -666,10 +667,14 @@ fn copies_read_a_calendar_in_force_and_leave_a_course_s_own_calendar_alone() {
         }]
     );
     let two = app.course_timeline(&session_id("2")).unwrap();
-    assert_eq!(
-        (two.term.student_start, two.term.student_end),
-        (Some(date("2026-09-08")), Some(date("2026-12-08")))
-    );
+    assert_eq!(two.term.teaching[0].last_class, Some(date("2026-12-08")));
+    assert_eq!(two.term.exams_end, Some(date("2026-12-22")));
+    assert_eq!(two.term.anchor, TermAnchorSource::StudentConfirmed);
+    assert_eq!(two.term.anchor_origin, Some(CalendarOrigin::User));
+    assert!(two.term.student_dates_confirmed);
+    assert!(two.evidence_items.iter().any(|item| {
+        item.code == "dates_copied_from" && item.param("course") == Some("DEM240H7 F LEC0101 20269")
+    }));
     assert_eq!(
         copied(&app),
         BTreeMap::from([(session_id("2"), session_id("1"))])
@@ -713,11 +718,65 @@ fn an_undo_leaves_alone_a_course_with_a_calendar_of_its_own_since() {
     assert_eq!(two.term.teaching[0].first_class, date("2026-09-15"));
 }
 
-/// Two dates can't carry a calendar with two parts, a break that skips a week, no last day of
-/// classes, or a first week other than week 1: a copy from one is refused, nothing changes,
-/// and the session's list says so beforehand.
+/// What a course's dates are made of, to compare before a copy and after its undo: its term
+/// dates, whether they are confirmed, where they were copied from, and every calendar row.
+fn dates_record(app: &App, id: &str) -> String {
+    let store = Store::open(&app.db_path()).unwrap();
+    let data = term_data(app, id);
+    let mut statement = store
+        .conn()
+        .prepare(
+            "SELECT id, origin, state, calendar_json, evidence_json, checks_json, manifest_json,
+                    fingerprint, created_at, decided_at
+             FROM course_calendars WHERE course_id = ?1 ORDER BY id",
+        )
+        .unwrap();
+    let rows: Vec<String> = statement
+        .query_map([id], |row| {
+            let id: i64 = row.get(0)?;
+            let texts: Vec<Option<String>> = (1..10)
+                .map(|column| row.get(column))
+                .collect::<Result<_, _>>()?;
+            Ok(format!("{id} {texts:?}"))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    format!(
+        "{:?} {:?} confirmed {} copied {:?}\n{}",
+        data.user_term_start,
+        data.user_term_end,
+        confirmed(app).contains(id),
+        copied(app).get(id),
+        rows.join("\n")
+    )
+}
+
+/// What the v4 data step leaves for 0.1 dates: the dates, unconfirmed, and a `legacy` row.
+fn migrated_dates(app: &App, id: &str, start: &str, end: &str) {
+    let store = Store::open(&app.db_path()).unwrap();
+    store
+        .set_course_term(id, Some(date(start)), Some(date(end)))
+        .unwrap();
+    let calendar = pagelamp_core::calendar::legacy_calendar(date(start), Some(date(end)));
+    store
+        .conn()
+        .execute(
+            "INSERT INTO course_calendars
+                 (course_id, origin, state, calendar_json, evidence_json, checks_json,
+                  manifest_json, fingerprint, created_at, decided_at)
+             VALUES (?1, 'legacy', 'accepted', ?2, '[]', '{}', '[]', 'legacy',
+                     '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z')",
+            [id, &serde_json::to_string(&calendar).unwrap()],
+        )
+        .unwrap();
+}
+
+/// A calendar in force is copied whole, whatever its shape: two parts, a break that skips a
+/// week, one the weeks count, "Week 0", no last day of classes. The other course then counts
+/// exactly the same weeks, and an undo leaves nothing of it.
 #[test]
-fn a_calendar_two_dates_can_t_carry_isn_t_copied() {
+fn a_calendar_is_copied_whole() {
     let temp = tempfile::tempdir().unwrap();
     let app = app_with_session(temp.path());
     let reading_week = |numbered| pagelamp_app::BreakInput {
@@ -727,36 +786,36 @@ fn a_calendar_two_dates_can_t_carry_isn_t_copied() {
         numbered,
         label: None,
     };
+    let plain = || dates_form("2026-09-08", "2026-12-08", None);
     let two_parts = pagelamp_app::CourseDatesInput {
         second_segment: Some(pagelamp_app::SegmentInput {
             first_class: date("2027-01-05"),
             last_class: Some(date("2027-04-06")),
             restart_numbering: false,
         }),
-        ..dates_form("2026-09-08", "2026-12-08", None)
+        ..plain()
     };
-    let skipped_break = pagelamp_app::CourseDatesInput {
-        breaks: vec![reading_week(false)],
-        ..dates_form("2026-09-08", "2026-12-08", None)
+    let with_break = |numbered| pagelamp_app::CourseDatesInput {
+        breaks: vec![reading_week(numbered)],
+        exams_end: Some(date("2026-12-22")),
+        ..plain()
+    };
+    let open_ended = pagelamp_app::CourseDatesInput {
+        last_class: None,
+        ..plain()
     };
     // A schedule from "Week 0", as a scan or a reading can propose it.
     let mut week_zero =
-        pagelamp_core::calendar::calendar_from_dates(&pagelamp_core::calendar::DatesDraft {
-            first_class: date("2026-09-08"),
-            last_class: Some(date("2026-12-08")),
-            exams_end: None,
-            breaks: vec![],
-            second_segment: None,
-        })
-        .unwrap();
+        pagelamp_core::calendar::legacy_calendar(date("2026-09-08"), Some(date("2026-12-08")));
     week_zero.segments[0].first_week_number = 0;
-    let refused = |app: &App| app.session_courses(&session_id("1")).unwrap().copy_refused;
-    // No last day of classes: the target would take its end and breaks from the school.
-    let open_ended = pagelamp_app::CourseDatesInput {
-        last_class: None,
-        ..dates_form("2026-09-08", "2026-12-08", None)
-    };
-    for form in [Some(two_parts), Some(skipped_break), Some(open_ended), None] {
+    let untouched = dates_record(&app, &session_id("2"));
+    for form in [
+        Some(two_parts),
+        Some(with_break(false)),
+        Some(with_break(true)),
+        Some(open_ended),
+        None,
+    ] {
         match form {
             Some(form) => {
                 app.set_course_dates(&session_id("1"), Some(form)).unwrap();
@@ -768,56 +827,255 @@ fn a_calendar_two_dates_can_t_carry_isn_t_copied() {
                     .unwrap();
             }
         }
-        assert!(refused(&app));
-        let err = app
+        assert!(!app.session_courses(&session_id("1")).unwrap().copy_refused);
+        let report = app
             .apply_course_dates_to(&session_id("1"), vec![session_id("2")])
-            .unwrap_err();
-        assert_eq!(err.kind, AppErrorKind::Invalid);
-        assert!(
-            err.message.contains("a first week other than week 1"),
-            "{}",
-            err.message
-        );
-        let two = app.course_timeline(&session_id("2")).unwrap();
-        assert_eq!((two.term.student_start, two.term.student_end), (None, None));
-        assert!(copied(&app).is_empty());
+            .unwrap();
+        assert_eq!(report.applied, vec![session_id("2")]);
+        let one = app.course_timeline(&session_id("1")).unwrap().term;
+        let two = app.course_timeline(&session_id("2")).unwrap().term;
+        assert_eq!(two.teaching, one.teaching);
+        assert_eq!(two.breaks, one.breaks);
+        assert_eq!(two.exams_end, one.exams_end);
+        assert_eq!(two.week_one_monday, one.week_one_monday);
+        assert_eq!(two.anchor_confidence, Confidence::High);
+        app.restore_course_dates(report.replaced).unwrap();
+        assert_eq!(dates_record(&app, &session_id("2")), untouched);
     }
-    // A one-day holiday the weeks don't count skips no week: it is copied.
-    app.set_course_dates(
-        &session_id("1"),
-        Some(pagelamp_app::CourseDatesInput {
-            breaks: vec![pagelamp_app::BreakInput {
-                kind: BreakKind::Holiday,
-                start: date("2026-10-12"),
-                end: date("2026-10-12"),
-                numbered: false,
-                label: None,
-            }],
-            ..dates_form("2026-09-08", "2026-12-08", None)
-        }),
-    )
-    .unwrap();
-    assert!(!refused(&app));
-    let report = app
-        .apply_course_dates_to(&session_id("1"), vec![session_id("2")])
+}
+
+/// A calendar without a first day of classes counts no weeks (nothing in PageLamp makes one):
+/// a copy from it is refused, nothing changes, and the session's list says so beforehand.
+#[test]
+fn a_calendar_without_classes_isn_t_copied() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_session(temp.path());
+    let mut empty = pagelamp_core::calendar::legacy_calendar(date("2026-09-08"), None);
+    empty.segments.clear();
+    Store::open(&app.db_path())
+        .unwrap()
+        .set_student_calendar(&session_id("1"), Some(&empty), chrono::Utc::now())
         .unwrap();
-    assert_eq!(report.applied, vec![session_id("2")]);
+    assert!(app.session_courses(&session_id("1")).unwrap().copy_refused);
+    let before = dates_record(&app, &session_id("2"));
+    let err = app
+        .apply_course_dates_to(&session_id("1"), vec![session_id("2")])
+        .unwrap_err();
+    assert_eq!(err.kind, AppErrorKind::Invalid);
+    assert!(err.message.contains("no first day of classes"), "{err:?}");
+    assert_eq!(dates_record(&app, &session_id("2")), before);
+}
+
+/// Undoing a copied calendar puts a course back exactly: plain dates, a last day alone, the
+/// calendar the update from 0.1 made of unchecked dates, and an earlier copy.
+#[test]
+fn undoing_a_copied_calendar_puts_every_kind_of_dates_back_exactly() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_session(temp.path());
+    for (external, first) in [("1", "2026-09-08"), ("5", "2026-09-14")] {
+        app.set_course_dates(
+            &session_id(external),
+            Some(dates_form(first, "2026-12-08", Some("2026-12-22"))),
+        )
+        .unwrap();
+    }
+    let target = session_id("2");
+    let copy_and_undo = |from: &str| {
+        let before = dates_record(&app, &target);
+        let report = app
+            .apply_course_dates_to(&session_id(from), vec![target.clone()])
+            .unwrap();
+        assert_eq!(report.applied, vec![target.clone()]);
+        let term = app.course_timeline(&target).unwrap().term;
+        let source = app.course_timeline(&session_id(from)).unwrap().term;
+        assert_eq!(term.teaching, source.teaching, "over {before}");
+        assert_eq!(term.exams_end, Some(date("2026-12-22")));
+        app.restore_course_dates(report.replaced).unwrap();
+        assert_eq!(dates_record(&app, &target), before);
+    };
+    copy_and_undo("1");
+    app.set_course_term(&target, Some(date("2026-09-15")), Some(date("2026-12-11")))
+        .unwrap();
+    copy_and_undo("1");
+    app.set_course_term(&target, None, Some(date("2026-12-11")))
+        .unwrap();
+    copy_and_undo("1");
+    // An earlier copy: copied dates aren't a calendar of the course's own, so they are offered
+    // and replaced like any others.
+    app.apply_course_dates_to(&session_id("1"), vec![target.clone()])
+        .unwrap();
+    let listed = app.session_courses(&session_id("5")).unwrap();
+    let row = listed
+        .courses
+        .iter()
+        .find(|c| c.course_id == target)
+        .unwrap();
+    assert!(row.own_dates && !row.own_calendar);
+    copy_and_undo("5");
+    assert_eq!(copied(&app).get(&target), Some(&session_id("1")));
+    app.set_course_term(&target, None, None).unwrap();
+
+    // 0.1 dates the student never checked, and the calendar made of them.
+    let target = session_id("3");
+    migrated_dates(&app, &target, "2026-09-15", "2026-12-11");
+    let before = dates_record(&app, &target);
+    let report = app
+        .apply_course_dates_to(&session_id("1"), vec![target.clone()])
+        .unwrap();
+    assert!(report.replaced[0].legacy);
+    assert!(report.replaced[0].calendar_id.is_some());
+    assert_eq!(
+        app.course_timeline(&target).unwrap().term.teaching[0].first_class,
+        date("2026-09-08")
+    );
     app.restore_course_dates(report.replaced).unwrap();
-    // A break the weeks count keeps the weeks the same: it is copied, though on the target
-    // that week isn't shown as a break.
+    assert_eq!(dates_record(&app, &target), before);
+    let term = app.course_timeline(&target).unwrap().term;
+    assert!(!term.student_dates_confirmed);
+    assert_eq!(term.anchor_origin, Some(CalendarOrigin::Legacy));
+}
+
+/// Plain dates take the place of a copied calendar, copied over it or saved there: the dates
+/// given last count the weeks. Undoing the copy brings the copied calendar back.
+#[test]
+fn plain_dates_take_the_place_of_a_copied_calendar() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_session(temp.path());
+    let target = session_id("2");
     app.set_course_dates(
         &session_id("1"),
-        Some(pagelamp_app::CourseDatesInput {
-            breaks: vec![reading_week(true)],
-            ..dates_form("2026-09-08", "2026-12-08", None)
-        }),
+        Some(dates_form("2026-09-08", "2026-12-08", Some("2026-12-22"))),
     )
     .unwrap();
-    assert!(!refused(&app));
-    let report = app
-        .apply_course_dates_to(&session_id("1"), vec![session_id("2")])
+    app.set_course_term(
+        &session_id("5"),
+        Some(date("2026-09-14")),
+        Some(date("2026-12-11")),
+    )
+    .unwrap();
+    app.apply_course_dates_to(&session_id("1"), vec![target.clone()])
         .unwrap();
-    assert_eq!(report.applied, vec![session_id("2")]);
+    let before = dates_record(&app, &target);
+
+    let report = app
+        .apply_course_dates_to(&session_id("5"), vec![target.clone()])
+        .unwrap();
+    let first_class = |app: &App| {
+        let term = app.course_timeline(&target).unwrap().term;
+        (term.teaching[0].first_class, term.own_calendar)
+    };
+    assert_eq!(first_class(&app), (date("2026-09-14"), false));
+    app.restore_course_dates(report.replaced).unwrap();
+    assert_eq!(dates_record(&app, &target), before);
+
+    app.set_course_term(&target, Some(date("2026-09-21")), None)
+        .unwrap();
+    assert_eq!(first_class(&app), (date("2026-09-21"), false));
+    assert!(!copied(&app).contains_key(&target));
+}
+
+/// A copied calendar says nothing about the course's own materials: a scan still proposes what
+/// its syllabus says, and accepting that gives the course a calendar of its own.
+#[test]
+fn a_copied_calendar_doesn_t_stop_a_scan_of_the_course_s_own_syllabus() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_session(temp.path());
+    let target = session_id("2");
+    let material = format!("{SESSION_HOST}/syllabus/2");
+    let store = Store::open(&app.db_path()).unwrap();
+    store
+        .upsert_material(&MaterialUpsert {
+            id: material.clone(),
+            course_id: target.clone(),
+            module_id: None,
+            kind: MaterialKind::Syllabus,
+            title: "Syllabus".into(),
+            url: None,
+            local_path: None,
+            mime: None,
+            published_at: None,
+            week_hint: None,
+        })
+        .unwrap();
+    store
+        .set_text_state(&material, TextStatus::Ok, None, Some("hash"))
+        .unwrap();
+    store
+        .replace_chunks(
+            &material,
+            &[Chunk {
+                material_id: material.clone(),
+                ord: 0,
+                locator: None,
+                text: "Classes begin September 15, 2026. The last day of classes is December 11, \
+                       2026. Office hours are posted on the course page every week, and the late \
+                       policy and the grading scheme are in the outline. Bring questions to tutorials."
+                    .into(),
+            }],
+        )
+        .unwrap();
+    drop(store);
+    app.set_course_dates(
+        &session_id("1"),
+        Some(dates_form("2026-09-08", "2026-12-08", Some("2026-12-22"))),
+    )
+    .unwrap();
+    app.apply_course_dates_to(&session_id("1"), vec![target.clone()])
+        .unwrap();
+
+    let proposal = app
+        .scan_course_calendar(&target)
+        .unwrap()
+        .expect("the syllabus's own dates");
+    assert_eq!(
+        proposal.calendar.segments[0].first_class,
+        date("2026-09-15")
+    );
+    assert!(copied(&app).contains_key(&target), "nothing changes yet");
+    app.accept_calendar_proposal(proposal.id, None).unwrap();
+    assert!(!copied(&app).contains_key(&target));
+    let listed = app.session_courses(&session_id("1")).unwrap();
+    assert!(
+        listed
+            .courses
+            .iter()
+            .any(|c| c.course_id == target && c.own_calendar)
+    );
+}
+
+/// Saved in the dates form, a copied calendar becomes the course's own: it no longer says where
+/// it came from, another copy leaves it alone, and so does undoing the first one.
+#[test]
+fn a_copied_calendar_saved_again_is_the_course_s_own() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_session(temp.path());
+    let target = session_id("2");
+    let form = || dates_form("2026-09-08", "2026-12-08", Some("2026-12-22"));
+    app.set_course_dates(&session_id("1"), Some(form()))
+        .unwrap();
+    let report = app
+        .apply_course_dates_to(&session_id("1"), vec![target.clone()])
+        .unwrap();
+    app.set_course_dates(&target, Some(form())).unwrap();
+    assert!(copied(&app).is_empty());
+    let own = dates_record(&app, &target);
+    let again = app
+        .apply_course_dates_to(&session_id("1"), vec![target.clone()])
+        .unwrap();
+    assert_eq!(again.skipped[0].reason, ApplySkipReason::OwnCalendar);
+    app.restore_course_dates(report.replaced).unwrap();
+    assert_eq!(dates_record(&app, &target), own);
+}
+
+/// An undo kept by a shell from before `calendar_id` still reads.
+#[test]
+fn replaced_dates_without_a_calendar_id_read_as_none() {
+    let old: ReplacedDates = serde_json::from_value(json!({
+        "course_id": session_id("2"), "start": null, "end": null, "legacy": false,
+        "copied_from": null
+    }))
+    .unwrap();
+    assert_eq!(old.calendar_id, None);
 }
 
 /// Undoing a copy puts back the course's earlier "copied from" only while that course is still
@@ -863,24 +1121,8 @@ fn a_restored_unchecked_0_1_course_lends_and_copies_nothing() {
     let temp = tempfile::tempdir().unwrap();
     let app = app_with_session(temp.path());
     let one = session_id("1");
+    migrated_dates(&app, &one, "2026-09-08", "2026-12-08");
     let store = Store::open(&app.db_path()).unwrap();
-    // What the v4 data step leaves for 0.1 dates: the dates, unconfirmed, and a `legacy` row.
-    store
-        .set_course_term(&one, Some(date("2026-09-08")), Some(date("2026-12-08")))
-        .unwrap();
-    let calendar =
-        pagelamp_core::calendar::legacy_calendar(date("2026-09-08"), Some(date("2026-12-08")));
-    store
-        .conn()
-        .execute(
-            "INSERT INTO course_calendars
-                 (course_id, origin, state, calendar_json, evidence_json, checks_json,
-                  manifest_json, fingerprint, created_at, decided_at)
-             VALUES (?1, 'legacy', 'accepted', ?2, '[]', '{}', '[]', 'legacy',
-                     '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z')",
-            [one.clone(), serde_json::to_string(&calendar).unwrap()],
-        )
-        .unwrap();
     let now = chrono::Utc::now();
     store
         .remove_course(&one, RemovalReason::Other, false, false, now)

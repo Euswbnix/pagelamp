@@ -2014,6 +2014,8 @@ pub struct ReplacedDates {
     pub end: Option<IsoDate>,
     pub legacy: bool,
     pub copied_from: Option<String>,
+    #[uniffi(default = None)]
+    pub calendar_id: Option<i64>,
 }
 
 #[uniffi::remote(Record)]

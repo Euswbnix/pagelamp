@@ -2,11 +2,14 @@
 //! the other courses of a course's school session, copying the student's dates to some of them,
 //! and putting them back exactly. Which courses share a session is core's rule alone
 //! (`pagelamp_core::term::same_session`); a course without dates already borrows the session's
-//! week 1 at read time, and copying makes the dates that course's own (High).
+//! week 1 at read time, and copying makes the dates that course's own (High). A course with a
+//! calendar in force gives the others that calendar (`Store::copy_calendar`: both parts, the
+//! week numbers, the breaks, the exam period); one with plain dates gives its two dates.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, Utc};
+use pagelamp_core::calendar::CalendarInForce;
 use pagelamp_core::model::TermAnchorSource;
 use pagelamp_core::store::Store;
 use pagelamp_core::term::{CONFIRMED_DATES_KEY, COPIED_DATES_KEY};
@@ -29,9 +32,10 @@ pub struct SessionCourses {
     /// The other courses of the same session, section group and campus: removed ones left out,
     /// hidden ones in (`hidden`), the course itself not listed.
     pub courses: Vec<SessionCourse>,
-    /// The course's calendar in force can't be copied (two parts, a first week other than
-    /// week 1, no last day of classes, or a break that skips a week:
-    /// `CourseCalendar::carried_by_two_dates`): `apply_course_dates_to` refuses it.
+    /// The course's calendar in force can't be copied, and `apply_course_dates_to` refuses it:
+    /// it has no first day of classes, so it counts no weeks. No calendar PageLamp makes is
+    /// like that (a reading without one is no proposal, the dates form asks for it); one
+    /// written by something else can be. Any other calendar is copied whole.
     #[serde(default)]
     pub copy_refused: bool,
 }
@@ -42,15 +46,16 @@ pub struct SessionCourse {
     pub name: String,
     pub code: Option<String>,
     pub hidden: bool,
-    /// The student set dates in that course (dates from PageLamp 0.1 included): applying
-    /// replaces them, unless the course has a calendar of its own (`own_calendar`).
+    /// The student set dates in that course (dates from PageLamp 0.1 and copied ones included):
+    /// applying replaces them, unless the course has a calendar of its own (`own_calendar`).
     pub own_dates: bool,
-    /// Those dates as saved; both `None` without own dates. With a calendar of its own, its
-    /// span as mirrored there (the end can be the end of exams).
+    /// Those dates as saved; both `None` without own dates. With a calendar, its own or a
+    /// copied one, its span as mirrored there (the end can be the end of exams).
     pub student_start: Option<NaiveDate>,
     pub student_end: Option<NaiveDate>,
     /// It counts its weeks from a calendar of its own (accepted from its syllabus or saved with
-    /// the dates form): applying leaves it alone (`ApplySkipReason::OwnCalendar`).
+    /// the dates form): applying leaves it alone (`ApplySkipReason::OwnCalendar`). A calendar
+    /// copied from another course isn't its own until it is saved there: applying replaces it.
     pub own_calendar: bool,
     /// What counts the course's weeks now (lent dates included).
     pub week_one_monday: Option<NaiveDate>,
@@ -96,6 +101,10 @@ pub struct ReplacedDates {
     pub legacy: bool,
     /// They were themselves copied from this course (its id).
     pub copied_from: Option<String>,
+    /// The calendar the copy put out of force (an earlier copy, or the one made from the
+    /// student's 0.1 dates), which comes back into force.
+    #[serde(default)]
+    pub calendar_id: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -107,10 +116,14 @@ pub struct ApplyDatesReport {
     pub replaced: Vec<ReplacedDates>,
 }
 
-/// Why a copy from a calendar that two dates can't carry is refused.
-const COPY_REFUSED: &str = "Two dates can't carry this course's calendar (it has two parts, a \
-    first week other than week 1, no last day of classes, or a break that skips a week): set the \
-    other courses' dates on their own.";
+/// Why a copy from a calendar that counts no weeks is refused.
+const COPY_REFUSED: &str = "This course's calendar has no first day of classes, so it can't be \
+    copied: set its dates first.";
+
+/// Whether a calendar can be copied (`SessionCourses::copy_refused`).
+fn can_copy(in_force: &CalendarInForce) -> bool {
+    !in_force.calendar.segments.is_empty()
+}
 
 impl App {
     /// The other courses of `course`'s session (code, name or id), each with the dates it
@@ -119,12 +132,11 @@ impl App {
         let store = self.read_store()?;
         let course = store.resolve_course_with(course, true)?;
         let view = views::session_courses(&store, &course, AsOf::now_local())?;
-        let courses = view
-            .courses
-            .into_iter()
-            .map(|other| SessionCourse {
+        let mut courses = Vec::with_capacity(view.courses.len());
+        for other in view.courses {
+            courses.push(SessionCourse {
                 own_dates: other.student_start.is_some() || other.student_end.is_some(),
-                own_calendar: other.own_calendar,
+                own_calendar: has_own_calendar(&store, &other.course.id)?,
                 course_id: other.course.id,
                 name: other.course.name,
                 code: other.course.code,
@@ -133,10 +145,10 @@ impl App {
                 student_end: other.student_end,
                 week_one_monday: other.term.week_one_monday,
                 anchor: other.term.anchor,
-            })
-            .collect();
-        let copy_refused = views::calendar_of(&store, &course.id)?
-            .is_some_and(|in_force| !in_force.calendar.carried_by_two_dates());
+            });
+        }
+        let copy_refused =
+            views::calendar_of(&store, &course.id)?.is_some_and(|in_force| !can_copy(&in_force));
         Ok(SessionCourses {
             session: view.session,
             campus: view.campus,
@@ -145,45 +157,35 @@ impl App {
         })
     }
 
-    /// Copy the student's first and last day of classes of `from` to each course of `to` (codes,
-    /// names or ids) of the same session, as that course's own confirmed dates, replacing any
-    /// it had. With a calendar in force, `from`'s dates are that calendar's first and last day
-    /// of classes. Only confirmed dates are copied (0.1 dates the student never confirmed are
-    /// refused: saving them first confirms them). A course with a calendar of its own is
-    /// skipped: its calendar counts its weeks whatever its term dates say. A course named twice
-    /// gets them once. Each copy remembers where it came from until the course's own dates are
-    /// saved again. One transaction; the report says what was skipped and what was replaced
-    /// (undo: `restore_course_dates`). A calendar in force that two dates can't carry (two
-    /// parts, a first week other than week 1, no last day of classes, or a break that skips a
-    /// week) is refused, and nothing is written.
+    /// Copy the student's dates of `from` to each course of `to` (codes, names or ids) of the
+    /// same session, as that course's own confirmed dates, replacing any it had. With a calendar
+    /// in force, `from` gives that calendar: its parts with their week numbers, its breaks and
+    /// its exam period, without quotes or a model's label (`Store::copy_calendar`). With plain
+    /// dates it gives its first and last day of classes; only confirmed ones are copied (0.1
+    /// dates the student never confirmed are refused: saving them first confirms them). A course
+    /// with a calendar of its own is skipped; a copied calendar isn't one, and is replaced. A
+    /// course named twice gets the dates once. Each copy remembers where it came from until the
+    /// course's own dates are saved again. One transaction; the report says what was skipped and
+    /// what was replaced (undo: `restore_course_dates`). A calendar in force without a first day
+    /// of classes is refused, and nothing is written.
     pub fn apply_course_dates_to(&self, from: &str, to: Vec<String>) -> Result<ApplyDatesReport> {
         let store = self.write_store()?;
         let from = store.resolve_course_with(from, true)?;
-        let others = views::session_courses(&store, &from, AsOf::now_local())?.courses;
-        let session: BTreeSet<String> = others.iter().map(|o| o.course.id.clone()).collect();
-        let own_calendars: BTreeSet<String> = others
-            .iter()
-            .filter(|o| o.own_calendar)
-            .map(|o| o.course.id.clone())
+        let session: BTreeSet<String> = views::session_courses(&store, &from, AsOf::now_local())?
+            .courses
+            .into_iter()
+            .map(|other| other.course.id)
             .collect();
         let source_calendar = views::calendar_of(&store, &from.id)?;
         if source_calendar
             .as_ref()
-            .is_some_and(|in_force| !in_force.calendar.carried_by_two_dates())
+            .is_some_and(|in_force| !can_copy(in_force))
         {
             return Err(AppError::new(AppErrorKind::Invalid, COPY_REFUSED));
         }
-        let (start, end) = match &source_calendar {
-            // `user_term_end` mirrors the calendar's end of exams when it has one.
-            Some(in_force) => (
-                in_force.calendar.segments.first().map(|s| s.first_class),
-                in_force.calendar.segments.last().and_then(|s| s.last_class),
-            ),
-            None => {
-                let dates = store.course_term_data(&from.id)?.unwrap_or_default();
-                (dates.user_term_start, dates.user_term_end)
-            }
-        };
+        let dates = store.course_term_data(&from.id)?.unwrap_or_default();
+        let (start, end) = (dates.user_term_start, dates.user_term_end);
+        let now = Utc::now();
         Ok(store.in_transaction(|store| {
             let confirmed = confirmed_courses(store)?;
             let mut copied = copied_courses(store)?;
@@ -208,12 +210,12 @@ impl App {
                     Some(ApplySkipReason::FromCourse)
                 } else if !session.contains(&target.id) {
                     Some(ApplySkipReason::NotSameSession)
-                } else if start.is_none() && end.is_none() {
+                } else if source_calendar.is_none() && start.is_none() && end.is_none() {
                     Some(ApplySkipReason::NoDates)
                 } else if source_calendar.is_none() && !confirmed.contains(&from.id) {
                     // An accepted or saved calendar is the student's own.
                     Some(ApplySkipReason::DatesNotConfirmed)
-                } else if own_calendars.contains(&target.id) {
+                } else if has_own_calendar(store, &target.id)? {
                     Some(ApplySkipReason::OwnCalendar)
                 } else {
                     None
@@ -227,7 +229,14 @@ impl App {
                 }
                 let before = store.course_term_data(&target.id)?.unwrap_or_default();
                 let had_dates = before.user_term_start.is_some() || before.user_term_end.is_some();
-                store.set_course_term(&target.id, start, end)?;
+                let calendar_id = match &source_calendar {
+                    Some(in_force) => store.copy_calendar(&target.id, in_force, now)?,
+                    None => {
+                        let ended = store.end_copied_calendar(&target.id, now)?;
+                        store.set_course_term(&target.id, start, end)?;
+                        ended
+                    }
+                };
                 set_dates_confirmed(store, &target.id, true)?;
                 let earlier = copied.insert(target.id.clone(), from.id.clone());
                 report.replaced.push(ReplacedDates {
@@ -236,6 +245,7 @@ impl App {
                     end: before.user_term_end,
                     legacy: had_dates && !confirmed.contains(&target.id),
                     copied_from: earlier,
+                    calendar_id,
                 });
                 report.applied.push(target.id);
             }
@@ -246,10 +256,11 @@ impl App {
         })?)
     }
 
-    /// Undo `apply_course_dates_to`: each course gets back the dates it had, confirmed or not as
-    /// before, and where they had been copied from, if anywhere. A course removed since (gone,
-    /// or waiting to be purged) is left alone, and so is one with a calendar of its own since
-    /// (as applying leaves it alone): its term dates mirror that calendar. One transaction.
+    /// Undo `apply_course_dates_to`: each course gets back the dates it had (the calendar the
+    /// copy put out of force included), confirmed or not as before, and where they had been
+    /// copied from, if anywhere. A course removed since (gone, or waiting to be purged) is left
+    /// alone, and so is one with a calendar of its own since (as applying leaves it alone), or
+    /// whose earlier calendar is no longer kept. One transaction.
     pub fn restore_course_dates(&self, replaced: Vec<ReplacedDates>) -> Result<()> {
         let store = self.write_store()?;
         Ok(store.in_transaction(|store| {
@@ -257,7 +268,7 @@ impl App {
             for dates in &replaced {
                 if store.get_course(&dates.course_id)?.is_none()
                     || store.tombstone(&dates.course_id)?.is_some()
-                    || views::calendar_of(store, &dates.course_id)?.is_some()
+                    || !store.undo_calendar_copy(&dates.course_id, dates.calendar_id)?
                 {
                     continue;
                 }
@@ -290,8 +301,18 @@ fn copied_courses(store: &Store) -> pagelamp_core::Result<BTreeMap<String, Strin
         .unwrap_or_default())
 }
 
-/// The course's own dates were saved or cleared: they are no longer copied ones.
+/// Whether a calendar of the course's own counts its weeks (`SessionCourse::own_calendar`): one
+/// in force that isn't a copy of another course's.
+fn has_own_calendar(store: &Store, course_id: &str) -> pagelamp_core::Result<bool> {
+    Ok(views::calendar_of(store, course_id)?.is_some()
+        && store.copied_calendar(course_id)?.is_none())
+}
+
+/// The course's own dates were saved or cleared: they are no longer copied ones. A copied
+/// calendar still in force (plain term dates were saved) goes out of force, so that the dates
+/// just saved count.
 pub(crate) fn forget_copied(store: &Store, course_id: &str) -> pagelamp_core::Result<()> {
+    store.end_copied_calendar(course_id, Utc::now())?;
     let mut copied = copied_courses(store)?;
     if copied.remove(course_id).is_some() {
         store.set_setting(COPIED_DATES_KEY, &copied)?;
