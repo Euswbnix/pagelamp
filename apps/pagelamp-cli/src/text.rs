@@ -176,9 +176,9 @@ pub fn unpriced_model(unchecked: bool) -> String {
 }
 
 pub const REMOVE_ALL_AI_DATA: &str = "Remove all AI data: providers and their keys, model \
-    choices, acknowledgements, usage records, generated texts, the calendar proposals AI read \
-    that you haven't accepted, and the pre-update database backup? A calendar you accepted keeps \
-    its AI label.";
+    choices, acknowledgements, usage records, generated texts, the calendar proposals PageLamp's \
+    AI read that you haven't accepted, and the pre-update database backup? A calendar you \
+    accepted keeps its AI label. Proposals your own AI app sent stay.";
 
 /// Why a run wouldn't start (`BlockReason`), with the command that changes it.
 pub fn block_reason(reason: BlockReason) -> String {
