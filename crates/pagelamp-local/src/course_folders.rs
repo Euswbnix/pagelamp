@@ -1,0 +1,628 @@
+//! Which courses a folder sync reads, keeps, renames or forgets (calendar design §5.1). The
+//! folder's name is the course's identity, but its absence says little: a folder can be
+//! renamed, moved away for a while, replaced by a link, or on a disk that isn't connected. So,
+//! before any course is read, `settle` compares the folders with the courses of the source:
+//!
+//! - Every course folder is there again, or still: nothing to do.
+//! - The listing has an entry that can't be judged: no course is deleted, renamed or marked.
+//! - One course is gone, one folder is new, and they clearly are the same course
+//!   (`same_course`): the course moves to the new name with everything the student set. Any
+//!   other combination is not guessed. (A name that only changes case is no rename at all: the
+//!   course keeps its identity, see `CourseFolder::key`.)
+//! - Another course is gone: it is deleted only if the student set nothing for it. Otherwise
+//!   its row stays, marked as not found, without its modules and materials.
+//!
+//! What the AI app may not read is remembered by content (`ClosedCourse`), for the course in
+//! which the same files turn up.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::path::{Path, PathBuf};
+
+use pagelamp_core::Store;
+use pagelamp_core::ingest::{self, Extractor};
+use pagelamp_core::model::Course;
+use pagelamp_core::removal::TombstoneState;
+use pagelamp_core::source::SourceError;
+
+use crate::folder::{CourseDir, course_code, is_hidden, read_course_meta};
+
+/// What is directly in the source's folder, without hidden entries.
+#[derive(Debug, Default)]
+pub(crate) struct Listing {
+    /// The course folders, by name.
+    pub dirs: Vec<(String, PathBuf)>,
+    /// Links to a folder, or to something that isn't there now. They are not followed: the
+    /// target could be the folder itself or contain it, be a course folder that is listed too
+    /// (one folder, two courses), or lie anywhere on the computer, where the student didn't
+    /// ask PageLamp to read. They are named, so that the course isn't missed in silence.
+    links: Vec<String>,
+    /// Entries that can't be judged (`None`: not even by name): what they are, and whether a
+    /// course is gone, is unknown.
+    unread: Vec<Option<String>>,
+}
+
+/// A directory entry, as far as it could be read.
+struct Entry {
+    name: String,
+    path: PathBuf,
+    file_type: io::Result<std::fs::FileType>,
+}
+
+impl Listing {
+    pub fn read(root: &Path) -> io::Result<Listing> {
+        Ok(Listing::of(std::fs::read_dir(root)?.map(|entry| {
+            entry.map(|entry| Entry {
+                name: entry.file_name().to_string_lossy().to_string(),
+                path: entry.path(),
+                // Does not follow links.
+                file_type: entry.file_type(),
+            })
+        })))
+    }
+
+    fn of(entries: impl Iterator<Item = io::Result<Entry>>) -> Listing {
+        let mut listing = Listing::default();
+        for entry in entries {
+            let Ok(entry) = entry else {
+                listing.unread.push(None);
+                continue;
+            };
+            if is_hidden(&entry.name) {
+                continue;
+            }
+            match entry.file_type {
+                Ok(kind) if kind.is_dir() => listing.dirs.push((entry.name, entry.path)),
+                Ok(kind) if kind.is_symlink() => {
+                    if std::fs::metadata(&entry.path).map_or(true, |target| target.is_dir()) {
+                        listing.links.push(entry.name);
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => listing.unread.push(Some(entry.name)),
+            }
+        }
+        listing.dirs.sort();
+        listing.links.sort();
+        listing
+    }
+
+    /// Whether a folder that isn't listed really isn't there.
+    fn complete(&self) -> bool {
+        self.unread.is_empty()
+    }
+
+    fn warnings(&self) -> Vec<String> {
+        let mut warnings: Vec<String> = self
+            .links
+            .iter()
+            .map(|name| {
+                format!(
+                    "{name:?} is a link, and links are not followed: it was not read. To have it \
+                     as a course, put the folder itself here"
+                )
+            })
+            .collect();
+        if !self.complete() {
+            let names: Vec<&str> = self.unread.iter().flatten().map(String::as_str).collect();
+            let names = if names.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", list(&names))
+            };
+            warnings.push(format!(
+                "Some entries of the course folder could not be read{names}; no course was removed"
+            ));
+        }
+        warnings
+    }
+}
+
+/// A folder in the source's folder, and the course it is.
+#[derive(Debug)]
+pub(crate) struct CourseFolder {
+    /// The folder's name now.
+    pub dir_name: String,
+    pub path: PathBuf,
+    /// The name the course is known by (its external id, part of every id): the folder's name,
+    /// or that name as it was spelt before if only the case changed since.
+    pub key: String,
+    pub course_id: String,
+    /// The source had no such course before this sync.
+    pub is_new: bool,
+    /// What the course's files contained before this sync (SHA-256), so that a file it always
+    /// had never counts as another course's.
+    pub known_files: BTreeSet<String>,
+}
+
+/// A course whose text the AI app may not read (policy "prohibited", AI access off, hidden,
+/// or removed), by the content of its files.
+#[derive(Debug)]
+pub(crate) struct ClosedCourse {
+    pub name: String,
+    /// Its folder isn't there.
+    pub missing: bool,
+    pub files: BTreeSet<String>,
+}
+
+/// The courses of the source as this sync finds them.
+#[derive(Debug, Default)]
+pub(crate) struct Settled {
+    pub folders: Vec<CourseFolder>,
+    pub closed: Vec<ClosedCourse>,
+    /// For the sync's report.
+    pub messages: Vec<String>,
+}
+
+pub(crate) fn course_id(source_id: &str, key: &str) -> String {
+    format!("{source_id}/course/{key}")
+}
+
+/// Compare the folders with the source's courses and write what follows from it, in one
+/// transaction, before any course is read (see the module docs).
+pub(crate) fn settle(
+    store: &Store,
+    source_id: &str,
+    listing: &Listing,
+    extractor: &Extractor,
+) -> Result<Settled, SourceError> {
+    let mut messages = listing.warnings();
+    let rows: Vec<Course> = store
+        .list_all_courses()?
+        .into_iter()
+        .filter(|course| course.source_id == source_id)
+        .collect();
+    // Removed courses (calendar design §5) are never renamed or marked here. A pending one
+    // keeps its row until its purge, even when its folder was renamed or moved meanwhile (undo
+    // must find it); a purged one has none.
+    let tombstones = store.tombstone_states(source_id)?;
+    let removed = |course: &Course| tombstones.contains_key(&course.external_id);
+    if listing.dirs.is_empty() {
+        // A mount point without its disk, or a cloud folder that isn't ready, looks like this.
+        if listing.complete() && rows.iter().any(|course| !removed(course)) {
+            messages.push(
+                "There are no course folders in this folder right now; nothing was removed. (A \
+                 disk that isn't connected, or a cloud folder that isn't ready, can look like \
+                 this.)"
+                    .to_string(),
+            );
+        }
+        return Ok(Settled {
+            messages,
+            ..Settled::default()
+        });
+    }
+
+    let known: BTreeSet<&str> = rows
+        .iter()
+        .map(|course| course.external_id.as_str())
+        .chain(tombstones.keys().map(String::as_str))
+        .collect();
+    let mut folders = identify(source_id, &listing.dirs, &known);
+    let found: BTreeSet<String> = folders.iter().map(|f| f.course_id.clone()).collect();
+    // What every course's files contained before this sync, also of those gone by now.
+    let recorded = store.missing_files()?;
+    let mut contents: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for course in &rows {
+        let mut files = store.course_file_hashes(&course.id)?;
+        files.extend(recorded.get(&course.id).into_iter().flatten().cloned());
+        contents.insert(&course.id, files);
+    }
+
+    let mut gone: Vec<&Course> = rows.iter().filter(|c| !found.contains(&c.id)).collect();
+    let mut renamed: Option<Rename<'_>> = None;
+    if listing.complete() {
+        let missing: Vec<&Course> = gone.iter().copied().filter(|c| !removed(c)).collect();
+        if let Some((course, folder)) = one_each(&missing, &mut folders)
+            && same_course(store, source_id, course, folder, &missing, extractor)?
+        {
+            folder.is_new = false;
+            folder.known_files.clone_from(&contents[course.id.as_str()]);
+            messages.push(format!(
+                "The folder {:?} is now called {:?}: the course and your settings for it moved \
+                 to the new name{}",
+                course.external_id,
+                folder.dir_name,
+                if course.hidden {
+                    "; it is still hidden"
+                } else {
+                    ""
+                }
+            ));
+            renamed = Some(Rename {
+                course,
+                key: folder.key.clone(),
+                course_id: folder.course_id.clone(),
+            });
+            gone.retain(|other| other.id != course.id);
+        }
+    }
+    for folder in &mut folders {
+        if let Some(files) = contents.get(folder.course_id.as_str()) {
+            folder.known_files.clone_from(files);
+        }
+    }
+    let closed = rows
+        .iter()
+        .filter(|course| course.hidden || !course.ai_materials().is_readable())
+        .map(|course| ClosedCourse {
+            name: course.external_id.clone(),
+            missing: gone.iter().any(|other| other.id == course.id),
+            files: contents[course.id.as_str()].clone(),
+        })
+        .filter(|course| !course.files.is_empty())
+        .collect();
+
+    let mut present: Vec<String> = found.into_iter().collect();
+    let mut kept: Vec<&Course> = Vec::new();
+    store.in_transaction(|store| {
+        if !listing.complete() {
+            // Only what is certain: the folders that were read are there.
+            let still = rows.iter().filter(|course| course.enrollment_active);
+            present.extend(still.map(|course| course.id.clone()));
+            return store.mark_enrollment_active(source_id, &present);
+        }
+        if let Some(rename) = &renamed {
+            rename.write(store, source_id)?;
+        }
+        store.mark_enrollment_active(source_id, &present)?;
+        let own = format!("{source_id}/");
+        let mut record = recorded.clone();
+        record.retain(|id, _| !id.starts_with(&own));
+        for course in &gone {
+            match tombstones.get(&course.external_id) {
+                Some(TombstoneState::Pending) => {}
+                None if store.has_student_settings(&course.id)? => {
+                    store.prune_materials(&course.id, &[])?;
+                    store.replace_modules(&course.id, &[])?;
+                    kept.push(course);
+                }
+                _ => continue,
+            }
+            present.push(course.id.clone());
+            let files = &contents[course.id.as_str()];
+            if !files.is_empty() {
+                record.insert(course.id.clone(), files.clone());
+            }
+        }
+        store.set_missing_files(&record)?;
+        store.prune_courses(source_id, &present)?;
+        Ok(())
+    })?;
+
+    // Said once, when a course goes missing; from then on the course lists show it.
+    let newly: Vec<&str> = kept
+        .iter()
+        .filter(|course| course.enrollment_active)
+        .map(|course| course.external_id.as_str())
+        .collect();
+    if !newly.is_empty() {
+        let until = match newly.as_slice() {
+            [_] => "its folder is back under this name, or you remove the course",
+            _ => "their folders are back under these names, or you remove the courses",
+        };
+        messages.push(format!(
+            "Not in the course folder any more: {}. Your settings are kept until {until}",
+            list(&newly)
+        ));
+    }
+    Ok(Settled {
+        folders,
+        closed,
+        messages,
+    })
+}
+
+/// A course whose folder has a new name.
+struct Rename<'a> {
+    course: &'a Course,
+    key: String,
+    course_id: String,
+}
+
+impl Rename<'_> {
+    fn write(&self, store: &Store, source_id: &str) -> pagelamp_core::Result<()> {
+        let prefixes = ["file", "module"].map(|kind| {
+            let start = |key: &str| format!("{source_id}/{kind}/{key}/");
+            (start(&self.course.external_id), start(&self.key))
+        });
+        store.change_course_id(&self.course.id, &self.course_id, &self.key, &prefixes)
+    }
+}
+
+/// The course each folder is. A name the source doesn't know is a known course that only
+/// changed case if exactly one course, whose own name isn't listed, can be meant: some disks
+/// ignore case, and a course must not lose its identity (or its removal) over it.
+fn identify(
+    source_id: &str,
+    dirs: &[(String, PathBuf)],
+    known: &BTreeSet<&str>,
+) -> Vec<CourseFolder> {
+    let listed: BTreeSet<&str> = dirs.iter().map(|(name, _)| name.as_str()).collect();
+    dirs.iter()
+        .map(|(name, path)| {
+            let mut key = name.as_str();
+            if !known.contains(key) {
+                let lower = name.to_lowercase();
+                let same = |other: &&str| other.to_lowercase() == lower;
+                let mut before = known.difference(&listed).copied().filter(|k| same(k));
+                let alone = listed
+                    .difference(known)
+                    .copied()
+                    .filter(|n| same(n))
+                    .count()
+                    == 1;
+                if let (Some(old), None, true) = (before.next(), before.next(), alone) {
+                    key = old;
+                }
+            }
+            CourseFolder {
+                dir_name: name.clone(),
+                path: path.clone(),
+                key: key.to_string(),
+                course_id: course_id(source_id, key),
+                is_new: !known.contains(key),
+                known_files: BTreeSet::new(),
+            }
+        })
+        .collect()
+}
+
+/// The only course that went missing since the last sync and the only new folder, if there is
+/// exactly one of each.
+fn one_each<'a, 'b>(
+    missing: &[&'a Course],
+    folders: &'b mut [CourseFolder],
+) -> Option<(&'a Course, &'b mut CourseFolder)> {
+    let mut vanished = missing.iter().filter(|course| course.enrollment_active);
+    let mut new = folders.iter_mut().filter(|folder| folder.is_new);
+    match (vanished.next(), vanished.next(), new.next(), new.next()) {
+        (Some(course), None, Some(folder), None) => Some((course, folder)),
+        _ => None,
+    }
+}
+
+/// Whether `folder` clearly is `course` under a new name: it has the course's code (and no other
+/// missing course has that code), or most of their files are the same, each in the same place.
+/// Not when the course's folder is inside the new one: that is a move, and it may move back.
+fn same_course(
+    store: &Store,
+    source_id: &str,
+    course: &Course,
+    folder: &CourseFolder,
+    missing: &[&Course],
+    extractor: &Extractor,
+) -> Result<bool, SourceError> {
+    if folder.path.join(&course.external_id).is_dir() {
+        return Ok(false);
+    }
+    let bare = |code: &str| code.replace(char::is_whitespace, "").to_uppercase();
+    let code = read_course_meta(&folder.path)
+        .ok()
+        .and_then(|meta| meta.code)
+        .or_else(|| course_code(&folder.dir_name))
+        .map(|code| bare(&code));
+    let with_code = missing
+        .iter()
+        .filter(|other| code.is_some() && other.code.as_deref().map(bare) == code);
+    if with_code.map(|other| &other.id).eq([&course.id]) {
+        return Ok(true);
+    }
+
+    // (Empty files say nothing: they are on neither side.)
+    let start = format!("{source_id}/file/{}/", course.external_id);
+    let contents = store.course_file_hashes(&course.id)?;
+    let before: BTreeMap<String, String> = store
+        .list_materials(&course.id)?
+        .into_iter()
+        .filter_map(|file| {
+            let place = file.id.strip_prefix(&start)?.to_string();
+            Some((place, file.content_hash?))
+        })
+        .filter(|(_, hash)| contents.contains(hash))
+        .collect();
+    let now = readable_files(source_id, folder, extractor);
+    let mut same = 0;
+    for (place, path) in &now {
+        if extractor.is_cancelled() {
+            return Err(SourceError::cancelled());
+        }
+        if let Some(hash) = before.get(place)
+            && ingest::sha256_file(path).is_ok_and(|now| now == *hash)
+        {
+            same += 1;
+        }
+    }
+    Ok(2 * same > before.len().max(now.len()))
+}
+
+/// The files in `folder` whose text can be read, without empty ones: place in the folder, path.
+fn readable_files(
+    source_id: &str,
+    folder: &CourseFolder,
+    extractor: &Extractor,
+) -> Vec<(String, PathBuf)> {
+    let start = format!("{source_id}/file/{}/", folder.key);
+    let dir = CourseDir {
+        source_id,
+        folder,
+        default_term_start: None,
+        extractor,
+        closed: &[],
+    };
+    // (What can't be read is said when the course itself is read.)
+    let (_, files, _) = dir.scan(|_| {});
+    files
+        .into_iter()
+        .filter(|file| file.supported)
+        .filter(|file| std::fs::metadata(&file.path).is_ok_and(|m| m.len() > 0))
+        .filter_map(|file| {
+            Some((
+                file.material.id.strip_prefix(&start)?.to_string(),
+                file.path,
+            ))
+        })
+        .collect()
+}
+
+/// "A, B, C and 4 more".
+fn list(names: &[&str]) -> String {
+    const SHOWN: usize = 5;
+    let mut text = names[..names.len().min(SHOWN)].join(", ");
+    if names.len() > SHOWN {
+        text.push_str(&format!(" and {} more", names.len() - SHOWN));
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(root: &Path, name: &str) -> Entry {
+        let path = root.join(name);
+        Entry {
+            name: name.to_string(),
+            file_type: std::fs::symlink_metadata(&path).map(|m| m.file_type()),
+            path,
+        }
+    }
+
+    #[test]
+    fn an_entry_that_cannot_be_judged_makes_the_listing_incomplete() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(temp.path().join("DEMO101 Intro")).unwrap();
+        std::fs::write(temp.path().join("notes.txt"), "a file").unwrap();
+        let good = ["DEMO101 Intro", "notes.txt"].map(|name| Ok(entry(temp.path(), name)));
+        let listing = Listing::of(good.into_iter());
+        assert!(listing.complete());
+        assert!(listing.warnings().is_empty());
+
+        // The file system names an entry but not what it is (here: it isn't there any more).
+        let bad = ["DEMO101 Intro", "DEM212 Methods"].map(|name| Ok(entry(temp.path(), name)));
+        let listing = Listing::of(bad.into_iter());
+        assert_eq!(listing.dirs.len(), 1);
+        assert!(!listing.complete());
+        let warnings = listing.warnings();
+        assert!(warnings[0].contains("(DEM212 Methods)"), "{warnings:?}");
+        assert!(warnings[0].contains("no course was removed"));
+
+        // The listing itself breaks off; a hidden entry says nothing.
+        let hidden = Entry {
+            name: ".Trashes".into(),
+            path: temp.path().join(".Trashes"),
+            file_type: Err(io::Error::other("no access")),
+        };
+        assert!(Listing::of([Ok(hidden)].into_iter()).complete());
+        let broken = [
+            Ok(entry(temp.path(), "DEMO101 Intro")),
+            Err(io::Error::other("broke off")),
+        ];
+        let listing = Listing::of(broken.into_iter());
+        assert_eq!((listing.dirs.len(), listing.complete()), (1, false));
+        assert!(!listing.warnings()[0].contains('('));
+    }
+
+    /// With such a listing nobody knows which courses are gone: no course is deleted, renamed
+    /// or marked as not found, even one without settings; what was listed is there.
+    #[test]
+    fn an_incomplete_listing_changes_no_course() {
+        use pagelamp_core::model::{CourseUpsert, SourceKind, SourceRecord};
+        const SOURCE: &str = "folder:demo";
+        let temp = tempfile::tempdir().unwrap();
+        for dir in ["DEMO101 Biology", "DEM301 Back"] {
+            std::fs::create_dir(temp.path().join(dir)).unwrap();
+        }
+        let store = Store::open_in_memory().unwrap();
+        store
+            .upsert_source(&SourceRecord {
+                id: SOURCE.into(),
+                kind: SourceKind::Folder,
+                label: "Courses".into(),
+                config: serde_json::json!({}),
+                last_synced_at: None,
+                last_error: None,
+                last_error_kind: None,
+            })
+            .unwrap();
+        for name in ["DEMO101 Intro", "DEM301 Back"] {
+            store
+                .upsert_course(&CourseUpsert {
+                    id: course_id(SOURCE, name),
+                    source_id: SOURCE.into(),
+                    external_id: name.into(),
+                    code: course_code(name),
+                    name: name.into(),
+                    term_start: None,
+                    term_end: None,
+                    url: None,
+                    syllabus_text: None,
+                    lms: Default::default(),
+                })
+                .unwrap();
+        }
+        // "DEM301 Back" was missing until now.
+        store
+            .mark_enrollment_active(SOURCE, &[course_id(SOURCE, "DEMO101 Intro")])
+            .unwrap();
+
+        let names = ["DEMO101 Biology", "DEM301 Back", "not there any more"];
+        let listing = Listing::of(names.map(|name| Ok(entry(temp.path(), name))).into_iter());
+        let settled = settle(&store, SOURCE, &listing, &Extractor::default()).unwrap();
+        assert_eq!(settled.folders.len(), 2);
+        assert!(settled.folders[1].is_new, "no rename: {settled:?}");
+        assert_eq!(settled.messages.len(), 1, "{:?}", settled.messages);
+        let courses = store.list_all_courses().unwrap();
+        assert_eq!(courses.len(), 2);
+        assert!(courses.iter().all(|course| course.enrollment_active));
+
+        // The same folders with nothing left in doubt: a rename.
+        let listing = Listing::of(
+            names[..2]
+                .iter()
+                .map(|name| Ok(entry(temp.path(), name)))
+                .collect::<Vec<_>>()
+                .into_iter(),
+        );
+        settle(&store, SOURCE, &listing, &Extractor::default()).unwrap();
+        let courses = store.list_all_courses().unwrap();
+        let names: Vec<&str> = courses.iter().map(|c| c.external_id.as_str()).collect();
+        assert_eq!(names, ["DEM301 Back", "DEMO101 Biology"]);
+    }
+
+    #[test]
+    fn names_are_listed_up_to_five() {
+        assert_eq!(list(&["A"]), "A");
+        assert_eq!(list(&["A", "B"]), "A, B");
+        let many = ["A", "B", "C", "D", "E", "F", "G"];
+        assert_eq!(list(&many), "A, B, C, D, E and 2 more");
+    }
+
+    #[test]
+    fn a_name_in_another_case_is_the_known_course_only_if_one_can_be_meant() {
+        let keys = |listed: &[&str], known: &[&str]| -> Vec<(String, bool)> {
+            let dirs: Vec<_> = listed
+                .iter()
+                .map(|name| (name.to_string(), PathBuf::from(name)))
+                .collect();
+            identify("folder:demo", &dirs, &known.iter().copied().collect())
+                .into_iter()
+                .map(|folder| (folder.key, folder.is_new))
+                .collect()
+        };
+        let of = |key: &str, new: bool| (key.to_string(), new);
+        assert_eq!(keys(&["Demo"], &["demo"]), [of("demo", false)]);
+        assert_eq!(keys(&["ÉTUDES"], &["Études"]), [of("Études", false)]);
+        // A disk that tells case apart can hold both; the known one keeps its course.
+        assert_eq!(
+            keys(&["Demo", "demo"], &["demo"]),
+            [of("Demo", true), of("demo", false)]
+        );
+        // Two folders for one course, or two courses for one folder: no guess.
+        assert_eq!(
+            keys(&["DEMO", "Demo"], &["demo"]),
+            [of("DEMO", true), of("Demo", true)]
+        );
+        assert_eq!(keys(&["DEMO"], &["demo", "Demo"]), [of("DEMO", true)]);
+    }
+}

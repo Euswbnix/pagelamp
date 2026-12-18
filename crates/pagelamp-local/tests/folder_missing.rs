@@ -1,0 +1,1063 @@
+//! Course folders that go missing, come back, are renamed or turn up elsewhere: a sync never
+//! deletes what the student set, and text the AI app may not read doesn't open up because its
+//! folder moved (design v0.3-course-calendar.md §5.1). Synthetic course content.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+
+use chrono::{NaiveDate, Utc};
+use pagelamp_core::ai::MaterialSharing;
+use pagelamp_core::calendar::legacy_calendar;
+use pagelamp_core::ingest::Extractor;
+use pagelamp_core::model::*;
+use pagelamp_core::removal::RemovalReason;
+use pagelamp_core::source::{ProgressFn, SyncProgress, no_progress};
+use pagelamp_core::store::Store;
+use pagelamp_core::term::{CONFIRMED_DATES_KEY, COPIED_DATES_KEY};
+use pagelamp_local::{FolderSyncReport, sync_folder};
+use serde_json::json;
+
+const SOURCE: &str = "folder:demo";
+
+fn add_source(store: &Store) {
+    store
+        .upsert_source(&SourceRecord {
+            id: SOURCE.into(),
+            kind: SourceKind::Folder,
+            label: "Courses".into(),
+            config: json!({}),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+}
+
+fn store() -> Store {
+    let store = Store::open_in_memory().unwrap();
+    add_source(&store);
+    store
+}
+
+fn write(root: &Path, relative: &str, content: &str) {
+    let path = root.join(relative);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, content).unwrap();
+}
+
+fn sync_with(store: &Store, root: &Path, progress: ProgressFn<'_>) -> FolderSyncReport {
+    sync_folder(store, SOURCE, root, None, &Extractor::default(), progress).unwrap()
+}
+
+fn sync(store: &Store, root: &Path) -> FolderSyncReport {
+    sync_with(store, root, &no_progress)
+}
+
+fn id(dir: &str) -> String {
+    format!("{SOURCE}/course/{dir}")
+}
+
+fn date(text: &str) -> NaiveDate {
+    NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap()
+}
+
+/// The course row, which must be there.
+fn course(store: &Store, dir: &str) -> Course {
+    store
+        .get_course(&id(dir))
+        .unwrap()
+        .unwrap_or_else(|| panic!("{dir} has no row"))
+}
+
+fn exists(store: &Store, dir: &str) -> bool {
+    store.get_course(&id(dir)).unwrap().is_some()
+}
+
+fn readable(store: &Store, dir: &str) -> bool {
+    course(store, dir).ai_materials().is_readable()
+}
+
+fn move_dir(root: &Path, from: &str, to: &str) {
+    let to = root.join(to);
+    fs::create_dir_all(to.parent().unwrap()).unwrap();
+    fs::rename(root.join(from), to).unwrap();
+}
+
+/// One warning that contains every one of `parts`.
+#[track_caller]
+fn assert_warns(report: &FolderSyncReport, parts: &[&str]) {
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| parts.iter().all(|part| w.contains(part))),
+        "no warning with {parts:?}: {:?}",
+        report.warnings
+    );
+}
+
+fn add_calendar(store: &Store, course_id: &str, origin: &str, state: &str) {
+    let calendar = legacy_calendar(date("2026-09-08"), Some(date("2026-12-18")));
+    let calendar = serde_json::to_string(&calendar).unwrap();
+    store
+        .conn()
+        .execute(
+            "INSERT INTO course_calendars
+                 (course_id, origin, state, calendar_json, evidence_json, checks_json,
+                  manifest_json, fingerprint, created_at, decided_at)
+             VALUES (?1, ?2, ?3, ?4, '[]', '{}', '[]', 'f', '2026-09-09T00:00:00Z', NULL)",
+            [course_id, origin, state, &calendar],
+        )
+        .unwrap();
+}
+
+fn calendar_states(store: &Store, course_id: &str) -> Vec<String> {
+    let mut statement = store
+        .conn()
+        .prepare("SELECT state FROM course_calendars WHERE course_id = ?1 ORDER BY state")
+        .unwrap();
+    statement
+        .query_map([course_id], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+/// Everything a student can set for a course, as one comparable value.
+fn student_values(store: &Store, dir: &str) -> serde_json::Value {
+    let course_id = id(dir);
+    let sources: Option<String> = store
+        .conn()
+        .query_row(
+            "SELECT calendar_sources FROM courses WHERE id = ?1",
+            [&course_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    json!({
+        "settings": store.course_settings(&course_id).unwrap(),
+        "snoozed": store.course_term_data(&course_id).unwrap().unwrap().removal_snoozed_until,
+        "calendar_sources": sources,
+        "calendars": calendar_states(store, &course_id),
+    })
+}
+
+type Setter = fn(&Store, &str);
+
+/// Every single thing a student can set, each on its own.
+const SETTINGS: [(&str, Setter); 12] = [
+    ("policy", |s, c| {
+        s.set_course_policy(c, AiPolicy::Prohibited, None).unwrap()
+    }),
+    ("note", |s, c| {
+        s.set_course_policy(c, AiPolicy::Unknown, Some("syllabus p. 2"))
+            .unwrap()
+    }),
+    ("ai access", |s, c| {
+        s.set_course_ai_access(c, false).unwrap()
+    }),
+    ("sharing", |s, c| {
+        s.set_course_material_sharing(c, MaterialSharing::NotAllowed)
+            .unwrap()
+    }),
+    ("hidden", |s, c| s.set_course_hidden(c, true).unwrap()),
+    ("term start", |s, c| {
+        s.set_course_term(c, Some(date("2026-09-08")), None)
+            .unwrap()
+    }),
+    ("term end", |s, c| {
+        s.set_course_term(c, None, Some(date("2026-12-18")))
+            .unwrap()
+    }),
+    ("still taking it", |s, c| {
+        s.set_keep_current_until(c, Some(date("2027-04-30")))
+            .unwrap()
+    }),
+    ("not now", |s, c| {
+        s.set_removal_snoozed_until(c, Some(date("2027-01-15")))
+            .unwrap()
+    }),
+    ("calendar", |s, c| add_calendar(s, c, "user", "accepted")),
+    ("calendar turned down", |s, c| {
+        add_calendar(s, c, "scan", "dismissed")
+    }),
+    ("calendar sources", |s, c| {
+        s.conn()
+            .execute(
+                "UPDATE courses SET calendar_sources = '{\"include\":[],\"exclude\":[]}'
+                 WHERE id = ?1",
+                [c],
+            )
+            .unwrap();
+    }),
+];
+
+#[test]
+fn a_course_whose_folder_is_gone_keeps_whatever_the_student_set() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Courses");
+    let store = store();
+    let dirs: Vec<String> = (0..SETTINGS.len())
+        .map(|n| format!("DEMO{} Course", 101 + n))
+        .collect();
+    for dir in &dirs {
+        write(
+            &root,
+            &format!("{dir}/Week 1/notes.txt"),
+            &format!("{dir} gammaword"),
+        );
+    }
+    write(&root, "DEM212 Plain/notes.txt", "nothing set here");
+    write(&root, "DEM301 Stays/notes.txt", "this folder stays");
+    sync(&store, &root);
+    for (dir, (_, set)) in dirs.iter().zip(SETTINGS) {
+        set(&store, &id(dir));
+    }
+    let before: Vec<_> = dirs.iter().map(|d| student_values(&store, d)).collect();
+
+    for dir in dirs.iter().map(String::as_str).chain(["DEM212 Plain"]) {
+        move_dir(
+            temp.path(),
+            &format!("Courses/{dir}"),
+            &format!("away/{dir}"),
+        );
+    }
+    let report = sync(&store, &root);
+    assert_eq!(report.courses, 1);
+    for (dir, (name, _)) in dirs.iter().zip(SETTINGS) {
+        assert!(exists(&store, dir), "{name}: the course was deleted");
+        assert!(!course(&store, dir).enrollment_active, "{name}: not found");
+        assert!(store.list_materials(&id(dir)).unwrap().is_empty());
+        assert!(store.list_modules(&id(dir)).unwrap().is_empty());
+    }
+    assert!(store.search("gammaword", None, 10).unwrap().is_empty());
+    assert!(!exists(&store, "DEM212 Plain"), "nothing was set: pruned");
+    assert!(course(&store, "DEM301 Stays").enrollment_active);
+    assert_warns(&report, &["DEMO101 Course", "settings"]);
+
+    // Said once, not at every sync; the rows stay.
+    let report = sync(&store, &root);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    for dir in &dirs {
+        move_dir(
+            temp.path(),
+            &format!("away/{dir}"),
+            &format!("Courses/{dir}"),
+        );
+    }
+    sync(&store, &root);
+    for ((dir, (name, _)), before) in dirs.iter().zip(SETTINGS).zip(before) {
+        assert_eq!(student_values(&store, dir), before, "{name}");
+        assert!(course(&store, dir).enrollment_active, "{name}");
+        assert_eq!(store.list_materials(&id(dir)).unwrap().len(), 1, "{name}");
+    }
+    assert!(!store.search("gammaword", None, 20).unwrap().is_empty());
+}
+
+#[test]
+fn the_dates_records_of_a_missing_course_stay() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path().join("Courses"), store());
+    write(&root, "DEMO101 Intro/notes.txt", "one");
+    write(&root, "DEM212 Methods/notes.txt", "two");
+    sync(&store, &root);
+    let (gone, here) = (id("DEMO101 Intro"), id("DEM212 Methods"));
+    store
+        .set_course_term(&gone, Some(date("2026-09-08")), None)
+        .unwrap();
+    store
+        .set_setting(CONFIRMED_DATES_KEY, &BTreeSet::from([&gone]))
+        .unwrap();
+    store
+        .set_setting(COPIED_DATES_KEY, &BTreeMap::from([(&gone, &here)]))
+        .unwrap();
+    move_dir(temp.path(), "Courses/DEMO101 Intro", "away");
+    sync(&store, &root);
+    assert_eq!(
+        store
+            .setting::<BTreeSet<String>>(CONFIRMED_DATES_KEY)
+            .unwrap(),
+        Some(BTreeSet::from([gone.clone()]))
+    );
+    assert_eq!(
+        store
+            .setting::<BTreeMap<String, String>>(COPIED_DATES_KEY)
+            .unwrap(),
+        Some(BTreeMap::from([(gone, here)]))
+    );
+}
+
+/// A kept course isn't a dead end: with its settings back at their defaults the next sync
+/// deletes it.
+#[test]
+fn a_missing_course_without_settings_any_more_is_pruned() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO101 Intro/notes.txt", "one");
+    write(root, "DEM212 Methods/notes.txt", "two");
+    sync(&store, root);
+    let gone = id("DEMO101 Intro");
+    store
+        .set_course_policy(&gone, AiPolicy::LearningAid, Some("p. 2"))
+        .unwrap();
+    fs::remove_dir_all(root.join("DEMO101 Intro")).unwrap();
+    sync(&store, root);
+    assert!(exists(&store, "DEMO101 Intro"));
+    store
+        .set_course_policy(&gone, AiPolicy::Unknown, None)
+        .unwrap();
+    sync(&store, root);
+    assert!(!exists(&store, "DEMO101 Intro"));
+}
+
+/// A mount point without its disk, or a cloud folder being rebuilt.
+#[test]
+fn a_folder_that_lists_no_course_at_all_deletes_nothing() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path().join("Courses"), store());
+    write(&root, "DEMO101 Intro/notes.txt", "one gammaword");
+    write(&root, "DEM212 Methods/notes.txt", "two gammaword");
+    sync(&store, &root);
+    store
+        .set_course_ai_access(&id("DEMO101 Intro"), false)
+        .unwrap();
+    fs::rename(&root, temp.path().join("disk")).unwrap();
+    // What a system leaves in such a folder isn't a course.
+    write(&root, ".DS_Store", "junk");
+    write(&root, "Icon.txt", "a file, not a folder");
+    for _ in 0..2 {
+        let report = sync(&store, &root);
+        assert_eq!(report.courses, 0);
+        assert_warns(&report, &["no course folders", "nothing was removed"]);
+    }
+    for dir in ["DEMO101 Intro", "DEM212 Methods"] {
+        assert!(course(&store, dir).enrollment_active, "{dir}");
+        assert_eq!(store.list_materials(&id(dir)).unwrap().len(), 1, "{dir}");
+    }
+    assert_eq!(store.search("gammaword", None, 10).unwrap().len(), 2);
+
+    // A source that never had a course has nothing to lose, and nothing to say.
+    let empty = self::store();
+    assert!(sync(&empty, &root).warnings.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_folder_is_named_and_not_followed() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path().join("Courses"), store());
+    write(&root, "DEMO101 Intro/notes.txt", "one gammaword");
+    write(&root, "DEM212 Methods/notes.txt", "two");
+    write(&root, "readme.txt", "not a course");
+    sync(&store, &root);
+    store
+        .set_course_policy(&id("DEMO101 Intro"), AiPolicy::Prohibited, None)
+        .unwrap();
+    // The student moves the folder to another disk and leaves a link in its place.
+    let elsewhere = temp.path().join("Big disk/DEMO101 Intro");
+    move_dir(
+        temp.path(),
+        "Courses/DEMO101 Intro",
+        "Big disk/DEMO101 Intro",
+    );
+    symlink(&elsewhere, root.join("DEMO101 Intro")).unwrap();
+    // A link to the folder itself (a loop), one that leads nowhere, one to a file.
+    symlink(&root, root.join("Everything")).unwrap();
+    symlink(temp.path().join("nowhere"), root.join("DEMO909 Gone")).unwrap();
+    symlink(root.join("readme.txt"), root.join("link.txt")).unwrap();
+
+    let report = sync(&store, &root);
+    for name in ["DEMO101 Intro", "Everything", "DEMO909 Gone"] {
+        assert_warns(&report, &[name, "link"]);
+    }
+    assert!(
+        !report.warnings.iter().any(|w| w.contains("link.txt")),
+        "{:?}",
+        report.warnings
+    );
+    assert!(
+        !report
+            .warnings
+            .iter()
+            .any(|w| w.contains(&*temp.path().to_string_lossy())),
+        "no path: {:?}",
+        report.warnings
+    );
+    assert_eq!(report.courses, 1);
+    assert_eq!(
+        course(&store, "DEMO101 Intro").ai_policy,
+        AiPolicy::Prohibited
+    );
+    assert!(store.search("gammaword", None, 10).unwrap().is_empty());
+
+    // The folder comes back in place of the link.
+    fs::remove_file(root.join("DEMO101 Intro")).unwrap();
+    fs::rename(&elsewhere, root.join("DEMO101 Intro")).unwrap();
+    sync(&store, &root);
+    assert!(course(&store, "DEMO101 Intro").enrollment_active);
+    assert!(!readable(&store, "DEMO101 Intro"));
+}
+
+/// Sets something in every table and settings record that holds a course id.
+fn fill_course(store: &Store, dir: &str, other: &str) {
+    let course_id = id(dir);
+    let file = format!("{SOURCE}/file/{dir}/Week 1/notes.txt");
+    let module = format!("{SOURCE}/module/{dir}/Week 1");
+    store
+        .set_course_policy(&course_id, AiPolicy::Prohibited, Some("syllabus p. 2"))
+        .unwrap();
+    store
+        .set_course_material_sharing(&course_id, MaterialSharing::NotAllowed)
+        .unwrap();
+    store
+        .set_course_term(
+            &course_id,
+            Some(date("2026-09-08")),
+            Some(date("2026-12-18")),
+        )
+        .unwrap();
+    store
+        .set_keep_current_until(&course_id, Some(date("2027-04-30")))
+        .unwrap();
+    store
+        .set_removal_snoozed_until(&course_id, Some(date("2027-01-15")))
+        .unwrap();
+    add_calendar(store, &course_id, "user", "accepted");
+    let conn = store.conn();
+    conn.execute(
+        "UPDATE course_calendars SET evidence_json = ?2, manifest_json = ?3 WHERE course_id = ?1",
+        [
+            &course_id,
+            &json!([{ "material_id": file, "quote": "classes start" }]).to_string(),
+            &json!([{ "material_id": file, "content_hash": "h", "chunk_ords": [0] }]).to_string(),
+        ],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE courses SET calendar_sources = ?2 WHERE id = ?1",
+        [
+            &course_id,
+            &json!({ "include": [file], "exclude": [] }).to_string(),
+        ],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO generations (id, feature, course_id, backend, model, status, created_at,
+                                  prompt_version, output_json, summary_json)
+         VALUES ('g1', 'explain', ?1, 'demo', 'demo', 'accepted', '2026-10-01T00:00:00Z', 1,
+                 ?2, ?3)",
+        [
+            &course_id,
+            &json!({ "sources": [file] }).to_string(),
+            &json!({ "modules": [module] }).to_string(),
+        ],
+    )
+    .unwrap();
+    store
+        .upsert_source(&SourceRecord {
+            id: "ical:demo".into(),
+            kind: SourceKind::Ical,
+            label: "Feed".into(),
+            config: json!({}),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+    conn.execute(
+        "INSERT INTO events (id, source_id, course_id, kind, title, due_at, updated_at)
+         VALUES ('ical:demo/event/1', 'ical:demo', ?1, 'assignment_due', 'Essay',
+                 '2026-12-20T00:00:00Z', '2026-10-01T00:00:00Z')",
+        [&course_id],
+    )
+    .unwrap();
+    store
+        .save_study_plan(&StudyPlan {
+            horizon_start: date("2026-12-18"),
+            horizon_end: date("2026-12-25"),
+            items: vec![StudyPlanItem {
+                date: date("2026-12-19"),
+                course_id: Some(course_id.clone()),
+                title: "Read week 1".into(),
+                description: None,
+                material_ids: vec![file],
+                minutes: Some(30),
+                done: false,
+            }],
+            notes: None,
+        })
+        .unwrap();
+    store
+        .set_setting(CONFIRMED_DATES_KEY, &BTreeSet::from([&course_id]))
+        .unwrap();
+    store
+        .set_setting(
+            COPIED_DATES_KEY,
+            &BTreeMap::from([(&course_id, &id(other)), (&id(other), &course_id)]),
+        )
+        .unwrap();
+    store
+        .set_setting(
+            "lifecycle.banner_snoozed",
+            &json!({ "until": "2027-01-15", "courses": [course_id] }),
+        )
+        .unwrap();
+}
+
+/// Every text cell of the database that still holds `needle`.
+fn cells_with(store: &Store, needle: &str) -> Vec<String> {
+    let names = |sql: &str, column: usize| -> Vec<String> {
+        let mut statement = store.conn().prepare(sql).unwrap();
+        statement
+            .query_map([], |row| row.get(column))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let mut found = Vec::new();
+    for table in names(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '%fts%'",
+        0,
+    ) {
+        for column in names(&format!("PRAGMA table_info({table})"), 1) {
+            let n: i64 = store
+                .conn()
+                .query_row(
+                    &format!("SELECT COUNT(*) FROM {table} WHERE instr({column}, ?1) > 0"),
+                    [needle],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            if n > 0 {
+                found.push(format!("{table}.{column}"));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn a_renamed_folder_keeps_everything_set_for_the_course() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO101 Intro/Week 1/notes.txt", "one gammaword");
+    write(root, "DEM212 Methods/notes.txt", "two");
+    sync(&store, root);
+    fill_course(&store, "DEMO101 Intro", "DEM212 Methods");
+    let before = student_values(&store, "DEMO101 Intro");
+    // The test sees every place: the old name is in each table and record that holds ids.
+    let places = cells_with(&store, "DEMO101 Intro");
+    for place in [
+        "courses.id",
+        "courses.calendar_sources",
+        "course_calendars.course_id",
+        "course_calendars.evidence_json",
+        "course_calendars.manifest_json",
+        "generations.course_id",
+        "generations.output_json",
+        "generations.summary_json",
+        "events.course_id",
+        "study_plans.plan_json",
+        "settings.value",
+    ] {
+        assert!(places.iter().any(|p| p == place), "{place}: {places:?}");
+    }
+
+    move_dir(root, "DEMO101 Intro", "Demo 101 (biology)");
+    let report = sync(&store, root);
+    assert_warns(
+        &report,
+        &["DEMO101 Intro", "Demo 101 (biology)", "settings"],
+    );
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    assert!(!exists(&store, "DEMO101 Intro"));
+    let before = before
+        .to_string()
+        .replace("DEMO101 Intro", "Demo 101 (biology)");
+    assert_eq!(
+        student_values(&store, "Demo 101 (biology)").to_string(),
+        before
+    );
+    let row = course(&store, "Demo 101 (biology)");
+    assert_eq!(row.external_id, "Demo 101 (biology)");
+    assert!(row.enrollment_active);
+    assert_eq!(store.list_materials(&row.id).unwrap().len(), 1);
+    assert_eq!(store.search("gammaword", None, 10).unwrap().len(), 1);
+    assert_eq!(
+        cells_with(&store, "DEMO101 Intro"),
+        Vec::<String>::new(),
+        "the old name is nowhere"
+    );
+    let renamed = cells_with(&store, "Demo 101 (biology)");
+    for place in places {
+        assert!(renamed.contains(&place), "{place}: {renamed:?}");
+    }
+}
+
+#[test]
+fn a_rename_is_recognised_by_the_code_in_course_toml_or_by_the_files() {
+    // By the code course.toml gives, whatever the folder is called.
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "Biology/course.toml", "code = \"DEMO101\"\n");
+    write(root, "Biology/notes.txt", "one");
+    sync(&store, root);
+    store
+        .set_course_policy(&id("Biology"), AiPolicy::LearningAid, None)
+        .unwrap();
+    move_dir(root, "Biology", "Intro to life");
+    write(root, "Intro to life/notes.txt", "rewritten meanwhile");
+    sync(&store, root);
+    assert_eq!(
+        course(&store, "Intro to life").ai_policy,
+        AiPolicy::LearningAid
+    );
+    assert!(!exists(&store, "Biology"));
+
+    // By most of its files, when neither name has a code.
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), self::store());
+    write(root, "Biology/Week 1/a.txt", "cells");
+    write(root, "Biology/Week 2/b.txt", "leaves");
+    write(root, "Biology/c.txt", "roots");
+    sync(&store, root);
+    store
+        .set_course_policy(&id("Biology"), AiPolicy::LearningAid, None)
+        .unwrap();
+    move_dir(root, "Biology", "Life science");
+    write(root, "Life science/c.txt", "roots, rewritten");
+    sync(&store, root);
+    assert_eq!(
+        course(&store, "Life science").ai_policy,
+        AiPolicy::LearningAid
+    );
+    assert!(!exists(&store, "Biology"));
+}
+
+#[test]
+fn a_hidden_course_is_still_hidden_after_a_rename_and_the_sync_says_so() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO101 Intro/notes.txt", "one");
+    sync(&store, root);
+    store.set_course_hidden(&id("DEMO101 Intro"), true).unwrap();
+    move_dir(root, "DEMO101 Intro", "DEMO101 Biology");
+    let report = sync(&store, root);
+    assert!(course(&store, "DEMO101 Biology").hidden);
+    assert_warns(&report, &["DEMO101 Biology", "hidden"]);
+}
+
+#[test]
+fn nothing_is_guessed_when_a_rename_is_not_clear() {
+    let sure = |store: &Store, dir: &str| {
+        store
+            .set_course_policy(&id(dir), AiPolicy::LearningAid, None)
+            .unwrap();
+    };
+    let untouched = |store: &Store, old: &[&str], new: &[&str]| {
+        for dir in old {
+            assert_eq!(course(store, dir).ai_policy, AiPolicy::LearningAid, "{dir}");
+            assert!(!course(store, dir).enrollment_active, "{dir}");
+        }
+        for dir in new {
+            assert_eq!(course(store, dir).ai_policy, AiPolicy::Unknown, "{dir}");
+            assert!(course(store, dir).enrollment_active, "{dir}");
+        }
+    };
+
+    // One gone, one new, but another course.
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO101 Intro/a.txt", "cells");
+    write(root, "DEMO101 Intro/b.txt", "leaves");
+    sync(&store, root);
+    sure(&store, "DEMO101 Intro");
+    fs::remove_dir_all(root.join("DEMO101 Intro")).unwrap();
+    write(root, "DEM212 Methods/a.txt", "cells");
+    write(root, "DEM212 Methods/b.txt", "sampling");
+    sync(&store, root);
+    untouched(&store, &["DEMO101 Intro"], &["DEM212 Methods"]);
+
+    // Two gone with the same code, one new.
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), self::store());
+    write(root, "DEMO101 Lectures/a.txt", "cells");
+    write(root, "DEMO101 Labs/a.txt", "leaves");
+    sync(&store, root);
+    sure(&store, "DEMO101 Lectures");
+    sure(&store, "DEMO101 Labs");
+    fs::remove_dir_all(root.join("DEMO101 Labs")).unwrap();
+    move_dir(root, "DEMO101 Lectures", "DEMO101 Everything");
+    sync(&store, root);
+    untouched(
+        &store,
+        &["DEMO101 Lectures", "DEMO101 Labs"],
+        &["DEMO101 Everything"],
+    );
+
+    // One gone, two new with the same code.
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), self::store());
+    write(root, "DEMO101 Intro/a.txt", "cells");
+    sync(&store, root);
+    sure(&store, "DEMO101 Intro");
+    move_dir(root, "DEMO101 Intro", "DEMO101 Lectures");
+    write(root, "DEMO101 Labs/b.txt", "leaves");
+    sync(&store, root);
+    untouched(
+        &store,
+        &["DEMO101 Intro"],
+        &["DEMO101 Lectures", "DEMO101 Labs"],
+    );
+
+    // A course that has been missing for a while doesn't pass its settings to this year's.
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), self::store());
+    write(root, "DEMO101 2025/a.txt", "cells");
+    write(root, "DEM212 Methods/a.txt", "sampling");
+    sync(&store, root);
+    sure(&store, "DEMO101 2025");
+    fs::remove_dir_all(root.join("DEMO101 2025")).unwrap();
+    sync(&store, root);
+    write(root, "DEMO101 2026/a.txt", "cells, new edition");
+    sync(&store, root);
+    untouched(&store, &["DEMO101 2025"], &["DEMO101 2026"]);
+
+    // Two courses with the code are missing, one of them since now: which one is it?
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), self::store());
+    write(root, "DEMO101 2025/a.txt", "cells");
+    write(root, "DEMO101 2026/a.txt", "leaves");
+    sync(&store, root);
+    sure(&store, "DEMO101 2025");
+    sure(&store, "DEMO101 2026");
+    fs::remove_dir_all(root.join("DEMO101 2025")).unwrap();
+    sync(&store, root);
+    fs::remove_dir_all(root.join("DEMO101 2026")).unwrap();
+    write(root, "DEMO101 again/a.txt", "something else");
+    sync(&store, root);
+    untouched(
+        &store,
+        &["DEMO101 2025", "DEMO101 2026"],
+        &["DEMO101 again"],
+    );
+}
+
+/// On a disk that ignores case this is the same folder, and the course's ids don't change.
+#[test]
+fn a_folder_whose_name_only_changes_case_is_the_same_course() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO101 intro/notes.txt", "one gammaword");
+    write(root, "dem212 methods/notes.txt", "two");
+    write(root, "DEM301 Gone/notes.txt", "three");
+    sync(&store, root);
+    for dir in ["DEMO101 intro", "dem212 methods", "DEM301 Gone"] {
+        store.set_course_ai_access(&id(dir), false).unwrap();
+    }
+    let before = student_values(&store, "DEMO101 intro");
+    // Through another name: a direct rename does nothing on some disks.
+    for (from, to) in [
+        ("DEMO101 intro", "DEMO101 Intro"),
+        ("dem212 methods", "DEM212 Methods"),
+    ] {
+        move_dir(root, from, "between");
+        move_dir(root, "between", to);
+    }
+    fs::remove_dir_all(root.join("DEM301 Gone")).unwrap();
+    for _ in 0..2 {
+        let report = sync(&store, root);
+        assert_eq!(report.courses, 2);
+        assert!(
+            !report.warnings.iter().any(|w| w.contains("Intro")),
+            "the same folder: {:?}",
+            report.warnings
+        );
+        let courses = store.list_all_courses().unwrap();
+        assert_eq!(courses.len(), 3, "{courses:?}");
+        assert_eq!(student_values(&store, "DEMO101 intro"), before);
+        assert_eq!(
+            course(&store, "DEMO101 intro").name,
+            "DEMO101 Intro",
+            "shown as the folder is called now"
+        );
+        assert!(course(&store, "DEMO101 intro").enrollment_active);
+        assert!(!readable(&store, "dem212 methods"));
+        assert_eq!(store.search("gammaword", None, 10).unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn a_removed_course_stays_removed_when_its_folder_only_changes_case() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO101 intro/notes.txt", "one");
+    write(root, "DEM212 Methods/notes.txt", "two");
+    sync(&store, root);
+    let removed = id("DEMO101 intro");
+    store
+        .remove_course(&removed, RemovalReason::Other, true, false, Utc::now())
+        .unwrap();
+    store.purge_course(&removed, Utc::now(), false).unwrap();
+    move_dir(root, "DEMO101 intro", "between");
+    move_dir(root, "between", "DEMO101 Intro");
+    assert_eq!(sync(&store, root).courses, 1);
+    assert_eq!(store.list_all_courses().unwrap().len(), 1);
+}
+
+/// The ways a student keeps a course's text from the AI app.
+const CLOSED: [(&str, Setter); 3] = [
+    ("prohibited", |s, c| {
+        s.set_course_policy(c, AiPolicy::Prohibited, None).unwrap()
+    }),
+    ("access off", |s, c| {
+        s.set_course_ai_access(c, false).unwrap()
+    }),
+    ("hidden", |s, c| s.set_course_hidden(c, true).unwrap()),
+];
+
+#[test]
+fn text_the_ai_app_may_not_read_stays_closed_when_its_folder_moves_into_another() {
+    for (name, close) in CLOSED {
+        let temp = tempfile::tempdir().unwrap();
+        let (root, store) = (temp.path(), store());
+        write(root, "DEMO101 Intro/Week 1/a.txt", "one gammaword");
+        write(root, "DEMO101 Intro/Week 2/b.txt", "two gammaword");
+        write(root, "DEM212 Methods/notes.txt", "three");
+        sync(&store, root);
+        close(&store, &id("DEMO101 Intro"));
+        let before = student_values(&store, "DEMO101 Intro");
+
+        // Into a new folder: not a rename, and the folder it is in now starts closed.
+        move_dir(root, "DEMO101 Intro", "Archive/DEMO101 Intro");
+        let report = sync(&store, root);
+        assert!(exists(&store, "DEMO101 Intro"), "{name}: not a rename");
+        assert!(!readable(&store, "Archive"), "{name}");
+        assert_warns(&report, &["Archive", "DEMO101 Intro", "AI access"]);
+        assert!(
+            store
+                .search_ai_readable("gammaword", None, 10)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(readable(&store, "DEM212 Methods"), "{name}");
+
+        // Back where it was: everything as before, though "Archive" is still there.
+        move_dir(root, "Archive/DEMO101 Intro", "DEMO101 Intro");
+        sync(&store, root);
+        assert_eq!(student_values(&store, "DEMO101 Intro"), before, "{name}");
+        assert!(course(&store, "DEMO101 Intro").enrollment_active);
+        assert!(
+            store
+                .search_ai_readable("gammaword", None, 10)
+                .unwrap()
+                .is_empty(),
+            "{name}"
+        );
+    }
+}
+
+/// Moved into a folder that has the course's own code: still a move. The course keeps its place,
+/// for the day the folder moves back.
+#[test]
+fn a_course_moved_into_a_folder_of_the_same_code_is_not_renamed() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO101 Intro/a.txt", "one gammaword");
+    sync(&store, root);
+    store
+        .set_course_policy(&id("DEMO101 Intro"), AiPolicy::Prohibited, Some("p. 2"))
+        .unwrap();
+    let before = student_values(&store, "DEMO101 Intro");
+    move_dir(root, "DEMO101 Intro", "DEMO101 old/DEMO101 Intro");
+    sync(&store, root);
+    assert!(!course(&store, "DEMO101 Intro").enrollment_active);
+    assert!(!readable(&store, "DEMO101 old"));
+    move_dir(root, "DEMO101 old/DEMO101 Intro", "DEMO101 Intro");
+    sync(&store, root);
+    assert_eq!(student_values(&store, "DEMO101 Intro"), before);
+    assert!(course(&store, "DEMO101 Intro").enrollment_active);
+}
+
+/// Only a part of the course moves out, into a folder of its own.
+#[test]
+fn a_new_folder_with_files_of_a_closed_course_that_is_still_there_starts_closed_too() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO101 Intro/notes.txt", "one");
+    write(root, "DEMO101 Intro/Labs/lab 1.txt", "two gammaword");
+    write(root, "DEM212 Methods/notes.txt", "three");
+    sync(&store, root);
+    store
+        .set_course_policy(&id("DEMO101 Intro"), AiPolicy::Prohibited, None)
+        .unwrap();
+    move_dir(root, "DEMO101 Intro/Labs", "Labs");
+    // A handout of both courses doesn't close a course that has been open all along.
+    write(root, "DEM212 Methods/handout.txt", "one");
+    let report = sync(&store, root);
+    assert!(!readable(&store, "Labs"));
+    assert_warns(&report, &["Labs", "DEMO101 Intro", "AI access"]);
+    assert!(readable(&store, "DEM212 Methods"));
+}
+
+/// The student's choice about the new course stands: closing it is how it starts, not a rule
+/// a sync enforces again and again.
+#[test]
+fn a_student_who_opens_the_new_course_is_not_overruled() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO101 Intro/a.txt", "one gammaword");
+    sync(&store, root);
+    store
+        .set_course_ai_access(&id("DEMO101 Intro"), false)
+        .unwrap();
+    move_dir(root, "DEMO101 Intro", "Archive/DEMO101 Intro");
+    sync(&store, root);
+    assert!(!readable(&store, "Archive"));
+    store.set_course_ai_access(&id("Archive"), true).unwrap();
+    for content in ["something new", "something newer"] {
+        write(root, "Archive/b.txt", content);
+        let report = sync(&store, root);
+        assert!(readable(&store, "Archive"), "{:?}", report.warnings);
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    }
+}
+
+/// The folder may be away for a while (several syncs) before it turns up inside another one,
+/// also one that has been there all along.
+#[test]
+fn closed_text_is_still_known_after_several_syncs_and_in_a_course_that_exists() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path().join("Courses"), store());
+    write(&root, "DEMO101 Intro/Week 1/a.txt", "one gammaword");
+    write(&root, "Archive/old.txt", "from last year");
+    sync(&store, &root);
+    store
+        .set_course_policy(&id("DEMO101 Intro"), AiPolicy::Prohibited, None)
+        .unwrap();
+    move_dir(temp.path(), "Courses/DEMO101 Intro", "away");
+    sync(&store, &root);
+    sync(&store, &root);
+    assert!(readable(&store, "Archive"));
+    move_dir(temp.path(), "away", "Courses/Archive/DEMO101 Intro");
+    write(&root, "DEM212 New/copy.txt", "one gammaword");
+    let report = sync(&store, &root);
+    for dir in ["Archive", "DEM212 New"] {
+        assert!(!readable(&store, dir), "{dir}");
+        assert_warns(&report, &[dir, "DEMO101 Intro", "AI access"]);
+    }
+}
+
+#[test]
+fn files_of_a_missing_course_the_ai_app_may_read_close_nothing() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO101 Intro/a.txt", "one gammaword");
+    write(root, "DEM212 Methods/empty.txt", "");
+    write(root, "DEM212 Methods/b.txt", "two");
+    write(root, "DEM301 Here/c.txt", "three");
+    sync(&store, root);
+    store
+        .set_course_policy(&id("DEMO101 Intro"), AiPolicy::LearningAid, Some("p. 2"))
+        .unwrap();
+    store
+        .set_course_ai_access(&id("DEM212 Methods"), false)
+        .unwrap();
+    move_dir(root, "DEMO101 Intro", "Archive/DEMO101 Intro");
+    fs::remove_dir_all(root.join("DEM212 Methods")).unwrap();
+    // Two empty files have the same content and nothing in common.
+    write(root, "Archive/empty.txt", "");
+    sync(&store, root);
+    assert!(readable(&store, "Archive"));
+    assert!(readable(&store, "DEM301 Here"));
+}
+
+/// A course that returns shares a file with one that is still missing: the file was its own
+/// before, and the student let the AI app read it.
+#[test]
+fn a_returning_course_is_not_closed_by_a_file_it_always_had() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path().join("Courses"), store());
+    for dir in ["DEMO101 Intro", "DEM212 Methods"] {
+        write(&root, &format!("{dir}/rules.txt"), "the same handout");
+        write(&root, &format!("{dir}/own.txt"), dir);
+    }
+    write(&root, "DEM301 Here/c.txt", "three");
+    sync(&store, &root);
+    store
+        .set_course_ai_access(&id("DEMO101 Intro"), false)
+        .unwrap();
+    store
+        .set_course_policy(&id("DEM212 Methods"), AiPolicy::LearningAid, None)
+        .unwrap();
+    move_dir(temp.path(), "Courses/DEMO101 Intro", "away/1");
+    move_dir(temp.path(), "Courses/DEM212 Methods", "away/2");
+    sync(&store, &root);
+    sync(&store, &root);
+    move_dir(temp.path(), "away/2", "Courses/DEM212 Methods");
+    sync(&store, &root);
+    assert!(readable(&store, "DEM212 Methods"));
+    assert!(course(&store, "DEM212 Methods").enrollment_active);
+}
+
+/// What an AI app could read while the sync runs: the course is closed from the moment it is
+/// there, before any of its text.
+#[test]
+fn the_new_course_is_closed_before_any_of_its_text_can_be_read() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Courses");
+    let db = temp.path().join("pagelamp.db");
+    let store = Store::open(&db).unwrap();
+    add_source(&store);
+    write(&root, "DEMO101 Intro/z.txt", "one gammaword");
+    sync(&store, &root);
+    store
+        .set_course_ai_access(&id("DEMO101 Intro"), false)
+        .unwrap();
+    // The other files come first, and they are read before the one that gives it away.
+    move_dir(&root, "DEMO101 Intro", "Archive/zz DEMO101 Intro");
+    for n in 0..4 {
+        write(&root, &format!("Archive/a{n}.txt"), "gammaword too");
+    }
+    let seen = std::sync::Mutex::new(0);
+    sync_with(&store, &root, &|event| {
+        let reader = Store::open_read_only(&db).unwrap();
+        if let Some(course) = reader.get_course(&id("Archive")).unwrap() {
+            *seen.lock().unwrap() += 1;
+            assert!(!course.ai_materials().is_readable(), "{event:?}");
+        }
+        assert!(
+            reader
+                .search_ai_readable("gammaword", None, 10)
+                .unwrap()
+                .is_empty(),
+            "{event:?}"
+        );
+    });
+    assert!(*seen.lock().unwrap() >= 5, "looked at every file");
+    assert!(!readable(&store, "Archive"));
+}
+
+/// A sync stopped right after the folder was found missing leaves nothing half done.
+#[test]
+fn a_stopped_sync_keeps_the_settings_and_the_closed_text() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO101 Intro/a.txt", "one gammaword");
+    sync(&store, root);
+    store
+        .set_course_ai_access(&id("DEMO101 Intro"), false)
+        .unwrap();
+    move_dir(root, "DEMO101 Intro", "Archive/DEMO101 Intro");
+    let cancel = pagelamp_core::source::CancelFlag::new();
+    let extractor = Extractor::default().cancellable(cancel.clone());
+    let stop = |_: SyncProgress| cancel.cancel();
+    let err = sync_folder(&store, SOURCE, root, None, &extractor, &stop).unwrap_err();
+    assert!(err.cancelled, "{err:?}");
+    assert!(exists(&store, "DEMO101 Intro"));
+    sync(&store, root);
+    assert!(exists(&store, "DEMO101 Intro"));
+    assert!(!readable(&store, "Archive"));
+}

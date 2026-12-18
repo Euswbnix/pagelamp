@@ -1118,11 +1118,12 @@ async fn a_restored_course_s_dates_come_back_confirmed() {
     assert!(term.student_dates_confirmed);
 }
 
-/// A folder course whose folder was renamed goes at the next sync, and its entries in the dates
-/// records go with it. The source's other courses keep theirs: one still there, and one removed
-/// but not yet deleted (an undo needs its entries), as do other sources' courses.
+/// A folder course whose folder is gone, and for which nothing was set, goes at the next sync, and
+/// its entries in the dates records go with it. The source's other courses keep theirs: one still
+/// there, and one removed but not yet deleted (an undo needs its entries), as do other sources'
+/// courses.
 #[tokio::test]
-async fn a_renamed_folder_s_course_leaves_its_dates_records() {
+async fn a_folder_course_that_goes_leaves_the_dates_records() {
     use std::collections::{BTreeMap, BTreeSet};
 
     use pagelamp_core::term::{CONFIRMED_DATES_KEY, COPIED_DATES_KEY};
@@ -1170,11 +1171,7 @@ async fn a_renamed_folder_s_course_leaves_its_dates_records() {
             ]),
         )
         .unwrap();
-    std::fs::rename(
-        courses.join("DEMO101 Intro"),
-        courses.join("DEMO101 Renamed"),
-    )
-    .unwrap();
+    std::fs::remove_dir_all(courses.join("DEMO101 Intro")).unwrap();
     f.app
         .sync_source(&f.folder_source, SyncRequest::default(), |_| {})
         .await
@@ -1199,4 +1196,121 @@ async fn a_renamed_folder_s_course_leaves_its_dates_records() {
             (other, canvas)
         ])
     );
+}
+
+/// A course whose folder is gone is kept for what the student set, and removed like any other
+/// course: it doesn't come back with its folder, until it is restored, with its settings.
+#[tokio::test]
+async fn a_course_whose_folder_is_gone_can_be_removed_and_restored() {
+    use pagelamp_core::store::MISSING_FILES_KEY;
+
+    let f = fixture().await;
+    let courses = f.temp.path().join("Courses");
+    let away = f.temp.path().join("away");
+    let sync = || {
+        f.app
+            .sync_source(&f.folder_source, SyncRequest::default(), |_| {})
+    };
+    f.app
+        .set_course_policy("DEMO101", AiPolicy::Prohibited, Some("syllabus p. 2"))
+        .unwrap();
+    std::fs::rename(courses.join("DEMO101 Intro"), &away).unwrap();
+    let synced = sync().await.unwrap();
+    assert!(
+        synced.warnings.iter().any(|w| w.contains("DEMO101 Intro")),
+        "{:?}",
+        synced.warnings
+    );
+    let summary = f
+        .app
+        .list_courses()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.course.code.as_deref() == Some("DEMO101"))
+        .expect("the course is still listed");
+    assert!(summary.lifecycle.folder_not_found());
+    assert_eq!(summary.timeline.current_week, None);
+    let id = summary.course.id.clone();
+    let store = Store::open(&f.app.db_path()).unwrap();
+    assert!(store.missing_files().unwrap().contains_key(&id));
+
+    let report = f
+        .app
+        .remove_courses(vec!["DEMO101".into()], purge_now())
+        .await
+        .unwrap();
+    assert!(store.get_course(&id).unwrap().is_none());
+    assert_eq!(
+        store
+            .setting::<serde_json::Value>(MISSING_FILES_KEY)
+            .unwrap(),
+        None,
+        "nothing of it is left"
+    );
+    std::fs::rename(&away, courses.join("DEMO101 Intro")).unwrap();
+    sync().await.unwrap();
+    assert!(store.get_course(&id).unwrap().is_none(), "stays removed");
+    let outcome = f
+        .app
+        .restore_course(&report.removed[0].removed_id)
+        .await
+        .unwrap();
+    assert!(outcome.restored);
+    let course = store.get_course(&id).unwrap().unwrap();
+    assert_eq!(course.ai_policy, AiPolicy::Prohibited);
+    assert_eq!(course.ai_policy_note.as_deref(), Some("syllabus p. 2"));
+    assert!(course.enrollment_active);
+}
+
+/// Removed while its folder was already gone, then taken back before the purge: the course is
+/// there with its settings, and its text is still known when it turns up elsewhere.
+#[tokio::test]
+async fn a_removal_of_a_missing_course_that_is_undone_loses_nothing() {
+    let f = fixture().await;
+    let courses = f.temp.path().join("Courses");
+    let sync = || {
+        f.app
+            .sync_source(&f.folder_source, SyncRequest::default(), |_| {})
+    };
+    f.app.set_course_ai_access("DEMO101", false).unwrap();
+    std::fs::rename(courses.join("DEMO101 Intro"), f.temp.path().join("away")).unwrap();
+    sync().await.unwrap();
+    let report = f
+        .app
+        .remove_courses(vec!["DEMO101".into()], options())
+        .await
+        .unwrap();
+    sync().await.unwrap();
+    let outcome = f
+        .app
+        .restore_course(&report.removed[0].removed_id)
+        .await
+        .unwrap();
+    assert!(outcome.restored);
+    std::fs::rename(
+        f.temp.path().join("away"),
+        courses.join("DEMO202 Methods/old"),
+    )
+    .unwrap();
+    sync().await.unwrap();
+    let store = Store::open(&f.app.db_path()).unwrap();
+    for code in ["DEMO101", "DEMO202"] {
+        let course = store.resolve_course_with(code, true).unwrap();
+        assert!(!course.ai_access, "{code}");
+    }
+}
+
+#[tokio::test]
+async fn removing_the_source_forgets_its_missing_courses() {
+    let f = fixture().await;
+    f.app.set_course_ai_access("DEMO101", false).unwrap();
+    std::fs::remove_dir_all(f.temp.path().join("Courses/DEMO101 Intro")).unwrap();
+    f.app
+        .sync_source(&f.folder_source, SyncRequest::default(), |_| {})
+        .await
+        .unwrap();
+    let store = Store::open(&f.app.db_path()).unwrap();
+    assert_eq!(store.missing_files().unwrap().len(), 1);
+    f.app.remove_source(&f.folder_source).unwrap();
+    assert!(store.missing_files().unwrap().is_empty());
 }

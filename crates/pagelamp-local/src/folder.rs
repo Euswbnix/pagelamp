@@ -1,25 +1,30 @@
 //! Folder source: `<root>/<COURSE>/**` → courses, modules, materials (see the crate docs).
 //!
-//! Sync order per course: one short transaction writes the course, its modules and every
-//! material's metadata and prunes what disappeared; then each supported file is indexed with
-//! `ingest::index_file` OUTSIDE any transaction (text extraction is slow and must not hold
-//! the write lock). Unchanged files are skipped cheaply by ingest.
+//! First `course_folders::settle` compares the folders with the courses of the source: what is
+//! missing, what was renamed. Then the sync order per course: one short transaction writes the
+//! course, its modules and every material's metadata and prunes what disappeared; then each
+//! supported file is indexed with `ingest::index_file` OUTSIDE any transaction (text extraction
+//! is slow and must not hold the write lock). Unchanged files are skipped cheaply by ingest.
+//!
+//! Files that turn up here with the content of a course the AI app may not read close this
+//! course too (`CourseDir::closed_text`): its AI access goes off in that first transaction,
+//! before any of its text is stored.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, SubsecRound, Utc};
 use pagelamp_core::Store;
 use pagelamp_core::ingest::{self, Extractor, IndexOutcome};
 use pagelamp_core::model::{CourseUpsert, MaterialKind, MaterialUpsert, Module, TextStatus};
-use pagelamp_core::removal::TombstoneState;
 use pagelamp_core::source::{ProgressFn, SourceError, SyncProgress, SyncStage};
 use pagelamp_core::timeline::parse_week_hint;
 use regex::Regex;
 use walkdir::WalkDir;
 
 use crate::FolderSyncReport;
+use crate::course_folders::{self, ClosedCourse, CourseFolder, Listing};
 
 /// Leading course-code token of a directory name, e.g. "CSC413H1 Neural Nets" → "CSC413H1",
 /// "mat 137 notes" → "MAT137". Case-insensitive; the result is upper-cased without spaces.
@@ -52,70 +57,51 @@ pub(crate) fn sync_folder(
     if !root.is_dir() {
         return Err(not_found());
     }
-    let entries = std::fs::read_dir(root).map_err(|_| not_found())?;
-    let mut course_dirs: Vec<(String, PathBuf)> = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|_| not_found())?;
-        let name = entry.file_name().to_string_lossy().to_string();
-        // `file_type` does not follow symlinks, so symlinked course dirs are skipped.
-        if !is_hidden(&name) && entry.file_type().is_ok_and(|t| t.is_dir()) {
-            course_dirs.push((name, entry.path()));
-        }
-    }
-    course_dirs.sort();
+    let listing = Listing::read(root).map_err(|_| not_found())?;
+    let settled = course_folders::settle(store, source_id, &listing, extractor)?;
 
     let mut report = FolderSyncReport::default();
-    // Removed courses (calendar design §5): not read. A pending one keeps its row until its
-    // purge, even when its folder was renamed or moved meanwhile (undo must find it); a purged
-    // one has none. The student's folder is never changed.
+    for message in settled.messages {
+        progress(SyncProgress::Warning(message.clone()));
+        report.warnings.push(message);
+    }
+    // Removed courses (calendar design §5) are not read. The student's folder is never changed.
     let tombstones = store.tombstone_states(source_id)?;
-    let mut keep_courses: Vec<String> = store
-        .tombstones()?
-        .into_iter()
-        .filter(|t| t.source_id == source_id && t.state == TombstoneState::Pending)
-        .map(|t| t.course_id)
-        .collect();
-    let mut read = 0;
-    for (dir_name, dir) in &course_dirs {
-        let course_id = format!("{source_id}/course/{dir_name}");
+    for folder in &settled.folders {
         if tombstones
-            .get(dir_name.as_str())
+            .get(&folder.key)
             .is_some_and(|state| state.skipped_by_sync())
         {
             continue;
         }
-        read += 1;
-        keep_courses.push(course_id.clone());
+        report.courses += 1;
         let course = CourseDir {
             source_id,
-            dir,
-            dir_name,
-            course_id: &course_id,
+            folder,
             default_term_start,
             extractor,
+            closed: &settled.closed,
         };
         course.sync(store, progress, &mut report)?;
     }
-    store.prune_courses(source_id, &keep_courses)?;
-    report.courses = read;
     Ok(report)
 }
 
 /// One course directory being synced.
-struct CourseDir<'a> {
-    source_id: &'a str,
-    dir: &'a Path,
-    dir_name: &'a str,
-    course_id: &'a str,
-    default_term_start: Option<NaiveDate>,
-    extractor: &'a Extractor,
+pub(crate) struct CourseDir<'a> {
+    pub source_id: &'a str,
+    pub folder: &'a CourseFolder,
+    pub default_term_start: Option<NaiveDate>,
+    pub extractor: &'a Extractor,
+    /// The source's courses the AI app may not read.
+    pub closed: &'a [ClosedCourse],
 }
 
 /// A file found under a course directory.
-struct FoundFile {
-    path: PathBuf,
-    material: MaterialUpsert,
-    supported: bool,
+pub(crate) struct FoundFile {
+    pub path: PathBuf,
+    pub material: MaterialUpsert,
+    pub supported: bool,
 }
 
 impl CourseDir<'_> {
@@ -129,18 +115,25 @@ impl CourseDir<'_> {
             progress(SyncProgress::Warning(message.clone()));
             report.warnings.push(message);
         };
-        let meta = match read_course_meta(self.dir) {
+        let CourseFolder {
+            dir_name,
+            path: dir,
+            key,
+            course_id,
+            ..
+        } = self.folder;
+        let meta = match read_course_meta(dir) {
             Ok(meta) => meta,
             Err(message) => {
-                warn(report, format!("{}: {message}", self.dir_name));
+                warn(report, format!("{dir_name}: {message}"));
                 CourseMeta::default()
             }
         };
         for message in &meta.warnings {
-            warn(report, format!("{}: {message}", self.dir_name));
+            warn(report, format!("{dir_name}: {message}"));
         }
-        let code = meta.code.clone().or_else(|| course_code(self.dir_name));
-        let label = code.clone().unwrap_or_else(|| self.dir_name.to_string());
+        let code = meta.code.clone().or_else(|| course_code(dir_name));
+        let label = code.clone().unwrap_or_else(|| dir_name.clone());
         progress(SyncProgress::Step {
             message: format!("{label}: scanning files"),
             current: None,
@@ -154,15 +147,15 @@ impl CourseDir<'_> {
         let outline = match meta.outline.as_deref() {
             Some(path) => {
                 let path = path.trim_start_matches("./").replace('\\', "/");
-                let id = format!("{}/file/{}/{path}", self.source_id, self.dir_name);
+                let id = format!("{}/file/{key}/{path}", self.source_id);
                 if files.iter().any(|f| f.material.id == id) {
                     Some(id)
                 } else {
                     warn(
                         report,
                         format!(
-                            "{}: course.toml names the outline {path:?}, which isn't in the folder",
-                            self.dir_name
+                            "{dir_name}: course.toml names the outline {path:?}, which isn't in \
+                             the folder"
                         ),
                     );
                     None
@@ -170,23 +163,25 @@ impl CourseDir<'_> {
             }
             None => None,
         };
+        let (closed_by, unread) = self.closed_text(store, &files)?;
         let upsert = CourseUpsert {
-            id: self.course_id.to_string(),
+            id: course_id.clone(),
             source_id: self.source_id.to_string(),
-            external_id: self.dir_name.to_string(),
+            external_id: key.clone(),
             code,
-            name: meta.name.unwrap_or_else(|| self.dir_name.to_string()),
+            name: meta.name.unwrap_or_else(|| dir_name.clone()),
             term_start: meta.term_start.or(self.default_term_start),
             term_end: meta.term_end,
-            url: url::Url::from_directory_path(self.dir)
-                .ok()
-                .map(String::from),
+            url: url::Url::from_directory_path(dir).ok().map(String::from),
             syllabus_text: None,
             lms: Default::default(),
         };
         store.in_transaction(|store| {
             store.upsert_course(&upsert)?;
-            store.replace_modules(self.course_id, &modules)?;
+            if closed_by.is_some() {
+                store.set_course_ai_access(course_id, false)?;
+            }
+            store.replace_modules(course_id, &modules)?;
             for file in &files {
                 store.upsert_material(&file.material)?;
                 if !file.supported {
@@ -196,12 +191,22 @@ impl CourseDir<'_> {
             }
             if walk_complete {
                 let keep: Vec<String> = files.iter().map(|f| f.material.id.clone()).collect();
-                store.prune_materials(self.course_id, &keep)?;
+                store.prune_materials(course_id, &keep)?;
             }
-            store.set_named_outline(self.course_id, outline.as_deref())?;
-            store.set_course_institution(self.course_id, meta.institution.as_deref())?;
+            store.set_named_outline(course_id, outline.as_deref())?;
+            store.set_course_institution(course_id, meta.institution.as_deref())?;
             Ok(())
         })?;
+        if let Some(closed) = closed_by {
+            warn(
+                report,
+                format!(
+                    "{dir_name}: AI access is off for this course now, because it holds files of \
+                     {closed:?}, which your AI app may not read. You can turn it on in the \
+                     course's settings"
+                ),
+            );
+        }
         if !walk_complete {
             warn(
                 report,
@@ -225,6 +230,13 @@ impl CourseDir<'_> {
                 stage: Some(SyncStage::IndexingFiles),
                 course: Some(label.clone()),
             });
+            if unread.contains(&file.material.id) {
+                warn(
+                    report,
+                    format!("{}: could not read the file", file.material.title),
+                );
+                continue;
+            }
             let mime = file.material.mime.as_deref();
             let outcome = ingest::index_file_using(
                 store,
@@ -267,13 +279,67 @@ impl CourseDir<'_> {
         Ok(())
     }
 
+    /// The closed course whose text this folder holds, if there is one, and the files (by
+    /// material id) that could not be compared: they are not read this time.
+    ///
+    /// Only files that are new here, or changed, can bring such text in, and only with content
+    /// this course didn't have before: so a student who turns AI access on again isn't
+    /// overruled by the next sync. A new course is compared with every closed course of the
+    /// source (parts of one may have moved here), a course that was there before only with
+    /// those whose folder is missing (else a shared handout would close it).
+    fn closed_text(
+        &self,
+        store: &Store,
+        files: &[FoundFile],
+    ) -> Result<(Option<&str>, BTreeSet<String>), SourceError> {
+        let mut unread = BTreeSet::new();
+        let closed: Vec<&ClosedCourse> = self
+            .closed
+            .iter()
+            .filter(|course| course.missing || self.folder.is_new)
+            .collect();
+        let already = store
+            .get_course(&self.folder.course_id)?
+            .is_some_and(|course| !course.ai_materials().is_readable());
+        if closed.is_empty() || already {
+            return Ok((None, unread));
+        }
+        let read_at: BTreeMap<String, Option<DateTime<Utc>>> = store
+            .list_materials(&self.folder.course_id)?
+            .into_iter()
+            .filter(|file| file.content_hash.is_some())
+            .map(|file| (file.id, file.published_at))
+            .collect();
+        for file in files.iter().filter(|file| file.supported) {
+            let modified = file.material.published_at.map(|at| at.trunc_subsecs(0));
+            if read_at.get(&file.material.id) == Some(&modified) && modified.is_some() {
+                continue;
+            }
+            if self.extractor.is_cancelled() {
+                return Err(SourceError::cancelled());
+            }
+            let Ok(hash) = ingest::sha256_file(&file.path) else {
+                unread.insert(file.material.id.clone());
+                continue;
+            };
+            if !self.folder.known_files.contains(&hash)
+                && let Some(course) = closed.iter().find(|course| course.files.contains(&hash))
+            {
+                return Ok((Some(&course.name), unread));
+            }
+        }
+        Ok((None, unread))
+    }
+
     /// Walk the course directory: modules (first-level sub-directories) and files.
     /// `walk_complete` is false when any part could not be read (then nothing is pruned).
-    fn scan(&self, mut warn: impl FnMut(String)) -> (Vec<Module>, Vec<FoundFile>, bool) {
+    pub(crate) fn scan(&self, mut warn: impl FnMut(String)) -> (Vec<Module>, Vec<FoundFile>, bool) {
+        let dir = self.folder.path.as_path();
+        let dir_name = self.folder.dir_name.as_str();
         let mut modules: BTreeMap<String, Module> = BTreeMap::new();
         let mut files = Vec::new();
         let mut walk_complete = true;
-        let walker = WalkDir::new(self.dir)
+        let walker = WalkDir::new(dir)
             .follow_links(false)
             .min_depth(1)
             .sort_by_file_name()
@@ -287,10 +353,10 @@ impl CourseDir<'_> {
                     // Relative to the source folder: never the absolute path (user name).
                     let place = err
                         .path()
-                        .and_then(|p| p.strip_prefix(self.dir).ok())
+                        .and_then(|p| p.strip_prefix(dir).ok())
                         .map_or_else(
-                            || self.dir_name.to_string(),
-                            |rest| Path::new(self.dir_name).join(rest).display().to_string(),
+                            || dir_name.to_string(),
+                            |rest| Path::new(dir_name).join(rest).display().to_string(),
                         );
                     warn(format!("could not read {place}"));
                     continue;
@@ -300,7 +366,7 @@ impl CourseDir<'_> {
             if file_type.is_symlink() {
                 continue;
             }
-            let Ok(relative) = entry.path().strip_prefix(self.dir) else {
+            let Ok(relative) = entry.path().strip_prefix(dir) else {
                 continue;
             };
             let parts: Vec<String> = relative
@@ -317,7 +383,7 @@ impl CourseDir<'_> {
                         id.clone(),
                         Module {
                             id,
-                            course_id: self.course_id.to_string(),
+                            course_id: self.folder.course_id.clone(),
                             name: module_dir.clone(),
                             position: None,
                             unlock_at: None,
@@ -376,10 +442,10 @@ impl CourseDir<'_> {
                 id: format!(
                     "{}/file/{}/{}",
                     self.source_id,
-                    self.dir_name,
+                    self.folder.key,
                     parts.join("/")
                 ),
-                course_id: self.course_id.to_string(),
+                course_id: self.folder.course_id.clone(),
                 module_id,
                 kind: MaterialKind::File,
                 title: file_name,
@@ -393,7 +459,7 @@ impl CourseDir<'_> {
     }
 
     fn module_id(&self, module_dir: &str) -> String {
-        format!("{}/module/{}/{module_dir}", self.source_id, self.dir_name)
+        format!("{}/module/{}/{module_dir}", self.source_id, self.folder.key)
     }
 }
 
@@ -605,7 +671,7 @@ pub(crate) fn course_code(dir_name: &str) -> Option<String> {
     Some(format!("{}{}", &captures[1], &captures[2]).to_ascii_uppercase())
 }
 
-fn is_hidden(name: &str) -> bool {
+pub(crate) fn is_hidden(name: &str) -> bool {
     name.starts_with('.')
 }
 
