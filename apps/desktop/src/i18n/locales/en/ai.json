@@ -332,6 +332,8 @@
     },
     "unanswered": "Not answered yet. Until you answer “Yes, it's allowed”, {{product}} sends none of the text of this course's materials to a cloud service.",
     "saved": "Answer saved",
+    "reading": "A cloud AI is reading this course's materials now. Any other answer stops it.",
+    "readingStopped": "The AI reading was stopped, and nothing was changed. What was already sent can't be taken back.",
     "ask": {
       "first": {
         "material_sharing_unanswered": "{{product}} first asks you whether this course's materials may be shared with an AI service. Nothing is sent until you have said yes and then started it yourself.",

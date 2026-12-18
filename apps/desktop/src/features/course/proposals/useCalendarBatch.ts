@@ -5,6 +5,7 @@ import { useApi } from "@/api/context";
 import { toApiError } from "@/api/errors";
 import { queryKeys } from "@/api/queries";
 import type { CalendarRunOutcome } from "@/api/types";
+import { useCloudReadings } from "@/stores/cloudReadings";
 
 export type BatchState =
   | { phase: "idle" }
@@ -61,10 +62,16 @@ export function useCalendarBatch() {
                   ? { ...s, courseId: course_id, index, total, stage: null }
                   : s,
               );
+            } else if (event.type === "gen" && event.event.type === "started") {
+              // One course at a time: the batch's run is the course being read now.
+              if (!event.event.on_device) {
+                useCloudReadings.getState().started(id, event.course_id);
+              }
             } else if (event.type === "gen" && event.event.type === "stage") {
               const { stage } = event.event;
               setState((s) => (s.phase === "running" ? { ...s, stage } : s));
             } else if (event.type === "course_finished") {
+              useCloudReadings.getState().ended(id, event.outcome.error === "cancelled");
               outcomes.push(event.outcome);
               setState((s) => (s.phase === "running" ? { ...s, outcomes: [...outcomes] } : s));
             }
@@ -84,6 +91,7 @@ export function useCalendarBatch() {
         );
       } finally {
         batchId.current = null;
+        useCloudReadings.getState().ended(id);
         await client.invalidateQueries({ queryKey: queryKeys.all });
       }
     },

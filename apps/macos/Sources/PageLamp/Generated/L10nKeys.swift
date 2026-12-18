@@ -346,6 +346,8 @@ nonisolated enum L10nKeys {
         "ai.sharing.optionHint.not_allowed",
         "ai.sharing.optionHint.not_sure",
         "ai.sharing.question",
+        "ai.sharing.reading",
+        "ai.sharing.readingStopped",
         "ai.sharing.saved",
         "ai.sharing.title",
         "ai.sharing.unanswered",

@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { MaterialSharing } from "@/api/ai";
+import type { GenEvent, MaterialSharing } from "@/api/ai";
 import { materialSharing } from "@/api/ai";
 import { ApiError } from "@/api/errors";
 import { createMockApi, type MockScenario } from "@/api/mock";
@@ -391,6 +391,115 @@ describe("the sharing question where one syllabus is read", () => {
     await user.click(within(again).getByRole("button", { name: "No, it's not allowed" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(await answerOf(api, COURSE)).toBe("not_allowed");
+  });
+});
+
+describe("leaving yes while a reading runs", () => {
+  const STOPPED = /^The AI reading was stopped, and nothing was changed\./;
+  const RUNNING = /^A cloud AI is reading this course's materials now\./;
+
+  /** Started on the Timeline tab, then over to the question on the AI policy tab. */
+  async function readThenPolicy(api: Api) {
+    const { user, section } = await openReading(api);
+    const read = await within(section).findByRole("button", { name: READ });
+    await waitFor(() => expect(read).not.toHaveAttribute("aria-disabled"));
+    await user.click(read);
+    await within(section).findByText(/^Reading with OpenAI/);
+    await user.click(screen.getByRole("tab", { name: "AI policy" }));
+    const group = await screen.findByRole("radiogroup", { name: /be shared with an AI service/ });
+    return { user, section, group };
+  }
+
+  it.each(["Not sure", "No, it's not allowed"])(
+    "stops it and says so (%s)",
+    async (answer) => {
+      // Steps long enough for the answer to land while it reads.
+      const api = createMockApi({ latencyMs: 0, syncStepMs: 1500, scenario: "sharing-allowed" });
+      const { user, section, group } = await readThenPolicy(api);
+      expect(screen.getByText(RUNNING)).toHaveAttribute("role", "status");
+      await user.click(within(group).getByRole("radio", { name: answer }));
+      expect(await screen.findByText(STOPPED, {}, { timeout: 4000 })).toHaveAttribute(
+        "role",
+        "status",
+      );
+      expect(screen.queryByText(RUNNING)).toBeNull();
+      const { proposals } = await api.courseCalendar(COURSE);
+      expect(proposals.filter((p) => p.origin === "ai")).toEqual([]);
+      expect(within(section).getByText("Stopped. Nothing was changed.")).toBeInTheDocument();
+
+      // Back to yes: nothing is said about a reading that isn't there.
+      await user.click(within(group).getByRole("radio", { name: "Yes, it's allowed" }));
+      expect(screen.queryByText(STOPPED)).toBeNull();
+    },
+    15_000,
+  );
+
+  it("doesn't say it of a reading that was over by then", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 100, scenario: "sharing-allowed" });
+    const { user, section, group } = await readThenPolicy(api);
+    await within(section).findByText(/^Dates read\./);
+    expect(screen.queryByText(RUNNING)).toBeNull();
+    await user.click(within(group).getByRole("radio", { name: "Not sure" }));
+    expect(await screen.findByText("Answer saved")).toBeInTheDocument();
+    expect(screen.queryByText(STOPPED)).toBeNull();
+  });
+
+  it("doesn't say it of a reading the student stopped", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 300, scenario: "sharing-allowed" });
+    const { user, section, group } = await readThenPolicy(api);
+    await user.click(within(section).getByRole("button", { name: "Stop", hidden: true }));
+    expect(await within(section).findByText("Stopped. Nothing was changed.")).toBeInTheDocument();
+    expect(screen.queryByText(RUNNING)).toBeNull();
+    await user.click(within(group).getByRole("radio", { name: "Not sure" }));
+    expect(await screen.findByText("Answer saved")).toBeInTheDocument();
+    expect(screen.queryByText(STOPPED)).toBeNull();
+  });
+
+  it("stops the course's turn in a batch too, and the batch goes on", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 1500, scenario: "sharing-allowed" });
+    const { user } = renderRoute("/courses", { api });
+    const region = await screen.findByRole("region", { name: "Read syllabi with AI" });
+    const read = await within(region).findByRole("button", { name: /^Read syllabi for 2/ });
+    await waitFor(() => expect(read).not.toHaveAttribute("aria-disabled"));
+    const all = vi.spyOn(api, "readCourseCalendars");
+    await user.click(read);
+    await within(region).findByText(/^Reading 1 of 2 · DEM332/);
+    await user.click(screen.getAllByRole("link", { name: /^DEM332/ }).at(-1) as HTMLElement);
+    await user.click(await screen.findByRole("tab", { name: "AI policy" }));
+    expect(await screen.findByText(RUNNING, {}, { timeout: 4000 })).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "No, it's not allowed" }));
+    expect(await screen.findByText(STOPPED, {}, { timeout: 4000 })).toBeInTheDocument();
+    const outcomes = await all.mock.results[0]?.value;
+    expect(outcomes).toMatchObject([
+      { course_id: OTHER, error: "cancelled" },
+      { course_id: COURSE, proposal_id: expect.any(Number) },
+    ]);
+  }, 20_000);
+
+  it("says nothing of a model on this computer, which goes on", async () => {
+    const api = mock("sharing-allowed");
+    let finish = () => {};
+    api.readCourseCalendar = vi.fn(async (_c, id, _o, onEvent: (e: GenEvent) => void) => {
+      onEvent({
+        type: "started",
+        generation_id: id,
+        backend_label: "OpenAI",
+        model: "qwen3.5:9b",
+        on_device: true,
+      });
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      throw new ApiError("cancelled", "Stopped");
+    });
+    const { user, section } = await openReading(api);
+    const read = await within(section).findByRole("button", { name: READ });
+    await waitFor(() => expect(read).not.toHaveAttribute("aria-disabled"));
+    await user.click(read);
+    await within(section).findByText(/^Reading on this computer/);
+    expect(screen.queryByText(RUNNING)).toBeNull();
+    await act(async () => finish());
+    expect(screen.queryByText(STOPPED)).toBeNull();
   });
 });
 

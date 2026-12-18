@@ -332,6 +332,8 @@
 "ai.sharing.optionHint.not_allowed" = "PageLamp 绝不会把这门课资料的正文发给云端服务。这台电脑上的模型仍然可以用。";
 "ai.sharing.optionHint.not_sure" = "在你回答“可以”之前，PageLamp 不会把这些文字发给云端服务。这台电脑上的模型仍然可以用。";
 "ai.sharing.question" = "这门课的资料（课件、笔记）可以分享给 AI 服务吗？";
+"ai.sharing.reading" = "云端 AI 正在读取这门课的资料。改成其他回答，读取就会停止。";
+"ai.sharing.readingStopped" = "AI 读取已停止，没有做任何更改。已经发送的内容无法撤回。";
 "ai.sharing.saved" = "回答已保存";
 "ai.sharing.title" = "与 AI 服务分享资料";
 "ai.sharing.unanswered" = "尚未回答。在你回答“可以”之前，PageLamp 不会把这门课资料中的文字发给云端服务。";

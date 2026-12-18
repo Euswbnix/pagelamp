@@ -5,6 +5,7 @@ import { useApi } from "@/api/context";
 import { toApiError } from "@/api/errors";
 import { queryKeys } from "@/api/queries";
 import type { CalendarProposal } from "@/api/types";
+import { useCloudReadings } from "@/stores/cloudReadings";
 
 export type ReadingState =
   | { phase: "idle" }
@@ -52,6 +53,7 @@ export function useCalendarReading(courseId: string) {
           (event) => {
             if (event.type === "started") {
               const { backend_label, model, on_device } = event;
+              if (!on_device) useCloudReadings.getState().started(id, courseId);
               setState((s) =>
                 s.phase === "running"
                   ? { ...s, backend: backend_label, model, onDevice: on_device }
@@ -65,13 +67,12 @@ export function useCalendarReading(courseId: string) {
         );
         setState({ phase: "done", proposal });
       } catch (error) {
-        setState(
-          toApiError(error).kind === "cancelled"
-            ? { phase: "stopped" }
-            : { phase: "failed", error },
-        );
+        const stopped = toApiError(error).kind === "cancelled";
+        useCloudReadings.getState().ended(id, stopped);
+        setState(stopped ? { phase: "stopped" } : { phase: "failed", error });
       } finally {
         runId.current = null;
+        useCloudReadings.getState().ended(id);
         await client.invalidateQueries({ queryKey: queryKeys.all });
       }
     },

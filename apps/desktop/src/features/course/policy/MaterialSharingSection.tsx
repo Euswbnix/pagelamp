@@ -7,6 +7,7 @@ import type { Course } from "@/api/types";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useAiErrorText } from "@/features/ai/useAiErrorText";
+import { useCloudReading, useCloudReadings } from "@/stores/cloudReadings";
 
 /** The answers a student can give; "unanswered" is only the starting state. */
 export const SHARING_ANSWERS: readonly Exclude<MaterialSharing, "unanswered">[] = [
@@ -30,8 +31,9 @@ const SAVE_AFTER_MS = 600;
 /**
  * Question (b) (design §4.1, D37): may this course's materials be shared with an AI service?
  * Separate from the AI-use rule above it. Only "allowed" lets material text go to a cloud service:
- * not answered and "not sure" hold it back like "not allowed". The facade enforces it; this only
- * records the answer. Neutral styling throughout: an answer is never an error.
+ * not answered and "not sure" hold it back like "not allowed", and leaving "allowed" stops a
+ * reading that is sending it. The facade enforces it; this records the answer, and says what it
+ * stops. Neutral styling throughout: an answer is never an error.
  */
 export function MaterialSharingSection({ course }: { course: Course }) {
   const { t } = useTranslation("ai");
@@ -39,6 +41,15 @@ export function MaterialSharingSection({ course }: { course: Course }) {
   const save = useSetCourseMaterialSharing();
   const saved = materialSharing(course);
   const ids = { heading: useId(), question: useId(), options: useId(), note: useId() };
+
+  const reading = useCloudReading(course.id);
+  const readingText =
+    reading === "running" && saved === "allowed"
+      ? t("sharing.reading")
+      : reading === "cut_short" && saved !== "allowed"
+        ? t("sharing.readingStopped")
+        : "";
+  useEffect(() => () => useCloudReadings.getState().forget(course.id), [course.id]);
 
   // What the radios show: the saved answer, or the one about to be saved.
   const [answer, setAnswer] = useState<MaterialSharing>(saved);
@@ -73,6 +84,7 @@ export function MaterialSharingSection({ course }: { course: Course }) {
 
   function choose(value: string) {
     if (!isAnswer(value)) return;
+    useCloudReadings.getState().forget(course.id);
     setAnswer(value);
     if (pending.current) clearTimeout(pending.current.timer);
     pending.current = { value, timer: setTimeout(flush, SAVE_AFTER_MS) };
@@ -88,6 +100,10 @@ export function MaterialSharingSection({ course }: { course: Course }) {
           {t("sharing.question")}
         </p>
         <p className="text-sm text-muted-foreground">{t("sharing.hint")}</p>
+        {/* Always on the page, so a change of it is announced. */}
+        <p role="status" className={readingText ? "pt-1 text-sm" : "sr-only"}>
+          {readingText}
+        </p>
       </div>
       <RadioGroup
         aria-labelledby={ids.question}

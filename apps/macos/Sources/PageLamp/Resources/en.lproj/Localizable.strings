@@ -332,6 +332,8 @@
 "ai.sharing.optionHint.not_allowed" = "PageLamp never sends the text of this course's materials to a cloud service. A model on this computer still works.";
 "ai.sharing.optionHint.not_sure" = "PageLamp sends none of their text to a cloud service until you answer “Yes, it's allowed”. A model on this computer still works.";
 "ai.sharing.question" = "Can this course's materials (slides, notes) be shared with an AI service?";
+"ai.sharing.reading" = "A cloud AI is reading this course's materials now. Any other answer stops it.";
+"ai.sharing.readingStopped" = "The AI reading was stopped, and nothing was changed. What was already sent can't be taken back.";
 "ai.sharing.saved" = "Answer saved";
 "ai.sharing.title" = "Sharing materials with AI services";
 "ai.sharing.unanswered" = "Not answered yet. Until you answer “Yes, it's allowed”, PageLamp sends none of the text of this course's materials to a cloud service.";
