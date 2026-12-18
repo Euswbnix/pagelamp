@@ -2,14 +2,14 @@
 //! `removed`, `restore`, `purge`, `forget`): course weeks, phases, the Past group and removal (docs/design/v0.3-course-calendar.md §7.13). Every default and grouping comes
 //! from the facade; this module only renders.
 
-use chrono::{NaiveDate, TimeZone};
+use chrono::NaiveDate;
 use pagelamp_app::{App, ApplySkipReason, RemoveOptions, RestoreFailure, TombstoneState};
 use pagelamp_core::model::{
     AiLabel, CalendarOrigin, Confidence, CourseGroup, CourseLifecycle, CoursePhase, CourseTimeline,
     EvidenceCode, EvidenceItem, LifecycleState, TermAnchorSource,
 };
 use pagelamp_core::term::session::parse_uoft_session;
-use pagelamp_core::views::CourseSummary;
+use pagelamp_core::views::{AsOf, CourseSummary, Deadline};
 
 use crate::{ai_materials, confidence, print_json};
 
@@ -49,6 +49,7 @@ pub fn list(app: &App, groups: Groups, evidence: bool, json: bool) -> anyhow::Re
         );
         return Ok(());
     }
+    let at = AsOf::now_local();
     for (group, title) in [
         (CourseGroup::Current, "Current"),
         (CourseGroup::Upcoming, "Upcoming"),
@@ -67,7 +68,7 @@ pub fn list(app: &App, groups: Groups, evidence: bool, json: bool) -> anyhow::Re
         }
         println!("{title} ({})", in_group.len());
         for summary in in_group {
-            println!("  {}", line(summary));
+            println!("  {}", line(summary, &at));
             if evidence {
                 for text in summary
                     .timeline
@@ -94,31 +95,34 @@ pub fn list(app: &App, groups: Groups, evidence: bool, json: bool) -> anyhow::Re
     Ok(())
 }
 
-/// Which model read a course's dates, and on which day on the student's clock (`zone`).
-fn read_by<Z: TimeZone>(label: &AiLabel, zone: &Z) -> String {
+/// Which model read a course's dates, and on which day on the student's clock.
+fn read_by(label: &AiLabel, at: &AsOf) -> String {
     format!(
         "read by {} · {} on {}, confirmed by you",
         label.backend_label,
         label.model,
-        label.created_at.with_timezone(zone).date_naive()
+        at.local_date(label.created_at)
     )
 }
 
+/// "next: Problem Set 1 Sep 29": the day on the student's clock, the one a sync stored it by.
+fn next_due(deadline: &Deadline, at: &AsOf) -> Option<String> {
+    let day = at.local_date(deadline.event.when()?);
+    Some(format!(
+        "next: {} {}",
+        deadline.event.title,
+        day.format("%b %-d")
+    ))
+}
+
 /// One course line: name, week or phase, next deadline, AI policy and access.
-fn line(summary: &CourseSummary) -> String {
+fn line(summary: &CourseSummary, at: &AsOf) -> String {
     let course = &summary.course;
     let next = summary
         .next_deadline
         .as_ref()
-        .and_then(|d| {
-            d.event.when().map(|w| {
-                format!(
-                    "  next: {} {}",
-                    d.event.title,
-                    w.with_timezone(&chrono::Local).format("%b %-d")
-                )
-            })
-        })
+        .and_then(|deadline| next_due(deadline, at))
+        .map(|next| format!("  {next}"))
         .unwrap_or_default();
     format!(
         "{:<40} {:<22} ai_policy={:<21} ai_materials={:<18}{}{}{}",
@@ -229,7 +233,7 @@ pub fn timeline(app: &App, course: &str, json: bool) -> anyhow::Result<()> {
     );
     println!("  Dates:     {}", dates_used(timeline));
     if let Some(label) = &timeline.term.ai_label {
-        println!("             {}", read_by(label, &chrono::Local));
+        println!("             {}", read_by(label, &AsOf::now_local()));
     }
     for rejected in &timeline.term.not_used {
         let span = match (rejected.start, rejected.end) {
@@ -608,30 +612,61 @@ pub async fn purge(
 #[cfg(test)]
 mod tests {
     use pagelamp_core::dates::{local_to_utc, time_zone};
+    use pagelamp_core::model::{Event, EventKind};
 
     use super::*;
 
+    /// The CLI shows a day on the clock it was stored by (`AsOf`), not by chrono's `Local`,
+    /// which a `TZ` variable can set to another zone.
     #[test]
-    fn dates_read_by_a_model_name_the_students_own_day() {
-        let evening = NaiveDate::from_ymd_opt(2026, 9, 29).unwrap();
+    fn days_are_the_students_own() {
+        let day = NaiveDate::from_ymd_opt(2026, 9, 29).unwrap();
         for zone in [
             "America/Toronto",
             "Pacific/Kiritimati",
             "Pacific/Pago_Pago",
             "UTC",
         ] {
-            let zone = time_zone(zone).unwrap();
+            let tz = time_zone(zone).unwrap();
+            let at = AsOf {
+                tz: Some(tz),
+                ..AsOf::now_local()
+            };
             for (hour, minute) in [(0, 10), (23, 50)] {
-                let time = evening.and_hms_opt(hour, minute, 0).unwrap();
+                let time = day.and_hms_opt(hour, minute, 0).unwrap();
+                let instant = local_to_utc(time, &tz).unwrap();
                 let label = AiLabel {
                     backend_label: "Demo".into(),
                     model: "demo-1".into(),
-                    created_at: local_to_utc(time, &zone).unwrap(),
+                    created_at: instant,
                 };
                 assert_eq!(
-                    read_by(&label, &zone),
+                    read_by(&label, &at),
                     "read by Demo · demo-1 on 2026-09-29, confirmed by you",
                     "{zone} {hour}:{minute}"
+                );
+                let deadline = Deadline {
+                    event: Event {
+                        id: "demo/event/1".into(),
+                        source_id: "demo".into(),
+                        course_id: None,
+                        kind: EventKind::AssignmentDue,
+                        title: "Problem Set 1".into(),
+                        starts_at: None,
+                        ends_at: None,
+                        due_at: Some(instant),
+                        url: None,
+                        updated_at: instant,
+                        course_hint: None,
+                    },
+                    course_code: None,
+                    course_name: None,
+                };
+                let next = next_due(&deadline, &at);
+                assert_eq!(
+                    next.as_deref(),
+                    Some("next: Problem Set 1 Sep 29"),
+                    "{zone}"
                 );
             }
         }

@@ -26,7 +26,8 @@ use pagelamp_app::{
 };
 use pagelamp_core::ai::MaterialSharing;
 use pagelamp_core::brand;
-use pagelamp_core::model::{AiMaterialsState, AiPolicy, SourceKind, SourceRecord};
+use pagelamp_core::model::{AiMaterialsState, AiPolicy, SourceKind, SourceRecord, Timestamp};
+use pagelamp_core::views::AsOf;
 use serde::Serialize;
 
 #[derive(Parser)]
@@ -641,10 +642,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             match status.last_synced_at {
                 // (A sync limited to some courses, or one PageLamp ran by itself for deadlines
                 // and announcements only, isn't one.)
-                Some(at) => println!(
-                    "Last full sync: {}",
-                    at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M")
-                ),
+                Some(at) => println!("Last full sync: {}", minute(at)),
                 None => println!("Last full sync: never"),
             }
             if status.sync_in_progress {
@@ -951,10 +949,7 @@ fn print_doctor(doctor: &diagnostics::DoctorReport) {
             if source.ok { "ok" } else { "not ok" },
             source
                 .last_synced_at
-                .map(|t| format!(
-                    ", last synced {}",
-                    t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M")
-                ))
+                .map(|t| format!(", last synced {}", minute(t)))
                 .unwrap_or_default(),
             source
                 .last_error_kind
@@ -990,10 +985,7 @@ fn print_doctor(doctor: &diagnostics::DoctorReport) {
     if let Some(crash) = &doctor.last_crash {
         println!(
             "Last crash: {} ({}); run `{} report` to include it in an issue",
-            crash
-                .time
-                .with_timezone(&chrono::Local)
-                .format("%Y-%m-%d %H:%M"),
+            minute(crash.time),
             crash.message,
             brand::CLI_NAME
         );
@@ -1034,14 +1026,16 @@ impl From<AutoSyncArg> for AutoSync {
     }
 }
 
+/// "2026-09-29 18:04" on the student's clock.
+fn minute(instant: Timestamp) -> String {
+    let shown = AsOf::now_local().local(instant);
+    shown.format("%Y-%m-%d %H:%M").to_string()
+}
+
 fn source_line(source: &SourceRecord) -> String {
     let synced = source
         .last_synced_at
-        .map(|at| {
-            at.with_timezone(&chrono::Local)
-                .format("%Y-%m-%d %H:%M")
-                .to_string()
-        })
+        .map(minute)
         .unwrap_or_else(|| "no full sync yet".into());
     let error = source
         .last_error
