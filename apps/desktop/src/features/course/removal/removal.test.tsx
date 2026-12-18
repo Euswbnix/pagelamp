@@ -46,9 +46,7 @@ describe("the 'courses look finished' banner", () => {
         "The course name and code stay in Removed courses, so sync doesn't add it back.",
       ),
     ).toBeInTheDocument();
-    expect(
-      within(dialog).getByText("downloading files again counts as viewing them in Canvas"),
-    ).toBeInTheDocument();
+    expect(within(dialog).getByText("announcements older than a year")).toBeInTheDocument();
     // A recent pre-update backup is kept by default, with the reason.
     const backup = within(dialog).getByRole("checkbox", {
       name: "Also delete the pre-update backup",
@@ -174,6 +172,119 @@ describe("removing one course from its settings", () => {
     expect(await screen.findByText("PHS150 removed")).toBeInTheDocument();
     await waitFor(() => expect(router.state.location.pathname).toBe(paths.courses));
     expect((await mock.removedCourses()).map((r) => r.course_id)).toEqual([ENDED]);
+  });
+});
+
+describe("what the dialog offers", () => {
+  const FOLDER = "folder:demo-courses/course/DEMO101";
+  const CANVAS = "canvas:canvas.demo.test/course/205";
+  async function openDialog(mock = api("demo"), course = FOLDER) {
+    const { user } = await openCourse(course, { query: "tab=settings", api: mock });
+    await user.click(await screen.findByRole("button", { name: "Remove from PageLamp…" }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText("What will be deleted");
+    return { user, dialog, mock };
+  }
+
+  it("has no downloaded files to keep, and nothing lost, for a folder course", async () => {
+    const { user, dialog, mock } = await openDialog();
+    expect(within(dialog).queryByRole("checkbox", { name: "Keep downloaded files" })).toBeNull();
+    expect(within(dialog).getByText("Files in your own folders are not changed.")).toBeVisible();
+    expect(
+      within(dialog).getByText(/restoring means syncing the course again\.$/),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText("Some things can't be brought back:")).toBeNull();
+    expect(within(dialog).queryByText(/counts as viewing them/)).toBeNull();
+    const remove = vi.spyOn(mock, "removeCourses");
+    await user.click(within(dialog).getByRole("button", { name: "Remove 1 course" }));
+    expect(remove.mock.calls[0]?.[1]).toMatchObject({ keep_downloaded_files: false });
+  });
+
+  it("offers to keep a Canvas course's downloaded files, and says what downloading again does", async () => {
+    const mock = api("demo");
+    const preview = mock.removalPreview;
+    vi.spyOn(mock, "removalPreview").mockImplementation(async (ids) => {
+      const real = await preview(ids);
+      const items = real.items.map((i) => ({
+        ...i,
+        downloaded_files: 2,
+        downloaded_bytes: 3_080_000,
+        lost_after_purge: [...i.lost_after_purge, "redownload_counts_as_viewing" as const],
+      }));
+      return { ...real, items };
+    });
+    const { user, dialog } = await openDialog(mock, CANVAS);
+    expect(within(dialog).getByText(/^2 downloaded files \(/)).toBeInTheDocument();
+    expect(within(dialog).getByText("Some things can't be brought back:")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("Downloading files again counts as viewing them in Canvas."),
+    ).toBeInTheDocument();
+    const remove = vi.spyOn(mock, "removeCourses");
+    const part = (title: string) =>
+      within(within(dialog).getByRole("heading", { name: title }).parentElement as HTMLElement);
+    expect(part("What will be deleted").getByText(/^2 downloaded files/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("checkbox", { name: "Keep downloaded files" }));
+    // The summary follows the choice.
+    expect(part("What stays").getByText(/^2 downloaded files/)).toBeInTheDocument();
+    expect(part("What will be deleted").queryByText(/downloaded files/)).toBeNull();
+    expect(part("Undo and restoring").getByText(/^You can undo with one click/)).toBeVisible();
+    const now = within(dialog).getByRole("checkbox", { name: "Delete now instead of in 7 days" });
+    await user.click(now);
+    expect(part("Undo and restoring").getByText(/^There is no undo/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/You can undo with one click/)).toBeNull();
+    await user.click(now);
+    await user.click(within(dialog).getByRole("button", { name: "Remove 1 course" }));
+    expect(remove.mock.calls[0]?.[1]).toMatchObject({ keep_downloaded_files: true });
+  });
+
+  it.each([
+    [0, /^It's less than a day old, and it's your way back/],
+    [1, /^It's only 1 day old, and it's your way back/],
+    [5, /^It's only 5 days old, and it's your way back/],
+  ])("says how old a recent pre-update backup is (%i days)", async (age_days, text) => {
+    const mock = api("demo");
+    const preview = mock.removalPreview;
+    vi.spyOn(mock, "removalPreview").mockImplementation(async (ids) => ({
+      ...(await preview(ids)),
+      backup: { age_days, delete_by_default: false, reason_code: "backup_recent" },
+    }));
+    const { dialog } = await openDialog(mock);
+    expect(within(dialog).getByText(text)).toBeInTheDocument();
+  });
+
+  it("says when the data stays because the files to keep couldn't be set aside", async () => {
+    const mock = api("demo");
+    const { user, dialog } = await openDialog(mock);
+    const remove = mock.removeCourses;
+    vi.spyOn(mock, "removeCourses").mockImplementation(async (ids, options) => ({
+      // The facade leaves such a course pending.
+      ...(await remove(ids, { ...options, purge_now: false })),
+      purged_now: true,
+    }));
+    await user.click(
+      within(dialog).getByRole("checkbox", { name: "Delete now instead of in 7 days" }),
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Remove 1 course" }));
+    expect(
+      await screen.findByText(/^Some data isn't deleted yet: the files to keep/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText(/deleted\. Restoring means/)).toBeNull();
+  });
+
+  it("doesn't offer the pre-update backup again once a removal deleted it", async () => {
+    const mock = api("demo");
+    const others = (await mock.listCourses()).map((c) => c.course.id).filter((id) => id !== FOLDER);
+    await mock.removeCourses(others.slice(0, 1), {
+      reason: null,
+      keep_downloaded_files: false,
+      purge_now: true,
+      delete_pre_update_backup: true,
+    });
+    const { dialog } = await openDialog(mock);
+    expect(
+      within(dialog).queryByRole("checkbox", { name: "Also delete the pre-update backup" }),
+    ).toBeNull();
   });
 });
 
@@ -315,6 +426,80 @@ describe("Removed courses in Settings", () => {
       await screen.findByText(
         "Couldn't restore DEM150H5 S LEC0101 20261: Canvas restricts access to it.",
       ),
+    ).toBeInTheDocument();
+  });
+
+  it("names the student's folder, not Canvas, when a folder course isn't there any more", async () => {
+    const { user, row, api: mock } = await openRemoved();
+    const list = await mock.removedCourses();
+    vi.spyOn(mock, "removedCourses").mockResolvedValue(
+      list.map((r) => ({ ...r, source_kind: "folder" as const })),
+    );
+    vi.spyOn(mock, "restoreCourse").mockResolvedValue({
+      restored: false,
+      course_id: null,
+      failure: "not_listed",
+    });
+    await user.click(within(row("DEM150H5")).getByRole("button", { name: "Restore" }));
+    // The first answer is read again as the restore settles: now a folder course.
+    expect(await screen.findByText(/: Canvas no longer lists it\.$/)).toBeInTheDocument();
+    await user.click(within(row("DEM150H5")).getByRole("button", { name: "Restore" }));
+    expect(
+      await screen.findByText(/: its folder isn't in your course folder any more\.$/),
+    ).toBeInTheDocument();
+  });
+
+  it("says a removal past its 7 days goes at the next sync, not in 0 days", async () => {
+    const mock = api("removed");
+    const list = await mock.removedCourses();
+    vi.spyOn(mock, "removedCourses").mockResolvedValue(
+      list.map((r) => (r.state === "pending" ? { ...r, purge_in_days: 0 } : r)),
+    );
+    renderRoute(paths.settings, { api: mock });
+    expect(await screen.findByText(/ · its data is deleted at the next sync$/)).toBeInTheDocument();
+    expect(screen.queryByText(/in 0 days/)).toBeNull();
+  });
+
+  it("says when Delete now leaves the data, as the files to keep couldn't be set aside", async () => {
+    const mock = api("demo");
+    const id = (await mock.listCourses())[0]?.course.id as string;
+    await mock.removeCourses([id], {
+      reason: null,
+      keep_downloaded_files: true,
+      purge_now: false,
+      delete_pre_update_backup: false,
+    });
+    vi.spyOn(mock, "purgeRemovedCourses").mockResolvedValue({
+      purged: [],
+      files_pending: [],
+      backup_deleted: false,
+      backup_failed: false,
+    });
+    const { user } = renderRoute(paths.settings, { api: mock });
+    await user.click(await screen.findByRole("button", { name: "Delete now" }));
+    const confirm = await screen.findByRole("alertdialog");
+    await user.click(within(confirm).getByRole("button", { name: "Delete now" }));
+    expect(
+      await screen.findByText(/data isn't deleted yet: the files to keep couldn't be set aside/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/data was deleted$/)).toBeNull();
+  });
+
+  it("says so when the files can't be deleted for good either", async () => {
+    const { user, row, api: mock } = await openRemoved();
+    const id = (await mock.removedCourses()).find((r) => r.code?.startsWith("DEM236"))
+      ?.removed_id as string;
+    vi.spyOn(mock, "purgeRemovedCourses").mockResolvedValue({
+      purged: [],
+      files_pending: [id],
+      backup_deleted: false,
+      backup_failed: false,
+    });
+    await user.click(within(row("DEM236H5")).getByRole("button", { name: /permanently$/ }));
+    const confirm = await screen.findByRole("alertdialog");
+    await user.click(within(confirm).getByRole("button", { name: "Delete files permanently" }));
+    expect(
+      await screen.findByText(/files couldn't be deleted\. They're still in the data folder\.$/),
     ).toBeInTheDocument();
   });
 

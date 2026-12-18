@@ -659,6 +659,22 @@
 			<string>%1$ld courses look finished</string>
 		</dict>
 	</dict>
+	<key>removal.dialog.backupRecent</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>It's only %1$ld day old, and it's your way back if an update goes wrong.</string>
+			<key>other</key>
+			<string>It's only %1$ld days old, and it's your way back if an update goes wrong.</string>
+		</dict>
+	</dict>
 	<key>removal.dialog.confirm</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>

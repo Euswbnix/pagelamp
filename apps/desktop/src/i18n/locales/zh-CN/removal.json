@@ -34,15 +34,18 @@
     "keptFolders": "你自己文件夹里的文件不会被改动。",
     "keptNames": "课程名称和代码会留在“已移除的课程”里，这样同步就不会把它加回来。",
     "undoTitle": "撤销与恢复",
-    "undoBody": "7 天内可以一键撤销。之后要恢复，就需要重新同步这门课，而且有些内容无法找回：",
+    "undoBody": "7 天内可以一键撤销。之后要恢复，就需要重新同步这门课。",
+    "notBackTitle": "有些内容无法找回：",
     "cannotSync": "{{course}} 无法重新同步：Canvas 限制了对它的访问。",
     "keepFiles": "保留已下载的文件",
-    "keepFilesHint": "否则删除数据时，这些文件会被移到废纸篓。",
+    "keepFilesHint": "勾选后，这些文件留在数据文件夹里，所在文件夹的名称以“(kept)”结尾；否则删除数据时会被移到废纸篓。",
     "purgeNow": "立即删除，而不是 7 天后",
     "purgeNowHint": "无法撤销。要恢复就需要重新同步这门课。",
     "backup": "同时删除更新前的备份",
     "backupOld": "这份备份是 {{days}} 天前更新时做的，里面仍有这些课程的文本。",
-    "backupRecent": "这份备份是 {{days}} 天前更新时做的；如果更新出了问题，要靠它恢复。",
+    "backupNew": "这份备份是更新时做的，还不到一天；如果更新出了问题，要靠它恢复。",
+    "backupRecent_one": "这份备份是 {{count}} 天前更新时做的；如果更新出了问题，要靠它恢复。",
+    "backupRecent_other": "这份备份是 {{count}} 天前更新时做的；如果更新出了问题，要靠它恢复。",
     "backupWithData": "勾选后，它会和课程数据一起删除：选了“立即删除”就马上删，否则 7 天后删。撤销会保留它。",
     "confirm_one": "移除 {{count}} 门课程",
     "confirm_other": "移除 {{count}} 门课程",
@@ -53,7 +56,7 @@
     "old_announcements": "超过一年的公告",
     "locked_files": "课程结束后被锁定的文件",
     "whole_course": "整门课程（如果 Canvas 限制了访问）",
-    "redownload_counts_as_viewing": "重新下载文件会在 Canvas 中算作查看"
+    "redownload_counts_as_viewing": "重新下载文件会在 Canvas 中算作查看。"
   },
   "toast": {
     "removed_one": "已移除 {{course}}",
@@ -63,6 +66,7 @@
     "deleted_one": "已删除 {{course}}。要恢复需要重新同步。",
     "deleted_other": "已删除 {{count}} 门课程。要恢复需要重新同步。",
     "deletedFilesPending": "数据已删除，但有些文件没能移到废纸篓。可以在“设置 → 已移除的课程”里看到它们。",
+    "notDeletedYet": "有些数据还没有删除：要保留的文件没能移到单独的文件夹。请关闭正在打开的文件，再到“设置 → 已移除的课程”里点“立即删除”。",
     "backupFailed": "更新前的备份没能删除，它还在数据文件夹里。"
   },
   "settings": {
@@ -78,6 +82,7 @@
     "listLabel": "已移除的课程",
     "pending_one": "{{date}} 移除 · {{count}} 天后删除数据",
     "pending_other": "{{date}} 移除 · {{count}} 天后删除数据",
+    "pendingDue": "{{date}} 移除 · 下次同步时删除数据",
     "purged": "数据已于 {{date}} 删除",
     "restoring": "正在恢复…",
     "restoreStuck": "恢复没有完成。{{product}} 会在下次同步时处理，你也可以再恢复一次。",
@@ -100,15 +105,18 @@
     "restored": "{{course}} 已回到你的课程列表",
     "restoreFailed": {
       "not_listed": "无法恢复 {{course}}：Canvas 已不再列出这门课。",
+      "not_listed_folder": "无法恢复 {{course}}：你的课程文件夹里已经没有它的文件夹。",
       "access_restricted": "无法恢复 {{course}}：Canvas 限制了对它的访问。",
       "offline": "无法恢复 {{course}}：当前没有网络，请稍后再试。",
       "other": "无法恢复 {{course}}。"
     },
     "deleted": "已删除 {{course}} 的数据",
     "deletedFilesPending": "已删除 {{course}} 的数据，但它的文件没能移到废纸篓。",
+    "notDeletedYet": "{{course}} 的数据还没有删除：要保留的文件没能移到单独的文件夹。请关闭正在打开的文件，然后再试。",
     "movedToTrash": "{{course}} 的文件已移到废纸篓",
     "stillPending": "仍然没能把 {{course}} 的文件移到废纸篓。",
     "deletedPermanently": "已永久删除 {{course}} 的文件",
+    "permanentFailed": "没能删除 {{course}} 的文件，它们还在数据文件夹里。",
     "forgotten": "已忘记 {{course}}。下次同步会把它加回来。",
     "count_one": "{{count}} 门已移除的课程",
     "count_other": "{{count}} 门已移除的课程"

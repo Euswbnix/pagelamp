@@ -5,7 +5,6 @@ import { ErrorState } from "@/components/common/ErrorState";
 import { PageHeader } from "@/components/common/PageHeader";
 import { CALENDAR_UI } from "@/features/course/proposals/availability";
 import { ReadSyllabiBatch } from "@/features/course/proposals/ReadSyllabiBatch";
-import { REMOVAL_UI } from "@/features/course/removal/availability";
 import { LifecycleBanner } from "@/features/course/removal/LifecycleBanner";
 import { CourseList } from "./CourseList";
 import { CoursesEmpty } from "./CoursesEmpty";
@@ -41,7 +40,7 @@ export function CoursesPage() {
   } else {
     body = (
       <div className="space-y-10">
-        {REMOVAL_UI ? <LifecycleBanner /> : null}
+        <LifecycleBanner />
         <ThisWeek />
         <StudyPlanCard />
         {CALENDAR_UI ? <ReadSyllabiBatch /> : null}

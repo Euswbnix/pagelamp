@@ -577,6 +577,20 @@
 			<string>%1$ld 门课程看起来已经结束</string>
 		</dict>
 	</dict>
+	<key>removal.dialog.backupRecent</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>other</key>
+			<string>这份备份是 %1$ld 天前更新时做的；如果更新出了问题，要靠它恢复。</string>
+		</dict>
+	</dict>
 	<key>removal.dialog.confirm</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>

@@ -20,7 +20,7 @@ who build PageLamp never receive your data.
 | **(v0.3)** Your automatic sync setting, and when PageLamp last synced or tried to | the same database | to know when the next sync is due |
 | **(v0.3)** For each Canvas course, a list of what PageLamp didn't read and why: the title Canvas shows for the item (a tab, a module item, a page or a file), its link and a reason; and which pages and files the texts it read link to (addresses only, never a link's words) | the same database; deleted when you remove the source | to tell you and your AI app what isn't in PageLamp, and to avoid reading a page again just to follow its links |
 | **(v0.3)** A backup of the database, made before an update changes its format | `pagelamp.db.v<N>.bak` next to the database (on macOS and Linux its permissions let only your account read it); only the newest is kept, and it is deleted when you remove your last source | so a failed update can be undone. It holds the same course data as the database |
-| **(next)** For each course you removed: its name and code, its ID at its source (the Canvas course ID or the folder's name) and which source it came from, why and when you removed it, when its data is to be or was deleted, your choices for deleting it, whether its downloaded files still wait for the Trash, whether Canvas restricts access to it by date, and your settings for it (AI policy and its note, AI access, your answer about sharing its materials with AI services, whether it was hidden, the dates you set (and that you confirmed them), that you are still taking it (and until when), and its calendar's dates (and where they came from) without break labels or week topics); no material text | the same database, until you undo the removal, a restore brings the course back, you run `pagelamp course forget`, or you remove its source | so a sync doesn't add the course back, and restoring it brings your settings back |
+| **(next)** For each course you removed: its name and code, its ID at its source (the Canvas course ID or the folder's name) and which source it came from, why and when you removed it, when its data is to be or was deleted, your choices for deleting it, whether its downloaded files still wait for the Trash, whether Canvas restricts access to it by date, and your settings for it (AI policy and its note, AI access, your answer about sharing its materials with AI services, whether it was hidden, the dates you set (and that you confirmed them), that you are still taking it (and until when), and its calendar's dates (and where they came from) without break labels or week topics); no material text | the same database, until you undo the removal, a restore brings the course back, you choose *Forget* (or run `pagelamp course forget`), or you remove its source | so a sync doesn't add the course back, and restoring it brings your settings back |
 | **(next)** The model providers you add (their kind, name and address, when you added them and the result of their last test), which model each of PageLamp's AI features would use and how hard it thinks, your monthly AI budget, for each provider which version of PageLamp's note on its use of your data you accepted, and when, and the models without a known price you accepted | the same database | to use the providers you set up the way you chose |
 | **(next)** API keys for model providers | your operating system's keychain, like your Canvas token — never in the database, logs or AI output | to reach the provider on your behalf |
 
@@ -119,31 +119,36 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   and Canvas), its deadlines and events (calendar feed), and for Canvas the course files you
   downloaded — plus its token or feed link in the keychain. Your own course folder and anything in
   Canvas or your LMS calendar are never changed.
-- **(next) Remove a course** (`pagelamp course remove <course>`; the app's screens for it are
-  still turned off) takes it out of every list and your AI app at once and stops syncing it.
-  Unless you add `--now`, nothing is deleted for 7 days, and `pagelamp course restore <id>` puts it
-  back (`pagelamp course removed` lists removed courses and their ids). After that, at the next
-  sync (or with `pagelamp course purge`), PageLamp deletes the course's data: its modules,
+- **(next) Remove a course** (*Remove from PageLamp…* on the course's *Settings* tab, *Review past
+  courses…* next to *Past courses* for several at once, or `pagelamp course remove <course>`) takes
+  it out of every list and your AI app at once and stops syncing it. Unless you tick *Delete now
+  instead of in 7 days* (`--now`), nothing is deleted for 7 days, and *Undo* in *Settings → Removed
+  courses* (or `pagelamp course restore <id>`; `pagelamp course removed` lists removed courses and
+  their ids) puts it back. After that, at the next sync (or at once with *Delete now* in *Removed
+  courses*, or `pagelamp course purge <id>`), PageLamp deletes the course's data: its modules,
   materials and announcements with their text and search index, the deadlines synced with it, its
   calendar, and what PageLamp's AI features wrote for that course alone (such as explanations and
   calendar proposals). Calendar-feed events linked to it only lose that link, and your study plan
   keeps its items for the course, hidden while PageLamp remembers the removal. For Canvas courses,
-  the files you downloaded go to the system Trash (the Recycle Bin on Windows) unless you add
-  `--keep-files`; if that fails, they stay where they are and PageLamp tries again at each sync.
-  PageLamp deletes them for good only if you run `pagelamp course purge --permanent` after a move
-  to the Trash failed, or if you remove the course's Canvas source before its data is deleted,
-  since removing a source deletes the files downloaded for it. Your own course folder and anything
-  in Canvas are never changed. `--delete-backup` also deletes the pre-update backup for good when
-  the course's data is deleted (an undo keeps it); without it the backup is kept. The backup is a
-  copy of your whole database from before the last update, so it holds every course you had then,
-  not just this one; `pagelamp course remove --dry-run` suggests `--delete-backup` once the backup
-  is 14 days old. A small record of the course stays (see the table above) until you run
-  `pagelamp course forget <id>`, a restore brings the course back, or you remove its source; after
-  `pagelamp course forget`, the next sync adds the course back if its source still lists it.
-  `pagelamp course restore <id>` also tries to bring back a course whose data was deleted, by
-  syncing it again, and puts your saved settings back; it can't if Canvas no longer lists the
-  course or restricts access to it, or while you're offline. Its files come back as not
-  downloaded, and announcements older than 120 days don't come back.
+  the files you downloaded go to the system Trash (the Recycle Bin on Windows) unless you tick *Keep
+  downloaded files* (`--keep-files`): then they stay in the data folder's `files/`, in a folder
+  whose name ends in `(kept)`, which PageLamp doesn't change again. If the move to the Trash fails,
+  they stay where they are and PageLamp tries again at each sync. PageLamp deletes them for good
+  only if you choose *Delete files permanently* after a move to the Trash failed (or `pagelamp
+  course purge --permanent`), or if you remove the course's Canvas source before its data is
+  deleted, since removing a source deletes the files downloaded for it. Your own course folder and
+  anything in Canvas are never changed. *Also delete the pre-update backup* (`--delete-backup`)
+  deletes that backup for good when the course's data is deleted (an undo keeps it); without it the
+  backup is kept. The backup is a copy of your whole database from before the last update, so it
+  holds every course you had then, not just this one; the box is ticked by default (and `pagelamp
+  course remove --dry-run` suggests `--delete-backup`) once the backup is 14 days old. A small
+  record of the course stays (see the table above) until you choose *Forget* (`pagelamp course
+  forget <id>`), a restore brings the course back, or you remove its source; after *Forget*, the
+  next sync adds the course back if its source still lists it. *Restore* (`pagelamp course restore
+  <id>`) also tries to bring back a course whose data was deleted, by syncing it again, and puts
+  your saved settings back; it can't if Canvas no longer lists the course or restricts access to it,
+  or while you're offline. Its files come back as not downloaded, and announcements older than a
+  year don't come back.
 - **(next) Model providers:** `pagelamp ai remove <provider>` (the app's screens for it are still
   turned off) deletes a provider, its API key in the keychain and the model choices that use it.
   `pagelamp ai remove --all` deletes every provider, every API key and every AI setting, and the

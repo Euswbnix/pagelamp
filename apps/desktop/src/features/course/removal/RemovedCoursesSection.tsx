@@ -79,7 +79,11 @@ function RemovedRow({ course, onGone }: { course: RemovedCourse; onGone: () => v
         toast.success(t("removed.restored", { course: name }));
         onGone();
       } else {
-        toast.error(t(`removed.restoreFailed.${outcome.failure ?? "other"}`, { course: name }));
+        const reason =
+          outcome.failure === "not_listed" && course.source_kind === "folder"
+            ? "not_listed_folder"
+            : (outcome.failure ?? "other");
+        toast.error(t(`removed.restoreFailed.${reason}`, { course: name }));
       }
     } catch (error) {
       toast.error(errorText(error));
@@ -97,6 +101,8 @@ function RemovedRow({ course, onGone }: { course: RemovedCourse; onGone: () => v
         permanentIfNoTrash: permanent,
       });
       if (report.files_pending.includes(course.removed_id)) toast.warning(stillPending);
+      else if (course.state === "pending" && !report.purged.includes(course.removed_id))
+        toast.warning(t("removed.notDeletedYet", { course: name }));
       else toast.success(done);
       if (report.backup_failed) toast.warning(t("toast.backupFailed"));
     } catch (error) {
@@ -122,7 +128,7 @@ function RemovedRow({ course, onGone }: { course: RemovedCourse; onGone: () => v
     : stuck
       ? t("removed.restoreStuck")
       : course.state === "pending"
-        ? t("removed.pending", {
+        ? t(course.purge_in_days ? "removed.pending" : "removed.pendingDue", {
             date: formatDate(course.removed_at, i18n.language),
             count: course.purge_in_days ?? 0,
           })
@@ -200,7 +206,7 @@ function RemovedRow({ course, onGone }: { course: RemovedCourse; onGone: () => v
                     purgeIt(
                       true,
                       t("removed.deletedPermanently", { course: name }),
-                      t("removed.stillPending", { course: name }),
+                      t("removed.permanentFailed", { course: name }),
                     )
                   }
                 />

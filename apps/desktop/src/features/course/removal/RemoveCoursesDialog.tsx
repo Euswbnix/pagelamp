@@ -33,12 +33,8 @@ import { useSyncStore } from "@/stores/sync";
 import { evidenceText } from "../timeline/evidence";
 import { formatBytes } from "./format";
 
-const LOST_ORDER: LostAfterPurge[] = [
-  "old_announcements",
-  "locked_files",
-  "whole_course",
-  "redownload_counts_as_viewing",
-];
+/** What a later sync can't bring back (a course Canvas restricts has its own line, by name). */
+const LOST_ORDER: LostAfterPurge[] = ["old_announcements", "locked_files"];
 
 /**
  * Remove courses from PageLamp (calendar design §8.7). "review" is the checklist opened from the
@@ -99,6 +95,8 @@ export function RemoveCoursesDialog({
   const chosen = selected.filter((id) => rows.some((r) => r.course_id === id));
   const preview = useRemovalPreview(chosen, open);
   const backup = preview.data?.backup ?? null;
+  // Nothing to keep without downloaded files (a folder course's are the student's own).
+  const hasFiles = preview.data?.items.some((i) => i.downloaded_files > 0) ?? false;
   // The backup box starts as the facade suggests, until the student changes it.
   const backupChecked = deleteBackup ?? backup?.delete_by_default ?? false;
 
@@ -129,7 +127,7 @@ export function RemoveCoursesDialog({
         courseIds: chosen,
         options: {
           reason: null,
-          keep_downloaded_files: keepFiles,
+          keep_downloaded_files: hasFiles && keepFiles,
           purge_now: purgeNow,
           delete_pre_update_backup: !!backup && backupChecked,
         },
@@ -146,10 +144,15 @@ export function RemoveCoursesDialog({
   }
 
   function announce(report: RemovalReport) {
-    const count = report.removed.length;
-    const course = report.removed[0]?.code ?? report.removed[0]?.name ?? "";
+    // "Delete now" leaves a course pending when the files to keep couldn't be set aside.
+    const waiting = report.purged_now && report.removed.some((r) => r.state === "pending");
+    const done = waiting ? report.removed.filter((r) => r.state !== "pending") : report.removed;
+    const count = done.length;
+    const course = done[0]?.code ?? done[0]?.name ?? "";
     // The courses are removed either way; a backup that wouldn't go stays in the data folder.
     if (report.backup_failed) toast.warning(t("toast.backupFailed"));
+    if (waiting) toast.warning(t("toast.notDeletedYet"));
+    if (count === 0) return;
     if (report.purged_now) {
       // The data is gone either way; files the Trash refused wait in "Removed courses".
       if (report.removed.some((r) => r.files_pending))
@@ -212,16 +215,23 @@ export function RemoveCoursesDialog({
         {chosen.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("dialog.noneSelected")}</p>
         ) : (
-          <PreviewDetails preview={preview.data} loading={preview.isPending} />
+          <PreviewDetails
+            preview={preview.data}
+            loading={preview.isPending}
+            keepFiles={keepFiles}
+            purgeNow={purgeNow}
+          />
         )}
 
         <fieldset id={ids.options} className="space-y-3">
-          <Option
-            checked={keepFiles}
-            onCheckedChange={setKeepFiles}
-            label={t("dialog.keepFiles")}
-            hint={t("dialog.keepFilesHint")}
-          />
+          {hasFiles ? (
+            <Option
+              checked={keepFiles}
+              onCheckedChange={setKeepFiles}
+              label={t("dialog.keepFiles")}
+              hint={t("dialog.keepFilesHint")}
+            />
+          ) : null}
           <Option
             checked={purgeNow}
             onCheckedChange={setPurgeNow}
@@ -236,7 +246,9 @@ export function RemoveCoursesDialog({
               hint={
                 backup.delete_by_default
                   ? t("dialog.backupOld", { days: backup.age_days })
-                  : t("dialog.backupRecent", { days: backup.age_days })
+                  : backup.age_days === 0
+                    ? t("dialog.backupNew")
+                    : t("dialog.backupRecent", { count: backup.age_days })
               }
               note={t("dialog.backupWithData")}
             />
@@ -330,7 +342,18 @@ function EvidenceLine({ entry }: { entry: CourseLifecycleEntry }) {
   return <>{[t(`status.state.${entry.lifecycle.state}`), ...lines].join(" · ")}</>;
 }
 
-function PreviewDetails({ preview, loading }: { preview?: RemovalPreview; loading: boolean }) {
+/** What the removal does, with the choices below it as they are ticked. */
+function PreviewDetails({
+  preview,
+  loading,
+  keepFiles,
+  purgeNow,
+}: {
+  preview?: RemovalPreview;
+  loading: boolean;
+  keepFiles: boolean;
+  purgeNow: boolean;
+}) {
   const { t, i18n } = useTranslation("removal");
   if (!preview) {
     return loading ? (
@@ -343,10 +366,10 @@ function PreviewDetails({ preview, loading }: { preview?: RemovalPreview; loadin
   const sum = (pick: (item: RemovalPreview["items"][number]) => number) =>
     preview.items.reduce((n, item) => n + pick(item), 0);
   const files = sum((i) => i.downloaded_files);
+  const deadlines = sum((i) => i.deadlines);
   const generated = sum((i) => i.generated_items);
   const custom = preview.items.filter((i) => i.custom_settings).length;
-  const deleted = [
-    t("dialog.materials", { count: sum((i) => i.materials) }),
+  const filesLine =
     files > 0
       ? t("dialog.files", {
           count: files,
@@ -355,15 +378,17 @@ function PreviewDetails({ preview, loading }: { preview?: RemovalPreview; loadin
             i18n.language,
           ),
         })
-      : null,
-    t("dialog.deadlines", { count: sum((i) => i.deadlines) }),
+      : null;
+  const deleted = [
+    t("dialog.materials", { count: sum((i) => i.materials) }),
+    keepFiles ? null : filesLine,
+    deadlines > 0 ? t("dialog.deadlines", { count: deadlines }) : null,
     generated > 0 ? t("dialog.generated", { count: generated }) : null,
     custom > 0 ? t("dialog.customSettings", { count: custom }) : null,
   ].filter((line): line is string => line !== null);
-  const lost = LOST_ORDER.filter(
-    (reason) =>
-      reason !== "whole_course" && preview.items.some((i) => i.lost_after_purge.includes(reason)),
-  );
+  const loses = (reason: LostAfterPurge) =>
+    preview.items.some((i) => i.lost_after_purge.includes(reason));
+  const lost = LOST_ORDER.filter(loses);
   const cannotSync = preview.items.filter((i) => i.cannot_sync_again);
   const folders = preview.items.some((i) => i.own_folder_untouched);
 
@@ -379,21 +404,28 @@ function PreviewDetails({ preview, loading }: { preview?: RemovalPreview; loadin
       <Section title={t("dialog.keptTitle")}>
         <ul className="list-disc space-y-0.5 pl-5">
           {folders ? <li>{t("dialog.keptFolders")}</li> : null}
+          {keepFiles && filesLine ? <li>{filesLine}</li> : null}
           <li>{t("dialog.keptNames")}</li>
         </ul>
       </Section>
       <Section title={t("dialog.undoTitle")}>
-        <p>{t("dialog.undoBody")}</p>
-        <ul className="list-disc space-y-0.5 pl-5">
-          {lost.map((reason) => (
-            <li key={reason}>{t(`lost.${reason}`)}</li>
-          ))}
-          {cannotSync.map((item) => (
-            <li key={item.course_id}>
-              {t("dialog.cannotSync", { course: item.code ?? item.name })}
-            </li>
-          ))}
-        </ul>
+        <p>{t(purgeNow ? "dialog.purgeNowHint" : "dialog.undoBody")}</p>
+        {cannotSync.map((item) => (
+          <p key={item.course_id}>{t("dialog.cannotSync", { course: item.code ?? item.name })}</p>
+        ))}
+        {lost.length > 0 ? (
+          <>
+            <p>{t("dialog.notBackTitle")}</p>
+            <ul className="list-disc space-y-0.5 pl-5">
+              {lost.map((reason) => (
+                <li key={reason}>{t(`lost.${reason}`)}</li>
+              ))}
+            </ul>
+          </>
+        ) : null}
+        {loses("redownload_counts_as_viewing") ? (
+          <p>{t("lost.redownload_counts_as_viewing")}</p>
+        ) : null}
       </Section>
     </div>
   );

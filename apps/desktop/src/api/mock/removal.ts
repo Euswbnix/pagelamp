@@ -59,6 +59,8 @@ export function createLifecycleMock(deps: {
   const snoozes = new Map<string, string>();
   let banner: { until: string; courses: string[] } | null = null;
   const removed: MockRemoved[] = [];
+  /** The pre-update backup is there until a purge deletes it. */
+  let backupThere = true;
 
   const sourceKind = (sourceId: string): SourceKind =>
     db.sources.find((s) => s.id === sourceId)?.kind ?? "folder";
@@ -122,7 +124,11 @@ export function createLifecycleMock(deps: {
       cannot_sync_again: restricted(c.course.code),
       lost_after_purge:
         kind === "canvas"
-          ? ["old_announcements", "locked_files", "redownload_counts_as_viewing"]
+          ? [
+              "old_announcements",
+              "locked_files",
+              ...(downloaded.length > 0 ? (["redownload_counts_as_viewing"] as const) : []),
+            ]
           : [],
     };
   }
@@ -223,8 +229,9 @@ export function createLifecycleMock(deps: {
     removalPreview: (courseIds) =>
       respond(() => ({
         items: courseIds.map((id) => previewItem(findCourse(id))),
-        backup:
-          deps.scenario === "phases"
+        backup: !backupThere
+          ? null
+          : deps.scenario === "phases"
             ? { age_days: 3, delete_by_default: false, reason_code: "backup_recent" }
             : { age_days: 21, delete_by_default: true, reason_code: "backup_old" },
       })),
@@ -243,11 +250,13 @@ export function createLifecycleMock(deps: {
             options.delete_pre_update_backup,
           ),
         );
+        // Like the facade: the backup goes with the purge, never at stage 1.
+        const backupDeleted = backupThere && options.delete_pre_update_backup && options.purge_now;
+        if (backupDeleted) backupThere = false;
         return {
           removed: records,
           purged_now: options.purge_now,
-          // Like the facade: the backup goes with the purge, never at stage 1.
-          backup_deleted: options.delete_pre_update_backup && options.purge_now,
+          backup_deleted: backupDeleted,
           backup_failed: false,
         };
       }, 150),
@@ -305,7 +314,10 @@ export function createLifecycleMock(deps: {
             r.record.purge_after = null;
             r.record.purge_in_days = null;
             purged.push(r.record.removed_id);
-            if (r.deleteBackup) backupDeleted = true;
+            if (r.deleteBackup && backupThere) {
+              backupThere = false;
+              backupDeleted = true;
+            }
             r.deleteBackup = false;
           }
           // The mock's Trash keeps failing for a course whose move already failed: only "Delete
