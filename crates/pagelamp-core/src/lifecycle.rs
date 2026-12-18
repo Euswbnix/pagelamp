@@ -334,13 +334,14 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
 
     // Rules 3 and 3b: weaker end signals, only when the phase says nothing (Ended or
     // Unknown, or from a Low anchor). Teaching or a break from a Medium+ anchor blocks them.
-    // While the course is teaching (or on a break) and its last class is still ahead, or in its
-    // exam period, no weak signal ends it, whatever the anchor's confidence (a cross-check can
-    // make it Low). Nor does one end a course before the student's own end.
+    // While the course's first class is ahead, while it is teaching (or on a break) with its last
+    // class ahead, or in its exam period, no weak signal ends it, whatever the anchor's
+    // confidence (a cross-check can make it Low). Nor does one end a course before the student's
+    // own end.
     let last_class = term.teaching.last().and_then(|s| s.last_class);
     let running = match phase {
         CoursePhase::Teaching | CoursePhase::Break => last_class.is_none_or(|last| last >= today),
-        CoursePhase::ExamPeriod => true,
+        CoursePhase::NotStarted | CoursePhase::ExamPeriod => true,
         _ => false,
     };
     let weak_phase = matches!(phase, CoursePhase::Ended | CoursePhase::Unknown)

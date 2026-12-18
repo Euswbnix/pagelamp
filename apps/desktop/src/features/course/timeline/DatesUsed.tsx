@@ -70,11 +70,23 @@ export function DatesUsed({ term, evidence }: { term: TermResolution; evidence: 
   // of the first half of a full-year course.
   const ownEnd = !!said("student_end_used");
   const halfEnd = param("first_half_end", "end");
-  const calendar = schoolBreaks ? t("where.fromCalendar") : null;
-  const otherEnd = endFrom
-    ? t("where.fromSource", { source: t(`anchor.${endFrom}` as "anchor.none") })
-    : null;
-  const endNote = ownEnd ? t("where.setByYou") : schoolEnd ? calendar : otherEnd;
+  const fromCalendar = t("where.fromCalendar");
+  const calendar = schoolBreaks ? fromCalendar : null;
+  // No such source names an exam period: the course's is the university's, also where no break
+  // lies in its dates.
+  const schoolExams =
+    schoolBreaks ||
+    !!endFrom ||
+    ["lms_course_dates", "lms_term", "folder_config"].includes(term.anchor);
+  const endSource = endFrom && !schoolEnd ? t(`anchor.${endFrom}` as "anchor.none") : undefined;
+  const otherEnd = endSource ? t("where.fromSource", { source: endSource }) : null;
+  // An end far outside the session was replaced by the last day of the session's months: the line
+  // of its source, the first one, then names no end.
+  const sessionEnd =
+    !evidence[0]?.params.some((param) => param.key === "end") &&
+    param("end_not_used", "until") === first?.last_class;
+  const otherNote = sessionEnd ? t("where.endOfSession") : otherEnd;
+  const endNote = ownEnd ? t("where.setByYou") : schoolEnd ? calendar : otherNote;
   const withNotes = (value: ReactNode, ...notes: (string | null)[]) => (
     <>
       {value}
@@ -113,7 +125,7 @@ export function DatesUsed({ term, evidence }: { term: TermResolution; evidence: 
       // (The first class after the break that the given day falls in.)
       value: withNotes(
         <DateText date={first.first_class} />,
-        said("start_in_break") ? t("where.fromCalendar") : null,
+        said("start_in_break") ? fromCalendar : null,
       ),
     });
     if (first.last_class) {
@@ -133,6 +145,7 @@ export function DatesUsed({ term, evidence }: { term: TermResolution; evidence: 
         span(second.first_class, second.last_class),
         start,
         ownEnd ? t("where.endSetByYou") : null,
+        !ownEnd && endSource ? t("where.endFromSource", { source: endSource }) : null,
       ),
     });
   }
@@ -165,7 +178,7 @@ export function DatesUsed({ term, evidence }: { term: TermResolution; evidence: 
   if (term.exams_end) {
     rows.push({
       label: t("where.examsEnd"),
-      value: withNotes(<DateText date={term.exams_end} />, calendar),
+      value: withNotes(<DateText date={term.exams_end} />, schoolExams ? fromCalendar : null),
     });
   }
 

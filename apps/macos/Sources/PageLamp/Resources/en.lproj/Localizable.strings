@@ -430,7 +430,7 @@
 "calendar.evidence.unlock_too_old" = "The latest unlocked module, “%1$@” (%2$@, %3$@ days ago), is too old to show the week";
 "calendar.evidence.unlock_without_week" = "The latest unlocked module, “%1$@” (%2$@), has no week number";
 "calendar.evidence.week_from_dates" = "Week 1 started the week of %1$@ → week %2$@";
-"calendar.evidence.week_from_latest_material" = "Nothing new in the last %1$@ days; the latest week-numbered material is for week %2$@ (“%3$@”, %4$@)";
+"calendar.evidence.week_from_latest_material" = "No week-numbered material in the last %1$@ days; the latest is for week %2$@ (“%3$@”, %4$@)";
 "calendar.evidence.week_from_module_unlock" = "Module “%1$@” unlocked %2$@ → week %3$@";
 "calendar.evidence.week_from_recent_materials" = "Materials of the last %1$@ days go up to week %2$@ (“%3$@”, %4$@)";
 "calendar.evidence.week_from_second_half" = "Counted from the week of %1$@, which is week %2$@ → week %3$@";
@@ -440,7 +440,7 @@
 "calendar.form.cleared" = "Your dates were cleared";
 "calendar.form.description" = "If the week shown is wrong, set the first and last day of classes. Your dates come before everything else.";
 "calendar.form.end" = "Last day of classes (optional)";
-"calendar.form.endHint" = "The three weeks after it count as the exam period, unless the university's calendar has the course go on in January.";
+"calendar.form.endHint" = "The three weeks after it count as the exam period, unless the course goes on after it.";
 "calendar.form.invalid" = "These dates don't work. Check that classes end after they start.";
 "calendar.form.prefilled" = "Filled in with the dates PageLamp is using now.";
 "calendar.form.save" = "Save dates";
@@ -505,6 +505,7 @@
 "calendar.phase.unknown" = "Week unknown";
 "calendar.reject.conflicts_with_stronger_source" = "Disagrees with a more reliable source.";
 "calendar.reject.end_outside_session_window" = "Ends far from the end of this session.";
+"calendar.reject.ends_soon_after_start" = "It is less than four weeks after your first day of classes.";
 "calendar.reject.longer_than_teaching_term" = "Longer than a teaching term, so it looks like an enrollment window rather than class dates.";
 "calendar.reject.shorter_than_teaching_term" = "Too short to be a teaching term.";
 "calendar.reject.starts_after_end" = "Ends before it starts.";
@@ -546,6 +547,8 @@
 "calendar.where.confidence.medium" = "This is a good estimate, but check that it looks right.";
 "calendar.where.datesNotUsed" = "Dates not used";
 "calendar.where.datesUsed" = "Dates used";
+"calendar.where.endFromSource" = "End from %1$@";
+"calendar.where.endOfSession" = "The end of the session's months. The real last day isn't known.";
 "calendar.where.endSetByYou" = "End set by you";
 "calendar.where.evidence" = "How we worked this out";
 "calendar.where.evidenceEmpty" = "No clues yet. Sync this course or set its dates below.";

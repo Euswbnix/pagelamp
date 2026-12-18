@@ -22,7 +22,7 @@ use super::resolve::MAX_YEAR_TERM_DAYS;
 use super::session::SessionHint;
 use super::{BreakKind, CalendarBreak, DateSpan, TeachingSegment, TermResolution};
 use crate::calendar::{DatesDraft, SecondSegment, calendar_from_dates};
-use crate::dates::{add_days, days_between, monday_of, week_one_monday};
+use crate::dates::{add_days, days_between, week_one_monday};
 
 /// The shipped file.
 const UOFT: &str = include_str!("../../data/institution/uoft.toml");
@@ -133,7 +133,10 @@ impl InstitutionTerm {
     pub fn within(&self, own: OwnDates) -> Option<InstitutionTerm> {
         let mut draft = self.draft.clone();
         let mut first_half_end = None;
-        if let Some(first) = own.first_class.map(|first| self.next_class(first)) {
+        if let Some(first) = own
+            .first_class
+            .map(|first| self.start_in_break(first).map_or(first, |(_, next)| next))
+        {
             // A start after the first half (a course joined in January) has the second only.
             if draft.last_class.is_some_and(|last| last < first)
                 && let Some(second) = draft.second_segment.take()
@@ -185,51 +188,44 @@ impl InstitutionTerm {
         Some(term)
     }
 
-    /// The first day from `date` on that isn't in a break: the Monday after a reading week, or
-    /// the second half's first class in the winter break.
-    fn next_class(&self, date: NaiveDate) -> NaiveDate {
+    /// For a start in a break: the day of it that lies there (the Monday it counts for, when the
+    /// weekend before a reading week was given), and the next class: the Monday after a reading
+    /// week, or the second half's first class in the winter break.
+    pub fn start_in_break(&self, date: NaiveDate) -> Option<(NaiveDate, NaiveDate)> {
         if let [first, second, ..] = &self.segments[..]
             && first.last_class.is_some_and(|last| last < date)
             && date < second.first_class
         {
-            return second.first_class;
+            return Some((date, second.first_class));
         }
         let term = TermResolution {
             breaks: self.breaks.clone(),
             ..TermResolution::default()
         };
-        match unnumbered_break(&term, monday_of(date)) {
-            Some(index) if self.breaks[index].span.contains(date) => add_days(monday_of(date), 7),
-            _ => date,
-        }
+        let monday = week_one_monday(date);
+        let day = date.max(monday);
+        unnumbered_break(&term, monday)
+            .filter(|index| self.breaks[*index].span.contains(day))
+            .map(|_| (day, add_days(monday, 7)))
     }
 
     /// The end of the school's exams that follow `last`, the student's own last class, however
-    /// early in the term (or the first half of a full-year course) it is.
+    /// early in the term (or the half of a full-year course) it is.
     pub fn exams_following(&self, last: NaiveDate) -> Option<NaiveDate> {
-        self.first_half_exams_end
-            .into_iter()
-            .chain(self.exams_end)
-            .find(|exams| last <= *exams)
+        let exams = match &self.draft.second_segment {
+            Some(second) if last < second.first_class => self.first_half_exams_end,
+            _ => self.exams_end,
+        };
+        exams.filter(|exams| last <= *exams)
     }
 
     /// The school's end of exams, for a course whose last class is `last`: every class meets
     /// once more in the last week or two of the term, so an earlier end is another kind of
-    /// course (half a term), and one after the exams isn't a last class. A full-year course that
-    /// ends with its first half has the exams after that.
+    /// course (half a term), and one after the exams isn't a last class.
     pub fn exams_after(&self, last: NaiveDate) -> Option<NaiveDate> {
-        let first_half = self
-            .draft
-            .second_segment
-            .as_ref()
-            .and(self.draft.last_class)
-            .zip(self.first_half_exams_end);
-        let whole = self.last_class().zip(self.exams_end);
-        first_half
-            .into_iter()
-            .chain(whole)
-            .find(|(school, exams)| last <= *exams && ends_term(last, *school))
-            .map(|(_, exams)| exams)
+        let school = self.last_class()?;
+        self.exams_end
+            .filter(|exams| last <= *exams && ends_term(last, school))
     }
 
     pub fn first_class(&self) -> NaiveDate {

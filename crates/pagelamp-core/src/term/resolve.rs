@@ -571,7 +571,7 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
             source: lower.source,
             start: None,
             end: Some(end),
-            reason: RejectReason::ShorterThanTeachingTerm,
+            reason: RejectReason::EndsSoonAfterStart,
             end_only: true,
         });
     }
@@ -614,15 +614,13 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
                         ..own
                     });
                 }
-                if let Some(moved) = term
-                    .as_ref()
-                    .map(InstitutionTerm::first_class)
-                    .filter(|first| *first != anchor.start)
+                if term.is_some()
+                    && let Some((start, next)) = school.start_in_break(anchor.start)
                 {
                     evidence.push(
                         EvidenceItem::new(EvidenceCode::StartInBreak)
-                            .date("start", anchor.start)
-                            .date("date", moved),
+                            .date("start", start)
+                            .date("date", next),
                     );
                 }
                 let whole_calendar_said = evidence
@@ -721,6 +719,19 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
             ..TermResolution::default()
         }
     });
+
+    // Where the course's own start isn't the term's week 1, it says nothing against the others'.
+    if joined || numbering.first_week.is_some() {
+        let others =
+            |item: &EvidenceItem| item.evidence_code() == Some(EvidenceCode::SameSessionDisagrees);
+        let lines: Vec<String> = evidence
+            .iter()
+            .filter(|item| others(item))
+            .map(EvidenceItem::english)
+            .collect();
+        evidence.retain(|item| !others(item));
+        english.retain(|line| !lines.contains(line));
+    }
 
     // Cross-check the anchor against the lower sources.
     if let (Some(anchor), Some(counted)) = (anchor.as_mut(), &counted) {

@@ -563,7 +563,8 @@ export type RejectReason =
   | "shorter_than_teaching_term"
   | "starts_long_before_activity"
   | "starts_before_session_window"
-  | "end_outside_session_window";
+  | "end_outside_session_window"
+  | "ends_soon_after_start";
 /**
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
  * via the `definition` "EventKind".

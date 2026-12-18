@@ -93,6 +93,21 @@ describe("DatesUsed", () => {
     expect(
       rows({ ...term, teaching: [fall], breaks: [] }, [ev("student_dates"), from("lms_term")]),
     ).toMatchObject({ "Last day of classes": "Dec 8, 2026 | From the Canvas term dates" });
+    // The exams are the university's, also where no break lies in these dates.
+    const exams = { teaching: [fall], breaks: [], exams_end: "2026-12-22" };
+    expect(rows({ ...term, ...exams }, [ev("student_dates"), from("lms_term")])).toMatchObject({
+      "Exams end": "Dec 22, 2026 | From the university's calendar",
+    });
+    expect(
+      rows({ ...term, teaching: [fall, winter] }, [
+        ev("student_dates"),
+        from("lms_term"),
+        ev("institution_breaks"),
+      ]),
+    ).toMatchObject({
+      "Second part":
+        "Jan 11, 2027 – Apr 12, 2027 | Start from the university's calendar | End from the Canvas term dates",
+    });
     expect(
       rows({ ...term, teaching: [fall] }, [
         ev("student_dates"),
@@ -110,6 +125,39 @@ describe("DatesUsed", () => {
         ev("start_in_break", { start: "2027-01-04", date: "2027-01-11" }),
       ]),
     ).toMatchObject({ "First day of classes": "Jan 11, 2027 | From the university's calendar" });
+  });
+
+  it("says nothing of the university for the exams of a calendar the student accepted", () => {
+    const term = { anchor: "student_confirmed" as const, anchor_origin: "scan" as const };
+    expect(
+      rows({ ...term, teaching: [fall], exams_end: "2026-12-18" }, [ev("student_dates")]),
+    ).toMatchObject({ "Exams end": "Dec 18, 2026" });
+  });
+
+  it("says when the last day is only that of the session's months", () => {
+    const may = { first_class: "2026-05-11", last_class: "2026-06-30", first_week_number: 1 };
+    const unused = ev("end_not_used", {
+      source: "lms_term",
+      end: "2026-08-28",
+      until: "2026-06-30",
+      reason: "end_outside_session_window",
+    });
+    const note = "Jun 30, 2026 | The end of the session's months. The real last day isn't known.";
+    const rest = { teaching: [may], breaks: [] };
+    expect(
+      rows({ ...rest, anchor: "lms_term" }, [
+        ev("lms_term_dates", { start: "2026-05-11" }),
+        unused,
+      ]),
+    ).toMatchObject({ "Last day of classes": note });
+    const own = { ...rest, anchor: "student_confirmed" as const, anchor_origin: "user" as const };
+    expect(rows(own, [ev("student_dates", { start: "2026-05-11" }), unused])).toMatchObject({
+      "Last day of classes": note,
+    });
+    // The student's own last day is one.
+    expect(
+      rows(own, [ev("student_dates", { start: "2026-05-11", end: "2026-06-30" }), unused]),
+    ).toMatchObject({ "Last day of classes": "Jun 30, 2026" });
   });
 
   it("shows the student's last day when it is the only date", () => {

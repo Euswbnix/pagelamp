@@ -59,6 +59,7 @@
     "starts_long_before_activity": "开始日期比课程里第一次发布内容早了四周以上。",
     "starts_before_session_window": "开始日期比本学期开始早了很多。",
     "end_outside_session_window": "结束日期离本学期结束太远。",
+    "ends_soon_after_start": "离你设置的第一天上课日期不到四周。",
     "starts_after_end": "结束日期早于开始日期。",
     "conflicts_with_stronger_source": "和更可靠的来源不一致。"
   },
@@ -93,7 +94,9 @@
     "fromSource": "来自{{source}}",
     "setByYou": "由你设置",
     "startFromCalendar": "开始日期来自学校校历",
-    "endSetByYou": "结束日期由你设置"
+    "endSetByYou": "结束日期由你设置",
+    "endFromSource": "结束日期来自{{source}}",
+    "endOfSession": "这是这个学期最后一个月的最后一天；真正的最后一天上课是哪天还不知道。"
   },
   "status": {
     "title": "课程状态",
@@ -170,7 +173,7 @@
     "breaksNote": "阅读周和考试日期暂时还不能在这里设置。",
     "start": "第一天上课",
     "end": "最后一天上课（可不填）",
-    "endHint": "之后的三周算作考试期；如果按学校校历这门课 1 月还会继续，则不算。",
+    "endHint": "之后的三周算作考试期；如果这门课在那之后还会继续，则不算。",
     "save": "保存日期",
     "clear": "清除我的日期",
     "saved": "课程日期已保存",
@@ -266,7 +269,7 @@
     "week_from_second_half": "从 {{monday}} 那一周（第 {{from}} 周）算起 → 第 {{week}} 周",
     "week_from_module_unlock": "模块“{{title}}”于 {{date}} 解锁 → 第 {{week}} 周",
     "week_from_recent_materials": "最近 {{days}} 天的资料到了第 {{week}} 周（“{{title}}”，{{date}}）",
-    "week_from_latest_material": "最近 {{days}} 天没有新内容；最新的带周数资料是第 {{week}} 周的（“{{title}}”，{{date}}）",
+    "week_from_latest_material": "最近 {{days}} 天没有带周数的新资料；最新的是第 {{week}} 周的（“{{title}}”，{{date}}）",
     "signal_agrees": "与{{signal}}一致（第 {{week}} 周）",
     "signal_disagrees": "较弱的线索（{{signal}}）显示第 {{week}} 周；更可靠的线索是第 {{chosen_week}} 周",
     "modules_released_together": "第 {{from_week}}–{{to_week}} 周的 {{count}} 个模块在 {{date}} 同时解锁（最新的是“{{title}}”），所以看不出当前周",

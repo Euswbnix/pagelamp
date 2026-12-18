@@ -430,7 +430,7 @@
 "calendar.evidence.unlock_too_old" = "最近解锁的模块“%1$@”（%2$@，%3$@ 天前）太久了，看不出当前周";
 "calendar.evidence.unlock_without_week" = "最近解锁的模块“%1$@”（%2$@）没有周数";
 "calendar.evidence.week_from_dates" = "第 1 周从 %1$@ 那一周开始 → 第 %2$@ 周";
-"calendar.evidence.week_from_latest_material" = "最近 %1$@ 天没有新内容；最新的带周数资料是第 %2$@ 周的（“%3$@”，%4$@）";
+"calendar.evidence.week_from_latest_material" = "最近 %1$@ 天没有带周数的新资料；最新的是第 %2$@ 周的（“%3$@”，%4$@）";
 "calendar.evidence.week_from_module_unlock" = "模块“%1$@”于 %2$@ 解锁 → 第 %3$@ 周";
 "calendar.evidence.week_from_recent_materials" = "最近 %1$@ 天的资料到了第 %2$@ 周（“%3$@”，%4$@）";
 "calendar.evidence.week_from_second_half" = "从 %1$@ 那一周（第 %2$@ 周）算起 → 第 %3$@ 周";
@@ -440,7 +440,7 @@
 "calendar.form.cleared" = "已清除你设置的日期";
 "calendar.form.description" = "如果显示的周数不对，请设置第一天和最后一天上课的日期。你设置的日期优先于其他一切来源。";
 "calendar.form.end" = "最后一天上课（可不填）";
-"calendar.form.endHint" = "之后的三周算作考试期；如果按学校校历这门课 1 月还会继续，则不算。";
+"calendar.form.endHint" = "之后的三周算作考试期；如果这门课在那之后还会继续，则不算。";
 "calendar.form.invalid" = "这些日期有问题。请确认最后一天上课在第一天之后。";
 "calendar.form.prefilled" = "已填入 PageLamp 目前采用的日期。";
 "calendar.form.save" = "保存日期";
@@ -505,6 +505,7 @@
 "calendar.phase.unknown" = "周次未知";
 "calendar.reject.conflicts_with_stronger_source" = "和更可靠的来源不一致。";
 "calendar.reject.end_outside_session_window" = "结束日期离本学期结束太远。";
+"calendar.reject.ends_soon_after_start" = "离你设置的第一天上课日期不到四周。";
 "calendar.reject.longer_than_teaching_term" = "比一个教学学期还长，更像是选课窗口，而不是上课日期。";
 "calendar.reject.shorter_than_teaching_term" = "太短，不像一个教学学期。";
 "calendar.reject.starts_after_end" = "结束日期早于开始日期。";
@@ -546,6 +547,8 @@
 "calendar.where.confidence.medium" = "这是一个比较可靠的估计，但请确认看起来没错。";
 "calendar.where.datesNotUsed" = "没有采用的日期";
 "calendar.where.datesUsed" = "采用的日期";
+"calendar.where.endFromSource" = "结束日期来自%1$@";
+"calendar.where.endOfSession" = "这是这个学期最后一个月的最后一天；真正的最后一天上课是哪天还不知道。";
 "calendar.where.endSetByYou" = "结束日期由你设置";
 "calendar.where.evidence" = "我们是怎么判断的";
 "calendar.where.evidenceEmpty" = "还没有线索。同步这门课，或在下面设置日期。";

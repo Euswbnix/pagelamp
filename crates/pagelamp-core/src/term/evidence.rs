@@ -422,6 +422,7 @@ fn reason_text(reason: &str) -> &'static str {
         "shorter_than_teaching_term" => "shorter than a teaching term",
         "starts_long_before_activity" => "starts long before the course's first activity",
         "starts_before_session_window" => "starts long before the session",
+        "ends_soon_after_start" => "less than four weeks after the student's first day of classes",
         "end_outside_session_window" => "ends far outside the session",
         "starts_after_end" => "starts after it ends",
         "conflicts_with_stronger_source" => "conflicts with better dates",

@@ -61,8 +61,8 @@ On the main branch for the next pre-release; in no release yet.
 ### Changed
 - A course that ends with a term of the school calendar isn't *Ended*, or suggested for removal,
   during the exams or in the 21 days after them, unless Canvas says it is over. After the exams
-  it is *Finishing* and says at least until when. A course whose Canvas term isn't used to count
-  weeks also waits 21 days after that term's end.
+  it is *Finishing* and says at least until when. The end of a Canvas term that isn't used to
+  count weeks is a sign that a course is over only 21 days later, not the day after it.
 - The status text of a *Finishing* course no longer says that exams or other events are still to
   come, and it keeps the day classes ended as its start. After its last date, a course that is
   *Finishing*, or that you keep as current, is called that and not *Ended*. Where no exam dates are

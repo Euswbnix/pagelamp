@@ -59,6 +59,7 @@
     "starts_long_before_activity": "Starts more than four weeks before anything was posted in the course.",
     "starts_before_session_window": "Starts well before this session begins.",
     "end_outside_session_window": "Ends far from the end of this session.",
+    "ends_soon_after_start": "It is less than four weeks after your first day of classes.",
     "starts_after_end": "Ends before it starts.",
     "conflicts_with_stronger_source": "Disagrees with a more reliable source."
   },
@@ -93,7 +94,9 @@
     "fromSource": "From {{source}}",
     "setByYou": "Set by you",
     "startFromCalendar": "Start from the university's calendar",
-    "endSetByYou": "End set by you"
+    "endSetByYou": "End set by you",
+    "endFromSource": "End from {{source}}",
+    "endOfSession": "The end of the session's months. The real last day isn't known."
   },
   "status": {
     "title": "Course status",
@@ -170,7 +173,7 @@
     "breaksNote": "Reading weeks and exam dates can't be set here yet.",
     "start": "First day of classes",
     "end": "Last day of classes (optional)",
-    "endHint": "The three weeks after it count as the exam period, unless the university's calendar has the course go on in January.",
+    "endHint": "The three weeks after it count as the exam period, unless the course goes on after it.",
     "save": "Save dates",
     "clear": "Clear my dates",
     "saved": "Course dates saved",
@@ -266,7 +269,7 @@
     "week_from_second_half": "Counted from the week of {{monday}}, which is week {{from}} → week {{week}}",
     "week_from_module_unlock": "Module “{{title}}” unlocked {{date}} → week {{week}}",
     "week_from_recent_materials": "Materials of the last {{days}} days go up to week {{week}} (“{{title}}”, {{date}})",
-    "week_from_latest_material": "Nothing new in the last {{days}} days; the latest week-numbered material is for week {{week}} (“{{title}}”, {{date}})",
+    "week_from_latest_material": "No week-numbered material in the last {{days}} days; the latest is for week {{week}} (“{{title}}”, {{date}})",
     "signal_agrees": "Agrees with {{signal}} (week {{week}})",
     "signal_disagrees": "A weaker clue, {{signal}}, suggests week {{week}}; the stronger one gives week {{chosen_week}}",
     "modules_released_together": "{{count}} modules for weeks {{from_week}}–{{to_week}} unlocked together on {{date}} (the latest: “{{title}}”), so they don't show the week",

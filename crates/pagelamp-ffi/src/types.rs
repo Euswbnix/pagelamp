@@ -373,6 +373,7 @@ pub enum RejectReason {
     StartsLongBeforeActivity,
     StartsBeforeSessionWindow,
     EndOutsideSessionWindow,
+    EndsSoonAfterStart,
     StartsAfterEnd,
     ConflictsWithStrongerSource,
 }

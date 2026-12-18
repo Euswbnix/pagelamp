@@ -630,7 +630,11 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         .checks
         .observations
         .iter()
-        .map(|&(day, week)| Observation { day, week })
+        .map(|&(day, week)| Observation {
+            day,
+            week,
+            early: 0,
+        })
         .collect();
     if let Some((fit_monday, fit_weeks)) = input.checks.fit
         && fit_weeks >= MIN_FIT_WEEKS
