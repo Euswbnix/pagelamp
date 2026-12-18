@@ -1,0 +1,597 @@
+//! The download folder is open to the student: what they change, add or move there is theirs.
+//! A sync replaces only what PageLamp downloaded itself and nobody changed since, and it
+//! deletes nothing.
+
+use std::collections::BTreeMap;
+
+use pagelamp_core::source::{CancelFlag, SyncStage};
+
+use super::*;
+
+const V1: &str = "2026-09-20T10:00:00Z";
+const V2: &str = "2026-10-20T10:00:00Z";
+const V3: &str = "2026-11-20T10:00:00Z";
+
+/// A file as Canvas has it: id, name, change date, text.
+type Served<'a> = (u64, &'a str, &'a str, &'a str);
+
+/// Canvas as it is from now on: one course with this code, whose Files list is `files`.
+async fn serve_as(f: &Fixture, code: &str, files: &[Served<'_>]) {
+    f.canvas.reset().await;
+    f.storage.reset().await;
+    let listed = files
+        .iter()
+        .map(|(id, name, updated_at, _)| {
+            let mut file = f.file(*id, name, 20);
+            file["updated_at"] = json!(updated_at);
+            file
+        })
+        .collect();
+    let course = json!([{"id": 101, "name": "Intro to Demo Studies", "course_code": code}]);
+    f.get("/users/self", json!({"id": 1, "name": "Demo Student"}))
+        .await;
+    f.get("/courses", course).await;
+    f.get(
+        "/courses/101/tabs",
+        json!([{"id": "modules"}, {"id": "files"}]),
+    )
+    .await;
+    f.get("/courses/101/modules", json!([])).await;
+    f.get("/courses/101/files", Value::Array(listed)).await;
+    f.get("/courses/101/assignments", json!([])).await;
+    f.get("/announcements", json!([])).await;
+    f.get("/planner/items", json!([])).await;
+    for (id, _, _, text) in files {
+        Mock::given(method("GET"))
+            .and(path(format!("/files/{id}/download")))
+            .respond_with(ResponseTemplate::new(302).insert_header(
+                "Location",
+                format!("{}/blob/{id}", f.storage.uri()).as_str(),
+            ))
+            .mount(&f.canvas)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/blob/{id}")))
+            .respond_with(ResponseTemplate::new(200).set_body_string(*text))
+            .mount(&f.storage)
+            .await;
+    }
+}
+
+async fn serve(f: &Fixture, files: &[Served<'_>]) {
+    serve_as(f, "DEMO101", files).await;
+}
+
+/// The course's download folder.
+fn folder(f: &Fixture) -> PathBuf {
+    f.files.join("DEMO101-101")
+}
+
+/// The plain files in the course's download folder: name → text.
+fn on_disk(f: &Fixture) -> BTreeMap<String, String> {
+    in_folder(&folder(f))
+}
+
+fn in_folder(folder: &Path) -> BTreeMap<String, String> {
+    std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.file_type().unwrap().is_file())
+        .map(|entry| {
+            (
+                entry.file_name().to_string_lossy().to_string(),
+                std::fs::read_to_string(entry.path()).unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn texts(files: &[(&str, &str)]) -> BTreeMap<String, String> {
+    files
+        .iter()
+        .map(|(name, text)| (name.to_string(), text.to_string()))
+        .collect()
+}
+
+/// The row of file `id` (a Canvas id).
+fn row(f: &Fixture, id: u64) -> Material {
+    let materials = f.store().list_materials(&course101(f)).unwrap();
+    material(&materials, &format!("/file/{id}")).clone()
+}
+
+/// Every kind of full sync that downloads nothing: the student's, and the app's own.
+async fn plain_syncs(f: &Fixture) {
+    f.sync(&f.options(false)).await.unwrap();
+    let automatic = SyncOptions {
+        automatic: true,
+        ..f.options(false)
+    };
+    let api = f.api_for(true);
+    sync_with(&api, &f.db, &f.source, &automatic, &no_progress)
+        .await
+        .unwrap();
+}
+
+const SLIDES: Served<'_> = (501, "slides.txt", V1, "chlorophyll slides");
+const NOTES: Served<'_> = (502, "notes.txt", V1, "stomata notes");
+
+#[tokio::test]
+async fn a_sync_leaves_the_students_own_files_alone() {
+    let f = Fixture::new().await;
+    serve(&f, &[SLIDES, NOTES]).await;
+    f.sync(&f.options(true)).await.unwrap();
+    // Their own file, an annotated copy under another name, one that looks unfinished, and a
+    // folder of their own.
+    let own = [
+        ("my notes.txt", "exam tips"),
+        ("501-slides annotated.txt", "chlorophyll slides + my notes"),
+        ("draft.part", "my draft"),
+    ];
+    for (name, text) in own {
+        std::fs::write(folder(&f).join(name), text).unwrap();
+    }
+    let inside = folder(&f).join("essay/outline.txt");
+    std::fs::create_dir_all(inside.parent().unwrap()).unwrap();
+    std::fs::write(&inside, "my outline").unwrap();
+    let mut expected = texts(&own);
+    expected.extend(texts(&[
+        ("501-slides.txt", "chlorophyll slides"),
+        ("502-notes.txt", "stomata notes"),
+    ]));
+
+    plain_syncs(&f).await;
+    assert_eq!(on_disk(&f), expected);
+    f.sync(&f.options(true)).await.unwrap();
+    assert_eq!(on_disk(&f), expected);
+    assert_eq!(std::fs::read_to_string(&inside).unwrap(), "my outline");
+}
+
+#[tokio::test]
+async fn a_copy_stays_when_its_file_leaves_canvas_or_is_locked() {
+    let f = Fixture::new().await;
+    serve(&f, &[SLIDES, NOTES]).await;
+    f.sync(&f.options(true)).await.unwrap();
+    std::fs::write(folder(&f).join("501-slides.txt"), "slides + my notes").unwrap();
+    let expected = texts(&[
+        ("501-slides.txt", "slides + my notes"),
+        ("502-notes.txt", "stomata notes"),
+    ]);
+
+    // Replaced by an upload with another id; the other file is gone.
+    serve(&f, &[(601, "slides.txt", V2, "chlorophyll corrected")]).await;
+    plain_syncs(&f).await;
+    assert!(!has_material(&f, "/file/501") && !has_material(&f, "/file/502"));
+    assert_eq!(on_disk(&f), expected);
+
+    // The new one is downloaded beside them.
+    f.sync(&f.options(true)).await.unwrap();
+    let mut with_new = expected.clone();
+    with_new.extend(texts(&[("601-slides.txt", "chlorophyll corrected")]));
+    assert_eq!(on_disk(&f), with_new);
+
+    // An empty Files list is a complete one.
+    serve(&f, &[]).await;
+    plain_syncs(&f).await;
+    assert_eq!(on_disk(&f), with_new);
+
+    // Both are listed again, locked.
+    f.canvas.reset().await;
+    let locked = |id, name| {
+        let mut file = f.file(id, name, 20);
+        file["url"] = Value::Null;
+        file["locked_for_user"] = json!(true);
+        file
+    };
+    one_course(&f, json!([{"id": "modules"}, {"id": "files"}])).await;
+    f.get("/courses/101/modules", json!([])).await;
+    f.get(
+        "/courses/101/files",
+        json!([locked(501, "slides.txt"), locked(502, "notes.txt")]),
+    )
+    .await;
+    plain_syncs(&f).await;
+    f.sync(&f.options(true)).await.unwrap();
+    assert_eq!(on_disk(&f), with_new);
+}
+
+#[tokio::test]
+async fn a_list_that_was_not_read_completely_costs_no_file_either() {
+    let f = Fixture::new().await;
+    serve(&f, &[SLIDES]).await;
+    f.sync(&f.options(true)).await.unwrap();
+    std::fs::write(folder(&f).join("my notes.txt"), "exam tips").unwrap();
+    let before = on_disk(&f);
+    f.canvas.reset().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/courses/101/files"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&f.canvas)
+        .await;
+    one_course(&f, json!([{"id": "modules"}, {"id": "files"}])).await;
+    f.get("/courses/101/modules", json!([])).await;
+    plain_syncs(&f).await;
+    assert!(has_material(&f, "/file/501"));
+    assert_eq!(on_disk(&f), before);
+}
+
+#[tokio::test]
+async fn a_new_version_moves_a_changed_copy_aside() {
+    let f = Fixture::new().await;
+    serve(&f, &[SLIDES, NOTES]).await;
+    f.sync(&f.options(true)).await.unwrap();
+    let slides = folder(&f).join("501-slides.txt");
+    std::fs::write(&slides, "slides + handwritten").unwrap();
+
+    serve(
+        &f,
+        &[
+            (501, "slides.txt", V2, "chlorophyll revised"),
+            (502, "notes.txt", V2, "stomata revised"),
+        ],
+    )
+    .await;
+    let report = f.sync(&f.options(true)).await.unwrap();
+    // The unchanged copy is replaced; the changed one is kept beside the new version.
+    let mut expected = texts(&[
+        ("501-slides.txt", "chlorophyll revised"),
+        ("501-slides (my copy).txt", "slides + handwritten"),
+        ("502-notes.txt", "stomata revised"),
+    ]);
+    assert_eq!(on_disk(&f), expected);
+    let kept: Vec<&String> = report
+        .warnings
+        .iter()
+        .filter(|w| w.contains("501-slides (my copy).txt"))
+        .collect();
+    assert_eq!(kept.len(), 1, "{:?}", report.warnings);
+    assert!(!report.warnings.iter().any(|w| w.contains("502-")));
+    // It is the student's file now: not a material, not searched, never touched again.
+    assert!(f.store().search("handwritten", None, 5).unwrap().is_empty());
+    assert_eq!(f.store().search("revised", None, 5).unwrap().len(), 2);
+    assert_eq!(row(&f, 501).local_path.as_deref(), slides.to_str());
+    plain_syncs(&f).await;
+    assert_eq!(on_disk(&f), expected);
+
+    // Changed again before the next version: both stay.
+    std::fs::write(&slides, "revised + second thoughts").unwrap();
+    serve(&f, &[(501, "slides.txt", V3, "chlorophyll final"), NOTES]).await;
+    f.sync(&f.options(true)).await.unwrap();
+    expected.insert("501-slides.txt".into(), "chlorophyll final".into());
+    expected.insert(
+        "501-slides (my copy 2).txt".into(),
+        "revised + second thoughts".into(),
+    );
+    // (The notes' date went back: downloaded again, over a copy nobody changed.)
+    expected.insert("502-notes.txt".into(), "stomata notes".into());
+    assert_eq!(on_disk(&f), expected);
+}
+
+#[tokio::test]
+async fn a_new_date_without_new_content_leaves_a_changed_copy_where_it_is() {
+    let f = Fixture::new().await;
+    serve(&f, &[SLIDES]).await;
+    f.sync(&f.options(true)).await.unwrap();
+    std::fs::write(folder(&f).join("501-slides.txt"), "slides + handwritten").unwrap();
+    // Moved or re-dated in Canvas: the same bytes come down again.
+    serve(&f, &[(501, "slides.txt", V2, "chlorophyll slides")]).await;
+    let report = f.sync(&f.options(true)).await.unwrap();
+    assert_eq!(report.warnings, Vec::<String>::new());
+    assert_eq!(
+        on_disk(&f),
+        texts(&[("501-slides.txt", "slides + handwritten")])
+    );
+    assert_eq!(row(&f, 501).text_status, TextStatus::Ok);
+    // The new date is recorded: it isn't downloaded a third time.
+    let report = f.sync(&f.options(true)).await.unwrap();
+    assert_eq!(report.files_downloaded, 0);
+}
+
+#[tokio::test]
+async fn a_changed_copy_stays_under_its_name_when_canvas_renames_the_file() {
+    let f = Fixture::new().await;
+    serve(&f, &[SLIDES, NOTES]).await;
+    f.sync(&f.options(true)).await.unwrap();
+    std::fs::write(folder(&f).join("501-slides.txt"), "slides + handwritten").unwrap();
+    serve(
+        &f,
+        &[
+            (501, "Week 3.txt", V2, "chlorophyll revised"),
+            (502, "Week 4.txt", V2, "stomata revised"),
+        ],
+    )
+    .await;
+    let report = f.sync(&f.options(true)).await.unwrap();
+    // Without a Trash to move it to, the unchanged old copy stays too.
+    assert_eq!(
+        on_disk(&f),
+        texts(&[
+            ("501-slides.txt", "slides + handwritten"),
+            ("501-Week 3.txt", "chlorophyll revised"),
+            ("502-notes.txt", "stomata notes"),
+            ("502-Week 4.txt", "stomata revised"),
+        ])
+    );
+    assert!(row(&f, 501).local_path.unwrap().ends_with("501-Week 3.txt"));
+    let named = |name: &str| report.warnings.iter().filter(|w| w.contains(name)).count();
+    assert_eq!(named("501-slides.txt"), 1, "{:?}", report.warnings);
+    assert_eq!(named("502-"), 0, "{:?}", report.warnings);
+}
+
+/// A Trash that takes files, and what it took.
+fn trash() -> (crate::Trash, std::sync::Arc<Mutex<Vec<PathBuf>>>) {
+    let took = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let taken = std::sync::Arc::clone(&took);
+    let trash = crate::Trash::new(move |file| {
+        taken.lock().unwrap().push(file.to_path_buf());
+        std::fs::remove_file(file).map_err(|err| err.to_string())
+    });
+    (trash, took)
+}
+
+#[tokio::test]
+async fn names_are_compared_as_the_disk_does() {
+    let f = Fixture::new().await;
+    serve(&f, &[SLIDES, (502, "Résumé.txt", V1, "stomata notes")]).await;
+    f.sync(&f.options(true)).await.unwrap();
+    // The disk may spell an accented name its own way (decomposed).
+    std::fs::rename(
+        folder(&f).join("502-Résumé.txt"),
+        folder(&f).join("502-Re\u{301}sume\u{301}.txt"),
+    )
+    .unwrap();
+    let before = on_disk(&f);
+    // The course code changes its letter case: on many disks that is the same folder.
+    serve_as(
+        &f,
+        "Demo101",
+        &[SLIDES, (502, "Résumé.txt", V1, "stomata notes")],
+    )
+    .await;
+    plain_syncs(&f).await;
+    assert_eq!(on_disk(&f), before);
+    assert!(Path::new(&row(&f, 501).local_path.unwrap()).is_file());
+
+    // The file changes its letter case too, with a new version.
+    std::fs::write(folder(&f).join("501-slides.txt"), "slides + handwritten").unwrap();
+    serve(
+        &f,
+        &[
+            (501, "Slides.txt", V2, "chlorophyll revised"),
+            (502, "Résumé.txt", V1, "stomata notes"),
+        ],
+    )
+    .await;
+    f.sync(&f.options(true)).await.unwrap();
+    let copy = row(&f, 501).local_path.unwrap();
+    assert_eq!(
+        std::fs::read_to_string(copy).unwrap(),
+        "chlorophyll revised"
+    );
+    let now = on_disk(&f);
+    assert!(
+        now.values().any(|text| text == "slides + handwritten"),
+        "{now:?}"
+    );
+    assert!(now.values().any(|text| text == "stomata notes"), "{now:?}");
+
+    // With a Trash and nothing changed by the student: the old spelling may be the new file,
+    // which is never what goes there.
+    let (bin, _) = trash();
+    serve(&f, &[(501, "SLIDES.txt", V3, "chlorophyll final")]).await;
+    let options = SyncOptions {
+        trash: Some(bin),
+        ..f.options(true)
+    };
+    f.sync(&options).await.unwrap();
+    let copy = row(&f, 501).local_path.unwrap();
+    assert_eq!(std::fs::read_to_string(copy).unwrap(), "chlorophyll final");
+    let now = on_disk(&f);
+    assert!(
+        now.values().any(|text| text == "slides + handwritten"),
+        "{now:?}"
+    );
+}
+
+#[tokio::test]
+async fn files_an_older_or_new_database_does_not_know_stay() {
+    let f = Fixture::new().await;
+    serve(&f, &[SLIDES, NOTES]).await;
+    f.sync(&f.options(true)).await.unwrap();
+    std::fs::write(folder(&f).join("501-slides.txt"), "slides + handwritten").unwrap();
+    let before = on_disk(&f);
+    // The student went back to a backup, or started again: no row names these files.
+    f.store().remove_source(&f.source).unwrap();
+    f.store()
+        .upsert_source(&SourceRecord {
+            id: f.source.clone(),
+            kind: SourceKind::Canvas,
+            label: "Demo Canvas".into(),
+            config: json!({ "base_url": f.canvas.uri() }),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+    plain_syncs(&f).await;
+    assert_eq!(on_disk(&f), before);
+    // A download then meets a file it knows nothing about: it may be the student's.
+    f.sync(&f.options(true)).await.unwrap();
+    assert_eq!(
+        on_disk(&f),
+        texts(&[
+            ("501-slides.txt", "chlorophyll slides"),
+            ("501-slides (my copy).txt", "slides + handwritten"),
+            ("502-notes.txt", "stomata notes"),
+        ])
+    );
+}
+
+#[tokio::test]
+async fn files_stay_when_the_data_folder_moves() {
+    let mut f = Fixture::new().await;
+    serve(&f, &[SLIDES, NOTES]).await;
+    f.sync(&f.options(true)).await.unwrap();
+    std::fs::write(folder(&f).join("501-slides.txt"), "slides + handwritten").unwrap();
+    std::fs::write(folder(&f).join("my notes.txt"), "exam tips").unwrap();
+    let before = on_disk(&f);
+    let moved = f.files.with_file_name("moved");
+    std::fs::rename(&f.files, &moved).unwrap();
+    f.files = moved;
+    plain_syncs(&f).await;
+    assert_eq!(on_disk(&f), before);
+    f.sync(&f.options(true)).await.unwrap();
+    let now = on_disk(&f);
+    for text in before.values() {
+        assert!(now.values().any(|t| t == text), "{text} is gone: {now:?}");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_linked_course_folder_is_the_students() {
+    let f = Fixture::new().await;
+    serve(&f, &[SLIDES]).await;
+    let documents = f.files.with_file_name("documents");
+    std::fs::create_dir_all(&documents).unwrap();
+    std::fs::create_dir_all(&f.files).unwrap();
+    std::fs::write(documents.join("essay.txt"), "my essay").unwrap();
+    std::os::unix::fs::symlink(&documents, folder(&f)).unwrap();
+    f.sync(&f.options(true)).await.unwrap();
+    plain_syncs(&f).await;
+    assert_eq!(
+        in_folder(&documents),
+        texts(&[
+            ("501-slides.txt", "chlorophyll slides"),
+            ("essay.txt", "my essay"),
+        ])
+    );
+}
+
+#[tokio::test]
+async fn two_addresses_of_one_canvas_leave_each_others_files_alone() {
+    let f = Fixture::new().await;
+    serve(&f, &[SLIDES]).await;
+    f.sync(&f.options(true)).await.unwrap();
+    // The same course at another address, in the same database and the same folder.
+    let mut other = Fixture::new().await;
+    other.db = f.db.clone();
+    other.files = f.files.clone();
+    other
+        .store()
+        .upsert_source(&SourceRecord {
+            id: other.source.clone(),
+            kind: SourceKind::Canvas,
+            label: "Demo Canvas (other address)".into(),
+            config: json!({ "base_url": other.canvas.uri() }),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+    serve(&other, &[SLIDES]).await;
+    let before = on_disk(&f);
+    plain_syncs(&other).await;
+    assert_eq!(on_disk(&f), before);
+    assert!(Path::new(&row(&f, 501).local_path.unwrap()).is_file());
+
+    // Both downloaded it; the second then gets a version with another name. The old copy is
+    // still the first one's.
+    let (bin, took) = trash();
+    let options = SyncOptions {
+        trash: Some(bin),
+        ..other.options(true)
+    };
+    other.sync(&options).await.unwrap();
+    serve(&other, &[(501, "Week 3.txt", V2, "chlorophyll revised")]).await;
+    other.sync(&options).await.unwrap();
+    assert!(took.lock().unwrap().is_empty());
+    assert_eq!(
+        on_disk(&f),
+        texts(&[
+            ("501-slides.txt", "chlorophyll slides"),
+            ("501-Week 3.txt", "chlorophyll revised"),
+        ])
+    );
+}
+
+/// The student presses Stop (or quits) while the text of a new download is being read.
+#[tokio::test]
+async fn a_copy_whose_reading_was_stopped_is_still_a_copy() {
+    let f = Fixture::new().await;
+    serve(&f, &[SLIDES]).await;
+    let cancel = CancelFlag::new();
+    let mut options = f.options(true);
+    options.extractor = pagelamp_core::ingest::Extractor::default().cancellable(cancel.clone());
+    let stop = |progress| {
+        if let SyncProgress::Step { stage, .. } = progress
+            && stage == Some(SyncStage::DownloadingFiles)
+        {
+            cancel.cancel();
+        }
+    };
+    let err = sync_with(&f.api(), &f.db, &f.source, &options, &stop)
+        .await
+        .unwrap_err();
+    assert!(err.cancelled, "{err:?}");
+    let slides = folder(&f).join("501-slides.txt");
+    assert_eq!(row(&f, 501).text_status, TextStatus::Pending);
+    std::fs::write(&slides, "slides + handwritten").unwrap();
+    let before = on_disk(&f);
+
+    // The next sync keeps it, and reads it without downloading it again.
+    f.sync(&f.options(false)).await.unwrap();
+    assert_eq!(on_disk(&f), before);
+    let now = row(&f, 501);
+    assert_eq!(now.local_path.as_deref(), slides.to_str());
+    assert_eq!(now.text_status, TextStatus::Ok);
+    f.sync(&f.options(true)).await.unwrap();
+    assert_eq!(on_disk(&f), before);
+}
+
+#[tokio::test]
+async fn a_failed_download_changes_nothing() {
+    let f = Fixture::new().await;
+    serve(&f, &[SLIDES]).await;
+    f.sync(&f.options(true)).await.unwrap();
+    std::fs::write(folder(&f).join("501-slides.txt"), "slides + handwritten").unwrap();
+    let before = on_disk(&f);
+    let too_long = "x".repeat(2000); // more than `max_file_bytes`, though the list says 20
+    serve(&f, &[(501, "slides.txt", V2, &too_long)]).await;
+    let report = f.sync(&f.options(true)).await.unwrap();
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.contains("kept the earlier copy")),
+        "{:?}",
+        report.warnings
+    );
+    assert_eq!(on_disk(&f), before);
+}
+
+#[tokio::test]
+async fn only_pagelamps_own_unfinished_download_is_cleaned_up() {
+    let f = Fixture::new().await;
+    serve(&f, &[SLIDES]).await;
+    f.sync(&f.options(true)).await.unwrap();
+    // A killed sync left one; the others only look like it.
+    let partial = folder(&f).join(crate::copies::PARTIAL_NAME);
+    std::fs::write(&partial, "half a fi").unwrap();
+    std::fs::write(folder(&f).join("501-slides.txt.part"), "mine").unwrap();
+    std::fs::write(folder(&f).join("draft.part"), "mine too").unwrap();
+    plain_syncs(&f).await;
+    assert_eq!(
+        on_disk(&f),
+        texts(&[
+            ("501-slides.txt", "chlorophyll slides"),
+            ("501-slides.txt.part", "mine"),
+            ("draft.part", "mine too"),
+        ])
+    );
+    // And it is no obstacle to the next download.
+    std::fs::write(&partial, "half a fi").unwrap();
+    serve(&f, &[(501, "slides.txt", V2, "chlorophyll revised")]).await;
+    f.sync(&f.options(true)).await.unwrap();
+    assert_eq!(on_disk(&f)["501-slides.txt"], "chlorophyll revised");
+    assert!(!partial.exists());
+}

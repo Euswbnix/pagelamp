@@ -48,6 +48,7 @@
 //! assignments/quizzes due dates + planner items → `Event`s.
 
 mod api;
+mod copies;
 mod cover;
 mod endpoint;
 mod json;
@@ -60,6 +61,7 @@ mod transport;
 mod tests_sync;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use pagelamp_core::source::{ProgressFn, SourceError};
 
@@ -84,6 +86,29 @@ impl std::fmt::Debug for CanvasConfig {
     }
 }
 
+/// Moves one file to the system Trash, or says in a few words why it couldn't (the file then
+/// stays where it is). The app's own Trash, handed in: this crate has none.
+#[derive(Clone)]
+pub struct Trash(Arc<PutInTrash>);
+
+type PutInTrash = dyn Fn(&Path) -> Result<(), String> + Send + Sync;
+
+impl Trash {
+    pub fn new(put: impl Fn(&Path) -> Result<(), String> + Send + Sync + 'static) -> Trash {
+        Trash(Arc::new(put))
+    }
+
+    pub(crate) fn put(&self, file: &Path) -> Result<(), String> {
+        (self.0)(file)
+    }
+}
+
+impl std::fmt::Debug for Trash {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Trash")
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SyncOptions {
     /// Download files and index their text. When false (the default for Canvas — downloads
@@ -91,8 +116,12 @@ pub struct SyncOptions {
     pub download_files: bool,
     /// Skip files larger than this (bytes). Default 50 MB.
     pub max_file_bytes: u64,
-    /// Where downloaded files are cached (normally `paths::files_dir()`).
+    /// Where downloaded files are kept (normally `paths::files_dir()`). The student can open
+    /// it, so what a sync may do there is limited (`copies`): it deletes nothing.
     pub files_dir: PathBuf,
+    /// Where a copy goes that a newer version under another name replaced, if nobody changed
+    /// it since PageLamp downloaded it. Without a Trash it stays where it is.
+    pub trash: Option<Trash>,
     /// Only sync these course ids/codes (empty = all active courses).
     pub only_courses: Vec<String>,
     /// How downloaded files are read (`ingest::Extractor`; one per sync).
