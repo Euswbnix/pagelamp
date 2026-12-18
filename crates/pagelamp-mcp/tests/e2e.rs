@@ -687,6 +687,52 @@ async fn a_course_a_sync_closed_says_neither_who_nor_why() {
     client.cancel().await.unwrap();
 }
 
+/// The text of a file and whether the AI app may read it are from the same moment: what closes
+/// a course and stores new text in one transaction never gives that text out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_never_gives_out_text_stored_with_the_closing_of_its_course() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = fixture(temp.path());
+    let client = connect(db.clone()).await;
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let writer = std::thread::spawn({
+        let (db, done) = (db.clone(), done.clone());
+        move || {
+            let store = Store::open(&db).unwrap();
+            let write = |open: bool| {
+                let chunk = Chunk {
+                    material_id: mid("week3-slides"),
+                    ord: 0,
+                    locator: None,
+                    text: if open { "open text" } else { "closed text" }.into(),
+                };
+                store
+                    .in_transaction(|store| {
+                        store.set_course_ai_access(&cid("101"), open)?;
+                        store.replace_chunks(&mid("week3-slides"), &[chunk])
+                    })
+                    .unwrap();
+            };
+            write(true);
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                write(false);
+                write(true);
+            }
+        }
+    });
+    let mut read = 0;
+    for _ in 0..2000 {
+        let slides = json!({"material_id": mid("week3-slides")});
+        let answer = text_of(&call(&client, "read_material", slides).await);
+        assert!(!answer.contains("closed text"), "{answer}");
+        read += usize::from(answer.contains("open text"));
+    }
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    writer.join().unwrap();
+    assert!(read > 0);
+    client.cancel().await.unwrap();
+}
+
 // ----- prompts ----------------------------------------------------------------------------------
 
 #[tokio::test]
