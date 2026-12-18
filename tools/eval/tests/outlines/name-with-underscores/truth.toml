@@ -1,0 +1,18 @@
+about = "An ordinary outline in a file named with underscores"
+tags = ["prose", "file_name"]
+folder = "DEM217H7 Dust"
+expected = "proposal"
+
+not_stated = ["exam_period", "final_exam", "weeks"]
+known_limit = "PageLamp doesn't take the file for an outline: the underscores in its name join the word Syllabus to its neighbours"
+stated_term = { text = "Fall 2026", quote = "Syllabus, Fall 2026" }
+
+[[segment]]
+first_class = { date = "2026-09-08", quote = "First class: Tuesday, September 8, 2026" }
+last_class = { date = "2026-12-01", quote = "Last class: Tuesday, December 1, 2026" }
+
+[[break]]
+label = "Reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+quote = "October 26 to October 30, 2026"

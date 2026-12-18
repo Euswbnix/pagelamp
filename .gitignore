@@ -20,6 +20,9 @@ test-results/
 apps/desktop/src-tauri/target/
 apps/desktop/src-tauri/gen/schemas/
 
+# Results of the syllabus-reading evaluation
+/tools/eval/results/
+
 # OS / editors
 .DS_Store
 .idea/

@@ -1,0 +1,24 @@
+about = "A winter term: 2027 dates, a February reading week and a holiday in March"
+tags = ["prose", "winter", "holiday"]
+folder = "DEM226H7 Salt"
+expected = "proposal"
+
+not_stated = ["final_exam", "weeks"]
+stated_term = { text = "Winter 2027", quote = "Winter 2027. Mondays and Fridays" }
+exam_period = { start = "2027-04-13", end = "2027-04-29", quote = "The final exam period is April 13\nto April 29" }
+
+[[segment]]
+first_class = { date = "2027-01-11", quote = "Classes start on Monday, January 11" }
+last_class = { date = "2027-04-09", quote = "finish on Friday, April 9" }
+
+[[break]]
+label = "Reading week"
+start = "2027-02-15"
+end = "2027-02-19"
+quote = "Reading week is February 15 to\nFebruary 19"
+
+[[break]]
+label = "Good Friday"
+start = "2027-03-26"
+end = "2027-03-26"
+quote = "There is no class on Friday, March 26 (Good Friday)"
