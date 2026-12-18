@@ -57,7 +57,7 @@ function CandidateRow({ course, candidate }: { course: Course; candidate: Calend
   const id = useId();
   const status = candidate.left_out
     ? t(`sources.leftOut.${candidate.left_out}`)
-    : candidate.included
+    : candidate.included && candidate.reason !== "dated_parts"
       ? t("sources.included")
       : null;
   // Only a material with text can be read; the others wait for a download.

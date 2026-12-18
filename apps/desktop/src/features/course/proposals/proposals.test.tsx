@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PageLampApi } from "@/api/client";
 import { createMockApi } from "@/api/mock";
+import type { CalendarCandidate } from "@/api/types";
 import { brand } from "@/brand";
 import { DEMO310, openCourse } from "../testing";
 
@@ -218,6 +219,36 @@ describe("materials to read dates from", () => {
     expect(
       await within(list).findByText("Course information · Left out by you"),
     ).toBeInTheDocument();
+  });
+
+  it("says that AI gets only the dated parts of other materials, and lets them be left out", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
+    const real = api.courseCalendar.bind(api);
+    const lecture: CalendarCandidate = {
+      material_id: "lecture-1",
+      title: "Lecture 1",
+      kind: "file",
+      reason: "dated_parts",
+      included: true,
+      student_choice: null,
+      has_text: true,
+      downloadable: false,
+      left_out: null,
+      url: null,
+    };
+    api.courseCalendar = async (courseId) => {
+      const view = await real(courseId);
+      return { ...view, candidates: [...view.candidates, lecture] };
+    };
+    const setSources = vi.spyOn(api, "setCalendarSources").mockResolvedValue([]);
+    const { user } = await openCourse(UNLABELLED, { query: "tab=timeline", api });
+    const list = await screen.findByRole("list", { name: "Candidate materials" });
+    // Not "Read by the scan and the AI": the scan doesn't read it.
+    expect(within(list).getByText("AI gets only its passages with dates")).toBeInTheDocument();
+    const box = within(list).getByRole("checkbox", { name: "Lecture 1" });
+    expect(box).toBeChecked();
+    await user.click(box);
+    expect(setSources).toHaveBeenCalledWith(UNLABELLED, [], ["lecture-1"]);
   });
 
   it("says why AI can't read a No-AI course's syllabus", async () => {
