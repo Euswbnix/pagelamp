@@ -101,6 +101,9 @@ export function createProposalsMock(deps: {
   let nextId = 1;
   /** Generation and batch ids the student stopped (cancel_generation). */
   const cancelled = new Set<string>();
+  /** The readings running now, by generation id, and the batches. */
+  const running = new Set<string>();
+  const runningBatches = new Set<string>();
 
   function stateOf(courseId: string): CourseState {
     let state = states.get(courseId);
@@ -494,6 +497,7 @@ export function createProposalsMock(deps: {
     onEvent: (event: GenEvent) => void,
     batchId: string | null = null,
   ): Promise<CalendarProposal> {
+    running.add(generationId);
     try {
       const made = await readRun(courseId, generationId, overrideBudget, onEvent, batchId);
       onEvent({ type: "finished", ok: true });
@@ -501,6 +505,8 @@ export function createProposalsMock(deps: {
     } catch (error) {
       onEvent({ type: "finished", ok: false });
       throw error;
+    } finally {
+      running.delete(generationId);
     }
   }
 
@@ -600,30 +606,35 @@ export function createProposalsMock(deps: {
     onEvent: (event: CalendarBatchEvent) => void,
   ): Promise<CalendarRunOutcome[]> {
     const outcomes: CalendarRunOutcome[] = [];
-    for (const [index, courseId] of courseIds.entries()) {
-      if (cancelled.has(batchId)) break;
-      onEvent({ type: "course_started", course_id: courseId, index, total: courseIds.length });
-      let outcome: CalendarRunOutcome;
-      try {
-        const made = await readOne(
-          courseId,
-          `${batchId}/${courseId}`,
-          overrideBudget,
-          (event) => onEvent({ type: "gen", course_id: courseId, event }),
-          batchId,
-        );
-        outcome = { course_id: courseId, proposal_id: made.id, passing: made.passing };
-      } catch (error) {
-        const e = error instanceof ApiError ? error : null;
-        outcome = {
-          course_id: courseId,
-          passing: false,
-          blocked: e?.kind === "blocked" ? e.blocked : null,
-          error: e?.kind === "blocked" ? null : (e?.kind ?? "internal"),
-        };
+    runningBatches.add(batchId);
+    try {
+      for (const [index, courseId] of courseIds.entries()) {
+        if (cancelled.has(batchId)) break;
+        onEvent({ type: "course_started", course_id: courseId, index, total: courseIds.length });
+        let outcome: CalendarRunOutcome;
+        try {
+          const made = await readOne(
+            courseId,
+            `${batchId}/${courseId}`,
+            overrideBudget,
+            (event) => onEvent({ type: "gen", course_id: courseId, event }),
+            batchId,
+          );
+          outcome = { course_id: courseId, proposal_id: made.id, passing: made.passing };
+        } catch (error) {
+          const e = error instanceof ApiError ? error : null;
+          outcome = {
+            course_id: courseId,
+            passing: false,
+            blocked: e?.kind === "blocked" ? e.blocked : null,
+            error: e?.kind === "blocked" ? null : (e?.kind ?? "internal"),
+          };
+        }
+        outcomes.push(outcome);
+        onEvent({ type: "course_finished", outcome });
       }
-      outcomes.push(outcome);
-      onEvent({ type: "course_finished", outcome });
+    } finally {
+      runningBatches.delete(batchId);
     }
     return outcomes;
   }
@@ -668,10 +679,12 @@ export function createProposalsMock(deps: {
   }
 
   /**
-   * "Remove all AI data", as the facade does it (also when a key stays): the AI calendars not
-   * accepted go, and so do the reminders' claims. Returns how many proposals went.
+   * "Remove all AI data", as the facade does it (also when a key stays): the readings going on
+   * stop first (its cancel_all), then the AI calendars not accepted go, and so do the reminders'
+   * claims. Returns how many proposals went.
    */
   function forgetAi(): number {
+    for (const id of [...running, ...runningBatches]) cancelled.add(id);
     let removed = 0;
     for (const c of db.courses) {
       const state = stateOf(c.course.id);

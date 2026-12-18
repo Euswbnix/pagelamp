@@ -53,7 +53,9 @@ export function WeeklyNoteSettingsSection() {
  * The note's model, and what each Monday's note costs, or that it runs on this computer: where
  * the model runs, not the server's kind. A server here may run a model in the cloud (an Ollama
  * cloud model, any model of a custom server), so its models say so by their own facts, else by
- * the estimate's "free".
+ * the estimate's "free". A week with nothing to write about has no estimate: then only a server
+ * that never uses the cloud (LM Studio has no note about it) is known to run it here, and
+ * nothing is said of any other.
  */
 function CostLine() {
   const { t, i18n } = useTranslation("weeklyNote");
@@ -69,16 +71,19 @@ function CostLine() {
   if (!choice || !backend) return null;
   const names = { backend: backend.label, model: choice.model };
   const upper = estimate.data?.micro_usd_upper ?? null;
+  // A week with nothing to write about has no estimate: no amount, and no "no price" either.
+  const weekEmpty = estimate.data?.would_block === "nothing_to_write";
   if (local) {
     const listed = models.data?.find((m) => sameModel(m.id, choice.model));
-    const here = listed ? listed.on_device : upper === 0;
-    if (here) return t("settings.costLocal", names);
-    return listed || estimate.data ? t("settings.costCloudViaLocal", names) : null;
+    let here: boolean;
+    if (listed) here = listed.on_device;
+    else if (!backend.cloud_disclosure) here = true;
+    // The list may still say it: nothing for a moment, rather than the cloud and then not.
+    else if (models.isPending || weekEmpty || !estimate.data) return null;
+    else here = upper === 0;
+    return t(here ? "settings.costLocal" : "settings.costCloudViaLocal", names);
   }
-  // A week with nothing to write about has no estimate: no amount, and no "no price" either.
-  if (estimate.data?.would_block === "nothing_to_write") {
-    return t("settings.costWeekEmpty", names);
-  }
+  if (weekEmpty) return t("settings.costWeekEmpty", names);
   if (upper === null) {
     return estimate.data ? t("settings.costUnpriced", names) : null;
   }

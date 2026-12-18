@@ -114,16 +114,32 @@ private struct FailingNotes: ForwardingService {
     }
 }
 
+/// Whether a run came before.
+private actor Quiet {
+    private var ran = false
+    func again() -> Bool {
+        defer { ran = true }
+        return ran
+    }
+}
+
 /// The note's model doesn't answer: `error` before the run started (Ollama asked for its
 /// list), or once it started (`afterStart`).
 private struct SilentServer: ForwardingService {
     let base: any PageLampService
     let error: ModelErrorKind
     var afterStart = false
+    /// Set: the first run fails with `error`, later automatic ones end "not due".
+    var quietly: Quiet?
 
     func writeWeeklyNote(
         generationId: String, options: WeeklyNoteOptions, observer: any GenObserver
     ) async throws(PageLampFailure) -> WeeklyNote {
+        if let quietly, await quietly.again(), options.automatic {
+            // Long enough to be seen running.
+            try? await Task.sleep(for: .milliseconds(20))
+            throw PageLampFailure(kind: .invalid, message: "The weekly note isn't due to be prepared now.")
+        }
         if afterStart {
             observer.onEvent(event: .started(
                 generationId: generationId, backendLabel: "Ollama", model: "qwen3.5:9b", onDevice: true
@@ -131,6 +147,81 @@ private struct SilentServer: ForwardingService {
         }
         observer.onEvent(event: .finished(ok: false))
         throw PageLampFailure(kind: .model, message: "Ollama didn't answer.", modelError: error)
+    }
+}
+
+/// Holds the AI status while it's shut, and says when a read waits there.
+private actor StatusGate {
+    private var shut = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private(set) var reads = 0
+
+    func close() { shut = true }
+    func open() {
+        shut = false
+        waiting.forEach { $0.resume() }
+        waiting = []
+    }
+    func pass() async {
+        guard shut else { return }
+        reads += 1
+        await withCheckedContinuation { waiting.append($0) }
+    }
+}
+
+private struct HeldStatus: ForwardingService {
+    let base: any PageLampService
+    let gate: StatusGate
+
+    func aiStatus() async throws(PageLampFailure) -> AiStatus {
+        await gate.pass()
+        return try await base.aiStatus()
+    }
+}
+
+/// Settings ▸ AI without some answers: no model lists (the server here isn't running), and the
+/// note's server with (or without) a note about its cloud models.
+private struct NoModelLists: ForwardingService {
+    let base: any PageLampService
+    var cloudNote = true
+
+    func listModels(backend: BackendRef) async throws(PageLampFailure) -> [ModelInfo] {
+        throw PageLampFailure(kind: .model, message: "Not running.", modelError: .network)
+    }
+
+    func aiStatus() async throws(PageLampFailure) -> AiStatus {
+        let status = try await base.aiStatus()
+        return AiStatus(
+            backends: status.backends.map { $0.kind == .local ? withCloudNote($0) : $0 },
+            providers: status.providers, features: status.features, budget: status.budget,
+            chatgptPlanOffered: status.chatgptPlanOffered
+        )
+    }
+
+    private func withCloudNote(_ server: AiBackendStatus) -> AiBackendStatus {
+        AiBackendStatus(
+            backend: server.backend, label: server.label, kind: server.kind, state: server.state,
+            problems: server.problems, disclosure: server.disclosure,
+            disclosureAcknowledged: server.disclosureAcknowledged,
+            cloudDisclosure: cloudNote ? server.disclosure : nil,
+            cloudDisclosureAcknowledged: server.cloudDisclosureAcknowledged
+        )
+    }
+}
+
+/// Ollama lists its models with their default tag.
+private struct TaggedModels: ForwardingService {
+    let base: any PageLampService
+
+    func listModels(backend: BackendRef) async throws(PageLampFailure) -> [ModelInfo] {
+        try await base.listModels(backend: backend).map { model in
+            ModelInfo(
+                id: model.id + ":latest", label: model.label, onDevice: model.onDevice,
+                runsInCloud: model.runsInCloud, priceKnown: model.priceKnown,
+                contextWindow: model.contextWindow, reasoningAlwaysOn: model.reasoningAlwaysOn,
+                suggestedFor: model.suggestedFor
+            )
+        }
     }
 }
 
@@ -272,9 +363,54 @@ struct WeeklyNoteModelTests {
         await note.check()
         #expect(await eventually { note.automaticProblem != nil })
         let problem = try #require(note.automaticProblem)
-        #expect(note.silentServer == "Ollama")
+        // Known as the line shows, not a moment later.
+        #expect(note.automaticServer == "Ollama" && note.silentServer == nil)
         let words = NoteText(l10n: en, calendar: TestClock.calendar)
-        #expect(words.failure(problem, server: note.silentServer) == "Ollama on this computer didn't answer. Is it running?")
+        #expect(words.failure(problem, server: note.automaticServer) == "Ollama on this computer didn't answer. Is it running?")
+    }
+
+    @Test("an earlier Monday's line keeps its server's name when a later run ends quietly; a click clears both")
+    func silentServerStays() async throws {
+        let time = TestTime(monday())
+        let base = mock(.aiLocal, time: time)
+        _ = try await base.setPrepareWeeklyNoteOnMonday(on: true)
+        let reads = Reads()
+        let note = noteModel(CountingReads(base: SilentServer(base: base, error: .network, quietly: Quiet()), reads: reads), time: time)
+        await note.check()
+        #expect(await eventually { note.automaticProblem != nil && !note.run.isRunning })
+        #expect(note.automaticServer == "Ollama")
+        // Asked again and told it's due: the facade says "not due" (another app got there first).
+        await reads.force(true)
+        await note.check()
+        #expect(await eventually { note.run.isRunning })
+        #expect(await eventually { !note.run.isRunning })
+        #expect(note.automaticProblem?.modelError == .network && note.automaticServer == "Ollama")
+        await note.load()
+        await note.estimate.settle()
+        await note.write(uiLanguage: "en")
+        #expect(note.automaticProblem == nil && note.automaticServer == nil)
+    }
+
+    @Test("a failure shows only once the server it went to is known")
+    func failureWaitsForTheName() async throws {
+        let time = TestTime()
+        let gate = StatusGate()
+        let note = noteModel(HeldStatus(base: SilentServer(base: mock(.aiLocal, time: time), error: .network), gate: gate), time: time)
+        await note.load()
+        await note.estimate.settle()
+        await gate.close()
+        let run = Task { await note.write(uiLanguage: "en") }
+        #expect(await eventually { await gate.reads == 1 })
+        await settle()
+        // The model has failed; its server's name is still being read.
+        #expect(note.run.isRunning && note.silentServer == nil)
+        await gate.open()
+        await run.value
+        guard case .failed = note.run.phase else {
+            Issue.record("expected the run to fail")
+            return
+        }
+        #expect(note.silentServer == "Ollama")
     }
 
     @Test("the week's key: the same a minute later, new when a deadline comes within 7 days or the day changes")
@@ -814,5 +950,43 @@ struct WeeklyNoteSettingsTests {
         // An unpriced model still says so first.
         await empty.setModel(.weeklyNote, backend: .provider(providerId: "openai"), model: "gpt-6-preview-0929")
         #expect(empty.noteCost.flatMap(words.mondayCost) == "With OpenAI · gpt-6-preview-0929, counted toward your monthly budget (no price for this model).")
+    }
+
+    func cost(_ service: any PageLampService) async -> AiSettingsModel.NoteCost? {
+        let ai = AiSettingsModel(service: service, clock: { TestClock.now }, calendar: TestClock.calendar)
+        await ai.load()
+        #expect(ai.choice(for: .weeklyNote) != nil)
+        return ai.noteCost
+    }
+
+    @Test("without the model's facts: on this computer when the estimate is free here, in the cloud when it has no price")
+    func costWithoutFacts() async throws {
+        let base = mock(.aiLocal, time: TestTime())
+        let here = try #require(await cost(NoModelLists(base: base)))
+        #expect(here.onDevice && !here.throughLocal)
+        try await base.setFeatureModel(
+            feature: .weeklyNote,
+            choice: ModelChoice(backend: .provider(providerId: "ollama"), model: "gpt-oss:120b-cloud", effort: .lowest)
+        )
+        let cloud = try #require(await cost(NoModelLists(base: base)))
+        #expect(!cloud.onDevice && cloud.throughLocal)
+        // Listed as "name:latest": the same model, by its facts.
+        #expect(await cost(TaggedModels(base: base))?.throughLocal == true)
+    }
+
+    @Test("without facts or an estimate (an empty week): only a server that never uses the cloud is said to run it here")
+    func costInAnEmptyWeek() async throws {
+        let base = mock(.empty, time: TestTime())
+        let added = try await base.addModelProvider(preset: "ollama", baseUrl: nil, apiKey: nil)
+        try await base.setFeatureModel(
+            feature: .weeklyNote,
+            choice: ModelChoice(backend: .provider(providerId: added.providerId), model: "qwen3.5:9b", effort: .lowest)
+        )
+        #expect(try await base.estimateGeneration(request: .weeklyNote).wouldBlock == .nothingToWrite)
+        #expect(await cost(NoModelLists(base: base)) == nil)
+        #expect(await cost(NoModelLists(base: base, cloudNote: false))?.onDevice == true)
+        // Its list says it, under either name.
+        #expect(await cost(base)?.onDevice == true)
+        #expect(await cost(TaggedModels(base: base))?.onDevice == true)
     }
 }

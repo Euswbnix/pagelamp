@@ -152,6 +152,7 @@ public final class AppModel {
     public private(set) var service: any PageLampService {
         didSet {
             serviceGeneration += 1
+            sharingReminders = SharingReminders()
             weeklyNote?.replace(service: service)
         }
     }
@@ -159,8 +160,9 @@ public final class AppModel {
     /// screens holding their own model of the service rebuild on it.
     public private(set) var serviceGeneration = 0
     /// The question (b) reminders runs said, by course, until answered or dismissed (they outlast
-    /// the section whose run said them).
-    public let sharingReminders = SharingReminders()
+    /// the section whose run said them). One store per data source: a run of the one before
+    /// that ends late says it to its own, and never asks about this one's courses.
+    public private(set) var sharingReminders = SharingReminders()
 
     // MARK: Shell data (spec §2.8)
 

@@ -145,7 +145,7 @@ public final class AiSettingsModel {
     public struct NoteCost: Equatable, Sendable {
         public var backend: String
         public var model: String
-        /// On this computer, as the chosen model's facts say (else the backend's kind).
+        /// On this computer (`AiSettingsModel.noteOnDevice`).
         public var onDevice: Bool
         public var priceKnown: Bool
         public var upper: UInt64?
@@ -169,15 +169,26 @@ public final class AiSettingsModel {
         }
     }
 
-    /// Monday's note's model and cost; nil without a model for the note. On this computer by the
-    /// model's facts (a cloud model through Ollama isn't); without them, by the backend's kind, as
-    /// the Tauri app decides. The price from "≈ $x" for a note, else the model's facts.
+    /// Whether the note's model runs on this computer; nil when nothing says (no line then). A
+    /// server here may run a model in the cloud (an Ollama cloud model, any model of a custom
+    /// server), so the model's facts say it; without them, an estimate that is free here; without
+    /// one (a week with nothing to write about), only a server that never uses the cloud (LM
+    /// Studio has no note about it). The Tauri app's rule.
+    private func noteOnDevice(_ backend: AiBackendStatus) -> Bool? {
+        guard backend.kind == .local else { return false }
+        if let facts = chosenModel(for: .weeklyNote) { return facts.onDevice }
+        if let noteEstimate { return noteEstimate.microUsdUpper == 0 }
+        return backend.cloudDisclosure == nil ? true : nil
+    }
+
+    /// Monday's note's model and cost; nil without a model for the note, or when nothing says
+    /// where it runs (`noteOnDevice`). The price from "≈ $x" for a note, else the model's facts.
     public var noteCost: NoteCost? {
         guard let choice = choice(for: .weeklyNote), let backend = backend(key: AiCodes.key(choice.backend)) else {
             return nil
         }
+        guard let onDevice = noteOnDevice(backend) else { return nil }
         let facts = chosenModel(for: .weeklyNote)
-        let onDevice = facts?.onDevice ?? (backend.kind == .local)
         return NoteCost(
             backend: backend.label, model: choice.model, onDevice: onDevice,
             priceKnown: noteEstimate?.priceKnown ?? facts?.priceKnown ?? true, upper: noteEstimate?.microUsdUpper,
@@ -343,7 +354,13 @@ public final class AiSettingsModel {
     /// The chosen model's facts, when its backend's list has it.
     public func chosenModel(for feature: AiFeature) -> ModelInfo? {
         guard let choice = choice(for: feature) else { return nil }
-        return models[AiCodes.key(choice.backend)]?.first { $0.id == choice.model }
+        return models[AiCodes.key(choice.backend)]?.first { Self.sameModel($0.id, choice.model) }
+    }
+
+    /// Ollama's "name" and "name:latest" are one model (the facade's rule).
+    private static func sameModel(_ listed: String, _ chosen: String) -> Bool {
+        func base(_ id: String) -> Substring { id.hasSuffix(":latest") ? id.dropLast(7) : id[...] }
+        return base(listed) == base(chosen)
     }
 
     /// Chooses a model (keeping the effort), or none.
@@ -364,6 +381,8 @@ public final class AiSettingsModel {
         forgetTest(feature)
         do throws(PageLampFailure) {
             try await service.setFeatureModel(feature: feature, choice: choice)
+            // The estimate was the model's before: it says nothing about where this one runs.
+            if feature == .weeklyNote { noteEstimate = nil }
             await refreshStatus()
         } catch {
             modelChoiceFailures[feature] = error

@@ -695,6 +695,73 @@ describe("Settings → Weekly note", () => {
     );
   });
 
+  it("doesn't take a missing list for the cloud in a week with nothing to write about", async () => {
+    const choose = async (preset: string, model: string) => {
+      const api = mockApi({ scenario: "all-past" });
+      const added = await api.addModelProvider(preset, null, null);
+      await api.setFeatureModel("weekly_note", {
+        backend: { kind: "provider", provider_id: added.provider_id },
+        model,
+        effort: "lowest",
+      });
+      return api;
+    };
+    // LM Studio isn't open: it never runs a model anywhere else.
+    const studio = await choose("lm_studio", "qwen3.5-4b");
+    vi.spyOn(studio, "listModels").mockRejectedValue(new ApiError("model", "Not running."));
+    const first = renderRoute("/settings", { api: studio });
+    await waitFor(async () =>
+      expect(await prepareSwitch()).toHaveAccessibleDescription(
+        "With LM Studio · qwen3.5-4b, on this computer.",
+      ),
+    );
+    first.unmount();
+    // Ollama isn't running: nothing says where its model runs, so nothing is said.
+    const ollama = await choose("ollama", "qwen3.5:9b");
+    const list = vi
+      .spyOn(ollama, "listModels")
+      .mockRejectedValue(new ApiError("model", "Not running."));
+    const estimate = vi.spyOn(ollama, "estimateGeneration");
+    const second = renderRoute("/settings", { api: ollama });
+    const toggle = await prepareSwitch();
+    await waitFor(() => {
+      expect(list).toHaveBeenCalled();
+      expect(estimate).toHaveBeenCalledWith({ feature: "weekly_note" });
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(toggle).not.toHaveAccessibleDescription();
+    second.unmount();
+  });
+
+  it("waits for the model list before it says a model here may run in the cloud", async () => {
+    const api = mockApi({ scenario: "ai-local" });
+    // A model no list has vouched for has no price yet.
+    const real = api.estimateGeneration;
+    const estimate = vi.spyOn(api, "estimateGeneration").mockImplementation(async (request) => ({
+      ...(await real(request)),
+      micro_usd_upper: null,
+      price_known: false,
+    }));
+    const models = api.listModels;
+    let answer = () => {};
+    const asked = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    vi.spyOn(api, "listModels").mockImplementation(async (backend) => {
+      await asked;
+      return models(backend);
+    });
+    renderRoute("/settings", { api });
+    const toggle = await prepareSwitch();
+    await waitFor(() => expect(estimate).toHaveBeenCalledWith({ feature: "weekly_note" }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(toggle).not.toHaveAccessibleDescription();
+    act(answer);
+    await waitFor(() =>
+      expect(toggle).toHaveAccessibleDescription("With Ollama · qwen3.5:9b, on this computer."),
+    );
+  });
+
   it("never says a custom server here runs its model on this computer", async () => {
     const api = mockApi({ scenario: "ai-local" });
     const added = await api.addModelProvider("custom", "http://127.0.0.1:8080/v1", null);

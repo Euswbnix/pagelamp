@@ -234,21 +234,22 @@ public final class ExplainModel {
             line.overrideBudget = false
         }
         // The one-time question (b) reminder comes however the run ends (the facade claims it once
-        // the text went out, a failed or stopped run too): it goes to the app's reminders.
-        let reminders = self.reminders
+        // the text went out, a failed or stopped run too). It goes to the app's reminders once the
+        // run has ended, so the question shows once, with the explanation when there is one.
+        var remindedOf: String?
         await run.run({ service, id, observer async throws(PageLampFailure) in
             try await service.explainWeek(course: courseId, week: week, generationId: id, options: options, observer: observer)
         }, onNotice: { code, progress in
-            guard code == .materialSharingReminder else { return }
-            reminders.add(courseId, service: progress.backend ?? "")
+            if code == .materialSharingReminder { remindedOf = progress.backend ?? "" }
         })
         if case .finished(let fresh) = run.phase {
             sentIncludes[fresh.meta.generationId] = include
             if fresh.sharingReminder {
-                reminders.add(courseId, service: fresh.meta.backendLabel)
+                remindedOf = fresh.meta.backendLabel
                 remindedBy = fresh.meta.generationId
             }
         }
+        if let remindedOf { reminders.add(courseId, service: remindedOf) }
         // Usage, the budget and the saved list changed, whatever the end (a stopped run is billed).
         await refresh(week: week)
     }

@@ -52,7 +52,7 @@ struct WeeklyNoteSection: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let problem = note.automaticProblem, !note.run.isRunning {
-                    Text(l10n("weeklyNote.automaticProblem", ["reason": text.failure(problem, server: note.silentServer)]))
+                    Text(l10n("weeklyNote.automaticProblem", ["reason": text.failure(problem, server: note.automaticServer)]))
                         .font(PLType.callout.font)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

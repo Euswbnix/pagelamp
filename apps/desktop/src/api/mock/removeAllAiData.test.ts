@@ -4,6 +4,8 @@ import { createMockApi } from ".";
 
 const NOW = new Date(2026, 8, 29, 10, 0); // Tuesday 2026-09-29
 const COURSE = "canvas:canvas.demo.test/course/205"; // "proposals": week 4 has one material
+const FITTED = "canvas:canvas.demo.test/course/332";
+const UNLABELLED = "canvas:canvas.demo.test/course/240";
 
 const options = { latencyMs: 0, syncStepMs: 0, now: () => NOW, scenario: "proposals" as const };
 
@@ -52,5 +54,43 @@ describe("mock “Remove all AI data”, as the facade's store does it", () => {
     expect(await api.savedExplanations(COURSE, 4)).toEqual([]);
     expect(await api.weeklyNotes()).toEqual([]);
     await expect(api.acceptStudyPlan("plan-1")).rejects.toMatchObject({ kind: "not_found" });
+  });
+
+  it("stops the calendar readings going on, a batch's next courses too", async () => {
+    const proposals = async (api: ReturnType<typeof createMockApi>) =>
+      (await api.courseCalendar(UNLABELLED)).proposals.map((p) => p.origin);
+    const slow = { ...options, syncStepMs: 20 };
+
+    const one = createMockApi(slow);
+    let begun = () => {};
+    let started = new Promise<void>((resolve) => {
+      begun = resolve;
+    });
+    const reading = one.readCourseCalendar(UNLABELLED, "gen-1", { override_budget: false }, (e) => {
+      if (e.type === "started") begun();
+    });
+    await started;
+    await one.removeAllAiData();
+    await expect(reading).rejects.toMatchObject({ kind: "cancelled" });
+    expect(await proposals(one)).toEqual(["scan"]);
+
+    const all = createMockApi(slow);
+    started = new Promise<void>((resolve) => {
+      begun = resolve;
+    });
+    const batch = all.readCourseCalendars(
+      [UNLABELLED, FITTED],
+      "batch-1",
+      { override_budget: false },
+      (e) => {
+        if (e.type === "gen" && e.event.type === "started") begun();
+      },
+    );
+    await started;
+    await all.removeAllAiData();
+    expect(await batch).toEqual([
+      { course_id: UNLABELLED, passing: false, blocked: null, error: "cancelled" },
+    ]);
+    expect(await proposals(all)).toEqual(["scan"]);
   });
 });

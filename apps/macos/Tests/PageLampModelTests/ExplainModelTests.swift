@@ -55,6 +55,25 @@ private struct FailsAfterStart: ForwardingService {
     }
 }
 
+/// Says the question (b) reminder, then waits at the gate before the run goes on and ends.
+private struct HeldAfterReminder: ForwardingService {
+    let base: any PageLampService
+    let gate: SyncStepGate
+
+    func explainWeek(
+        course: String, week: UInt32?, generationId: String, options: ExplainOptions, observer: any GenObserver
+    ) async throws(PageLampFailure) -> WeeklyExplanation {
+        observer.onEvent(event: .started(
+            generationId: generationId, backendLabel: "Demo Cloud", model: "demo-model", onDevice: false
+        ))
+        observer.onEvent(event: .notice(code: .materialSharingReminder))
+        // The reminder has been read once this stage shows.
+        observer.onEvent(event: .stage(stage: .repairing))
+        // The mock's run waits at the gate.
+        return try await base.explainWeek(course: course, week: week, generationId: generationId, options: options, observer: observer)
+    }
+}
+
 /// ICU's narrow and no-break spaces ("10:05\u{202F}AM") as plain spaces.
 private func plain(_ value: String) -> String {
     value.replacingOccurrences(of: "\u{202F}", with: " ").replacingOccurrences(of: "\u{00A0}", with: " ")
@@ -316,6 +335,36 @@ struct ExplainModelTests {
         #expect(again.sharingQuestion == question)
         again.dismissSharingQuestion()
         #expect(explain.sharingQuestion == nil)
+    }
+
+    @Test("the question waits for the run's end, then shows with its explanation")
+    func sharingWaitsForTheEnd() async throws {
+        let gate = SyncStepGate()
+        let service = HeldAfterReminder(base: mock(.aiKey, gate: gate), gate: gate)
+        let summary = try await course(service, "DEMO101")
+        let (explain, week) = await model(service, summary)
+        let run = Task { await explain.generate(week: week, uiLanguage: "en") }
+        _ = await gate.held()
+        #expect(await eventually {
+            if case .running(let progress) = explain.run.phase { progress.stage == .repairing } else { false }
+        })
+        #expect(explain.sharingQuestion == nil)
+        await gate.open()
+        await run.value
+        let shown = try #require(explain.shown(week: week))
+        #expect(explain.sharingQuestion != nil && explain.asksWithResult(shown))
+    }
+
+    @Test("another data source starts with no questions, and a run of the one before can't add one")
+    func sharingPerDataSource() async throws {
+        let (model, _) = makeModel(scenario: .aiKey)
+        let before = model.sharingReminders
+        before.add("demo", service: "OpenAI")
+        await model.useMock(.aiLocal)
+        #expect(model.sharingReminders !== before && model.sharingReminders.pending.isEmpty)
+        // The old run's late notice goes to the old store.
+        before.add("late", service: "OpenAI")
+        #expect(model.sharingReminders.pending.isEmpty)
     }
 
     @Test("a run that fails after it started asks too, with the service it went to")

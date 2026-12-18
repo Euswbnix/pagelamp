@@ -56,9 +56,12 @@ public final class WeeklyNoteModel {
     public private(set) var automatic = false
     /// Why Monday's run didn't write a note (one line on the card), until a click or a note.
     public private(set) var automaticProblem: PageLampFailure?
-    /// The model server on this computer the last run went to (its name), when it didn't
+    /// The server `automaticProblem` names (see `silentServer`); it stays as long as that line.
+    public private(set) var automaticServer: String?
+    /// The model server on this computer the last click's run went to (its name), when it didn't
     /// answer: not reachable, or too slow to say where its model runs before the run started.
-    /// Read as the run starts (the note's model may change meanwhile); its failure names it.
+    /// Read as the run starts (the note's model may change meanwhile); its failure names it, and
+    /// shows only once the name is known.
     public private(set) var silentServer: String?
     /// The note picked in the history; nil = the run's new one, else the newest.
     public private(set) var shownId: String?
@@ -199,18 +202,21 @@ public final class WeeklyNoteModel {
         let options = WeeklyNoteOptions(uiLanguage: uiLanguage, overrideBudget: estimate.goesOverBudget, automatic: false)
         let generation = self.generation
         automatic = false
-        automaticProblem = nil
+        clearAutomaticProblem()
         deleteFailure = nil
         shownId = nil
         estimate.overrideBudget = false
         silentServer = nil
-        async let routed = Self.serverHere(service)
-        await run.run { service, id, observer async throws(PageLampFailure) in
-            try await service.writeWeeklyNote(generationId: id, options: options, observer: observer)
-        }
-        if case .failed(let failure) = run.phase {
-            nameSilentServer(failure, await routed, generation)
-        }
+        let routed = RoutedServer()
+        await run.run(
+            Self.call(options, routed),
+            onFailure: { [weak self] failure in
+                if let self, self.generation == generation {
+                    self.silentServer = self.unanswered(failure, routed)
+                }
+                return .failed(failure)
+            }
+        )
         await ended(generation)
     }
 
@@ -225,26 +231,46 @@ public final class WeeklyNoteModel {
         // A tick left from an earlier visit never rides on a later click.
         estimate.overrideBudget = false
         silentServer = nil
-        async let routed = Self.serverHere(service)
-        var problem: PageLampFailure?
+        let routed = RoutedServer()
         await run.run(
-            { service, id, observer async throws(PageLampFailure) in
-                try await service.writeWeeklyNote(generationId: id, options: options, observer: observer)
-            },
+            Self.call(options, routed),
             onFailure: { [weak self] failure in
-                // A run of the data source before says nothing about this one.
+                // A run of the data source before says nothing about this one. A quiet end leaves
+                // an earlier Monday's line as it was, its server's name too.
                 let quiet = failure.kind == .invalid || failure.blocked == .nothingToWrite
                 if let self, self.generation == generation, !quiet {
                     self.automaticProblem = failure
-                    problem = failure
+                    self.automaticServer = self.unanswered(failure, routed)
                 }
                 return .idle
             }
         )
-        if let problem {
-            nameSilentServer(problem, await routed, generation)
-        }
         await ended(generation)
+    }
+
+    /// The server a run went to, read while it runs.
+    @MainActor
+    private final class RoutedServer {
+        var name: String?
+    }
+
+    /// One run's call. Where a model failure ends it, `routed` is known first: the failure shows
+    /// (and is announced) once, with the server's name.
+    private nonisolated static func call(
+        _ options: WeeklyNoteOptions, _ routed: RoutedServer
+    ) -> GenerationRun<WeeklyNote>.Call {
+        { service, id, observer async throws(PageLampFailure) in
+            let server = Task { await serverHere(service) }
+            do throws(PageLampFailure) {
+                return try await service.writeWeeklyNote(generationId: id, options: options, observer: observer)
+            } catch {
+                if error.kind == .model {
+                    let name = await server.value
+                    await MainActor.run { routed.name = name }
+                }
+                throw error
+            }
+        }
     }
 
     /// The model server on this computer the weekly note goes to now (its name); nil for any
@@ -258,14 +284,17 @@ public final class WeeklyNoteModel {
         return backend.label
     }
 
-    /// After a failed run: the server here it went to, when that didn't answer (`silentServer`).
-    /// One that was slow once the run started is said as slow.
-    private func nameSilentServer(_ failure: PageLampFailure, _ server: String?, _ generation: Int) {
-        guard generation == self.generation, failure.kind == .model, let server else { return }
+    /// After a failed run: the server here it went to, when that didn't answer. One that was slow
+    /// once the run started is said as slow (nil).
+    private func unanswered(_ failure: PageLampFailure, _ routed: RoutedServer) -> String? {
+        guard failure.kind == .model else { return nil }
         let started = run.lastProgress?.backend != nil
-        if failure.modelError == .network || (failure.modelError == .timeout && !started) {
-            silentServer = server
-        }
+        return failure.modelError == .network || (failure.modelError == .timeout && !started) ? routed.name : nil
+    }
+
+    private func clearAutomaticProblem() {
+        automaticProblem = nil
+        automaticServer = nil
     }
 
     /// After any end: a note clears Monday's line; the list and "≈ $x" are read again (a stopped
@@ -273,7 +302,7 @@ public final class WeeklyNoteModel {
     private func ended(_ generation: Int) async {
         guard generation == self.generation else { return }
         if case .finished = run.phase {
-            automaticProblem = nil
+            clearAutomaticProblem()
             deleteFailure = nil
         }
         await loadNotes()
@@ -437,7 +466,8 @@ public final class WeeklyNoteModel {
         notes = []
         loaded = false
         automatic = false
-        automaticProblem = nil
+        clearAutomaticProblem()
+        silentServer = nil
         shownId = nil
         deleted = []
         deleteFailure = nil
