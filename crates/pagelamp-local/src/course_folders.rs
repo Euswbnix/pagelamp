@@ -9,13 +9,16 @@
 //!   (`same_course`): the course moves to the new name with everything the student set. Any
 //!   other combination is not guessed. (A name that only changes case or its Unicode form is no
 //!   rename at all: the course keeps its identity, see `CourseFolder::key`.)
-//! - Another course is gone: it is deleted only if the student set nothing for it. Otherwise
-//!   its row stays, marked as not found, without its modules and materials.
+//! - Another course is gone: it is deleted only if the student set nothing for it (and no
+//!   closed text would be forgotten with it). Otherwise its row stays, marked as not found,
+//!   without its modules and materials.
 //!
 //! What the AI app may not read is known by its content (`ClosedCourse`), for the course in
 //! which the same files turn up. What those files are is remembered (`REMEMBERED_FILES_KEY`)
 //! before any course is read: reading one replaces what the database knows of it, and the sync
-//! can stop before it comes to the folder the files are in now.
+//! can stop before it comes to the folder the files are in now. In a course that only a sync
+//! closed (`ClosedText`) the rest of the text is not closed: it closes nothing elsewhere, and is
+//! no reason to keep the course when its folder is gone.
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,7 +31,7 @@ use pagelamp_core::ingest::{self, Extractor};
 use pagelamp_core::model::{Course, TextStatus};
 use pagelamp_core::removal::TombstoneState;
 use pagelamp_core::source::SourceError;
-use pagelamp_core::store::{COPIED_FILES_KEY, REMEMBERED_FILES_KEY};
+use pagelamp_core::store::{ClosedText, ClosedTextRecord, REMEMBERED_FILES_KEY};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::folder::{CourseDir, course_code, is_hidden, read_course_meta};
@@ -138,12 +141,16 @@ pub(crate) struct CourseFolder {
     /// just got the name: what else is in its folder is as unknown as in any new one.)
     pub is_new: bool,
     /// What the course's files contained before this sync (SHA-256), so that a file it always
-    /// had never counts as another course's. Without the copies of closed text it got
-    /// (`COPIED_FILES_KEY`): those count once the closed course doesn't have them any more.
+    /// had never counts as another course's. Without `known_copies`.
     pub known_files: BTreeSet<String>,
+    /// The copies of closed text it had before this sync (`ClosedText::copies`): those count once
+    /// the closed course doesn't have them any more.
+    pub known_copies: BTreeSet<String>,
 }
 
-/// A course whose text the AI app may not read (`is_closed`), by the content of its files.
+/// A course that holds text the AI app may not read, known by the content of its files: all of
+/// them if the student closed it (`Before::is_closed`), else those of a closed course that is
+/// gone (`ClosedText::files`).
 #[derive(Debug)]
 pub(crate) struct ClosedCourse {
     pub course_id: String,
@@ -217,14 +224,65 @@ fn is_file(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|entry| entry.is_file())
 }
 
-/// Policy "prohibited", AI access off, hidden, or removed (which hides it).
-pub(crate) fn is_closed(course: &Course) -> bool {
-    course.hidden || !course.ai_materials().is_readable()
+/// The source's courses as the database knows them before this sync.
+struct Before {
+    rows: Vec<Course>,
+    /// What each course's files contained (by id), also of those gone by now.
+    contents: BTreeMap<String, BTreeSet<String>>,
+    closed_text: ClosedTextRecord,
+    /// For the courses `closed_text` says nothing about.
+    no_closed_text: ClosedText,
+}
+
+impl Before {
+    fn contents(&self, course: &Course) -> &BTreeSet<String> {
+        &self.contents[&course.id]
+    }
+
+    fn closed_text(&self, course: &Course) -> &ClosedText {
+        let recorded = self.closed_text.get(&course.id);
+        recorded.unwrap_or(&self.no_closed_text)
+    }
+
+    /// Whether the AI app may not read the course because the student said so: policy "No AI",
+    /// AI access off, hidden, or removed (which hides it).
+    fn is_closed(&self, course: &Course) -> bool {
+        course.hidden || !self.closed_text(course).student_shares(course)
+    }
+
+    /// The closed text in it.
+    fn closed_files(&self, course: &Course) -> &BTreeSet<String> {
+        if self.is_closed(course) {
+            self.contents(course)
+        } else {
+            &self.closed_text(course).files
+        }
+    }
+
+    /// Whether some closed text in `course`, which is gone, isn't known by any of the courses
+    /// that stay: there it is closed text of their own, or a sync closed them for this one.
+    fn alone_knows_closed_text<'a>(
+        &self,
+        course: &Course,
+        staying: impl Iterator<Item = &'a Course>,
+    ) -> bool {
+        let mut files: BTreeSet<&String> = self.closed_files(course).iter().collect();
+        for other in staying {
+            let for_this_one = self.closed_text(other).closed_for.contains_key(&course.id);
+            files.retain(|hash| {
+                !self.closed_files(other).contains(*hash)
+                    && !(for_this_one && self.contents(other).contains(*hash))
+            });
+        }
+        !files.is_empty()
+    }
 }
 
 /// The courses of the source as this sync finds them.
 #[derive(Debug, Default)]
 pub(crate) struct Settled {
+    /// In the order to read them: closed courses first, so that a copy of a file they only just
+    /// got is known when the folder it is in is read.
     pub folders: Vec<CourseFolder>,
     pub closed: Vec<ClosedCourse>,
     /// For the sync's report.
@@ -282,24 +340,27 @@ pub(crate) fn settle(
         .collect();
     let mut folders = identify(source_id, &listing.dirs, &known);
     let found: BTreeSet<String> = folders.iter().map(|f| f.course_id.clone()).collect();
-    // What every course's files contained before this sync, also of those gone by now.
     let recorded = store.file_record(REMEMBERED_FILES_KEY)?;
-    let copied = store.file_record(COPIED_FILES_KEY)?;
-    let mut contents: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    let mut contents = BTreeMap::new();
     for course in &rows {
         let mut files = store.course_file_hashes(&course.id)?;
         files.extend(recorded.get(&course.id).into_iter().flatten().cloned());
-        contents.insert(&course.id, files);
+        contents.insert(course.id.clone(), files);
     }
+    let before = Before {
+        rows,
+        contents,
+        closed_text: store.closed_text_record()?,
+        no_closed_text: ClosedText::default(),
+    };
+    let rows = &before.rows;
 
     let mut gone: Vec<&Course> = rows.iter().filter(|c| !found.contains(&c.id)).collect();
     let mut renamed: Option<Rename<'_>> = None;
     if listing.complete() {
         let missing: Vec<&Course> = gone.iter().copied().filter(|c| !removed(c)).collect();
         if let Some((course, folder)) = one_each(&missing, &folders)
-            && same_course(
-                store, source_id, course, folder, &contents, &rows, extractor,
-            )?
+            && same_course(store, source_id, course, folder, &before, extractor)?
         {
             messages.push(format!(
                 "The folder {:?} is now called {:?}: the course and your settings for it moved \
@@ -327,35 +388,53 @@ pub(crate) fn settle(
             .map_or(&course.id, |r| &r.course_id)
             .clone()
     };
-    for course in &rows {
+
+    let mut closed: Vec<ClosedCourse> = Vec::new();
+    for course in rows {
+        let files = before.closed_files(course);
+        if files.is_empty() && !before.is_closed(course) {
+            continue;
+        }
+        let course_id = id_now(course);
+        let folder = folders.iter().find(|folder| folder.course_id == course_id);
+        closed.push(ClosedCourse {
+            name: new_name(course)
+                .map_or(&course.external_id, |r| &r.key)
+                .clone(),
+            folder: folder.cloned(),
+            files: files.clone(),
+            places: OnceCell::new(),
+            course_id,
+        });
+    }
+    // A copy is one only as long as another course with it is closed, and what a course the AI
+    // app may not read holds is its own once the student opens it. A copy whose original was
+    // edited or replaced where it was is its own too: that one didn't move.
+    let mut copies: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for course in rows.iter().filter(|c| c.ai_materials().is_readable()) {
         let id = id_now(course);
-        if let Some(folder) = folders.iter_mut().find(|folder| folder.course_id == id) {
-            folder.known_files = contents[course.id.as_str()].clone();
-            for copy in copied.get(&course.id).into_iter().flatten() {
-                folder.known_files.remove(copy);
+        let others = || closed.iter().filter(|other| other.course_id != id);
+        for hash in &before.closed_text(course).copies {
+            if extractor.is_cancelled() {
+                return Err(SourceError::cancelled());
+            }
+            if others().any(|other| other.files.contains(hash))
+                && !changed_in_place(store, source_id, &before, &folders, &id_now, hash)?
+            {
+                copies.entry(id.clone()).or_default().insert(hash.clone());
             }
         }
     }
-    let closed: Vec<ClosedCourse> = rows
-        .iter()
-        .filter(|course| is_closed(course))
-        .map(|course| {
-            let id = id_now(course);
-            let folder = folders.iter().find(|folder| folder.course_id == id);
-            ClosedCourse {
-                name: new_name(course)
-                    .map_or(&course.external_id, |r| &r.key)
-                    .clone(),
-                folder: folder.map(|folder| CourseFolder {
-                    known_files: BTreeSet::new(),
-                    ..folder.clone()
-                }),
-                files: contents[course.id.as_str()].clone(),
-                places: OnceCell::new(),
-                course_id: id,
-            }
-        })
-        .collect();
+    for course in rows {
+        let id = id_now(course);
+        if let Some(folder) = folders.iter_mut().find(|folder| folder.course_id == id) {
+            folder.known_copies = copies.get(&id).cloned().unwrap_or_default();
+            let own = before.contents(course).difference(&folder.known_copies);
+            folder.known_files = own.cloned().collect();
+        }
+    }
+    let is_closed_now = |id: &str| closed.iter().any(|course| course.course_id == id);
+    folders.sort_by_key(|folder| !is_closed_now(&folder.course_id));
 
     let mut present: Vec<String> = found.into_iter().collect();
     let mut kept: Vec<&Course> = Vec::new();
@@ -366,17 +445,26 @@ pub(crate) fn settle(
                 rename.write(store, source_id)?;
             }
             store.mark_enrollment_active(source_id, &present)?;
+            let mut unset: Vec<&Course> = Vec::new();
             for course in &gone {
                 match tombstones.get(&course.external_id) {
-                    Some(TombstoneState::Pending) => {}
-                    None if store.has_student_settings(&course.id, today)? => {
-                        store.prune_materials(&course.id, &[])?;
-                        store.replace_modules(&course.id, &[])?;
-                        kept.push(course);
-                    }
-                    _ => continue,
+                    Some(TombstoneState::Pending) => present.push(course.id.clone()),
+                    Some(_) => {}
+                    None if store.has_student_settings(&course.id, today)? => kept.push(course),
+                    None => unset.push(course),
                 }
-                present.push(course.id.clone());
+            }
+            present.extend(kept.iter().map(|course| course.id.clone()));
+            for course in unset {
+                let staying = rows.iter().filter(|c| present.contains(&id_now(c)));
+                if before.alone_knows_closed_text(course, staying) {
+                    kept.push(course);
+                    present.push(course.id.clone());
+                }
+            }
+            for course in &kept {
+                store.prune_materials(&course.id, &[])?;
+                store.replace_modules(&course.id, &[])?;
             }
             store.prune_courses(source_id, &present)?;
         } else {
@@ -399,29 +487,24 @@ pub(crate) fn settle(
         remembered.retain(|id, _| !id.starts_with(&own));
         remembered.extend(
             left()
-                .filter(|c| is_closed(c) || is_gone(c) || !is_read(c))
-                .map(|course| (id_now(course), contents[course.id.as_str()].clone()))
+                .filter(|c| before.is_closed(c) || is_gone(c) || !is_read(c))
+                .map(|course| (id_now(course), before.contents(course).clone()))
                 .filter(|(_, files)| !files.is_empty()),
         );
         store.set_file_record(REMEMBERED_FILES_KEY, &remembered)?;
-        // A copy is one only as long as another course with it is closed. And what a course
-        // the AI app may not read holds is its own once the student opens it.
-        let mut copies = store.file_record(COPIED_FILES_KEY)?;
-        for course in left() {
-            let id = id_now(course);
-            if let Some(files) = copies.get_mut(&id) {
-                files.retain(|hash| {
-                    course.ai_materials().is_readable()
-                        && closed
-                            .iter()
-                            .any(|other| other.course_id != id && other.files.contains(hash))
-                });
+        for course in rows.iter().filter(|c| !present.contains(&id_now(c))) {
+            store.hand_over_closed_text(&course.id, before.closed_files(course))?;
+        }
+        let mut closed_text = store.closed_text_record()?;
+        closed_text.retain(|id, _| present.contains(id) || !id.starts_with(&own));
+        for (id, text) in &mut closed_text {
+            if id.starts_with(&own) {
+                let copies = copies.get(id);
+                text.copies
+                    .retain(|hash| copies.is_some_and(|copies| copies.contains(hash)));
             }
         }
-        copies.retain(|id, files| {
-            !files.is_empty() && (present.contains(id) || !id.starts_with(&own))
-        });
-        store.set_file_record(COPIED_FILES_KEY, &copies)
+        store.set_closed_text_record(&closed_text)
     })?;
 
     // Said once, when a course goes missing; from then on the course lists show it.
@@ -445,6 +528,34 @@ pub(crate) fn settle(
         closed,
         messages,
     })
+}
+
+/// Whether a closed course has another file now where it had one with this content.
+fn changed_in_place(
+    store: &Store,
+    source_id: &str,
+    before: &Before,
+    folders: &[CourseFolder],
+    id_now: &impl Fn(&Course) -> String,
+    hash: &str,
+) -> pagelamp_core::Result<bool> {
+    for course in before.rows.iter().filter(|c| before.is_closed(c)) {
+        let id = id_now(course);
+        let Some(folder) = folders.iter().find(|folder| folder.course_id == id) else {
+            continue;
+        };
+        let start = file_prefix(source_id, &course.external_id);
+        for file in store.course_files_with(&course.id, hash)? {
+            let Some(place) = file.strip_prefix(&start) else {
+                continue;
+            };
+            let path = folder.path.join(place);
+            if is_file(&path) && ingest::sha256_file(&path).is_ok_and(|now| now != hash) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// A course whose folder has a new name.
@@ -498,6 +609,7 @@ fn identify(
                 course_id: course_id(source_id, key),
                 is_new: !known.contains(key),
                 known_files: BTreeSet::new(),
+                known_copies: BTreeSet::new(),
             }
         })
         .collect()
@@ -521,14 +633,13 @@ fn one_each<'a, 'b>(
 /// other course of the source has (missing, removed or there: folders can trade names), or most
 /// of their files are the same, each in the same place. Not when the course's folder is inside
 /// the new one: that is a move, and it may move back. And never when the folder holds more of
-/// another course's files (`contents`, by course id) than of this one's.
+/// another course's files than of this one's.
 fn same_course(
     store: &Store,
     source_id: &str,
     course: &Course,
     folder: &CourseFolder,
-    contents: &BTreeMap<&str, BTreeSet<String>>,
-    rows: &[Course],
+    known: &Before,
     extractor: &Extractor,
 ) -> Result<bool, SourceError> {
     if folder.path.join(&course.external_id).is_dir() {
@@ -548,7 +659,7 @@ fn same_course(
         .filter_map(|file| {
             let place = file.id.strip_prefix(&start)?.to_string();
             let before = match file.content_hash {
-                Some(hash) if contents[course.id.as_str()].contains(&hash) => Place::Read(hash),
+                Some(hash) if known.contents(course).contains(&hash) => Place::Read(hash),
                 Some(_) => return None,
                 None => Place::Unread(file.published_at?),
             };
@@ -572,9 +683,9 @@ fn same_course(
             _ => false,
         })
         .count();
-    let others = || rows.iter().filter(|other| other.id != course.id);
+    let others = || known.rows.iter().filter(|other| other.id != course.id);
     let files_of = |course: &Course| {
-        let has = |(_, hash): &&(&str, String)| contents[course.id.as_str()].contains(hash);
+        let has = |(_, hash): &&(&str, String)| known.contents(course).contains(hash);
         now.iter().filter(has).count()
     };
     let own = files_of(course) + unread;

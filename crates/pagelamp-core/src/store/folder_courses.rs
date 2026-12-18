@@ -22,10 +22,6 @@ use crate::Result;
 /// somewhere else for a while makes it forget them.
 pub const REMEMBERED_FILES_KEY: &str = "folder.remembered_files";
 
-/// Settings key (`FileRecord`): files a folder course got that a course the AI app may not read
-/// has too. They close nothing while that course has them: a handout can belong to both.
-pub const COPIED_FILES_KEY: &str = "folder.copied_files";
-
 /// By course id, the SHA-256 of files (never of an empty file, which says nothing). An entry
 /// goes with its course.
 pub type FileRecord = BTreeMap<String, BTreeSet<String>>;
@@ -37,14 +33,16 @@ const LEGACY_FINGERPRINT: &str = "legacy";
 const EMPTY_FILE: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 /// The tables whose `course_id` follows a course to its new id. (Modules and materials are read
-/// again under their new ids; a removed course is never renamed, so tombstones aren't here.)
+/// again under their new ids; a removed course is never renamed, so tombstones aren't here: only
+/// their settings can name another course.)
 const FOLLOWING_TABLES: [&str; 3] = ["events", "generations", "course_calendars"];
 
 /// The JSON columns that name courses, modules or materials by id.
-const JSON_WITH_IDS: [(&str, &str); 7] = [
+const JSON_WITH_IDS: [(&str, &str); 8] = [
     ("courses", "calendar_sources"),
     ("course_calendars", "evidence_json"),
     ("course_calendars", "manifest_json"),
+    ("course_tombstones", "settings_json"),
     ("generations", "output_json"),
     ("generations", "summary_json"),
     ("study_plans", "plan_json"),
@@ -53,11 +51,12 @@ const JSON_WITH_IDS: [(&str, &str); 7] = [
 
 impl Store {
     /// Whether the student set anything for the course that isn't its default: what a removal
-    /// remembers (`CourseSettings::customised`), hidden, the answer to a removal suggestion, a
-    /// calendar accepted or turned down, the files chosen for the calendar. What has no effect
-    /// any more doesn't count: "I'm still taking this" and "not now" until a day before `today`,
-    /// and the calendar the upgrade made of dates from 0.1 (the dates count themselves, and
-    /// clearing them leaves that calendar behind). `NotFound` for an unknown course.
+    /// remembers (`CourseSettings::customised`, so not that a sync turned AI access off), hidden,
+    /// the answer to a removal suggestion, a calendar accepted or turned down, the files chosen
+    /// for the calendar. What has no effect any more doesn't count: "I'm still taking this" and
+    /// "not now" until a day before `today`, and the calendar the upgrade made of dates from 0.1
+    /// (the dates count themselves, and clearing them leaves that calendar behind). `NotFound`
+    /// for an unknown course.
     pub fn has_student_settings(&self, course_id: &str, today: NaiveDate) -> Result<bool> {
         let mut settings = self.course_settings(course_id)?;
         settings.keep_current_until = settings.keep_current_until.filter(|until| *until >= today);
@@ -105,7 +104,7 @@ impl Store {
         )
     }
 
-    /// `REMEMBERED_FILES_KEY` or `COPIED_FILES_KEY`, of every folder source.
+    /// `REMEMBERED_FILES_KEY`, of every folder source.
     pub fn file_record(&self, key: &str) -> Result<FileRecord> {
         Ok(self.setting_or_absent(key)?.unwrap_or_default())
     }
@@ -128,10 +127,13 @@ impl Store {
         self.set_file_record(key, &record)
     }
 
-    /// Drop the courses `gone` picks from both file records (purged, or their source removed).
+    /// Drop the courses `gone` picks from what folder syncs recorded (purged, or their source
+    /// removed).
     pub fn forget_file_records(&self, gone: impl Fn(&str) -> bool) -> Result<()> {
         self.forget_files(REMEMBERED_FILES_KEY, &gone)?;
-        self.forget_files(COPIED_FILES_KEY, &gone)
+        let mut closed_text = self.closed_text_record()?;
+        closed_text.retain(|course_id, _| !gone(course_id));
+        self.set_closed_text_record(&closed_text)
     }
 
     /// Give a course a new id, for a folder with a new name: everything the student set stays
@@ -276,12 +278,10 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .unwrap();
-        // These hold no ids: dates and labels, counts, a source's config, a probe, AI labels,
-        // the settings of a removed course.
+        // These hold no ids: dates and labels, counts, a source's config, a probe, AI labels.
         let without_ids = [
             ("course_calendars", "calendar_json"),
             ("course_calendars", "checks_json"),
-            ("course_tombstones", "settings_json"),
             ("model_providers", "last_probe_json"),
             ("sources", "config_json"),
             ("study_plans", "ai_label_json"),

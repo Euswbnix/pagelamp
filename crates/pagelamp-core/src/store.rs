@@ -43,12 +43,14 @@ use crate::model::*;
 use crate::{Error, Result};
 
 mod ai;
+mod closed_text;
 mod folder_courses;
 mod migrate_v4;
 mod tombstones;
 
 pub use ai::USAGE_KEEP_DAYS;
-pub use folder_courses::{COPIED_FILES_KEY, FileRecord, REMEMBERED_FILES_KEY};
+pub use closed_text::{CLOSED_TEXT_KEY, ClosedText, ClosedTextRecord};
+pub use folder_courses::{FileRecord, REMEMBERED_FILES_KEY};
 pub use migrate_v4::COURSE_DATES_CONFIRMED;
 
 pub const SCHEMA_VERSION: i64 = 4;
@@ -1081,16 +1083,27 @@ impl Store {
         expect_changed(changed, "course", course_id)
     }
 
-    /// Errors: `NotFound` if there is no such course.
     /// The student's per-course "AI may read this course's materials" switch. Keeps its value
-    /// while a `prohibited` policy withholds the text (see `Course::ai_materials`).
+    /// while a `prohibited` policy withholds the text (see `Course::ai_materials`). If a folder
+    /// sync had turned it off (`ClosedText::closed_for`), it is the student's again. Turned on,
+    /// the course is open with everything in it, and the courses it had been turned off for don't
+    /// close it again.
+    /// Errors: `NotFound` if there is no such course.
     pub fn set_course_ai_access(&self, course_id: &str, allowed: bool) -> Result<()> {
-        let changed = self.conn.execute(
-            "UPDATE courses SET ai_access = ?2 WHERE id = ?1",
-            params![course_id, allowed],
-        )?;
-        expect_changed(changed, "course", course_id)
+        self.atomic(|| {
+            self.write_ai_access(course_id, allowed)?;
+            self.change_closed_text(course_id, |text| {
+                text.files.clear();
+                let closers = std::mem::take(&mut text.closed_for);
+                if allowed {
+                    text.allowed.extend(closers.into_keys());
+                    text.copies.clear();
+                }
+            })
+        })
     }
+
+    /// Errors: `NotFound` if there is no such course.
     pub fn set_course_hidden(&self, course_id: &str, hidden: bool) -> Result<()> {
         let changed = self.conn.execute(
             "UPDATE courses SET hidden = ?2 WHERE id = ?1",

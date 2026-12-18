@@ -134,10 +134,13 @@ impl Store {
             .ok_or_else(|| crate::Error::NotFound(format!("course '{course_id}'")))?;
         let data = self.course_term_data(course_id)?.unwrap_or_default();
         let accepted = self.accepted_calendar_snapshot(course_id)?;
+        let closed_text = self.closed_text(course_id)?;
         Ok(CourseSettings {
             ai_policy: Some(course.ai_policy),
             ai_policy_note: course.ai_policy_note,
             ai_access: Some(course.ai_access),
+            ai_access_off_for: closed_text.closed_for,
+            ai_access_allowed_for: closed_text.allowed,
             material_sharing: Some(course.material_sharing),
             hidden: course.hidden,
             user_term_start: data.user_term_start,
@@ -247,13 +250,20 @@ impl Store {
     /// materials, chunks and their index entries, calendars, generations), the course's
     /// coverage record and the record of its downloads (settings, so nothing cascades to
     /// them), compact the full-text index, and mark the tombstone `purged`, with
-    /// `files_pending` (downloaded files are left to move) in the same transaction.
-    /// `NotFound` without a tombstone.
+    /// `files_pending` (downloaded files are left to move) in the same transaction. Courses that
+    /// a sync closed for its files keep in mind which those are. `NotFound` without a tombstone.
     pub fn purge_course(&self, course_id: &str, now: Timestamp, files_pending: bool) -> Result<()> {
         // For this connection: pages the deletes free are overwritten with zeros.
         self.conn.execute_batch("PRAGMA secure_delete = ON;")?;
         self.atomic(|| {
             let tombstone = self.require_tombstone(course_id)?;
+            // (One the AI app could read until it was removed has no closed text to hand over.)
+            let closed = if tombstone.settings.closed_by_student() {
+                self.course_contents(course_id)?
+            } else {
+                self.closed_text(course_id)?.files
+            };
+            self.hand_over_closed_text(course_id, &closed)?;
             self.conn.execute(
                 "DELETE FROM events WHERE course_id = ?1 AND source_id = ?2",
                 params![course_id, tombstone.source_id],
@@ -323,6 +333,8 @@ impl Store {
     /// While a purged course is synced back (`restoring`), what kept its text from an AI app
     /// (policy, AI access off, hidden) holds from the moment its row is there. The rest follows
     /// when the sync is done (`apply_restored_settings`); until then the row has the defaults.
+    /// For whose files a sync had closed it, and whose the student allowed in it, is known again
+    /// before this sync looks at its files.
     pub(super) fn close_restoring_course(&self, course_id: &str) -> Result<()> {
         let Some(tombstone) = self
             .tombstone(course_id)?
@@ -335,12 +347,15 @@ impl Store {
             self.set_course_policy(course_id, policy, s.ai_policy_note.as_deref())?;
         }
         if s.ai_access == Some(false) {
-            self.set_course_ai_access(course_id, false)?;
+            self.write_ai_access(course_id, false)?;
         }
         if s.hidden {
             self.set_course_hidden(course_id, true)?;
         }
-        Ok(())
+        self.change_closed_text(course_id, |text| {
+            text.closed_for.extend(s.ai_access_off_for.clone());
+            text.allowed.extend(s.ai_access_allowed_for.iter().cloned());
+        })
     }
 
     /// A restored course gets the student's settings back: AI policy and note, access, the
@@ -354,9 +369,9 @@ impl Store {
             if let Some(policy) = s.ai_policy {
                 self.set_course_policy(course_id, policy, s.ai_policy_note.as_deref())?;
             }
-            // (Off stays off: the sync that brought the course back may have switched it off,
-            // for text of another course the AI app may not read.)
-            if s.ai_access == Some(false) {
+            // (Off stays off: the sync that brought the course back may have turned it off, for
+            // text of another course the AI app may not read.)
+            if s.student_turned_ai_off() {
                 self.set_course_ai_access(course_id, false)?;
             }
             if let Some(sharing) = s.material_sharing {

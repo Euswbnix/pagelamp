@@ -1311,13 +1311,21 @@ async fn a_removal_of_a_missing_course_that_is_undone_loses_nothing() {
 async fn removing_the_source_forgets_its_missing_courses() {
     let f = fixture().await;
     f.app.set_course_ai_access("DEMO101", false).unwrap();
-    std::fs::remove_dir_all(f.temp.path().join("Courses/DEMO101 Intro")).unwrap();
+    // Its file is in another course now, which the sync closes for it.
+    let courses = f.temp.path().join("Courses");
+    std::fs::rename(
+        courses.join("DEMO101 Intro"),
+        courses.join("DEMO202 Methods/old"),
+    )
+    .unwrap();
     f.app
         .sync_source(&f.folder_source, SyncRequest::default(), |_| {})
         .await
         .unwrap();
     let store = Store::open(&f.app.db_path()).unwrap();
     assert_eq!(store.file_record(REMEMBERED_FILES_KEY).unwrap().len(), 1);
+    assert_eq!(store.closed_text_record().unwrap().len(), 1);
     f.app.remove_source(&f.folder_source).unwrap();
     assert!(store.file_record(REMEMBERED_FILES_KEY).unwrap().is_empty());
+    assert!(store.closed_text_record().unwrap().is_empty());
 }
