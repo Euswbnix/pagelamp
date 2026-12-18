@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { materialSharing } from "../ai";
-import { createMockApi } from ".";
+import { AI_FEATURES, materialSharing } from "../ai";
+import { createMockApi, MOCK_SCENARIOS } from ".";
 
 const fast = { latencyMs: 0, syncStepMs: 0 };
 const openai = { kind: "provider", provider_id: "openai" } as const;
@@ -198,6 +198,22 @@ describe("mock AI setup", () => {
     await api.removeAllAiData();
     expect((await api.aiStatus()).backends).toEqual([]);
     expect((await api.usageSummary(null)).rows).toEqual([]);
+  });
+
+  it("has usage only of the features this build runs, one row a model and feature", async () => {
+    const now = () => new Date("2026-10-14T12:00:00Z");
+    const features = new Set<string>();
+    for (const scenario of MOCK_SCENARIOS) {
+      const api = createMockApi({ ...fast, now, scenario });
+      for (const month of [null, "2026-09-01"]) {
+        const { rows } = await api.usageSummary(month);
+        for (const row of rows) features.add(row.feature);
+        const keys = rows.map((r) => `${r.backend_label}/${r.model}/${r.feature}`);
+        expect({ scenario, keys }).toEqual({ scenario, keys: [...new Set(keys)] });
+      }
+    }
+    expect(features.size).toBeGreaterThan(0);
+    expect([...features].filter((f) => !AI_FEATURES.some((feature) => feature === f))).toEqual([]);
   });
 
   it("keeps a provider whose key the keychain won't delete, like the facade", async () => {
