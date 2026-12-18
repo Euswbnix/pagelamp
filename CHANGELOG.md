@@ -61,20 +61,25 @@ On the main branch for the next pre-release; in no release yet.
   written in the copy. PageLamp can't bring those files back; a backup of your computer may have
   them. If you still use one of those versions, keep your own files somewhere else. Now:
   - A sync deletes no file there for good. The copy of a file that Canvas no longer lists stays on
-    your computer; PageLamp no longer lists it or uses its text. (While Canvas still names a file,
-    for example a locked one, or PageLamp knows it only from a link, the text it already has stays
-    in use.)
+    your computer; PageLamp no longer lists it or uses its text. (The text it already has stays in
+    use while Canvas still names the file, for example a locked one; if PageLamp knows the file
+    only from a link; and if the course's Files list is hidden or couldn't be read, because
+    PageLamp then can't tell that the file is gone.)
   - When a file you downloaded has a new version, also one the instructor uploaded in its place,
     PageLamp moves the old copy to the system Trash if nobody changed it since the download.
     Otherwise your copy stays beside the new one, if need be under a name like "501-slides (my
-    copy).pdf", and the sync tells you. On macOS and Linux, tags, comments and the notes that some
-    PDF readers keep outside the file's own data count as changes too. PageLamp can't tell for
-    files an earlier version downloaded, so it keeps those as well.
-  - What you wrote in a copy isn't taken for the course's text when only the file's date changed
-    in Canvas.
-- If you stop a sync while it reads a file it has just downloaded, the next sync reads that file,
-  without downloading it again. A new file used to count as not downloaded then, and a new version
-  of a file kept the old text.
+    copy).pdf", and the sync tells you. (A file uploaded in place of another is recognized only
+    when the course's Files list can be read.) On macOS and Linux, tags, comments and notes that a
+    program attaches to the file itself (in its extended attributes, as some PDF readers do) count
+    as changes too; notes it keeps somewhere else don't. PageLamp can't tell for files an earlier
+    version downloaded, so it keeps those as well.
+  - What you wrote in a copy isn't taken for the course's text when the same file is downloaded
+    again. If only its date changed in Canvas, your copy stays as it is. If PageLamp needs a clean
+    copy to read (the file was renamed, or gone from Canvas for a while, or you moved PageLamp's
+    data folder), it keeps yours beside it, as above.
+- If you stop a sync while it reads a file it has just downloaded, the next full sync reads that
+  file, without downloading it again. A new file used to count as not downloaded then, and a new
+  version of a file kept the old text.
 - If you stop a course's file download, the app says so. It used to say that there were no new
   files.
 
