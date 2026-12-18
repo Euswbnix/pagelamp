@@ -66,7 +66,7 @@ cargo run -p pagelamp-cli -- mcp-config claude-desktop
 | `crates/pagelamp-app` | the facade used by the CLI and the apps |
 | `crates/pagelamp-llm` | model access for features that aren't released yet |
 | `crates/pagelamp-ffi` | the facade for the native macOS app |
-| `tools/eval` | development only: measures the AI syllabus reading against invented outlines |
+| `tools/eval` | development only: measures the AI features against invented outlines and courses |
 | `apps/pagelamp-cli` | the `pagelamp` command |
 | `apps/desktop` | Tauri 2 + React app (copy in `src/i18n`, brand in `src/brand`) |
 | `apps/macos` | native macOS app, a developer preview that isn't in the releases |
