@@ -183,7 +183,8 @@ enum IcalCommand {
 enum SourcesCommand {
     /// List sources (default).
     List,
-    /// Remove a source and everything synced from it.
+    /// Remove a source and everything synced from it. The folders of files downloaded for its
+    /// Canvas courses go to the Trash, with any files of your own in them.
     Remove {
         /// The source's id, as shown by `sources`.
         source_id: String,
@@ -213,7 +214,9 @@ enum CourseCommand {
         course: String,
     },
     /// Remove courses from PageLamp: hidden at once, their local data deleted after 7 days
-    /// (or now with --now). Your own folders are never changed. --dry-run shows what goes.
+    /// (or now with --now). Downloaded files go to the Trash with it, with any files of your own
+    /// in those folders (--keep-files keeps them). Your own course folders are never changed.
+    /// --dry-run shows what goes.
     Remove {
         /// The courses' codes, names or ids.
         #[arg(required = true)]
@@ -224,30 +227,39 @@ enum CourseCommand {
         /// Delete the local data now instead of in 7 days (no undo).
         #[arg(long)]
         now: bool,
-        /// Keep the files PageLamp downloaded from Canvas.
+        /// Keep the courses' download folders, with any files of your own in them, under names
+        /// ending in "(kept)". Otherwise they go to the Trash.
         #[arg(long)]
         keep_files: bool,
-        /// Also delete the pre-update backup (it still holds these courses' text), together
-        /// with the local data (now with --now, else in 7 days; an undo keeps it).
+        /// Also delete the pre-update backup (a copy of PageLamp's whole database from before
+        /// that update), together with the local data (now with --now, else in 7 days; an undo
+        /// keeps it).
         #[arg(long)]
         delete_backup: bool,
     },
-    /// Removed courses: undo within 7 days, restore by syncing again after that.
+    /// Removed courses: undo within 7 days; after that, restoring means syncing again, if the
+    /// source still lists the course.
     Removed,
-    /// Undo a removal, or bring a purged course back by syncing its source.
+    /// Undo a removal, or bring a purged course back by syncing its source, if that still lists
+    /// the course.
     Restore {
         /// The removed course's id (see `course removed`).
         removed_id: String,
     },
-    /// Delete removed courses' data now (or every due removal without ids).
+    /// Delete removed courses' data now (or every due removal without ids), and move their
+    /// downloaded files to the Trash if they weren't to be kept.
     Purge {
         /// The removed courses' ids (see `course removed`).
         removed_ids: Vec<String>,
-        /// If the Trash can't take the downloaded files, delete them permanently.
+        /// If the Trash can't take a course's download folder, delete it permanently, with any
+        /// files of your own in it.
         #[arg(long)]
         permanent: bool,
     },
-    /// Forget a purged course: the next sync brings it back.
+    /// Forget a purged course, with your settings for it (AI policy, AI access, dates, hidden): if
+    /// its source still lists it, the next sync adds it back with default settings. If there are
+    /// files in a Canvas course's download folder, they are kept in the data folder's files/, in a
+    /// folder ending in "(kept)", or where they are if a course of another source uses that folder.
     Forget {
         /// The removed course's id (see `course removed`).
         removed_id: String,
@@ -561,11 +573,30 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     Ok(())
                 }
                 SourcesCommand::Remove { source_id } => {
-                    app.remove_source(&source_id)?;
+                    let removal = app.remove_source(&source_id)?;
                     if json {
-                        return print_json(&serde_json::json!({ "removed": source_id }));
+                        return print_json(&serde_json::json!({
+                            "removed": source_id,
+                            "folders": removal.folders,
+                            "secret_left": removal.secret_left,
+                            "backup_left": removal.backup_left,
+                        }));
                     }
                     println!("Removed {source_id}.");
+                    for folder in &removal.folders {
+                        println!("  {folder}");
+                    }
+                    if removal.secret_left {
+                        eprintln!(
+                            "Its token or feed link couldn't be deleted from your system's \
+                             keychain. Delete the entry there yourself: its service name is {}, its \
+                             account is {source_id}.",
+                            pagelamp_core::secrets::KEYCHAIN_SERVICE
+                        );
+                    }
+                    if removal.backup_left {
+                        eprintln!("{}", course::BACKUP_FAILED);
+                    }
                     Ok(())
                 }
                 SourcesCommand::UpdateSecret { source_id } => {

@@ -1,6 +1,6 @@
 // Keyboard focus helpers shared by screens with steps and dialogs.
 
-import { useRef } from "react";
+import { type RefObject, useRef } from "react";
 
 /**
  * Moves focus to the screen's h1 so keyboard and screen-reader users continue from the top.
@@ -19,19 +19,23 @@ export function focusPageHeading() {
  * Props for a Radix `DialogContent` / `AlertDialogContent` that put focus back where it was
  * when the dialog opened. Radix only returns focus to its own `<DialogTrigger>`, so a dialog
  * opened from state would otherwise leave focus on <body>. When that element is gone (its
- * card was removed, or its error callout disappeared), focus goes to the page heading.
+ * card was removed, or its error callout disappeared) or can't have the focus any more (a button
+ * that a sync disabled meanwhile), focus goes to the page heading, or where `fallback` puts it. `gone.current` says that it goes with what the dialog did, though a
+ * list that still refreshes may show it when the dialog closes.
  */
-export function useReturnFocus() {
+export function useReturnFocus(fallback: () => void = focusPageHeading, gone?: RefObject<boolean>) {
   const opener = useRef<HTMLElement | null>(null);
   return {
     onOpenAutoFocus: () => {
+      if (gone) gone.current = false;
       const active = document.activeElement;
       opener.current = active instanceof HTMLElement ? active : null;
     },
     onCloseAutoFocus: (event: Event) => {
       event.preventDefault();
-      if (opener.current?.isConnected) opener.current.focus();
-      else focusPageHeading();
+      const back = gone?.current ? null : opener.current;
+      back?.focus();
+      if (!back || document.activeElement !== back) fallback();
       opener.current = null;
     },
   };

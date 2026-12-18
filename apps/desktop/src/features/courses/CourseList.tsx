@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { REMOVAL_UI } from "@/features/course/removal/availability";
 import { ReviewPastButton } from "@/features/course/removal/ReviewPastButton";
 import { useUiStore } from "@/stores/ui";
 import { CourseCard } from "./CourseCard";
@@ -117,7 +116,7 @@ function PastGroup({
               </Button>
             </CollapsibleTrigger>
           </h3>
-          {REMOVAL_UI ? <ReviewPastButton /> : null}
+          <ReviewPastButton />
         </div>
         <CollapsibleContent className="space-y-3">
           <p className="text-sm text-muted-foreground">{t("groups.pastHint")}</p>

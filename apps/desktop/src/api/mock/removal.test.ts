@@ -62,6 +62,35 @@ describe("mock removal", () => {
     expect(preview.backup).toMatchObject({ delete_by_default: true });
   });
 
+  it("can't bring back a course that Canvas doesn't list any more", async () => {
+    const api = createMockApi({ ...fast, scenario: "demo" });
+    const id = "canvas:canvas.demo.test/course/99";
+    const preview = await api.removalPreview([id]);
+    expect(preview.items[0]?.cannot_sync_again).toBe(true);
+    expect(preview.items[0]?.lost_after_purge).toContain("whole_course");
+    await api.removeCourses([id], { ...removeOptions, purge_now: true });
+    expect(await api.restoreCourse(id)).toMatchObject({ restored: false, failure: "not_listed" });
+  });
+
+  it("takes a source's removed courses with the source", async () => {
+    const source = "canvas:canvas.demo.test";
+    const id = `${source}/course/205`;
+    const api = createMockApi({ ...fast, scenario: "demo" });
+    await api.downloadCourseFiles(id, () => {});
+    const own = (await api.removalPreview([id])).items[0]?.downloaded_files ?? 0;
+    expect(own).toBeGreaterThan(0);
+    const files = async () => (await api.sourceRemovalPreview(source)).downloaded_files;
+    const before = await files();
+    // A removed course's files are still there until its data is deleted.
+    await api.removeCourses([id], removeOptions);
+    expect(await files()).toBe(before);
+    await api.purgeRemovedCourses([id], false);
+    expect(await files()).toBe(before - own);
+    await api.removeSource(source);
+    expect(await api.removedCourses()).toEqual([]);
+    expect((await api.status()).counts.removed_courses).toBe(0);
+  });
+
   it("purges now, can't restore an access-restricted course, and forgets purged ones", async () => {
     const api = createMockApi({ ...fast, scenario: "uoft-fall" });
     const id = "canvas:canvas.demo.test/course/101";
@@ -105,11 +134,40 @@ describe("mock removal", () => {
     expect(report.files_pending).toEqual([id]);
     report = await api.purgeRemovedCourses([id], false);
     expect(report.files_pending).toEqual([id]);
+    expect(report.deleted_permanently).toEqual([]);
     report = await api.purgeRemovedCourses([id], true);
     expect(report.files_pending).toEqual([]);
+    expect(report.deleted_permanently).toEqual([id]);
     expect((await api.removedCourses()).find((r) => r.removed_id === id)?.files_pending).toBe(
       false,
     );
+  });
+
+  it("keeps files the Trash refused when their course is restored", async () => {
+    const api = createMockApi({ ...fast, scenario: "removed" });
+    const rows = await api.removedCourses();
+    const waiting = rows.find((r) => r.files_pending);
+    const pending = rows.find((r) => r.state === "pending");
+    expect(await api.restoreCourse(waiting?.removed_id ?? "")).toEqual({
+      restored: true,
+      course_id: waiting?.course_id,
+      failure: null,
+      files_kept: true,
+    });
+    // An undo has no files waiting.
+    expect(await api.restoreCourse(pending?.removed_id ?? "")).toMatchObject({
+      restored: true,
+      files_kept: false,
+    });
+  });
+
+  it("reports nothing held up, and no backup left to delete", async () => {
+    const api = createMockApi({ ...fast, scenario: "phases" });
+    const removal = await api.removeCourses([ENDED], { ...removeOptions, purge_now: true });
+    expect(removal).toMatchObject({ purged_now: true, not_set_aside: [], failed: [] });
+    const purge = await api.purgeRemovedCourses(null, false);
+    expect(purge).toMatchObject({ not_set_aside: [], failed: [], deleted_permanently: [] });
+    expect((await api.status()).backup_deletion_failed).toBe(false);
   });
 
   it("follows the facade's rules for restoring, forgetting and the backup", async () => {

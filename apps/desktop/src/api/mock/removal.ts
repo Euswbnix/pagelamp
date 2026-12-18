@@ -11,6 +11,7 @@ import type {
   RemovalPreviewItem,
   RemovalReason,
   RemovedCourse,
+  RestoreOutcome,
   SourceKind,
 } from "../types";
 import { addDays, isoOf, keptCurrent } from "./calendar";
@@ -44,7 +45,12 @@ const DAY_MS = 86_400_000;
 const ACCESS_RESTRICTED = ["DEM101", "DEM150"];
 const restricted = (code: string | null | undefined) =>
   ACCESS_RESTRICTED.some((prefix) => code?.startsWith(prefix));
-const MB = 1024 * 1024;
+/** What the mock's every downloaded file takes on disk. */
+export const DOWNLOAD_BYTES = Math.round(1.6 * 1024 * 1024);
+
+/** The files of a Canvas course that are in its folder of downloads. */
+export const downloadedFiles = (c: MockCourse) =>
+  c.materials.filter((m) => m.kind === "file" && m.text_status === "ok");
 
 export function createLifecycleMock(deps: {
   db: MockDb;
@@ -59,6 +65,8 @@ export function createLifecycleMock(deps: {
   const snoozes = new Map<string, string>();
   let banner: { until: string; courses: string[] } | null = null;
   const removed: MockRemoved[] = [];
+  /** The pre-update backup is there until a purge deletes it. */
+  let backupThere = true;
 
   const sourceKind = (sourceId: string): SourceKind =>
     db.sources.find((s) => s.id === sourceId)?.kind ?? "folder";
@@ -95,12 +103,16 @@ export function createLifecycleMock(deps: {
     };
   }
 
+  /** A sync can't bring it back: Canvas restricts access to it, or doesn't list it any more. */
+  const cannotSync = (c: MockCourse) =>
+    sourceKind(c.course.source_id) === "canvas" &&
+    (restricted(c.course.code) || !c.course.enrollment_active);
+
   function previewItem(c: MockCourse): RemovalPreviewItem {
     const kind = sourceKind(c.course.source_id);
-    const downloaded =
-      kind === "canvas"
-        ? c.materials.filter((m) => m.kind === "file" && m.text_status === "ok")
-        : [];
+    // The facade counts every file in the course's folder of downloads, also the student's own.
+    // The mock has no folder: only the materials' files.
+    const downloaded = kind === "canvas" ? downloadedFiles(c) : [];
     const lifecycle = lifecycleOf(c);
     return {
       course_id: c.course.id,
@@ -110,7 +122,9 @@ export function createLifecycleMock(deps: {
       lifecycle,
       materials: c.materials.length,
       downloaded_files: downloaded.length,
-      downloaded_bytes: downloaded.length * Math.round(1.6 * MB),
+      downloaded_bytes: downloaded.length * DOWNLOAD_BYTES,
+      uncounted_folders: [],
+      shared_folders: [],
       deadlines: c.deadlines.length,
       generated_items: 0,
       custom_settings:
@@ -119,10 +133,15 @@ export function createLifecycleMock(deps: {
         c.course.term_source === "user" ||
         !!c.keptCurrentUntil,
       own_folder_untouched: kind === "folder",
-      cannot_sync_again: restricted(c.course.code),
+      cannot_sync_again: cannotSync(c),
       lost_after_purge:
         kind === "canvas"
-          ? ["old_announcements", "locked_files", "redownload_counts_as_viewing"]
+          ? [
+              "old_announcements",
+              "locked_files",
+              ...(cannotSync(c) ? (["whole_course"] as const) : []),
+              ...(downloaded.length > 0 ? (["redownload_counts_as_viewing"] as const) : []),
+            ]
           : [],
     };
   }
@@ -223,8 +242,9 @@ export function createLifecycleMock(deps: {
     removalPreview: (courseIds) =>
       respond(() => ({
         items: courseIds.map((id) => previewItem(findCourse(id))),
-        backup:
-          deps.scenario === "phases"
+        backup: !backupThere
+          ? null
+          : deps.scenario === "phases"
             ? { age_days: 3, delete_by_default: false, reason_code: "backup_recent" }
             : { age_days: 21, delete_by_default: true, reason_code: "backup_old" },
       })),
@@ -243,11 +263,15 @@ export function createLifecycleMock(deps: {
             options.delete_pre_update_backup,
           ),
         );
+        // Like the facade: the backup goes with the purge, never at stage 1.
+        const backupDeleted = backupThere && options.delete_pre_update_backup && options.purge_now;
+        if (backupDeleted) backupThere = false;
         return {
           removed: records,
           purged_now: options.purge_now,
-          // Like the facade: the backup goes with the purge, never at stage 1.
-          backup_deleted: options.delete_pre_update_backup && options.purge_now,
+          not_set_aside: [],
+          failed: [],
+          backup_deleted: backupDeleted,
           backup_failed: false,
         };
       }, 150),
@@ -255,15 +279,24 @@ export function createLifecycleMock(deps: {
     removedCourses: () => respond(() => removed.map((r) => r.record)),
 
     restoreCourse: (removedId) =>
-      respond(() => {
+      respond((): RestoreOutcome => {
         busyCheck();
         const entry = findRemoved(removedId);
         const { record } = entry;
+        // Files that wait for the Trash are cleared away first. The mock's Trash refuses them
+        // again, so they are kept under another name.
+        const filesKept = record.files_pending;
+        record.files_pending = false;
         // A purged course, or a restore that didn't finish, comes back by syncing its source.
         const synced = record.state !== "pending";
-        if (synced && restricted(record.code)) {
-          // Canvas restricts access to this one: a sync can't bring it back.
-          return { restored: false, course_id: null, failure: "access_restricted" as const };
+        if (synced && cannotSync(entry.course)) {
+          record.state = "purged";
+          return {
+            restored: false,
+            course_id: null,
+            failure: restricted(record.code) ? "access_restricted" : "not_listed",
+            files_kept: filesKept,
+          };
         }
         const course = entry.course;
         if (synced) {
@@ -276,7 +309,12 @@ export function createLifecycleMock(deps: {
         }
         db.courses.push(course);
         removed.splice(removed.indexOf(entry), 1);
-        return { restored: true, course_id: course.course.id, failure: null };
+        return {
+          restored: true,
+          course_id: course.course.id,
+          failure: null,
+          files_kept: filesKept,
+        };
       }, 400),
 
     purgeRemovedCourses: (removedIds, permanentIfNoTrash) =>
@@ -297,6 +335,7 @@ export function createLifecycleMock(deps: {
             );
         const purged: string[] = [];
         const filesPending: string[] = [];
+        const deletedPermanently: string[] = [];
         let backupDeleted = false;
         for (const r of targets) {
           if (r.record.state === "pending") {
@@ -305,17 +344,27 @@ export function createLifecycleMock(deps: {
             r.record.purge_after = null;
             r.record.purge_in_days = null;
             purged.push(r.record.removed_id);
-            if (r.deleteBackup) backupDeleted = true;
+            if (r.deleteBackup && backupThere) {
+              backupThere = false;
+              backupDeleted = true;
+            }
             r.deleteBackup = false;
           }
           // The mock's Trash keeps failing for a course whose move already failed: only "Delete
           // permanently" (permanentIfNoTrash) clears it.
-          if (r.record.files_pending && permanentIfNoTrash) r.record.files_pending = false;
+          if (r.record.files_pending && permanentIfNoTrash) {
+            r.record.files_pending = false;
+            deletedPermanently.push(r.record.removed_id);
+          }
           if (r.record.files_pending) filesPending.push(r.record.removed_id);
         }
         return {
           purged,
           files_pending: filesPending,
+          not_set_aside: [],
+          failed: [],
+          deleted_permanently: deletedPermanently,
+          moved_to_trash: [],
           backup_deleted: backupDeleted,
           backup_failed: false,
         };
@@ -341,5 +390,23 @@ export function createLifecycleMock(deps: {
       }),
   };
 
-  return { api, lifecycleOf, removedCount: () => removed.length };
+  return {
+    api,
+    lifecycleOf,
+    removedCount: () => removed.length,
+    /** A source's removed courses whose files are still in its folders of downloads. */
+    removedWithFiles: (sourceId: string) =>
+      removed
+        .filter(
+          ({ record }) =>
+            record.source_id === sourceId &&
+            (record.files_pending || (record.state === "pending" && !record.keep_files)),
+        )
+        .map((r) => r.course),
+    /** The source is gone, and its removed courses with it. */
+    forgetSource: (sourceId: string) => {
+      const others = removed.filter((r) => r.record.source_id !== sourceId);
+      removed.splice(0, removed.length, ...others);
+    },
+  };
 }

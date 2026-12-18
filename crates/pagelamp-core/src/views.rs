@@ -929,8 +929,8 @@ pub fn list_materials(
 /// Chunks starting at `from_chunk` until adding the next chunk would exceed `max_chars`
 /// (clamped to `MIN_READ_CHARS..=MAX_READ_CHARS`). When the first chunk alone is longer, it
 /// is returned cut to `max_chars` characters with `truncated = true`, so the limit always
-/// holds. Materials of hidden courses → `NotFound`. For a course whose material text is not
-/// readable (rule 8) no chunks are returned.
+/// holds. Materials of hidden and removed courses → `NotFound`. For a course whose material text
+/// is not readable (rule 8) no chunks are returned.
 pub fn read_material(
     store: &Store,
     material_id: &str,
@@ -939,6 +939,10 @@ pub fn read_material(
 ) -> Result<MaterialText> {
     let not_found = || Error::NotFound(format!("material '{material_id}'"));
     let material = store.get_material(material_id)?.ok_or_else(not_found)?;
+    // Before the course: a restore's end puts the student's settings back as it deletes this.
+    if store.tombstone(&material.course_id)?.is_some() {
+        return Err(not_found());
+    }
     let course = store
         .get_course(&material.course_id)?
         .filter(|c| !c.hidden)

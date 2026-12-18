@@ -4,7 +4,7 @@
   "loadError": "Couldn't load this course",
   "notFound": {
     "title": "Course not found",
-    "description": "It may have been removed together with its source, or it hasn't synced yet.",
+    "description": "You may have removed it (see Settings → Removed courses), it may have gone with its source, or it hasn't synced yet.",
     "action": "Back to courses"
   },
   "header": {

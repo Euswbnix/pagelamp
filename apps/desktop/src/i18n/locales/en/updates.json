@@ -61,6 +61,7 @@
     "since": "Since version {{version}}",
     "done": "Got it",
     "autoSync": "Sync automatically",
+    "openCourses": "Open Courses",
     "topics": {
       "update_check": {
         "title": "{{product}} now updates itself",
@@ -81,6 +82,10 @@
       "course_removal": {
         "title": "Remove finished courses",
         "body": "When a course is over, you can remove it from {{product}}. You can undo it for 7 days, and your own course folders are never touched."
+      },
+      "term_dates": {
+        "title": "Weeks can follow your school's term dates",
+        "body": "Where {{product}} knows your school's published term dates, courses without dates of their own now follow them, and a course where you only set the first day takes its breaks and its end from them, so a course's week can change. There you can also use the dates you set for one course for other courses of the same session: open its Timeline tab and go to “Course dates”."
       }
     }
   },

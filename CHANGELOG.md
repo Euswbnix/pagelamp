@@ -8,19 +8,24 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 On the main branch for the next pre-release; in no release yet.
 
 ### Added
-- Removing a course (`pagelamp course remove`): it leaves every list and your AI app at once and
-  stops syncing. For 7 days (not with `--now`) `pagelamp course restore` undoes it; after that the
-  course's data is deleted at the next sync (or now with `pagelamp course purge`), and the files
-  PageLamp downloaded for it go to the Trash unless you add `--keep-files`. If the pre-update
-  backup was made while the course was in PageLamp, it still holds the course's text unless you
-  add `--delete-backup`. A small record of the course (its name, code and your settings for it)
-  stays so that a sync doesn't add it back (see [PRIVACY.md](PRIVACY.md)). `pagelamp course
-  removed` lists removed courses. After a course's data is deleted, `pagelamp course restore
-  <id>` can bring it back by syncing it again, with your saved settings; its files come back as
-  not downloaded (not if Canvas no longer lists it or restricts access to it, or while you're
-  offline). A plain sync leaves a removed
-  course out; after `pagelamp course forget`, the next sync adds it back, without your saved
-  settings. The app's screens for it come with the next pre-release.
+- Removing a course (*Remove from PageLamp…* on the course's *Settings* tab, or `pagelamp course
+  remove`): it leaves every list and your AI app at once and stops syncing. *Review past courses…*
+  next to *Past courses* removes several at once, and when courses look finished, a notice on the
+  *Courses* page suggests it. For 7 days (not with *Delete now instead of in 7 days*, `--now`)
+  *Undo* in *Settings → Removed courses* (or `pagelamp course restore`) brings it back; after that
+  the course's data is deleted at the next sync (or at once with *Delete now* there, or `pagelamp
+  course purge`), and the course's download folder goes to the Trash, with any files you put there
+  yourself, unless you tick *Keep downloaded files* (`--keep-files`; it then stays in the data
+  folder, under a name ending in `(kept)`, and no sync, restore or source removal touches it). If
+  the pre-update backup was made while the course was in PageLamp, it still holds the course's text
+  unless you tick *Also delete the pre-update backup* (`--delete-backup`). A small record of the
+  course (its name, code and your settings for it) stays so that a sync doesn't add it back (see
+  [PRIVACY.md](PRIVACY.md)). *Removed courses* (`pagelamp course removed`) lists them.
+  After a course's data is deleted, *Restore* (`pagelamp course restore <id>`) can bring it back by
+  syncing it again, with your saved settings; its files come back as not downloaded (not if Canvas
+  no longer lists it or restricts access to it, or while Canvas can't be reached). A plain sync leaves a
+  removed course out; after *Forget* (`pagelamp course forget`), the next sync adds it back, without
+  your saved settings, if its source still lists it.
 - Courses of one school session count the same weeks. A course without dates of its own, whose term
   the school calendar (below) has no dates for (so far Summer 2027 and years other than 2026-27),
   takes week 1, and the last day of classes where that course states one, from another course of its
@@ -52,6 +57,21 @@ On the main branch for the next pre-release; in no release yet.
   waiting for their purge or for their files to go to the Trash (counts only, never names).
 
 ### Changed
+- **Removing a Canvas source moves its courses' download folders to the system Trash.** v0.1.0 and
+  v0.3.0-alpha.1 delete these folders for good, with everything in them: the files PageLamp
+  downloaded, copies you annotated, and any files you put there yourself. If you still use one of
+  those versions, copy what you want to keep somewhere else before you remove a source. Now nothing
+  in them is deleted for good: a folder the Trash refuses stays in the data folder, under a name
+  ending in `(kept)`, and PageLamp never touches it again, also if you add the source again. If it
+  can't be renamed either (a file in it is open, say), it stays under its own name, and adding the
+  source again uses it again. The app says before you confirm that your own files go along, and how
+  many files there are; afterwards the app and `pagelamp sources remove` say where each folder is.
+  A folder stays as it is if it is a link, or as long as a course of another source uses it. If
+  Windows asks whether to delete a folder for good because the Recycle Bin can't hold it, answer
+  *No*: PageLamp then keeps it.
+- A source whose token or feed link can't be deleted from the keychain, or whose removal can't
+  delete the pre-update backup, is removed all the same, and the app and `pagelamp sources remove`
+  say what is left. Before, they reported that the removal had failed.
 - A Word or PowerPoint file whose contents are larger than it says is refused as damaged. Small
   ones were still read before.
 

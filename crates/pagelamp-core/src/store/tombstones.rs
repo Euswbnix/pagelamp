@@ -7,12 +7,17 @@
 //!   cascade) and its coverage record (`coverage`: what a sync noted as read and not read,
 //!   with titles and addresses of the course) with `secure_delete` on (freed pages are
 //!   zeroed), compacts the full-text index and marks the tombstone `purged`, with
-//!   `files_pending` set in the same transaction when downloaded files are left to move. The caller then truncates the WAL
-//!   (`checkpoint_after_purge`, outside a transaction), moves the files to the Trash and only
-//!   then clears `files_pending`.
+//!   `files_pending` set in the same transaction when downloaded files are left to move. The
+//!   caller then moves the files to the Trash, only then clears `files_pending`, and after the
+//!   last course truncates the WAL (`checkpoint_after_purge`, outside a transaction).
+//! - A purge that keeps the downloaded files records how it renames their folders
+//!   (`record_set_aside`), so an undo after a quit can put them back; and where the student
+//!   asked for the pre-update backup to go, the purge's transaction records that too
+//!   (`backup_deletion`), so it is tried until it is done.
 //! - The tombstone matches `(source_id, external_id)`; a sync skips `pending` and `purged` ones.
 
 use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
 
 use chrono::Duration;
 use rusqlite::{Row, params};
@@ -22,7 +27,8 @@ use crate::Result;
 use crate::calendar::CourseCalendar;
 use crate::model::Timestamp;
 use crate::removal::{
-    CourseSettings, PURGE_AFTER_DAYS, RemovalReason, Tombstone, TombstoneState, dates_only,
+    BACKUP_DELETION_KEY, BackupDeletion, CourseSettings, PURGE_AFTER_DAYS, RemovalReason,
+    SET_ASIDE_PREFIX, SetAside, Tombstone, TombstoneState, dates_only,
 };
 use crate::term::{CONFIRMED_DATES_KEY, CalendarOrigin};
 
@@ -121,6 +127,7 @@ impl Store {
                     serde_json::to_string(&tombstone.settings).expect("settings serialise"),
                 ],
             )?;
+            self.record_set_aside(course_id, &[])?;
             self.set_course_hidden(course_id, true)?;
             Ok(tombstone)
         })
@@ -227,6 +234,66 @@ impl Store {
         )
     }
 
+    /// "Delete now": a `pending` removal is due from `now` on, so where its purge fails, each
+    /// sync tries again instead of waiting for the 7 days.
+    pub fn make_purge_due(&self, course_id: &str, now: Timestamp) -> Result<()> {
+        self.conn.execute(
+            "UPDATE course_tombstones SET purge_after = ?2
+             WHERE course_id = ?1 AND state = 'pending' AND purge_after > ?2",
+            params![course_id, ts_text(now)],
+        )?;
+        Ok(())
+    }
+
+    /// How a purge of `course_id`, or the removal of a source with that id, that didn't finish was
+    /// renaming the folders of downloads to keep (empty: none is under way).
+    pub fn set_aside_record(&self, course_id: &str) -> Result<Vec<SetAside>> {
+        Ok(self
+            .setting_or_absent(&format!("{SET_ASIDE_PREFIX}{course_id}"))?
+            .unwrap_or_default())
+    }
+
+    /// Record those renames, before the first one; without any, forget the record.
+    pub fn record_set_aside(&self, course_id: &str, renames: &[SetAside]) -> Result<()> {
+        let key = format!("{SET_ASIDE_PREFIX}{course_id}");
+        if renames.is_empty() {
+            self.remove_setting(&key)
+        } else {
+            self.set_setting(&key, &renames)
+        }
+    }
+
+    /// Forget those records of `source_id` and every course of it (the source goes).
+    pub fn forget_set_aside(&self, source_id: &str) -> Result<()> {
+        self.record_set_aside(source_id, &[])?;
+        self.remove_settings_with_prefix(&format!("{SET_ASIDE_PREFIX}{source_id}/"))?;
+        Ok(())
+    }
+
+    /// The pre-update backup a purge asked to delete, while it isn't gone.
+    pub fn backup_deletion(&self) -> Result<Option<BackupDeletion>> {
+        self.setting_or_absent(BACKUP_DELETION_KEY)
+    }
+
+    /// Ask for the pre-update backup that is there now to be deleted. (One made while the clock was
+    /// ahead has a later time than `now`, and it is the one the student means.)
+    pub fn ask_backup_deletion(&self, now: Timestamp) -> Result<()> {
+        let db = self.conn.path().filter(|path| !path.is_empty());
+        let made_at = db.and_then(|db| super::newest_database_backup(Path::new(db)));
+        self.set_backup_deletion(Some(&BackupDeletion {
+            requested_at: made_at.map_or(now, |made_at| now.max(made_at.into())),
+            failed: false,
+        }))
+    }
+
+    /// Record that request, note that a try failed, or (`None`) that it is done.
+    pub fn set_backup_deletion(&self, deletion: Option<&BackupDeletion>) -> Result<()> {
+        match deletion {
+            Some(deletion) => self.set_setting(BACKUP_DELETION_KEY, deletion),
+            None => self.remove_setting(BACKUP_DELETION_KEY),
+        }
+    }
+
     /// Undo stage 1: the course's previous `hidden` comes back and the tombstone goes.
     /// `Invalid` unless the removal is still `pending`.
     pub fn undo_removal(&self, course_id: &str) -> Result<()> {
@@ -238,6 +305,7 @@ impl Store {
                 ));
             }
             self.set_course_hidden(course_id, tombstone.settings.hidden)?;
+            self.record_set_aside(course_id, &[])?;
             self.delete_tombstone(course_id)
         })
     }
@@ -247,13 +315,27 @@ impl Store {
     /// materials, chunks and their index entries, calendars, generations), the course's
     /// coverage record and the record of its downloads (settings, so nothing cascades to
     /// them), compact the full-text index, and mark the tombstone `purged`, with
-    /// `files_pending` (downloaded files are left to move) in the same transaction.
-    /// `NotFound` without a tombstone.
+    /// `files_pending` (downloaded files are left to move) in the same transaction. The kept
+    /// folders have their new names for good then (`record_set_aside`), and the pre-update backup
+    /// is asked to go if the student chose so (`backup_deletion`). `NotFound` without a tombstone.
     pub fn purge_course(&self, course_id: &str, now: Timestamp, files_pending: bool) -> Result<()> {
         // For this connection: pages the deletes free are overwritten with zeros.
         self.conn.execute_batch("PRAGMA secure_delete = ON;")?;
         self.atomic(|| {
+            // A write first: it waits for another connection's, where a read turned into a
+            // write would fail at once.
+            let changed = self.conn.execute(
+                "UPDATE course_tombstones
+                 SET state = 'purged', purged_at = ?2, purge_after = NULL, files_pending = ?3
+                 WHERE course_id = ?1",
+                params![course_id, ts_text(now), files_pending],
+            )?;
+            expect_changed(changed, "removed course", course_id)?;
             let tombstone = self.require_tombstone(course_id)?;
+            self.record_set_aside(course_id, &[])?;
+            if tombstone.delete_backup {
+                self.ask_backup_deletion(now)?;
+            }
             self.conn.execute(
                 "DELETE FROM events WHERE course_id = ?1 AND source_id = ?2",
                 params![course_id, tombstone.source_id],
@@ -271,12 +353,6 @@ impl Store {
             // terms go.
             self.conn
                 .execute("INSERT INTO chunks_fts(chunks_fts) VALUES('optimize')", [])?;
-            self.conn.execute(
-                "UPDATE course_tombstones
-                 SET state = 'purged', purged_at = ?2, purge_after = NULL, files_pending = ?3
-                 WHERE course_id = ?1",
-                params![course_id, ts_text(now), files_pending],
-            )?;
             Ok(())
         })
     }
@@ -300,6 +376,18 @@ impl Store {
         expect_changed(changed, "removed course", course_id)
     }
 
+    /// Whether the LMS restricts the removed course by date, which a restore that can't bring it
+    /// back says. Nothing to note for a course that wasn't removed.
+    pub fn set_removed_course_restricted(&self, course_id: &str, restricted: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE course_tombstones
+             SET settings_json = json_set(settings_json, '$.access_restricted', json(?2))
+             WHERE course_id = ?1 AND json_valid(settings_json)",
+            params![course_id, if restricted { "true" } else { "false" }],
+        )?;
+        Ok(())
+    }
+
     /// Whether the downloaded files still wait for the Trash (cleared only once every folder
     /// is handled).
     pub fn set_tombstone_files_pending(&self, course_id: &str, pending: bool) -> Result<()> {
@@ -310,7 +398,8 @@ impl Store {
         expect_changed(changed, "removed course", course_id)
     }
 
-    /// Forget a tombstone (the next sync brings the course back).
+    /// Forget a tombstone, with the student's settings in it (the next sync brings the course back
+    /// if its source still lists it).
     pub fn delete_tombstone(&self, course_id: &str) -> Result<()> {
         let changed = self.conn.execute(
             "DELETE FROM course_tombstones WHERE course_id = ?1",
