@@ -4,10 +4,12 @@
 //! grouping comes from the facade; this module only renders.
 
 use chrono::NaiveDate;
-use pagelamp_app::ai::{GenEvent, GenNoticeCode};
+use pagelamp_app::ai::GenEvent;
 use pagelamp_app::{
     App, CourseCalendarView, ReadCalendarOptions, RemoveOptions, RestoreFailure, TombstoneState,
 };
+use pagelamp_core::ai::{BlockReason, MaterialSharing};
+use pagelamp_core::brand::CLI_NAME;
 use pagelamp_core::calendar::CourseCalendar;
 use pagelamp_core::calendar::assemble::DateKind;
 use pagelamp_core::calendar::candidates::{CandidateLeftOut, CandidateReason};
@@ -392,33 +394,28 @@ pub async fn calendar(
             let options = ReadCalendarOptions {
                 override_budget: over_budget,
             };
-            let reminded = std::sync::atomic::AtomicBool::new(false);
             let read = app
-                .read_course_calendar(course, &generation_id, options, |event| match event {
-                    GenEvent::Started {
+                .read_course_calendar(course, &generation_id, options, |event| {
+                    if let GenEvent::Started {
                         backend_label,
                         model,
                         ..
-                    } => eprintln!("Reading with {backend_label} · {model}…"),
-                    GenEvent::Notice {
-                        code: GenNoticeCode::MaterialSharingReminder,
-                    } => reminded.store(true, std::sync::atomic::Ordering::Relaxed),
-                    _ => {}
+                    } = event
+                    {
+                        eprintln!("Reading with {backend_label} · {model}…");
+                    }
                 })
                 .await;
-            // A reading that failed after sending still reminds, before its error.
             let proposal = match read {
                 Ok(proposal) => proposal,
                 Err(err) => {
-                    if reminded.load(std::sync::atomic::Ordering::Relaxed) {
-                        eprintln!("{}", crate::text::sharing_reminder_after_failure_note());
-                    }
                     // A run that didn't start: why, with the command that changes it.
                     if let Some(reason) = err.blocked {
+                        let why = crate::text::reading_block_reason(reason);
                         anyhow::bail!(
                             "blocked: {} — {}",
                             reason.as_str(),
-                            crate::text::reading_block_reason(reason)
+                            crate::text::for_course(&why, course)
                         );
                     }
                     return Err(err.into());
@@ -426,9 +423,6 @@ pub async fn calendar(
             };
             if !json {
                 println!("Proposal #{} read by AI.", proposal.id);
-                if proposal.sharing_reminder {
-                    println!("{}", crate::text::sharing_reminder_note());
-                }
             }
         }
         CalendarAction::Accept(id) => {
@@ -440,11 +434,45 @@ pub async fn calendar(
     if json {
         return print_json(&view);
     }
-    print_calendar_view(&view);
+    print_calendar_view(&view, course);
     Ok(())
 }
 
-fn print_calendar_view(view: &CourseCalendarView) {
+/// `pagelamp course sharing <course>` without an answer: the one given so far, and what each
+/// does. (It never asks on the terminal: a script can't hang on it.)
+pub fn sharing(app: &App, course: &str, json: bool) -> anyhow::Result<()> {
+    let found = app.course_overview(course)?.course;
+    if json {
+        return print_json(&serde_json::json!({
+            "course_id": found.id,
+            "material_sharing": found.material_sharing,
+        }));
+    }
+    println!(
+        "May the materials of {} be shared with an AI service? {}.",
+        found.display_name(),
+        crate::text::sharing_word(found.material_sharing)
+    );
+    for answer in MaterialSharing::ALL {
+        if answer != MaterialSharing::Unanswered {
+            println!(
+                "  {:<12} {}",
+                crate::text::sharing_word(answer),
+                crate::text::sharing_meaning(answer)
+            );
+        }
+    }
+    println!("{}", crate::text::SHARING_SCOPE);
+    let commands = format!(
+        "Answer with `{CLI_NAME} course sharing <course> allowed`, `not-sure` or `not-allowed`; \
+         `{CLI_NAME} course calendar <course>` lists what a syllabus reading would send."
+    );
+    println!("{}", crate::text::for_course(&commands, course));
+    Ok(())
+}
+
+/// `course`: as the student named it, for the commands in what is printed.
+fn print_calendar_view(view: &CourseCalendarView, course: &str) {
     match &view.accepted {
         Some(accepted) => {
             let stale = if accepted.stale {
@@ -515,8 +543,20 @@ fn print_calendar_view(view: &CourseCalendarView) {
         };
         println!("  [{state}] {}{download}", candidate.title);
     }
-    if let Some(reason) = view.blocked {
-        println!("Reading with AI: not now ({})", reason.as_str());
+    match view.blocked {
+        None => {}
+        // Said above the list.
+        Some(reason @ BlockReason::SourceChoicesUnreadable) => {
+            println!("Reading with AI: not now ({}).", reason.as_str());
+        }
+        Some(reason) => {
+            let why = crate::text::reading_block_reason(reason);
+            println!(
+                "Reading with AI: not now ({}): {}",
+                reason.as_str(),
+                crate::text::for_course(&why, course)
+            );
+        }
     }
 }
 

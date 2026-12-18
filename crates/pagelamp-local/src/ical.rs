@@ -118,7 +118,13 @@ fn redirect_policy() -> reqwest::redirect::Policy {
 
 pub(crate) async fn fetch_ical(feed_url: &str) -> Result<String, SourceError> {
     let url = normalize_feed_url(feed_url)?;
-    let client = reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder();
+    // A feed on this computer is fetched directly: its address is a secret, and an HTTP proxy
+    // would get it.
+    if url::Url::parse(&url).is_ok_and(|url| is_loopback(&url)) {
+        builder = builder.no_proxy();
+    }
+    let client = builder
         .timeout(FETCH_TIMEOUT)
         .redirect(redirect_policy())
         .referer(false)

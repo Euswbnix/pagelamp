@@ -100,30 +100,6 @@ impl Store {
         expect_changed(changed, "course", course_id)
     }
 
-    /// Record, once, that the question (b) reminder for `course_id` is shown: true the first
-    /// time (the course's first cloud run with material text, D37 option 2 and D49), false
-    /// after that.
-    pub fn claim_sharing_reminder(&self, course_id: &str, now: Timestamp) -> Result<bool> {
-        let inserted = self.conn.execute(
-            "INSERT OR IGNORE INTO reminders_shown (id, shown_at) VALUES (?1, ?2)",
-            params![sharing_reminder_id(course_id), super::ts_text(now)],
-        )?;
-        Ok(inserted == 1)
-    }
-
-    /// Delete the question (b) reminder records of courses that are no longer in the database
-    /// (deleted after a removal, gone from their folder, or removed with their source): each
-    /// record goes with its course. Run in the transaction that deletes the courses.
-    pub(crate) fn forget_gone_sharing_reminders(&self) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM reminders_shown
-             WHERE substr(id, 1, length(?1)) = ?1
-               AND substr(id, length(?1) + 1) NOT IN (SELECT id FROM courses)",
-            [SHARING_REMINDER_PREFIX],
-        )?;
-        Ok(())
-    }
-
     // ----- usage ledger ------------------------------------------------------------------------
 
     pub fn record_ai_usage(&self, record: &UsageRecord) -> Result<()> {
@@ -203,8 +179,7 @@ impl Store {
                  UPDATE course_calendars SET generation_id = NULL WHERE generation_id IS NOT NULL;
                  UPDATE study_plans SET generation_id = NULL WHERE generation_id IS NOT NULL;
                  DELETE FROM generations;
-                 DELETE FROM ai_usage;
-                 DELETE FROM reminders_shown WHERE id LIKE 'material_sharing:%';",
+                 DELETE FROM ai_usage;",
             )?;
             for id in ids.iter().filter(|id| delete.contains(id)) {
                 store
@@ -214,15 +189,6 @@ impl Store {
             Ok(removed)
         })
     }
-}
-
-/// How the `reminders_shown` id of a course's question (b) reminder starts; the course id
-/// follows.
-const SHARING_REMINDER_PREFIX: &str = "material_sharing:";
-
-/// The `reminders_shown` id of a course's question (b) reminder.
-fn sharing_reminder_id(course_id: &str) -> String {
-    format!("{SHARING_REMINDER_PREFIX}{course_id}")
 }
 
 fn saturate(n: u64) -> i64 {

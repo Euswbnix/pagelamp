@@ -128,15 +128,22 @@ export function ModelDisclosureDialog({
   );
 }
 
-function DisclosureShell({
+/**
+ * A sheet to be read from its top: it starts at its title (scrolling as a whole unless
+ * `className` says otherwise) and gives focus back where the screen says. Also the sharing
+ * question's (SharingQuestion).
+ */
+export function DisclosureShell({
   open,
   onOpenChange,
   returnFocus,
+  className = "max-h-[85vh] overflow-y-auto sm:max-w-xl",
   children,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   returnFocus?: () => HTMLElement | null;
+  className?: string;
   children: ReactNode;
 }) {
   const content = useRef<HTMLDivElement>(null);
@@ -144,7 +151,7 @@ function DisclosureShell({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         ref={content}
-        className="max-h-[85vh] overflow-y-auto sm:max-w-xl"
+        className={className}
         // Start at the top (title, then every section) rather than on the first link, which
         // would scroll the sheet past what it says first.
         onOpenAutoFocus={(event) => {

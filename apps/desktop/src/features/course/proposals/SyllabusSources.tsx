@@ -1,18 +1,15 @@
 import { Download } from "lucide-react";
-import { useId, useState } from "react";
+import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import {
-  useCourseCalendar,
-  useDownloadMaterialFiles,
-  useSetCalendarSources,
-} from "@/api/proposalQueries";
+import { useCourseCalendar, useDownloadMaterialFiles } from "@/api/proposalQueries";
 import type { CalendarCandidate, Course } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
 import { useApiErrorText } from "@/lib/useApiErrorText";
+import { useCandidateChoice } from "./useCandidateChoice";
 
 /**
  * "Materials to read dates from" (calendar design §7.1, D46): the candidates the facade picked,
@@ -55,9 +52,8 @@ export function SyllabusSources({ course }: { course: Course }) {
 function CandidateRow({ course, candidate }: { course: Course; candidate: CalendarCandidate }) {
   const { t } = useTranslation("proposals");
   const errorText = useApiErrorText();
-  const setSources = useSetCalendarSources();
   const download = useDownloadMaterialFiles();
-  const [pendingChoice, setPendingChoice] = useState<boolean | null>(null);
+  const { checked, toggle } = useCandidateChoice(course.id, candidate);
   const id = useId();
   const status = candidate.left_out
     ? t(`sources.leftOut.${candidate.left_out}`)
@@ -66,28 +62,6 @@ function CandidateRow({ course, candidate }: { course: Course; candidate: Calend
       : null;
   // Only a material with text can be read; the others wait for a download.
   const canToggle = candidate.has_text;
-  const checked = pendingChoice ?? candidate.included;
-
-  async function toggle(include: boolean) {
-    if (setSources.isPending) return;
-    setPendingChoice(include);
-    try {
-      await setSources.mutateAsync({
-        courseId: course.id,
-        include: include ? [candidate.material_id] : [],
-        exclude: include ? [] : [candidate.material_id],
-      });
-      toast.success(
-        include
-          ? t("sources.readded", { title: candidate.title })
-          : t("sources.excluded", { title: candidate.title }),
-      );
-    } catch (error) {
-      toast.error(errorText(error));
-    } finally {
-      setPendingChoice(null);
-    }
-  }
 
   async function downloadIt() {
     if (download.isPending) return;

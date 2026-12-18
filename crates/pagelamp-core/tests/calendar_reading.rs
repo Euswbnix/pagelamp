@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDate, Utc};
-use pagelamp_core::ai::{BlockReason, Destination};
+use pagelamp_core::ai::{BlockReason, Destination, MaterialSharing};
 use pagelamp_core::ai_gate::{
     ContextBudget, GateError, GatedContext, LeftOutReason, assemble, calendar_context,
     note_context, plan_context,
@@ -132,6 +132,10 @@ fn demo_store() -> (Store, Course) {
         "Week 1 (Sept 8) Basics of demo studies",
         "h2",
     );
+    // The gate has its own tests (ai_gate_api.rs): here a cloud model may read the course.
+    store
+        .set_course_material_sharing(COURSE, MaterialSharing::Allowed)
+        .unwrap();
     let course = store.get_course(COURSE).unwrap().unwrap();
     (store, course)
 }
@@ -184,7 +188,6 @@ fn the_scan_reads_the_candidates_into_a_passing_proposal() {
         origin: CalendarOrigin::Scan,
         assembled: assembled.clone(),
         ai_label: None,
-        sharing_reminder: false,
         manifest: inputs.manifest.clone(),
         fingerprint: fingerprint.clone(),
     }

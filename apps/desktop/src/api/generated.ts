@@ -154,6 +154,8 @@ export type BlockReason =
     )
   | "course_policy_prohibited"
   | "course_ai_turned_off"
+  | "material_sharing_unanswered"
+  | "material_sharing_not_sure"
   | "material_sharing_not_allowed"
   | "source_choices_unreadable"
   | "coding_plan_key"
@@ -318,15 +320,12 @@ export type GenStage =
  * via the `definition` "GenNoticeCode".
  */
 export type GenNoticeCode =
-  | (
-      | "context_trimmed"
-      | "thinking_always_on"
-      | "json_fallback"
-      | "courses_structure_only"
-      | "materials_left_out"
-      | "api_key_billing"
-    )
-  | "material_sharing_reminder";
+  | "context_trimmed"
+  | "thinking_always_on"
+  | "json_fallback"
+  | "courses_structure_only"
+  | "materials_left_out"
+  | "api_key_billing";
 /**
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
  * via the `definition` "MaterialKind".
@@ -802,8 +801,9 @@ export type LoginEvent =
     };
 /**
  * The student's answer to "May this course's materials be shared with an AI service?"
- * (design §4.1, question (b); `courses.material_sharing`, schema v4). Only `not_allowed` stops
- * material text from going to a cloud backend (owner decision D37, option 2).
+ * (design §4.1, question (b); `courses.material_sharing`, schema v4). Only `allowed` lets
+ * material text go to a cloud backend (decision D37, changed on 2026-12-18); the rule is
+ * `ai_gate::text_block`.
  *
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
  * via the `definition` "MaterialSharing".
@@ -1640,10 +1640,6 @@ export interface CalendarProposal {
    * Today's week once accepted.
    */
   resulting_week_today?: number | null;
-  /**
-   * Show the one-time question (b) reminder with this proposal (D37 option 2, D49).
-   */
-  sharing_reminder: boolean;
 }
 /**
  * "AI-generated · <backend> · <model> · <date>" for dates an AI read (from alpha.3).
@@ -1908,6 +1904,21 @@ export interface SystemCodex {
  * via the `definition` "CostEstimate".
  */
 export interface CostEstimate {
+  /**
+   * How many of `held` wait for the student to say whether their materials may be shared
+   * with a cloud model (not answered, or "not sure"): ask for these first.
+   */
+  awaiting_answer: number;
+  /**
+   * How many courses the numbers count: the ones that would be read.
+   */
+  courses: number;
+  /**
+   * The courses of the request that wouldn't be read if it started now, each with its reason,
+   * in the request's order. (With no model chosen, only those that no model could read: the
+   * sharing answer matters for a cloud model alone.)
+   */
+  held: HeldCourse[];
   input_tokens: number;
   max_output_tokens: number;
   /**
@@ -1918,10 +1929,20 @@ export interface CostEstimate {
   reasoning_allowance: number;
   repair_possible: boolean;
   /**
-   * What would stop the run if started now (over budget, price not acknowledged, a course
-   * answered "not allowed", …).
+   * What would stop the run if started now (over budget, price not acknowledged, the sharing
+   * answer, …). For several courses only what stops them all; `held` has the rest.
    */
   would_block?: BlockReason | null;
+}
+/**
+ * A course a run leaves out, and why.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "HeldCourse".
+ */
+export interface HeldCourse {
+  course_id: string;
+  reason: BlockReason;
 }
 /**
  * Everything the Timeline tab shows about a course's calendar.
@@ -2124,8 +2145,8 @@ export interface Course {
   id: string;
   /**
    * The student's answer to "May this course's materials be shared with an AI service?"
-   * (question (b)). Only `not_allowed` keeps material text from cloud models PageLamp runs
-   * itself; the student's own AI app over MCP is unaffected.
+   * (question (b)). Only `allowed` lets material text go to cloud models PageLamp runs
+   * itself; a model on this computer and the student's own AI app over MCP are unaffected.
    */
   material_sharing: "unanswered" | "allowed" | "not_sure" | "not_allowed";
   name: string;

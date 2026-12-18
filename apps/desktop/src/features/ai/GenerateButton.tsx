@@ -1,7 +1,10 @@
 import { notifyManager, useQueryClient } from "@tanstack/react-query";
 import {
+  type ComponentProps,
   createContext,
+  type KeyboardEvent,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -15,6 +18,8 @@ import { Link } from "react-router";
 import {
   type AiBackendStatus,
   type AiStatus,
+  type AwaitsSharingAnswer,
+  awaitsSharingAnswer,
   type BlockReason,
   backendKey,
   type CostEstimate,
@@ -28,6 +33,7 @@ import {
   useAiStatus,
   useCodexStatus,
   useCostEstimate,
+  useSavingMaterialSharing,
 } from "@/api/ai-queries";
 import { useApi } from "@/api/context";
 import { Button } from "@/components/ui/button";
@@ -38,6 +44,7 @@ import { useBlockText } from "@/features/course/proposals/blockText";
 import { paths } from "@/lib/routes";
 import { ModelDisclosureDialog, noteChanged } from "./DisclosureDialog";
 import { estimateAmount, formatTokens } from "./lib/money";
+import { SharingQuestionDialog, type SharingQuestionOf } from "./SharingQuestion";
 import { useAiErrorText } from "./useAiErrorText";
 
 /**
@@ -70,36 +77,60 @@ export function GenerateSteps({
   fallbackFocus,
 }: {
   children: ReactNode;
-  /** Where focus goes when a step was settled and Generate is gone (e.g. the section heading). */
+  /**
+   * Where focus goes when a step was settled and Generate is gone, or isn't to be pressed by the
+   * same key (e.g. the section heading). Default: the steps' own box.
+   */
   fallbackFocus?: () => HTMLElement | null;
 }) {
   const [note, setNote] = useState<OpenNote | null>(null);
+  const [question, setQuestion] = useState<OpenQuestion | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const fallback = useRef(fallbackFocus);
   useEffect(() => {
     fallback.current = fallbackFocus;
   });
+  // The next thing to do: the next step's control, else Generate, else the place for focus.
+  // After the sharing question not Generate: the key that said "yes", held or pressed twice,
+  // would start what the student is told they start themselves.
+  const next = useCallback((afterQuestion: boolean): HTMLElement | null => {
+    const host = root.current;
+    if (!host) return null;
+    const generate = afterQuestion ? null : host.querySelector<HTMLElement>("[data-generate]");
+    return (
+      host.querySelector<HTMLElement>("[data-next-step]") ??
+      generate ??
+      fallback.current?.() ??
+      host
+    );
+  }, []);
+  // The query client tells the page of new data in its next notification, after the call that
+  // asked for it returned: this goes in the same queue, after it, so the page then shows the
+  // estimate asked again (and whatever took Generate's place). Not if the student has gone
+  // elsewhere meanwhile (after the question: unless focus is lost), or the steps are gone.
+  const moveOn = useCallback(
+    (afterQuestion: boolean) =>
+      notifyManager.schedule(() => {
+        const focused = document.activeElement;
+        const lost = !focused || focused === document.body;
+        if (lost || (!afterQuestion && root.current?.contains(focused))) {
+          next(afterQuestion)?.focus();
+        }
+      }),
+    [next],
+  );
   const steps = useMemo<Steps>(
-    () => ({
-      openNote: setNote,
-      // The query client tells the page of new data in its next notification, after the call
-      // that asked for it returned: this goes in the same queue, after it, so the page then
-      // shows the estimate asked again (and whatever took Generate's place). Not if the student
-      // has gone elsewhere meanwhile, or the steps are gone.
-      moveOn: () =>
-        notifyManager.schedule(() => {
-          const host = root.current;
-          const focused = document.activeElement;
-          if (!host || (focused && focused !== document.body && !host.contains(focused))) return;
-          (nextStep(host) ?? fallback.current?.() ?? null)?.focus();
-        }),
-    }),
-    [],
+    () => ({ openNote: setNote, ask: setQuestion, moveOn: () => moveOn(false) }),
+    [moveOn],
   );
   return (
     <StepsContext.Provider value={steps}>
       {/* A box of its own, so the page's spacing still reaches it; none when it holds nothing. */}
-      <div ref={root} className="empty:hidden">
+      <div
+        ref={root}
+        tabIndex={fallbackFocus ? undefined : -1}
+        className="outline-none empty:hidden"
+      >
         {children}
       </div>
       {note ? (
@@ -116,12 +147,23 @@ export function GenerateSteps({
             if (!open) setNote(null);
           }}
           // Also when the sheet was closed before its accept was done.
-          onAccepted={steps.moveOn}
+          onAccepted={() => steps.moveOn()}
           // Radix returns focus a task after the sheet goes, by when the estimate asked again on
           // accepting it is shown.
-          returnFocus={() =>
-            root.current ? (nextStep(root.current) ?? fallback.current?.() ?? null) : null
-          }
+          returnFocus={() => next(false)}
+        />
+      ) : null}
+      {question ? (
+        <SharingQuestionDialog
+          question={question.of}
+          request={question.request}
+          // Only this one: a save that ends late mustn't close the question asked after it.
+          onClose={() => setQuestion((open) => (open === question ? null : open))}
+          // For the button that asked going only after focus went back to it.
+          onAnswered={() => moveOn(true)}
+          // Back to the button that asked while it is there (closed, or still not sure): a card
+          // can ask about several courses. Else on to what comes next.
+          returnFocus={() => (question.askedBy.isConnected ? question.askedBy : next(true))}
         />
       ) : null}
     </StepsContext.Provider>
@@ -131,19 +173,20 @@ export function GenerateSteps({
 /** What GenerateSteps shares with the GenerateButton inside it. */
 interface Steps {
   openNote: (note: OpenNote) => void;
+  /** Ask question (b) about a course. */
+  ask: (question: OpenQuestion) => void;
   /** A step's call and the estimate asked again after it are done: focus moves on. */
   moveOn: () => void;
 }
 
 const StepsContext = createContext<Steps | null>(null);
 
-/** The next thing to do after a settled step: the next step's control, or Generate. */
-function nextStep(root: HTMLElement | null): HTMLElement | null {
-  return (
-    root?.querySelector<HTMLElement>("[data-next-step]") ??
-    root?.querySelector<HTMLElement>("[data-generate]") ??
-    null
-  );
+/**
+ * For a button that focus can come to while Enter is still held from the step before it: held, the
+ * key would press it too. What it does takes a press of its own.
+ */
+function ignoreHeldEnter(event: KeyboardEvent) {
+  if (event.repeat && event.key === "Enter") event.preventDefault();
 }
 
 /**
@@ -152,7 +195,8 @@ function nextStep(root: HTMLElement | null): HTMLElement | null {
  * blocks the student can settle here are settled here, one after the other: the note of the
  * model where it runs (a model that a server here may run in the cloud has one of its own),
  * then an unpriced model, acknowledged once; going over the budget is an explicit, per-run
- * choice. Everything else disables Generate with the reason. Nothing runs before each is done.
+ * choice. Before them comes the sharing question, for a screen that gives its course
+ * (`sharing`). Everything else disables Generate with the reason. Nothing runs before each is done.
  */
 export function GenerateButton(props: GenerateButtonProps) {
   const steps = useContext(StepsContext);
@@ -165,9 +209,67 @@ interface GenerateButtonProps {
   request: EstimateRequest | null;
   onGenerate: (options: { overrideBudget: boolean }) => void;
   label?: string;
+  /**
+   * The one course whose text the request sends: while a cloud model may not read it only because
+   * question (b) isn't answered, the button asks it instead (D37). Answering starts nothing:
+   * Generate then takes its place.
+   */
+  sharing?: SharingQuestionOf;
 }
 
-function Generate({ request, onGenerate, label }: GenerateButtonProps) {
+/**
+ * Opens the sharing question of one course, in the GenerateSteps around it. `data-next-step`:
+ * focus comes here once the step before it is settled.
+ */
+export function AskSharingButton({
+  question,
+  request,
+  ...button
+}: {
+  question: SharingQuestionOf;
+  /** The run that is held for it (it may be about more courses). */
+  request: EstimateRequest;
+} & Omit<ComponentProps<typeof Button>, "onClick" | "onKeyDown" | "type">) {
+  const steps = useContext(StepsContext) as Steps;
+  return (
+    <Button
+      {...button}
+      type="button"
+      data-next-step
+      aria-haspopup="dialog"
+      onKeyDown={ignoreHeldEnter}
+      onClick={(event) => steps.ask({ of: question, request, askedBy: event.currentTarget })}
+    />
+  );
+}
+
+/** In Generate's place until the student has said the course's materials may be shared. */
+function AskFirst({
+  question,
+  request,
+  reason,
+  label,
+}: {
+  question: SharingQuestionOf;
+  request: EstimateRequest;
+  reason: AwaitsSharingAnswer;
+  label: string;
+}) {
+  const { t } = useTranslation("ai");
+  const hintId = useId();
+  return (
+    <div className="space-y-2">
+      <AskSharingButton question={question} request={request} aria-describedby={hintId}>
+        {label}
+      </AskSharingButton>
+      <p id={hintId} className="text-sm text-muted-foreground">
+        {t(`sharing.ask.first.${reason}`)}
+      </p>
+    </div>
+  );
+}
+
+function Generate({ request, onGenerate, label, sharing }: GenerateButtonProps) {
   const { t, i18n } = useTranslation("ai");
   const estimate = useCostEstimate(request);
   const status = useAiStatus();
@@ -180,7 +282,20 @@ function Generate({ request, onGenerate, label }: GenerateButtonProps) {
   const data = estimate.data ?? null;
   const block = data?.would_block ?? null;
   const blocked = block !== null && !(block === "budget_reached" && overrideBudget);
-  const disabled = request === null || !data || blocked || estimate.isFetching;
+  // Nothing starts while an answer to question (b) is on its way to be stored.
+  const answering = useSavingMaterialSharing();
+  const disabled = request === null || !data || blocked || estimate.isFetching || answering;
+
+  if (request && sharing && awaitsSharingAnswer(block)) {
+    return (
+      <AskFirst
+        question={sharing}
+        request={request}
+        reason={block}
+        label={label ?? t("estimate.generate")}
+      />
+    );
+  }
 
   return (
     <div className="space-y-2">
@@ -191,6 +306,7 @@ function Generate({ request, onGenerate, label }: GenerateButtonProps) {
           aria-disabled={disabled || undefined}
           aria-describedby={block ? `${ids.line} ${ids.reason}` : ids.line}
           className="aria-disabled:opacity-50"
+          onKeyDown={ignoreHeldEnter}
           onClick={() => {
             if (!disabled) onGenerate({ overrideBudget: block === "budget_reached" });
           }}
@@ -269,6 +385,13 @@ function Generate({ request, onGenerate, label }: GenerateButtonProps) {
       ) : null}
     </div>
   );
+}
+
+/** A course's sharing question, opened from the button that a held run leaves. */
+interface OpenQuestion {
+  of: SharingQuestionOf;
+  request: EstimateRequest;
+  askedBy: HTMLElement;
 }
 
 /** A model's note, opened from its block. */
@@ -480,6 +603,7 @@ function UnpricedAcknowledgement({
         disabled={acknowledge.isPending}
         data-next-step
         aria-describedby={hintId}
+        onKeyDown={ignoreHeldEnter}
         onClick={() => void use()}
       >
         {t("estimate.useUnpriced")}
