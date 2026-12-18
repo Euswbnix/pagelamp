@@ -378,7 +378,13 @@ pub async fn calendar(
                 println!("Proposal #{} from the syllabus scan.", proposal.id)
             }
             Some(_) => {}
-            None if !json => println!("The scan found nothing new to propose."),
+            None if !json => {
+                if app.course_calendar(course)?.sources_unreadable {
+                    println!("The scan had nothing to read.");
+                } else {
+                    println!("The scan found nothing new to propose.");
+                }
+            }
             None => {}
         },
         CalendarAction::Read { over_budget } => {
@@ -489,6 +495,9 @@ fn print_calendar_view(view: &CourseCalendarView) {
         if dropped > 0 {
             println!("  {dropped} item(s) left out: their words weren't in the materials");
         }
+    }
+    if view.sources_unreadable {
+        println!("{}", crate::text::sources_unreadable());
     }
     println!("Materials a reading uses:");
     for candidate in &view.candidates {

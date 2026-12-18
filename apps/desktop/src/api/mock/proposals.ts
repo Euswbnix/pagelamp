@@ -199,6 +199,7 @@ export function createProposalsMock(deps: {
       // In the facade's order (reading_block): nothing to read is said last, unlike in the
       // estimate, which says it before what stops every run.
       blocked: courseBlock(c) ?? deps.readingBlock(c.course.id) ?? unreadable(candidates),
+      sources_unreadable: false,
     };
   }
 

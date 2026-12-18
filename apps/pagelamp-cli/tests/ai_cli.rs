@@ -663,6 +663,31 @@ fn the_calendar_lists_every_material_a_reading_uses() {
     );
 }
 
+/// Source choices that can't be read: the list and the scan say so, also when AI reading is
+/// blocked for another reason (or not set up at all).
+#[test]
+fn unreadable_source_choices_are_said_with_the_list_and_the_scan() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let syllabus = "# Syllabus\n\nClasses begin September 8, 2026.\n";
+    synced_syllabus_courses(&home, &temp.path().join("Courses"), syllabus);
+    let said = "can't read which of this course's materials you left out";
+    let show = || ok(&pagelamp(&home, &["course", "calendar", "DEMO101"]));
+    assert!(!show().contains(said));
+    Store::open(&home.join("pagelamp.db"))
+        .unwrap()
+        .conn()
+        .execute("UPDATE courses SET calendar_sources = 'no list'", [])
+        .unwrap();
+    let shown = show();
+    assert!(shown.contains(said), "{shown}");
+    assert!(shown.contains("not now (no_model_chosen)"), "{shown}");
+    let scan = ["course", "calendar", "DEMO101", "--scan"];
+    let scanned = ok(&pagelamp(&home, &scan));
+    assert!(scanned.contains("The scan had nothing to read."));
+    assert!(scanned.contains(said) && !scanned.contains("nothing new"));
+}
+
 /// The canary check of the model-access design §4.4 for a reading over HTTP, with the real
 /// command at its most talkative: no course text and no part of the prompt in its logs, its
 /// temporary folder or any other file of the data folder but the database (what the database may

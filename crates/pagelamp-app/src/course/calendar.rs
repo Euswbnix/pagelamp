@@ -68,6 +68,10 @@ pub struct CourseCalendarView {
     pub candidates: Vec<CalendarCandidate>,
     /// Why AI reading can't run for this course now.
     pub blocked: Option<BlockReason>,
+    /// What the student added and removed can't be read: every candidate counts as removed, so
+    /// neither the scan nor the AI reads any until they pick again. `blocked` may name another
+    /// reason that comes first (no model, the course's AI policy).
+    pub sources_unreadable: bool,
 }
 
 /// A course "Read syllabi for N courses" would read (the facade decides which).
@@ -796,6 +800,7 @@ impl App {
         };
         let candidates = sources_of(store, course, at)?;
         let blocked = self.reading_block(store, course, &candidates)?;
+        let sources_unreadable = store.calendar_signals(&course.id)?.choices_unreadable;
         Ok(CourseCalendarView {
             course_id: course.id.clone(),
             accepted,
@@ -803,6 +808,7 @@ impl App {
             status,
             candidates: candidates.into_iter().map(|c| c.candidate).collect(),
             blocked,
+            sources_unreadable,
         })
     }
 

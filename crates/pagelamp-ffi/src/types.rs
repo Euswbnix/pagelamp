@@ -2234,6 +2234,8 @@ pub struct CourseCalendarView {
     pub status: CalendarStatus,
     pub candidates: Vec<CalendarCandidate>,
     pub blocked: Option<BlockReason>,
+    #[uniffi(default)]
+    pub sources_unreadable: bool,
 }
 
 #[uniffi::remote(Record)]

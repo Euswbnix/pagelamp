@@ -58,7 +58,10 @@ export function ReadSyllabus({ course }: { course: Course }) {
 
   return (
     <div className="space-y-6">
-      <ScanForDates courseId={course.id} unavailable={block === "no_readable_materials"} />
+      <ScanForDates
+        courseId={course.id}
+        unavailable={block === "no_readable_materials" || view.data?.sources_unreadable === true}
+      />
 
       <section aria-labelledby={READ_SYLLABUS_HEADING} className="space-y-3">
         <div className="space-y-1">

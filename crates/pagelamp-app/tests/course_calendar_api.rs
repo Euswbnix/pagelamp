@@ -1378,8 +1378,16 @@ async fn unreadable_source_choices_stop_ai_reading_until_chosen_again() {
         .unwrap();
     let unreadable = Some(BlockReason::SourceChoicesUnreadable);
     let view = app.course_calendar("DEMO101").unwrap();
-    assert_eq!(view.blocked, unreadable);
+    assert_eq!((view.blocked, view.sources_unreadable), (unreadable, true));
     assert!(view.candidates.iter().all(|c| !c.included));
+    // The scan and the list need to say so too when something else blocks AI reading first.
+    app.set_course_policy("DEMO101", AiPolicy::Prohibited, None)
+        .unwrap();
+    let view = app.course_calendar("DEMO101").unwrap();
+    let prohibited = Some(BlockReason::CoursePolicyProhibited);
+    assert_eq!((view.blocked, view.sources_unreadable), (prohibited, true));
+    app.set_course_policy("DEMO101", AiPolicy::Unknown, None)
+        .unwrap();
     assert!(app.syllabus_reading_offers().unwrap().is_empty());
     let estimate = app
         .estimate_generation(&EstimateRequest::CourseCalendar {
@@ -1404,7 +1412,8 @@ async fn unreadable_source_choices_stop_ai_reading_until_chosen_again() {
         .map(|c| c.material_id.as_str())
         .collect();
     assert_eq!(read, [outline.as_str()]);
-    assert_eq!(app.course_calendar("DEMO101").unwrap().blocked, None);
+    let view = app.course_calendar("DEMO101").unwrap();
+    assert_eq!((view.blocked, view.sources_unreadable), (None, false));
     // Its answer quotes the syllabus, which wasn't sent: no proposal comes of it.
     let _ = app
         .read_course_calendar("DEMO101", "gen-2", ReadCalendarOptions::default(), |_| {})

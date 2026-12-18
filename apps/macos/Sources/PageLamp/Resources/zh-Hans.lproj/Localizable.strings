@@ -1347,7 +1347,7 @@
 "proposals.sources.blocked.material_sharing_not_allowed" = "你说过这门课不允许把资料分享给云端 AI。本机上的模型、扫描和日期表单仍然可用。";
 "proposals.sources.blocked.no_model_chosen" = "请在“设置 → AI 模型”中设置用于读取教学大纲的 AI。";
 "proposals.sources.blocked.no_readable_materials" = "还没有可读取的课程大纲或课程安排。请下载大纲文件，或在下面勾选一份资料。";
-"proposals.sources.blocked.source_choices_unreadable" = "PageLamp 读不出你排除了哪些资料，所以什么都没有读取。请在下面重新勾选要读取的资料。";
+"proposals.sources.blocked.source_choices_unreadable" = "PageLamp 读不出你排除了哪些资料，所以什么都不会读取。请重新勾选要读取的资料。";
 "proposals.sources.description" = "PageLamp 会挑出课程大纲和课程安排页面。如果挑错了，可以增减资料。";
 "proposals.sources.download" = "下载（在 Canvas 中算作查看）";
 "proposals.sources.downloadLabel" = "下载 %1$@（在 Canvas 中算作查看）";

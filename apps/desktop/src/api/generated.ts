@@ -1917,6 +1917,12 @@ export interface CourseCalendarView {
    * Pending proposals, at most one per origin.
    */
   proposals: CalendarProposal[];
+  /**
+   * What the student added and removed can't be read: every candidate counts as removed, so
+   * neither the scan nor the AI reads any until they pick again. `blocked` may name another
+   * reason that comes first (no model, the course's AI policy).
+   */
+  sources_unreadable: boolean;
   status: CalendarStatus;
 }
 /**

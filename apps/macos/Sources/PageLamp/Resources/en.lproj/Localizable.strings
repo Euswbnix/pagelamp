@@ -1347,7 +1347,7 @@
 "proposals.sources.blocked.material_sharing_not_allowed" = "You said this course doesn't allow sharing its materials with a cloud AI. A model on this computer, the scan and the dates form still work.";
 "proposals.sources.blocked.no_model_chosen" = "Set up AI to read syllabi in Settings → AI models.";
 "proposals.sources.blocked.no_readable_materials" = "There's no readable outline or schedule yet. Download the outline file, or tick a material below.";
-"proposals.sources.blocked.source_choices_unreadable" = "PageLamp can't read which materials you left out, so nothing is read. Tick the ones to read below.";
+"proposals.sources.blocked.source_choices_unreadable" = "PageLamp can't read which materials you left out, so nothing is read. Tick the ones to read.";
 "proposals.sources.description" = "PageLamp picks the course outline and schedule pages. Add or remove materials if it picked the wrong ones.";
 "proposals.sources.download" = "Download (counts as viewing in Canvas)";
 "proposals.sources.downloadLabel" = "Download %1$@ (counts as viewing in Canvas)";

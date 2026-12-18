@@ -251,6 +251,40 @@ describe("materials to read dates from", () => {
     expect(setSources).toHaveBeenCalledWith(UNLABELLED, [], ["lecture-1"]);
   });
 
+  it.each([
+    ["source_choices_unreadable", 2],
+    ["course_policy_prohibited", 1],
+    ["no_model_chosen", 1],
+    [null, 1],
+  ] as const)("says that what was left out can't be read (AI: %s)", async (blocked, times) => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
+    const real = api.courseCalendar.bind(api);
+    api.courseCalendar = async (courseId) => {
+      const view = await real(courseId);
+      const candidates = view.candidates.map(
+        (c): CalendarCandidate => ({
+          ...c,
+          included: false,
+          left_out: "excluded_by_student",
+        }),
+      );
+      return { ...view, candidates, blocked, sources_unreadable: true };
+    };
+    const scan = vi.spyOn(api, "scanCourseCalendar");
+    const { user } = await openCourse(UNLABELLED, { query: "tab=timeline", api });
+    const sources = await screen.findByRole("region", { name: "Materials to read dates from" });
+    const text =
+      "PageLamp can't read which materials you left out, so nothing is read. Tick the ones to read.";
+    expect(within(sources).getByText(text)).toBeInTheDocument();
+    // Where AI reading would start too, when that is what stops it.
+    expect(screen.getAllByText(text)).toHaveLength(times);
+    // The scan has nothing to read either.
+    const button = screen.getByRole("button", { name: "Find dates without AI" });
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    await user.click(button);
+    expect(scan).not.toHaveBeenCalled();
+  });
+
   it("says why AI can't read a No-AI course's syllabus", async () => {
     const { section } = await openSources(DEMO310, "demo");
     expect(

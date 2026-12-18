@@ -18,7 +18,8 @@ import { useApiErrorText } from "@/lib/useApiErrorText";
  * "Materials to read dates from" (calendar design §7.1, D46): the candidates the facade picked,
  * why each one, whether it has text, the student's include/exclude, and an explicit, disclosed
  * download for an outline file that isn't downloaded. (Why AI reading can't run is said next to
- * the button, in ReadSyllabus.)
+ * the button, in ReadSyllabus; choices that can't be read are said here as well, since they leave
+ * the scan nothing either and another reason may come first there.)
  */
 export function SyllabusSources({ course }: { course: Course }) {
   const { t } = useTranslation("proposals");
@@ -34,6 +35,9 @@ export function SyllabusSources({ course }: { course: Course }) {
           {t("sources.title")}
         </h3>
         <p className="text-sm text-muted-foreground">{t("sources.description")}</p>
+        {data.sources_unreadable ? (
+          <p className="text-sm">{t("sources.blocked.source_choices_unreadable")}</p>
+        ) : null}
       </div>
       {data.candidates.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("sources.none")}</p>
