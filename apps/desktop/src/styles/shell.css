@@ -216,8 +216,8 @@
   backdrop-filter: none;
   background: var(--pl-color-surface-popover);
 }
-:root:not([data-platform="macos"]):not([data-backdrop="mica"]) .pl-float::before,
-:root:has([data-slot="dialog-content"], [data-slot="alert-dialog-content"])
-  .pl-float:not([data-slot="dialog-content"], [data-slot="alert-dialog-content"])::before {
+/* No sheen (§10.5): it would lie under the title and description, where it takes dark secondary
+   text below 4.5:1 (contrast.test.ts), and it would scroll away with a long dialog's content. */
+.pl-float::before {
   display: none;
 }
