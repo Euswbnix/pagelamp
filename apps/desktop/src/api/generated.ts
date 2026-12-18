@@ -1957,6 +1957,12 @@ export interface CourseDatesInput {
   breaks: BreakInput[];
   exams_end?: string | null;
   first_class?: string | null;
+  /**
+   * The number of the first week of classes: 0 for a schedule that starts with "Week 0";
+   * `None` is week 1. A calendar's own first week number (`TeachingSegment`) is sent back as
+   * it is, so saving its dates again numbers its weeks the same.
+   */
+  first_week_number?: number | null;
   last_class?: string | null;
   /**
    * The second half of a full-year course.

@@ -608,6 +608,7 @@ fn saving_a_course_s_own_dates_ends_their_copied_from_line() {
 fn dates_form(first: &str, last: &str, exams_end: Option<&str>) -> pagelamp_app::CourseDatesInput {
     pagelamp_app::CourseDatesInput {
         first_class: Some(date(first)),
+        first_week_number: None,
         last_class: Some(date(last)),
         exams_end: exams_end.map(date),
         breaks: vec![],
@@ -1065,6 +1066,41 @@ fn a_copied_calendar_saved_again_is_the_course_s_own() {
     assert_eq!(again.skipped[0].reason, ApplySkipReason::OwnCalendar);
     app.restore_course_dates(report.replaced).unwrap();
     assert_eq!(dates_record(&app, &target), own);
+}
+
+/// The dates form keeps a calendar's "Week 0": saved with it, read back and saved again, the
+/// weeks stay the same. Without a number the first week is week 1 (also from a shell that
+/// doesn't know the field), and a number no course can have is refused.
+#[test]
+fn the_dates_form_keeps_a_calendar_s_week_zero() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_session(temp.path());
+    let one = session_id("1");
+    let form = |first_week_number| pagelamp_app::CourseDatesInput {
+        first_week_number,
+        ..dates_form("2026-09-08", "2026-12-08", None)
+    };
+    let save = |dates| {
+        let view = app.set_course_dates(&one, Some(dates)).unwrap();
+        view.accepted.unwrap().calendar.segments[0].first_week_number
+    };
+    assert_eq!(save(form(Some(0))), 0);
+    let term = app.course_timeline(&one).unwrap().term;
+    assert_eq!(term.week_one_monday, Some(date("2026-09-14")));
+    // As a form sends back what it was filled with.
+    assert_eq!(save(form(Some(term.teaching[0].first_week_number))), 0);
+    assert_eq!(save(form(None)), 1);
+    let old: pagelamp_app::CourseDatesInput = serde_json::from_value(json!({
+        "first_class": "2026-09-08", "last_class": null, "exams_end": null, "breaks": [],
+        "second_segment": null
+    }))
+    .unwrap();
+    assert_eq!(old.first_week_number, None);
+    let err = app
+        .set_course_dates(&one, Some(form(Some(37))))
+        .unwrap_err();
+    assert_eq!(err.kind, AppErrorKind::Invalid);
+    assert!(err.message.contains("higher than 36"), "{err:?}");
 }
 
 /// An undo kept by a shell from before `calendar_id` still reads.

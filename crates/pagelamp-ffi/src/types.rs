@@ -1824,6 +1824,8 @@ pub struct PurgeReport {
 #[uniffi::remote(Record)]
 pub struct CourseDatesInput {
     pub first_class: Option<IsoDate>,
+    #[uniffi(default = None)]
+    pub first_week_number: Option<u32>,
     pub last_class: Option<IsoDate>,
     pub exams_end: Option<IsoDate>,
     pub breaks: Vec<BreakInput>,

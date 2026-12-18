@@ -86,6 +86,9 @@ pub struct CalendarInForce {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DatesDraft {
     pub first_class: NaiveDate,
+    /// The number of the week `first_class` falls in: 1, or 0 for a schedule that starts with
+    /// "Week 0" (at most `MAX_FIRST_WEEK`: a schedule can number its first week otherwise).
+    pub first_week_number: u32,
     pub last_class: Option<NaiveDate>,
     pub exams_end: Option<NaiveDate>,
     pub breaks: Vec<CalendarBreak>,
@@ -126,6 +129,8 @@ pub enum DatesProblem {
     BreakTooLong,
     /// More than 4 breaks of 3 or more weekdays.
     TooManyBreaks,
+    /// The first week has a number past the longest course (36 weeks).
+    FirstWeekTooHigh,
 }
 
 impl DatesProblem {
@@ -152,10 +157,13 @@ impl DatesProblem {
                 "a break is longer than 3 weeks (5 weeks for a winter break)"
             }
             DatesProblem::TooManyBreaks => "more than 4 breaks of 3 or more weekdays",
+            DatesProblem::FirstWeekTooHigh => "the first week's number is higher than 36",
         }
     }
 }
 
+/// The highest number a course's first week can have: the weeks of the longest course.
+const MAX_FIRST_WEEK: u32 = 36;
 /// Longest exam period after the last class in the dates form (8 weeks).
 const MAX_EXAM_DAYS: i64 = 56;
 /// Longest break (21 days; a winter break 35).
@@ -173,8 +181,11 @@ pub fn calendar_from_dates(draft: &DatesDraft) -> Result<CourseCalendar, Vec<Dat
     let first = TeachingSegment {
         first_class: draft.first_class,
         last_class: draft.last_class,
-        first_week_number: 1,
+        first_week_number: draft.first_week_number,
     };
+    if draft.first_week_number > MAX_FIRST_WEEK {
+        problems.push(DatesProblem::FirstWeekTooHigh);
+    }
     if draft
         .last_class
         .is_some_and(|last| last < draft.first_class)

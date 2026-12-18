@@ -1156,6 +1156,7 @@ fn one_course_s_dates_serve_and_copy_to_the_others_of_its_session() {
     let mut calendar =
         pagelamp_core::calendar::calendar_from_dates(&pagelamp_core::calendar::DatesDraft {
             first_class: day(9, 5),
+            first_week_number: 1,
             last_class: Some(day(12, 5)),
             exams_end: Some(day(12, 20)),
             breaks: vec![pagelamp_core::model::CalendarBreak {

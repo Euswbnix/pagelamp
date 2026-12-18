@@ -14,6 +14,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CourseDatesInput {
     pub first_class: Option<NaiveDate>,
+    /// The number of the first week of classes: 0 for a schedule that starts with "Week 0";
+    /// `None` is week 1. A calendar's own first week number (`TeachingSegment`) is sent back as
+    /// it is, so saving its dates again numbers its weeks the same.
+    #[serde(default)]
+    pub first_week_number: Option<u32>,
     pub last_class: Option<NaiveDate>,
     pub exams_end: Option<NaiveDate>,
     pub breaks: Vec<BreakInput>,
@@ -55,6 +60,7 @@ impl CourseDatesInput {
         })?;
         let draft = DatesDraft {
             first_class,
+            first_week_number: self.first_week_number.unwrap_or(1),
             last_class: self.last_class,
             exams_end: self.exams_end,
             breaks: self
