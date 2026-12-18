@@ -309,7 +309,7 @@
 "ai.sharing.option.not_allowed" = "不可以";
 "ai.sharing.option.not_sure" = "不确定";
 "ai.sharing.optionHint.allowed" = "PageLamp 可以把这门课资料中的文字发送给你选择的 AI 服务。";
-"ai.sharing.optionHint.not_allowed" = "PageLamp 绝不会把这门课的资料发给云端服务。这台电脑上的模型仍然可以用。";
+"ai.sharing.optionHint.not_allowed" = "PageLamp 绝不会把这门课资料的正文发给云端服务。这台电脑上的模型仍然可以用。";
 "ai.sharing.optionHint.not_sure" = "PageLamp 仍会发送资料文字，每个结果都会注明发给了谁。";
 "ai.sharing.question" = "这门课的资料（课件、笔记）可以分享给 AI 服务吗？";
 "ai.sharing.reminder.answer" = "这门课的资料可以分享吗？";
@@ -1662,7 +1662,7 @@
 "updates.errors.network" = "无法连接更新服务器，请检查网络连接。";
 "updates.install.aiApp" = "更新完成后，请退出并重新打开你的 AI 应用，让它使用新的 PageLamp。";
 "updates.install.availableAfterCodexInstall" = "Codex 下载完成后可用";
-"updates.install.availableAfterGeneration" = "AI 读完课程大纲或写完学习计划后可用";
+"updates.install.availableAfterGeneration" = "AI 读完课程大纲后可用";
 "updates.install.availableAfterOtherSync" = "另一个同步（来自命令行或另一个窗口）结束后可用";
 "updates.install.availableAfterSync" = "同步结束后可用";
 "updates.install.body" = "PageLamp 会下载更新、校验签名、完成安装，然后重新启动。";
@@ -1672,7 +1672,7 @@
 "updates.install.failed" = "更新没能安装。";
 "updates.install.held" = "同步结束后，PageLamp 会接着安装这个更新。";
 "updates.install.heldCodexInstall" = "Codex 下载完成后，PageLamp 会接着安装这个更新。";
-"updates.install.heldGeneration" = "AI 读完课程大纲或写完学习计划后，PageLamp 会接着安装这个更新。";
+"updates.install.heldGeneration" = "AI 读完课程大纲后，PageLamp 会接着安装这个更新。";
 "updates.install.installing" = "正在安装…";
 "updates.install.progressLabel" = "更新进度";
 "updates.install.restarting" = "正在重启 PageLamp…";

@@ -324,7 +324,7 @@
     "optionHint": {
       "allowed": "{{product}} may send text from this course's materials to the AI service you chose.",
       "not_sure": "{{product}} still sends material text; each result notes where it went.",
-      "not_allowed": "{{product}} never sends this course's materials to a cloud service. A model on this computer still works."
+      "not_allowed": "{{product}} never sends the text of this course's materials to a cloud service. A model on this computer still works."
     },
     "unanswered": "Not answered yet. The first time {{product}} sends this course's materials to an AI service, it reminds you to check.",
     "saved": "Answer saved",

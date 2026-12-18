@@ -309,7 +309,7 @@
 "ai.sharing.option.not_allowed" = "No, it's not allowed";
 "ai.sharing.option.not_sure" = "Not sure";
 "ai.sharing.optionHint.allowed" = "PageLamp may send text from this course's materials to the AI service you chose.";
-"ai.sharing.optionHint.not_allowed" = "PageLamp never sends this course's materials to a cloud service. A model on this computer still works.";
+"ai.sharing.optionHint.not_allowed" = "PageLamp never sends the text of this course's materials to a cloud service. A model on this computer still works.";
 "ai.sharing.optionHint.not_sure" = "PageLamp still sends material text; each result notes where it went.";
 "ai.sharing.question" = "Can this course's materials (slides, notes) be shared with an AI service?";
 "ai.sharing.reminder.answer" = "Is sharing this course's materials allowed?";
@@ -1662,7 +1662,7 @@
 "updates.errors.network" = "Couldn't reach the update server. Check your internet connection.";
 "updates.install.aiApp" = "Afterwards, quit and reopen your AI app so it uses the new PageLamp.";
 "updates.install.availableAfterCodexInstall" = "Available when the Codex download finishes";
-"updates.install.availableAfterGeneration" = "Available when the AI finishes reading a syllabus or writing a study plan";
+"updates.install.availableAfterGeneration" = "Available when the AI finishes reading a syllabus";
 "updates.install.availableAfterOtherSync" = "Available when the other sync (from the command line or another window) finishes";
 "updates.install.availableAfterSync" = "Available when the sync finishes";
 "updates.install.body" = "PageLamp downloads the update, checks its signature, installs it and restarts.";
@@ -1672,7 +1672,7 @@
 "updates.install.failed" = "The update couldn't be installed.";
 "updates.install.held" = "PageLamp will install the update when the sync finishes.";
 "updates.install.heldCodexInstall" = "PageLamp will install the update when the Codex download finishes.";
-"updates.install.heldGeneration" = "PageLamp will install the update when the AI finishes reading a syllabus or writing a study plan.";
+"updates.install.heldGeneration" = "PageLamp will install the update when the AI finishes reading a syllabus.";
 "updates.install.installing" = "Installing…";
 "updates.install.progressLabel" = "Update progress";
 "updates.install.restarting" = "Restarting PageLamp…";

@@ -50,8 +50,8 @@ pub fn disclosure(facts: &DisclosureFacts, checked: bool) -> String {
     let name = &facts.recipient.name;
     let mut lines = vec![format!("What {PRODUCT_NAME} sends to {name}:")];
     lines.push(
-        "  • Your courses' titles, dates, week numbers and deadlines; for explanations and course \
-         calendars, also the text of course materials."
+        "  • Your courses' titles, dates, week numbers and deadlines, and for course calendars the \
+         text of course materials."
             .to_string(),
     );
     lines.push(if facts.cost == CostKind::CloudViaLocal {
@@ -60,10 +60,10 @@ pub fn disclosure(facts: &DisclosureFacts, checked: bool) -> String {
              does: {name} may pass what {PRODUCT_NAME} sends it on to a cloud service (Ollama \
              does this for its cloud models). {}",
             if checked {
-                "The materials of courses you answered not-allowed for are never sent to it."
+                "The material text of courses you answered not-allowed for is never sent to it."
             } else {
-                "If it runs this model in the cloud, the materials of courses you answered \
-                 not-allowed for are never sent to it."
+                "If it runs this model in the cloud, the material text of courses you answered \
+                 not-allowed for is never sent to it."
             }
         )
     } else if facts.on_device {

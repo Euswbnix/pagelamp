@@ -403,13 +403,21 @@ fn a_cloud_model_behind_a_local_server_is_disclosed_as_such() {
         &["ai", "use", "weekly-explanation", &id, "big-model"],
     ));
     assert!(!shown.contains("nothing leaves it"), "{shown}");
+    // What this build sends, and nothing it doesn't do.
+    assert!(
+        shown.contains(
+            "Your courses' titles, dates, week numbers and deadlines, and for course calendars \
+             the text of course materials."
+        ),
+        "{shown}"
+    );
     assert!(
         shown.contains("PageLamp can't confirm that this model does"),
         "{shown}"
     );
     assert!(
         shown.contains(
-            "The materials of courses you answered not-allowed for are never sent to it."
+            "The material text of courses you answered not-allowed for is never sent to it."
         ),
         "{shown}"
     );
@@ -433,8 +441,8 @@ fn a_cloud_model_behind_a_local_server_is_disclosed_as_such() {
     // Unchecked, PageLamp doesn't know where it runs: the promise holds for the cloud case.
     assert!(
         unchecked.contains(
-            "If it runs this model in the cloud, the materials of courses you answered \
-             not-allowed for are never sent to it."
+            "If it runs this model in the cloud, the material text of courses you answered \
+             not-allowed for is never sent to it."
         ),
         "{unchecked}"
     );
