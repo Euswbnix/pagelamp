@@ -4,21 +4,34 @@
 //! The folder's name is the course's identity, so a folder that isn't there says nothing about
 //! what the student wants: a course with `has_student_settings` keeps its row, with
 //! `enrollment_active = 0`, until its folder is back, the student removes it, or nothing the
-//! student set is left. Its materials go; `MISSING_FILES_KEY` remembers what they contained, to
+//! student set is left. Its materials go; `REMEMBERED_FILES_KEY` keeps what they contained, to
 //! know them again when they turn up in another folder.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use chrono::NaiveDate;
 use rusqlite::params;
 use serde_json::Value;
 
 use super::Store;
 use crate::Result;
 
-/// Settings key: by the id of each missing folder course, the SHA-256 of its files (never of an
-/// empty file, which says nothing). Written by a folder sync, for the courses that are missing
-/// now; an entry goes with its course.
-pub const MISSING_FILES_KEY: &str = "folder.missing_files";
+/// Settings key (`FileRecord`): the files of each folder course that the AI app may not read,
+/// also those that are no longer in it, and of each course whose folder is missing. Written by a
+/// folder sync before it reads any course, so that neither a stopped sync nor a file that is
+/// somewhere else for a while makes it forget them.
+pub const REMEMBERED_FILES_KEY: &str = "folder.remembered_files";
+
+/// Settings key (`FileRecord`): files a folder course got that a course the AI app may not read
+/// has too. They close nothing while that course has them: a handout can belong to both.
+pub const COPIED_FILES_KEY: &str = "folder.copied_files";
+
+/// By course id, the SHA-256 of files (never of an empty file, which says nothing). An entry
+/// goes with its course.
+pub type FileRecord = BTreeMap<String, BTreeSet<String>>;
+
+/// The fingerprint of the calendars that mirror the dates of 0.1 (`migrate_v4`).
+const LEGACY_FINGERPRINT: &str = "legacy";
 
 /// SHA-256 of no bytes at all.
 const EMPTY_FILE: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -41,20 +54,29 @@ const JSON_WITH_IDS: [(&str, &str); 7] = [
 impl Store {
     /// Whether the student set anything for the course that isn't its default: what a removal
     /// remembers (`CourseSettings::customised`), hidden, the answer to a removal suggestion, a
-    /// calendar accepted or turned down, the files chosen for the calendar. `NotFound` for an
-    /// unknown course.
-    pub fn has_student_settings(&self, course_id: &str) -> Result<bool> {
-        let settings = self.course_settings(course_id)?;
+    /// calendar accepted or turned down, the files chosen for the calendar. What has no effect
+    /// any more doesn't count: "I'm still taking this" and "not now" until a day before `today`,
+    /// and the calendar the upgrade made of dates from 0.1 (the dates count themselves, and
+    /// clearing them leaves that calendar behind). `NotFound` for an unknown course.
+    pub fn has_student_settings(&self, course_id: &str, today: NaiveDate) -> Result<bool> {
+        let mut settings = self.course_settings(course_id)?;
+        settings.keep_current_until = settings.keep_current_until.filter(|until| *until >= today);
+        if settings.calendar_fingerprint.as_deref() == Some(LEGACY_FINGERPRINT) {
+            settings.calendar = None;
+        }
         if settings.hidden || settings.customised() {
             return Ok(true);
         }
         Ok(self.conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM courses WHERE id = ?1
-                            AND (removal_snoozed_until IS NOT NULL
-                                 OR calendar_sources IS NOT NULL))
+                            AND (removal_snoozed_until >= ?2 OR calendar_sources IS NOT NULL))
                  OR EXISTS (SELECT 1 FROM course_calendars WHERE course_id = ?1
-                            AND state IN ('accepted', 'dismissed'))",
-            [course_id],
+                            AND state IN ('accepted', 'dismissed') AND fingerprint <> ?3)",
+            params![
+                course_id,
+                super::opt_date_text(Some(today)),
+                LEGACY_FINGERPRINT
+            ],
             |row| row.get(0),
         )?)
     }
@@ -72,29 +94,44 @@ impl Store {
             .collect())
     }
 
-    /// `MISSING_FILES_KEY`, of every folder source.
-    pub fn missing_files(&self) -> Result<BTreeMap<String, BTreeSet<String>>> {
-        Ok(self
-            .setting_or_absent(MISSING_FILES_KEY)?
-            .unwrap_or_default())
+    /// The ids of the course's files that had this content when they were last read; none for
+    /// the content of an empty file.
+    pub fn course_files_with(&self, course_id: &str, content_hash: &str) -> Result<Vec<String>> {
+        self.query_list(
+            "SELECT id FROM materials
+             WHERE course_id = ?1 AND content_hash = ?2 AND content_hash <> ?3",
+            [course_id, content_hash, EMPTY_FILE],
+            |row| row.get(0),
+        )
     }
 
-    /// Store `missing_files` again (nothing is written when it didn't change).
-    pub fn set_missing_files(&self, files: &BTreeMap<String, BTreeSet<String>>) -> Result<()> {
-        if *files == self.missing_files()? {
+    /// `REMEMBERED_FILES_KEY` or `COPIED_FILES_KEY`, of every folder source.
+    pub fn file_record(&self, key: &str) -> Result<FileRecord> {
+        Ok(self.setting_or_absent(key)?.unwrap_or_default())
+    }
+
+    /// Store a `file_record` again (nothing is written when it didn't change).
+    pub fn set_file_record(&self, key: &str, record: &FileRecord) -> Result<()> {
+        if *record == self.file_record(key)? {
             Ok(())
-        } else if files.is_empty() {
-            self.remove_setting(MISSING_FILES_KEY)
+        } else if record.is_empty() {
+            self.remove_setting(key)
         } else {
-            self.set_setting(MISSING_FILES_KEY, files)
+            self.set_setting(key, record)
         }
     }
 
-    /// Drop the courses `gone` picks from `missing_files` (purged, or their source removed).
-    pub fn forget_missing_files(&self, gone: impl Fn(&str) -> bool) -> Result<()> {
-        let mut files = self.missing_files()?;
-        files.retain(|course_id, _| !gone(course_id));
-        self.set_missing_files(&files)
+    /// Drop the courses `gone` picks from a `file_record`.
+    pub fn forget_files(&self, key: &str, gone: impl Fn(&str) -> bool) -> Result<()> {
+        let mut record = self.file_record(key)?;
+        record.retain(|course_id, _| !gone(course_id));
+        self.set_file_record(key, &record)
+    }
+
+    /// Drop the courses `gone` picks from both file records (purged, or their source removed).
+    pub fn forget_file_records(&self, gone: impl Fn(&str) -> bool) -> Result<()> {
+        self.forget_files(REMEMBERED_FILES_KEY, &gone)?;
+        self.forget_files(COPIED_FILES_KEY, &gone)
     }
 
     /// Give a course a new id, for a folder with a new name: everything the student set stays

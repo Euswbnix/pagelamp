@@ -7,10 +7,12 @@
 //! is slow and must not hold the write lock). Unchanged files are skipped cheaply by ingest.
 //!
 //! Files that turn up here with the content of a course the AI app may not read close this
-//! course too (`CourseDir::closed_text`): its AI access goes off in that first transaction,
-//! before any of its text is stored.
+//! course too (`CourseDir::closed_by`): its AI access goes off in that first transaction. Each
+//! file is judged again in the transaction that stores its text, because the student can move
+//! files while a sync runs.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -19,6 +21,7 @@ use pagelamp_core::Store;
 use pagelamp_core::ingest::{self, Extractor, IndexOutcome};
 use pagelamp_core::model::{CourseUpsert, MaterialKind, MaterialUpsert, Module, TextStatus};
 use pagelamp_core::source::{ProgressFn, SourceError, SyncProgress, SyncStage};
+use pagelamp_core::store::{COPIED_FILES_KEY, REMEMBERED_FILES_KEY};
 use pagelamp_core::timeline::parse_week_hint;
 use regex::Regex;
 use walkdir::WalkDir;
@@ -97,6 +100,16 @@ pub(crate) struct CourseDir<'a> {
     pub closed: &'a [ClosedCourse],
 }
 
+/// Whose text a file holds (`CourseDir::origin`).
+enum Origin<'a> {
+    /// The course's own, as far as anyone can tell.
+    Own,
+    /// Also that of a closed course, which still has it.
+    Copy,
+    /// That of a closed course.
+    ClosedBy(&'a ClosedCourse),
+}
+
 /// A file found under a course directory.
 pub(crate) struct FoundFile {
     pub path: PathBuf,
@@ -163,7 +176,7 @@ impl CourseDir<'_> {
             }
             None => None,
         };
-        let (closed_by, unread) = self.closed_text(store, &files)?;
+        let closed_by = self.closed_text(store, &files)?;
         let upsert = CourseUpsert {
             id: course_id.clone(),
             source_id: self.source_id.to_string(),
@@ -179,7 +192,7 @@ impl CourseDir<'_> {
         store.in_transaction(|store| {
             store.upsert_course(&upsert)?;
             if closed_by.is_some() {
-                store.set_course_ai_access(course_id, false)?;
+                self.close(store)?;
             }
             store.replace_modules(course_id, &modules)?;
             for file in &files {
@@ -197,15 +210,15 @@ impl CourseDir<'_> {
             store.set_course_institution(course_id, meta.institution.as_deref())?;
             Ok(())
         })?;
+        let closed_message = |closed: &ClosedCourse| {
+            format!(
+                "{dir_name}: AI access is off for this course now, because it holds files of \
+                 {:?}, which your AI app may not read. You can turn it on in the course's settings",
+                closed.name
+            )
+        };
         if let Some(closed) = closed_by {
-            warn(
-                report,
-                format!(
-                    "{dir_name}: AI access is off for this course now, because it holds files of \
-                     {closed:?}, which your AI app may not read. You can turn it on in the \
-                     course's settings"
-                ),
-            );
+            warn(report, closed_message(closed));
         }
         if !walk_complete {
             warn(
@@ -218,6 +231,13 @@ impl CourseDir<'_> {
         report.modules += modules.len();
         report.materials += files.len();
 
+        // Set by the check below, in the transaction that stores the file.
+        let closed_now: Cell<Option<&ClosedCourse>> = Cell::new(None);
+        let check = |store: &Store, hash: &str| {
+            closed_now.set(self.judge_new_text(store, hash)?);
+            Ok(())
+        };
+        let mut all_read = walk_complete;
         let supported: Vec<&FoundFile> = files.iter().filter(|f| f.supported).collect();
         for (index, file) in supported.iter().enumerate() {
             if self.extractor.is_cancelled() {
@@ -230,21 +250,20 @@ impl CourseDir<'_> {
                 stage: Some(SyncStage::IndexingFiles),
                 course: Some(label.clone()),
             });
-            if unread.contains(&file.material.id) {
-                warn(
-                    report,
-                    format!("{}: could not read the file", file.material.title),
-                );
-                continue;
-            }
             let mime = file.material.mime.as_deref();
-            let outcome = ingest::index_file_using(
+            let outcome = ingest::index_file_checked(
                 store,
                 &file.material.id,
                 &file.path,
                 mime,
                 self.extractor,
+                &check,
             );
+            if let Some(closed) = closed_now.take()
+                && outcome.is_ok()
+            {
+                warn(report, closed_message(closed));
+            }
             if let Some(message) = self.extractor.take_warning() {
                 warn(report, message);
             }
@@ -261,13 +280,15 @@ impl CourseDir<'_> {
                         format!("{}: no extractable text (scanned?)", file.material.title),
                     );
                 }
+                Ok(IndexOutcome::Unsupported) => {}
                 // Tried again next sync; the extractor's warning covers every such file.
-                Ok(IndexOutcome::Unsupported | IndexOutcome::Deferred(_)) => {}
+                Ok(IndexOutcome::Deferred(_)) => all_read = false,
                 Ok(IndexOutcome::Failed(message)) => {
                     warn(report, format!("{}: {message}", file.material.title));
                 }
                 // The file vanished or became unreadable during the sync: not fatal.
                 Err(pagelamp_core::Error::Io(err)) => {
+                    all_read = false;
                     warn(
                         report,
                         format!("{}: could not read the file ({err})", file.material.title),
@@ -276,38 +297,39 @@ impl CourseDir<'_> {
                 Err(other) => return Err(other.into()),
             }
         }
+        // The files of an open course are known from what was read of them now; what was
+        // remembered while its folder was missing has done its part.
+        if all_read
+            && store
+                .get_course(course_id)?
+                .is_some_and(|course| !course_folders::is_closed(&course))
+        {
+            store.forget_files(REMEMBERED_FILES_KEY, |id| id == course_id)?;
+        }
         Ok(())
     }
 
-    /// The closed course whose text this folder holds, if there is one, and the files (by
-    /// material id) that could not be compared: they are not read this time.
+    /// The closed course whose text this folder holds, if there is one: looked for before the
+    /// course is written, so that a folder with such files is closed from the start.
     ///
-    /// Only files that are new here, or changed, can bring such text in, and only with content
-    /// this course didn't have before: so a student who turns AI access on again isn't
-    /// overruled by the next sync. A new course is compared with every closed course of the
-    /// source (parts of one may have moved here), a course that was there before only with
-    /// those whose folder is missing (else a shared handout would close it).
+    /// Only files that are new here, or changed, can bring such text in, or copies that were
+    /// left alone until now (`COPIED_FILES_KEY`). A file that can't be read now is judged when
+    /// it is (`judge_new_text`).
     fn closed_text(
         &self,
         store: &Store,
         files: &[FoundFile],
-    ) -> Result<(Option<&str>, BTreeSet<String>), SourceError> {
-        let mut unread = BTreeSet::new();
-        let closed: Vec<&ClosedCourse> = self
-            .closed
-            .iter()
-            .filter(|course| course.missing || self.folder.is_new)
-            .collect();
-        let already = store
-            .get_course(&self.folder.course_id)?
-            .is_some_and(|course| !course.ai_materials().is_readable());
-        if closed.is_empty() || already {
-            return Ok((None, unread));
+    ) -> Result<Option<&ClosedCourse>, SourceError> {
+        if !self.can_be_closed(store)? {
+            return Ok(None);
         }
         let read_at: BTreeMap<String, Option<DateTime<Utc>>> = store
             .list_materials(&self.folder.course_id)?
             .into_iter()
-            .filter(|file| file.content_hash.is_some())
+            .filter(|file| {
+                let hash = file.content_hash.as_ref();
+                hash.is_some_and(|hash| self.folder.known_files.contains(hash))
+            })
             .map(|file| (file.id, file.published_at))
             .collect();
         for file in files.iter().filter(|file| file.supported) {
@@ -319,16 +341,79 @@ impl CourseDir<'_> {
                 return Err(SourceError::cancelled());
             }
             let Ok(hash) = ingest::sha256_file(&file.path) else {
-                unread.insert(file.material.id.clone());
                 continue;
             };
-            if !self.folder.known_files.contains(&hash)
-                && let Some(course) = closed.iter().find(|course| course.files.contains(&hash))
-            {
-                return Ok((Some(&course.name), unread));
+            if let Origin::ClosedBy(course) = self.origin(store, &hash)? {
+                return Ok(Some(course));
             }
         }
-        Ok((None, unread))
+        Ok(None)
+    }
+
+    /// Judge a file's content in the transaction that stores its text: it closes the course
+    /// (which one it came from is returned), or is kept in mind as a copy.
+    fn judge_new_text(
+        &self,
+        store: &Store,
+        hash: &str,
+    ) -> pagelamp_core::Result<Option<&ClosedCourse>> {
+        if !self.can_be_closed(store)? {
+            return Ok(None);
+        }
+        match self.origin(store, hash)? {
+            Origin::Own => Ok(None),
+            Origin::Copy => {
+                let mut copies = store.file_record(COPIED_FILES_KEY)?;
+                let own = copies.entry(self.folder.course_id.clone()).or_default();
+                own.insert(hash.to_string());
+                store.set_file_record(COPIED_FILES_KEY, &copies)?;
+                Ok(None)
+            }
+            Origin::ClosedBy(course) => {
+                self.close(store)?;
+                Ok(Some(course))
+            }
+        }
+    }
+
+    /// Whether there is anything to look for: not in a course the AI app may not read anyway.
+    /// (So a student who turns AI access on again isn't overruled by the next sync: the files
+    /// are the course's own by then.)
+    fn can_be_closed(&self, store: &Store) -> pagelamp_core::Result<bool> {
+        Ok(self
+            .closed
+            .iter()
+            .any(|c| c.course_id != self.folder.course_id)
+            && store
+                .get_course(&self.folder.course_id)?
+                .is_none_or(|course| course.ai_materials().is_readable()))
+    }
+
+    /// Turn AI access off for this course.
+    fn close(&self, store: &Store) -> pagelamp_core::Result<()> {
+        store.set_course_ai_access(&self.folder.course_id, false)?;
+        store.forget_files(COPIED_FILES_KEY, |id| id == self.folder.course_id)
+    }
+
+    /// Whose text a file with this content is. A folder whose name is new is closed by any file
+    /// of a closed course: parts of that course may have moved here. A course that was there
+    /// before is closed only by a file that the closed course doesn't have any more, else every
+    /// shared handout would close it.
+    fn origin(&self, store: &Store, hash: &str) -> pagelamp_core::Result<Origin<'_>> {
+        if self.folder.known_files.contains(hash) {
+            return Ok(Origin::Own);
+        }
+        let mut origin = Origin::Own;
+        for course in self.closed {
+            if course.course_id == self.folder.course_id || !course.knows(store, hash)? {
+                continue;
+            }
+            if self.folder.is_new || !course.holds(store, self.source_id, self.extractor, hash)? {
+                return Ok(Origin::ClosedBy(course));
+            }
+            origin = Origin::Copy;
+        }
+        Ok(origin)
     }
 
     /// Walk the course directory: modules (first-level sub-directories) and files.

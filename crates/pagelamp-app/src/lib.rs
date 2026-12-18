@@ -769,7 +769,7 @@ impl App {
         store.in_transaction(|store| {
             pagelamp_core::coverage::remove_for_source(store, source_id)?;
             pagelamp_core::term::forget_dates_records(store, |id| id.starts_with(&prefix))?;
-            store.forget_missing_files(|id| id.starts_with(&prefix))?;
+            store.forget_file_records(|id| id.starts_with(&prefix))?;
             store.remove_source(source_id)
         })?;
         if source.kind != SourceKind::Folder {

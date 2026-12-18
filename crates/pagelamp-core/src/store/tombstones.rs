@@ -264,7 +264,7 @@ impl Store {
             crate::coverage::remove(self, course_id)?;
             // So do its entries in the dates records (confirmed, copied from or to it).
             crate::term::forget_dates_records(self, |id| id == course_id)?;
-            self.forget_missing_files(|id| id == course_id)?;
+            self.forget_file_records(|id| id == course_id)?;
             // The delete triggers only add FTS5 delete keys; merge the segments so the old
             // terms go.
             self.conn

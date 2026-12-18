@@ -14,7 +14,7 @@ use pagelamp_app::{
 use pagelamp_core::model::*;
 use pagelamp_core::paths;
 use pagelamp_core::secrets::{MemorySecrets, SecretBackend};
-use pagelamp_core::store::Store;
+use pagelamp_core::store::{REMEMBERED_FILES_KEY, Store};
 use serde_json::json;
 
 const CANVAS: &str = "canvas:lms.example.edu";
@@ -1202,8 +1202,6 @@ async fn a_folder_course_that_goes_leaves_the_dates_records() {
 /// course: it doesn't come back with its folder, until it is restored, with its settings.
 #[tokio::test]
 async fn a_course_whose_folder_is_gone_can_be_removed_and_restored() {
-    use pagelamp_core::store::MISSING_FILES_KEY;
-
     let f = fixture().await;
     let courses = f.temp.path().join("Courses");
     let away = f.temp.path().join("away");
@@ -1235,7 +1233,12 @@ async fn a_course_whose_folder_is_gone_can_be_removed_and_restored() {
     assert_eq!(summary.timeline.current_week, None);
     let id = summary.course.id.clone();
     let store = Store::open(&f.app.db_path()).unwrap();
-    assert!(store.missing_files().unwrap().contains_key(&id));
+    assert!(
+        store
+            .file_record(REMEMBERED_FILES_KEY)
+            .unwrap()
+            .contains_key(&id)
+    );
 
     let report = f
         .app
@@ -1246,7 +1249,7 @@ async fn a_course_whose_folder_is_gone_can_be_removed_and_restored() {
     assert!(store.get_course(&id).unwrap().is_none());
     assert_eq!(
         store
-            .setting::<serde_json::Value>(MISSING_FILES_KEY)
+            .setting::<serde_json::Value>(REMEMBERED_FILES_KEY)
             .unwrap(),
         None,
         "nothing of it is left"
@@ -1314,7 +1317,7 @@ async fn removing_the_source_forgets_its_missing_courses() {
         .await
         .unwrap();
     let store = Store::open(&f.app.db_path()).unwrap();
-    assert_eq!(store.missing_files().unwrap().len(), 1);
+    assert_eq!(store.file_record(REMEMBERED_FILES_KEY).unwrap().len(), 1);
     f.app.remove_source(&f.folder_source).unwrap();
-    assert!(store.missing_files().unwrap().is_empty());
+    assert!(store.file_record(REMEMBERED_FILES_KEY).unwrap().is_empty());
 }

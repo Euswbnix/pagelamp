@@ -48,7 +48,7 @@ mod migrate_v4;
 mod tombstones;
 
 pub use ai::USAGE_KEEP_DAYS;
-pub use folder_courses::MISSING_FILES_KEY;
+pub use folder_courses::{COPIED_FILES_KEY, FileRecord, REMEMBERED_FILES_KEY};
 pub use migrate_v4::COURSE_DATES_CONFIRMED;
 
 pub const SCHEMA_VERSION: i64 = 4;

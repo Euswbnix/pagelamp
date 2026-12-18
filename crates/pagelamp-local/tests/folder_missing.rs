@@ -5,16 +5,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use chrono::{NaiveDate, Utc};
+use chrono::{Days, Local, NaiveDate, Utc};
 use pagelamp_core::ai::MaterialSharing;
 use pagelamp_core::calendar::legacy_calendar;
 use pagelamp_core::ingest::Extractor;
 use pagelamp_core::model::*;
 use pagelamp_core::removal::RemovalReason;
 use pagelamp_core::source::{ProgressFn, SyncProgress, no_progress};
-use pagelamp_core::store::Store;
+use pagelamp_core::store::{COPIED_FILES_KEY, REMEMBERED_FILES_KEY, Store};
 use pagelamp_core::term::{CONFIRMED_DATES_KEY, COPIED_DATES_KEY};
+use pagelamp_core::views::{self, AsOf};
 use pagelamp_local::{FolderSyncReport, sync_folder};
 use serde_json::json;
 
@@ -62,6 +64,11 @@ fn date(text: &str) -> NaiveDate {
     NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap()
 }
 
+/// For what only counts until a day.
+fn in_days(days: u64) -> NaiveDate {
+    Local::now().date_naive() + Days::new(days)
+}
+
 /// The course row, which must be there.
 fn course(store: &Store, dir: &str) -> Course {
     store
@@ -84,6 +91,11 @@ fn move_dir(root: &Path, from: &str, to: &str) {
     fs::rename(root.join(from), to).unwrap();
 }
 
+/// Whether an AI app's search finds `word`.
+fn ai_finds(store: &Store, word: &str) -> bool {
+    !store.search_ai_readable(word, None, 10).unwrap().is_empty()
+}
+
 /// One warning that contains every one of `parts`.
 #[track_caller]
 fn assert_warns(report: &FolderSyncReport, parts: &[&str]) {
@@ -98,6 +110,7 @@ fn assert_warns(report: &FolderSyncReport, parts: &[&str]) {
 }
 
 fn add_calendar(store: &Store, course_id: &str, origin: &str, state: &str) {
+    let fingerprint = if origin == "legacy" { "legacy" } else { "f" };
     let calendar = legacy_calendar(date("2026-09-08"), Some(date("2026-12-18")));
     let calendar = serde_json::to_string(&calendar).unwrap();
     store
@@ -106,8 +119,8 @@ fn add_calendar(store: &Store, course_id: &str, origin: &str, state: &str) {
             "INSERT INTO course_calendars
                  (course_id, origin, state, calendar_json, evidence_json, checks_json,
                   manifest_json, fingerprint, created_at, decided_at)
-             VALUES (?1, ?2, ?3, ?4, '[]', '{}', '[]', 'f', '2026-09-09T00:00:00Z', NULL)",
-            [course_id, origin, state, &calendar],
+             VALUES (?1, ?2, ?3, ?4, '[]', '{}', '[]', ?5, '2026-09-09T00:00:00Z', NULL)",
+            [course_id, origin, state, &calendar, fingerprint],
         )
         .unwrap();
 }
@@ -171,12 +184,10 @@ const SETTINGS: [(&str, Setter); 12] = [
             .unwrap()
     }),
     ("still taking it", |s, c| {
-        s.set_keep_current_until(c, Some(date("2027-04-30")))
-            .unwrap()
+        s.set_keep_current_until(c, Some(in_days(90))).unwrap()
     }),
     ("not now", |s, c| {
-        s.set_removal_snoozed_until(c, Some(date("2027-01-15")))
-            .unwrap()
+        s.set_removal_snoozed_until(c, Some(in_days(30))).unwrap()
     }),
     ("calendar", |s, c| add_calendar(s, c, "user", "accepted")),
     ("calendar turned down", |s, c| {
@@ -288,6 +299,27 @@ fn the_dates_records_of_a_missing_course_stay() {
     );
 }
 
+/// The week view says why nothing is there, not that the course is over or hasn't started.
+#[test]
+fn the_week_of_a_missing_course_says_that_its_folder_is_missing() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO101 Intro/Week 1/notes.txt", "one");
+    write(root, "DEM212 Methods/notes.txt", "two");
+    sync(&store, root);
+    let gone = id("DEMO101 Intro");
+    store
+        .set_course_term(&gone, Some(Local::now().date_naive()), None)
+        .unwrap();
+    fs::remove_dir_all(root.join("DEMO101 Intro")).unwrap();
+    sync(&store, root);
+    for week in [None, Some(1)] {
+        let view = views::week_materials(&store, &gone, week, false, AsOf::now_local()).unwrap();
+        let note = view.note.unwrap();
+        assert!(note.contains("folder can't be found right now"), "{note}");
+    }
+}
+
 /// A kept course isn't a dead end: with its settings back at their defaults the next sync
 /// deletes it.
 #[test]
@@ -309,6 +341,51 @@ fn a_missing_course_without_settings_any_more_is_pruned() {
         .unwrap();
     sync(&store, root);
     assert!(!exists(&store, "DEMO101 Intro"));
+}
+
+/// What has no effect any more keeps no course: a day that has passed, and the calendar the
+/// upgrade from 0.1 made of dates the student has cleared since.
+#[test]
+fn settings_that_ran_out_keep_no_course() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    let passed = Local::now().date_naive() - Days::new(1);
+    let dirs = ["DEMO101 Kept", "DEMO102 Not now", "DEMO103 Old dates"];
+    for dir in dirs.into_iter().chain(["DEM212 Methods"]) {
+        write(root, &format!("{dir}/notes.txt"), dir);
+    }
+    sync(&store, root);
+    store
+        .set_keep_current_until(&id(dirs[0]), Some(in_days(0)))
+        .unwrap();
+    store
+        .set_removal_snoozed_until(&id(dirs[1]), Some(in_days(0)))
+        .unwrap();
+    add_calendar(&store, &id(dirs[2]), "legacy", "accepted");
+    store
+        .set_course_term(&id(dirs[2]), Some(date("2026-09-08")), None)
+        .unwrap();
+    for dir in dirs {
+        fs::remove_dir_all(root.join(dir)).unwrap();
+    }
+    sync(&store, root);
+    assert!(
+        dirs.iter().all(|dir| exists(&store, dir)),
+        "today still counts, and so do the dates"
+    );
+
+    store
+        .set_keep_current_until(&id(dirs[0]), Some(passed))
+        .unwrap();
+    store
+        .set_removal_snoozed_until(&id(dirs[1]), Some(passed))
+        .unwrap();
+    store.set_course_term(&id(dirs[2]), None, None).unwrap();
+    assert_eq!(calendar_states(&store, &id(dirs[2])), ["accepted"]);
+    sync(&store, root);
+    for dir in dirs {
+        assert!(!exists(&store, dir), "{dir}");
+    }
 }
 
 /// A mount point without its disk, or a cloud folder being rebuilt.
@@ -419,10 +496,10 @@ fn fill_course(store: &Store, dir: &str, other: &str) {
         )
         .unwrap();
     store
-        .set_keep_current_until(&course_id, Some(date("2027-04-30")))
+        .set_keep_current_until(&course_id, Some(in_days(90)))
         .unwrap();
     store
-        .set_removal_snoozed_until(&course_id, Some(date("2027-01-15")))
+        .set_removal_snoozed_until(&course_id, Some(in_days(30)))
         .unwrap();
     add_calendar(store, &course_id, "user", "accepted");
     let conn = store.conn();
@@ -745,6 +822,133 @@ fn nothing_is_guessed_when_a_rename_is_not_clear() {
     );
 }
 
+/// "DEMO101" may not be read, "DEMO101 new" may; the student gives the first another name and
+/// its old name to the second. One course is gone, one folder is new, with the same code: but
+/// the new folder holds the closed course's files, so the open course's settings don't go there.
+#[test]
+fn courses_that_trade_names_open_nothing() {
+    for edited in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let (root, store) = (temp.path(), store());
+        write(root, "DEMO101/a.txt", "one gammaword");
+        write(root, "DEMO101/b.txt", "two gammaword");
+        write(root, "DEMO101 new/c.txt", "three");
+        sync(&store, root);
+        store
+            .set_course_policy(&id("DEMO101"), AiPolicy::Prohibited, None)
+            .unwrap();
+        store
+            .set_course_policy(&id("DEMO101 new"), AiPolicy::LearningAid, None)
+            .unwrap();
+        move_dir(root, "DEMO101", "DEMO101 2025");
+        move_dir(root, "DEMO101 new", "DEMO101");
+        if edited {
+            write(root, "DEMO101 2025/a.txt", "one gammaword, edited");
+        }
+        for _ in 0..2 {
+            sync(&store, root);
+            assert_eq!(
+                course(&store, "DEMO101 2025").ai_policy,
+                AiPolicy::Unknown,
+                "not a rename"
+            );
+            assert!(!readable(&store, "DEMO101 2025"));
+            assert!(!ai_finds(&store, "gammaword"));
+            let open = course(&store, "DEMO101 new");
+            assert_eq!(open.ai_policy, AiPolicy::LearningAid);
+            assert!(!open.enrollment_active);
+        }
+    }
+}
+
+/// The code says which course a folder is only if no other course has it, there or removed.
+#[test]
+fn a_code_that_another_course_has_too_is_no_proof_of_a_rename() {
+    for removed in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let (root, store) = (temp.path(), store());
+        write(root, "DEMO101 Lectures/a.txt", "cells");
+        write(root, "DEMO101 Labs/b.txt", "leaves");
+        sync(&store, root);
+        store
+            .set_course_policy(&id("DEMO101 Labs"), AiPolicy::LearningAid, None)
+            .unwrap();
+        if removed {
+            let other = id("DEMO101 Lectures");
+            store
+                .remove_course(&other, RemovalReason::Other, true, false, Utc::now())
+                .unwrap();
+            store.purge_course(&other, Utc::now(), false).unwrap();
+        }
+        fs::remove_dir_all(root.join("DEMO101 Labs")).unwrap();
+        write(root, "DEMO101 Seminar/c.txt", "something else");
+        sync(&store, root);
+        assert_eq!(
+            course(&store, "DEMO101 Seminar").ai_policy,
+            AiPolicy::Unknown
+        );
+        assert!(!course(&store, "DEMO101 Labs").enrollment_active);
+    }
+}
+
+/// Nor when the folder holds another course's files.
+#[test]
+fn a_folder_with_another_course_s_files_is_not_the_course_its_code_names() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "Biology/a.txt", "cells");
+    write(root, "Biology/b.txt", "leaves");
+    write(root, "DEM212 Methods/rules.txt", "the same handout");
+    write(root, "DEM212 Methods/c.txt", "sampling");
+    sync(&store, root);
+    store
+        .set_course_policy(&id("DEM212 Methods"), AiPolicy::LearningAid, None)
+        .unwrap();
+    fs::remove_dir_all(root.join("DEM212 Methods")).unwrap();
+    write(root, "DEM212 Biology/a.txt", "cells");
+    write(root, "DEM212 Biology/b.txt", "leaves");
+    write(root, "DEM212 Biology/rules.txt", "the same handout");
+    sync(&store, root);
+    assert_eq!(
+        course(&store, "DEM212 Biology").ai_policy,
+        AiPolicy::Unknown
+    );
+    assert!(!course(&store, "DEM212 Methods").enrollment_active);
+}
+
+/// A rename says which course it is, not that everything in its folder is the course's own:
+/// what is new there is looked at as closely as in a new folder, where a copy is enough.
+#[test]
+fn a_renamed_course_that_got_closed_text_is_closed() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO101 Intro/a.txt", "one gammaword");
+    write(root, "DEMO101 Intro/b.txt", "two");
+    write(root, "DEM212 Methods/c.txt", "three");
+    write(root, "DEM212 Methods/handout.txt", "two");
+    sync(&store, root);
+    store
+        .set_course_policy(&id("DEMO101 Intro"), AiPolicy::Prohibited, None)
+        .unwrap();
+    store
+        .set_course_policy(&id("DEM212 Methods"), AiPolicy::LearningAid, None)
+        .unwrap();
+    // The handout it always had is its own under any name.
+    move_dir(root, "DEM212 Methods", "DEM212 Statistics");
+    sync(&store, root);
+    assert!(readable(&store, "DEM212 Statistics"));
+    move_dir(root, "DEM212 Statistics", "DEM212 Sampling");
+    write(root, "DEM212 Sampling/a.txt", "one gammaword");
+    let report = sync(&store, root);
+    assert_eq!(
+        course(&store, "DEM212 Sampling").ai_policy,
+        AiPolicy::LearningAid,
+        "the same course"
+    );
+    assert!(!readable(&store, "DEM212 Sampling"));
+    assert_warns(&report, &["DEM212 Sampling", "DEMO101 Intro", "AI access"]);
+}
+
 /// On a disk that ignores case this is the same folder, and the course's ids don't change.
 #[test]
 fn a_folder_whose_name_only_changes_case_is_the_same_course() {
@@ -1060,4 +1264,384 @@ fn a_stopped_sync_keeps_the_settings_and_the_closed_text() {
     sync(&store, root);
     assert!(exists(&store, "DEMO101 Intro"));
     assert!(!readable(&store, "Archive"));
+}
+
+/// Closed text that moves into a course that was there before, while a folder with the closed
+/// course's name is there as well.
+#[test]
+fn closed_text_is_known_in_an_open_course_though_the_closed_name_is_still_there() {
+    type Change = fn(&Path);
+    let changes: [(&str, Change); 4] = [
+        ("the two folders trade names", |root| {
+            move_dir(root, "DEMO101 Intro", "between");
+            move_dir(root, "Open", "DEMO101 Intro");
+            move_dir(root, "between", "Open");
+        }),
+        ("the old name is used for something else", |root| {
+            move_dir(root, "DEMO101 Intro", "Open/last year");
+            write(root, "DEMO101 Intro/new.txt", "this year's");
+        }),
+        ("one file moves", |root| {
+            move_dir(root, "DEMO101 Intro/Week 1/a.txt", "Open/a.txt");
+        }),
+        ("one file takes the place of another", |root| {
+            move_dir(root, "DEMO101 Intro/Week 1/a.txt", "Open/own.txt");
+        }),
+    ];
+    for (name, change) in changes {
+        let temp = tempfile::tempdir().unwrap();
+        let (root, store) = (temp.path(), store());
+        write(root, "DEMO101 Intro/Week 1/a.txt", "one gammaword");
+        write(root, "DEMO101 Intro/b.txt", "two");
+        write(root, "Open/own.txt", "three");
+        sync(&store, root);
+        store
+            .set_course_policy(&id("DEMO101 Intro"), AiPolicy::Prohibited, None)
+            .unwrap();
+        change(root);
+        let report = sync(&store, root);
+        assert!(!readable(&store, "Open"), "{name}");
+        assert_warns(&report, &["Open", "DEMO101 Intro", "AI access"]);
+        assert!(!readable(&store, "DEMO101 Intro"), "{name}");
+        assert!(!ai_finds(&store, "gammaword"), "{name}");
+    }
+}
+
+/// A copy is no move: a handout can belong to both courses, wherever the closed one keeps it.
+/// When that course doesn't have it any more, the text has moved after all.
+#[test]
+fn a_copy_closes_a_course_when_the_original_goes() {
+    // Read before "Open", or after it.
+    for closed in ["DEMO101", "ZZ101"] {
+        let temp = tempfile::tempdir().unwrap();
+        let (root, store) = (temp.path(), store());
+        let [intro, biology] = ["Intro", "Biology"].map(|name| format!("{closed} {name}"));
+        write(root, &format!("{intro}/Week 1/a.txt"), "one gammaword");
+        write(root, &format!("{intro}/b.txt"), "two");
+        write(root, "Open/own.txt", "three");
+        sync(&store, root);
+        store
+            .set_course_policy(&id(&intro), AiPolicy::Prohibited, None)
+            .unwrap();
+        write(root, "Open/copy.txt", "one gammaword");
+        let stays_open = |dir: &str| {
+            for _ in 0..2 {
+                let report = sync(&store, root);
+                assert!(readable(&store, "Open"), "{dir}: {:?}", report.warnings);
+            }
+            assert!(!readable(&store, dir));
+        };
+        stays_open(&intro);
+        // Its own folder is put in order, then renamed.
+        move_dir(
+            root,
+            &format!("{intro}/Week 1/a.txt"),
+            &format!("{intro}/Handouts/a.txt"),
+        );
+        stays_open(&intro);
+        move_dir(root, &intro, &biology);
+        stays_open(&biology);
+
+        // The copy itself doesn't change when the original goes.
+        fs::remove_file(root.join(&biology).join("Handouts/a.txt")).unwrap();
+        let report = sync(&store, root);
+        assert!(!readable(&store, "Open"));
+        assert_warns(&report, &["Open", &biology, "AI access"]);
+        // The student decides what it is from now on.
+        store.set_course_ai_access(&id("Open"), true).unwrap();
+        sync(&store, root);
+        assert!(readable(&store, "Open"));
+    }
+}
+
+/// A course the student opens (again) is opened with everything it holds, copies included.
+#[test]
+fn a_copy_in_a_course_the_student_opens_is_its_own() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO101 Intro/a.txt", "one gammaword");
+    write(root, "Open/own.txt", "two");
+    sync(&store, root);
+    store
+        .set_course_ai_access(&id("DEMO101 Intro"), false)
+        .unwrap();
+    write(root, "Open/copy.txt", "one gammaword");
+    sync(&store, root);
+    assert!(readable(&store, "Open"));
+    store.set_course_ai_access(&id("Open"), false).unwrap();
+    sync(&store, root);
+    store.set_course_ai_access(&id("Open"), true).unwrap();
+    fs::remove_dir_all(root.join("DEMO101 Intro")).unwrap();
+    sync(&store, root);
+    assert!(readable(&store, "Open"));
+}
+
+/// What a course had while the other one was still open is its own: closing that one later,
+/// or losing its folder, doesn't close it.
+#[test]
+fn a_file_both_courses_had_before_one_was_closed_closes_nothing() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO101 Intro/rules.txt", "the same handout");
+    write(root, "Open/rules.txt", "the same handout");
+    sync(&store, root);
+    store
+        .set_course_policy(&id("DEMO101 Intro"), AiPolicy::Prohibited, None)
+        .unwrap();
+    sync(&store, root);
+    fs::remove_dir_all(root.join("DEMO101 Intro")).unwrap();
+    sync(&store, root);
+    assert!(readable(&store, "Open"));
+}
+
+/// The student moves files while a sync runs: each file is judged again when its text is
+/// stored, so what moves after the folders were compared is found too, at once.
+#[test]
+fn closed_text_that_moves_during_a_sync_is_not_opened() {
+    type Move = fn(&Path, &str);
+    let moves: [(&str, &str, Move); 2] = [
+        (
+            "Open: scanning files",
+            "the whole folder",
+            |root, closed| {
+                move_dir(root, closed, &format!("Open/{closed}"));
+            },
+        ),
+        ("Open: indexing files", "one file", |root, closed| {
+            move_dir(root, &format!("{closed}/a.txt"), "Open/own.txt");
+        }),
+    ];
+    for closed_first in [false, true] {
+        for (step, name, change) in moves {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().join("Courses");
+            let db = temp.path().join("pagelamp.db");
+            let store = Store::open(&db).unwrap();
+            add_source(&store);
+            // Read before "Open", or after it.
+            let closed = if closed_first { "DEMO101" } else { "ZZ101" };
+            write(&root, &format!("{closed}/a.txt"), "one gammaword");
+            write(&root, "Open/own.txt", "two");
+            sync(&store, &root);
+            store.set_course_ai_access(&id(closed), false).unwrap();
+            if closed_first {
+                // Also text that this very sync reads for the first time.
+                write(&root, &format!("{closed}/a.txt"), "another gammaword");
+            }
+            let moved = AtomicBool::new(false);
+            let report = sync_with(&store, &root, &|event| {
+                if let SyncProgress::Step { message, .. } = &event
+                    && message == step
+                    && !moved.swap(true, Ordering::Relaxed)
+                {
+                    change(&root, closed);
+                }
+                let reader = Store::open_read_only(&db).unwrap();
+                assert!(!ai_finds(&reader, "gammaword"), "{name}: {event:?}");
+            });
+            assert!(moved.load(Ordering::Relaxed), "{name}");
+            assert!(!readable(&store, "Open"), "{name}");
+            assert_warns(&report, &["Open", closed, "AI access"]);
+            for _ in 0..2 {
+                sync(&store, &root);
+                assert!(!readable(&store, "Open"), "{name}");
+            }
+        }
+    }
+}
+
+/// A sync that stops at the first course it reads.
+fn stopped_sync(store: &Store, root: &Path) {
+    let cancel = pagelamp_core::source::CancelFlag::new();
+    let extractor = Extractor::default().cancellable(cancel.clone());
+    let stop = |event: SyncProgress| {
+        if matches!(event, SyncProgress::Step { .. }) {
+            cancel.cancel();
+        }
+    };
+    let err = sync_folder(store, SOURCE, root, None, &extractor, &stop).unwrap_err();
+    assert!(err.cancelled, "{err:?}");
+}
+
+/// Nor what an open course had: a handout it shares with a closed one is still its own when the
+/// sync that should have read it again was stopped.
+#[test]
+fn a_stopped_sync_doesnt_forget_what_an_open_course_had() {
+    for renamed in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let (root, store) = (temp.path().join("Courses"), store());
+        write(&root, "A first/first.txt", "read before the others");
+        write(&root, "DEMO101 Intro/rules.txt", "the same handout");
+        write(&root, "DEM212 Methods/rules.txt", "the same handout");
+        write(&root, "DEM212 Methods/own.txt", "two");
+        sync(&store, &root);
+        store
+            .set_course_ai_access(&id("DEMO101 Intro"), false)
+            .unwrap();
+        store
+            .set_course_policy(&id("DEM212 Methods"), AiPolicy::LearningAid, None)
+            .unwrap();
+        move_dir(temp.path(), "Courses/DEMO101 Intro", "away/1");
+        let now = if renamed {
+            sync(&store, &root);
+            move_dir(&root, "DEM212 Methods", "DEM212 Statistics");
+            "DEM212 Statistics"
+        } else {
+            move_dir(temp.path(), "Courses/DEM212 Methods", "away/2");
+            sync(&store, &root);
+            move_dir(temp.path(), "away/2", "Courses/DEM212 Methods");
+            "DEM212 Methods"
+        };
+        stopped_sync(&store, &root);
+        assert!(store.list_materials(&id(now)).unwrap().is_empty());
+        sync(&store, &root);
+        assert!(readable(&store, now), "renamed: {renamed}");
+        assert_eq!(course(&store, now).ai_policy, AiPolicy::LearningAid);
+    }
+}
+
+/// A sync that stops before it read the closed course again forgets nothing of it: its files
+/// are known when they turn up elsewhere at the next one.
+#[test]
+fn a_stopped_sync_doesnt_forget_what_a_closed_course_held() {
+    for renamed in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let (root, store) = (temp.path().join("Courses"), store());
+        write(&root, "A first/first.txt", "read before the others");
+        write(&root, "DEMO101 Intro/a.txt", "one gammaword");
+        write(&root, "DEMO101 Intro/b.txt", "two");
+        write(&root, "Open/own.txt", "three");
+        sync(&store, &root);
+        store
+            .set_course_ai_access(&id("DEMO101 Intro"), false)
+            .unwrap();
+        let now = if renamed {
+            move_dir(&root, "DEMO101 Intro", "DEMO101 Biology");
+            "DEMO101 Biology"
+        } else {
+            move_dir(temp.path(), "Courses/DEMO101 Intro", "away");
+            sync(&store, &root);
+            move_dir(temp.path(), "away", "Courses/DEMO101 Intro");
+            "DEMO101 Intro"
+        };
+        stopped_sync(&store, &root);
+        assert!(course(&store, now).enrollment_active);
+        assert!(store.list_materials(&id(now)).unwrap().is_empty());
+
+        move_dir(&root, &format!("{now}/a.txt"), "Open/a.txt");
+        let report = sync(&store, &root);
+        assert!(!readable(&store, "Open"), "renamed: {renamed}");
+        assert_warns(&report, &["Open", now, "AI access"]);
+    }
+}
+
+/// A file that takes the place of another and looks the same from outside (its time didn't
+/// change) is judged when its text is read.
+#[test]
+fn closed_text_in_a_file_that_seems_unchanged_is_known() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO101 Intro/a.txt", "one gammaword");
+    write(root, "Open/own.txt", "two");
+    let same_time = |relative: &str| {
+        let file = fs::File::options()
+            .write(true)
+            .open(root.join(relative))
+            .unwrap();
+        let at = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_790_000_000);
+        file.set_modified(at).unwrap();
+    };
+    same_time("DEMO101 Intro/a.txt");
+    same_time("Open/own.txt");
+    sync(&store, root);
+    store
+        .set_course_ai_access(&id("DEMO101 Intro"), false)
+        .unwrap();
+    move_dir(root, "DEMO101 Intro/a.txt", "Open/own.txt");
+    let report = sync(&store, root);
+    assert!(!readable(&store, "Open"));
+    assert_warns(&report, &["Open", "DEMO101 Intro", "AI access"]);
+}
+
+/// A file that can't be read in one sync is judged in the one that reads it.
+#[cfg(unix)]
+#[test]
+fn closed_text_in_a_file_that_could_not_be_read_at_first_is_known() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO101 Intro/a.txt", "one gammaword");
+    write(root, "Open/own.txt", "two");
+    sync(&store, root);
+    store
+        .set_course_ai_access(&id("DEMO101 Intro"), false)
+        .unwrap();
+    move_dir(root, "DEMO101 Intro/a.txt", "Open/own.txt");
+    let file = root.join("Open/own.txt");
+    let mode = |mode| fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o000);
+    if fs::read(&file).is_ok() {
+        return; // This user reads everything (root).
+    }
+    let report = sync(&store, root);
+    assert_warns(&report, &["own.txt", "could not read"]);
+    mode(0o644);
+    sync(&store, root);
+    assert!(!readable(&store, "Open"));
+    assert!(!ai_finds(&store, "gammaword"));
+}
+
+/// The records of a folder sync don't outlive their reason.
+#[test]
+fn what_is_remembered_of_files_goes_when_it_is_not_needed() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path().join("Courses"), store());
+    let record = |key: &str| -> Vec<(String, usize)> {
+        let record = store.file_record(key).unwrap();
+        record
+            .into_iter()
+            .map(|(id, files)| (id, files.len()))
+            .collect()
+    };
+    write(&root, "DEMO101 Intro/a.txt", "one");
+    write(&root, "DEM212 Methods/b.txt", "two");
+    sync(&store, &root);
+    assert_eq!(record(REMEMBERED_FILES_KEY), [], "nothing is closed");
+    let (closed, open) = (id("DEMO101 Intro"), id("DEM212 Methods"));
+    store.set_course_ai_access(&closed, false).unwrap();
+    store
+        .set_course_policy(&open, AiPolicy::LearningAid, None)
+        .unwrap();
+    write(&root, "DEM212 Methods/copy.txt", "one");
+    sync(&store, &root);
+    assert_eq!(record(REMEMBERED_FILES_KEY), [(closed.clone(), 1)]);
+    assert_eq!(record(COPIED_FILES_KEY), [(open.clone(), 1)]);
+
+    // Missing, an open course is remembered too; back and read, it isn't any more.
+    move_dir(temp.path(), "Courses/DEM212 Methods", "away");
+    sync(&store, &root);
+    let both = [(open.clone(), 2), (closed.clone(), 1)];
+    assert_eq!(record(REMEMBERED_FILES_KEY), both);
+    move_dir(temp.path(), "away", "Courses/DEM212 Methods");
+    sync(&store, &root);
+    assert_eq!(record(REMEMBERED_FILES_KEY), [(closed.clone(), 1)]);
+    assert!(readable(&store, "DEM212 Methods"), "still a copy");
+    assert_eq!(record(COPIED_FILES_KEY), [(open.clone(), 1)]);
+
+    // A course that goes takes its entries with it.
+    write(&root, "DEM301 Plain/copy.txt", "something");
+    sync(&store, &root);
+    write(&root, "DEM301 Plain/copy.txt", "one");
+    sync(&store, &root);
+    assert_eq!(record(COPIED_FILES_KEY).len(), 2);
+    fs::remove_dir_all(root.join("DEM301 Plain")).unwrap();
+    sync(&store, &root);
+    assert!(!exists(&store, "DEM301 Plain"));
+    assert_eq!(record(COPIED_FILES_KEY), [(open, 1)]);
+
+    // The student opens the closed course.
+    store.set_course_ai_access(&closed, true).unwrap();
+    sync(&store, &root);
+    assert_eq!(record(REMEMBERED_FILES_KEY), []);
+    assert_eq!(record(COPIED_FILES_KEY), []);
 }

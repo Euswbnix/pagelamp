@@ -30,8 +30,8 @@
 //! - A root without any course folder, or with an entry that can't be judged, changes nothing.
 //! - One course gone, one folder new, clearly the same course: the course gets the new name and
 //!   ids, and keeps what the student set. Nothing else is guessed.
-//! - A folder in which files of a course turn up that the AI app may not read is closed to it
-//!   (`ai_access` off) before any of its text is stored.
+//! - A course to which files move from one the AI app may not read is closed to it (`ai_access`
+//!   off) before any of their text is stored; a new folder also by a copy of such a file.
 //!
 //! Each of these is said in the sync's warnings.
 //!
