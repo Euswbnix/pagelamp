@@ -998,3 +998,239 @@ async fn a_cloud_model_through_a_local_server_is_labelled_and_billed_as_the_clou
         "{usage:?}"
     );
 }
+
+/// The cloud explanation `with_cloud_model` sets up: Ollama here runs `local-model` in the cloud,
+/// its note and unknown price accepted.
+async fn with_cloud_model(app: &App) -> MockServer {
+    let cloud = tags(json!([{ "name": "local-model", "remote_host": "https://ollama.com:443" }]));
+    let server = with_local_model_listing(app, cloud).await;
+    let backend = BackendRef::Provider {
+        provider_id: "ollama".into(),
+    };
+    acknowledge_cloud_note(app, &backend);
+    app.acknowledge_unpriced_model(&backend, "local-model")
+        .unwrap();
+    server
+}
+
+/// Something another PageLamp process does to DEMO101 while this one's run goes on.
+type Elsewhere = fn(&Store);
+
+fn answered(store: &Store, answer: MaterialSharing) {
+    store
+        .set_course_material_sharing(&course_id("101"), answer)
+        .unwrap();
+}
+
+fn removed(store: &Store) {
+    let other = pagelamp_core::removal::RemovalReason::Other;
+    store
+        .remove_course(&course_id("101"), other, true, false, Utc::now())
+        .unwrap();
+}
+
+/// Question (b) no longer "allowed": DEMO101 is closed to a cloud model only.
+const LEAVES_ALLOWED: [(&str, Elsewhere); 3] = [
+    ("unanswered", |store| {
+        answered(store, MaterialSharing::Unanswered)
+    }),
+    ("not sure", |store| {
+        answered(store, MaterialSharing::NotSure)
+    }),
+    ("not allowed", |store| {
+        answered(store, MaterialSharing::NotAllowed)
+    }),
+];
+
+/// What closes DEMO101 to any model.
+const CLOSES_THE_COURSE: [(&str, Elsewhere); 4] = [
+    ("prohibited", |store| {
+        store
+            .set_course_policy(&course_id("101"), AiPolicy::Prohibited, None)
+            .unwrap()
+    }),
+    ("AI off", |store| {
+        store
+            .set_course_ai_access(&course_id("101"), false)
+            .unwrap()
+    }),
+    ("hidden", |store| {
+        store.set_course_hidden(&course_id("101"), true).unwrap()
+    }),
+    ("removed", removed),
+];
+
+/// What leaves nothing a run could be kept for.
+const GONE: [(&str, Elsewhere); 2] = [
+    ("deleted", |store| {
+        removed(store);
+        store
+            .purge_course(&course_id("101"), Utc::now(), false)
+            .unwrap();
+    }),
+    ("provider removed", |store| {
+        assert!(store.delete_model_provider("ollama").unwrap());
+    }),
+];
+
+/// How an explanation ended during which another process made a change: its error, the status of
+/// its row and how many requests had the week's text.
+#[derive(Debug, PartialEq)]
+struct Ended {
+    error: Option<AppErrorKind>,
+    row: Option<GenerationStatus>,
+    sent: usize,
+}
+
+/// An explanation of DEMO101 (answered "allowed") during which `change` happens as its first
+/// request arrives; the model gives `replies` in turn.
+async fn changed_while_the_model_is_asked(
+    cloud: bool,
+    change: Elsewhere,
+    replies: &[ResponseTemplate],
+) -> (Ended, String) {
+    let temp = tempfile::tempdir().unwrap();
+    let (app, _) = app_with_courses(temp.path());
+    answered(
+        &Store::open(&app.db_path()).unwrap(),
+        MaterialSharing::Allowed,
+    );
+    let server = if cloud {
+        with_cloud_model(&app).await
+    } else {
+        with_local_model(&app).await
+    };
+    let (db, replies) = (app.db_path(), replies.to_vec());
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(move |_: &wiremock::Request| {
+            let n = asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if n == 0 {
+                change(&Store::open(&db).unwrap());
+            }
+            replies[n.min(replies.len() - 1)].clone()
+        })
+        .mount(&server)
+        .await;
+    let result = app
+        .explain_week(
+            "DEMO101",
+            Some(3),
+            "explain-1",
+            ExplainOptions::default(),
+            |_| {},
+        )
+        .await;
+    let store = Store::open(&app.db_path()).unwrap();
+    let row = store.generation("explain-1").unwrap();
+    let kept = row.as_ref().is_some_and(|row| row.output_json.is_some());
+    assert_eq!(kept, result.is_ok(), "what a stopped run wrote isn't kept");
+    let ended = Ended {
+        error: result.as_ref().err().map(|err| err.kind),
+        row: row.map(|row| row.status),
+        sent: chat_requests(&server).await.len(),
+    };
+    (
+        ended,
+        result.err().map(|err| err.message).unwrap_or_default(),
+    )
+}
+
+/// The server turns the first request away for now.
+fn later() -> ResponseTemplate {
+    ResponseTemplate::new(429).insert_header("retry-after", "0")
+}
+
+/// The gate is asked again before a retry and before the explanation is kept, of what is stored
+/// then, whichever process changed it: a course closed to the model meanwhile gets no
+/// explanation, and its text doesn't go out again.
+#[tokio::test]
+async fn an_explanation_stops_once_its_course_is_closed_to_the_model() {
+    let good = answer(&explanation());
+    let stopped = |sent| Ended {
+        error: Some(AppErrorKind::Cancelled),
+        row: Some(GenerationStatus::Cancelled),
+        sent,
+    };
+    for (name, close) in CLOSES_THE_COURSE.into_iter().chain(LEAVES_ALLOWED) {
+        for replies in [vec![good.clone()], vec![later(), good.clone()]] {
+            let (ended, _) = changed_while_the_model_is_asked(true, close, &replies).await;
+            assert_eq!(ended, stopped(1), "{name}, {} replies", replies.len());
+        }
+    }
+    let explained = |sent| Ended {
+        error: None,
+        row: Some(GenerationStatus::Accepted),
+        sent,
+    };
+    // Nothing changed; or question (b), which is about the cloud, with a model on this computer.
+    let replies = [later(), good];
+    let (ended, _) = changed_while_the_model_is_asked(true, |_| {}, &replies).await;
+    assert_eq!(ended, explained(2));
+    for (name, answer) in LEAVES_ALLOWED {
+        let (ended, _) = changed_while_the_model_is_asked(false, answer, &replies).await;
+        assert_eq!(ended, explained(2), "{name}");
+    }
+}
+
+/// A run whose course was deleted or whose provider was removed while it ran keeps nothing,
+/// however the model answers.
+#[tokio::test]
+async fn an_explanation_whose_course_or_provider_is_gone_keeps_nothing() {
+    let unusable = answer(&json!({ "sections": [], "check_questions": [] }));
+    for (name, change) in GONE {
+        for (n, replies) in [
+            vec![answer(&explanation())],
+            vec![unusable.clone()],
+            vec![ResponseTemplate::new(401)],
+            vec![later(), answer(&explanation())],
+        ]
+        .iter()
+        .enumerate()
+        {
+            let (ended, message) = changed_while_the_model_is_asked(true, change, replies).await;
+            let nothing = Ended {
+                error: Some(AppErrorKind::Cancelled),
+                row: None,
+                sent: 1,
+            };
+            assert_eq!(ended, nothing, "{name} {n}");
+            let says_so = message.contains("the week was explained");
+            assert_eq!(says_so, name == "provider removed", "{n}: {message}");
+        }
+    }
+}
+
+/// Closed or stopped between the gate and the first request: nothing is sent.
+#[tokio::test]
+async fn an_explanation_closed_before_its_first_request_sends_nothing() {
+    for (name, close) in CLOSES_THE_COURSE
+        .into_iter()
+        .chain(LEAVES_ALLOWED)
+        .chain(GONE)
+    {
+        let temp = tempfile::tempdir().unwrap();
+        let (app, _) = app_with_courses(temp.path());
+        let store = Store::open(&app.db_path()).unwrap();
+        answered(&store, MaterialSharing::Allowed);
+        let server = with_cloud_model(&app).await;
+        let db = app.db_path();
+        let err = app
+            .explain_week(
+                "DEMO101",
+                Some(3),
+                "explain-1",
+                ExplainOptions::default(),
+                |event| {
+                    if matches!(event, GenEvent::Started { .. }) {
+                        close(&Store::open(&db).unwrap());
+                    }
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind, AppErrorKind::Cancelled, "{name}");
+        assert!(chat_requests(&server).await.is_empty(), "{name}");
+    }
+}

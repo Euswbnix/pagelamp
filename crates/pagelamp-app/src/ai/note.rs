@@ -37,7 +37,7 @@ use serde::{Deserialize, Serialize};
 
 use super::estimate::NOTE_MAX_OUTPUT;
 use super::prompts::{PROMPT_VERSION, WEEKLY_NOTE};
-use super::run::{RunRequest, not_asked_again};
+use super::run::{RunGate, RunRequest};
 use super::settings::{NOTE_ON_MONDAY, NOTE_TRIED_ON, backend_key};
 use super::{BackendRef, GenEvent, GenStage, GenerationMeta, ModelChoice, feature_choice};
 use crate::{App, AppError, AppErrorKind, Result};
@@ -46,6 +46,8 @@ use crate::{App, AppError, AppErrorKind, Result};
 pub const MAX_FOCUS_ITEMS: usize = 3;
 /// The longest note kept (characters); a longer one is cut at a sentence end when it can be.
 const MAX_NOTE_CHARS: usize = 1_200;
+/// What a run was doing when its provider went (`not_kept`).
+const WRITING: &str = "the weekly note was written";
 
 /// Options of one weekly note run.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -353,12 +355,15 @@ impl App {
             });
             (context, prompt, output)
         };
+        // Asked again before each request and before the end is stored: the courses it describes,
+        // none hidden or removed since, and the provider.
+        let gate = RunGate::structure_of(context.summary(), &choice.backend);
         let run = self
             .run_model(
                 RunRequest {
                     generation_id,
                     cancel: &cancel,
-                    may_send: not_asked_again(),
+                    may_send: self.may_send(&gate),
                     feature: AiFeature::WeeklyNote,
                     choice: &choice,
                     destination,
@@ -399,8 +404,7 @@ impl App {
                         err.model_error.map(|kind| kind.as_str()),
                     ),
                 };
-                self.write_store()?
-                    .record_generation(&record(status, None, kind))?;
+                self.record_ending(&gate, &cancel, &record(status, None, kind), WRITING)?;
                 return Err(err);
             }
         };
@@ -414,11 +418,8 @@ impl App {
             .and_then(|answer| checked_answer(answer, &context));
         let Some((text, focus, graded_work_left_out)) = checked else {
             let bad = ModelErrorKind::BadOutput;
-            self.write_store()?.record_generation(&record(
-                GenerationStatus::Failed,
-                None,
-                Some(bad.as_str()),
-            ))?;
+            let failed = record(GenerationStatus::Failed, None, Some(bad.as_str()));
+            self.record_ending(&gate, &cancel, &failed, WRITING)?;
             return Err(AppError {
                 model_error: Some(bad),
                 ..AppError::new(
@@ -447,11 +448,12 @@ impl App {
             automatic: options.automatic,
             graded_work_left_out,
         };
-        self.write_store()?.record_generation(&record(
+        let kept = record(
             GenerationStatus::Accepted,
             serde_json::to_string(&note).ok(),
             None,
-        ))?;
+        );
+        self.record_ending(&gate, &cancel, &kept, WRITING)?;
         Ok(note)
     }
 }

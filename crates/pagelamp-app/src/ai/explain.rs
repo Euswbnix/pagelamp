@@ -3,12 +3,12 @@
 //!
 //! - `explain_week`: registered as a run from the start; gated (the course must be visible and
 //!   `readable`; a cloud model reads it only once the student answered question (b) with
-//!   "allowed", D37); the materials that look like assessments are left out unless the student
-//!   includes them. The
-//!   answer is schema-constrained JSON: each paragraph's citation handles are resolved
-//!   locally, unknown ones are dropped and counted, a paragraph left without one is dropped,
-//!   and too many drops make it `bad_output`. Written in the output language (a setting: the
-//!   UI's language or the course's).
+//!   "allowed", D37), and the gate asked again before every request and before the explanation is
+//!   kept (`RunGate`); the materials that look like assessments are left out unless the student
+//!   includes them. The answer is schema-constrained JSON: each paragraph's citation handles are
+//!   resolved locally, unknown ones are dropped and counted, a paragraph left without one is
+//!   dropped, and too many drops make it `bad_output`. Written in the output language (a
+//!   setting: the UI's language or the course's).
 //! - `saved_explanations`: the kept explanations (5 per course and week), each marked `stale`
 //!   when its materials changed or new ones appeared that week.
 
@@ -31,13 +31,15 @@ use serde::{Deserialize, Serialize};
 
 use super::estimate::{EXPLANATION_MAX_OUTPUT, explanation_budget};
 use super::prompts::{PROMPT_VERSION, WEEKLY_EXPLANATION};
-use super::run::{RunRequest, not_asked_again};
+use super::run::{RunGate, RunRequest};
 use super::settings::{OUTPUT_LANGUAGE, backend_key};
 use super::{GenEvent, GenStage, GenerationMeta, feature_choice};
 use crate::{App, AppError, AppErrorKind, Result};
 
 /// The most check questions kept.
 const MAX_CHECK_QUESTIONS: usize = 3;
+/// What a run was doing when its provider went (`not_kept`).
+const EXPLAINING: &str = "the week was explained";
 
 /// The language explanations are written in (Settings → AI → Output language).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -361,12 +363,15 @@ impl App {
             });
             (course, week, week_starts, context, prompt, output)
         };
+        // Asked again before each request and before the end is stored: the course, its AI settings
+        // and question (b), and the provider, as they are stored then.
+        let gate = RunGate::text_of(&course.id, destination, &choice.backend);
         let run = self
             .run_model(
                 RunRequest {
                     generation_id,
                     cancel: &cancel,
-                    may_send: not_asked_again(),
+                    may_send: self.may_send(&gate),
                     feature: AiFeature::WeeklyExplanation,
                     choice: &choice,
                     destination,
@@ -407,8 +412,7 @@ impl App {
                         err.model_error.map(|kind| kind.as_str()),
                     ),
                 };
-                self.write_store()?
-                    .record_generation(&record(status, None, kind))?;
+                self.record_ending(&gate, &cancel, &record(status, None, kind), EXPLAINING)?;
                 return Err(err);
             }
         };
@@ -422,11 +426,8 @@ impl App {
             .and_then(|answer| ground(answer, &context));
         let Some((sections, check_questions, dropped_citations)) = grounded else {
             let bad = ModelErrorKind::BadOutput;
-            self.write_store()?.record_generation(&record(
-                GenerationStatus::Failed,
-                None,
-                Some(bad.as_str()),
-            ))?;
+            let failed = record(GenerationStatus::Failed, None, Some(bad.as_str()));
+            self.record_ending(&gate, &cancel, &failed, EXPLAINING)?;
             return Err(AppError {
                 model_error: Some(bad),
                 ..AppError::new(
@@ -458,11 +459,12 @@ impl App {
             dropped_citations,
             cite_ai_use: course.ai_policy == AiPolicy::AllowedWithCitation,
         };
-        self.write_store()?.record_generation(&record(
+        let kept = record(
             GenerationStatus::Accepted,
             serde_json::to_string(&explanation).ok(),
             None,
-        ))?;
+        );
+        self.record_ending(&gate, &cancel, &kept, EXPLAINING)?;
         Ok(explanation)
     }
 }

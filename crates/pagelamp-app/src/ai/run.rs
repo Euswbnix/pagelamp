@@ -27,8 +27,8 @@ use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 use pagelamp_core::ai::{AiFeature, BlockReason, Destination, UsageRecord};
-use pagelamp_core::ai_gate::RenderedPrompt;
-use pagelamp_core::store::usage_cutoff;
+use pagelamp_core::ai_gate::{ContextSummary, RenderedPrompt, text_block};
+use pagelamp_core::store::{GenerationRecord, GenerationStatus, Store, usage_cutoff};
 use pagelamp_llm::estimate::{cjk_tenths, count_tokens_upper, usage_cost};
 use pagelamp_llm::request::Notice;
 use pagelamp_llm::{
@@ -193,11 +193,72 @@ pub(crate) struct RunRequest<'a> {
     pub max_output_tokens: u32,
 }
 
-/// The `may_send` of a feature whose gate is asked only before its run starts: its token alone
-/// stops it between requests, on a change made in this process (study plans, explanations and
-/// weekly notes so far).
-pub(crate) fn not_asked_again() -> MaySend {
-    Arc::new(|| true)
+/// What an explanation, a study plan or a weekly note asks again while it runs, of what is
+/// stored then (another process may have changed it): before each request (`App::may_send`) and
+/// before its end is stored (`App::record_ending`).
+#[derive(Clone)]
+pub(crate) struct RunGate {
+    backend: BackendRef,
+    /// The courses its prompt is about.
+    courses: Vec<String>,
+    /// Where it sends their materials' text; `None`: their structure only, which question (b)
+    /// isn't about.
+    text_to: Option<Destination>,
+}
+
+/// What a `RunGate` finds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GateNow {
+    Open,
+    /// A course may not be sent any more: hidden, or removed and not purged yet; for a run that
+    /// sends text also its AI settings (`text_block`).
+    Closed,
+    CourseGone,
+    ProviderGone,
+}
+
+impl RunGate {
+    /// The gate of a run that sends the text of one course's materials to `destination`.
+    pub(crate) fn text_of(course_id: &str, destination: Destination, backend: &BackendRef) -> Self {
+        Self {
+            backend: backend.clone(),
+            courses: vec![course_id.to_string()],
+            text_to: Some(destination),
+        }
+    }
+
+    /// The gate of a run that sends only the structure of the courses in `context`.
+    pub(crate) fn structure_of(context: &ContextSummary, backend: &BackendRef) -> Self {
+        Self {
+            backend: backend.clone(),
+            courses: context
+                .courses
+                .iter()
+                .map(|course| course.course_id.clone())
+                .collect(),
+            text_to: None,
+        }
+    }
+
+    fn ask(&self, store: &Store) -> pagelamp_core::Result<GateNow> {
+        let mut closed = false;
+        for id in &self.courses {
+            let Some(course) = store.get_course(id)? else {
+                return Ok(GateNow::CourseGone);
+            };
+            closed |= match self.text_to {
+                Some(destination) => text_block(&course, destination).is_some(),
+                None => course.hidden,
+            };
+        }
+        Ok(if provider_gone(store, &self.backend)? {
+            GateNow::ProviderGone
+        } else if closed {
+            GateNow::Closed
+        } else {
+            GateNow::Open
+        })
+    }
 }
 
 /// A finished run: the answer as it came (the feature validates it) and its provenance.
@@ -517,6 +578,74 @@ impl App {
             estimated: usage.estimated,
         })
     }
+
+    /// The `may_send` of a run with `gate`; a gate that can't be asked sends nothing.
+    pub(crate) fn may_send(&self, gate: &RunGate) -> MaySend {
+        let (app, gate) = (self.clone(), gate.clone());
+        Arc::new(move || {
+            let now = app
+                .read_store()
+                .and_then(|store| gate.ask(&store).map_err(Into::into));
+            match now {
+                Ok(now) => now == GateNow::Open,
+                Err(err) => {
+                    tracing::warn!("an AI run stops, its gate can't be asked: {err}");
+                    false
+                }
+            }
+        })
+    }
+
+    /// The last store step of a run with `gate`: its end (`record`), kept as the gate finds it
+    /// then. A course deleted or a provider removed while it ran: nothing is kept, and the error
+    /// says how it ended instead (`while_`: what it was doing). Stopped, or a course that may not
+    /// be sent any more: it is kept as cancelled, without what it wrote.
+    pub(crate) fn record_ending(
+        &self,
+        gate: &RunGate,
+        cancel: &CancellationToken,
+        record: &GenerationRecord,
+        while_: &str,
+    ) -> Result<()> {
+        let now = self.write_store()?.in_transaction(|store| {
+            let now = match gate.ask(store)? {
+                GateNow::Open if cancel.is_cancelled() => GateNow::Closed,
+                now => now,
+            };
+            match now {
+                GateNow::Open => store.record_generation(record)?,
+                GateNow::Closed => store.record_generation(&GenerationRecord {
+                    status: GenerationStatus::Cancelled,
+                    output_json: None,
+                    error_kind: None,
+                    ..record.clone()
+                })?,
+                GateNow::CourseGone | GateNow::ProviderGone => {}
+            }
+            Ok(now)
+        })?;
+        match now {
+            GateNow::Open => Ok(()),
+            GateNow::Closed | GateNow::CourseGone => Err(AppError::cancelled()),
+            GateNow::ProviderGone => Err(not_kept(while_)),
+        }
+    }
+}
+
+/// Whether `backend`'s provider is gone, as a run's last store step finds it.
+pub(crate) fn provider_gone(store: &Store, backend: &BackendRef) -> pagelamp_core::Result<bool> {
+    Ok(match backend {
+        BackendRef::Provider { provider_id } => store.model_provider(provider_id)?.is_none(),
+        _ => false,
+    })
+}
+
+/// How a run whose provider went while it ran ends: `while_` says what it was doing.
+pub(crate) fn not_kept(while_: &str) -> AppError {
+    AppError::new(
+        AppErrorKind::Cancelled,
+        format!("AI data was removed while {while_}: the model's answer wasn't kept."),
+    )
 }
 
 /// A generation id as a Codex run folder name: letters, digits, `-` and `_` only.
