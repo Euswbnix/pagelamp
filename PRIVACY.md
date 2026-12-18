@@ -123,10 +123,14 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   folder, or one with a new name, a copy of one file is enough. For a course you already had, the
   file must be gone from the first course: **a copy that both have stays readable in the second**,
   because it can be a handout of both, until the first one doesn't have it any more. If the first
-  course has a changed version in its place, the copy stays readable too. PageLamp knows files by
-  their content, so a file you changed in between isn't recognised. Nor are files in another course
-  folder, or the files of a course you removed, once its data is deleted, except those in a course
-  that PageLamp had closed for them.
+  course has a changed version in its place, a copy that an earlier sync already found stays
+  readable too. PageLamp knows files by their content, so a file you changed in between isn't
+  recognised. Nor are files in another course folder, or the files of a course you removed, once its
+  data is deleted, except those in a course that PageLamp had closed for them. If you let your AI
+  app read the first course, even for a while, PageLamp forgets the files that course doesn't have
+  any more: **in the next folder such a file moves to, your AI app can read it.** And PageLamp
+  doesn't look for such files in a course marked "No AI": what moved into it can be read once you
+  change that.
 - **(next) Sharing a course's materials with AI services:** `pagelamp course sharing <course>
   allowed|not-sure|not-allowed` (the app's screens for it are still turned off) records your
   answer, for example from the syllabus. With

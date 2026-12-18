@@ -128,8 +128,8 @@ On the main branch for the next pre-release; in no release yet.
     setting and `pagelamp courses` say why. You can turn it on, and it stays on, also when more
     files of the same course follow.
   - In a new folder a copy of such a file is enough for this. In a course you already had, a copy
-    closes nothing as long as the other course still has the file, or has a changed version in its
-    place: it can be a handout of both.
+    closes nothing as long as the other course still has the file or, for a copy an earlier sync
+    already found, has a changed version in its place: it can be a handout of both.
   - The sync says when it doesn't read a course because there is only a link to its folder.
   - What a sync says about a source stays on *Sources & sync*, while the app is open, until you hide
     it or that source has synced again, also when PageLamp started the sync by itself and another
