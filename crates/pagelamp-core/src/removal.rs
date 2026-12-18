@@ -114,8 +114,8 @@ pub struct CourseSettings {
     /// record written before these were kept has `None`: it comes back as `restored`.
     pub calendar_origin: Option<CalendarOrigin>,
     pub calendar_fingerprint: Option<String>,
-    /// Canvas listed the course as restricted by date when it was removed: a sync can't bring
-    /// it back (a restore says so).
+    /// Canvas listed the course as restricted by date, when it was removed or at a sync since
+    /// then: a sync can't bring it back (a restore says so).
     pub access_restricted: bool,
 }
 
@@ -146,6 +146,36 @@ impl CourseSettings {
     }
 }
 
+/// Settings key prefix, with a course's id after it: the folders of downloads a purge is setting
+/// aside for the student to keep (`Vec<SetAside>`). Written before the first rename and gone
+/// with the purge (or an undo), so a quit in between loses nothing: an undo puts the folders
+/// back, the next purge goes on from there. With a source's id after it: the folders that its
+/// removal keeps, which get their names back when a quit stopped it.
+pub const SET_ASIDE_PREFIX: &str = "removal.set_aside:";
+
+/// A folder of downloads and the name it gets when its files are kept. Both are names of direct
+/// children of the data folder's `files/`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetAside {
+    pub from: String,
+    pub to: String,
+}
+
+/// Settings key: a purge asked for the pre-update backup to go, and it isn't gone yet.
+pub const BACKUP_DELETION_KEY: &str = "removal.delete_backup";
+
+/// The pre-update backup is to be deleted, tried again until it is (`BACKUP_DELETION_KEY`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupDeletion {
+    /// When the data of the course was purged, or the time of the backup there was then if that is
+    /// later (the clock was ahead). One made after it (by another update) isn't the one the
+    /// student meant: it stays.
+    pub requested_at: Timestamp,
+    /// The last try failed.
+    #[serde(default)]
+    pub failed: bool,
+}
+
 /// `calendar` without its material text (break labels, week topics).
 pub fn dates_only(mut calendar: CourseCalendar) -> CourseCalendar {
     for item in &mut calendar.breaks {
@@ -170,7 +200,8 @@ pub struct Tombstone {
     pub removed_at: Timestamp,
     pub purge_after: Option<Timestamp>,
     pub purged_at: Option<Timestamp>,
-    /// "Keep downloaded files": the purge leaves them.
+    /// "Keep downloaded files": the purge gives them a folder of their own, whose name ends in
+    /// "(kept)".
     pub keep_files: bool,
     /// The downloaded files still wait for the Trash: set with the purge itself and cleared
     /// only once every folder is handled, so a quit or a failed move is retried later.

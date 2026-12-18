@@ -22,8 +22,9 @@ export function LifecycleBanner() {
   const [open, setOpen] = useState(false);
 
   const data = summary.data;
-  // After a removal the banner may go away with its dialog; the toast (global) stays.
-  if (!data?.show_banner) return null;
+  // While the review is open, a refresh that takes the banner away (a removal, "Keep") leaves the
+  // dialog: it closes itself.
+  if (!data || (!data.show_banner && !open)) return null;
   const candidates = data.courses.filter((c) => data.suggested.includes(c.course_id));
 
   async function notNow() {
@@ -38,7 +39,7 @@ export function LifecycleBanner() {
     }
   }
 
-  return (
+  const banner = (
     <section aria-label={t("banner.title", { count: candidates.length })}>
       <Notice
         icon={<Archive className="size-4 text-muted-foreground" aria-hidden />}
@@ -59,8 +60,13 @@ export function LifecycleBanner() {
           </div>
         }
       >
-        <p>{t("banner.body")}</p>
+        <p>{t("banner.body", { count: candidates.length })}</p>
       </Notice>
+    </section>
+  );
+  return (
+    <>
+      {data.show_banner ? banner : null}
       <RemoveCoursesDialog
         open={open}
         onOpenChange={setOpen}
@@ -68,6 +74,6 @@ export function LifecycleBanner() {
         candidates={candidates}
         initiallySelected={candidates.map((c) => c.course_id)}
       />
-    </section>
+    </>
   );
 }

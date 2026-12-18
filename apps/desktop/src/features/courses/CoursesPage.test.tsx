@@ -480,6 +480,32 @@ describe("CoursesPage — empty and error", () => {
     expect(syncAll).toHaveBeenCalledTimes(1);
   });
 
+  it("says where the courses are after the student removed them all", async () => {
+    const api = mockApi();
+    const courses = await api.listCourses();
+    await api.removeCourses(
+      courses.map((c) => c.course.id),
+      {
+        reason: null,
+        keep_downloaded_files: false,
+        purge_now: false,
+        delete_pre_update_backup: false,
+      },
+    );
+    renderRoute("/courses", { api });
+    expect(await screen.findByText("No courses here")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "The courses you removed are in Settings → Removed courses. Sync now to look for new ones, or add another source.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/haven't brought in any courses/)).toBeNull();
+    expect(screen.getByRole("link", { name: "Removed courses" })).toHaveAttribute(
+      "href",
+      paths.settings,
+    );
+  });
+
   it("says the courses are on their way while a sync runs, not 'No courses yet'", async () => {
     const api = mockApi();
     api.listCourses = vi.fn().mockResolvedValue([]);

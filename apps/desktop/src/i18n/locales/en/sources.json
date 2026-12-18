@@ -81,12 +81,38 @@
     "title": "Remove {{label}}?",
     "description": {
       "folder": "This removes the source and everything synced from it: its courses, and your AI-policy and term settings for those courses. The files in your folder aren't touched.",
-      "canvas": "This removes the source and everything synced from it: its courses, the course files you downloaded, your AI-policy and term settings for those courses, and its stored access token. Nothing in Canvas changes.",
+      "canvas": "This removes the source and everything synced from it: its courses, your AI-policy and term settings for those courses, and its stored access token. Nothing in Canvas changes.",
       "ical": "This removes the source, the deadlines and events synced from it, and its stored feed address. Your courses aren't affected, and your LMS calendar doesn't change."
     },
+    "folders": "The download folders of its courses go to the Trash with everything in them, including any files you put there yourself.",
+    "foldersCounted_one": "The download folders of its courses go to the Trash with everything in them: {{count}} file ({{size}}), including any you put there yourself.",
+    "foldersCounted_other": "The download folders of its courses go to the Trash with everything in them: {{count}} files ({{size}}), including any you put there yourself.",
+    "foldersAtLeast_one": "The download folders of its courses go to the Trash with everything in them: at least {{count}} file ({{size}}), including any you put there yourself.",
+    "foldersAtLeast_other": "The download folders of its courses go to the Trash with everything in them: at least {{count}} files ({{size}}), including any you put there yourself.",
+    "uncounted": "Not everything in {{folders}} could be read, so there may be more files.",
+    "shared_one": "The folder {{folders}} stays where it is as long as a course of another source uses it. A removed course still counts until its data is deleted.",
+    "shared_other": "The folders {{folders}} stay where they are as long as courses of another source use them. A removed course still counts until its data is deleted.",
+    "linked_one": "{{folders}} is a link to a folder somewhere else. It stays as it is, with the files there.",
+    "linked_other": "{{folders}} are links to folders somewhere else. They stay as they are, with the files there.",
+    "kept": "Files you chose to keep from removed courses stay in the data folder.",
     "confirm": "Remove source",
     "removing": "Removing…",
-    "done": "Removed {{label}}"
+    "done": "Removed {{label}}",
+    "resultTitle": "{{label}} was removed",
+    "foldersNow": "Where its download folders are now:",
+    "secretLeft": {
+      "canvas": "Its access token couldn't be deleted from your system keychain. You can delete the entry there yourself: its service name is {{service}}, its account {{account}}.",
+      "ical": "Its feed address couldn't be deleted from your system keychain. You can delete the entry there yourself: its service name is {{service}}, its account {{account}}."
+    },
+    "outcome": {
+      "in_trash": "in the Trash",
+      "kept": "kept at {{path}}",
+      "not_moved": "couldn't be moved (a file in it may be open), so it's still at {{path}}",
+      "unreadable": "couldn't be read (is its disk connected?), so nothing in it was moved. It's still at {{path}}",
+      "link": "a link, left as it is at {{path}}",
+      "shared": "left at {{path}} as long as a course of another source uses it",
+      "not_copied": "left at {{path}}, as a course of another source uses it. The files you chose to keep couldn't be copied out of it, so copy them yourself"
+    }
   },
   "addDialog": {
     "title": "Add a source",

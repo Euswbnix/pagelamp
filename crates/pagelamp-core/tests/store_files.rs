@@ -341,6 +341,21 @@ fn migrating_backs_up_the_database_first_and_keeps_only_the_newest_copy() {
     assert!(!dir.path().join("pagelamp.db.v1.bak.4242.tmp").exists());
 }
 
+/// A folder that can't be listed isn't one without backups.
+#[cfg(unix)]
+#[test]
+fn backups_in_a_folder_that_cant_be_listed_arent_called_deleted() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, path) = temp_db();
+    let mode = |mode| std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode));
+    mode(0o311).unwrap();
+    let deleted = pagelamp_core::store::delete_database_backups(&path);
+    let there =
+        pagelamp_core::store::has_database_backup_made_by(&path, std::time::SystemTime::now());
+    mode(0o755).unwrap();
+    assert!(deleted.is_err() && there.is_err());
+}
+
 #[test]
 fn the_backup_outcome_of_a_migration_is_recorded() {
     let (_dir, path) = temp_db();

@@ -6,6 +6,7 @@ import type { AiMaterialsState, Course } from "@/api/types";
 import { brand } from "@/brand";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { formatList } from "@/lib/format";
 import { useApiErrorText } from "@/lib/useApiErrorText";
 import { translateWithText } from "../timeline/evidence";
 
@@ -32,7 +33,7 @@ export function AiAccessSection({
   const mutation = useSetCourseAiAccess();
   const ids = { heading: useId(), switch: useId(), note: useId(), reason: useId() };
   const withheld = state === "withheld_by_policy";
-  const courses = new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(offFor);
+  const courses = formatList(offFor, i18n.language);
   const reason = state === "turned_off" && offFor.length > 0;
 
   async function toggle(allowed: boolean) {
