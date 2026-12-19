@@ -515,16 +515,24 @@ fn checked_answer(
     Some((text, focus, graded_sentences + graded_items))
 }
 
-/// `text` cut to `max` characters, at the last sentence end inside them when there is one.
+/// `text` cut to `max` characters: at the last sentence end in the second half of them, else after
+/// the last whole word, with "…".
 fn cut(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_string();
     }
     let head: String = text.chars().take(max).collect();
-    match head.rfind(['.', '!', '?', '。', '！', '？']) {
-        Some(end) => head[..end + head[end..].chars().next().map_or(1, char::len_utf8)].to_string(),
-        None => head,
+    let half = head.char_indices().nth(max / 2).map_or(0, |(at, _)| at);
+    if let Some(end) = head.rfind(['.', '!', '?', '。', '！', '？'])
+        && end >= half
+    {
+        return head[..end + head[end..].chars().next().map_or(1, char::len_utf8)].to_string();
     }
+    // (Room for the "…"; Chinese has no spaces to cut at.)
+    let room = head.char_indices().nth(max.saturating_sub(1));
+    let room = &head[..room.map_or(0, |(at, _)| at)];
+    let words = room.rfind(char::is_whitespace).filter(|at| *at >= half);
+    format!("{}…", room[..words.unwrap_or(room.len())].trim_end())
 }
 
 /// The language of a note and a plan: the UI's when PageLamp speaks it, else English.
@@ -606,8 +614,14 @@ mod tests {
     #[test]
     fn a_long_note_is_cut_at_a_sentence_end() {
         assert_eq!(cut("Short.", 10), "Short.");
-        assert_eq!(cut("One. Two three four.", 12), "One.");
-        assert_eq!(cut("第一句。第二句很长很长", 8), "第一句。");
-        assert_eq!(cut("no end at all here", 7), "no end ");
+        assert_eq!(cut("One two. Three four.", 12), "One two.");
+        assert_eq!(cut("第一句很长。第二句很长", 8), "第一句很长。");
+        // Not back to the first sentence of a long text.
+        assert_eq!(
+            cut("Hi. Read chapter four before class", 20),
+            "Hi. Read chapter…"
+        );
+        assert_eq!(cut("no end at all here", 8), "no end…");
+        assert_eq!(cut("很长很长很长很长的一句话", 6), "很长很长很…");
     }
 }

@@ -63,7 +63,7 @@ enum PlanSnapshots {
             name: name, width: PlanSheet.width, minHeight: 0,
             setup: SnapshotSetup(scenario: scenario, syncStep: syncStep)
         ) { model in
-            let plan = PlanModel(service: model.service, courses: model.courses, uiLanguage: model.localization, debounce: .zero)
+            let plan = PlanModel(service: model.service, courses: model.courses, uiLanguage: { model.localization }, debounce: .zero)
             await plan.estimate.settle()
             await prepare(plan, model)
             return AnyView(PlanSheet(plan: plan, done: ignore))
@@ -72,7 +72,7 @@ enum PlanSnapshots {
 
     /// This Week after a plan PageLamp wrote was used: "Made by PageLamp", its AI-generated line.
     private static func thisWeekWithPlan(_ model: AppModel) async -> AnyView {
-        let plan = PlanModel(service: model.service, courses: model.courses, uiLanguage: model.localization, debounce: .zero)
+        let plan = PlanModel(service: model.service, courses: model.courses, uiLanguage: { model.localization }, debounce: .zero)
         await plan.estimate.settle()
         await plan.generate()
         if let stored = await plan.accept() {

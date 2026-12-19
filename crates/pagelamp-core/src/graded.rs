@@ -61,6 +61,7 @@ const GRADED: &[&str] = &[
     "actividad evaluable",
     "calificada",
     "calificado",
+    "consigna",
     "control de lectura",
     "cuestionario",
     "deberes",
@@ -112,6 +113,7 @@ const GRADED: &[&str] = &[
     "hausuebung",
     "klausuraufgabe",
     "klausuraufgaben",
+    "klausurbogen",
     "kurztest",
     "laborbericht",
     "leistungsnachweis",
@@ -197,6 +199,10 @@ const OTHERWISE: &[&str] = &[
     "devoir de memoire",
     "devoir de reserve",
     "devoir de vigilance",
+    "devoir et bonheur",
+    "devoir et droit",
+    "devoir et liberte",
+    "devoir et morale",
     "devoir et pouvoir",
     "droits et des devoirs",
     "droits et devoirs",
@@ -524,6 +530,13 @@ static STUDIES_ZH: LazyLock<Regex> = LazyLock::new(|| {
 /// What follows "代码" or "答案" when nothing is made ("代码阅读", "答案讲解").
 static ABOUT_ZH: LazyLock<Regex> =
     LazyLock::new(|| regex("^的?(?:阅读|讲解|讲评|解析|示例|样例|模板|格式|要求)"));
+
+/// "写完整篇论文": a paper or an essay to write is graded work, as "essay" is in English.
+pub(crate) fn names_an_essay_in_chinese(text: &str) -> bool {
+    ["论文", "論文", "作文"]
+        .iter()
+        .any(|word| text.contains(word))
+}
 
 /// Whether a Chinese text that names graded work asks for the work itself ("写出作业 2 的答案",
 /// "完成 A2 的第 1 题") or gives an answer of it. `bare`: it is a task, so "作业 2 答案" alone

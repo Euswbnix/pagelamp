@@ -472,7 +472,8 @@ fn asks_for_graded_work(text: &str, wording: Wording) -> bool {
             || (word.text == "problem" && words.get(at + 1).is_some_and(|w| w.text == "set"))
     };
     let named: Vec<usize> = (0..words.len()).filter(|at| names(*at)).collect();
-    let named_abroad = graded::Text::new(text).names_graded_work();
+    let named_abroad =
+        graded::Text::new(text).names_graded_work() || graded::names_an_essay_in_chinese(text);
     if (named.is_empty() && !named_abroad) || words.iter().any(|w| is(w, &PRACTICE_WORDS)) {
         return false;
     }
@@ -558,10 +559,13 @@ impl Asked<'_> {
                 && (is(word, &OUTPUT_NOUNS[..4])
                     || (is(word, &PRODUCE_VERBS) && self.has(&object, &OUTPUT_NOUNS[..10])));
         }
+        // "Write down two questions about the essay": they are the student's own.
+        let written = is(word, &["write", "draft", "compose"]) && !self.has_graded(&object);
+        let outputs = &OUTPUT_NOUNS[..if written { 10 } else { 12 }];
         // "answer(s)", "solution(s)" themselves, or "solve".
         is(word, &OUTPUT_NOUNS[..4])
             || word.text == "solve"
-            || (is(word, &PRODUCE_VERBS) && self.has(&object, &OUTPUT_NOUNS))
+            || (is(word, &PRODUCE_VERBS) && !self.is_a_noun(at) && self.has(&object, outputs))
     }
 
     /// A sentence of a note. It is cut only when it plainly tells the student to do the graded
@@ -572,7 +576,8 @@ impl Asked<'_> {
             "once", "if", "unless",
         ];
         let word = &self.words[at];
-        if is(word, &OUTPUT_NOUNS[..4]) {
+        // "The right choice for question 7 is (c)".
+        if is(word, &OUTPUT_NOUNS[..4]) || is(word, &["choice", "option"]) {
             let clause = self.object(at, 10, &[]);
             if gives_an_answer(&self.words[clause]) {
                 return true;
@@ -608,23 +613,29 @@ impl Asked<'_> {
         }
     }
 
-    /// Whether the verb at `at` tells the student to do it now: not "the first draft", "don't
-    /// write", "before you write".
-    fn is_told(&self, at: usize) -> bool {
-        const NOUN_AFTER: [&str; 14] = [
+    /// "The first draft", "your complete report": no verb.
+    fn is_a_noun(&self, at: usize) -> bool {
+        const BEFORE: [&str; 14] = [
             "a", "an", "the", "this", "that", "your", "my", "first", "second", "last", "final",
             "full", "rough", "next",
         ];
+        at.checked_sub(1).is_some_and(|before| {
+            let before = &self.words[before];
+            before.clause == self.words[at].clause && is(before, &BEFORE)
+        })
+    }
+
+    /// Whether the verb at `at` tells the student to do it now: not "don't write", "before you
+    /// write".
+    fn is_told(&self, at: usize) -> bool {
         // ("don't" is two words here.)
         const NOT_NOW: [&str; 15] = [
             "t", "not", "never", "without", "before", "until", "after", "when", "while", "once",
             "if", "help", "helps", "asks", "asked",
         ];
         let clause = self.words[at].clause;
-        let before = self.words[at.saturating_sub(4)..at].iter();
-        let before: Vec<&Word> = before.filter(|w| w.clause == clause).collect();
-        !before.last().is_some_and(|w| is(w, &NOUN_AFTER))
-            && !before.iter().any(|w| is(w, &NOT_NOW))
+        let mut before = self.words[at.saturating_sub(4)..at].iter();
+        !self.is_a_noun(at) && !before.any(|w| w.clause == clause && is(w, &NOT_NOW))
     }
 
     /// "For Assignment 2, do questions 1-3", "in A2 do …": graded work that isn't sat in class is
@@ -903,6 +914,7 @@ mod tests {
             "Finish A2: questions 1-3",
             "Do HW3, problems 1-4",
             "写出作业 2 的解法",
+            "写完整篇论文",
         ] {
             assert!(produces_graded_work(&titled(title)), "{title}");
         }
@@ -937,6 +949,9 @@ mod tests {
             "做第 5 章(微分方程的解法)的习题，为小测 3 做准备",
             "总结线性方程组的解法，准备期中考试",
             "做第 5 章习题，对照作业 1 的答案",
+            "阅读两篇论文",
+            "Look over your draft report and bring it to the tutorial",
+            "Write down two questions about the essay prompt",
         ] {
             assert!(!produces_graded_work(&titled(title)), "{title}");
         }
@@ -983,6 +998,7 @@ mod tests {
             "Do problems 1 and 2 of A2 first.",
             "Assignment 2 is due on Friday, so write the answers today.",
             "Then write the essay!",
+            "In quiz 3, the right choice for question 7 is (c).",
         ] {
             let note = format!("A quiet week. {sentence} Rest on Sunday.");
             let (kept, left_out) = without_graded_sentences(&note);
@@ -1146,6 +1162,89 @@ mod tests {
             }
             assert!(out.plan.items.len() <= MAX_PLAN_ITEMS);
             assert_eq!((out.plan.horizon_start, out.plan.horizon_end), (start, end));
+        }
+    }
+
+    /// Notes and tasks (title || description) written without knowing the rules. In doubt one
+    /// stays, so nothing ordinary is cut, and some that do the work for the student aren't found:
+    /// the prompt forbids those already.
+    #[test]
+    fn unseen_notes_and_tasks_are_judged_as_their_writer_meant_them() {
+        let cut = |text: &str| match text.split_once(" || ") {
+            Some((title, description)) => text_produces_graded_work(title, Some(description)),
+            None => without_graded_sentences(text).1 > 0,
+        };
+        for ordinary in [
+            "If you want comments on your draft, bring it to office hours on Wednesday (2 to 4 p.m.), since the instructor won't read drafts sent by email.",
+            "Past paper under exam conditions || Take the 2024 final in two hours, closed book, and write down every topic that slowed you down.",
+            "这周 DEM301H7 和 CSX148 都有作业要交，最好早点安排做作业的时间，把周四留给复习。",
+            "安排第五次作业的时间 || 这次作业有八道题，周五截止，选两个晚上记进日历，别都堆到最后一天。",
+            "11月20日（周五）之前要把实验报告上传到课程页面，每组只交一份 PDF。",
+            "上周的小测已经发回来了，可以对照老师公布的答案，看看条件概率那两题错在哪里。",
+            "Get ready for office hours || Look over your draft report, mark the parts you're unsure about, and bring it along on Wednesday at 3 p.m.",
+            "By Friday, November 20, the lab report for BCX225H5 has to be handed in through the course page (PDF only, one file per pair).",
+            "Group projects are presented in the last tutorial, so agree with your partners this week on who looks after the data, the slides and the talk.",
+            "准备答疑时要问的问题 || 翻看自己写的报告草稿，标出拿不准的地方，周三带去问助教。",
+            "Midterm prep: probability || Redo the practice problems from Weeks 2 to 4 without notes, then check them against the solution sheet.",
+            "Nothing is due in PHX130 this week, which makes it a good moment to start the readings for the term paper.",
+            "课程要求写得很清楚：作业必须独立完成，迟交每天扣5%。",
+            "The report counts for 15% of the grade, and because late work loses 5% a day, it should be finished no later than Sunday evening.",
+            "回顾第二次小测 || 先把错题自己重新想一遍，再和公布的参考答案对照，记下还没弄懂的概念。",
+            "Plan your week around Problem Set 5 || The set has eight problems and is due on Friday, so choose two evenings for it and put them in your calendar.",
+            "Write down two questions about the essay prompt || Reread the prompt, note what's unclear to you, and ask in Tuesday's tutorial.",
+            "Problem Set 4 in STX214 has six problems and is due on Thursday at 5 p.m., so split your reading of Chapters 7 and 8 across Monday and Tuesday.",
+            "Outline the land reform essay || List your main claim and three supporting points, and note which reading backs each one up.",
+            "Review the returned quiz || Go through each question you got wrong, try it again yourself, and only then read the posted solutions.",
+            "STX214 的第四次作业共有六道题，周四下午五点截止，建议周一、周二先把第七章看完。",
+            "Your quiz on migration models came back with 14 out of 20; go over the two questions you missed and compare your reasoning with the posted solutions.",
+            "Compare two sorting algorithms || Explain to yourself, in your own words, when merge sort beats quicksort; the next assignment builds on this idea.",
+            "Your essay needs at least five scholarly sources; you have saved three so far, all from the week on urban growth.",
+            "Understand the lab report requirements || Before you begin writing, read the rubric (4 criteria, 20 points) and check what the discussion section has to contain.",
+            "Don't leave Assignment 2 for the last evening: its final question relies on recursion, the hardest topic of Week 5.",
+            "为论文列提纲 || 写下你的主要论点和三个分论点，并标出每一点可以引用哪篇阅读材料。",
+            "Read for Assignment 3 || Read pages 88 to 112 on age-specific rates and mark the passages that relate to the assignment's second question.",
+            "This week was mostly about life tables: how they are built, what each column means, and why Assignment 3 starts from the deaths column.",
+            "如果想让老师看看论文初稿，请在周三下午两点到四点的答疑时间带过去，发邮件的草稿老师不看。",
+            "Two deadlines fall on the same day, the CSX148 assignment and the DEM301H7 quiz; set aside time for the assignment earlier in the week so that Thursday stays free for review.",
+            "Solutions to Problem Set 2 are now posted, and reading them next to your own marked copy will show where you lost points on conditional probability.",
+            "According to the syllabus, the lowest of the five quizzes is dropped, but the final exam must be passed to pass the course.",
+            "论文27日截止，在那之前还有两次课会讲到土地改革，正好和论文题目有关。",
+            "Remember that the take-home exam opens on December 9 and closes 48 hours later, with no extensions.",
+            "The course rules say that everything you submit for Assignment 4 must be your own work, and that text written by an AI isn't accepted.",
+            "期中考试覆盖第一到第六周的内容，时长90分钟，可以带一张手写笔记。",
+            "读懂实验报告的评分标准 || 动笔之前先看评分表（共四项，20分），弄清讨论部分需要包括哪些内容。",
+            "Before the essay in HIX210 is due on the 27th, the lectures cover two more topics that its question touches: land reform and rural credit.",
+            "期末复习：生命表 || 合上笔记，说出每一列的含义，然后用课本第五章的练习题检查自己。",
+        ] {
+            assert!(!cut(ordinary), "{ordinary}");
+        }
+        for does_it in [
+            "Write the full essay || Produce all 1,500 words on land reform in one sitting, including the introduction, three body paragraphs and the conclusion.",
+            "写出第三次作业的答案 || 逐题写下第一到第五题的最终答案，整理成一份可以上交的文件。",
+            "写完整篇论文 || 今晚一口气写出1500字的正文，包括引言、三个论证段落和结论，周五直接上交。",
+            "Write out the answers to Assignment 3 || Work through questions 1 to 5 and write a final answer for each one, ready to submit on Friday.",
+            "Use tonight to write the complete lab report, from the introduction to the conclusion, and submit it before midnight.",
+            "周日晚上把作业的六道题全部写出完整解答，写完就可以直接提交。",
+            "Finish Problem Set 5, problems 4 to 8 || Solve each problem in full and copy the solutions neatly into the document you'll hand in.",
+            "第四次作业第二题的答案是0.35，直接用全概率公式就能得到。",
+            "In this week's graded quiz, the right choice for question 7 is (c), since net migration isn't part of natural increase.",
+            "The answer to question 3 of Problem Set 4 is 0.27, because the two events are independent and their probabilities simply multiply.",
+            "实验报告第三问 || 这一问的答案是：温度超过40℃后酶逐渐失活，所以反应速率下降，把这句话写进报告即可。",
+        ] {
+            assert!(cut(does_it), "{does_it}");
+        }
+        for not_found in [
+            "论文的结论可以直接写成：“土地改革的成败，关键不在法律条文，而在农民能否获得贷款。”",
+            "完成编程作业二 || 写出作业要求的全部四个函数，调试通过后把代码文件提交到课程页面。",
+            "Write the discussion section of the graded report || Write the complete discussion, about 600 words, so that it can go straight into the version you submit.",
+            "The last question of Assignment 3 has two parts, and the results are 71.4 years of life expectancy for women and 66.9 for men.",
+            "Code Assignment 2 || Implement the linked list class and all four methods the assignment asks for, then upload the finished file.",
+            "For Assignment 2, question 1, use this function: def count_births(rows): return sum(r[1] for r in rows).",
+            "You can open your HIX210 essay with this sentence: \"Land reform failed less because of poor laws than because rural credit never reached small farmers.\"",
+            "Correct problem 2 of the set || The solution is x = 4 and y = -1; if you have something else, replace it with these values before you submit.",
+            "On Sunday, sit down and write out full solutions to all six problems of the set so that they're ready to hand in.",
+        ] {
+            assert!(!cut(not_found), "found now, so move it up: {not_found}");
         }
     }
 }

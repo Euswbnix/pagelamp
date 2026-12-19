@@ -90,6 +90,14 @@ const STILL_HELD_BACK: &[&str] = &[
     "Chi-square test of independence",
     "Unit testing and test-driven development",
     "Prueba t: t-test en R",
+    // From titles written without knowing the rules, as are the ones so marked below.
+    "Assignment 3 - Fertility Decline (due Nov 14).pdf",
+    "Midterm Test, Version B",
+    "Quiz 5 (Weeks 7-8), closes Sunday 11:59 pm",
+    "Problem Set 4 (worth 8%)",
+    "LAB REPORT 1: enzyme kinetics, 10% of final grade",
+    "hw6_SUBMIT_by_Oct21.ipynb",
+    "Online-Test 3 – 10 Punkte, nur ein Versuch",
 ];
 
 /// Let through before, and still: English titles.
@@ -118,13 +126,34 @@ const STILL_LET_THROUGH: &[&str] = &[
     "Interrogation.pdf",
     "PS tips and tricks",
     "CC licences",
+    // Written without knowing the rules.
+    "Lecture 9 - The Assignment Problem and the Hungarian Algorithm.pdf",
+    "Past midterm 2023 with solutions",
+    "Week 4 slides: Hypothesis Testing and the t-test",
+    "Practice quiz (ungraded) - Chapter 3",
+    "essay_style_guide_and_citation_rules.pdf",
+    "The personal essay as a literary form, 1700-1900 (reading, wk 2)",
+    "Assignment 1 - sample solutions for review",
+    "HIX210 final exam review session notes",
+    "Rubric for the term paper",
+    "Reading wk 6: The Manhattan Project and postwar science policy",
+    // Graded work that the English words don't know: a final, an essay, a project.
+    "Take-home final: released Dec 9, return within 48 hrs",
+    "Essay 2 prompt & submission guidelines",
+    "Group project brief - build a census dashboard, hand in by Nov 30",
 ];
 
 /// Held back now, and not before, with the reason.
 const NOW_HELD_BACK: &[(&str, &[&str])] = &[
     (
         "an English word of graded work, with its number next to it",
-        &["Quiz2.pdf", "Exam2024.pdf", "hw3a", "Problem Set3"],
+        &[
+            "Quiz2.pdf",
+            "Exam2024.pdf",
+            "hw3a",
+            "Problem Set3",
+            "DEM301H7_assignment2_instructions_v3.docx",
+        ],
     ),
     (
         "begins like graded work in French or Spanish, and may well be English: a title can't tell",
@@ -142,6 +171,7 @@ const NOW_HELD_BACK: &[(&str, &[&str])] = &[
             "Devoir 3",
             "Devoir_3.pdf",
             "devoir2",
+            "Devoir et date de remise",
             "Devoir maison",
             "Devoir de mathématiques",
             "Devoir de session",
@@ -178,6 +208,11 @@ const NOW_HELD_BACK: &[(&str, &[&str])] = &[
             "Exercice note\u{301}",
             "Sujet de dissertation",
             "Dissertation 2",
+            "DM2_thermo_a_rendre_17-11.pdf",
+            "Contrôle continu n° 2 : sujet et consignes",
+            "Examen partiel d'histoire économique – sujet A",
+            "Dissertation (25 %) – consignes et date de remise",
+            "TP noté 4 : compte rendu à déposer avant vendredi",
         ],
     ),
     (
@@ -197,6 +232,11 @@ const NOW_HELD_BACK: &[(&str, &[&str])] = &[
             "Informe de laboratorio 4",
             "Práctica evaluable 3",
             "Deberes del tema 3",
+            "Tarea 3: regresión lineal (entregar antes del 12/10)",
+            "2º examen parcial, grupo de tarde, 14-nov",
+            "trabajo_final_SOX220_instrucciones.pdf",
+            "Ensayo crítico: consigna, extensión y fecha de entrega",
+            "Cuestionario evaluable del tema 6 (se cierra el domingo)",
         ],
     ),
     (
@@ -216,6 +256,10 @@ const NOW_HELD_BACK: &[(&str, &[&str])] = &[
             "Hausarbeit bis 31.03.",
             "Semesterendprüfung",
             "Klausur 1. Termin",
+            "Übungsblatt 5 – bewertet, Abgabe bis 24.11., 12 Uhr",
+            "Klausurbogen Statistik I, Gruppe A (bitte Matrikelnummer eintragen)",
+            "Aufgabenstellung Hausarbeit Soziolinguistik: 15 Seiten, Abgabe 31.3.",
+            "Laborprotokoll 2 (Titration) zur Abgabe, 20 Punkte",
         ],
     ),
     (
@@ -247,6 +291,11 @@ const NOW_HELD_BACK: &[(&str, &[&str])] = &[
             "解析几何期中考试",
             "作业 2（占成绩 20%）",
             "平时成绩作业 3",
+            "第三次作业（11月20日前提交）",
+            "期中考试试卷（A卷）",
+            "课程论文要求及提交说明.docx",
+            "实验报告二：酶活性测定，占总评10%",
+            "小测4（第六至七章，计分）",
         ],
     ),
 ];
@@ -339,6 +388,27 @@ const LET_THROUGH_ABROAD: &[&str] = &[
     "课后练习",
     "第 3 周讲义",
     "解析几何 第 2 章",
+    // Written without knowing the rules.
+    "CM 6 – Le contrôle des naissances en Europe, 1870-1940",
+    "Annales 2019-2024 corrigées, partiel de microéconomie",
+    "Séance 3 : devoir et liberté en philosophie morale",
+    "Cours 5 - Essais cliniques et groupes témoins.pptx",
+    "Fiche de révision avant l'examen final",
+    "Clase 7 – Mercado de trabajo y desempleo",
+    "Tema 4. Ensayos de tracción en materiales metálicos",
+    "Exámenes de años anteriores resueltos.zip",
+    "Lectura 2: Las pruebas de la existencia de Dios en la filosofía medieval",
+    "Calendario de exámenes y horario de tutorías 2026-27",
+    "VL 05: Testtheorie und psychologische Diagnostik",
+    "Altklausuren_2018-2025_mit_Loesungen.pdf",
+    "Kapitel 3 – Aufgaben des Staates in der sozialen Marktwirtschaft",
+    "Vorlesung 8: Hausarbeit, Pflege und unbezahlte Arbeit seit 1950",
+    "Leitfaden: Richtig zitieren in Haus- und Seminararbeiten",
+    "第6讲 软件测试基础.pptx",
+    "2021-2024年期末试题及参考答案",
+    "科举考试制度的演变（课件）",
+    "讲义07_高空作业安全与防护",
+    "作业1参考答案（讲评用）",
 ];
 
 #[test]

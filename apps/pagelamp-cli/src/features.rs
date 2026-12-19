@@ -454,6 +454,12 @@ fn print_note(note: &WeeklyNote, codes: &HashMap<String, String>) {
             }
         }
     }
+    if note.graded_work_left_out > 0 {
+        println!(
+            "\nLeft out {} part(s) that looked like doing graded work for you.",
+            note.graded_work_left_out
+        );
+    }
     println!(
         "\nAI-generated · {} · {} · {}",
         note.meta.backend_label,

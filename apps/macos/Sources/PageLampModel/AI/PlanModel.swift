@@ -48,8 +48,9 @@ public final class PlanModel {
     public private(set) var acceptFailure: PageLampFailure?
 
     @ObservationIgnored private let service: any PageLampService
-    /// The language the plan is written in ("en" / "zh-Hans").
-    private let uiLanguage: String
+    /// The language the plan is written in ("en" / "zh-Hans"), asked for when it's written: the
+    /// app's language can change while the sheet is open.
+    @ObservationIgnored private let uiLanguage: @MainActor () -> String
 
     /// - Parameters:
     ///   - courses: every course (the active, visible ones are offered).
@@ -58,7 +59,7 @@ public final class PlanModel {
     public init(
         service: any PageLampService,
         courses: [CourseSummary],
-        uiLanguage: String,
+        uiLanguage: @escaping @MainActor () -> String,
         initial: StudyPlanRequest? = nil,
         limits: PlanLimits = planLimits(),
         debounce: Duration = .milliseconds(300),
@@ -111,7 +112,7 @@ public final class PlanModel {
         return StudyPlanRequest(
             horizonDays: horizonDays, hoursPerWeek: hoursPerWeek,
             daysOff: ReminderSettingsEditor.weekdays.filter(daysOff.contains), courses: chosen,
-            note: note.isEmpty ? nil : note, uiLanguage: uiLanguage, overrideBudget: false
+            note: note.isEmpty ? nil : note, uiLanguage: uiLanguage(), overrideBudget: false
         )
     }
 

@@ -307,7 +307,7 @@ struct MockPlanTests {
 struct PlanModelTests {
     func plan(_ service: any PageLampService) async throws -> PlanModel {
         let courses = try await service.listCourses()
-        let plan = PlanModel(service: service, courses: courses, uiLanguage: "en", debounce: .zero, newId: { "g1" })
+        let plan = PlanModel(service: service, courses: courses, uiLanguage: { "en" }, debounce: .zero, newId: { "g1" })
         await plan.estimate.settle()
         return plan
     }
@@ -327,7 +327,7 @@ struct PlanModelTests {
             lastSyncedAt: first.lastSyncedAt
         )
         #expect(!inactive.lifecycle.isActive)
-        let offered = PlanModel(service: service, courses: [inactive] + all.dropFirst(), uiLanguage: "en", debounce: .zero).courses
+        let offered = PlanModel(service: service, courses: [inactive] + all.dropFirst(), uiLanguage: { "en" }, debounce: .zero).courses
         #expect(active.contains { $0.course.id == first.course.id })
         #expect(!offered.contains { $0.course.id == first.course.id } && offered.count == active.count - 1)
         #expect(plan.horizon == "14" && plan.hours == "10" && plan.problem == nil)
@@ -364,9 +364,13 @@ struct PlanModelTests {
     @Test("the plan is asked for in the app's language, also when it is written again")
     func appLanguage() async throws {
         let service = mock(.aiKey)
+        var language = "en"
         let plan = PlanModel(
-            service: service, courses: try await service.listCourses(), uiLanguage: "zh-Hans", debounce: .zero
+            service: service, courses: try await service.listCourses(), uiLanguage: { language }, debounce: .zero
         )
+        #expect(plan.request?.uiLanguage == "en")
+        // Changed in Settings while the sheet is open.
+        language = "zh-Hans"
         #expect(plan.request?.uiLanguage == "zh-Hans")
         plan.note = "期中考试"
         await plan.estimate.settle()
@@ -380,7 +384,7 @@ struct PlanModelTests {
 
     @Test("no active course: nothing to plan")
     func nothingToPlan() {
-        let plan = PlanModel(service: mock(.aiKey), courses: [], uiLanguage: "en", debounce: .zero)
+        let plan = PlanModel(service: mock(.aiKey), courses: [], uiLanguage: { "en" }, debounce: .zero)
         #expect(plan.nothingToPlan && plan.problem == .noCourses)
     }
 
@@ -554,7 +558,7 @@ struct PlanModelTests {
     func writeAgain() async throws {
         let service = mock(.aiKey)
         let courses = try await service.listCourses()
-        let plan = PlanModel(service: service, courses: courses, uiLanguage: "en", debounce: .zero)
+        let plan = PlanModel(service: service, courses: courses, uiLanguage: { "en" }, debounce: .zero)
         await plan.estimate.settle()
         let before = await service.callCount("estimateGeneration")
         await plan.generate()

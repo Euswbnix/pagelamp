@@ -756,6 +756,47 @@ fn nothing_to_write_about_is_said_before_the_note_runs() {
     }
 }
 
+/// What PageLamp cut from a note is said under it, as it is for a plan; and nothing is said when
+/// nothing was cut.
+#[test]
+fn a_note_says_how_much_was_left_out_of_it() {
+    for (text, left_out) in [
+        (
+            "Write the answers to Problem Set 2 today. Week 1 is about photosynthesis.",
+            Some("Left out 1 part(s) that looked like doing graded work for you."),
+        ),
+        ("Week 1 is about photosynthesis.", None),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        synced_demo_course(&home, &temp.path().join("Courses"));
+        // Whatever day it is, this is week 1 or 2 of the course.
+        let start = Utc::now().date_naive() - chrono::TimeDelta::days(7);
+        ok(&pagelamp(
+            &home,
+            &["course", "term", "DEMO101", "--start", &start.to_string()],
+        ));
+        let focus = [serde_json::json!({ "text": "Read the week 1 notes", "course_id": null })];
+        let answer = serde_json::json!({ "note": text, "focus": focus }).to_string();
+        let (url, _) = local_model_server_answering(Some(&answer));
+        let add = ["--json", "ai", "add", "lm_studio", "--base-url", &url];
+        let added = json_out(&pagelamp(&home, &add));
+        let id = added["provider_id"].as_str().unwrap().to_string();
+        ok(&pagelamp(
+            &home,
+            &["ai", "use", "weekly-note", &id, "local-model", "--yes"],
+        ));
+        let note = ok(&pagelamp(&home, &["note"]));
+        assert!(note.contains("Week 1 is about photosynthesis."), "{note}");
+        assert!(!note.contains("answers to Problem Set 2"), "{note}");
+        assert_eq!(
+            note.lines().find(|line| line.starts_with("Left out")),
+            left_out,
+            "{note}"
+        );
+    }
+}
+
 /// No course to plan for: `ai estimate --feature study-plan` and `plan` both say so with the
 /// facade's code (exit 1), before anything is sent.
 #[test]

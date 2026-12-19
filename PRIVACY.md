@@ -136,8 +136,9 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
     titles look like graded work (assignments, quizzes, exams…) unless you include them
     (`--include`), and whatever goes over its length limit.
   - The *Weekly note* (`pagelamp note`) sends the same kind of structure, never material text,
-    whatever each course's AI settings or sharing answer: your visible, active courses (with where
-    each is in its term, such as a break), the calendar items (deadlines, exams, classes) in the
+    whatever each course's AI settings or sharing answer, with today's date and the dates of this
+    week and the next 7 days: your visible, active courses (with where each is in its term, such as
+    a break), the calendar items (deadlines, exams, classes) in the
     next 7 days of your other visible courses, and your study plan's progress (how many of the last
     7 days' items you ticked, and today's items' titles and whether they're ticked). You start it
     with `pagelamp note`, or *Write my weekly note* (*Write a new note* once you have one) in the
