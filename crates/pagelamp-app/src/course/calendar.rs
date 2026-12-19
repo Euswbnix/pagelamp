@@ -5487,6 +5487,36 @@ mod tests {
         assert_eq!(own_scan(&store, &course), None);
     }
 
+    /// The same where both are rows with the days from Monday to Friday, whose words give the week's
+    /// number too.
+    #[test]
+    fn a_dismissed_question_about_two_rows_is_asked_again_once_one_is_no_reading_week() {
+        let schedule = |store: &Store, eight: &str, ten: &str| {
+            let text = format!(
+                "Week\tDate\tTopic\n7\tOctober 19-23\ttba\n8\tOctober 26-30\t{eight}\n\
+                 9\tNovember 2-6\ttba\n10\tNovember 9-13\t{ten}\n11\tNovember 16-20\ttba\n"
+            );
+            let (kind, title) = (MaterialKind::File, "Course schedule.pdf");
+            put(store, "file/schedule", kind, title, &text, "2026-09-18");
+        };
+        for (topic, cards) in [
+            ("Stones", 1),
+            ("No class", 1),
+            ("Reading week (no classes)", 0),
+        ] {
+            let (store, course) = demo();
+            outline(&store, BARE);
+            schedule(&store, "tba", "Reading week");
+            accept(&store, after_a_sync(&store, &course)[0].id);
+            schedule(&store, "Reading week", "Reading week");
+            let card = after_a_sync(&store, &course).remove(0);
+            assert!(card.checks.conflicts.iter().any(|c| c.options.len() == 2));
+            dismiss(&store, card.id);
+            schedule(&store, "Reading week", topic);
+            assert_eq!(after_a_sync(&store, &course).len(), cards, "{topic}");
+        }
+    }
+
     /// Who accepted one of the two has that one. The other may go.
     #[test]
     fn the_other_day_of_an_accepted_question_may_go() {

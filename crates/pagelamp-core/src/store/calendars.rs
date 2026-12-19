@@ -401,15 +401,18 @@ impl Store {
                 evidence.map(move |words| (Some(date), words))
             });
             // Who dismissed a question has answered it as it was: with all its options. (One that is
-            // the row of a week is looked for as that week.)
+            // the row of a week is looked for as that week. Not where the question was about a
+            // break: "Reading week" is the topic of such a row.)
             let is_dismissed = row.state == CalendarState::Dismissed;
             let questions = row.checks.conflicts.iter();
             let questions = questions.filter(|c| is_dismissed && c.is_choice());
             let weeks = row.dates.iter().filter(|d| d.kind == DateKind::WeekStart);
             let of_weeks: Vec<&DateEvidence> = weeks.flat_map(|week| &week.evidence).collect();
-            let options = questions
-                .flat_map(|c| c.options.iter().flat_map(|o| &o.evidence))
-                .filter(|words| !of_weeks.contains(words));
+            let options = questions.flat_map(|c| {
+                let (is_break, of_weeks) = (c.kind == DateKind::BreakSpan, &of_weeks);
+                let words = c.options.iter().flat_map(|o| &o.evidence);
+                words.filter(move |words| is_break || !of_weeks.contains(words))
+            });
             let quoted: Vec<(Option<&ProposedDate>, &DateEvidence)> = of_dates
                 .chain(options.map(|words| (None, words)))
                 .filter(|(_, words)| words.material_id == entry.material_id)

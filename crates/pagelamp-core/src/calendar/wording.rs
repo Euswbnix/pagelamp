@@ -1931,6 +1931,7 @@ mod tests {
             "Cancelled: lab 3, class as usual",
             "Glaze (cancelled: quiz 2 in class)",
             "Cancelled: in-class quiz",
+            "Cancelled: in-class debate",
             "Cancelled: lecture quiz 3",
             "Review session: will not take place",
             "Cancelled this week: office hours and review session",
