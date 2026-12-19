@@ -16,7 +16,7 @@
 use std::collections::HashSet;
 
 use chrono::Duration;
-use pagelamp_core::dates::Tz;
+use pagelamp_core::dates::{Tz, time_zone};
 use pagelamp_core::model::Timestamp;
 use pagelamp_core::reminders::{self, CATCH_UP_DAYS, REMINDER_ID_PREFIXES, ReminderInputs};
 pub use pagelamp_core::reminders::{DayOfWeek, Reminder, ReminderKind, ReminderSettings};
@@ -162,7 +162,10 @@ impl App {
             .zone
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        chosen.or_else(|| AsOf::now_local().tz).unwrap_or(Tz::UTC)
+        chosen
+            .or_else(|| AsOf::now_local().tz)
+            .or_else(|| time_zone("UTC"))
+            .expect("UTC is in the bundled table")
     }
 
     /// `now` with the student's date in the reminder zone.
@@ -183,8 +186,9 @@ fn settings_in(store: &Store) -> Result<ReminderSettings> {
 /// Every reminder that fires in [`from`, `to`) (shown or not).
 fn schedule(store: &Store, tz: Tz, from: Timestamp, to: Timestamp) -> Result<Vec<Reminder>> {
     let settings = settings_in(store)?;
-    // A deadline's reminders fire 48 h to 24 h before it; a digest counts the next 7 days.
-    let deadlines = views::deadlines_between(store, from, to + Duration::days(7))?;
+    // A deadline's reminders fire 48 h to 24 h before it; a digest counts to the evening of the
+    // 7th day after it, which can be the 9th day after `to` when the clock goes back.
+    let deadlines = views::deadlines_between(store, from, to + Duration::days(9))?;
     // Hidden courses' items don't count, as in the digest.
     let plan = store.latest_visible_study_plan()?;
     let has_courses = !store.list_courses(false)?.is_empty();

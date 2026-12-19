@@ -131,6 +131,34 @@ fn a_monday_digest_stays_at_nine_across_the_end_of_dst() {
     assert_eq!(digests[1].id, "weekly_digest:2026-11-02");
 }
 
+/// The digest lists the deadlines to the evening of the 7th day, so its reminder counts them:
+/// "no deadlines" over a digest with one would be wrong.
+#[test]
+fn a_digest_counts_the_evening_of_its_last_day() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app(&temp);
+    let course = fall_course(&app, "101");
+    let due = |id: &str, at| deadline(id, &course, EventKind::AssignmentDue, at);
+    set_events(
+        &app,
+        &[
+            // Monday 2026-11-09 at 23:59 in Toronto, and a minute after midnight.
+            due("1", utc(2026, 11, 10, 4, 59)),
+            due("2", utc(2026, 11, 10, 5, 1)),
+        ],
+    );
+    let monday = utc(2026, 11, 2, 14, 0);
+    let digest_of = |reminders: Vec<pagelamp_app::Reminder>| {
+        let mut digests = reminders
+            .into_iter()
+            .filter(|r| r.kind == ReminderKind::WeeklyDigest);
+        digests.next().expect("Monday's digest").count
+    };
+    let planned = app.reminders(monday, monday + Duration::hours(1)).unwrap();
+    assert_eq!(digest_of(planned), Some(1));
+    assert_eq!(digest_of(app.due_reminders(monday).unwrap()), Some(1));
+}
+
 #[test]
 fn a_missed_digest_catches_up_once_and_goes_stale() {
     let temp = tempfile::tempdir().unwrap();

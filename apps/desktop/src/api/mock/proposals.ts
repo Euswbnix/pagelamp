@@ -41,6 +41,7 @@ type ProposalsApi = Pick<
   | "setCalendarSources"
   | "scanCourseCalendar"
   | "acceptCalendarProposal"
+  | "saveProposalDates"
   | "acceptPassingProposals"
   | "dismissCalendarProposal"
   | "syllabusReadingOffers"
@@ -112,12 +113,16 @@ export function createProposalsMock(deps: {
   readingGate: (courseId: string, choice: ModelChoice, overrideBudget: boolean) => Promise<void>;
   /** Whether the backend is still set up (a provider can be removed while a reading runs). */
   backendExists: (backend: BackendRef) => Promise<boolean>;
-  /** Put a calendar in force on the mock course (timeline, lifecycle, term dates). */
+  /**
+   * Put a calendar in force on the mock course (timeline, lifecycle, term dates); `doubted`: it
+   * counts weeks at Medium.
+   */
   applyCalendar: (
     c: MockCourse,
     input: CourseDatesInput,
     origin: CalendarOrigin,
     aiLabel: AiLabel | null,
+    doubted: boolean,
   ) => void;
 }) {
   const { db, now, respond, findCourse } = deps;
@@ -253,13 +258,16 @@ export function createProposalsMock(deps: {
     throw new ApiError("not_found", `No calendar proposal ${id}`);
   }
 
-  function accept(id: number, edits: CourseDatesInput | null): CourseCalendarView {
+  /** `own`: the dates come from the form the student saved, so none of them is in doubt. */
+  function accept(id: number, edits: CourseDatesInput | null, own = false): CourseCalendarView {
     const { c, state, proposal } = findProposal(id);
+    const inDoubt = !own && (proposal.not_shown ?? []).length > 0;
     deps.applyCalendar(
       c,
       edits ?? calendarToInput(proposal.calendar),
       proposal.origin,
       proposal.ai_label ?? null,
+      inDoubt,
     );
     state.accepted = {
       id: proposal.id,
@@ -271,6 +279,7 @@ export function createProposalsMock(deps: {
       stale: false,
       stale_since: null,
       changed_materials: [],
+      in_doubt: inDoubt,
     };
     state.proposals = state.proposals.filter((p) => p.id !== id);
     sync(c);
@@ -379,6 +388,7 @@ export function createProposalsMock(deps: {
       calendar,
       dates,
       conflicts: [],
+      not_shown: [],
       dropped: [],
       low_quality: false,
       passing: true,
@@ -450,13 +460,24 @@ export function createProposalsMock(deps: {
           ],
         },
       ];
-      // A date no year fits: only a notice, nothing to choose between.
-      base.conflicts.push({
-        code: "syllabus_from_another_year",
-        kind: "final_exam",
-        segment: 0,
-        options: [],
-      });
+      // What the outline doesn't show: nothing to choose, but worth comparing.
+      base.not_shown = [
+        {
+          code: "week_after_break",
+          segment: 0,
+          date: on(3),
+          end: on(3, 4),
+          week: 7,
+          evidence: [],
+        },
+        ...["No lecture on the day of the field trip.", "The lab is closed for one week."].map(
+          (text) => ({
+            code: "days_off" as const,
+            segment: 0,
+            evidence: [quote(outline.id, outline.title, text)],
+          }),
+        ),
+      ];
       // An option from PageLamp's own evidence (the materials fit): no label, no quote.
       first?.alternatives.push({ date: on(-3), label: "", evidence: [] });
       base.passing = false;
@@ -503,13 +524,7 @@ export function createProposalsMock(deps: {
       // Accepted before: in force on the timeline, as accepting puts it; gone stale since, so
       // the facade trusts it at medium at most, and so the week and the phase it gives (no
       // module unlock of high confidence decides them here).
-      deps.applyCalendar(legacy, calendarToInput(old.calendar), "ai", aiLabel);
-      legacy.timeline = {
-        ...legacy.timeline,
-        confidence: "medium",
-        phase_confidence: "medium",
-        term: { ...legacy.timeline.term, anchor_confidence: "medium" },
-      };
+      deps.applyCalendar(legacy, calendarToInput(old.calendar), "ai", aiLabel, true);
       stateOf(legacy.course.id).accepted = {
         id: old.id,
         origin: "ai",
@@ -828,12 +843,17 @@ export function createProposalsMock(deps: {
 
     acceptCalendarProposal: (proposalId, edits) => respond(() => accept(proposalId, edits)),
 
+    saveProposalDates: (proposalId, dates) => respond(() => accept(proposalId, dates, true)),
+
     acceptPassingProposals: (proposalIds) =>
       respond(() =>
         proposalIds.map((id) => {
           const { proposal } = findProposal(id);
           if (!proposal.passing) {
-            throw new ApiError("invalid", "This proposal has conflicts to choose between first.");
+            throw new ApiError(
+              "invalid",
+              "This proposal has to be compared with the outline first.",
+            );
           }
           return accept(id, null);
         }),

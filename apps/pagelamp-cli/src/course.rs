@@ -9,20 +9,24 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use chrono::NaiveDate;
 use pagelamp_app::ai::GenEvent;
 use pagelamp_app::{
-    App, CourseCalendarView, PurgeTargets, ReadCalendarOptions, RemovalPreview, RemoveOptions,
-    RestoreFailure, TombstoneState,
+    App, CourseCalendarView, PurgeReport, PurgeTargets, ReadCalendarOptions, RemovalPreview,
+    RemovalPreviewItem, RemoveOptions, RemovedCourse, RestoreFailure, TombstoneState,
 };
 use pagelamp_core::ai::{AiFeature, BlockReason, MaterialSharing};
 use pagelamp_core::brand::CLI_NAME;
 use pagelamp_core::calendar::CourseCalendar;
-use pagelamp_core::calendar::assemble::DateKind;
+use pagelamp_core::calendar::assemble::{CalendarConflict, ConflictCode, DateKind, ProposedDate};
 use pagelamp_core::calendar::candidates::{CandidateLeftOut, CandidateReason};
+use pagelamp_core::calendar::proof::{NotShown, NotShownCode};
+use pagelamp_core::calendar::proposal::CalendarProposal;
+use pagelamp_core::calendar::validate::DateEvidence;
 use pagelamp_core::model::{
-    AiLabel, CalendarOrigin, Confidence, CourseGroup, CourseLifecycle, CoursePhase, CourseTimeline,
-    EvidenceCode, EvidenceItem, LifecycleState, TermAnchorSource,
+    AiLabel, AiMaterialsState, CalendarOrigin, Confidence, Course, CourseGroup, CourseLifecycle,
+    CoursePhase, CourseTimeline, EvidenceCode, EvidenceItem, LifecycleState, SourceKind,
+    TermAnchorSource,
 };
 use pagelamp_core::term::session::parse_uoft_session;
-use pagelamp_core::views::CourseSummary;
+use pagelamp_core::views::{AsOf, CourseSummary, Deadline};
 
 use crate::{ai_materials, confidence, confirm, print_json};
 
@@ -62,6 +66,7 @@ pub fn list(app: &App, groups: Groups, evidence: bool, json: bool) -> anyhow::Re
         );
         return Ok(());
     }
+    let at = AsOf::now_local();
     for (group, title) in [
         (CourseGroup::Current, "Current"),
         (CourseGroup::Upcoming, "Upcoming"),
@@ -80,7 +85,10 @@ pub fn list(app: &App, groups: Groups, evidence: bool, json: bool) -> anyhow::Re
         }
         println!("{title} ({})", in_group.len());
         for summary in in_group {
-            println!("  {}", line(summary));
+            println!("  {}", line(summary, &at));
+            if let Some(reason) = turned_off_for(&summary.course, &summary.ai_access_off_for) {
+                println!("      {reason}");
+            }
             if evidence {
                 for text in summary
                     .timeline
@@ -107,29 +115,49 @@ pub fn list(app: &App, groups: Groups, evidence: bool, json: bool) -> anyhow::Re
     Ok(())
 }
 
+/// Which model read a course's dates, and on which day on the student's clock.
+fn read_by(label: &AiLabel, at: &AsOf) -> String {
+    format!(
+        "read by {} · {} on {}, confirmed by you",
+        label.backend_label,
+        label.model,
+        at.local_date(label.created_at)
+    )
+}
+
+/// "next: Problem Set 1 Sep 29": the day on the student's clock, the one a sync stored it by.
+fn next_due(deadline: &Deadline, at: &AsOf) -> Option<String> {
+    let day = at.local_date(deadline.event.when()?);
+    Some(format!(
+        "next: {} {}",
+        deadline.event.title,
+        day.format("%b %-d")
+    ))
+}
+
 /// One course line: name, week or phase, next deadline, AI policy and access.
-fn line(summary: &CourseSummary) -> String {
+fn line(summary: &CourseSummary, at: &AsOf) -> String {
     let course = &summary.course;
     let next = summary
         .next_deadline
         .as_ref()
-        .and_then(|d| {
-            d.event.when().map(|w| {
-                format!(
-                    "  next: {} {}",
-                    d.event.title,
-                    w.with_timezone(&chrono::Local).format("%b %-d")
-                )
-            })
-        })
+        .and_then(|deadline| next_due(deadline, at))
+        .map(|next| format!("  {next}"))
         .unwrap_or_default();
     format!(
-        "{:<40} {:<22} ai_policy={:<21} ai_materials={:<18}{}{}{}",
+        "{:<40} {:<22} ai_policy={:<21} ai_materials={:<18}{}{}{}{}",
         course.display_name(),
         week_label(&summary.timeline, &summary.lifecycle),
         course.ai_policy.as_str(),
         ai_materials(summary.ai_materials),
         next,
+        // (Kept current by the student it has its week; that its folder is missing is said too.)
+        if summary.lifecycle.folder_not_found() && summary.lifecycle.state != LifecycleState::Ended
+        {
+            "  [folder not found]"
+        } else {
+            ""
+        },
         if course.hidden { "  [hidden]" } else { "" },
         // An automatic sync found it; no full sync has read its modules and materials yet.
         if summary.structure_pending {
@@ -148,15 +176,40 @@ fn own_break(timeline: &CourseTimeline) -> bool {
         && timeline.term.anchor == TermAnchorSource::StudentConfirmed
 }
 
+/// Why AI access is off, when a folder sync turned it off: for the files of `courses`. (With the
+/// policy "No AI" turning it on would change nothing.)
+fn turned_off_for(course: &Course, courses: &[String]) -> Option<String> {
+    let off = course.ai_materials() == AiMaterialsState::TurnedOff;
+    (off && !courses.is_empty()).then(|| {
+        format!(
+            "AI access was turned off by a sync: files of {}, which your AI app wasn't allowed to \
+             read, were in this course's folder. `{} course ai-access \"{}\" on` turns it on again.",
+            courses.join(", "),
+            pagelamp_core::brand::CLI_NAME,
+            course.name
+        )
+    })
+}
+
+/// The lifecycle's state in words: "ended", "current"…, or "folder not found".
+fn state_name(lifecycle: &CourseLifecycle) -> &'static str {
+    if lifecycle.state == LifecycleState::Ended && lifecycle.folder_not_found() {
+        "folder not found"
+    } else {
+        lifecycle.state.as_str()
+    }
+}
+
 /// "week 4 (medium)", "reading week", "exams (after week 12)", "ended", "starts 2027-01-11"…
-/// A course that is over, inactive or hasn't started has no week: its lifecycle says which.
+/// A course that is over, inactive or hasn't started has no week: its lifecycle says which. A
+/// course whose folder is missing is kept like one that ended, but nothing says that it did.
 pub fn week_label(timeline: &CourseTimeline, lifecycle: &CourseLifecycle) -> String {
     let starts = || match lifecycle.starts_on {
         Some(start) => format!("starts {start}"),
         None => "not started".to_string(),
     };
     match lifecycle.state {
-        LifecycleState::Ended => return "ended".to_string(),
+        LifecycleState::Ended => return state_name(lifecycle).to_string(),
         LifecycleState::Inactive => return "inactive".to_string(),
         // (With a week, or in a break of its own dates: the student's dates put an upcoming
         // course there, and it is shown like a running one.)
@@ -193,6 +246,15 @@ pub fn week_label(timeline: &CourseTimeline, lifecycle: &CourseLifecycle) -> Str
             Some(after) => format!("exams (after week {after})"),
             None => "exams".to_string(),
         },
+        // Past its dates, but still with the current courses.
+        CoursePhase::Ended
+            if matches!(
+                lifecycle.state,
+                LifecycleState::Finishing | LifecycleState::Current
+            ) =>
+        {
+            lifecycle.state.as_str().to_string()
+        }
         CoursePhase::Ended => "ended".to_string(),
         CoursePhase::NotStarted => starts(),
     }
@@ -233,7 +295,7 @@ pub fn timeline(app: &App, course: &str, json: bool) -> anyhow::Result<()> {
     );
     println!(
         "  Lifecycle: {} ({}){}",
-        lifecycle.state.as_str(),
+        state_name(lifecycle),
         confidence(lifecycle.confidence),
         if lifecycle.suggest_removal {
             " — suggested for removal"
@@ -241,14 +303,12 @@ pub fn timeline(app: &App, course: &str, json: bool) -> anyhow::Result<()> {
             ""
         }
     );
+    if let Some(reason) = turned_off_for(&overview.course, &overview.ai_access_off_for) {
+        println!("  AI app:    {reason}");
+    }
     println!("  Dates:     {}", dates_used(timeline));
     if let Some(label) = &timeline.term.ai_label {
-        println!(
-            "             read by {} · {} on {}, confirmed by you",
-            label.backend_label,
-            label.model,
-            label.created_at.format("%Y-%m-%d")
-        );
+        println!("             {}", read_by(label, &AsOf::now_local()));
     }
     for rejected in &timeline.term.not_used {
         let span = match (rejected.start, rejected.end) {
@@ -281,9 +341,25 @@ fn dates_used(timeline: &CourseTimeline) -> String {
     let Some(first) = term.teaching.first() else {
         return "none known — set them with `course term <course> --start … --end …`".to_string();
     };
-    let end = term
-        .exams_end
-        .or(term.teaching.last().and_then(|s| s.last_class))
+    let last_class = term.teaching.last().and_then(|s| s.last_class);
+    // What the source of the dates doesn't say itself is named apart, with its own source.
+    let mut apart = Vec::new();
+    let ends_with = timeline.last_class_source();
+    if last_class.is_some() && ends_with != term.anchor {
+        apart.push(format!("; last class from {}", source_name(ends_with)));
+    }
+    let exams = term.exams_end.filter(|end| {
+        let other = timeline
+            .exams_end_source()
+            .filter(|source| *source != term.anchor);
+        if let Some(source) = other {
+            let source = source_name(source).trim_start_matches("the ");
+            apart.push(format!("; exams until {end} ({source})"));
+        }
+        other.is_none()
+    });
+    let end = exams
+        .or(last_class)
         .map_or_else(|| "?".to_string(), |end| end.to_string());
     let origin = match term.anchor_origin {
         Some(CalendarOrigin::Legacy) => " — set in PageLamp 0.1, check them",
@@ -295,7 +371,11 @@ fn dates_used(timeline: &CourseTimeline) -> String {
         Some(course) => format!("{course} (same session, {confidence})"),
         None => format!("{} ({confidence})", source_name(term.anchor)),
     };
-    format!("{} → {end} from {source}{origin}", first.first_class)
+    format!(
+        "{} → {end} from {source}{origin}{}",
+        first.first_class,
+        apart.concat()
+    )
 }
 
 /// The course that lent the dates, when they are another course's of the same session.
@@ -354,7 +434,7 @@ pub fn keep(
         None => println!(
             "{} is back to its own dates ({}).",
             course.display_name(),
-            lifecycle.state.as_str()
+            state_name(&lifecycle)
         ),
     }
     Ok(())
@@ -365,12 +445,19 @@ pub fn keep(
 pub enum CalendarAction {
     Show,
     Scan,
-    Read { over_budget: bool },
-    Accept(i64),
+    Read {
+        over_budget: bool,
+    },
+    /// `yes`: the student compared a proposal that isn't shown whole with the outline.
+    Accept {
+        id: i64,
+        yes: bool,
+    },
     Dismiss(i64),
+    Confirm,
 }
 
-/// `pagelamp course calendar <course> [--scan|--read|--accept N|--dismiss N]`
+/// `pagelamp course calendar <course> [--scan|--read|--accept N [--yes]|--dismiss N|--confirm]`
 pub async fn calendar(
     app: &App,
     course: &str,
@@ -431,10 +518,28 @@ pub async fn calendar(
                 println!("Proposal #{} read by AI.", proposal.id);
             }
         }
-        CalendarAction::Accept(id) => {
+        CalendarAction::Accept { id, yes } => {
+            let proposal = waiting_proposal(app, course, id)?;
+            if !proposal.passing && !yes {
+                if !json {
+                    print_proposal(&proposal);
+                }
+                let command = format!(
+                    "The outline doesn't show all of proposal #{id}. Compare its dates with the \
+                     outline; if they match: `{CLI_NAME} course calendar <course> --accept {id} \
+                     --yes`"
+                );
+                anyhow::bail!(crate::text::for_course(&command, course));
+            }
             app.accept_calendar_proposal(id, None)?;
         }
-        CalendarAction::Dismiss(id) => app.dismiss_calendar_proposal(id)?,
+        CalendarAction::Dismiss(id) => {
+            waiting_proposal(app, course, id)?;
+            app.dismiss_calendar_proposal(id)?;
+        }
+        CalendarAction::Confirm => {
+            app.confirm_course_calendar(course)?;
+        }
     }
     let view = app.course_calendar(course)?;
     if json {
@@ -442,6 +547,22 @@ pub async fn calendar(
     }
     print_calendar_view(&view, course);
     Ok(())
+}
+
+/// Proposal `id` of this course: another course's number is refused, so that nothing is decided
+/// for a course the command doesn't name.
+fn waiting_proposal(app: &App, course: &str, id: i64) -> anyhow::Result<CalendarProposal> {
+    let mut waiting = app.course_calendar(course)?.proposals.into_iter();
+    if let Some(proposal) = waiting.find(|proposal| proposal.id == id) {
+        return Ok(proposal);
+    }
+    let found = app.course_overview(course)?.course;
+    let text = format!(
+        "Proposal #{id} isn't one that waits for {}. Its own are in: `{CLI_NAME} course calendar \
+         <course>`",
+        found.display_name()
+    );
+    anyhow::bail!(crate::text::for_course(&text, course))
 }
 
 /// Whether the student pressed Ctrl-C while a run went on (`stop_on_ctrl_c`).
@@ -552,44 +673,19 @@ fn print_calendar_view(view: &CourseCalendarView, course: &str) {
                 provenance(accepted.origin, accepted.ai_label.as_ref())
             );
             print_course_calendar(&accepted.calendar, "  ");
+            if accepted.in_doubt {
+                let estimate = format!(
+                    "The weeks count as an estimate: the outline doesn't show all of these dates, \
+                     or disagrees with them. If they are right: `{CLI_NAME} course calendar \
+                     <course> --confirm`"
+                );
+                println!("  {}", crate::text::for_course(&estimate, course));
+            }
         }
         None => println!("No calendar in force."),
     }
     for proposal in &view.proposals {
-        let verdict = if proposal.passing {
-            "no conflicts".to_string()
-        } else {
-            format!("{} conflict(s) to choose between", proposal.conflicts.len())
-        };
-        let week = proposal
-            .resulting_week_today
-            .map_or_else(|| "no week".to_string(), |week| format!("week {week}"));
-        println!(
-            "Proposal #{}: {}; {verdict}; after accepting: {week}, {}",
-            proposal.id,
-            provenance(proposal.origin, proposal.ai_label.as_ref()),
-            phase_word(proposal.resulting_phase)
-        );
-        for date in &proposal.dates {
-            let when = match date.end {
-                Some(end) => format!("{} – {end}", date.date),
-                None => date.date.to_string(),
-            };
-            println!("  {:<11} {when}", kind_word(date.kind));
-            for evidence in &date.evidence {
-                if let Some(quote) = &evidence.quote {
-                    let place = evidence
-                        .locator
-                        .as_deref()
-                        .map_or_else(String::new, |l| format!(", {l}"));
-                    println!("      \"{quote}\" — {}{place}", evidence.title);
-                }
-            }
-        }
-        let dropped: u32 = proposal.dropped.iter().map(|d| d.count).sum();
-        if dropped > 0 {
-            println!("  {dropped} item(s) left out: their words weren't in the materials");
-        }
+        print_proposal(proposal);
     }
     if view.sources_unreadable {
         println!("{}", crate::text::sources_unreadable());
@@ -627,14 +723,72 @@ fn print_calendar_view(view: &CourseCalendarView, course: &str) {
     }
 }
 
+/// A proposal, its dates with their quotes, and what the student has to look at.
+fn print_proposal(proposal: &CalendarProposal) {
+    let questions = questions(&proposal.dates, &proposal.conflicts);
+    let verdict = if proposal.passing {
+        "compare the dates with your outline".to_string()
+    } else if !questions.is_empty() {
+        format!("{} thing(s) to check before you accept", questions.len())
+    } else if proposal.low_quality {
+        "many dates were left out: check the others".to_string()
+    } else {
+        "the outline doesn't show all of it, compare the dates".to_string()
+    };
+    let week = proposal
+        .resulting_week_today
+        .map_or_else(|| "no week".to_string(), |week| format!("week {week}"));
+    println!(
+        "Proposal #{}: {}; {verdict}; after accepting: {week}, {}",
+        proposal.id,
+        provenance(proposal.origin, proposal.ai_label.as_ref()),
+        phase_word(proposal.resulting_phase)
+    );
+    for date in &proposal.dates {
+        let when = match date.end {
+            Some(end) => format!("{} – {}", day(date.date), day(end)),
+            None => day(date.date),
+        };
+        println!("  {:<11} {when}", kind_word(date.kind));
+        print_quotes(&date.evidence);
+    }
+    for question in questions {
+        println!("  {:<11} {question}", "to check");
+    }
+    for what in &proposal.not_shown {
+        println!("  {:<11} {}", "not shown", not_shown(what));
+        print_quotes(&what.evidence);
+    }
+    let dropped: u32 = proposal.dropped.iter().map(|d| d.count).sum();
+    if dropped > 0 {
+        println!("  {dropped} item(s) left out: their words weren't in the materials");
+    }
+}
+
+/// "2026-09-08 (Tue)": with its weekday a date is easier to compare with the outline.
+fn day(date: NaiveDate) -> String {
+    date.format("%Y-%m-%d (%a)").to_string()
+}
+
+fn print_quotes(evidence: &[DateEvidence]) {
+    for evidence in evidence {
+        if let Some(quote) = &evidence.quote {
+            let place = evidence
+                .locator
+                .as_deref()
+                .map_or_else(String::new, |l| format!(", {l}"));
+            println!("      \"{quote}\" — {}{place}", evidence.title);
+        }
+    }
+}
+
 fn print_course_calendar(calendar: &CourseCalendar, indent: &str) {
     for segment in &calendar.segments {
-        let end = segment
-            .last_class
-            .map_or_else(|| "?".to_string(), |d| d.to_string());
+        let end = segment.last_class.map_or_else(|| "?".to_string(), day);
         println!(
-            "{indent}Classes {} – {end} (weeks from {})",
-            segment.first_class, segment.first_week_number
+            "{indent}Classes {} – {end}, weeks from {}",
+            day(segment.first_class),
+            segment.first_week_number
         );
     }
     for item in &calendar.breaks {
@@ -672,6 +826,80 @@ fn provenance(origin: CalendarOrigin, label: Option<&AiLabel>) -> String {
     }
 }
 
+fn when(start: NaiveDate, end: Option<NaiveDate>) -> String {
+    match end.filter(|end| *end != start) {
+        Some(end) => format!("{start} to {end}"),
+        None => start.to_string(),
+    }
+}
+
+/// What the materials don't show (`CalendarProposal::not_shown`), in one line.
+fn not_shown(what: &NotShown) -> String {
+    let days = what.date.map(|date| when(date, what.end));
+    let days = days.unwrap_or_else(|| "?".to_string());
+    let part = match what.segment {
+        0 => "",
+        _ => " (second part)",
+    };
+    let counted = |start: &str| match what.week {
+        Some(week) => format!("{start} (counted as week {week})"),
+        None => start.to_string(),
+    };
+    match what.code {
+        NotShownCode::AnotherYear => "this year's dates: these fit another year".to_string(),
+        NotShownCode::Year => "which year the dates are in".to_string(),
+        NotShownCode::FirstClass => format!("that {days} is the first class{part}"),
+        NotShownCode::LastClass if what.date.is_none() => format!("when the last class is{part}"),
+        NotShownCode::LastClass => format!("that {days} is the last class{part}"),
+        NotShownCode::FinalExam => format!("that {days} is the final exam"),
+        NotShownCode::WeekNumbers => "enough dated week numbers to check the count".to_string(),
+        NotShownCode::WeekAfterBreak => {
+            counted(&format!("which week number follows the break of {days}"))
+        }
+        NotShownCode::SecondHalfNumber => counted("which week number the second part starts with"),
+        NotShownCode::BreakNotStated => format!("in words, that {days} is a break"),
+        NotShownCode::DaysOff => "when these days off are".to_string(),
+        NotShownCode::WeekDoesNotFit => match what.week {
+            Some(week) => format!("the same count: it has {days} in week {week}"),
+            None => format!("the same count for {days}"),
+        },
+        NotShownCode::UnreadDate => "a date PageLamp can read here".to_string(),
+        NotShownCode::DatesDontFit => format!("dates that fit each other: {days}"),
+        NotShownCode::NotesDisagree => {
+            "the same week numbers as the course's other materials".to_string()
+        }
+    }
+}
+
+/// What the materials leave open, one line each: "break: 2026-10-26 to 2026-10-30, or
+/// 2026-11-02 to 2026-11-06".
+fn questions(dates: &[ProposedDate], conflicts: &[CalendarConflict]) -> Vec<String> {
+    let line = |kind: DateKind, options: Vec<String>| {
+        let options = if options.is_empty() {
+            "the materials leave it open".to_string()
+        } else {
+            options.join(", or ")
+        };
+        format!("{}: {options}", kind_word(kind))
+    };
+    let other_readings = dates.iter().filter(|date| !date.alternatives.is_empty());
+    let mut lines: Vec<String> = other_readings
+        .map(|date| {
+            let others = date.alternatives.iter().map(|a| when(a.date, a.end));
+            let first = std::iter::once(when(date.date, date.end));
+            line(date.kind, first.chain(others).collect())
+        })
+        .collect();
+    lines.extend(conflicts.iter().map(|conflict| {
+        if conflict.code == ConflictCode::SyllabusFromAnotherYear {
+            return format!("{}: looks like another year's", kind_word(conflict.kind));
+        }
+        let options = conflict.options.iter().map(|o| when(o.date, o.end));
+        line(conflict.kind, options.collect())
+    }));
+    lines
+}
+
 fn kind_word(kind: DateKind) -> &'static str {
     match kind {
         DateKind::FirstClass => "first class",
@@ -706,9 +934,9 @@ fn phase_word(phase: CoursePhase) -> &'static str {
 /// Said before a copy of a calendar PageLamp doubts (`SessionCourses::copy_in_doubt`).
 fn copy_in_doubt(from: &str) -> String {
     format!(
-        "PageLamp isn't sure about {from}'s calendar (its notes or its syllabus say something \
-         else): check it first. A copy is marked as an estimate too, until you save the dates in \
-         that course."
+        "PageLamp isn't sure about {from}'s calendar (its outline doesn't show all of it, or its \
+         materials say something else): check it first. A copy is marked as an estimate too, \
+         until you save the dates in that course."
     )
 }
 
@@ -854,6 +1082,71 @@ pub fn copy_dates(
     Ok(())
 }
 
+/// `--now` or a purge, where the files to keep couldn't get their own folder.
+const NOT_SET_ASIDE: &str = "Its data isn't deleted yet: the files to keep couldn't be set aside. \
+     Close any that are open, then run `course purge <id>` again.";
+/// The same after any other error.
+const NOT_DELETED: &str =
+    "Its data isn't deleted yet because of an unexpected error. Run `course purge <id>` again.";
+pub const BACKUP_FAILED: &str = "The pre-update backup couldn't be deleted. It is still in the data \
+     folder; PageLamp tries again at each start and each sync.";
+
+/// "in 1 day", "in 3 days"; a removal that is due already waits for a sync, or for the app,
+/// which looks for one at its start and while it is open.
+fn when_deleted(days: u32) -> String {
+    match days {
+        0 => "at the next sync, or by the PageLamp app".to_string(),
+        1 => "in 1 day".to_string(),
+        days => format!("in {days} days"),
+    }
+}
+
+/// What removing one course would take and keep (`removal_preview_text`).
+fn preview_lines(item: &RemovalPreviewItem, keep_files: bool) -> Vec<String> {
+    let label = item.code.as_deref().unwrap_or(&item.name);
+    let mut lines = vec![format!(
+        "{label} — {} materials, {} deadlines",
+        item.materials, item.deadlines
+    )];
+    let counted = item.uncounted_folders.is_empty();
+    if item.downloaded_files > 0 || !counted {
+        let where_to = match keep_files {
+            true => "stay in the data folder's files/, in a folder ending in \"(kept)\"",
+            false => "go to the Trash (--keep-files keeps them)",
+        };
+        lines.push(format!(
+            "  {}{} files ({} KB) in its download folder, with any of your own there, {where_to}",
+            if counted { "" } else { "At least " },
+            item.downloaded_files,
+            item.downloaded_bytes.div_ceil(1024)
+        ));
+    }
+    for folder in &item.uncounted_folders {
+        lines.push(format!(
+            "  Not everything in the folder {folder} could be read, so there may be more files."
+        ));
+    }
+    for folder in &item.shared_folders {
+        lines.push(format!(
+            "  Its folder {folder} stays as long as a course of another source uses it (a \
+             removed course does until its data is deleted)."
+        ));
+    }
+    if item.own_folder_untouched {
+        lines.push("  Your folder isn't changed; PageLamp stops reading it.".into());
+    }
+    if item.custom_settings {
+        lines.push("  Your settings for it are kept for a restore.".into());
+    }
+    if item.cannot_sync_again {
+        lines.push(
+            "  It can't be synced again: Canvas no longer lists it, or restricts access to it."
+                .into(),
+        );
+    }
+    lines
+}
+
 /// `pagelamp course remove <courses…> [--dry-run] [--now] [--keep-files] [--delete-backup]
 /// [--yes]`: shows what goes, then asks (design §7.13); `--dry-run` only shows it, `--yes`
 /// neither shows nor asks. Without a terminal and without `--yes`, nothing changes.
@@ -897,20 +1190,32 @@ pub async fn remove(
         let label = removed.code.as_deref().unwrap_or(&removed.name);
         match removed.purge_in_days {
             Some(days) if !report.purged_now => println!(
-                "Removed {label}. Its data is deleted in {days} days; undo with `{} course restore \"{}\"`.",
+                "Removed {label}. Its data is deleted {}; undo with `{} course restore \"{}\"`.",
+                when_deleted(days),
                 pagelamp_core::brand::CLI_NAME,
                 removed.removed_id
             ),
-            _ => println!("Deleted {label}. Restoring it means syncing it again."),
+            _ if report.not_set_aside.contains(&removed.removed_id) => {
+                println!("Removed {label}. {NOT_SET_ASIDE}")
+            }
+            _ if report.failed.contains(&removed.removed_id) => {
+                println!("Removed {label}. {NOT_DELETED}")
+            }
+            _ => println!(
+                "Deleted {label}. Restoring it means syncing it again, if its source still lists it."
+            ),
         }
         if removed.files_pending {
-            println!("  Its downloaded files couldn't be moved to the Trash; they are kept.");
+            println!(
+                "  Its downloaded files couldn't be moved to the Trash; PageLamp tries again at \
+                 each start and each sync."
+            );
         }
     }
     if report.backup_deleted {
         println!("The pre-update backup was deleted.");
     } else if report.backup_failed {
-        println!("The pre-update backup couldn't be deleted; it is still in the data folder.");
+        println!("{BACKUP_FAILED}");
     }
     Ok(())
 }
@@ -921,40 +1226,15 @@ fn removal_preview_text(preview: &RemovalPreview, options: &RemoveOptions) -> St
     use std::fmt::Write as _;
     let mut text = String::new();
     for item in &preview.items {
-        let label = item.code.as_deref().unwrap_or(&item.name);
-        let _ = writeln!(
-            text,
-            "{label} — {} materials, {} deadlines",
-            item.materials, item.deadlines
-        );
-        if item.downloaded_files > 0 {
-            let (files, kb) = (item.downloaded_files, item.downloaded_bytes.div_ceil(1024));
-            let _ = if options.keep_downloaded_files {
-                writeln!(
-                    text,
-                    "  {files} downloaded files ({kb} KB) are kept (--keep-files)"
-                )
-            } else {
-                writeln!(
-                    text,
-                    "  {files} downloaded files ({kb} KB) go to the Trash (--keep-files keeps them)"
-                )
-            };
-        }
-        if item.own_folder_untouched {
-            text.push_str("  Your folder isn't changed; PageLamp stops reading it.\n");
-        }
-        if item.custom_settings {
-            text.push_str("  Your settings for it are kept for a restore.\n");
-        }
-        if item.cannot_sync_again {
-            text.push_str("  Canvas restricts this course: it can't be synced again.\n");
+        for line in preview_lines(item, options.keep_downloaded_files) {
+            let _ = writeln!(text, "{line}");
         }
     }
     if let Some(backup) = &preview.backup {
         let _ = writeln!(
             text,
-            "The pre-update backup ({} days old) still holds their text{}.",
+            "The pre-update backup ({} days old) is a copy of PageLamp's whole database from before \
+             that update, with these courses if they were in PageLamp then{}.",
             backup.age_days,
             if options.delete_pre_update_backup && backup.delete_by_default {
                 "; it is deleted with them (--delete-backup)"
@@ -1003,17 +1283,32 @@ pub fn removed(app: &App, json: bool) -> anyhow::Result<()> {
         let label = course.code.as_deref().unwrap_or(&course.name);
         let state = match (course.state, course.purge_in_days) {
             (TombstoneState::Pending, Some(days)) => {
-                format!("deleted in {days} days (undo possible)")
+                format!("data deleted {} (undo possible)", when_deleted(days))
             }
-            (TombstoneState::Restoring, _) => "being restored".to_string(),
-            _ => "deleted; restoring means syncing again".to_string(),
+            (TombstoneState::Restoring, _) => {
+                "being restored, or the restore was interrupted".to_string()
+            }
+            _ => "deleted; restoring means syncing again, if its source still lists it".to_string(),
         };
         let files = if course.files_pending {
-            "; downloaded files wait for the Trash"
+            "; downloaded files still wait to be moved"
+        } else if course.keep_files && course.source_kind == SourceKind::Canvas {
+            match course.state {
+                TombstoneState::Pending if course.purge_in_days == Some(0) => {
+                    "; any downloaded files will be kept (close any that are open)"
+                }
+                TombstoneState::Pending => "; any downloaded files will be kept",
+                _ => {
+                    "; any downloaded files were kept in the data folder's files/, in a folder ending in \"(kept)\""
+                }
+            }
         } else {
             ""
         };
         println!("{label} — {state}{files}  [{}]", course.removed_id);
+    }
+    if app.status()?.backup_deletion_failed {
+        println!("{BACKUP_FAILED}");
     }
     Ok(())
 }
@@ -1026,14 +1321,30 @@ pub async fn restore(app: &App, removed_id: &str, json: bool) -> anyhow::Result<
     }
     match (outcome.restored, outcome.failure) {
         (true, _) => println!("Restored."),
-        (false, Some(RestoreFailure::Offline)) => println!("Not restored: you seem to be offline."),
+        (false, Some(RestoreFailure::Offline)) => println!(
+            "Not restored: Canvas couldn't be reached. Check your internet connection, or try \
+             again later."
+        ),
         (false, Some(RestoreFailure::AccessRestricted)) => {
             println!("Not restored: Canvas restricts access to this course.")
         }
         (false, Some(RestoreFailure::NotListed)) => {
-            println!("Not restored: Canvas no longer lists this course.")
+            println!("Not restored: its source no longer lists this course.")
         }
+        (false, Some(RestoreFailure::FilesNotMoved)) => println!(
+            "Not restored: its downloaded files couldn't be moved. Close any that are open, then \
+             try again."
+        ),
         (false, _) => println!("Not restored: the sync didn't bring it back."),
+    }
+    for warning in &outcome.warnings {
+        println!("  - {warning}");
+    }
+    if outcome.files_kept {
+        println!(
+            "Files that were still in its folder are kept in the data folder's files/, in a folder \
+             ending in \"(kept)\"."
+        );
     }
     Ok(())
 }
@@ -1071,39 +1382,50 @@ pub async fn purge(
     if json {
         return print_json(&report);
     }
-    println!("Deleted {} course(s).", report.purged.len());
-    if !report.files_pending.is_empty() {
-        println!(
-            "{} course(s)' downloaded files couldn't be moved to the Trash and are kept (--permanent deletes them).",
-            report.files_pending.len()
-        );
-    }
-    if report.backup_deleted {
-        println!("The pre-update backup was deleted.");
-    } else if report.backup_failed {
-        println!("The pre-update backup couldn't be deleted; it is still in the data folder.");
+    for line in purge_lines(&report, permanent) {
+        println!("{line}");
     }
     Ok(())
 }
 
-/// What a purge does, per removed course.
+/// What a purge does, per removed course. (Only Canvas courses have a download folder; whether
+/// one is there isn't looked up, and a folder another source's course uses stays.)
 fn purge_preview_text(targets: &PurgeTargets, permanent: bool) -> String {
     use std::fmt::Write as _;
     let mut text = String::new();
     for course in &targets.courses {
         let label = course.code.as_deref().unwrap_or(&course.name);
-        let what = match course.state {
-            TombstoneState::Pending => "its local data is deleted now, and its undo ends",
-            _ => "its downloaded files still on this computer go to the Trash",
+        let canvas = course.source_kind == SourceKind::Canvas;
+        let what = match (course.state, course.keep_files) {
+            (TombstoneState::Pending, _) if !canvas => {
+                "its local data is deleted now, and its undo ends"
+            }
+            (TombstoneState::Pending, false) => {
+                "its local data is deleted now, and its undo ends; any files in its download folder \
+                 go to the Trash, with any of your own there"
+            }
+            (TombstoneState::Pending, true) => {
+                "its local data is deleted now, and its undo ends; any downloaded files stay in the \
+                 data folder's files/, in a folder ending in \"(kept)\""
+            }
+            (_, false) => {
+                "its downloaded files still on this computer go to the Trash, with any of your own there"
+            }
+            (_, true) => {
+                "its downloaded files stay in the data folder's files/, in a folder ending in \"(kept)\""
+            }
         };
         let _ = writeln!(text, "{label} — {what}");
     }
     if targets.deletes_backup {
         text.push_str("The pre-update backup is deleted too (asked for with --delete-backup).\n");
     }
-    if permanent {
+    let canvas_files =
+        |course: &RemovedCourse| course.source_kind == SourceKind::Canvas && !course.keep_files;
+    if permanent && targets.courses.iter().any(canvas_files) {
         text.push_str(
-            "Where the Trash can't take downloaded files, they are deleted permanently (--permanent).\n",
+            "Where the Trash can't take downloaded files, they are deleted permanently, with any of \
+             your own in that folder (--permanent).\n",
         );
     }
     text
@@ -1116,18 +1438,147 @@ fn purge_question(targets: &PurgeTargets, permanent: bool) -> String {
         .courses
         .iter()
         .any(|course| course.state == TombstoneState::Pending);
-    if permanent || deletes || targets.deletes_backup {
+    let trashed = targets.courses.iter().filter(|c| !c.keep_files).count();
+    if !deletes && trashed == 0 {
+        // The files of courses purged before, which the student asked to keep.
+        format!("Set the downloaded files of {n} removed course(s) aside?")
+    } else if permanent || deletes {
         format!("Delete the data of {n} removed course(s) now? This can't be undone.")
     } else {
-        format!("Move the downloaded files of {n} removed course(s) to the Trash?")
+        format!("Move the downloaded files of {trashed} removed course(s) to the Trash?")
     }
+}
+
+fn purge_lines(report: &PurgeReport, permanent: bool) -> Vec<String> {
+    let files_pending = match permanent {
+        true => {
+            "not all of the downloaded files could be moved or deleted. Close any that are open, then try again."
+        }
+        false => {
+            "the downloaded files couldn't be moved. Close any that are open; PageLamp tries again at each start and each sync (--permanent deletes files that were to go to the Trash for good, with any of your own in that folder)."
+        }
+    };
+    let mut lines: Vec<String> = [
+        (&report.not_set_aside, NOT_SET_ASIDE),
+        (&report.failed, NOT_DELETED),
+        (
+            &report.deleted_permanently,
+            "the downloaded files were deleted permanently.",
+        ),
+        (
+            &report.moved_to_trash,
+            "the downloaded files are in the Trash now.",
+        ),
+        (&report.files_pending, files_pending),
+    ]
+    .iter()
+    .filter(|(ids, _)| !ids.is_empty())
+    .map(|(ids, text)| format!("{}: {text}", ids.join(", ")))
+    .collect();
+    // "Deleted 0" only when there is nothing else to say: a course's data can be gone already, and
+    // only its files waited.
+    if !report.purged.is_empty() || lines.is_empty() {
+        lines.insert(0, format!("Deleted {} course(s).", report.purged.len()));
+    }
+    if report.backup_deleted {
+        lines.push("The pre-update backup was deleted.".into());
+    } else if report.backup_failed {
+        lines.push(BACKUP_FAILED.into());
+    }
+    lines
 }
 
 #[cfg(test)]
 mod tests {
+    use pagelamp_core::calendar::assemble::{
+        AlternativeDate, CalendarConflict, ConflictCode, DateKind,
+    };
+    use pagelamp_core::calendar::proof::{NotShown, NotShownCode};
+    use pagelamp_core::dates::{local_to_utc, time_zone};
+    use pagelamp_core::model::{Event, EventKind};
     use pagelamp_core::term::CalendarOrigin;
 
-    use super::provenance;
+    use super::*;
+
+    #[test]
+    fn what_the_outline_doesnt_show_is_said_in_words() {
+        let what = |code, date: Option<&str>, end: Option<&str>, week| NotShown {
+            code,
+            segment: 0,
+            date: date.map(|date| date.parse().unwrap()),
+            end: end.map(|end| end.parse().unwrap()),
+            week,
+            evidence: Vec::new(),
+        };
+        let (start, end) = (Some("2026-10-26"), Some("2026-10-30"));
+        for (what, line) in [
+            (
+                what(NotShownCode::WeekAfterBreak, start, end, Some(8)),
+                "which week number follows the break of 2026-10-26 to 2026-10-30 (counted as week 8)",
+            ),
+            (
+                what(NotShownCode::LastClass, None, None, None),
+                "when the last class is",
+            ),
+            (
+                what(NotShownCode::FirstClass, Some("2026-09-08"), None, None),
+                "that 2026-09-08 is the first class",
+            ),
+            (
+                what(
+                    NotShownCode::WeekDoesNotFit,
+                    Some("2026-11-03"),
+                    None,
+                    Some(12),
+                ),
+                "the same count: it has 2026-11-03 in week 12",
+            ),
+        ] {
+            assert_eq!(not_shown(&what), line);
+        }
+    }
+
+    #[test]
+    fn what_a_proposal_leaves_open_is_listed() {
+        let option = |start: &str, end: Option<&str>| AlternativeDate {
+            date: start.parse().unwrap(),
+            end: end.map(|end| end.parse().unwrap()),
+            label: String::new(),
+            evidence: Vec::new(),
+            numbered: None,
+            first_week_number: None,
+        };
+        let conflict = |code, kind, options| CalendarConflict {
+            code,
+            kind,
+            segment: 0,
+            options,
+        };
+        let conflicts = [
+            conflict(
+                ConflictCode::Inconsistent,
+                DateKind::BreakSpan,
+                vec![
+                    option("2026-10-26", Some("2026-10-30")),
+                    option("2026-11-02", None),
+                ],
+            ),
+            conflict(ConflictCode::Inconsistent, DateKind::FirstClass, vec![]),
+            conflict(
+                ConflictCode::SyllabusFromAnotherYear,
+                DateKind::LastClass,
+                vec![],
+            ),
+        ];
+        assert_eq!(
+            questions(&[], &conflicts),
+            [
+                "break: 2026-10-26 to 2026-10-30, or 2026-11-02",
+                "first class: the materials leave it open",
+                "last class: looks like another year's",
+            ]
+        );
+    }
 
     /// A calendar restored with its course keeps its origin but not the model's label: it
     /// still says where it came from, in words.
@@ -1141,6 +1592,194 @@ mod tests {
         assert_eq!(
             provenance(CalendarOrigin::Restored, None),
             "restored with the course"
+        );
+    }
+
+    /// The CLI shows a day on the clock it was stored by (`AsOf`), not by chrono's `Local`,
+    /// which a `TZ` variable can set to another zone.
+    #[test]
+    fn days_are_the_students_own() {
+        let day = NaiveDate::from_ymd_opt(2026, 9, 29).unwrap();
+        for zone in [
+            "America/Toronto",
+            "Pacific/Kiritimati",
+            "Pacific/Pago_Pago",
+            "UTC",
+        ] {
+            let tz = time_zone(zone).unwrap();
+            let at = AsOf {
+                tz: Some(tz),
+                ..AsOf::now_local()
+            };
+            for (hour, minute) in [(0, 10), (23, 50)] {
+                let time = day.and_hms_opt(hour, minute, 0).unwrap();
+                let instant = local_to_utc(time, &tz).unwrap();
+                let label = AiLabel {
+                    backend_label: "Demo".into(),
+                    model: "demo-1".into(),
+                    created_at: instant,
+                    on_device: false,
+                };
+                assert_eq!(
+                    read_by(&label, &at),
+                    "read by Demo · demo-1 on 2026-09-29, confirmed by you",
+                    "{zone} {hour}:{minute}"
+                );
+                let deadline = Deadline {
+                    event: Event {
+                        id: "demo/event/1".into(),
+                        source_id: "demo".into(),
+                        course_id: None,
+                        kind: EventKind::AssignmentDue,
+                        title: "Problem Set 1".into(),
+                        starts_at: None,
+                        ends_at: None,
+                        due_at: Some(instant),
+                        url: None,
+                        updated_at: instant,
+                        course_hint: None,
+                    },
+                    course_code: None,
+                    course_name: None,
+                };
+                let next = next_due(&deadline, &at);
+                assert_eq!(
+                    next.as_deref(),
+                    Some("next: Problem Set 1 Sep 29"),
+                    "{zone}"
+                );
+            }
+        }
+    }
+
+    fn item(files: u32, uncounted: &[&str]) -> RemovalPreviewItem {
+        serde_json::from_value(serde_json::json!({
+            "course_id": "canvas:lms.example.edu/course/101",
+            "code": "DEMO101",
+            "name": "Demo Methods",
+            "source_kind": "canvas",
+            "lifecycle": {
+                "state": "current", "group": "current", "confidence": "high",
+                "evidence_items": [], "suggest_removal": false, "reviewed": false,
+                "is_active": true,
+            },
+            "materials": 2,
+            "downloaded_files": files,
+            "downloaded_bytes": 2048,
+            "uncounted_folders": uncounted,
+            "shared_folders": [],
+            "deadlines": 1,
+            "generated_items": 0,
+            "custom_settings": false,
+            "own_folder_untouched": false,
+            "cannot_sync_again": !uncounted.is_empty(),
+            "lost_after_purge": [],
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_preview_says_when_its_count_is_not_complete() {
+        let trash = "in its download folder, with any of your own there, go to the Trash \
+                     (--keep-files keeps them)";
+        let head = "DEMO101 — 2 materials, 1 deadlines".to_string();
+        assert_eq!(
+            preview_lines(&item(3, &[]), false),
+            [head.clone(), format!("  3 files (2 KB) {trash}")]
+        );
+        assert_eq!(
+            preview_lines(&item(0, &[]), false),
+            std::slice::from_ref(&head)
+        );
+        let unread = "  Not everything in the folder DEMO101-101 could be read, so there may be \
+                      more files.";
+        let gone = "  It can't be synced again: Canvas no longer lists it, or restricts access \
+                    to it.";
+        for files in [3, 0] {
+            assert_eq!(
+                preview_lines(&item(files, &["DEMO101-101"]), false),
+                [
+                    head.clone(),
+                    format!("  At least {files} files (2 KB) {trash}"),
+                    unread.into(),
+                    gone.into()
+                ]
+            );
+        }
+    }
+
+    /// Before a purge, what happens to the download folder is said as it will be: with files of
+    /// the student's own in it, "its data is deleted" isn't enough, and files that are kept
+    /// aren't said to go to the Trash.
+    #[test]
+    fn a_purge_says_where_the_files_go_before_it_asks() {
+        let course = |kind: &str, state: &str, keep_files: bool| -> RemovedCourse {
+            serde_json::from_value(serde_json::json!({
+                "removed_id": "demo/1", "source_id": "demo", "source_kind": kind,
+                "external_id": "1", "course_id": "demo/1", "code": "DEMO101",
+                "name": "Demo Methods", "reason": "other", "state": state,
+                "removed_at": "2026-09-01T12:00:00Z", "purge_after": null, "purged_at": null,
+                "purge_in_days": null, "keep_files": keep_files, "files_pending": false,
+            }))
+            .unwrap()
+        };
+        let asks = |courses: Vec<RemovedCourse>, permanent: bool| {
+            let targets = PurgeTargets {
+                courses,
+                deletes_backup: false,
+            };
+            let text = purge_preview_text(&targets, permanent);
+            (text, purge_question(&targets, permanent))
+        };
+        let (text, question) = asks(vec![course("canvas", "pending", false)], true);
+        assert!(
+            text.contains("go to the Trash, with any of your own there"),
+            "{text}"
+        );
+        assert!(text.contains("(--permanent)"), "{text}");
+        assert!(question.starts_with("Delete the data of 1 "), "{question}");
+        let (text, _) = asks(vec![course("canvas", "pending", true)], true);
+        assert!(text.contains("in a folder ending in \"(kept)\""), "{text}");
+        assert!(!text.contains("Trash"), "{text}");
+        let (text, _) = asks(vec![course("folder", "pending", false)], true);
+        assert_eq!(
+            text,
+            "DEMO101 — its local data is deleted now, and its undo ends\n"
+        );
+
+        let kept = || course("canvas", "purged", true);
+        for permanent in [true, false] {
+            let (text, question) = asks(vec![kept()], permanent);
+            assert!(!text.contains("Trash"), "{text}");
+            assert_eq!(
+                question,
+                "Set the downloaded files of 1 removed course(s) aside?"
+            );
+        }
+        let (_, question) = asks(vec![kept(), course("canvas", "purged", false)], false);
+        assert!(
+            question.starts_with("Move the downloaded files of 1 "),
+            "{question}"
+        );
+    }
+
+    #[test]
+    fn a_purge_says_what_became_of_files_alone() {
+        let ids = || vec!["demo/1".to_string()];
+        let lines = |report: PurgeReport| purge_lines(&report, false);
+        assert_eq!(lines(PurgeReport::default()), ["Deleted 0 course(s)."]);
+        let trashed = PurgeReport {
+            moved_to_trash: ids(),
+            ..PurgeReport::default()
+        };
+        let in_trash = "demo/1: the downloaded files are in the Trash now.";
+        assert_eq!(lines(trashed.clone()), [in_trash]);
+        assert_eq!(
+            lines(PurgeReport {
+                purged: vec!["demo/2".into()],
+                ..trashed
+            }),
+            ["Deleted 1 course(s).", in_trash]
         );
     }
 }

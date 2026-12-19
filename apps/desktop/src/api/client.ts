@@ -68,6 +68,8 @@ import type {
   SessionCourses,
   SnoozeKind,
   SourceRecord,
+  SourceRemoval,
+  SourceRemovalPreview,
   SourceSyncResult,
   StartupTasks,
   StoredStudyPlan,
@@ -173,8 +175,13 @@ export interface PageLampApi {
   addIcalSource(feedUrl: string, label?: string | null): Promise<SourceRecord>;
   /** Replace an expired Canvas token or a changed feed URL without removing the source. */
   updateSourceSecret(sourceId: string, secret: string): Promise<SourceRecord>;
-  /** Removes the source, everything synced from it, and its stored secret. */
-  removeSource(sourceId: string): Promise<void>;
+  /** What removing the source would do with its download folders (the question before it). */
+  sourceRemovalPreview(sourceId: string): Promise<SourceRemovalPreview>;
+  /**
+   * Removes the source, everything synced from it, and its stored secret. Its download folders go
+   * to the Trash; the answer says where each is.
+   */
+  removeSource(sourceId: string): Promise<SourceRemoval>;
 
   // ----- sync --------------------------------------------------------------------------------
   syncAll(req: SyncRequest, onEvent: (event: SyncEvent) => void): Promise<SyncSummary>;
@@ -267,7 +274,10 @@ export interface PageLampApi {
     removedIds: string[] | null,
     permanentIfNoTrash: boolean,
   ): Promise<PurgeReport>;
-  /** Purged courses only: the next sync brings the course back. */
+  /**
+   * Purged courses only, with the student's settings for them: the next sync adds the course back
+   * if its source still lists it.
+   */
   forgetRemovedCourse(removedId: string): Promise<void>;
 
   // ----- course calendar proposals (calendar design §7; F3) --------------------------------
@@ -287,12 +297,17 @@ export interface PageLampApi {
   ): Promise<SourceSyncResult>;
   /** The deterministic syllabus scan (no model). null = nothing new to propose. */
   scanCourseCalendar(courseId: string): Promise<CalendarProposal | null>;
-  /** Accept a proposal, optionally with the student's edits and conflict choices. */
+  /**
+   * Accept a proposal, optionally with the student's answers to its questions. What its materials
+   * don't show stays in doubt.
+   */
   acceptCalendarProposal(
     proposalId: number,
     edits: CourseDatesInput | null,
   ): Promise<CourseCalendarView>;
-  /** Accept several proposals that have no conflicts and aren't low quality. */
+  /** Accept a proposal with the dates the student saved in its form: they are the student's own. */
+  saveProposalDates(proposalId: number, dates: CourseDatesInput): Promise<CourseCalendarView>;
+  /** Accept the proposals the student ticked; only `CalendarProposal.passing` ones can be. */
   acceptPassingProposals(proposalIds: number[]): Promise<CourseCalendarView[]>;
   dismissCalendarProposal(proposalId: number): Promise<void>;
   /** The courses "Read syllabi for N courses" would read (the facade decides). */

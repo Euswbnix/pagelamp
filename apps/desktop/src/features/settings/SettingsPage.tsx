@@ -4,7 +4,6 @@ import { useLocation } from "react-router";
 import { PageHeader } from "@/components/common/PageHeader";
 import { AiModelsSection } from "@/features/ai/AiModelsSection";
 import { UsageSection } from "@/features/ai/UsageSection";
-import { REMOVAL_UI } from "@/features/course/removal/availability";
 import { RemovedCoursesSection } from "@/features/course/removal/RemovedCoursesSection";
 import { OutputLanguageSection } from "@/features/explain/OutputLanguageSection";
 import { REMINDERS_UI } from "@/features/reminders/availability";
@@ -31,7 +30,7 @@ export function SettingsPage() {
       <div className="space-y-6">
         <AppearanceSection />
         <DataSection />
-        {REMOVAL_UI ? <RemovedCoursesSection /> : null}
+        <RemovedCoursesSection />
         {REMINDERS_UI ? <RemindersSection /> : null}
         <PrivacySection />
         {AI_SETUP_ENABLED ? (

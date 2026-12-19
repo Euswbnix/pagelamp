@@ -254,7 +254,7 @@ export function withStudentDates(
         state: "ended",
         confidence: "high",
         since: addDays(end, 21),
-        evidence_items: [ev("exams_over", { date: addDays(end, 21) })],
+        evidence_items: [ev("classes_ended", { date: end })],
       }),
     };
   }
@@ -299,7 +299,10 @@ export function withoutStudentDates(
         phase_confidence: "low",
         term: resolution({ outer_frame: term.outer_frame, not_used: term.not_used }),
         evidence_items: synced.evidence_items.filter(
-          (item) => !["student_dates", "legacy_dates", "student_end_used"].includes(item.code),
+          (item) =>
+            !["student_dates", "legacy_dates", "student_end_used", "first_half_end"].includes(
+              item.code,
+            ),
         ),
       }),
     },
@@ -412,14 +415,13 @@ export function datesProblem(input: CourseDatesInput): string | null {
       "the end of exams is before the last day of classes",
     input.exams_end &&
       last &&
-      daysBetween(last, input.exams_end) > 56 &&
-      "exams end more than 8 weeks after the last class",
+      daysBetween(last, input.exams_end) > 87 &&
+      "exams end more than 12 weeks after the last class",
     input.breaks.some((b) => b.end < b.start) && "a break ends before it starts",
     input.breaks.some((b) => b.start < first || (end && b.end > end)) &&
       "a break lies outside the course's dates",
-    input.breaks.some(
-      (b) => daysBetween(b.start, b.end) + 1 > (b.kind === "winter_break" ? 35 : 21),
-    ) && "a break is longer than 3 weeks (5 weeks for a winter break)",
+    input.breaks.some((b) => daysBetween(b.start, b.end) + 1 > 35) &&
+      "a break is longer than 5 weeks",
   ].filter((problem): problem is string => !!problem);
   return problems.length > 0 ? problems.join("; ") : null;
 }

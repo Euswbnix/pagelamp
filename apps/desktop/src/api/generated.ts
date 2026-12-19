@@ -165,6 +165,14 @@ export type BlockReason =
   | "nothing_to_write"
   | "no_course_to_plan";
 /**
+ * Where a folder of downloads is after its source was removed.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "FolderOutcome".
+ */
+export type FolderOutcome =
+  "in_trash" | "kept" | "not_moved" | "unreadable" | "link" | "shared" | "not_copied";
+/**
  * What kind of failure happened; UIs branch on this, never on `message`.
  *
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
@@ -427,6 +435,27 @@ export type DropReason =
   | "inconsistent"
   | "table_dropped";
 /**
+ * What the materials don't show (UIs translate the code).
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "NotShownCode".
+ */
+export type NotShownCode =
+  | "another_year"
+  | "year"
+  | "first_class"
+  | "last_class"
+  | "final_exam"
+  | "week_numbers"
+  | "week_after_break"
+  | "second_half_number"
+  | "break_not_stated"
+  | "days_off"
+  | "week_does_not_fit"
+  | "unread_date"
+  | "dates_dont_fit"
+  | "notes_disagree";
+/**
  * Where a student-confirmed calendar came from.
  *
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
@@ -631,7 +660,8 @@ export type RejectReason =
   | "shorter_than_teaching_term"
   | "starts_long_before_activity"
   | "starts_before_session_window"
-  | "end_outside_session_window";
+  | "end_outside_session_window"
+  | "ends_soon_after_start";
 /**
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
  * via the `definition` "EventKind".
@@ -730,10 +760,14 @@ export type EvidenceCode =
   | "student_dates"
   | "legacy_dates"
   | "student_end_used"
+  | "first_half_end"
+  | "last_class_from"
+  | "start_in_break"
   | "lms_course_dates"
   | "lms_term_dates"
   | "folder_dates"
   | "institution_calendar"
+  | "institution_breaks"
   | "same_session_anchor"
   | "same_session_unlocks"
   | "dates_copied_from"
@@ -746,10 +780,12 @@ export type EvidenceCode =
   | "same_session_disagrees"
   | "same_session_split"
   | "same_session_unlent"
+  | "posted_after_end"
   | "dates_may_be_wrong"
   | "session_window"
   | "institution_calendar_missing"
   | "week_from_dates"
+  | "week_from_second_half"
   | "week_from_module_unlock"
   | "week_from_recent_materials"
   | "week_from_latest_material"
@@ -762,6 +798,9 @@ export type EvidenceCode =
   | "notes_ahead"
   | "calendar_disagrees_with_notes"
   | "numbering_offset"
+  | "break_numbered"
+  | "second_half_numbering"
+  | "first_week_numbered"
   | "breaks_unknown"
   | "no_week_signal"
   | "starts_on"
@@ -775,9 +814,12 @@ export type EvidenceCode =
   | "lms_concluded"
   | "lms_completed"
   | "no_longer_listed"
+  | "folder_not_found"
   | "exams_over"
+  | "classes_ended"
   | "course_end_passed"
   | "dates_ended"
+  | "stays_until"
   | "term_end_passed"
   | "session_ended"
   | "quiet_since"
@@ -937,7 +979,8 @@ export type TombstoneState = "pending" | "purged" | "restoring";
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
  * via the `definition` "RestoreFailure".
  */
-export type RestoreFailure = ("offline" | "other") | "not_listed" | "access_restricted";
+export type RestoreFailure =
+  ("offline" | "other") | "not_listed" | "access_restricted" | "files_not_moved";
 /**
  * `install_codex` progress. A failure or cancel ends the call with an error.
  *
@@ -983,6 +1026,7 @@ export type WhatsNewTopic =
   | "auto_sync"
   | "canvas_coverage"
   | "course_removal"
+  | "term_dates"
   | "syllabus_reading"
   | "ai_writing"
   | "reminders";
@@ -1199,6 +1243,8 @@ export interface PageLampAppTypes {
   snooze_kind: SnoozeKind;
   source_error_kind: SourceErrorKind;
   source_record: SourceRecord;
+  source_removal: SourceRemoval;
+  source_removal_preview: SourceRemovalPreview;
   source_sync_result: SourceSyncResult;
   startup_tasks: StartupTasks;
   stored_study_plan: StoredStudyPlan;
@@ -1417,6 +1463,10 @@ export interface AppError {
    * Why a model call was refused (kind `blocked`).
    */
   blocked?: BlockReason | null;
+  /**
+   * A source that couldn't be removed: its folders of downloads that aren't where they were.
+   */
+  folders?: SourceFolder[];
   kind: AppErrorKind;
   /**
    * User-presentable; never contains a secret.
@@ -1433,6 +1483,22 @@ export interface AppError {
 }
 /**
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "SourceFolder".
+ */
+export interface SourceFolder {
+  /**
+   * Its name in the data folder's `files/` before the removal; for a copy of what the student
+   * keeps out of a shared folder, the copy's name.
+   */
+  name: string;
+  outcome: FolderOutcome;
+  /**
+   * Where it is now; None in the Trash.
+   */
+  path?: string | null;
+}
+/**
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
  * via the `definition` "AppStatus".
  */
 export interface AppStatus {
@@ -1440,6 +1506,11 @@ export interface AppStatus {
    * How often PageLamp syncs by itself while it runs.
    */
   auto_sync: "off" | "daily" | "twice_daily";
+  /**
+   * The pre-update backup was to go with a removed course, and deleting it failed: it is
+   * still in the data folder. Tried again at each start and each sync.
+   */
+  backup_deletion_failed: boolean;
   counts: StoreCounts;
   data_dir: string;
   db_path: string;
@@ -1691,7 +1762,9 @@ export interface CalendarRunOutcome {
    */
   error?: AppErrorKind | null;
   /**
-   * The proposal has no conflicts and isn't low quality (`accept_passing_proposals`).
+   * Its materials show every date, and nothing is left to choose
+   * (`CalendarProposal::passing`): it can be ticked in the list, once the student has compared
+   * its dates with the outline.
    */
   passing: boolean;
   /**
@@ -1762,9 +1835,16 @@ export interface CalendarProposal {
    * Many claims dropped, the week table dropped, or the stated term from another year.
    */
   low_quality: boolean;
+  /**
+   * What the materials don't show (§7.6): no question, but reason to compare the dates with
+   * the outline. Accepted as it is, the calendar counts weeks at Medium.
+   */
+  not_shown?: NotShown[];
   origin: CalendarOrigin;
   /**
-   * No conflicts and not low quality: "accept all that pass" may take it.
+   * The materials show every date and week number (`not_shown` is empty), with no conflicts
+   * and no other readings to choose from, and it isn't low quality: "accept all that pass"
+   * may take it.
    */
   passing: boolean;
   resulting_phase: CoursePhase;
@@ -1907,9 +1987,18 @@ export interface AlternativeDate {
   end?: string | null;
   evidence: DateEvidence[];
   /**
+   * Of a first class the student can choose: the number of its week, as the schedule counts
+   * it.
+   */
+  first_week_number?: number | null;
+  /**
    * Material text (rule 8); empty for dates from PageLamp's own evidence.
    */
   label: string;
+  /**
+   * Of a break in a question: whether the schedule gives its week a number.
+   */
+  numbered?: boolean | null;
 }
 /**
  * Where a date's words are (design §4 `DateEvidence`). The quote is material text: shown to
@@ -1963,6 +2052,26 @@ export interface ProposedDate {
 export interface DropCount {
   count: number;
   reason: DropReason;
+}
+/**
+ * One thing the materials leave open. Flat: no nesting.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "NotShown".
+ */
+export interface NotShown {
+  code: NotShownCode;
+  date?: string | null;
+  end?: string | null;
+  /**
+   * The words it is about, or that the date comes from (material text, rule 8).
+   */
+  evidence: DateEvidence[];
+  /**
+   * 0, or 1 for the second half of a full-year course.
+   */
+  segment: number;
+  week?: number | null;
 }
 /**
  * A material a paragraph comes from.
@@ -2146,6 +2255,11 @@ export interface AcceptedCalendar {
    */
   dates: ProposedDate[];
   id: number;
+  /**
+   * PageLamp isn't sure about these dates (`CalendarInForce::in_doubt`): the weeks count as an
+   * estimate until the student saves or confirms the dates.
+   */
+  in_doubt?: boolean;
   origin: CalendarOrigin;
   /**
    * A quoted material changed and a quote is no longer in it (§7.8). Still in force.
@@ -2220,6 +2334,10 @@ export interface SegmentInput {
  */
 export interface CourseOverview {
   /**
+   * Why a folder sync turned AI access off (`CourseSummary`).
+   */
+  ai_access_off_for?: string[];
+  /**
    * Whether an AI app may read a course's material TEXT over MCP (docs/ARCHITECTURE.md §3
    * rule 8). Computed from `Course.ai_policy` and `Course.ai_access`, never stored.
    * Structure (titles, kinds, dates, weeks, URLs, counts), deadlines and study plans are
@@ -2286,8 +2404,9 @@ export interface Course {
   ai_policy_note?: string | null;
   code?: string | null;
   /**
-   * False when the LMS no longer lists the course as active (e.g. the term ended). Such
-   * courses are kept with all their data; only the student removes them.
+   * False when the LMS no longer lists the course as active (e.g. the term ended), or a
+   * course's folder isn't there. Such a course is kept, with all its data (a folder course:
+   * with all its settings, if it has any); only the student removes it.
    */
   enrollment_active: boolean;
   external_id: string;
@@ -2677,6 +2796,12 @@ export interface Deadline {
  * via the `definition` "CourseSummary".
  */
 export interface CourseSummary {
+  /**
+   * Why AI access is off, if a folder sync turned it off and not the student: the names of the
+   * courses the AI app may not read whose files were in this course's folder. Only for views
+   * that show hidden courses too (the student's own): the AI app never gets these names.
+   */
+  ai_access_off_for?: string[];
   /**
    * Whether an AI app may read a course's material TEXT over MCP (docs/ARCHITECTURE.md §3
    * rule 8). Computed from `Course.ai_policy` and `Course.ai_access`, never stored.
@@ -3382,13 +3507,34 @@ export interface PurgeReport {
    */
   backup_deleted: boolean;
   /**
-   * Deleting the pre-update backup failed (the purge went ahead).
+   * Deleting the pre-update backup failed (the purge went ahead). Tried again at each start and
+   * each sync.
    */
   backup_failed: boolean;
   /**
-   * `removed_id`s whose files couldn't be moved to the Trash (kept; retried later).
+   * `removed_id`s whose files the Trash didn't take, deleted for good (`permanent_if_no_trash`).
+   */
+  deleted_permanently: string[];
+  /**
+   * `removed_id`s not purged because of another error (the database is busy or the disk is
+   * full, say).
+   */
+  failed: string[];
+  /**
+   * `removed_id`s whose files couldn't be moved to the Trash, or not all of them (kept; tried
+   * again at each sync).
    */
   files_pending: string[];
+  /**
+   * `removed_id`s whose data was deleted before and whose files, which waited for the Trash, are
+   * there now (also with `permanent_if_no_trash`: the Trash comes first).
+   */
+  moved_to_trash: string[];
+  /**
+   * `removed_id`s not purged: the files to keep couldn't be set aside (one may be open).
+   * Tried again at each sync, like `failed`.
+   */
+  not_set_aside: string[];
   /**
    * `removed_id`s purged now.
    */
@@ -3415,7 +3561,8 @@ export interface ReadCalendarOptions {
  */
 export interface Reminder {
   /**
-   * `weekly_digest`: the deadlines of the 7 days from `fire_at`; `plan_today`: the plan's
+   * `weekly_digest`: the deadlines from `fire_at` to the evening of the 7th day after, as in
+   * the digest; `plan_today`: the plan's
    * open items that day.
    */
   count?: number | null;
@@ -3507,7 +3654,7 @@ export interface BackupInfo {
  */
 export interface RemovalPreviewItem {
   /**
-   * The LMS restricts the course by date, so it can't be synced again.
+   * The LMS no longer lists the course, or restricts it by date, so it can't be synced again.
    */
   cannot_sync_again: boolean;
   code?: string | null;
@@ -3516,8 +3663,17 @@ export interface RemovalPreviewItem {
    * The student changed the course's settings (AI policy, access, dates…).
    */
   custom_settings: boolean;
+  /**
+   * The course's own deadlines. A calendar feed's events aren't deleted with it.
+   */
   deadlines: number;
   downloaded_bytes: number;
+  /**
+   * The files in the course's folders of downloads, which go to the Trash (or are kept): all
+   * that are on disk there, so also the student's own, and copies of files that Canvas no
+   * longer lists. Not those that stay where they are: in a folder that another source's
+   * course uses too, or behind a link the student put in place of the folder.
+   */
   downloaded_files: number;
   generated_items: number;
   lifecycle: CourseLifecycle;
@@ -3528,7 +3684,21 @@ export interface RemovalPreviewItem {
    * A folder course: its files are never touched.
    */
   own_folder_untouched: boolean;
+  /**
+   * Names of the course's folders that stay where they are, as long as another source's course
+   * uses them. Their files aren't in the count above. (A removed course that keeps its files
+   * counts too. Any other one counts as going: a folder it shares is in the count above, and
+   * goes when the data of both is deleted.)
+   */
+  shared_folders: string[];
   source_kind: SourceKind;
+  /**
+   * Names of those folders in which something couldn't be read, so that there may be more files:
+   * the count says "at least". They go or are kept whole all the same. `files` when the folder of
+   * all downloads can't be read (it may be on a disk that isn't connected): the course can be
+   * removed, and its data is deleted once that folder can be read again.
+   */
+  uncounted_folders: string[];
 }
 /**
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
@@ -3540,9 +3710,15 @@ export interface RemovalReport {
    */
   backup_deleted: boolean;
   /**
-   * Deleting the pre-update backup failed (the courses are removed all the same).
+   * Deleting the pre-update backup failed (the courses are removed all the same). It is tried
+   * again at each sync.
    */
   backup_failed: boolean;
+  failed: string[];
+  /**
+   * As in `PurgeReport`: removed, but their data isn't deleted yet (`purge_now`).
+   */
+  not_set_aside: string[];
   purged_now: boolean;
   removed: RemovedCourse[];
 }
@@ -3622,7 +3798,18 @@ export interface RemoveOptions {
 export interface RestoreOutcome {
   course_id?: string | null;
   failure?: RestoreFailure | null;
+  /**
+   * Files of the course were still in its folder (they waited for the Trash, which failed
+   * again, or the student had put them back from there). They are kept in the data folder, in
+   * a folder whose name ends in "(kept)".
+   */
+  files_kept: boolean;
   restored: boolean;
+  /**
+   * What the sync that was to bring the course back said, like `SourceSyncResult::warnings`:
+   * no later sync says it again. (For a folder it is about every course in it.)
+   */
+  warnings: string[];
 }
 /**
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
@@ -3660,11 +3847,11 @@ export interface SessionCourses {
   campus?: number | null;
   /**
    * PageLamp doubts the course's calendar in force: when it was proposed, the course's
-   * materials put its weeks elsewhere, or a date it was read from is gone from the syllabus
-   * since. It counts weeks at Medium, and a copy made now does too, until the dates are
-   * saved in that course: say so before copying. (Not meant: recent materials for another
-   * week than the dates give, which the course's timeline notices at the moment. That passes,
-   * is said there only, and doesn't go along.)
+   * materials put its weeks elsewhere or didn't show all of it, or a date it was read from is
+   * gone from the syllabus since. It counts weeks at Medium, and a copy made now does too,
+   * until the dates are saved in that course: say so before copying. (Not meant: recent
+   * materials for another week than the dates give, which the course's timeline notices at
+   * the moment. That passes, is said there only, and doesn't go along.)
    */
   copy_in_doubt?: boolean;
   /**
@@ -3716,6 +3903,53 @@ export interface SessionCourse {
    * What counts the course's weeks now (lent dates included).
    */
   week_one_monday?: string | null;
+}
+/**
+ * What `remove_source` did with the downloads.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "SourceRemoval".
+ */
+export interface SourceRemoval {
+  /**
+   * The pre-update backup was to go as well and couldn't be deleted; each start and each sync
+   * tries again.
+   */
+  backup_left: boolean;
+  /**
+   * Every folder of downloads its courses had, by name. Empty for a folder or calendar source.
+   */
+  folders: SourceFolder[];
+  /**
+   * Its token or feed link is still in the keychain: it couldn't be deleted there.
+   */
+  secret_left: boolean;
+}
+/**
+ * What the question before removing a source says about its downloads.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "SourceRemovalPreview".
+ */
+export interface SourceRemovalPreview {
+  downloaded_bytes: number;
+  /**
+   * All the files in the folders that go to the Trash, the student's own too.
+   */
+  downloaded_files: number;
+  /**
+   * Names of folders that are links, which are left as they are.
+   */
+  linked_folders: string[];
+  /**
+   * Names of folders that stay as long as another source's course uses them (`Shared`). Files
+   * in them that the student keeps for a removed course are copied.
+   */
+  shared_folders: string[];
+  /**
+   * Names of those folders in which something couldn't be read, so that there may be more files.
+   */
+  uncounted_folders: string[];
 }
 /**
  * Outcome of syncing one source. A failing source is `ok: false` (not an `Err`), so

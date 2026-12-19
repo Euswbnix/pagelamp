@@ -91,7 +91,11 @@ export function CourseTabs({ overview }: { overview: CourseOverview }) {
         forceMount
         hidden={tab !== "policy"}
       >
-        <PolicyTab course={course} aiMaterials={overview.ai_materials} />
+        <PolicyTab
+          course={course}
+          aiMaterials={overview.ai_materials}
+          aiAccessOffFor={overview.ai_access_off_for}
+        />
       </TabsContent>
       <TabsContent value="settings" className={PANEL}>
         <SettingsTab course={course} lifecycle={overview.lifecycle} />

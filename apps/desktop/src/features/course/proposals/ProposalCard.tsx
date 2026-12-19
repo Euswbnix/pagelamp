@@ -2,7 +2,11 @@ import { TriangleAlert } from "lucide-react";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { useAcceptCalendarProposal, useDismissCalendarProposal } from "@/api/proposalQueries";
+import {
+  useAcceptCalendarProposal,
+  useDismissCalendarProposal,
+  useSaveProposalDates,
+} from "@/api/proposalQueries";
 import type {
   AlternativeDate,
   CalendarProposal,
@@ -23,7 +27,9 @@ import { useToday } from "@/lib/useToday";
 import { CourseDatesForm } from "../timeline/CourseDatesForm";
 import { CalendarStrip } from "./CalendarStrip";
 import { changeText } from "./changes";
+import { NotShownList } from "./NotShownList";
 import { QuoteCard } from "./QuoteCard";
+import { useWeekAfter } from "./weekAfter";
 
 /** A choice between dates for one field: the proposal's own date first, then the others. */
 interface Question {
@@ -34,12 +40,19 @@ interface Question {
   options: AlternativeDate[];
   /** Conflicts have no default: the student must choose. */
   required: boolean;
+  /** "No break then" is an answer too (the index after the last option). */
+  orNone: boolean;
 }
+
+/** A conflict that no choice of a date settles: the student reads it, and edits if needed. */
+const isNotice = (c: CalendarProposal["conflicts"][number]) =>
+  c.options.length === 0 || c.kind === "week_start";
 
 /**
  * One calendar proposal (scan, AI or the student's AI app; calendar design §7.10): a picture of
- * the term, every date with the words it comes from, the choices where materials disagree or
- * dates conflict, what couldn't be checked, what accepting changes, and Accept / Edit / Dismiss.
+ * the term, every date with the words it comes from, what the materials don't show, the choices
+ * where they disagree or dates conflict, what couldn't be checked, what accepting changes, and
+ * Accept / Edit / Dismiss.
  * Proposals never take effect by themselves.
  */
 export function ProposalCard({
@@ -60,13 +73,15 @@ export function ProposalCard({
   const today = useToday();
   const headingId = useId();
   const accept = useAcceptCalendarProposal();
+  const saveOwn = useSaveProposalDates();
   const dismiss = useDismissCalendarProposal();
   const [editing, setEditing] = useState(false);
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const busy = accept.isPending || dismiss.isPending;
   const date = (iso: string) => formatIsoDate(iso, i18n.language);
   const kindLabel = (d: { kind: ProposedDate["kind"]; segment: number; week?: number | null }) => {
-    const kind = t(`card.kind.${d.kind}`, { week: d.week ?? "" });
+    const anyWeek = d.kind === "week_start" && d.week == null;
+    const kind = anyWeek ? t("card.weekDates") : t(`card.kind.${d.kind}`, { week: d.week ?? "" });
     return d.segment > 0 ? t("card.secondPart", { kind }) : kind;
   };
   const when = (d: { date: string; end?: string | null }) =>
@@ -85,17 +100,19 @@ export function ProposalCard({
           ...d.alternatives,
         ],
         required: false,
+        orNone: false,
       })),
-    // A conflict without options (a date no year fits, too many breaks) is only a notice.
     ...proposal.conflicts
-      .filter((c) => c.options.length > 0)
-      .map((c, i) => ({
-        key: `conflict-${i}`,
+      .filter((c) => !isNotice(c))
+      .map((c) => ({
+        // By what it asks: another question may come before it while the card is open.
+        key: `${c.kind}-${c.segment}-${c.options.map((o) => `${o.date}/${o.end ?? ""}`).join("|")}`,
         kind: c.kind,
         segment: c.segment,
         legend: `${kindLabel(c)}: ${t(`conflict.${c.code}`)} ${t("card.chooseRight")}`,
         options: c.options,
         required: true,
+        orNone: c.kind === "break_span",
       })),
   ];
   const unanswered = questions.some((q) => q.required && answers[q.key] === undefined);
@@ -103,27 +120,31 @@ export function ProposalCard({
     (q) => answers[q.key] !== undefined && (q.required || answers[q.key] !== 0),
   );
 
-  /** The proposal with the student's choices applied (null = exactly as proposed). */
+  /**
+   * The proposal with the student's choices applied (null = exactly as proposed; choices that
+   * change nothing are the same to the facade).
+   */
   function edits(): CourseDatesInput | null {
     if (!chose) return null;
     let input = calendarToInput(proposal.calendar);
     for (const q of questions) {
       const choice = answers[q.key];
-      const option = choice === undefined ? undefined : q.options[choice];
-      if (option) input = applyChoice(input, q.kind, q.segment, option);
+      if (choice !== undefined) input = applyChoice(input, q, q.options[choice] ?? null);
     }
     return input;
   }
 
-  async function acceptWith(dates: CourseDatesInput | null) {
-    await accept.mutateAsync({ proposalId: proposal.id, edits: dates });
+  /** The form's dates, changed or not, are the student's own. */
+  async function saveDates(dates: CourseDatesInput) {
+    await saveOwn.mutateAsync({ proposalId: proposal.id, dates });
     onGone();
   }
 
   async function onAccept() {
     if (busy || unanswered) return;
     try {
-      await acceptWith(edits());
+      await accept.mutateAsync({ proposalId: proposal.id, edits: edits() });
+      onGone();
       toast.success(t("card.accepted"));
     } catch (error) {
       toast.error(errorText(error));
@@ -146,10 +167,7 @@ export function ProposalCard({
       ? t(`card.title.${proposal.origin}`)
       : t("card.title.other");
   const label = proposal.ai_label;
-  const afterLabel =
-    proposal.resulting_phase === "teaching" && proposal.resulting_week_today
-      ? tcal("phase.teaching", { week: proposal.resulting_week_today })
-      : t(`card.phase.${proposal.resulting_phase}`);
+  const afterLabel = useWeekAfter(proposal);
   const dropped = proposal.dropped.reduce((n, d) => n + d.count, 0);
 
   return (
@@ -191,7 +209,7 @@ export function ProposalCard({
             title: t("card.editTitle"),
             saveLabel: t("card.editSave"),
             savedMessage: t("card.accepted"),
-            save: acceptWith,
+            save: saveDates,
             onCancel: () => setEditing(false),
           }}
         />
@@ -221,16 +239,34 @@ export function ProposalCard({
             </ul>
           </section>
 
-          {proposal.conflicts
-            .filter((c) => c.options.length === 0)
-            .map((c) => (
-              <Alert key={`${c.code}-${c.kind}-${c.segment}`} role="status">
-                <TriangleAlert aria-hidden />
-                <AlertDescription>
-                  {kindLabel(c)}: {t(`conflict.${c.code}`)} {t("card.checkOrEdit")}
-                </AlertDescription>
-              </Alert>
-            ))}
+          <NotShownList proposal={proposal} />
+
+          {proposal.conflicts.filter(isNotice).map((c) => (
+            <Alert
+              key={`${c.code}-${c.kind}-${c.segment}-${c.options.map((o) => o.date).join("|")}`}
+              role="status"
+            >
+              <TriangleAlert aria-hidden />
+              <AlertDescription>
+                {kindLabel(c)}: {t(`conflict.${c.code}`)} {t("card.checkOrEdit")}
+                {c.options.map((option) => (
+                  <div key={option.date} className="space-y-1.5 pt-1.5">
+                    <p>
+                      {option.evidence[0]
+                        ? t("card.optionFrom", {
+                            date: when(option),
+                            title: option.evidence[0].title,
+                          })
+                        : t("card.optionOwn", { date: when(option) })}
+                    </p>
+                    {option.evidence.map((e) => (
+                      <QuoteCard key={`${e.material_id}-${e.quote}`} evidence={e} />
+                    ))}
+                  </div>
+                ))}
+              </AlertDescription>
+            </Alert>
+          ))}
 
           {questions.map((q) => (
             <ChoiceQuestion
@@ -344,6 +380,14 @@ function ChoiceQuestion({
             </div>
           );
         })}
+        {question.orNone ? (
+          <div className="flex items-center gap-2">
+            <RadioGroupItem id={`${legendId}-none`} value={String(question.options.length)} />
+            <Label htmlFor={`${legendId}-none`} className="font-normal">
+              {t("card.optionNoBreak")}
+            </Label>
+          </div>
+        ) : null}
       </RadioGroup>
     </fieldset>
   );

@@ -325,6 +325,36 @@ async fn a_plan_s_prompt_has_the_day_the_time_and_the_app_s_language() {
     assert!(body.contains("Write your answer in English."));
 }
 
+/// Removing a source takes the tasks of its hidden and removed courses out of the saved plans. A
+/// draft with such a course goes too: accepted later, it would bring them back, and nothing would
+/// say any more that they are withheld.
+#[tokio::test]
+async fn a_draft_with_a_hidden_course_goes_with_its_source() {
+    for hide in [true, false] {
+        let temp = tempfile::tempdir().unwrap();
+        let app = app_with_courses(temp.path());
+        let server = with_local_model(&app).await;
+        Mock::given(method("POST"))
+            .respond_with(answer(&tasks()))
+            .mount(&server)
+            .await;
+        let request = StudyPlanRequest::default();
+        app.generate_study_plan(request, "plan-1", |_| {})
+            .await
+            .unwrap();
+        if hide {
+            app.set_course_hidden("DEMO101", true).unwrap();
+        }
+        app.remove_source(SOURCE).unwrap();
+        let accepted = app.accept_study_plan("plan-1");
+        if hide {
+            assert_eq!(accepted.unwrap_err().kind, AppErrorKind::NotFound);
+        } else {
+            assert!(!accepted.unwrap().plan.items.is_empty());
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_draft_is_scheduled_filtered_accepted_and_ticked() {
     let temp = tempfile::tempdir().unwrap();

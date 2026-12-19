@@ -217,6 +217,29 @@ impl Store {
         })
     }
 
+    /// Delete the study plan drafts that cover a hidden or removed course of `source_id`
+    /// (`remove_source`, before its courses go: afterwards nothing says that their tasks are
+    /// withheld).
+    pub(super) fn delete_drafts_with_withheld_courses(&self, source_id: &str) -> Result<()> {
+        let withheld: Vec<String> = self.query_list(
+            "SELECT id FROM courses WHERE source_id = ?1 AND hidden = 1
+             UNION SELECT course_id FROM course_tombstones WHERE source_id = ?1",
+            [source_id],
+            |row| row.get(0),
+        )?;
+        if withheld.is_empty() {
+            return Ok(());
+        }
+        let draft = Some(GenerationStatus::Draft);
+        for plan in self.course_free_generations(AiFeature::StudyPlan, draft)? {
+            let summary = plan.summary_json.as_deref();
+            if withheld.iter().any(|id| summary_lists_course(summary, id)) {
+                self.delete_generation(&plan.id)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Delete run `id`; whether there was one.
     pub fn delete_generation(&self, id: &str) -> Result<bool> {
         Ok(self

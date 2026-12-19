@@ -99,8 +99,10 @@ static SESSION: LazyLock<Regex> =
 
 /// A UofT course code with its section: "DEM332H5 F", "DEM137Y5 Y".
 static CODE_SECTION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?-u:\b)[A-Z]{3}[0-9A-Z]\d{2}([HY])(\d)(?:\s+([FSY])(?-u:\b))?")
-        .expect("valid regex")
+    Regex::new(
+        r"(?-u:\b)(?<code>[A-Z]{3}[0-9A-Z]\d{2}(?<weight>[HY])(?<campus>\d))(?:\s+(?<section>[FSY])(?-u:\b))?",
+    )
+    .expect("valid regex")
 });
 
 /// The hint for `course`, host-gated: a UofT Canvas host, or a folder course whose
@@ -123,16 +125,22 @@ pub fn parse_uoft_session(code: Option<&str>, name: &str) -> Option<SessionHint>
         let month: u32 = captures[2].parse().ok()?;
         Some((year, month))
     })?;
-    let (weight, campus, section) = texts
+    let codes: Vec<_> = texts
         .iter()
-        .find_map(|text| {
-            let captures = CODE_SECTION.captures(text)?;
-            let weight = captures[1].chars().next()?;
-            let campus = captures[2].parse::<u8>().ok();
-            let section = captures.get(3).and_then(|m| m.as_str().chars().next());
-            Some((Some(weight), campus, section))
-        })
-        .unwrap_or((None, None, None));
+        .filter_map(|text| CODE_SECTION.captures(text))
+        .collect();
+    // The code often stands without its section letter next to a name that has it: a folder
+    // "DEM332H5 F 20269" gives the code "DEM332H5".
+    let code = codes.first().map(|first| {
+        codes
+            .iter()
+            .find(|c| c["code"] == first["code"] && c.name("section").is_some())
+            .unwrap_or(first)
+    });
+    let letter = |group: &str| code?.name(group)?.as_str().chars().next();
+    let weight = letter("weight");
+    let campus = letter("campus").and_then(|digit| u8::try_from(digit.to_digit(10)?).ok());
+    let section = letter("section");
     // A full-credit (Y) course without a section letter runs the whole session.
     let section = section.or(if weight == Some('Y') { Some('Y') } else { None });
     let window = window(year, month, section)?;
@@ -259,6 +267,25 @@ mod tests {
         ] {
             assert_eq!(parse_uoft_session(Some(code), "Name"), None, "{code}");
         }
+    }
+
+    /// A course folder "DEM332H5 F 20269" has the code "DEM332H5" and that name.
+    #[test]
+    fn the_section_letter_counts_where_only_the_name_has_it() {
+        let hint = |code: &str, name: &str| parse_uoft_session(Some(code), name).unwrap();
+        let half_credit_all_year = hint("DEM332H5", "DEM332H5 Y 20269");
+        assert_eq!(half_credit_all_year.section, Some('Y'));
+        assert!(half_credit_all_year.full_year);
+        assert_eq!(half_credit_all_year.campus, Some(5));
+        let may = hint("DEM101H5", "DEM101H5 F 20275");
+        let july = hint("DEM102H5", "DEM102H5 S 20275");
+        assert_eq!(may.key().unwrap().group, SectionGroup::SummerFirst);
+        assert_eq!(july.key().unwrap().group, SectionGroup::SummerSecond);
+        // Another course's letter is not this course's.
+        let other = hint("DEM101H5", "Also DEM102H5 S 20275");
+        assert_eq!(other.section, None);
+        let first = hint("DEM101H5 F", "DEM101H5 S 20275");
+        assert_eq!(first.section, Some('F'), "the code comes before the name");
     }
 
     #[test]
