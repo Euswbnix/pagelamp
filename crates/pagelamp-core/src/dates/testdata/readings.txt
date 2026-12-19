@@ -1,0 +1,280 @@
+# Sentences without any German, most with a number at their end, and the dates in each: what is read
+# from them must not change when dates of another language are added. <sentence><tab><dates>
+Reading week is October 26–30. November 9 is the last day to drop.	10-26..10-30, 11-09
+Fall break: October 12–13. November 3: midterm.	10-12..10-13, 11-03
+Reading week: October 26–30. November 5: midterm.	10-26..10-30, 11-05
+Reading week: October 26–30. November classes go on as usual.	10-26..10-30
+Reading week: October 26-30. November brings the second essay.	10-26..10-30
+Reading week: October 26 to 30. November 2 is a normal class.	10-26..10-30, 11-02
+Reading week runs from October 26 through 30. November 2: class resumes.	10-26..10-30, 11-02
+Reading week: Oct. 26–30. Nov. 2: class resumes.	10-26..10-30, 11-02
+Reading week: Oct 26 – 30. Nov 2 – Dec 4: second half.	10-26..10-30, 11-02..12-04
+Reading week: February 15–19. April 2 is the last class.	02-15..02-19, 04-02
+Reading week: February 15–19. April 2, 2027 is the last class.	02-15..02-19, 2027-04-02
+No class October 26–30. November 26: Thanksgiving, no class.	10-26..10-30, 11-26
+No class on October 13 and 15. November 3 is the midterm.	10-13, 10-15, 11-03
+No class on October 13, 15 and 20. November 3 is the midterm.	10-13, 10-15, 10-20, 11-03
+No class on October 13, 15, and 20. November 3 is the midterm.	10-13, 10-15, 10-20, 11-03
+No class on October 13 or 15. November 3 is the midterm.	10-13, 10-15, 11-03
+No class on October 13 & 15. November 3 is the midterm.	10-13, 10-15, 11-03
+No class on October 13/15. November 3 is the midterm.	10-13, 10-15, 11-03
+Presentations: October 13, 15. November 3 is the midterm.	10-13, 10-15, 11-03
+Exams: April 12–23. August 3 is the deferred exam.	04-12..04-23, 08-03
+Exams run April 12 to April 23. August 3 is the deferred exam.	04-12..04-23, 08-03
+The exam period is December 10–22. April follows with the second one.	12-10..12-22
+Spring break: March 15–19. April 2 is Good Friday.	03-15..03-19, 04-02
+Labs meet September 14–18. September 21 is the first quiz.	09-14..09-18, 09-21
+Field trip: September 19 and 20. September 22: report due.	09-19..09-20, 09-22
+Field trip on Sat September 19 and Sun 20. September 22: report due.	09-19/Sat..09-20, 09-22
+Studio days: Mon October 5 to Fri 9. November 2 is the next one.	10-05/Mon..10-09/Fri, 11-02
+We meet Tuesdays 10-12. September 8 is the first class.	09-08
+We meet Tuesdays 10–12. September 8 is the first class.	09-08
+We meet Tuesdays from 10 to 12. September 8 is the first class.	09-08
+We meet Tuesdays, 10 to 12. Sept 8 is the first class.	09-08
+We meet Tuesdays 2-4. November 10 we are in the library.	11-10
+Class time: 9-11. September 9: first class.	09-09
+Class time: 9–11. Sept. 9: first class.	09-09
+Office hours: Thursdays 1–3. September 10 is the first one.	09-10
+Office hours are Thursdays 1 to 3. November has none.	
+Tutorials are at 10 and 12. September 14 is the first one.	09-14
+Enrolment is limited to 25. September 8 is the first class.	09-08
+The room holds 30. November 3 we move to a larger one.	11-03
+The waitlist closes at 12. September 18 is the last day to add.	09-18
+Our class has 24. November 5 is picture day.	11-05
+The essay is worth 20. November 10: draft due.	11-10
+The seminar is worth 15. November 24 is the last class.	11-24
+The quiz counts for 10. April 2 is the makeup.	04-02
+The midterm is out of 30. November 3 is the makeup.	11-03
+Attendance is worth 10. Aug 31 is the first class.	08-31
+Bring a pencil and a copy of chapter 3. September 15 we read chapter 4.	09-15
+Read chapters 1 and 2. September 15: Quiz 1.	09-15
+Read chapters 1 to 3. September 15: Quiz 1.	09-15
+Read chapters 1-3. September 15: Quiz 1.	09-15
+Read chapters 1–3. Sept. 15: Quiz 1.	09-15
+Read chapter 12. November 3: Quiz 2.	11-03
+Read pages 1 to 25. September 22: discussion.	09-22
+Read pages 1-25. September 22: discussion.	09-22
+Read pp. 3–14. September 22: discussion.	09-22
+Read p. 14. September 22: discussion.	09-22
+Read sections 2.1 to 2.4. September 22: discussion.	09-22
+Read section 3.10. September 22: discussion.	09-22
+Read sections 2.1.–2.4. September 22: discussion.	09-22
+Read 3.1. and 3.2. before class.	
+See section 3.10. for the rule.	
+See sections 13.1.–13.4. for the proof.	
+See 2.1. – 2.4. on page 12.	
+See § 3.4. of the handbook.	
+Do exercises 1 to 12. September 17 we go over them.	09-17
+Do exercises 2.10. and 2.12.	
+Homework 2: do 2.10. Hand it in on Canvas.	
+Homework 3: do 2.10. and 2.12. Hand them in on Canvas.	
+For next class, do 3.4.	
+For next class, do 3.4. September 22 we check it.	09-22
+Do 3.4. Bring it to class.	
+Do 2.10. Then read on.	
+So 3.4. is the hard one.	
+Do 14. November is busy enough.	
+What to do 14. November is open.	
+Problems 5 and 6. September 24: hand in.	09-24
+Problem set 4. October 5: hand in.	10-05
+Set 4. November 5: hand in.	11-05
+Due dates: 1. September 29, 2. November 3, 3. November 24	09-29, 11-03, 11-24
+Due dates: (1) September 29, (2) November 3, (3) November 24.	09-29, 11-03, 11-24
+Three essays: 1. Sept 29 2. Nov 3 3. Nov 24	09-29, 11-03, 11-24
+1. September 8: maps	09-08
+2. September 15: rivers	09-15
+2. September 26: maps	09-26
+3. September 22: roads	09-22
+12. November 24: review	11-24
+14. December 1: last class	12-01
+1. Sept 8 – Introduction	09-08
+2. Sept 15 – Rivers	09-15
+10. Nov 10 – Roads	11-10
+1. – 8 September: Introduction	09-08
+3. – 22 September: Sorting	09-22
+Week 3. – 14 September	09-14
+Week 3. September 22: roads	09-22
+Week 10. November 10: roads	11-10
+Lecture 2. September 8	09-08
+Lecture 2. September 8: rivers	09-08
+Session 1. September 8, 2026	2026-09-08
+Unit 4. November 3 to November 24	11-03..11-24
+Class 5. October 6: review	10-06
+Part 1. September to October	
+Part 2. November and December	
+Room 12. September 8 only.	09-08
+Room 12. November on, we are in Room 14.	
+Building 4, room 25. September 8 only.	09-08
+The course has 12 weeks. September 8 to December 1.	09-08..12-01
+There are 3 papers, 4 quizzes and 1 exam. November 3 is the exam.	11-03
+The bus leaves at 8. September 19 is the trip.	09-19
+The bus leaves at 8:30. September 19 is the trip.	09-19
+The bus leaves at 8.30. September 19 is the trip.	09-19
+The bus leaves at 9 am. September 19 is the trip.	09-19
+Class starts at 9 am 14 September.	09-14
+Class starts at 10. September 14 starts at 11.	09-14
+The film is 90 minutes long and starts at 7. November 12 is the only showing.	11-12
+Tickets cost $12. November 12 is the only showing.	11-12
+Tickets cost $12.10. November 12 is the only showing.	11-12
+The reader costs $25. September 8 it is in the shop.	09-08
+The reader costs 25. September 8 it is in the shop.	09-08
+The fee is 12.50. September 30 is the deadline.	09-30
+A late paper loses 5 of 25. November 10 is the final date.	11-10
+Quiz 1 is out of 20. Quiz 2 is out of 25. November 10 is Quiz 3.	11-10
+Marks: 20/25. November 10 is the rewrite.	11-10
+Grades: A is 85 and up, B is 70. April brings the final ones.	
+The limit is 1500 words, or pages 5 to 6. November 10: draft due.	11-10
+Version 1.10. September 8, 2026	2026-09-08
+Version 1.10.3 of the outline	
+Version 3.1.26	
+Version 2.10. of the software is needed.	
+Updated version 1.2. September 1, 2026.	2026-09-01
+Use R 4.3. September 8 we install it.	09-08
+Use Python 3.12. September 8 we install it.	09-08
+Host 192.168.10.12. September 8 it goes online.	09-08
+Figures 4.1. to 4.6. are in the appendix.	
+Table 2.3. shows the weeks.	
+Equation 10.11. is the main one.	
+Theorem 5.11. is on the exam.	
+Chapter 12.10. is optional.	
+Scores of 8.5. and 9.5. are rounded up.	
+The scale runs from 1 to 10. August results come later.	
+Pick two of the 12. November 3 is the deadline.	11-03
+Pick one of 1 to 12. November 3 is the deadline.	11-03
+Groups of 4 or 5. November 3 we form them.	11-03
+Groups meet at 10, 11 and 12. November 3 they swap.	11-03
+Presentations take 15 to 20. November 3 is the first one.	11-03
+The class meets on the 8th and 10. September has no Friday class.	
+The class of 2027. September 8, 2026	2026-09-08
+Students born after 2008. September 8 is orientation.	09-08
+The reading list has 31. August is for reading.	
+The reading list has 31. August 31 is the first class.	08-31
+First class September 8. Last class December 1. November 11 is a holiday.	09-08, 12-01, 11-11
+First class: September 8. Second class: September 10. November 11 is a holiday.	09-08, 09-10, 11-11
+The last class is December 1. December 8 is the exam.	12-01, 12-08
+The last class is on December 1. Dec 8 is the exam.	12-01, 12-08
+Classes end December 4. Exams start December 10. April 2 is a holiday.	12-04, 12-10, 04-02
+Office: room 3. Aug 31 to Sept 4 closed.	08-31..09-04
+Homework is due weekly by 5. September 18 is the first due date.	09-18
+Submit by 11:59. September 18 is the first due date.	09-18
+Submit by 11.59. September 18 is the first due date.	09-18
+Submit by 23.59. September 18 is the first due date.	09-18
+Two sections: 101 and 102. September 8 both meet.	09-08
+Two films: 12 and 13. November 3 we discuss them.	11-03
+Section 12.10. meets in the gym.	
+May 12. September is when we start again.	05-12
+The quiz may cover weeks 1 to 4. May 4 is the date.	05-04
+Weeks 1-6. September 8 to October 13	09-08..10-13
+Weeks 7–12. October 20 to December 1	10-20..12-01
+Weeks 1 to 6. Sept 8 to Oct 13	09-08..10-13
+Modules 1–3. Sept 8, Sept 15, Sept 22	09-08, 09-15, 09-22
+Module 4. Sept 29	09-29
+Topic 9. Nov 3	11-03
+Days 1 and 2. Aug 31 and Sept 1	08-31, 09-01
+Age 18 to 25. April 1 is the survey.	04-01
+Every class from 9 to 5. April 1 is the hackathon.	04-01
+Average of 7. April 1 no joke.	04-01
+Pizza at 6. Apr 1 only.	04-01
+Bring 2. Apr 1 we need them.	04-01
+Seats: 22. Jan 11 is the first class.	01-11
+Seats: 22. Jan. 11 is the first class.	01-11
+Meet in room 4. Feb 2 and Feb 9	02-02, 02-09
+Meet in 4. Feb. 2	02-02
+Chapter 5. Feb 2	02-02
+Essay 2. Feb 23	02-23
+Essays 1 and 2. Feb 23 and March 9	02-23, 03-09
+Ch. 4. Feb. 9	02-09
+Pages 10–12. Feb 9	02-09
+Lab 3. Sep 21	09-21
+Labs 3 and 4. Sep 21 and 28	09-21, 09-28
+Labs 3, 4. Sep 21, 28	09-21, 09-28
+Labs at 3. Sep 21 and 28	09-21, 09-28
+The total is 100; the pass mark is 50. Nov 3: exam	11-03
+The pass mark is 12. Nov 3: exam	11-03
+Best 8 of 10. Nov 3: last quiz	11-03
+Best 8 of 10. November: last quiz	
+Drop the lowest of 12. November 24: last quiz	11-24
+5 points each, up to 25. November 24: last quiz	11-24
+Up to 3 late days. November 24: last quiz	11-24
+Extra credit: 1 to 3. November 24: last quiz	11-24
+Our first class is the 8. September 10 is the second.	09-10
+The exam is 2 to 4. April 14 in the gym.	04-14
+The exam is 2–4. April 14 in the gym.	04-14
+The exam is at 2. April 14 in the gym.	04-14
+Exam: April 14, 2 to 4. August 10: deferred exam.	04-14, 08-10
+Exam: April 14, 2–4. August 10: deferred exam.	04-14, 08-10
+Midterm: October 20, 10–12. November 3: results.	10-20, 11-03
+Midterm: October 20, 10 to 12. November 3: results.	10-20, 11-03
+Midterm: Tue Oct 20, 10-12. Nov 3: results.	10-20/Tue, 11-03
+Friday 13. November 13 is a Friday.	11-13
+Mo 14. November is his month.	
+Mo 14. November 3 is his day.	11-03
+So 14. November 3 it is.	11-03
+We sat at table AB 25. September 8 we moved.	09-08
+I am 25. Nov. 3 I turn 26.	11-03
+Monday AM 25. September 8 we move.	09-08
+We sat in row 12. November 3 we sat in row 13.	11-03
+No class on 10.11.	
+Grade 2.3. counts as a pass.	
+The plan (12.10.) is old.	
+Total | 28.10. | 30	
+28.10.	
+3 | 10.11. | 25	
+12.10.–16.10.	
+Points: 13.5.–14.5.	
+From 2.1. to 2.4.	
+Ratio 10.12. or 11.12.	
+I am 25. September 8 I turn 26.	09-08
+I am 25. November is my month.	
+At 9 am 25. September 8 is busy.	09-08
+Den 14. November 3 they meet.	11-03
+The DEM 25. September 8	09-08
+Read Das Kapital to page 25. September 8: discussion.	09-08
+Read Der Vorleser, pages 3 to 25. September 8: discussion.	09-08
+Read Die Verwandlung, pages 3–25. November 3: discussion.	11-03
+Learn der, die, das and pages 3–25. September 8: quiz.	09-08
+Van der Waals forces, problems 1 to 12. November 3: quiz.	11-03
+Reading: von der Leyen, Das Programm, pp. 3-25. September 8: quiz.	09-08
+The seminar is on Kant und Hegel, pages 1 to 12. September 15: Hegel.	09-15
+Homework due 10/26–30. November 5 is the exam.	10-26..10-30, 11-05
+Dates: 9/8, 9/15, 9/22. November 3 is the exam.	09-08, 09-15, 09-22, 11-03
+Homework 2: do 2.10. Dates: 9/8, 9/15, 9/22, 10/6, 12/8.	09-08, 09-15, 09-22, 10-06, 12-08
+First class 9/8, last class 12/8. Homework: do 2.10.	
+Read 12 bis. September 8: discussion.	09-08
+La note est sur 20. Mai et juin : examens.	
+La note est sur 20. Nov. 3 : examen.	11-03
+La semaine de lecture : du 26 au 30 octobre. Novembre : deuxième partie.	10-26..10-30
+Les cours ont lieu de 10 à 12. Le 8 septembre est le premier cours.	09-08
+Lire les pages 1 à 25. Le 15 septembre : discussion.	09-15
+Lire les chapitres 1 et 2. Septembre commence bien.	
+Chapitres 3 et 4. Avril : examen.	
+Séance 2. Le 15 septembre 2026	2026-09-15
+Séance 3. 22 septembre 2026	2026-09-22
+1. 8 septembre : introduction	09-08
+2. 15 septembre : les cartes	09-15
+Pas de cours les 13 et 15 octobre. Examen le 3 novembre.	10-13, 10-15, 11-03
+Pas de cours le 12. Mai : reprise.	
+Il y a 25 places. Avril est complet.	
+Il y en a 14. Mai est férié.	
+Voir la section 3.10. Elle est courte.	
+Voir 2.1. et 2.4. à la page 12.	
+Au 12 bis. Septembre à décembre.	
+Le 13 octobre et le 15 octobre. Novembre : pause.	10-13, 10-15
+Le mardi 13 octobre, de 10 à 12. Novembre : pause.	10-13/Tue
+Salle 12. Août : fermé.	
+Salle 12. Mai : fermé.	
+Version 1.10. du plan	
+La version du 14.10. est la bonne.	
+Examen sur 30. Août : rattrapage.	
+Examen final : 14 décembre, 9 à 12. Janvier : résultats.	12-14
+Sam. 3. avril : sortie	
+阅读周：10月26日至30日。11月9日是退课截止日。	10-26..10-30, 11-09
+每班25人。9月8日开始上课。	09-08
+第3周 9月22日：道路	09-22
+第1至3章。9月15日小测。	09-15
+见3.10.节。9月22日讨论。	09-22
+满分20。11月10日交初稿。	11-10
+上课时间10-12。9月8日第一次课。	09-08
+10月13日、15日停课。11月3日期中考试。	10-13, 10-15, 11-03
+2026年9月8日 第1周. November 3	2026-09-08, 11-03
+版本1.10. 9月8日	09-08
