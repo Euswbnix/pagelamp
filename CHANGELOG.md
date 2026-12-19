@@ -45,7 +45,14 @@ On the main branch for the next pre-release; in no release yet.
   them); without courses to copy to, it lists them.
 - The school calendar file has the 2026-27 Fall and Winter dates (first and last day of classes,
   reading week, exam period) of the school whose session codes PageLamp reads; its courses
-  without usable dates of their own count their weeks from them.
+  without usable dates of their own count their weeks from them. Dates of your own, of Canvas or
+  of a folder keep their start and end and take the reading weeks from it; a course with only a
+  start also takes the last day of classes and the exam period.
+- The weeks follow your professor's numbering: when the materials after a reading week, or in
+  the second half of a full-year course, number the weeks another way than the school calendar's
+  count, the count changes with them, and the *Timeline* tab says so. The same holds for a course
+  whose first day you set later than the term's. Until enough of them agree, and where the same
+  materials may just as well be a week early or late, the week shows at most medium confidence.
 - `pagelamp ai`: add model providers (with an API key, or a model server on this computer), list
   their models, test one, choose the model each AI feature would use, and set a monthly budget.
   `pagelamp course sharing` records whether a course's materials may be shared with AI
@@ -76,6 +83,20 @@ On the main branch for the next pre-release; in no release yet.
 - A source whose token or feed link can't be deleted from the keychain, or whose removal can't
   delete the pre-update backup, is removed all the same, and the app and `pagelamp sources remove`
   say what is left. Before, they reported that the removal had failed.
+- A course that ends with a term of the school calendar isn't *Ended*, or suggested for removal,
+  during the exams or in the 21 days after them, unless Canvas says it is over. After the exams
+  it is *Finishing* and says at least until when. The end of a Canvas term that isn't used to
+  count weeks is a sign that a course is over only 21 days later, not the day after it.
+- The status text of a *Finishing* course no longer says that exams or other events are still to
+  come, and it keeps the day classes ended as its start. After its last date, a course that is
+  *Finishing*, or that you keep as current, is called that and not *Ended*. Where no exam dates are
+  used, the *Timeline* tab says that the end of the exam period is an estimate.
+- *Dates used* on the *Timeline* tab marks the dates that come from the university's calendar when
+  the others come from Canvas, a folder or you, and shows your last day of classes when it is the
+  only date.
+- When your materials stay two or more weeks off the dates you set, the week shows medium
+  confidence, not high.
+- A file without a week number that was posted in a reading week is listed with the week before it.
 - A Word or PowerPoint file whose contents are larger than it says is refused as damaged. Small
   ones were still read before.
 

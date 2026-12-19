@@ -22,7 +22,7 @@ use crate::dates::{self, Tz, course_date, time_zone};
 use crate::lifecycle::{self, LifecycleInput};
 use crate::model::*;
 use crate::store::Store;
-use crate::term::phase::teaching_week_on;
+use crate::term::phase::materials_week_on;
 use crate::term::same_session::{self, Donor, DonorInput, Lend};
 use crate::term::session::{SessionKey, session_hint};
 use crate::term::{
@@ -800,8 +800,8 @@ fn has_no_current_week(timeline: &CourseTimeline, lifecycle: &CourseLifecycle) -
 /// Events from now to the end of the student's day `days_ahead` days from today (0: today), and
 /// with `days_back` those since the start of the day that many days ago; soonest first,
 /// optionally for one course. Without a course filter, events of hidden and removed courses are excluded;
-/// events not linked to any course are kept, except a feed's events naming a removed course's
-/// code (calendar design §8.3). With a filter, `course` is resolved with
+/// events not linked to any course are kept, except a feed's events naming a removed course
+/// (`model::hint_names_code`, calendar design §8.3). With a filter, `course` is resolved with
 /// `include_hidden` (desktop: `true`, MCP: `false`).
 pub fn deadlines(
     store: &Store,
@@ -1523,14 +1523,15 @@ impl CourseData {
     }
 
     /// Teaching week of a material per the `week_materials` membership rule: its own week
-    /// number, its module's, else the teaching week it was published in by the resolved dates.
+    /// number, its module's, else the teaching week it was published in by the resolved dates (in
+    /// a break, the week before it).
     fn week_of(&self, resolved: &ResolvedTerm, material: &Material) -> Option<u32> {
         material
             .week_hint
             .or_else(|| self.module_weeks.get(material.module_id.as_ref()?).copied())
             .or_else(|| {
                 let published = course_date(material.published_at?, resolved.tz);
-                teaching_week_on(&resolved.resolution, published)
+                materials_week_on(&resolved.resolution, published)
             })
     }
 

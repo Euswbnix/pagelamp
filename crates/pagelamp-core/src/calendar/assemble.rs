@@ -29,6 +29,7 @@ use super::{CalendarWeek, CourseCalendar};
 use crate::dates::{add_days, days_between, week_one_monday};
 use crate::model::Confidence;
 use crate::term::evidence::EvidenceParam;
+use crate::term::fit::{Observation, week_one_in_term};
 use crate::term::phase::{phase_on, teaching_week_on};
 use crate::term::{
     BreakKind, CalendarBreak, CoursePhase, DateSpan, TeachingSegment, TermResolution,
@@ -625,8 +626,21 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
     let week_one = term.week_one_monday.unwrap_or(input.today);
     let mut disagrees = false;
     let first_option = || vec![first_fields[0].as_option()];
+    let observations: Vec<Observation> = input
+        .checks
+        .observations
+        .iter()
+        .map(|&(day, week)| Observation {
+            day,
+            week,
+            early: 0,
+        })
+        .collect();
     if let Some((fit_monday, fit_weeks)) = input.checks.fit
         && fit_weeks >= MIN_FIT_WEEKS
+        // The fit knows no breaks: after a reading week it is a week late, so the calendar's
+        // own breaks count first.
+        && let Some(fit_monday) = week_one_in_term(fit_monday, &observations, &term, None, false)
         && days_between(week_one, fit_monday).abs() >= FIT_DISAGREE_DAYS
     {
         disagrees = true;
@@ -658,13 +672,11 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
             options: [first_option(), vec![own_option(event)]].concat(),
         });
     }
-    let samples: Vec<bool> = input
-        .checks
-        .observations
+    let samples: Vec<bool> = observations
         .iter()
-        .filter_map(|(day, week)| {
-            let expected = teaching_week_on(&term, *day)?;
-            Some(*week == expected || *week == expected + 1)
+        .filter_map(|o| {
+            let expected = teaching_week_on(&term, o.day)?;
+            Some(o.week == expected || o.week == expected + 1)
         })
         .collect();
     if samples.len() >= MIN_NOTE_SAMPLES
@@ -1398,6 +1410,31 @@ mod tests {
         ];
         let a = assemble(&i).unwrap();
         assert!(a.disagrees_with_notes && !a.passing);
+    }
+
+    #[test]
+    fn materials_numbered_past_the_reading_week_agree_with_the_calendar() {
+        // Weeks 8 to 10 after an unnumbered reading week: the plain fit is a week late.
+        let v = validated(fall(), Vec::new());
+        let mut i = input(&v, date(2026, 11, 18));
+        i.checks.fit = Some((date(2026, 9, 14), 3));
+        i.checks.observations = vec![
+            (date(2026, 11, 3), 8),
+            (date(2026, 11, 10), 9),
+            (date(2026, 11, 17), 10),
+        ];
+        let a = assemble(&i).unwrap();
+        assert!(a.passing && !a.disagrees_with_notes, "{:?}", a.conflicts);
+        // Two weeks behind is a conflict, offering week 1 as the calendar counts it.
+        i.checks.fit = Some((date(2026, 9, 28), 3));
+        i.checks.observations = vec![
+            (date(2026, 11, 3), 6),
+            (date(2026, 11, 10), 7),
+            (date(2026, 11, 17), 8),
+        ];
+        let a = assemble(&i).unwrap();
+        assert_eq!(a.conflicts[0].code, ConflictCode::DisagreesWithNotes);
+        assert_eq!(a.conflicts[0].options[1].date, date(2026, 9, 21));
     }
 
     #[test]

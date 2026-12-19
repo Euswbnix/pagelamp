@@ -44,6 +44,9 @@ export function WeekLabel({
       return strong(t("phase.examsAfter", { week: label.week }));
     case "exams":
       return strong(t("phase.exams"));
+    case "finishing":
+    case "current":
+      return strong(t(`status.state.${label.kind}`));
     case "ended":
       return muted(t("phase.ended"));
     case "folderNotFound":

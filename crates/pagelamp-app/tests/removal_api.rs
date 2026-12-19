@@ -3347,11 +3347,25 @@ async fn a_renamed_folder_on_a_disk_that_is_away_isn_t_forgotten() {
 
 /// A calendar feed with one event of DEMO101, on `f`'s app: the feed's source.
 async fn demo_feed(f: &Fixture, server: &wiremock::MockServer) -> String {
+    feed_of(f, server, &["Problem Set 1 [DEMO101 F LEC0101]"]).await
+}
+
+/// A calendar feed with these events, on `f`'s app: the feed's source.
+async fn feed_of(f: &Fixture, server: &wiremock::MockServer, events: &[&str]) -> String {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, ResponseTemplate};
-    let feed = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Demo//EN\r\nBEGIN:VEVENT\r\n\
-                UID:ps1\r\nDTSTART:20300930T035900Z\r\nDTEND:20300930T035900Z\r\n\
-                SUMMARY:Problem Set 1 [DEMO101 F LEC0101]\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let events: String = (1..)
+        .zip(events)
+        .map(|(n, summary)| {
+            format!(
+                "BEGIN:VEVENT\r\nUID:ps{n}\r\nDTSTART:20300930T035900Z\r\n\
+                 DTEND:20300930T035900Z\r\nSUMMARY:{summary}\r\nEND:VEVENT\r\n"
+            )
+        })
+        .collect();
+    let feed = format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Demo//EN\r\n{events}END:VCALENDAR\r\n"
+    );
     Mock::given(method("GET"))
         .and(path("/feed.ics"))
         .respond_with(ResponseTemplate::new(200).set_body_string(feed))
@@ -3382,6 +3396,55 @@ async fn a_course_that_comes_back_has_its_feed_s_deadlines() {
         assert!(sync().await.unwrap().ok);
         assert!(f.app.restore_course(&id).await.unwrap().restored);
         assert_eq!(deadlines(), 1, "undone: {later}");
+    }
+}
+
+/// A folder is often called by the short code where the feed has the full one. Once the course is
+/// removed, a feed read again doesn't bring its deadlines back, and those of other courses stay:
+/// one that has the full code, and one whose code only starts the same.
+#[tokio::test]
+async fn a_removed_course_s_deadlines_stay_away_when_the_feed_has_a_longer_code() {
+    for options in [options(), purge_now()] {
+        let server = wiremock::MockServer::start().await;
+        let f = fixture().await;
+        let other = f.temp.path().join("Courses/DEMO202H5 Methods, part 2");
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(other.join("notes.txt"), "Sorting samples").unwrap();
+        let events = [
+            "A [DEMO101H1 F LEC0101]",
+            "B [DEMO101Y1 F LEC0101]",
+            "C [DEMO1011 F LEC0101]",
+            "D [DEMO202H1 F LEC0101]",
+            "E [DEMO202H5 F LEC0101]",
+            "F [DEMO404H1 F LEC0101]",
+        ];
+        let feed = feed_of(&f, &server, &events).await;
+        let sync = async || {
+            for source in [&f.folder_source, &feed] {
+                let sync = f.app.sync_source(source, SyncRequest::default(), |_| {});
+                assert!(sync.await.unwrap().ok);
+            }
+        };
+        let listed = || {
+            let deadlines = f.app.list_deadlines(None, 365 * 10, 0).unwrap();
+            let mut titles: Vec<String> = deadlines.into_iter().map(|d| d.event.title).collect();
+            titles.retain(|title| title.len() == 1);
+            titles.sort();
+            titles.concat()
+        };
+        sync().await;
+        assert_eq!(listed(), "ABCDEF");
+        let codes = vec!["DEMO101".into(), "DEMO202".into()];
+        let removed = f.app.remove_courses(codes, options).await.unwrap().removed;
+        sync().await;
+        // DEMO202H5 is still there, next to the removed DEMO202.
+        assert_eq!(listed(), "CEF");
+        if f.app.removed_courses().unwrap()[0].state == TombstoneState::Purged {
+            for course in &removed {
+                f.app.forget_removed_course(&course.removed_id).unwrap();
+            }
+            assert_eq!(listed(), "ABCDEF");
+        }
     }
 }
 

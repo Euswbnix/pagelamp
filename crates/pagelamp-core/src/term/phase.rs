@@ -11,7 +11,7 @@
 
 use chrono::NaiveDate;
 
-use super::{BreakKind, CalendarBreak, CoursePhase, TeachingSegment, TermResolution};
+use super::{BreakKind, CalendarBreak, CoursePhase, DateSpan, TeachingSegment, TermResolution};
 use crate::dates::{add_days, days_between, monday_of, week_one_monday};
 use crate::model::Confidence;
 
@@ -34,19 +34,24 @@ pub(crate) struct PhaseState {
     pub break_after_week: Option<u32>,
     pub last_teaching_week: Option<u32>,
     pub break_kind: Option<BreakKind>,
+    /// The break's days.
+    pub break_span: Option<DateSpan>,
     /// When classes start (NotStarted).
     pub starts_on: Option<NaiveDate>,
     /// Exam period: the last class. Ended: the day it ended.
     pub since: Option<NaiveDate>,
-    /// Exam period: its last day; `estimated` when there is no exam date.
+    /// Exam period: its last day.
     pub until: Option<NaiveDate>,
+    /// Exam period and Ended: there is no exam date, the three weeks after the last class count.
     pub estimated: bool,
+    /// Exam period and Ended: the last day of classes.
+    pub last_class: Option<NaiveDate>,
     /// Unknown because only an old start is known: (start, weeks since).
     pub start_too_old: Option<(NaiveDate, u32)>,
 }
 
 impl PhaseState {
-    fn new(phase: CoursePhase, confidence: Confidence) -> Self {
+    pub(crate) fn new(phase: CoursePhase, confidence: Confidence) -> Self {
         PhaseState {
             phase,
             confidence,
@@ -54,10 +59,12 @@ impl PhaseState {
             break_after_week: None,
             last_teaching_week: None,
             break_kind: None,
+            break_span: None,
             starts_on: None,
             since: None,
             until: None,
             estimated: false,
+            last_class: None,
             start_too_old: None,
         }
     }
@@ -84,17 +91,18 @@ pub(crate) fn phase_on(
         return match end_only {
             Some(last) if today > last => {
                 let end = add_days(last, EXAM_PERIOD_DAYS);
+                let mut state;
                 if today <= end {
-                    let mut state = PhaseState::new(CoursePhase::ExamPeriod, Confidence::Low);
+                    state = PhaseState::new(CoursePhase::ExamPeriod, Confidence::Low);
                     state.since = Some(last);
                     state.until = Some(end);
-                    state.estimated = true;
-                    state
                 } else {
-                    let mut state = PhaseState::new(CoursePhase::Ended, Confidence::Low);
+                    state = PhaseState::new(CoursePhase::Ended, Confidence::Low);
                     state.since = Some(end);
-                    state
                 }
+                state.estimated = true;
+                state.last_class = Some(last);
+                state
             }
             _ => PhaseState::new(CoursePhase::Unknown, Confidence::Low),
         };
@@ -117,6 +125,10 @@ pub(crate) fn phase_on(
             // Between two segments of a full-year course.
             let mut state = PhaseState::new(CoursePhase::Break, confidence);
             state.break_kind = Some(BreakKind::WinterBreak);
+            state.break_span = segment.last_class.map(|last| DateSpan {
+                start: add_days(last, 1),
+                end: add_days(next.first_class, -1),
+            });
             state.break_after_week = segment
                 .last_class
                 .and_then(|last| teaching_week_in(term, segment, last));
@@ -147,10 +159,13 @@ pub(crate) fn phase_on(
             state.since = Some(last);
             state.until = Some(end);
             state.estimated = estimated;
+            state.last_class = Some(last);
             return state;
         }
         let mut state = PhaseState::new(CoursePhase::Ended, confidence);
         state.since = Some(end);
+        state.estimated = estimated;
+        state.last_class = Some(last);
         state.last_teaching_week = last_week;
         return state;
     }
@@ -181,6 +196,7 @@ fn inside_segment(
     if let Some(found) = break_of_week(&term.breaks, monday_of(today)) {
         let mut state = PhaseState::new(CoursePhase::Break, confidence);
         state.break_kind = Some(found.kind);
+        state.break_span = Some(found.span);
         if found.numbered {
             state.week = week;
         } else {
@@ -242,6 +258,29 @@ fn last_teaching_week_before(
     None
 }
 
+/// The week whose materials a file posted on `date` belongs to: that day's teaching week, or, in
+/// a break without a number (the winter break too), the last one before it, which the views show
+/// during the break.
+pub(crate) fn materials_week_on(term: &TermResolution, date: NaiveDate) -> Option<u32> {
+    let index = term
+        .teaching
+        .iter()
+        .rposition(|s| week_one_monday(s.first_class) <= date)?;
+    let segment = &term.teaching[index];
+    match segment.last_class.filter(|last| date > *last) {
+        None => teaching_week_in(term, segment, date)
+            .or_else(|| last_teaching_week_before(term, segment, monday_of(date))),
+        Some(last) if index + 1 < term.teaching.len() => teaching_week_in(term, segment, last),
+        Some(_) => None,
+    }
+}
+
+/// The index of the break without a number that the week starting `monday` falls in, if any.
+pub(crate) fn unnumbered_break(term: &TermResolution, monday: NaiveDate) -> Option<usize> {
+    let found = break_of_week(&term.breaks, monday).filter(|b| !b.numbered)?;
+    term.breaks.iter().position(|b| b == found)
+}
+
 /// The break that makes the week starting `monday` a break week, if any.
 fn break_of_week(breaks: &[CalendarBreak], monday: NaiveDate) -> Option<&CalendarBreak> {
     breaks.iter().find(|b| {
@@ -270,7 +309,7 @@ pub fn teaching_week_on(term: &TermResolution, date: NaiveDate) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::term::{DateSpan, TermAnchorSource};
+    use crate::term::TermAnchorSource;
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()

@@ -1904,6 +1904,56 @@ async fn mcp_course_info_uses_resolved_dates() {
     let week = json_of(&call(&client, "week_materials", json!({"course": "DEMO101"})).await);
     assert_eq!(week["phase"], "teaching");
     assert_eq!(week["course"]["term_dates_source"], "lms_term");
+    assert!(week["course"].get("term_end_source").is_none());
+    client.cancel().await.unwrap();
+}
+
+/// The LMS gives no end of exams: `term_end_source` says that it is the school calendar's.
+#[tokio::test]
+async fn mcp_course_info_names_the_source_of_the_end() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = fixture(temp.path());
+    let source = "canvas:q.utoronto.ca";
+    let date = |text: &str| text.parse::<chrono::NaiveDate>().ok();
+    set(&db, |store| {
+        store
+            .upsert_source(&SourceRecord {
+                id: source.into(),
+                kind: SourceKind::Canvas,
+                label: "Demo LMS".into(),
+                config: json!({}),
+                last_synced_at: None,
+                last_error: None,
+                last_error_kind: None,
+            })
+            .unwrap();
+        store
+            .upsert_course(&CourseUpsert {
+                id: format!("{source}/course/1"),
+                source_id: source.into(),
+                external_id: "1".into(),
+                code: Some("DEM332H5 F LEC0101 20269".into()),
+                name: "Demo".into(),
+                term_start: date("2026-09-08"),
+                term_end: date("2026-12-08"),
+                url: None,
+                syllabus_text: None,
+                lms: LmsCourseInfo {
+                    course_start: date("2026-09-08"),
+                    course_end: date("2026-12-08"),
+                    ..LmsCourseInfo::default()
+                },
+            })
+            .unwrap();
+    });
+    let client = connect(db).await;
+    let course = json!({"course": "DEM332H5 F LEC0101 20269"});
+    let overview = json_of(&call(&client, "course_overview", course).await);
+    let course = &overview["course"];
+    assert_eq!(course["term_dates_source"], "lms_course_dates");
+    assert_eq!(course["term_end"], "2026-12-22");
+    assert_eq!(course["term_end_source"], "institution_calendar");
+    client.cancel().await.unwrap();
 }
 
 /// Text an earlier version stored can hold a link address with a parameter that gives access

@@ -1,6 +1,6 @@
 import { type ReactNode, useId } from "react";
 import { useTranslation } from "react-i18next";
-import type { TermResolution } from "@/api/types";
+import type { EvidenceCode, EvidenceItem, TermResolution } from "@/api/types";
 import { formatIsoDate } from "@/lib/format";
 import { translateWithText } from "./evidence";
 
@@ -44,13 +44,61 @@ export function useProvenance(term: TermResolution): string | null {
   }
 }
 
-/** "Dates used": the dates the resolver counts weeks from, and where they came from. */
-export function DatesUsed({ term }: { term: TermResolution }) {
+/**
+ * "Dates used": the dates the resolver counts weeks from, and where they came from. A source
+ * that gives only some of them (Canvas rarely names a break) is completed from the university's
+ * calendar, as the evidence says: those rows name it.
+ */
+export function DatesUsed({ term, evidence }: { term: TermResolution; evidence: EvidenceItem[] }) {
   const { t, i18n } = useTranslation("calendar");
   const headingId = useId();
   const span = useSpanText();
   const provenance = useProvenance(term);
   const [first, second] = term.teaching;
+  const said = (code: EvidenceCode) => evidence.find((item) => item.code === code);
+  const param = (code: EvidenceCode, key: string) =>
+    said(code)?.params.find((param) => param.key === key)?.value;
+  // Where the last day of classes comes from, when the source of the others names none.
+  const endFrom =
+    param("last_class_from", "source") ??
+    (said("institution_calendar") && term.anchor !== "institution_calendar"
+      ? "institution_calendar"
+      : undefined);
+  const schoolEnd = endFrom === "institution_calendar";
+  const schoolBreaks = schoolEnd || !!said("institution_breaks");
+  // The student's last day alone, next to another source's week 1: the course's, or only that
+  // of the first half of a full-year course.
+  const ownEnd = !!said("student_end_used");
+  const halfEnd = param("first_half_end", "end");
+  const fromCalendar = t("where.fromCalendar");
+  const calendar = schoolBreaks ? fromCalendar : null;
+  // No such source names an exam period: the course's is the university's, also where no break
+  // lies in its dates.
+  const schoolExams =
+    schoolBreaks ||
+    !!endFrom ||
+    ["lms_course_dates", "lms_term", "folder_config"].includes(term.anchor);
+  const endSource = endFrom && !schoolEnd ? t(`anchor.${endFrom}` as "anchor.none") : undefined;
+  const otherEnd = endSource ? t("where.fromSource", { source: endSource }) : null;
+  // An end far outside the session was replaced by the last day of the session's months: the line
+  // of its source, the first one, then names no end.
+  const sessionEnd =
+    !evidence[0]?.params.some((param) => param.key === "end") &&
+    param("end_not_used", "until") === first?.last_class;
+  const otherNote = sessionEnd ? t("where.endOfSession") : otherEnd;
+  const endNote = ownEnd ? t("where.setByYou") : schoolEnd ? calendar : otherNote;
+  const withNotes = (value: ReactNode, ...notes: (string | null)[]) => (
+    <>
+      {value}
+      {notes.map((note) =>
+        note ? (
+          <span key={note} className="block text-muted-foreground">
+            {note}
+          </span>
+        ) : null,
+      )}
+    </>
+  );
   const hasDates = term.anchor !== "none" || !!term.week_one_monday || term.teaching.length > 0;
 
   const rows: { label: string; value: ReactNode }[] = [];
@@ -72,18 +120,45 @@ export function DatesUsed({ term }: { term: TermResolution }) {
     });
   }
   if (first) {
-    rows.push({ label: t("where.firstClass"), value: <DateText date={first.first_class} /> });
+    rows.push({
+      label: t("where.firstClass"),
+      // (The first class after the break that the given day falls in.)
+      value: withNotes(
+        <DateText date={first.first_class} />,
+        said("start_in_break") ? fromCalendar : null,
+      ),
+    });
     if (first.last_class) {
-      rows.push({ label: t("where.lastClass"), value: <DateText date={first.last_class} /> });
+      const half = halfEnd === first.last_class ? t("where.setByYou") : calendar;
+      rows.push({
+        label: t("where.lastClass"),
+        value: withNotes(<DateText date={first.last_class} />, second ? half : endNote),
+      });
     }
   }
   if (second) {
-    rows.push({ label: t("where.secondPart"), value: span(second.first_class, second.last_class) });
+    const whole = schoolEnd || !!halfEnd;
+    const start = whole || !schoolBreaks ? calendar : t("where.startFromCalendar");
+    rows.push({
+      label: t("where.secondPart"),
+      value: withNotes(
+        span(second.first_class, second.last_class),
+        start,
+        ownEnd ? t("where.endSetByYou") : null,
+        !ownEnd && endSource ? t("where.endFromSource", { source: endSource }) : null,
+      ),
+    });
+  }
+  if (!first && term.student_end) {
+    rows.push({
+      label: t("where.lastClass"),
+      value: withNotes(<DateText date={term.student_end} />, t("where.setByYou")),
+    });
   }
   if (term.breaks.length > 0) {
     rows.push({
       label: t("where.breaks"),
-      value: (
+      value: withNotes(
         <ul className="space-y-1">
           {term.breaks.map((b) => (
             <li key={`${b.span.start}-${b.kind}`}>
@@ -95,12 +170,16 @@ export function DatesUsed({ term }: { term: TermResolution }) {
               {b.label ? <span className="block text-muted-foreground">{b.label}</span> : null}
             </li>
           ))}
-        </ul>
+        </ul>,
+        calendar,
       ),
     });
   }
   if (term.exams_end) {
-    rows.push({ label: t("where.examsEnd"), value: <DateText date={term.exams_end} /> });
+    rows.push({
+      label: t("where.examsEnd"),
+      value: withNotes(<DateText date={term.exams_end} />, schoolExams ? fromCalendar : null),
+    });
   }
 
   return (
