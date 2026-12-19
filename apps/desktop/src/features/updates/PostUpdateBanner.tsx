@@ -7,8 +7,8 @@ import { Button } from "@/components/ui/button";
 import { useUpdateStore } from "@/stores/updates";
 
 /**
- * First launch after an update: AI apps keep running the old `pagelamp mcp` until they restart,
- * so ask the student to quit and reopen theirs.
+ * After an update (also on a later launch, when "What's new" wasn't closed before): AI apps keep
+ * running the old `pagelamp mcp` until they restart, so ask the student to quit and reopen theirs.
  */
 export function PostUpdateBanner() {
   const { t } = useTranslation("updates");

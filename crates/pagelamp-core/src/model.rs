@@ -624,7 +624,7 @@ pub fn course_for_hint<'a>(hint: &str, courses: &'a [Course]) -> Option<&'a Cour
 /// event of a removed course: case-insensitive, with the spaces of the code ignored. The text
 /// starts with the code as a whole token ("DEMO101 F" and "demo 101" name DEMO101, "DEMO1011 S"
 /// doesn't: "MAT1" never hides MAT135), or, after a code that ends in a digit, with the code and
-/// the H or Y and campus digit that U of T codes end in: "DEMO101H1 F" names DEMO101, as a
+/// the H or Y and campus digit some schools' codes end in: "DEMO101H1 F" names DEMO101, as a
 /// folder is called, too.
 pub fn hint_names_code(hint: &str, code: &str) -> bool {
     let code = squash(code);
