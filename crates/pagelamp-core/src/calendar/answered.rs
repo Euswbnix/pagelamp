@@ -323,8 +323,7 @@ impl ReadingInputs {
         since.less |= is_back;
         since.unread |= !not_read.is_empty();
         // (An AI can read the same words in another way than the scan does.)
-        not_read.extend(then.days());
-        let is_part = by_scan || !now.adds_to(&not_read, calendar).0;
+        let is_part = by_scan || !now.adds_to(&then.days(), calendar).0;
         for (day, words) in missing {
             let mut are_there = with_them.contains(&day);
             for evidence in words {
