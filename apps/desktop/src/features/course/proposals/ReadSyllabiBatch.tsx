@@ -6,11 +6,11 @@ import { awaitsSharingAnswer, type EstimateRequest, type HeldCourse } from "@/ap
 import { useCostEstimate } from "@/api/ai-queries";
 import {
   useAcceptPassingProposals,
-  useCourseCalendar,
+  useCourseCalendars,
   useSyllabusReadingOffers,
 } from "@/api/proposalQueries";
 import { useCourses } from "@/api/queries";
-import type { CalendarRunOutcome, CourseSummary } from "@/api/types";
+import type { CalendarProposal, CalendarRunOutcome, CourseSummary } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -298,17 +298,26 @@ function BatchResults({
   const [accepted, setAccepted] = useState<Set<number>>(new Set());
   const [ticked, setTicked] = useState<Set<number>>(new Set());
   const made = outcomes.filter((o) => o.proposal_id != null).length;
-  const open = outcomes.some(
-    (o) => o.passing && o.proposal_id != null && !accepted.has(o.proposal_id),
+  // The proposals as they are stored now: one may be replaced, or stop passing, while the list is
+  // open. Its box goes then, and a tick it had doesn't count.
+  const undecided = outcomes.filter((o) => o.proposal_id != null && !accepted.has(o.proposal_id));
+  const calendars = useCourseCalendars(undecided.map((o) => o.course_id));
+  const proposals = new Map(
+    calendars.flatMap((c) => c.data?.proposals ?? []).map((p) => [p.id, p] as const),
   );
+  const boxes = undecided.flatMap((o) => {
+    const proposal = proposals.get(o.proposal_id as number);
+    return proposal?.passing ? [proposal.id] : [];
+  });
+  const chosen = boxes.filter((id) => ticked.has(id));
 
   function tick(id: number, on: boolean) {
     setTicked((s) => new Set(on ? [...s, id] : [...s].filter((other) => other !== id)));
   }
 
   async function acceptTicked() {
-    if (accept.isPending || ticked.size === 0) return;
-    const ids = [...ticked];
+    if (accept.isPending || chosen.length === 0) return;
+    const ids = chosen;
     try {
       await accept.mutateAsync({ proposalIds: ids });
       setAccepted((s) => new Set([...s, ...ids]));
@@ -330,22 +339,23 @@ function BatchResults({
             outcome={o}
             name={courseLabel(byId, o.course_id)}
             accepted={o.proposal_id != null && accepted.has(o.proposal_id)}
+            proposal={o.proposal_id == null ? undefined : proposals.get(o.proposal_id)}
             ticked={o.proposal_id != null && ticked.has(o.proposal_id)}
             onTick={tick}
           />
         ))}
       </ul>
-      {open ? (
+      {boxes.length > 0 ? (
         <p id={hintId} className="text-muted-foreground">
           {t("batch.tickHint")}
         </p>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        {open ? (
+        {boxes.length > 0 ? (
           <Button
             type="button"
             onClick={() => void acceptTicked()}
-            aria-disabled={accept.isPending || ticked.size === 0 || undefined}
+            aria-disabled={accept.isPending || chosen.length === 0 || undefined}
             aria-describedby={hintId}
             className="aria-disabled:opacity-50"
           >
@@ -372,12 +382,15 @@ function OutcomeRow({
   outcome: o,
   name,
   accepted,
+  proposal: stored,
   ticked,
   onTick,
 }: {
   outcome: CalendarRunOutcome;
   name: string;
   accepted: boolean;
+  /** Its proposal as it is stored now, if it still waits. */
+  proposal: CalendarProposal | undefined;
   ticked: boolean;
   onTick: (proposalId: number, on: boolean) => void;
 }) {
@@ -385,8 +398,7 @@ function OutcomeRow({
   const blockText = useBlockText();
   const ids = { tick: useId(), dates: useId() };
   const id = accepted ? null : (o.proposal_id ?? null);
-  const calendar = useCourseCalendar(o.course_id, id != null);
-  const proposal = id == null ? undefined : calendar.data?.proposals.find((p) => p.id === id);
+  const proposal = accepted ? undefined : stored;
 
   let icon = <CircleMinus className="size-4 text-muted-foreground" aria-hidden />;
   let text: string;

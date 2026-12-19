@@ -314,14 +314,14 @@ describe("Read syllabi for N courses", () => {
 
   /** Reads every offered course and waits for the list. */
   async function readAll(api: Awaited<ReturnType<typeof mockApi>>) {
-    const { user } = renderRoute("/courses", { api });
+    const { user, queryClient } = renderRoute("/courses", { api });
     const region = await screen.findByRole("region", { name: "Read syllabi with AI" });
     const read = await within(region).findByRole("button", { name: /^Read syllabi for/ });
     await waitFor(() => expect(read).not.toHaveAttribute("aria-disabled"));
     await user.click(read);
     await within(region).findByText(/^Done:/);
     const rows = () => rowsOf(region);
-    return { user, region, rows };
+    return { user, queryClient, region, rows };
   }
 
   it("reads each offered course and shows its dates; none is ticked or accepted unseen", async () => {
@@ -418,6 +418,40 @@ describe("Read syllabi for N courses", () => {
     expect(within(row).getByText("First class")).toBeInTheDocument();
     expect(within(row).queryByRole("checkbox")).toBeNull();
     expect(await within(rows()[1] as HTMLElement).findByRole("checkbox")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["is replaced", { id: 9001 }],
+    ["stops passing", { passing: false }],
+  ])("leaves out a ticked proposal that %s while the list is open", async (_, change) => {
+    const api = await mockApi();
+    const accepted = vi.spyOn(api, "acceptPassingProposals");
+    const { user, region, rows, queryClient } = await readAll(api);
+    const [first, second] = rows() as [HTMLElement, HTMLElement];
+    await user.click(await within(first).findByRole("checkbox"));
+    const button = within(region).getByRole("button", { name: "Accept the ticked ones" });
+    expect(button).not.toHaveAttribute("aria-disabled");
+
+    const changed = (await api.syllabusReadingOffers())[0]?.course_id;
+    const real = api.courseCalendar;
+    api.courseCalendar = vi.fn(async (id) => {
+      const view = await real(id);
+      if (id !== changed) return view;
+      return { ...view, proposals: view.proposals.map((p) => ({ ...p, ...change })) };
+    });
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() => expect(within(first).queryByRole("checkbox")).toBeNull());
+
+    // Nothing that can be seen is ticked.
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    await user.click(button);
+    expect(accepted).not.toHaveBeenCalled();
+    await user.click(within(second).getByRole("checkbox"));
+    await user.click(button);
+    expect(await within(region).findByText("Dates accepted for 1 course.")).toBeInTheDocument();
+    expect(accepted.mock.calls.map(([ids]) => ids.length)).toEqual([1]);
+    expect(within(second).getByText("Dates accepted")).toBeInTheDocument();
+    expect(within(region).queryByRole("alert")).toBeNull();
   });
 
   it("stops the rest when asked", async () => {
