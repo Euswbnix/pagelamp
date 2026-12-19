@@ -181,7 +181,8 @@ PageLamp smoke test — synthetic data only
     Expect: Week 4 and the backend's evidence (term start from course.toml).
  7. AI policy tab → switch "Let my AI app read this course's materials" OFF.
     Expect: note "Your AI app can still see deadlines and course structure, but not the
-    materials." Back on Courses, DEMO101 reads "AI access to materials is off".
+    materials. PageLamp doesn't read this course's syllabus with AI either." Back on Courses,
+    DEMO101 reads "AI access to materials is off".
  8. Back in AI policy: choose "No AI", Save.
     Expect: the switch shows off and is greyed out, with the "You marked this course 'No AI'…"
     note; the card reads "Materials not shared (No AI course)". Set the policy back and the

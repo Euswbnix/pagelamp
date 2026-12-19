@@ -27,8 +27,8 @@ const BLOCKED_ICON: Record<DownloadBlock, LucideIcon> = {
 
 /**
  * Whether the AI app can read a material: icon + text, never colour alone. `aiReadable` is false
- * when the course's materials are withheld from the AI app (switch off or "No AI"); an indexed
- * material then only shows its size, without the "readable" claim.
+ * when the course's materials are withheld from the AI app (switch off, "No AI" or a hidden
+ * course); an indexed material then only shows its size, without the "readable" claim.
  */
 export function TextStatusLabel({
   status,
