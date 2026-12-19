@@ -368,20 +368,17 @@ impl Store {
     /// deleted stays in the files. First the database file is rewritten with what it still holds
     /// (`VACUUM`, if `REWRITE_DUE_KEY` says so): zeroed or not, SQLite leaves copies of rows
     /// where it moved them within or between pages, and of text that a sync replaced. Then the
-    /// WAL is emptied. Best effort: a rewrite that can't have the database now is tried again at
-    /// the next sync, one that fails otherwise (it needs up to twice the file's size of free
-    /// space) isn't; a reader holding the WAL open only delays it to a later checkpoint.
+    /// WAL is emptied. Best effort: a rewrite that fails (another program is writing, or there
+    /// isn't the free space it needs, up to twice the file's size) is tried again at the next
+    /// sync; a reader holding the WAL open only delays it to a later checkpoint.
     pub fn checkpoint_after_purge(&self) {
         if let Ok(Some(true)) = self.setting_or_absent(REWRITE_DUE_KEY) {
-            let rewritten = self
-                .conn
-                .execute_batch("VACUUM")
-                .map_err(crate::Error::from);
-            if let Err(err) = &rewritten {
+            let rewritten = self.conn.execute_batch("VACUUM");
+            if let Err(err) = rewritten
+                .map_err(crate::Error::from)
+                .and_then(|()| self.remove_setting(REWRITE_DUE_KEY))
+            {
                 tracing::warn!("could not rewrite the database after a removal: {err}");
-            }
-            if !rewritten.is_err_and(|err| err.is_database_busy()) {
-                let _ = self.remove_setting(REWRITE_DUE_KEY);
             }
         }
         let _ = self

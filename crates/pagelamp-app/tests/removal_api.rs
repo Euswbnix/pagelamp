@@ -2736,9 +2736,10 @@ async fn nothing_that_syncs_left_behind_outlives_a_removal() {
     assert_eq!(left("marmoset two/"), 0);
 }
 
-/// A rewrite of the database file that can't have it waits for the next sync.
+/// A rewrite of the database file that a quit prevented is done by the next sync; without a source
+/// there is none, so then by the next launch.
 #[tokio::test]
-async fn a_rewrite_that_was_held_up_is_made_up_for_by_the_next_sync() {
+async fn a_rewrite_that_was_held_up_is_made_up_for() {
     let f = fixture().await;
     let store = Store::open(&f.app.db_path()).unwrap();
     let due = || store.setting::<bool>(REWRITE_DUE_KEY).unwrap();
@@ -2746,10 +2747,40 @@ async fn a_rewrite_that_was_held_up_is_made_up_for_by_the_next_sync() {
     assert_eq!(due(), None);
     // As a quit between the two steps leaves it.
     store.set_setting(REWRITE_DUE_KEY, &true).unwrap();
+    let launch = || {
+        let data = f.app.data_dir().to_path_buf();
+        App::open_at_with_secrets(data, f.secrets.clone()).unwrap()
+    };
+    launch();
+    assert_eq!(due(), Some(true), "the launch doesn't wait for it");
     f.app
         .sync_source(&f.folder_source, SyncRequest::default(), |_| {})
         .await
         .unwrap();
+    assert_eq!(due(), None);
+
+    f.app.remove_source(&f.folder_source).unwrap();
+    store.set_setting(REWRITE_DUE_KEY, &true).unwrap();
+    launch();
+    assert_eq!(due(), None);
+}
+
+/// Nor is one given up that failed: here another program is writing.
+#[tokio::test]
+async fn a_rewrite_that_failed_stays_due() {
+    let f = fixture().await;
+    let store = Store::open(&f.app.db_path()).unwrap();
+    store.set_setting(REWRITE_DUE_KEY, &true).unwrap();
+    let other = Store::open(&f.app.db_path()).unwrap();
+    other
+        .in_transaction(|_| {
+            store.checkpoint_after_purge();
+            Ok(())
+        })
+        .unwrap();
+    let due = || store.setting::<bool>(REWRITE_DUE_KEY).unwrap();
+    assert_eq!(due(), Some(true));
+    store.checkpoint_after_purge();
     assert_eq!(due(), None);
 }
 

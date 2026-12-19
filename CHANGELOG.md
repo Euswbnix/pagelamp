@@ -191,8 +191,8 @@ On the main branch for the next pre-release; in no release yet.
   materials, the names of its courses and the name of your Canvas account could stay in
   `pagelamp.db` until PageLamp needed the space. PageLamp now rewrites the file without it, which
   can take a while if you have many materials, and needs free disk space of up to twice the file's
-  size for a moment. That also clears what those versions left there before. Saved study plans
-  stay, with their tasks for courses you could see.
+  size for a moment; if it can't now, the next sync tries again. That also clears what those
+  versions left there before. Saved study plans stay, with their tasks for courses you could see.
 - A list of coming deadlines goes to the end of its last day. In v0.1.0 and v0.3.0-alpha.1 it
   stopped at the current time on that day, so your AI app, asked in the morning what is due
   tomorrow, could miss work due tomorrow at 23:59.

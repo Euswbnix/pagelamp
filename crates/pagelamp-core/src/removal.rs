@@ -165,8 +165,8 @@ pub struct SetAside {
 pub const BACKUP_DELETION_KEY: &str = "removal.delete_backup";
 
 /// Set (`true`) by the transaction that deletes a source or a course's data, until the database
-/// file is rewritten without what was deleted (`Store::checkpoint_after_purge`): after a quit in
-/// between, the next sync does it.
+/// file is rewritten without what was deleted (`Store::checkpoint_after_purge`). After a quit in
+/// between or a failure the next sync does it, or without any source, the next launch.
 pub const REWRITE_DUE_KEY: &str = "removal.rewrite_due";
 
 /// The pre-update backup is to be deleted, tried again until it is (`BACKUP_DELETION_KEY`).

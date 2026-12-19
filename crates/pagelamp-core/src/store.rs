@@ -26,8 +26,8 @@
 //! - Enums: their `as_str()` text. An unknown stored value is a read error, never a panic.
 //!
 //! Atomicity: `in_transaction` groups several calls into one `BEGIN IMMEDIATE` transaction.
-//! Methods that run several statements (`replace_*`, `prune_*`) also use a SAVEPOINT, so they
-//! are all-or-nothing both when called on their own and inside `in_transaction`.
+//! Methods that run several statements (`replace_*`, `prune_*`) are all-or-nothing as well: on
+//! their own in such a transaction, inside `in_transaction` in a SAVEPOINT (`Store::atomic`).
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -660,7 +660,7 @@ impl Store {
     /// `Error::Db` that says so; nothing is nested or committed early. This is deliberate:
     /// callers such as ingest keep slow work (text extraction) outside the write lock, and a
     /// silently nested transaction would hold the lock during that work. The `Store` methods
-    /// themselves never open a transaction, so they can all be used inside `f`.
+    /// themselves open a transaction only when there is none, so they can all be used inside `f`.
     /// If `f` panics, the transaction is rolled back while the panic unwinds.
     pub fn in_transaction<T>(&self, f: impl FnOnce(&Store) -> Result<T>) -> Result<T> {
         if !self.conn.is_autocommit() {
