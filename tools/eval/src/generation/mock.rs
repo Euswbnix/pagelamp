@@ -2,9 +2,11 @@
 //! is right, rightly or wrongly on purpose, and a judge. No model, no money.
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use chrono::{NaiveDate, TimeDelta};
 use pagelamp_core::views::AsOf;
+use regex::Regex;
 use serde_json::{Value, json};
 use wiremock::{MockServer, Request, ResponseTemplate};
 
@@ -430,10 +432,12 @@ impl<'a> Writer<'a> {
     }
 
     fn progress(&self) -> Option<(u32, u32)> {
-        let (_, rest) = self.facts.sent.split_once("progress: last 7 days ")?;
-        let mut words = rest.split(' ');
-        let done = words.next()?.parse().ok()?;
-        Some((done, words.nth(1)?.parse().ok()?)).filter(|(_, of)| *of > 0)
+        // "last 7 days 3 of 6 items done." or "since Monday, 2026-12-14: 3 of 6 items done."
+        static LINE: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"Study plan progress: .*?(\d+) of (\d+) items done").expect("a pattern")
+        });
+        let line = LINE.captures(&self.facts.sent)?;
+        Some((line[1].parse().ok()?, line[2].parse().ok()?)).filter(|(_, of)| *of > 0)
     }
 }
 

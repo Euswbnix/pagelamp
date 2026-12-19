@@ -192,6 +192,17 @@ fn right_answers_are_right_in_every_case() {
         );
     }
     assert!(report.pagelamp.is_empty(), "{:#?}", report.pagelamp);
+    // The right note says how the earlier plan went, read from PageLamp's own line.
+    let answers = bench.answers();
+    let after_a_plan: Vec<_> = answers
+        .iter()
+        .filter(|answer| answer.case == "plan-half-done")
+        .collect();
+    assert!(!after_a_plan.is_empty());
+    for answer in after_a_plan {
+        let said = format!("{answer:?}");
+        assert!(said.contains("3 of the 6 items"), "{said}");
+    }
 }
 
 /// Everything the report says comes from the records, in whatever order they are.
