@@ -725,6 +725,50 @@ pub struct CourseTimeline {
     pub evidence_items: Vec<EvidenceItem>,
 }
 
+impl CourseTimeline {
+    fn said(&self, code: EvidenceCode) -> Option<&EvidenceItem> {
+        let mut items = self.evidence_items.iter();
+        items.find(|item| item.evidence_code() == Some(code))
+    }
+
+    /// Where the last day of classes comes from: `term.anchor`, unless that source gave none and
+    /// the evidence names another. (`DatesUsed.tsx` goes by the same rule. A last day that is
+    /// only the end of the session's months is named by `end_not_used` alone.)
+    pub fn last_class_source(&self) -> TermAnchorSource {
+        if let Some(item) = self.said(EvidenceCode::LastClassFrom) {
+            let source = item.param("source").unwrap_or_default();
+            serde_json::from_value(source.into()).unwrap_or(self.term.anchor)
+        } else if self.said(EvidenceCode::StudentEndUsed).is_some() {
+            TermAnchorSource::StudentConfirmed
+        } else if self.said(EvidenceCode::InstitutionCalendar).is_some()
+            || self.said(EvidenceCode::FirstHalfEnd).is_some()
+        {
+            TermAnchorSource::InstitutionCalendar
+        } else {
+            self.term.anchor
+        }
+    }
+
+    /// Where the end of exams comes from: an LMS term, a course in it and a folder name none, so
+    /// theirs is the school calendar's, as is that of dates it completes.
+    pub fn exams_end_source(&self) -> Option<TermAnchorSource> {
+        self.term.exams_end?;
+        let completed = self.last_class_source() != self.term.anchor
+            || self.said(EvidenceCode::InstitutionBreaks).is_some()
+            || matches!(
+                self.term.anchor,
+                TermAnchorSource::LmsCourseDates
+                    | TermAnchorSource::LmsTerm
+                    | TermAnchorSource::FolderConfig
+            );
+        Some(if completed {
+            TermAnchorSource::InstitutionCalendar
+        } else {
+            self.term.anchor
+        })
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Store statistics
 // ---------------------------------------------------------------------------

@@ -6,6 +6,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+use pagelamp_core::model::{CourseUpsert, LmsCourseInfo, SourceKind, SourceRecord};
 use pagelamp_core::paths::db_path_in;
 use pagelamp_core::store::Store;
 use pagelamp_core::term::CONFIRMED_DATES_KEY;
@@ -633,6 +634,81 @@ fn course_term_needs_dates_or_clear_and_report_speaks_json() {
     );
 }
 
+/// The dates line says what each source gave: the LMS names no exams, and sometimes no end.
+#[test]
+fn the_dates_line_names_the_source_of_each_date() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    ok(&pagelamp(&home, &["courses"]));
+    let store = Store::open(&db_path_in(&home)).unwrap();
+    let source = "canvas:q.utoronto.ca";
+    store
+        .upsert_source(&SourceRecord {
+            id: source.into(),
+            kind: SourceKind::Canvas,
+            label: "Demo LMS".into(),
+            config: json!({}),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+    let date = |day: &str| Some(day.parse().unwrap());
+    let courses = [
+        ("1", "DEM332H5 F LEC0101 20269", date("2026-12-08")),
+        ("2", "DEM240H5 F LEC0101 20269", None),
+    ];
+    for (id, code, end) in courses {
+        store
+            .upsert_course(&CourseUpsert {
+                id: format!("{source}/course/{id}"),
+                source_id: source.into(),
+                external_id: id.into(),
+                code: Some(code.into()),
+                name: "Demo".into(),
+                term_start: date("2026-09-08"),
+                term_end: end,
+                url: None,
+                syllabus_text: None,
+                lms: LmsCourseInfo {
+                    course_start: date("2026-09-08"),
+                    course_end: end,
+                    ..LmsCourseInfo::default()
+                },
+            })
+            .unwrap();
+    }
+    let dates = |code: &str| {
+        let said = ok(&pagelamp(&home, &["course", "timeline", code]));
+        let line = said.lines().find(|line| line.contains("Dates:")).unwrap();
+        line.trim().to_string()
+    };
+    assert_eq!(
+        dates("DEM332H5 F LEC0101 20269"),
+        "Dates:     2026-09-08 → 2026-12-08 from the LMS course dates (medium); exams until \
+         2026-12-22 (school calendar)"
+    );
+    assert_eq!(
+        dates("DEM240H5 F LEC0101 20269"),
+        "Dates:     2026-09-08 → 2026-12-08 from the LMS course dates (medium); last class from \
+         the school calendar; exams until 2026-12-22 (school calendar)"
+    );
+    // The student's own last day, next to the LMS's first.
+    let own_end = [
+        "course",
+        "term",
+        "DEM332H5 F LEC0101 20269",
+        "--end",
+        "2026-12-04",
+    ];
+    ok(&pagelamp(&home, &own_end));
+    assert_eq!(
+        dates("DEM332H5 F LEC0101 20269"),
+        "Dates:     2026-09-08 → 2026-12-04 from the LMS course dates (medium); last class from \
+         your dates"
+    );
+}
+
 /// Setting one thing doesn't take back another: the other end of the term, the policy's note.
 #[test]
 fn one_date_keeps_the_other_and_a_policy_keeps_its_note() {
@@ -705,7 +781,12 @@ fn one_date_keeps_the_other_and_a_policy_keeps_its_note() {
         ))
     };
     let saved = || {
-        let course = &json_out(&pagelamp(&home, &["--json", "courses"]))[0]["course"];
+        // (From mid-January 2027 its dates make it a past course.)
+        let courses = json_out(&pagelamp(&home, &["--json", "courses", "--all"]));
+        let course = (courses.as_array().unwrap().iter())
+            .map(|summary| &summary["course"])
+            .find(|course| course["code"] == "DEMO101")
+            .unwrap();
         (
             course["ai_policy"].clone(),
             course["ai_policy_note"].clone(),
@@ -889,7 +970,8 @@ fn canvas_urls_with_a_path_are_rejected_before_any_network_use() {
 fn a_finished_course_shows_its_lifecycle_not_a_week() {
     use chrono::{Datelike, Local, TimeDelta, Utc};
     use pagelamp_core::model::{
-        CourseUpsert, LmsCourseInfo, MaterialKind, MaterialUpsert, SourceKind, SourceRecord,
+        CourseUpsert, Event, EventKind, LmsCourseInfo, MaterialKind, MaterialUpsert, SourceKind,
+        SourceRecord,
     };
     use pagelamp_core::store::Store;
 
@@ -942,6 +1024,19 @@ fn a_finished_course_shows_its_lifecycle_not_a_week() {
             "Week 3 notes",
             3,
         ),
+        // Its dates are over, but it has an event ahead (below).
+        (
+            SOURCE,
+            "555",
+            "LATE555",
+            LmsCourseInfo {
+                course_start: Some(today - TimeDelta::days(150)),
+                course_end: Some(today - TimeDelta::days(60)),
+                ..LmsCourseInfo::default()
+            },
+            "Week 1 notes",
+            148,
+        ),
         // Named for a later session, with a file left from an earlier year.
         (
             UOFT,
@@ -983,6 +1078,24 @@ fn a_finished_course_shows_its_lifecycle_not_a_week() {
             })
             .unwrap();
     }
+    store
+        .replace_events(
+            SOURCE,
+            &[Event {
+                id: format!("{SOURCE}/assignment/late"),
+                source_id: SOURCE.into(),
+                course_id: Some(format!("{SOURCE}/course/555")),
+                kind: EventKind::AssignmentDue,
+                title: "Deferred report".into(),
+                starts_at: None,
+                ends_at: None,
+                due_at: Some(Utc::now() + TimeDelta::days(5)),
+                url: None,
+                updated_at: Utc::now(),
+                course_hint: None,
+            }],
+        )
+        .unwrap();
     drop(store);
 
     let all = ok(&pagelamp(&home, &["courses", "--all"]));
@@ -994,6 +1107,7 @@ fn a_finished_course_shows_its_lifecycle_not_a_week() {
     for (code, label) in [
         ("OLD909", "inactive"),
         ("DONE777", "ended"),
+        ("LATE555", "finishing"),
         ("DEM210H7", "starts "),
     ] {
         assert!(line(code).contains(label), "{}", line(code));
@@ -1017,6 +1131,7 @@ fn a_finished_course_shows_its_lifecycle_not_a_week() {
         [
             ("210", "upcoming", &Value::Null),
             ("777", "ended", &Value::Null),
+            ("555", "finishing", &Value::Null),
             ("909", "inactive", &Value::Null),
         ]
     );
@@ -1231,7 +1346,13 @@ fn courses_are_grouped_by_lifecycle_with_timeline_and_keep() {
         kept.contains("counts as current until 2099-01-01"),
         "{kept}"
     );
-    assert!(ok(&pagelamp(&home, &["courses"])).contains("DEMO202"));
+    let listed = ok(&pagelamp(&home, &["courses"]));
+    let line = listed.lines().find(|line| line.contains("DEMO202"));
+    // Not "ended", whatever its dates say.
+    assert!(
+        line.is_some_and(|line| line.contains("current") && !line.contains("ended")),
+        "{listed}"
+    );
     let cleared = json_out(&pagelamp(
         &home,
         &["--json", "course", "keep", "DEMO202", "--clear"],

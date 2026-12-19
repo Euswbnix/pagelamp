@@ -147,6 +147,8 @@ pub enum RejectReason {
     /// Ends more than 28 days after the session window (or, for a full-year section, more than
     /// 28 days before it): only the end is not used.
     EndOutsideSessionWindow,
+    /// The end lies less than four weeks after the first day the student gave.
+    EndsSoonAfterStart,
     StartsAfterEnd,
     ConflictsWithStrongerSource,
 }
@@ -159,6 +161,7 @@ impl RejectReason {
             RejectReason::StartsLongBeforeActivity => "starts_long_before_activity",
             RejectReason::StartsBeforeSessionWindow => "starts_before_session_window",
             RejectReason::EndOutsideSessionWindow => "end_outside_session_window",
+            RejectReason::EndsSoonAfterStart => "ends_soon_after_start",
             RejectReason::StartsAfterEnd => "starts_after_end",
             RejectReason::ConflictsWithStrongerSource => "conflicts_with_stronger_source",
         }
