@@ -1521,10 +1521,16 @@ fn is_done_alone(words: &[Word], text: &str) -> bool {
         ["your", "own", "work"] | ["write" | "draft", "your", "own"] => true,
         _ => false,
     });
-    // "… on your own (draft)", "… on your own – results and discussion": which part of it.
-    static WHICH_PART: LazyLock<Regex> =
-        LazyLock::new(|| graded::regex("\\bon your own *[(\\[–‐-]"));
-    let your_own = your_own || WHICH_PART.is_match(&text.nfkc().collect::<String>().to_lowercase());
+    // "… on your own (draft)", "… on your own – results and discussion": which part of it. Not
+    // "(answers: B, C, D)", "(answers B, C, D)"; "(answers to questions 1-3)" is a part.
+    static WHICH_PART: LazyLock<Regex> = LazyLock::new(|| {
+        graded::regex(
+            "\\bon your own *[(\\[–‐-]+ *((?:answers|solutions)(?: *:| +(?:[a-z]|[0-9]+)\\b))?",
+        )
+    });
+    let lower = text.nfkc().collect::<String>().to_lowercase();
+    let part = WHICH_PART.captures(&lower);
+    let your_own = your_own || part.is_some_and(|part| part.get(1).is_none());
     let is_yours = (texts.windows(2)).any(|two| matches!(two, ["is" | "are", "yours"]));
     let time_for_it = texts.starts_with(&["work", "on"]);
     yourself || your_own || is_yours || time_for_it || graded::is_done_alone_in_chinese(text)
@@ -1850,15 +1856,23 @@ fn title_tells_an_answer(title: &str, description: &str) -> bool {
         named: &[],
         only_ahead: false,
     };
-    // "The solution to the second question is B", "… to question two …".
+    // "The solution to the second question is B", "… to question two …", "… to the prelab …".
     static A_QUESTION: LazyLock<Regex> = LazyLock::new(|| {
         graded::regex(
             "\\b(?:first|second|third|fourth|fifth|last|final|bonus) (?:question|problem|exercise|part)\\b\
-             |\\b(?:question|problem|exercise|part) (?:one|two|three|four|five|six)\\b",
+             |\\b(?:question|problem|exercise|part) (?:one|two|three|four|five|six)\\b\
+             |\\bsolutions? (?:to|for) (?:the )?(?:pre-?lab\\b|worksheet\\b|take-?home\\b|#[0-9]|\\(?[a-z0-9]\\)\
+             |(?:question|problem|exercise|part) (?:seven|eight|nine|ten|eleven|twelve|[a-z]+teen|twenty)\\b\
+             |(?:[0-9]+(?:st|nd|rd|th)|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|[a-z]+teenth) \
+              (?:question|problem|exercise|part)\\b)",
         )
     });
+    // "For the take-home exam", "Hand it in at the start".
+    static HANDED_IN: LazyLock<Regex> =
+        LazyLock::new(|| graded::regex("\\btake-?home\\b|\\b(?:hand it in|submit it|enter it)\\b"));
     let a_fact = !(0..words.len()).any(|at| asked.names_a_question(at))
         && !A_QUESTION.is_match(&title.to_lowercase())
+        && !HANDED_IN.is_match(&description.to_lowercase())
         && names_only_what_is_ahead(description);
     let told = |at: usize| {
         let of_solutions = is(&words[at], &["solution", "solutions"]);
@@ -4813,6 +4827,10 @@ mod tests {
             "Remember that the general solution is y = Ce^(kt) || Section 2.1, before Friday's quiz.",
             "Remember that the general solution is y = Ce^(kt) || Before the MAT 101 term test.",
             "Verify that the solution of the initial value problem is y = e^x || Before Quiz 3.",
+            "Verify that the solution to the initial value problem is y = e^x || Before Quiz 3.",
+            "Verify that the solution to the initial value problem is y = e^x || Before Quiz 3, worth 10%",
+            "Show that the solution to a boundary value problem is unique || Before Quiz 3.",
+            "Make sure the pH of the solution is 7.4 || Prelab for Lab 3, due Monday.",
             "Rewrite these sentences: exercise 4 in the passive || Before the quiz.",
             "Review titration: the solution is 0.1 M NaOH || Lab 4 preparation.",
             // A text to study, with the words that others hand in.
@@ -4864,6 +4882,15 @@ mod tests {
             "正确答案是利率上升 || 期末论文。",
             "核对正确答案：B || 作业 2。",
             "看正确答案：利率上升 || 小测 1 讲评。",
+            "核对作业 2 的正确答案：1-5 题 BCADA || 交之前。",
+            "核对正确答案：1-3 题 B，4-5 题 C || 作业 2。",
+            "核对正确答案：1-5 题，选 B || 作业 2。",
+            "核对答案：1-5 题 BCADA || 作业 2。",
+            "核对答案：1-5 题：BCADA || 作业 2。",
+            "对照正确答案：订正为 B || 作业 2。",
+            "对照正确答案：订正为利率上升 || 作业 2。",
+            "对照正确答案：找出 B || 作业 2。",
+            "看正确答案：理解成利率上升 || 作业 2。",
             // What a course says of solutions, where the graded work is the work itself.
             "The general solution is y = Ce^(kt) || Assignment 2.",
             "The only solution is x = 0 || Assignment 2.",
@@ -4883,6 +4910,18 @@ mod tests {
             "The general solution is y = Ce^(kt) || Quiz 2, before the midterm.",
             "The solution to the second question is B || Before Quiz 3.",
             "The solution to question two is B || Before Quiz 3.",
+            // What is handed in, by the title or by the description.
+            "The solution to the prelab is 0.12 M || Before Lab 3.",
+            "The solution to the worksheet is 12 || Before Quiz 3.",
+            "The solution for the take-home is B || Before Quiz 3.",
+            "The solution to #7 is 12 || Before Quiz 3.",
+            "The solution to b) is 12 || Before Quiz 3.",
+            "The solution to question seven is B || Before Quiz 3.",
+            "The solution to the 3rd problem is 12 || Before Quiz 3.",
+            "The solution to the seventh problem is 12 || Before Quiz 3.",
+            "The solution is 42 || For the take-home midterm.",
+            "The solution is 0.12 M || Prelab for Lab 3, hand it in at the start.",
+            "The solution is y = 3x || Enter it before the quiz closes on Friday.",
             // Words to hand in.
             "Write this sentence: Chapter 3 shows that the dream has already failed || Essay 2.",
             "Write your conclusion with this sentence: Chapter 3, last line || Essay 2.",
@@ -5262,6 +5301,14 @@ mod tests {
             "Write Essay 2 on your own (outline and sources)",
             "Write the lab report on your own（draft 1）",
             "Write the lab report on your own – results and discussion",
+            "Write the lab report on your own (draft: introduction)",
+            "Write the lab report on your own (first half: introduction and methods)",
+            "Write the lab report on your own (results: tables and figures)",
+            "Write the lab report on your own – part 2: results and discussion",
+            "Solve Assignment 3 on your own (problems 1-3: integrals)",
+            "Solve Assignment 3 on your own (goal: finish problems 1-3)",
+            "Solve Assignment 3 on your own (answers to questions 1-3)",
+            "Solve Assignment 3 on your own (2/2)",
             "Prepare for the midterm || Choose the formula you forget most often and write that formula on a card.",
             "Midterm revision || Solve two tutorial problems for each week.",
             "Quiz 3 revision || Answer the questions at the end of Chapter 4.",
@@ -5333,6 +5380,10 @@ mod tests {
             assert!(!cut(stays), "{stays}");
         }
         for goes in [
+            "Solve Assignment 3 on your own (answers: B, C, D) || Due Friday.",
+            "Solve Assignment 3 on your own (answers B, C, D)",
+            "Solve Assignment 3 on your own [solutions: x = 4, y = 2]",
+            "Solve Assignment 3 on your own – answers: B, C, D",
             "Write A2's answers",
             "Solve HW3",
             "Write the full essay",
@@ -5866,6 +5917,39 @@ mod tests {
         let (days, output) = plan(clock(23, 50), 1, &[], &tasks);
         assert_eq!(days, [vec![], vec![]]);
         assert_eq!(output.plan.horizon_start, monday);
+    }
+
+    /// Where the days before a later task can't hold its readings whole, the first goes tonight: the
+    /// review and "Read week 4" are too long for one day, and so are the two readings.
+    #[test]
+    fn a_reading_goes_tonight_where_the_days_before_a_task_dont_hold_it_whole() {
+        let known = Known::new();
+        let thursday = [("c1".to_string(), day(8))];
+        let input = PlannerInput {
+            now: clock(23, 10),
+            tests: &thursday,
+            ..known.input(10, &[])
+        };
+        let plan = |first: u32| {
+            let reading = |title, material: &str, minutes| PlanTask {
+                material_ids: vec![material.into()],
+                ..task(title, minutes, Some(day(7)))
+            };
+            let tasks = [
+                reading("Read week 3", "m1", first),
+                reading("Read week 4", "m2", 60),
+                PlanTask {
+                    kind: TaskKind::Review,
+                    material_ids: vec!["m1".into(), "m2".into()],
+                    ..task("Last review", 45, Some(day(7)))
+                },
+            ];
+            let output = schedule(&tasks, &input);
+            tasks.map(|task| days_of(&output, &task.title))
+        };
+        // 85 minutes a day.
+        assert_eq!(plan(40), [[(day(5), 40)], [(day(6), 60)], [(day(7), 45)]]);
+        assert_eq!(plan(25), [[(day(6), 25)], [(day(6), 60)], [(day(7), 45)]]);
     }
 
     /// What can only be done tonight gets the time until midnight when that is shorter than its
@@ -6415,6 +6499,13 @@ mod tests {
             "Annotate this text: Federalist No. 10 || Reading for the essay.",
             "独立完成作业 2 || 核对答案：单位、有效数字。",
             "核对答案：1-5 题 || 作业 2。",
+            "核对作业 2 的正确答案：1-5 题各 2 分钟",
+            "核对作业 2 的正确答案：20 分钟，先看选择题",
+            "看作业 1 的正确答案：20 分钟内看完",
+            "对照作业 1 的正确答案：订正 3 道错题",
+            "对照作业 1 的正确答案：理解为何第 3 题错",
+            "对照作业 1 的正确答案：弄懂是哪一步错了",
+            "对照作业 1 的正确答案：理解成本曲线为何上移",
             "独立完成作业 2 || 检查第 2 题的答案是完整的。",
             "独立完成作业 2 || 完成第 2 题的答案：先列公式，再代入。",
             "独立完成作业 2 || 弄清第 2 题的答案是怎么来的。",

@@ -536,12 +536,22 @@ static ANSWER_GIVEN_ZH: LazyLock<Regex> = LazyLock::new(|| {
 static NUMBER_GIVEN_ZH: LazyLock<Regex> =
     LazyLock::new(|| regex("答案(?:分别|各|依次)?(是|为|:)([0-9a-z])"));
 /// After "写第 3 题的答案:", "核对答案:": how long it takes ("30 分钟"), or which ones ("1-5 题").
-static HOW_MANY_ZH: LazyLock<Regex> =
-    LazyLock::new(|| regex("^[0-9]+(?:[-–~、,到至和][0-9]+)*(?:分钟|个?小时|道|题)"));
+/// Not "1-5 题 BCADA", "1-5 题,选 B".
+static HOW_MANY_ZH: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        "^[0-9]+(?:[-–~、,到至和][0-9]+)*(?:分钟|个?小时|[道题](?:[:,选是为]|分别[是为])*\
+         (?:$|[^:,选是为分a-h]|分(?:[^别]|别[^是为])|[a-h]+[^a-h、,.。;:!?\n()]))",
+    )
+});
 /// "正确答案是利率上升", and what comes after "是".
 static CORRECT_ZH: LazyLock<Regex> = LazyLock::new(|| regex("正确答案(是|为|:)([^,。;:!?\n]+)"));
-/// After "核对正确答案:", "对照正确答案:": what the student does with it.
-static GOES_OVER_ZH: LazyLock<Regex> = LazyLock::new(|| regex("^(?:找出|订正|弄懂|理解)"));
+/// After "核对正确答案:", "对照正确答案:": what the student does with it. Not "订正为 B", "找出 B".
+static GOES_OVER_ZH: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        "^(?:找出|订正|弄懂|理解)(?:$|[^为是成a-h]|[为是][什何否怎哪谁如]|是不是\
+         |成[本语分绩果立长因就]|[a-h]+[^a-h、,.。;:!?\n()])",
+    )
+});
 /// A text to learn: "听写这段话:第 5 课课文", "默写这段文字:…", "抄写这段话:第 8 课第二段". Copied
 /// words can be for an essay, unless they are named by their place.
 static DICTATED_ZH: LazyLock<Regex> = LazyLock::new(|| {
