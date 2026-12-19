@@ -634,11 +634,12 @@ fn scan_text(parts: &[TextPart]) -> CalendarExtraction {
     scan(&HashMap::from([(String::new(), source)]))
 }
 
-/// Whether the scan finds one of the course's dates or a week's in a text ("Week 4: Rivers" has
-/// none).
+/// Whether the scan takes something from a text that a calendar can use: a date of the course or of
+/// one of its weeks, or a week off by its number ("Week 8: no class"). "Week 4: Rivers" is neither.
 pub(super) fn finds_dates(parts: &[TextPart]) -> bool {
     let found = scan_text(parts);
-    !found.claims.is_empty() || found.weeks.iter().any(|row| row.starts_on.is_some())
+    let says_when = |row: &ExtractedWeek| row.starts_on.is_some() || row.kind != WeekKind::Teaching;
+    !found.claims.is_empty() || found.weeks.iter().any(says_when)
 }
 
 /// How many weeks of a schedule with dates of their own a text has.
@@ -1381,10 +1382,15 @@ mod tests {
     }
 
     #[test]
-    fn a_weeks_number_without_a_day_is_no_date() {
+    fn a_weeks_number_says_something_with_a_day_or_without_a_class() {
         for (text, expected) in [
             ("The last class is on December 4.", true),
             ("Week 5 (October 5): Rivers of the north", true),
+            ("Week 8: no class", true),
+            ("Week 8: reading week", true),
+            // (The scan reads a week off by its number only in a row of its own.)
+            ("There is no class in Week 8.", false),
+            ("Week 4: Rivers of the north", false),
             (
                 "Week 4: Rivers of the north\nMy office hours move to September 30.",
                 false,

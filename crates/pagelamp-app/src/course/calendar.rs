@@ -2152,11 +2152,11 @@ mod tests {
         assert!(after_a_sync(&store, &course).is_empty());
     }
 
-    /// Four outlines are read without announcements. One that comes takes the place of the last,
-    /// but no outline that was read changed, and neither did a date.
+    /// Four materials are read. A file that comes takes the place of the last, but none that was
+    /// read changed, and neither did a date.
     #[test]
-    fn an_announcement_that_takes_the_place_of_a_page_is_no_news() {
-        for announced_before in [false, true] {
+    fn a_file_that_takes_the_place_of_a_page_is_no_news() {
+        for posted_before in [false, true] {
             let (store, course) = demo();
             let module = Module {
                 id: material("module/1"),
@@ -2179,23 +2179,34 @@ mod tests {
             for name in ["a", "b", "c"] {
                 page(name, &format!("How to find room {name}."));
             }
-            if announced_before {
-                announce(&store, "1", "Welcome to the course.", "2026-09-04");
+            let file = |name: &str, title: &str| {
+                let (id, day) = (format!("file/{name}"), "2026-09-05");
+                put(
+                    &store,
+                    &id,
+                    MaterialKind::File,
+                    title,
+                    "Bring your books.",
+                    day,
+                );
+            };
+            if posted_before {
+                file("1", "Course information.pdf");
             }
             let row = after_a_sync(&store, &course).remove(0);
             let read: Vec<&str> = row.manifest.iter().map(|e| &*e.material_id).collect();
             let last_page = material("page/c");
             assert_eq!(read.len(), 4, "{read:?}");
-            assert_eq!(read.contains(&last_page.as_str()), !announced_before);
+            assert_eq!(read.contains(&last_page.as_str()), !posted_before);
             store.dismiss_calendar_proposal(row.id, later()).unwrap();
-            announce(&store, "2", "The room has changed.", "2026-09-05");
+            file("2", "Course overview.pdf");
             assert!(after_a_sync(&store, &course).is_empty());
             // The page that wasn't read has other words, and then comes back without a date.
-            if announced_before {
+            if posted_before {
                 page("c", "How to find the new room.");
                 assert!(after_a_sync(&store, &course).is_empty());
-                remove(&store, "announcement/1");
-                remove(&store, "announcement/2");
+                remove(&store, "file/1");
+                remove(&store, "file/2");
                 assert!(after_a_sync(&store, &course).is_empty());
                 assert_eq!(own_scan(&store, &course), None);
             }
@@ -2203,7 +2214,7 @@ mod tests {
             page("c", "Reading week: October 26-30, 2026 (no classes).");
             store
                 .conn()
-                .execute("DELETE FROM materials WHERE kind = 'announcement'", [])
+                .execute("DELETE FROM materials WHERE id LIKE '%/file/_'", [])
                 .unwrap();
             let news = after_a_sync(&store, &course).remove(0);
             assert_eq!(news.calendar.breaks.len(), 1);
@@ -5740,6 +5751,65 @@ mod tests {
         ids
     }
 
+    /// However many documents a course has, its newest announcement is read, and a card doesn't
+    /// change until something is new.
+    #[test]
+    fn a_card_stays_the_same_until_something_is_new() {
+        let posts = [
+            (
+                "1",
+                "Classes begin Thursday, September 10, 2026.",
+                "2026-09-02",
+            ),
+            (
+                "2",
+                "The last day of classes is now Friday, December 4, 2026.",
+                "2026-09-04",
+            ),
+            (
+                "3",
+                "Reading week: October 26-30, 2026 (no classes).",
+                "2026-09-17",
+            ),
+        ];
+        let titles = [
+            "Course schedule.pdf",
+            "Course information.pdf",
+            "Module guide.pdf",
+        ];
+        // (The outline is one more.)
+        for further in 0..=titles.len() {
+            let (store, course) = demo();
+            for title in &titles[..further] {
+                let id = format!("file/{title}");
+                put(
+                    &store,
+                    &id,
+                    MaterialKind::File,
+                    title,
+                    "Bring your books.",
+                    "2026-09-01",
+                );
+            }
+            for (id, text, day) in posts {
+                announce(&store, id, text, day);
+            }
+            let first = after_a_sync(&store, &course).remove(0);
+            let days = ["2026-09-10", "2026-12-04", "2026-10-26"].map(date);
+            assert!(
+                days.iter()
+                    .all(|day| first.dates.iter().any(|d| d.date == *day))
+            );
+            for _ in 0..3 {
+                let again = after_a_sync(&store, &course);
+                assert_eq!(again, std::slice::from_ref(&first), "{further}");
+            }
+            accept(&store, first.id);
+            assert!(after_a_sync(&store, &course).is_empty(), "{further}");
+            assert_eq!(announcements_read(&store, &course).len(), posts.len());
+        }
+    }
+
     /// The newest place is for a date of the course. A note without one that the scan finds gets it
     /// only if there is no other.
     #[test]
@@ -5755,6 +5825,8 @@ mod tests {
             ),
             // No calendar word.
             ("5", "The library closes early on October 9.", "2026-09-29"),
+            // An AI may read when that is; the scan doesn't.
+            ("6", "There is no class in Week 8.", "2026-09-30"),
         ];
         for (id, text, day) in posts {
             announce(&store, id, text, day);
@@ -5768,6 +5840,8 @@ mod tests {
                 expected.collect::<Vec<_>>()
             );
         };
+        read(&["1", "2", "6"]);
+        remove(&store, "announcement/6");
         read(&["1", "2", "4"]);
         announce(
             &store,
@@ -5783,6 +5857,61 @@ mod tests {
         let waits = after_a_sync(&store, &course);
         assert_eq!(waits.len(), 1);
         assert_eq!((waits[0].id, &waits[0].dates), (row.id, &row.dates));
+    }
+
+    /// Four documents and four announcements: the list on the screen, the scan and an AI reading
+    /// have the same eight. (An estimate counts the tokens of the same context.)
+    #[test]
+    fn four_documents_and_four_announcements_are_read() {
+        let (store, course) = demo();
+        for title in [
+            "Course schedule.pdf",
+            "Course information.pdf",
+            "Module guide.pdf",
+        ] {
+            let id = format!("file/{title}");
+            let text = "Bring your books.";
+            put(&store, &id, MaterialKind::File, title, text, "2026-09-01");
+        }
+        // The last class, said in the second week.
+        announce(
+            &store,
+            "1",
+            "The last class is on December 4.",
+            "2026-09-14",
+        );
+        let row = after_a_sync(&store, &course).remove(0);
+        assert!(row.dates.iter().any(|d| d.date == date("2026-12-04")));
+        let more = [
+            ("2", "Reading week: October 26-30, 2026 (no classes)."),
+            ("3", "Fall break: November 9-13, 2026 (no classes)."),
+        ];
+        for (n, (id, text)) in more.into_iter().enumerate() {
+            announce(&store, id, text, &format!("2026-09-1{}", 6 + n));
+            accept(&store, after_a_sync(&store, &course).remove(0).id);
+        }
+        announce(&store, "4", "Final exam: December 14, 2026.", "2026-09-19");
+        let quoted = store.accepted_calendar(COURSE).unwrap().unwrap();
+        let quoted = quoted_materials(&quoted.dates, &quoted.checks.conflicts);
+        for id in ["1", "2", "3"] {
+            assert!(quoted.contains(material(&format!("announcement/{id}")).as_str()));
+        }
+        let signals = store.calendar_signals(COURSE).unwrap();
+        let listed = sources_of(&store, &course, at()).unwrap();
+        let listed = listed.iter().filter(|entry| entry.candidate.included);
+        let listed: BTreeSet<String> = listed.map(|e| e.candidate.material_id.clone()).collect();
+        let inputs = reading_inputs(&store, &course, at(), &signals).unwrap();
+        let scanned: BTreeSet<String> = inputs.sources.keys().cloned().collect();
+        let (place, budget) = (
+            Destination::OnDevice,
+            calendar_budget(Destination::OnDevice),
+        );
+        let context = calendar_context(&store, COURSE, at(), place, budget, &signals);
+        let sent = inputs.sources_by_handle(&store, &context.unwrap()).unwrap();
+        let sent: BTreeSet<String> = sent.values().map(|s| s.material_id.clone()).collect();
+        assert_eq!(sent, listed);
+        assert_eq!(scanned, listed);
+        assert_eq!(listed.len(), 8, "{listed:?}");
     }
 
     /// The list on the screen, the scan and an AI reading have the same announcements, also one

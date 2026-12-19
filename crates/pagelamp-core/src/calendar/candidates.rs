@@ -17,7 +17,8 @@
 //! - External links and assessment-looking titles (D34, `ai_gate`'s title rule; announcements
 //!   too: one titled "Midterm" takes no place) are never candidates, unless the title names the
 //!   calendar itself ("Exam schedule") or the student adds them.
-//! - At most 4 candidates with text are read: the student's own adds first, then by score.
+//! - At most 4 candidates with text are read, and the announcements beside them: the student's own
+//!   adds first, then by score.
 //!   Further ones are listed as `over_budget`. A scanned file (read, no text in it) and a file
 //!   without text are listed with that reason and take no place; a file not downloaded yet is
 //!   `downloadable` (D46), except in a hidden course or one that is over or inactive
@@ -26,7 +27,8 @@
 //!   before it and names a reading week, midterm, exam, schedule or week number, or from the 120
 //!   days after it and gives a date (`gives_date`). Read are the 2 closest to the start, the
 //!   newest one, and those that the calendar in force or a waiting proposal quotes for a date
-//!   (`announcement_ids`). The quoted ones take no place of the 4.
+//!   (`announcement_ids`). They take none of the 4 places of the others: the newest one is read in
+//!   every course, and which ones a calendar quotes doesn't change what else is read.
 //! - At equal scores, a material whose title names an earlier year than the course's comes last
 //!   ("Syllabus Fall 2025"), the latest year first. Only 2 of them are read by their score, and
 //!   further ones after everything else.
@@ -67,14 +69,15 @@ use crate::store::{CalendarRow, Store};
 use crate::term::ResolvedTerm;
 use crate::views::{AsOf, CourseData};
 
-/// Candidates with text that a reading uses (the student's adds may go past it).
+/// Candidates with text that a reading uses beside the announcements (the student's adds may go
+/// past it).
 pub const MAX_CANDIDATES_WITH_TEXT: usize = 4;
 /// Announcements that can be candidates, the quoted ones included.
 pub const MAX_ANNOUNCEMENTS: usize = 4;
 /// Of those, the ones closest to the start of teaching.
 const CLOSEST_ANNOUNCEMENTS: usize = 2;
-/// Materials whose titles name a year before the course's that are read by their score: further
-/// ones come after everything else.
+/// Materials whose titles name a year before the course's that are read by their score, the latest
+/// years': further ones come after everything else.
 const MAX_EARLIER_YEARS: usize = 2;
 /// Chunks of materials that are no candidates that an AI reading gets (`dated_parts`).
 pub const MAX_EXTRA_CHUNKS: usize = 8;
@@ -234,10 +237,11 @@ pub struct CandidateMaterial<'a> {
     pub text_chars: usize,
     /// The text names a calendar word (only needed for announcements).
     pub names_calendar: bool,
-    /// The text has a date and a calendar word, or `scanned_date` (only needed for
+    /// The text gives one of the course's dates, or may (`gives_date`; only needed for
     /// announcements).
     pub gives_date: bool,
-    /// The scan finds one of the course's dates or a week's in it (only needed for announcements).
+    /// The scan finds one of the course's dates, a week's or a week off in it (only needed for
+    /// announcements).
     pub scanned_date: bool,
     /// The calendar in force or a waiting proposal quotes it for a date.
     pub quoted: bool,
@@ -1205,7 +1209,7 @@ pub fn score_candidates(
         scored.push((place, entry, ScoredCandidate { candidate, score }));
     }
     // The student's adds first, then by score; the first 4 readable ones are read, and the
-    // announcements that a calendar quotes.
+    // announcements beside them.
     scored.sort_by(|(place_a, _, a), (place_b, _, b)| {
         let added = |c: &ScoredCandidate| c.candidate.student_choice == Some(true);
         added(b)
@@ -1215,25 +1219,26 @@ pub fn score_candidates(
             .then_with(|| a.candidate.title.cmp(&b.candidate.title))
             .then_with(|| a.candidate.material_id.cmp(&b.candidate.material_id))
     });
-    let mut earlier = 0usize;
-    let (mut scored, last): (Vec<_>, Vec<_>) = scored.into_iter().partition(|(_, entry, found)| {
+    // Of earlier years' the latest two stay where they are; at equal years the score decides.
+    let is_earlier = |(_, entry, found): &(usize, &CandidateMaterial<'_>, ScoredCandidate)| {
         let candidate = &found.candidate;
-        let is_earlier = entry.years_before > 0
+        entry.years_before > 0
             && candidate.left_out.is_none()
-            && candidate.student_choice != Some(true);
-        earlier += usize::from(is_earlier);
-        !is_earlier || earlier <= MAX_EARLIER_YEARS
-    });
-    scored.extend(last);
+            && candidate.student_choice != Some(true)
+    };
+    let mut earlier: Vec<_> = scored.iter().filter(|entry| is_earlier(entry)).collect();
+    earlier.sort_by_key(|(_, entry, _)| entry.years_before);
+    let further = earlier.iter().skip(MAX_EARLIER_YEARS);
+    let further: BTreeSet<String> = further.map(|found| found.1.material.id.clone()).collect();
+    scored.sort_by_key(|found| further.contains(&found.1.material.id));
     let mut places = 0usize;
-    for (_, entry, found) in &mut scored {
+    for (_, _, found) in &mut scored {
         let candidate = &mut found.candidate;
         if candidate.left_out.is_some() {
             continue;
         }
         let is_added = candidate.student_choice == Some(true);
-        let is_quoted = entry.quoted && candidate.reason == CandidateReason::Announcement;
-        if is_quoted && !is_added {
+        if candidate.reason == CandidateReason::Announcement {
             candidate.included = true;
         } else if is_added || places < MAX_CANDIDATES_WITH_TEXT {
             candidate.included = true;
@@ -1328,19 +1333,24 @@ pub fn course_may_download(store: &Store, course: &Course, at: AsOf) -> crate::R
     Ok(may_download(course, &lifecycle))
 }
 
-/// Whether an announcement gives a date of the course, and whether the scan finds it: a date in a
-/// text with a calendar word may be one that only an AI reads.
+/// Whether an announcement gives a date of the course, and whether the scan finds it. One that only
+/// an AI reads may be any date in a text with a calendar word, or a week off by its number ("There
+/// is no class in Week 8").
 fn gives_date(chunks: &[Chunk]) -> (bool, bool) {
+    if scan::finds_dates(&rebuild_parts(chunks)) {
+        return (true, true);
+    }
     let has_date = |chunk: &Chunk| {
         let order = numeric_order(&chunk.text);
         !find_dates(&chunk.text, order).is_empty()
     };
-    if !chunks.iter().any(has_date) {
-        return (false, false);
-    }
-    let is_scanned = scan::finds_dates(&rebuild_parts(chunks));
     let has_word = |chunk: &Chunk| calendar_words(&chunk.text) > 0;
-    (is_scanned || chunks.iter().any(has_word), is_scanned)
+    let has_week_off = |chunk: &Chunk| {
+        PART_NUMBER.is_match(&chunk.text) && scan::break_phrase(&chunk.text).is_some()
+    };
+    let gives = chunks.iter().any(has_word) && chunks.iter().any(has_date)
+        || chunks.iter().any(has_week_off);
+    (gives, false)
 }
 
 /// `course_candidates` over rows already loaded.
@@ -3150,7 +3160,7 @@ mod tests {
     /// The newest announcement isn't left out for older ones that a calendar quotes, even if it is
     /// one of the closest to the start; nor do these take a document's place.
     #[test]
-    fn quoted_announcements_take_no_place() {
+    fn announcements_take_no_place() {
         let mut materials: Vec<Material> = ["1", "2", "3", "4", "5"]
             .map(|id| material(id, MaterialKind::File, "Syllabus.pdf"))
             .into();
@@ -3166,12 +3176,17 @@ mod tests {
         let mut new = material("new", MaterialKind::Announcement, "Update");
         new.published_at = Some(at("2026-09-07"));
         materials.push(new);
-        let read = |files: usize, signals: &CandidateSignals| -> Vec<String> {
+        let mut start = material("start", MaterialKind::Page, "How this course works");
+        start.module_id = Some("m".into());
+        materials.insert(0, start);
+        let read = |files: usize, quoted: &[&str], signals: &CandidateSignals| -> Vec<String> {
             let entries = materials
                 .iter()
-                .skip(5 - files)
-                .map(|material| CandidateMaterial {
-                    quoted: ["a", "b", "c"].contains(&material.id.as_str()),
+                .enumerate()
+                .filter(|(n, _)| *n == 0 || *n > 5 - files)
+                .map(|(n, material)| CandidateMaterial {
+                    quoted: quoted.contains(&material.id.as_str()),
+                    module_name: (n == 0).then_some("Start here"),
                     ..entry(material)
                 });
             let scored = score(&entries.collect::<Vec<_>>(), signals);
@@ -3180,15 +3195,34 @@ mod tests {
             ids
         };
         let none = CandidateSignals::default();
-        assert_eq!(read(1, &none), ["5", "a", "b", "c", "new"]);
-        assert_eq!(read(3, &none), ["3", "4", "5", "a", "b", "c", "new"]);
-        assert_eq!(read(5, &none), ["1", "2", "3", "4", "a", "b", "c"]);
-        // One that the student removed isn't read, whatever quotes it.
-        let signals = CandidateSignals {
-            choices: [("b".to_string(), false)].into(),
-            ..none
+        let all = ["a", "b", "c"];
+        assert_eq!(read(1, &all, &none), ["5", "a", "b", "c", "new", "start"]);
+        assert_eq!(
+            read(3, &all, &none),
+            ["3", "4", "5", "a", "b", "c", "new", "start"]
+        );
+        assert_eq!(
+            read(5, &all, &none),
+            ["1", "2", "3", "4", "a", "b", "c", "new"]
+        );
+        // What a calendar quotes changes nothing about the others.
+        for quoted in [&[][..], &["new"], &["new", "c"], &["c", "b"]] {
+            let mut others = read(3, quoted, &none);
+            others.retain(|id| !["a", "b", "c", "new"].contains(&id.as_str()));
+            assert_eq!(others, ["3", "4", "5", "start"], "{quoted:?}");
+        }
+        // (A document that one quotes takes a place like any other.)
+        assert_eq!(read(5, &["4", "5"], &none).len(), 7);
+        // One that the student removed isn't read, whatever quotes it; taken back it's as before.
+        let choice = |add: bool| CandidateSignals {
+            choices: [("b".to_string(), add)].into(),
+            ..CandidateSignals::default()
         };
-        assert_eq!(read(1, &signals), ["5", "a", "c", "new"]);
+        assert_eq!(
+            read(1, &all, &choice(false)),
+            ["5", "a", "c", "new", "start"]
+        );
+        assert_eq!(read(5, &all, &choice(true)), read(5, &all, &none));
     }
 
     /// Last years' outlines are still in the course, and this year's has another name.
@@ -3228,8 +3262,44 @@ mod tests {
                 ["Syllabus 2025", "Syllabus 2024", title, "Syllabus 2023"]
             );
         }
+        // The latest two, whatever they score.
+        let mixed = [
+            "Syllabus 2022",
+            "Syllabus 2023",
+            "Course schedule 2025",
+            "Course guide",
+            "Course information",
+        ];
+        assert_eq!(
+            read(&mixed, &none),
+            [
+                "Syllabus 2023",
+                "Course guide",
+                "Course schedule 2025",
+                "Course information"
+            ]
+        );
+        // At equal years the score decides.
+        let same = [
+            "Course schedule 2025",
+            "Course outline 2025",
+            "Syllabus 2025",
+            "Course information",
+            "Course schedule",
+            "Course guide",
+        ];
+        assert_eq!(
+            read(&same, &none),
+            [
+                "Course outline 2025",
+                "Syllabus 2025",
+                "Course guide",
+                "Course schedule"
+            ]
+        );
         // They are read if nothing else takes the places, and one that the student adds is.
         assert_eq!(read(&old, &none).len(), 4);
+        assert_eq!(read(&["Syllabus Fall 2025"], &none), ["Syllabus Fall 2025"]);
         // One that can't be read doesn't count.
         let mut files = [&old[..], &["Course guide", "Course schedule"]]
             .concat()
@@ -3262,6 +3332,40 @@ mod tests {
             "Course guide",
         ];
         assert_eq!(read(&all, &signals), expected);
+    }
+
+    /// Four old outlines take no place of this year's, if it is known when the course is.
+    #[test]
+    fn this_years_outline_is_read_beside_four_old_ones() {
+        let (store, _) = store_of_course("Intro to Demo Studies");
+        let titles = [
+            "Syllabus Fall 2022.pdf",
+            "Syllabus Fall 2023.pdf",
+            "Syllabus Fall 2024.pdf",
+            "Syllabus Fall 2025.pdf",
+            "Course guide.pdf",
+            "Course schedule.pdf",
+        ];
+        for title in titles {
+            add_text(&store, title, title, "Bring your books.");
+        }
+        let read = || {
+            let course = store.get_course("c").unwrap().unwrap();
+            let at = AsOf {
+                now: at("2026-09-08"),
+                today: date("2026-09-08"),
+                tz: None,
+            };
+            let found = course_candidates(&store, &course, at, &CandidateSignals::default());
+            let found = found.unwrap().into_iter().map(|found| found.candidate);
+            let read = found.filter(|candidate| candidate.included);
+            read.map(|candidate| candidate.title).collect::<Vec<_>>()
+        };
+        // Without a known term nothing says which year is the course's.
+        assert_eq!(read(), titles[..4]);
+        let sql = "UPDATE courses SET term_start = '2026-09-07', term_end = '2026-12-18'";
+        store.conn().execute(sql, []).unwrap();
+        assert_eq!(read(), [titles[3], titles[2], titles[4], titles[5]]);
     }
 
     #[test]
@@ -3318,6 +3422,9 @@ mod tests {
         assert!(!earlier("Outline 2025-26.pdf", "2026-05-04"));
         assert!(!earlier("Outline 2025-26.pdf", "2026-07-06"));
         assert!(earlier("Outline 2024-25.pdf", "2026-01-12"));
+        for title in ["Syllabus Fall 2026 - Winter 2027", "Syllabus 2026/27"] {
+            assert!(!earlier(title, "2027-01-11"), "{title}");
+        }
         assert!(earlier("Outline Fall 2025.pdf", "2026-01-12"));
         // The day a file was saved.
         for title in [
