@@ -1848,16 +1848,13 @@ fn a_plan_item_s_course_is_the_one_it_names_best() {
         "DEMO100",
         // Only like a removed course's name: perhaps another course.
         "Statistics",
+        // A removed course's code, but a visible one's as well.
+        "DEMO108H1 F: Intro",
+        "Calculus",
     ] {
         assert_eq!(given(&store, reference), (false, true), "{reference}");
     }
-    for reference in [
-        // Though a visible course's name and code begin with them.
-        "Calculus",
-        "DEMO108H1 F: Intro",
-    ] {
-        assert_eq!(given(&store, reference), (false, false), "{reference}");
-    }
+    assert_eq!(given(&store, &course_id("203")), (false, false));
 }
 
 /// Codes and names as schools' Canvas sites and course folders have them.
@@ -1866,7 +1863,7 @@ fn a_hidden_course_is_known_by_the_code_inside_its_own() {
     type Courses<'a> = &'a [(Is, Option<&'a str>, &'a str)];
     let long = "DEMO135H1 F LEC0101 20269";
     let long_name = "DEMO135H1 F LEC0101 20269:Chemistry: Physical Principles";
-    let cases: [(Courses, &[&str], &[&str]); 9] = [
+    let cases: [(Courses, &[&str], &[&str]); 12] = [
         (
             &[(Is::Hidden, Some(long), long_name)],
             &["DEMO136 lab", "DEMO1355", "Problem set 3"],
@@ -2016,6 +2013,119 @@ fn a_hidden_course_is_known_by_the_code_inside_its_own() {
                 "Sociology 106 homework",
             ],
         ),
+        // Codes that Canvas makes of a name: its first word and the first with a digit.
+        (
+            &[
+                (
+                    Is::Hidden,
+                    Some("Fall 2026"),
+                    "Fall 2026 New Student Orientation",
+                ),
+                (Is::Hidden, Some("2026"), "2026 Winter Town Hall"),
+                (Is::Removed, Some("FALL2026"), "Fall 2026"),
+                (Is::Hidden, Some("Grade 12"), "Grade 12 Student Council"),
+                (Is::Visible, Some("DEMO131H1 F LEC0101 20269"), "Demo Waves"),
+                (Is::Visible, Some("DEMO 102"), "Physics"),
+                (Is::Visible, Some("DEMO-112"), "Grade 12 Biology"),
+                (Is::Hidden, Some("Spanish 2"), "Spanish 2 Placement Test"),
+                (Is::Visible, Some("DEMO-103-003"), "Elementary Spanish 2"),
+                (Is::Hidden, Some("Algebra 2"), "Algebra 2"),
+                (Is::Visible, Some("DEMO-104-001"), "Honors Algebra 2"),
+            ],
+            &[
+                "DEMO131 (Fall 2026)",
+                "DEMO 102 (Fall 2026)",
+                "Physics (Fall 2026)",
+                "Grade 12 Biology homework",
+                "Elementary Spanish 2 homework",
+                "Honors Algebra 2 homework",
+            ],
+            &[
+                "Fall 2026 New Student Orientation",
+                "2026 Winter Town Hall",
+                "Grade 12 Student Council",
+                "Spanish 2",
+                "Spanish 2 Placement Test",
+                "Spanish 2 homework",
+                "Algebra 2",
+                "Algebra 2 homework",
+            ],
+        ),
+        // Years and grades in a folder's name.
+        (
+            &[
+                (Is::Hidden, None, "American History since 1865"),
+                (
+                    Is::Visible,
+                    Some("DEMO 2132"),
+                    "American Literature since 1865",
+                ),
+                (Is::Hidden, None, "French 11"),
+                (Is::Visible, Some("DEMO-111"), "Core French 11"),
+                (Is::Removed, None, "Chimie (Hiver 2027)"),
+                (Is::Visible, Some("DEMO1002"), "Physique"),
+                (Is::Hidden, Some("DEMO1001 Automne 2026"), "Histoire"),
+            ],
+            &[
+                "American Literature since 1865 essay",
+                "Core French 11 homework",
+                "DEMO1002 (Hiver 2027)",
+                "DEMO1002 (Automne 2026)",
+            ],
+            &[
+                "American History since 1865 essay",
+                "French 11 homework",
+                "DEMO1001 (Automne 2026)",
+            ],
+        ),
+        // Long subjects with one digit, and codes that only the name has.
+        (
+            &[
+                (Is::Hidden, Some("DEMOLOGY 7A-LEC-001"), "Waves"),
+                (Is::Hidden, Some("DEMOLOGY 1D03 C01"), "Optics"),
+                (Is::Hidden, Some("DEMO 2-LEC-001"), "Heat"),
+                (Is::Hidden, None, "Demography 1001A - Fall 2026"),
+                (Is::Hidden, None, "Demography 1000 notes"),
+                (Is::Hidden, None, "DEMOSCI 61A Fall 2026"),
+                (Is::Hidden, None, "2026 S2 DEMO10001"),
+                (Is::Hidden, None, "DEMA08 Programming"),
+                (Is::Hidden, None, "DEMO 51 Algebra"),
+                (Is::Hidden, None, "DEMO 1B03 notes"),
+                (Is::Hidden, Some("FA 101"), "Introduction to Visual Arts"),
+                (Is::Hidden, Some("SP 102-002"), "Beginners"),
+                (Is::Hidden, Some("FA26-SS-201-001"), "Cities"),
+                (Is::Hidden, Some("Intro 101"), "Intro to Optics - DEMB 101"),
+                (Is::Hidden, None, "Cell Studies (Fall 2026)"),
+            ],
+            &[
+                "DEMOLOGY 7B homework",
+                "DEMO 3 homework",
+                "Demography 1002 homework",
+                "DEMOSCI 61B lab",
+                "DEMO10002 quiz",
+                "DEMA09 homework",
+                "DEMO 1B04 homework",
+                "FA 102 homework",
+            ],
+            &[
+                "DEMOLOGY 7A homework",
+                "Demology 7A (Fall 2026)",
+                "DEMOLOGY 1D03 lab",
+                "DEMO 2 homework",
+                "Demography 1001A homework",
+                "Demography 1000 homework",
+                "DEMOSCI 61A lab",
+                "DEMO10001 quiz",
+                "DEMA08: Problem set 3",
+                "DEMO 51 homework",
+                "DEMO 1B03 homework",
+                "FA 101 homework",
+                "SP 102 (Fall 2026)",
+                "SS 201 homework",
+                "DEMB 101 homework",
+                "Cell Studies homework",
+            ],
+        ),
         // One course twice, and the folder's copy is hidden.
         (
             &[
@@ -2071,6 +2181,91 @@ fn a_hidden_course_is_known_by_the_code_inside_its_own() {
         for reference in withheld {
             assert_eq!(given(&store, reference), (false, true), "{reference}");
         }
+    }
+}
+
+/// However alike the codes and names are: a removed course never takes a visible one's tasks from
+/// the student, also not when both go with their source. And each of them, hidden, is known by its
+/// code and name, also beside other words.
+#[test]
+fn a_visible_course_loses_no_tasks_to_a_removed_one() {
+    // Code, name, and a short way to write it.
+    #[rustfmt::skip]
+    let courses = [
+        (Some("DEMO131H1 F LEC0101 20269"), "DEMO131H1 F LEC0101 20269:Waves", "DEMO131"),
+        (None, "DEMO131 Fall 2026", "DEMO131"),
+        (Some("DEMO-131-003"), "Waves (Fall 2026)", "Waves"),
+        (Some("DEMA08H3 F LEC01 20269"), "Intro to Demos", "DEMA08"),
+        (None, "DEMA08 Intro to Demos", "Intro to Demos"),
+        (Some("DEMO 1A03 C02"), "Heat", "DEMO 1A03"),
+        (None, "DEMO 1A03 Heat", "DEMO 1A03"),
+        (None, "DEMO 51 Linear Algebra", "DEMO 51"),
+        (Some("FA 101"), "Visual Arts", "FA 101"),
+        (Some("Fall 2026 FA 101"), "Painting", "FA 101"),
+        (Some("DEMO-103-003"), "Elementary Spanish 2", "DEMO 103"),
+        (Some("Spanish 2"), "Spanish 2 Placement Test", "Spanish 2"),
+        (Some("DEMO-11-02"), "Core French 11", "DEMO 11"),
+        (Some("French 11"), "French 11", "French 11"),
+        (Some("DEMO 2132"), "American Literature since 1865", "DEMO 2132"),
+        (Some("American 1865"), "American History since 1865", "American 1865"),
+        (Some("DEMO 102"), "Physics", "Physics"),
+        (None, "Physics 1", "Physics 1"),
+        (None, "高等数学 (Fall 2026)", "高等数学"),
+        (Some("DEMO1002"), "高等数学", "DEMO 1002"),
+        (Some("DEMO-202-001"), "Fall 2026 - DEMO-202-001 - Foundations of Demos", "DEMO 202"),
+        (None, "Foundations of Demos (Fall 2025)", "Foundations of Demos"),
+        (Some("Intro 101"), "Intro to Demo Science - DEMS 101", "DEMS 101"),
+        (Some("DEMS 101-001"), "Demo Science", "DEMS 101"),
+        (None, "DEMS 101", "DEMS 101"),
+        (Some("Fall 2026"), "Fall 2026 New Student Orientation", "Fall 2026 New Student Orientation"),
+        (Some("May 2027"), "May 2027 Town Hall", "May 2027 Town Hall"),
+    ];
+    type Names<'a> = (Option<&'a str>, &'a str, &'a str);
+    let written = |(code, name, short): Names| {
+        let code = code.filter(|code| !["Fall 2026", "May 2027"].contains(code));
+        let mut plain = vec![name.to_string(), short.to_string()];
+        plain.extend(code.map(str::to_string));
+        let mut all = plain.clone();
+        for more in ["homework", "(Fall 2026)", "(May 2027)", "- Problem set 3"] {
+            all.extend(plain.iter().map(|text| format!("{text} {more}")));
+        }
+        all.extend(code.map(|code| format!("{code}: {name}")));
+        all.extend(code.map(|code| format!("{name} ({code})")));
+        // The title alone, when there is more before it.
+        all.extend(name.rsplit_once(" - ").map(|(_, title)| title.to_string()));
+        all
+    };
+    let items = |references: &[String]| -> Vec<StudyPlanItem> {
+        let item = |reference: &String| StudyPlanItem {
+            course_id: Some(reference.clone()),
+            ..plan_item(reference)
+        };
+        references.iter().map(item).collect()
+    };
+    let titles = |plan: Option<StoredStudyPlan>| -> Vec<String> {
+        let items = plan.unwrap().plan.items;
+        items.into_iter().map(|item| item.title).collect()
+    };
+    for visible in courses {
+        let references = written(visible);
+        for removed in courses.into_iter().filter(|other| *other != visible) {
+            let what = format!("{visible:?} beside {removed:?}");
+            let store = store_with(&[
+                (Is::Visible, visible.0, visible.1),
+                (Is::Removed, removed.0, removed.1),
+            ]);
+            store.save_study_plan(&plan(items(&references))).unwrap();
+            let shown = || titles(store.latest_study_plan().unwrap());
+            assert_eq!(shown(), references, "{what}");
+            store.remove_source(SOURCE).unwrap();
+            assert_eq!(shown(), references, "{what}, both gone");
+        }
+        let store = store_with(&[(Is::Hidden, visible.0, visible.1)]);
+        store
+            .save_study_plan(&plan(items(&written(visible))))
+            .unwrap();
+        let given = titles(store.latest_visible_study_plan().unwrap());
+        assert!(given.is_empty(), "{visible:?}: {given:?}");
     }
 }
 

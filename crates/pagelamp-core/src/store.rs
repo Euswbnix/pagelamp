@@ -31,6 +31,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -2531,7 +2532,8 @@ enum ItemCourse {
     Visible,
     Hidden,
     Removed,
-    /// Perhaps a hidden or removed one: the reference is only like a part of its name or code.
+    /// Perhaps a hidden or removed one: the reference is only like a part of its name or code, or
+    /// it names a visible one as well.
     Unsure,
 }
 
@@ -2563,9 +2565,10 @@ impl NamedCourse {
 /// digits are the course's: "DEMO101 Lab: week 3" names "DEMO101 Lab" better than "DEMO101".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum CourseMatch {
-    /// It is a part of the course's name or code, or has its name among other words.
+    /// It is a part of the course's name or code, or has its name among other words, or a code
+    /// that is only in its name.
     Part(usize),
-    /// It has the course's code or is its name.
+    /// It has the course's code, or its name with a code in it, or is its name.
     Named(usize),
     Id,
 }
@@ -2578,9 +2581,12 @@ struct CourseKey<'a> {
     /// Its codes, each as one word. Without the term or section they have around them, DEMO101H1
     /// in "DEMO101H1 F LEC0101"; from the name if the code has none.
     codes: Vec<String>,
-    /// Its name, also without the code it begins with, and a code that is only words. Each as one
-    /// word.
-    names: Vec<String>,
+    /// Those of its name if the code has its own. They can be another course's ("after DEMO100"),
+    /// or the real one: Canvas makes the code "Intro 101" of "Intro to Demos - DEMO 101".
+    other_codes: Vec<String>,
+    /// Its name, also without the code it begins with or the term at its end, and a code that is
+    /// like a title. Each as one word, and whether it has a code in it: "Core French 11".
+    names: Vec<(String, bool)>,
     /// The words of its code and name.
     words: [Vec<String>; 2],
 }
@@ -2590,31 +2596,40 @@ impl<'a> CourseKey<'a> {
         let words = [words(code.unwrap_or_default()), words(name)];
         let [code, name] = &words;
         let mut codes = subject_codes(code, false);
-        if codes.is_empty() {
-            codes = subject_codes(name, true);
+        let mut other_codes = subject_codes(name, true);
+        let is_known = !codes.is_empty();
+        if !is_known {
+            codes = std::mem::take(&mut other_codes);
         }
-        let mut names = vec![name.concat()];
         let titles = (1..name.len())
             .filter(|&title| codes.contains(&name[..title].concat()))
             .map(|title| &name[title..])
-            .chain(name.strip_prefix(code.as_slice()));
-        names.extend(
-            titles
-                .filter(|title| !is_term_or_section(title))
-                .map(<[String]>::concat),
-        );
-        let code = code.concat();
-        if code.contains(|c: char| c.is_ascii_digit()) {
-            codes.push(code);
+            .chain(name.strip_prefix(code.as_slice()))
+            .filter(|title| !is_term_or_section(title));
+        let mut names: Vec<&[String]> = titles.chain([name.as_slice()]).collect();
+        // A code can also be the beginning of the title ("Algebra 2").
+        let is_word = |word: &String| length(word) >= 3 && word.chars().all(char::is_alphabetic);
+        let has_digit = code
+            .iter()
+            .any(|word| word.contains(|c: char| c.is_ascii_digit()));
+        if is_known || has_digit && !code.first().is_some_and(is_word) && !is_term(code) {
+            codes.push(code.concat());
         } else {
             names.push(code);
         }
-        names.retain(|name| !name.is_empty());
+        let shorter: Vec<&[String]> = names.iter().map(|name| without_term(name)).collect();
+        names.extend(shorter);
+        names.retain(|name| !name.is_empty() && !is_term(name));
+        let names = names
+            .into_iter()
+            .map(|name| (name.concat(), !subject_codes(name, true).is_empty()))
+            .collect();
         Self {
             course,
             id,
             composed_id: composed(id),
             codes,
+            other_codes,
             names,
             words,
         }
@@ -2629,26 +2644,35 @@ impl<'a> CourseKey<'a> {
         if whole.is_empty() {
             return None;
         }
-        if self.names.contains(&whole) {
+        if self.codes.contains(&whole) || self.names.iter().any(|(name, _)| *name == whole) {
             return Some(CourseMatch::Named(length(&whole)));
         }
-        if let Some(letters) = self.letters_with_code(words) {
-            return Some(CourseMatch::Named(letters));
+        let with_name = self
+            .names
+            .iter()
+            .filter(|(name, _)| (0..words.len()).any(|start| is_run(&words[start..], name)))
+            .map(|(name, has_code)| match has_code {
+                true => CourseMatch::Named(length(name)),
+                false => CourseMatch::Part(length(name)),
+            })
+            .max();
+        let with_code = self.letters_with_code(&self.codes, words);
+        if let Some(named @ CourseMatch::Named(_)) =
+            with_name.max(with_code.map(CourseMatch::Named))
+        {
+            return Some(named);
         }
         if self.words.iter().any(|own| has_run_with_start(own, &whole)) {
             return Some(CourseMatch::Part(length(&whole)));
         }
-        self.names
-            .iter()
-            .filter(|name| (0..words.len()).any(|start| is_run(&words[start..], name)))
-            .map(|name| CourseMatch::Part(length(name)))
-            .max()
+        let with_other = self.letters_with_code(&self.other_codes, words);
+        with_name.max(with_other.map(CourseMatch::Part))
     }
 
     /// If one of the codes is among the words: how many letters are the code's, or of another
     /// word that is in the course's code or name.
-    fn letters_with_code(&self, words: &[String]) -> Option<usize> {
-        let longest = self.codes.iter().map(String::len).max()? + 3;
+    fn letters_with_code(&self, codes: &[String], words: &[String]) -> Option<usize> {
+        let longest = codes.iter().map(String::len).max()? + 3;
         let mut letters = vec![0; words.len()];
         for start in 0..words.len() {
             // "DEMO 101" and "DEMO-101" are DEMO101; "DEMO1011" isn't.
@@ -2658,7 +2682,7 @@ impl<'a> CourseKey<'a> {
                 if text.len() > longest {
                     break;
                 }
-                let same = self.codes.iter().filter_map(|code| same_code(code, &text));
+                let same = codes.iter().filter_map(|code| same_code(code, &text));
                 let Some(mut rest) = same.max() else {
                     continue;
                 };
@@ -2745,39 +2769,85 @@ fn has_run_with_start(words: &[String], start: &str) -> bool {
     })
 }
 
-/// Words that stand before a number in a course's code or name and aren't its subject.
-const NO_SUBJECT: [&str; 37] = [
-    "FALL", "AUTUMN", "WINTER", "SPRING", "SUMMER", "FA", "WI", "SP", "SU", "FW", "SS", "TERM",
-    "SEM", "SEMESTER", "QUARTER", "YEAR", "WEEK", "GRADE", "LEVEL", "PART", "UNIT", "MODULE",
-    "GROUP", "SEC", "SECTION", "LEC", "LECTURE", "TUT", "TUTORIAL", "PRA", "LAB", "CLASS", "TEST",
-    "QUIZ", "EXAM", "PERIOD", "CHAPTER",
+/// Words of a term. With three digits they are a subject: "FA 101" is Fine Arts.
+#[rustfmt::skip]
+const TERMS: [&str; 28] = [
+    "FALL", "AUTUMN", "WINTER", "SPRING", "SUMMER", "FA", "WI", "SP", "SU", "FW", "SS",
+    "AUTOMNE", "HIVER", "PRINTEMPS", "ÉTÉ", "SESSION", "SEPT", "SEPTEMBER", "JAN", "JANUARY",
+    "MAY", "AUGUST", "TERM", "SEM", "SEMESTER", "SEMESTRE", "TRIMESTER", "QUARTER",
+];
+
+/// Other words that stand before a number in a course's code or name and aren't its subject.
+#[rustfmt::skip]
+const NO_SUBJECT: [&str; 25] = [
+    "YEAR", "WEEK", "SINCE", "TO", "GRADE", "LEVEL", "PART", "UNIT", "MODULE", "CHAPTER", "GROUP",
+    "CLASS", "PERIOD", "SEC", "SECTION", "LEC", "LECTURE", "TUT", "TUTORIAL", "PRA", "LAB", "TEST",
+    "QUIZ", "EXAM", "CRN",
 ];
 
 /// Whether all are such words or have a digit: "Fall 2026", "LEC0101", "001".
 fn is_term_or_section(words: &[String]) -> bool {
     words.iter().all(|word| {
-        NO_SUBJECT.contains(&word.as_str()) || word.contains(|c: char| c.is_ascii_digit())
+        TERMS.contains(&word.as_str())
+            || NO_SUBJECT.contains(&word.as_str())
+            || word.contains(|c: char| c.is_ascii_digit())
     })
 }
 
+/// Whether they are a term and nothing else: "Fall 2026", "2026", FA26. Canvas makes that the
+/// code of "Fall 2026 Orientation".
+fn is_term(words: &[String]) -> bool {
+    let is_number = |word: &String| word.len() <= 2 && word.parse::<u8>().is_ok();
+    let is_part = |word: &String| {
+        let letters = word.trim_end_matches(|c: char| c.is_ascii_digit());
+        is_year(word) || TERMS.contains(&letters) && word.len() - letters.len() != 3
+    };
+    words.iter().any(is_part) && words.iter().all(|word| is_part(word) || is_number(word))
+}
+
+fn is_year(word: &str) -> bool {
+    word.len() == 4 && matches!(word.parse(), Ok(1800..=2099))
+}
+
+/// The name without the term at its end: "General Demos (Fall 2026)".
+fn without_term(name: &[String]) -> &[String] {
+    match name {
+        [title @ .., a, b] if is_year(a) != is_year(b) && is_term(&name[title.len()..]) => title,
+        _ => name,
+    }
+}
+
 /// The codes among the words of a course's code (or of its name), each as one word: a subject
-/// and a number, such as DEMO101H1, "DEMO 101" or "DEMO 1A"; not a term or section ("Fall 2026",
-/// FA26, LEC0101), and in a name not what may be its title ("General Chemistry 2"). With the
-/// session letter after it as well: DEMO101H1F is another way to write "DEMO101H1 F".
+/// and a number, such as DEMO101H1, "DEMO 101" or "DEMO 1A03"; not a term or section ("Fall
+/// 2026", FA26, LEC0101), nor what is rather a title: "Algebra 2", or "Europe 1945" in a name.
+/// With the session letter after it as well: DEMO101H1F is another way to write "DEMO101H1 F".
 fn subject_codes(words: &[String], in_name: bool) -> Vec<String> {
-    let is_code = |text: &str, is_first: bool| {
+    let is_code = |at: &Range<usize>, text: &str| {
         let number = text.trim_start_matches(char::is_alphabetic);
         let subject = &text[..text.len() - number.len()];
         let letters = length(subject);
         let digits = number.chars().take_while(char::is_ascii_digit).count();
+        let is_bare = number.len() == digits;
+        let is_one_word = at.len() == 1;
+        let is_first = is_term_or_section(&words[..at.start]);
+        let is_subject = match subject {
+            _ if NO_SUBJECT.contains(&subject) => false,
+            _ if TERMS.contains(&subject) => {
+                digits == 3 && (at.start == 0 || is_term(&words[..at.start]))
+            }
+            _ => letters >= 2,
+        };
         let fits = match digits {
-            1 => !in_name && is_first && (3..=5).contains(&letters),
-            2 | 4 => letters >= 2 && (!in_name || letters <= 6),
-            3 => letters >= 2,
-            5 => letters >= 2 && !in_name,
+            1 if is_bare => {
+                !in_name && is_first && (3..=5).contains(&letters) && at.end < words.len()
+            }
+            1 => letters >= 3 && (in_name || is_first),
+            2 | 3 => true,
+            4 => !in_name || is_one_word || !is_year(number),
+            5 => !in_name || is_one_word,
             _ => false,
         };
-        fits && !NO_SUBJECT.contains(&subject) && length(number) <= digits + 3
+        is_subject && fits && length(number) <= digits + 3
     };
     let alone = (0..words.len()).map(|at| at..at + 1);
     let apart = (1..words.len())
@@ -2787,7 +2857,7 @@ fn subject_codes(words: &[String], in_name: bool) -> Vec<String> {
     let mut codes = Vec::new();
     for at in alone.chain(apart) {
         let code = words[at.clone()].concat();
-        if is_code(&code, is_term_or_section(&words[..at.start])) {
+        if is_code(&at, &code) {
             let session = words
                 .get(at.end)
                 .filter(|word| matches!(word.as_str(), "F" | "S" | "Y"));
@@ -2819,6 +2889,10 @@ fn same_code(a: &str, b: &str) -> Option<usize> {
 /// The course a reference names (trimmed): the one it names best. Of several, a visible one,
 /// since that is all an AI app knows; but where it is only a part of a name or code, a hidden one
 /// counts first, so that nothing of it is given out.
+///
+/// It is surely a hidden or removed one only by its id, or if it is like no visible one at all.
+/// Otherwise it stays unsure: then the AI app doesn't get the item, but the student sees it and
+/// nothing deletes it. So a wrong guess costs no visible course its items.
 fn named_course(reference: &str, known: &[CourseKey]) -> NamedCourse {
     let words = words(reference);
     let reference = composed(reference);
@@ -2842,7 +2916,16 @@ fn named_course(reference: &str, known: &[CourseKey]) -> NamedCourse {
                 _ => (ItemCourse::Unsure, None),
             }
         }
-        (Some(_), Some(first)) => (first.course, Some(first.id.to_string())),
+        (Some(found), Some(first)) => {
+            let is_like_visible = matches
+                .iter()
+                .any(|(_, key)| key.course == ItemCourse::Visible);
+            let is_visible = first.course == ItemCourse::Visible;
+            match is_visible || found == CourseMatch::Id || !is_like_visible {
+                true => (first.course, Some(first.id.to_string())),
+                false => (ItemCourse::Unsure, None),
+            }
+        }
         _ => (ItemCourse::Unknown, None),
     };
     NamedCourse {
