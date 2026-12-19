@@ -12,7 +12,7 @@ use pagelamp_core::dates::time_zone;
 use pagelamp_core::model::*;
 use pagelamp_core::store::Store;
 use pagelamp_core::term::{BreakKind, CalendarBreak, DateSpan};
-use pagelamp_core::views::AsOf;
+use pagelamp_core::views::{AsOf, list_courses};
 
 const SOURCE: &str = "folder:demo";
 /// A Monday, a Thursday, a Saturday and the Sunday whose eighth day is an hour longer: the clocks
@@ -294,6 +294,11 @@ fn a_break(kind: BreakKind, start: &str, end: &str) -> CalendarBreak {
 
 /// DEMO101 with Thanksgiving, a reading week, its last class and the end of exams.
 fn course_with_breaks() -> Store {
+    course_with_reading_week(false)
+}
+
+/// `numbered`: the reading week has a week number of its own.
+fn course_with_reading_week(numbered: bool) -> Store {
     let store = store_with(&["DEMO101"]);
     let calendar = calendar_from_dates(&DatesDraft {
         first_class: date("2026-09-08"),
@@ -302,7 +307,10 @@ fn course_with_breaks() -> Store {
         exams_end: Some(date("2026-12-22")),
         breaks: vec![
             a_break(BreakKind::Holiday, "2026-10-12", "2026-10-12"),
-            a_break(BreakKind::ReadingWeek, "2026-10-26", "2026-10-30"),
+            CalendarBreak {
+                numbered,
+                ..a_break(BreakKind::ReadingWeek, "2026-10-26", "2026-10-30")
+            },
         ],
         second_segment: None,
     })
@@ -318,19 +326,11 @@ fn course_with_breaks() -> Store {
 fn dated(store: &Store, day: &str) -> Vec<String> {
     let told = note(store, at(date(day), "09:00"));
     assert!(!told.contains("Canary"), "no label: {told}");
-    let starts = [
-        "Phase: ",
-        "Break: ",
-        "Last class: ",
-        "Exams until: ",
-        "Week 5: ",
-        "Week 6: ",
-    ];
-    let starts = starts
+    let next_week = |line: &&str| line.starts_with("Week ") && line.contains(": from ");
+    ["Phase: ", "Break: ", "Last class: ", "Exams until: "]
         .into_iter()
-        .chain(["Week 7: ", "Week 8: ", "Week 9: ", "Week 13: "]);
-    starts
         .flat_map(|start| lines(&told, start))
+        .chain(told.lines().filter(next_week))
         .map(str::to_string)
         .collect()
 }
@@ -438,6 +438,51 @@ fn a_note_tells_the_breaks_and_ends_on_the_days_it_covers() {
         ),
     ] {
         assert_eq!(dated(&store, day), told, "{}", named(date(day)));
+    }
+}
+
+/// A reading week that counts in the numbering is told as both: its number, and the break.
+#[test]
+fn a_reading_week_with_a_number_is_told_with_it() {
+    let store = course_with_reading_week(true);
+    let reading = "Break: reading_week, Monday, 2026-10-26 to Friday, 2026-10-30";
+    for day in ["2026-10-22", "2026-10-24", "2026-10-25"] {
+        let told = dated(&store, day);
+        let week = "Week 8: from Monday, 2026-10-26";
+        assert_eq!(told, ["Phase: teaching", reading, week], "{day}");
+    }
+}
+
+/// Where PageLamp hardly knows when a course's weeks are, it names no dates: here the slides of
+/// weeks 1 and 2 came out a week after the term's dates say.
+#[test]
+fn dates_that_are_hardly_known_are_not_told() {
+    let told_on = |store: &Store, day: &str| dated(store, day).join("; ");
+    let store = store_with(&["DEMO101"]);
+    let last = "Last class: Tuesday, 2026-12-08";
+    let days = ["2026-12-03", "2026-12-05", "2026-12-06", "2026-12-07"];
+    for day in days {
+        assert!(told_on(&store, day).contains(last), "{day}");
+    }
+    let slides = |week: u32, posted: &str| MaterialUpsert {
+        id: format!("{SOURCE}/course/DEMO101/file/week-{week}.pdf"),
+        course_id: course_id("DEMO101"),
+        module_id: None,
+        kind: MaterialKind::File,
+        title: format!("Week {week} slides"),
+        url: None,
+        local_path: None,
+        mime: None,
+        published_at: Some(local(date(posted), "12:00")),
+        week_hint: Some(week),
+    };
+    store.upsert_material(&slides(1, "2026-09-29")).unwrap();
+    store.upsert_material(&slides(2, "2026-10-06")).unwrap();
+    for day in days {
+        let summary = &list_courses(&store, false, at(date(day), "09:00")).unwrap()[0];
+        let confidence = summary.timeline.term.anchor_confidence;
+        assert_eq!(confidence, Confidence::Low, "{day}");
+        assert_eq!(told_on(&store, day), "Phase: teaching", "{day}");
     }
 }
 

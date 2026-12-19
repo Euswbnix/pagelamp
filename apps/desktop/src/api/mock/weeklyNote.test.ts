@@ -61,11 +61,14 @@ describe("mock weekly note", () => {
   it("is about deadlines to the end of its last day, and no classes", async () => {
     for (const today of [28, 31, 33, 34]) {
       // Monday, Thursday, Saturday and Sunday; the last day's evening is over 7 × 24 hours away.
-      const now = new Date(2026, 8, today, 9, 0);
+      // The courses are those of 6 days before, so that one is due on that evening.
+      let now = new Date(2026, 8, today - 6, 9, 0);
       const api = createMockApi({ ...fast, scenario: "ai-key", now: () => now });
+      now = new Date(2026, 8, today, 9, 0);
       const listed = (await api.listDeadlines(null, 9, 0)).filter((d) => d.kind !== "class_event");
       const last = new Date(2026, 8, today + 8).getTime();
       const due = listed.filter((d) => new Date(d.due_at ?? d.starts_at ?? 0).getTime() < last);
+      expect(Date.parse(due.at(-1)?.due_at ?? "")).toBeGreaterThan(now.getTime() + 7 * 86_400_000);
       const note = await api.writeWeeklyNote("n-1", {}, () => {});
       expect(note.focus.map((f) => f.text)).toEqual(
         due.slice(0, 3).map((d) => `Get ahead on ${d.title} before it's due.`),

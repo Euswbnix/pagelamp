@@ -39,7 +39,7 @@ use crate::model::{
 };
 use crate::planner::{MAX_HORIZON_DAYS, minutes_per_day};
 use crate::store::Store;
-use crate::term::phase::{skips_a_week, teaching_week_on};
+use crate::term::phase::teaching_week_on;
 use crate::term::{BreakKind, DateSpan, ResolvedTerm, TermResolution};
 use crate::views::{self, AsOf, CourseData, MaterialView, SessionLends};
 
@@ -353,17 +353,13 @@ fn plan_progress(plan: &StoredStudyPlan, at: AsOf) -> Option<String> {
 
 /// The teaching week that begins next Monday, with that day, of a course in classes whose dates
 /// are known well enough: a note of a Saturday is about that week, and "Current week" isn't.
-/// `None` when a break takes that week's place.
+/// `None` when it is a break's and has no number.
 fn next_teaching_week(timeline: &CourseTimeline, today: NaiveDate) -> Option<(u32, NaiveDate)> {
     let term = &timeline.term;
     if timeline.phase != CoursePhase::Teaching || term.anchor_confidence == Confidence::Low {
         return None;
     }
     let monday = monday_of(today) + Duration::days(7);
-    let mut breaks = term.breaks.iter();
-    if breaks.any(|b| b.span.contains(monday) && skips_a_week(b)) {
-        return None;
-    }
     Some((teaching_week_on(term, monday)?, monday))
 }
 
