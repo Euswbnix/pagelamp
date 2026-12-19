@@ -1109,8 +1109,9 @@ pub(super) fn says_when(text: &str, dates: &[DateMention]) -> bool {
         ))
     });
     let mut from = 0;
+    let end = text.len()..text.len();
     let between = dates.iter().map(|date| date.range.clone());
-    between.chain([text.len()..text.len()]).any(|date| {
+    between.chain(std::iter::once(end)).any(|date| {
         let words = text.get(from..date.start).unwrap_or_default();
         from = date.end;
         WHEN.is_match(words)

@@ -310,10 +310,12 @@ pub fn validate(
     let quotes = claims
         .iter()
         .map(|(claim, from, found)| evidence(from, found.part, &claim.quote, false))
-        .chain(rows.iter().filter_map(|(row, _, found)| {
+        .chain(
             // A list of topics without dates needs no year.
-            found.is_some().then(|| row.evidence(false))
-        }));
+            rows.iter()
+                .filter(|(_, _, found)| found.is_some())
+                .map(|(row, ..)| row.evidence(false)),
+        );
     for quote in quotes {
         let Some(source) = sources
             .values()

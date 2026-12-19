@@ -536,8 +536,11 @@ fn line_claims(line: &str, order: Option<NumericOrder>, source: &str) -> Vec<Ext
         };
         let rest = mentions[index..].windows(2).take_while(listed).count();
         let first = mentions[..=index].windows(2).rev().take_while(listed);
-        for at in index - first.count()..=index + rest {
-            let mention = &mentions[at];
+        let days = index - first.count()..=index + rest;
+        for (at, mention) in mentions.iter().enumerate() {
+            if !days.contains(&at) {
+                continue;
+            }
             let Some(quote) = quote_around(
                 line,
                 range.start.min(mention.range.start),
