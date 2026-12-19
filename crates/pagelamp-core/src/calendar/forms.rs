@@ -366,11 +366,9 @@ pub(super) fn exam_date(text: &str, name: &Range<usize>, date: &Range<usize>) ->
         &text[near.map_or(0, |(at, _)| at)..]
     }
     let before = tail(&text[..name.start]);
-    let words = text[name.clone()].to_lowercase();
     let between = text.get(name.end..date.start).unwrap_or_default();
     if BEFORE.is_match(before)
         || ORAL.is_match(before)
-        || words.starts_with("oral")
         || AFTER.is_match(&text[name.end..])
         || TO_DATE.is_match(between)
         || TO_DATE_ZH.is_match(between)
