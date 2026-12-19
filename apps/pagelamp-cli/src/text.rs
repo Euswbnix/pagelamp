@@ -136,7 +136,8 @@ pub fn disclosure(facts: &DisclosureFacts, checked: bool) -> String {
     lines.push(match facts.cost {
         CostKind::ApiBilling => format!(
             "  • Cost: billed to your API account. {PRODUCT_NAME} estimates each run first and \
-                 stops runs that could go over your monthly budget (`{CLI_NAME} ai budget`)."
+                 stops runs that could go over your monthly budget (`{CLI_NAME} ai budget`), except \
+                 with a model it has no price for."
         ),
         CostKind::PlanCredits => "  • Cost: counts against your plan's usage limits.".into(),
         CostKind::FreeOnDevice => "  • Cost: free; it runs on this computer.".into(),
@@ -492,37 +493,56 @@ mod tests {
         }
     }
 
+    /// The note of each kind of model, by what a run costs and whether it runs here.
+    fn notes() -> Vec<(CostKind, bool, String)> {
+        [
+            (CostKind::FreeOnDevice, true),
+            (CostKind::ApiBilling, false),
+            (CostKind::PlanCredits, false),
+            (CostKind::SelfHosted, false),
+            (CostKind::CloudViaLocal, false),
+        ]
+        .into_iter()
+        .map(|(cost, on_device)| {
+            let facts = DisclosureFacts {
+                version: 1,
+                sends: Vec::new(),
+                recipient: Recipient {
+                    name: "Demo AI".into(),
+                    terms_url: None,
+                },
+                training: TrainingFact::Unknown,
+                retention: RetentionFact::ProviderTerms,
+                admin_visibility: AdminVisibility::No,
+                min_age: None,
+                guardian_permission: false,
+                cost,
+                on_device,
+                location: None,
+            };
+            (cost, on_device, disclosure(&facts, true))
+        })
+        .collect()
+    }
+
     /// The note of a model in the cloud says the rule of question (b); one here needs none.
     #[test]
     fn only_a_cloud_model_s_note_speaks_of_the_sharing_answer() {
         let rule = "is only sent once you answered allowed for the course";
-        for (on_device, cost) in [
-            (true, CostKind::FreeOnDevice),
-            (false, CostKind::ApiBilling),
-            (false, CostKind::PlanCredits),
-            (false, CostKind::SelfHosted),
-            (false, CostKind::CloudViaLocal),
-        ] {
-            let note = disclosure(
-                &DisclosureFacts {
-                    version: 1,
-                    sends: Vec::new(),
-                    recipient: Recipient {
-                        name: "Demo AI".into(),
-                        terms_url: None,
-                    },
-                    training: TrainingFact::Unknown,
-                    retention: RetentionFact::ProviderTerms,
-                    admin_visibility: AdminVisibility::No,
-                    min_age: None,
-                    guardian_permission: false,
-                    cost,
-                    on_device,
-                    location: None,
-                },
-                true,
-            );
+        for (_, on_device, note) in notes() {
             assert_eq!(note.contains(rule), !on_device, "{note}");
+        }
+    }
+
+    /// The budget stops nothing of a model without a price, and the note that promises the budget
+    /// says so.
+    #[test]
+    fn the_note_that_promises_the_budget_says_what_it_can_t_stop() {
+        for (cost, _, note) in notes() {
+            let promises = note.contains("could go over your monthly budget");
+            assert_eq!(promises, matches!(cost, CostKind::ApiBilling), "{note}");
+            let excepts = note.contains(", except with a model it has no price for.");
+            assert_eq!(excepts, promises, "{note}");
         }
     }
 

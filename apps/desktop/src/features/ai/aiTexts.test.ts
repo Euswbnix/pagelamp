@@ -389,10 +389,12 @@ describe("the disclosure's wording", () => {
     );
     const sha256 = createHash("sha256").update(JSON.stringify(paragraphs)).digest("hex");
     // Failing here: the paragraphs changed. Raise the version in Rust (so whoever accepted the
-    // old ones is asked again), then both values here.
+    // old ones is asked again), then both values here. One exception: no release has carried
+    // version 4 yet (v0.3.0-alpha.1 has 1), so nobody has accepted its paragraphs and they may
+    // still change under it. From the first release with 4 on, every change raises it.
     expect({ version, sha256 }).toEqual({
       version: 4,
-      sha256: "56b5ea241e5ee94e20d45c62a9f70579ff0fd18e17baa9d0c320355054a60956",
+      sha256: "0b0c3f3d78428ad9735a76e861eaba64bbdd7695946d70bf62e3f1ff3bc63481",
     });
   });
 
