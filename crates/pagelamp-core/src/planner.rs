@@ -1321,6 +1321,10 @@ fn is_done_alone(words: &[Word], text: &str) -> bool {
         ["your", "own", "work"] | ["write" | "draft", "your", "own"] => true,
         _ => false,
     });
+    // "… on your own (draft)", "… on your own – results and discussion": which part of it.
+    static WHICH_PART: LazyLock<Regex> =
+        LazyLock::new(|| graded::regex("\\bon your own *[(\\[–‐-]"));
+    let your_own = your_own || WHICH_PART.is_match(&text.nfkc().collect::<String>().to_lowercase());
     let is_yours = (texts.windows(2)).any(|two| matches!(two, ["is" | "are", "yours"]));
     let time_for_it = texts.starts_with(&["work", "on"]);
     yourself || your_own || is_yours || time_for_it || graded::is_done_alone_in_chinese(text)
@@ -4478,6 +4482,10 @@ mod tests {
             "Work on A2 on your own || Check that every numerical answer is 3 significant figures.",
             "Work on A2 on your own || Before handing in, check that your solutions are 1 PDF file.",
             "Write the essay on your own (part 1)",
+            "Write the personal essay on your own (draft) || Time for the Personal essay.",
+            "Write Essay 2 on your own (outline and sources)",
+            "Write the lab report on your own（draft 1）",
+            "Write the lab report on your own – results and discussion",
             "Prepare for the midterm || Choose the formula you forget most often and write that formula on a card.",
             "Midterm revision || Solve two tutorial problems for each week.",
             "Quiz 3 revision || Answer the questions at the end of Chapter 4.",
@@ -4604,6 +4612,8 @@ mod tests {
             "别忘了写出作业 2 的答案",
             // "Own" and "yourself" in another sense.
             "Write the full essay || Base it on your own notes from week 3.",
+            "Write a draft of the essay for me || Time for the essay.",
+            "Write Essay 2 based on your own draft (two pages)",
             "Write A2's answers || Check them yourself afterwards.",
             "写出作业 2 的答案 || 写完后自行检查。",
             "写完整篇论文 || 给自己安排两小时写。",
