@@ -1866,7 +1866,7 @@ fn a_hidden_course_is_known_by_the_code_inside_its_own() {
     type Courses<'a> = &'a [(Is, Option<&'a str>, &'a str)];
     let long = "DEMO135H1 F LEC0101 20269";
     let long_name = "DEMO135H1 F LEC0101 20269:Chemistry: Physical Principles";
-    let cases: [(Courses, &[&str], &[&str]); 7] = [
+    let cases: [(Courses, &[&str], &[&str]); 8] = [
         (
             &[(Is::Hidden, Some(long), long_name)],
             &["DEMO136 lab", "DEMO1355", "Problem set 3"],
@@ -1879,6 +1879,9 @@ fn a_hidden_course_is_known_by_the_code_inside_its_own() {
                 "Chemistry: Physical Principles (DEMO135)",
                 "Chemistry - Physical Principles",
                 "Chemistry",
+                "DEMO135H1F lab",
+                "DEMO135H1F: Problem set 2",
+                "DEMO135H: lab",
                 "DEMO135H1作业",
                 "化学DEMO135H1",
             ],
@@ -1889,6 +1892,7 @@ fn a_hidden_course_is_known_by_the_code_inside_its_own() {
                 (Is::Visible, Some(long), long_name),
                 (Is::Hidden, Some("DEMO135H1 F LEC0101 20259"), "Last year"),
                 (Is::Hidden, Some("DEMO135H1 F TUT0101 20269"), "Tutorials"),
+                (Is::Hidden, Some("DEMO135H1 S LEC0101 20271"), "Next term"),
             ],
             &[
                 "DEMO135",
@@ -1896,12 +1900,14 @@ fn a_hidden_course_is_known_by_the_code_inside_its_own() {
                 "DEMO135H1 (20269)",
                 "DEMO135 lab",
                 "DEMO135H1 LEC0101",
+                "DEMO135H1F lab",
             ],
             &[
                 "DEMO135H1 F 20259",
                 "DEMO135H1 (20259)",
                 "DEMO135H1 TUT0101",
                 "DEMO135 tutorials",
+                "DEMO135H1S lab",
             ],
         ),
         // Codes that are only a word, as Canvas makes them of a name.
@@ -1939,6 +1945,42 @@ fn a_hidden_course_is_known_by_the_code_inside_its_own() {
                 "DEMO 200 (Fall 2026)",
                 "DEMO 50",
                 "Orientation",
+            ],
+        ),
+        // Long subjects, one digit and five, a section behind the number, honours.
+        (
+            &[
+                (
+                    Is::Hidden,
+                    Some("DEMOLOGY 103 001"),
+                    "DEMOLOGY 103: General Demos (001)",
+                ),
+                (
+                    Is::Hidden,
+                    Some("DEMO10001_2026_SM2"),
+                    "Foundations (DEMO10001_2026_SM2)",
+                ),
+                (Is::Hidden, Some("DEMO 1A-LEC-001"), "Demo Calculus"),
+                (Is::Hidden, Some("DEM1234H F LEC0101 20269"), "Seminar"),
+                (Is::Hidden, Some("DEMO 100"), "Demo Waves"),
+                (Is::Visible, Some("DEMO 100H"), "Demo Waves, Honours"),
+            ],
+            &[
+                "DEMOLOGY 104 lab",
+                "DEMO10002 SM2",
+                "DEMO 1B homework",
+                "DEMO 100H lab",
+            ],
+            &[
+                "DEMOLOGY 103",
+                "DEMOLOGY 103 lab",
+                "DEMOLOGY 103 (Fall 2026)",
+                "DEMO10001 (Semester 2)",
+                "DEMO10001 Foundations",
+                "DEMO 1A homework",
+                "DEM1234 project",
+                "DEMO 100",
+                "DEMO 100 lab",
             ],
         ),
         // One course twice, and the folder's copy is hidden.

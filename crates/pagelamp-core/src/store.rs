@@ -2645,7 +2645,7 @@ impl<'a> CourseKey<'a> {
     /// If one of the codes is among the words: how many letters are the code's, or of another
     /// word that is in the course's code or name.
     fn letters_with_code(&self, words: &[String]) -> Option<usize> {
-        let longest = self.codes.iter().map(String::len).max()? + 2;
+        let longest = self.codes.iter().map(String::len).max()? + 3;
         let mut letters = vec![0; words.len()];
         for start in 0..words.len() {
             // "DEMO 101" and "DEMO-101" are DEMO101; "DEMO1011" isn't.
@@ -2656,8 +2656,10 @@ impl<'a> CourseKey<'a> {
                     break;
                 }
                 let same = self.codes.iter().filter_map(|code| same_code(code, &text));
-                let mut rest = same.max().unwrap_or(0);
-                for (word, letters) in words.iter().zip(&mut letters).take(end + 1).skip(start) {
+                let Some(mut rest) = same.max() else {
+                    continue;
+                };
+                for (word, letters) in words[start..=end].iter().zip(&mut letters[start..=end]) {
                     let here = rest.min(length(word));
                     *letters = here.max(*letters);
                     rest -= here;
@@ -2741,39 +2743,60 @@ fn has_run_with_start(words: &[String], start: &str) -> bool {
 }
 
 /// The codes among the words of a course's code or name, each as one word: a subject and a
-/// number, such as DEMO101H1 or "DEMO 101"; not a term or section ("Fall 2026", FA26, LEC0101).
+/// number, such as DEMO101H1, "DEMO 101" or "DEMO 1A"; not a term or section ("Fall 2026", FA26,
+/// LEC0101). With the session letter after it as well: DEMO101H1F is another way to write
+/// "DEMO101H1 F".
 fn subject_codes(words: &[String]) -> Vec<String> {
-    const NO_SUBJECT: [&str; 20] = [
+    const NO_SUBJECT: [&str; 32] = [
         "FALL", "AUTUMN", "WINTER", "SPRING", "SUMMER", "FA", "WI", "SP", "SU", "FW", "SS", "TERM",
-        "YEAR", "WEEK", "GRADE", "SEC", "SECTION", "LEC", "TUT", "PRA",
+        "SEM", "SEMESTER", "QUARTER", "YEAR", "WEEK", "GRADE", "LEVEL", "PART", "UNIT", "MODULE",
+        "GROUP", "SEC", "SECTION", "LEC", "LECTURE", "TUT", "TUTORIAL", "PRA", "LAB", "CLASS",
     ];
     let is_code = |text: &str| {
         let number = text.trim_start_matches(char::is_alphabetic);
         let subject = &text[..text.len() - number.len()];
+        let letters = length(subject);
         let digits = number.chars().take_while(char::is_ascii_digit).count();
-        (2..=6).contains(&length(subject))
+        // ("SM2" is a semester, "DEMO 2" a course.)
+        (letters >= 2 && (2..=5).contains(&digits) || letters >= 3 && digits == 1)
             && !NO_SUBJECT.contains(&subject)
-            && (2..=4).contains(&digits)
-            && length(number) <= digits + 2
+            && length(number) <= digits + 3
     };
-    let alone = words.iter().filter(|word| is_code(word)).cloned();
-    let apart = words
-        .windows(2)
-        .filter(|pair| pair[0].chars().all(char::is_alphabetic))
-        .filter(|pair| pair[1].starts_with(|c: char| c.is_ascii_digit()))
-        .map(<[String]>::concat)
-        .filter(|code| is_code(code));
-    alone.chain(apart).collect()
+    let alone = (0..words.len()).map(|at| at..at + 1);
+    let apart = (1..words.len())
+        .filter(|&at| words[at - 1].chars().all(char::is_alphabetic))
+        .filter(|&at| words[at].starts_with(|c: char| c.is_ascii_digit()))
+        .map(|at| at - 1..at + 1);
+    let mut codes = Vec::new();
+    for at in alone.chain(apart) {
+        let code = words[at.clone()].concat();
+        if is_code(&code) {
+            let session = words
+                .get(at.end)
+                .filter(|word| matches!(word.as_str(), "F" | "S" | "Y"));
+            codes.extend(session.map(|session| format!("{code}{session}")));
+            codes.push(code);
+        }
+    }
+    codes
 }
 
-/// How many letters two codes have in common, if they are the same: DEMO101 is also the short
-/// form of DEMO101H1 (`hint_names_code`).
+/// How many letters two codes have in common, if they are the same. In those of U of T, DEMO101
+/// and DEMO101H1 are short forms of DEMO101H1F. Elsewhere DEMO101H can be another course than
+/// DEMO101: that counts a letter less, so that a course called DEMO101 comes first.
 fn same_code(a: &str, b: &str) -> Option<usize> {
     let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
-    let rest = long.strip_prefix(short)?;
-    let is_short_form = short.ends_with(|c: char| c.is_ascii_digit())
-        && matches!(rest.as_bytes(), [b'H' | b'Y', b'0'..=b'9']);
-    (rest.is_empty() || is_short_form).then(|| length(short))
+    if long.strip_prefix(short)?.is_empty() {
+        return Some(length(short));
+    }
+    let number = long.trim_start_matches(char::is_alphabetic);
+    let ending = number.trim_start_matches(|c: char| c.is_ascii_digit());
+    let (b'H' | b'Y', more) = ending.as_bytes().split_first()? else {
+        return None;
+    };
+    let is_ending = matches!(more, [] | [b'0'..=b'9'] | [b'0'..=b'9', b'F' | b'S' | b'Y']);
+    let has_number = short.len() >= long.len() - ending.len();
+    (is_ending && has_number).then(|| length(short) - usize::from(more.is_empty()))
 }
 
 /// The course a reference names (trimmed): the one it names best. Of several, a visible one,
