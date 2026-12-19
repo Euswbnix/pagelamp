@@ -1,8 +1,8 @@
 //! Whether the student has already decided about what a scan finds (docs/design/
 //! v0.3-course-calendar.md §7.10).
 //!
-//! An announcement takes one of the places of a reading (§7.1), and which two are read changes
-//! with every new one and with the first class in force. So a proposal and a later scan are
+//! A reading has at most four announcements (§7.1), and which ones changes with every new one and
+//! with the first class in force. So a proposal and a later scan are
 //! seldom made from the same materials, and what they tell the student is compared instead
 //! (`Told`): the days, the other days to choose from, and the numbers of the weeks.
 
@@ -19,7 +19,7 @@ use super::text::{find_quote, rebuild_parts};
 use super::validate::{DateEvidence, SourceMaterial};
 use crate::Result;
 use crate::ai_gate::ManifestEntry;
-use crate::model::CalendarOrigin;
+use crate::model::{CalendarOrigin, Timestamp};
 use crate::store::{CalendarRow, Store};
 use crate::term::DateSpan;
 use crate::term::phase::makes_some_break_week;
@@ -216,7 +216,8 @@ impl ReadingInputs {
     /// What the scan finds now (`found`) next to what `row` told the student. Materials that are
     /// read now and weren't for the row count for what the scan finds with them and not without
     /// them. The calendar `in_force` has been decided about too: what it has, and the days that
-    /// its row told, are no news. Nor are the numbers of a schedule that fits the calendar `weeks`.
+    /// its row told, are no news, nor is what was `said_before`. Nor are the numbers of a schedule
+    /// that fits the calendar `weeks`.
     pub fn since(
         &self,
         store: &Store,
@@ -224,6 +225,7 @@ impl ReadingInputs {
         found: Option<&Assembled>,
         in_force: Option<&CalendarRow>,
         weeks: Option<&CourseCalendar>,
+        said_before: &SaidBefore,
     ) -> Result<Since> {
         // (It is so at most syncs, and another scan would say the same.)
         if self.reads_the_same_as(row) && !row.manifest.is_empty() {
@@ -254,7 +256,7 @@ impl ReadingInputs {
         not_read.retain(|day| !then.days().contains(day));
         let with_them = match missing.is_empty() && not_read.is_empty() {
             true => None,
-            false => self.scan_with_materials_of(store, row)?,
+            false => self.scan_with_materials_of(store, row, |_| true)?,
         };
         let is_read = with_them.is_none();
         let with_them = Told::by_scan(with_them.as_ref()).days();
@@ -268,7 +270,11 @@ impl ReadingInputs {
         known.extend(&not_read);
         known.extend(without.days());
         known.extend(decided.days());
-        let (news, exam) = now.adds_to(&known, calendar);
+        let (mut news, exam) = now.adds_to(&known, calendar);
+        if news {
+            known.extend(&said_before.0);
+            news = now.adds_to(&known, calendar).0;
+        }
         let mut since = Since {
             outline: !self.has_the_outlines_of(row),
             news,
@@ -383,18 +389,27 @@ impl ReadingInputs {
         texts.any(|(text, _)| is_same_text(text, entry))
     }
 
+    /// Whether an announcement that `row` was made from raises a doubt, and only isn't read now:
+    /// the course still has it, so the doubt stays.
+    pub fn leaves_out_a_doubt(&self, store: &Store, row: &CalendarRow) -> Result<bool> {
+        let is_one = |id: &str| self.is_announcement(id);
+        let with_them = self.scan_with_materials_of(store, row, is_one)?;
+        Ok(with_them.is_some_and(|found| !found.passing))
+    }
+
     /// What the scan finds in what it reads now and the materials of `row` that aren't read and
-    /// that the course still has. Nothing, if there are none.
+    /// that the course still has, if they `count`. Nothing, if there are none.
     fn scan_with_materials_of(
         &self,
         store: &Store,
         row: &CalendarRow,
+        count: impl Fn(&str) -> bool,
     ) -> Result<Option<Assembled>> {
         let mut sources = self.sources.clone();
         for (text, _) in self.texts.iter().filter(|(_, taken_out)| !taken_out) {
             let id = &text.material_id;
             let is_it = |then: &ManifestEntry| then.material_id == *id || is_same_text(text, then);
-            if sources.contains_key(id) || !row.manifest.iter().any(is_it) {
+            if sources.contains_key(id) || !count(id) || !row.manifest.iter().any(is_it) {
                 continue;
             }
             if let Some(material) = store.get_material(id)? {
@@ -548,13 +563,15 @@ fn by_day<'a>(
 /// is confirmed. It counts if a material says it that didn't when they decided: one that none of
 /// these rows was made from, or that has another text since. The day in force is none, nor is a
 /// final exam while none is in force: it is so after two days were told, and each reminder would
-/// ask.
+/// ask. An announcement that only got its place after the answer says nothing after it: `posted`
+/// has when each one was.
 pub fn says_a_day_again(
     dates: &[ProposedDate],
     conflicts: &[CalendarConflict],
     manifest: &[ManifestEntry],
     in_force: Option<&CourseCalendar>,
     answered: &[CalendarRow],
+    posted: &BTreeMap<String, Timestamp>,
 ) -> bool {
     let told = || answered.iter().map(Told::by_row);
     let mut between: BTreeSet<Day> = told().flat_map(|told| told.choices()).collect();
@@ -579,19 +596,72 @@ pub fn says_a_day_again(
         let is_new = |words: &&DateEvidence| {
             let id = &words.material_id;
             let now = manifest.iter().find(|entry| entry.material_id == *id);
-            now.is_some_and(|now| !answered.iter().any(|row| had_said(row, &day, now)))
+            now.is_some_and(|now| !answered.iter().any(|row| had_said(row, &day, now, posted)))
         };
         words.iter().any(is_new)
     })
 }
 
+/// Days that only announcements say, and that these had said when the student answered about them.
+#[derive(Clone, Debug, Default)]
+pub struct SaidBefore(BTreeSet<Day>);
+
+/// What of these dates was `SaidBefore`: the places of a reading go round, so an announcement that
+/// was read for an earlier answer can be read again after another one.
+pub fn said_before(
+    dates: &[ProposedDate],
+    conflicts: &[CalendarConflict],
+    manifest: &[ManifestEntry],
+    answered: &[CalendarRow],
+    posted: &BTreeMap<String, Timestamp>,
+) -> SaidBefore {
+    // (Not another announcement with the same words: that says it again.)
+    let was_read = |row: &CalendarRow, now: &ManifestEntry| {
+        let mut read = row.manifest.iter();
+        read.any(|then| then.material_id == now.material_id && is_same_text(then, now))
+    };
+    let had_all = |row: &CalendarRow, day: &Day, words: &[&DateEvidence]| {
+        Told::by_row(row).days().contains(day)
+            && words.iter().all(|words| {
+                let id = &words.material_id;
+                let mut now = manifest.iter().filter(|entry| entry.material_id == *id);
+                posted.contains_key(id)
+                    && now.any(|now| was_read(row, now) || is_passed_over(row, id, posted))
+            })
+    };
+    let said = Told { dates, conflicts }.said().into_iter();
+    let said = said.filter(|(day, words)| {
+        !words.is_empty() && answered.iter().any(|row| had_all(row, day, words))
+    });
+    SaidBefore(said.map(|(day, _)| day).collect())
+}
+
 /// Whether the material had said this day when `row` was made: with the same text, or an earlier
-/// one that the row quotes for it.
-fn had_said(row: &CalendarRow, day: &Day, now: &ManifestEntry) -> bool {
+/// one that the row quotes for it. Or the row told this day, and passed the announcement over.
+fn had_said(
+    row: &CalendarRow,
+    day: &Day,
+    now: &ManifestEntry,
+    posted: &BTreeMap<String, Timestamp>,
+) -> bool {
     let days = Told::by_row(row).said();
     let mut words = days.get(day).into_iter().flatten();
     row.manifest.iter().any(|then| is_same_text(then, now))
         || words.any(|words| words.material_id == now.material_id)
+        || days.contains_key(day) && is_passed_over(row, &now.material_id, posted)
+}
+
+/// Whether `row` was made without this announcement and with a newer one: it was there, and had no
+/// place.
+fn is_passed_over(row: &CalendarRow, id: &str, posted: &BTreeMap<String, Timestamp>) -> bool {
+    let mut read = row.manifest.iter().map(|then| &then.material_id);
+    let Some(at) = posted
+        .get(id)
+        .filter(|_| !read.clone().any(|then| then == id))
+    else {
+        return false;
+    };
+    read.any(|then| posted.get(then).is_some_and(|newer| newer > at))
 }
 
 /// Whether a schedule counts a week in another way than the dates that were found, and no row

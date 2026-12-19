@@ -24,8 +24,8 @@ use pagelamp_core::ai_gate::{
 };
 use pagelamp_core::calendar::CourseCalendar;
 use pagelamp_core::calendar::answered::{
-    Since, counts_other_weeks, is_part_of, is_the_same_proposal, names_another_day,
-    quoted_materials, says_a_day_again,
+    SaidBefore, Since, counts_other_weeks, is_part_of, is_the_same_proposal, names_another_day,
+    quoted_materials, said_before, says_a_day_again,
 };
 use pagelamp_core::calendar::assemble::{
     Assembled, CalendarChange, CurrentCalendar, DateKind, ProposedDate, outcome_of,
@@ -1200,10 +1200,16 @@ fn scan_course(
     let in_force = own_answer.filter(|_| automatic);
     // A day that the student has decided about is news when something new says it.
     let answered = store.answered_calendars(&course.id)?;
+    let posted = store.announcements_posted(&course.id)?;
     let again = found.as_ref().is_some_and(|found| {
         let (dates, conflicts) = (&found.dates, &found.conflicts);
         let calendar = current.as_ref().map(|row| &row.calendar);
-        says_a_day_again(dates, conflicts, &inputs.manifest, calendar, &answered)
+        let manifest = &inputs.manifest;
+        says_a_day_again(dates, conflicts, manifest, calendar, &answered, &posted)
+    });
+    let before = found.as_ref().map_or_else(SaidBefore::default, |found| {
+        let (dates, conflicts) = (&found.dates, &found.conflicts);
+        said_before(dates, conflicts, &inputs.manifest, &answered, &posted)
     });
     // A sync doesn't ask about the dates in force because a schedule counts other weeks.
     let counts_other_weeks = !automatic
@@ -1218,7 +1224,9 @@ fn scan_course(
         let waits = row.state == CalendarState::Proposed;
         let in_force = in_force.filter(|_| !waits);
         let weeks = own_answer.filter(|_| !waits).map(|row| &row.calendar);
-        let mut since = inputs.since(store, row, found.as_ref(), in_force, weeks)?;
+        let nothing = SaidBefore::default();
+        let before = if waits { &nothing } else { &before };
+        let mut since = inputs.since(store, row, found.as_ref(), in_force, weeks, before)?;
         since.news |= !waits && (since.exam && says_exams || again || counts_other_weeks);
         Ok(since)
     };
@@ -1282,7 +1290,8 @@ fn scan_course(
         // Accepting what the materials show now would end the estimate.
         let ends_estimate = current.in_doubt(&staleness)
             && same.is_some_and(|found| found.passing)
-            && !inputs.reads_the_same_as(current);
+            && !inputs.reads_the_same_as(current)
+            && !inputs.leaves_out_a_doubt(store, current)?;
         if !settles && !ends_estimate {
             // A proposal of the scan that the student hasn't decided about, or one that went with
             // its words, which are back: the calendar that the AI read in these doesn't answer it.
@@ -5751,6 +5760,21 @@ mod tests {
         ids
     }
 
+    /// Every day of a card, also the ones to choose from.
+    fn days_told(row: &CalendarRow) -> BTreeSet<NaiveDate> {
+        let dates = row.dates.iter().flat_map(|d| {
+            let others = d.alternatives.iter().map(|other| other.date);
+            others.chain([d.date])
+        });
+        let options = row.checks.conflicts.iter().flat_map(|c| &c.options);
+        dates.chain(options.map(|option| option.date)).collect()
+    }
+
+    fn reads_note(store: &Store, course: &Course, id: &str) -> bool {
+        let id = material(&format!("announcement/{id}"));
+        announcements_read(store, course).contains(&id)
+    }
+
     /// However many documents a course has, its newest announcement is read, and a card doesn't
     /// change until something is new.
     #[test]
@@ -5857,6 +5881,119 @@ mod tests {
         let waits = after_a_sync(&store, &course);
         assert_eq!(waits.len(), 1);
         assert_eq!((waits[0].id, &waits[0].dates), (row.id, &row.dates));
+    }
+
+    /// After an answer, places go to announcements that weren't read before. What an older one
+    /// says of a day that the student has decided about is no news; a newer one still is.
+    #[test]
+    fn an_older_note_that_gets_a_place_says_no_day_again() {
+        let (store, course) = demo();
+        let last = "The last class is on December 4.";
+        for (id, text, day) in [
+            ("1", "See the outline for the schedule.", "2026-08-31"),
+            (
+                "2",
+                "The last day of classes is Friday, December 4, 2026.",
+                "2026-09-10",
+            ),
+            ("3", last, "2026-09-14"),
+            ("4", "Our last class is December 10.", "2026-10-06"),
+        ] {
+            announce(&store, id, text, day);
+        }
+        let row = after_a_sync(&store, &course).remove(0);
+        assert!(!reads_note(&store, &course, "3"));
+        let calendar = accept(&store, row.id).calendar;
+        assert_eq!(calendar.segments[0].last_class, Some(date("2026-12-10")));
+        assert!(after_a_sync(&store, &course).is_empty());
+        assert!(reads_note(&store, &course, "3"));
+        assert!(own_scan(&store, &course).is_none());
+        announce(&store, "5", last, "2026-10-07");
+        let row = after_a_sync(&store, &course).remove(0);
+        dismiss(&store, row.id);
+        assert!(after_a_sync(&store, &course).is_empty());
+        // An older one that has another text since says something new.
+        announce(
+            &store,
+            "2",
+            "Corrected: our last class is December 8.",
+            "2026-09-10",
+        );
+        assert_eq!(after_a_sync(&store, &course).len(), 1);
+    }
+
+    /// The same for a day that an earlier card told, and not the one in force.
+    #[test]
+    fn a_note_of_an_earlier_answer_that_is_read_again_is_no_news() {
+        let (store, course) = demo();
+        let (tuesday, friday) = (
+            "The last day of classes is Tuesday, December 8, 2026.",
+            "The last day of classes is Friday, December 4, 2026.",
+        );
+        let first = [
+            ("1", "Our last class is December 10.", "2026-09-02"),
+            ("2", tuesday, "2026-09-17"),
+            ("3", friday, "2026-09-25"),
+            ("4", tuesday, "2026-10-12"),
+        ];
+        for (id, text, day) in first {
+            announce(&store, id, text, day);
+            after_a_sync(&store, &course);
+        }
+        accept(&store, after_a_sync(&store, &course).remove(0).id);
+        announce(
+            &store,
+            "5",
+            "The last class is on December 4.",
+            "2026-10-19",
+        );
+        let row = after_a_sync(&store, &course).remove(0);
+        let first_note = material("announcement/1");
+        assert!(row.manifest.iter().all(|e| e.material_id != first_note));
+        let (last, other) = (date("2026-12-04"), date("2026-12-10"));
+        assert_eq!(row.calendar.segments[0].last_class, Some(last));
+        assert!(!days_told(&row).contains(&other), "{:?}", row.dates);
+        accept(&store, row.id);
+        assert!(after_a_sync(&store, &course).is_empty());
+        assert!(reads_note(&store, &course, "1"));
+        assert!(after_a_sync(&store, &course).is_empty());
+        // A new note that says it is news, also in the same words.
+        announce(&store, "6", "Our last class is December 10.", "2026-10-20");
+        assert_eq!(after_a_sync(&store, &course).len(), 1);
+    }
+
+    /// "There is no class in Week 8" puts the dates in doubt, also when it has lost its place.
+    #[test]
+    fn a_doubt_stays_while_the_course_has_the_note() {
+        let (store, course) = demo();
+        for (id, text, day) in [
+            (
+                "1",
+                "Please read the syllabus before the midterm.",
+                "2026-09-03",
+            ),
+            ("2", "The quiz is in week 7.", "2026-09-08"),
+            ("3", "There is no class in Week 8.", "2026-09-18"),
+            (
+                "4",
+                "The schedule for the labs starts on September 21.",
+                "2026-09-30",
+            ),
+            ("5", "Final exam: December 16, 2026.", "2026-10-08"),
+        ] {
+            announce(&store, id, text, day);
+        }
+        let row = after_a_sync(&store, &course).remove(0);
+        assert!(reads_note(&store, &course, "3"));
+        let row = accept(&store, row.id);
+        assert!(!row.checks.not_shown.is_empty() || row.checks.disagrees_with_notes);
+        for _ in 0..2 {
+            assert!(after_a_sync(&store, &course).is_empty());
+            assert!(!reads_note(&store, &course, "3"));
+        }
+        remove(&store, "announcement/3");
+        let row = after_a_sync(&store, &course).remove(0);
+        assert!(row.checks.passing);
     }
 
     /// Four documents and four announcements: the list on the screen, the scan and an AI reading
