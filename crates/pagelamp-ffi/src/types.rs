@@ -2164,6 +2164,7 @@ pub enum NotShownCode {
     Year,
     FirstClass,
     LastClass,
+    FinalExam,
     WeekNumbers,
     WeekAfterBreak,
     SecondHalfNumber,

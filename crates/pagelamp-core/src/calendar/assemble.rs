@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 
 use super::extraction::{ClaimKind, WeekKind};
 use super::numbering::{Row, Stated, Table};
-use super::proof::{Claimed, Facts, NotShown, NotShownCode};
+use super::proof::{Claimed, Facts, NotShown, NotShownCode, last_before_exams};
 use super::validate::{
     DateEvidence, DropCount, DropReason, MAX_TOPIC_CHARS, ValidDate, ValidWeek, Validated,
 };
@@ -51,8 +51,6 @@ const HALVES_APART_DAYS: i64 = 28;
 const MIN_SEGMENT_WEEKS: i64 = 4;
 const MAX_SEGMENT_WEEKS: i64 = 20;
 const MAX_COURSE_WEEKS: i64 = 36;
-const MAX_BREAK_DAYS: i64 = 21;
-pub(super) const MAX_WINTER_BREAK_DAYS: i64 = 35;
 const MAX_LONG_BREAKS: usize = 4;
 /// Weekdays off from which a break keeps a week from being one of classes.
 const LONG_BREAK_WEEKDAYS: i64 = 3;
@@ -449,6 +447,15 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
     if validated.stated_term_another_year {
         not_shown.push(NotShown::new(NotShownCode::AnotherYear, 0));
     }
+    // A material of another year that the dates come from.
+    let claims = validated.dates.iter().map(|date| &date.evidence);
+    let used = claims.chain(validated.weeks.iter().map(|row| &row.evidence));
+    for id in &validated.elsewhere {
+        if let Some(evidence) = used.clone().find(|used| used.material_id == *id) {
+            let what = NotShown::new(NotShownCode::AnotherYear, 0);
+            not_shown.push(what.with(vec![evidence.clone()]));
+        }
+    }
     for evidence in &validated.without_year {
         let what = NotShown::new(NotShownCode::Year, 0);
         not_shown.push(what.with(vec![evidence.clone()]));
@@ -535,6 +542,15 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
 
     let exam_field = Field::from_dates(of_kind(ClaimKind::ExamPeriod));
     let final_field = Field::from_dates(of_kind(ClaimKind::FinalExam));
+    let all_rows: Vec<&ValidWeek> = validated.weeks.iter().chain(&input.checks.rows).collect();
+    // No words for the last class: the last row of a schedule that runs to the exams.
+    if let Some(last @ None) = last_fields.last_mut()
+        && let Some(exams) = &exam_field
+        && let Some(on) = last_before_exams(&all_rows, (exams.span(), &exams.evidence))
+    {
+        let row = all_rows.iter().find(|row| row.starts_on == Some(on));
+        *last = row.map(|row| Field::from_row((on, row)));
+    }
 
     // Breaks: overlapping spans are one field (V9: identical ones merge, different ones are
     // alternatives, the later-published default); over-long ones are dropped (V7, by itself).
@@ -616,7 +632,8 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         };
         let span = field.span();
         let last_day = last_fields.iter().flatten().map(|last| last.date).max();
-        let weeks = (0..=days_between(span.start, span.end).clamp(0, MAX_BREAK_DAYS) / 7 + 1)
+        let weeks = (0..=days_between(span.start, span.end).clamp(0, super::MAX_BREAK_DAYS) / 7
+            + 1)
             .map(|week| add_days(monday_of(span.start), 7 * week))
             .filter(|monday| makes_break_week(&span, *monday));
         let passed_over = weeks.into_iter().any(|monday| {
@@ -765,7 +782,6 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
             not_shown.push(what.during(field.span()).with(field.evidence.clone()));
         }
     }
-    let all_rows: Vec<&ValidWeek> = validated.weeks.iter().chain(&input.checks.rows).collect();
     ask_about_rows(
         &table,
         |monday| table.number(&numbering, monday),
@@ -793,7 +809,6 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
             conflicts.push(conflict(kind, half, options));
         }
     }
-    let exams = exam_field.as_ref().map(Field::span);
     let claimed = Claimed {
         table: &table,
         numbering: &numbering,
@@ -809,10 +824,12 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
             .iter()
             .map(|field| (field.span(), field.evidence.as_slice()))
             .collect(),
-        exam_period: exams,
-        final_exam: final_field.as_ref().map(|field| field.date),
+        half_missing: input.full_year && first_fields.len() < 2,
+        exam_period: exam_field
+            .as_ref()
+            .map(|field| (field.span(), field.evidence.as_slice())),
+        final_exam: final_field.as_ref().map(Field::shown),
         rows: all_rows,
-        stated: &input.checks.stated,
         facts: &input.checks.facts,
     };
     not_shown.extend(claimed.not_shown());
@@ -1134,12 +1151,26 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
     })
 }
 
+/// The earliest day of the schedules.
+fn first_day<'a>(rows: impl Iterator<Item = &'a ValidWeek>) -> Option<NaiveDate> {
+    let stated = rows.filter(|row| !row.evidence.derived);
+    stated.filter_map(|row| row.starts_on).min()
+}
+
+/// Whether a row is of the course's first half: also one of a second table that starts in the
+/// same weeks as the first one (the lectures after the labs), from the `start` of both.
+fn is_of_first_half(row: &ValidWeek, start: Option<NaiveDate>) -> bool {
+    let near = |(on, start)| days_between(start, on) <= SEGMENT_GAP_DAYS;
+    row.run == 0 || row.week <= 1 && row.starts_on.zip(start).is_some_and(near)
+}
+
 /// The first class by the schedules' Week 0 or 1: the earliest of its days in the materials,
 /// and the other weeks they give (the newest material's is taken). A row that is only about a
 /// day off isn't it, the next one is.
 fn first_of_rows(weeks: &[ValidWeek]) -> Option<(Field, Vec<AlternativeDate>)> {
+    let start = first_day(weeks.iter());
     let dated = || {
-        let rows = weeks.iter().filter(|row| row.run == 0);
+        let rows = weeks.iter().filter(|row| is_of_first_half(row, start));
         rows.filter_map(|row| Some((row.starts_on?, row)))
     };
     // The row's own date comes before one in its words, and that before one worked out.
@@ -1224,11 +1255,7 @@ fn marked_weeks(checks: &CrossChecks) -> Vec<Row> {
 /// Whether a break is longer than the dates form takes (V7).
 fn is_too_long(found: &ValidDate) -> bool {
     let span = found.span();
-    let max = match break_kind(&found.label, span.start, span.end) {
-        BreakKind::WinterBreak => MAX_WINTER_BREAK_DAYS,
-        _ => MAX_BREAK_DAYS,
-    };
-    days_between(span.start, span.end) + 1 > max
+    days_between(span.start, span.end) + 1 > super::MAX_BREAK_DAYS
 }
 
 /// The half a date is in: the last one whose first class isn't after it.
@@ -1318,7 +1345,10 @@ fn ask_about_rows(
             conflicts.push(conflict(DateKind::BreakSpan, half, vec![doubted]));
         }
     }
-    let first = dated.iter().find(|(_, row)| row.run == 0 && row.week <= 1);
+    let start = first_day(rows.iter().copied());
+    let first = dated
+        .iter()
+        .find(|(_, row)| row.week <= 1 && is_of_first_half(row, start));
     if let Some((stated, row)) = first
         && stated.on != firsts[0].date
         && (number(stated.monday) != Some(row.week)
@@ -1753,12 +1783,25 @@ mod tests {
 
     /// The reader's answer, with a text that states the same first and last classes.
     fn input(validated: &Validated, today: NaiveDate) -> AssembleInput<'_> {
-        let classes = [ClaimKind::FirstClass, ClaimKind::LastClass];
-        let dates = validated.dates.iter().cloned();
+        let is_class =
+            |d: &&ValidDate| matches!(d.kind, ClaimKind::FirstClass | ClaimKind::LastClass);
+        let stated = || validated.dates.iter().filter(is_class);
+        let classes = stated().map(|said| crate::calendar::proof::StatedClass {
+            last: said.kind == ClaimKind::LastClass,
+            on: said.date,
+            part: false,
+            clear: true,
+            of_row: false,
+            evidence: said.evidence.clone(),
+        });
         AssembleInput {
             validated,
             checks: CrossChecks {
-                stated: dates.filter(|d| classes.contains(&d.kind)).collect(),
+                stated: stated().cloned().collect(),
+                facts: Facts {
+                    classes: classes.collect(),
+                    ..Facts::default()
+                },
                 ..CrossChecks::default()
             },
             current: None,
@@ -2361,10 +2404,10 @@ mod tests {
         dates.push(claim(
             ClaimKind::Break,
             date(2026, 11, 2),
-            Some(date(2026, 11, 30)),
+            Some(date(2026, 12, 7)),
             "Project weeks",
         ));
-        let v = validated(dates, Vec::new());
+        let mut v = validated(dates, Vec::new());
         let a = assemble(&input(&v, date(2026, 9, 28))).unwrap();
         assert_eq!(a.calendar.breaks.len(), 1);
         assert!(
@@ -2372,6 +2415,10 @@ mod tests {
                 .iter()
                 .any(|d| d.reason == DropReason::Inconsistent && d.count == 1)
         );
+        // Five weeks are not too long.
+        v.dates.last_mut().unwrap().end = Some(date(2026, 12, 6));
+        let a = assemble(&input(&v, date(2026, 9, 28))).unwrap();
+        assert_eq!(a.calendar.breaks.len(), 2);
     }
 
     /// V8: PageLamp's own evidence disagrees.

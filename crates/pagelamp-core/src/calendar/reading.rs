@@ -876,7 +876,7 @@ pub(super) mod tests {
                 format!("Week {} ({on}): topic\n", week + 1)
             })
             .collect();
-        let rows = format!("Fall 2026\nThe last class is on December 2.\n\n{rows}");
+        let rows = format!("Fall 2026\nThe last class is on November 30.\n\n{rows}");
         let proposal = scanned(&rows);
         assert_eq!(proposal.calendar.segments[0].first_class, day("2026-09-14"));
         assert_eq!(open(&proposal), [NotShownCode::FirstClass]);
@@ -1283,7 +1283,7 @@ pub(super) mod tests {
         ] {
             let off = [(span("2026-10-26", "2026-10-28"), true)];
             assert_eq!(breaks(&proposal), off);
-            assert_eq!(open(&proposal), []);
+            assert_eq!(open(&proposal), [NotShownCode::DaysOff], "it says more");
         }
         let words = "Fall break begins on October 26 and ends on October 28.";
         for proposal in [
@@ -1293,7 +1293,7 @@ pub(super) mod tests {
         ] {
             let off = [(span("2026-10-26", "2026-10-28"), true)];
             assert_eq!(breaks(&proposal), off);
-            assert_eq!(open(&proposal), []);
+            assert_eq!(open(&proposal), [NotShownCode::DaysOff], "it says more");
         }
         let last = reader(words, "2026-10-28", None);
         assert_eq!(open(&last), [NotShownCode::DaysOff]);
@@ -1305,11 +1305,12 @@ pub(super) mod tests {
         let proposal = scanned(&text(words));
         let off = span("2026-10-26", "2026-10-28");
         assert_eq!(breaks(&proposal)[0].0, off);
-        assert_eq!(open(&proposal), []);
+        assert_eq!(open(&proposal), [NotShownCode::DaysOff], "it says more");
         // Without it, nothing says how long the break is.
         let words = "Fall break begins October 26.";
         for proposal in [scanned(&text(words)), reader(words, "2026-10-26", None)] {
-            assert_eq!(open(&proposal), [NotShownCode::DaysOff]);
+            let open = open(&proposal);
+            assert!(open.contains(&NotShownCode::DaysOff), "{open:?}");
         }
         let until = "There are no classes until October 28.";
         assert_eq!(
@@ -1317,6 +1318,7 @@ pub(super) mod tests {
             [NotShownCode::DaysOff]
         );
         // A week is one, whatever is said of its ends; and a weekend before the return isn't off.
+        // With one of its days named, the student looks whether all of it is off.
         for words in [
             "Reading week begins October 26.",
             "Reading week begins October 26, and classes resume on November 2.",
@@ -1325,7 +1327,7 @@ pub(super) mod tests {
         ] {
             let proposal = scanned(&text(words));
             assert_eq!(breaks(&proposal)[0].0, span("2026-10-26", "2026-10-30"));
-            assert_eq!(open(&proposal), [], "{words}");
+            assert!(!proposal.passing, "{words}");
         }
     }
 
@@ -1362,7 +1364,7 @@ pub(super) mod tests {
                 vec![(tue, tue)],
             ),
             (
-                "First class: September 8 and 10. No class October 13.",
+                "Classes: September 8 and 10. No class October 13.",
                 &full,
                 vec![(tue, tue)],
             ),
@@ -1670,7 +1672,11 @@ pub(super) mod tests {
             );
             let days = [(span("2026-10-26", "2026-10-30"), false)];
             assert_eq!(breaks(&proposal), days, "{words}");
-            assert_eq!(open(&proposal), [NotShownCode::WeekAfterBreak], "{words}");
+            // (Which Tuesdays and Thursdays? The form doesn't say.)
+            let more = words.contains("Tuesdays").then_some(NotShownCode::DaysOff);
+            let mut expected = vec![NotShownCode::WeekAfterBreak];
+            expected.extend(more);
+            assert_eq!(open(&proposal), expected, "{words}");
         }
         // Named, and nothing says when.
         let words = "\nThere is no class in reading week.\n";

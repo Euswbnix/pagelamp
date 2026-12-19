@@ -8,6 +8,9 @@
 pub mod assemble;
 pub mod candidates;
 pub mod extraction;
+mod forms;
+#[cfg(test)]
+mod no_wrong_pass;
 mod numbering;
 pub mod proof;
 pub mod proposal;
@@ -147,7 +150,7 @@ pub enum DatesProblem {
     BreakReversed,
     /// A break lies outside the teaching dates.
     BreakOutsideCourse,
-    /// A break is longer than 21 days (a winter break: 35).
+    /// A break is longer than 35 days.
     BreakTooLong,
     /// More than 4 breaks of 3 or more weekdays.
     TooManyBreaks,
@@ -176,9 +179,7 @@ impl DatesProblem {
             }
             DatesProblem::BreakReversed => "a break ends before it starts",
             DatesProblem::BreakOutsideCourse => "a break lies outside the course's dates",
-            DatesProblem::BreakTooLong => {
-                "a break is longer than 3 weeks (5 weeks for a winter break)"
-            }
+            DatesProblem::BreakTooLong => "a break is longer than 5 weeks",
             DatesProblem::TooManyBreaks => "more than 4 breaks of 3 or more weekdays",
             DatesProblem::FirstWeekTooHigh => {
                 "a first week's number is higher than a course can have"
@@ -191,9 +192,8 @@ impl DatesProblem {
 const MAX_FIRST_WEEK: u32 = 36;
 /// Longest exam period after the last class in the dates form (8 weeks).
 const MAX_EXAM_DAYS: i64 = 56;
-/// Longest break (21 days; a winter break 35).
-const MAX_BREAK_DAYS: i64 = 21;
-const MAX_WINTER_BREAK_DAYS: i64 = 35;
+/// Longest break (5 weeks), in the dates form and in a proposal.
+const MAX_BREAK_DAYS: i64 = 35;
 /// At most this many breaks of 3 or more weekdays (shorter holidays don't count).
 const MAX_BREAKS: usize = 4;
 
@@ -311,12 +311,7 @@ fn from_dates(
         if !inside {
             problems.push(DatesProblem::BreakOutsideCourse);
         }
-        let max = if b.kind == BreakKind::WinterBreak {
-            MAX_WINTER_BREAK_DAYS
-        } else {
-            MAX_BREAK_DAYS
-        };
-        if days_between(b.span.start, b.span.end) + 1 > max {
+        if days_between(b.span.start, b.span.end) + 1 > MAX_BREAK_DAYS {
             problems.push(DatesProblem::BreakTooLong);
         }
         if weekdays_in(b.span) >= 3 {

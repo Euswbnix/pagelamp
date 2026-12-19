@@ -23,7 +23,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::assemble::MAX_WINTER_BREAK_DAYS;
+use super::MAX_BREAK_DAYS;
 use super::extraction::{
     CalendarExtraction, ClaimKind, ExtractedClaim, ExtractedWeek, NotFound, StatedTerm, WeekKind,
 };
@@ -101,11 +101,13 @@ pub(super) fn break_phrase(text: &str) -> Option<&str> {
         .next()
 }
 
-/// "Fall 2026", "Winter term 2027", "2026 Fall".
+/// "Fall 2026", "Winter term 2027", "Fall/Winter 2026-27", "2026 Fall", "Automne 2026".
 static STATED_TERM: LazyLock<Regex> = LazyLock::new(|| {
-    regex(
-        r"(?i)(?-u:\b)(?:(?:fall|autumn|winter|spring|summer)(?:\s+term)?\s+(?:19|20)\d{2}|(?:19|20)\d{2}\s+(?:fall|autumn|winter|spring|summer))(?-u:\b)",
-    )
+    regex(concat!(
+        r"(?i)(?:(?-u:\b)(?:(?:fall|autumn|automne)\s*(?:/|-|–|&|and|et)\s*)?(?:fall|autumn|winter|spring|summer|automne|hiver|printemps)|été)",
+        r"(?:\s+(?:term|semester|session|trimester|quarter))?\s+(?:19|20)\d{2}(?:\s?[-–/]\s?(?:20)?\d{2})?(?-u:\b)",
+        r"|(?-u:\b)(?:19|20)\d{2}\s+(?:fall|autumn|winter|spring|summer)(?-u:\b)|(?:19|20)\d{2}\s*年?\s*[秋冬春夏]",
+    ))
 });
 
 /// A row that starts with a week token.
@@ -167,14 +169,9 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
             while index < lines.len() {
                 let line = lines[index].trim();
                 // A one-cell-per-line table: "Week" followed by its other header cells.
-                if HEADER_CELL.is_match(line)
-                    && let Some(header_cells) = cell_header(&lines, index)
-                {
+                if let Some((header_cells, cells)) = cell_table(&lines, index, order) {
                     index += header_cells.len();
-                    let cells = &lines[index..];
-                    let blank = cells.iter().position(|cell| cell.trim().is_empty());
-                    let cells = &cells[..blank.unwrap_or(cells.len())];
-                    for row in cell_rows(cells, header_cells.len(), order) {
+                    for row in cells {
                         rows.push(&row.join("\n"), Some(&header_cells.join("\n")));
                         index += row.len();
                     }
@@ -295,6 +292,23 @@ fn heads_rows(lines: &[&str], index: usize, order: Option<NumericOrder>) -> bool
             .any(|date| wording::is_after_number(next, date))
 }
 
+/// The one-cell-per-line table that starts at `index` ("Week"): the cells of its header, and of
+/// each row.
+pub(super) fn cell_table<'a>(
+    lines: &[&'a str],
+    index: usize,
+    order: Option<NumericOrder>,
+) -> Option<(Vec<&'a str>, Vec<Vec<&'a str>>)> {
+    let first = lines[index].trim();
+    let header = HEADER_CELL
+        .is_match(first)
+        .then(|| cell_header(lines, index))??;
+    let cells = &lines[index + header.len()..];
+    let blank = cells.iter().position(|cell| cell.trim().is_empty());
+    let rows = cell_rows(&cells[..blank.unwrap_or(cells.len())], header.len(), order);
+    Some((header, rows))
+}
+
 /// The header of a one-cell-per-line table starting at `index` ("Week"): its cells, when rows
 /// follow.
 fn cell_header<'a>(lines: &[&'a str], index: usize) -> Option<Vec<&'a str>> {
@@ -351,7 +365,11 @@ fn cell_rows<'a>(
         };
         // A break's row without a number, alone or after a numbered one.
         let from = if own.is_some() { at + 2 } else { at };
-        let loose = (from..end).find(|start| no_number(*start) && names_break(*start, end));
+        // (It starts after a full row, else with its dash, else with its first date.)
+        let is_dash = |at: &usize| matches!(lines[*at].trim(), "-" | "–" | "—" | "*");
+        let starts = (from..end).filter(|at| own.is_some() && *at == full);
+        let mut starts = starts.chain((from..end).filter(is_dash)).chain(from..end);
+        let loose = starts.find(|start| no_number(*start) && names_break(*start, end));
         match (own, loose) {
             (None, Some(start)) if start == at => {}
             (None, _) => break,
@@ -450,7 +468,7 @@ fn stated_breaks(sentence: &str, order: Option<NumericOrder>, source: &str) -> V
     // A range this long is a term's, not a break's.
     let long_enough = |mention: &DateMention| {
         let Some(end) = &mention.end else { return true };
-        days_to(&mention.start, end).is_some_and(|days| (2..=MAX_WINTER_BREAK_DAYS).contains(&days))
+        days_to(&mention.start, end).is_some_and(|days| (2..=MAX_BREAK_DAYS).contains(&days))
     };
     let stated = mentions.iter().filter(|mention| {
         long_enough(mention) && wording::is_breaks_date(sentence, mention, &mentions)
@@ -471,6 +489,7 @@ fn stated_breaks(sentence: &str, order: Option<NumericOrder>, source: &str) -> V
 
 /// The claims of one line: each keyword with its date.
 fn line_claims(line: &str, order: Option<NumericOrder>, source: &str) -> Vec<ExtractedClaim> {
+    static MIDTERM: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)mid-?\s?terms?\s+$|期中$"));
     let line = line.trim();
     let mentions = find_dates(line, order);
     if mentions.is_empty() {
@@ -481,6 +500,10 @@ fn line_claims(line: &str, order: Option<NumericOrder>, source: &str) -> Vec<Ext
     let mut keywords: Vec<(ClaimKind, std::ops::Range<usize>, String)> = Vec::new();
     for (kind, pattern) in KEYWORDS.iter() {
         for found in pattern.find_iter(&own) {
+            // "Midterm exam week" isn't the exam period.
+            if *kind == ClaimKind::ExamPeriod && MIDTERM.is_match(&own[..found.start()]) {
+                continue;
+            }
             // "final exam period" is the exam period, not a final exam.
             let covered = keywords
                 .iter()
@@ -527,6 +550,8 @@ fn line_claims(line: &str, order: Option<NumericOrder>, source: &str) -> Vec<Ext
         };
         let kind = match (kind, mention.end.is_some()) {
             (ClaimKind::ExamPeriod, false) => continue,
+            // "Moved from December 1 to December 8": which of them is it?
+            (ClaimKind::FirstClass | ClaimKind::LastClass, true) => continue,
             (ClaimKind::FinalExam, true) => ClaimKind::ExamPeriod,
             (kind, _) => kind,
         };

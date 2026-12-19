@@ -648,6 +648,7 @@ fn not_shown(what: &NotShown) -> String {
         NotShownCode::FirstClass => format!("that {days} is the first class{part}"),
         NotShownCode::LastClass if what.date.is_none() => format!("when the last class is{part}"),
         NotShownCode::LastClass => format!("that {days} is the last class{part}"),
+        NotShownCode::FinalExam => format!("that {days} is the final exam"),
         NotShownCode::WeekNumbers => "enough dated week numbers to check the count".to_string(),
         NotShownCode::WeekAfterBreak => {
             counted(&format!("which week number follows the break of {days}"))

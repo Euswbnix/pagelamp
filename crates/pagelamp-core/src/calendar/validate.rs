@@ -40,6 +40,7 @@ use serde::{Deserialize, Serialize};
 
 use super::assemble::SEGMENT_GAP_DAYS;
 use super::extraction::{CalendarExtraction, ClaimKind, ExtractedClaim, ExtractedWeek, WeekKind};
+use super::forms;
 use super::scan::{break_phrase, stated_terms};
 use super::text::{
     OriginalWords, TextPart, find_quote, match_form, original_words, quote_position,
@@ -180,9 +181,9 @@ pub struct ValidWeek {
     pub called_off: Option<bool>,
     /// The date is the row's own, not just one that occurs in its words.
     pub own_date: bool,
-    /// The date may be the start of the week rather than a class: the row gives a stretch of
-    /// days or a Sunday, or most of the table's dates are Mondays and nothing says that classes
-    /// are on Mondays.
+    /// The date is no day of class by itself: it may stand for its week (a stretch of days, a
+    /// Sunday, a column "Week of", or most of the table's dates are Mondays and nothing says
+    /// that classes are on Mondays), or be a lab's or a tutorial's.
     pub week_of: bool,
     pub topic: Option<String>,
     pub evidence: DateEvidence,
@@ -397,21 +398,32 @@ pub fn validate(
         .unwrap_or(NaiveDate::MIN);
 
     // The first class: the earliest first-class claim, else a dated week 0/1 row.
-    let first_candidates = claims
+    let first_of = |is_of: &dyn Fn(&SourceMaterial) -> bool, around: NaiveDate| {
+        let claims = claims.iter();
+        let stated = claims
+            .filter(|(claim, source, _)| claim.kind == ClaimKind::FirstClass && is_of(source))
+            .map(|(_, _, found)| found.start);
+        let first_rows = rows
+            .iter()
+            .filter(|(row, ..)| row.week <= 1 && is_of(row.source))
+            .filter_map(|(_, _, found)| found.as_ref().map(|f| f.start));
+        let placed = stated.chain(first_rows);
+        placed
+            .filter_map(|partial| match place_first(partial, around) {
+                Placement::Date(date) => Some(date),
+                _ => None,
+            })
+            .min()
+    };
+    let first_class = first_of(&of_this_year, anchor);
+    // Another year's material has its own.
+    let elsewhere: HashMap<&str, NaiveDate> = elsewhere
         .iter()
-        .filter(|(claim, source, _)| claim.kind == ClaimKind::FirstClass && of_this_year(source))
-        .map(|(_, _, found)| found.start)
-        .chain(
-            rows.iter()
-                .filter(|(row, ..)| row.week <= 1 && of_this_year(row.source))
-                .filter_map(|(_, _, found)| found.as_ref().map(|f| f.start)),
-        );
-    let first_class = first_candidates
-        .filter_map(|partial| match place_first(partial, anchor) {
-            Placement::Date(date) => Some(date),
-            _ => None,
+        .map(|(id, own)| {
+            let first = first_of(&|source| source.material_id == *id, *own);
+            (*id, first.unwrap_or(*own))
         })
-        .min();
+        .collect();
     let reference = ctx.first_class.or(first_class).unwrap_or(anchor);
     let reference_of = |source: &SourceMaterial| {
         let own = elsewhere.get(source.material_id.as_str());
@@ -618,8 +630,8 @@ pub fn validate(
             row.evidence.material_id == source.material_id && row.starts_on.is_some()
         };
         let rows: Vec<&mut ValidWeek> = placed_rows.iter_mut().filter(own).collect();
-        let mondays = rows.iter().filter(|row| row.monday == row.starts_on);
-        if mondays.count() * 2 > rows.len() && !wording::says_mondays(&material_text(source)) {
+        let days: Vec<NaiveDate> = rows.iter().filter_map(|row| row.starts_on).collect();
+        if forms::are_weeks(&days, &forms::class_weekdays(&material_text(source))) {
             rows.into_iter().for_each(|row| row.week_of = true);
         }
     }
@@ -1102,6 +1114,7 @@ fn check_row<'a>(
     let headings = given
         .and_then(|given| wording::heading_cells(&original_text(source, given).text))
         .or_else(|| wording::headings(&before));
+    let title = wording::title(&before);
     let mentions = find_dates(&text, order);
     let opens_with_date = mentions
         .first()
@@ -1138,7 +1151,7 @@ fn check_row<'a>(
         None => (None, None),
         Some(day) => match dates.iter().find(|m| same_day(&m.start, day)) {
             Some(mention) => {
-                let week_of = wording::is_week_of(&text, mention);
+                let week_of = forms::is_a_weeks(&text, mention, headings.as_deref(), title);
                 let found = of(mention);
                 (Some(Found { week_of, ..found }), claimed)
             }
@@ -1564,9 +1577,9 @@ fn clean(text: &str, max: usize) -> String {
 
 /// The first day of a stated term such as "Fall 2026", "Winter 2027", "Summer 2026",
 /// "2026 Fall", "2026秋季", "Fall/Winter 2026-27" (the fall's), "Winter 2026-27" (2027).
-fn stated_term_start(text: &str) -> Option<NaiveDate> {
+pub(super) fn stated_term_start(text: &str) -> Option<NaiveDate> {
     static TERM: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)(?:(?P<fall>fall|autumn)\s*(?:/|-|–|&|and)\s*)?(?P<s1>fall|autumn|winter|spring|summer|automne|hiver|printemps|été|秋|冬|春|夏)\D{0,3}(?P<y1>(?:19|20)\d{2})(?P<next>\s*[-–—/]\s*(?:20)?\d{2}(?-u:\b))?|(?P<y2>(?:19|20)\d{2})\D{0,3}(?P<s2>fall|autumn|winter|spring|summer|秋|冬|春|夏)")
+        Regex::new(r"(?i)(?:(?P<fall>fall|autumn|automne)\s*(?:/|-|–|&|and|et)\s*)?(?P<s1>fall|autumn|winter|spring|summer|automne|hiver|printemps|été|秋|冬|春|夏)(?:\s+(?:term|semester|session|trimester|quarter))?\D{0,3}(?P<y1>(?:19|20)\d{2})(?:\s*[-–—/]\s*(?:20)?(?P<next>\d{2})(?-u:\b))?|(?P<y2>(?:19|20)\d{2})\D{0,3}(?P<s2>fall|autumn|winter|spring|summer|秋|冬|春|夏)")
             .expect("valid regex")
     });
     let captures = TERM.captures(text)?;
@@ -1589,7 +1602,10 @@ fn stated_term_start(text: &str) -> Option<NaiveDate> {
         _ => 5,
     };
     // A school year's winter is in its second year.
-    let later = month < 9 && captures.name("next").is_some();
+    let next = captures
+        .name("next")
+        .and_then(|next| next.as_str().parse().ok());
+    let later = month < 9 && next == Some((year + 1) % 100);
     NaiveDate::from_ymd_opt(year + i32::from(later), month, 1)
 }
 
