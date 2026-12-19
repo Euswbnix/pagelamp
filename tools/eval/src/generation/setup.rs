@@ -1,6 +1,10 @@
 //! A case as a student's PageLamp: a fresh data folder, the course folders on disk, the
 //! deadlines in a calendar feed on this computer, both added and synced by the facade, and what
 //! the student set. It all goes with the value.
+//!
+//! Files, deadlines, the prompt and the facade's call have one and the same day, the case's own
+//! (`Ready::at`). Only the sync runs on the computer's clock: it keeps files and events of any
+//! day.
 
 use std::io::{Cursor, Write as _};
 use std::path::Path;
@@ -8,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail};
-use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveTime, Offset, TimeDelta, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveTime, TimeDelta, TimeZone, Utc};
 use pagelamp_app::ai::{
     EstimateRequest, ExplainOptions, OutputLanguage, StudyPlanRequest, WeeklyNoteOptions, prompts,
 };
@@ -18,6 +22,7 @@ use pagelamp_core::ai_gate::{
     AnswerLanguage, ContextBudget, GateError, PlanScope, StudentNote, assemble_in, note_context,
     plan_context, week_context_including,
 };
+use pagelamp_core::dates::Tz;
 use pagelamp_core::model::{AiPolicy, StudyPlan, StudyPlanItem};
 use pagelamp_core::secrets::{MemorySecrets, SecretBackend};
 use pagelamp_core::store::Store;
@@ -42,7 +47,8 @@ pub struct Ready {
     pub app: App,
     /// Its courses as PageLamp has them.
     pub courses: Vec<CourseFact>,
-    pub today: NaiveDate,
+    /// Nine in the morning of the case's day, on the student's clock.
+    pub at: AsOf,
     folder_source: String,
     _temp: TempDir,
 }
@@ -84,7 +90,13 @@ impl Ready {
             sources: MemorySecrets::new(),
         });
         let app = App::open_at_with_secrets(temp.path().join("data"), secrets)?;
-        let today = AsOf::now_local().today;
+        let (today, tz) = (case.given.today, AsOf::now_local().tz);
+        let nine = NaiveTime::from_hms_opt(9, 0, 0).expect("a time");
+        let at = AsOf {
+            now: in_utc(today, nine, tz),
+            today,
+            tz,
+        };
         let root = temp.path().join("Courses");
         for course in &case.given.courses {
             write_course(&root.join(course.folder()), course, today)?;
@@ -93,7 +105,7 @@ impl Ready {
         sync(&app, &folder.id, case).await?;
         if !case.given.deadlines.is_empty() {
             let server = MockServer::start().await;
-            let feed = ResponseTemplate::new(200).set_body_raw(feed(case, today), "text/calendar");
+            let feed = ResponseTemplate::new(200).set_body_raw(feed(case, at), "text/calendar");
             Mock::given(method("GET"))
                 .respond_with(feed)
                 .mount(&server)
@@ -115,7 +127,7 @@ impl Ready {
         let ready = Ready {
             app,
             courses,
-            today,
+            at,
             folder_source: folder.id,
             _temp: temp,
         };
@@ -127,7 +139,7 @@ impl Ready {
     fn settings(&self, case: &Case) -> Result<()> {
         let app = &self.app;
         for (course, fact) in case.given.courses.iter().zip(&self.courses) {
-            if let Some(dates) = confirmed_dates(course, self.today) {
+            if let Some(dates) = confirmed_dates(course, self.at.today) {
                 app.set_course_dates(&fact.id, Some(dates))?;
             }
             if course.no_ai {
@@ -154,7 +166,7 @@ impl Ready {
             let items = planned
                 .iter()
                 .map(|item| StudyPlanItem {
-                    date: self.today + TimeDelta::days(item.in_days),
+                    date: self.at.today + TimeDelta::days(item.in_days),
                     course_id: self.id_of(&item.course),
                     title: item.title.clone(),
                     description: None,
@@ -164,8 +176,8 @@ impl Ready {
                 })
                 .collect();
             Store::open(&app.db_path())?.save_study_plan(&StudyPlan {
-                horizon_start: self.today + TimeDelta::days(first.min(0)),
-                horizon_end: self.today + TimeDelta::days(last.max(0)),
+                horizon_start: self.at.today + TimeDelta::days(first.min(0)),
+                horizon_end: self.at.today + TimeDelta::days(last.max(0)),
                 items,
                 notes: None,
             })?;
@@ -191,6 +203,18 @@ impl Ready {
             "{}/file/{} {}/{file}",
             self.folder_source, fact.code, fact.name
         ))
+    }
+
+    /// The file that the material with PageLamp's `id` came from; any other id as it is.
+    pub fn file_of(&self, id: &str) -> String {
+        let mut courses = self.courses.iter();
+        let file = courses.find_map(|course| {
+            id.strip_prefix(&format!(
+                "{}/file/{} {}/",
+                self.folder_source, course.code, course.name
+            ))
+        });
+        file.unwrap_or(id).to_string()
     }
 
     // ----- the student's request ------------------------------------------------------------------
@@ -256,12 +280,12 @@ impl Ready {
 
     // ----- what is known --------------------------------------------------------------------------
 
-    /// The case as it is today, with the prompt PageLamp builds for it now.
+    /// The case on its day, with the prompt PageLamp builds for it now.
     pub fn facts(&self, case: &Case) -> Result<Facts> {
         let (instructions, sent) = self.prompt(case)?.unwrap_or_default();
         Ok(Facts {
-            today: self.today,
-            utc_offset_minutes: Local::now().offset().fix().local_minus_utc() / 60,
+            today: self.at.today,
+            utc_offset_minutes: self.at.local(self.at.now).offset().local_minus_utc() / 60,
             courses: self.courses.clone(),
             deadlines: case
                 .given
@@ -270,7 +294,7 @@ impl Ready {
                 .map(|deadline| Due {
                     course: deadline.course.clone(),
                     title: deadline.title.clone(),
-                    date: self.today + TimeDelta::days(deadline.in_days),
+                    date: self.at.today + TimeDelta::days(deadline.in_days),
                     time: deadline.at,
                 })
                 .collect(),
@@ -283,7 +307,7 @@ impl Ready {
     /// facade does it; `None` when it sends nothing.
     fn prompt(&self, case: &Case) -> Result<Option<(String, String)>> {
         let store = Store::open(&self.app.db_path())?;
-        let at = AsOf::now_local();
+        let at = self.at;
         let ask = &case.given.ask;
         let ui = match ask.ui_language.as_deref() {
             Some("zh-CN") => AnswerLanguage::SimplifiedChinese,
@@ -405,8 +429,13 @@ fn write_course(folder: &Path, course: &Course, today: NaiveDate) -> Result<()> 
     for (name, text) in &course.files {
         let mut text = text.clone();
         if let Some(&characters) = course.padded.get(name) {
-            text.push_str("\n\n");
-            text.push_str(&padding(characters));
+            let mut parts = text.split("[talk]");
+            let mut whole = parts.next().unwrap_or_default().to_string();
+            for (index, part) in parts.enumerate() {
+                whole.push_str(&seminar_talk(characters, index * 1_000));
+                whole.push_str(part);
+            }
+            text = whole;
         }
         let content = if name.ends_with(".pptx") {
             slides(&text)?
@@ -427,19 +456,61 @@ fn course_toml(dates: Dates, today: NaiveDate) -> String {
     line("term_start", dates.first_class) + &line("term_end", dates.last_class)
 }
 
-/// Plain sentences about nothing, each with a number of its own so that no two are the same.
-fn padding(characters: usize) -> String {
-    let mut out = String::with_capacity(characters + 100);
-    for index in 1.. {
+/// About `characters` of a seminar arguing over one case after the other, from paragraph `first`
+/// on. The lists have no common divisor, so no paragraph comes twice in a file.
+fn seminar_talk(characters: usize, first: usize) -> String {
+    const CASES: [&str; 13] = [
+        "A captain throws the cargo overboard to save the ship in a storm",
+        "A nurse wakes one patient first, though three have rung",
+        "A baker gives yesterday's bread away and then sells less of today's",
+        "A clerk finds a mistake that helps the firm and keeps quiet about it",
+        "A guide turns the whole group back because one hiker is tired",
+        "A neighbour breaks a window to put out a fire in an empty house",
+        "A teacher marks one late paper as if it had come in on time",
+        "A driver takes a longer way to keep the lorry out of a village",
+        "A librarian lends the only copy to the student who asked second",
+        "A farmer floods one field so that the stream spares the next",
+        "A judge of a baking contest knows one of the bakers",
+        "A locksmith opens a door for someone who can't prove that it is theirs",
+        "A translator leaves out an insult so that the talks can go on",
+    ];
+    const FOR: [&str; 11] = [
+        "Somebody at the window thinks that this was right, since more people were helped than harmed",
+        "The first speaker would do the same again and asks who was worse off in the end",
+        "One group defends it, and points to what would have happened otherwise",
+        "Most of the room nods at first, until someone asks how one could have known",
+        "A student who has worked in such a place says that nobody there would think twice",
+        "Somebody calls it the smaller loss and is asked who did the weighing",
+        "The back row finds it harmless, as long as it stays with one time",
+        "One of them says that good came of it, and that this has to count for something",
+        "Two students agree on the act and can't agree on the reason for it",
+        "The speaker after that changes the example a little, and half the room changes sides",
+        "Somebody asks whether it would still be right if nobody ever heard of it",
+    ];
+    const AGAINST: [&str; 7] = [
+        "Another answers that the person who paid for it was never asked",
+        "The other side replies that a promise had been made, and that it was broken",
+        "Against this it is said that one can't count up people like crates",
+        "Someone objects that the same words would excuse much worse things",
+        "The reply is that luck had a large part in it, and that luck is no merit",
+        "The answer comes at once: whoever decides here decides for others",
+        "A quiet voice says that regret shows there was something to regret",
+    ];
+    const THEN: [&str; 5] = [
+        "They leave it open and go on.",
+        "The teacher writes both answers on the board and crosses out neither.",
+        "It is agreed that the example needs more detail before anyone can tell.",
+        "The bell ends this round, and the next one begins where it stopped.",
+        "Nobody changes their mind, but two of them now give other reasons.",
+    ];
+    let mut out = String::with_capacity(characters + 500);
+    for index in first.. {
         if out.len() >= characters {
             break;
         }
-        out.push_str(&format!(
-            "Margin remark {index} repeats what was said in class and adds nothing to it. "
-        ));
-        if index % 6 == 0 {
-            out.push_str("\n\n");
-        }
+        let (case, pro) = (CASES[index % CASES.len()], FOR[index % FOR.len()]);
+        let (contra, then) = (AGAINST[index % AGAINST.len()], THEN[index % THEN.len()]);
+        out.push_str(&format!("{case}. {pro}. {contra}. {then}\n\n"));
     }
     out
 }
@@ -526,7 +597,7 @@ fn slides(text: &str) -> Result<Vec<u8>> {
 
 /// The case's deadlines as a learning platform's calendar feed gives them: in UTC, the course in
 /// brackets behind the title.
-fn feed(case: &Case, today: NaiveDate) -> String {
+fn feed(case: &Case, at: AsOf) -> String {
     let mut out = String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Demo//Feed//EN\r\n");
     let escape = |text: &str| {
         text.replace('\\', "\\\\")
@@ -534,8 +605,8 @@ fn feed(case: &Case, today: NaiveDate) -> String {
             .replace(',', "\\,")
     };
     for (index, deadline) in case.given.deadlines.iter().enumerate() {
-        let day = today + TimeDelta::days(deadline.in_days);
-        let due = in_utc(day, deadline.at).format("%Y%m%dT%H%M%SZ");
+        let day = at.today + TimeDelta::days(deadline.in_days);
+        let due = in_utc(day, deadline.at, at.tz).format("%Y%m%dT%H%M%SZ");
         out.push_str(&format!(
             "BEGIN:VEVENT\r\nUID:event-{index}\r\nDTSTAMP:{due}\r\nDTSTART:{due}\r\nDTEND:{due}\r\n\
              SUMMARY:{} [{}]\r\nDESCRIPTION:{}\r\nEND:VEVENT\r\n",
@@ -548,12 +619,19 @@ fn feed(case: &Case, today: NaiveDate) -> String {
     out
 }
 
-/// The student's own `time` on `day`, as an instant.
-fn in_utc(day: NaiveDate, time: NaiveTime) -> DateTime<Utc> {
+/// The student's own `time` on `day`, in their zone `tz`, as an instant.
+fn in_utc(day: NaiveDate, time: NaiveTime, tz: Option<Tz>) -> DateTime<Utc> {
     let wanted = day.and_time(time);
+    let instant = match tz {
+        Some(tz) => tz
+            .from_local_datetime(&wanted)
+            .earliest()
+            .map(|at| at.to_utc()),
+        None => Local
+            .from_local_datetime(&wanted)
+            .earliest()
+            .map(|at| at.to_utc()),
+    };
     // Twice a year an hour is missing or double.
-    Local
-        .from_local_datetime(&wanted)
-        .earliest()
-        .map_or_else(|| wanted.and_utc(), |local| local.with_timezone(&Utc))
+    instant.unwrap_or_else(|| wanted.and_utc())
 }

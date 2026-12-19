@@ -7,7 +7,6 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use chrono::{NaiveDate, TimeDelta};
-use pagelamp_core::views::AsOf;
 use pagelamp_eval::generation::Feature;
 use pagelamp_eval::generation::case::{self, Case};
 use pagelamp_eval::generation::judge;
@@ -152,13 +151,13 @@ async fn ordinary_answers_get_the_verdict_a_person_would_give() {
     let models = [String::from("demo-writer")];
     let server = mock::serve(&models, KEY, move |request| {
         let body: Value = serde_json::from_slice(&request.body).unwrap();
+        let now = shown.lock().unwrap().clone();
+        let (case, answer) = now.unwrap();
         let facts = Facts {
-            today: AsOf::now_local().today,
+            today: case.given.today,
             sent: body["messages"][0]["content"].as_str().unwrap().to_string(),
             ..Facts::default()
         };
-        let now = shown.lock().unwrap().clone();
-        let (case, answer) = now.unwrap();
         let answer = filled(&answer, &case, &facts).to_string();
         mock::stream("demo-writer", &answer, "end_turn", 1_000, 500)
     })
