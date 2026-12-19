@@ -5511,6 +5511,26 @@ mod tests {
         assert!(after_a_sync(&store, &course).is_empty());
     }
 
+    /// The outline gets its rows after a dismissal, and gives the dates in force. They have lost no
+    /// words, so there is nothing to ask.
+    #[test]
+    fn dates_in_force_that_lost_no_words_need_no_new_ones() {
+        let (store, course) = demo_at_school();
+        outline(&store, BARE);
+        let in_force = accept(&store, after_a_sync(&store, &course)[0].id);
+        let note = "Midterm test: October 28, 2026, in class. \
+                    The last day of classes is Friday, December 4, 2026.";
+        announce(&store, "1", note, "2026-08-25");
+        dismiss(&store, after_a_sync(&store, &course)[0].id);
+        announce(&store, "2", "The room has changed.", "2026-09-02");
+        announce(&store, "3", "Welcome to the course.", "2026-09-04");
+        let rows = "Week 7 (October 20, 2026): Rocks\nWeek 8 (November 3, 2026): Stones\n";
+        outline(&store, &format!("{BARE}{rows}"));
+        assert!(!store.calendar_staleness(&in_force).unwrap().stale);
+        assert!(after_a_sync(&store, &course).is_empty());
+        assert_eq!(own_scan(&store, &course), None);
+    }
+
     /// The week is off in the dates in force, and the schedule's row says so now. Where they have
     /// classes in it, that is news, also after the student dismissed that week.
     #[test]

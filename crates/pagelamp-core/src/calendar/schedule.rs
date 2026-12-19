@@ -73,9 +73,10 @@ impl Schedule {
             let heads_weeks = |line: &&str| {
                 heads_week_column(line) || heads_columns(line) && row_number(line, None).is_none()
             };
-            let heads_weeks = heads_weeks(&texts[at]);
+            let is_heading = !ends_a_sentence(&texts, at);
+            let heads_weeks = is_heading && heads_weeks(&texts[at]);
             if heads_weeks && starts_weeks(&texts, at, order)
-                || headings_at(&texts, at).is_some_and(|cells| heads_week(&cells))
+                || is_heading && headings_at(&texts, at).is_some_and(|cells| heads_week(&cells))
             {
                 last_week = Some(0);
             }
@@ -333,6 +334,20 @@ fn starts_weeks(lines: &[&str], at: usize, order: Option<NumericOrder>) -> bool 
     heads_week(&[line.to_string()])
         || heads_columns(line) && has_columns
         || heads_rows(lines, at, order) && !is_weekday
+}
+
+/// Whether the line only ends the sentence of the one above: "The laboratory meets every" / "week,
+/// on Thursdays."
+fn ends_a_sentence(lines: &[&str], at: usize) -> bool {
+    let line = lines[at].trim();
+    let before = at
+        .checked_sub(1)
+        .map_or("", |above| lines[above].trim_end());
+    let is_text = !before.contains(['|', '\t']) && before.split_whitespace().count() >= 3;
+    is_text
+        && before.ends_with(char::is_alphabetic)
+        && line.starts_with(char::is_lowercase)
+        && line.ends_with(['.', ':', ';', '!'])
 }
 
 /// How many days lie between the two, in the nearest year if the date has none.
@@ -865,6 +880,9 @@ mod tests {
             "Week-by-week labs",
             "The laboratory meets every\nweek except during the reading week.",
             "The laboratory meets every\nweek, except during the reading week.",
+            "The laboratory meets every\nweek.",
+            "The laboratory meets every\nweek, on Thursdays.",
+            "Les travaux pratiques ont lieu chaque\nsemaine.",
             "Semaine de lecture : aucun labo",
             "周四实验安排",
         ] {
@@ -879,8 +897,12 @@ mod tests {
             "Week Date Topic",
             "Week, Date, Topic",
             "Week  Date  Topic",
+            "Where we are now\nweek, date, topic",
         ] {
             assert!(!has(heading, &moved), "{heading}");
+        }
+        for heading in ["Week, Date, Topic", "Week  Date  Topic"] {
+            assert!(!has(&format!("{heading}\n"), &moved), "{heading}");
         }
     }
 
