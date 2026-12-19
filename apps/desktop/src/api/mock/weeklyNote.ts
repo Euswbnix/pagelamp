@@ -50,6 +50,8 @@ export function createWeeklyNoteMock(deps: {
   courses: () => MockCourse[];
   lifecycleOf: (c: MockCourse) => CourseLifecycle;
   deadlinesWithin: (courses: MockCourse[], daysAhead: number, daysBack: number) => Deadline[];
+  /** The courses of today's study plan items (the note lists the items' titles). */
+  plannedToday: () => MockCourse[];
   /** The week has nothing to write about (the facade's writable_note_context). */
   nothingToWrite: () => boolean;
   /** The AI gate for the note (the student may go over a reached budget, never automatically). */
@@ -117,6 +119,8 @@ export function createWeeklyNoteMock(deps: {
     const written = visible.filter(
       (c) => active.includes(c) || deps.deadlinesWithin([c], 7, 0).length > 0,
     );
+    // Hiding or removing a course stops the note also when only a plan item of it is in there.
+    const named = [...written, ...deps.plannedToday()];
     // The gate refuses no model chosen, then nothing to write about (from the estimate, as the
     // facade does), then the rest. Automatic runs never go over the budget.
     const run = await deps.gate(automatic ? false : overrideBudget);
@@ -132,12 +136,12 @@ export function createWeeklyNoteMock(deps: {
     // meanwhile counts too.
     const kept = async () => {
       const provider = await deps.backendExists(run.backend);
-      const there = written.every((c) => deps.courses().includes(c));
+      const there = named.every((c) => deps.courses().includes(c));
       if (there && !provider) {
         onEvent({ type: "finished", ok: false });
         throw notKept("the weekly note was written");
       }
-      if (!there || written.some((c) => c.course.hidden)) cancelled.add(generationId);
+      if (!there || named.some((c) => c.course.hidden)) cancelled.add(generationId);
       stop();
     };
     onEvent({ type: "stage", stage: "building_context" });

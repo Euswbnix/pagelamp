@@ -186,6 +186,43 @@ describe("mock weekly note", () => {
     }
   });
 
+  it("saves nothing once a course it has only a plan item of was hidden or removed", async () => {
+    const course = "folder:demo-courses/course/DEMO101";
+    for (const leave of ["stay", "hide", "remove"] as const) {
+      let clock = TUESDAY;
+      const api = createMockApi({
+        ...fast,
+        syncStepMs: 150,
+        scenario: "ai-key",
+        now: () => clock,
+      });
+      // Ended, its last deadline over, and planned for today all the same.
+      clock = new Date(2026, 9, 13, 10, 0);
+      await api.setCourseDates(course, {
+        first_class: "2026-01-12",
+        last_class: "2026-04-10",
+        exams_end: "2026-04-24",
+        breaks: [],
+      });
+      await api.generateStudyPlan({ courses: [course] }, "p-1", () => {});
+      const { plan } = await api.acceptStudyPlan("p-1");
+      expect(plan.items.some((i) => i.date === "2026-10-13" && i.course_id === course)).toBe(true);
+      const types: string[] = [];
+      const run = api
+        .writeWeeklyNote("n-1", {}, (e) => types.push(e.type))
+        .then(
+          (note) => note.meta.context?.courses.map((c) => c.course_id),
+          (e: ApiError) => e.kind,
+        );
+      await vi.waitFor(() => expect(types).toContain("started"), { interval: 1 });
+      if (leave === "hide") await api.setCourseHidden(course, true);
+      if (leave === "remove") await api.removeCourses([course], REMOVE);
+      if (leave === "stay") expect(await run).not.toContain(course);
+      else expect(await run).toBe("cancelled");
+      expect(await api.weeklyNotes()).toHaveLength(leave === "stay" ? 1 : 0);
+    }
+  });
+
   it("stops a run with Stop, and saves nothing", async () => {
     const api = createMockApi({ latencyMs: 0, syncStepMs: 20, scenario: "ai-key" });
     const run = api.writeWeeklyNote("n-1", {}, () => {}).catch((e) => e as ApiError);

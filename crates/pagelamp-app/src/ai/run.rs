@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Utc};
 use pagelamp_core::ai::{AiFeature, BlockReason, Destination, UsageRecord};
-use pagelamp_core::ai_gate::{ContextSummary, RenderedPrompt, text_block};
+use pagelamp_core::ai_gate::{GatedContext, RenderedPrompt, text_block};
 use pagelamp_core::store::{GenerationRecord, GenerationStatus, Store, usage_cutoff};
 use pagelamp_llm::estimate::{cjk_tenths, count_tokens_upper, usage_cost};
 use pagelamp_llm::request::Notice;
@@ -268,15 +268,12 @@ impl RunGate {
         }
     }
 
-    /// The gate of a run that sends only the structure of the courses in `context`.
-    pub(crate) fn structure_of(context: &ContextSummary, backend: &RunBackend) -> Self {
+    /// The gate of a run that sends only the structure of the courses in `context`, a weekly
+    /// note's also the titles of today's study plan items.
+    pub(crate) fn structure_of(context: &GatedContext, backend: &RunBackend) -> Self {
         Self {
             backend: backend.clone(),
-            courses: context
-                .courses
-                .iter()
-                .map(|course| course.course_id.clone())
-                .collect(),
+            courses: context.course_ids().map(str::to_string).collect(),
             text_to: None,
         }
     }

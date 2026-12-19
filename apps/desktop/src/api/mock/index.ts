@@ -645,6 +645,12 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     courses: () => db.courses,
     lifecycleOf: (c) => lifecycleOf(c),
     deadlinesWithin,
+    plannedToday: () => {
+      const today = (db.studyPlan?.plan.items ?? []).filter((i) => i.date === isoOf(now()));
+      return db.courses.filter(
+        (c) => !c.course.hidden && today.some((i) => i.course_id === c.course.id),
+      );
+    },
     nothingToWrite: noteHasNothingToWrite,
     gate: (overrideBudget) => aiGate({ feature: "weekly_note" }, overrideBudget),
     backendExists,

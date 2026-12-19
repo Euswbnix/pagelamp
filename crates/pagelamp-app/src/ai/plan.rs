@@ -283,7 +283,7 @@ impl App {
         };
         // Asked again before each request and before the end is stored: the courses it describes,
         // none hidden or removed since, and the provider.
-        let gate = RunGate::structure_of(context.summary(), &backend);
+        let gate = RunGate::structure_of(&context, &backend);
         let run = self
             .run_model(
                 RunRequest {

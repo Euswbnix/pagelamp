@@ -59,7 +59,7 @@
 //! A context can't be built by hand either:
 //! ```compile_fail,E0451
 //! # use pagelamp_core::ai_gate::*;
-//! let context = GatedContext { blocks: Vec::new(), summary: ContextSummary::default(), manifest: ContextManifest::default() };
+//! let context = GatedContext { blocks: Vec::new(), summary: ContextSummary::default(), manifest: ContextManifest::default(), planned: Vec::new() };
 //! ```
 
 mod builders;
@@ -207,6 +207,9 @@ pub struct GatedContext {
     blocks: Vec<Block>,
     summary: ContextSummary,
     manifest: ContextManifest,
+    /// The ids of the courses only an item of today's study plan names: a weekly note lists its
+    /// title. Not in the summary, which is stored, and whose courses the student sees counted.
+    planned: Vec<String>,
 }
 
 impl GatedContext {
@@ -216,6 +219,7 @@ impl GatedContext {
             blocks: Vec::new(),
             summary: ContextSummary::default(),
             manifest: ContextManifest::default(),
+            planned: Vec::new(),
         }
     }
 
@@ -226,6 +230,13 @@ impl GatedContext {
 
     pub fn summary(&self) -> &ContextSummary {
         &self.summary
+    }
+
+    /// The ids of every course it says something about, each once: the summary's, and those it has
+    /// only a study plan item of. A run stops once one of them is hidden or removed.
+    pub fn course_ids(&self) -> impl Iterator<Item = &str> {
+        let described = self.summary.courses.iter().map(|course| &course.course_id);
+        described.chain(&self.planned).map(String::as_str)
     }
 
     pub fn manifest(&self) -> &ContextManifest {
@@ -485,6 +496,7 @@ mod tests {
             ],
             summary: ContextSummary::default(),
             manifest: ContextManifest::default(),
+            planned: Vec::new(),
         }
     }
 

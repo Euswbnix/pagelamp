@@ -289,6 +289,11 @@ pub fn note_context(store: &Store, at: AsOf) -> Result<GatedContext, GateError> 
                     if today.is_empty() {
                         text.push_str(" nothing planned.");
                     }
+                    context.planned = store.plan_item_course_ids(&today)?;
+                    let described = &context.summary.courses;
+                    context
+                        .planned
+                        .retain(|id| described.iter().all(|course| course.course_id != *id));
                     for item in today {
                         let _ = write!(
                             text,
