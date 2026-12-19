@@ -70,12 +70,16 @@ On the main branch for the next pre-release; in no release yet.
   text with such dates, tables from web pages with empty cells, sentences wrapped over several
   lines); it still doesn't read French outlines or Markdown tables with bars.
 - Outlines whose file names have underscores are found.
-- Proposed dates count as checked only when the outline shows them. PageLamp reads the outline a
-  second time itself: are the first and last class stated, do dated week numbers show how the weeks
-  are counted around each break, is the year clear, and are all days off it finds among the dates?
-  What it can't find is listed with the proposal ("The outline doesn't show which week number
-  follows the break"), so you know what to compare before you accept. Such a calendar counts weeks
-  as an estimate until you save its dates yourself, and only the others can be accepted together.
+- Proposed dates are there to compare with your outline, and nothing is accepted unseen. PageLamp
+  reads the outline a second time itself and lists what it doesn't show in plain words: the first or
+  last class, which week number follows a break, the year, or days off it can't place ("The outline
+  doesn't show which week number follows the break"). On the command line dates have their weekday,
+  and `pagelamp course calendar <course> --accept` shows that list first and then asks for `--yes`.
+- A calendar accepted with such open points counts weeks as an estimate until you save its dates
+  yourself or say that they are right (`pagelamp course calendar <course> --confirm`). Saving the
+  dates you accepted no longer brings the same proposal back at the next sync, and it keeps the first
+  day of the exam period.
+- A break can be up to five weeks long, and the end of exams up to twelve weeks after the last class.
 - PageLamp checks the dated schedule rows it can read against the weeks it proposes, and lists those
   that don't fit. Dates beside "due", "quiz" or "exam" aren't taken for the start of a week, a break
   or a first or last class. Week numbers that are worked out skip a reading week the schedule
