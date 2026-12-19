@@ -48,7 +48,7 @@ pub(crate) const CALENDAR_LOCAL_CONTEXT_CHARS: usize = 24_000;
 pub(crate) const DEFAULT_PLAN_DAYS: u32 = 14;
 
 impl App {
-    pub(crate) fn estimate(&self, request: &EstimateRequest) -> Result<CostEstimate> {
+    pub(crate) fn estimate(&self, at: AsOf, request: &EstimateRequest) -> Result<CostEstimate> {
         let feature = match request {
             EstimateRequest::StudyPlan { .. } => AiFeature::StudyPlan,
             EstimateRequest::WeeklyExplanation { .. } => AiFeature::WeeklyExplanation,
@@ -65,9 +65,9 @@ impl App {
         let codex = choice.backend == BackendRef::Codex;
         // The note's day is the reminder zone's, as in its run and `startup_tasks`.
         let at = if feature == AiFeature::WeeklyNote {
-            self.local_as_of(chrono::Utc::now())
+            self.local_as_of(at.now)
         } else {
-            AsOf::now_local()
+            at
         };
 
         // The gate decides what may be sent at all, question (b) included.

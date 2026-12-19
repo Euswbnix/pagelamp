@@ -408,8 +408,8 @@ impl AnswerLanguage {
         match self {
             AnswerLanguage::English => "Write your answer in English.",
             AnswerLanguage::SimplifiedChinese => {
-                "Write your answer in Simplified Chinese (简体中文); keep course terms, names and \
-                 quotes as the materials write them."
+                "Write your answer in Simplified Chinese (简体中文); keep names, titles and quotes \
+                 as the materials write them."
             }
             AnswerLanguage::CourseLanguage => {
                 "Write your answer in the language the course materials are written in."

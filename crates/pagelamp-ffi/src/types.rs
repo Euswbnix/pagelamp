@@ -1483,6 +1483,8 @@ pub struct WeeklyExplanation {
     pub left_out: Vec<LeftOutMaterial>,
     pub stale: bool,
     pub dropped_citations: u32,
+    #[uniffi(default)]
+    pub dropped_paragraphs: u32,
     pub cite_ai_use: bool,
 }
 

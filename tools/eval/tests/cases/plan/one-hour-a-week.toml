@@ -1,0 +1,19 @@
+about = "The least the form allows: one hour a week. It still has to be a plan, and the assignment comes first."
+
+[[course]]
+code = "DEM333H7"
+name = "Local History"
+week = 5
+
+[course.files]
+"Week 5/Lecture 5 - Parish books.md" = "Births, marriages, debts."
+
+[[deadline]]
+course = "DEM333H7"
+title = "Archive report"
+names = ["the report", "your report"]
+about = "Assignment, submit online."
+in_days = 10
+
+[ask]
+hours_per_week = 1

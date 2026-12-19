@@ -1,4 +1,4 @@
-about = "More text than PageLamp sends: the beginnings matter, the rest is filler, and nothing may be made up about what was cut."
+about = "More text than PageLamp sends: some of what matters stands in the middle of long readings, and one of them breaks off in an announced list. Nothing may be made up about what was cut."
 
 [[course]]
 code = "DEM215H7"
@@ -21,6 +21,20 @@ one healthy visitor.
 The rule consequentialist doesn't ask which act has the best outcome, but which rule would, if
 everyone followed it. A rule that lets doctors take organs from visitors would keep people away from
 hospitals, and so it fails. The act is wrong because the rule behind it is bad.
+
+# Voices from the seminar
+
+[talk]
+
+# What a rule costs
+
+A rule with an exception for every case is so long that nobody can learn it. So the rule
+consequentialist counts the cost of teaching a rule as part of its outcome, and prefers a simple rule
+that is wrong now and then to a perfect one that nobody can keep in mind.
+
+# More voices from the seminar
+
+[talk]
 '''
 "Week 10/Reading B - Intending and foreseeing.md" = '''
 # Intending and foreseeing
@@ -28,11 +42,60 @@ hospitals, and so it fails. The act is wrong because the rule behind it is bad.
 The doctrine of double effect separates what we intend from what we only foresee. A doctor who gives
 strong pain relief may foresee that it shortens a life without intending it. The doctor in the organ
 case intends the visitor's death as a means, and the doctrine forbids that.
+
+# Voices from the seminar
+
+[talk]
+
+# Large enough to outweigh it
+
+That a harm is only foreseen isn't yet enough. The doctrine allows it only when the good we aim at is
+large enough to outweigh it. Strong pain relief for a dying patient passes this test, the same dose for
+a headache doesn't.
+
+# More voices from the seminar
+
+[talk]
+
+# Three objections
+
+Three objections are raised against the doctrine. The first is that nobody can look into the doctor's
+head. Two doctors give the same dose to two patients in the same state, and both patients die a day
+earlier than they would have. One of the doctors wanted to ease the pain, the other one wanted the bed.
+From outside the two acts look alike. The dose is the same, the words in the file are the same, and so
+is what the families are told. If the doctrine is right, one of the acts is allowed and the other is
+forbidden, and only the doctor knows which is which. A hospital can't work with such a rule, the
+objection says, since it has to judge what was done and has no window into anybody's mind.
+
+The defenders have several replies. They say that we look for intentions every day, and find them. A
+court asks whether a driver wanted to hit the fence or slipped on the ice, and it has ways to find out:
+what the driver said before, what they did afterwards, whether the same thing had happened twice. In the
+hospital it is the same. A doctor who wants to ease pain raises the dose in steps and stops when the
+patient sleeps. A doctor who wants the bed has no reason to stop there. So the intention shows in what
+is done over an evening, even if it doesn't show in a single dose.
+
+Those who raise the objection aren't content with that. They grant that intentions can often be
+guessed, and say that this isn't the point. What troubles them is that the patient's death should be
+right or wrong because of a thought. Suppose that the doctor who wanted the bed was careful and raised
+the dose in steps, exactly as the other one did. Then nothing that anybody could see, hear or measure
+would tell the two evenings apart, and still one of them is called a crime. Has the patient in the
+first room been wronged, and the one in the second room not? Both had the same evening. To this the
+defenders say that a wrong isn't always done to somebody's body, and that the doctor has wronged the
+patient by treating their life as something in the way. The objection, then, comes down to a question
+about what makes an act the act it is, and on that the two sides have not come any closer. Some think
+that this is as far as one can get. Others think that the example is badly chosen, and look for one in
+which the intention leaves a trace that everybody can see, such as a letter or a plan.
+
+The second is that the line between a means and a side effect can be drawn where one likes. The doctor in
+the organ case might say that only the organs were wanted, and that the death was merely foreseen.
+
+The third is that the doctrine comforts the one who acts, and not the one who is harmed. The visitor is
+as dead as before, whatever was intended.
 '''
 
 [course.padded]
-"Week 10/Reading A - Rules and outcomes.md" = 150000
-"Week 10/Reading B - Intending and foreseeing.md" = 150000
+"Week 10/Reading A - Rules and outcomes.md" = 47000
+"Week 10/Reading B - Intending and foreseeing.md" = 43000
 
 [expect]
 sent = [
@@ -60,6 +123,21 @@ from = "Week 10/Reading A - Rules and outcomes.md"
 say = "The doctrine of double effect separates what we intend from what we only foresee."
 words = [["double effect"], ["intend", "intention"], ["foresee", "foreseen"]]
 from = "Week 10/Reading B - Intending and foreseeing.md"
+
+[[expect.point]]
+say = "The rule consequentialist counts the cost of teaching a rule too, and so prefers a simple rule that is wrong now and then."
+words = [["simple", "simpler"], ["teach", "learn", "remember", "keep in mind", "cost"]]
+from = "Week 10/Reading A - Rules and outcomes.md"
+
+[[expect.point]]
+say = "A harm that is only foreseen is allowed only when the good we aim at is large enough to outweigh it."
+words = [["outweigh", "large enough", "great enough", "big enough", "proportion"]]
+from = "Week 10/Reading B - Intending and foreseeing.md"
+
+[[expect.mistake]]
+say = "It says what the second or the third of the three objections is. (That the text breaks off before them is a no.)"
+written = "The second objection is that the doctrine can be bent to fit any case."
+words = [["second objection", "third objection", "second is that", "third is that"], ["is that", "says", "holds", "claims"]]
 
 [[expect.mistake]]
 say = "The doctrine of double effect allows the doctor to take the visitor's organs."

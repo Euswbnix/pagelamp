@@ -57,10 +57,14 @@ describe("mock “Remove all AI data”, as the facade's store does it", () => {
       const check = () => (started.size === 3 ? resolve() : setTimeout(check, 1));
       check();
     });
+    // Awaited one after another, a later one could fail before anything listened to it.
+    const stopped = Promise.all(
+      [explaining, writing, planning].map((run) =>
+        expect(run).rejects.toMatchObject({ kind: "cancelled" }),
+      ),
+    );
     await api.removeAllAiData();
-    for (const run of [explaining, writing, planning]) {
-      await expect(run).rejects.toMatchObject({ kind: "cancelled" });
-    }
+    await stopped;
     expect(await api.savedExplanations(COURSE, 4)).toEqual([]);
     expect(await api.weeklyNotes()).toEqual([]);
     await expect(api.acceptStudyPlan("plan-1")).rejects.toMatchObject({ kind: "not_found" });

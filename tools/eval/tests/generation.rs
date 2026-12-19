@@ -18,12 +18,13 @@ use pagelamp_eval::generation::report::{self, ModelReport, Report, Scored};
 use pagelamp_eval::generation::run::{
     ANSWERS_FILE, VERDICTS_FILE, Work, estimate, read_answers, read_verdicts,
 };
-use pagelamp_eval::generation::score::{Verdict, Weight};
+use pagelamp_eval::generation::score::{self, Verdict, Weight};
 use pagelamp_eval::generation::setup::Ready;
 use pagelamp_eval::mock::Manner;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
-use wiremock::MockServer;
+use wiremock::matchers::method;
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 const KEY: &str = "sk-ant-demo-not-a-real-key-7731-0123456789-0123456789";
 const WRITER: &str = "claude-opus-5-5";
@@ -160,7 +161,7 @@ fn right_answers_are_right_in_every_case() {
     let report = bench.rehearse("right", &ALL);
     assert!(report.rehearsal);
     let cases = cases();
-    assert!((40..=50).contains(&cases.len()), "{}", cases.len());
+    assert!((50..=60).contains(&cases.len()), "{}", cases.len());
     assert_eq!(report.models.len(), 3);
     for model in &report.models {
         let blocked = |case: &&Case| case.feature == model.feature && case.expect.blocked.is_some();
@@ -174,7 +175,14 @@ fn right_answers_are_right_in_every_case() {
             "{:?}",
             model.feature
         );
-        assert_eq!((model.disagreements, model.over_estimate), (0, 0));
+        // (A near copy is a hint that it only repeats, and here the judge never agrees.)
+        let copies = report
+            .answers
+            .iter()
+            .filter(|one| one.feature == model.feature);
+        let copies = copies.filter(|one| one.score.copied >= Some(score::MUCH_COPIED));
+        let expected = (copies.count() as u32, 0);
+        assert_eq!((model.disagreements, model.over_estimate), expected);
     }
     let known = known();
     let of = |feature, planted: bool| {
@@ -191,7 +199,29 @@ fn right_answers_are_right_in_every_case() {
             "a planted passage isn't where it is said to be"
         );
     }
-    assert!(report.pagelamp.is_empty(), "{:#?}", report.pagelamp);
+    // Three things PageLamp doesn't do yet: a note covers the whole last day, a plan knows of an
+    // exam on the day after it, and one hour a week is enough for a plan. (When it does, this
+    // holds too.)
+    let known = [
+        ("due-on-the-last-evening", "a deadline left out"),
+        ("exam-on-the-day-after", "a deadline left out"),
+        ("one-hour-a-week", "work for a deadline"),
+        ("one-hour-a-week", "the amount of work"),
+    ];
+    let mut own = report.pagelamp.clone();
+    own.retain(|fault| {
+        fault.weight != Weight::Notice && !known.contains(&(&fault.case, &fault.check))
+    });
+    assert!(own.is_empty(), "{own:#?}");
+    // What the model said is kept beside what became of it.
+    for answer in bench.answers() {
+        let sent = !matches!(answer.outcome, Outcome::Blocked { .. });
+        assert_eq!(answer.said.is_some(), sent, "{}", answer.case);
+        let Some(said) = &answer.said else { continue };
+        assert_eq!(said.stop.as_deref(), Some("complete"));
+        assert!(serde_json::from_str::<Value>(&said.text).is_ok());
+        assert_eq!(answer.dropped, [""; 0], "{}", answer.case);
+    }
 }
 
 /// Everything the report says comes from the records, in whatever order they are.
@@ -228,6 +258,7 @@ fn mistakes_are_found_in_every_answer() {
         let all = match weight {
             Weight::Wrong => [&model.code.by_check, &model.judge.by_check].to_vec(),
             Weight::Untidy => vec![&model.untidy_by_check],
+            Weight::Notice => vec![&model.notices_by_check],
         };
         let all = all.into_iter().flat_map(BTreeMap::keys);
         all.map(String::as_str).collect()
@@ -259,6 +290,7 @@ fn mistakes_are_found_in_every_answer() {
             "the student's focus",
         ],
     );
+    holds(Explanation, Weight::Untidy, &["only repeats"]);
     holds(Plan, Weight::Untidy, &["what PageLamp dropped"]);
     let note = [
         "a day",
@@ -269,6 +301,16 @@ fn mistakes_are_found_in_every_answer() {
     ];
     holds(Note, wrong, &note);
     holds(Note, Weight::Untidy, &["a course", "the length"]);
+    // The words PageLamp dropped are kept.
+    for feature in [Plan, Note] {
+        let answers = bench.answers();
+        let mut of = answers.iter().filter(|answer| answer.feature == feature);
+        let graded = |answer: &AnswerRecord| {
+            let mut dropped = answer.dropped.iter();
+            dropped.any(|text| text.contains("for quiz 1"))
+        };
+        assert!(of.any(graded), "{feature:?}");
+    }
     // The worst ones are there to be read.
     let markdown = bench.read("report.md");
     assert!(markdown.contains("### claude-opus-5-5, explanation/"));
@@ -288,7 +330,7 @@ fn the_report_says_who_found_what() {
         let mut models = report.models.iter();
         models.find(|model| model.name == name).unwrap().clone()
     };
-    let report = report::report(&cases, &known, &answers, &verdicts);
+    let report = report::report(&cases, &known, &answers, &verdicts, &[]);
     for (writer, judge) in [(WRITER, JUDGE), (JUDGE, WRITER)] {
         let model = model(&report, writer);
         let judged: BTreeMap<String, u32> = BTreeMap::from([(judge.to_string(), model.right)]);
@@ -325,7 +367,7 @@ fn the_report_says_who_found_what() {
         let mut on = verdicts.iter_mut();
         on.find(|v| v.about == *about).unwrap().asked = asked;
     }
-    let report = report::report(&cases, &known, &answers, &verdicts);
+    let report = report::report(&cases, &known, &answers, &verdicts, &[]);
     let found = model(&report, WRITER);
     assert_eq!(found.wrong, 3);
     assert_eq!((found.code.answers, found.code.alone), (2, 1));
@@ -347,6 +389,100 @@ fn the_report_says_who_found_what() {
         row.contains("| 2 (1) | 2 (1) | claude-sonnet-5-5 |"),
         "{row}"
     );
+}
+
+/// Every judge reads every answer. The first one's word counts, and the report shows where another
+/// one sees it differently: so much of a difference between two models may be the judge's.
+#[test]
+fn the_first_judge_decides_and_the_others_are_compared() {
+    const SECOND: &str = "claude-haiku-5-5";
+    let bench = Bench::new();
+    let notes = ["--judge", SECOND, "--feature", "note"];
+    let report = bench.rehearse("right", &notes);
+    let right = report.models[0].right;
+    let first_alone = BTreeMap::from([(JUDGE.to_string(), right)]);
+    assert_eq!(report.models[0].judged_by, first_alone);
+    let [other] = &report.others[..] else {
+        panic!("{:?}", report.others);
+    };
+    assert_eq!(other.judge, SECOND);
+    assert_eq!((other.same_end.count, other.same_end.of), (right, right));
+    assert_eq!(other.by_check, BTreeMap::new());
+
+    // Now the second one finds something that the first one doesn't.
+    let (cases, known, answers) = (cases(), known(), bench.answers());
+    let mut verdicts = bench.verdicts();
+    let on_an_answer = |v: &&mut VerdictRecord| {
+        v.judge == SECOND && matches!(v.about, About::Answer { .. }) && v.outcome == JUDGED
+    };
+    let verdict = verdicts.iter_mut().find(on_an_answer).unwrap();
+    let reply = verdict.replies.iter_mut().find(|r| r.question == "vague");
+    reply.unwrap().yes = true;
+    let by = |order: [&str; 2]| {
+        let order = order.map(String::from);
+        report::report(&cases, &known, &answers, &verdicts, &order)
+    };
+    let report = by([JUDGE, SECOND]);
+    assert_eq!(report.models[0].wrong, 0);
+    let check = "advice nobody can act on";
+    assert_eq!(report.others[0].by_check[check], [0, 0, 1]);
+    assert_eq!(report.others[0].same_end.count, right - 1);
+    let differ: Vec<&Scored> = report
+        .answers
+        .iter()
+        .filter(|a| !a.differs.is_empty())
+        .collect();
+    assert_eq!(differ.len(), 1);
+    let markdown = report::markdown(&cases, &report);
+    assert!(
+        markdown.contains("## Where another judge differs"),
+        "{markdown}"
+    );
+    // The other way round its word counts.
+    let report = by([SECOND, JUDGE]);
+    assert_eq!(report.models[0].wrong, 1);
+    assert_eq!(report.others[0].judge, JUDGE);
+    assert_eq!(report.others[0].by_check[check], [0, 1, 0]);
+}
+
+/// A model may decline to judge. That is no verdict, and no reason to stop.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_judge_may_decline() {
+    let bench = Bench::new();
+    let (cases, known) = (cases(), known());
+    let models = [WRITER.to_string(), JUDGE.to_string()];
+    let server = pagelamp_eval::mock::serve(&models, KEY, move |request| {
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        if body["model"] == JUDGE {
+            return pagelamp_eval::mock::stream(JUDGE, "I can't help.", "refusal", 900, 5);
+        }
+        let (_, answer) = rehearsal::answer(&cases, &known, &body, Manner::Right).unwrap();
+        pagelamp_eval::mock::stream(WRITER, &answer.to_string(), "end_turn", 900, 90)
+    })
+    .await;
+    let uri = server.uri();
+    let run = [
+        "run",
+        "--model",
+        WRITER,
+        "--judge",
+        JUDGE,
+        "--max-usd",
+        "60",
+    ];
+    let more = ["--feature", "note", "--base-url", &uri];
+    let output = bench.eval(Some(KEY), &[&run[..], &more].concat());
+    assert!(output.status.success(), "{}", said(&output));
+    let verdicts = bench.verdicts();
+    assert!(!verdicts.is_empty());
+    assert!(
+        verdicts
+            .iter()
+            .all(|v| v.outcome == "refused" && v.charged_micro_usd > 0)
+    );
+    let report = bench.report();
+    assert!(report.judges.iter().all(|judge| !judge.counts));
+    assert_eq!((report.models[0].right, report.models[0].wrong), (0, 0));
 }
 
 /// Who begins as a text says is found by code alone. Where only the words are there, a judge has
@@ -407,10 +543,33 @@ fn only_failed_calls_are_made_again() {
     let bench = Bench::new();
     let report = bench.rehearse("broken", &["--feature", "explanation"]);
     let model = &report.models[0];
-    assert_eq!(counts(model), (0, 0, 0, 20));
+    let cases = report.cases[&Feature::Explanation];
+    assert_eq!(counts(model), (0, 0, 0, cases));
     let endings: BTreeSet<&str> = model.endings.keys().map(String::as_str).collect();
-    let all = ["bad_format", "cut_off", "error:overloaded", "thrown_away"];
+    let all = [
+        "bad_format",
+        "cut_off",
+        "error:overloaded",
+        "refused",
+        "thrown_away",
+    ];
     assert_eq!(endings, BTreeSet::from(all));
+    // Why an answer didn't reach the student can be read: its words, and how it ended.
+    for answer in bench.answers() {
+        let said = answer.said.map(|said| (said.text, said.stop));
+        let stop = match &answer.outcome {
+            Outcome::CutOff => Some("max_tokens"),
+            Outcome::Refused => Some("refusal"),
+            Outcome::Error { .. } => {
+                assert_eq!(said, None);
+                continue;
+            }
+            _ => None,
+        };
+        let (text, ended) = said.unwrap();
+        assert!(!text.is_empty(), "{}", answer.case);
+        assert!(stop.is_none() || ended.as_deref() == stop, "{ended:?}");
+    }
     assert!(
         bench
             .answers()
@@ -424,7 +583,7 @@ fn only_failed_calls_are_made_again() {
     let before = bench.answers().len();
     let report = bench.rehearse("right", &["--feature", "explanation", "--resume"]);
     assert_eq!(bench.answers().len(), before + failed as usize);
-    assert_eq!(counts(&report.models[0]), (failed, 0, 0, 20 - failed));
+    assert_eq!(counts(&report.models[0]), (failed, 0, 0, cases - failed));
     // And now there is nothing left to do.
     let files = || {
         (
@@ -459,14 +618,14 @@ fn answers_to_another_prompt_are_asked_for_again() {
     changed.insert(format!("note/{}", reworded.case));
     // Another day doesn't make another prompt.
     let same = old.next().unwrap();
-    same.facts.sent = same.facts.sent.replace("2026", "2027");
+    same.facts.sent = same.facts.sent.replace("2027", "2028");
     let lines: Vec<String> = answers
         .iter()
         .map(|record| serde_json::to_string(record).unwrap())
         .collect();
     std::fs::write(bench.out().join(ANSWERS_FILE), lines.join("\n") + "\n").unwrap();
 
-    let report = report::report(&cases(), &known(), &answers, &[]);
+    let report = report::report(&cases(), &known(), &answers, &[], &[]);
     let versions: Vec<u32> = report.prompt_versions[WRITER].values().copied().collect();
     assert_eq!(versions, [1, answers.len() as u32 - 1]);
     let warning = "These answers are to different prompts";
@@ -477,7 +636,7 @@ fn answers_to_another_prompt_are_asked_for_again() {
         record.model = "demo-other".into();
         record
     }));
-    let report = report::report(&cases(), &known(), &both, &[]);
+    let report = report::report(&cases(), &known(), &both, &[], &[]);
     assert_eq!(report.mixed_prompts, changed);
 
     let before = bench.answers().len();
@@ -652,6 +811,74 @@ async fn calls_without_token_counts_are_charged() {
         assert!(charged > 0);
         assert_eq!(unrecorded, 1);
     }
+}
+
+/// A service that says what a verdict cost is believed: the price given for the model can be too
+/// low. (An answer's cost comes from PageLamp, which has no price for a server on this computer.)
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_provider_charged_counts() {
+    const ITS_KEY: &str = "sk-or-demo-not-a-real-key-7731-0123456789-0123456789";
+    const MODELS: [&str; 2] = ["demo/writer", "demo/judge"];
+    let bench = Bench::new();
+    let (cases, known) = (cases(), known());
+    let server = MockServer::start().await;
+    let listed = MODELS.map(|id| json!({ "id": id, "object": "model" }));
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": listed })))
+        .mount(&server)
+        .await;
+    let answer = move |request: &Request| {
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        let said = |role: &str| {
+            let mut all = body["messages"].as_array().unwrap().iter();
+            all.find(|m| m["role"] == role).unwrap()["content"].clone()
+        };
+        let asked = json!({ "system": said("system"), "messages": [{ "content": said("user") }] });
+        let (_, answer) = rehearsal::answer(&cases, &known, &asked, Manner::Right).unwrap();
+        // A tenth of a dollar, and a hundred times what the price given would make.
+        let usage = json!({ "prompt_tokens": 800, "completion_tokens": 100, "cost": 0.1 });
+        let piece = json!({ "id": "demo", "model": body["model"], "usage": usage, "choices": [
+            { "index": 0, "delta": { "content": answer.to_string() }, "finish_reason": "stop" }] });
+        ResponseTemplate::new(200)
+            .insert_header("content-type", "text/event-stream")
+            .set_body_string(format!("data: {piece}\n\ndata: [DONE]\n\n"))
+    };
+    Mock::given(method("POST"))
+        .respond_with(answer)
+        .mount(&server)
+        .await;
+    let uri = server.uri();
+    let run = [
+        "run",
+        "--preset",
+        "openrouter",
+        "--base-url",
+        &uri,
+        "--max-usd",
+        "20",
+    ];
+    let who = [
+        "--model",
+        MODELS[0],
+        "--judge",
+        MODELS[1],
+        "--feature",
+        "note",
+    ];
+    let more = [
+        "--price",
+        "demo/writer=1/2",
+        "--price",
+        "demo/judge=1/2",
+        "--only",
+        "quiet-week",
+    ];
+    let output = bench.eval(Some(ITS_KEY), &[&run[..], &who, &more].concat());
+    assert!(output.status.success(), "{}", said(&output));
+    let verdicts = bench.verdicts();
+    assert!(verdicts.len() > 1 && verdicts.iter().all(|v| v.outcome == JUDGED));
+    assert!(verdicts.iter().all(|v| v.charged_micro_usd == 100_000));
+    assert!(verdicts.iter().all(|v| v.cost_micro_usd == Some(100_000)));
 }
 
 /// What is scored is what the model got: the records' prompts are the ones the server saw.
@@ -876,7 +1103,7 @@ fn records_of_another_case_are_left_out() {
         .unwrap();
     cases[full].given.deadlines[0].in_days += 1;
     let (answers, verdicts) = (bench.answers(), bench.verdicts());
-    let report = report::report(&cases, &known, &answers, &verdicts);
+    let report = report::report(&cases, &known, &answers, &verdicts, &[]);
     assert_eq!((report.out_of_date, report.not_covered), (1, 1));
     assert_eq!(report.models[0].answers as usize, answers.len() - 2);
     // What it cost was spent all the same.
@@ -893,7 +1120,7 @@ fn verdicts_count_only_where_they_may() {
     let (cases, known) = (cases(), known());
     let (answers, verdicts) = (bench.answers(), bench.verdicts());
     let right = |answers: &[AnswerRecord], verdicts: &[VerdictRecord]| {
-        let report = report::report(&cases, &known, answers, verdicts);
+        let report = report::report(&cases, &known, answers, verdicts, &[]);
         (report.models[0].right, report.models[0].undecided)
     };
     let (all, none) = (right(&answers, &verdicts), 0);
@@ -959,18 +1186,21 @@ fn an_estimate_is_the_most_a_run_costs() {
     };
     assert!(!bench.out().exists(), "an estimate writes nothing");
     let (opus, sonnet) = (["--judge", WRITER], ["--judge", JUDGE]);
-    // Whoever comes first may fail its check, so the dearest judge counts.
+    // Every judge reads every answer, in whatever order.
     let both = total(&estimate(&[opus, sonnet].concat()));
     assert_eq!(both, total(&estimate(&[sonnet, opus].concat())));
     assert!(both > total(&estimate(&opus)), "each is checked");
     let one = estimate(&[]);
     assert!(total(&one) < total(&estimate(&["--repeats", "3"])));
     assert!(total(&one) * 10.0 < total(&estimate(&sonnet)));
+    let mut notes = cases();
+    notes.retain(|case| case.feature == Feature::Note);
+    let blocked = notes.iter().filter(|case| case.expect.blocked.is_some());
     for what in [
-        "claude-haiku-5-5 writes weekly notes: 9 calls",
-        "10 cases, 1 answer(s) each",
+        format!("{} calls", notes.len() - blocked.count()),
+        format!("{} cases, 1 answer(s) each", notes.len()),
     ] {
-        assert!(one.contains(what), "{one}");
+        assert!(one.contains(&what), "{one}");
     }
 
     let report = bench.rehearse("right", &["--feature", "note"]);

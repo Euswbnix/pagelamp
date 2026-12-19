@@ -17,7 +17,7 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
-use chrono::{SubsecRound, Utc};
+use chrono::SubsecRound;
 use pagelamp_core::ai::{AiFeature, BlockReason, Destination, ModelErrorKind};
 use pagelamp_core::ai_gate::{
     AnswerLanguage, ContextManifest, ContextSummary, GateError, GatedContext, LeftOutMaterial,
@@ -83,6 +83,9 @@ pub struct WeeklyExplanation {
     /// Citations of handles the materials don't have, dropped (with any paragraph left
     /// without a citation).
     pub dropped_citations: u32,
+    /// Paragraphs left out because they cite no material of the week.
+    #[serde(default)]
+    pub dropped_paragraphs: u32,
     /// The course's AI policy asks to cite AI use: the footer says so.
     pub cite_ai_use: bool,
 }
@@ -137,7 +140,7 @@ pub(crate) struct AnswerSection {
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct AnswerParagraph {
     pub text: String,
-    /// Handles like "c3".
+    /// Handles like "c3", at least one.
     pub citations: Vec<String>,
 }
 
@@ -161,8 +164,31 @@ impl App {
         options: ExplainOptions,
         on_event: impl Fn(GenEvent) + Send + Sync,
     ) -> Result<WeeklyExplanation> {
+        self.explain_week_at(
+            AsOf::now_local(),
+            course,
+            week,
+            generation_id,
+            options,
+            on_event,
+        )
+        .await
+    }
+
+    /// `explain_week` as if it were `at` (the evaluation of the prompts: a case has a day of its
+    /// own).
+    #[doc(hidden)]
+    pub async fn explain_week_at(
+        &self,
+        at: AsOf,
+        course: &str,
+        week: Option<u32>,
+        generation_id: &str,
+        options: ExplainOptions,
+        on_event: impl Fn(GenEvent) + Send + Sync,
+    ) -> Result<WeeklyExplanation> {
         let result = self
-            .write_explanation(course, week, generation_id, &options, &on_event)
+            .write_explanation(at, course, week, generation_id, &options, &on_event)
             .await;
         on_event(GenEvent::Finished { ok: result.is_ok() });
         result
@@ -327,6 +353,7 @@ impl App {
 
     async fn write_explanation(
         &self,
+        at: AsOf,
         course: &str,
         week: Option<u32>,
         generation_id: &str,
@@ -338,8 +365,7 @@ impl App {
         on_event(GenEvent::Stage {
             stage: GenStage::BuildingContext,
         });
-        let at = AsOf::now_local();
-        let started = Utc::now().trunc_subsecs(0);
+        let started = at.now.trunc_subsecs(0);
         // Read before asking where the model runs: the course and its own state, the model, and
         // the answer's language (a broken setting fails before a model server is asked). The
         // store isn't held across the model calls.
@@ -490,7 +516,7 @@ impl App {
             .clone()
             .and_then(|json| serde_json::from_value::<ExplanationAnswer>(json).ok())
             .and_then(|answer| ground(answer, &context));
-        let Some((sections, check_questions, dropped_citations)) = grounded else {
+        let Some(grounded) = grounded else {
             let bad = ModelErrorKind::BadOutput;
             let failed = record(GenerationStatus::Failed, None, Some(bad.as_str()));
             self.record_ending(&gate, &cancel, &failed, EXPLAINING)?;
@@ -518,11 +544,12 @@ impl App {
             },
             course_id: course.id.clone(),
             week,
-            sections,
-            check_questions,
+            sections: grounded.sections,
+            check_questions: grounded.check_questions,
             left_out: context.summary().left_out.clone(),
             stale: false,
-            dropped_citations,
+            dropped_citations: grounded.dropped_citations,
+            dropped_paragraphs: grounded.dropped_paragraphs,
             cite_ai_use: course.ai_policy == AiPolicy::AllowedWithCitation,
         };
         let kept = record(
@@ -535,19 +562,24 @@ impl App {
     }
 }
 
-/// The answer with every citation resolved against `context` (see the module docs): the
-/// sections, the check questions and how many citations were dropped. `None` when nothing is
-/// left, or more citations were made up than resolved.
-fn ground(
-    answer: ExplanationAnswer,
-    context: &GatedContext,
-) -> Option<(Vec<ExplanationSection>, Vec<String>, u32)> {
-    let (mut resolved, mut dropped) = (0u32, 0u32);
+/// What is left of an answer after `ground`.
+struct Grounded {
+    sections: Vec<ExplanationSection>,
+    check_questions: Vec<String>,
+    dropped_citations: u32,
+    dropped_paragraphs: u32,
+}
+
+/// The answer with every citation resolved against `context` (see the module docs). A paragraph
+/// names a place in a material once, though a long page has several handles. `None` when nothing
+/// is left, or more citations were made up than resolved.
+fn ground(answer: ExplanationAnswer, context: &GatedContext) -> Option<Grounded> {
+    let (mut resolved, mut dropped, mut dropped_paragraphs) = (0u32, 0u32, 0u32);
     let mut sections = Vec::new();
     for section in answer.sections {
         let mut paragraphs = Vec::new();
         for paragraph in section.paragraphs {
-            let mut seen = HashSet::new();
+            let (mut seen, mut places) = (HashSet::new(), HashSet::new());
             let citations: Vec<Citation> = paragraph
                 .citations
                 .iter()
@@ -556,7 +588,8 @@ fn ground(
                 .filter_map(|handle| match context.resolve_citation(handle) {
                     Some(target) => {
                         resolved += 1;
-                        Some(Citation {
+                        let place = (&target.material_id, &target.locator);
+                        places.insert(place).then(|| Citation {
                             handle: handle.to_string(),
                             material_id: target.material_id.clone(),
                             title: target.title.clone(),
@@ -571,7 +604,11 @@ fn ground(
                 })
                 .collect();
             let text = paragraph.text.trim().to_string();
-            if citations.is_empty() || text.is_empty() {
+            if text.is_empty() {
+                continue;
+            }
+            if citations.is_empty() {
+                dropped_paragraphs += 1;
                 continue;
             }
             paragraphs.push(ExplanationParagraph { text, citations });
@@ -593,7 +630,15 @@ fn ground(
         .filter(|question| !question.is_empty())
         .take(MAX_CHECK_QUESTIONS)
         .collect();
-    Some((sections, check_questions, dropped))
+    if dropped_paragraphs > 0 {
+        tracing::info!("an explanation lost {dropped_paragraphs} paragraph(s) without a source");
+    }
+    Some(Grounded {
+        sections,
+        check_questions,
+        dropped_citations: dropped,
+        dropped_paragraphs,
+    })
 }
 
 /// The explanation's answer format (the estimate prices the same one).

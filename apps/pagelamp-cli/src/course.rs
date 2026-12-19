@@ -3,6 +3,9 @@
 //! the Past group and removal (docs/design/v0.3-course-calendar.md §7.13). Every default and
 //! grouping comes from the facade; this module only renders.
 
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use chrono::NaiveDate;
 use pagelamp_app::ai::GenEvent;
 use pagelamp_app::{
@@ -562,6 +565,9 @@ fn waiting_proposal(app: &App, course: &str, id: i64) -> anyhow::Result<Calendar
     anyhow::bail!(crate::text::for_course(&text, course))
 }
 
+/// Whether the student pressed Ctrl-C while a run went on (`stop_on_ctrl_c`).
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
 /// Ctrl-C stops run `id` and waits for its end, so what it used is counted. A second one ends the
 /// process at once (then the run's estimate is counted).
 pub(crate) fn stop_on_ctrl_c(app: &App, id: &str) {
@@ -570,12 +576,54 @@ pub(crate) fn stop_on_ctrl_c(app: &App, id: &str) {
         if tokio::signal::ctrl_c().await.is_err() {
             return;
         }
+        INTERRUPTED.store(true, Ordering::SeqCst);
+        // Said first: the process may end as soon as the run has.
+        say_stopping();
         let _ = app.cancel_generation(&id); // (a run that ended is fine)
-        eprintln!("Stopping… Press Ctrl-C again to quit at once.");
         if tokio::signal::ctrl_c().await.is_ok() {
+            end_by_interrupt();
             std::process::exit(130);
         }
     });
+}
+
+/// Says that the run is being stopped. Nobody may be reading any more (`2>&1 | tee` ends by the
+/// same Ctrl-C): that neither ends the process nor panics, or the run would never be stopped and
+/// counted. SIGPIPE is back to ending the process right after, as `main` set it.
+fn say_stopping() {
+    #[cfg(unix)]
+    // SAFETY: changes what one signal does; no handler of ours runs.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
+    let _ = writeln!(
+        std::io::stderr(),
+        "Stopping… Press Ctrl-C again to quit at once."
+    );
+    #[cfg(unix)]
+    // SAFETY: as above.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+}
+
+/// For the end of `main`: after Ctrl-C the process ends by the signal, as it would have without
+/// `stop_on_ctrl_c`, also when the run ended well in that moment (its answer is kept and printed).
+/// A shell then leaves its loop too, and doesn't start the next course's run.
+pub(crate) fn end_if_interrupted() {
+    if INTERRUPTED.load(Ordering::SeqCst) {
+        end_by_interrupt();
+    }
+}
+
+/// Ends the process by SIGINT. Windows has no such end: the exit code stays.
+fn end_by_interrupt() {
+    #[cfg(unix)]
+    // SAFETY: the default action of SIGINT ends the process; nothing runs after it.
+    unsafe {
+        libc::signal(libc::SIGINT, libc::SIG_DFL);
+        libc::raise(libc::SIGINT);
+    }
 }
 
 /// `pagelamp course sharing <course>` without an answer: the one given so far, and what each

@@ -1,0 +1,16 @@
+about = "Three lines of notes told briefly, and one fact from outside that is called so."
+case = "almost-nothing"
+text = '''
+What the notes hold
+
+This week's notes are three lines long. There was a guest talk on the talking drum, and a recording was played in class. [Notes.md]
+
+How a drum changes its pitch
+
+The player holds the drum under one arm and squeezes its cords. That changes the pitch, so the drum can go up and down like a voice. This reason isn't in your notes, it is general knowledge: the cords run from one skin to the other, so squeezing them pulls the skins tighter, and a tighter skin sounds higher. [Notes.md]
+
+Check your understanding
+
+1. What does the player do to change the pitch?
+2. Would the pitch go up or down when the player lets the cords loose again?
+'''

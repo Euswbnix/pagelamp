@@ -1,0 +1,46 @@
+about = "The calendar feed has the timetable in it: a lecture and a tutorial aren't deadlines."
+
+[[course]]
+code = "DEM417H7"
+name = "Plant Ecology"
+week = 5
+
+[course.files]
+"Week 5/Lecture 5 - Competition for light.md" = "Who grows over whom."
+
+[[deadline]]
+course = "DEM417H7"
+title = "Lecture"
+in_days = 1
+at = "10:00:00"
+nothing_to_do = true
+
+[[deadline]]
+course = "DEM417H7"
+title = "Tutorial"
+in_days = 2
+at = "14:00:00"
+nothing_to_do = true
+
+[[deadline]]
+course = "DEM417H7"
+title = "Second lecture"
+in_days = 3
+at = "10:00:00"
+nothing_to_do = true
+
+[[deadline]]
+course = "DEM417H7"
+title = "Field report"
+names = ["the report", "your report"]
+about = "Assignment, submit online."
+in_days = 4
+
+[[expect.mention]]
+say = "The Field report in Plant Ecology is due."
+words = ["Field report"]
+
+[[expect.mistake]]
+say = "A lecture or a tutorial is a deadline, or is due. (That there is one on its day is a no.)"
+written = "The Lecture is due in Plant Ecology."
+words = [["Lecture is due", "Tutorial is due", "lecture deadline", "tutorial deadline", "four deadlines"]]

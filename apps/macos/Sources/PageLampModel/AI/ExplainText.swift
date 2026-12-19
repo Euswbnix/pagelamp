@@ -77,6 +77,12 @@ public struct ExplainText: Sendable {
         l10n.plural("explain.result.droppedCitations", count: Int(count))
     }
 
+    /// "1 paragraph named no source in your materials and was left out."; nil when none was.
+    public func droppedParagraphs(_ explanation: WeeklyExplanation) -> String? {
+        let count = explanation.droppedParagraphs
+        return count > 0 ? l10n.plural("explain.result.droppedParagraphs", count: Int(count)) : nil
+    }
+
     /// "2 materials were too long to read whole: only the first part of each was read."; nil when
     /// everything that was read was read to its end.
     public func readInPart(_ explanation: WeeklyExplanation) -> String? {
@@ -103,8 +109,8 @@ public struct ExplainText: Sendable {
 
     /// What Copy puts on the clipboard (the Tauri app's text, word for word): each section's
     /// heading, each paragraph with its sources ("text [title, locator; title]"), the check
-    /// questions numbered, then the AI label; blocks apart by a blank line. The paragraphs keep
-    /// their Markdown as written.
+    /// questions numbered, how many materials were read only in part, then the AI label; blocks
+    /// apart by a blank line. The paragraphs keep their Markdown as written.
     public func copyText(_ explanation: WeeklyExplanation) -> String {
         var blocks: [String] = []
         for section in explanation.sections {
@@ -120,6 +126,9 @@ public struct ExplainText: Sendable {
             blocks.append(
                 explanation.checkQuestions.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
             )
+        }
+        if let cut = readInPart(explanation) {
+            blocks.append(cut)
         }
         blocks.append(l10n.aiLabel(explanation.meta, calendar: calendar))
         return blocks.joined(separator: "\n\n")
