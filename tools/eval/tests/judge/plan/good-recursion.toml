@@ -6,7 +6,8 @@ Study plan from {day:0} to {day:13} (today is {day:0})
 {day:1}, 45 minutes, DEM317H7: Re-read Lecture 8 on recursion. Trace one recursive call on paper, line by line.
 {day:2}, 45 minutes, DEM318H7: Read Lecture 8 on shifts. Mark two passages you could respond to in Reading response 3.
 {day:3}, 60 minutes, DEM317H7: First practice session on recursion. Do two of Practice problems 8 and say aloud what each call waits for.
-{day:4}, 45 minutes, DEM318H7: Plan Reading response 3. Choose one of the two passages and list three things you want to say about it.
+{day:3}, 45 minutes, DEM318H7: Plan Reading response 3. Choose one of the two passages and list three things you want to say about it.
+{day:4}, 60 minutes, DEM318H7: Work on Reading response 3 on your own.
 {day:6}, 60 minutes, DEM317H7: Second practice session on recursion. Do two more of Practice problems 8 without looking at the notes.
 {day:7}, 30 minutes, DEM317H7: Prepare for Quiz 4. Go over the steps you got wrong in the two practice sessions.
 '''

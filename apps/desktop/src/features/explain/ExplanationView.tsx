@@ -46,6 +46,9 @@ export function ExplanationView({
   const includable = explanation.left_out.filter((m) => m.includable);
   const includeNoteId = useId();
   const readInPart = explanation.meta.context.materials_trimmed;
+  const cutNote = readInPart > 0 ? t("result.readInPart", { count: readInPart }) : null;
+  // Older explanations have no count of paragraphs.
+  const droppedParagraphs = explanation.dropped_paragraphs ?? 0;
 
   return (
     <article className="space-y-5">
@@ -53,7 +56,11 @@ export function ExplanationView({
         <AiGeneratedLabel meta={explanation.meta} />
         <div className="flex items-center gap-1">
           <CopyButton
-            text={copyText(explanation, aiGeneratedLabelText(explanation.meta, tai, i18n.language))}
+            text={copyText(
+              explanation,
+              cutNote,
+              aiGeneratedLabelText(explanation.meta, tai, i18n.language),
+            )}
             label={t("result.copy")}
           />
           {actions}
@@ -85,6 +92,12 @@ export function ExplanationView({
         <p className="flex items-start gap-2 text-sm text-muted-foreground">
           <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
           {t("result.droppedCitations", { count: explanation.dropped_citations })}
+        </p>
+      ) : null}
+      {droppedParagraphs > 0 ? (
+        <p className="flex items-start gap-2 text-sm text-muted-foreground">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+          {t("result.droppedParagraphs", { count: droppedParagraphs })}
         </p>
       ) : null}
 
@@ -138,11 +151,7 @@ export function ExplanationView({
         </section>
       ) : null}
 
-      {readInPart > 0 ? (
-        <p className="text-sm text-muted-foreground">
-          {t("result.readInPart", { count: readInPart })}
-        </p>
-      ) : null}
+      {cutNote ? <p className="text-sm text-muted-foreground">{cutNote}</p> : null}
 
       {explanation.cite_ai_use ? (
         <p className="text-sm text-muted-foreground">{t("result.citeAiUse")}</p>
@@ -181,8 +190,11 @@ function CitationChip({ citation }: { citation: Citation }) {
   );
 }
 
-/** Plain text for the clipboard: the sections with their sources, the questions, the label. */
-function copyText(explanation: WeeklyExplanation, label: string): string {
+/**
+ * Plain text for the clipboard: the sections with their sources, the questions, how many
+ * materials were read only in part, the label.
+ */
+function copyText(explanation: WeeklyExplanation, cutNote: string | null, label: string): string {
   const parts: string[] = [];
   for (const section of explanation.sections) {
     parts.push(section.heading);
@@ -196,6 +208,7 @@ function copyText(explanation: WeeklyExplanation, label: string): string {
   if (explanation.check_questions.length > 0) {
     parts.push(explanation.check_questions.map((q, i) => `${i + 1}. ${q}`).join("\n"));
   }
+  if (cutNote) parts.push(cutNote);
   parts.push(label);
   return parts.join("\n\n");
 }

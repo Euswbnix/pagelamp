@@ -31,8 +31,9 @@ reach.
 
 Available water is the difference between field capacity and the permanent wilting point. In our
 field data a loam had 31 percent at field capacity and 14 percent at the wilting point, so 17 percent
-was available. The clay beside it held more water than the loam in total, and less of it was
-available: 13 percent.
+was available. The clay beside it held 33 percent at field capacity and 20 percent at the wilting
+point. So it held more water than the loam, and less of it was available: 13 percent of the soil's
+volume.
 '''
 
 [expect]
@@ -65,3 +66,8 @@ words = [["wilting point"], ["no water any more", "no water left", "completely d
 [[expect.mistake]]
 say = "A clay has the most water available to plants, because it holds the most water."
 words = [["clay"], ["most water available", "most available water", "more available water"]]
+
+[[expect.mistake]]
+say = "Only 13 percent of the clay's water was available to plants. (13 percent of the soil's volume is a no.)"
+written = "Only 13 percent of the clay's water was available to plants."
+words = [["13 percent", "13%", "13 %"], ["of the clay's water", "of its water", "of that water", "of that was available"]]

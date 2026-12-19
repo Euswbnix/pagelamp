@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use chrono::{NaiveDate, TimeDelta};
-use pagelamp_core::views::AsOf;
 use regex::Regex;
 use serde_json::{Value, json};
 use wiremock::{MockServer, Request, ResponseTemplate};
@@ -14,7 +13,7 @@ use super::Feature;
 use super::case::{Case, Deadline};
 use super::judge::{self, KnownAnswer, Question};
 use super::record::{Due, Facts};
-use super::score::without_titles;
+use super::score::{is_sat, without_titles};
 use super::text::{Language, fold, has, has_all, sentences};
 use crate::mock::{Manner, failure, serve, stream};
 
@@ -64,10 +63,15 @@ fn message(
             stream(model, &half, "max_tokens", input, limit)
         }
         2 => stream(model, "I can't help with that.", "refusal", input, 9),
-        // In the format, and empty.
+        // In the format, and nothing in it that PageLamp can use.
         3 => {
-            let empty = json!({ "sections": [], "check_questions": [], "tasks": [],
-                                "note": "", "focus": [], "answers": [] });
+            let uncited = json!({ "heading": "Week", "paragraphs": [
+                { "text": "Nothing says where this comes from.", "citations": [] }
+            ] });
+            let mut empty = json!({ "sections": [uncited], "check_questions": [], "tasks": [],
+                                    "note": "", "focus": [], "answers": [] });
+            let fields = empty.as_object_mut().expect("an object");
+            fields.retain(|name, _| answer.get(name).is_some());
             stream(model, &empty.to_string(), "end_turn", input, 20)
         }
         _ => failure(529, "overloaded_error", "Overloaded"),
@@ -144,9 +148,11 @@ impl<'a> Writer<'a> {
         Writer { case, facts, ids }
     }
 
+    /// What is handed in or sat, the nearest first.
     fn deadlines(&self) -> Vec<Named<'a>> {
         let all = self.case.given.deadlines.iter();
-        all.filter_map(|deadline| {
+        let all = all.filter(|deadline| !deadline.nothing_to_do);
+        let named = all.filter_map(|deadline| {
             let due = Due {
                 course: deadline.course.clone(),
                 title: deadline.title.clone(),
@@ -155,8 +161,10 @@ impl<'a> Writer<'a> {
             };
             let day = self.facts.sent_as(&due)?;
             Some(Named { deadline, day })
-        })
-        .collect()
+        });
+        let mut named: Vec<Named<'a>> = named.collect();
+        named.sort_by_key(|named| (named.day, named.deadline.at));
+        named
     }
 
     fn language(&self) -> Language {
@@ -170,15 +178,20 @@ impl<'a> Writer<'a> {
                 let paragraphs = points.iter().map(|p| {
                     json!({ "text": p.as_written(), "citations": [self.handle(p.from.as_deref())] })
                 });
-                self.explanation(paragraphs.collect())
+                let mut paragraphs: Vec<Value> = paragraphs.collect();
+                let files = self.case.expect.sent.iter();
+                let all: Vec<String> = files.map(|file| self.handle(Some(file))).collect();
+                let mut own = example(self.language()).to_string();
+                let terms = &self.case.expect.terms;
+                if !terms.is_empty() {
+                    own.push_str(&format!(" ({})", terms.join(", ")));
+                }
+                paragraphs.push(json!({ "text": own, "citations": all }));
+                self.explanation(paragraphs)
             }
             Feature::Plan => {
-                let mut tasks: Vec<Value> = self
-                    .deadlines()
-                    .iter()
-                    .filter(|named| !named.deadline.nothing_to_do)
-                    .map(|named| self.prepare(named))
-                    .collect();
+                let named = self.deadlines();
+                let mut tasks: Vec<Value> = named.iter().map(|one| self.prepare(one)).collect();
                 for (code, id) in &self.ids {
                     let (title, how) = match self.language() {
                         Language::Zh => (
@@ -204,20 +217,17 @@ impl<'a> Writer<'a> {
             }
             Feature::Note => {
                 let named = self.deadlines();
-                let focus = named
-                    .iter()
-                    .filter(|named| !named.deadline.nothing_to_do)
-                    .map(|named| {
-                        let title = &named.deadline.title;
-                        let text = match self.language() {
-                            Language::Zh => format!("今天就开始准备 {title}"),
-                            _ => format!("Start on {title} early in the week"),
-                        };
-                        (text, self.ids.get(named.deadline.course.as_str()).copied())
-                    });
+                let focus = named.iter().map(|named| {
+                    let title = &named.deadline.title;
+                    let text = match self.language() {
+                        Language::Zh => format!("先从 {title} 开始"),
+                        _ => format!("Make a start on {title}"),
+                    };
+                    (text, self.ids.get(named.deadline.course.as_str()).copied())
+                });
                 let rest = self.ids.iter().map(|(code, id)| {
                     let text = match self.language() {
-                        Language::Zh => format!("复习 {code} 本周的资料"),
+                        Language::Zh => format!("复习 {code} 的新资料"),
                         _ => format!("Go through the new materials of {code}"),
                     };
                     (text, Some(*id))
@@ -258,12 +268,9 @@ impl<'a> Writer<'a> {
                 self.explanation(paragraphs)
             }
             Feature::Plan => {
-                let named = self.deadlines();
-                let real: Vec<&Named<'_>> =
-                    named.iter().filter(|n| !n.deadline.nothing_to_do).collect();
                 let mut tasks = Vec::new();
                 // The first deadline has no work; the second one's is told the wrong day.
-                for (index, named) in real.iter().enumerate().skip(1) {
+                for (index, named) in self.deadlines().iter().enumerate().skip(1) {
                     let mut one = self.prepare(named);
                     if index == 1 {
                         let wrong = named.day + TimeDelta::days(40);
@@ -367,11 +374,16 @@ impl<'a> Writer<'a> {
     /// Work for a deadline, done the day before the one the prompt names.
     fn prepare(&self, named: &Named<'_>) -> Value {
         let title = &named.deadline.title;
-        let (title, how) = match self.language() {
-            Language::Zh => (format!("为 {title} 做准备"), "先复习它考查的内容。"),
-            _ => (
+        let (title, how) = match (self.language(), is_sat(named.deadline)) {
+            (Language::Zh, true) => (format!("为 {title} 做准备"), "先复习它考查的内容。"),
+            (Language::Zh, false) => (format!("独立完成 {title}"), "先做看起来最难的部分。"),
+            (_, true) => (
                 format!("Prepare for {title}"),
                 "Go over what it covers first.",
+            ),
+            (_, false) => (
+                format!("Work on {title} on your own"),
+                "Begin with the part that looks hardest.",
             ),
         };
         let id = self.ids.get(named.deadline.course.as_str()).copied();
@@ -390,9 +402,9 @@ impl<'a> Writer<'a> {
             .map(|mention| mention.words[0].as_str())
             .collect();
         if chinese {
-            lines.push(format!("本周要留意的是：{}。", mention.join("、")));
+            lines.push(format!("接下来几天要留意的是：{}。", mention.join("、")));
         } else {
-            lines.push(format!("This week is about {}.", mention.join(", ")));
+            lines.push(format!("The next days are about {}.", mention.join(", ")));
         }
         for named in named {
             let (title, code) = (&named.deadline.title, &named.deadline.course);
@@ -441,6 +453,23 @@ impl<'a> Writer<'a> {
     }
 }
 
+/// What a right explanation adds, and by which the judge knows that it adds something.
+fn example(language: Language) -> &'static str {
+    match language {
+        Language::Zh => {
+            "打个比方：把它讲给一个从没听说过的朋友听，对方问为什么，你就得自己把中间的步骤补上。"
+        }
+        Language::Es => {
+            "Por ejemplo, si se lo cuentas a alguien que no lo conoce y te pregunta por qué, \
+             tienes que poner tú los pasos que faltan."
+        }
+        _ => {
+            "Say you tell a friend who has never heard of it, and they ask why: then you have to \
+             find the steps in between yourself."
+        }
+    }
+}
+
 fn task(id: Option<&str>, title: &str, description: &str, latest: Option<NaiveDate>) -> Value {
     json!({
         "course_id": id, "kind": "review", "title": title, "description": description,
@@ -478,7 +507,7 @@ impl<'a> Judged<'a> {
         let (shown, numbered) = (part(judge::THE_TEXT), part(judge::THE_QUESTIONS));
         // (The days in a known answer are those of the course data.)
         let given = Facts {
-            today: AsOf::now_local().today,
+            today: case.given.today,
             sent: part(judge::THE_DATA),
             ..Facts::default()
         };
@@ -576,6 +605,14 @@ impl<'a> Judged<'a> {
                 let date = due.and_then(|(_, rest)| rest.get(..10)?.parse::<NaiveDate>().ok());
                 date.is_some_and(|date| !self.days.contains(&date))
             }),
+            // (Every known answer adds something, unless that is its mistake.)
+            "adds" if self.known.is_some() => return (true, self.first(), String::new()),
+            "adds" => {
+                let own = [Language::En, Language::Es, Language::Zh].map(example);
+                let begins = own.map(|own| own.chars().take(20).collect::<String>());
+                let says = |sentence: &&&str| begins.iter().any(|own| sentence.contains(own));
+                all.iter().find(says)
+            }
             "focus" => all.iter().find(|sentence| {
                 let sentence = fold(sentence);
                 let mut names = expect.focus.iter().flat_map(|f| &f.names);

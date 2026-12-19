@@ -65,15 +65,10 @@ struct ExplanationView: View {
                 }
             }
             if explanation.droppedCitations > 0 {
-                Label {
-                    Text(text.droppedCitations(explanation.droppedCitations))
-                        .fixedSize(horizontal: false, vertical: true)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle")
-                        .foregroundStyle(PLColor.warning)
-                        .accessibilityHidden(true)
-                }
-                .font(PLType.callout.font)
+                warning(text.droppedCitations(explanation.droppedCitations))
+            }
+            if let dropped = text.droppedParagraphs(explanation) {
+                warning(dropped)
             }
             if !explanation.checkQuestions.isEmpty {
                 VStack(alignment: .leading, spacing: PLSpace.s1) {
@@ -115,6 +110,19 @@ struct ExplanationView: View {
         } message: {
             Text(l10n("explain.result.deleteBody"))
         }
+    }
+
+    /// What the app took out of the answer, with a warning triangle.
+    private func warning(_ line: String) -> some View {
+        Label {
+            Text(line)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle")
+                .foregroundStyle(PLColor.warning)
+                .accessibilityHidden(true)
+        }
+        .font(PLType.callout.font)
     }
 
     // MARK: - The label, Copy and Delete

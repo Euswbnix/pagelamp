@@ -71,6 +71,21 @@ struct DayCounts {
     counts: BTreeMap<String, u32>,
 }
 
+/// Drop the courses `gone` picks from the day's counts (`snooze::forget_course_ids`).
+pub(crate) fn forget_counts(store: &Store, gone: impl Fn(&str) -> bool) -> crate::Result<()> {
+    let Some(mut day) = store.setting_or_absent::<DayCounts>(COUNTS_KEY)? else {
+        return Ok(());
+    };
+    let before = day.counts.len();
+    day.counts.retain(|id, _| !gone(id));
+    if day.counts.is_empty() && before > 0 {
+        store.remove_setting(COUNTS_KEY)?;
+    } else if day.counts.len() != before {
+        store.set_setting(COUNTS_KEY, &day)?;
+    }
+    Ok(())
+}
+
 /// Check `extraction` against `course`'s materials and store the proposal (see the module
 /// docs). The materials are named by their ids (the read tools list them).
 pub fn propose_from_ai_app(

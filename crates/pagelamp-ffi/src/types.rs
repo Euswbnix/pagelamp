@@ -27,12 +27,11 @@ use pagelamp_app::ai::{
     BackendProblem, BackendRef, BackendState, BudgetStatus, ChatGptPlanType, CodexLogin,
     CodexLoginMethod, CodexLoginState, CodexOutdatedAction, CodexRuntime, CodexRuntimeState,
     CodexSource, CodexStatus, CostBasis, CostEstimate, CostKind, DisclosureFacts, EstimateRequest,
-    FeatureRouting, GenEvent, GenNoticeCode, GenStage, GeneratedStudyPlan, GenerationMeta,
-    HeldCourse, LocalServer, LocalServerKind, LoginEvent, ModeAUsage, ModelChoice, ModelInfo,
-    ModelProviderRecord, PlanLimits, PlanWarning, PlanWarningCode, ProbeReport, ProviderPreset,
-    ProviderWire, Recipient, RemoveAiDataReport, RetentionFact, RuntimeEvent, SentData,
-    StructuredOutputTier, StudyPlanRequest, SystemCodex, TokenUsage, TrainingFact, UsageRow,
-    UsageSummary,
+    FeatureRouting, GenEvent, GenNoticeCode, GenStage, GenerationMeta, HeldCourse, LocalServer,
+    LocalServerKind, LoginEvent, ModeAUsage, ModelChoice, ModelInfo, ModelProviderRecord,
+    PlanLimits, PlanWarning, PlanWarningCode, ProbeReport, ProviderPreset, ProviderWire, Recipient,
+    RemoveAiDataReport, RetentionFact, RuntimeEvent, SentData, StructuredOutputTier,
+    StudyPlanRequest, SystemCodex, TokenUsage, TrainingFact, UsageRow, UsageSummary,
 };
 use pagelamp_app::ai::{
     Citation, ExplainOptions, ExplanationMaterial, ExplanationParagraph, ExplanationSection,
@@ -1397,12 +1396,34 @@ pub struct PlanWarning {
     pub count: u32,
 }
 
-#[uniffi::remote(Record)]
+/// The facade's draft without the two lists only the evaluation of the prompts reads: a remote
+/// mirror has to carry every field. The conversion names them all, so a new one is a compile
+/// error here too.
+#[derive(Clone, Debug, uniffi::Record)]
 pub struct GeneratedStudyPlan {
     pub meta: GenerationMeta,
     pub plan: StudyPlan,
     pub unscheduled: Vec<UnscheduledTask>,
     pub warnings: Vec<PlanWarning>,
+}
+
+impl From<pagelamp_app::ai::GeneratedStudyPlan> for GeneratedStudyPlan {
+    fn from(draft: pagelamp_app::ai::GeneratedStudyPlan) -> Self {
+        let pagelamp_app::ai::GeneratedStudyPlan {
+            meta,
+            plan,
+            unscheduled,
+            warnings,
+            proposed: _,
+            graded_left_out: _,
+        } = draft;
+        GeneratedStudyPlan {
+            meta,
+            plan,
+            unscheduled,
+            warnings,
+        }
+    }
 }
 
 // ----- weekly explanations (v0.3 M3) -------------------------------------------------------------
@@ -1462,6 +1483,8 @@ pub struct WeeklyExplanation {
     pub left_out: Vec<LeftOutMaterial>,
     pub stale: bool,
     pub dropped_citations: u32,
+    #[uniffi(default)]
+    pub dropped_paragraphs: u32,
     pub cite_ai_use: bool,
 }
 

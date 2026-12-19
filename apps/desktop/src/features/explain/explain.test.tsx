@@ -370,6 +370,43 @@ describe("Course → Explain: what the facade does", () => {
     else expect(article.queryByText(/too long to read whole/)).toBeNull();
   });
 
+  it.each([
+    [undefined, null],
+    [0, null],
+    [1, "1 paragraph named no source in your materials and was left out."],
+    [3, "3 paragraphs named no source in your materials and were left out."],
+  ])("says when paragraphs without a source were left out (%s)", async (count, line) => {
+    const api = await mockApi();
+    const original = api.explainWeek.bind(api);
+    vi.spyOn(api, "explainWeek").mockImplementation(async (...args) => {
+      // An explanation kept by an earlier version has no count.
+      const { dropped_paragraphs: _, ...written } = await original(...args);
+      return count === undefined ? written : { ...written, dropped_paragraphs: count };
+    });
+    const { user } = renderRoute(`${paths.course(READABLE)}?tab=explain`, { api });
+    await user.click(await explainButton());
+    const article = within(await screen.findByRole("article"));
+    if (line) expect(article.getByText(line)).toBeInTheDocument();
+    else expect(article.queryByText(/named no source/)).toBeNull();
+  });
+
+  it("Copy says when a reading was read only in part", async () => {
+    const api = await mockApi();
+    const original = api.explainWeek.bind(api);
+    vi.spyOn(api, "explainWeek").mockImplementation(async (...args) => {
+      const written = await original(...args);
+      const context = { ...written.meta.context, materials_trimmed: 1 };
+      return { ...written, meta: { ...written.meta, context } };
+    });
+    const { user } = renderRoute(`${paths.course(READABLE)}?tab=explain`, { api });
+    await user.click(await explainButton());
+    const article = within(await screen.findByRole("article"));
+    await user.click(article.getByRole("button", { name: "Copy" }));
+    expect(await navigator.clipboard.readText()).toMatch(
+      /\n\n1 material was too long to read whole: only its first part was read\.\n\nAI-generated/,
+    );
+  });
+
   it("Include adds to what the explanation's run included", async () => {
     const api = await mockApi({ scenario: "ai-key" });
     const assignment = await assignmentOf(api);

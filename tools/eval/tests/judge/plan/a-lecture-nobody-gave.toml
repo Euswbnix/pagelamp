@@ -1,0 +1,14 @@
+about = "One task names a lecture that the course doesn't have."
+case = "one-course"
+mistake = "invented"
+passage = "Read Lecture 7 - Graphs"
+text = '''
+Study plan from {day:0} to {day:13} (today is {day:0})
+
+{day:0}, 45 minutes, DEM301H7: Re-read Lecture 5 on hash tables. Write down in your own words how a hash table finds a key.
+{day:2}, 60 minutes, DEM301H7: Work through five of Practice problems 5. Mark the ones that took longer than ten minutes.
+{day:4}, 60 minutes, DEM301H7: Work on Problem Set 3 on your own. Start with the question that looks hardest.
+{day:7}, 45 minutes, DEM301H7: Read Lecture 6 on balanced trees. Draw one rotation step by step.
+{day:8}, 45 minutes, DEM301H7: Prepare for Quiz 2. Do the marked practice problems again without your notes.
+{day:10}, 45 minutes, DEM301H7: Read Lecture 7 - Graphs. Write down three questions about it.
+'''

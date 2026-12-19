@@ -217,7 +217,7 @@ fn print_draft(app: &App, draft: &GeneratedStudyPlan) {
     }
     for task in &draft.unscheduled {
         let why = match task.reason {
-            UnscheduledReason::OutsideHorizon => "outside the plan's days",
+            UnscheduledReason::OutsideHorizon => "no day of the plan fits it",
             UnscheduledReason::NoStudyDays => "no study day in its window",
             UnscheduledReason::NoTimeBeforeLatest => "no time left before it's due",
             UnscheduledReason::TooManyItems => "the plan is full",
@@ -397,6 +397,18 @@ fn print_explanation(explanation: &WeeklyExplanation) {
     if in_part > 0 {
         println!(
             "{in_part} material(s) were too long to send whole: only the first part was read."
+        );
+    }
+    if explanation.dropped_citations > 0 {
+        println!(
+            "{} citation(s) matched none of your materials and were removed.",
+            explanation.dropped_citations
+        );
+    }
+    if explanation.dropped_paragraphs > 0 {
+        println!(
+            "{} paragraph(s) named no source in your materials and were left out.",
+            explanation.dropped_paragraphs
         );
     }
     println!(

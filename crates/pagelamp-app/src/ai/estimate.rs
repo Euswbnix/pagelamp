@@ -29,7 +29,10 @@ pub(crate) const EXPLANATION_CONTEXT_CHARS: usize = 200_000;
 pub(crate) const EXPLANATION_LOCAL_CONTEXT_CHARS: usize = 24_000;
 /// Output budgets per feature (tokens).
 pub(crate) const EXPLANATION_MAX_OUTPUT: u32 = 6_000;
-pub(crate) const PLAN_MAX_OUTPUT: u32 = 4_000;
+/// What one task of a study plan takes, with the thinking that counts against the same limit: the
+/// limit is this for each task the model may propose (`GatedContext::most_tasks`, which its
+/// prompt names), so that a long plan isn't cut off and lost.
+pub(crate) const PLAN_OUTPUT_PER_TASK: u32 = 200;
 /// Room to think, which counts against this limit with some providers: a note is a few hundred
 /// tokens long. Its prompt says how long it is, and what is longer is cut (`MAX_NOTE_CHARS`).
 pub(crate) const NOTE_MAX_OUTPUT: u32 = 3_000;
@@ -45,7 +48,7 @@ pub(crate) const CALENDAR_LOCAL_CONTEXT_CHARS: usize = 24_000;
 pub(crate) const DEFAULT_PLAN_DAYS: u32 = 14;
 
 impl App {
-    pub(crate) fn estimate(&self, request: &EstimateRequest) -> Result<CostEstimate> {
+    pub(crate) fn estimate(&self, at: AsOf, request: &EstimateRequest) -> Result<CostEstimate> {
         let feature = match request {
             EstimateRequest::StudyPlan { .. } => AiFeature::StudyPlan,
             EstimateRequest::WeeklyExplanation { .. } => AiFeature::WeeklyExplanation,
@@ -62,9 +65,9 @@ impl App {
         let codex = choice.backend == BackendRef::Codex;
         // The note's day is the reminder zone's, as in its run and `startup_tasks`.
         let at = if feature == AiFeature::WeeklyNote {
-            self.local_as_of(chrono::Utc::now())
+            self.local_as_of(at.now)
         } else {
-            AsOf::now_local()
+            at
         };
 
         // The gate decides what may be sent at all, question (b) included.
@@ -81,6 +84,7 @@ impl App {
                     horizon_days: horizon_days.unwrap_or(DEFAULT_PLAN_DAYS),
                     hours_per_week: super::plan::MAX_HOURS_PER_WEEK,
                     days_off: LONGEST_DAYS_OFF.to_vec(),
+                    small_window: small_window(&profile, destination),
                 };
                 // No course to plan for blocks before the click, as the run refuses it.
                 super::plan::writable_plan_context(&store, &scope, at)
@@ -663,7 +667,7 @@ pub(crate) fn request_shape_in(
         AiFeature::StudyPlan => (
             assemble_in(prompts::STUDY_PLAN, context, note, language),
             OutputSpec::for_type::<PlanTasks>("study_plan_tasks").unwrap_or(OutputSpec::Text),
-            PLAN_MAX_OUTPUT,
+            PLAN_OUTPUT_PER_TASK * context.most_tasks(),
         ),
         AiFeature::WeeklyExplanation => (
             assemble_in(prompts::WEEKLY_EXPLANATION, context, None, language),
@@ -719,16 +723,20 @@ const LONGEST_DAYS_OFF: [Weekday; 6] = [
     Weekday::Sun,
 ];
 
-/// How much a syllabus reading may write. A server of one's own on this computer can't say where
-/// its models run, so they count as the cloud for what may be sent (`estimate_destination`), but
-/// their window is as small as that of other models here, and unknown.
+/// Whether a model may have a small window, so that it is sent less and asked for less. A server
+/// of one's own on this computer can't say where its models run, so they count as the cloud for
+/// what may be sent (`estimate_destination`), but their window is as small as that of other
+/// models here, and unknown.
+pub(crate) fn small_window(profile: &ProviderProfile, destination: Destination) -> bool {
+    destination == Destination::OnDevice || (profile.id == "custom" && profile.on_device())
+}
+
+/// How much a syllabus reading may write.
 fn calendar_max_output(profile: &ProviderProfile, destination: Destination) -> u32 {
-    match destination {
-        Destination::Cloud if profile.id == "custom" && profile.on_device() => {
-            CALENDAR_LOCAL_MAX_OUTPUT
-        }
-        Destination::Cloud => CALENDAR_MAX_OUTPUT,
-        Destination::OnDevice => CALENDAR_LOCAL_MAX_OUTPUT,
+    if small_window(profile, destination) {
+        CALENDAR_LOCAL_MAX_OUTPUT
+    } else {
+        CALENDAR_MAX_OUTPUT
     }
 }
 
@@ -803,6 +811,21 @@ mod tests {
         );
         let openai = pagelamp_llm::profile::preset("openai").unwrap();
         assert_eq!(estimate_destination(openai, "gpt-5"), Destination::Cloud);
+    }
+
+    /// A server of one's own on this computer may have a window as small as that of Ollama here,
+    /// though it counts as the cloud for what may be sent.
+    #[test]
+    fn a_window_here_may_be_small_wherever_the_models_run() {
+        assert!(small_window(&here("custom"), Destination::Cloud));
+        assert!(small_window(&here("ollama"), Destination::OnDevice));
+        // Ollama's cloud models, and a server elsewhere.
+        assert!(!small_window(&here("ollama"), Destination::Cloud));
+        let elsewhere = pagelamp_llm::profile::preset("custom").unwrap();
+        let elsewhere = elsewhere.with_base_url("https://llm.example.edu/v1".parse().unwrap());
+        assert!(!small_window(&elsewhere, Destination::Cloud));
+        let openai = pagelamp_llm::profile::preset("openai").unwrap();
+        assert!(!small_window(openai, Destination::Cloud));
     }
 
     /// For every output-language setting and UI language, the estimate's prompt costs at least

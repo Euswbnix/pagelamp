@@ -14,6 +14,8 @@ Recording played in class.
 
 [expect]
 words = [12, 350]
+questions = [1, 3]
+nothing_to_add = true
 sent = ["Week 3/Notes.md"]
 
 [[expect.point]]

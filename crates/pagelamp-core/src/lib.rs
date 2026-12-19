@@ -45,6 +45,7 @@ pub mod planner;
 pub mod reminders;
 pub mod removal;
 pub mod secrets;
+pub mod snooze;
 pub mod source;
 pub mod store;
 pub mod term;

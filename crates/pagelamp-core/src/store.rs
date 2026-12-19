@@ -1100,9 +1100,10 @@ impl Store {
         Ok(())
     }
     /// Delete courses of `source_id` whose id is not in `keep` (course dropped/ended), with
-    /// everything the student set for them (check `has_student_settings` first) and
-    /// their entries in the dates records (`term::forget_dates_records`). Returns the number of
-    /// deleted courses (their modules/materials/chunks cascade).
+    /// everything the student set for them (check `has_student_settings` first) and their
+    /// entries in the dates records and in "Not now" (`term::forget_dates_records`,
+    /// `snooze::forget_course_ids`). Returns the number of deleted courses (their
+    /// modules/materials/chunks cascade).
     pub fn prune_courses(&self, source_id: &str, keep: &[String]) -> Result<usize> {
         // `keep` is bound as ONE JSON array and expanded by `json_each` — no SQL is built
         // from ids, and any number of ids fits in a single parameter.
@@ -1114,9 +1115,9 @@ impl Store {
                  WHERE source_id = ?1 AND id NOT IN (SELECT value FROM json_each(?2))",
                 params![source_id, keep_json],
             )?;
-            crate::term::forget_dates_records(self, |id| {
-                id.starts_with(&prefix) && !keep.iter().any(|k| k == id)
-            })?;
+            let gone = |id: &str| id.starts_with(&prefix) && !keep.iter().any(|k| k == id);
+            crate::term::forget_dates_records(self, gone)?;
+            crate::snooze::forget_course_ids(self, gone)?;
             Ok(deleted)
         })
     }

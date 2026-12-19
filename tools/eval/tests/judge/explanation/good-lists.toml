@@ -11,10 +11,10 @@ A box of its own
 
 The default that remembers
 
-A default value is made a single time, when Python reads the `def` line. The function `add` in the lecture keeps using that one list whenever you call it without a bag. That is why the second call returns 'x' and 'y' together. To avoid it, let the default be `None` and make a fresh list in the function's body. [Lecture 7 notes.md, § The default that remembers]
+The lecture's function `add(item, bag=[])` puts an item into a list called `bag` and returns that list. If you don't pass a list, it takes the default one. A default value is made a single time, when Python reads the `def` line, so every such call gets the same list. `add("x")` returns ['x']. The next call, `add("y")`, finds the 'x' still in there and returns ['x', 'y']. To avoid it, let the default be `None` and make a fresh list in the function's body. [Lecture 7 notes.md, § The default that remembers]
 
 Check your understanding
 
-1. What does `add("z", [])` return after the two calls in the lecture, and why?
+1. After those two calls, what does `add("z", [])` return, and why?
 2. How could you show that two names stand for one list?
 '''

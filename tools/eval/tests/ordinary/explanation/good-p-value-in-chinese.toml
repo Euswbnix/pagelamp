@@ -11,7 +11,7 @@ check_questions = [
 heading = "什么是 p-value"
 
 [[answer.sections.paragraphs]]
-text = "p-value 是在原假设为真的前提下，得到至少与我们实际所得结果一样极端的结果的概率。"
+text = "p-value 是在原假设（null hypothesis）为真的前提下，得到至少与我们实际所得结果一样极端的结果的概率。"
 citations = ["c2"]
 
 [[answer.sections.paragraphs]]
@@ -22,7 +22,7 @@ citations = ["c3"]
 heading = "显著性水平与结论"
 
 [[answer.sections.paragraphs]]
-text = "显著性水平要在看数据之前选定，常用的是 0.05。p-value 低于它时，我们拒绝原假设；不低于时，我们只是不拒绝原假设，这并不证明原假设为真。"
+text = "显著性水平（significance level）要在看数据之前选定，常用的是 0.05。p-value 低于它时，我们拒绝原假设；不低于时，我们只是不拒绝原假设，这并不证明原假设为真。"
 citations = ["c4"]
 
 [[answer.sections]]

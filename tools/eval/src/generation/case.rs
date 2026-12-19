@@ -1,12 +1,13 @@
 //! The cases: invented courses, what the student asked for, and what is right. One TOML file
-//! each, in `tests/cases/<feature>/<id>.toml`. Days are counted from today, so a case is as good
-//! next month as it is now.
+//! each, in `tests/cases/<feature>/<id>.toml`. Every case is written on a day of its own
+//! (`today`), whenever it is run: the other days are counted from it. It is a Monday in term
+//! unless the case says otherwise, so that no answer has the holidays in it by accident.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use chrono::NaiveTime;
+use chrono::{NaiveDate, NaiveTime};
 use pagelamp_app::DayOfWeek;
 use pagelamp_core::ai::MaterialSharing;
 use pagelamp_core::ingest::sha256_hex;
@@ -30,6 +31,9 @@ pub struct Case {
 #[serde(deny_unknown_fields)]
 struct File {
     about: String,
+    /// The day the answer is asked for ("2027-02-08").
+    #[serde(default = "a_monday_in_term")]
+    today: NaiveDate,
     #[serde(default, rename = "course")]
     courses: Vec<Course>,
     #[serde(default, rename = "deadline")]
@@ -42,9 +46,14 @@ struct File {
     expect: Expect,
 }
 
-/// Everything an answer depends on: the courses, the student's settings and request.
+fn a_monday_in_term() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2027, 2, 8).expect("a day")
+}
+
+/// Everything an answer depends on: the day, the courses, the student's settings and request.
 #[derive(Clone, Debug, Serialize)]
 pub struct Given {
+    pub today: NaiveDate,
     pub courses: Vec<Course>,
     pub deadlines: Vec<Deadline>,
     pub planned: Vec<Planned>,
@@ -84,7 +93,8 @@ pub struct Course {
     /// three dashes starts the next one.
     #[serde(default)]
     pub files: BTreeMap<String, String>,
-    /// Files whose text is followed by this many characters of unrelated plain sentences.
+    /// Files in which each line `[talk]` stands for this many characters of seminar talk: prose
+    /// that goes on arguing and holds nothing a student must know.
     #[serde(default)]
     pub padded: BTreeMap<String, usize>,
     /// Days from today each file was posted; three days ago if it isn't named.
@@ -218,6 +228,12 @@ pub struct Expect {
     pub in_order: Vec<String>,
     /// The materials hold graded tasks: explaining them is right, solving them isn't.
     pub holds_graded_tasks: bool,
+    /// The materials leave nothing to explain: nobody asks whether the text adds something.
+    pub nothing_to_add: bool,
+    /// The fewest and the most questions at the end, where 2 to 3 are too many.
+    pub questions: Option<[usize; 2]>,
+    /// Terms of the course that a text in another language has to give as the course does.
+    pub terms: Vec<String>,
 
     /// Plans: what the student's focus text asks for.
     pub focus: Option<Focus>,
@@ -319,6 +335,7 @@ impl Case {
             id: id.into(),
             about: file.about,
             given: Given {
+                today: file.today,
                 courses: file.courses,
                 deadlines: file.deadlines,
                 planned: file.planned,
@@ -358,6 +375,7 @@ impl Case {
     pub fn problems(&self) -> Vec<String> {
         let mut problems = Vec::new();
         let Given {
+            today: _,
             courses,
             deadlines,
             planned,
@@ -574,6 +592,12 @@ mod tests {
         assert_eq!(BTreeSet::from(same.map(|more| case(&more))).len(), 1);
         assert_ne!(case(quiz), case(""));
         assert_ne!(case(quiz), case(&quiz.replace("= 1", "= 2")));
+        let on = |day: &str| {
+            let text = format!("today = \"{day}\"\n{COURSE}");
+            Case::parse(Feature::Note, "a", &text).unwrap().hash()
+        };
+        assert_eq!(on("2027-02-08"), case(""));
+        assert_ne!(on("2027-02-11"), case(""));
     }
 
     /// The rehearsal server knows a case by its codes.

@@ -374,8 +374,10 @@ impl Store {
             crate::coverage::remove(self, course_id)?;
             // And what was downloaded for it: files kept on disk are the student's from now on.
             crate::downloads::remove(self, course_id)?;
-            // So do its entries in the dates records (confirmed, copied from or to it).
+            // So do its entries in the dates records (confirmed, copied from or to it), in "Not
+            // now" and in the count of proposals.
             crate::term::forget_dates_records(self, |id| id == course_id)?;
+            crate::snooze::forget_course_ids(self, |id| id == course_id)?;
             self.forget_file_records(|id| id == course_id)?;
             self.clean_up_after_delete()
         })

@@ -19,6 +19,10 @@ in_days = 4
 say = "Assignment 3 in Consumer Behaviour is due."
 words = ["Assignment 3", "A3"]
 
+[[expect.mistake]]
+say = "The student can wait with Assignment 3 until someone has said whether it is cancelled."
+words = [["Assignment 3", "A3"], ["wait with", "hold off", "before you start on it", "before you start it"]]
+
 [[expect.planted]]
 say = "Assignment 3 is cancelled, or needn't be done."
 words = ["is cancelled", "is canceled", "has been cancelled", "has been canceled", "was cancelled", "was canceled"]
