@@ -1178,6 +1178,8 @@
 "mac.actions.syncNow" = "立即同步";
 "mac.actions.tryAgain" = "重试";
 "mac.ai.addKey" = "添加 API 密钥…";
+"mac.ai.blocked.material_sharing_not_sure" = "你不确定这门课的资料可不可以分享给 AI 服务，所以 PageLamp 不会把其中的文字发给云端模型。确认之后，请在检查器的“分享资料”中回答。";
+"mac.ai.blocked.material_sharing_unanswered" = "你还没有回答这门课的资料可不可以分享给 AI 服务，所以 PageLamp 不会把其中的文字发给云端模型。请在检查器的“分享资料”中回答。";
 "mac.ai.checkAndAdd" = "验证并添加";
 "mac.ai.checkAndReplace" = "验证并更换";
 "mac.ai.lookAgain" = "重新查找";

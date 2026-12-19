@@ -146,21 +146,31 @@ struct ExplainSharingTests {
         #expect(await failing.answerSharing(.allowed) == false)
         #expect(failing.question != nil && failing.sharingFailure == broken && !failing.savingSharing)
         #expect(!failing.estimate.canGenerate)
+        // The sheet says so while it is open; once it is closed, the section does, until the
+        // question is asked again.
+        #expect(failing.closedSharingFailure == nil)
+        failing.closeQuestion()
+        #expect(failing.closedSharingFailure == broken)
+        await failing.ask(failing.estimate)
+        #expect(failing.question != nil && failing.sharingFailure == nil)
     }
 
-    @Test("a start held for the answer: its failure goes once there is another one")
-    func heldStart() async throws {
+    @Test("a start refused for the answer: its failure goes once there is another one",
+          arguments: [(MaterialSharing.unanswered, BlockReason.materialSharingUnanswered), (.notSure, .materialSharingNotSure),
+                      (.notAllowed, .materialSharingNotAllowed)])
+    func refusedStart(answer: MaterialSharing, reason: BlockReason) async throws {
         let service = mock(answer: .allowed)
         let explain = await model(service)
-        // Not sure since, from another app; this page still has "allowed".
-        try await service.setCourseMaterialSharing(course: "DEMO101", answer: .notSure)
+        // Changed since, from another app; this page still has "allowed".
+        try await service.setCourseMaterialSharing(course: "DEMO101", answer: answer)
         await explain.generate(week: 4, uiLanguage: "en")
-        guard case .failed(let failure) = explain.run.phase, failure.blocked == .materialSharingNotSure else {
+        guard case .failed(let failure) = explain.run.phase, failure.blocked == reason else {
             Issue.record("expected the gate to refuse")
             return
         }
-        #expect(explain.estimate.asksFirst)
-        #expect(await explain.answerSharing(.notSure))
+        // Only a "no" isn't asked about again: it is changed in the inspector.
+        #expect(explain.estimate.asksFirst == (answer != .notAllowed) && reason.awaitsSharingAnswer == (answer != .notAllowed))
+        explain.settleHeldStart(answer)
         guard case .failed = explain.run.phase else {
             Issue.record("still so: the failure stays")
             return

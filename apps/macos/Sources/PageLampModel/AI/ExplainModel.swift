@@ -63,6 +63,9 @@ public final class ExplainModel {
     /// An answer is being saved: nothing starts until it is stored and the costs are read again.
     public private(set) var savingSharing = false
     public private(set) var sharingFailure: PageLampFailure?
+    /// The same once the question is closed: an answer on its way is saved all the same, so it can
+    /// still fail, with no sheet left to say so.
+    public var closedSharingFailure: PageLampFailure? { question == nil ? sharingFailure : nil }
 
     @ObservationIgnored private let service: any PageLampService
     @ObservationIgnored private var savedLoads = 0
@@ -335,10 +338,10 @@ public final class ExplainModel {
         return true
     }
 
-    /// A start that failed only for want of a "yes" says nothing that is still so once the course
-    /// has another answer: its failure goes.
+    /// A start refused only for the course's answer says nothing that is still so once there is
+    /// another one: its failure goes.
     public func settleHeldStart(_ answer: MaterialSharing) {
-        guard case .failed(let failure) = run.phase, let heldFor = failure.blocked?.heldFor, heldFor != answer else { return }
+        guard case .failed(let failure) = run.phase, let refusedFor = failure.blocked?.refusedFor, refusedFor != answer else { return }
         run.reset()
     }
 

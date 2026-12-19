@@ -1178,6 +1178,8 @@
 "mac.actions.syncNow" = "Sync Now";
 "mac.actions.tryAgain" = "Try Again";
 "mac.ai.addKey" = "Add an API Key…";
+"mac.ai.blocked.material_sharing_not_sure" = "You weren't sure whether this course's materials may be shared with AI services, so PageLamp sends none of their text to a cloud model. Once you know, answer in the inspector, under “Sharing Materials”.";
+"mac.ai.blocked.material_sharing_unanswered" = "You haven't said yet whether this course's materials may be shared with AI services, so PageLamp sends none of their text to a cloud model. Answer in the inspector, under “Sharing Materials”.";
 "mac.ai.checkAndAdd" = "Check and Add";
 "mac.ai.checkAndReplace" = "Check and Replace";
 "mac.ai.lookAgain" = "Look Again";

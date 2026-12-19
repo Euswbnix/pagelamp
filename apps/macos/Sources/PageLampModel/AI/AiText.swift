@@ -194,10 +194,12 @@ public enum AiCodes {
 extension L10n {
     /// A failed AI call in words, by its code (the Tauri app's `useAiErrorText`): why it was
     /// blocked, what the model's service said (with the wait when it asked for one), else the
-    /// failure's kind.
+    /// failure's kind. The two texts that say where to answer are the Mac's own: the inspector,
+    /// not the Tauri app's "AI policy" tab.
     public func aiError(_ failure: PageLampFailure) -> String {
         if failure.kind == .blocked, let reason = failure.blocked {
-            let key = "ai.blocked.\(AiCodes.name(reason))"
+            let code = AiCodes.name(reason)
+            let key = reason.awaitsSharingAnswer ? "mac.ai.blocked.\(code)" : "ai.blocked.\(code)"
             if has(key) { return self(key) }
         }
         if failure.kind == .model, let kind = failure.modelError {
@@ -208,6 +210,16 @@ extension L10n {
             if has(key) { return self(key) }
         }
         return failure.localizedDescription(in: self)
+    }
+
+    /// What a disclosure says after its list of what is sent: for the text of materials, the answer
+    /// a cloud model waits for (a model on this computer waits for none), then who gets it all.
+    public func disclosureSent(_ backend: AiBackendStatus) -> [String] {
+        let facts = backend.disclosure
+        let who = ["name": facts.recipient.name]
+        if facts.onDevice { return [self("ai.disclosure.sent.onDevice", who)] }
+        let sentTo = self(backend.kind == .codex ? "ai.disclosure.sent.codex" : "ai.disclosure.sent.cloud", who)
+        return facts.sends.contains(.materialText) ? [self("ai.disclosure.sent.materialTextCloud"), sentTo] : [sentTo]
     }
 
     /// A lead sentence and its reason ("Couldn't load the AI settings. The provider rejected the

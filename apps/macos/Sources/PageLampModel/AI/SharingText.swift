@@ -18,6 +18,12 @@ extension BlockReason {
         default: nil
         }
     }
+
+    /// The answer a start was refused for: one of those two, or a "no", which no button asks about
+    /// but the student can change where it is kept.
+    var refusedFor: MaterialSharing? {
+        self == .materialSharingNotAllowed ? .notAllowed : heldFor
+    }
 }
 
 extension AiCodes {

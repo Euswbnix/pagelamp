@@ -27,7 +27,8 @@ struct CourseInspector: View {
     }
 }
 
-/// The inspector's sections: AI Policy, Course Materials, Term Dates, Course.
+/// The inspector's sections: AI Policy, Course Materials, Sharing Materials (where Explain is on),
+/// Term Dates, Course.
 package struct CourseInspectorForm: View {
     package enum Layout {
         /// The inspector: a grouped Form.

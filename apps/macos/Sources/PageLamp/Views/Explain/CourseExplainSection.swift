@@ -64,6 +64,13 @@ private struct ExplainContent: View {
                         generate(week)
                     }
                     outcome
+                    if let failure = explain.closedSharingFailure {
+                        // Spoken as it failed (ExplainSharingQuestion); the sheet is gone.
+                        FailureBlock(
+                            title: l10n("ai.sharing.ask.notSaved", ["course": summary.course.code ?? summary.course.name]),
+                            reason: l10n.aiError(failure)
+                        )
+                    }
                     if let shown = explain.shown(week: week) {
                         result(shown, week: week)
                             .id(Self.resultAnchor)
