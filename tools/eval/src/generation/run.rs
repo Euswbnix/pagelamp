@@ -8,7 +8,6 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -38,8 +37,9 @@ use crate::calls::{self, CallCosts, LastCall, Meter, may_be_billed};
 use crate::key::EvalKey;
 use crate::record::{Estimate, UsageCounts};
 use crate::run::{
-    MAX_FAILURES_IN_A_ROW, NO_ROOM, Pricing, Settings, Summary, Upper, backend, connect, dollars,
-    hear, insert_provider, no_price, notices, provider_row, settle, within_the_ceiling,
+    MAX_FAILURES_IN_A_ROW, NO_ROOM, Pricing, Settings, Summary, Upper, append_line, backend,
+    connect, dollars, hear, insert_provider, mend, no_price, notices, provider_row, settle,
+    within_the_ceiling,
 };
 
 pub const ANSWERS_FILE: &str = "answers.jsonl";
@@ -63,8 +63,8 @@ pub async fn run(
     say: &(dyn Fn(&str) + Send + Sync),
 ) -> Result<Summary> {
     calls::listen()?;
-    let mut answers: Log<AnswerRecord> = Log::open(settings, ANSWERS_FILE, &key)?;
-    let mut verdicts: Log<VerdictRecord> = Log::open(settings, VERDICTS_FILE, &key)?;
+    let mut answers: Log<AnswerRecord> = Log::open(settings, ANSWERS_FILE, &key, say)?;
+    let mut verdicts: Log<VerdictRecord> = Log::open(settings, VERDICTS_FILE, &key, say)?;
     if answers
         .records
         .iter()
@@ -976,7 +976,7 @@ pub async fn estimate(settings: &Settings, work: &Work<'_>) -> Result<Estimates>
             case,
             facts: &facts,
             shown: "(the answer)".into(),
-            cited: BTreeSet::new(),
+            cited: Vec::new(),
             name: String::new(),
         };
         let prompt = empty.prompt()?;
@@ -1015,10 +1015,13 @@ struct Log<T> {
 }
 
 impl<T: Serialize + DeserializeOwned> Log<T> {
-    fn open(settings: &Settings, file: &str, key: &EvalKey) -> Result<Log<T>> {
+    fn open(settings: &Settings, file: &str, key: &EvalKey, say: &dyn Fn(&str)) -> Result<Log<T>> {
         std::fs::create_dir_all(&settings.out)
             .with_context(|| format!("could not make {}", settings.out.display()))?;
         let path = settings.out.join(file);
+        if settings.resume {
+            mend(&path, say)?;
+        }
         let records: Vec<T> = read(&settings.out, file)?;
         if !records.is_empty() && !settings.resume {
             bail!(
@@ -1030,12 +1033,7 @@ impl<T: Serialize + DeserializeOwned> Log<T> {
     }
 
     fn append(&mut self, record: T, key: &EvalKey) -> Result<()> {
-        let line = key.redact(&serde_json::to_string(&record)?);
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
-        writeln!(file, "{line}")?;
+        append_line(&self.path, &key.redact(&serde_json::to_string(&record)?))?;
         self.records.push(record);
         Ok(())
     }

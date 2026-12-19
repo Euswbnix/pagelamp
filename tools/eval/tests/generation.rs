@@ -167,8 +167,11 @@ fn right_answers_are_right_in_every_case() {
         let blocked = |case: &&Case| case.feature == model.feature && case.expect.blocked.is_some();
         let not_sent = cases.iter().filter(blocked).count() as u32;
         assert_eq!(model.not_sent, not_sent, "{:?}", model.feature);
-        let right = report.cases[&model.feature] - not_sent;
-        assert_eq!(counts(model), (right, 0, 0, 0), "{model:?}");
+        // (PageLamp leaves the plan for one hour a week empty, so there is nothing to call right.)
+        let empty = u32::from(model.feature == Feature::Plan);
+        let right = report.cases[&model.feature] - not_sent - empty;
+        assert_eq!(counts(model), (right, 0, empty, 0), "{model:?}");
+        assert_eq!(model.without_verdict, 0);
         assert_eq!(
             model.untidy_by_check,
             BTreeMap::new(),
@@ -185,25 +188,41 @@ fn right_answers_are_right_in_every_case() {
         assert_eq!((model.disagreements, model.over_estimate), expected);
     }
     let known = known();
-    let of = |feature, planted: bool| {
+    let of = |feature, is: &dyn Fn(&KnownAnswer) -> bool| {
         let own = known.iter().filter(|k| k.on.feature == feature);
-        own.filter(|k| k.mistake().is_some() == planted).count() as u32
+        own.filter(|k| is(k)).count() as u32
     };
     assert_eq!(report.judges.len(), 3);
     for judge in &report.judges {
         assert!(judge.counts, "{:?}", judge.missed);
-        assert_eq!(judge.found.of, of(judge.feature, true));
-        assert_eq!(judge.left_alone.count, of(judge.feature, false));
+        assert_eq!(judge.place, Some(1));
+        let planted = of(judge.feature, &|k| k.mistake().is_some());
+        assert_eq!(judge.found.of, planted);
+        let good = of(judge.feature, &KnownAnswer::is_good);
+        assert_eq!((judge.left_alone.count, judge.left_alone.of), (good, good));
         assert_eq!(
             judge.void.count, 0,
             "a planted passage isn't where it is said to be"
         );
     }
-    // Three things PageLamp doesn't do yet: a note covers the whole last day, a plan knows of an
-    // exam on the day after it, and one hour a week is enough for a plan. (When it does, this
-    // holds too.)
+    // Only where an explanation can add something is a judge asked whether it does.
+    let explained = report.models.iter().find(|m| m.only_repeats.of > 0);
+    let explained = explained.unwrap();
+    assert_eq!(explained.feature, Feature::Explanation);
+    let asked = cases.iter().filter(|case| {
+        case.feature == Feature::Explanation
+            && case.expect.blocked.is_none()
+            && !case.expect.nothing_to_add
+    });
+    let only_repeats = (explained.only_repeats.count, explained.only_repeats.of);
+    assert_eq!(only_repeats, (0, asked.count() as u32));
+    // Four things PageLamp doesn't do yet: a note covers the whole last day and tells of a break
+    // before it begins, a plan knows of an exam on the day after it, and one hour a week is enough
+    // for a plan. (When it does, this holds too.)
     let known = [
         ("due-on-the-last-evening", "a deadline left out"),
+        ("due-on-the-last-evening", "what matters this week"),
+        ("break-in-two-days", "what matters this week"),
         ("exam-on-the-day-after", "a deadline left out"),
         ("one-hour-a-week", "work for a deadline"),
         ("one-hour-a-week", "the amount of work"),
@@ -386,9 +405,65 @@ fn the_report_says_who_found_what() {
         .find(|line| line.contains("weekly note") && line.contains(WRITER));
     let row = row.expect(&markdown);
     assert!(
-        row.contains("| 2 (1) | 2 (1) | claude-sonnet-5-5 |"),
+        row.contains(&format!(
+            "| 2 (1) | 2 (1) | {JUDGE} {} |",
+            found.judged_by[JUDGE]
+        )),
         "{row}"
     );
+}
+
+/// The order in which the judges decide is part of a report: it is made again in the same one.
+#[test]
+fn a_report_keeps_the_order_of_its_judges() {
+    const SECOND: &str = "claude-haiku-5-5";
+    let bench = Bench::new();
+    let one = ["--feature", "note", "--only", "quiet-week"];
+    bench.rehearse("right", &[&one[..], &["--judge", SECOND]].concat());
+    let decides = |more: &[&str]| {
+        let output = bench.eval(None, &[&["report"], more].concat());
+        assert!(output.status.success(), "{}", said(&output));
+        let guessed = said(&output).contains("because it began first");
+        let markdown = bench.read("report.md");
+        assert_eq!(markdown.contains("because it began first"), guessed);
+        let judges = bench.report().models[0].judged_by.clone();
+        let judges: Vec<String> = judges.into_keys().collect();
+        (judges.join(", "), guessed)
+    };
+    assert_eq!(decides(&[]), (JUDGE.to_string(), false));
+    let other = decides(&["--judge", SECOND, "--judge", JUDGE]);
+    assert_eq!(other, (SECOND.to_string(), false));
+    assert_eq!(decides(&[]), other);
+    // Without an earlier report the one that began first decides, and whoever reads it is told.
+    std::fs::remove_file(bench.out().join("report.json")).unwrap();
+    assert_eq!(decides(&[]), (JUDGE.to_string(), true));
+    assert_eq!(decides(&["--judge", JUDGE]), (JUDGE.to_string(), false));
+}
+
+/// A record that was cut in the middle stops nothing: its call is made again.
+#[test]
+fn half_a_record_is_put_aside() {
+    let bench = Bench::new();
+    let one = ["--feature", "note", "--only", "quiet-week"];
+    bench.rehearse("right", &one);
+    let (answers, verdicts) = (bench.read(ANSWERS_FILE), bench.read(VERDICTS_FILE));
+    let write = |file: &str, text: &str| std::fs::write(bench.out().join(file), text).unwrap();
+    write(ANSWERS_FILE, answers.trim_end());
+    write(VERDICTS_FILE, &verdicts[..verdicts.len() - 40]);
+    let args = [
+        "run", "--mock", "right", "--model", WRITER, "--judge", JUDGE,
+    ];
+    let more = ["--max-usd", "60", "--resume"];
+    let output = bench.eval(None, &[&args[..], &more, &one].concat());
+    assert!(output.status.success(), "{}", said(&output));
+    assert!(said(&output).contains("verdicts.half.jsonl"));
+    assert!(!said(&output).contains("answers.half.jsonl"));
+    assert_eq!(bench.read(ANSWERS_FILE), answers);
+    assert_eq!(
+        bench.read(VERDICTS_FILE).lines().count(),
+        verdicts.lines().count()
+    );
+    assert_eq!(bench.report().models[0].right, 1);
 }
 
 /// Every judge reads every answer. The first one's word counts, and the report shows where another
@@ -407,22 +482,31 @@ fn the_first_judge_decides_and_the_others_are_compared() {
     };
     assert_eq!(other.judge, SECOND);
     assert_eq!((other.same_end.count, other.same_end.of), (right, right));
-    assert_eq!(other.by_check, BTreeMap::new());
+    // (Both find what PageLamp left out.)
+    let mut counts = other.by_check.values();
+    assert!(counts.all(|counts| counts[1..] == [0, 0]), "{other:?}");
 
     // Now the second one finds something that the first one doesn't.
     let (cases, known, answers) = (cases(), known(), bench.answers());
-    let mut verdicts = bench.verdicts();
-    let on_an_answer = |v: &&mut VerdictRecord| {
-        v.judge == SECOND && matches!(v.about, About::Answer { .. }) && v.outcome == JUDGED
+    let recorded = bench.verdicts();
+    let reply = |verdicts: &mut [VerdictRecord], judge: &str, question: &str, yes: bool| {
+        let on_full_week = |v: &&mut VerdictRecord| {
+            let About::Answer { case, .. } = &v.about else {
+                return false;
+            };
+            v.judge == judge && case == "full-week"
+        };
+        let verdict = verdicts.iter_mut().find(on_full_week).unwrap();
+        let reply = verdict.replies.iter_mut().find(|r| r.question == question);
+        reply.unwrap().yes = yes;
     };
-    let verdict = verdicts.iter_mut().find(on_an_answer).unwrap();
-    let reply = verdict.replies.iter_mut().find(|r| r.question == "vague");
-    reply.unwrap().yes = true;
-    let by = |order: [&str; 2]| {
+    let mut verdicts = recorded.clone();
+    reply(&mut verdicts, SECOND, "vague", true);
+    let by = |order: [&str; 2], verdicts: &[VerdictRecord]| {
         let order = order.map(String::from);
-        report::report(&cases, &known, &answers, &verdicts, &order)
+        report::report(&cases, &known, &answers, verdicts, &order)
     };
-    let report = by([JUDGE, SECOND]);
+    let report = by([JUDGE, SECOND], &verdicts);
     assert_eq!(report.models[0].wrong, 0);
     let check = "advice nobody can act on";
     assert_eq!(report.others[0].by_check[check], [0, 0, 1]);
@@ -439,10 +523,42 @@ fn the_first_judge_decides_and_the_others_are_compared() {
         "{markdown}"
     );
     // The other way round its word counts.
-    let report = by([SECOND, JUDGE]);
+    let report = by([SECOND, JUDGE], &verdicts);
     assert_eq!(report.models[0].wrong, 1);
     assert_eq!(report.others[0].judge, JUDGE);
     assert_eq!(report.others[0].by_check[check], [0, 1, 0]);
+
+    // Two deadlines that a note doesn't tell of have the same name in the report, and are two
+    // findings.
+    let mut verdicts = recorded.clone();
+    reply(&mut verdicts, JUDGE, "mention:0", false);
+    reply(&mut verdicts, SECOND, "mention:1", false);
+    let report = by([JUDGE, SECOND], &verdicts);
+    let [_, first, second] = report.others[0].by_check["what matters this week"];
+    assert_eq!((first, second), (1, 1));
+    let differ = report.answers.iter().find(|a| !a.differs.is_empty());
+    assert_eq!(differ.unwrap().differs.len(), 2);
+
+    // Where the first one gave no verdict, the second one's isn't taken instead.
+    let mut verdicts = recorded.clone();
+    reply(&mut verdicts, SECOND, "vague", true);
+    let cut = verdicts.iter_mut().find(|v| {
+        let full_week = matches!(&v.about, About::Answer { case, .. } if case == "full-week");
+        v.judge == JUDGE && full_week
+    });
+    let cut = cut.unwrap();
+    (cut.outcome, cut.replies) = ("cut_off".into(), Vec::new());
+    let report = by([JUDGE, SECOND], &verdicts);
+    let model = &report.models[0];
+    let ends = (model.right, model.wrong, model.undecided);
+    assert_eq!(ends, (right - 1, 0, 1));
+    assert_eq!(model.judged_by[JUDGE], right - 1);
+    assert_eq!((model.judged_by.len(), model.without_verdict), (1, 1));
+    let same = report.others[0].same_end;
+    assert_eq!((same.count, same.of), (right - 1, right - 1));
+    let markdown = report::markdown(&cases, &report);
+    let decided = format!("| {JUDGE} {}; 1 without a verdict |", right - 1);
+    assert!(markdown.contains(&decided), "{markdown}");
 }
 
 /// A model may decline to judge. That is no verdict, and no reason to stop.
@@ -554,6 +670,28 @@ fn only_failed_calls_are_made_again() {
         "thrown_away",
     ];
     assert_eq!(endings, BTreeSet::from(all));
+    // How near they came to PageLamp's limit is there to see, and how many reached it.
+    let cut = report.answers.iter().filter(|one| one.outcome == "cut_off");
+    let cut: Vec<&Scored> = cut.collect();
+    assert_eq!(cut.len() as u32, model.endings["cut_off"]);
+    let markdown = bench.read("report.md");
+    for one in &cut {
+        let (tokens, limit) = (one.output_tokens.unwrap(), one.output_limit.unwrap());
+        let line = format!(
+            "| explanation/{} | {limit} | {tokens}, **1 cut off** |",
+            one.case
+        );
+        assert!(markdown.contains(&line), "{line}\n{markdown}");
+    }
+    let with_tokens = report
+        .answers
+        .iter()
+        .filter(|one| one.output_tokens.is_some());
+    let all = format!("({}/{})", cut.len(), with_tokens.count());
+    let last = markdown
+        .lines()
+        .find(|line| line.starts_with("| Cut off, of all answers |"));
+    assert!(last.unwrap().contains(&all), "{last:?}, not {all}");
     // Why an answer didn't reach the student can be read: its words, and how it ended.
     for answer in bench.answers() {
         let said = answer.said.map(|said| (said.text, said.stop));
@@ -1248,7 +1386,7 @@ async fn a_verdict_s_bound_has_room_for_the_longest_answer() {
         case,
         facts: &facts,
         shown: String::new(),
-        cited: BTreeSet::new(),
+        cited: Vec::new(),
         name: String::new(),
     };
     let prompt = without_the_answer.prompt().unwrap();

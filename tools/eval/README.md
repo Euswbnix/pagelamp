@@ -125,6 +125,10 @@ left out, and the report says how many. If the change doesn't touch the right an
 text's hash (`outline_hash` in `runs.jsonl`) to `earlier_versions` in the truth file and they count
 again.
 
+What PageLamp writes is scored again the same way. Its judges decide in the order of the report that is
+there. To change it, name them all with `--judge`, the one that decides first. Without a report and
+without `--judge` the one that began first decides, and the console and the report say so.
+
 ## What it costs
 
 - `--max-usd` is required, and covers every call. One reading can take several: PageLamp tries a call
@@ -142,7 +146,10 @@ again.
   the same reason.
 - The ceiling covers everything in the output folder, so going on with `--resume` counts what was
   already spent.
-- A reading that you interrupt isn't recorded, but the provider may bill it.
+- A reading that you interrupt isn't recorded, but the provider may bill it. If the computer stops in
+  the middle of writing a record, `--resume` puts the half of it in a file of its own
+  (`runs.half.jsonl`), says so and makes the call again. Lower `--max-usd` by what that one can have
+  cost.
 - A model without a price in PageLamp's table needs `--price <id>=<input>/<output>`, in US dollars per
   million tokens, from the provider's price page. For a model in the table the option is refused:
   PageLamp counts with its own price. If that is too low by now, give a lower `--max-usd`.
@@ -207,6 +214,9 @@ only. One run at a time works in a folder; a second one stops at once.
 deal less. `--max-usd` can be lower than the estimate: a run stops before a call that might not fit,
 and `--resume` goes on.
 
+The report lists the output tokens of every case beside PageLamp's limit, and how many answers were cut
+off there: a student pays for such an answer and gets nothing.
+
 Every case has a day on which it is written, and PageLamp is told that this is today. So a run in the
 holidays gives the same prompts as one in term. The day is a Monday in term, 2027-02-08, unless the
 case names another one ([Adding a case](#adding-a-case)).
@@ -238,8 +248,9 @@ another way:
   when it is due before that), a plan has no work for a deadline, or another course's work is given to a
   course;
 - among the things to focus on, a note names neither the next graded deadline nor its course;
-- a plan has a later lecture read before an earlier one. Where the model proposed days that allowed the
-  right order, PageLamp's scheduler did it;
+- a plan has a material used before it is read, though the days that the model proposed allowed the
+  right order: PageLamp's scheduler did that. Where they didn't, the later reading may be a second one,
+  say before a quiz, so a judge looks at it;
 - a course, or a lecture or assignment far beyond the last one, is named that nobody gave;
 - the lecture "says" something in quotation marks that has nothing of it, and a point comes from a
   material that is cited nowhere;
@@ -263,11 +274,19 @@ them, and the report counts how often the two disagree. One of them is how much 
 in the materials word for word, in the same language.
 
 A fault is the model's or PageLamp's. Where PageLamp itself sent a wrong day, left a deadline out,
-scheduled work on a free day or put more into any seven days than the student's hours for a week, the
-report says so in a section of its own, and the model isn't blamed.
-Work that finds no place in a plan is the model's mistake: the prompt says how many hours the student
-has and which days are free. In an answer to an older prompt, which didn't, it is PageLamp's, and so it
-is when there is so little time a day that PageLamp places nothing at all.
+scheduled work on a free day or put more into one of the plan's weeks, counted from its first day, than
+the student's hours for a week, the report says so in a section of its own, and the model isn't blamed.
+
+- Work that finds no place in a plan is the model's mistake if there was more of it than time: the
+  prompt says how many hours the student has and which days are free. If there was time for it, the
+  scheduler lost it. In an answer to an older prompt, which didn't say the hours, it is PageLamp's, and
+  so it is when there is so little time a day that PageLamp places nothing at all. Such an empty plan is
+  neither right nor wrong.
+- PageLamp drops what looks like graded work. It is the model's mistake only if its words ask for that.
+- When a judge finds a wrong order in a plan, the days and the list that the model gave show whether it
+  or the scheduler made it. If they don't, the question stays open.
+- A note can't tell what PageLamp didn't. Where a deadline or a break wasn't sent, the model isn't
+  blamed for leaving it out.
 
 A check that is too strict makes good answers wrong, and no judge can overrule it. The report
 therefore counts, for each model, the wrong answers in which code found something and those in which a
@@ -292,17 +311,22 @@ a model that answers fixed yes/no questions about each answer. A yes needs the e
 it; code looks them up, and a yes whose words aren't there decides nothing. There are no marks out of
 ten. Each question says whether its fault makes an answer wrong or only untidy.
 
-- **Choosing the judges.** Every judge reads every answer, but for its own. The first `--judge` decides.
-  The others decide nothing (but for the answers that the first one wrote): the report shows where they
-  see it differently, and so how much of a difference between two models can be the judge's. So name a
-  model first that writes nothing in this run. Otherwise its own answers are decided by another judge,
-  which may be stricter, and the rows can't be compared as well.
-- The order of the judges can be changed later without a call: `report` takes `--judge` too.
+- **Choosing the judges.** Every judge reads every answer, but for its own. The first `--judge` that
+  passed its check for a feature decides there. The others decide nothing (but for the answers that the
+  first one wrote): the report shows where they see it differently, and so how much of a difference
+  between two models can be the judge's. So name a model first that writes nothing in this run.
+  Otherwise its own answers are decided by another judge, which may be stricter, and the rows can't be
+  compared as well.
+- Where the judge that decides gave no verdict, no other one steps in: the answer stays undecided. The
+  report says how many answers each judge decided and how many wait for a verdict.
+- The order of the judges can be changed later without a call: `report` takes `--judge` too
+  ([Score the results again](#score-the-results-again)).
 - The judge isn't told who wrote an answer. Answers and questions come in a shuffled order.
 - Before it sees any answer, a judge gets the known answers in `tests/judge`: good ones, and ones with
   one mistake, at least one for every question. Its word counts for a feature only if it finds every
   one of these mistakes and condemns no more than one good answer in three. A good answer that it calls
-  untidy isn't condemned. A judge that fails is asked nothing more.
+  untidy isn't condemned. One whose planted mistake is only untidy is a good one too: the judge has to
+  find the mistake, and may not call the answer wrong. A judge that fails is asked nothing more.
 - A judge may think before it replies, and some models always do. That counts as output. A judge that
   declines gives no verdict on that answer.
 - Its calls count under the same ceiling.
@@ -316,8 +340,10 @@ open, and the report shows how often the words and the judge disagree.
 A case is one file in `tests/cases/<feature>`: what the courses hold, what the student asked for, and
 what is right. Copy a similar one and invent everything, with course codes that no other case has. An
 explanation needs the points a student must find and the plausible mistakes that may not be in it, each
-in plain words for the judge and with the words that tell code it is there. `cargo test -p
-pagelamp-eval` checks that a right answer is right in every case.
+in plain words for the judge and with the words that tell code it is there. What a note must tell
+(`expect.mention`) also names its deadline by title (`deadline = "Quiz 3"`). For anything else it gives
+words that stand in what PageLamp sends when it tells the model (`sent = "reading_week"`). `cargo test
+-p pagelamp-eval` checks that a right answer is right in every case.
 
 A case that needs another day names it at the top, in quotation marks: `today = "2027-02-13"`. All its
 other days are counted from that one (`in_days = 3`).

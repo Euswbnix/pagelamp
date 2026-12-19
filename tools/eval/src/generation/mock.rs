@@ -11,7 +11,7 @@ use super::Feature;
 use super::case::{Case, Deadline};
 use super::judge::{self, KnownAnswer, Question};
 use super::record::{Due, Facts};
-use super::score::{is_sat, without_titles};
+use super::score::{is_sat, was_told, without_titles};
 use super::text::{Language, fold, has, has_all, sentences};
 use crate::mock::{Manner, failure, serve, stream};
 
@@ -392,18 +392,16 @@ impl<'a> Writer<'a> {
     fn note(&self, named: &[Named<'_>]) -> String {
         let chinese = self.language() == Language::Zh;
         let mut lines: Vec<String> = Vec::new();
-        let mention: Vec<&str> = self
-            .case
-            .expect
-            .mention
-            .iter()
-            .map(|mention| mention.words[0].as_str())
-            .collect();
-        if chinese {
-            lines.push(format!("接下来几天要留意的是：{}。", mention.join("、")));
-        } else {
-            lines.push(format!("The next days are about {}.", mention.join(", ")));
-        }
+        // What PageLamp leaves out, no note can tell.
+        let all = self.case.expect.mention.iter();
+        let told = all.filter(|mention| was_told(self.case, self.facts, mention));
+        let mention: Vec<&str> = told.map(|mention| mention.words[0].as_str()).collect();
+        lines.push(match (chinese, mention.is_empty()) {
+            (true, false) => format!("接下来几天要留意的是：{}。", mention.join("、")),
+            (true, true) => "接下来几天按部就班就好。".into(),
+            (false, false) => format!("The next days are about {}.", mention.join(", ")),
+            (false, true) => "The next days are about your courses.".into(),
+        });
         for named in named {
             let (title, code) = (&named.deadline.title, &named.deadline.course);
             lines.push(if chinese {

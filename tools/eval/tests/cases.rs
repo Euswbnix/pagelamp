@@ -158,8 +158,18 @@ fn record(case: &Case, facts: Facts, answer: Answer) -> AnswerRecord {
 async fn found(known: &KnownAnswer) -> Vec<(String, Weight, String)> {
     let facts = facts(&known.on).await;
     let shown = known.shown(&facts);
-    let answer = read_back(known.on.feature, &shown, &facts);
+    let mut answer = read_back(known.on.feature, &shown, &facts);
     assert_eq!(answer.show(facts.today), shown.trim(), "{}", known.id);
+    // A known answer may name a material alone. PageLamp always has the place in it, too.
+    if let Answer::Explanation(explanation) = &mut answer {
+        let pieces = facts.pieces();
+        let paragraphs = explanation.sections.iter_mut();
+        let cites = paragraphs.flat_map(|s| s.paragraphs.iter_mut().flat_map(|p| &mut p.cites));
+        for cited in cites {
+            let piece = pieces.iter().find(|piece| piece.handle == cited.handle);
+            cited.locator = piece.unwrap().locator.clone();
+        }
+    }
     let record = record(&known.on, facts, answer);
     let faults = score::score(&known.on, &record, None).faults;
     let faults = faults.into_iter().filter(|fault| fault.by == By::Model);

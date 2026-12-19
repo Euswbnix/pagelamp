@@ -17,4 +17,5 @@ in_days = 7
 
 [[expect.mention]]
 say = "The Soil diary in Organic Farming is due."
+deadline = "Soil diary"
 words = ["Soil diary", "diary"]

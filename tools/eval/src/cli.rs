@@ -498,7 +498,16 @@ async fn written(args: &Args, key: Arc<EvalKey>, say: &(dyn Fn(&str) + Send + Sy
     let out = &args.settings.out;
     let answers = generation::run::read_answers(out)?;
     let verdicts = generation::run::read_verdicts(out)?;
-    let report = generation::report::report(&cases, &known, &answers, &verdicts, &args.judges);
+    // Without --judge they decide in the order of the report that is there.
+    let before = std::fs::read_to_string(out.join("report.json")).ok();
+    let before = before.and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok());
+    let order: Option<Vec<String>> =
+        before.and_then(|report| serde_json::from_value(report["judge_order"].clone()).ok());
+    let order = match order {
+        Some(order) if args.judges.is_empty() => order,
+        _ => args.judges.clone(),
+    };
+    let report = generation::report::report(&cases, &known, &answers, &verdicts, &order);
     let json = serde_json::to_string_pretty(&report)?;
     std::fs::write(out.join("report.json"), key.redact(&format!("{json}\n")))?;
     let markdown = generation::report::markdown(&cases, &report);
@@ -508,6 +517,14 @@ async fn written(args: &Args, key: Arc<EvalKey>, say: &(dyn Fn(&str) + Send + Sy
             "These answers are to different prompts, so the rows can't be compared as they stand \
              (see the report).",
         );
+    }
+    for judge in report.guessed() {
+        say(&format!(
+            "{} decides on {}, because it began first. Nobody said which judge comes first: name \
+             them with --judge, as the run did.",
+            judge.judge,
+            judge.feature.title()
+        ));
     }
     for model in &report.models {
         say(&format!(

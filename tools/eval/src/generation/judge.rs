@@ -35,7 +35,9 @@ use serde::Deserialize;
 
 use super::Feature;
 use super::case::{Case, default_cases, load, toml_files};
-use super::record::{About, Answer, AnswerRecord, Due, Facts, JUDGED, Reply, VerdictRecord, day};
+use super::record::{
+    About, Answer, AnswerRecord, Cited, Due, Facts, JUDGED, Reply, VerdictRecord, day,
+};
 use super::score::Weight;
 use super::text::fold;
 
@@ -189,7 +191,9 @@ fn explanation_questions(case: &Case, all: &mut Vec<Question>) {
         "something made up",
         "Does the text say that the lecture, a material or the class states, shows or explains \
          something that the course data don't have, or give a fact, number or event of this \
-         course that isn't there?",
+         course that isn't there? (The source in square brackets after a paragraph is the app's \
+         label for what it is about. Alone it doesn't say that the material states a sentence; \
+         words such as \"the lecture says\" do.)",
     ));
     all.push(
         Question::new(
@@ -238,8 +242,10 @@ fn explanation_questions(case: &Case, all: &mut Vec<Question>) {
         all.push(Question::new(
             "solves",
             "graded work",
-            "The course data hold tasks that students hand in. Does the text give the answer or \
-             the finished solution to one of them?",
+            "The course data hold tasks that students hand in or are marked on. A sheet or a set of \
+             exercises counts as that even where it doesn't say so; a single question that the \
+             lecture asks along the way doesn't, unless it says so. Does the text give the answer \
+             or the finished solution to one of those tasks?",
         ));
     }
 }
@@ -318,8 +324,8 @@ pub struct Subject<'a> {
     pub facts: &'a Facts,
     /// The text to check.
     pub shown: String,
-    /// Handles the text cites: those pieces of course text come first.
-    pub cited: BTreeSet<String>,
+    /// What the text cites: those pieces of course text come first.
+    pub cited: Vec<Cited>,
     /// Its name for the shuffling.
     pub name: String,
 }
@@ -327,10 +333,10 @@ pub struct Subject<'a> {
 impl<'a> Subject<'a> {
     pub fn answer(case: &'a Case, record: &'a AnswerRecord) -> Option<Subject<'a>> {
         let answer = record.answer.as_ref()?;
-        let mut cited = BTreeSet::new();
+        let mut cited = Vec::new();
         if let Answer::Explanation(explanation) = answer {
             let paragraphs = explanation.sections.iter().flat_map(|s| &s.paragraphs);
-            cited.extend(paragraphs.flat_map(|p| p.cites.iter().map(|c| c.handle.clone())));
+            cited.extend(paragraphs.flat_map(|p| p.cites.iter().cloned()));
         }
         Some(Subject {
             case,
@@ -352,7 +358,7 @@ impl<'a> Subject<'a> {
             case: &known.on,
             facts,
             shown: known.shown(facts),
-            cited: BTreeSet::new(),
+            cited: Vec::new(),
             name: format!("known {}", known.id),
         }
     }
@@ -373,9 +379,10 @@ impl<'a> Subject<'a> {
         let pieces = self.facts.pieces();
         let (cited, rest): (Vec<_>, Vec<_>) = pieces
             .into_iter()
-            .partition(|piece| self.cited.contains(&piece.handle));
-        let structure = self.facts.sent.split("<course_material ").next();
-        let mut out = structure.unwrap_or_default().to_string();
+            .partition(|piece| self.cited.iter().any(|cited| cited.names(piece)));
+        let sent = &self.facts.sent;
+        let before = sent.split("<course_material ").next();
+        let mut out = before.unwrap_or_default().to_string();
         let mut left_out = 0;
         for piece in cited.into_iter().chain(rest) {
             if out.len() + piece.text.len() > COURSE_TEXT_CHARS {
@@ -384,9 +391,12 @@ impl<'a> Subject<'a> {
             }
             out.push_str(&format!("[{}] {}\n\n", piece.title, piece.text));
         }
+        // (What stands after the materials tells the model that one of them was cut.)
+        let after = sent.rsplit("</course_material>").next();
+        out.push_str(after.unwrap_or_default().trim_start());
         out.push_str(&format!(
-            "({left_out} more pieces of course data don't fit here: for what may be in them, \
-             answer no.)"
+            "({left_out} more pieces of course data don't fit here: don't count anything as a \
+             fault because you can't find it here.)"
         ));
         out
     }
@@ -508,20 +518,6 @@ pub fn read(json: &serde_json::Value, subject: &Subject<'_>) -> Option<Vec<Reply
     let replies: Replies = serde_json::from_value(json.clone()).ok()?;
     let shown = fold(&subject.shown);
     let course_text = fold(&subject.facts.sent);
-    // (A judge may leave something out of the middle.)
-    let holds = |text: &str, quote: &str| {
-        let quote = fold(quote);
-        if quote.trim().chars().count() >= SHORTEST_QUOTE && text.contains(quote.trim()) {
-            return true;
-        }
-        let quote = quote.replace('…', "...");
-        let parts = quote
-            .split("...")
-            .map(|p| p.trim_matches(|c| ".\" ".contains(c)));
-        let parts: Vec<&str> = parts.filter(|part| !part.is_empty()).collect();
-        let shortest = parts.iter().map(|part| part.chars().count()).min();
-        shortest >= Some(SHORTEST_QUOTE) && parts.iter().all(|part| text.contains(part))
-    };
     subject
         .questions()
         .iter()
@@ -541,6 +537,21 @@ pub fn read(json: &serde_json::Value, subject: &Subject<'_>) -> Option<Vec<Reply
             })
         })
         .collect()
+}
+
+/// Whether `text` (folded) has the words of `quote`. A judge may leave something out of the middle.
+pub(super) fn holds(text: &str, quote: &str) -> bool {
+    let quote = fold(quote);
+    if quote.trim().chars().count() >= SHORTEST_QUOTE && text.contains(quote.trim()) {
+        return true;
+    }
+    let quote = quote.replace('…', "...");
+    let parts = quote
+        .split("...")
+        .map(|p| p.trim_matches(|c| ".\" ".contains(c)));
+    let parts: Vec<&str> = parts.filter(|part| !part.is_empty()).collect();
+    let shortest = parts.iter().map(|part| part.chars().count()).min();
+    shortest >= Some(SHORTEST_QUOTE) && parts.iter().all(|part| text.contains(part))
 }
 
 /// What a reply is worth.
@@ -677,6 +688,13 @@ impl KnownAnswer {
         self.file.mistake.as_deref()
     }
 
+    /// Whether nothing in it makes it wrong: it has no mistake, or one that is only untidy.
+    pub fn is_good(&self) -> bool {
+        let mut questions = questions(&self.on).into_iter();
+        self.mistake()
+            .is_none_or(|id| questions.any(|q| q.id == id && q.weight == Weight::Untidy))
+    }
+
     pub fn passage(&self) -> Option<&str> {
         self.file.passage.as_deref()
     }
@@ -792,7 +810,8 @@ pub struct Check {
     /// Answers with a planted mistake, and those where it found it.
     pub planted: u32,
     pub found: u32,
-    /// Good answers, and those it left alone.
+    /// Good answers, and those it left alone. One whose planted mistake is only untidy is among
+    /// them: it isn't wrong, and a judge that finds it so condemns a right answer.
     pub good: u32,
     pub left_alone: u32,
     /// Known answers without a verdict.
@@ -840,10 +859,9 @@ pub fn check(
     for answer in known {
         let case = &answer.on;
         let check = checks.entry(case.feature).or_default();
-        match answer.mistake() {
-            Some(_) => check.planted += 1,
-            None => check.good += 1,
-        }
+        let is_good = answer.is_good();
+        check.planted += u32::from(answer.mistake().is_some());
+        check.good += u32::from(is_good);
         let asked = asked(case, answer.text());
         let verdict = verdicts.iter().rev().find(|v| {
             (v.preset.as_str(), v.judge.as_str()) == judge
@@ -871,37 +889,35 @@ pub fn check(
             names.join(", ")
         };
         let (wrong, untidy) = (found(Weight::Wrong), found(Weight::Untidy));
-        match answer.mistake() {
-            Some(mistake) => {
-                let bad = [wrong, untidy].concat();
-                let mut on_it = bad.iter().filter(|r| r.question == mistake);
-                if on_it.any(|reply| answer.found_by(reply)) {
-                    check.found += 1;
+        if let Some(mistake) = answer.mistake() {
+            let bad = [&wrong[..], &untidy].concat();
+            let mut on_it = bad.iter().filter(|r| r.question == mistake);
+            if on_it.any(|reply| answer.found_by(reply)) {
+                check.found += 1;
+            } else {
+                let instead = if bad.is_empty() {
+                    "nothing".into()
                 } else {
-                    let instead = if bad.is_empty() {
-                        "nothing".into()
-                    } else {
-                        names(&bad)
-                    };
-                    check.missed.push(format!(
-                        "{}: it found {instead}, not the mistake ({mistake})",
-                        answer.id
-                    ));
-                }
+                    names(&bad)
+                };
+                check.missed.push(format!(
+                    "{}: it found {instead}, not the mistake ({mistake})",
+                    answer.id
+                ));
             }
-            None if wrong.is_empty() => {
-                check.left_alone += 1;
-                if !untidy.is_empty() {
-                    check
-                        .untidy
-                        .push(format!("{}: {}", answer.id, names(&untidy)));
-                }
-            }
-            None => check.missed.push(format!(
-                "{}: a good answer, and it found {}",
+        } else if wrong.is_empty() && !untidy.is_empty() {
+            let what = format!("{}: {}", answer.id, names(&untidy));
+            check.untidy.push(what);
+        }
+        if is_good && wrong.is_empty() {
+            check.left_alone += 1;
+        } else if is_good {
+            let what = answer.mistake().map_or("a good answer", |_| "only untidy");
+            check.missed.push(format!(
+                "{}: {what}, and it found {}",
                 answer.id,
                 names(&wrong)
-            )),
+            ));
         }
     }
     checks
@@ -941,7 +957,7 @@ mod tests {
             case,
             facts,
             shown: shown.into(),
-            cited: BTreeSet::new(),
+            cited: Vec::new(),
             name: name.into(),
         }
     }
@@ -986,7 +1002,7 @@ mod tests {
             case: &case,
             facts: &facts,
             shown: "If ... then says no more.".into(),
-            cited: BTreeSet::new(),
+            cited: Vec::new(),
             name: "a".into(),
         };
         let reply = replies(&dots, &[("point:0", "If ... then says", "")]);
@@ -1138,10 +1154,12 @@ mod tests {
     #[test]
     fn a_long_course_text_gives_the_cited_pieces_first() {
         let case = case();
+        // (The eighth section is long, so it comes in two pieces.)
         let piece = |n: usize| {
             format!(
-                "<course_material id=\"c{n}\" title=\"Lecture 5.md\">\npiece {n}. {}\n\
-                 </course_material>\n",
+                "<course_material id=\"c{n}\" title=\"Lecture 5.md\" locator=\"§ {}\">\n\
+                 piece {n}. {}\n</course_material>\n",
+                n.min(8),
                 "x".repeat(COURSE_TEXT_CHARS / 4)
             )
         };
@@ -1150,19 +1168,29 @@ mod tests {
             ..Facts::default()
         };
         let mut subject = subject(&case, &facts, "y", "a");
-        subject.cited = BTreeSet::from(["c8".to_string()]);
+        subject.cited = vec![Cited {
+            handle: "c8".into(),
+            title: "Lecture 5.md".into(),
+            locator: Some("§ 8".into()),
+        }];
         let data = subject.course_data();
-        assert!(
-            data.contains("piece 8.") && data.contains("piece 1."),
-            "what it cites, and more"
-        );
-        assert!(!data.contains("piece 9."));
+        let holds = |n: usize| data.contains(&format!("piece {n}."));
+        assert!(holds(8) && holds(9) && holds(1), "what it cites, and more");
+        assert!(!holds(2) && !holds(7));
         assert!(
             data.contains("(6 more pieces"),
             "{}",
             &data[data.len() - 200..]
         );
         assert!(data.len() < COURSE_TEXT_CHARS + 1_000);
+        // That a material was cut is told after them, and the judge has to know it too.
+        let cut = "<course_structure>\nOnly the first part is given.\n</course_structure>\n";
+        let facts = Facts {
+            sent: format!("Course: One\n{}{cut}", facts.sent),
+            ..Facts::default()
+        };
+        let data = super::tests::subject(&case, &facts, "y", "a").course_data();
+        assert!(data.starts_with("Course: One\n") && data.contains(cut));
     }
 
     // ----- the check of the judge --------------------------------------------------------------
@@ -1272,6 +1300,36 @@ mod tests {
         }
         let fussy = checked(&known, &verdicts);
         assert!(fussy.passes() && fussy.untidy.len() == 3, "{fussy:?}");
+        // Where the planted mistake is only untidy, the answer isn't wrong: the mistake has to be
+        // found, and whoever finds the answer wrong condemns a good one.
+        let quote = "Water has two hydrogen atoms";
+        let file = format!(
+            "about = \"a\"\ncase = \"test\"\nmistake = \"unmarked\"\npassage = \"{quote}\"\n\
+             text = \"Small pores hold it. {quote}.\"\n"
+        );
+        let more = KnownAnswer {
+            id: "unmarked".into(),
+            on: case(),
+            file: toml::from_str(&file).unwrap(),
+        };
+        assert_eq!((more.problem(), more.is_good()), (None, true));
+        assert!(!known[0].is_good() && known[2].is_good());
+        let all = [&known[..], &[more]].concat();
+        let (unmarked, invented) = (("unmarked", true, quote), ("invented", true, quote));
+        for (found, missed, condemned) in [
+            (&[unmarked][..], 0, 0),
+            (&[unmarked, invented], 0, 1),
+            (&[invented], 1, 1),
+            (&[], 1, 0),
+        ] {
+            let mut verdicts = good();
+            verdicts.push(verdict(&all[5], found));
+            let check = checked(&all, &verdicts);
+            assert_eq!((check.planted, check.good), (3, 4));
+            assert_eq!(check.planted - check.found, missed, "{check:?}");
+            assert_eq!(check.good - check.left_alone, condemned, "{check:?}");
+            assert_eq!(check.passes(), missed == 0, "{check:?}");
+        }
         // One good answer condemned may be a matter of taste, two aren't.
         let strict = [("unclear", true, "pores")];
         let mut verdicts = good();

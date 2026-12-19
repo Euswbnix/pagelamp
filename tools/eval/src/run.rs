@@ -94,7 +94,7 @@ pub async fn run(
         );
     }
     calls::listen()?;
-    let mut log = RunLog::open(settings, &key)?;
+    let mut log = RunLog::open(settings, &key, say)?;
     for fixture in fixtures {
         if !log.has_scan(fixture) {
             let record = scan(settings, fixture).await?;
@@ -824,10 +824,13 @@ struct RunLog {
 }
 
 impl RunLog {
-    fn open(settings: &Settings, key: &EvalKey) -> Result<RunLog> {
+    fn open(settings: &Settings, key: &EvalKey, say: &dyn Fn(&str)) -> Result<RunLog> {
         std::fs::create_dir_all(&settings.out)
             .with_context(|| format!("could not make {}", settings.out.display()))?;
         let path = settings.out.join(RUNS_FILE);
+        if settings.resume {
+            mend(&path, say)?;
+        }
         let records = if path.exists() {
             if !settings.resume {
                 bail!(
@@ -869,15 +872,57 @@ impl RunLog {
     }
 
     fn append(&mut self, record: RunRecord, key: &EvalKey) -> Result<()> {
-        let line = key.redact(&serde_json::to_string(&record)?);
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
-        writeln!(file, "{line}")?;
+        append_line(&self.path, &key.redact(&serde_json::to_string(&record)?))?;
         self.records.push(record);
         Ok(())
     }
+}
+
+/// Adds a record to a log, in one piece with its newline.
+pub(crate) fn append_line(path: &Path, line: &str) -> Result<()> {
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    file.write_all(format!("{line}\n").as_bytes())?;
+    Ok(())
+}
+
+/// Puts right the end of a log whose last record wasn't written completely (a full disk, a power
+/// cut): a newline that is missing is added, and half a record goes to a file of its own.
+pub(crate) fn mend(path: &Path, say: &dyn Fn(&str)) -> Result<()> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("could not read {}", path.display()));
+        }
+    };
+    if bytes.is_empty() || bytes.ends_with(b"\n") {
+        return Ok(());
+    }
+    let start = bytes.iter().rposition(|byte| *byte == b'\n');
+    let start = start.map_or(0, |at| at + 1);
+    if serde_json::from_slice::<serde_json::Value>(&bytes[start..]).is_ok() {
+        return append_line(path, "");
+    }
+    let half = path.with_extension("half.jsonl");
+    let mut aside = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&half)?;
+    aside.write_all(&[&bytes[start..], b"\n"].concat())?;
+    // (Windows cuts no file that is open for appending only.)
+    let log = std::fs::OpenOptions::new().write(true).open(path)?;
+    log.set_len(u64::try_from(start)?)?;
+    let name = |path: &Path| path.file_name().map(|name| name.display().to_string());
+    say(&format!(
+        "The last record of {} was only half written. It is in {} now, and its call is made again. \
+         What that one cost isn't counted: lower --max-usd by it.",
+        name(path).unwrap_or_default(),
+        name(&half).unwrap_or_default()
+    ));
+    Ok(())
 }
 
 /// Every record of an output folder, in the order they were made.
@@ -896,6 +941,41 @@ pub fn read_records(out: &Path) -> Result<Vec<RunRecord>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A full disk or a power cut can leave half a record at the end of a log.
+    #[test]
+    fn a_log_is_put_right_before_more_is_added() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("runs.jsonl");
+        let mended = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            let said = std::cell::RefCell::new(Vec::new());
+            mend(&path, &|line| said.borrow_mut().push(line.to_string())).unwrap();
+            append_line(&path, "{\"a\":3}").unwrap();
+            (std::fs::read_to_string(&path).unwrap(), said.into_inner())
+        };
+        let whole = "{\"a\":1}\n{\"a\":2}\n{\"a\":3}\n";
+        assert_eq!(mended("{\"a\":1}\n{\"a\":2}\n"), (whole.into(), vec![]));
+        // Only the newline is missing.
+        assert_eq!(mended("{\"a\":1}\n{\"a\":2}"), (whole.into(), vec![]));
+        assert_eq!(mended(""), ("{\"a\":3}\n".into(), vec![]));
+        let half = dir.path().join("runs.half.jsonl");
+        assert!(!half.exists());
+        // Half a record is kept, but not among the others. (A cut can go through a letter.)
+        let (left, said) = mended("{\"a\":1}\n{\"a\":\"hal");
+        assert_eq!(left, "{\"a\":1}\n{\"a\":3}\n");
+        assert!(said[0].contains("runs.half.jsonl") && said[0].contains("--max-usd"));
+        assert_eq!(said.len(), 1);
+        assert_eq!(std::fs::read_to_string(&half).unwrap(), "{\"a\":\"hal\n");
+        assert_eq!(mended("{\"a").0, "{\"a\":3}\n");
+        std::fs::write(&path, b"{\"a\":\"\xe4\xbd").unwrap();
+        mend(&path, &|_| {}).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"");
+        mend(&dir.path().join("none.jsonl"), &|_| {
+            panic!("nothing to say")
+        })
+        .unwrap();
+    }
 
     fn row(outcome: &str, output: u64) -> UsageRecord {
         UsageRecord {
