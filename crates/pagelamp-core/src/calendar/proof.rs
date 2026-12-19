@@ -245,6 +245,8 @@ pub struct Facts {
     pub other_years: Vec<DateEvidence>,
     /// The weeks are counted from 1 again in the second half.
     pub restarts: bool,
+    /// The materials that say the course has no final exam.
+    pub no_final_exam: Vec<String>,
 }
 
 /// Read `sources`, with their dates near `first_class`.
@@ -261,6 +263,9 @@ pub(super) fn facts(sources: &HashMap<String, SourceMaterial>, first_class: Naiv
         let text = parts.join("\n");
         let order = numeric_order(&text);
         let weekdays = forms::class_weekdays(&text);
+        if forms::says_no_final_exam(&text) {
+            facts.no_final_exam.push(source.material_id.clone());
+        }
         let mut own = Facts::default();
         let mut days = Vec::new();
         for (index, text) in parts.iter().enumerate() {
@@ -708,7 +713,10 @@ impl Claimed<'_> {
             out.push(NotShown::new(NotShownCode::LastClass, 1));
         }
         if let Some((date, evidence)) = self.final_exam
-            && !says(evidence, forms::names_final_exam)
+            && (!says(evidence, |text| forms::names_final_exam(text, Some(date)))
+                || evidence
+                    .iter()
+                    .any(|e| self.facts.no_final_exam.contains(&e.material_id)))
         {
             let what = NotShown::new(NotShownCode::FinalExam, 0);
             out.push(what.on(date).with(evidence.to_vec()));
@@ -1551,6 +1559,32 @@ mod tests {
         assert_eq!(left("Final exam: December 15"), []);
         let home = "Take-home final exam: due December 15";
         assert_eq!(left(home), [FinalExam]);
+        let home = "Examen final maison : à remettre le 15 décembre";
+        assert_eq!(left(home), [FinalExam]);
+        let final_exam = |words: &str| {
+            let text = format!("{DATES}{words}\n\n{table}");
+            let found = scanned(&text);
+            (found.calendar.final_exam_on, open(&found))
+        };
+        let on = Some(day("2026-12-15"));
+        // The outline says both: the student compares.
+        let both = "Final exam: December 15\nThere is no final exam.";
+        assert_eq!(final_exam(both), (on, vec![FinalExam]));
+        // Words about some students, or about a class before the exam, say nothing of that.
+        for other in [
+            "No final exam will be given early.",
+            "There is no final exam review session.",
+            "Auditors write no final exam.",
+        ] {
+            let text = format!("Final exam: December 15\n{other}");
+            assert_eq!(final_exam(&text), (on, vec![]), "{other}");
+        }
+        // The date of the sentence that says so goes with it.
+        let slot = "There is no final exam; the final exam slot on December 14 stays free.";
+        assert_eq!(final_exam(slot), (None, vec![]));
+        // So does one that isn't plainly an exam's.
+        let paper = "Take-home final exam: due December 15\nThere is no final exam.";
+        assert_eq!(final_exam(paper), (None, vec![]));
     }
 
     /// Lists of important dates with the day on the line before its event, and after it.

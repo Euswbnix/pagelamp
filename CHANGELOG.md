@@ -269,7 +269,8 @@ On the main branch for the next pre-release; in no release yet.
   Chinese ones, Markdown tables, weeks given as headings or lists, tables whose week column isn't the
   first one, tables from web pages with empty cells, sentences such as "we begin on … and finish on
   …" and sentences wrapped over several lines. It leaves out last year's outline when this year's is
-  there (its heading gives the old term, and nothing in it is of this year), and the university's dates where the course gives its own. Where it can't be sure it
+  there (its heading gives the old term, and nothing in it is of this year), and the university's dates where the course gives its own. The day of a registration, a resit
+  or a revision class is no exam. Where it can't be sure it
   proposes nothing, or lists what to compare.
 - More course outlines are found by their names: names with underscores or with their words joined,
   "Module guide", "Course handbook", "Unit profile", "Plan de cours", "Descriptif du cours",

@@ -31,6 +31,7 @@ use super::MAX_BREAK_DAYS;
 use super::extraction::{
     CalendarExtraction, ClaimKind, ExtractedClaim, ExtractedWeek, NotFound, StatedTerm, WeekKind,
 };
+use super::forms::{self, ExamDate};
 use super::text::TextPart;
 use super::validate::{
     MAX_QUOTE_CHARS, MIN_QUOTE_CHARS, SourceMaterial, ValidationContext, days_to,
@@ -207,10 +208,6 @@ static GO_ON: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// A second half begins at most this long after the last class of the first one.
 const MAX_WINTER_DAYS: i64 = 70;
-
-/// "Midterm exams October 19–23".
-static MIDTERM: LazyLock<Regex> =
-    LazyLock::new(|| regex(r"(?i)(?:mid-?\s?terms?|mid-?semester|partiels?|期中)\s*$"));
 
 /// At most small words: what stands between "We begin" and its date.
 fn only_small_words(text: &str) -> bool {
@@ -424,10 +421,7 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
     }
     leave_out_the_schools(&mut claims);
     leave_out_the_parts(&mut claims, sources);
-    claims.retain(|claim| {
-        let text = || sources.get(&claim.source).map(all_text).unwrap_or_default();
-        claim.kind != ClaimKind::FinalExam || !NO_FINAL_EXAM.is_match(&text())
-    });
+    leave_out_no_final_exam(&mut claims, sources);
     dedupe(&mut claims);
     let not_found = not_found(&claims, &weeks);
     CalendarExtraction {
@@ -447,6 +441,7 @@ fn leave_out_the_parts(
     static PART: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)(?-u:\b)(module|unit)(?-u:\b)"));
     static PARTS: LazyLock<Regex> =
         LazyLock::new(|| regex(r"(?i)(?-u:\b)(module|unit)s?\s+(?:2|two|ii)(?-u:\b)"));
+    let mut has_parts: HashMap<String, bool> = HashMap::new();
     let ends: Vec<PartialDate> = claims
         .iter()
         .filter(|claim| claim.kind == ClaimKind::LastClass)
@@ -454,9 +449,10 @@ fn leave_out_the_parts(
         .collect();
     claims.retain(|claim| match claim.kind {
         ClaimKind::FirstClass | ClaimKind::LastClass => {
-            let has_parts = || {
-                let text = sources.get(&claim.source).map(all_text).unwrap_or_default();
-                PARTS.is_match(&text)
+            let mut has_parts = || {
+                let text = || sources.get(&claim.source).map(all_text).unwrap_or_default();
+                let found = has_parts.entry(claim.source.clone());
+                *found.or_insert_with(|| PARTS.is_match(&text()))
             };
             let after_the_first_half = || {
                 let Some(day) = claimed_day(claim) else {
@@ -485,12 +481,31 @@ fn claimed_day(claim: &ExtractedClaim) -> Option<PartialDate> {
     })
 }
 
-/// A material that says there is no final exam has no date for one.
-static NO_FINAL_EXAM: LazyLock<Regex> = LazyLock::new(|| {
-    regex(
-        r"(?i)(?-u:\b)(?:no|not\s+(?:a|have\s+a)|without\s+a|pas\s+d(?:e\s+|['’])|keine?)\s*(?:final\s+exam(?:ination)?|examen\s+final|abschluss(?:klausur|pr[üu]fung))(?-u:\b)|(?:没有|沒有|无|無|不设|不設)期末考[试試]",
-    )
-});
+/// A material that says there is no final exam has no date for one, unless it plainly gives one
+/// in another sentence. (Then the student sees both: `Facts::no_final_exam`.)
+fn leave_out_no_final_exam(
+    claims: &mut Vec<ExtractedClaim>,
+    sources: &HashMap<String, SourceMaterial>,
+) {
+    // Each text that says so, once.
+    let mut none: HashMap<String, Option<String>> = HashMap::new();
+    claims.retain(|claim| {
+        if claim.kind != ClaimKind::FinalExam {
+            return true;
+        }
+        let denial = none.entry(claim.source.clone()).or_insert_with(|| {
+            let text = sources.get(&claim.source).map(all_text).unwrap_or_default();
+            Some(normalise(&text)).filter(|text| forms::says_no_final_exam(text))
+        });
+        denial.as_deref().is_none_or(|text| {
+            let same_sentence = text.find(&claim.quote).is_some_and(|at| {
+                let from = text[..at].rfind(['.', '\n', '!', '?', '。']).unwrap_or(0);
+                forms::says_no_final_exam(&text[from..at + claim.quote.len()])
+            });
+            !same_sentence && forms::names_final_exam(&claim.quote, None)
+        })
+    });
+}
 
 /// The sources without the outlines of an earlier year: a course's folder may still hold last
 /// year's.
@@ -940,12 +955,6 @@ fn claims_after(
     let mut keywords: Vec<(ClaimKind, std::ops::Range<usize>, bool)> = Vec::new();
     for keyword in KEYWORDS.iter() {
         for found in keyword.words.find_iter(&own_words) {
-            // "Midterm exam week" isn't the exam period.
-            if keyword.kind == ClaimKind::ExamPeriod
-                && MIDTERM.is_match(&own_words[..found.start()])
-            {
-                continue;
-            }
             // "final exam period" is the exam period, not a final exam.
             let covered = keywords
                 .iter()
@@ -994,8 +1003,18 @@ fn claims_after(
             let mut classes = classes.iter();
             is_class(kind) && classes.any(|(other, at)| *other != kind && between.contains(at))
         };
+        let is_exams = |m: &DateMention| match kind {
+            ClaimKind::FinalExam => forms::exam_date(line, &range, &m.range) != ExamDate::Other,
+            // "Exams on October 13 and 14" are two days.
+            ClaimKind::ExamPeriod => {
+                forms::exam_date(line, &range, &m.range) == ExamDate::Own
+                    && !wording::is_two_days(line, m)
+            }
+            _ => true,
+        };
         let own = |m: &DateMention| {
             !wording::is_deadline_for(kind, line, m)
+                && is_exams(m)
                 && !others(m)
                 && (!near
                     || range.end <= m.range.start
@@ -1397,6 +1416,118 @@ mod tests {
             "Read the syllabus before the first class and send your questions here:\nSeptember 22",
         ] {
             assert_eq!(claims_in(line), [], "{line}");
+        }
+    }
+
+    /// The words right beside an exam's name, and right before the date, say what the date is.
+    #[test]
+    fn only_the_exams_own_date_counts() {
+        use ClaimKind::{ExamPeriod, FinalExam};
+        // (A German outline shows how its dates are written.)
+        let claims = |line: &str| {
+            let german = line
+                .contains("klausur")
+                .then_some("Die Sitzung findet im Haus statt.");
+            claims_in(&format!("{line}\n\n{}", german.unwrap_or_default()))
+        };
+        for line in [
+            "Deferred exams: January 11-15",
+            "Deferred and supplemental exams are held January 11-15",
+            "Deferred exam period: January 11-15",
+            "No exams are held December 3 to 8.",
+            "Oral exams: December 3-4",
+            "Two exams are held December 14-15",
+            "Exams will be held on October 13 and 14.",
+            "You may look at your exams January 4-8 in my office.",
+            "Take-home exams: December 3 to 10",
+            "Wiederholungsklausuren finden im zweiten Prüfungszeitraum vom 22.03.2027 bis 03.04.2027 statt.",
+            "Register for the final exam by November 20.",
+            "Review session for the final exam: December 8",
+            "Final exam review: December 8",
+            "Final exam conflicts: report by November 20",
+            "Final exam (deferred): January 12",
+            "The final exam will be posted on December 10.",
+            "In lieu of a final exam, a portfolio: December 15",
+            "Anmeldung zur Abschlussklausur bis 15.01.2027",
+            "Zur Abschlussklausur melden Sie sich bis 15.01.2027 an.",
+            "Einsicht in die Abschlussklausur: 02.03.2027",
+            "Als Vorbereitung auf die Abschlussklausur schreiben wir am 19.01.2027 eine Probeklausur.",
+            "Statt einer Abschlussklausur schreiben Sie eine Hausarbeit bis 15.03.2027.",
+            "Inscription à l'examen final : avant le 15 novembre",
+            "Examen final différé : 12 janvier",
+            "Aucun examen final, mais un travail final pour le 15 décembre.",
+            "Au lieu d'un examen final, vous remettez un dossier le 15 décembre.",
+            "期末考試特別安排申請：11月6日截止",
+            "期末考试报名截止：12月1日",
+            "期末考试：12月1日截止",
+            "本课程不安排期末考试，期末论文1月5日提交。",
+        ] {
+            assert_eq!(claims(line), [], "{line}");
+        }
+        for (line, kind, dates) in [
+            (
+                "University exams take place December 9-22",
+                ExamPeriod,
+                "12-09 to 12-22",
+            ),
+            (
+                "The fall exams are held from December 9 to 22.",
+                ExamPeriod,
+                "12-09 to 12-22",
+            ),
+            (
+                "Marks stay open before the end of exams (December 9-22).",
+                ExamPeriod,
+                "12-09 to 12-22",
+            ),
+            (
+                "Exam period: between December 9 and December 22",
+                ExamPeriod,
+                "12-09 to 12-22",
+            ),
+            (
+                "Abschlussklausur: 09.02.2027 (Anmeldung bis 15.01.2027)",
+                FinalExam,
+                "2027-02-09",
+            ),
+            (
+                "Abschlussklausur (Anmeldung bis 15.01.2027): 09.02.2027",
+                FinalExam,
+                "2027-02-09",
+            ),
+            (
+                "Die Abschlussklausur findet am 09.02.2027 statt, Anmeldung bis 15.01.2027.",
+                FinalExam,
+                "2027-02-09",
+            ),
+            (
+                "Abschlussklausur: 09.02.2027, Wiederholungsklausur: 30.03.2027",
+                FinalExam,
+                "2027-02-09",
+            ),
+            (
+                "December 14: final exam (registration by November 20)",
+                FinalExam,
+                "12-14",
+            ),
+            (
+                "Examen final : 15 décembre 2026, 13 h",
+                FinalExam,
+                "2026-12-15",
+            ),
+            (
+                "期末考试：2026年12月29日，补考：2027年2月22日",
+                FinalExam,
+                "2026-12-29",
+            ),
+            // A paper handed in: the student sees that it may be no exam.
+            (
+                "Examen final maison : à remettre le 15 décembre",
+                FinalExam,
+                "12-15",
+            ),
+        ] {
+            assert_eq!(claims(line), [claim(kind, dates)], "{line}");
         }
     }
 

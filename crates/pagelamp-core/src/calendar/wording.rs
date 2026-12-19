@@ -156,7 +156,8 @@ static FIRST_CELL: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// The cells of a schedule row or heading (byte ranges, trimmed): split at bars, else at tabs,
-/// else at line ends when the first line is only a number, else at wide gaps.
+/// else at line ends when the first line is only a number, or a date before one, else at wide
+/// gaps.
 fn cells(text: &str) -> Vec<Range<usize>> {
     let first_line = text.lines().next().unwrap_or_default();
     cells_by(text, FIRST_CELL.is_match(first_line))
@@ -707,6 +708,18 @@ fn deadlines(text: &str) -> Vec<Range<usize>> {
         .filter(|found| !NO_DEADLINE.is_match(&text[found.end()..]))
         .map(|found| found.range())
         .collect()
+}
+
+/// "December 3 and 4": two days, not those from one to the other ("between December 3 and 8").
+pub(super) fn is_two_days(text: &str, mention: &DateMention) -> bool {
+    static AND: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?i)(?-u:\b)(?:and|et|und)(?-u:\b)|&|和|及"));
+    static BETWEEN: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?i)(?-u:\b)(?:between|entre|zwischen)\s*(?:the|le|dem)?\s*$"));
+    AND.is_match(&text[mention.range.clone()])
+        && !text
+            .get(..mention.range.start)
+            .is_some_and(|before| BETWEEN.is_match(before))
 }
 
 /// `text` with what stands in closed brackets blanked ("Last class (quiz 5)").

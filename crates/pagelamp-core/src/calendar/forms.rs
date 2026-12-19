@@ -12,7 +12,7 @@ use chrono::{Datelike, NaiveDate, Weekday};
 use regex::Regex;
 
 use super::wording::{self, NamedDaysOff};
-use crate::dates::parse::{DateMention, PartialDate, find_dates};
+use crate::dates::parse::{DateMention, NumericOrder, PartialDate, find_dates};
 
 fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).expect("valid form regex")
@@ -144,8 +144,84 @@ pub(super) fn are_weeks(days: &[NaiveDate], class_weekdays: &[Weekday]) -> bool 
     mondays.count() * 2 > days.len() && !class_weekdays.contains(&Weekday::Mon)
 }
 
-/// Whether words call a date the final exam: not a paper that is due, or another test.
-pub(super) fn names_final_exam(text: &str) -> bool {
+/// What the words beside an exam's name, and those right before a date, say the date is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ExamDate {
+    /// The exam's own.
+    Own,
+    /// The day a paper is handed in.
+    HandedIn,
+    /// Its registration, a resit, a viewing, a revision class, another exam, or none at all.
+    Other,
+}
+
+/// What a date says about the exam that `name` names. Only the words right beside the two count:
+/// "Final exam: February 9 (registration by January 15)" gives both days their own.
+pub(super) fn exam_date(text: &str, name: &Range<usize>, date: &Range<usize>) -> ExamDate {
+    // "Deferred exams", "no exams", "register for the final exam", "Einsicht in die …".
+    static BEFORE: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)(?:\b(?:deferred|make-?\s?up|supplement(?:al|ary)|special|alternat(?:e|ive)|lab(?:oratory)?|practical|placement|language|unit|no|two|three|four|five|both|second|mock|practice|past|mid-?\s?terms?|mid-?semester",
+            r"|aucune?|sans|deuxi[èe]me|seconde|partiels?|keine?|ohne|zweite[nrs]?)(?:\s+and\s+[\w-]+)?[\s*_]+",
+            r"|\b(?:regist(?:er|ration)|sign(?:ing)?[\s-]?up|appl(?:y|ications?)|reviews?|revision|prepar(?:e|ing|ation)|viewing|look\s+at|conflicts?|questions?|resits?|retakes?|rewrites?|instead|in\s+(?:lieu|place)|replac(?:es?|ing)|marks?|grades?|results?",
+            r"|inscriptions?|consultation|r[ée]visions?|pr[ée]paration|documents?|questions?|r[ée]sultats|au\s+lieu|[àa]\s+la\s+place|remplace|pas",
+            r"|anmeldung|abmeldung|einsicht(?:nahme)?|wiederholung|vorbereitung|probeklausur|fragen|ergebnisse|(?:an)?statt|anstelle)\b",
+            r"(?:[\s*_]+(?:for|of|to|about|the|an?|your|our|this|session|class|deadline|form|pour|de|du|la|le|les|[àa]|un|zur|zum|für|auf|in|die|der|das|den|eine[rs]?|von)\b|[\s*_]+[dl]['’](?:une?\b)?)*[\s*_]*",
+            r"|没有|沒有|无|無|不[设設]|不安排|不[举舉]行|不[进進]行|代替|取代|替代|第二次|期中)$",
+        ))
+    });
+    static ORAL: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\boral\s+exam[a-z]*$"));
+    // "Final exam review", "Exams for deferred students", "Examen final différé", "期末考试补考".
+    static AFTER: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)^(?:[\s*_-]*(?:regist(?:er|ration)|sign[\s-]?up|reviews?|revision|prep(?:aration)?|practice|conflicts?|(?:for\s+)?deferr(?:ed|al)|make-?\s?up|resits?|retakes?|rewrites?|viewing|marks?|grades?|results?|questions",
+            r"|diff[ée]r[ée]s?|de\s+reprise|reprise|rattrapage|blanc)\b|\s*\(\s*(?:deferred|make-?\s?up|resit|diff[ée]r[ée]|reprise)\b)",
+        ))
+    });
+    // "Registration by", "wird … bekannt gegeben am".
+    static TO_DATE: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)\b(?:regist(?:er|ration)|sign(?:ing)?[\s-]?up|viewing|review(?:\s+session)?|revision|resits?|retakes?|make-?\s?up|deferr(?:ed|al)|posted|released|published|announced",
+            r"|inscriptions?|consultation|r[ée]vision|reprise|anmeldung|abmeldung|melden\s+sie\s+sich|einsicht(?:nahme)?|wiederholung)",
+            r"(?:[\s:]+(?:by|until|before|no\s+later\s+than|from|on|opens|closes|ends|deadline|bis|zum|am|ab|vom|avant|jusqu['’]au|le|du)\b)*[\s:]*$",
+        ))
+    });
+    static TO_DATE_ZH: LazyLock<Regex> = LazyLock::new(|| {
+        regex(r"申[请請]|[报報]名|[补補緩缓]考|查[卷分]|成[绩績]|[复複][习習]|模[拟擬]")
+    });
+    static CLOSES: LazyLock<Regex> = LazyLock::new(|| regex(r"^\s*(?:截止|止)"));
+    static HANDED_IN: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:take-?\s?home|maison|remise|abzugeben|abgabe|hausarbeit)(?-u:\b)|[àa]\s+(?:remettre|rendre|d[ée]poser)|提交|上交",
+        )
+    });
+    /// The end of a long line's part (the words looked for are close).
+    fn tail(text: &str) -> &str {
+        let near = text.char_indices().rev().nth(60);
+        &text[near.map_or(0, |(at, _)| at)..]
+    }
+    let before = tail(&text[..name.start]);
+    let between = text.get(name.end..date.start).unwrap_or_default();
+    if BEFORE.is_match(before)
+        || ORAL.is_match(tail(&text[..name.end]))
+        || AFTER.is_match(&text[name.end..])
+        || TO_DATE.is_match(between)
+        || TO_DATE_ZH.is_match(between)
+        || CLOSES.is_match(&text[date.end..])
+    {
+        return ExamDate::Other;
+    }
+    let home = before.trim_end().len().saturating_sub(10);
+    let home = before.get(home..).unwrap_or_default();
+    match HANDED_IN.is_match(home) || HANDED_IN.is_match(between) {
+        true => ExamDate::HandedIn,
+        false => ExamDate::Own,
+    }
+}
+
+/// Whether words call a date (this one, where it is given) the final exam: not a paper that is
+/// due, another test, or another day about it.
+pub(super) fn names_final_exam(text: &str, on: Option<NaiveDate>) -> bool {
     static FINAL: LazyLock<Regex> = LazyLock::new(|| {
         regex(
             r"(?i)(?-u:\b)(?:final\s+(?:exam(?:ination)?|assessment|test)|examen\s+final|abschluss(?:klausur|pr[üu]fung))(?-u:\b)|期末考[试試]",
@@ -154,10 +230,70 @@ pub(super) fn names_final_exam(text: &str) -> bool {
     static OTHER: LazyLock<Regex> = LazyLock::new(|| {
         regex(r"(?i)(?-u:\b)(?:take-?\s?home|due|submit|mid-?\s?term|hand(?:ed)?\s+in)(?-u:\b)")
     });
-    FINAL.is_match(text) && !OTHER.is_match(text)
+    FINAL.is_match(text)
+        && !OTHER.is_match(text)
+        && dates_are(text, &FINAL, on, |date| date == ExamDate::Own)
 }
 
-/// Whether words name the exams after the classes, and not those in the middle.
+/// Whether a day that a text gives beside the names that `names` finds is so: this day, where it
+/// is given and can be found.
+fn dates_are(
+    text: &str,
+    names: &Regex,
+    on: Option<NaiveDate>,
+    is_so: impl Fn(ExamDate) -> bool,
+) -> bool {
+    let found: Vec<Range<usize>> = names.find_iter(text).map(|name| name.range()).collect();
+    // (The order of "09.02.2027" is the material's; here only this day counts.)
+    let orders = [
+        None,
+        Some(NumericOrder::MonthFirst),
+        Some(NumericOrder::DayFirst),
+        Some(NumericOrder::German),
+    ];
+    let mentions = orders.iter().flat_map(|order| find_dates(text, *order));
+    let mentions: Vec<DateMention> = mentions.collect();
+    let is_day = |mention: &&DateMention| {
+        on.is_some_and(|on| (mention.start.month, mention.start.day) == (on.month(), on.day()))
+    };
+    let mut days = mentions.iter().filter(is_day);
+    let end = text.len()..text.len();
+    if on.is_none() || mentions.is_empty() {
+        return found
+            .iter()
+            .any(|name| is_so(exam_date(&text[..name.end], name, &(name.end..name.end))));
+    }
+    let gap = |name: &Range<usize>, day: &Range<usize>| {
+        let after = day.start.checked_sub(name.end);
+        after
+            .or_else(|| name.start.checked_sub(day.end))
+            .unwrap_or(0)
+    };
+    days.any(|day| {
+        let nearest = found.iter().min_by_key(|name| gap(name, &day.range));
+        is_so(exam_date(text, nearest.unwrap_or(&end), &day.range))
+    })
+}
+
+/// Whether a text says that the course has no final exam, as a whole statement: not "no final
+/// exam will be moved", "no final exam review", "auditors write no final exam".
+pub(super) fn says_no_final_exam(text: &str) -> bool {
+    static NONE: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?im)(?:(?:^[\s#>*_+•·-]*|[.,;:!?()|/–—]\s*|(?-u:\b)(?:and|but|so|that|with|because|et|mais|und|aber)\s+)[*_]*",
+            r"(?:(?:(?:there\s+(?:is|will\s+be)|(?:this|the|our)\s+(?:course|class|seminar|module|unit)\s+(?:has|will\s+have)|we\s+(?:have|will\s+have)",
+            r"|(?:il\s+)?n['’]y\s+a(?:ura)?|(?:ce|le)\s+(?:cours|s[ée]minaire)\s+n['’]a|ne\s+comporte|es\s+(?:gibt|findet)|(?:der|dieser)\s+kurs\s+hat|(?:das|dieses)\s+seminar\s+hat)[\s*_]+)?",
+            r"(?:no|without\s+a|pas\s+d(?:e\s+|['’])|aucun|sans|keine?|ohne)",
+            r"|(?:this|the|our)\s+(?:course|class|seminar|module|unit)\s+(?:does|will)\s+not\s+have\s+a|we\s+(?:do|will)\s+not\s+have\s+a)",
+            r"[\s*_]*(?:final\s+exam(?:ination)?|examen\s+final|abschluss(?:klausur|pr[üu]fung))[\s*_]*",
+            r"(?:$|[.,;:!()|/–—]|(?:in|for|dans|in)\s+(?:this|the|our|ce|diese[mr]?)\s+(?:course|class|seminar|module|unit|cours|s[ée]minaire|kurs|veranstaltung)|(?:and|but|only|mais|et|und|sondern|statt)(?-u:\b))",
+            r"|(?:^|[^\p{Han}]|[课課]程?|[学學]期)(?:没有|沒有|无|無|不[设設]|不安排|不[举舉]行|不[进進]行)期末考[试試]\s*(?:$|[^\p{Han}\s]))",
+        ))
+    });
+    NONE.is_match(text)
+}
+
+/// Whether words name the exams after the classes, and not those in the middle or later ones.
 pub(super) fn names_final_exams(text: &str) -> bool {
     static FINAL: LazyLock<Regex> = LazyLock::new(|| {
         regex(
@@ -166,7 +302,9 @@ pub(super) fn names_final_exams(text: &str) -> bool {
     });
     static MIDDLE: LazyLock<Regex> =
         LazyLock::new(|| regex(r"(?i)(?-u:\b)(?:mid-?\s?terms?|intra|partiels?)(?-u:\b)|期中"));
-    FINAL.is_match(text) && !MIDDLE.is_match(text)
+    FINAL.is_match(text)
+        && !MIDDLE.is_match(text)
+        && dates_are(text, &FINAL, None, |date| date != ExamDate::Other)
 }
 
 /// `text` with these stretches of it blanked (positions stay).
@@ -987,8 +1125,49 @@ mod tests {
             ("Midterm exam period: October 19–23", false, false),
             ("Final paper: December 15", false, false),
         ] {
-            assert_eq!(names_final_exam(text), one, "{text}");
+            assert_eq!(names_final_exam(text, None), one, "{text}");
             assert_eq!(names_final_exams(text), period, "{text}");
+        }
+        // Of two dates, the one that is the exam's.
+        let text = "Abschlussklausur (Anmeldung bis 15.01.2027): 09.02.2027";
+        let on =
+            |day: u32| names_final_exam(text, NaiveDate::from_ymd_opt(2027, day / 100, day % 100));
+        assert_eq!((on(209), on(115)), (true, false));
+    }
+
+    #[test]
+    fn a_whole_statement_says_that_there_is_no_final_exam() {
+        for text in [
+            "There is no final exam.",
+            "Last class: 8 December. No final exam.",
+            "There is **no final exam** in this course.",
+            "This course has no final exam, only a paper.",
+            "Two essays and no final exam",
+            "The course does not have a final exam.",
+            "There is no final exam. The portfolio replaces it.",
+            "No final exam / 没有期末考试",
+            "本课程不安排期末考试，期末提交论文。",
+            "Il n'y a pas d'examen final.",
+            "Aucun examen final, mais un travail final.",
+            "Es findet keine Abschlussklausur statt.",
+        ] {
+            assert!(says_no_final_exam(text), "{text}");
+        }
+        for text in [
+            "No final exam will be given early.",
+            "There is no final exam review session.",
+            "There is no final exam for auditors.",
+            "There is no final exam in December.",
+            "If you do not have a final exam conflict, you write in Hall A.",
+            "You will not have a final exam if your average is above 90%.",
+            "Auditors write no final exam.",
+            "Students without a final exam grade receive an F.",
+            "没有期末考试成绩者，总评记零分。",
+            "Pas d'examen final différé sans motif valable.",
+            "Aucun examen final ne sera reporté.",
+            "Keine Abschlussklausur wird vorgezogen.",
+        ] {
+            assert!(!says_no_final_exam(text), "{text}");
         }
     }
 }
