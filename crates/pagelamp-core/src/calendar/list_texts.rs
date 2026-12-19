@@ -256,11 +256,21 @@ fn an_odd_row_at_an_end_is_asked_about() {
     for (schedule, what, expected) in [
         (&once, "Quiz 1", "09-09..? exams 12-09..12-22 LastClass"),
         (&twice, "Quiz 1", "09-08..? exams 12-09..12-22 LastClass"),
+        (
+            &once,
+            "Lab report 5",
+            "09-09..? exams 12-09..12-22 LastClass",
+        ),
         (&once, "Make-up class", "09-09..12-04 exams 12-09..12-22"),
+        (
+            &once,
+            "Final presentations",
+            "09-09..12-04 exams 12-09..12-22",
+        ),
     ] {
         let text = format!("{EXAMS}{schedule}Week 13 (Dec 4): {what}\n");
         assert_eq!(read(&text), expected, "{what}");
-        // Below the schedule it's a list of its own, and asked about as well.
+        // Below the schedule it's a list of its own, and asked about in any words.
         let text = format!("{EXAMS}{schedule}\nGrelbins\nWeek 13 (Dec 4): {what}\n");
         assert!(read(&text).contains("LastClass"), "{what}");
     }

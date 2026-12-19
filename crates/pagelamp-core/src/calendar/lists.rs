@@ -5,8 +5,10 @@
 //! what they are about, because no list of words knows every "Poster" and "Case study".
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::LazyLock;
 
 use chrono::{Datelike, NaiveDate, Weekday};
+use regex::Regex;
 
 use super::extraction::WeekKind;
 use super::forms::Work;
@@ -243,18 +245,34 @@ impl<'a> List<'a> {
     }
 }
 
-/// The first word of a row beside its week's number and its day.
-fn first_word(row: &ValidWeek) -> Option<String> {
+/// What a row says beside its week's number and its day, from its first word on.
+fn own_words(row: &ValidWeek) -> Option<String> {
     let mut words = row.evidence.words();
     for day in dates_in(&words.clone(), None).iter().rev() {
         words.replace_range(day.range.clone(), " ");
     }
-    let mut words = words.split(|c: char| !c.is_alphabetic());
-    let word = words.find(|word| {
+    let mut starts = words.split(|c: char| !c.is_alphabetic());
+    let start = starts.find(|word| {
         let word = word.to_lowercase();
         !word.is_empty() && !["week", "wk", "semaine", "woche", "第", "周", "週"].contains(&&*word)
     });
-    word.map(str::to_lowercase)
+    let at = start?.as_ptr() as usize - words.as_ptr() as usize;
+    Some(words[at..].to_lowercase())
+}
+
+/// The first of these words.
+fn first_word(row: &ValidWeek) -> Option<String> {
+    let words = own_words(row)?;
+    let end = words.find(|c: char| !c.is_alphabetic());
+    Some(words[..end.unwrap_or(words.len())].to_string())
+}
+
+/// Whether a row begins with a name and its number: "Quiz 1", "Lab report 5", "小测2".
+pub(super) fn names_item(row: &ValidWeek) -> bool {
+    static ITEM: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\p{L}+(?:\s+\p{L}+)?\s*\d{1,2}(?:\D|$)").expect("valid list regex")
+    });
+    own_words(row).is_some_and(|words| ITEM.is_match(&words))
 }
 
 /// The lists that the rows stand in: of one material, in one form, in the order of the text,
