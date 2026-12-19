@@ -2704,6 +2704,7 @@ pub(crate) struct VisiblePlan {
     pub items: Vec<PlannedItem>,
 }
 
+#[derive(Clone)]
 pub(crate) struct PlannedItem {
     pub item: StudyPlanItem,
     pub course: NamedCourse,
