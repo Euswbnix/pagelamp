@@ -359,6 +359,8 @@ pub struct Staleness {
     /// A quoted material changed and some quote is no longer in it (or it is gone). The
     /// calendar stays in force: it is still the best evidence.
     pub stale: bool,
+    /// Some quote is gone, and not only called off by what its row says behind it.
+    pub lost_words: bool,
     /// The quoted materials whose text changed, whether or not their quotes are still there.
     pub changed_materials: Vec<String>,
     /// Titles of those a quote is gone from; of a material that is gone, the title it was quoted
@@ -433,22 +435,26 @@ impl Store {
                 let mut breaks = row.calendar.breaks.iter();
                 !is_dismissed && breaks.any(|b| b.span.start <= day && day <= b.span.end)
             };
-            let is_there = |(date, words): &(Option<&ProposedDate>, &DateEvidence)| {
+            // Whether a quote still counts, and whether its words are still there.
+            let stands = |(date, words): &(Option<&ProposedDate>, &DateEvidence)| {
                 let quote = words.quote.as_deref().unwrap_or_default();
                 let is_quoted = find_quote(&parts, quote).is_some();
                 let of_week = date.filter(|date| date.kind == DateKind::WeekStart);
                 let Some((week, day)) = of_week.and_then(|date| Some((date.week?, date.date)))
                 else {
-                    return is_quoted;
+                    return (is_quoted, is_quoted);
                 };
                 let was_off = is_off(day);
-                match is_quoted {
+                let counts = match is_quoted {
                     true => !schedule.calls_off(week, day, words, was_off),
                     false => schedule.gives_week(week, day, words, was_off),
-                }
+                };
+                (counts, is_quoted)
             };
-            if !quoted.iter().all(is_there) {
+            let mut lost = quoted.iter().map(stands).filter(|(counts, _)| !counts);
+            if let Some((_, is_quoted)) = lost.next() {
                 staleness.stale = true;
+                staleness.lost_words |= !is_quoted || lost.any(|(_, is_quoted)| !is_quoted);
                 let title = match &current {
                     Some(material) => Some(material.title.clone()),
                     None => Some(first.title.clone()),

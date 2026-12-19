@@ -8,8 +8,8 @@ use super::scan::{cell_table, heads_columns, heads_rows};
 use super::text::TextPart;
 use super::validate::{DateEvidence, MAX_QUOTE_CHARS, heads_week_column};
 use super::wording::{
-    cell_number, heading_of, headings_at, heads_week, heads_work, row_number, says_no_classes,
-    week_dates,
+    cell_number, heading_of, headings_at, heads_week, heads_work, is_beside_classes, row_number,
+    says_no_classes, week_dates,
 };
 use crate::dates::parse::{
     DateMention, NumericOrder, find_dates, leading_week_number, normalise, numeric_order,
@@ -27,6 +27,15 @@ const MOVED_DAYS: std::ops::RangeInclusive<i64> = 7..=21;
 pub struct Schedule {
     lines: Vec<Line>,
     order: Option<NumericOrder>,
+}
+
+/// The lines that give a week its number and its day.
+struct WeekRows {
+    at: Vec<usize>,
+    /// The day stands before the number.
+    day_first: bool,
+    /// Another row gives the week a day some weeks later or earlier.
+    has_moved: bool,
 }
 
 /// A line, or a whole row of a table with one cell a line.
@@ -53,6 +62,8 @@ struct Line {
     is_number: bool,
     /// A cell with the day, for the number in another line.
     is_day: bool,
+    /// How many cells a row has in the table with one cell a line that stands above.
+    cells: Option<usize>,
 }
 
 impl Schedule {
@@ -61,6 +72,7 @@ impl Schedule {
         let order = numeric_order(&texts.join("\n"));
         let texts: Vec<&str> = texts.iter().flat_map(|text| text.lines()).collect();
         let (mut headings, mut week_column) = (None, None);
+        let mut cells = None;
         // The numbers under a heading for weeks go on counting; below them there can be another
         // table ("Lab | Date | Topic"), which starts from 1.
         let mut last_week: Option<u32> = None;
@@ -68,7 +80,9 @@ impl Schedule {
         let mut after_blank = false;
         let mut at = 0;
         while at < texts.len() {
-            headings = headings_at(&texts, at).or(headings);
+            let heading = headings_at(&texts, at);
+            cells = cells.filter(|_| heading.is_none());
+            headings = heading.or(headings);
             // (The scan reads rows below a heading with a year in it, or a long one, too.)
             let heads_weeks = |line: &&str| {
                 heads_week_column(line) || heads_columns(line) && row_number(line, None).is_none()
@@ -83,6 +97,7 @@ impl Schedule {
             week_column = heads_weeks.then_some(texts[at]).or(week_column);
             if let Some((heading, rows)) = cell_table(&texts, at, order) {
                 let columns: Vec<String> = heading.iter().map(|cell| cell.to_string()).collect();
+                cells = Some(heading.len());
                 at += heading.len();
                 for row in rows {
                     at += row.len();
@@ -107,6 +122,7 @@ impl Schedule {
             lines.push(Line {
                 is_weeks: line.is_weeks || number.is_some() && last_week.is_some(),
                 after_blank,
+                cells,
                 ..line
             });
             after_blank = false;
@@ -132,9 +148,12 @@ impl Schedule {
         was_off: bool,
     ) -> bool {
         let quote = normalise(words.quote.as_deref().unwrap_or_default());
-        let is_gone = |row: &String| self.says_now_that_it_is_off(row, &quote);
-        self.rows_of(week, day, words)
-            .is_some_and(|(rows, has_moved)| !has_moved && (was_off || !rows.iter().all(is_gone)))
+        let rows = self.rows_of(week, day, words);
+        let is_gone = |at: &usize| {
+            let row = self.row_at(*at, rows.day_first, MAX_ROW_LINES);
+            self.says_now_that_it_is_off(&row, &quote)
+        };
+        !rows.at.is_empty() && !rows.has_moved && (was_off || !rows.at.iter().all(is_gone))
     }
 
     /// Whether the week's rows say now that there are no classes, and neither its `words` nor the
@@ -148,9 +167,43 @@ impl Schedule {
         was_off: bool,
     ) -> bool {
         let quote = normalise(words.quote.as_deref().unwrap_or_default());
-        let is_gone = |row: &String| self.says_now_that_it_is_off(row, &quote);
         let rows = self.rows_of(week, day, words);
-        !was_off && rows.is_some_and(|(rows, _)| rows.iter().all(is_gone))
+        let is_gone = |at: &usize| {
+            // (A row of its own between two weeks, such as "Reading week", is no cell of the first.)
+            let more = self.lines[*at]
+                .cells
+                .map_or(MAX_ROW_LINES, |cells| cells - 1);
+            let row = self.row_at(*at, rows.day_first, more);
+            self.says_now_that_it_is_off(&row, &quote) && !self.has_another_class(week, day, *at)
+        };
+        !was_off && !rows.at.is_empty() && rows.at.iter().all(is_gone)
+    }
+
+    /// Whether the week has another class, on another day, in a row right below the one at `at`:
+    /// "8 | Oct 29 | Mammals" below "8 | Oct 27 | Birds - class cancelled".
+    fn has_another_class(&self, week: u32, day: NaiveDate, at: usize) -> bool {
+        let is_near =
+            |date: &DateMention| days_apart(date, day).is_some_and(|days| (1..7).contains(&days));
+        // (Not the words above a day without a number: they are the other class's.)
+        let is_on = |at: usize| {
+            let starts_row = |line: &Line| {
+                line.is_day || line.after_blank || line.week.or(line.number).is_some()
+            };
+            let rest = self.lines[at + 1..].iter().take(MAX_ROW_LINES);
+            let cells = rest.take_while(|line| self.lines[at].is_day && !starts_row(line));
+            let cells = std::iter::once(&self.lines[at]).chain(cells);
+            let row: Vec<&str> = cells.map(|line| line.text.as_str()).collect();
+            let row = row.join("\n");
+            !says_no_classes(&row, self.order) && !is_beside_classes(&row, self.order)
+        };
+        let is_its = |line: &Line| line.week.or(line.number).unwrap_or(week) == week;
+        let gives_day = |line: &Line| line.days.iter().chain(&line.own).any(is_near);
+        let below = (at + 1..self.lines.len()).take(MAX_ROW_LINES);
+        below
+            .map(|at| (at, &self.lines[at]))
+            .take_while(|(_, line)| is_its(line))
+            .filter(|(_, line)| line.week == Some(week) || line.is_day)
+            .any(|(at, line)| gives_day(line) && is_on(at))
     }
 
     /// Whether a row calls off its classes and the `quote` didn't. (A quote has the cells of a row in
@@ -161,14 +214,7 @@ impl Schedule {
         !is_off(quote) && cells.any(|cell| is_off(cell) && !quote.contains(&normalise(cell)))
     }
 
-    /// The rows with this number and this day, if any, and whether another one gives the week a day
-    /// some weeks later or earlier.
-    fn rows_of(
-        &self,
-        week: u32,
-        day: NaiveDate,
-        words: &DateEvidence,
-    ) -> Option<(Vec<String>, bool)> {
+    fn rows_of(&self, week: u32, day: NaiveDate, words: &DateEvidence) -> WeekRows {
         let is_it = |date: &DateMention| {
             (date.start.month, date.start.day) == (day.month(), day.day())
                 && date.start.year.is_none_or(|year| year == day.year())
@@ -209,16 +255,16 @@ impl Schedule {
         };
         let lines = || self.lines.iter().enumerate();
         let mut rows: Vec<(usize, &Line)> = lines().filter(gives_it).collect();
-        if rows.is_empty() {
-            return None;
-        }
         // "The essay is due in Week 10" says nothing about a class next to the week's own row.
         let is_row = |(_, line): &(usize, &Line)| line.is_row || line.is_day;
         if rows.iter().any(is_row) {
             rows.retain(is_row);
         }
-        let words = rows.iter().map(|(at, _)| self.row_at(*at, day_first));
-        Some((words.collect(), lines().any(has_moved)))
+        WeekRows {
+            at: rows.iter().map(|(at, _)| *at).collect(),
+            day_first,
+            has_moved: lines().any(has_moved),
+        }
     }
 
     /// The line with the number of the row whose day is the line `at`, in a table with one cell a
@@ -247,8 +293,8 @@ impl Schedule {
     }
 
     /// All words of the row in which the line `at` gives a week: in a table with one cell a line,
-    /// up to the next row's first cell.
-    fn row_at(&self, at: usize, day_first: bool) -> String {
+    /// up to the next row's first cell, and at most so many lines `more`.
+    fn row_at(&self, at: usize, day_first: bool, more: usize) -> String {
         let line = &self.lines[at];
         if !line.is_day && !line.is_number {
             return line.text.clone();
@@ -266,7 +312,7 @@ impl Schedule {
                     line.number.is_some()
                 }
         };
-        let rest = self.lines[first + 1..].iter().take(MAX_ROW_LINES);
+        let rest = self.lines[first + 1..].iter().take(more);
         let rest = rest.take_while(|line| !starts_row(line));
         let cells = std::iter::once(&self.lines[first]).chain(rest);
         let cells: Vec<&str> = cells.map(|line| line.text.as_str()).collect();
@@ -314,6 +360,7 @@ impl Line {
             number: row_number(&line, None).or_else(|| cell_number(&line)),
             is_number: cell_number(&line).is_some(),
             is_day,
+            cells: None,
             after_blank: false,
             text: line,
         }
@@ -334,6 +381,7 @@ impl Line {
             number,
             is_number: false,
             is_day: false,
+            cells: None,
             after_blank: false,
             text: row,
         }
@@ -759,6 +807,30 @@ mod tests {
         let labs = |labs: &str| format!("{off}Labs\nWeek 3 (September 22): {labs}\n");
         assert!(!calls_off(&labs("Lab 2"), false));
         assert!(calls_off(&labs("No class"), false));
+        // One of two classes a week, with a row each, isn't the week. (Work that is due is no class.)
+        let next = |row: &str| format!("{off}{row}\nWeek 4 (September 29): Sand\n");
+        for on in [
+            "Week 3 (September 24): Sand",
+            "Week 3 (September 24)",
+            "Week 3 (September 24): Quiz 1, Sand",
+            "September 24: Sand (essay 1 due)",
+        ] {
+            assert!(!calls_off(&next(on), false), "{on}");
+        }
+        for beside in [
+            "Week 3 (September 24): no class",
+            "Week 3 (September 25): essay 1 due",
+            "September 25: essay 1 due",
+            "Lab 5 (September 24)",
+            "Week 3 (September 24): lab 5, cones",
+            "September 29: Ash",
+        ] {
+            assert!(calls_off(&next(beside), false), "{beside}");
+        }
+        // The next week's class is none of this one, though only five days away.
+        let only = words("Week 3 (September 24): Glass", false);
+        let text = "Week 3 (September 24): Glass - class cancelled\nWeek 4 (September 29): Sand\n";
+        assert!(schedule(text).calls_off(3, day("2026-09-24"), &only, false));
         // No row of the week, or one on another day: nothing is said about its classes.
         assert!(!calls_off(
             "Week 2 (September 15): class cancelled\n",
@@ -768,6 +840,40 @@ mod tests {
             "Week 3 (September 24): class cancelled\n",
             false
         ));
+        // "Reading week" between two weeks is no cell of the first, also where a topic above has two
+        // lines, so that the rows below are read line by line.
+        let cells = |topic: &str| {
+            format!(
+                "Week\nDate\nTopic\n2\nSeptember 15\nKiln\nQuiz 1\n3\nSeptember 22\n{topic}\n\
+                 Reading week\n4\nOctober 6\nSand\n"
+            )
+        };
+        let quote = words("3 September 22 Glass", false);
+        let calls_off_in =
+            |text: &str| schedule(text).calls_off(3, day("2026-09-22"), &quote, false);
+        assert!(!calls_off_in(&cells("Glass")));
+        assert!(calls_off_in(&cells("Glass - CANCELLED")));
+        // The other class of a week has its own cells.
+        let second = |topic: &str| cells("Glass - CANCELLED").replace("Reading week", topic);
+        assert!(!calls_off_in(&second("3\nSeptember 24\nGlaze")));
+        assert!(!calls_off_in(&second("September 24\nGlaze")));
+        assert!(calls_off_in(&second("3\nSeptember 24\nCANCELLED")));
+        // Nor has it the next week's, though that one is only five days away.
+        let thursdays = cells("Glass - CANCELLED").replace("Reading week\n", "");
+        let thursdays = thursdays.replace("September 22", "September 24");
+        let thursdays = schedule(&thursdays.replace("October 6", "September 29"));
+        let quote_of = words("3 September 24 Glass", false);
+        assert!(thursdays.calls_off(3, day("2026-09-24"), &quote_of, false));
+        // Work that is due, between the rows and without a number.
+        let text = "Week\tDate\tTopic\n2\tSeptember 15\tKiln\n3\tSeptember 22\tGlass - CANCELLED\n\
+                    \tSeptember 25\tEssay 1 due\n4\tSeptember 29\tSand\n";
+        let row = words("3\tSeptember 22\tGlass", false);
+        assert!(schedule(text).calls_off(3, day("2026-09-22"), &row, false));
+        // A table of another kind above has other columns.
+        let below = "Week\nDate\n1\nSeptember 8\n\nDate\nWeek\nTopic\nSeptember 15\n2\nKiln\n\
+                     September 22\n3\nGlass - CANCELLED\n";
+        let quote = words("September 22 3 Glass", false);
+        assert!(schedule(below).calls_off(3, day("2026-09-22"), &quote, false));
         // A quote has the cells in one line.
         let quote = words("3 September 22 Glass - CANCELLED Chapter 3", false);
         let cells = "3\nSeptember 22\nGlass - CANCELLED\nChapter 3\n4\nSeptember 29\nSand\n";
@@ -940,6 +1046,7 @@ mod tests {
             "Week-by-week labs",
             "The laboratory meets every\nweek except during the reading week.",
             "The laboratory meets every\nweek, except during the reading week.",
+            "The laboratory meets every\nweek, except during the reading week",
             "The laboratory meets every\nweek.",
             "The laboratory meets every\nweek, on Thursdays.",
             "Les travaux pratiques ont lieu chaque\nsemaine.",

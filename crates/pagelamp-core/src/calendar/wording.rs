@@ -1232,10 +1232,47 @@ pub(super) fn says_no_classes(row: &str, order: Option<NumericOrder>) -> bool {
     statements.any(|statement| calls_off_the_week(statement, order))
 }
 
+/// What isn't the class.
+const BESIDE: &str = r"(?-u:\b)(?:tutorials?|labs?|laborator(?:y|ies)|recitations?|workshops?|office\s+hours?|sections?|td|tp|[üu]bung(?:en)?|tutori(?:um|en)|sprechstunden?)(?-u:\b)|实验|實驗|辅导|輔導|答疑";
+
+static BESIDE_CLASSES: LazyLock<Regex> = LazyLock::new(|| regex(&format!("(?i){BESIDE}")));
+
+static FILLER: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?-u:\b)(?:fall|autumn|winter|spring|summer|reading|study|mid-?\s?(?:term|semester)|semester|term|the|an?|and|or|of|our|we|is|are|will|be|has|have|been|on|from|to|until|for|all|this|no|weeks?|wk|days?|today|university|campus|college|public|national|statutory|bank|class(?:es)?|lectures?|begins?|starts?|ends?|semaine|woche|la|le|les|die|der|das)(?-u:\b)|本[周週]|[这這][周週]|全校",
+    )
+});
+
+fn names_other(text: &str) -> bool {
+    BESIDE_CLASSES.is_match(text) || heads_work(text)
+}
+
+/// With spaces for its dates.
+fn without_dates(mut text: String, order: Option<NumericOrder>) -> String {
+    for date in find_dates(&text, order) {
+        text.replace_range(date.range.clone(), &" ".repeat(date.range.len()));
+    }
+    text
+}
+
+/// Whether a row with a day names only what isn't the class: "8 | Oct 30 | Essay 1 due", "Lab 5
+/// (October 29): Titration", and not "8 | Oct 29 | Mammals (essay 1 due)".
+pub(super) fn is_beside_classes(row: &str, order: Option<NumericOrder>) -> bool {
+    let own = without_dates(row.to_string(), order);
+    let parts = own.split([
+        '\n', '\t', '|', ':', ';', ',', '(', ')', '：', '；', '，', '（', '）',
+    ]);
+    let mut named = parts.filter(|part| {
+        let rest = FILLER.replace_all(part, " ");
+        rest.contains(char::is_alphabetic)
+    });
+    let is_lab = |first: &str| BESIDE_CLASSES.is_match(first);
+    let first = named.next();
+    first.is_some_and(|first| is_lab(first) || names_other(first) && named.all(names_other))
+}
+
 fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
     const CLASS: &str = "(?:class(?:es)?|lectures?|seminars?|sessions?|meetings?|teaching|instruction|lessons?|school)";
-    // What isn't the class.
-    const BESIDE: &str = r"(?-u:\b)(?:tutorials?|labs?|laborator(?:y|ies)|recitations?|workshops?|office\s+hours?|sections?|td|tp|[üu]bung(?:en)?|tutori(?:um|en)|sprechstunden?)(?-u:\b)|实验|實驗|辅导|輔導|答疑";
     // What makes a session another one than the class.
     const OTHER: &str = r"(?:tutorials?|labs?|laboratory|recitations?|workshops?|tas?|reviews?|discussions?|study|problems?|practice|help|q\s*&\s*a|mornings?|afternoons?|evenings?)";
     static NO_CLASS: LazyLock<Regex> = LazyLock::new(|| {
@@ -1324,7 +1361,6 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
             r"(?i)(?-u:\b)(?:off|on|at)[-\s]+(?:campus|site|line|zoom|teams|(?:(?:the|our|its)\s+)?(?:usual|regular|normal))(?-u:\b)",
         )
     });
-    static BESIDE_CLASSES: LazyLock<Regex> = LazyLock::new(|| regex(&format!("(?i){BESIDE}")));
     static ANY_CLASS: LazyLock<Regex> =
         LazyLock::new(|| regex(&format!(r"(?i)(?-u:\b){CLASS}(?-u:\b)")));
     // "Lab session", "review session", "evening class", "section L0201 class"
@@ -1371,20 +1407,11 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
             r"(?i)(?-u:\b)(?:due\s+to|because|owing\s+to|en\s+raison|wegen)(?-u:\b)[^:：;()（）–—]*",
         )
     });
-    static FILLER: LazyLock<Regex> = LazyLock::new(|| {
-        regex(
-            r"(?i)(?-u:\b)(?:fall|autumn|winter|spring|summer|reading|study|mid-?\s?(?:term|semester)|semester|term|the|an?|and|or|of|our|we|is|are|will|be|has|have|been|on|from|to|until|for|all|this|no|weeks?|wk|days?|today|university|campus|college|public|national|statutory|bank|class(?:es)?|lectures?|begins?|starts?|ends?|semaine|woche|la|le|les|die|der|das)(?-u:\b)|本[周週]|[这這][周週]|全校",
-        )
-    });
     // "Cancelled: quiz 2"
     static CALLED_OFF: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)cancel|postpone|annul|取消"));
     let blank = |found: &regex::Captures<'_>| " ".repeat(found[0].len());
     let own = without_references(&without_other_breaks(statement));
-    let mut own = REASON.replace_all(&own, blank).into_owned();
-    for date in find_dates(&own, order) {
-        own.replace_range(date.range.clone(), &" ".repeat(date.range.len()));
-    }
-    let names_other = |text: &str| BESIDE_CLASSES.is_match(text) || heads_work(text);
+    let own = without_dates(REASON.replace_all(&own, blank).into_owned(), order);
     // Whether the word for the class that starts there is another meeting's.
     let is_others = |at: usize| {
         let before = &own[..at];

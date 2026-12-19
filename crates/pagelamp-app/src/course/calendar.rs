@@ -1233,7 +1233,7 @@ fn scan_course(
             // (Nor have they answered about the dates in force, when those have lost their words
             // and these are there again in others.)
             let gives_new_words = |found: &Assembled| {
-                staleness.stale
+                staleness.lost_words
                     && found.calendar.same_dates(current)
                     && !row.calendar.same_dates(current)
             };
@@ -5492,6 +5492,70 @@ mod tests {
             dismiss(&store, asked[0].id);
             outline(&store, &text(&format!("{row} - CANCELLED"), "Viruses"));
             assert!(after_a_sync(&store, &course).is_empty(), "{row}");
+        }
+    }
+
+    /// Of two classes a week, with a row each, one is off: the week has the other one.
+    #[test]
+    fn one_of_two_classes_that_is_off_is_no_news() {
+        let rows = |tuesday: &str, thursday: &str| {
+            format!(
+                "{BARE}Week\tDate\tTopic\n7\tOctober 20, 2026\tFish\n7\tOctober 22, 2026\tFish II\n\
+                 8\tOctober 27, 2026\tMammals{tuesday}\n8\tOctober 29, 2026\tMammals II{thursday}\n\
+                 9\tNovember 3, 2026\tInsects\n9\tNovember 5, 2026\tInsects II\n"
+            )
+        };
+        let off = " - class cancelled";
+        let (store, course) = demo();
+        outline(&store, &rows("", ""));
+        accept(&store, after_a_sync(&store, &course)[0].id);
+        for (tuesday, thursday, cards) in [(off, "", 0), ("", off, 0), (off, off, 1)] {
+            outline(&store, &rows(tuesday, thursday));
+            let asked = after_a_sync(&store, &course);
+            assert_eq!(asked.len(), cards, "{tuesday} {thursday}");
+        }
+    }
+
+    /// A week that is called off behind its topic has its words still.
+    #[test]
+    fn a_week_that_is_called_off_has_lost_no_words() {
+        let rows = |eight: &str, nine: &str| {
+            let eight = format!("Week 8 (October 27, 2026): Mammals{eight}\n");
+            format!("{BARE}{eight}Week 9 (November 3, 2026){nine}\n")
+        };
+        let (store, course) = demo();
+        outline(&store, &rows("", ": Insects"));
+        accept(&store, after_a_sync(&store, &course)[0].id);
+        let off = " - class cancelled";
+        for (eight, nine, lost) in [
+            ("", ": Insects", (false, false)),
+            (off, ": Insects", (true, false)),
+            ("", ": no class", (true, true)),
+            (off, ": no class", (true, true)),
+        ] {
+            outline(&store, &rows(eight, nine));
+            let row = store.accepted_calendar(&course.id).unwrap().unwrap();
+            let staleness = store.calendar_staleness(&row).unwrap();
+            assert_eq!(
+                (staleness.stale, staleness.lost_words),
+                lost,
+                "{eight} {nine}"
+            );
+        }
+    }
+
+    /// The card for "no class" was dismissed. More words in that row don't bring it back.
+    #[test]
+    fn a_dismissed_row_without_classes_may_get_more_words() {
+        let (store, course) = demo();
+        let row = "Week 8 (October 27, 2026): Mammals";
+        outline(&store, &format!("{BARE}{row}\n"));
+        accept(&store, after_a_sync(&store, &course)[0].id);
+        outline(&store, &format!("{BARE}{row}; no class\n"));
+        dismiss(&store, after_a_sync(&store, &course)[0].id);
+        for more in [". Essay 1 due", ", read chapter 8"] {
+            outline(&store, &format!("{BARE}{row}; no class{more}\n"));
+            assert!(after_a_sync(&store, &course).is_empty(), "{more}");
         }
     }
 
