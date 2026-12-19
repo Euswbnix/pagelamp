@@ -60,9 +60,11 @@ pub fn disclosure(facts: &DisclosureFacts, checked: bool) -> String {
         "  • A study plan or a weekly note covers several courses, also those AI may not read \
          (which it says; their titles and dates go, never their text), and sends \
          {PRODUCT_NAME}'s ids, which include your Canvas site's address or your folder and file \
-         names. A study plan also sends the days it covers, your study hours and days off, and \
-         what you type with --note; a weekly note, how much of your study plan you've done and \
-         what it has for today."
+         names. They also send the deadlines in your calendar that no course is linked to. An \
+         entry whose title has a word such as quiz, test, exam, due or submit counts as one, even \
+         if it is your own (\"Eye exam\"). A study plan also sends the days it covers, your study \
+         hours and days off, and what you type with --note; a weekly note, how much of your study \
+         plan you've done and what it has for today."
     ));
     lines.push(if facts.cost == CostKind::CloudViaLocal {
         format!(
@@ -296,8 +298,8 @@ pub fn block_reason(reason: BlockReason) -> String {
             "this way of using a model isn't available in this build.".to_string()
         }
         BlockReason::NothingToWrite => {
-            "there is nothing to write about this week: no active course, no deadline in the next \
-             7 days and no study plan item."
+            "there is nothing to write about: no active course, no deadline in the next 7 days and \
+             no study plan item."
                 .to_string()
         }
         BlockReason::NoCourseToPlan => format!(

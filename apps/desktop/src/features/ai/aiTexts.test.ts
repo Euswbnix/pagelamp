@@ -119,17 +119,24 @@ const LINES: Record<string, { en: RegExp; "zh-CN": RegExp }> = {
   },
   "Materials of no week": { en: /titles, dates .* materials/, "zh-CN": /资料.*标题、日期/ },
   "Recent materials": { en: /titles, dates .* materials/, "zh-CN": /资料.*标题、日期/ },
-  "Deadlines in the next days": {
+  "Deadlines from to": {
     en: /titles, dates .* and deadlines/,
     "zh-CN": /截止日期的标题、日期/,
   },
   Lifecycle: { en: /whether it is in classes/, "zh-CN": /课程正在上课/ },
   Phase: { en: /in classes, a break or exams/, "zh-CN": /正在上课、放假还是考试/ },
+  Break: { en: /term dates .*in classes, a break/, "zh-CN": /学期日期.*正在上课、放假/ },
+  "Last class": { en: /term dates/, "zh-CN": /学期日期/ },
+  "Exams until": { en: /term dates/, "zh-CN": /学期日期/ },
   "Study plan progress": {
     en: /a weekly note also sends how much of your study plan you've done/,
     "zh-CN": /每周笔记还会发送学习计划完成了多少/,
   },
-  Today: { en: /what it has for today/, "zh-CN": /今天的计划项/ },
+  "Study plan for today": { en: /what it has for today/, "zh-CN": /今天的计划项/ },
+  "No course is linked to these entries of the student's calendar": {
+    en: /the deadlines in your calendar that no course is linked to.*even if it is your own/,
+    "zh-CN": /日历中没有对应课程的截止日期.*即使是你自己的事/,
+  },
   "The plan": { en: /the days it covers/, "zh-CN": /要计划的日期/ },
   "Study time": { en: /your study hours/, "zh-CN": /学习时间/ },
   "Days off": { en: /days off/, "zh-CN": /休息日/ },
@@ -140,8 +147,9 @@ const LINES: Record<string, { en: RegExp; "zh-CN": RegExp }> = {
  * nothing of the student's.
  */
 const NOTHING_NEW = [
-  "This week",
+  "The note covers",
   "The next days",
+  "Today",
   "Only the first part of these materials is given, the rest was too long",
   "The list isn't complete",
   "Tasks",
@@ -271,6 +279,9 @@ describe("what the note says is sent", () => {
       "course_structure",
       "list_earlier_weeks",
       "list_deadlines",
+      "unlinked_deadlines",
+      "list_phase",
+      "plan_progress",
       "list_materials",
     ]) {
       const body = new RegExp(`^(?:pub )?fn ${name}\\(([\\s\\S]*?)^\\}`, "m")
@@ -297,9 +308,9 @@ describe("what the note says is sent", () => {
     // the cloud; a plan's own words.
     expect(rust).toContain("[course_id: {}]");
     const plansAndNotes = {
-      en: /whatever you answered about sharing their materials and including those marked “No AI” or with AI access turned off, and sends {{product}}'s ids for courses and materials, which include your Canvas site's address or your folder and file names\. A study plan also sends the days it covers, your study hours and days off, and what you ask it to focus on;/,
+      en: /whatever you answered about sharing their materials and including those marked “No AI” or with AI access turned off, and sends {{product}}'s ids for courses and materials, which include your Canvas site's address or your folder and file names\. They also send the deadlines in your calendar that no course is linked to\. An entry whose title has a word such as quiz, test, exam, due or submit counts as one, even if it is your own \(“Eye exam”\)\. A study plan also sends the days it covers, your study hours and days off, and what you ask it to focus on;/,
       "zh-CN":
-        /不论你怎样回答资料可不可以分享，也包括标为“禁止使用 AI”或已关闭 AI 读取资料的课程，并会发送 {{product}} 给课程和资料的编号，其中含有你的 Canvas 网站地址，或你的文件夹和文件的名称。学习计划还会发送要计划的日期、学习时间、休息日，以及你填写的想重点准备的内容；/,
+        /不论你怎样回答资料可不可以分享，也包括标为“禁止使用 AI”或已关闭 AI 读取资料的课程，并会发送 {{product}} 给课程和资料的编号，其中含有你的 Canvas 网站地址，或你的文件夹和文件的名称。两者还会发送日历中没有对应课程的截止日期。标题中有“考试”“作业”、quiz、test、exam、due 或 submit 等字样的日程都算截止日期，即使是你自己的事（例如“驾照考试”）。学习计划还会发送要计划的日期、学习时间、休息日，以及你填写的想重点准备的内容；/,
     };
     expect(structure).toMatch(plansAndNotes[lang]);
     // An explanation: one week, or the last days when the weeks aren't known; graded work only
@@ -487,7 +498,7 @@ describe("the disclosure's wording", () => {
     // still change under it. From the first release with 5 on, every change raises it.
     expect({ version, sha256 }).toEqual({
       version: 5,
-      sha256: "df902439a2036274e506ad9d34282af0a91b7642c16a481d3061ceb67aaf2923",
+      sha256: "1ffafe04148329a779017835e5509ef2ea8029e04105c5f117eddd7873823f89",
     });
   });
 

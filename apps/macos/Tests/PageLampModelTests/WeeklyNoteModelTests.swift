@@ -82,7 +82,7 @@ private struct EmptyWeekWrites: ForwardingService {
     let base: any PageLampService
 
     func writeWeeklyNote(generationId: String, options: WeeklyNoteOptions, observer: any GenObserver) async throws(PageLampFailure) -> WeeklyNote {
-        throw PageLampFailure(kind: .blocked, message: "There is nothing to write about this week.", blocked: .nothingToWrite)
+        throw PageLampFailure(kind: .blocked, message: "There is nothing to write about.", blocked: .nothingToWrite)
     }
 }
 
@@ -448,7 +448,7 @@ struct WeeklyNoteModelTests {
         #expect(note.silentServer == "Ollama")
     }
 
-    @Test("the week's key: the same a minute later, new when a deadline comes within 7 days or the day changes")
+    @Test("the week's key: the same a minute later, new when the day changes and brings a deadline, no classes")
     func weekKey() async throws {
         let service = mock(.aiKey, time: TestTime())
         let courses = try await service.listCourses()
@@ -457,17 +457,47 @@ struct WeeklyNoteModelTests {
             WeeklyNoteModel.weekKey(courses: courses, deadlines: deadlines, plan: nil, now: now, calendar: TestClock.calendar)
         }
         #expect(key(TestClock.now) == key(TestClock.now.addingTimeInterval(60)))
-        // A deadline more than 7 days out joins the key once it is 7 days away.
-        let week: TimeInterval = 7 * 86_400
-        let later = try #require(
-            deadlines.filter { ($0.event.dueAt ?? $0.event.startsAt).map { $0 > TestClock.now.addingTimeInterval(week + 3_600) } ?? false }
-                .min { ($0.event.dueAt ?? $0.event.startsAt ?? .distantFuture) < ($1.event.dueAt ?? $1.event.startsAt ?? .distantFuture) }
-        )
-        let due = try #require(later.event.dueAt ?? later.event.startsAt)
-        #expect(!key(due.addingTimeInterval(-week - 30)).contains(later.event.id))
-        #expect(key(due.addingTimeInterval(-week + 30)).contains(later.event.id))
+        let calendar = TestClock.calendar
+        func day(_ date: Date, _ days: Int, _ seconds: TimeInterval) throws -> Date {
+            try #require(calendar.date(byAdding: .day, value: days, to: calendar.startOfDay(for: date))).addingTimeInterval(seconds)
+        }
+        #expect(deadlines.contains { $0.event.kind == .classEvent } && deadlines.contains { $0.event.kind != .classEvent })
+        for deadline in deadlines {
+            // It joins the key as the 7th day before its own begins, whatever time it is due at.
+            let due = try #require(deadline.event.dueAt ?? deadline.event.startsAt)
+            let isClass = deadline.event.kind == .classEvent
+            #expect(try !key(day(due, -7, -30)).contains(deadline.event.id))
+            #expect(try key(day(due, -7, 30)).contains(deadline.event.id) == !isClass)
+            #expect(!key(due.addingTimeInterval(30)).contains(deadline.event.id))
+        }
         // Midnight starts a new key, whatever else stays.
         #expect(key(TestClock.at(0, 23, 59)).first != key(TestClock.at(1, 0, 1)).first)
+    }
+
+    @Test("the week's key counts what the facade lists: work in a calendar feed, no lecture and no note of one's own")
+    func weekKeyOfCalendarEntries() throws {
+        func entry(_ uid: String, _ title: String, _ kind: EventKind = .classEvent, course: String? = "demo") -> Deadline {
+            let event = Event(
+                id: "ical:demo/event/\(uid)", sourceId: "ical:demo", courseId: course, kind: kind, title: title,
+                startsAt: nil, endsAt: nil, dueAt: TestClock.at(1, 12), url: nil, updatedAt: TestClock.now, courseHint: nil
+            )
+            return Deadline(event: event, courseCode: nil, courseName: nil)
+        }
+        let listed = [
+            entry("event-assignment-1", "Essai 1"), entry("2", "Field report"),
+            entry("event-assignment-3", "Lab 3", course: nil), entry("4", "Midterm 1", course: nil),
+        ]
+        let left = [
+            entry("event-calendar-event-5", "Guest talk"), entry("6", "Pick up the parcel", course: nil),
+            entry("7", "Buy a lab coat", .plannerItem, course: nil),
+            entry("8", "Dentist", .assignmentDue, course: nil),
+            entry("event-calendar-event-9", "Eye exam", .exam, course: nil), entry("10", "Midterm break"),
+        ]
+        let key = WeeklyNoteModel.weekKey(
+            courses: [], deadlines: listed + left, plan: nil, now: TestClock.now, calendar: TestClock.calendar
+        )
+        for deadline in listed { #expect(key.contains(deadline.event.id), "\(deadline.event.title)") }
+        for deadline in left { #expect(!key.contains(deadline.event.id), "\(deadline.event.title)") }
     }
 
     @Test("Monday's note: a read that says it's due prepares it once, marked automatic")
@@ -882,7 +912,9 @@ struct WeeklyNoteModelTests {
 struct NoteTextTests {
     let text = NoteText(l10n: en, calendar: TestClock.calendar)
 
-    func note(focus: [NoteFocus] = [], automatic: Bool = false, weekOf: String = "2026-09-21", graded: UInt32 = 0) -> WeeklyNote {
+    func note(
+        focus: [NoteFocus] = [], automatic: Bool = false, from: String = "2026-09-21", to: String = "2026-09-28", graded: UInt32 = 0
+    ) -> WeeklyNote {
         WeeklyNote(
             meta: GenerationMeta(
                 generationId: "n1", feature: .weeklyNote, backendLabel: "OpenAI", model: "gpt-6-luna", onDevice: false,
@@ -891,7 +923,7 @@ struct NoteTextTests {
                 estCostMicroUsd: 600, estimated: false,
                 context: ContextSummary(courses: [], materialsIncluded: 0, materialsTrimmed: 0, leftOut: []), promptVersion: 1
             ),
-            weekOf: weekOf, text: "A calm week.", focus: focus, automatic: automatic, gradedWorkLeftOut: graded
+            from: from, to: to, text: "A calm week.", focus: focus, automatic: automatic, gradedWorkLeftOut: graded
         )
     }
 
@@ -907,16 +939,16 @@ struct NoteTextTests {
         #expect(NoteText(l10n: zh, calendar: TestClock.calendar).headline(progress, automatic: true) == "正在准备周一的笔记")
     }
 
-    @Test("the week, Monday's mark, what was left out, an earlier week")
+    @Test("the days it covers, Monday's mark, what was left out, whether its days are over")
     func note() {
-        #expect(text.description(note()) == "For the week of Sep 21, 2026")
-        #expect(text.description(note(automatic: true)) == "For the week of Sep 21, 2026 · Prepared on Monday")
-        #expect(text.regionLabel(note()) == "Weekly note for the week of Sep 21, 2026")
+        #expect(text.description(note()) == "For Sep 21, 2026 to Sep 28, 2026")
+        #expect(text.description(note(automatic: true)) == "For Sep 21, 2026 to Sep 28, 2026 · Prepared on Monday")
+        #expect(text.regionLabel(note()) == "Weekly note for Sep 21, 2026 to Sep 28, 2026")
         #expect(text.gradedLeftOut(1) == "1 part of the note was left out because it looked like an answer to graded work.")
-        #expect(!text.isEarlierWeek(note(), now: TestClock.now))
-        #expect(text.isEarlierWeek(note(weekOf: "2026-09-14"), now: TestClock.now))
-        // Sunday still belongs to the week of the Monday before.
-        #expect(!text.isEarlierWeek(note(), now: TestClock.at(2, 22)))
+        // (A Friday.) Its last day counts to the end; then the note is over.
+        #expect(!text.isOver(note(), now: TestClock.now))
+        #expect(!text.isOver(note(to: "2026-09-25"), now: TestClock.at(0, 23, 59)))
+        #expect(text.isOver(note(to: "2026-09-25"), now: TestClock.at(1, 0, 1)))
     }
 
     @Test("Copy: the note, the focus list with each course, then the AI label")
@@ -926,7 +958,7 @@ struct NoteTextTests {
         #expect(text.copyText(note(focus: focus), course: course) == """
         A calm week.
 
-        Focus this week
+        Focus on
         1. DEMO101: Get ahead on Quiz 3.
         2. Rest.
 
