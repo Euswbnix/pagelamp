@@ -956,6 +956,7 @@
 "course.notRead.untitled.page" = "一个页面";
 "course.policy.discard" = "放弃更改";
 "course.policy.explanation" = "你的 AI 应用会看到这项设置：设为“%1$@”时，它仍能帮你按截止日期安排学习，但不会读取这门课的资料；设为“%2$@”时，它只会讲解概念。";
+"course.policy.hidden" = "这门课已隐藏，所以你的 AI 应用看不到这项设置，也看不到下面粘贴的规定。你重新显示它之后，两者才会再起作用。";
 "course.policy.noteHelp" = "你的 AI 应用也会看到这段文字，并按原文要求来帮你。";
 "course.policy.noteLabel" = "粘贴课程大纲里的相关规定（可选）";
 "course.policy.save" = "保存 AI 使用规定";

@@ -93,10 +93,12 @@ function PolicyForm({ course }: { course: Course }) {
           {t("policy.title")}
         </h2>
         <p className="text-sm text-muted-foreground">
-          {t("policy.explanation", {
-            prohibited: tc("policy.prohibited"),
-            unknown: tc("policy.unknown"),
-          })}
+          {course.hidden
+            ? t("policy.hidden")
+            : t("policy.explanation", {
+                prohibited: tc("policy.prohibited"),
+                unknown: tc("policy.unknown"),
+              })}
         </p>
       </div>
 
@@ -123,12 +125,14 @@ function PolicyForm({ course }: { course: Course }) {
           id={ids.note}
           value={note}
           onChange={(event) => edit(setNote, event.target.value)}
-          aria-describedby={ids.noteHelp}
+          aria-describedby={course.hidden ? undefined : ids.noteHelp}
           rows={3}
         />
-        <p id={ids.noteHelp} className="text-sm text-muted-foreground">
-          {t("policy.noteHelp")}
-        </p>
+        {course.hidden ? null : (
+          <p id={ids.noteHelp} className="text-sm text-muted-foreground">
+            {t("policy.noteHelp")}
+          </p>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-3">

@@ -956,6 +956,7 @@
 "course.notRead.untitled.page" = "A page";
 "course.policy.discard" = "Discard changes";
 "course.policy.explanation" = "Your AI app sees this setting. With “%1$@”, it can still help you plan around deadlines, but it won't read this course's materials. With “%2$@”, it sticks to explaining concepts.";
+"course.policy.hidden" = "This course is hidden, so your AI app doesn't see this setting or the note. Both count again once you show it.";
 "course.policy.noteHelp" = "Your AI app sees this note too, so it can follow the exact wording.";
 "course.policy.noteLabel" = "Paste the rule from your syllabus (optional)";
 "course.policy.save" = "Save AI policy";

@@ -112,6 +112,7 @@
   "policy": {
     "title": "How can you use AI in this course?",
     "explanation": "Your AI app sees this setting. With “{{prohibited}}”, it can still help you plan around deadlines, but it won't read this course's materials. With “{{unknown}}”, it sticks to explaining concepts.",
+    "hidden": "This course is hidden, so your AI app doesn't see this setting or the note. Both count again once you show it.",
     "noteLabel": "Paste the rule from your syllabus (optional)",
     "noteHelp": "Your AI app sees this note too, so it can follow the exact wording.",
     "unsaved": "Unsaved changes",

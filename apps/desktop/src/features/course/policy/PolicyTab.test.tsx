@@ -33,6 +33,31 @@ describe("AI policy tab", () => {
     );
   });
 
+  it("says that the AI app doesn't see the setting of a hidden course", async () => {
+    const { user, api } = await openCourse(DEMO099, { query: "tab=policy" });
+    const setPolicy = vi.spyOn(api, "setCoursePolicy");
+    const form = screen.getByRole("form", { name: "How can you use AI in this course?" });
+    expect(form).toHaveTextContent(
+      "This course is hidden, so your AI app doesn't see this setting or the note.",
+    );
+    expect(within(form).queryByText(/Your AI app sees/)).not.toBeInTheDocument();
+    const note = within(form).getByLabelText("Paste the rule from your syllabus (optional)");
+    expect(note).not.toHaveAttribute("aria-describedby");
+
+    // It can still be set, for when the course shows again.
+    await user.type(note, NOTE);
+    await user.click(within(form).getByRole("button", { name: "Save AI policy" }));
+    expect(setPolicy).toHaveBeenCalledWith(DEMO099, expect.any(String), NOTE);
+  });
+
+  it("describes the note's field where the AI app sees it", async () => {
+    await openCourse(DEMO205, { query: "tab=policy" });
+    expect(
+      screen.getByLabelText("Paste the rule from your syllabus (optional)"),
+    ).toHaveAccessibleDescription(/Your AI app sees this note too/);
+    expect(screen.queryByText(/This course is hidden/)).not.toBeInTheDocument();
+  });
+
   it("saves a new policy with a note and updates the header badge", async () => {
     const { user, api } = await openCourse(DEMO205, { query: "tab=policy" });
     const setPolicy = vi.spyOn(api, "setCoursePolicy");

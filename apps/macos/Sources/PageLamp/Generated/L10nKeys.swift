@@ -988,6 +988,7 @@ nonisolated enum L10nKeys {
         "course.notRead.untitled.page",
         "course.policy.discard",
         "course.policy.explanation",
+        "course.policy.hidden",
         "course.policy.noteHelp",
         "course.policy.noteLabel",
         "course.policy.save",
