@@ -888,6 +888,25 @@ static HANDED_IN: LazyLock<Regex> = LazyLock::new(|| {
 /// Whether the words of a schedule row say that there is a class on its day: a test held then,
 /// or a topic. Not days off, and not only work ("Essay 2", "Essay 2 due") or nothing at all.
 pub(super) fn holds_class(words: &str) -> bool {
+    says_of_day(words).contains(&OnDay::Class)
+}
+
+/// Whether the words name only work that is due on the day: "Essay 1 due", "Final paper".
+pub(super) fn is_only_work(words: &str) -> bool {
+    let said = says_of_day(words);
+    said.contains(&OnDay::Work) && !said.contains(&OnDay::Class)
+}
+
+/// What a part of a row's words says of its day.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OnDay {
+    Class,
+    Work,
+    Nothing,
+}
+
+/// What each part of a schedule row says; nothing at all where it names days off.
+fn says_of_day(words: &str) -> Vec<OnDay> {
     static HELD: LazyLock<Regex> =
         LazyLock::new(|| regex(&format!(r"(?i)(?-u:\b){TEST}(?-u:\b)|{TEST_ZH}")));
     static WORK: LazyLock<Regex> = LazyLock::new(|| {
@@ -908,10 +927,10 @@ pub(super) fn holds_class(words: &str) -> bool {
         ))
     });
     if wording::names_days_off(words).is_some_and(|named| named.own) {
-        return false;
+        return Vec::new();
     }
     let dates = find_dates(words, None);
-    let is_about = |part: Range<usize>| {
+    let says = |part: Range<usize>| {
         let inside = dates
             .iter()
             .filter(|date| part.contains(&date.range.start))
@@ -919,12 +938,16 @@ pub(super) fn holds_class(words: &str) -> bool {
         let inside: Vec<Range<usize>> = inside.collect();
         let part = without(&words[part], inside.iter());
         if HANDED_IN.is_match(&part) || WORK.is_match(&part) {
-            return false;
+            return OnDay::Work;
         }
         let said = SAYS_NOTHING.replace_all(&part, "");
-        HELD.is_match(&said) || !A_DAY.is_match(&part) && said.chars().any(char::is_alphabetic)
+        let other = !A_DAY.is_match(&part) && said.chars().any(char::is_alphabetic);
+        match HELD.is_match(&said) || other {
+            true => OnDay::Class,
+            false => OnDay::Nothing,
+        }
     };
-    parts(words, &dates).into_iter().any(is_about)
+    parts(words, &dates).into_iter().map(says).collect()
 }
 
 /// The date of a class, or of a test held then, when a statement says that there is one: "Midterm

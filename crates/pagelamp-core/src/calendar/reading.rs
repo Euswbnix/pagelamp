@@ -1094,6 +1094,132 @@ pub(super) mod tests {
         }
     }
 
+    /// Deadlines with a week's number are no classes, in lists and in tables of their own.
+    #[test]
+    fn deadlines_give_no_first_and_no_last_class() {
+        let scan = |text: &str| {
+            let head = "DEMO101, Fall 2026\nFinal exam period: December 9 to 22.\n";
+            inputs(&[("outline", &format!("{head}{text}"))], FALL).scan(None)
+        };
+        let ends = |found: &Assembled| {
+            let half = &found.calendar.segments[0];
+            (half.first_class, half.last_class)
+        };
+        let rows: String = (0..13)
+            .map(|week| {
+                let on = add_days(day("2026-09-09"), 7 * week).format("%b %-d");
+                format!("Week {} ({on}): Maps\n", week + 1)
+            })
+            .collect();
+        let due = [
+            ("Sept 11", 1, "Survey due"),
+            ("Oct 2", 4, "Essay 1 due"),
+            ("Nov 20", 11, "Essay 2"),
+            ("Dec 4", 13, "Final paper due"),
+        ];
+        let list = |form: &dyn Fn(&str, u32, &str) -> String| -> String {
+            due.iter()
+                .map(|(on, week, what)| form(on, *week, what))
+                .collect()
+        };
+        let lists = [
+            list(&|on, week, what| format!("- {on} (week {week}): {what}\n")),
+            list(&|on, week, what| format!("Week {week} ({on}): {what}\n")),
+            "Assessment | Week | Due date | Weight\n".to_string()
+                + &list(&|on, week, what| format!("{what} | {week} | {on} | 25%\n")),
+            "Tutorial\tWeek\tDate\n".to_string()
+                + &list(&|on, week, _| format!("T{week}\t{week}\t{on}\n")),
+            "What | Week | Due\n".to_string()
+                + &list(&|on, week, what| format!("{what} | {week} | {on}\n")),
+        ];
+        let (first, last) = (day("2026-09-09"), day("2026-12-02"));
+        for list in &lists {
+            assert!(scan(list).is_none(), "{list}");
+            // With the schedule, above it and below it.
+            for text in [format!("{rows}\n{list}"), format!("{list}\n{rows}")] {
+                let found = scan(&text).unwrap();
+                assert_eq!(
+                    (ends(&found), open(&found)),
+                    ((first, Some(last)), vec![]),
+                    "{text}"
+                );
+            }
+            let stated = scan(&format!("Our first class is on September 9.\n{list}")).unwrap();
+            assert_eq!(ends(&stated), (first, None), "{list}");
+        }
+        // The list's day before the first class, and one after the stated last class.
+        let early = scan(&format!("- Sept 8 (week 1): Survey due\n{rows}")).unwrap();
+        assert_eq!(ends(&early), (first, Some(last)));
+        let late = format!("{rows}Our last class is on December 2.\n{}", lists[0]);
+        assert_eq!(scan(&late).unwrap().conflicts, vec![]);
+        // In the schedule itself the first row may name only what is due.
+        let survey = scan(&rows.replacen("Maps", "Survey due", 1)).unwrap();
+        assert_eq!(ends(&survey), (first, Some(last)));
+        // A row with a topic is a class, and work due on the day of the class may be one.
+        let last_row = |what: &str| {
+            let found = scan(&format!(
+                "{}Week 13 (Dec 2): {what}",
+                &rows[..rows.rfind("Week 13").unwrap()]
+            ));
+            ends(&found.unwrap()).1
+        };
+        assert_eq!(last_row("Soil, final paper due"), Some(last));
+        assert_eq!(last_row("Final paper due"), None);
+    }
+
+    /// The column of a table in which work is due has no dates of the weeks.
+    #[test]
+    fn a_german_column_of_work_doesnt_date_the_weeks() {
+        let scan = |heading: &str, row: &dyn Fn(u32, &str, &str) -> String| {
+            let rows: String = (0..12)
+                .map(|week| {
+                    let on = |from| add_days(day(from), 7 * week).format("%d.%m.%Y").to_string();
+                    row(
+                        u32::try_from(week).unwrap() + 1,
+                        &on("2026-09-08"),
+                        &on("2026-09-15"),
+                    )
+                })
+                .collect();
+            let text = format!(
+                "DEMO101, Fall 2026\nDie Vorlesung und die Übung finden im Haus statt.\n{heading}\n{rows}"
+            );
+            inputs(&[("outline", &text)], FALL).scan(None)
+        };
+        for column in [
+            "Übungsblatt",
+            "Übung",
+            "Fällig am",
+            "Hausaufgaben",
+            "Lektüre bis",
+            "Abgabedatum",
+        ] {
+            let table = scan(&format!("Woche | Thema | {column}"), &|week, _, due| {
+                format!("{week} | Karten | {due}\n")
+            });
+            assert!(table.is_none(), "{column}");
+            let dated = scan(
+                &format!("Woche | Datum | Thema | {column}"),
+                &|week, on, due| format!("{week} | {on} | Karten | {due}\n"),
+            );
+            assert_eq!(
+                dated.unwrap().calendar.segments[0].first_class,
+                day("2026-09-08"),
+                "{column}"
+            );
+        }
+        for column in ["Datum", "Termin", "Datum (von – bis)"] {
+            let table = scan(&format!("Woche | Thema | {column}"), &|week, on, _| {
+                format!("{week} | Karten | {on}\n")
+            });
+            assert_eq!(
+                table.unwrap().calendar.segments[0].first_class,
+                day("2026-09-08"),
+                "{column}"
+            );
+        }
+    }
+
     /// A table from a web page with one cell a line, each row with its date before its number.
     #[test]
     fn a_web_table_may_start_with_its_dates() {

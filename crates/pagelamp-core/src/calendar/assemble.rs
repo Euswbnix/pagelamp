@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use super::extraction::{ClaimKind, WeekKind};
 use super::numbering::{Numbering, Row, Stated, Table};
 use super::proof::{
-    Claimed, DatedClass, Facts, NotShown, NotShownCode, WeekMark, last_before_exams,
+    Claimed, DatedClass, Facts, NotShown, NotShownCode, WeekMark, is_only_work, last_before_exams,
 };
 use super::validate::{
     DateEvidence, DropCount, DropReason, MAX_TOPIC_CHARS, ValidDate, ValidWeek, Validated,
@@ -1246,8 +1246,18 @@ fn is_of_first_half(row: &ValidWeek, start: Option<NaiveDate>) -> bool {
 /// day off isn't it, the next one is.
 fn first_of_rows(weeks: &[ValidWeek]) -> Option<(Field, Vec<AlternativeDate>)> {
     let start = first_day(weeks.iter());
+    // A list of deadlines gives no first class, and beside a schedule's rows none of its own.
+    let taught = |row: &&ValidWeek| !is_only_work(row);
+    let of = |row: &ValidWeek, first: bool| {
+        let others = weeks.iter().filter(taught);
+        let mut same = others.filter(|other| {
+            other.evidence.material_id == row.evidence.material_id && other.starts_on.is_some()
+        });
+        same.any(|other| !first || other.week <= 1)
+    };
     let dated = || {
         let rows = weeks.iter().filter(|row| is_of_first_half(row, start));
+        let rows = rows.filter(|row| taught(row) || of(row, false) && !of(row, true));
         rows.filter_map(|row| Some((row.starts_on?, row)))
     };
     // The row's own date comes before one in its words, and that before one worked out.
@@ -1441,6 +1451,7 @@ fn ask_about_rows(
         let next_half = firsts.get(half + 1).map(|next| monday_of(next.date));
         let later = dated.iter().rfind(|(stated, row)| {
             row.kind == WeekKind::Teaching
+                && !is_only_work(row)
                 && stated.on > last.date
                 && next_half.is_none_or(|next| stated.monday < next)
         });

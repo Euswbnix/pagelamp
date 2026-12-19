@@ -919,6 +919,11 @@ impl Rows<'_> {
         let cells = cells.trim();
         let row = cells.replace('\n', " ");
         let headings = header.and_then(wording::headings);
+        if headings.as_deref().is_some_and(wording::lists_work) {
+            self.claims
+                .extend(line_claims(&row, self.order, self.source));
+            return;
+        }
         let own = header.and_then(|header| row_number(cells, header));
         // "3 | Sept 22 | Quiz 1 (week 1)": a week named later in the row isn't its own.
         let opening = wording::row_number(&row, None);

@@ -1233,6 +1233,13 @@ fn has_class(row: &ValidWeek) -> bool {
     row.kind == WeekKind::Teaching
         && !row.called_off.unwrap_or_else(named)
         && !A_DAY.is_match(quote)
+        && !is_only_work(row)
+}
+
+/// Whether a row only says what is due ("Dec 4 (week 13): Final paper due"): it numbers its
+/// week, but is no first and no last class.
+pub(super) fn is_only_work(row: &ValidWeek) -> bool {
+    forms::is_only_work(row.evidence.quote.as_deref().unwrap_or_default())
 }
 
 /// Whether words that a date comes from are so.
@@ -1250,7 +1257,14 @@ pub(super) fn last_before_exams(
     let days = days.filter_map(|row| Some((row.starts_on?, row.week_of, *row)));
     let (last, stands_for_week, row) = days.max_by_key(|(day, week_of, _)| (*day, *week_of))?;
     let gap = days_between(last, exams.start);
+    // Work that is due on a later day of class may be handed in there.
+    let mut work = rows.iter().filter(|row| row.own_date && is_only_work(row));
+    let may_go_on = work.any(|row| {
+        let on = row.starts_on.filter(|on| last < *on && *on < exams.start);
+        on.is_some_and(|on| on.weekday() == last.weekday())
+    });
     (says(words, forms::names_final_exams)
+        && !may_go_on
         && !stands_for_week
         && !has_second_day(row)
         && (1..=TO_EXAMS_DAYS).contains(&gap))

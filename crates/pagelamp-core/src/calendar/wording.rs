@@ -530,10 +530,33 @@ pub(super) fn week_dates(
 fn heads_work(heading: &str) -> bool {
     static WORK: LazyLock<Regex> = LazyLock::new(|| {
         regex(
-            r"(?i)(?-u:\b)(?:homework|hw|assignments?|problem\s+sets?|exercises?|(?:lab|work|exercise)\s*sheets?|devoirs?|travaux)(?-u:\b)|作业|作業",
+            r"(?i)(?-u:\b)(?:homework|hw|assignments?|problem\s+sets?|exercises?|(?:lab|work|exercise|problem)\s*sheets?|essays?|read(?:ings?)?\s+by|devoirs?|travaux|lektüre(?:\s+bis)?|(?:arbeits|aufgaben)?bl[äa]tt(?:er)?|(?:haus)?aufgaben?|fällig|abzugeben|abgabedatum)(?-u:\b)|\bübung(?:en|sbl[äa]tt(?:er)?)?\b|作业|作業",
         )
     });
     DEADLINE.is_match(heading) || WORK.is_match(heading)
+}
+
+/// Whether a table with a column of week numbers lists work or groups, not the course's weeks:
+/// "Assessment | Week | Due date", "Tutorial | Week | Date".
+pub(super) fn lists_work(headings: &[String]) -> bool {
+    static ITEM: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)^[\s*_]*(?:(?:assessments?|assignments?|tasks?|deliverables?|coursework|homework|labs?|tutorials?|leistung(?:en)?|aufgaben?|übung(?:en)?|[ée]valuations?|travaux)(?-u:\b)|作业|作業|考核)",
+        )
+    });
+    static TOPIC: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:topics?|subjects?|contents?|them[ea]|thèmes?|sujets?|inhalte?)(?-u:\b)|主题|主題|内容|內容",
+        )
+    });
+    let Some(week @ 1..) = week_column(headings) else {
+        return false;
+    };
+    let only_due = headings.iter().any(|h| heads_work(h))
+        && !headings
+            .iter()
+            .any(|h| is_date_heading(h) || TOPIC.is_match(h));
+    headings[..week].iter().any(|h| ITEM.is_match(h)) || only_due
 }
 
 fn holds(cell: &Range<usize>, mention: &DateMention) -> bool {
@@ -1480,6 +1503,30 @@ mod tests {
             .iter()
             .map(|m| (m.start.month, m.start.day))
             .collect()
+    }
+
+    #[test]
+    fn a_table_of_work_or_groups_is_no_schedule() {
+        let lists = |line: &str| lists_work(&headings(line).unwrap());
+        for heading in [
+            "Assessment | Week | Due date | Weight",
+            "Assignment | Week | Date",
+            "Tutorial | Week | Date",
+            "What | Week | Deadline",
+            "Leistung | Woche | Datum",
+        ] {
+            assert!(lists(heading), "{heading}");
+        }
+        for heading in [
+            "Week | Assignment | Due",
+            "Week | Due date",
+            "Topic | Week | Due",
+            "What | Week | Date | Homework due",
+            "Date | Week | Topic",
+            "Woche | Datum | Thema | Übungsblatt",
+        ] {
+            assert!(!lists(heading), "{heading}");
+        }
     }
 
     #[test]
