@@ -340,14 +340,8 @@ fn starts_weeks(lines: &[&str], at: usize, order: Option<NumericOrder>) -> bool 
 /// on Thursdays."
 fn ends_a_sentence(lines: &[&str], at: usize) -> bool {
     let line = lines[at].trim();
-    let before = at
-        .checked_sub(1)
-        .map_or("", |above| lines[above].trim_end());
-    let is_text = !before.contains(['|', '\t']) && before.split_whitespace().count() >= 3;
-    is_text
-        && before.ends_with(char::is_alphabetic)
-        && line.starts_with(char::is_lowercase)
-        && line.ends_with(['.', ':', ';', '!'])
+    let goes_on = at > 0 && !lines[at - 1].trim().is_empty();
+    goes_on && line.starts_with(char::is_lowercase) && line.ends_with(['.', ':', ';', '!'])
 }
 
 /// How many days lie between the two, in the nearest year if the date has none.
@@ -888,6 +882,9 @@ mod tests {
         ] {
             assert!(has(between, labs), "{between}");
         }
+        // (Also without a blank line above the labs.)
+        let text = format!("{weeks}\nThe laboratory meets every\nweek.\n{labs}\n");
+        assert!(schedule(&text).has_week(3, day("2026-09-22"), &before));
         let bare = labs.split_once('\n').unwrap().1;
         assert!(has("周四实验安排", bare));
         // Another list of weeks says where they are now.
@@ -898,6 +895,8 @@ mod tests {
             "Week, Date, Topic",
             "Week  Date  Topic",
             "Where we are now\nweek, date, topic",
+            "Where we are now\nWeek no.",
+            "wk.",
         ] {
             assert!(!has(heading, &moved), "{heading}");
         }

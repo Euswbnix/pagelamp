@@ -1420,7 +1420,7 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
                 let (until, behind) = (&rest[..day.start()], &rest[day.end()..]);
                 let next = behind.split_whitespace().next().unwrap_or_default();
                 let is_of_another = ANY_CLASS.is_match(day.as_str())
-                    || behind.starts_with(char::is_whitespace)
+                    || next.starts_with(char::is_alphabetic)
                         && (ANY_CLASS.is_match(next) || names_other(next));
                 (TO_DAY.is_match(until) || OTHERS_TOO.is_match(until)) && !is_of_another
             })
@@ -1451,11 +1451,12 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
             let mut named = ANY_CLASS.find_iter(found.as_str());
             named.any(|class| !is_others(start + found.start() + class.start())) && is_here(&found)
         };
-        let is_not_held = |found: Match<'_>| {
-            let is_ours = WE.is_match(&part[..found.start()]);
-            (is_ours || !is_other(start + found.end())) && is_here(&found)
+        let is_ours = |found: &Match<'_>| {
+            WE.is_match(&part[..found.start()]) || !is_other(start + found.start())
         };
-        let is_not_in_class = |found: Match<'_>| !BUT.is_match(&part[found.end()..]);
+        let is_not_held = |found: Match<'_>| is_ours(&found) && is_here(&found);
+        let is_not_in_class =
+            |found: Match<'_>| is_ours(&found) && !BUT.is_match(&part[found.end()..]);
         let mut off_in_chinese = CHINESE_OFF.captures_iter(part);
         if FREE_WEEK.is_match(part)
             || off_in_chinese.any(|found| found.name("other").is_none())
@@ -1866,6 +1867,7 @@ mod tests {
             "We do not meet this week, next class November 3",
             "No class this week, Friday tutorials run as usual",
             "No class this week, tutorials on Friday as usual",
+            "No class this week, Friday class as usual",
             "Online review session, we do not meet",
             // With other parts of the course.
             "Lecture and tutorial cancelled",
@@ -1914,6 +1916,7 @@ mod tests {
             "Glaze; TA session cancelled",
             "Glaze; review session postponed",
             "Glaze; the review session will not take place",
+            "Glaze; the review session will not meet in class",
             "Review session: cancelled",
             "Glaze; help session is cancelled",
             "Glaze; Q&A session cancelled",
@@ -1946,6 +1949,7 @@ mod tests {
             "No class next week",
             "No class, Monday",
             "No class, next Monday",
+            "No class, Monday (labs as usual)",
             "Glaze; no lecture, tutorial, or office hours on Friday",
             "Glaze; no class, lab or office hours next week",
             "Glaze; no lecture, lab or quiz this Friday",
