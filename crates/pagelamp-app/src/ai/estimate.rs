@@ -888,6 +888,7 @@ mod tests {
         // some models can't leave out, comes on top.
         assert!(prompts::WEEKLY_EXPLANATION.contains("under about 1,500 words"));
         const LONGEST_EXPLANATION: u32 = 4_000;
+        const LONGEST_PLAN: u32 = 40 * PLAN_OUTPUT_PER_TASK + PLAN_OUTPUT_TO_THINK;
         let text = explanation_budget(Destination::Cloud).max_chars;
         let syllabus = calendar_budget(Destination::Cloud).max_chars;
         // How often, with how much course text, and the tokens of the answer (else its limit).
@@ -902,7 +903,8 @@ mod tests {
             // have far fewer than this.
             (AiFeature::WeeklyNote, 5, syllabus, None),
             (AiFeature::CourseCalendar, 5, syllabus, None),
-            // Study plans go here once a model is marked for them.
+            // A plan sends titles and deadlines too. For five courses it may have 40 tasks.
+            (AiFeature::StudyPlan, 5, syllabus, Some(LONGEST_PLAN)),
         ];
         let cost = runs.map(|(feature, times, text, answer)| {
             let empty = GatedContext::empty();
@@ -926,8 +928,6 @@ mod tests {
     #[test]
     fn a_month_with_the_suggested_models_stays_inside_the_default_budget() {
         for preset in ["openai", "anthropic", "gemini", "openrouter"] {
-            let plans = models_for(preset, AiFeature::StudyPlan);
-            assert!(plans.is_empty(), "{preset}: count study plans in the month");
             let marked = |feature| models_for(preset, feature).first().copied();
             let small = marked(AiFeature::CourseCalendar).expect("a model for calendars");
             let profile = pagelamp_llm::profile::preset(preset).unwrap();

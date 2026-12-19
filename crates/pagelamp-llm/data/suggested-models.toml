@@ -12,7 +12,7 @@
 # - Weekly explanations and weekly notes have no such check. A model is marked for them only where
 #   the provider's models have been through the evaluation. Elsewhere the student picks without a
 #   mark, which says nothing against a model.
-# - Study plans have none yet, at any provider.
+# - Study plans likewise: a model proposes the tasks, and PageLamp only puts them on days.
 # The models of the ChatGPT plan are marked for course calendars alone (codex-pin.toml).
 #
 # API keys: at most one model per provider and feature, current, priced, taking a JSON schema, with
@@ -35,10 +35,10 @@ features = ["weekly_note", "course_calendar"]
 
 [[suggestion]]
 # An explanation is the longest text a student gets from a model, and it is about a whole week's
-# materials.
+# materials. A plan weighs the deadlines of all courses against the time there is.
 preset = "anthropic"
 model = "claude-sonnet-5-5"
-features = ["weekly_explanation"]
+features = ["study_plan", "weekly_explanation"]
 
 [[suggestion]]
 # The replacement the vendor names for gemini-2.5-flash and gemini-3.1-flash-lite.

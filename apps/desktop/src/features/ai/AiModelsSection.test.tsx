@@ -464,7 +464,7 @@ describe("Settings → AI models", () => {
     const { user } = renderRoute("/settings", { scenario: "ai-keychain-locked" });
     const section = await aiSection();
     const marked = {
-      study_plan: [],
+      study_plan: ["claude-sonnet-5 (suggested)"],
       weekly_explanation: ["claude-sonnet-5 (suggested)"],
       weekly_note: ["claude-haiku-4-5 (suggested)"],
       course_calendar: ["gpt-6-luna (suggested)", "claude-haiku-4-5 (suggested)"],

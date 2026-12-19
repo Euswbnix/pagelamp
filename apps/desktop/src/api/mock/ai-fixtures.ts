@@ -207,7 +207,7 @@ export const MOCK_MODELS: Record<string, ModelInfo[]> = {
     model("claude-haiku-4-5", { suggested_for: ["weekly_note", "course_calendar"] }),
     model("claude-sonnet-5", {
       reasoning_always_on: true,
-      suggested_for: ["weekly_explanation"],
+      suggested_for: ["study_plan", "weekly_explanation"],
     }),
     model("claude-opus-5-5", { reasoning_always_on: true }),
   ],

@@ -386,8 +386,18 @@ fn plans_and_notes_begin_with_the_day_and_the_student_s_time() {
         Study time: 6 hours a week, at most 72 minutes on a study day\n\
         Days off: Saturday, Sunday\n\
         Tasks: at most 20 in all\n\
-        </pagelamp_facts>\n<course_structure>\n";
+        Later weeks of classes in the plan with no materials listed:\n";
     assert!(plan.starts_with(facts), "{plan}");
+    // Week 3, today's, has materials. Titles are listed also where the text isn't sent.
+    let next_week = ["DEMO101", "DEMO202", "DEMO303"].map(|code| {
+        format!("- [course_id: {SOURCE}/course/{code}] week 4 (from Monday, 2026-09-28)\n")
+    });
+    let rest = plan.strip_prefix(facts).unwrap();
+    let ends = format!(
+        "{}</pagelamp_facts>\n<course_structure>\n",
+        next_week.concat()
+    );
+    assert!(rest.starts_with(&ends), "{plan}");
     let scope = PlanScope {
         hours_per_week: 80,
         days_off: Vec::new(),
