@@ -42,10 +42,8 @@ use serde::{Deserialize, Serialize};
 
 use super::dates::CourseDatesInput;
 use crate::ai::prompts::{COURSE_CALENDAR, PROMPT_VERSION};
-use crate::ai::run::RunRequest;
-use crate::ai::{
-    BackendRef, GenEvent, GenStage, backend_key, calendar_budget, feature_choice, request_shape,
-};
+use crate::ai::run::{RunBackend, RunRequest};
+use crate::ai::{GenEvent, GenStage, backend_key, calendar_budget, feature_choice, request_shape};
 use crate::{App, AppError, AppErrorKind, Result, SourceSyncResult, SyncEvent};
 
 /// `SyllabusOffer::reason_code` for a course without a calendar in force.
@@ -492,7 +490,7 @@ impl App {
         });
         let at = AsOf::now_local();
         // Everything read before the model call; the store isn't held across it.
-        let (course, choice) = {
+        let (course, choice, backend) = {
             let store = self.read_store()?;
             let course = store.resolve_course_with(course, true)?;
             // From here a change to the course's AI settings stops this reading; the gate
@@ -512,7 +510,8 @@ impl App {
             if let Some(reason) = self.backend_block(&choice) {
                 return Err(blocked(reason));
             }
-            (course, choice)
+            let backend = RunBackend::of(&store, &choice.backend)?;
+            (course, choice, backend)
         };
         // Where the model runs, decided by this run now (a model server here is asked for its
         // list), never an estimate's answer; question (b) is checked against it below.
@@ -559,15 +558,11 @@ impl App {
             )
         };
         let (_, output, max_output) = request_shape(AiFeature::CourseCalendar, &context);
-        let provider_id = match &choice.backend {
-            BackendRef::Provider { provider_id } => Some(provider_id.clone()),
-            _ => None,
-        };
         let may_send: MaySend = {
             let (app, course_id) = (self.clone(), course.id.clone());
-            let (provider_id, manifest) = (provider_id.clone(), context.manifest().clone());
+            let (backend, manifest) = (backend.clone(), context.manifest().clone());
             Arc::new(move || {
-                app.may_still_send(&course_id, provider_id.as_deref(), destination, &manifest)
+                app.may_still_send(&course_id, &backend, destination, &manifest)
                     .unwrap_or_else(|err| {
                         tracing::warn!("a syllabus reading stops, its gate can't be asked: {err}");
                         false
@@ -583,6 +578,7 @@ impl App {
                     may_send,
                     feature: AiFeature::CourseCalendar,
                     choice: &choice,
+                    backend: &backend,
                     destination,
                     prompt,
                     output,
@@ -626,9 +622,7 @@ impl App {
                 // Deleted while the model read: nothing of it is kept.
                 return Ok(Ending::Stopped);
             };
-            if let Some(id) = provider_id.as_deref()
-                && store.model_provider(id)?.is_none()
-            {
+            if backend.gone(store)? {
                 return Ok(Ending::Discarded);
             }
             let run = match &run {
@@ -726,7 +720,7 @@ impl App {
     fn may_still_send(
         &self,
         course_id: &str,
-        provider_id: Option<&str>,
+        backend: &RunBackend,
         destination: Destination,
         manifest: &ContextManifest,
     ) -> Result<bool> {
@@ -734,9 +728,7 @@ impl App {
         let Some(course) = store.get_course(course_id)? else {
             return Ok(false);
         };
-        if let Some(id) = provider_id
-            && store.model_provider(id)?.is_none()
-        {
+        if backend.gone(&store)? {
             return Ok(false);
         }
         Ok(reading_allowed(&store, &course, destination, manifest)?)
@@ -1044,7 +1036,8 @@ fn block_message(reason: BlockReason) -> &'static str {
         BlockReason::WeeklyRunCapReached => "This week's ChatGPT-plan runs are used up.",
         BlockReason::BudgetReached => "This would go past your monthly AI budget.",
         BlockReason::PriceUnknownNotAcknowledged => {
-            "This model has no known price: confirm that the budget can't be enforced for it."
+            "This model has no known price, so its cost doesn't count toward your monthly budget: \
+             confirm to use it."
         }
         _ => "Reading the syllabus with AI isn't available right now.",
     }

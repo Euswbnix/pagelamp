@@ -1060,8 +1060,17 @@ const CLOSES_THE_COURSE: [(&str, Elsewhere); 4] = [
     ("removed", removed),
 ];
 
+/// The provider removed and the same one added again: the same id, and only the time it was added
+/// says that it isn't the one a run started with.
+fn provider_added_again(store: &Store) {
+    let mut row = store.model_provider("ollama").unwrap().unwrap();
+    assert!(store.delete_model_provider("ollama").unwrap());
+    row.created_at += chrono::Duration::hours(1);
+    store.insert_model_provider(&row).unwrap();
+}
+
 /// What leaves nothing a run could be kept for.
-const GONE: [(&str, Elsewhere); 2] = [
+const GONE: [(&str, Elsewhere); 3] = [
     ("deleted", |store| {
         removed(store);
         store
@@ -1071,6 +1080,7 @@ const GONE: [(&str, Elsewhere); 2] = [
     ("provider removed", |store| {
         assert!(store.delete_model_provider("ollama").unwrap());
     }),
+    ("provider added again", provider_added_again),
 ];
 
 /// How an explanation ended during which another process made a change: its error, the status of
@@ -1131,10 +1141,11 @@ async fn changed_while_the_model_is_asked(
         row: row.map(|row| row.status),
         sent: chat_requests(&server).await.len(),
     };
-    (
-        ended,
-        result.err().map(|err| err.message).unwrap_or_default(),
-    )
+    let message = result.err().map(|err| err.message).unwrap_or_default();
+    // The request went out, so it is in the usage ledger, unless its provider is gone.
+    let unused = app.usage_summary(None).unwrap().rows.is_empty();
+    assert_eq!(unused, message.contains("wasn't kept"), "{message}");
+    (ended, message)
 }
 
 /// The server turns the first request away for now.
@@ -1197,8 +1208,64 @@ async fn an_explanation_whose_course_or_provider_is_gone_keeps_nothing() {
             };
             assert_eq!(ended, nothing, "{name} {n}");
             let says_so = message.contains("the week was explained");
-            assert_eq!(says_so, name == "provider removed", "{n}: {message}");
+            assert_eq!(says_so, name != "deleted", "{name} {n}: {message}");
         }
+    }
+}
+
+/// The course deleted here while the model writes: the run ends at once, and nothing is kept.
+#[tokio::test]
+async fn an_explanation_ends_at_once_when_its_course_is_deleted_here() {
+    for gone in ["source", "course", "provider and source"] {
+        let temp = tempfile::tempdir().unwrap();
+        let (app, _) = app_with_courses(temp.path());
+        let store = Store::open(&app.db_path()).unwrap();
+        answered(&store, MaterialSharing::Allowed);
+        let server = with_cloud_model(&app).await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(answer(&explanation()).set_delay(Duration::from_secs(30)))
+            .mount(&server)
+            .await;
+        let task = {
+            let app = app.clone();
+            tokio::spawn(async move {
+                let options = ExplainOptions::default();
+                app.explain_week("DEMO101", Some(3), "explain-1", options, |_| {})
+                    .await
+            })
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while chat_requests(&server).await.is_empty() {
+            assert!(Instant::now() < deadline, "the run never reached the model");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        match gone {
+            "course" => {
+                let options = pagelamp_app::RemoveOptions {
+                    reason: None,
+                    keep_downloaded_files: true,
+                    purge_now: true,
+                    delete_pre_update_backup: false,
+                };
+                app.remove_courses(vec!["DEMO101".into()], options)
+                    .await
+                    .unwrap();
+            }
+            _ => {
+                if gone != "source" {
+                    app.remove_model_provider("ollama").unwrap();
+                }
+                app.remove_source(SOURCE).unwrap();
+            }
+        }
+        let err = tokio::time::timeout(Duration::from_secs(10), task)
+            .await
+            .expect(gone)
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(err.kind, AppErrorKind::Cancelled, "{gone}: {err:?}");
+        assert!(store.generation("explain-1").unwrap().is_none(), "{gone}");
     }
 }
 

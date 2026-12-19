@@ -95,25 +95,35 @@ export interface MockAiContext {
   /** The courses a study plan covers; none: its estimate blocks, as the facade's does. */
   planCourses: (wanted: readonly string[]) => MockCourse[];
   /**
-   * "Remove all AI data"'s part outside AI setup: the AI calendars not accepted go (the
-   * proposals mock). Returns how many went.
+   * "Remove all AI data"'s part outside AI setup: the AI calendars not accepted (the proposals
+   * mock), the explanations, the weekly notes and the plan drafts go. Returns how many went.
    */
   forgetAiRecords: () => number;
-  /** The runs that read a course's text stop (remove-all, the facade's cancel_all). */
-  cancelRuns: () => void;
-  /** Those of one course stop; `cloudOnly` (no longer "allowed"): those sending to the cloud. */
+  /** This app's AI readings stop (remove-all, the facade's cancel_all). */
+  cancelReadings: () => void;
+  /**
+   * The runs that read a course's text stop; `cloudOnly` (no longer "allowed"): those sending to
+   * the cloud.
+   */
   stopCourseRuns: (courseId: string, cloudOnly: boolean) => void;
-  /** Whether Codex is running for a reading now. */
-  codexReads: () => boolean;
+  /** Whether Codex is running now, for whatever feature (it keeps its home locked meanwhile). */
+  codexRuns: () => boolean;
   /** Whether a course has an outline or a schedule a syllabus reading can read. */
   hasReadableOutline: (courseId: string) => boolean;
 }
 
 /** Who a plan's, an explanation's or a note's run goes to, once its gate let it. */
 export interface MockGatedRun {
+  /** Where it goes: asked again before anything it brought back is kept. */
+  backend: BackendRef;
   backend_label: string;
   model: string;
   on_device: boolean;
+  /**
+   * Billed by its price: a provider off this computer whose model has one. A run here is free,
+   * and a cloud run through a server here has no price (the facade's billing).
+   */
+  priced: boolean;
   /** The provider fails the request once the run started (e.g. the "ai-errors" endpoint). */
   failure: ApiError | null;
 }
@@ -965,7 +975,7 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
       await ctx.delay(300);
       // Like the facade: Codex's sign-in ends first, which a running Codex refuses, so nothing
       // is stopped or removed then.
-      if (ctx.codexReads()) {
+      if (ctx.codexRuns()) {
         throw new ApiError(
           "busy",
           "Codex is in use by another PageLamp window or command. Try again when it has finished.",
@@ -974,7 +984,7 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
       codex.forget();
       // Then this app's readings stop, and the keys go; a provider whose key the keychain keeps
       // stays (with its key); everything else goes, then it says so.
-      ctx.cancelRuns();
+      ctx.cancelReadings();
       const kept = providers.filter((p) => p.key_last4 && lockedKeys.has(p.provider_id));
       const generations = ctx.forgetAiRecords();
       acknowledged.clear();

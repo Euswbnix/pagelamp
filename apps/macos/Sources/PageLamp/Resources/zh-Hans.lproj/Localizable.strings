@@ -56,7 +56,7 @@
 "ai.blocked.no_model_chosen" = "请在“设置 → AI 模型”中为这项功能选择模型。";
 "ai.blocked.no_readable_materials" = "没有 PageLamp 能读取的资料。";
 "ai.blocked.nothing_to_write" = "这周还没有可写的内容：没有进行中的课程，未来 7 天内没有截止日期，也没有学习计划项。";
-"ai.blocked.price_unknown_not_acknowledged" = "PageLamp 没有这个模型的价格。确认后可在不执行预算的情况下使用。";
+"ai.blocked.price_unknown_not_acknowledged" = "PageLamp 没有这个模型的价格，它的费用不会计入你的每月预算。确认后才能使用。";
 "ai.blocked.source_choices_unreadable" = "PageLamp 读不出你排除了这门课的哪些资料，所以不会发送这些资料中的文字。";
 "ai.blocked.weekly_run_cap_reached" = "已达到本周的运行次数上限。";
 "ai.budget.amount" = "预算（美元）";
@@ -211,7 +211,7 @@
 "ai.estimate.readDisclosure" = "现在查看";
 "ai.estimate.upTo" = "≈ 最多 %1$@";
 "ai.estimate.useUnpriced" = "仍然使用";
-"ai.estimate.useUnpricedHint" = "对这个模型不执行预算，但它的运行仍会按 token 计数。";
+"ai.estimate.useUnpricedHint" = "它的费用无法预估，也不会计入你的每月预算；运行仍会按 token 计数。";
 "ai.features.badge.cloud" = "可能在云端运行";
 "ai.features.badge.noPrice" = "无价格";
 "ai.features.badge.onDevice" = "在这台电脑上";
@@ -229,7 +229,7 @@
 "ai.features.name.study_plan" = "学习计划";
 "ai.features.name.weekly_explanation" = "每周讲解";
 "ai.features.name.weekly_note" = "每周小结";
-"ai.features.noPriceNote" = "PageLamp 没有 %1$@ 的价格，所以无法对它执行预算。第一次使用它之前会请你确认。";
+"ai.features.noPriceNote" = "PageLamp 没有 %1$@ 的价格，所以无法预估它的费用，也不会计入你的每月预算。第一次使用它之前会请你确认。";
 "ai.features.notSet" = "未设置";
 "ai.features.saved" = "已保存";
 "ai.features.test" = "测试";
@@ -2070,9 +2070,10 @@
 "weeklyNote.running.withModel" = "正在用 %1$@ · %2$@ 写";
 "weeklyNote.running.writingNow" = "正在写你的笔记";
 "weeklyNote.serverDidntAnswer" = "这台电脑上的 %1$@ 没有回应。它在运行吗？";
+"weeklyNote.settings.costCloudViaLocal" = "使用 %1$@ · %2$@，可能在云端运行（无法预估费用）。";
 "weeklyNote.settings.costKey" = "使用 %1$@ · %2$@：每周一 %3$@，计入你的每月预算。";
 "weeklyNote.settings.costLocal" = "使用 %1$@ · %2$@，在这台电脑上运行。";
-"weeklyNote.settings.costUnpriced" = "使用 %1$@ · %2$@，计入你的每月预算（这个模型没有价格信息）。";
+"weeklyNote.settings.costUnpriced" = "使用 %1$@ · %2$@。PageLamp 没有这个模型的价格，所以无法预估费用，也不会计入你的每月预算。";
 "weeklyNote.settings.costWeekEmpty" = "使用 %1$@ · %2$@，计入你的每月预算（费用取决于那一周的内容）。";
 "weeklyNote.settings.paused" = "已暂停：每周笔记用的模型不再是 API 密钥或这台电脑上的模型。";
 "weeklyNote.settings.prepare" = "周一打开 PageLamp 时自动准备我的每周笔记";

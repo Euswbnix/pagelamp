@@ -33,6 +33,7 @@ import {
   type MockScenario,
   material,
 } from "./fixtures";
+import { notKept } from "./notKept";
 
 type ProposalsApi = Pick<
   PageLampApi,
@@ -618,10 +619,7 @@ export function createProposalsMock(deps: {
       // went meanwhile keeps nothing; else the run's own end.
       const end = async (outcome: ApiError | null): Promise<void> => {
         if (!(await deps.backendExists(choice.backend))) {
-          throw new ApiError(
-            "cancelled",
-            "AI data was removed while the syllabus was read: the model's answer wasn't kept.",
-          );
+          throw notKept("the syllabus was read");
         }
         if (outcome) throw outcome;
       };

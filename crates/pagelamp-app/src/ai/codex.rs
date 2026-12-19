@@ -656,7 +656,7 @@ impl App {
         match result {
             Ok(outcome) => {
                 let cost = self.record_run_usage(
-                    USAGE_BACKEND,
+                    request.backend,
                     &outcome.model,
                     request.feature,
                     outcome.usage,
@@ -689,7 +689,7 @@ impl App {
                         "failed"
                     };
                     self.record_run_usage(
-                        USAGE_BACKEND,
+                        request.backend,
                         model,
                         request.feature,
                         pagelamp_llm::Usage::default(),

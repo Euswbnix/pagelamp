@@ -787,6 +787,15 @@ async fn a_plan_by_a_cloud_model_through_a_local_server_is_labelled_and_billed_a
 /// one's run goes on.
 type Elsewhere = fn(&Store);
 
+/// The provider removed and the same one added again: the same id, and only the time it was added
+/// says that it isn't the one a run started with.
+fn provider_added_again(store: &Store) {
+    let mut row = store.model_provider("ollama").unwrap().unwrap();
+    assert!(store.delete_model_provider("ollama").unwrap());
+    row.created_at += chrono::Duration::hours(1);
+    store.insert_model_provider(&row).unwrap();
+}
+
 fn removed(store: &Store) {
     let other = pagelamp_core::removal::RemovalReason::Other;
     store
@@ -828,13 +837,20 @@ async fn changed_while_the_model_is_asked(
         .unwrap();
     let kept = row.as_ref().is_some_and(|row| row.output_json.is_some());
     assert_eq!(kept, result.is_ok(), "what a stopped run wrote isn't kept");
+    let message = match &result {
+        Ok(_) => String::new(),
+        Err(err) => err.message.clone(),
+    };
+    // The request went out, so it is in the usage ledger, unless its provider is gone.
+    let unused = app.usage_summary(None).unwrap().rows.is_empty();
+    assert_eq!(unused, message.contains("wasn't kept"), "{message}");
     (
         (
             result.as_ref().err().map(|err| err.kind),
             row.map(|row| row.status),
             chat_requests(&server).await.len(),
         ),
-        result.err().map(|err| err.message).unwrap_or_default(),
+        message,
     )
 }
 
@@ -894,7 +910,7 @@ async fn a_plan_stops_once_one_of_its_courses_is_hidden_or_removed() {
 /// keeps nothing, however the model answers.
 #[tokio::test]
 async fn a_plan_whose_course_or_provider_is_gone_keeps_nothing() {
-    let gone: [(&str, Elsewhere); 2] = [
+    let gone: [(&str, Elsewhere); 3] = [
         ("deleted", |store| {
             removed(store);
             store
@@ -904,6 +920,7 @@ async fn a_plan_whose_course_or_provider_is_gone_keeps_nothing() {
         ("provider removed", |store| {
             assert!(store.delete_model_provider("ollama").unwrap());
         }),
+        ("provider added again", provider_added_again),
     ];
     for (name, change) in gone {
         for (n, replies) in [
@@ -922,7 +939,7 @@ async fn a_plan_whose_course_or_provider_is_gone_keeps_nothing() {
                 "{name} {n}"
             );
             let says_so = message.contains("the study plan was written");
-            assert_eq!(says_so, name == "provider removed", "{n}: {message}");
+            assert_eq!(says_so, name != "deleted", "{name} {n}: {message}");
         }
     }
 }

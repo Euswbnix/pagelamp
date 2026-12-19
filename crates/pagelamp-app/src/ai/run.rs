@@ -25,7 +25,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use pagelamp_core::ai::{AiFeature, BlockReason, Destination, UsageRecord};
 use pagelamp_core::ai_gate::{ContextSummary, RenderedPrompt, text_block};
 use pagelamp_core::store::{GenerationRecord, GenerationStatus, Store, usage_cutoff};
@@ -174,6 +174,45 @@ pub(crate) struct RunGuard<'a> {
     _activity: Option<ActivityGuard>,
 }
 
+/// The backend of a run, as the run found it when it read its model choice. A provider set up again
+/// after it was removed has the same id (it follows from the service and its address), so the time
+/// it was added tells the two apart.
+#[derive(Clone, Debug)]
+pub(crate) struct RunBackend {
+    backend: BackendRef,
+    /// `None` for a backend that isn't a provider the student added.
+    added_at: Option<DateTime<Utc>>,
+}
+
+impl RunBackend {
+    /// `backend` as it is now: call it in the store read that reads the run's choice.
+    pub(crate) fn of(store: &Store, backend: &BackendRef) -> pagelamp_core::Result<Self> {
+        Ok(Self {
+            backend: backend.clone(),
+            added_at: added_at(store, backend)?,
+        })
+    }
+
+    /// Whether the run's provider went while it ran (`ai remove`, from this or another process),
+    /// also when the same one was added again since. Every store step of a run asks this.
+    pub(crate) fn gone(&self, store: &Store) -> pagelamp_core::Result<bool> {
+        Ok(match &self.backend {
+            BackendRef::Provider { .. } => {
+                // Not "added later": the clock may have been set back in between.
+                self.added_at.is_none() || added_at(store, &self.backend)? != self.added_at
+            }
+            _ => false,
+        })
+    }
+}
+
+fn added_at(store: &Store, backend: &BackendRef) -> pagelamp_core::Result<Option<DateTime<Utc>>> {
+    let BackendRef::Provider { provider_id } = backend else {
+        return Ok(None);
+    };
+    Ok(store.model_provider(provider_id)?.map(|row| row.created_at))
+}
+
 /// What a feature asks of one run.
 pub(crate) struct RunRequest<'a> {
     pub generation_id: &'a str,
@@ -184,6 +223,8 @@ pub(crate) struct RunRequest<'a> {
     pub may_send: MaySend,
     pub feature: AiFeature,
     pub choice: &'a ModelChoice,
+    /// The choice's backend as the run found it: a run of a provider removed since writes nothing.
+    pub backend: &'a RunBackend,
     /// Where the model runs, as the run decided it before building its context
     /// (`App::run_destination`): the run's "on this computer" label and its billing follow it,
     /// never the provider's address alone.
@@ -198,7 +239,7 @@ pub(crate) struct RunRequest<'a> {
 /// before its end is stored (`App::record_ending`).
 #[derive(Clone)]
 pub(crate) struct RunGate {
-    backend: BackendRef,
+    backend: RunBackend,
     /// The courses its prompt is about.
     courses: Vec<String>,
     /// Where it sends their materials' text; `None`: their structure only, which question (b)
@@ -219,7 +260,7 @@ enum GateNow {
 
 impl RunGate {
     /// The gate of a run that sends the text of one course's materials to `destination`.
-    pub(crate) fn text_of(course_id: &str, destination: Destination, backend: &BackendRef) -> Self {
+    pub(crate) fn text_of(course_id: &str, destination: Destination, backend: &RunBackend) -> Self {
         Self {
             backend: backend.clone(),
             courses: vec![course_id.to_string()],
@@ -228,7 +269,7 @@ impl RunGate {
     }
 
     /// The gate of a run that sends only the structure of the courses in `context`.
-    pub(crate) fn structure_of(context: &ContextSummary, backend: &BackendRef) -> Self {
+    pub(crate) fn structure_of(context: &ContextSummary, backend: &RunBackend) -> Self {
         Self {
             backend: backend.clone(),
             courses: context
@@ -251,7 +292,7 @@ impl RunGate {
                 None => course.hidden,
             };
         }
-        Ok(if provider_gone(store, &self.backend)? {
+        Ok(if self.backend.gone(store)? {
             GateNow::ProviderGone
         } else if closed {
             GateNow::Closed
@@ -466,11 +507,10 @@ impl App {
         } else {
             Billing::Priced(&profile)
         };
-        let key = backend_key(&request.choice.backend);
         match result {
             Ok(outcome) => {
                 let cost = self.record_run_usage(
-                    &key,
+                    request.backend,
                     &model,
                     request.feature,
                     outcome.usage,
@@ -494,7 +534,7 @@ impl App {
                     ..Usage::default()
                 };
                 self.record_run_usage(
-                    &key,
+                    request.backend,
                     &model,
                     request.feature,
                     estimated,
@@ -505,7 +545,7 @@ impl App {
             }
             Err(error) => {
                 self.record_run_usage(
-                    &key,
+                    request.backend,
                     &model,
                     request.feature,
                     Usage::default(),
@@ -517,11 +557,11 @@ impl App {
         }
     }
 
-    /// Write a run's `ai_usage` row and return its counts and cost. A run of a provider removed
-    /// meanwhile (`ai remove`, from this or another process) writes nothing.
+    /// Write a run's `ai_usage` row and return its counts and cost. A run whose provider went
+    /// meanwhile (`RunBackend::gone`) writes nothing.
     pub(crate) fn record_run_usage(
         &self,
-        backend: &str,
+        backend: &RunBackend,
         model: &str,
         feature: AiFeature,
         usage: Usage,
@@ -541,7 +581,7 @@ impl App {
         let now = Utc::now();
         let record = UsageRecord {
             at: now,
-            backend: backend.to_string(),
+            backend: backend_key(&backend.backend),
             model: model.to_string(),
             feature,
             input_uncached: usage.input_uncached,
@@ -555,9 +595,7 @@ impl App {
             outcome: outcome.to_string(),
         };
         store.in_transaction(|store| {
-            if let Some(provider_id) = backend.strip_prefix("provider:")
-                && store.model_provider(provider_id)?.is_none()
-            {
+            if backend.gone(store)? {
                 return Ok(());
             }
             store.record_ai_usage(&record)
@@ -630,14 +668,6 @@ impl App {
             GateNow::ProviderGone => Err(not_kept(while_)),
         }
     }
-}
-
-/// Whether `backend`'s provider is gone, as a run's last store step finds it.
-pub(crate) fn provider_gone(store: &Store, backend: &BackendRef) -> pagelamp_core::Result<bool> {
-    Ok(match backend {
-        BackendRef::Provider { provider_id } => store.model_provider(provider_id)?.is_none(),
-        _ => false,
-    })
 }
 
 /// How a run whose provider went while it ran ends: `while_` says what it was doing.
@@ -820,6 +850,10 @@ mod tests {
             model: "any".into(),
             effort: pagelamp_core::ai::Effort::Lowest,
         };
+        let backend = RunBackend {
+            backend: choice.backend.clone(),
+            added_at: None,
+        };
         let cancel = CancellationToken::new();
         for (destination, kind) in [
             (Destination::Cloud, AppErrorKind::Internal),
@@ -832,6 +866,7 @@ mod tests {
                 may_send: Arc::new(|| true),
                 feature: AiFeature::CourseCalendar,
                 choice: &choice,
+                backend: &backend,
                 destination,
                 prompt: assemble("Explain.", &context, None),
                 output: OutputSpec::Text,

@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 
 use super::estimate::{EXPLANATION_MAX_OUTPUT, explanation_budget};
 use super::prompts::{PROMPT_VERSION, WEEKLY_EXPLANATION};
-use super::run::{RunGate, RunRequest};
+use super::run::{RunBackend, RunGate, RunRequest};
 use super::settings::{OUTPUT_LANGUAGE, backend_key};
 use super::{GenEvent, GenStage, GenerationMeta, feature_choice};
 use crate::{App, AppError, AppErrorKind, Result};
@@ -343,7 +343,7 @@ impl App {
         // Read before asking where the model runs: the course and its own state, the model, and
         // the answer's language (a broken setting fails before a model server is asked). The
         // store isn't held across the model calls.
-        let (course, choice, setting) = {
+        let (course, choice, backend, setting) = {
             let store = self.read_store()?;
             let course = store.resolve_course_with(course, true)?;
             // From here a change to the course's AI settings stops this run; the gate reads them
@@ -353,6 +353,7 @@ impl App {
             let Some(choice) = feature_choice(&store, AiFeature::WeeklyExplanation)? else {
                 return Err(blocked(BlockReason::NoModelChosen));
             };
+            let backend = RunBackend::of(&store, &choice.backend)?;
             // The course's own state before a model server is asked.
             if let Some(reason) = course_block(&course) {
                 return Err(blocked(reason));
@@ -360,7 +361,7 @@ impl App {
             let setting: OutputLanguage = store
                 .setting_or_absent(OUTPUT_LANGUAGE)?
                 .unwrap_or_default();
-            (course, choice, setting)
+            (course, choice, backend, setting)
         };
         // Where the model runs, decided by this run now (a model server here is asked for its
         // list), never an estimate's answer: question (b) and how much text it may carry follow
@@ -420,7 +421,7 @@ impl App {
         };
         // Asked again before each request and before the end is stored: the course, its AI settings
         // and question (b), and the provider, as they are stored then.
-        let gate = RunGate::text_of(&course.id, destination, &choice.backend);
+        let gate = RunGate::text_of(&course.id, destination, &backend);
         let run = self
             .run_model(
                 RunRequest {
@@ -429,6 +430,7 @@ impl App {
                     may_send: self.may_send(&gate),
                     feature: AiFeature::WeeklyExplanation,
                     choice: &choice,
+                    backend: &backend,
                     destination,
                     prompt,
                     output,

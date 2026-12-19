@@ -42,6 +42,8 @@ public final class GenerationRun<Output: Sendable> {
     public private(set) var phase: Phase = .idle
     /// The run in flight, if any.
     public private(set) var generationId: String?
+    /// What the last run had said when it ended (nil until one ended): e.g. whether it started.
+    public private(set) var lastProgress: Progress?
 
     @ObservationIgnored private let service: any PageLampService
     @ObservationIgnored private let newId: @Sendable () -> String
@@ -77,6 +79,7 @@ public final class GenerationRun<Output: Sendable> {
         }
         progress.finish()
         await events.value
+        if case .running(let said) = phase { lastProgress = said }
         generationId = nil
         switch result {
         case .success(let output): phase = .finished(output)

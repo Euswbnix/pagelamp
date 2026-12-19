@@ -7,7 +7,7 @@
 // looks like graded work is left out unless included, and nothing brings back one over budget;
 // explanationMaterials lists what a run would send, for the sharing question.
 
-import { type GenEvent, materialSharing } from "../ai";
+import { type BackendRef, type GenEvent, materialSharing } from "../ai";
 import type { PageLampApi } from "../client";
 import { ApiError } from "../errors";
 import type { WeeklyExplanation } from "../explain";
@@ -16,6 +16,7 @@ import { aiMaterialsState, type MaterialView } from "../types";
 import type { MockActivity } from "./activity";
 import type { MockGatedRun } from "./ai";
 import type { MockCourse } from "./fixtures";
+import { notKept } from "./notKept";
 
 type ExplainApi = Pick<
   PageLampApi,
@@ -175,19 +176,22 @@ export function createExplainMock(deps: {
     include: string[],
     overrideBudget: boolean,
   ) => Promise<MockGatedRun>;
+  /** Whether the run's backend is still set up (its provider can go while it runs). */
+  backendExists: (backend: BackendRef) => Promise<boolean>;
   /** The courses there are now, hidden ones too (one can be removed while a run goes on). */
   courses: () => MockCourse[];
   findCourse: (courseId: string) => MockCourse;
 }): ExplainApi & {
   cancel: (generationId: string) => void;
-  cancelAll: () => void;
   stopCourse: (courseId: string, cloudOnly: boolean) => void;
+  codexRuns: () => boolean;
+  forget: () => number;
 } {
   const { now, respond } = deps;
   const saved = new Map<string, WeeklyExplanation[]>();
   const cancelled = new Set<string>();
   /** The runs, by generation id. Not known to send to the cloud until their gate has passed. */
-  const running = new Map<string, { courseId: string; cloud: boolean }>();
+  const running = new Map<string, { courseId: string; cloud: boolean; codex: boolean }>();
   let language: "ui" | "course" = "ui";
 
   const key = (courseId: string, week: number | null) => `${courseId}#${week ?? "recent"}`;
@@ -230,7 +234,11 @@ export function createExplainMock(deps: {
     const { c, state, week, read, leftOut } = weekToRead(courseId, requestedWeek, include);
     // Priced with what the run sends, as the facade's run checks its own prompt.
     const run = await deps.gate(c.course.id, week, liftedOf(read, include), overrideBudget);
-    running.set(generationId, { courseId: c.course.id, cloud: !run.on_device });
+    running.set(generationId, {
+      courseId: c.course.id,
+      cloud: !run.on_device,
+      codex: run.backend.kind === "codex",
+    });
     function fail(error: ApiError): never {
       onEvent({ type: "finished", ok: false });
       throw error;
@@ -240,9 +248,12 @@ export function createExplainMock(deps: {
         fail(new ApiError("cancelled", "The explanation was stopped."));
     };
     // The facade's last store step: a course that is gone, or closed to this model since, gets no
-    // explanation, however the run ends. A Stop meanwhile counts too.
-    const kept = () => {
+    // explanation, however the run ends; its provider gone, nothing it brought back is kept. A
+    // Stop or "Remove all AI data" meanwhile counts too.
+    const kept = async () => {
+      const there = await deps.backendExists(run.backend);
       const course = deps.courses().find((o) => o.course.id === c.course.id)?.course;
+      if (course && !there) fail(notKept("the week was explained"));
       const open =
         course &&
         !course.hidden &&
@@ -270,7 +281,7 @@ export function createExplainMock(deps: {
     stop();
     // The provider fails the request once it started (the "ai-errors" endpoint).
     if (run.failure) {
-      kept();
+      await kept();
       fail(run.failure);
     }
     const usage = {
@@ -281,7 +292,7 @@ export function createExplainMock(deps: {
     onEvent({ type: "usage", usage });
     onEvent({ type: "stage", stage: "validating" });
     await deps.step();
-    kept();
+    await kept();
     onEvent({ type: "finished", ok: true });
 
     const explanation: WeeklyExplanation = {
@@ -295,7 +306,7 @@ export function createExplainMock(deps: {
         estimated: false,
         prompt_version: 1,
         usage,
-        est_cost_micro_usd: run.on_device ? null : 3_100,
+        est_cost_micro_usd: run.on_device ? 0 : run.priced ? 3_100 : null,
         context: summary,
       },
       course_id: c.course.id,
@@ -328,7 +339,7 @@ export function createExplainMock(deps: {
     explainWeek: async (courseId, week, generationId, options, onEvent) => {
       if (running.has(generationId))
         throw new ApiError("busy", "This explanation is being written.");
-      running.set(generationId, { courseId, cloud: false });
+      running.set(generationId, { courseId, cloud: false, codex: false });
       try {
         return await deps.activity.during("generation", { generation_id: generationId }, () =>
           write(
@@ -384,10 +395,6 @@ export function createExplainMock(deps: {
     cancel: (generationId) => {
       if (running.has(generationId)) cancelled.add(generationId);
     },
-    /** "Remove all AI data" stops this app's runs first (the facade's cancel_all). */
-    cancelAll: () => {
-      for (const id of running.keys()) cancelled.add(id);
-    },
     /**
      * A course's AI settings changed: its explanations stop (the facade's stop_course_runs).
      * `cloudOnly` (an answer other than "allowed"): only those that send to the cloud.
@@ -396,6 +403,18 @@ export function createExplainMock(deps: {
       for (const [id, r] of running) {
         if (r.courseId === courseId && (r.cloud || !cloudOnly)) cancelled.add(id);
       }
+    },
+    codexRuns: () => [...running.values()].some((r) => r.codex),
+    // "Remove all AI data": the kept explanations go, and the output language is the default
+    // again (an AI setting, as in the facade). How many explanations went.
+    forget: () => {
+      // Runs going on stop and keep nothing, as the facade's cancel_all.
+      for (const id of running.keys()) cancelled.add(id);
+      let removed = 0;
+      for (const list of saved.values()) removed += list.length;
+      saved.clear();
+      language = "ui";
+      return removed;
     },
   };
 }

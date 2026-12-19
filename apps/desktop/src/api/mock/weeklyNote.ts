@@ -6,7 +6,7 @@
 // run is refused unless it's due (a week with nothing to write about isn't), records its try as it
 // starts, and never goes over the budget.
 
-import type { BackendKind, GenEvent } from "../ai";
+import type { BackendKind, BackendRef, GenEvent } from "../ai";
 import type { PageLampApi } from "../client";
 import { ApiError } from "../errors";
 import type { CourseLifecycle, Deadline } from "../types";
@@ -14,6 +14,7 @@ import type { WeeklyNote, WeeklyNoteSettings } from "../weeklyNote";
 import type { MockActivity } from "./activity";
 import type { MockGatedRun } from "./ai";
 import type { MockCourse, MockScenario } from "./fixtures";
+import { notKept } from "./notKept";
 
 type WeeklyNoteApi = Pick<
   PageLampApi,
@@ -53,16 +54,24 @@ export function createWeeklyNoteMock(deps: {
   nothingToWrite: () => boolean;
   /** The AI gate for the note (the student may go over a reached budget, never automatically). */
   gate: (overrideBudget: boolean) => Promise<MockGatedRun>;
+  /** Whether the run's backend is still set up (its provider can go while it runs). */
+  backendExists: (backend: BackendRef) => Promise<boolean>;
   /** Who runs the note's model now (null: no model chosen). */
   noteBackend: () => Promise<BackendKind | null>;
-}): WeeklyNoteApi & { cancel: (generationId: string) => void; prepareNow: () => Promise<boolean> } {
+}): WeeklyNoteApi & {
+  cancel: (generationId: string) => void;
+  codexRuns: () => boolean;
+  prepareNow: () => Promise<boolean>;
+  forget: () => number;
+} {
   const { now, respond } = deps;
   let notes: WeeklyNote[] = [];
   let prepareOnMonday = deps.scenario === "weekly-note-monday";
   /** The day of the last automatic try (recorded as it starts, whatever its outcome). */
   let triedOn: string | null = null;
   const cancelled = new Set<string>();
-  const running = new Set<string>();
+  /** The runs going on, by generation id: whether Codex writes it. */
+  const running = new Map<string, boolean>();
 
   async function allowed(): Promise<boolean> {
     const kind = await deps.noteBackend();
@@ -106,17 +115,23 @@ export function createWeeklyNoteMock(deps: {
     // The gate refuses no model chosen, then nothing to write about (from the estimate, as the
     // facade does), then the rest. Automatic runs never go over the budget.
     const run = await deps.gate(automatic ? false : overrideBudget);
+    running.set(generationId, run.backend.kind === "codex");
     const stop = () => {
       if (cancelled.has(generationId)) {
         onEvent({ type: "finished", ok: false });
         throw new ApiError("cancelled", "The weekly note was stopped.");
       }
     };
-    // The facade's last store step: one of its courses hidden or removed since, and nothing is
-    // kept, however the run ends. A Stop meanwhile counts too.
-    const kept = () => {
+    // The facade's last store step: one of its courses hidden or removed since, or its provider
+    // gone, and nothing is kept, however the run ends. A Stop or "Remove all AI data" meanwhile
+    // counts too.
+    const kept = async () => {
+      const there = await deps.backendExists(run.backend);
       if (active.some((c) => c.course.hidden || !deps.courses().includes(c))) {
         cancelled.add(generationId);
+      } else if (!there) {
+        onEvent({ type: "finished", ok: false });
+        throw notKept("the weekly note was written");
       }
       stop();
     };
@@ -142,7 +157,7 @@ export function createWeeklyNoteMock(deps: {
     stop();
     // The provider fails the request once it started (the "ai-errors" endpoint).
     if (run.failure) {
-      kept();
+      await kept();
       onEvent({ type: "finished", ok: false });
       throw run.failure;
     }
@@ -150,7 +165,7 @@ export function createWeeklyNoteMock(deps: {
     onEvent({ type: "usage", usage });
     onEvent({ type: "stage", stage: "validating" });
     await deps.step();
-    kept();
+    await kept();
     onEvent({ type: "finished", ok: true });
 
     const byCourse = new Map(visible.map((c) => [c.course.id, c]));
@@ -175,7 +190,7 @@ export function createWeeklyNoteMock(deps: {
         estimated: false,
         prompt_version: 1,
         usage,
-        est_cost_micro_usd: run.on_device ? null : 600,
+        est_cost_micro_usd: run.on_device ? 0 : run.priced ? 600 : null,
         context: summary,
       },
       text:
@@ -196,7 +211,7 @@ export function createWeeklyNoteMock(deps: {
   return {
     writeWeeklyNote: async (generationId, options, onEvent) => {
       if (running.has(generationId)) throw new ApiError("busy", "This note is being written.");
-      running.add(generationId);
+      running.set(generationId, false);
       try {
         return await deps.activity.during("generation", { generation_id: generationId }, () =>
           write(
@@ -210,6 +225,17 @@ export function createWeeklyNoteMock(deps: {
         running.delete(generationId);
         cancelled.delete(generationId);
       }
+    },
+    // "Remove all AI data": the kept notes go, and so do the Monday setting and its last try
+    // (AI settings, as in the facade). How many notes went.
+    forget: () => {
+      // Runs going on stop and keep nothing, as the facade's cancel_all.
+      for (const id of running.keys()) cancelled.add(id);
+      const removed = notes.length;
+      notes = [];
+      prepareOnMonday = false;
+      triedOn = null;
+      return removed;
     },
     weeklyNotes: () => respond(() => notes),
     deleteWeeklyNote: (generationId) =>
@@ -234,6 +260,7 @@ export function createWeeklyNoteMock(deps: {
     cancel: (generationId) => {
       if (running.has(generationId)) cancelled.add(generationId);
     },
+    codexRuns: () => [...running.values()].some(Boolean),
     prepareNow,
   };
 }
