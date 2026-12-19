@@ -2431,8 +2431,8 @@ pub(super) mod tests {
         }
     }
 
-    /// A numbered line that starts with its date counts like any other: a test is held then, and
-    /// work that is due isn't.
+    /// A row with a number and a date in the school's week is a week with classes, also where the
+    /// date comes first. A sentence is one if a test is held then, not if only work is due.
     #[test]
     fn a_test_in_the_schools_week_is_a_class_also_where_the_date_comes_first() {
         for (words, count) in [
@@ -2447,11 +2447,25 @@ pub(super) mod tests {
             ("Essay 1 due", false),
             ("Assignment 2 due", false),
         ] {
-            let text = wednesdays(|week, on| {
-                let words = if week == 8 { words } else { topic(week) };
-                Some(format!("{on} - Week {week}: {words}"))
-            });
-            let p = scanned_at_school(&text);
+            let eighth = |week: u32| if week == 8 { words } else { topic(week) };
+            let rows = [
+                wednesdays(|week, on| Some(format!("{on} - Week {week}: {}", eighth(week)))),
+                wednesdays(|week, on| Some(format!("Week {week} ({on}): {}", eighth(week)))),
+            ];
+            for text in &rows {
+                let p = scanned_at_school(text);
+                assert_eq!(schools_week(&p), None, "{text}");
+                assert_eq!(week(&p, "2026-11-04"), Some(9), "{text}");
+            }
+            let sentences: String = (1..=13)
+                .filter(|week| [1, 7, 8, 9, 13].contains(week))
+                .map(|week| {
+                    let on = add_days(day("2026-09-09"), 7 * (i64::from(week) - 1));
+                    let on = on.format("%B %-d");
+                    format!("In week {week} ({on}): {}.\n", eighth(week))
+                })
+                .collect();
+            let p = scanned_at_school(&format!("{WEDNESDAYS}{sentences}"));
             assert_eq!(schools_week(&p), (!count).then_some(true), "{words}");
             assert_eq!(week(&p, "2026-11-04"), Some(9), "{words}");
         }

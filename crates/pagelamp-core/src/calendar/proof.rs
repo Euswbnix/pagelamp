@@ -1186,7 +1186,7 @@ fn has_second_day(row: &ValidWeek) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::calendar::extraction::ClaimKind;
+    use crate::calendar::extraction::{ClaimKind, ExtractedClaim};
     use crate::calendar::reading::tests::{FALL, claim, day, inputs, open, read, scanned};
     use NotShownCode::*;
 
@@ -1556,12 +1556,23 @@ mod tests {
                 table += &format!("{number} | {from}–{to} | Karten und Übung zum Thema\n");
             }
         }
-        let left = |line: &str| {
-            left(&format!(
+        let text = |line: &str| {
+            format!(
                 "DEM101 Seminarplan, Fall 2026\nDas ist der Plan für die Vorlesung und die Übung.\n\
                  First session: 08.09.2026\nLast session: 08.12.2026\n\
                  Reading week: 26.10.2026–30.10.2026\n{line}\n\n{table}"
-            ))
+            )
+        };
+        let left = |line: &str| left(&text(line));
+        // What is left for a reader that found the reading week and no other day off.
+        let missed = |line: &str| {
+            let inputs = inputs(&[("outline", &text(line))], FALL);
+            let mut answer = crate::calendar::scan::scan(&inputs.sources);
+            let known = |claim: &ExtractedClaim| claim.quote.contains("Reading week");
+            answer
+                .claims
+                .retain(|claim| claim.kind != ClaimKind::Break || known(claim));
+            open(&inputs.propose(&answer, &inputs.sources, None).unwrap())
         };
         for line in [
             "",
@@ -1603,7 +1614,20 @@ mod tests {
             "Auf Wunsch der Gruppe entfällt eine Sitzung.",
             "Die Sitzung am 10. November entfällt, auf die Hausarbeit gibt es 10 Punkte.",
         ] {
-            assert_eq!(left(line), [DaysOff], "{line}");
+            assert_eq!(missed(line), [DaysOff], "{line}");
+        }
+        // The scan reads these itself.
+        for line in [
+            "Am 17.11.2026 kein Unterricht.",
+            "Keine Vorlesungen am 17.11.2026.",
+            "Keine Lehrveranstaltung am 17.11.2026.",
+            "Keine Lehrveranstaltungen am 17.11.2026.",
+        ] {
+            let proposal = scanned(&text(line));
+            let breaks = proposal.calendar.breaks.iter().map(|off| off.span.start);
+            let days: Vec<_> = breaks.collect();
+            assert_eq!(days, [day("2026-10-26"), day("2026-11-17")], "{line}");
+            assert_eq!(open(&proposal), [], "{line}");
         }
         // Each sentence for itself, also where a text is looked at whole.
         let marks = "Auf die Klausur entfallen 60 Prozent der Note.";
