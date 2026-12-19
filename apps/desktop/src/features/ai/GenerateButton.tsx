@@ -49,8 +49,9 @@ import { useAiErrorText } from "./useAiErrorText";
 
 /**
  * Whether the cost line applies. No model and the gate's blocks (the course's rules, question
- * (b)) carry no estimate; the others (disclosure, unpriced model, weekly cap, budget) leave it
- * complete, and over the budget the student decides on the override with it.
+ * (b), a weekly note with nothing to write about) carry no estimate; the others (disclosure,
+ * unpriced model, weekly cap, budget) leave it complete, and over the budget the student decides
+ * on the override with it.
  */
 function showsCost(block: BlockReason | null): boolean {
   return (
@@ -209,6 +210,10 @@ interface GenerateButtonProps {
   request: EstimateRequest | null;
   onGenerate: (options: { overrideBudget: boolean }) => void;
   label?: string;
+  /** An element saying why the form isn't ready (added to the button's description). */
+  describedBy?: string;
+  /** "outline" where another button on the screen is the main one (Plan's Write again). */
+  variant?: "default" | "outline";
   /**
    * The one course whose text the request sends: while a cloud model may not read it only because
    * question (b) isn't answered, the button asks it instead (D37). Answering starts nothing:
@@ -249,17 +254,24 @@ function AskFirst({
   request,
   reason,
   label,
+  describedBy,
+  variant,
 }: {
   question: SharingQuestionOf;
   request: EstimateRequest;
   reason: AwaitsSharingAnswer;
   label: string;
-}) {
+} & Pick<GenerateButtonProps, "describedBy" | "variant">) {
   const { t } = useTranslation("ai");
   const hintId = useId();
   return (
     <div className="space-y-2">
-      <AskSharingButton question={question} request={request} aria-describedby={hintId}>
+      <AskSharingButton
+        question={question}
+        request={request}
+        variant={variant}
+        aria-describedby={[hintId, describedBy].filter(Boolean).join(" ")}
+      >
         {label}
       </AskSharingButton>
       <p id={hintId} className="text-sm text-muted-foreground">
@@ -269,7 +281,14 @@ function AskFirst({
   );
 }
 
-function Generate({ request, onGenerate, label, sharing }: GenerateButtonProps) {
+function Generate({
+  request,
+  onGenerate,
+  label,
+  describedBy,
+  variant,
+  sharing,
+}: GenerateButtonProps) {
   const { t, i18n } = useTranslation("ai");
   const estimate = useCostEstimate(request);
   const status = useAiStatus();
@@ -281,10 +300,18 @@ function Generate({ request, onGenerate, label, sharing }: GenerateButtonProps) 
 
   const data = estimate.data ?? null;
   const block = data?.would_block ?? null;
+  // The tick answers this block only: once an estimate arrives without it (the budget changed
+  // elsewhere), the tick goes, and a box that comes back isn't ticked already. A refetch keeps
+  // the estimate on screen, so the same block keeps the tick.
+  useEffect(() => {
+    if (block !== "budget_reached") setOverrideBudget(false);
+  }, [block]);
   const blocked = block !== null && !(block === "budget_reached" && overrideBudget);
   // Nothing starts while an answer to question (b) is on its way to be stored.
   const answering = useSavingMaterialSharing();
-  const disabled = request === null || !data || blocked || estimate.isFetching || answering;
+  // Nor while the estimate on screen is still the previous request's; a refetch of the same
+  // request leaves the button as it is.
+  const disabled = request === null || !data || blocked || estimate.settling || answering;
 
   if (request && sharing && awaitsSharingAnswer(block)) {
     return (
@@ -293,6 +320,8 @@ function Generate({ request, onGenerate, label, sharing }: GenerateButtonProps) 
         request={request}
         reason={block}
         label={label ?? t("estimate.generate")}
+        describedBy={describedBy}
+        variant={variant}
       />
     );
   }
@@ -302,9 +331,12 @@ function Generate({ request, onGenerate, label, sharing }: GenerateButtonProps) 
       <div className="flex flex-wrap items-center gap-3">
         <Button
           type="button"
+          variant={variant}
           data-generate
           aria-disabled={disabled || undefined}
-          aria-describedby={block ? `${ids.line} ${ids.reason}` : ids.line}
+          aria-describedby={[block ? `${ids.line} ${ids.reason}` : ids.line, describedBy]
+            .filter(Boolean)
+            .join(" ")}
           className="aria-disabled:opacity-50"
           onKeyDown={ignoreHeldEnter}
           onClick={() => {

@@ -381,7 +381,7 @@ async fn anthropic_streams_text_skips_thinking_and_counts_cache() {
             cache_read: 0,
             cache_write: 1000,
             output: 95,
-            reasoning: None,
+            reasoning: Some(72),
             estimated: false,
             micro_usd: outcome.usage.micro_usd, // (its own tests are below)
         }

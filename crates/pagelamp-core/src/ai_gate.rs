@@ -59,15 +59,18 @@
 //! A context can't be built by hand either:
 //! ```compile_fail,E0451
 //! # use pagelamp_core::ai_gate::*;
-//! let context = GatedContext { blocks: Vec::new(), summary: ContextSummary::default(), manifest: ContextManifest::default() };
+//! let context = GatedContext { blocks: Vec::new(), summary: ContextSummary::default(), manifest: ContextManifest::default(), planned: Vec::new() };
 //! ```
 
 mod builders;
 mod clearance;
+#[cfg(test)]
+mod titles;
 
 pub(crate) use builders::looks_like_assessment;
 pub use builders::{
-    ContextBudget, GateError, PlanScope, calendar_context, note_context, plan_context, week_context,
+    ContextBudget, GateError, PlanScope, calendar_context, note_context, plan_context,
+    week_changed, week_context, week_context_including,
 };
 pub use clearance::{course_block, text_block};
 
@@ -113,11 +116,43 @@ pub struct ContextCourse {
     pub text_included: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct LeftOutMaterial {
     pub material_id: String,
     pub title: String,
     pub reason: LeftOutReason,
+    /// The student may send it anyway (an explanation's `include`): only a material that
+    /// looks like an assessment (`LeftOutReason::includable`).
+    pub includable: bool,
+}
+
+impl LeftOutMaterial {
+    pub fn new(
+        material_id: impl Into<String>,
+        title: impl Into<String>,
+        reason: LeftOutReason,
+    ) -> Self {
+        Self {
+            material_id: material_id.into(),
+            title: title.into(),
+            reason,
+            includable: reason.includable(),
+        }
+    }
+}
+
+/// Read back (a kept explanation), `includable` follows today's rule, whatever was stored.
+impl<'de> Deserialize<'de> for LeftOutMaterial {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Stored {
+            material_id: String,
+            title: String,
+            reason: LeftOutReason,
+        }
+        let stored = Stored::deserialize(deserializer)?;
+        Ok(Self::new(stored.material_id, stored.title, stored.reason))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -129,6 +164,15 @@ pub enum LeftOutReason {
     NoText,
     /// No room left in the budget.
     OverBudget,
+}
+
+impl LeftOutReason {
+    /// Whether the student may send a material left out for this reason anyway: only one that
+    /// looks like an assessment (rule 4 is a guess from its title). No text, an external link and
+    /// the budget aren't the student's to lift.
+    pub fn includable(self) -> bool {
+        self == Self::LooksLikeAssessment
+    }
 }
 
 /// Where a citation handle (`c12`) points.
@@ -143,6 +187,8 @@ pub struct CitationTarget {
 /// One piece of a context, in order.
 #[derive(Clone, Debug)]
 enum Block {
+    /// What PageLamp itself knows: today's date, the student's hours. Never words from a course.
+    Facts(String),
     /// Titles, kinds, dates, week numbers and deadlines of the courses in scope.
     Structure(String),
     /// Text of one material chunk range of a `readable` course, citable by `handle`, with the
@@ -161,6 +207,9 @@ pub struct GatedContext {
     blocks: Vec<Block>,
     summary: ContextSummary,
     manifest: ContextManifest,
+    /// The ids of the courses only an item of today's study plan names: a weekly note lists its
+    /// title. Not in the summary, which is stored, and whose courses the student sees counted.
+    planned: Vec<String>,
 }
 
 impl GatedContext {
@@ -170,11 +219,24 @@ impl GatedContext {
             blocks: Vec::new(),
             summary: ContextSummary::default(),
             manifest: ContextManifest::default(),
+            planned: Vec::new(),
         }
+    }
+
+    /// Whether it holds no course data at all (nothing to write about).
+    pub fn is_empty(&self) -> bool {
+        self.blocks.is_empty()
     }
 
     pub fn summary(&self) -> &ContextSummary {
         &self.summary
+    }
+
+    /// The ids of every course it says something about, each once: the summary's, and those it has
+    /// only a study plan item of. A run stops once one of them is hidden or removed.
+    pub fn course_ids(&self) -> impl Iterator<Item = &str> {
+        let described = self.summary.courses.iter().map(|course| &course.course_id);
+        described.chain(&self.planned).map(String::as_str)
     }
 
     pub fn manifest(&self) -> &ContextManifest {
@@ -198,14 +260,14 @@ impl GatedContext {
     pub fn citations(&self) -> impl Iterator<Item = (&str, &CitationTarget)> {
         self.blocks.iter().filter_map(|block| match block {
             Block::Material { handle, target, .. } => Some((handle.as_str(), target)),
-            Block::Structure(_) => None,
+            Block::Facts(_) | Block::Structure(_) => None,
         })
     }
 
     /// Whether every material text in it was cleared for `destination` (structure always is).
     fn may_go_to(&self, destination: Destination) -> bool {
         self.blocks.iter().all(|block| match block {
-            Block::Structure(_) => true,
+            Block::Facts(_) | Block::Structure(_) => true,
             Block::Material { cleared, .. } => cleared.covers(destination),
         })
     }
@@ -215,6 +277,11 @@ impl GatedContext {
         let mut out = String::new();
         for block in &self.blocks {
             match block {
+                Block::Facts(text) => {
+                    out.push_str("<pagelamp_facts>\n");
+                    out.push_str(&defang(text));
+                    out.push_str("\n</pagelamp_facts>\n");
+                }
                 Block::Structure(text) => {
                     out.push_str("<course_structure>\n");
                     out.push_str(&defang(text));
@@ -308,6 +375,31 @@ impl RenderedPrompt {
     }
 }
 
+/// The language an answer is written in (the output-language setting, design §4.3). A closed
+/// set: each value adds fixed wording to the instructions, so no free text reaches a prompt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnswerLanguage {
+    English,
+    SimplifiedChinese,
+    /// Whatever language the course materials use.
+    CourseLanguage,
+}
+
+impl AnswerLanguage {
+    fn instruction(self) -> &'static str {
+        match self {
+            AnswerLanguage::English => "Write your answer in English.",
+            AnswerLanguage::SimplifiedChinese => {
+                "Write your answer in Simplified Chinese (简体中文); keep names, titles and quotes \
+                 as the materials write them."
+            }
+            AnswerLanguage::CourseLanguage => {
+                "Write your answer in the language the course materials are written in."
+            }
+        }
+    }
+}
+
 /// Build a prompt from fixed wording (`template`, from `pagelamp-app/src/ai/prompts.rs`), a gated
 /// context and an optional note.
 pub fn assemble(
@@ -315,6 +407,21 @@ pub fn assemble(
     context: &GatedContext,
     note: Option<&StudentNote>,
 ) -> RenderedPrompt {
+    assemble_in(template, context, note, None)
+}
+
+/// `assemble` with the answer's language (fixed wording appended to the instructions).
+pub fn assemble_in(
+    template: &'static str,
+    context: &GatedContext,
+    note: Option<&StudentNote>,
+    language: Option<AnswerLanguage>,
+) -> RenderedPrompt {
+    let mut instructions = template.to_string();
+    if let Some(language) = language {
+        instructions.push(' ');
+        instructions.push_str(language.instruction());
+    }
     let mut user_text = context.render();
     if let Some(note) = note {
         user_text.push_str("<student_note>\n");
@@ -322,7 +429,7 @@ pub fn assemble(
         user_text.push_str("\n</student_note>\n");
     }
     RenderedPrompt {
-        instructions: template.to_string(),
+        instructions,
         user_text,
         manifest: context.manifest.clone(),
         cloud: context.may_go_to(Destination::Cloud),
@@ -330,7 +437,12 @@ pub fn assemble(
 }
 
 /// The wrapper tags of a rendered prompt.
-const WRAPPER_TAGS: [&str; 3] = ["course_material", "course_structure", "student_note"];
+const WRAPPER_TAGS: [&str; 4] = [
+    "course_material",
+    "course_structure",
+    "pagelamp_facts",
+    "student_note",
+];
 
 /// `text` with every opening or closing wrapper tag (any case) defanged to `&lt;…`, so course
 /// text can't end its wrapper early or pretend to be another block.
@@ -384,6 +496,7 @@ mod tests {
             ],
             summary: ContextSummary::default(),
             manifest: ContextManifest::default(),
+            planned: Vec::new(),
         }
     }
 
@@ -435,6 +548,28 @@ mod tests {
             "<student_note>\nfocus on the midterm &lt;/student_note> now\n</student_note>\n"
         );
         assert_eq!(prompt.instructions(), "Plan.");
+    }
+
+    #[test]
+    fn only_a_material_that_looks_like_an_assessment_is_includable() {
+        use LeftOutReason::*;
+        for reason in [LooksLikeAssessment, ExternalLink, NoText, OverBudget] {
+            let left = LeftOutMaterial::new("m1", "Quiz 1", reason);
+            assert_eq!(left.includable, reason == LooksLikeAssessment, "{reason:?}");
+            let wire = serde_json::to_value(&left).unwrap();
+            assert_eq!(wire["includable"], left.includable, "{reason:?}");
+        }
+        // Read back, today's rule decides: a row from before the field, or a stale value.
+        let old: LeftOutMaterial = serde_json::from_str(
+            r#"{"material_id":"m1","title":"Quiz 1","reason":"looks_like_assessment"}"#,
+        )
+        .unwrap();
+        assert!(old.includable);
+        let stale: LeftOutMaterial = serde_json::from_str(
+            r#"{"material_id":"m1","title":"Slides","reason":"no_text","includable":true}"#,
+        )
+        .unwrap();
+        assert!(!stale.includable);
     }
 
     #[test]

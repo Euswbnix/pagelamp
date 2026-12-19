@@ -15,9 +15,12 @@ describe("mock What's new", () => {
       "course_removal",
       "term_dates",
       "syllabus_reading",
+      "ai_writing",
+      "reminders",
     ]);
-    expect(topicsSince("0.3.0-alpha.2")).toEqual(["syllabus_reading"]);
-    expect(topicsSince("0.3.0-alpha.3")).toEqual([]);
+    expect(topicsSince("0.3.0-alpha.2")).toEqual(["syllabus_reading", "ai_writing", "reminders"]);
+    expect(topicsSince("0.3.0-alpha.3")).toEqual(["ai_writing", "reminders"]);
+    expect(topicsSince("0.3.0-beta.1")).toEqual([]);
     expect(topicsSince(null)).toEqual([
       "update_check",
       "course_weeks",
@@ -26,6 +29,8 @@ describe("mock What's new", () => {
       "course_removal",
       "term_dates",
       "syllabus_reading",
+      "ai_writing",
+      "reminders",
     ]);
   });
 

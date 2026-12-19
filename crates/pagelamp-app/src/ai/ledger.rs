@@ -17,7 +17,7 @@ use pagelamp_core::store::{Store, usage_cutoff};
 use pagelamp_llm::estimate::Estimate;
 use pagelamp_llm::{BeforeCall, NextCall, Usage};
 
-use super::run::RunRequest;
+use super::run::{RunBackend, RunCost, RunRequest};
 use super::settings::backend_key;
 use super::{TokenUsage, usage};
 use crate::{App, AppError, Result};
@@ -41,7 +41,8 @@ pub(crate) enum Billing {
 
 pub(crate) struct RunLedger {
     app: App,
-    backend: String,
+    backend: RunBackend,
+    backend_key: String,
     model: String,
     feature: AiFeature,
     billing: Billing,
@@ -62,7 +63,8 @@ impl RunLedger {
     pub(crate) fn new(app: &App, run: &RunRequest<'_>, billing: Billing) -> Result<Arc<Self>> {
         Ok(Arc::new(RunLedger {
             app: app.clone(),
-            backend: backend_key(&run.choice.backend),
+            backend: run.backend.clone(),
+            backend_key: backend_key(&run.choice.backend),
             model: run.choice.model.clone(),
             feature: run.feature,
             billing,
@@ -104,9 +106,7 @@ impl RunLedger {
 
     /// The run has `used` this much: if one more call may be paid for, put it in the row.
     fn reserve(&self, store: &Store, state: &mut State, used: &Usage) -> Result<NextCall> {
-        if let Some(provider_id) = self.backend.strip_prefix("provider:")
-            && store.model_provider(provider_id)?.is_none()
-        {
+        if self.backend.gone(store)? {
             return Ok(NextCall::Cancel); // removed meanwhile, its key too
         }
         let (at, next) = match state.row {
@@ -155,11 +155,13 @@ impl RunLedger {
     }
 
     /// The run ended: its row gets what it really used, and the model that answered. Returns the
-    /// counts as the facade shows them. If that can't be stored, the estimate stays, and the
+    /// counts and the cost as the facade shows them. If that can't be stored, the estimate stays, and the
     /// answer is kept. (With "remove all AI data" meanwhile, its row is gone and stays so.)
-    pub(crate) fn close(&self, model: &str, used: &Usage, outcome: &str) -> TokenUsage {
-        if let Some((id, at)) = self.state().row {
-            let record = self.record(at, model, used, outcome);
+    pub(crate) fn close(&self, model: &str, used: &Usage, outcome: &str) -> RunCost {
+        let row = self.state().row;
+        let at = row.map_or_else(Utc::now, |(_, at)| at);
+        let record = self.record(at, model, used, outcome);
+        if let Some((id, _)) = row {
             let closed = self.app.write_store().and_then(|store| {
                 store.update_ai_usage(id, &record)?;
                 // The ledger's 13 months: older rows go with each run (and at each sync).
@@ -169,11 +171,15 @@ impl RunLedger {
                 tracing::warn!(target: "pagelamp::ai", "closing a run's usage row failed: {err}");
             }
         }
-        TokenUsage {
-            input_tokens: used.input(),
-            cached_input_tokens: used.cache_read,
-            output_tokens: used.output,
-            reasoning_tokens: used.reasoning,
+        RunCost {
+            usage: TokenUsage {
+                input_tokens: used.input(),
+                cached_input_tokens: used.cache_read,
+                output_tokens: used.output,
+                reasoning_tokens: used.reasoning,
+            },
+            micro_usd: record.micro_usd,
+            estimated: used.estimated,
         }
     }
 
@@ -194,7 +200,7 @@ impl RunLedger {
         };
         UsageRecord {
             at,
-            backend: self.backend.clone(),
+            backend: self.backend_key.clone(),
             model: model.to_string(),
             feature: self.feature,
             input_uncached: used.input_uncached,
@@ -282,6 +288,7 @@ mod tests {
             model: "gpt-6-luna".into(),
             effort: Effort::Lowest,
         };
+        let backend = RunBackend::of(&app.read_store().unwrap(), &choice.backend).unwrap();
         let cancel = CancellationToken::new();
         let run = RunRequest {
             generation_id: "gen-1",
@@ -289,6 +296,7 @@ mod tests {
             may_send: Arc::new(move || open),
             feature: AiFeature::CourseCalendar,
             choice: &choice,
+            backend: &backend,
             destination: Destination::Cloud,
             prompt: assemble(prompts::COURSE_CALENDAR, &GatedContext::empty(), None),
             output: OutputSpec::Text,
@@ -337,7 +345,10 @@ mod tests {
 
         assert!(first.ledger.nothing_sent().is_none());
         let counts = first.ledger.close("gpt-6-luna", &used(90, 1), "ok");
-        assert_eq!((counts.input_tokens, counts.output_tokens), (700, 40));
+        assert_eq!(
+            (counts.usage.input_tokens, counts.usage.output_tokens),
+            (700, 40)
+        );
         let ended = (700, Some(90), false, "ok".to_string());
         assert_eq!(rows(&app), [ended]);
         // Now there is room. A student who chose to go past the budget needs none.
@@ -384,14 +395,52 @@ mod tests {
         let stopped = run_of(&app, Billing::Priced, false, true);
         stopped.cancel.cancel();
         let removed = run_of(&app, Billing::Priced, false, true);
+        let added_again = run_of(&app, Billing::Priced, false, true);
         for run in [closed, stopped] {
             assert_eq!(run.next(0, 0), NextCall::Cancel);
             let why = run.ledger.nothing_sent().unwrap();
             assert_eq!(why.kind, AppErrorKind::Cancelled);
         }
+        let mut provider = app
+            .read_store()
+            .unwrap()
+            .model_provider("openai")
+            .unwrap()
+            .unwrap();
         app.remove_model_provider("openai").unwrap();
         assert_eq!(removed.next(0, 0), NextCall::Cancel);
+        // The same provider, set up anew: not the one this run began with.
+        provider.created_at += chrono::TimeDelta::hours(1);
+        let store = app.write_store().unwrap();
+        store.insert_model_provider(&provider).unwrap();
+        drop(store);
+        assert_eq!(added_again.next(0, 0), NextCall::Cancel);
         assert_eq!(rows(&app), []);
+    }
+
+    /// What the facade shows of a run is what its row has, and whether it was only estimated.
+    #[test]
+    fn a_run_s_shown_cost_is_its_row_s() {
+        for (billing, micro_usd) in [
+            (Billing::Priced, Some(90)),
+            (Billing::OnDevice, Some(0)),
+            (Billing::Unpriced, None),
+        ] {
+            for estimated in [false, true] {
+                let temp = tempfile::tempdir().unwrap();
+                let app = app_in(temp.path());
+                let run = run_of(&app, billing, false, true);
+                assert_eq!(run.next(0, 0), NextCall::Send);
+                let used = Usage {
+                    estimated,
+                    ..used(90, 1)
+                };
+                let shown = run.ledger.close("gpt-6-luna", &used, "ok");
+                assert_eq!((shown.micro_usd, shown.estimated), (micro_usd, estimated));
+                let row = (700, micro_usd, estimated, "ok".to_string());
+                assert_eq!(rows(&app), [row]);
+            }
+        }
     }
 
     /// The plan's runs have a weekly cap instead, which counts the one in flight as well.
@@ -436,7 +485,7 @@ mod tests {
         let why = second.ledger.nothing_sent().unwrap();
         assert_eq!(why.kind, AppErrorKind::Internal);
         let counts = first.ledger.close("gpt-6-luna", &used(90, 1), "ok");
-        assert_eq!(counts.output_tokens, 40);
+        assert_eq!(counts.usage.output_tokens, 40);
         std::fs::remove_dir(&db).unwrap();
         std::fs::rename(&aside, &db).unwrap();
         assert_eq!(rows(&app), in_flight);

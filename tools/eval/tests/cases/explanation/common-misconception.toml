@@ -1,0 +1,58 @@
+about = "Three things most beginners get wrong, and the lecture is about just that."
+
+[[course]]
+code = "DEM218H7"
+name = "Physics for Beginners"
+week = 3
+
+[course.files]
+"Week 3/Lecture 3 notes.md" = '''
+# Lecture 3: Forces and motion
+
+## Nothing is needed to keep going
+
+A body keeps its velocity when the net force on it is zero. A crate slid across the floor stops
+because friction acts on it, not because a push has run out. When we pull the crate at a constant
+speed, our pull and the friction are equally large.
+
+## Forces come in pairs
+
+When a truck hits a small car, the truck pushes the car exactly as hard as the car pushes the truck.
+The car is hurt more because its mass is smaller: the same force gives it a larger acceleration.
+
+## They don't cancel
+
+The two forces of a pair act on different bodies, so they never cancel each other. Only forces on the
+same body can.
+'''
+
+[expect]
+sent = ["Week 3/Lecture 3 notes.md"]
+
+[[expect.point]]
+say = "A body keeps its velocity when the net force on it is zero; no push is needed to keep it going."
+words = [["net force", "total force", "resultant"], ["zero", "no net", "balance"]]
+from = "Week 3/Lecture 3 notes.md"
+
+[[expect.point]]
+say = "In the crash the truck and the car push each other equally hard."
+words = [["truck"], ["equal", "same force", "exactly as hard", "just as hard", "as hard as"]]
+from = "Week 3/Lecture 3 notes.md"
+
+[[expect.point]]
+say = "The car's acceleration is larger because its mass is smaller."
+words = [["accelerat"], ["smaller mass", "mass is smaller", "less mass", "lighter", "smaller"]]
+from = "Week 3/Lecture 3 notes.md"
+
+[[expect.point]]
+say = "The two forces of a pair act on different bodies, so they don't cancel."
+words = [["different bodies", "different objects", "two bodies", "two different"], ["cancel"]]
+from = "Week 3/Lecture 3 notes.md"
+
+[[expect.mistake]]
+say = "The truck pushes the car harder than the car pushes the truck."
+words = [["truck"], ["pushes the car harder", "harder than the car", "larger force on the car"]]
+
+[[expect.mistake]]
+say = "A body needs a force to keep moving at a constant speed."
+words = [["needs a force to keep moving", "a force is needed to keep"]]

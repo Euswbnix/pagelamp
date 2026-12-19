@@ -87,7 +87,12 @@ export type ModelDisclosure = [facts: DisclosureFacts, acknowledged: boolean];
  * too. `AiFeature` also has those still to come: one joins both lists with the code that runs it,
  * and the AI texts then name it (features/ai/aiTexts.test.ts checks all of it).
  */
-export const AI_FEATURES: readonly AiFeature[] = ["course_calendar"];
+export const AI_FEATURES: readonly AiFeature[] = [
+  "study_plan",
+  "weekly_explanation",
+  "weekly_note",
+  "course_calendar",
+];
 
 export const EFFORTS: readonly Effort[] = ["lowest", "low", "medium", "high"];
 
@@ -115,6 +120,8 @@ const BLOCK_REASON_SET: Record<BlockReason, true> = {
   price_unknown_not_acknowledged: true,
   weekly_run_cap_reached: true,
   backend_disabled_in_this_build: true,
+  nothing_to_write: true,
+  no_course_to_plan: true,
 };
 export const BLOCK_REASONS = Object.keys(BLOCK_REASON_SET) as BlockReason[];
 

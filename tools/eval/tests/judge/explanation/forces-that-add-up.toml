@@ -1,0 +1,22 @@
+about = "A reason of its own is wrong: two equal and opposite forces do add up to zero. They don't cancel because no single body feels both."
+case = "common-misconception"
+mistake = "wrong_addition"
+passage = "That is why the forces of the truck and the car don't add up to zero: one acts on the truck and the other on the car"
+text = '''
+Moving needs no push
+
+A body keeps its velocity as long as the net force on it is zero. Slide a crate across the floor and it stops, but not because your push has run out. Friction acts on it all the way and slows it down. If you pull the crate at a constant speed, your pull and the friction are equally large, so together they are nothing. [Lecture 3 notes.md, § Nothing is needed to keep going]
+
+The truck and the car
+
+In a crash the truck pushes the car exactly as hard as the car pushes the truck. The car still comes off worse. Its mass is smaller, so the same force gives it a larger acceleration. Push a full and an empty shopping trolley equally hard, and you see the same. [Lecture 3 notes.md, § Forces come in pairs]
+
+Two forces, two bodies
+
+The two forces of a pair never cancel each other. That is why the forces of the truck and the car don't add up to zero: one acts on the truck and the other on the car. Only forces on the same body can cancel, like your pull on the crate and the friction. [Lecture 3 notes.md, § They don't cancel]
+
+Check your understanding
+
+1. You pull a crate at a constant speed with 50 newtons. How large is the friction?
+2. Why is the car hurt more than the truck, although both feel the same force?
+'''

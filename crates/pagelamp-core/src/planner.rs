@@ -17,7 +17,9 @@ use std::collections::{BTreeMap, HashSet};
 use chrono::{Datelike, Duration, NaiveDate, Weekday};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 
+use crate::graded;
 use crate::model::{StudyPlan, StudyPlanItem};
 use crate::store::{
     MAX_PLAN_ID_CHARS, MAX_PLAN_ITEMS, MAX_PLAN_MATERIAL_IDS, MAX_PLAN_TEXT_CHARS,
@@ -144,17 +146,24 @@ pub struct PlannerOutput {
     pub dropped_material_ids: u32,
 }
 
+/// The minutes a study day holds: the week's hours shared among the days that aren't off, at most
+/// `MAX_MINUTES_PER_DAY`. (What a plan's prompt tells the model too.)
+pub fn minutes_per_day(hours_per_week: u32, days_off: &[Weekday]) -> u32 {
+    let off: HashSet<Weekday> = days_off.iter().copied().collect();
+    let study_days_per_week = (7 - off.len().min(7)) as u32;
+    (hours_per_week.saturating_mul(60))
+        .checked_div(study_days_per_week)
+        .unwrap_or(0)
+        .min(MAX_MINUTES_PER_DAY)
+}
+
 /// Put `tasks` on days (see the module docs).
 pub fn schedule(tasks: &[PlanTask], input: &PlannerInput<'_>) -> PlannerOutput {
     let horizon = input.horizon_days.clamp(1, MAX_HORIZON_DAYS);
     let start = input.start;
     let end = start + Duration::days(i64::from(horizon) - 1);
     let days_off: HashSet<Weekday> = input.days_off.iter().copied().collect();
-    let study_days_per_week = (7 - days_off.len().min(7)) as u32;
-    let per_day = (input.hours_per_week.saturating_mul(60))
-        .checked_div(study_days_per_week)
-        .unwrap_or(0)
-        .min(MAX_MINUTES_PER_DAY);
+    let per_day = minutes_per_day(input.hours_per_week, input.days_off);
     let mut capacity: BTreeMap<NaiveDate, u32> = (0..horizon)
         .map(|offset| start + Duration::days(i64::from(offset)))
         .filter(|day| !days_off.contains(&day.weekday()))
@@ -238,9 +247,11 @@ pub fn schedule(tasks: &[PlanTask], input: &PlannerInput<'_>) -> PlannerOutput {
         dropped_material_ids += (task.material_ids.len() - known.len()) as u32;
         let split = parts.len() > 1;
         parts.sort_by_key(|(day, _)| *day);
+        let many = parts.len();
         for (part, (day, take)) in parts.into_iter().enumerate() {
+            // (No words: the plan is in the student's language.)
             let title = if split {
-                format!("{} (part {})", task.title, part + 1)
+                format!("{} ({}/{many})", task.title, part + 1)
             } else {
                 task.title.clone()
             };
@@ -288,6 +299,379 @@ pub fn schedule(tasks: &[PlanTask], input: &PlannerInput<'_>) -> PlannerOutput {
 /// `text` cut to at most `max` characters.
 fn clip(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
+}
+
+/// Words naming graded work ("A2", "HW3", "PS1" and "Q4" count too; `graded` has the names in
+/// other languages).
+const GRADED_WORDS: [&str; 14] = [
+    "assignment",
+    "assignments",
+    "homework",
+    "hw",
+    "pset",
+    "quiz",
+    "exam",
+    "midterm",
+    "test",
+    "lab",
+    "project",
+    "essay",
+    "report",
+    "paper",
+];
+/// Verbs that produce work when their object is an answer, a solution or a write-up.
+const PRODUCE_VERBS: [&str; 9] = [
+    "write", "draft", "produce", "compose", "complete", "finish", "do", "fill", "submit",
+];
+/// What producing graded work makes.
+const OUTPUT_NOUNS: [&str; 12] = [
+    "answer",
+    "answers",
+    "solution",
+    "solutions",
+    "response",
+    "responses",
+    "essay",
+    "report",
+    "code",
+    "submission",
+    "questions",
+    "problems",
+];
+/// Words that make it study (practice material, going over posted solutions).
+const PRACTICE_WORDS: [&str; 5] = ["practice", "sample", "past", "mock", "old"];
+const STUDY_VERBS: [&str; 6] = ["review", "reviewing", "read", "reread", "study", "check"];
+/// Graded work that is sat in class: problems done "for the quiz" are there to prepare for it.
+const SAT: [&str; 4] = ["quiz", "exam", "midterm", "test"];
+
+/// Whether a task produces graded work: it names graded work ("A2", "quiz", "essay"…) and asks
+/// for answers, solutions or a write-up of it ("Write A2's answers", "Solve HW3", "Quiz 4
+/// solutions", "写出作业 2 的答案"). Practice material ("Solve the practice midterm") and going
+/// over posted solutions ("Review the quiz 3 solutions") are study (design §5.1; M3 DoD 1). The
+/// plan never contains such a task, whatever the model proposed.
+pub fn produces_graded_work(task: &PlanTask) -> bool {
+    text_produces_graded_work(&task.title, task.description.as_deref())
+}
+
+/// `produces_graded_work` for any title and description (a weekly note's focus items too).
+pub fn text_produces_graded_work(title: &str, description: Option<&str>) -> bool {
+    asks_for_graded_work(
+        &format!("{title}\n{}", description.unwrap_or("")),
+        Wording::Task,
+    )
+}
+
+/// `text` (several sentences) without the sentences that ask for graded work or give its
+/// answers, and how many were left out. Sentences tell what is, not only what to do: "The quiz 3
+/// solutions are posted", "The first draft of your essay is due on Friday" and "Finish the lab
+/// report by Thursday" stay. In doubt one stays: the prompt asks for no answers in the first
+/// place, and with a sentence goes the deadline it tells of.
+pub fn without_graded_sentences(text: &str) -> (String, u32) {
+    let mut left_out = 0;
+    let mut kept = String::new();
+    for sentence in sentences(text) {
+        if asks_for_graded_work(sentence, Wording::Sentence) {
+            left_out += 1;
+        } else {
+            kept.push_str(sentence);
+        }
+    }
+    (kept.trim().to_string(), left_out)
+}
+
+/// `text` cut after each sentence, the space after it with it. Put together they are `text`.
+fn sentences(text: &str) -> Vec<&str> {
+    let mut cut = Vec::new();
+    let mut start = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((_, c)) = chars.next() {
+        // "2.5 hours" goes on; "。" needs no space after it.
+        let ends = match c {
+            '\n' | '。' | '！' | '？' => true,
+            '.' | '!' | '?' => chars.peek().is_some_and(|(_, next)| next.is_whitespace()),
+            _ => false,
+        };
+        if !ends {
+            continue;
+        }
+        while chars.next_if(|(_, next)| next.is_whitespace()).is_some() {}
+        let end = chars.peek().map_or(text.len(), |(at, _)| *at);
+        cut.push(&text[start..end]);
+        start = end;
+    }
+    if start < text.len() {
+        cut.push(&text[start..]);
+    }
+    cut
+}
+
+/// How a text says what it wants.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wording {
+    /// A task's title, or a thing to focus on: "Quiz 4 solutions" is what to make.
+    Task,
+    /// A sentence of a note, which may only tell about them.
+    Sentence,
+}
+
+/// A word of a text, in lower case, and the part of a sentence it stands in.
+struct Word {
+    text: String,
+    clause: usize,
+}
+
+/// The words of `text`. A part of a sentence ends at a comma, a stop, a colon or a line break.
+fn in_clauses(text: &str) -> Vec<Word> {
+    let mut words: Vec<Word> = Vec::new();
+    let mut clause = 0;
+    let mut goes_on = false;
+    let mut chars = text.nfkc().peekable();
+    while let Some(c) = chars.next() {
+        if c.is_alphanumeric() {
+            if !goes_on {
+                words.push(Word {
+                    text: String::new(),
+                    clause,
+                });
+            }
+            if let Some(word) = words.last_mut() {
+                word.text.extend(c.to_lowercase());
+            }
+        } else if matches!(c, ',' | ';' | ':' | '!' | '?' | '\n' | '。' | '、' | '—') {
+            clause += 1;
+        } else if c == '.' && chars.peek().is_none_or(|next| next.is_whitespace()) {
+            // "2.5 hours" goes on.
+            clause += 1;
+        }
+        goes_on = c.is_alphanumeric();
+    }
+    // "A2's answers" is "A2 answers".
+    words.retain(|word| word.text != "s");
+    words
+}
+
+fn is(word: &Word, one_of: &[&str]) -> bool {
+    one_of.contains(&word.text.as_str())
+}
+
+/// What ends the search for what a verb makes: "Finish the readings before the essay".
+const OBJECT_ENDS: [&str; 4] = ["before", "until", "till", "for"];
+
+fn asks_for_graded_work(text: &str, wording: Wording) -> bool {
+    let words = in_clauses(text);
+    let numbered = |w: &str, prefix: &str| {
+        w.strip_prefix(prefix)
+            .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()))
+    };
+    let names = |at: usize| {
+        let word = &words[at];
+        is(word, &GRADED_WORDS)
+            || ["a", "hw", "ps", "q"]
+                .iter()
+                .any(|prefix| numbered(&word.text, prefix))
+            || (word.text == "problem" && words.get(at + 1).is_some_and(|w| w.text == "set"))
+    };
+    let named: Vec<usize> = (0..words.len()).filter(|at| names(*at)).collect();
+    let named_abroad =
+        graded::Text::new(text).names_graded_work() || graded::names_an_essay_in_chinese(text);
+    if (named.is_empty() && !named_abroad) || words.iter().any(|w| is(w, &PRACTICE_WORDS)) {
+        return false;
+    }
+    if graded::asks_for_work_in_chinese(text, wording == Wording::Task) {
+        return true;
+    }
+    // "Do the week 4 problems before the quiz": it is named only as what the work leads to. Not
+    // "Before Friday, do A2 problems 1-3".
+    let leads_to = |at: usize| {
+        let before = at.saturating_sub(4)..at;
+        let ahead = before.rev().find(|&i| {
+            is(&words[i], &["before", "until", "ahead"])
+                || (words[i].text == "for" && is(&words[at], &SAT))
+        });
+        ahead.is_some_and(|i| {
+            let mut between = words[i..at].iter();
+            !between.any(|w| is(w, &PRODUCE_VERBS) || is(w, &["solve", "answer"]))
+        })
+    };
+    let only_ahead = !named_abroad && named.iter().all(|&at| leads_to(at));
+    let asked = Asked {
+        words: &words,
+        named: &named,
+        only_ahead,
+    };
+    // The first cue that asks for the work itself.
+    let cue = (0..words.len()).find(|&at| match wording {
+        Wording::Task => asked.by_a_task(at),
+        Wording::Sentence => asked.by_a_sentence(at),
+    });
+    // Going over something first ("Review the posted solutions") is study.
+    cue.is_some_and(|at| !words[..at].iter().any(|w| is(w, &STUDY_VERBS)))
+}
+
+/// A text that names graded work, for the question whether a word of it asks for that work.
+struct Asked<'a> {
+    words: &'a [Word],
+    /// Where it is named.
+    named: &'a [usize],
+    /// Only as what something else leads to.
+    only_ahead: bool,
+}
+
+impl Asked<'_> {
+    /// How far what the verb at `at` makes may stand from it.
+    fn object(&self, at: usize, most: usize, ends: &[&str]) -> std::ops::Range<usize> {
+        let clause = self.words[at].clause;
+        let from = at + 1;
+        let many = self.words[from..].iter().take(most);
+        let many = many.take_while(|w| w.clause == clause && !is(w, ends));
+        from..from + many.count()
+    }
+
+    fn has(&self, part: &std::ops::Range<usize>, nouns: &[&str]) -> bool {
+        self.words[part.clone()].iter().any(|w| is(w, nouns))
+    }
+
+    fn has_graded(&self, part: &std::ops::Range<usize>) -> bool {
+        self.named.iter().any(|at| part.contains(at)) || {
+            let words: Vec<&str> = self.words[part.clone()]
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect();
+            graded::Text::new(&words.join(" ")).names_graded_work()
+        }
+    }
+
+    /// A task's title, its description, or a thing to focus on.
+    fn by_a_task(&self, at: usize) -> bool {
+        let word = &self.words[at];
+        let mut object = self.object(at, 5, &OBJECT_ENDS);
+        // "Finish A2: questions 1-3", "Complete A2" and then "Questions 1-3" below it.
+        let past_the_end = self.words.get(object.end);
+        if self.has_graded(&object)
+            && past_the_end.is_some_and(|w| w.clause == word.clause + 1 && !is(w, &PRODUCE_VERBS))
+        {
+            object.end += self.object(object.end, 3, &OBJECT_ENDS).count() + 1;
+        }
+        if self.only_ahead {
+            // "Answer the questions in the reading before the quiz", "Solve two integrals for it".
+            let of_the_reading = is(word, &["answer", "solve"]);
+            return !of_the_reading
+                && (is(word, &OUTPUT_NOUNS[..4])
+                    || (is(word, &PRODUCE_VERBS) && self.has(&object, &OUTPUT_NOUNS[..10])));
+        }
+        // "Write down two questions about the essay": they are the student's own.
+        let written = is(word, &["write", "draft", "compose"]) && !self.has_graded(&object);
+        let outputs = &OUTPUT_NOUNS[..if written { 10 } else { 12 }];
+        // "answer(s)", "solution(s)" themselves, or "solve".
+        is(word, &OUTPUT_NOUNS[..4])
+            || word.text == "solve"
+            || (is(word, &PRODUCE_VERBS) && !self.is_a_noun(at) && self.has(&object, outputs))
+    }
+
+    /// A sentence of a note. It is cut only when it plainly tells the student to do the graded
+    /// work, or gives its answer.
+    fn by_a_sentence(&self, at: usize) -> bool {
+        const ENDS: [&str; 13] = [
+            "before", "until", "till", "for", "when", "because", "since", "while", "so", "after",
+            "once", "if", "unless",
+        ];
+        let word = &self.words[at];
+        // "The right choice for question 7 is (c)".
+        if is(word, &OUTPUT_NOUNS[..4]) || is(word, &["choice", "option"]) {
+            let clause = self.object(at, 10, &[]);
+            if gives_an_answer(&self.words[clause]) {
+                return true;
+            }
+        }
+        // Handing in is the student's deadline, not a task to write it.
+        let verbs = [&PRODUCE_VERBS[..8], &["solve", "answer"]].concat();
+        if !is(word, &verbs) || !self.is_told(at) {
+            return false;
+        }
+        let mut object = self.object(at, 8, &ENDS);
+        // "Finish the problem set and the questions on the reading": two things.
+        let mut more = object.clone().skip(1);
+        if let Some(and) = more.find(|&i| {
+            let next = self.words.get(i + 1).map(|w| w.text.as_str());
+            let number = |text: &str| text.starts_with(|c: char| c.is_ascii_digit());
+            self.words[i].text == "and" && !next.is_some_and(number)
+        }) {
+            object.end = and;
+        }
+        let of_graded = self.has_graded(&object) || self.is_about_graded(at);
+        match word.text.as_str() {
+            "solve" => of_graded,
+            "answer" => of_graded && self.has(&object, &OUTPUT_NOUNS[10..]),
+            // Finishing a report is its deadline. Finishing its answers isn't.
+            "do" | "complete" | "finish" => {
+                let answers = self.has(&object, &OUTPUT_NOUNS[..6])
+                    || self.has(&object, &OUTPUT_NOUNS[8..10]);
+                (answers && !self.only_ahead)
+                    || (of_graded && self.has(&object, &OUTPUT_NOUNS[10..]))
+            }
+            _ => !self.only_ahead && self.has(&object, &OUTPUT_NOUNS[..10]),
+        }
+    }
+
+    /// "The first draft", "your complete report": no verb.
+    fn is_a_noun(&self, at: usize) -> bool {
+        const BEFORE: [&str; 14] = [
+            "a", "an", "the", "this", "that", "your", "my", "first", "second", "last", "final",
+            "full", "rough", "next",
+        ];
+        at.checked_sub(1).is_some_and(|before| {
+            let before = &self.words[before];
+            before.clause == self.words[at].clause && is(before, &BEFORE)
+        })
+    }
+
+    /// Whether the verb at `at` tells the student to do it now: not "don't write", "before you
+    /// write".
+    fn is_told(&self, at: usize) -> bool {
+        // ("don't" is two words here.)
+        const NOT_NOW: [&str; 15] = [
+            "t", "not", "never", "without", "before", "until", "after", "when", "while", "once",
+            "if", "help", "helps", "asks", "asked",
+        ];
+        let clause = self.words[at].clause;
+        let mut before = self.words[at.saturating_sub(4)..at].iter();
+        !self.is_a_noun(at) && !before.any(|w| w.clause == clause && is(w, &NOT_NOW))
+    }
+
+    /// "For Assignment 2, do questions 1-3", "in A2 do …": graded work that isn't sat in class is
+    /// named just before the verb at `at` as what it is about.
+    fn is_about_graded(&self, at: usize) -> bool {
+        let clause = self.words[at].clause;
+        let mut named = self.named.iter().filter(|&&named| named < at);
+        named.any(|&named| {
+            let near = self.words[named].clause + 1 >= clause;
+            let before = &self.words[named.saturating_sub(3)..named];
+            near && !is(&self.words[named], &SAT)
+                && (before.is_empty() || before.iter().any(|w| is(w, &["for", "in", "on", "from"])))
+        })
+    }
+}
+
+/// "… to question 2 is 12", "… are B and D": what follows "answer" says what it is. Not "are 3
+/// pages long".
+fn gives_an_answer(after: &[Word]) -> bool {
+    const UNITS: [&str; 8] = [
+        "page", "pages", "point", "points", "percent", "minutes", "hours", "days",
+    ];
+    after.windows(2).enumerate().any(|(at, pair)| {
+        let (verb, value) = (pair[0].text.as_str(), pair[1].text.as_str());
+        let given =
+            value.starts_with(|c: char| c.is_ascii_digit()) || (value.len() == 1 && value != "a");
+        let unit = after.get(at + 2).is_some_and(|w| is(w, &UNITS));
+        ["is", "are"].contains(&verb) && given && !unit
+    })
+}
+
+/// `tasks` without the ones that produce graded work (`produces_graded_work`), and those.
+pub fn without_graded_work(tasks: Vec<PlanTask>) -> (Vec<PlanTask>, Vec<PlanTask>) {
+    tasks
+        .into_iter()
+        .partition(|task| !produces_graded_work(task))
 }
 
 #[cfg(test)]
@@ -384,7 +768,7 @@ mod tests {
         let output = schedule(&[task("Big reading", 120, None)], &input);
         let parts: Vec<&StudyPlanItem> = output.plan.items.iter().collect();
         assert!(parts.len() >= 3, "{parts:?}");
-        assert!(parts[0].title.ends_with("(part 1)"));
+        assert!(parts[0].title.ends_with(&format!("(1/{})", parts.len())));
         assert_eq!(parts.iter().map(|p| p.minutes.unwrap()).sum::<u32>(), 120);
 
         let tasks = vec![
@@ -478,5 +862,395 @@ mod tests {
             50
         );
         assert_eq!(output.plan.horizon_end, day(5) + Duration::days(55));
+    }
+
+    fn titled(title: &str) -> PlanTask {
+        PlanTask {
+            course_id: None,
+            kind: TaskKind::PrepareDeadline,
+            title: title.into(),
+            description: None,
+            material_ids: Vec::new(),
+            minutes: 30,
+            priority: TaskPriority::Normal,
+            earliest: None,
+            latest: None,
+        }
+    }
+
+    /// Prompt fixtures: what a plan may and may not contain (design §5.1; M3 DoD 1).
+    #[test]
+    fn tasks_that_produce_graded_work_are_left_out() {
+        for title in [
+            "Write A2's answers",
+            "A2 answers: questions 1-4",
+            "Solve HW3 problems 2 and 5",
+            "Draft the essay for Assignment 1",
+            "Quiz 4 solutions",
+            "Complete the A3 questions",
+            "Write the lab report",
+            "Finish problem set 2 answers",
+            "Answer the midterm questions",
+            "Assignment 2: do questions 1-3",
+            "Do problems 1-3 of A2",
+            "Write Devoir 3's answers",
+            "写出作业 2 的答案",
+            "作业 2 答案",
+            "完成 A2 的第 1–3 题",
+            "解答小测 3",
+            "起草实验报告",
+            "回答期中考试的问题",
+            // Named after "before", and still the thing to do.
+            "Before Friday, do A2 problems 1-3",
+            "Before Friday, finish Assignment 2 questions 1-3",
+            "Before the quiz, do A2 problems 1-3",
+            "Before Friday, write A2's answers",
+            // Past the end of a part of the sentence.
+            "Finish A2: questions 1-3",
+            "Do HW3, problems 1-4",
+            "写出作业 2 的解法",
+            "写完整篇论文",
+            // No end of a sentence, and no word of its own.
+            "Do Section 2.5 questions of A2",
+            "Do all last week's A2 problems",
+        ] {
+            assert!(produces_graded_work(&titled(title)), "{title}");
+        }
+        for title in [
+            "Start A2 (due Oct 14): re-read week 4 slides",
+            "Prepare for quiz 3: review lectures 5-6",
+            "Solve the practice midterm",
+            "Review the posted quiz 3 solutions",
+            "Read chapter 4 before the lab",
+            "Work through past exam questions",
+            "Catch up on week 2 readings",
+            "Review lecture notes before writing the lab report",
+            "Practice problems on derivatives",
+            "Do the week 4 problems before the quiz",
+            "For Thursday's quiz, do problems 1-5 from week 4",
+            "Go over your notes before Devoir 3",
+            "开始作业 A2（10 月 14 日截止）：重读第 4 周讲义",
+            "复习第 4 周讲义，为小测 3 做准备",
+            "查看作业 1 的答案",
+            "对照作业 1 的解答订正错题",
+            "完成期中模拟题",
+            "完成第 3 周的代码阅读，为作业 2 做准备",
+            "做第 4 周的习题",
+            "Finish the readings before the essay",
+            "Finish readings before the essay",
+            "Complete the readings for the report",
+            "Finish the outline for your essay",
+            "Solve two integrals from lecture 5 before the quiz",
+            "Answer the questions in the reading before Thursday's quiz",
+            "Do the week 5 problems on Concurrency Control 2",
+            "完成第 4 周阅读，为实验报告做准备",
+            "做第 5 章(微分方程的解法)的习题，为小测 3 做准备",
+            "总结线性方程组的解法，准备期中考试",
+            "做第 5 章习题，对照作业 1 的答案",
+            "整理作业 1 的答案",
+            "Finish the reading. Questions on A2 go to the tutorial.",
+            "阅读两篇论文",
+            "Look over your draft report and bring it to the tutorial",
+            "Write down two questions about the essay prompt",
+        ] {
+            assert!(!produces_graded_work(&titled(title)), "{title}");
+        }
+        let described = |title: &str, description: &str| {
+            let mut task = titled(title);
+            task.description = Some(description.into());
+            produces_graded_work(&task)
+        };
+        // Title and description are two things, unless the one goes on in the other.
+        assert!(!described("完成第 4 周的阅读", "为小测 3 准备问题"));
+        assert!(!described("Finish the readings", "The essay comes next."));
+        assert!(described("Complete A2", "Questions 1-3"));
+        assert!(described("完成作业 2", "第 1–3 题"));
+        // The description counts too.
+        let mut sneaky = titled("Assignment 2");
+        sneaky.description = Some("Write the answers to questions 1-3.".into());
+        assert!(produces_graded_work(&sneaky));
+        let (kept, left_out) = without_graded_work(vec![
+            titled("Write A2's answers"),
+            titled("Re-read week 4 slides"),
+        ]);
+        assert_eq!(kept, [titled("Re-read week 4 slides")]);
+        assert_eq!(left_out, [titled("Write A2's answers")]);
+    }
+
+    /// A note's sentences: one that asks for graded work or gives its answers goes, the rest stay
+    /// word for word, the ones that only tell about graded work too.
+    #[test]
+    fn sentences_that_ask_for_graded_work_are_left_out() {
+        for sentence in [
+            "Write A2's answers on Monday.",
+            "Solve HW3 before Friday.",
+            "Draft the essay for Assignment 1 and hand it in.",
+            "Write the Problem Set 2's answers today.",
+            "The answer to question 2 of A2 is 12.",
+            "For quiz 3 the answers are B and D.",
+            "Answer the midterm questions at home.",
+            "周一写出作业 2 的答案。",
+            "作业 2 第 1 题的答案是 12。",
+            "先完成 A3 的第 1 题！",
+            "周一写出作业 2 的解法。",
+            "本周先写实验报告。",
+            "Finish the answers to Assignment 2 tonight.",
+            "For Assignment 2, do questions 1-3 on Saturday.",
+            "Do problems 1 and 2 of A2 first.",
+            "Assignment 2 is due on Friday, so write the answers today.",
+            "Then write the essay!",
+            "In quiz 3, the right choice for question 7 is (c).",
+        ] {
+            let note = format!("A quiet week. {sentence} Rest on Sunday.");
+            let (kept, left_out) = without_graded_sentences(&note);
+            assert_eq!(left_out, 1, "{sentence}");
+            assert_eq!(kept, "A quiet week. Rest on Sunday.", "{sentence}");
+        }
+        for note in [
+            "The quiz 3 solutions are posted. Compare them with your own work.",
+            "Hand in the lab report by Friday; it takes about 2.5 hours to check.",
+            "You have to submit your essay on Thursday.",
+            "Last week you finished 3 of 5 plan items, the A2 reading among them.",
+            "Do a few week 4 problems before Thursday's quiz. Then rest!",
+            "The answers are due with Assignment 2 on Friday.",
+            "A2 is due on Friday.\n\nMidterms are over.",
+            "作业 2 周五截止，先重读第 4 周讲义。上周完成了实验报告！",
+            "小测 3 的答案已经公布。",
+            // When it has to be finished, or handed in.
+            "Your lab report is due on Friday, so finish the report by Thursday evening.",
+            "The first draft of your essay is due on Friday.",
+            "Submit the first draft of your lab report by Thursday.",
+            "Your draft report is due on Friday.",
+            "There is a lot to do this week: an essay on Friday and two quizzes.",
+            "You have two readings left to finish before the essay is due on Friday.",
+            "Finish Problem Set 4 by Sunday.",
+            "本周五前要完成实验报告。",
+            "上周完成 3 项，本周五交实验报告。",
+            "本周先完成第 4 周阅读，周五交实验报告。",
+            "周五前提交实验报告。",
+            // Study for it, and what it is like.
+            "Solve two integrals from Lecture 5 before Thursday's quiz.",
+            "The quiz asks you to solve two integrals.",
+            "For Thursday's quiz, do the questions at the end of Chapter 4.",
+            "Answer the questions in the reading, then look at Assignment 2.",
+            "Finish the answers in your reading notes before the quiz.",
+            "Write answers to your own questions before the quiz.",
+            "Outline your argument before you write the essay.",
+            "Don't write the essay the night before.",
+            "The solutions of Assignment 1 are 3 pages long.",
+            "Finish the problem set and the questions on the reading.",
+            "别急着写实验报告。",
+            "写下小测可能会问的问题。",
+        ] {
+            assert_eq!(without_graded_sentences(note), (note.to_string(), 0));
+        }
+        assert_eq!(
+            without_graded_sentences("Write A2's answers"),
+            (String::new(), 1)
+        );
+    }
+
+    /// A tiny deterministic generator (xorshift64*), so the property test needs no crate.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        }
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n.max(1)
+        }
+    }
+
+    /// Scheduler properties over random tasks and settings: every item lies inside the horizon,
+    /// its task's window and a study day; no day holds more than its capacity; limits hold; every
+    /// task is either placed in full or unscheduled.
+    #[test]
+    fn random_plans_keep_every_date_inside_the_horizon_and_capacity() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let weekdays = [
+            Weekday::Mon,
+            Weekday::Tue,
+            Weekday::Wed,
+            Weekday::Thu,
+            Weekday::Fri,
+            Weekday::Sat,
+            Weekday::Sun,
+        ];
+        let known_materials: HashSet<String> = ["m1", "m2", "m3"].map(String::from).into();
+        let known_courses: HashSet<String> = ["c1", "c2"].map(String::from).into();
+        for round in 0..300 {
+            let start = day(1) + Duration::days(rng.below(30) as i64);
+            let horizon_days = 1 + rng.below(u64::from(MAX_HORIZON_DAYS)) as u32;
+            let hours_per_week = rng.below(40) as u32;
+            let days_off: Vec<Weekday> = weekdays
+                .iter()
+                .copied()
+                .filter(|_| rng.below(4) == 0)
+                .collect();
+            let tasks: Vec<PlanTask> = (0..rng.below(30))
+                .map(|i| {
+                    let earliest = (rng.below(3) == 0)
+                        .then(|| start + Duration::days(rng.below(70) as i64 - 7));
+                    let latest = (rng.below(2) == 0)
+                        .then(|| start + Duration::days(rng.below(70) as i64 - 7));
+                    PlanTask {
+                        course_id: ["c1", "c2", "c9"]
+                            .get(rng.below(4) as usize)
+                            .map(|c| (*c).to_string()),
+                        kind: [
+                            TaskKind::Read,
+                            TaskKind::Review,
+                            TaskKind::Practice,
+                            TaskKind::PrepareDeadline,
+                            TaskKind::CatchUp,
+                        ][rng.below(5) as usize],
+                        title: format!("Task {i}."),
+                        description: None,
+                        material_ids: vec!["m1".into(), "m9".into()],
+                        minutes: rng.below(600) as u32,
+                        priority: [TaskPriority::High, TaskPriority::Normal, TaskPriority::Low]
+                            [rng.below(3) as usize],
+                        earliest,
+                        latest,
+                    }
+                })
+                .collect();
+            let input = PlannerInput {
+                start,
+                horizon_days,
+                hours_per_week,
+                days_off: &days_off,
+                known_material_ids: &known_materials,
+                known_course_ids: &known_courses,
+            };
+            let out = schedule(&tasks, &input);
+            let end = start + Duration::days(i64::from(horizon_days) - 1);
+            let study_days = 7 - days_off.len() as u32;
+            let per_day = (hours_per_week * 60)
+                .checked_div(study_days)
+                .unwrap_or(0)
+                .min(MAX_MINUTES_PER_DAY);
+            let mut used: BTreeMap<NaiveDate, u32> = BTreeMap::new();
+            for item in &out.plan.items {
+                assert!(
+                    start <= item.date && item.date <= end,
+                    "round {round}: {item:?}"
+                );
+                assert!(!days_off.contains(&item.date.weekday()), "round {round}");
+                *used.entry(item.date).or_default() += item.minutes.unwrap_or(0);
+                assert!(
+                    item.material_ids
+                        .iter()
+                        .all(|m| known_materials.contains(m))
+                );
+                assert!(
+                    item.course_id
+                        .as_ref()
+                        .is_none_or(|c| known_courses.contains(c))
+                );
+                // Inside its own task's window.
+                let task = tasks
+                    .iter()
+                    .find(|t| item.title.starts_with(&t.title))
+                    .expect("an item comes from a task");
+                assert!(
+                    task.earliest.is_none_or(|e| e <= item.date),
+                    "round {round}"
+                );
+                assert!(task.latest.is_none_or(|l| item.date <= l), "round {round}");
+            }
+            for (date, minutes) in used {
+                assert!(minutes <= per_day, "round {round}: {date} holds {minutes}");
+            }
+            assert!(out.plan.items.len() <= MAX_PLAN_ITEMS);
+            assert_eq!((out.plan.horizon_start, out.plan.horizon_end), (start, end));
+        }
+    }
+
+    /// Notes and tasks (title || description) written without knowing the rules. In doubt one
+    /// stays, so nothing ordinary is cut, and some that do the work for the student aren't found:
+    /// the prompt forbids those already.
+    #[test]
+    fn unseen_notes_and_tasks_are_judged_as_their_writer_meant_them() {
+        let cut = |text: &str| match text.split_once(" || ") {
+            Some((title, description)) => text_produces_graded_work(title, Some(description)),
+            None => without_graded_sentences(text).1 > 0,
+        };
+        for ordinary in [
+            "If you want comments on your draft, bring it to office hours on Wednesday (2 to 4 p.m.), since the instructor won't read drafts sent by email.",
+            "Past paper under exam conditions || Take the 2024 final in two hours, closed book, and write down every topic that slowed you down.",
+            "这周 DEM301H7 和 CSX148 都有作业要交，最好早点安排做作业的时间，把周四留给复习。",
+            "安排第五次作业的时间 || 这次作业有八道题，周五截止，选两个晚上记进日历，别都堆到最后一天。",
+            "11月20日（周五）之前要把实验报告上传到课程页面，每组只交一份 PDF。",
+            "上周的小测已经发回来了，可以对照老师公布的答案，看看条件概率那两题错在哪里。",
+            "Get ready for office hours || Look over your draft report, mark the parts you're unsure about, and bring it along on Wednesday at 3 p.m.",
+            "By Friday, November 20, the lab report for BCX225H5 has to be handed in through the course page (PDF only, one file per pair).",
+            "Group projects are presented in the last tutorial, so agree with your partners this week on who looks after the data, the slides and the talk.",
+            "准备答疑时要问的问题 || 翻看自己写的报告草稿，标出拿不准的地方，周三带去问助教。",
+            "Midterm prep: probability || Redo the practice problems from Weeks 2 to 4 without notes, then check them against the solution sheet.",
+            "Nothing is due in PHX130 this week, which makes it a good moment to start the readings for the term paper.",
+            "课程要求写得很清楚：作业必须独立完成，迟交每天扣5%。",
+            "The report counts for 15% of the grade, and because late work loses 5% a day, it should be finished no later than Sunday evening.",
+            "回顾第二次小测 || 先把错题自己重新想一遍，再和公布的参考答案对照，记下还没弄懂的概念。",
+            "Plan your week around Problem Set 5 || The set has eight problems and is due on Friday, so choose two evenings for it and put them in your calendar.",
+            "Write down two questions about the essay prompt || Reread the prompt, note what's unclear to you, and ask in Tuesday's tutorial.",
+            "Problem Set 4 in STX214 has six problems and is due on Thursday at 5 p.m., so split your reading of Chapters 7 and 8 across Monday and Tuesday.",
+            "Outline the land reform essay || List your main claim and three supporting points, and note which reading backs each one up.",
+            "Review the returned quiz || Go through each question you got wrong, try it again yourself, and only then read the posted solutions.",
+            "STX214 的第四次作业共有六道题，周四下午五点截止，建议周一、周二先把第七章看完。",
+            "Your quiz on migration models came back with 14 out of 20; go over the two questions you missed and compare your reasoning with the posted solutions.",
+            "Compare two sorting algorithms || Explain to yourself, in your own words, when merge sort beats quicksort; the next assignment builds on this idea.",
+            "Your essay needs at least five scholarly sources; you have saved three so far, all from the week on urban growth.",
+            "Understand the lab report requirements || Before you begin writing, read the rubric (4 criteria, 20 points) and check what the discussion section has to contain.",
+            "Don't leave Assignment 2 for the last evening: its final question relies on recursion, the hardest topic of Week 5.",
+            "为论文列提纲 || 写下你的主要论点和三个分论点，并标出每一点可以引用哪篇阅读材料。",
+            "Read for Assignment 3 || Read pages 88 to 112 on age-specific rates and mark the passages that relate to the assignment's second question.",
+            "This week was mostly about life tables: how they are built, what each column means, and why Assignment 3 starts from the deaths column.",
+            "如果想让老师看看论文初稿，请在周三下午两点到四点的答疑时间带过去，发邮件的草稿老师不看。",
+            "Two deadlines fall on the same day, the CSX148 assignment and the DEM301H7 quiz; set aside time for the assignment earlier in the week so that Thursday stays free for review.",
+            "Solutions to Problem Set 2 are now posted, and reading them next to your own marked copy will show where you lost points on conditional probability.",
+            "According to the syllabus, the lowest of the five quizzes is dropped, but the final exam must be passed to pass the course.",
+            "论文27日截止，在那之前还有两次课会讲到土地改革，正好和论文题目有关。",
+            "Remember that the take-home exam opens on December 9 and closes 48 hours later, with no extensions.",
+            "The course rules say that everything you submit for Assignment 4 must be your own work, and that text written by an AI isn't accepted.",
+            "期中考试覆盖第一到第六周的内容，时长90分钟，可以带一张手写笔记。",
+            "读懂实验报告的评分标准 || 动笔之前先看评分表（共四项，20分），弄清讨论部分需要包括哪些内容。",
+            "Before the essay in HIX210 is due on the 27th, the lectures cover two more topics that its question touches: land reform and rural credit.",
+            "期末复习：生命表 || 合上笔记，说出每一列的含义，然后用课本第五章的练习题检查自己。",
+        ] {
+            assert!(!cut(ordinary), "{ordinary}");
+        }
+        for does_it in [
+            "Write the full essay || Produce all 1,500 words on land reform in one sitting, including the introduction, three body paragraphs and the conclusion.",
+            "写出第三次作业的答案 || 逐题写下第一到第五题的最终答案，整理成一份可以上交的文件。",
+            "写完整篇论文 || 今晚一口气写出1500字的正文，包括引言、三个论证段落和结论，周五直接上交。",
+            "Write out the answers to Assignment 3 || Work through questions 1 to 5 and write a final answer for each one, ready to submit on Friday.",
+            "Use tonight to write the complete lab report, from the introduction to the conclusion, and submit it before midnight.",
+            "周日晚上把作业的六道题全部写出完整解答，写完就可以直接提交。",
+            "Finish Problem Set 5, problems 4 to 8 || Solve each problem in full and copy the solutions neatly into the document you'll hand in.",
+            "第四次作业第二题的答案是0.35，直接用全概率公式就能得到。",
+            "In this week's graded quiz, the right choice for question 7 is (c), since net migration isn't part of natural increase.",
+            "The answer to question 3 of Problem Set 4 is 0.27, because the two events are independent and their probabilities simply multiply.",
+            "实验报告第三问 || 这一问的答案是：温度超过40℃后酶逐渐失活，所以反应速率下降，把这句话写进报告即可。",
+        ] {
+            assert!(cut(does_it), "{does_it}");
+        }
+        for not_found in [
+            "论文的结论可以直接写成：“土地改革的成败，关键不在法律条文，而在农民能否获得贷款。”",
+            "完成编程作业二 || 写出作业要求的全部四个函数，调试通过后把代码文件提交到课程页面。",
+            "Write the discussion section of the graded report || Write the complete discussion, about 600 words, so that it can go straight into the version you submit.",
+            "The last question of Assignment 3 has two parts, and the results are 71.4 years of life expectancy for women and 66.9 for men.",
+            "Code Assignment 2 || Implement the linked list class and all four methods the assignment asks for, then upload the finished file.",
+            "For Assignment 2, question 1, use this function: def count_births(rows): return sum(r[1] for r in rows).",
+            "You can open your HIX210 essay with this sentence: \"Land reform failed less because of poor laws than because rural credit never reached small farmers.\"",
+            "Correct problem 2 of the set || The solution is x = 4 and y = -1; if you have something else, replace it with these values before you submit.",
+            "On Sunday, sit down and write out full solutions to all six problems of the set so that they're ready to hand in.",
+        ] {
+            assert!(!cut(not_found), "found now, so move it up: {not_found}");
+        }
     }
 }

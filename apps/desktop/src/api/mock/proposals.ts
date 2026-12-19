@@ -21,6 +21,7 @@ import type {
   CourseDatesInput,
   MaterialView,
   ProposedDate,
+  SyllabusOffer,
 } from "../types";
 import { aiMaterialsState } from "../types";
 import type { MockActivity } from "./activity";
@@ -32,6 +33,7 @@ import {
   type MockScenario,
   material,
 } from "./fixtures";
+import { notKept } from "./notKept";
 
 type ProposalsApi = Pick<
   PageLampApi,
@@ -43,6 +45,7 @@ type ProposalsApi = Pick<
   | "acceptPassingProposals"
   | "dismissCalendarProposal"
   | "syllabusReadingOffers"
+  | "snoozeCalendarOffers"
   | "readCourseCalendar"
   | "readCourseCalendars"
   | "cancelGeneration"
@@ -94,6 +97,8 @@ export function createProposalsMock(deps: {
   activity: MockActivity;
   respond: <T>(value: T | (() => T), extraLatency?: number) => Promise<T>;
   findCourse: (courseId: string) => MockCourse;
+  /** The course has a calendar in force, a saved or copied one too: no reading is offered. */
+  hasCalendar: (c: MockCourse) => boolean;
   /** One step of a run (the mock's sync step; 0 in tests). */
   step: () => Promise<void>;
   /** What stops every reading of a course that could be read (the AI mock's). */
@@ -629,10 +634,7 @@ export function createProposalsMock(deps: {
       // went meanwhile keeps nothing; else the run's own end.
       const end = async (outcome: ApiError | null): Promise<void> => {
         if (!(await deps.backendExists(choice.backend))) {
-          throw new ApiError(
-            "cancelled",
-            "AI data was removed while the syllabus was read: the model's answer wasn't kept.",
-          );
+          throw notKept("the syllabus was read");
         }
         if (outcome) throw outcome;
       };
@@ -734,6 +736,43 @@ export function createProposalsMock(deps: {
     return outcomes;
   }
 
+  /** Every course the syllabus reading could be offered for (facade: all offers). */
+  function allOffers(): SyllabusOffer[] {
+    return db.courses
+      .filter((c) => {
+        const candidates = candidatesOf(c);
+        return (
+          c.lifecycle.group !== "past" && !deps.hasCalendar(c) && blockedOf(c, candidates) === null
+        );
+      })
+      .map((c) => {
+        const candidates = candidatesOf(c);
+        return {
+          course_id: c.course.id,
+          reason_code: "no_calendar",
+          candidates: candidates.length,
+          has_text: candidates.some((x) => x.has_text),
+        };
+      });
+  }
+
+  /** "Not now" on the offers: 14 days for the courses offered then (like the banner). */
+  let offersSnooze: { until: string; courses: string[] } | null = null;
+
+  /**
+   * The offers to show now: all of them while one isn't covered by an unexpired "Not now",
+   * else none (the rule the facade applies for syllabus_reading_offers and startup_tasks).
+   */
+  function offersNow(): SyllabusOffer[] {
+    const offers = allOffers();
+    const snooze = offersSnooze;
+    const quiet =
+      snooze !== null &&
+      snooze.until >= isoOf(now()) &&
+      offers.every((o) => snooze.courses.includes(o.course_id));
+    return quiet ? [] : offers;
+  }
+
   /** "Remove all AI data" stops this app's readings first (the facade's cancel_all). */
   function cancelAll() {
     for (const id of running.keys()) cancelled.add(id);
@@ -827,31 +866,20 @@ export function createProposalsMock(deps: {
         sync(c);
       }),
 
-    syllabusReadingOffers: () =>
-      respond(() =>
-        db.courses
-          .filter((c) => {
-            const candidates = candidatesOf(c);
-            return (
-              c.lifecycle.group !== "past" &&
-              !stateOf(c.course.id).accepted &&
-              blockedOf(c, candidates) === null
-            );
-          })
-          .map((c) => {
-            const candidates = candidatesOf(c);
-            return {
-              course_id: c.course.id,
-              reason_code: "no_calendar",
-              candidates: candidates.length,
-              has_text: candidates.some((x) => x.has_text),
-            };
-          }),
-      ),
+    syllabusReadingOffers: () => respond(offersNow),
+
+    snoozeCalendarOffers: () =>
+      respond(() => {
+        offersSnooze = {
+          until: addDays(isoOf(now()), 14),
+          courses: allOffers().map((o) => o.course_id),
+        };
+      }),
   };
 
   return {
     api: { ...api, ...runs } satisfies ProposalsApi,
+    offersNow,
     forgetAi,
     cancelAll,
     stopCourse,

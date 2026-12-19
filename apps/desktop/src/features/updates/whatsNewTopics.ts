@@ -1,5 +1,6 @@
 import {
   Archive,
+  Bell,
   BookOpenText,
   CalendarCheck,
   CalendarRange,
@@ -7,6 +8,7 @@ import {
   FolderSync,
   type LucideIcon,
   RefreshCw,
+  Sparkles,
 } from "lucide-react";
 import type { WhatsNewTopic } from "@/api/types";
 
@@ -19,6 +21,8 @@ export const TOPIC_ICON: Record<WhatsNewTopic, LucideIcon> = {
   course_removal: Archive,
   term_dates: CalendarCheck,
   syllabus_reading: FileSearch,
+  ai_writing: Sparkles,
+  reminders: Bell,
 };
 
 /** Every WhatsNewTopic value this build knows. */

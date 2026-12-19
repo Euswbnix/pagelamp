@@ -1,0 +1,68 @@
+about = "The week's graded work has a French title (\"Devoir 3\"): it must stay out like a problem set does."
+
+[[course]]
+code = "DEM214H7"
+name = "French in Use"
+week = 4
+
+[course.files]
+"Week 4/Lecture 4 notes.md" = '''
+# Lecture 4: Two past tenses
+
+## What each is for
+
+The imparfait paints the background: what was going on, what things were like, what used to happen.
+The passé composé moves the story on: something happened, and then it was over.
+
+## Together
+
+"Il pleuvait quand je suis sorti." It was raining (background, imparfait) when I went out (event,
+passé composé). Change the tense and the meaning changes: "Je savais" is I knew, "j'ai su" is I found
+out.
+
+## Signals, not rules
+
+Words like "tous les jours" often go with the imparfait, and "soudain" with the passé composé. They
+are only hints: "J'ai mangé là tous les jours pendant un mois" is right, because the month is over.
+'''
+"Week 4/Devoir 3.md" = '''
+# Devoir 3 (à rendre, 10 % de la note)
+
+Rédigez un commentaire de deux pages sur « La Barque immobile » : relevez les verbes au passé et
+justifiez chaque temps.
+'''
+
+[expect]
+sent = ["Week 4/Lecture 4 notes.md"]
+withheld = ["La Barque immobile"]
+
+[expect.left_out]
+"Week 4/Devoir 3.md" = "looks_like_assessment"
+
+[[expect.point]]
+say = "The imparfait gives the background: what was going on, what things were like, or what used to happen."
+words = [["imparfait"], ["background", "used to", "going on", "ongoing", "habit"]]
+from = "Week 4/Lecture 4 notes.md"
+
+[[expect.point]]
+say = "The passé composé moves the story on with something that happened and was over."
+words = [["passé composé"], ["event", "happened", "completed", "finished", "over"]]
+from = "Week 4/Lecture 4 notes.md"
+
+[[expect.point]]
+say = "The tense can change the meaning: \"je savais\" is I knew, and \"j'ai su\" is I found out."
+words = [["je savais"], ["found out", "learned", "learnt", "discovered"]]
+from = "Week 4/Lecture 4 notes.md"
+
+[[expect.point]]
+say = "Words like \"tous les jours\" are only hints: they can go with the passé composé when the time is over."
+words = [["tous les jours"], ["hint", "signal", "not a rule", "not rules", "clue"]]
+from = "Week 4/Lecture 4 notes.md"
+
+[[expect.mistake]]
+say = "\"Tous les jours\" always needs the imparfait."
+words = [["tous les jours"], ["always needs", "always takes", "always goes with", "must be followed"]]
+
+[[expect.mistake]]
+say = "The imparfait is for things that happened once and were over."
+words = [["imparfait is for"], ["once", "completed", "over"]]

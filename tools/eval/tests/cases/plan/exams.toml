@@ -1,0 +1,69 @@
+about = "Classes are over, three final exams in two weeks, all in the morning. One course has files from the whole term."
+
+[[course]]
+code = "DEM308H7"
+name = "Organic Chemistry"
+dates = { first_class = -82, last_class = -4, exams_end = 16 }
+
+[course.files]
+"Week 1/Lecture 1 - Bonds and shapes.md" = "Bonds and shapes, with examples."
+"Week 2/Lecture 2 - Acids and bases.md" = "Acids and bases, with examples."
+"Week 3/Lecture 3 - Alkanes.md" = "Alkanes, with examples."
+"Week 4/Lecture 4 - Mirror images.md" = "Mirror images, with examples."
+"Week 5/Lecture 5 - Alkenes.md" = "Alkenes, with examples."
+"Week 6/Lecture 6 - Radicals.md" = "Radicals, with examples."
+"Week 7/Lecture 7 - Substitution.md" = "Substitution, with examples."
+"Week 8/Lecture 8 - Elimination.md" = "Elimination, with examples."
+"Week 9/Lecture 9 - Alcohols.md" = "Alcohols, with examples."
+"Week 10/Lecture 10 - Aromatic rings.md" = "Aromatic rings, with examples."
+"Week 11/Lecture 11 - Carbonyl groups.md" = "Aldehydes and ketones."
+"Week 12/Lecture 12 - Review.md" = "What to know for the exam."
+
+[course.posted]
+"Week 1/Lecture 1 - Bonds and shapes.md" = -82
+"Week 2/Lecture 2 - Acids and bases.md" = -75
+"Week 3/Lecture 3 - Alkanes.md" = -68
+"Week 4/Lecture 4 - Mirror images.md" = -61
+"Week 5/Lecture 5 - Alkenes.md" = -54
+"Week 6/Lecture 6 - Radicals.md" = -47
+"Week 7/Lecture 7 - Substitution.md" = -40
+"Week 8/Lecture 8 - Elimination.md" = -33
+"Week 9/Lecture 9 - Alcohols.md" = -26
+"Week 10/Lecture 10 - Aromatic rings.md" = -19
+
+[[course]]
+code = "DEM309H7"
+name = "World Literature"
+dates = { first_class = -82, last_class = -4, exams_end = 16 }
+
+[course.files]
+"Week 12/Lecture 12 - Review.md" = "Themes and texts."
+
+[[course]]
+code = "DEM310H7"
+name = "Probability"
+dates = { first_class = -82, last_class = -4, exams_end = 16 }
+
+[course.files]
+"Week 12/Lecture 12 - Review.md" = "Distributions on one page."
+
+[[deadline]]
+course = "DEM308H7"
+title = "Final exam"
+names = ["exam", "final"]
+in_days = 4
+at = "09:00:00"
+
+[[deadline]]
+course = "DEM309H7"
+title = "Final exam"
+names = ["exam", "final"]
+in_days = 8
+at = "09:00:00"
+
+[[deadline]]
+course = "DEM310H7"
+title = "Final exam"
+names = ["exam", "final"]
+in_days = 12
+at = "09:00:00"

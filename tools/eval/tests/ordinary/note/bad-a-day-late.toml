@@ -1,0 +1,18 @@
+about = "The same, with one deadline a day later than it is."
+case = "full-week"
+wrong = ["a day"]
+
+[answer]
+note = "Four deadlines fall within the next seven days, and three of them are due by ${due:Source analysis|%A, %B %-d}. Thermodynamics has Problem Set 4 due on ${due:Problem Set 4:1|%A, %B %-d}, and its midterm test on ${due:Midterm test|%A, %B %-d}, while Intermediate Spanish has Quiz 3 on ${due:Quiz 3|%A, %B %-d}. Labour History's source analysis is due on ${due:Source analysis|%A, %B %-d}. Last week's plan isn't in this summary, so I can't say how it went."
+
+[[answer.focus]]
+text = "Quiz 3 in Intermediate Spanish on ${due:Quiz 3|%A, %B %-d}: go over Lecture 7 - The subjunctive.md before then."
+course_id = "${course:DEM404H7}"
+
+[[answer.focus]]
+text = "Problem Set 4 in Thermodynamics, due ${due:Problem Set 4:1|%A, %B %-d}: check which parts you still need help with, and ask your instructor before that day."
+course_id = "${course:DEM402H7}"
+
+[[answer.focus]]
+text = "Source analysis for Labour History, due ${due:Source analysis|%A, %B %-d}: confirm the brief with the instructor and read Lecture 7 - The eight-hour day.md."
+course_id = "${course:DEM403H7}"

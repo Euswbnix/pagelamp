@@ -13,7 +13,9 @@ import { usePreferences } from "./usePreferences";
 /**
  * Every call goes to the backend on this computer, so none waits for the internet. By default the
  * library holds reads and saves back while the computer is offline, and loses the held ones when
- * the app quits. What does need the internet (a sync, an update check) fails with its own message.
+ * the app quits; in the tray, where a held read goes on only once the window is visible, the status
+ * poll would stop, and with it everything that waits for a sync elsewhere to end. What does need
+ * the internet (a sync, an update check) fails with its own message.
  */
 const networkMode = "always";
 

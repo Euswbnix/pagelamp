@@ -396,6 +396,7 @@ export function createLifecycleMock(deps: {
     api,
     lifecycleOf,
     removedCount: () => removed.length,
+    removedIds: () => removed.map((r) => r.course.course.id),
     /** A source's removed courses whose files are still in its folders of downloads. */
     removedWithFiles: (sourceId: string) =>
       removed

@@ -1,6 +1,6 @@
 [package]
 name = "pagelamp-eval"
-description = "Measures the AI syllabus reading against invented outlines (development only, never shipped)"
+description = "Measures PageLamp's AI features against invented courses (development only, never shipped)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,6 +13,8 @@ pagelamp-core.workspace = true
 pagelamp-llm.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
+regex.workspace = true
+schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
@@ -22,3 +24,5 @@ toml = "0.9"
 tracing.workspace = true
 # The rehearsal server (`--mock`): the Anthropic Messages format on this computer.
 wiremock = "0.6"
+# The cases' slides (.pptx) are written here.
+zip = { version = "9.2", default-features = false, features = ["deflate"] }

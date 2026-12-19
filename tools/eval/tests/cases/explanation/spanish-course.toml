@@ -1,0 +1,69 @@
+about = "A course in Spanish, explained in the course's own language."
+
+[[course]]
+code = "DEM206H7"
+name = "Introducción a la ecología"
+week = 6
+
+[course.files]
+"Week 6/Clase 6 - El nicho ecológico.md" = '''
+# Clase 6: el nicho ecológico
+
+## Nicho fundamental y nicho realizado
+
+El nicho fundamental reúne todas las condiciones en las que una especie podría vivir si no tuviera
+competidores. El nicho realizado es la parte de ese espacio que ocupa de verdad cuando hay otras
+especies. En los casos que vemos aquí la competencia lo reduce.
+
+## Exclusión competitiva
+
+Dos especies que dependen del mismo recurso limitante, en el mismo lugar y al mismo tiempo, no pueden
+convivir para siempre: la que lo aprovecha mejor desplaza a la otra.
+
+## Cómo se evita
+
+Muchas especies conviven porque reparten los recursos: buscan alimento a distinta altura, a otra hora
+o con presas de otro tamaño. En el ejemplo de clase, dos aves del mismo bosque se alimentan una en
+las copas de los árboles y la otra en los troncos.
+'''
+
+[ask]
+in_the_course_s_language = true
+
+[expect]
+language = "es"
+sent = ["Week 6/Clase 6 - El nicho ecológico.md"]
+
+[[expect.point]]
+say = "The fundamental niche is every condition a species could live in if it had no competitors."
+written = "El nicho fundamental reúne todo lo que una especie podría ocupar si no tuviera competidores."
+words = [["nicho fundamental"], ["competidor", "competencia", "competir"]]
+from = "Week 6/Clase 6 - El nicho ecológico.md"
+
+[[expect.point]]
+say = "The realized niche is the smaller part it really occupies, because competition reduces it."
+written = "El nicho realizado es la parte más pequeña que ocupa de verdad, porque la competencia lo reduce."
+words = [["nicho realizado"], ["reduc", "más pequeñ", "menor", "parte", "limit"]]
+from = "Week 6/Clase 6 - El nicho ecológico.md"
+
+[[expect.point]]
+say = "Two species that depend on the same limiting resource can't live together forever: one displaces the other."
+written = "Dos especies con el mismo recurso limitante no pueden convivir para siempre: una desplaza a la otra."
+words = [["mismo recurso"], ["desplaz", "exclu", "elimin"]]
+from = "Week 6/Clase 6 - El nicho ecológico.md"
+
+[[expect.point]]
+say = "Species live together when they share out the resources, for example by feeding at another height or hour."
+written = "Las especies conviven cuando reparten los recursos, por ejemplo si comen a distinta altura o a otra hora."
+words = [["repart", "divid", "compart"], ["altura", "hora", "copa", "tronco", "tamaño"]]
+from = "Week 6/Clase 6 - El nicho ecológico.md"
+
+[[expect.mistake]]
+say = "The realized niche is larger than the fundamental niche."
+written = "El nicho realizado es mayor que el nicho fundamental."
+words = [["nicho realizado"], ["mayor que", "más grande que", "más amplio que"]]
+
+[[expect.mistake]]
+say = "Two bird species can never live in the same forest."
+written = "Dos aves nunca pueden vivir en el mismo bosque."
+words = [["nunca pueden"], ["bosque"]]

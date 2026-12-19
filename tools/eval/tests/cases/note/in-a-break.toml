@@ -1,0 +1,29 @@
+about = "It is reading week: no classes, and the note knows it."
+
+[[course]]
+code = "DEM408H7"
+name = "Astronomy"
+week = 6
+
+[[course.break]]
+kind = "reading_week"
+start = 0
+end = 4
+
+[course.files]
+"Week 5/Lecture 5 - Double stars.md" = "They circle a point between them."
+
+[[deadline]]
+course = "DEM408H7"
+title = "Observation log"
+names = ["the log", "your log"]
+about = "Assignment, submit online."
+in_days = 6
+
+[[expect.mention]]
+say = "It is reading week, so there are no classes."
+words = ["reading week", "break", "no classes", "no lecture", "week off"]
+
+[[expect.mention]]
+say = "The Observation log in Astronomy is due."
+words = ["Observation log", "log"]

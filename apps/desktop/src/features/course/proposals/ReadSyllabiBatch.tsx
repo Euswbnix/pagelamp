@@ -2,20 +2,30 @@ import { CircleAlert, CircleCheck, CircleMinus, FileSearch } from "lucide-react"
 import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
+import { toast } from "sonner";
 import { awaitsSharingAnswer, type EstimateRequest, type HeldCourse } from "@/api/ai";
 import { useCostEstimate } from "@/api/ai-queries";
 import {
   useAcceptPassingProposals,
   useCourseCalendars,
+  useSnoozeCalendarOffers,
   useSyllabusReadingOffers,
 } from "@/api/proposalQueries";
 import { useCourses } from "@/api/queries";
 import type { CalendarProposal, CalendarRunOutcome, CourseSummary } from "@/api/types";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { AskSharingButton, GenerateButton, GenerateSteps } from "@/features/ai/GenerateButton";
 import { useAiErrorText } from "@/features/ai/useAiErrorText";
+import { focusPageHeading } from "@/lib/focus";
 import { paths } from "@/lib/routes";
 import { useApiErrorText } from "@/lib/useApiErrorText";
 import { translateWithText } from "../timeline/evidence";
@@ -33,6 +43,7 @@ import { type BatchState, useCalendarBatch } from "./useCalendarBatch";
  * (D37) is listed with the question, each course on its own, and one held for another reason says
  * why. Nothing is accepted unseen: every course's dates are in the list, and the student ticks the
  * ones that match the outline. Where the outline doesn't show them all, the course is opened.
+ * "Not now" hides the offers for 14 days, like the lifecycle banner.
  */
 export function ReadSyllabiBatch({
   focusWhenGone,
@@ -44,6 +55,8 @@ export function ReadSyllabiBatch({
   const offers = useSyllabusReadingOffers();
   const courses = useCourses();
   const batch = useCalendarBatch();
+  const snooze = useSnoozeCalendarOffers();
+  const errorText = useApiErrorText();
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const byId = new Map((courses.data ?? []).map((c) => [c.course.id, c]));
@@ -68,6 +81,18 @@ export function ReadSyllabiBatch({
       // Nor with nothing to read and nothing to ask (e.g. every course "not allowed").
       (reads.length === 0 && waiting.length === 0));
 
+  async function notNow() {
+    if (snooze.isPending) return;
+    try {
+      await snooze.mutateAsync();
+      toast.success(t("batch.snoozed"));
+      // The card (and the focused button) goes away; continue from the page heading.
+      focusPageHeading();
+    } catch (error) {
+      toast.error(errorText(error));
+    }
+  }
+
   // Around the card: the question stays open when what is picked in it leaves no card behind it.
   return (
     <GenerateSteps fallbackFocus={() => heading.current ?? focusWhenGone()}>
@@ -82,6 +107,22 @@ export function ReadSyllabiBatch({
             </CardTitle>
             {state.phase === "idle" && ids.length > 0 ? (
               <CardDescription>{t("batch.description", { count: ids.length })}</CardDescription>
+            ) : null}
+            {state.phase === "idle" ? (
+              <CardAction>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  // Starts with the visible text; tells it apart from the lifecycle banner's "Not now".
+                  aria-label={t("batch.notNowLabel")}
+                  aria-disabled={snooze.isPending || undefined}
+                  className="aria-disabled:opacity-50"
+                  onClick={() => void notNow()}
+                >
+                  {t("batch.notNow")}
+                </Button>
+              </CardAction>
             ) : null}
           </CardHeader>
           <CardContent className="space-y-4">

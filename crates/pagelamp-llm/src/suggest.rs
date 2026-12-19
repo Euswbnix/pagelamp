@@ -8,6 +8,11 @@ use serde::Deserialize;
 
 use crate::catalog::same_model;
 
+/// The features a model is marked as suggested for, in any list (the ChatGPT plan's too): reading
+/// course calendars, where every date is checked against the course's own words. Which model
+/// writes an explanation, a plan or a weekly note well enough for its price isn't measured yet.
+pub const SUGGESTED_FEATURES: &[AiFeature] = &[AiFeature::CourseCalendar];
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Suggestion {
@@ -63,36 +68,25 @@ mod tests {
         }
     }
 
-    /// What a suggested model is suggested for: everything but weekly explanations, which need a
-    /// stronger model, not measured yet.
-    const SUGGESTED: [AiFeature; 3] = [
-        AiFeature::StudyPlan,
-        AiFeature::WeeklyNote,
-        AiFeature::CourseCalendar,
-    ];
-
     #[test]
-    fn nothing_is_suggested_for_explanations_before_it_is_measured() {
+    fn models_are_suggested_for_course_calendars_only_until_the_others_are_measured() {
+        assert_eq!(SUGGESTED_FEATURES, [AiFeature::CourseCalendar]);
         for s in SUGGESTIONS.iter() {
-            assert!(
-                !s.features.contains(&AiFeature::WeeklyExplanation),
-                "{}",
-                s.model
-            );
+            assert_eq!(s.features, SUGGESTED_FEATURES, "{} {}", s.preset, s.model);
         }
     }
 
-    /// Each provider with a price list has exactly one suggestion for each other feature: current
+    /// Each provider with a price list has exactly one suggestion for each of them: current
     /// (the refreshed snapshot still has it), read with a JSON schema, and cheap enough that a
     /// realistic month (design §3.5: 2.3M input and 0.15M output tokens) stays inside the
     /// default budget of US$5.
     #[test]
     fn every_priced_provider_has_one_small_current_model_per_feature() {
         for preset in ["openai", "anthropic", "gemini", "openrouter"] {
-            for feature in SUGGESTED {
+            for feature in SUGGESTED_FEATURES {
                 let models: Vec<&str> = SUGGESTIONS
                     .iter()
-                    .filter(|s| s.preset == preset && s.features.contains(&feature))
+                    .filter(|s| s.preset == preset && s.features.contains(feature))
                     .map(|s| s.model.as_str())
                     .collect();
                 let [model] = models[..] else {
@@ -115,15 +109,15 @@ mod tests {
 
     #[test]
     fn a_model_is_suggested_by_its_preset_and_id() {
-        assert_eq!(suggested_for("openai", "gpt-6-luna"), SUGGESTED);
+        assert_eq!(suggested_for("openai", "gpt-6-luna"), SUGGESTED_FEATURES);
         // A dated id of the same model, and never one that only starts like it.
         assert_eq!(
             suggested_for("anthropic", "claude-haiku-5-5-20261007"),
-            SUGGESTED
+            SUGGESTED_FEATURES
         );
         // Pulled without a tag, Ollama lists one of them under another name.
         for id in ["gemma4:latest", "qwen3.5:latest", "gpt-oss:latest"] {
-            assert_eq!(suggested_for("ollama", id), SUGGESTED, "{id}");
+            assert_eq!(suggested_for("ollama", id), SUGGESTED_FEATURES, "{id}");
         }
         assert!(suggested_for("openai", "gpt-6-luna-healthcare").is_empty());
         assert!(suggested_for("ollama", "gpt-oss:20b-cloud").is_empty());

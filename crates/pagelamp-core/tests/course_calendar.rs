@@ -665,6 +665,7 @@ fn past_courses_end_with_evidence() {
         assert_eq!(lifecycle.last_activity, Some(date("2025-12-03")));
         assert!(lifecycle_codes(&lifecycle).contains(&"quiet_since"));
         assert!(!is_active(&lifecycle, date("2026-09-28")));
+        assert!(!lifecycle.is_active);
 
         let mut concluded = case;
         concluded.data.lms.concluded = Some(true);
@@ -705,7 +706,7 @@ fn a_folder_course_that_is_not_found_says_so() {
     );
     let there = case.lifecycle("2026-10-05");
     assert_eq!(there.state, LifecycleState::Current);
-    assert!(!there.folder_not_found());
+    assert!(!there.folder_not_found() && there.is_active);
 
     case.course.enrollment_active = false;
     let gone = case.lifecycle("2026-10-05");
@@ -716,6 +717,7 @@ fn a_folder_course_that_is_not_found_says_so() {
     assert_eq!(lifecycle_codes(&gone), ["folder_not_found"]);
     assert!(gone.folder_not_found());
     assert!(!gone.suggest_removal, "nothing says that it is over");
+    assert!(!gone.is_active, "a study plan doesn't offer it");
     // A deadline ahead changes nothing: "classes are over" would be a guess, and without its
     // folder the course has no week to show.
     case.events = vec![event(
@@ -739,6 +741,7 @@ fn a_folder_course_that_is_not_found_says_so() {
     case.data.keep_current_until = Some(date("2026-12-18"));
     let kept = case.lifecycle("2026-10-05");
     assert_eq!(kept.state, LifecycleState::Current);
+    assert!(kept.is_active && !due.is_active);
     assert_eq!(lifecycle_codes(&kept), ["kept_current", "folder_not_found"]);
 
     // Once its dates are over too, it is suggested like any past course, and says why.
@@ -903,6 +906,7 @@ fn recent_activity_keeps_finishing() {
     assert!(!lifecycle.suggest_removal);
     assert!(lifecycle_codes(&lifecycle).contains(&"recent_activity"));
     assert!(is_active(&lifecycle, date("2026-02-25")));
+    assert!(lifecycle.is_active);
     // Quiet for three weeks: Ended.
     assert_eq!(case.lifecycle("2026-03-15").state, LifecycleState::Ended);
 }
@@ -989,6 +993,10 @@ fn keep_current_upcoming_and_inactive() {
     assert_eq!(lifecycle.starts_on, Some(date("2027-01-01")));
     assert!(!is_active(&lifecycle, date("2026-09-28")));
     assert!(is_active(&lifecycle, date("2026-12-20")));
+    // The field is `is_active` on the day it was computed.
+    assert!(!lifecycle.is_active);
+    assert!(winter.lifecycle("2026-12-20").is_active);
+    assert!(!winter.lifecycle("2026-12-17").is_active);
 
     // Dates known and not started yet.
     let mut data = CourseTermData::default();

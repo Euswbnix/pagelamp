@@ -25,10 +25,14 @@ who build PageLamp never receive your data.
 | **(next)** For a course of your course folder that holds files of such a course: the folder name and ID of the course for whose files PageLamp turned AI access off here (only the ID, which has the folder's name in it, once you turned it on again); and checksums (SHA-256) of the files the two courses share and, once the other course's data is deleted, of those that came from it | the same database; deleted with the course that holds the files, or when you remove the source. The checksums also go when you turn the course's AI access on | to show you why AI access is off, to know that text again in other folders, and not to turn AI access off again for the same course after you turned it on |
 | **(v0.3)** A backup of the database, made before an update changes its format | `pagelamp.db.v<N>.bak` next to the database (on macOS and Linux its permissions let only your account read it); only the newest is kept, and it is deleted when you remove your last source | so a failed update can be undone. It holds the same course data as the database |
 | **(next)** For each course you removed: its name and code, its ID at its source (the Canvas course ID or the folder's name) and which source it came from, why and when you removed it, when its data is to be or was deleted, your choices for deleting it, whether its downloaded files still wait for the Trash, whether Canvas restricts access to it by date, and your settings for it (AI policy and its note, AI access (and for files of which courses PageLamp turned it off, or you turned it on again), your answer about sharing its materials with AI services, whether it was hidden, the dates you set (and that you confirmed them), that you are still taking it (and until when), its calendar's dates (and where they came from) without break labels or week topics, and which of its materials you added to or left out of the ones its syllabus is read from: their IDs at their source, for a course folder the file's path in it, and the fingerprints of left-out ones that were gone); no material text | the same database, until you undo the removal, a restore brings the course back, you choose *Forget* (or run `pagelamp course forget`), or you remove its source | so a sync doesn't add the course back, and restoring it brings your settings back |
-| **(next)** The model providers you add (their kind, name and address, when you added them and the result of their last test), which model each of PageLamp's AI features would use and how hard it thinks, your monthly AI budget, for each provider which version of PageLamp's note on its use of your data you accepted, and when (a server on this computer has a second note, for models it may run in the cloud), the models without a known price you accepted, which servers on this computer you added without a key, and for Ollama on this computer the models it last listed and whether each runs on this computer | the same database | to use the providers you set up the way you chose |
+| **(next)** The model providers you add (their kind, name and address, when you added them and the result of their last test), which model each of PageLamp's AI features would use and how hard it thinks, which language explanations are written in (the app's or the course materials'), your monthly AI budget, for each provider which version of PageLamp's note on its use of your data you accepted, and when (a server on this computer has a second note, for models it may run in the cloud), the models without a known price you accepted, which servers on this computer you added without a key, and for Ollama on this computer the models it last listed and whether each runs on this computer | the same database | to use the providers you set up the way you chose |
 | **(next)** API keys for model providers | your operating system's keychain, like your Canvas token — never in the database, logs or AI output | to reach the provider on your behalf |
-| **(next)** What PageLamp's AI features wrote for you, with its label (provider, model, date) and which materials were sent (their ids, never their text) | the same database; only the latest few of each kind are kept, and a calendar proposal you dismissed for 30 days (it goes at the next calendar proposal, dismissal or sync after that) | so you can read it again and see where it came from |
+| **(next)** What PageLamp's AI features wrote for you, with its label (provider, model, date) and which materials were sent (their ids, never their text) | the same database; of each kind (explanations: for each course and week; syllabus readings: for each course; plans and weekly notes: in all), the latest 5 results, the latest 5 plan drafts, and the latest 5 runs that failed or were stopped (no answer, only which materials they used or left out); a plan you chose to use is also kept as a study plan (see *Plans, explanations and weekly notes* below); a syllabus reading stays with the calendar it proposed, and a calendar proposal you dismissed is kept for 30 days (it goes at the next calendar proposal, dismissal or sync after that) | so you can read it again and see where it came from |
+| **(next)** Calendar proposals your AI app sends with the MCP tool `propose_course_calendar`: the dates it found with short labels, the topics of the weeks in a schedule, short quotes of the materials' own words (up to 300 characters each) and which materials they come from; and, for today, how many proposals your AI app sent for each course (at most 3 a day) | the same database; a proposal until you accept it (it becomes the course's calendar; once you replace or clear that calendar, it stays, with its quotes, for undo: PageLamp keeps the latest 3 earlier calendars of a course, whoever proposed them, and a fourth after you clear the dates, until the course's next calendar) or dismiss it, a newer one from your AI app replaces it, or the course's data is deleted (after you remove the course, or with its source); one you dismissed for 30 days (it goes at the next calendar proposal, dismissal or sync after that); today's counts until the first proposal on a later day. `pagelamp ai remove --all` keeps them: your AI app wrote them, not PageLamp's AI features | so you can check a proposal before accepting it, and to limit how many your AI app sends |
 | **(next)** One line per AI run: when, provider, model, feature, tokens, estimated cost (with OpenRouter, what it says it charged if that is more) and how the run ended (for example stopped, cut off or declined by the model) | the same database, deleted once 13 months old (at the next AI run or sync) | to show your usage (`pagelamp ai usage`) and keep runs within your budget |
+| **(next)** Your reminder settings (which reminders, on which day and at what time, and your answer to *Keep PageLamp in the tray and start it at login*) and the reminders already shown, with when each was shown (each by an id made of the reminder's kind and a deadline's id and due time, or of a date) | the same database; shown ids more than 60 days old are removed the next time a reminder is marked shown | so each reminder is shown once |
+| **(next)** Whether to prepare your weekly note on Mondays, and the last Monday PageLamp tried to prepare it by itself | the same database | so PageLamp tries it by itself at most once a Monday |
+| **(next)** A login item, if you turn on *Keep PageLamp in the tray and start it at login* | macOS `~/Library/LaunchAgents/dev.pagelamp.desktop.plist`; Windows the `PageLamp` value in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (Windows may also keep a `PageLamp` value under `…\Explorer\StartupApproved\Run`); Linux `~/.config/autostart/PageLamp.desktop` | to start PageLamp in the background when you log in |
 
 PageLamp does **not** store assignment instructions or submissions — only assignment titles, due
 dates and links; **(v0.3)** an assignment or a quiz can also appear, by title and link, in the
@@ -75,10 +79,16 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   your account settings with them — check them. **(next)** With it go your computer's date and time
   and its difference from UTC (not the name of your time zone), so that your AI app names the right
   day for a deadline.
-- **(next) When you use PageLamp's own AI features** (for now reading a syllabus for the
-  course's dates, `pagelamp course calendar <course> --read`; the app's screens for it are still
-  turned off): PageLamp sends the model you chose the course information that feature needs, only
-  when you start it, and only after you have read what that model receives.
+- **(next) When you use PageLamp's own AI features** (reading a syllabus for the course's dates,
+  `pagelamp course calendar <course> --read`; *Plan your study*, `pagelamp plan`; *Explain a
+  week*, `pagelamp explain <course>`; and the *Weekly note*, `pagelamp note`; the app's screens for
+  them are still turned off): PageLamp sends the model you chose only what that feature needs, and
+  only after you have read what that model receives. Each runs only when you start it, except a
+  weekly note PageLamp prepares by itself on Mondays, and only if you turned that on with a model
+  you added yourself (see below). Plans and weekly notes send the structure of your courses, never
+  material text. Syllabus readings and explanations send material text: to a model in the cloud
+  only that of a course you answered `allowed` for (whether its materials may be shared with an AI
+  service).
   - With an API key, it goes to that provider (for example OpenAI or Anthropic) under your API
     account and that provider's terms. What the provider keeps or uses for training depends on those
     terms and your settings with them.
@@ -86,10 +96,11 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
     unless you set the model's address to another computer, which then receives it, or the model
     server (such as Ollama) runs that model in the cloud (`pagelamp ai models` marks it "cloud")
     and passes it on there. Such a model gets the material text of a course only once you have
-    answered `allowed` for the course (see below). Before each reading, PageLamp asks Ollama for its
-    list of models: a model it marks as in the cloud or doesn't list, or an answer that isn't a
-    usable list, counts as in the cloud. If Ollama doesn't answer (not running, too slow), the
-    reading stops and nothing is sent.
+    answered `allowed` for the course (see below; plans and weekly notes send its structure only).
+    Before each reading, plan, explanation or weekly note, PageLamp asks Ollama for its list of
+    models: a model it marks as in the cloud or doesn't list, or an answer that isn't a usable
+    list, counts as in the cloud. If Ollama doesn't answer (not running, too slow), the run stops
+    and nothing is sent.
     PageLamp trusts that the LM Studio preset's address is LM Studio on this computer, which runs
     its models here. Any other server on this computer (`custom`) can't tell PageLamp where it
     runs a model, so its models count as in the cloud.
@@ -107,6 +118,50 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
     there: nothing more is sent, and no dates are kept from it (what was already sent can't be
     taken back). `pagelamp course calendar <course>` lists the materials a reading would send,
     before you answer, and sends nothing.
+  - *Plan your study* (`pagelamp plan`) sends the structure of your courses, never material
+    text: for each visible, active course (or each one you pick), its name, whether its AI
+    settings let AI read its materials, its current week, the titles and kinds of this and next
+    week's materials (or of the last 14 days' materials when its weeks aren't known), and the
+    titles, kinds and dates of its calendar items (deadlines, exams, classes) in the days you plan,
+    with PageLamp's ids for the course and those materials, which include your Canvas site's
+    address or your folder and file names. Courses whose AI access is off, whose AI policy is "No
+    AI" or that you haven't answered `allowed` for are planned from this structure too, also with
+    a model in the cloud; hidden and removed courses are left out. If you hide or remove one while
+    a plan or a weekly note is being written, nothing is sent again and the result isn't kept. A
+    plan's request also holds today's date, the days the plan covers, your study hours, your days
+    off and what you type in *Anything to focus on?* (`--note`, up to 500 characters), which is not
+    kept.
+  - *Explain a week* (`pagelamp explain <course>`) sends the text of one week of a course's
+    materials (or of its last 14 days' materials when the course's weeks aren't known), with the
+    course's name, the week number and the materials' titles. It never runs for a hidden course or
+    a course whose AI access you turned off or whose AI policy is "No AI", and with a model in the
+    cloud only for a course you answered `allowed` for: until then nothing of it is sent, and
+    changing the answer stops it like a reading: nothing more is sent, and no explanation is kept
+    from it. An explanation that waits for your answer lists the materials it would send. It leaves
+    out links to other sites, materials without readable text, materials whose
+    titles look like graded work (assignments, quizzes, exams…) unless you include them
+    (`--include`), and whatever goes over its length limit.
+  - The *Weekly note* (`pagelamp note`) sends the same kind of structure, never material text,
+    whatever each course's AI settings or sharing answer, with today's date and the dates of this
+    week and the next 7 days: your visible, active courses (with where each is in its term, such as
+    a break), the calendar items (deadlines, exams, classes) in the
+    next 7 days of your other visible courses, and your study plan's progress (how many of the last
+    7 days' items you ticked, and today's items' titles and whether they're ticked). You start it
+    with `pagelamp note`, or *Write my weekly note* (*Write a new note* once you have one) in the
+    app. If you turn on *Prepare my weekly note when I open PageLamp on Monday* in the app (its
+    screens are still turned off), which works only with a model you added yourself (an API key or
+    a model on this computer), PageLamp also starts it itself on Mondays while it runs (at launch,
+    or within the hour if it's already running), unless you already wrote one that day: one try a
+    Monday whatever the result, and never when its estimated cost would take you over your monthly
+    budget (a model without a known price isn't limited by the budget).
+- **(next) Reminders** stay on your computer: PageLamp works them out from what it already has, with
+  no model and no network request, and shows them as notifications only if you turned them on (see
+  below; the app's screens for them are still turned off). `pagelamp remind` prints the reminders
+  that are due, with no network request, and marks them shown. A reminder notification holds only
+  a course code (or the course's name if it has no code) with a deadline's title and the day and
+  time it is due, or a count of deadlines or of today's plan items — never the text of your
+  materials. The one notification you get when you turn reminders on only says that they are on.
+  The tray icon and the login item make no network requests of their own.
 - **(v0.3) Update check:** once a day PageLamp downloads a small file from GitHub to see whether
   there's a new version. GitHub sees your IP address and your PageLamp version, as with any
   download; nothing about your courses is sent. The request carries only `User-Agent:
@@ -127,8 +182,8 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   key, PageLamp asks the address given for it for its list of models, with its API key if it has
   one, before it saves anything. (The app has no screens for model providers yet.) `pagelamp ai
   models` asks for that list again, and so does `pagelamp ai use` unless you add `--no-check`;
-  before a syllabus reading with a model of Ollama on this computer, PageLamp asks Ollama for it
-  too (on this computer).
+  before a syllabus reading, a plan, an explanation or a weekly note with a model of Ollama on this
+  computer, PageLamp asks Ollama for it too (on this computer).
   `pagelamp ai test` sends the model a tiny test request with no course data; PageLamp may send it
   again if the call fails, with a simpler answer format, or once to ask for a corrected answer. A
   provider on this computer (such as Ollama) is reached on this computer, unless you gave it the
@@ -199,6 +254,27 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
     PageLamp reads the fresh copy, not the one you changed. If you write in a file before it was
     read (because the sync was stopped, or the text couldn't be read and is tried again), what you
     wrote counts as the course's text, which your AI app can read.
+- **(next) Reminder notifications, the tray icon and starting at login** (the app's screens for
+  them are still turned off): off until you answer *Yes, remind me* in onboarding or turn on *Settings → Reminders → Keep PageLamp in the tray and start it
+  at login*. Until then, reminders that came due show only inside PageLamp, under *Since you last
+  opened PageLamp*. With it on, PageLamp shows a tray icon (on Linux only if an AppIndicator library
+  is installed), closing its window keeps it running, and a login item (see the table above) starts
+  it in the background, in the tray, when you log in. You can then turn reminders for deadlines,
+  your week and today's study plan on or off one by one (the first two are on by default). Turning
+  the switch off stops the notifications and removes the tray icon and the login item; from the next
+  time you open PageLamp, reminders that are still due show only inside it, under *Since you last
+  opened PageLamp*. Hidden and removed courses get no deadline reminders. Uninstalling PageLamp
+  removes the login item on Windows. On macOS and Linux it stays behind: turn the switch off before
+  you delete PageLamp, or delete that file yourself.
+- **(next) Plans, explanations and weekly notes:** *Delete…* removes one explanation or weekly note
+  (in the app; its screens are still turned off; `pagelamp explain <course> --saved` and `pagelamp
+  note --saved` list them). Turn off *Settings → Weekly note → Prepare my weekly note when I open
+  PageLamp on Monday* to stop the Monday note. A plan you chose to use (*Use this plan*, or
+  `pagelamp plan --save` / `--accept <id>`) becomes your study plan, and earlier ones stay:
+  PageLamp keeps the latest 50 study plans, its own and those your AI app saved. `pagelamp ai
+  remove --all` keeps them all, PageLamp's with their AI label. Removing a course or a source
+  doesn't delete the weekly notes or plan drafts that mention it or its courses; but a plan draft
+  with a hidden or removed course of a source goes with that source.
 - **Remove a source** (`pagelamp sources remove <id>` or *Sources & sync → Remove*) deletes what
   was synced from it — its courses with your AI-policy and term settings for them (course folder
   and Canvas), its deadlines and events (calendar feed) — plus its token or feed link in the
@@ -224,11 +300,12 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   it out of every list and your AI app at once and stops syncing it. Unless you tick *Delete now
   instead of in 7 days* (`--now`), nothing is deleted for 7 days, and *Undo* in *Settings → Removed
   courses* (or `pagelamp course restore <id>`; `pagelamp course removed` lists removed courses and
-  their ids) puts it back. After that, at the next sync (or at once with *Delete now* in *Removed
-  courses*, or `pagelamp course purge <id>`), PageLamp deletes the course's data: its modules,
+  their ids) puts it back. After that, PageLamp can delete the course's data at any time, at the
+  latest when it next starts or syncs (or at once with *Delete now* in *Removed courses*, or
+  `pagelamp course purge <id>`): its modules,
   materials and announcements with their text and search index, the deadlines synced with it, its
-  calendar, and what PageLamp's AI features wrote for that course alone (its calendar
-  proposals). Calendar-feed events linked to it aren't deleted: they lose that link, and
+  calendar, and what PageLamp's AI features wrote for that course alone (such as explanations
+  and calendar proposals). Calendar-feed events linked to it aren't deleted: they lose that link, and
   those that name the course's code, also with an ending like H1 or Y5 after it (PHYS100H1 for
   PHYS100), are hidden while PageLamp remembers the removal. Your
   study plan keeps its items for the course, hidden for as long. For Canvas courses,
@@ -242,12 +319,12 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   need it.
   If the course's folder can't be renamed (for example because a file in it is open), or the data
   folder's `files/` can't be read (for example because it is on a disk that isn't connected), the
-  course's data isn't deleted yet, and PageLamp tries again at each sync. If you don't tick it and the move
-  to the Trash fails, the files stay where they are and PageLamp tries again at each sync; before
+  course's data isn't deleted yet, and PageLamp tries again at each start and each sync. If you don't tick it and the move
+  to the Trash fails, the files stay where they are and PageLamp tries again at each start and each sync; before
   the course can come back, it tries the Trash once more and otherwise keeps the files in a folder
   whose name ends in `(kept)`. Files you put back from the Trash yourself are kept the same way. If
   Windows asks whether to delete the folder for good because the Recycle Bin can't hold it, answer
-  *No*: the files stay, and Windows can ask again at the next sync.
+  *No*: the files stay, and Windows can ask again at the next start or sync.
   Files stay where they are if you replaced the course's folder with a link, or as long as a course
   of another source uses the same folder. PageLamp deletes the folder for good, with everything in it,
   only if you choose *Delete files permanently* after a move to the Trash failed (or `pagelamp
@@ -270,17 +347,18 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   year don't come back.
 - **(next) Model providers** (the app's screens for them are still turned off): `pagelamp ai use`
   chooses the model each feature uses, and `pagelamp ai budget` sets a monthly budget. `pagelamp ai
-  remove <provider>` deletes a provider, its API key in the keychain, the model choices that use
-  it, the notes and unpriced models you accepted for it, and its model list. `pagelamp ai remove
-  --all` deletes every provider, every API key, every AI setting, the usage history, what
-  PageLamp's AI features wrote (calendar proposals included, waiting or dismissed, and earlier
-  calendars they read, kept for undo), and the pre-update backup of the database (which may hold
-  them). A course calendar you accepted from a syllabus reading stays, with its label saying which
-  model read it; so do your courses and your answers about sharing. A key is deleted before
-  anything else: if the keychain doesn't let PageLamp delete it, `ai remove <provider>` changes
-  nothing and says so, and `--all` removes the rest but keeps that provider and its key, and ends
-  with an error that names them, so you can run it again (as it does for a provider added while
-  it runs).
+  remove <provider>` deletes a provider, its API key in the keychain, the model choices that use it,
+  the notes and unpriced models you accepted for it, and its model list. `pagelamp ai remove --all`
+  deletes every provider, every API key, every AI setting, the usage history, what PageLamp's AI
+  features wrote (calendar proposals included, waiting or dismissed, and earlier calendars they
+  read, kept for undo), and the pre-update backup of the database (which may hold them). A course
+  calendar you accepted from a syllabus reading stays, with its label saying which model read it; so
+  do your courses, your answers about sharing, and the calendar proposals your AI app sent with
+  `propose_course_calendar`, which your AI app wrote, not PageLamp's AI features (the table above
+  says how long they are kept). A key is deleted before anything else: if the keychain doesn't let
+  PageLamp delete it, `ai remove <provider>` changes nothing and says so, and `--all` removes the
+  rest but keeps that provider and its key, and ends with an error that names them, so you can run
+  it again (as it does for a provider added while it runs).
 - **Delete everything:** remove each source first (so its token or feed link is deleted from the
   keychain) and, **(next)** if you added model providers, run `pagelamp ai remove --all` (so their
   API keys are deleted from it), then quit PageLamp and delete the data folder above. **(next)**
@@ -300,12 +378,16 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
 ## AI disclosure
 
 PageLamp does not generate content itself in v0.1.0 or v0.3.0-alpha.1. **(next)** It can also
-write with a model you choose (for now, reading a syllabus for the course's dates): what it
+write with a model you choose (for example, reading a syllabus for the course's dates): what it
 writes is labelled AI-generated, with the provider, the model and the date, and a syllabus reading
 is a proposal you check before accepting it. Text your AI app produces is AI-generated by that
 app. PageLamp tells your AI app to cite course sources, tutor rather than produce graded work,
 and respect each course's AI policy — but you are responsible for following your course and
 university rules.
+
+**(next)** Study plans, explanations and weekly notes carry the same label, and PageLamp drops
+plan tasks and parts of weekly notes whose wording looks like doing graded work (such as "Write
+A2's answers").
 
 ## Logs and diagnostic reports
 
@@ -332,7 +414,9 @@ how many files couldn't be read, by reason. **(next)** It also lists the kinds o
 added (never their names, addresses or keys), whether each one's key is in the keychain if it needs
 one, whether model servers on this computer answer, how many courses' Canvas terms PageLamp rejected
 as longer than a teaching term, and how many removed courses still wait to be deleted or for their
-files to go to the Trash. Nothing is ever sent automatically — you decide whether to share a report,
+files to go to the Trash. **(next)** It also gives the Codex version PageLamp pins and any it
+installed, says the Claude plan isn't in this build, and counts PageLamp's AI runs of the last 13
+months by outcome and the failed runs it keeps by kind (never model names, prompts or answers). Nothing is ever sent automatically — you decide whether to share a report,
 e.g. in a GitHub issue.
 
 To replace names of courses you have since renamed or removed, PageLamp keeps a small list of

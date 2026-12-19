@@ -57,7 +57,7 @@ describe("translations", () => {
 
   // What OpenRouter says it charged counts, also for a model PageLamp has no price for.
   it("never says that a model without a price costs the budget nothing", () => {
-    for (const { ai } of [en, zh]) {
+    for (const { ai, weeklyNote } of [en, zh]) {
       for (const key of [
         "features.noPriceNote",
         "estimate.useUnpricedHint",
@@ -65,6 +65,7 @@ describe("translations", () => {
       ]) {
         expect(lookup(ai ?? {}, key), key).toContain("OpenRouter");
       }
+      expect(lookup(weeklyNote ?? {}, "settings.costUnpriced")).toContain("OpenRouter");
     }
   });
 

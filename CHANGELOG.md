@@ -13,8 +13,8 @@ On the main branch for the next pre-release; in no release yet.
   next to *Past courses* removes several at once, and when courses look finished, a notice on the
   *Courses* page suggests it. For 7 days (not with *Delete now instead of in 7 days*, `--now`)
   *Undo* in *Settings → Removed courses* (or `pagelamp course restore <id>`) brings it back; after
-  that the course's data is deleted at the next sync (or at once with *Delete now* there, or
-  `pagelamp course purge <id>`), and the course's download folder goes to the Trash, with any files
+  that the course's data can be deleted at any time, at the latest when PageLamp next starts or
+  syncs (or at once with *Delete now* there, or `pagelamp course purge <id>`), and the course's download folder goes to the Trash, with any files
   you put there yourself, unless you tick *Keep downloaded files* (`--keep-files`; it then stays in
   the data folder, under a name ending in `(kept)`, and no sync, restore or source removal touches
   it). If the pre-update backup was made while the course was in PageLamp, it still holds the
@@ -80,8 +80,10 @@ On the main branch for the next pre-release; in no release yet.
   instead.
   `pagelamp course sharing` records whether a course's materials may be shared with AI
   services: a model in the cloud gets their text only once you answer `allowed` for the course.
-  One feature uses a model so far: syllabus reading (the next item). The app's screens for it are
-  still turned off. Keys are kept in the system keychain (see [PRIVACY.md](PRIVACY.md)).
+  Four features use a model: syllabus reading (the next item), study plans (`pagelamp plan`),
+  weekly explanations (`pagelamp explain <course>`) and the weekly note (`pagelamp note`). Plans
+  and notes send no material text. The app's screens for them are still turned off. Keys are kept
+  in the system keychain (see [PRIVACY.md](PRIVACY.md)).
 - `pagelamp course calendar <course>` takes a course's dates from its own materials; on the command
   line only so far. `--scan` looks through the syllabus without a model. `--read` sends the
   materials most likely to hold the dates to the model you chose for it (`pagelamp ai use
@@ -229,7 +231,8 @@ On the main branch for the next pre-release; in no release yet.
   can take a while if you have many materials, and needs free disk space of up to twice the file's
   size for a moment; if it can't now, the next sync tries again. What those versions left there goes
   when you next remove a source, or when a removed course's data is deleted. Saved study plans
-  stay, with their tasks for courses you could see.
+  stay, with their tasks for courses you could see; so do weekly notes and plan drafts, which can
+  name its courses, but a plan draft with a course of it that you had hidden or removed goes too.
 - A list of coming deadlines goes to the end of its last day. In v0.1.0 and v0.3.0-alpha.1 it
   stopped at the current time on that day, so your AI app, asked in the morning what is due
   tomorrow, could miss work due tomorrow at 23:59.

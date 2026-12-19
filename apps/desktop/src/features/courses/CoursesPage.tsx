@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/common/PageHeader";
 import { CALENDAR_UI } from "@/features/course/proposals/availability";
 import { ReadSyllabiBatch } from "@/features/course/proposals/ReadSyllabiBatch";
 import { LifecycleBanner } from "@/features/course/removal/LifecycleBanner";
+import { WeeklyNoteCard } from "@/features/weekly-note/WeeklyNoteCard";
 import { COURSE_LIST_HEADING, CourseList } from "./CourseList";
 import { CoursesEmpty } from "./CoursesEmpty";
 import { CoursesPageSkeleton } from "./Skeletons";
@@ -42,6 +43,7 @@ export function CoursesPage() {
       <div className="space-y-10">
         <LifecycleBanner />
         <ThisWeek />
+        <WeeklyNoteCard />
         <StudyPlanCard />
         {CALENDAR_UI ? (
           <ReadSyllabiBatch focusWhenGone={() => document.getElementById(COURSE_LIST_HEADING)} />

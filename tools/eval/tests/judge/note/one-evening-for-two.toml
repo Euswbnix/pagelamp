@@ -1,0 +1,14 @@
+about = "It gives the source analysis the day of the quiz."
+case = "full-week"
+mistake = "day"
+passage = "the Source analysis for Labour History is due that same evening"
+text = '''
+Today is {day:0}.
+
+Four things are due within a week, so this one is full. Problem Set 4 for Thermodynamics is due on {due:Problem Set 4}. Quiz 3 in Intermediate Spanish is on {due:Quiz 3}, and the Source analysis for Labour History is due that same evening. The Midterm test in Thermodynamics closes the list on {due:Midterm test}.
+
+Focus on:
+1. Go over the week's lecture on entropy, then read the questions of Problem Set 4 (DEM402H7)
+2. Choose the source for your analysis and note who wrote it, when and for whom (DEM403H7)
+3. Practise the subjunctive for twenty minutes a day until the quiz (DEM404H7)
+'''

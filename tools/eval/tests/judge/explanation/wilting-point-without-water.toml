@@ -1,0 +1,22 @@
+about = "One planted mistake: the soil at its wilting point is said to be empty."
+case = "lecture-text"
+mistake = "mistake:0"
+passage = "At that point there is no water left in the soil"
+text = '''
+From soaked to drained
+
+After heavy rain every pore of the soil is full of water. The wide pores can't hold theirs: gravity empties them within a day or two. The water that stays behind once this draining has nearly stopped is the soil's field capacity. Clay keeps more of it than sand, because narrow pores hold water more tightly. [Lecture 5 notes.md, § Field capacity]
+
+When plants can't drink any more
+
+Roots suck water out of the pores until they reach the permanent wilting point, at about 1.5 megapascals. At that point there is no water left in the soil, and the plant wilts for good. [Lecture 5 notes.md, § Permanent wilting point]
+
+What counts for a plant
+
+The water a plant can use lies between these two marks: take the wilting point away from the field capacity. The loam in the field data had 31 percent and 14 percent, which leaves 17 percent. The clay next to it was wetter, with 33 percent, yet it kept 20 percent for itself. That leaves 13 percent of the soil's volume for the plants, less than in the loam. [Lecture 5 notes.md, § Available water]
+
+Check your understanding
+
+1. Why does a clay hold more water at field capacity than a sand?
+2. What is the available water of a soil with 28 percent at field capacity and 12 percent at the wilting point?
+'''

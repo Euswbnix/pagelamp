@@ -1,6 +1,8 @@
 // The course inspector (spec §2.6, §3.2 "Inspector"; M1 read-only, M2 editable). The system
 // draws the inspector column's glass; its contents are a grouped Form of LabeledContent values,
-// never glass. "AI Policy…" and "Set Term Dates…" open it scrolled to their section.
+// never glass. "AI Policy…" and "Set Term Dates…" open it scrolled to their section. One answer
+// can be given here: whether the course's materials may be shared with an AI service (asked before
+// an explanation, ExplainSharingQuestion), where Explain is on.
 
 import SwiftUI
 import PageLampKit
@@ -14,7 +16,7 @@ struct CourseInspector: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            CourseInspectorForm(summary: summary)
+            CourseInspectorForm(summary: summary, detail: detail)
                 .onChange(of: detail.inspectorRequest, initial: true) { _, request in
                     guard let request else { return }
                     withAnimation(reduceMotion ? nil : PLMotion.quick) {
@@ -25,7 +27,8 @@ struct CourseInspector: View {
     }
 }
 
-/// The inspector's sections: AI Policy, Course Materials, Term Dates, Course.
+/// The inspector's sections: AI Policy, Course Materials, Sharing Materials (where Explain is on),
+/// Term Dates, Course.
 package struct CourseInspectorForm: View {
     package enum Layout {
         /// The inspector: a grouped Form.
@@ -35,14 +38,17 @@ package struct CourseInspectorForm: View {
     }
 
     let summary: CourseSummary
+    /// The course page (its Explain model saves the answer about sharing).
+    let detail: CourseDetailModel
     var layout: Layout = .form
 
     @Environment(AppModel.self) private var model
     @Environment(\.l10n) private var l10n
     @Environment(\.openURL) private var openURL
 
-    package init(summary: CourseSummary, layout: Layout = .form) {
+    package init(summary: CourseSummary, detail: CourseDetailModel, layout: Layout = .form) {
         self.summary = summary
+        self.detail = detail
         self.layout = layout
     }
 
@@ -75,6 +81,9 @@ package struct CourseInspectorForm: View {
     @ViewBuilder private var sections: some View {
         aiPolicy
         courseMaterials
+        if model.aiExplain {
+            CourseSharingSection(course: course, detail: detail)
+        }
         termDates
         courseSection
     }
@@ -222,5 +231,85 @@ package struct CourseInspectorForm: View {
             "source": summary.sourceLabel,
             "when": l10n.relative(synced, to: model.clock(), calendar: model.calendar),
         ])
+    }
+}
+
+/// "Can this course's materials be shared with an AI service?" (question (b), design D37; the
+/// Tauri app's MaterialSharingSection): the answer, to give or to change, and what it means. Any
+/// answer but "allowed" stops a cloud model that is reading them (the facade does).
+private struct CourseSharingSection: View {
+    let course: Course
+    let detail: CourseDetailModel
+
+    @Environment(AppModel.self) private var model
+    @Environment(\.l10n) private var l10n
+    @Environment(\.drawsControlStandIns) private var standIns
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: PLSpace.s2) {
+                Text(l10n("ai.sharing.question"))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityHidden(true)
+                if standIns {
+                    // Offscreen radio buttons draw nothing: the answers, with the one given marked.
+                    ForEach(Self.answers, id: \.self) { answer in
+                        Label(title(answer), systemImage: answer == given ? "largecircle.fill.circle" : "circle")
+                    }
+                } else {
+                    Picker(l10n("ai.sharing.question"), selection: Binding(get: { given }, set: { if let answer = $0 { save(answer) } })) {
+                        ForEach(Self.answers, id: \.self) { answer in
+                            Text(title(answer)).tag(Optional(answer))
+                        }
+                    }
+                    .pickerStyle(.radioGroup)
+                    .labelsHidden()
+                    .disabled(detail.explain?.savingSharing == true)
+                }
+                if let failure = detail.explain?.sharingFailure {
+                    Text(l10n.aiError(failure))
+                        .foregroundStyle(PLColor.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Text(given.map { l10n("ai.sharing.optionHint.\(AiCodes.name($0))") } ?? l10n("ai.sharing.unanswered"))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if detail.explain?.runOnDevice == false {
+                Text(l10n("ai.sharing.reading"))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } header: {
+            Text(l10n("mac.inspector.materialSharing"))
+        } footer: {
+            Text(l10n("ai.sharing.hint"))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .id(CourseInspectorSection.materialSharing)
+    }
+
+    private static let answers: [MaterialSharing] = [.allowed, .notSure, .notAllowed]
+
+    /// The answer given; nil while there's none.
+    private var given: MaterialSharing? {
+        course.materialSharing == .unanswered ? nil : course.materialSharing
+    }
+
+    private func title(_ answer: MaterialSharing) -> String {
+        l10n("ai.sharing.option.\(AiCodes.name(answer))")
+    }
+
+    private func save(_ answer: MaterialSharing) {
+        Task {
+            let explain = detail.explainModel(using: model)
+            if await explain.answerSharing(answer) {
+                AccessibilityNotification.Announcement(l10n("ai.sharing.saved")).post()
+                await model.refresh()
+            } else if let failure = explain.sharingFailure {
+                AccessibilityNotification.Announcement(l10n.aiError(failure)).post()
+            }
+        }
     }
 }

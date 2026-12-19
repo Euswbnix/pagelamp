@@ -218,6 +218,8 @@ fn an_upgrade_from_0_1_shows_whats_new_before_the_first_check() {
             WhatsNewTopic::CourseRemoval,
             WhatsNewTopic::TermDates,
             WhatsNewTopic::SyllabusReading,
+            WhatsNewTopic::AiWriting,
+            WhatsNewTopic::Reminders,
         ]
     );
     assert_eq!(tasks.updated_from, None);
@@ -314,6 +316,8 @@ fn an_update_shows_what_an_earlier_one_left_unread() {
         WhatsNewTopic::CourseRemoval,
         WhatsNewTopic::TermDates,
         WhatsNewTopic::SyllabusReading,
+        WhatsNewTopic::AiWriting,
+        WhatsNewTopic::Reminders,
     ];
     let alpha_1 = || Some(ALPHA_1.to_string());
 
@@ -326,7 +330,7 @@ fn an_update_shows_what_an_earlier_one_left_unread() {
     // the update check that has never run.
     let (unread, due) = shown(&|data| set_last_run_unread(data, ALPHA_1));
     let unread = unread.unwrap();
-    assert_eq!((unread.since, unread.topics.len()), (None, 7));
+    assert_eq!((unread.since, unread.topics.len()), (None, 9));
     assert!(unread.topics.contains(&WhatsNewTopic::UpdateCheck) && due);
 
     // Later versions say since when it waits.

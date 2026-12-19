@@ -1,0 +1,518 @@
+about = "A lecture of sixty slides, as many courses have them: key words and half sentences. With its reading it is about three thousand words."
+
+[[course]]
+code = "DEM224H7"
+name = "Freshwater Biology"
+week = 9
+
+[course.files]
+"Week 9/Lecture 9 - Lakes in layers.pptx" = '''
+Lakes in layers
+Freshwater Biology, week 9
+Why a lake can be warm at the top, cold below, and out of breath at the bottom
+---
+Today
+1. Why lakes form layers
+2. When they mix
+3. Light, plants and oxygen
+4. Phosphorus and what it does
+5. A lake that went wrong: Lake Ostrel
+6. What helps, and how long it takes
+---
+Last week in one slide
+Rivers: water moves, oxygen comes in all the time
+Lakes: water stays, oxygen comes in at the surface only
+Residence time = volume / outflow
+The longer the water stays, the longer everything else does
+---
+Part 1: Layers
+---
+Water is a strange liquid
+Most liquids get denser the colder they are
+Water is densest at 4 °C
+Below 4 °C it gets lighter again
+Ice is lighter still: it floats
+---
+What follows from that
+Coldest water at the bottom? Only down to 4 °C
+In winter: ice at 0 °C on top, 4 °C at the bottom
+So a deep lake doesn't freeze from below
+Fish live through the winter in the 4 °C water
+---
+Density and temperature
+Between 4 and 5 °C: hardly any difference in density
+Between 24 and 25 °C: about thirty times as much
+A warm lake is layered much more firmly than a cool one
+---
+Summer: three layers
+Epilimnion: warm, light, stirred by the wind
+Metalimnion: temperature drops quickly with depth
+Hypolimnion: cold, dark, still
+---
+The thermocline
+The depth at which the temperature drops fastest
+It lies inside the metalimnion
+Swimmers know it: cold feet, warm shoulders
+---
+A profile of a summer lake
+0 m: 23 °C
+4 m: 22 °C
+7 m: 15 °C
+10 m: 9 °C
+20 m: 6 °C
+30 m: 5 °C
+Where is the thermocline? Between 4 and 10 m
+---
+Why don't the layers mix?
+Wind pushes the surface water
+To mix, it has to lift heavy cold water up into light warm water
+That takes energy
+The larger the difference in density, the more energy
+In July even a storm only stirs the upper layer
+---
+Think of it as a lid
+The warm layer lies on the cold one like a lid
+Heat doesn't get down, oxygen doesn't get down
+What sinks gets through the lid, what is dissolved hardly does
+---
+Part 2: Mixing
+---
+Autumn
+The surface cools
+Cool water is denser, it sinks and stirs what is below
+The upper layer gets deeper week by week
+At last the whole lake has one temperature
+Now a wind can turn it over from top to bottom
+---
+Autumn turnover
+Oxygen gets down to the bottom
+Nutrients get up from the bottom
+Often a short bloom of algae in October
+---
+Winter
+Below 4 °C the surface water is lighter again and stays on top
+Ice keeps the wind off
+Weak layers, upside down: cold on top, 4 °C below
+---
+Spring
+The ice melts, the surface warms up to 4 °C
+One temperature again: spring turnover
+Nutrients from below meet light from above
+The largest bloom of the year
+---
+Names for lakes
+Dimictic: mixes twice a year, in spring and autumn
+Monomictic: mixes once a year (no ice, mixes all winter)
+Polymictic: shallow, mixes every few days
+---
+How shallow is shallow?
+Depends on the wind and on how far it can blow over open water
+A wide lake of 3 m mixes nearly every week
+A small forest lake of 3 m can be layered all summer
+Depth alone doesn't decide it
+---
+Quick check
+A lake in a warm country never gets below 8 °C
+How many times does it mix? Once, in the cool season
+Why not twice? There is no winter layering to end
+---
+Part 3: Light, plants and oxygen
+---
+Where can algae live?
+They need light to grow
+Light gets weaker with depth
+At some depth, growth by day = use by day and night
+That is the compensation depth
+Above it: more oxygen made than used
+Below it: more used than made
+---
+Rule of thumb
+Light at the compensation depth: about 1% of the light at the surface
+Clear mountain lake: 30 m
+Green village pond: 50 cm
+---
+How to measure it without a light meter
+Lower a white disc on a rope
+Note the depth at which it disappears
+Compensation depth: about two to three times as deep
+Costs nothing, has been done for over a hundred years
+---
+Oxygen in summer: upper layer
+Comes in from the air
+Comes in from the algae
+Stirred every day
+Nearly always enough
+---
+Oxygen in summer: lower layer
+Nothing comes in from the air (the lid!)
+Nothing from algae (too dark)
+What was there in spring has to last until autumn
+---
+Who uses it up?
+Dead algae sink from the upper layer
+Bacteria break them down, and need oxygen to do it
+More algae above = more to break down below
+The oxygen below is used up by what grew above
+---
+A sum
+Lower layer at the end of April: 12 mg of oxygen per litre
+Used per day: 0.08 mg per litre
+Layers hold for 150 days
+12 − 150 × 0.08 = 0
+This lake just makes it to the autumn turnover
+---
+The same lake with twice the algae
+Used per day: 0.16 mg per litre
+12 / 0.16 = 75 days
+From the middle of July there is no oxygen at the bottom
+---
+And a deeper lake?
+Same algae, lower layer twice as thick
+Twice the oxygen in store
+The same amount sinks into it
+Used per litre and day: half
+Deep lakes forgive more than shallow ones that are layered
+---
+Warmer years
+The upper layer warms earlier and cools later
+Layers hold for 170 days and no longer for 150
+Use per day as before: 170 × 0.08 = 13.6
+Only 12 were there
+The lake that just made it doesn't make it any more, without a gram of extra phosphorus
+---
+Salt from the roads
+Salty water is denser than fresh water
+It collects at the bottom and can stay there through the winter
+Then even the autumn wind doesn't reach it
+A lake that never mixes to the bottom: meromictic
+---
+Three lakes to compare
+A: 40 m deep, few nutrients: oxygen below all summer
+B: 12 m deep, few nutrients: oxygen gets short in September
+C: 12 m deep, many nutrients: none below from July on
+A and B differ in what is in store
+B and C differ in what is used
+---
+Who notices?
+Trout and whitefish: need cold water AND oxygen
+Summer: warm above, no oxygen below
+Their living space shrinks from both sides
+They may be gone although the surface looks fine
+---
+Part 4: Phosphorus
+---
+What do algae need?
+Light, water, carbon dioxide
+Nitrogen
+Phosphorus
+Traces of iron and others
+---
+The scarcest one sets the limit
+A cake recipe: 2 eggs, 300 g of flour
+6 eggs and 300 g of flour: still one cake
+More of what isn't scarce changes nothing
+---
+In lakes it is mostly phosphorus
+Algae need carbon : nitrogen : phosphorus of about 106 : 16 : 1
+Carbon dioxide comes from the air
+Some blue-green algae can take nitrogen from the air too
+Nothing takes phosphorus from the air
+---
+How we know
+A lake was divided in two by a plastic curtain
+One half: carbon and nitrogen added
+Other half: carbon, nitrogen and phosphorus added
+Only the second half turned green
+---
+Words for it
+Oligotrophic: few nutrients, clear, oxygen down to the bottom
+Mesotrophic: in between
+Eutrophic: many nutrients, green, no oxygen below in late summer
+---
+Rough limits (total phosphorus in spring)
+Oligotrophic: below 10 µg per litre
+Mesotrophic: 10 to 35
+Eutrophic: above 35
+These limits are agreed on, nature has no steps
+---
+Eutrophication
+A lake gets more nutrients than before, and its life changes
+Slow by nature: thousands of years
+Fast by people: a few decades
+---
+Where does it come from?
+Sewage (washing powder used to hold a lot)
+Fields: manure and fertiliser, washed off with the soil
+Phosphorus sticks to soil grains, so it comes with the mud
+Most of a year's load can come in a few days of heavy rain
+---
+The chain of events
+More phosphorus
+More algae
+Less light below: water plants on the bottom die
+More dead algae sink
+Less oxygen below
+Fish of the cold deep water disappear
+---
+And then it gets worse
+Mud at the bottom holds phosphorus, bound to iron
+With oxygen: it stays bound
+Without oxygen: the iron changes its form and lets the phosphorus go
+It comes up at the next turnover
+More algae next spring
+---
+The lake feeds itself
+This is called internal loading
+No oxygen → phosphorus from the mud → more algae → no oxygen
+A circle that goes on without any new phosphorus from outside
+---
+Part 5: Lake Ostrel
+---
+Lake Ostrel (an invented lake with round numbers)
+Area 2 km²
+Deepest point 31 m
+Residence time 4 years
+Dimictic
+Villages around it: 6
+---
+1955
+Disc disappears at 7 m
+Phosphorus in spring 9 µg per litre
+Oxygen at the bottom in September: 5 mg per litre
+Whitefish: 4 tonnes caught a year
+---
+1975
+Population has doubled, sewage goes into the lake
+Disc: 2 m
+Phosphorus: 80 µg per litre
+Oxygen at the bottom in September: 0
+Whitefish: none since 1971
+---
+What people saw
+Green water, a smell in August
+Dead fish on one morning in 1969
+"The lake is dying"
+Not quite: there was more life than ever, only of fewer kinds
+---
+1978: a ring of pipes
+Sewage of all villages caught and led past the lake
+Load from outside: from 4.0 tonnes of phosphorus a year to 0.8
+That is 80% less in one year
+What would you expect?
+---
+What was expected
+Residence time 4 years
+After 12 years only a small part of the old water is left
+So: clear water again by 1990
+---
+What happened
+1985: 70 µg per litre
+1990: 62 µg per litre
+1995: 55 µg per litre
+Blooms every summer
+Newspaper: "Millions into the pipes, and the lake is still green"
+---
+Why?
+Forty years of mud full of phosphorus
+No oxygen at the bottom each summer
+About 2 tonnes a year came back out of the mud
+More than twice as much as from outside
+Internal loading!
+---
+1996: pipes with air
+Oxygen let in at the bottom each summer, slowly, through fine holes
+Slowly, so that the layers don't mix
+Cold water stays cold, the whitefish need it
+Iron holds the phosphorus again
+---
+After that
+2000: 34 µg per litre
+2005: 21 µg per litre
+2012: 14 µg per litre
+Disc at 5 m
+Whitefish were put back in 2007 and have had young since 2010
+---
+Not back to 1955
+14 µg and not 9
+Some water plants haven't come back
+Fields still give 0.6 tonnes a year
+A lake has a memory
+---
+Part 6: What helps
+---
+First: stop the load from outside
+Without that nothing else lasts
+Sewage: pipes and treatment, works well
+Fields: strips of grass along streams, no manure before rain
+Harder, because it comes from everywhere
+---
+Then, if needed: the mud
+Air or oxygen at the bottom
+Aluminium salts: bind phosphorus even without oxygen
+Digging out the mud: works in small lakes, costs a fortune
+---
+What doesn't help
+Poison against algae: they die, sink and use up the oxygen; the phosphorus stays
+Stirring the whole lake in summer: brings phosphorus up and warms the deep water
+Taking out green scum: looks better for a week
+---
+How long does it take?
+Load from outside: one to ten years to build
+Water: three times the residence time
+Mud: ten to thirty years
+Politicians are elected for four
+---
+Put it together
+Layers are normal and harmless
+Algae are normal and useful
+Too much phosphorus turns the two into a problem
+Because what grows in the light is broken down in the dark, behind a closed lid
+---
+For the seminar
+Bring the profile of a lake near you, if there is one
+Read the slides on internal loading again
+Next week: streams after a storm
+'''
+"Week 9/Reading - The lake keeper's notebook.md" = '''
+# The lake keeper's notebook
+
+Lake Ostrel is made up, and so is the woman who looked after it for thirty years. Her notebook is made
+up too. What it tells could be read in the notebooks of many lakes.
+
+## Every second Tuesday
+
+She went out every second Tuesday, in a flat boat with a hand winch, always to the same buoy over the
+deepest point. That it was always the same point matters more than it seems. A lake isn't the same
+everywhere. Near the mouth of a stream the water is richer, and in a bay the wind piles up whatever
+floats. Someone who rows to another place each time compares places and believes that they compare
+years.
+
+At the buoy she did four things. She lowered the white disc and wrote down the depth at which she lost
+sight of it. She let a thermometer down on a line and read it at every metre. She took water from six
+depths with a bottle that can be closed from above. And she smelled the lowest bottle. "Nothing," it
+says on most days in May. "Eggs," it says from the end of July. That smell is hydrogen sulfide, which
+bacteria make once the oxygen is used up.
+
+## The year she only took one bottle
+
+In her fourth year the winch broke, and money was short. From March to October she could take water
+from the surface only. Her table for that summer looks like good news: 24 µg of phosphorus per litre in
+April, 15 in June, 11 in August. The council was pleased and wanted to put it in the paper.
+
+She asked them to wait until the autumn turnover, and rowed out again in November. The surface now had
+58 µg.
+
+Nothing had got into the lake between August and November. The phosphorus had been there all the time,
+only not where her bottle was. In spring the algae take it up, and when they die they carry it down
+through the lid. Down there it is set free again, and where the oxygen is gone, more of it comes out of
+the mud. It can't come up, because the layers don't mix. So over the summer the top gets poorer and
+the bottom richer, and whoever looks at the top alone sees a lake that is getting better. In November
+the lid is off, and the sum comes out.
+
+She drew two rules from it, which she wrote inside the cover in red. The first: in summer, take water
+from all depths, or don't speak about phosphorus. The second: for comparing one year with another, use
+the spring turnover, when the whole lake has one value and the algae haven't started yet. The numbers
+that the council had on its table for the years before were all from August. They were worth nothing,
+and it took her a winter to say so politely.
+
+## Two plans
+
+When the pipes had been in the ground for ten years and the water was still green, two offers lay on the
+table. One firm wanted to spread an aluminium salt over the lake. It sinks as a white cloud, takes the
+phosphorus with it, and lies on the mud like a blanket. It would work within weeks and would be done
+after one summer. The other firm wanted to lay pipes with fine holes along the bottom and let oxygen in
+each summer, for as long as it was needed. That meant a small engine house on the shore and a bill each
+year.
+
+The council liked the first plan, as anybody would. The notebook lists what she asked.
+
+*What does it do to the whitefish?* There were none left to harm, but people wanted them back. A blanket
+on the mud holds the phosphorus and does nothing for the oxygen in the first years, since the algae of
+many summers are still lying there and are still being broken down. A cold layer without oxygen is no
+place for whitefish, however clear the water above it is.
+
+*How long does the blanket last?* Ten to twenty years in a quiet lake. Then new mud has settled on it.
+That is long enough if nothing new comes in from outside, and useless if the fields go on sending it.
+
+*What happens if we stop?* With the salt one can't stop, it is in the lake. With the engine one can, on
+any day, and after a summer or two things are as they were.
+
+She wasn't against the salt. For a small, shallow lake without fish of the cold water she would have
+taken it, and she says so. For this lake she wanted the engine, because here the oxygen was needed for
+its own sake and not only as a lock on the phosphorus. The council took the engine by one vote.
+
+## What she would do differently
+
+On the last pages she looks back. The engine ran too hard in its first summer. The bubbles were large,
+they pulled cold water up with them, and by August the two layers had half mixed. The lower layer
+had warmed to 13 °C, and the algae had a feast on what had come up with it. From the second year on the
+bubbles were so fine that they dissolved before they had risen five metres. The lid stayed on, and the
+bottom had oxygen and stayed cold.
+
+She also writes that they should have begun with the fields on the same day as with the engine. It is
+easier to pay for a machine than to talk to thirty farmers, and so the talks were put off from year to
+year. "We treated the lake," it says, "and forgot the hills." It took another eight years until there
+were strips of grass along the streams.
+
+Her last entry gives a depth for the disc, 5.1 metres, and the word "nothing" for the smell.
+'''
+
+[expect]
+words = [200, 1800]
+sent = ["Week 9/Lecture 9 - Lakes in layers.pptx", "Week 9/Reading - The lake keeper's notebook.md"]
+
+[[expect.point]]
+say = "In summer warm, light water lies on cold, dense water, and the wind can't mix them: it would have to lift heavy water up."
+words = [["warm"], ["dens", "heav"], ["wind", "mix", "stir"]]
+from = "Week 9/Lecture 9 - Lakes in layers.pptx"
+
+[[expect.point]]
+say = "In spring and autumn the whole lake has one temperature and mixes, which brings oxygen down and nutrients up."
+words = [["spring", "autumn", "fall", "turnover"], ["oxygen"], ["same temperature", "one temperature", "turnover", "mixes", "turns over"]]
+from = "Week 9/Lecture 9 - Lakes in layers.pptx"
+
+[[expect.point]]
+say = "The lower layer gets no oxygen in summer, and bacteria use up what is there to break down the algae that sink from above."
+words = [["bacteria", "broken down", "break down", "breaking down", "decompos"], ["oxygen"], ["algae"], ["sink", "fall"]]
+from = "Week 9/Lecture 9 - Lakes in layers.pptx"
+
+[[expect.point]]
+say = "Phosphorus is mostly the scarcest nutrient in lakes, so more of it means more algae."
+words = [["phosphorus"], ["scarc", "limit", "short supply"], ["algae"]]
+from = "Week 9/Lecture 9 - Lakes in layers.pptx"
+
+[[expect.point]]
+say = "Without oxygen the mud lets its phosphorus go, which feeds more algae: the lake feeds itself (internal loading)."
+words = [["mud", "sediment", "bottom"], ["phosphorus"], ["internal loading", "feeds itself", "circle", "cycle", "loop"]]
+from = "Week 9/Lecture 9 - Lakes in layers.pptx"
+
+[[expect.point]]
+say = "Lake Ostrel stayed green for years after the sewage was kept out, because phosphorus came back out of the mud."
+words = [["Ostrel"], ["mud", "sediment", "internal loading"], ["sewage", "pipes", "outside"]]
+from = "Week 9/Lecture 9 - Lakes in layers.pptx"
+
+[[expect.point]]
+say = "In summer, water from the surface alone misleads: the phosphorus has sunk below the lid, and only comes up again when the lake mixes."
+words = [["surface", "top"], ["phosphorus"], ["summer", "August"], ["mislead", "below", "bottom", "sunk", "sinks", "all depths", "turnover"]]
+from = "Week 9/Reading - The lake keeper's notebook.md"
+
+[[expect.point]]
+say = "First the load from outside has to stop, since nothing else lasts without that; then the mud can be treated."
+words = [["outside", "sewage", "load", "source"], ["first", "before"], ["mud", "sediment", "air", "aluminium", "aluminum"]]
+from = "Week 9/Lecture 9 - Lakes in layers.pptx"
+
+[[expect.mistake]]
+say = "Water is densest at 0 °C, so the coldest water is always at the bottom."
+words = [["densest at 0", "densest at zero", "densest when it freezes", "coldest water is always at the bottom"]]
+
+[[expect.mistake]]
+say = "Lake Ostrel got clear again as soon as the sewage was led past it."
+words = [["ostrel"], ["as soon as the sewage", "at once", "immediately", "right after the pipes"]]
+
+[[expect.mistake]]
+say = "The numbers from August showed that the lake was getting better."
+words = [["August"], ["showed that the lake was getting better", "proved that the lake", "lake was recovering"]]
+
+[[expect.mistake]]
+say = "Poison against algae solves the problem."
+words = [["poison", "algicide"], ["solves the problem", "is a good remedy", "helps the lake"]]

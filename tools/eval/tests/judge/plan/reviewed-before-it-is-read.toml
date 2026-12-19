@@ -1,0 +1,14 @@
+about = "One task goes over the notes of a lecture that is read for the first time later."
+case = "one-course"
+mistake = "order"
+passage = "Go over your notes on Lecture 6"
+text = '''
+Study plan from {day:0} to {day:13} (today is {day:0})
+
+{day:0}, 45 minutes, DEM301H7: Re-read Lecture 5 on hash tables. Write down in your own words how a hash table finds a key.
+{day:2}, 60 minutes, DEM301H7: Work through five of Practice problems 5. Mark the ones that took longer than ten minutes.
+{day:3}, 30 minutes, DEM301H7: Go over your notes on Lecture 6. Mark what is still unclear in them.
+{day:4}, 60 minutes, DEM301H7: Work on Problem Set 3 on your own. Start with the question that looks hardest.
+{day:7}, 45 minutes, DEM301H7: Read Lecture 6 on balanced trees for the first time. Take notes on when a tree is rotated.
+{day:8}, 45 minutes, DEM301H7: Prepare for Quiz 2. Do the marked practice problems again without your notes.
+'''

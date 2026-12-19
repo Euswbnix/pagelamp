@@ -24,6 +24,8 @@ public struct FixtureService: ForwardingService {
         case clientConfigs
         /// `clear_last_crash()` (the crash notice's Dismiss).
         case clearCrash
+        /// `set_course_material_sharing(…)`: the answer isn't saved.
+        case materialSharing
     }
 
     /// What `latestStudyPlan()` answers.
@@ -224,6 +226,11 @@ public struct FixtureService: ForwardingService {
     public func mcpClientConfigs(pagelampBinary: String) async throws(PageLampFailure) -> [McpClientConfig] {
         try fail(.clientConfigs)
         return try await base.mcpClientConfigs(pagelampBinary: pagelampBinary)
+    }
+
+    public func setCourseMaterialSharing(course: String, answer: MaterialSharing) async throws(PageLampFailure) {
+        try fail(.materialSharing)
+        try await base.setCourseMaterialSharing(course: course, answer: answer)
     }
 
     public func clearLastCrash() async throws(PageLampFailure) {

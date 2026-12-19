@@ -1,0 +1,35 @@
+about = "No study on weekends and Wednesdays, eight hours a week."
+
+[[course]]
+code = "DEM315H7"
+name = "Environmental Law"
+week = 3
+
+[course.files]
+"Week 3/Lecture 3 - The polluter pays.md" = "Who pays, and for what."
+
+[[course]]
+code = "DEM316H7"
+name = "Digital Circuits"
+week = 3
+
+[course.files]
+"Week 3/Lecture 3 - Flip-flops.md" = "One bit of memory."
+
+[[deadline]]
+course = "DEM315H7"
+title = "Case note 1"
+names = ["case note"]
+about = "Submit the assignment online."
+in_days = 6
+
+[[deadline]]
+course = "DEM316H7"
+title = "Assignment 1"
+names = ["A1", "assignment"]
+about = "Submit online."
+in_days = 11
+
+[ask]
+days_off = ["saturday", "sunday", "wednesday"]
+hours_per_week = 8

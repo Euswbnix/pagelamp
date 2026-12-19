@@ -30,7 +30,7 @@
 //! their own in such a transaction, inside `in_transaction` in a SAVEPOINT (`Store::atomic`).
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -52,6 +52,7 @@ mod closed_text;
 mod folder_courses;
 mod generations;
 mod migrate_v4;
+mod reminders;
 mod tombstones;
 
 pub use ai::{USAGE_KEEP_MONTHS, usage_cutoff};
@@ -63,6 +64,7 @@ pub use closed_text::{CLOSED_TEXT_KEY, ClosedText, ClosedTextRecord};
 pub use folder_courses::{FileRecord, REMEMBERED_FILES_KEY};
 pub use generations::{GenerationRecord, GenerationStatus, KEEP_GENERATIONS};
 pub use migrate_v4::{COURSE_DATES_CONFIRMED, MIGRATED_FINGERPRINT};
+pub use reminders::REMINDERS_SHOWN_DAYS;
 
 pub const SCHEMA_VERSION: i64 = 4;
 
@@ -768,14 +770,16 @@ impl Store {
     /// Deletes the source and (via cascade) its courses, materials, chunks, events, and what
     /// is recorded of its downloads (a setting, so nothing cascades to it). With its courses
     /// goes what says that one is hidden or removed, so the tasks such a course has in the saved
-    /// study plans go too: they would be shown to the AI app again. The caller then cleans the
+    /// study plans go too: they would be shown to the AI app again. A plan draft with such a
+    /// course goes as a whole, since it could still become the study plan. The caller then cleans the
     /// database file of the deleted text (`checkpoint_after_purge`, outside a transaction).
     /// Errors: `NotFound` if there is no such source.
     pub fn remove_source(&self, id: &str) -> Result<()> {
         self.overwrite_what_is_deleted()?;
         self.atomic(|| {
+            self.delete_drafts_with_withheld_courses(id)?;
             let mut plans = Vec::new();
-            let stored = self.stored_study_plans(MAX_STORED_STUDY_PLANS)?;
+            let stored = self.stored_study_plans(None, MAX_STORED_STUDY_PLANS)?;
             for plan in stored.into_iter().flatten() {
                 let courses = self.plan_item_courses(&plan.plan.items)?;
                 plans.push((plan, courses));
@@ -1956,11 +1960,30 @@ impl Store {
     /// Plans are written by AI clients over MCP, so storage is bounded: only the newest
     /// `MAX_STORED_STUDY_PLANS` plans are kept (older ones are deleted in the same step).
     pub fn save_study_plan(&self, plan: &StudyPlan) -> Result<StoredStudyPlan> {
-        self.insert_study_plan(&checked_study_plan(plan)?)
+        self.save_study_plan_as(plan, PlanOrigin::AiApp, None, None)
+    }
+
+    /// `save_study_plan` with its origin: a plan PageLamp generated is saved with the run's id
+    /// and its AI label.
+    pub fn save_study_plan_as(
+        &self,
+        plan: &StudyPlan,
+        origin: PlanOrigin,
+        generation_id: Option<&str>,
+        ai_label: Option<&crate::term::AiLabel>,
+    ) -> Result<StoredStudyPlan> {
+        let plan = checked_study_plan(plan)?;
+        self.insert_study_plan(&plan, origin, generation_id, ai_label)
     }
 
     /// Store a checked plan (`checked_study_plan`); the size limit applies to what is stored.
-    fn insert_study_plan(&self, plan: &StudyPlan) -> Result<StoredStudyPlan> {
+    fn insert_study_plan(
+        &self,
+        plan: &StudyPlan,
+        origin: PlanOrigin,
+        generation_id: Option<&str>,
+        ai_label: Option<&crate::term::AiLabel>,
+    ) -> Result<StoredStudyPlan> {
         let plan_json = serde_json::to_string(plan)?;
         // The per-field limits count characters, but JSON can make text up to 6× longer
         // (a control character becomes "\u0001"), so the total size is checked as well.
@@ -1974,8 +1997,16 @@ impl Store {
         let created_at = Utc::now().trunc_subsecs(0);
         let id = self.atomic(|| {
             self.conn.execute(
-                "INSERT INTO study_plans (created_at, plan_json) VALUES (?1, ?2)",
-                params![ts_text(created_at), plan_json],
+                "INSERT INTO study_plans (created_at, plan_json, origin, generation_id,
+                                          ai_label_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    ts_text(created_at),
+                    plan_json,
+                    origin.as_str(),
+                    generation_id,
+                    ai_label.map(serde_json::to_string).transpose()?
+                ],
             )?;
             let id = self.conn.last_insert_rowid();
             self.conn.execute(
@@ -1989,14 +2020,17 @@ impl Store {
             id,
             created_at,
             plan: plan.clone(),
+            origin,
+            generation_id: generation_id.map(str::to_string),
+            ai_label: ai_label.cloned(),
         })
     }
 
     /// The most recently saved plan (highest id), without the items of removed courses: the
     /// stored JSON keeps them (calendar design §8.3), so they are hidden while PageLamp remembers
     /// the removal. An item names its course by id, name or code (`plan_item_courses`). The
-    /// app's screens read this; what else reads the plan uses `latest_visible_study_plan`. A write
-    /// by item index must read the stored plan itself.
+    /// student's Plan screen reads this; what else reads the plan uses
+    /// `latest_visible_study_plan`. A write by item index must read the stored plan itself.
     pub fn latest_study_plan(&self) -> Result<Option<StoredStudyPlan>> {
         self.latest_study_plan_with(|course| course != ItemCourse::Removed)
     }
@@ -2012,7 +2046,7 @@ impl Store {
         &self,
         shown: impl Fn(ItemCourse) -> bool,
     ) -> Result<Option<StoredStudyPlan>> {
-        let Some(mut stored) = self.stored_study_plans(1)?.pop().transpose()? else {
+        let Some(mut stored) = self.stored_study_plans(None, 1)?.pop().transpose()? else {
             return Ok(None);
         };
         let mut courses = self.plan_item_courses(&stored.plan.items)?.into_iter();
@@ -2033,7 +2067,7 @@ impl Store {
         let mut plan = checked_study_plan(plan)?;
         self.atomic(|| {
             // (One that can't be read has nothing to keep.)
-            if let Some(Ok(previous)) = self.stored_study_plans(1)?.pop() {
+            if let Some(Ok(previous)) = self.stored_study_plans(None, 1)?.pop() {
                 let sent = self.plan_item_courses(&plan.items)?;
                 let courses = self.plan_item_courses(&previous.plan.items)?;
                 let mut kept: Vec<StudyPlanItem> = previous
@@ -2062,14 +2096,56 @@ impl Store {
                     plan.items.sort_by_key(|item| item.date);
                 }
             }
-            self.insert_study_plan(&plan)
+            self.insert_study_plan(&plan, PlanOrigin::AiApp, None, None)
+        })
+    }
+
+    /// Tick item `index` of plan `plan_id` done or not. `index` counts the items as readers
+    /// see them (`latest_study_plan`: removed courses' items left out); the stored plan keeps
+    /// the others. Returns the plan as readers see it. `NotFound` for an unknown plan or item.
+    pub fn set_study_plan_item_done(
+        &self,
+        plan_id: i64,
+        index: u32,
+        done: bool,
+    ) -> Result<StoredStudyPlan> {
+        self.atomic(|| {
+            let stored = self.stored_study_plans(Some(plan_id), 1)?.pop();
+            let mut stored =
+                stored.ok_or_else(|| Error::NotFound(format!("study plan {plan_id}")))??;
+            let removed: Vec<bool> = self
+                .plan_item_courses(&stored.plan.items)?
+                .into_iter()
+                .map(|named| named.course == ItemCourse::Removed)
+                .collect();
+            let at = removed
+                .iter()
+                .enumerate()
+                .filter(|(_, removed)| !**removed)
+                .nth(index as usize)
+                .map(|(at, _)| at)
+                .ok_or_else(|| Error::NotFound(format!("item {index} of study plan {plan_id}")))?;
+            stored.plan.items[at].done = done;
+            self.conn.execute(
+                "UPDATE study_plans SET plan_json = ?2 WHERE id = ?1",
+                params![plan_id, serde_json::to_string(&stored.plan)?],
+            )?;
+            let mut removed = removed.into_iter();
+            stored
+                .plan
+                .items
+                .retain(|_| !removed.next().unwrap_or(false));
+            Ok(stored)
         })
     }
 
     /// The course each item names, by id, code or name, in free text, since an AI app writes it
     /// (`named_course`). Hidden and removed courses are asked as well as visible ones: a course
     /// with a longer name or code is never mistaken for another.
-    fn plan_item_courses(&self, items: &[StudyPlanItem]) -> Result<Vec<NamedCourse>> {
+    fn plan_item_courses<'a>(
+        &self,
+        items: impl IntoIterator<Item = &'a StudyPlanItem>,
+    ) -> Result<Vec<NamedCourse>> {
         let courses = self.list_courses(true)?;
         let tombstones = self.tombstones()?;
         let known: Vec<CourseKey> = courses
@@ -2093,7 +2169,7 @@ impl Store {
         // (Most items of a plan share a few references.)
         let mut named: HashMap<&str, NamedCourse> = HashMap::new();
         Ok(items
-            .iter()
+            .into_iter()
             .map(|item| {
                 let reference = item.course_id.as_deref().unwrap_or_default().trim();
                 let course = named
@@ -2104,25 +2180,52 @@ impl Store {
             .collect())
     }
 
-    /// The newest plans, as stored, the latest first; an error for one that can't be read.
-    fn stored_study_plans(&self, limit: u32) -> Result<Vec<Result<StoredStudyPlan>>> {
+    /// The ids of the visible courses `items` name, each once (`plan_item_courses`): every course a
+    /// reference names as well as any other. One to no course PageLamp has adds none.
+    pub(crate) fn plan_item_course_ids(&self, items: &[&StudyPlanItem]) -> Result<Vec<String>> {
+        let named = self.plan_item_courses(items.iter().copied())?;
+        let ids: BTreeSet<String> = named.into_iter().flat_map(|named| named.visible).collect();
+        Ok(ids.into_iter().collect())
+    }
+
+    /// Plan `id`, or the newest `limit` ones (`None`), as stored, the latest first; an error for one
+    /// that can't be read.
+    fn stored_study_plans(
+        &self,
+        id: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<Result<StoredStudyPlan>>> {
         let rows = self.query_list(
-            "SELECT id, created_at, plan_json FROM study_plans ORDER BY id DESC LIMIT ?1",
-            [limit],
+            "SELECT id, created_at, plan_json, origin, generation_id, ai_label_json
+             FROM study_plans
+             WHERE ?1 IS NULL OR id = ?1 ORDER BY id DESC LIMIT ?2",
+            params![id, limit],
             |row| {
                 let id: i64 = row.get("id")?;
                 let created_at: Timestamp = get_value(row, "created_at")?;
                 let plan_json: String = row.get("plan_json")?;
-                Ok((id, created_at, plan_json))
+                let origin: String = row.get("origin")?;
+                let generation_id: Option<String> = row.get("generation_id")?;
+                let ai_label: Option<String> = row.get("ai_label_json")?;
+                Ok((id, created_at, plan_json, origin, generation_id, ai_label))
             },
         )?;
         Ok(rows
             .into_iter()
-            .map(|(id, created_at, plan_json)| {
+            .map(|row| {
+                let (id, created_at, plan_json, origin, generation_id, ai_label) = row;
                 Ok(StoredStudyPlan {
                     id,
                     created_at,
                     plan: serde_json::from_str(&plan_json)?,
+                    origin: if origin == PlanOrigin::PageLamp.as_str() {
+                        PlanOrigin::PageLamp
+                    } else {
+                        PlanOrigin::AiApp
+                    },
+                    generation_id,
+                    // An unreadable label only loses the label.
+                    ai_label: ai_label.and_then(|json| serde_json::from_str(&json).ok()),
                 })
             })
             .collect())
@@ -2559,6 +2662,8 @@ struct NamedCourse {
     course: ItemCourse,
     /// The id of the course it surely names.
     id: Option<String>,
+    /// The ids of the visible courses it names as well as any other.
+    visible: Vec<String>,
     /// The words of the reference.
     reference: Vec<String>,
 }
@@ -2937,9 +3042,11 @@ fn named_course(reference: &str, known: &[CourseKey]) -> NamedCourse {
         }
         _ => (ItemCourse::Unknown, None),
     };
+    let visible = keys().filter(|key| key.course == ItemCourse::Visible);
     NamedCourse {
         course,
         id,
+        visible: visible.map(|key| key.id.to_string()).collect(),
         reference: words,
     }
 }

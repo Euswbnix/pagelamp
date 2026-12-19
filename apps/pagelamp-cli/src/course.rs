@@ -3,13 +3,16 @@
 //! the Past group and removal (docs/design/v0.3-course-calendar.md §7.13). Every default and
 //! grouping comes from the facade; this module only renders.
 
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use chrono::NaiveDate;
 use pagelamp_app::ai::GenEvent;
 use pagelamp_app::{
-    App, CourseCalendarView, PurgeReport, ReadCalendarOptions, RemovalPreviewItem, RemoveOptions,
-    RestoreFailure, TombstoneState,
+    App, CourseCalendarView, PurgeReport, PurgeTargets, ReadCalendarOptions, RemovalPreview,
+    RemovalPreviewItem, RemoveOptions, RemovedCourse, RestoreFailure, TombstoneState,
 };
-use pagelamp_core::ai::{BlockReason, MaterialSharing};
+use pagelamp_core::ai::{AiFeature, BlockReason, MaterialSharing};
 use pagelamp_core::brand::CLI_NAME;
 use pagelamp_core::calendar::CourseCalendar;
 use pagelamp_core::calendar::assemble::{CalendarConflict, ConflictCode, DateKind, ProposedDate};
@@ -25,7 +28,7 @@ use pagelamp_core::model::{
 use pagelamp_core::term::session::parse_uoft_session;
 use pagelamp_core::views::{AsOf, CourseSummary, Deadline};
 
-use crate::{ai_materials, confidence, print_json};
+use crate::{ai_materials, confidence, confirm, print_json};
 
 /// Which lifecycle groups `pagelamp courses` shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -478,6 +481,7 @@ pub async fn calendar(
             None => {}
         },
         CalendarAction::Read { over_budget } => {
+            crate::features::refuse_unattended_plan_run(app, AiFeature::CourseCalendar)?;
             let generation_id = format!("cli-{}", std::process::id());
             let options = ReadCalendarOptions {
                 override_budget: over_budget,
@@ -561,20 +565,65 @@ fn waiting_proposal(app: &App, course: &str, id: i64) -> anyhow::Result<Calendar
     anyhow::bail!(crate::text::for_course(&text, course))
 }
 
+/// Whether the student pressed Ctrl-C while a run went on (`stop_on_ctrl_c`).
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
 /// Ctrl-C stops run `id` and waits for its end, so what it used is counted. A second one ends the
 /// process at once (then the run's estimate is counted).
-fn stop_on_ctrl_c(app: &App, id: &str) {
+pub(crate) fn stop_on_ctrl_c(app: &App, id: &str) {
     let (app, id) = (app.clone(), id.to_string());
     tokio::spawn(async move {
         if tokio::signal::ctrl_c().await.is_err() {
             return;
         }
+        INTERRUPTED.store(true, Ordering::SeqCst);
+        // Said first: the process may end as soon as the run has.
+        say_stopping();
         let _ = app.cancel_generation(&id); // (a run that ended is fine)
-        eprintln!("Stopping… Press Ctrl-C again to quit at once.");
         if tokio::signal::ctrl_c().await.is_ok() {
+            end_by_interrupt();
             std::process::exit(130);
         }
     });
+}
+
+/// Says that the run is being stopped. Nobody may be reading any more (`2>&1 | tee` ends by the
+/// same Ctrl-C): that neither ends the process nor panics, or the run would never be stopped and
+/// counted. SIGPIPE is back to ending the process right after, as `main` set it.
+fn say_stopping() {
+    #[cfg(unix)]
+    // SAFETY: changes what one signal does; no handler of ours runs.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
+    let _ = writeln!(
+        std::io::stderr(),
+        "Stopping… Press Ctrl-C again to quit at once."
+    );
+    #[cfg(unix)]
+    // SAFETY: as above.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+}
+
+/// For the end of `main`: after Ctrl-C the process ends by the signal, as it would have without
+/// `stop_on_ctrl_c`, also when the run ended well in that moment (its answer is kept and printed).
+/// A shell then leaves its loop too, and doesn't start the next course's run.
+pub(crate) fn end_if_interrupted() {
+    if INTERRUPTED.load(Ordering::SeqCst) {
+        end_by_interrupt();
+    }
+}
+
+/// Ends the process by SIGINT. Windows has no such end: the exit code stays.
+fn end_by_interrupt() {
+    #[cfg(unix)]
+    // SAFETY: the default action of SIGINT ends the process; nothing runs after it.
+    unsafe {
+        libc::signal(libc::SIGINT, libc::SIG_DFL);
+        libc::raise(libc::SIGINT);
+    }
 }
 
 /// `pagelamp course sharing <course>` without an answer: the one given so far, and what each
@@ -1042,16 +1091,17 @@ const NOT_DELETED: &str =
 pub const BACKUP_FAILED: &str = "The pre-update backup couldn't be deleted. It is still in the data \
      folder; PageLamp tries again at each start and each sync.";
 
-/// "in 1 day", "in 3 days"; a removal that is due already waits for the next sync.
+/// "in 1 day", "in 3 days"; a removal that is due already waits for a sync, or for the app,
+/// which looks for one at its start and while it is open.
 fn when_deleted(days: u32) -> String {
     match days {
-        0 => "at the next sync".to_string(),
+        0 => "at the next sync, or by the PageLamp app".to_string(),
         1 => "in 1 day".to_string(),
         days => format!("in {days} days"),
     }
 }
 
-/// What removing one course would take and keep (`course remove --dry-run`).
+/// What removing one course would take and keep (`removal_preview_text`).
 fn preview_lines(item: &RemovalPreviewItem, keep_files: bool) -> Vec<String> {
     let label = item.code.as_deref().unwrap_or(&item.name);
     let mut lines = vec![format!(
@@ -1097,12 +1147,15 @@ fn preview_lines(item: &RemovalPreviewItem, keep_files: bool) -> Vec<String> {
     lines
 }
 
-/// `pagelamp course remove <courses…> [--dry-run] [--now] [--keep-files] [--delete-backup]`
+/// `pagelamp course remove <courses…> [--dry-run] [--now] [--keep-files] [--delete-backup]
+/// [--yes]`: shows what goes, then asks (design §7.13); `--dry-run` only shows it, `--yes`
+/// neither shows nor asks. Without a terminal and without `--yes`, nothing changes.
 pub async fn remove(
     app: &App,
     courses: Vec<String>,
     dry_run: bool,
     options: RemoveOptions,
+    yes: bool,
     json: bool,
 ) -> anyhow::Result<()> {
     if dry_run {
@@ -1110,25 +1163,25 @@ pub async fn remove(
         if json {
             return print_json(&preview);
         }
-        for item in &preview.items {
-            for line in preview_lines(item, options.keep_downloaded_files) {
-                println!("{line}");
-            }
-        }
-        if let Some(backup) = &preview.backup {
-            println!(
-                "The pre-update backup ({} days old) is a copy of PageLamp's whole database from \
-                 before that update, with these courses if they were in PageLamp then{}.",
-                backup.age_days,
-                if backup.delete_by_default {
-                    "; consider --delete-backup"
-                } else {
-                    ": keep it until you know the update works"
-                }
-            );
-        }
+        print!("{}", removal_preview_text(&preview, &options));
         return Ok(());
     }
+    let courses = if yes {
+        courses
+    } else {
+        // Before the question, on stderr: stdout keeps only the result (`--json` too). An
+        // unknown or already removed course fails here, before anything is asked.
+        let preview = app.removal_preview(courses)?;
+        eprint!("{}", removal_preview_text(&preview, &options));
+        confirm(&removal_question(&preview, &options), false)?;
+        // Exactly what was shown, by id: a course removed or pruned while the question waits
+        // is then not found, and a code can't land on another course.
+        preview
+            .items
+            .iter()
+            .map(|item| item.course_id.clone())
+            .collect()
+    };
     let report = app.remove_courses(courses, options).await?;
     if json {
         return print_json(&report);
@@ -1155,7 +1208,7 @@ pub async fn remove(
         if removed.files_pending {
             println!(
                 "  Its downloaded files couldn't be moved to the Trash; PageLamp tries again at \
-                 each sync."
+                 each start and each sync."
             );
         }
     }
@@ -1165,6 +1218,56 @@ pub async fn remove(
         println!("{BACKUP_FAILED}");
     }
     Ok(())
+}
+
+/// What a removal takes and keeps, per course, as `--dry-run` shows it and as the question
+/// before a removal follows (with the options already chosen).
+fn removal_preview_text(preview: &RemovalPreview, options: &RemoveOptions) -> String {
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for item in &preview.items {
+        for line in preview_lines(item, options.keep_downloaded_files) {
+            let _ = writeln!(text, "{line}");
+        }
+    }
+    if let Some(backup) = &preview.backup {
+        let _ = writeln!(
+            text,
+            "The pre-update backup ({} days old) is a copy of PageLamp's whole database from before \
+             that update, with these courses if they were in PageLamp then{}.",
+            backup.age_days,
+            if options.delete_pre_update_backup && backup.delete_by_default {
+                "; it is deleted with them (--delete-backup)"
+            } else if options.delete_pre_update_backup {
+                "; it is deleted with them (--delete-backup), though it is the way back if the \
+                 update went wrong"
+            } else if backup.delete_by_default {
+                "; consider --delete-backup"
+            } else {
+                ": keep it until you know the update works"
+            }
+        );
+    }
+    text
+}
+
+/// The question after the preview: when the data goes, and whether it can be undone.
+fn removal_question(preview: &RemovalPreview, options: &RemoveOptions) -> String {
+    let labels: Vec<&str> = preview
+        .items
+        .iter()
+        .map(|item| item.code.as_deref().unwrap_or(&item.name))
+        .collect();
+    let labels = labels.join(", ");
+    if options.purge_now {
+        format!("Remove {labels} and delete the local data now? This can't be undone.")
+    } else {
+        format!(
+            "Remove {labels}? The local data is deleted in {} days; `{} course restore` undoes it until then.",
+            pagelamp_core::removal::PURGE_AFTER_DAYS,
+            pagelamp_core::brand::CLI_NAME
+        )
+    }
 }
 
 /// `pagelamp course removed`
@@ -1188,7 +1291,7 @@ pub fn removed(app: &App, json: bool) -> anyhow::Result<()> {
             _ => "deleted; restoring means syncing again, if its source still lists it".to_string(),
         };
         let files = if course.files_pending {
-            "; downloaded files wait for the Trash"
+            "; downloaded files still wait to be moved"
         } else if course.keep_files && course.source_kind == SourceKind::Canvas {
             match course.state {
                 TombstoneState::Pending if course.purge_in_days == Some(0) => {
@@ -1246,14 +1349,35 @@ pub async fn restore(app: &App, removed_id: &str, json: bool) -> anyhow::Result<
     Ok(())
 }
 
-/// `pagelamp course purge [<removed ids…>] [--permanent]`
+/// `pagelamp course purge [<removed ids…>] [--permanent] [--yes]`: shows what goes, then asks;
+/// `--yes` neither shows nor asks. Nothing to delete: nothing is asked. Without a terminal and
+/// without `--yes`, nothing changes.
 pub async fn purge(
     app: &App,
     removed_ids: Vec<String>,
     permanent: bool,
+    yes: bool,
     json: bool,
 ) -> anyhow::Result<()> {
     let ids = (!removed_ids.is_empty()).then_some(removed_ids);
+    let ids = if yes {
+        ids
+    } else {
+        // The facade's own choice of what a purge does; an unknown id fails here.
+        let targets = app.purge_targets(ids.as_deref())?;
+        if !targets.courses.is_empty() {
+            eprint!("{}", purge_preview_text(&targets, permanent));
+            confirm(&purge_question(&targets, permanent), false)?;
+        }
+        // Exactly what was shown: a removal that falls due while the question waits isn't added.
+        Some(
+            targets
+                .courses
+                .iter()
+                .map(|course| course.removed_id.clone())
+                .collect(),
+        )
+    };
     let report = app.purge_removed_courses(ids, permanent).await?;
     if json {
         return print_json(&report);
@@ -1264,13 +1388,74 @@ pub async fn purge(
     Ok(())
 }
 
+/// What a purge does, per removed course. (Only Canvas courses have a download folder; whether
+/// one is there isn't looked up, and a folder another source's course uses stays.)
+fn purge_preview_text(targets: &PurgeTargets, permanent: bool) -> String {
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for course in &targets.courses {
+        let label = course.code.as_deref().unwrap_or(&course.name);
+        let canvas = course.source_kind == SourceKind::Canvas;
+        let what = match (course.state, course.keep_files) {
+            (TombstoneState::Pending, _) if !canvas => {
+                "its local data is deleted now, and its undo ends"
+            }
+            (TombstoneState::Pending, false) => {
+                "its local data is deleted now, and its undo ends; any files in its download folder \
+                 go to the Trash, with any of your own there"
+            }
+            (TombstoneState::Pending, true) => {
+                "its local data is deleted now, and its undo ends; any downloaded files stay in the \
+                 data folder's files/, in a folder ending in \"(kept)\""
+            }
+            (_, false) => {
+                "its downloaded files still on this computer go to the Trash, with any of your own there"
+            }
+            (_, true) => {
+                "its downloaded files stay in the data folder's files/, in a folder ending in \"(kept)\""
+            }
+        };
+        let _ = writeln!(text, "{label} — {what}");
+    }
+    if targets.deletes_backup {
+        text.push_str("The pre-update backup is deleted too (asked for with --delete-backup).\n");
+    }
+    let canvas_files =
+        |course: &RemovedCourse| course.source_kind == SourceKind::Canvas && !course.keep_files;
+    if permanent && targets.courses.iter().any(canvas_files) {
+        text.push_str(
+            "Where the Trash can't take downloaded files, they are deleted permanently, with any of \
+             your own in that folder (--permanent).\n",
+        );
+    }
+    text
+}
+
+/// The question after the purge preview.
+fn purge_question(targets: &PurgeTargets, permanent: bool) -> String {
+    let n = targets.courses.len();
+    let deletes = targets
+        .courses
+        .iter()
+        .any(|course| course.state == TombstoneState::Pending);
+    let trashed = targets.courses.iter().filter(|c| !c.keep_files).count();
+    if !deletes && trashed == 0 {
+        // The files of courses purged before, which the student asked to keep.
+        format!("Set the downloaded files of {n} removed course(s) aside?")
+    } else if permanent || deletes {
+        format!("Delete the data of {n} removed course(s) now? This can't be undone.")
+    } else {
+        format!("Move the downloaded files of {trashed} removed course(s) to the Trash?")
+    }
+}
+
 fn purge_lines(report: &PurgeReport, permanent: bool) -> Vec<String> {
     let files_pending = match permanent {
         true => {
-            "not all of the downloaded files could be deleted. Close any that are open, then try again."
+            "not all of the downloaded files could be moved or deleted. Close any that are open, then try again."
         }
         false => {
-            "the downloaded files couldn't be moved to the Trash; PageLamp tries again at each sync (--permanent deletes them for good, with any of your own in that folder)."
+            "the downloaded files couldn't be moved. Close any that are open; PageLamp tries again at each start and each sync (--permanent deletes files that were to go to the Trash for good, with any of your own in that folder)."
         }
     };
     let mut lines: Vec<String> = [
@@ -1476,6 +1661,7 @@ mod tests {
             "lifecycle": {
                 "state": "current", "group": "current", "confidence": "high",
                 "evidence_items": [], "suggest_removal": false, "reviewed": false,
+                "is_active": true,
             },
             "materials": 2,
             "downloaded_files": files,
@@ -1520,6 +1706,61 @@ mod tests {
                 ]
             );
         }
+    }
+
+    /// Before a purge, what happens to the download folder is said as it will be: with files of
+    /// the student's own in it, "its data is deleted" isn't enough, and files that are kept
+    /// aren't said to go to the Trash.
+    #[test]
+    fn a_purge_says_where_the_files_go_before_it_asks() {
+        let course = |kind: &str, state: &str, keep_files: bool| -> RemovedCourse {
+            serde_json::from_value(serde_json::json!({
+                "removed_id": "demo/1", "source_id": "demo", "source_kind": kind,
+                "external_id": "1", "course_id": "demo/1", "code": "DEMO101",
+                "name": "Demo Methods", "reason": "other", "state": state,
+                "removed_at": "2026-09-01T12:00:00Z", "purge_after": null, "purged_at": null,
+                "purge_in_days": null, "keep_files": keep_files, "files_pending": false,
+            }))
+            .unwrap()
+        };
+        let asks = |courses: Vec<RemovedCourse>, permanent: bool| {
+            let targets = PurgeTargets {
+                courses,
+                deletes_backup: false,
+            };
+            let text = purge_preview_text(&targets, permanent);
+            (text, purge_question(&targets, permanent))
+        };
+        let (text, question) = asks(vec![course("canvas", "pending", false)], true);
+        assert!(
+            text.contains("go to the Trash, with any of your own there"),
+            "{text}"
+        );
+        assert!(text.contains("(--permanent)"), "{text}");
+        assert!(question.starts_with("Delete the data of 1 "), "{question}");
+        let (text, _) = asks(vec![course("canvas", "pending", true)], true);
+        assert!(text.contains("in a folder ending in \"(kept)\""), "{text}");
+        assert!(!text.contains("Trash"), "{text}");
+        let (text, _) = asks(vec![course("folder", "pending", false)], true);
+        assert_eq!(
+            text,
+            "DEMO101 — its local data is deleted now, and its undo ends\n"
+        );
+
+        let kept = || course("canvas", "purged", true);
+        for permanent in [true, false] {
+            let (text, question) = asks(vec![kept()], permanent);
+            assert!(!text.contains("Trash"), "{text}");
+            assert_eq!(
+                question,
+                "Set the downloaded files of 1 removed course(s) aside?"
+            );
+        }
+        let (_, question) = asks(vec![kept(), course("canvas", "purged", false)], false);
+        assert!(
+            question.starts_with("Move the downloaded files of 1 "),
+            "{question}"
+        );
     }
 
     #[test]

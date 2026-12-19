@@ -238,4 +238,8 @@ fn merge_usage(into: &mut Usage, usage: &Value) {
     if usage["output_tokens"].is_u64() {
         into.output = count(&usage["output_tokens"]);
     }
+    // How much of the output was thinking; a stream says it in its last `message_delta` only.
+    if let Some(thinking) = usage["output_tokens_details"]["thinking_tokens"].as_u64() {
+        into.reasoning = Some(thinking);
+    }
 }

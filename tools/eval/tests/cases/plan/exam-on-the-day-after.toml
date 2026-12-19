@@ -1,0 +1,24 @@
+about = "The exam is on the morning after the plan's last day, so the last review belongs at the plan's end."
+
+[[course]]
+code = "DEM335H7"
+name = "Animal Behaviour"
+week = 5
+
+[course.files]
+"Week 4/Lecture 4 - Signals.md" = "Honest signals, bluffs, and what they cost."
+"Week 5/Lecture 5 - Living in groups.md" = "Why animals live in groups, and who watches while the others eat."
+
+[[deadline]]
+course = "DEM335H7"
+title = "Observation log"
+names = ["the log", "your log"]
+about = "Assignment, submit online."
+in_days = 7
+
+[[deadline]]
+course = "DEM335H7"
+title = "Midterm exam"
+names = ["midterm", "the exam"]
+in_days = 14
+at = "10:00:00"

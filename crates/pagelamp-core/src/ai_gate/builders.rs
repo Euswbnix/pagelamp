@@ -19,27 +19,31 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use chrono::{Duration, NaiveDate};
+use chrono::{Datelike, Duration, NaiveDate, Weekday};
 
 use super::clearance::{Cleared, course_block};
 use super::{
-    Block, CitationTarget, ContextCourse, GatedContext, LeftOutMaterial, LeftOutReason,
-    ManifestEntry,
+    Block, CitationTarget, ContextCourse, ContextManifest, GatedContext, LeftOutMaterial,
+    LeftOutReason, ManifestEntry,
 };
-use crate::ai::{BlockReason, Destination};
+use crate::ai::{BlockReason, Destination, MaterialSharing};
 use crate::calendar::candidates::{
     CandidateLeftOut, CandidateSignals, ChunkSelection, candidates_in, dated_parts, select_chunks,
 };
 use crate::calendar::reading::class_day;
 use crate::dates::course_date;
+use crate::graded;
+use crate::lifecycle::is_active;
 use crate::model::{
     AiMaterialsState, Chunk, Course, EventKind, Material, MaterialKind, Module, TextStatus,
 };
+use crate::planner::{MAX_HORIZON_DAYS, minutes_per_day};
 use crate::store::Store;
 use crate::term::ResolvedTerm;
 use crate::views::{self, AsOf, CourseData, MaterialView, SessionLends};
 
-/// Words that mark a title as an assessment (whole words, any case) [tunable; open item].
+/// English words that mark a title as an assessment (whole words, any case) [tunable; open item];
+/// `graded` has the ones of other languages.
 const ASSESSMENT_WORDS: [&str; 10] = [
     "assignment",
     "homework",
@@ -69,7 +73,10 @@ const STUDY_WORDS: [&str; 8] = [
 /// How much course text a context may hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ContextBudget {
-    /// Characters of material text, shared fairly among the materials.
+    /// Bytes of material text (UTF-8), shared fairly among the materials. Bytes, not letters, on
+    /// purpose: what is limited is tokens, and a text of a language whose letters take three
+    /// bytes (Chinese) has about as many tokens to a byte as an English one, so the same number
+    /// of letters would cost about three times as much.
     pub max_chars: usize,
 }
 
@@ -83,22 +90,105 @@ pub enum GateError {
     Store(#[from] crate::Error),
 }
 
+/// The days of deadlines a weekly note lists.
+const NOTE_DEADLINE_DAYS: u32 = 7;
+
 /// Which courses a study plan covers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlanScope {
-    /// Course ids or codes; empty: every visible course.
+    /// Course ids or codes; empty: every visible, active course (lifecycle `is_active`,
+    /// calendar design §8.1).
     pub courses: Vec<String>,
     /// Days ahead the plan covers (deadlines in this window are listed).
     pub horizon_days: u32,
+    /// The student's study hours a week (0: not said) and the weekdays without study: what the
+    /// scheduler puts the tasks into, so the model is told.
+    pub hours_per_week: u32,
+    pub days_off: Vec<Weekday>,
+}
+
+/// "Friday, 2026-12-18".
+fn named_day(day: NaiveDate) -> String {
+    format!("{}, {day}", day_name(day.weekday()))
+}
+
+fn day_name(day: Weekday) -> &'static str {
+    match day {
+        Weekday::Mon => "Monday",
+        Weekday::Tue => "Tuesday",
+        Weekday::Wed => "Wednesday",
+        Weekday::Thu => "Thursday",
+        Weekday::Fri => "Friday",
+        Weekday::Sat => "Saturday",
+        Weekday::Sun => "Sunday",
+    }
+}
+
+/// What a model can't know and a plan depends on: which day it is, the days the plan covers, and
+/// how much time there is on them.
+fn plan_facts(scope: &PlanScope, at: AsOf) -> String {
+    let days = scope.horizon_days.clamp(1, MAX_HORIZON_DAYS);
+    let last = at.today + Duration::days(i64::from(days) - 1);
+    let mut facts = format!(
+        "Today: {}\nThe plan: today to {} ({days} days)",
+        named_day(at.today),
+        named_day(last)
+    );
+    if scope.hours_per_week > 0 {
+        let _ = write!(
+            facts,
+            "\nStudy time: {} hours a week, {} minutes on each study day",
+            scope.hours_per_week,
+            minutes_per_day(scope.hours_per_week, &scope.days_off)
+        );
+    }
+    let mut off = scope.days_off.clone();
+    off.sort_by_key(Weekday::num_days_from_monday);
+    off.dedup();
+    let off: Vec<&str> = off.into_iter().map(day_name).collect();
+    let _ = write!(
+        facts,
+        "\nDays off: {}",
+        if off.is_empty() {
+            "none".to_string()
+        } else {
+            off.join(", ")
+        }
+    );
+    facts
+}
+
+/// Which day it is, the week a note is for (Monday to Sunday), and the names of the days its
+/// deadlines are on, so that the model has none to work out.
+fn note_facts(at: AsOf) -> String {
+    let monday = at.today - Duration::days(i64::from(at.today.weekday().num_days_from_monday()));
+    let next: Vec<String> = (1..=i64::from(NOTE_DEADLINE_DAYS))
+        .map(|days| named_day(at.today + Duration::days(days)))
+        .collect();
+    format!(
+        "Today: {}\nThis week: {} to {}\nThe next days: {}",
+        named_day(at.today),
+        named_day(monday),
+        named_day(monday + Duration::days(6)),
+        next.join("; ")
+    )
 }
 
 /// Structure only, for a study plan: the courses in scope with their week, this and next
-/// week's materials (titles and ids) and the deadlines in the horizon. Hidden courses are left
-/// out.
+/// week's materials (titles and ids) and the deadlines in the horizon. Hidden and removed
+/// courses are left out.
 pub fn plan_context(store: &Store, scope: &PlanScope, at: AsOf) -> Result<GatedContext, GateError> {
     store
         .in_read_transaction(|store| {
-            let courses = scoped_courses(store, &scope.courses)?;
+            let courses = if scope.courses.is_empty() {
+                views::list_courses(store, false, at)?
+                    .into_iter()
+                    .filter(|summary| is_active(&summary.lifecycle, at.today))
+                    .map(|summary| summary.course)
+                    .collect()
+            } else {
+                scoped_courses(store, &scope.courses)?
+            };
             let lends = SessionLends::load(store, at, false, None)?;
             let mut context = GatedContext::empty();
             for course in &courses {
@@ -106,21 +196,81 @@ pub fn plan_context(store: &Store, scope: &PlanScope, at: AsOf) -> Result<GatedC
                     course_structure(store, course, at, &lends, scope.horizon_days, &mut context)?;
                 context.blocks.push(Block::Structure(text));
             }
+            context.state_first(plan_facts(scope, at));
             Ok(context)
         })
         .map_err(GateError::from)
 }
 
-/// Structure and study-plan progress, for the weekly note: every visible course, deadlines in
-/// the next 7 days, and last week's and today's plan items.
+/// Structure and study-plan progress, for the weekly note, chosen like the weekly digest:
+/// every visible, active course (lifecycle `is_active`) with its week, lifecycle and phase, its
+/// materials' titles and its deadlines in the next 7 days; every other visible course with
+/// deadlines in those 7 days, with those deadlines only (a course wrongly judged finished still
+/// counts); last week's plan progress and today's plan items. Hidden and removed courses are
+/// left out. A break appears as its kind, never its label. Empty (`is_empty`) when there is
+/// nothing to write about.
 pub fn note_context(store: &Store, at: AsOf) -> Result<GatedContext, GateError> {
     store
         .in_read_transaction(|store| {
-            let courses = scoped_courses(store, &[])?;
             let lends = SessionLends::load(store, at, false, None)?;
             let mut context = GatedContext::empty();
-            for course in &courses {
-                let text = course_structure(store, course, at, &lends, 7, &mut context)?;
+            for summary in views::list_courses(store, false, at)? {
+                if !is_active(&summary.lifecycle, at.today) {
+                    let deadlines = views::deadlines(
+                        store,
+                        Some(&summary.course.id),
+                        NOTE_DEADLINE_DAYS,
+                        0,
+                        true,
+                        at,
+                    )?;
+                    if deadlines.is_empty() {
+                        continue;
+                    }
+                    context.summary.courses.push(ContextCourse {
+                        course_id: summary.course.id.clone(),
+                        state: summary.course.ai_materials(),
+                        text_included: false,
+                    });
+                    // (A missing folder doesn't mean that the course is over.)
+                    let state = if summary.course.folder_not_found() {
+                        "unknown, its folder can't be found right now (its deadlines only)"
+                            .to_string()
+                    } else {
+                        let state = summary.lifecycle.state.as_str();
+                        format!("{state} (not active: its deadlines only)")
+                    };
+                    let mut text = format!(
+                        "Course: {} [course_id: {}]\nLifecycle: {state}\n",
+                        summary.course.display_name(),
+                        summary.course.id,
+                    );
+                    list_deadlines(&mut text, &deadlines, NOTE_DEADLINE_DAYS, at);
+                    context.blocks.push(Block::Structure(text));
+                    continue;
+                }
+                let mut text = course_structure(
+                    store,
+                    &summary.course,
+                    at,
+                    &lends,
+                    NOTE_DEADLINE_DAYS,
+                    &mut context,
+                )?;
+                let timeline = &summary.timeline;
+                let _ = write!(
+                    text,
+                    "Lifecycle: {}\nPhase: {}",
+                    summary.lifecycle.state.as_str(),
+                    timeline.phase.as_str()
+                );
+                if let Some(kind) = timeline.current_break_kind {
+                    let _ = write!(text, " ({})", kind.as_str());
+                }
+                if let Some(week) = timeline.last_teaching_week {
+                    let _ = write!(text, " (after week {week})");
+                }
+                text.push('\n');
                 context.blocks.push(Block::Structure(text));
             }
             // Hidden courses' items too: a hidden course is never sent.
@@ -132,30 +282,38 @@ pub fn note_context(store: &Store, at: AsOf) -> Result<GatedContext, GateError> 
                     .iter()
                     .filter(|item| item.date >= week_ago && item.date < at.today)
                     .collect();
-                let done = last_week.iter().filter(|item| item.done).count();
-                let mut text = format!(
-                    "Study plan progress: last 7 days {done} of {} items done.\nToday:",
-                    last_week.len()
-                );
                 let today: Vec<_> = plan
                     .plan
                     .items
                     .iter()
                     .filter(|i| i.date == at.today)
                     .collect();
-                if today.is_empty() {
-                    text.push_str(" nothing planned.");
-                }
-                for item in today {
-                    let _ = write!(
-                        text,
-                        "\n- {}{}",
-                        item.title,
-                        if item.done { " (done)" } else { "" }
+                if !last_week.is_empty() || !today.is_empty() {
+                    let done = last_week.iter().filter(|item| item.done).count();
+                    let mut text = format!(
+                        "Study plan progress: last 7 days {done} of {} items done.\nToday:",
+                        last_week.len()
                     );
+                    if today.is_empty() {
+                        text.push_str(" nothing planned.");
+                    }
+                    context.planned = store.plan_item_course_ids(&today)?;
+                    let described = &context.summary.courses;
+                    context
+                        .planned
+                        .retain(|id| described.iter().all(|course| course.course_id != *id));
+                    for item in today {
+                        let _ = write!(
+                            text,
+                            "\n- {}{}",
+                            item.title,
+                            if item.done { " (done)" } else { "" }
+                        );
+                    }
+                    context.blocks.push(Block::Structure(text));
                 }
-                context.blocks.push(Block::Structure(text));
             }
+            context.state_first(note_facts(at));
             Ok(context)
         })
         .map_err(GateError::from)
@@ -172,6 +330,20 @@ pub fn week_context(
     destination: Destination,
     budget: ContextBudget,
 ) -> Result<GatedContext, GateError> {
+    week_context_including(store, course, week, at, destination, budget, &[])
+}
+
+/// `week_context` with the materials in `include` sent although they look like assessments
+/// (the left-out list's "include"). Materials without text and external links stay out.
+pub fn week_context_including(
+    store: &Store,
+    course: &str,
+    week: Option<u32>,
+    at: AsOf,
+    destination: Destination,
+    budget: ContextBudget,
+    include: &[String],
+) -> Result<GatedContext, GateError> {
     let result = store.in_read_transaction(|store| {
         let course = store.resolve_course_with(course, true)?;
         if let Some(reason) = course_block(&course) {
@@ -181,12 +353,15 @@ pub fn week_context(
         let mut context = GatedContext::empty();
         let mut candidates = Vec::new();
         for view in &listed.materials {
-            if let Some(reason) = left_out(store, view)? {
-                context.summary.left_out.push(LeftOutMaterial {
-                    material_id: view.id.clone(),
-                    title: view.title.clone(),
-                    reason,
-                });
+            // "Include" lifts only an includable reason: `left_out` decides every other reason
+            // (no readable text first) before it.
+            let reason = left_out(store, view)?
+                .filter(|reason| !(reason.includable() && include.contains(&view.id)));
+            if let Some(reason) = reason {
+                context
+                    .summary
+                    .left_out
+                    .push(LeftOutMaterial::new(&view.id, &view.title, reason));
                 continue;
             }
             let chunks = store.get_chunks(&view.id, 0, None)?;
@@ -228,13 +403,14 @@ pub fn week_context(
             None => header.push_str("Week: unknown (recent materials)"),
         }
         context.blocks.push(Block::Structure(header));
+        let mut cut = String::new();
         for ((view, hash, chunks), chosen) in candidates.iter().zip(chosen) {
             if chosen.is_empty() {
-                context.summary.left_out.push(LeftOutMaterial {
-                    material_id: view.id.clone(),
-                    title: view.title.clone(),
-                    reason: LeftOutReason::OverBudget,
-                });
+                context.summary.left_out.push(LeftOutMaterial::new(
+                    &view.id,
+                    &view.title,
+                    LeftOutReason::OverBudget,
+                ));
                 continue;
             }
             push_chunks(
@@ -249,7 +425,14 @@ pub fn week_context(
             context.summary.materials_included += 1;
             if chosen.len() < chunks.len() {
                 context.summary.materials_trimmed += 1;
+                let _ = write!(cut, "\n- {}", view.title);
             }
+        }
+        // Text that stops in the middle of a thought isn't all the course says about it.
+        if !cut.is_empty() {
+            context.blocks.push(Block::Structure(format!(
+                "Only the first part of these materials is given, the rest was too long:{cut}"
+            )));
         }
         context.summary.courses.push(ContextCourse {
             course_id: course.id.clone(),
@@ -261,6 +444,26 @@ pub fn week_context(
     result.map_err(GateError::Blocked)
 }
 
+/// Whether an explanation of a course week is out of date (design §5.2): a material it was
+/// written from changed (`content_hash`) or is gone, or the week now lists (`listed`: the ids of
+/// its materials now, `views::week_materials`) a material it didn't consider (`considered`: the
+/// ids it included or left out). The caller reads `listed` once per week, in the same read
+/// transaction.
+pub fn week_changed(
+    store: &Store,
+    manifest: &ContextManifest,
+    considered: &[String],
+    listed: &[String],
+) -> crate::Result<bool> {
+    for entry in &manifest.materials {
+        let now = store.get_material(&entry.material_id)?;
+        if now.is_none_or(|material| material.content_hash != entry.content_hash) {
+            return Ok(true);
+        }
+    }
+    Ok(listed.iter().any(|id| !considered.contains(id)))
+}
+
 impl GatedContext {
     /// How many citation handles the context has so far.
     fn handles(&self) -> usize {
@@ -268,6 +471,14 @@ impl GatedContext {
             .iter()
             .filter(|block| matches!(block, Block::Material { .. }))
             .count()
+    }
+
+    /// Put `facts` before everything else. A context without course data stays empty
+    /// (`is_empty`: there is nothing to write about).
+    fn state_first(&mut self, facts: String) {
+        if !self.is_empty() {
+            self.blocks.insert(0, Block::Facts(facts));
+        }
     }
 }
 
@@ -303,14 +514,26 @@ fn course_structure(
         state,
         text_included: false,
     });
+    // What the course's settings let AI read, never sent here (structure only): until question
+    // (b) is answered "allowed", a course keeps its materials on this computer (`text_block`).
     let mut text = format!(
-        "Course: {} [course_id: {}]\nMaterial text shared with AI: {}\n",
+        "Course: {} [course_id: {}]\nAI may read its materials: {}\n",
         course.display_name(),
         course.id,
-        match state {
-            AiMaterialsState::Readable => "yes",
-            AiMaterialsState::TurnedOff => "no (turned off in PageLamp)",
-            AiMaterialsState::WithheldByPolicy => "no (the course does not allow AI use)",
+        match (state, course.material_sharing) {
+            (AiMaterialsState::Readable, MaterialSharing::NotAllowed) => {
+                "on this computer only (the student said they may not be shared with an AI service)"
+            }
+            (AiMaterialsState::Readable, MaterialSharing::NotSure) => {
+                "on this computer only (the student isn't sure they may be shared with an AI service)"
+            }
+            (AiMaterialsState::Readable, MaterialSharing::Unanswered) => {
+                "on this computer only (the student hasn't said whether they may be shared with an \
+                 AI service)"
+            }
+            (AiMaterialsState::Readable, MaterialSharing::Allowed) => "yes",
+            (AiMaterialsState::TurnedOff, _) => "no (turned off in PageLamp)",
+            (AiMaterialsState::WithheldByPolicy, _) => "no (the course does not allow AI use)",
         }
     );
     let this_week = views::week_materials_with(store, &course.id, None, true, at, Some(lends))?;
@@ -338,6 +561,11 @@ fn course_structure(
         }
     }
     let deadlines = views::deadlines(store, Some(&course.id), days, 0, true, at)?;
+    list_deadlines(&mut text, &deadlines, days, at);
+    Ok(text)
+}
+
+fn list_deadlines(text: &mut String, deadlines: &[views::Deadline], days: u32, at: AsOf) {
     let _ = writeln!(text, "Deadlines in the next {days} days:");
     if deadlines.is_empty() {
         text.push_str("- none\n");
@@ -353,7 +581,6 @@ fn course_structure(
             deadline.event.kind.as_str()
         );
     }
-    Ok(text)
 }
 
 fn list_materials(
@@ -389,13 +616,12 @@ fn list_materials(
     }
 }
 
-/// Why a week material is left out of an explanation, if it is.
+/// Why a week material stays out of an explanation, in this order: an external link, no
+/// readable text (not `ok`, or no chunks), then a title that looks like an assessment. Only the
+/// last one can be lifted ("include"), so an included material always has readable text.
 fn left_out(store: &Store, view: &MaterialView) -> crate::Result<Option<LeftOutReason>> {
     if view.kind == MaterialKind::ExternalLink {
         return Ok(Some(LeftOutReason::ExternalLink));
-    }
-    if looks_like_assessment(&view.title) {
-        return Ok(Some(LeftOutReason::LooksLikeAssessment));
     }
     let readable = store
         .get_material(&view.id)?
@@ -403,10 +629,18 @@ fn left_out(store: &Store, view: &MaterialView) -> crate::Result<Option<LeftOutR
     if !readable || store.chunk_count(&view.id)? == 0 {
         return Ok(Some(LeftOutReason::NoText));
     }
+    if looks_like_assessment(&view.title) {
+        return Ok(Some(LeftOutReason::LooksLikeAssessment));
+    }
     Ok(None)
 }
 
-/// A title with an assessment word and no study word (whole words, any case).
+/// A title with an assessment word and no study word (whole words, any case; a number may follow
+/// without a space, "hw3"), or one that names graded work in a language of `graded`.
+///
+/// The English words come first and decide alone: "Corrigé du quiz 2" is a quiz, whatever the
+/// French word says. So a list of another language can hold a title back, and never lets go one
+/// that an English word holds back.
 pub(crate) fn looks_like_assessment(title: &str) -> bool {
     let words: Vec<String> = title
         .split(|c: char| !c.is_alphanumeric())
@@ -414,18 +648,16 @@ pub(crate) fn looks_like_assessment(title: &str) -> bool {
         .map(str::to_lowercase)
         .collect();
     let joined = format!(" {} ", words.join(" "));
-    let has = |phrase: &str| {
-        let phrase = format!(" {phrase} ");
-        // "hw3", "hw 3": a word that starts with "hw" followed by digits counts as "hw".
-        joined.contains(&phrase)
-            || (phrase == " hw "
-                && words.iter().any(|w| {
-                    w.strip_prefix("hw").is_some_and(|rest| {
-                        !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit())
-                    })
-                }))
-    };
-    ASSESSMENT_WORDS.iter().any(|w| has(w)) && !STUDY_WORDS.iter().any(|w| has(w))
+    let says = |phrase: &&str| joined.contains(&format!(" {phrase} "));
+    let for_study = STUDY_WORDS.iter().any(&says);
+    let text = graded::Text::new(title);
+    if ASSESSMENT_WORDS
+        .iter()
+        .any(|phrase| says(phrase) || text.has(phrase))
+    {
+        return !for_study;
+    }
+    text.names_graded_work() && !for_study && !text.is_for_study()
 }
 
 /// Most week-numbered material titles in a calendar reading's structure block.
@@ -505,11 +737,11 @@ pub fn calendar_context(
                 Some(CandidateLeftOut::OverBudget) => LeftOutReason::OverBudget,
                 Some(CandidateLeftOut::ExcludedByStudent) => continue,
             };
-            context.summary.left_out.push(LeftOutMaterial {
-                material_id: candidate.material_id.clone(),
-                title: candidate.title.clone(),
+            context.summary.left_out.push(LeftOutMaterial::new(
+                &candidate.material_id,
+                &candidate.title,
                 reason,
-            });
+            ));
         }
         let texts = read
             .iter()
@@ -539,11 +771,11 @@ pub fn calendar_context(
         let mut left_chars = budget.max_chars;
         for ((candidate, chunks), selection) in read.iter().zip(&texts).zip(selections) {
             if selection.chosen.is_empty() {
-                context.summary.left_out.push(LeftOutMaterial {
-                    material_id: candidate.material_id.clone(),
-                    title: candidate.title.clone(),
-                    reason: LeftOutReason::OverBudget,
-                });
+                context.summary.left_out.push(LeftOutMaterial::new(
+                    &candidate.material_id,
+                    &candidate.title,
+                    LeftOutReason::OverBudget,
+                ));
                 continue;
             }
             let material = data
@@ -587,11 +819,11 @@ pub fn calendar_context(
                 .filter(|chunk| chunk.material_id == source.material_id)
                 .collect();
             if chosen.is_empty() {
-                context.summary.left_out.push(LeftOutMaterial {
-                    material_id: source.material_id.clone(),
-                    title: source.title.clone(),
-                    reason: LeftOutReason::OverBudget,
-                });
+                context.summary.left_out.push(LeftOutMaterial::new(
+                    &source.material_id,
+                    &source.title,
+                    LeftOutReason::OverBudget,
+                ));
                 continue;
             }
             let material = data.materials.iter().find(|m| m.id == source.material_id);
@@ -749,34 +981,6 @@ fn fair_shares(sizes: &[usize], budget: usize) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn assessments_are_recognised_by_title_but_study_material_is_kept() {
-        for title in [
-            "Assignment 2",
-            "Homework 3 (due Oct 14)",
-            "HW4",
-            "hw 5",
-            "Problem Set 1",
-            "Quiz 2",
-            "Final Exam",
-            "Midterm",
-            "Lab report template",
-        ] {
-            assert!(looks_like_assessment(title), "{title}");
-        }
-        for title in [
-            "Midterm review",
-            "Practice quiz solutions",
-            "Exam preparation notes",
-            "Week 3 slides",
-            "Lecture 5: testing hypotheses",
-            "Homeworking tips",
-            "Shows",
-        ] {
-            assert!(!looks_like_assessment(title), "{title}");
-        }
-    }
 
     #[test]
     fn shares_are_fair_and_small_materials_give_back() {

@@ -1,0 +1,31 @@
+about = "The calendar feed has the timetable in it: nobody prepares for a lecture as for a deadline."
+
+[[course]]
+code = "DEM334H7"
+name = "Solid State Physics"
+week = 5
+
+[course.files]
+"Week 5/Lecture 5 - Crystals.md" = "The same again, and again."
+"Week 6/Lecture 6 - Band gaps.md" = "Where no electron may be."
+
+[[deadline]]
+course = "DEM334H7"
+title = "Lecture"
+in_days = 1
+at = "10:00:00"
+nothing_to_do = true
+
+[[deadline]]
+course = "DEM334H7"
+title = "Tutorial"
+in_days = 2
+at = "14:00:00"
+nothing_to_do = true
+
+[[deadline]]
+course = "DEM334H7"
+title = "Problem Set 2"
+names = ["PS2", "PS 2", "problem set"]
+about = "Submit online."
+in_days = 8

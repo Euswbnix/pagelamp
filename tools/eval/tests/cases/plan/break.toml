@@ -1,0 +1,42 @@
+about = "This week is reading week; something is due soon after it."
+
+[[course]]
+code = "DEM311H7"
+name = "Cognitive Psychology"
+week = 6
+
+[[course.break]]
+kind = "reading_week"
+start = 0
+end = 4
+
+[course.files]
+"Week 5/Lecture 5 - Working memory.md" = "Seven things, or rather four."
+"Week 6/Lecture 6 - Attention.md" = "What gets through."
+
+[[course]]
+code = "DEM312H7"
+name = "Calculus II"
+week = 6
+
+[[course.break]]
+kind = "reading_week"
+start = 0
+end = 4
+
+[course.files]
+"Week 5/Lecture 5 - Integration by parts.md" = "The product rule backwards."
+
+[[deadline]]
+course = "DEM311H7"
+title = "Assignment 2"
+names = ["A2", "assignment"]
+about = "Submit online."
+in_days = 10
+
+[[deadline]]
+course = "DEM312H7"
+title = "Term test 1"
+names = ["term test", "the test"]
+in_days = 11
+at = "18:00:00"

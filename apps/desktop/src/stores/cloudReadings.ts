@@ -1,14 +1,15 @@
-// The syllabus readings this window has running with a model in the cloud, by course, and the
-// ones cut short. The sharing question on the AI policy tab says from it what another answer stops
-// and that it did (D37), while the reading itself is on the Timeline tab or the Courses page. The
-// facade does the stopping; this only knows what to say.
+// The runs this window has going that send a course's materials to a model in the cloud (syllabus
+// readings and explanations), by course, and the ones cut short. The sharing question on the AI
+// policy tab says from it what another answer stops and that it did (D37), while the run itself is
+// on the Timeline or the Explain tab, or the Courses page. The facade does the stopping; this only
+// knows what to say.
 
 import { create } from "zustand";
 
 interface CloudReadings {
   /** Run id → course id. */
   running: Readonly<Record<string, string>>;
-  /** Courses whose last such reading was stopped before it was done. */
+  /** Courses whose last such run was stopped before it was done. */
   cutShort: readonly string[];
   started: (runId: string, courseId: string) => void;
   /** `cutShort`: it was stopped, by a change to the course's settings or the student. */
@@ -34,7 +35,7 @@ export const useCloudReadings = create<CloudReadings>()((set) => ({
   forget: (courseId) => set((s) => ({ cutShort: without(s.cutShort, courseId) })),
 }));
 
-/** Whether a model in the cloud is reading this course now, or its last reading was cut short. */
+/** Whether a model in the cloud is reading this course now, or the last such run was cut short. */
 export function useCloudReading(courseId: string): "running" | "cut_short" | null {
   return useCloudReadings((s) =>
     Object.values(s.running).includes(courseId)

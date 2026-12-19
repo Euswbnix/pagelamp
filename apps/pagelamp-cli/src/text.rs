@@ -51,11 +51,19 @@ pub fn disclosure(facts: &DisclosureFacts, checked: bool) -> String {
     let name = &facts.recipient.name;
     let mut lines = vec![format!("What {PRODUCT_NAME} sends to {name}:")];
     lines.push(
-        "  • Your courses' names and term dates, the titles, dates and week numbers of their \
-         modules, materials and class events (which can include some deadlines), and for course \
+        "  • Your courses' names, term dates and current weeks, the titles, dates and week numbers \
+         of their modules, materials, class events and deadlines, and for explanations and course \
          calendars the text of course materials."
             .to_string(),
     );
+    lines.push(format!(
+        "  • A study plan or a weekly note covers several courses, also those AI may not read \
+         (which it says; their titles and dates go, never their text), and sends \
+         {PRODUCT_NAME}'s ids, which include your Canvas site's address or your folder and file \
+         names. A study plan also sends the days it covers, your study hours and days off, and \
+         what you type with --note; a weekly note, how much of your study plan you've done and \
+         what it has for today."
+    ));
     lines.push(if facts.cost == CostKind::CloudViaLocal {
         format!(
             "  • {name} runs on this computer, but {PRODUCT_NAME} can't confirm that this model \
@@ -191,9 +199,9 @@ pub fn unpriced_model(unchecked: bool) -> String {
 }
 
 pub const REMOVE_ALL_AI_DATA: &str = "Remove all AI data: providers and their keys, model \
-    choices, acknowledgements, usage records, generated texts, the calendar proposals AI read \
-    that you haven't accepted, and the pre-update database backup? A calendar you accepted keeps \
-    its AI label.";
+    choices, acknowledgements, usage records, generated texts, the calendar proposals PageLamp's \
+    AI read that you haven't accepted, and the pre-update database backup? A calendar you \
+    accepted keeps its AI label. Proposals your own AI app sent stay.";
 
 /// `ai use` and `ai estimate` for a feature this build doesn't run; `here`: the ones it runs.
 pub fn feature_not_here(feature: AiFeature, here: &str) -> String {
@@ -250,20 +258,20 @@ pub fn block_reason(reason: BlockReason) -> String {
         }
         BlockReason::MaterialSharingUnanswered => format!(
             "you haven't said yet whether this course's materials may be shared with an AI \
-             service, and this model runs in the cloud, so nothing is sent. Check the syllabus or \
-             ask your instructor, then answer: `{CLI_NAME} course sharing <course> allowed` (or \
-             `not-allowed`). Or choose a model on this computer."
+             service, and this model runs in the cloud, so none of their text is sent. Check the \
+             syllabus or ask your instructor, then answer: `{CLI_NAME} course sharing <course> \
+             allowed` (or `not-allowed`). Or choose a model on this computer."
         ),
         BlockReason::MaterialSharingNotSure => format!(
             "you weren't sure whether this course's materials may be shared with an AI service, \
-             and this model runs in the cloud, so nothing is sent. Once you know, answer: \
-             `{CLI_NAME} course sharing <course> allowed` (or `not-allowed`). Or choose a model \
-             on this computer."
+             and this model runs in the cloud, so none of their text is sent. Once you know, \
+             answer: `{CLI_NAME} course sharing <course> allowed` (or `not-allowed`). Or choose a \
+             model on this computer."
         ),
         BlockReason::MaterialSharingNotAllowed => format!(
             "you answered that this course's materials may not be shared with an AI service, and \
-             this model runs in the cloud, so nothing is sent (`{CLI_NAME} course sharing \
-             <course> allowed` if that has changed, or choose a model on this computer)."
+             this model runs in the cloud, so none of their text is sent (`{CLI_NAME} course \
+             sharing <course> allowed` if that has changed, or choose a model on this computer)."
         ),
         BlockReason::SourceChoicesUnreadable => sources_unreadable(),
         BlockReason::CodingPlanKey => {
@@ -287,6 +295,16 @@ pub fn block_reason(reason: BlockReason) -> String {
         BlockReason::BackendDisabledInThisBuild => {
             "this way of using a model isn't available in this build.".to_string()
         }
+        BlockReason::NothingToWrite => {
+            "there is nothing to write about this week: no active course, no deadline in the next \
+             7 days and no study plan item."
+                .to_string()
+        }
+        BlockReason::NoCourseToPlan => format!(
+            "there is no active course to plan for, and hidden courses are skipped \
+             (`--course <course>` plans a course you name; `{CLI_NAME} course show <course>` \
+             shows a hidden one)."
+        ),
     }
 }
 
@@ -469,7 +487,7 @@ mod tests {
         sharing_meaning,
     };
 
-    /// Question (b)'s reasons say that nothing is sent, and the exact command that answers, with
+    /// Question (b)'s reasons say that no text is sent, and the exact command that answers, with
     /// the course as one argument; a reading that waits for it also where to see what it sends.
     #[test]
     fn what_waits_for_the_sharing_answer_names_the_commands() {
@@ -484,7 +502,11 @@ mod tests {
             let about_sharing = reason.as_str().starts_with("material_sharing_");
             for text in [&explained, &reading] {
                 assert_eq!(text.contains(&answers), about_sharing, "{text}");
-                assert_eq!(text.contains("nothing is sent"), about_sharing, "{text}");
+                assert_eq!(
+                    text.contains("none of their text is sent"),
+                    about_sharing,
+                    "{text}"
+                );
             }
             assert!(!explained.contains(&lists), "{explained}");
             assert_eq!(reading.contains(&lists), reason.awaits_sharing_answer());

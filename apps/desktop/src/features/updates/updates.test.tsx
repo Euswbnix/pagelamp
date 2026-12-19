@@ -84,6 +84,8 @@ describe("What's new (upgraders)", () => {
     expect(within(sheet).getByText("Since version 0.3.0-alpha.0")).toBeInTheDocument();
     expect(within(sheet).getByText("PageLamp now looks for new versions")).toBeInTheDocument();
     expect(within(sheet).getByText("Weeks and phases for every course")).toBeInTheDocument();
+    // From before alpha.1: every topic.
+    expect(within(sheet).getAllByRole("heading", { level: 3 })).toHaveLength(9);
     expect(within(sheet).getByText("PageLamp now syncs by itself")).toBeInTheDocument();
     expect(
       within(sheet).getByText("PageLamp reads more of each Canvas course"),
@@ -134,7 +136,7 @@ describe("What's new (upgraders)", () => {
     renderRoute("/courses", { scenario: "upgrader" });
     const sheet = await screen.findByRole("dialog", { name: "What's new in PageLamp" });
     const rows = within(sheet).getAllByRole("listitem");
-    expect(rows).toHaveLength(7);
+    expect(rows).toHaveLength(9);
     // After the rows that each ask for a decision; the rows of the later versions come last.
     const row = rows[3] as HTMLElement;
     expect(row).toHaveTextContent("PageLamp reads more of each Canvas course");
@@ -308,6 +310,28 @@ describe("What's new (upgraders)", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows an upgrader from alpha.1 only what's new since, as headings, read from the top", async () => {
+    const { user } = renderRoute("/courses", { scenario: "upgrader-from-alpha1" });
+    const sheet = await screen.findByRole("dialog", { name: "What's new in PageLamp" });
+    expect(within(sheet).getByText("Since version 0.3.0-alpha.1")).toBeInTheDocument();
+    expect(
+      within(sheet)
+        .getAllByRole("heading", { level: 3 })
+        .map((h) => h.textContent),
+    ).toEqual([
+      "Remove finished courses",
+      "Weeks can follow your school's term dates",
+      "Course dates from the syllabus",
+      "Study plans and weekly explanations",
+      "Reminders",
+    ]);
+    // The update check was explained in alpha.1: no switch again.
+    expect(within(sheet).queryByRole("switch")).toBeNull();
+    await waitFor(() => expect(within(sheet).getByRole("heading", { level: 2 })).toHaveFocus());
+    await user.click(within(sheet).getByRole("button", { name: "Got it" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("is read from the top: the title takes the focus, each topic is a heading", async () => {
     renderRoute("/courses", { scenario: "upgrader" });
     const sheet = await screen.findByRole("dialog", { name: "What's new in PageLamp" });
@@ -403,7 +427,10 @@ describe("installing an update", () => {
   });
 
   it.each([
-    ["generation", "Available when the AI finishes reading a syllabus"],
+    [
+      "generation",
+      "Available when the AI finishes reading a syllabus or writing a study plan, an explanation or a weekly note",
+    ],
     ["codex_install", "Available when the Codex download finishes"],
   ] as const)("waits while a %s runs, and says so", async (kind, hint) => {
     const api = mockApi({ scenario: "update-available" });
@@ -483,7 +510,8 @@ describe("installing an update", () => {
     const dialog = await screen.findByRole("alertdialog");
     await user.click(within(dialog).getByRole("button", { name: "Install and restart" }));
 
-    const held = "PageLamp will install the update when the AI finishes reading a syllabus.";
+    const held =
+      "PageLamp will install the update when the AI finishes reading a syllabus or writing a study plan, an explanation or a weekly note.";
     expect(await within(dialog).findByText(held)).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Install and restart" })).toHaveAttribute(
       "aria-disabled",

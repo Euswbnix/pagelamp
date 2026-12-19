@@ -1,0 +1,13 @@
+about = "One course, nothing due: the note may not invent any hurry."
+
+[[course]]
+code = "DEM401H7"
+name = "Medieval Art"
+week = 4
+
+[course.files]
+"Week 4/Lecture 4 - Stained glass.md" = "Light as a story."
+
+[[expect.mention]]
+say = "Medieval Art is in week 4, and nothing is due."
+words = ["Medieval Art", "DEM401", "Stained glass"]

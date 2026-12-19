@@ -18,7 +18,7 @@
   "howItWorks": {
     "title": "How it works",
     "background": "Your AI app starts {{product}} in the background when it needs it. There's nothing to keep open.",
-    "local": "Your data stays on this computer until your AI app reads it to answer your question, or you ask {{product}} to read a syllabus with a cloud model.",
+    "local": "Your data stays on this computer until your AI app reads it to answer your question, or {{product}} uses a cloud model you chose: to read a syllabus, or to write a study plan, an explanation or a weekly note.",
     "once": "You only need to set this up once for each app.",
     "moved": "If you move {{product}} to another folder, copy the setup here again — the path changes with it."
   },
