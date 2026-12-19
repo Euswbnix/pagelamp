@@ -622,8 +622,8 @@ fn leave_out_the_schools(
     claims.retain(|_| left.next().unwrap_or(true));
 }
 
-/// How many weeks of a schedule with dates of their own a text has.
-pub(super) fn dated_weeks(parts: &[TextPart], is_near: impl Fn(i32) -> bool) -> usize {
+/// What one text gives, whatever material it is of.
+fn scan_text(parts: &[TextPart]) -> CalendarExtraction {
     let source = SourceMaterial {
         material_id: String::new(),
         title: String::new(),
@@ -631,7 +631,18 @@ pub(super) fn dated_weeks(parts: &[TextPart], is_near: impl Fn(i32) -> bool) -> 
         published_at: None,
         parts: parts.to_vec(),
     };
-    let found = scan(&HashMap::from([(String::new(), source)]));
+    scan(&HashMap::from([(String::new(), source)]))
+}
+
+/// Whether the scan finds one of the course's dates or a week's in a text.
+pub(super) fn finds_dates(parts: &[TextPart]) -> bool {
+    let found = scan_text(parts);
+    !found.claims.is_empty() || !found.weeks.is_empty()
+}
+
+/// How many weeks of a schedule with dates of their own a text has.
+pub(super) fn dated_weeks(parts: &[TextPart], is_near: impl Fn(i32) -> bool) -> usize {
+    let found = scan_text(parts);
     // ("2026-09-08" or "09-08": `date_text`)
     let year = |date: &str| date.get(..4)?.parse::<i32>().ok();
     let dated = found.weeks.iter().filter(|row| {

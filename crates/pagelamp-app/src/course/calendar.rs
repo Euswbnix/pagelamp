@@ -1702,9 +1702,9 @@ mod tests {
         announce(store, "9", "The room has changed.", "2026-09-06");
         let signals = store.calendar_signals(COURSE).unwrap();
         let inputs = reading_inputs(store, course, at(), &signals).unwrap();
-        assert_eq!(inputs.manifest.len(), 3);
-        let first = material("announcement/1");
-        assert!(!inputs.sources.contains_key(&first), "it isn't read now");
+        let is_read = |id: &str| inputs.sources.contains_key(&material(id));
+        let read = ["announcement/1", "announcement/8", "announcement/9"].map(is_read);
+        assert_eq!(read, [false, true, true]);
     }
 
     /// The student's calendar has a class of the course on this day, before the outline's first.
@@ -5030,6 +5030,7 @@ mod tests {
         remove(&store, "announcement/1");
         let same = "Classes: the last day of classes is Tuesday, December 8, 2026.";
         announce(&store, "2", same, "2026-08-24");
+        not_read_any_more(&store, "2");
         let left = after_a_sync(&store, &course).remove(0);
         assert!(!has_last(&left));
     }
