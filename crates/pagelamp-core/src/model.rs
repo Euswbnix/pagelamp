@@ -583,6 +583,17 @@ impl EventKind {
             EventKind::Other => "other",
         }
     }
+
+    /// Something to have done by a day, or an exam: not a lecture or another calendar entry.
+    pub fn is_deadline(self) -> bool {
+        matches!(
+            self,
+            EventKind::AssignmentDue
+                | EventKind::QuizDue
+                | EventKind::Exam
+                | EventKind::PlannerItem
+        )
+    }
 }
 
 /// A dated item used for planning. PageLamp never fetches assignment instructions to solve
@@ -651,6 +662,113 @@ pub fn hint_names_code(hint: &str, code: &str) -> bool {
         return false;
     }
     !hint.peek().is_some_and(|c| c.is_alphanumeric())
+}
+
+/// Whether an entry of a calendar that no course is linked to names the course with this `code` and
+/// `name`, in its title or in the text in `brackets` behind it. For courses that are left out of
+/// what is sent, and for those that aren't: both go by the same rule.
+///
+/// A code of letters and a number counts anywhere, whatever follows it in Canvas ("DEMO101H1 F
+/// LEC0101 20269"), and with or without its ending: "DEMO101: Quiz 2" and "Quiz 2 (demo 101H1)"
+/// name it, "DEMO1011" and "DEMO101H5" don't. Any other code can be an ordinary word ("Math", "A1"),
+/// and so can a course's name: they count only at the beginning of the brackets, or of the title
+/// before a colon or a dash ("Organic Chemistry: Quiz 2", but not "Math exam").
+pub fn entry_names_course(
+    title: &str,
+    brackets: Option<&str>,
+    code: Option<&str>,
+    name: &str,
+) -> bool {
+    let code = code.unwrap_or_default();
+    let in_brackets = brackets.unwrap_or_default();
+    if let Some(code) = CourseCode::leading(code) {
+        if [title, in_brackets].iter().any(|text| code.is_in(text)) {
+            return true;
+        }
+    } else if hint_names_code(in_brackets, code) || begins_with_label(title, code) {
+        return true;
+    }
+    hint_names_code(in_brackets, name) || begins_with_label(title, name)
+}
+
+/// The code a course's text begins with: two letters or more and a number, perhaps with a space or
+/// a hyphen between them ("CS 50"), without the H or Y and campus digit some schools' codes end in.
+#[derive(PartialEq)]
+struct CourseCode {
+    code: String,
+    /// "H1", "Y5".
+    ending: Option<String>,
+}
+
+impl CourseCode {
+    fn leading(text: &str) -> Option<Self> {
+        let upper = |c: char| c.to_uppercase();
+        let mut chars = text.trim_start().chars().peekable();
+        let mut code = String::new();
+        while let Some(c) = chars.next_if(|c| is_letter_of_a_code(*c)) {
+            code.extend(upper(c));
+        }
+        // Two letters at least.
+        code.chars().nth(1)?;
+        while chars.next_if(|c| c.is_whitespace()).is_some() {}
+        if chars.next_if_eq(&'-').is_some() {
+            while chars.next_if(|c| c.is_whitespace()).is_some() {}
+        }
+        let letters = code.len();
+        while let Some(c) = chars.next_if(char::is_ascii_digit) {
+            code.push(c);
+        }
+        if code.len() == letters {
+            return None;
+        }
+        let mut ending = String::new();
+        while let Some(c) = chars.next_if(|c| is_letter_of_a_code(*c) || c.is_ascii_digit()) {
+            ending.extend(upper(c));
+        }
+        match ending.as_bytes() {
+            [b'H' | b'Y', b'0'..=b'9'] => Some(Self {
+                code,
+                ending: Some(ending),
+            }),
+            _ => Some(Self {
+                code: code + &ending,
+                ending: None,
+            }),
+        }
+    }
+
+    /// Whether `text` has this code somewhere, as a whole token. One that has another ending is
+    /// another course's.
+    fn is_in(&self, text: &str) -> bool {
+        let mut before = None;
+        text.char_indices().any(|(at, c)| {
+            let begins = !before
+                .replace(c)
+                .is_some_and(|c| is_letter_of_a_code(c) || c.is_ascii_digit());
+            begins
+                && is_letter_of_a_code(c)
+                && Self::leading(&text[at..]).is_some_and(|found| {
+                    let endings = [&self.ending, &found.ending];
+                    found.code == self.code
+                        && (endings.contains(&&None) || self.ending == found.ending)
+                })
+        })
+    }
+}
+
+/// Letters that codes have: "期中DEMO101" has the code behind two others.
+fn is_letter_of_a_code(c: char) -> bool {
+    c.is_alphabetic() && c < '\u{2e80}'
+}
+
+/// "Organic Chemistry: Quiz 2" begins with `label`: there, with a colon or a dash behind it, it is
+/// the course. Spaces and case don't count.
+fn begins_with_label(title: &str, label: &str) -> bool {
+    let label = squash(label);
+    let mut rest = title.chars().filter(|c| !c.is_whitespace());
+    let mut upper = rest.by_ref().flat_map(char::to_uppercase);
+    let begins = !label.is_empty() && label.chars().all(|want| upper.next() == Some(want));
+    begins && matches!(rest.next(), Some(':' | '：' | '-' | '–' | '—'))
 }
 
 fn squash(text: &str) -> String {
@@ -865,7 +983,7 @@ pub struct StoredStudyPlan {
 
 #[cfg(test)]
 mod tests {
-    use super::hint_names_code;
+    use super::{entry_names_course, hint_names_code};
 
     #[test]
     fn a_hint_names_a_code_only_as_a_whole_token() {
@@ -877,6 +995,90 @@ mod tests {
         assert!(!hint_names_code("MAT135 F", "MAT1"));
         assert!(!hint_names_code("MAT135", ""));
         assert!(!hint_names_code("MA", "MAT135"));
+    }
+
+    /// The code of letters and a number counts anywhere, whatever Canvas or a folder adds to it.
+    #[test]
+    fn an_entry_names_a_course_by_its_code() {
+        let names = |title: &str, code: &str| entry_names_course(title, None, Some(code), "Demo");
+        for code in [
+            "DEMO101",
+            "demo 101",
+            "DEMO101H1 F LEC0101 20269",
+            "DEMO-101",
+        ] {
+            for title in [
+                "DEMO101: Quiz 2",
+                "Quiz 2 (DEMO101)",
+                "Quiz 2 - demo 101",
+                "Quiz 2 DEMO-101",
+                "Quiz 2 DEMO101H1 F",
+                "DEMO101-LEC0101 Quiz 2",
+                "期中DEMO101",
+                "DEMO101期中",
+            ] {
+                assert!(names(title, code), "{title} / {code}");
+            }
+            for title in [
+                "DEMO1011: Quiz 2",
+                "XDEMO101 Quiz 2",
+                "DEMO101A: Quiz 2",
+                "Quiz 101",
+                "DEMO 10 1x",
+                "",
+            ] {
+                assert!(!names(title, code), "{title} / {code}");
+            }
+        }
+        // Another campus has a course of its own.
+        assert!(names("DEMO101H5: Quiz 2", "DEMO101"));
+        assert!(!names("DEMO101H5: Quiz 2", "DEMO101H1 F"));
+        assert!(names("Quiz 2 (AB 12)", "AB 12"));
+        assert!(entry_names_course(
+            "Quiz 2",
+            Some("Section 2 of DEMO101"),
+            Some("DEMO101"),
+            ""
+        ));
+        assert!(!entry_names_course("Quiz 2", None, None, ""));
+        assert!(!entry_names_course(": Quiz 2", None, Some(""), ""));
+    }
+
+    /// Any other code can be an ordinary word, and so can a course's name.
+    #[test]
+    fn a_word_names_a_course_only_in_its_place() {
+        let named = |title: &str, brackets: Option<&str>, label: &str| {
+            let by_code = entry_names_course(title, brackets, Some(label), "Demo");
+            assert_eq!(by_code, entry_names_course(title, brackets, None, label));
+            by_code
+        };
+        for (title, label) in [
+            ("Math: Quiz 2", "Math"),
+            ("Math - Quiz 2", "math"),
+            ("Organic Chemistry: Quiz 2", "Organic Chemistry"),
+            ("organic chemistry – Quiz 2", "Organic Chemistry"),
+            ("有机化学：测验二", "有机化学"),
+            ("A1: Essay", "A1"),
+        ] {
+            assert!(named(title, None, label), "{title} / {label}");
+        }
+        for (title, label) in [
+            ("Math exam", "Math"),
+            ("Mathematics: Quiz 2", "Math"),
+            ("Chemistry exam", "Exam"),
+            ("Essay A1 due", "A1"),
+            ("Statistics test", "Statistics"),
+            ("Quiz 2: Organic Chemistry", "Organic Chemistry"),
+        ] {
+            assert!(!named(title, None, label), "{title} / {label}");
+        }
+        assert!(named("Quiz 2", Some("Math F LEC0101"), "Math"));
+        assert!(named(
+            "Quiz 2",
+            Some("Organic Chemistry"),
+            "Organic Chemistry"
+        ));
+        assert!(!named("Quiz 2", Some("Mathematics"), "Math"));
     }
 
     /// A folder is often called by the short code where the feed has the full one.

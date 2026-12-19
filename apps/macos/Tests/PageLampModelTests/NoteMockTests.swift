@@ -98,7 +98,7 @@ struct NoteMockTests {
         ])
         #expect(note.meta.generationId == "n1" && note.meta.feature == .weeklyNote && !note.automatic)
         #expect(note.meta.createdAt == time.now && note.meta.estCostMicroUsd == 600)
-        #expect(note.weekOf == "2026-09-28" && note.gradedWorkLeftOut == 0)
+        #expect(note.from == "2026-09-29" && note.to == "2026-10-06" && note.gradedWorkLeftOut == 0)
         // Hidden courses stay out; each course keeps its own AI state (No AI is structure only).
         let context = note.meta.context
         #expect(context.materialsIncluded == 0 && context.courses.allSatisfy { !$0.textIncluded })
@@ -107,14 +107,26 @@ struct NoteMockTests {
         #expect(try await service.weeklyNotes().map { $0.meta.generationId } == ["n1"])
     }
 
-    @Test("the week of a note is its Monday, whichever day the calendar's weeks start on")
-    func weekOf() async throws {
-        let time = TestTime(TestClock.at(2, 22))
+    @Test("a note covers the day it's written and the 7 after it, to the end of the last, and no classes")
+    func days() async throws {
+        let time = TestTime()
         let service = mock(.aiKey, time: time)
-        // Sunday 2026-09-27: the week of Monday the 21st.
-        #expect(try await write(service, "sun").weekOf == "2026-09-21")
-        time.set(monday(0))
-        #expect(try await write(service, "mon").weekOf == "2026-09-28")
+        // Monday, Thursday, Saturday, Sunday; early and late, the calendar's day and not UTC's.
+        for (day, from, to) in [
+            (3, "2026-09-28", "2026-10-05"), (6, "2026-10-01", "2026-10-08"), (8, "2026-10-03", "2026-10-10"),
+            (9, "2026-10-04", "2026-10-11"),
+        ] {
+            for hour in [0, 9, 23] {
+                time.set(TestClock.at(day, hour, 10))
+                let note = try await write(service, "n-\(day)-\(hour)")
+                #expect(note.from == from && note.to == to)
+                let due = try await service.listDeadlines(course: nil, daysAhead: 9, daysBack: 0).filter {
+                    $0.event.kind != .classEvent && ($0.event.dueAt ?? $0.event.startsAt ?? .distantFuture) < TestClock.at(day + 8, 0)
+                }
+                #expect(note.focus.map(\.text) == due.prefix(3).map { "Get ahead on \($0.event.title) before it's due." })
+                #expect(!note.text.contains("this week") && !note.text.contains("today"))
+            }
+        }
     }
 
     @Test("the last 5 are kept, newest first; Delete takes one, and then it isn't there")
@@ -299,7 +311,8 @@ struct NoteMockTests {
         let early = await failure { () async throws(PageLampFailure) in try await write(service, "auto-1", automatic: true) }
         #expect(early?.kind == .invalid)
         time.set(utc(2, 5, 30))
-        #expect(try await write(service, "auto-2", automatic: true).weekOf == "2026-11-02")
+        let note = try await write(service, "auto-2", automatic: true)
+        #expect(note.from == "2026-11-02" && note.to == "2026-11-09")
     }
 
     @Test("a course's generated content takes the notes that cover it; all of it, every note")

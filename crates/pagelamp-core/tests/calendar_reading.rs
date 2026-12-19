@@ -206,6 +206,60 @@ fn the_scan_reads_the_candidates_into_a_passing_proposal() {
     assert_eq!(proposal.passing, assembled.passing);
 }
 
+/// The first class of the student's calendar is checked against the dates a reading finds. Work to
+/// hand in is no class: a feed that holds nothing else must not move the first day.
+#[test]
+fn work_to_hand_in_is_not_the_first_class() {
+    let (store, course) = demo_store();
+    let feed = "ical:demo";
+    store
+        .upsert_source(&SourceRecord {
+            id: feed.into(),
+            kind: SourceKind::Ical,
+            label: "Demo calendar".into(),
+            config: json!({}),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+    let entry = |kind: EventKind, day: &str, starts: bool| {
+        let when = at(day);
+        Event {
+            id: format!("{feed}/event/{day}"),
+            source_id: feed.into(),
+            course_id: Some(COURSE.into()),
+            kind,
+            title: "Demo entry".into(),
+            starts_at: starts.then_some(when),
+            ends_at: starts.then_some(when + chrono::Duration::hours(1)),
+            due_at: (!starts).then_some(when),
+            url: None,
+            updated_at: when,
+            course_hint: None,
+        }
+    };
+    let first_class = |events: &[Event]| {
+        store.replace_events(feed, events).unwrap();
+        let signals = CandidateSignals::default();
+        let inputs = reading_inputs(&store, &course, as_of(), &signals).unwrap();
+        (inputs.checks.first_class_event, inputs.scan(None).unwrap())
+    };
+    // The second one is of a kind PageLamp doesn't know (`deadline_kind`).
+    let work = [
+        entry(EventKind::AssignmentDue, "2026-09-18", false),
+        entry(EventKind::ClassEvent, "2026-09-25", false),
+    ];
+    let (first, read) = first_class(&work);
+    assert_eq!(first, None);
+    assert!(read.passing, "{:?}", read.conflicts);
+    // A class has a length, and does count: this one disagrees with the syllabus.
+    let lecture = entry(EventKind::ClassEvent, "2026-10-02", true);
+    let (first, read) = first_class(&[&work[..], &[lecture]].concat());
+    assert_eq!(first, Some(date("2026-10-02")));
+    assert!(!read.passing);
+}
+
 #[test]
 fn the_fingerprint_follows_the_candidates_text() {
     let (store, course) = demo_store();
