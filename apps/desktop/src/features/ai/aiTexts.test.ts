@@ -7,15 +7,23 @@ import type { CandidateReason } from "@/api/generated";
 import en from "@/i18n/locales/en/ai.json";
 import enConnect from "@/i18n/locales/en/connect.json";
 import enCourse from "@/i18n/locales/en/course.json";
+import enExplain from "@/i18n/locales/en/explain.json";
+import enOnboarding from "@/i18n/locales/en/onboarding.json";
+import enPlan from "@/i18n/locales/en/plan.json";
 import enProposals from "@/i18n/locales/en/proposals.json";
 import enSettings from "@/i18n/locales/en/settings.json";
 import enUpdates from "@/i18n/locales/en/updates.json";
+import enWeeklyNote from "@/i18n/locales/en/weeklyNote.json";
 import zh from "@/i18n/locales/zh-CN/ai.json";
 import zhConnect from "@/i18n/locales/zh-CN/connect.json";
 import zhCourse from "@/i18n/locales/zh-CN/course.json";
+import zhExplain from "@/i18n/locales/zh-CN/explain.json";
+import zhOnboarding from "@/i18n/locales/zh-CN/onboarding.json";
+import zhPlan from "@/i18n/locales/zh-CN/plan.json";
 import zhProposals from "@/i18n/locales/zh-CN/proposals.json";
 import zhSettings from "@/i18n/locales/zh-CN/settings.json";
 import zhUpdates from "@/i18n/locales/zh-CN/updates.json";
+import zhWeeklyNote from "@/i18n/locales/zh-CN/weeklyNote.json";
 
 // What the AI settings and the disclosure say is what this build does: one list of features
 // (AI_FEATURES), the same as the facade's, named in the texts, and a wording version in Rust that
@@ -298,6 +306,43 @@ describe("what the note says is sent", () => {
     for (const { structure, material_text, onDevice } of Object.values(sent)) {
       expect(`${structure} ${material_text} ${onDevice}`).not.toMatch(/cloud|云端/i);
     }
+  });
+});
+
+describe("what the other screens say is sent", () => {
+  it("is no material text for a plan: the gate builds one from structure for every course", () => {
+    const rust = readFileSync(buildersRs, "utf8");
+    const plan = /^pub fn plan_context\([\s\S]*?^}/m.exec(rust)?.[0] ?? "";
+    expect(plan).toContain("course_structure(");
+    expect(plan).not.toContain("Block::Material");
+    expect(enPlan.form.coursesHint).toBe(
+      "Each course is planned from its structure, such as titles and dates. None of the text of " +
+        "its materials is sent.",
+    );
+    expect(zhPlan.form.coursesHint).toBe(
+      "每门课程都只按课程结构（例如标题和日期）来规划，不会发送任何资料正文。",
+    );
+  });
+
+  it("is said of PageLamp, not of every app, in the offer too", () => {
+    // The student's own AI app has its own switch: "nothing is sent" would speak for it as well.
+    const sentence = {
+      en: "{{product}} sends nothing to an AI service until you set one up and read what it receives.",
+      zh: "在你设置好一个模型、并看过它会收到哪些内容之前，{{product}} 不会把任何内容发给 AI 服务。",
+    };
+    for (const text of [en.settings.description, enOnboarding.aiOffer.body]) {
+      expect(text.endsWith(sentence.en), text).toBe(true);
+    }
+    for (const text of [zh.settings.description, zhOnboarding.aiOffer.body]) {
+      expect(text.endsWith(sentence.zh), text).toBe(true);
+    }
+  });
+
+  it("names the weekly note on the Explain tab as its card does", () => {
+    expect(zhExplain.withoutCloud.structure).toContain(zhWeeklyNote.title);
+    expect(enExplain.withoutCloud.structure.toLowerCase()).toContain(
+      enWeeklyNote.title.toLowerCase(),
+    );
   });
 });
 

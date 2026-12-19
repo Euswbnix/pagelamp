@@ -1380,7 +1380,7 @@
 "mac.weeklyNote.showFrom" = "Show the note from %1$@";
 "mac.weeklyNote.write" = "Write My Weekly Note";
 "mac.weeklyNote.writeAgain" = "Write a New Note";
-"onboarding.aiOffer.body" = "With a model you choose, PageLamp can plan your study week and explain a week's materials, citing the pages it read. Nothing is sent to an AI service until you set one up and read what it receives.";
+"onboarding.aiOffer.body" = "With a model you choose, PageLamp can plan your study week and explain a week's materials, citing the pages it read. PageLamp sends nothing to an AI service until you set one up and read what it receives.";
 "onboarding.aiOffer.later" = "You can set one up any time in Settings → AI models.";
 "onboarding.aiOffer.notNow" = "Not now";
 "onboarding.aiOffer.setUp" = "Set up a model";
@@ -1438,7 +1438,7 @@
 "plan.draft.title" = "Your draft plan";
 "plan.entry" = "Plan with PageLamp…";
 "plan.form.courses" = "Courses";
-"plan.form.coursesHint" = "The model reads only the material text your AI settings allow; the other courses are planned from their structure.";
+"plan.form.coursesHint" = "Each course is planned from its structure, such as titles and dates. None of the text of its materials is sent.";
 "plan.form.daysOff" = "Days off";
 "plan.form.daysOffHint" = "No study is planned on these days.";
 "plan.form.generate" = "Write my plan";
