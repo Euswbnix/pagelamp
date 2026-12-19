@@ -167,6 +167,11 @@ pub(super) fn is_of_something_else(text: &str, name: &Range<usize>) -> bool {
             r"(?i)(?-u:\b)(?:class(?:es)?|lectures?|seminars?|course|teaching|instruction)(?-u:\b)",
         )
     });
+    static SCHOOL: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)^[\s*_#•·–—-]*(?:the\s+)?(?:university|school|campus|faculty)(?:['’]s)?(?:\s+(?:dates|calendar|schedule))?\s*$",
+        )
+    });
     static WHICH: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)(?-u:\b)(?:which|that|whom)\s*$"));
     static WHERE: LazyLock<Regex> = LazyLock::new(|| {
         regex(
@@ -210,7 +215,7 @@ pub(super) fn is_of_something_else(text: &str, name: &Range<usize>) -> bool {
     let before = &before[..article.unwrap_or(before.len())];
     // "About the schedule, after all: Classes begin …" names the classes itself.
     let is_label = |label: &str| match SUBJECT.is_match(words) {
-        true => names_group(label),
+        true => names_group(label) || SCHOOL.is_match(label),
         false => !OF_THE_COURSE.is_match(label) && !SENTENCE.is_match(label),
     };
     WHICH.is_match(before)

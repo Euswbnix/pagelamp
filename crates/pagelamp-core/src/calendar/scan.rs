@@ -1769,6 +1769,8 @@ mod tests {
             "Our first novel is The Mill, which we start on September 16 and finish on October 7.",
             "Student presentations: we begin on September 30, two a week.",
             "Tutorials: classes begin on September 21.",
+            "University: classes begin August 31.",
+            "University dates: classes begin August 31.",
             "The film club is open to all: we meet every Wednesday from September 9 to December 2.",
             "In the labs we start on September 16.",
             "The workshop begins on October 14.",
