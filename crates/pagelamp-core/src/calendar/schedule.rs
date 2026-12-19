@@ -4,10 +4,12 @@
 
 use chrono::{Datelike, NaiveDate};
 
-use super::scan::cell_table;
+use super::scan::{cell_table, heads_columns};
 use super::text::TextPart;
 use super::validate::{DateEvidence, MAX_QUOTE_CHARS, heads_week_column};
-use super::wording::{cell_number, headings_at, row_number, week_dates};
+use super::wording::{
+    cell_number, heading_of, headings_at, heads_work, names_days_off, row_number, week_dates,
+};
 use crate::dates::parse::{
     DateMention, NumericOrder, find_dates, leading_week_number, normalise, numeric_order,
     week_number,
@@ -15,6 +17,9 @@ use crate::dates::parse::{
 
 /// Between the number and the day of a row whose cells are one a line are at most so many lines.
 const MAX_ROW_LINES: usize = 8;
+/// So many days later or earlier, a week has moved. Less is another class of the same week, also
+/// over a weekend; more is the other half of a full-year course, which counts from 1 again.
+const MOVED_DAYS: std::ops::RangeInclusive<i64> = 7..=21;
 
 /// The lines of a material, in which the rows of its schedule are looked for. Each is read once,
 /// under the headings above it: a long material has thousands of them.
@@ -25,10 +30,16 @@ pub struct Schedule {
 
 /// A line, or a whole row of a table with one cell a line.
 struct Line {
+    text: String,
+    after_blank: bool,
     /// The number of the week whose row this is.
     week: Option<u32>,
+    /// That number stands where a row has it, and not somewhere in a sentence.
+    is_row: bool,
     /// The days it gives as that week's, and not in its topic.
     days: Vec<DateMention>,
+    /// Of these, the ones in its date column, beside its number or in a cell by themselves.
+    own: Vec<DateMention>,
     /// All its dates.
     dates: Vec<DateMention>,
     /// It starts with a week's number ("Week 2: Cells") or has nothing else ("2"): also without
@@ -46,13 +57,16 @@ impl Schedule {
         let order = numeric_order(&texts.join("\n"));
         let texts: Vec<&str> = texts.iter().flat_map(|text| text.lines()).collect();
         let (mut headings, mut week_column) = (None, None);
-        let mut lines = Vec::new();
+        let mut lines: Vec<Line> = Vec::new();
+        let mut after_blank = false;
         let mut at = 0;
         while at < texts.len() {
             headings = headings_at(&texts, at).or(headings);
-            week_column = Some(texts[at])
-                .filter(|line| heads_week_column(line))
-                .or(week_column);
+            // (The scan reads rows below a heading with a year in it, or a long one, too.)
+            let heads_weeks = |line: &&str| {
+                heads_week_column(line) || heads_columns(line) && row_number(line, None).is_none()
+            };
+            week_column = Some(texts[at]).filter(heads_weeks).or(week_column);
             if let Some((heading, rows)) = cell_table(&texts, at, order) {
                 let columns: Vec<String> = heading.iter().map(|cell| cell.to_string()).collect();
                 at += heading.len();
@@ -64,17 +78,26 @@ impl Schedule {
             }
             // (No row that was quoted is longer.)
             let line: String = texts[at].trim().chars().take(MAX_QUOTE_CHARS).collect();
-            if !line.is_empty() {
-                lines.push(Line::of(&line, headings.as_deref(), week_column, order));
-            }
             at += 1;
+            if line.is_empty() {
+                after_blank = true;
+                continue;
+            }
+            let line = Line::of(line, headings.as_deref(), week_column, order);
+            lines.push(Line {
+                after_blank,
+                ..line
+            });
+            after_blank = false;
         }
         Schedule { lines, order }
     }
 
-    /// Whether a row has this number and this day, whatever else it says now. The row's `words`
-    /// as they were tell which of the two comes first, and whether the day follows from the other
-    /// rows: then one without a day of its own will do.
+    /// Whether a row has this number and this day, whatever its topic is now. The row's `words` as
+    /// they were tell which of the two comes first, and whether the day follows from the other
+    /// rows: then one without a day of its own will do. A row that says now that there are no
+    /// classes isn't the week's any more. Nor is any, if one gives the week a day some weeks later
+    /// or earlier: the old day can still stand in a sentence, or in the table of the labs.
     pub fn has_week(&self, week: u32, day: NaiveDate, words: &DateEvidence) -> bool {
         let is_it = |date: &DateMention| {
             (date.start.month, date.start.day) == (day.month(), day.day())
@@ -83,26 +106,57 @@ impl Schedule {
         let quote = normalise(words.quote.as_deref().unwrap_or_default());
         let date = find_dates(&quote, self.order).into_iter().find(is_it);
         let day_first = date.is_some_and(|date| !has_number(&quote[..date.range.start], week));
-        self.lines.iter().enumerate().any(|(at, line)| {
+        let number_at = |at: usize| self.number_beside(at, day_first);
+        let is_weeks = |at: usize, line: &Line| {
+            let beside = || number_at(at).and_then(|at| self.lines[at].number);
+            line.week == Some(week) || line.is_day && beside() == Some(week)
+        };
+        let gives_it = |(at, line): &(usize, &Line)| {
             if line.days.iter().any(is_it) {
-                return line.week == Some(week)
-                    || line.is_day && self.week_beside(at, day_first) == Some(week);
+                return is_weeks(*at, line);
             }
             // "Week 5: Midterm test (October 6)": the test is on the day of the week.
-            let is_tests = line.number == Some(week) && line.dates.iter().any(is_it);
-            line.days.is_empty() && (is_tests || words.derived && self.has_undated(week, at))
-        })
+            let is_tests = line.is_row && line.week == Some(week) && line.dates.iter().any(is_it);
+            line.days.is_empty() && (is_tests || words.derived && self.has_undated(week, *at))
+        };
+        let has_moved = |(at, line): (usize, &Line)| {
+            let moved = |date: &DateMention| {
+                days_apart(date, day).is_some_and(|days| MOVED_DAYS.contains(&days))
+            };
+            // (Below the last row, there can be a table of other dates.)
+            let is_next = |number: usize| self.lines[number].is_number && number.abs_diff(at) == 1;
+            let is_own = !line.is_day || number_at(at).is_some_and(is_next);
+            is_own
+                && line.own.iter().any(moved)
+                && !line.days.iter().any(is_it)
+                && is_weeks(at, line)
+        };
+        let lines = || self.lines.iter().enumerate();
+        let mut rows: Vec<(usize, &Line)> = lines().filter(gives_it).collect();
+        if rows.is_empty() || lines().any(has_moved) {
+            return false;
+        }
+        if is_off(&quote) {
+            return true;
+        }
+        // "The essay is due in Week 10" says nothing about a class next to the week's own row.
+        let is_row = |(_, line): &(usize, &Line)| line.is_row || line.is_day;
+        if rows.iter().any(is_row) {
+            rows.retain(is_row);
+        }
+        rows.iter()
+            .any(|(at, _)| !is_off(&self.row_at(*at, day_first)))
     }
 
-    /// The number of the row whose day is the line `at`, in a table with one cell a line.
-    fn week_beside(&self, at: usize, day_first: bool) -> Option<u32> {
-        let is_cell = |line: &&Line| line.number.is_some() || line.is_day;
-        let (before, after) = (self.lines[..at].iter().rev(), self.lines[at + 1..].iter());
+    /// The line with the number of the row whose day is the line `at`, in a table with one cell a
+    /// line.
+    fn number_beside(&self, at: usize, day_first: bool) -> Option<usize> {
+        let is_cell = |at: &usize| self.lines[*at].number.is_some() || self.lines[*at].is_day;
         let cell = match day_first {
-            true => after.take(MAX_ROW_LINES).find(is_cell),
-            false => before.take(MAX_ROW_LINES).find(is_cell),
+            true => (at + 1..self.lines.len()).take(MAX_ROW_LINES).find(is_cell),
+            false => (0..at).rev().take(MAX_ROW_LINES).find(is_cell),
         };
-        cell?.number
+        cell.filter(|at| self.lines[*at].number.is_some())
     }
 
     /// Whether the line `at` starts a row with this number that has no day, also not in one of the
@@ -118,17 +172,44 @@ impl Schedule {
             _ => line.week == Some(week),
         }
     }
+
+    /// All words of the row in which the line `at` gives a week: in a table with one cell a line,
+    /// up to the next row's first cell.
+    fn row_at(&self, at: usize, day_first: bool) -> String {
+        let line = &self.lines[at];
+        if !line.is_day && !line.is_number {
+            return line.text.clone();
+        }
+        let first = match line.is_day && !day_first {
+            true => self.number_beside(at, day_first).unwrap_or(at),
+            false => at,
+        };
+        let by_day = self.lines[first].is_day;
+        let starts_row = |line: &&Line| {
+            line.after_blank
+                || if by_day {
+                    line.is_day
+                } else {
+                    line.number.is_some()
+                }
+        };
+        let rest = self.lines[first + 1..].iter().take(MAX_ROW_LINES);
+        let rest = rest.take_while(|line| !starts_row(line));
+        let cells = std::iter::once(&self.lines[first]).chain(rest);
+        let cells: Vec<&str> = cells.map(|line| line.text.as_str()).collect();
+        cells.join("\n")
+    }
 }
 
 impl Line {
     fn of(
-        line: &str,
+        line: String,
         columns: Option<&[String]>,
         week_column: Option<&str>,
         order: Option<NumericOrder>,
     ) -> Line {
-        let dates = find_dates(line, order);
-        let mut days = week_dates(line, columns, order).dates;
+        let dates = find_dates(&line, order);
+        let (mut days, mut own) = Line::days_of(&line, columns, order);
         let opening = dates
             .first()
             .filter(|first| !line[..first.range.start].contains(char::is_alphanumeric));
@@ -138,25 +219,30 @@ impl Line {
             row_number(rest, None).is_some() && !days.contains(day)
         });
         days.extend(before_number.cloned());
+        own.extend(before_number.cloned());
         // "28 oct. | Semaine de lecture": 28 is a day.
-        let leading = || {
-            leading_week_number(line, week_column)
-                .filter(|_| opening.is_none() || week_number(line).is_some())
-        };
-        let week = row_number(line, columns).or_else(leading);
+        let leading = leading_week_number(&line, week_column)
+            .filter(|_| opening.is_none() || week_number(&line).is_some());
+        let by_column = row_number(&line, columns);
+        let week = by_column.or(leading);
         // "Sept 22", "Sept 22, Sept 24", "Sept 22, 10:00-12:00"
         let is_day = opening.is_some() && week.is_none();
         if is_day {
             // (Under headings with the date last, a row's last date is the only one.)
-            days = week_dates(line, None, order).dates;
+            days = week_dates(&line, None, order).dates;
+            own = opening.cloned().into_iter().collect();
         }
         Line {
             week,
+            is_row: by_column.is_some() || week.is_some() && week_number(&line).is_none(),
             days,
+            own,
             dates,
-            number: row_number(line, None).or_else(|| cell_number(line)),
-            is_number: cell_number(line).is_some(),
+            number: row_number(&line, None).or_else(|| cell_number(&line)),
+            is_number: cell_number(&line).is_some(),
             is_day,
+            after_blank: false,
+            text: line,
         }
     }
 
@@ -164,15 +250,49 @@ impl Line {
     fn of_cells(cells: &[&str], columns: &[String], order: Option<NumericOrder>) -> Line {
         let row = cells.join("\n");
         let number = cells.first().and_then(|cell| cell_number(cell));
+        let (days, own) = Line::days_of(&row, Some(columns), order);
         Line {
             week: number,
-            days: week_dates(&row, Some(columns), order).dates,
+            is_row: true,
+            days,
+            own,
             dates: find_dates(&row, order),
             number,
             is_number: false,
             is_day: false,
+            after_blank: false,
+            text: row,
         }
     }
+
+    /// The days a row gives as its week's, and of these its own.
+    fn days_of(
+        row: &str,
+        columns: Option<&[String]>,
+        order: Option<NumericOrder>,
+    ) -> (Vec<DateMention>, Vec<DateMention>) {
+        let found = week_dates(row, columns, order);
+        let mut own = found.dates.clone();
+        // ("Week | Due | Homework": what is due in a week can be due in a later one.)
+        own.retain(|day| found.own && !heading_of(row, columns, day).is_some_and(heads_work));
+        (found.dates, own)
+    }
+}
+
+/// Whether the words say that there are no classes ("Reading week", "We do not meet this week").
+fn is_off(words: &str) -> bool {
+    names_days_off(words).is_some_and(|named| named.own)
+}
+
+/// How many days lie between the two, in the nearest year if the date has none.
+fn days_apart(date: &DateMention, day: NaiveDate) -> Option<i64> {
+    let date = date.start;
+    let years = match date.year {
+        Some(year) => year..=year,
+        None => day.year() - 1..=day.year() + 1,
+    };
+    let dates = years.filter_map(|year| NaiveDate::from_ymd_opt(year, date.month, date.day));
+    dates.map(|date| (date - day).num_days().abs()).min()
 }
 
 fn has_number(text: &str, number: u32) -> bool {
@@ -271,6 +391,25 @@ mod tests {
             let (page, day) = (week + 30, on.format("%b %-d").to_string());
             cells(&[&week.to_string(), &page.to_string(), &day, topic])
         }),
+        // A heading with a number in it, and one longer than headings are elsewhere.
+        ("Week\tDate (2026)\tTopic\n", |week, on, topic| {
+            format!("{week}\t{}\t{topic}\n", on.format("%b %-d"))
+        }),
+        (
+            "Week\tDate\tTopic\tReadings from the course book and the papers on the course page, \
+             to be done before the class of that week in the order given here\n",
+            |week, on, topic| format!("{week}\t{}\t{topic}\n", on.format("%b %-d")),
+        ),
+    ];
+
+    /// What a row says when there are no classes in its week.
+    const NO_CLASS: [&str; 6] = [
+        "Reading week",
+        "We do not meet this week",
+        "No meeting this week",
+        "CLASS CANCELLED - instructor sick",
+        "CANCELLED: Glaze",
+        "停课",
     ];
 
     /// Cells with a line each; an empty one leaves no line.
@@ -329,6 +468,32 @@ mod tests {
                 assert!(has(&|rows| rows.insert(at + 1, second.clone())), "{what}");
                 assert!(has(&|rows| rows.insert(at, second.clone())), "{what}");
 
+                // No classes in that week, where there were some, or as the row had said already.
+                for topic in NO_CLASS {
+                    assert!(!has(&|rows| rows[at].2 = topic.into()), "{what}: {topic:?}");
+                    let said = words(&row(week, on, "Reading week"), false);
+                    let mut rows = all.clone();
+                    rows[at].2 = topic.into();
+                    let is_there = schedule(&text(&rows)).has_week(week, on, &said);
+                    // (With a number before the day, the scan takes such a row for one without a
+                    // number, and quotes it for no week.)
+                    assert!(is_there || heading.contains("Page"), "{what}: {topic:?}");
+                }
+                // The rows beside it say so, and topics that only have such words.
+                assert!(
+                    has(&|rows| {
+                        rows[at - 1].2 = NO_CLASS[0].into();
+                        rows[at + 1].2 = NO_CLASS[1].into();
+                    }),
+                    "{what}"
+                );
+                for topic in [
+                    "Review of the weeks before the break",
+                    "Loops, break statements",
+                ] {
+                    assert!(has(&|rows| rows[at].2 = topic.into()), "{what}: {topic:?}");
+                }
+
                 // The row a week later, alone or with all that follow.
                 let later = |row: &mut Row| row.1 += TimeDelta::weeks(1);
                 assert!(!has(&|rows| later(&mut rows[at])), "{what}");
@@ -381,6 +546,140 @@ mod tests {
                 assert!(!has(row), "{before:?}: {row:?}");
             }
         }
+    }
+
+    /// The day of a week follows from the other rows, and its row now says that there are no
+    /// classes.
+    #[test]
+    fn a_week_without_a_day_is_gone_once_it_has_no_classes() {
+        let layouts: [(&str, fn(&str) -> String); 3] = [
+            ("", |topic| format!("Week 3: {topic}")),
+            ("Week\tTopic\n", |topic| format!("3\t{topic}")),
+            ("Week\nTopic\n", |topic| format!("3\n{topic}")),
+        ];
+        for (heading, row) in layouts {
+            let has = |before: &str, topic: &str, below: &str| {
+                let text = format!(
+                    "{heading}1\nSept 8\nClay\n2\nKiln\n{}\n4\nFiring\n\n{below}",
+                    row(topic)
+                );
+                schedule(&text).has_week(3, day("2026-09-22"), &words(&row(before), true))
+            };
+            for topic in NO_CLASS {
+                assert!(!has("Glass", topic, ""), "{heading:?} {topic:?}");
+                assert!(has("Reading week", topic, ""), "{heading:?} {topic:?}");
+                // A sentence that names the week says nothing about its classes.
+                let essay = "The essay is handed out in Week 3.\n";
+                assert!(!has("Glass", topic, essay), "{heading:?} {topic:?}");
+            }
+            assert!(has("Glass", "Glaze", ""), "{heading:?}");
+        }
+    }
+
+    /// A second table still has a class on that day.
+    #[test]
+    fn a_week_without_lectures_is_there_while_the_labs_go_on() {
+        let before = words("Week 3 (September 22): Glass", false);
+        let has = |labs: &str| {
+            let text = format!(
+                "Lectures\nWeek 2 (September 15): Kiln\nWeek 3 (September 22): No class\n\
+                 Labs\nWeek 2 (September 15): Lab 1\nWeek 3 (September 22): {labs}\n"
+            );
+            schedule(&text).has_week(3, day("2026-09-22"), &before)
+        };
+        assert!(has("Lab 2"));
+        assert!(!has("No class"));
+    }
+
+    /// One row gives the week a day some weeks from the old one, which still stands somewhere else.
+    #[test]
+    fn a_week_that_a_row_gives_another_day_is_gone() {
+        let before = words("Week 8 (October 27): Glass", false);
+        let has = |text: &str| schedule(text).has_week(8, day("2026-10-27"), &before);
+        let with = |rows: &str, rest: &str| {
+            has(&format!(
+                "Week 7 (October 20): Kiln\n{rows}\nWeek 10 (November 17): Firing\n\n{rest}\n"
+            ))
+        };
+        const MOVED: &str = "Week 8 (November 3): Glaze\nWeek 9 (November 10): Review";
+        for old in [
+            "Labs\nWeek 7 (October 20): Lab 5\nWeek 8 (October 27): Lab 6",
+            "In Week 8 the tutorial of October 27 is online.",
+            "October 27: Week 8, chapter 3",
+        ] {
+            assert!(with("Week 8 (October 27): Glaze", old), "{old}");
+            assert!(!with(MOVED, old), "{old}");
+            for (other, is_there) in [
+                ("October 20", false),
+                ("November 17", false),
+                ("November 3, 2026", false),
+                // Another class of that week, also over a weekend.
+                ("October 29", true),
+                ("November 2", true),
+                // The second half of a full-year course, and another year's schedule.
+                ("November 24", true),
+                ("November 3, 2027", true),
+            ] {
+                let row = format!("Week 8 ({other}): Glaze");
+                assert_eq!(with(&row, old), is_there, "{other} {old}");
+            }
+        }
+        // What is due in a later week moves nothing.
+        const ROW: &str = "Week 8 (October 27): Glaze";
+        for other in [
+            "Week 8: Essay due November 6",
+            "Week 8: Essay (hand in by November 6)",
+            "Week\tDue\tHomework\n8\tNovember 6\tEssay",
+            "Week 8 (October 27, November 3): Glaze, two classes",
+        ] {
+            assert!(with(ROW, other), "{other}");
+        }
+        // One cell a line.
+        let cells = |days: [&str; 2], rest: &str| {
+            let [second, last] = days;
+            has(&format!(
+                "Week\nDate\nTopic\n7\nOct 20\nKiln\n8\n{second}\nGlaze\n9\n{last}\nReview\n\n{rest}"
+            ))
+        };
+        const OLD: &str = "In Week 8 the tutorial of October 27 is online.";
+        assert!(cells(["Oct 27", "Nov 3"], OLD));
+        assert!(!cells(["Nov 3", "Nov 10"], OLD));
+    }
+
+    /// The same where the table has a row with a line too many, and is read line by line: only a
+    /// day next to the number is the week's, whichever comes first.
+    #[test]
+    fn a_day_next_to_the_number_moves_the_week() {
+        let has = |before: &str, text: &str| {
+            schedule(text).has_week(3, day("2026-09-22"), &words(before, false))
+        };
+        const OLD: &str = "Week 3 (September 22): Lab 2\n";
+        for (before, rows) in [
+            (
+                "3 Sept 22 Glass",
+                "2\nSept 15\nKiln\n3\nDAY\nGlaze\nChapter 3\n",
+            ),
+            (
+                "Sept 22 3 Glass",
+                "Sept 15\n2\nKiln\nDAY\n3\nGlaze\nChapter 3\n",
+            ),
+        ] {
+            let with = |day: &str| format!("{}\n{OLD}", rows.replace("DAY", day));
+            assert!(has(before, &with("Sept 22")), "{rows}");
+            assert!(has(before, &with("Sept 24")), "{rows}");
+            assert!(!has(before, &with("Sept 29")), "{rows}");
+        }
+        // Dates below the last row.
+        let below = format!("2\nKiln\n3\nGlaze\nQuiz 1\nOctober 2\n\n{OLD}");
+        assert!(has("Week 3 (September 22): Glass", &below));
+    }
+
+    /// Text that isn't a word of any language: an accent after an underscore.
+    #[test]
+    fn an_accent_without_its_letter_is_read_too() {
+        let text = "Week\nDate\nTopic\n1\ne_\u{0301}Sep-1\nClay\n2\nSept 8\nKiln\n";
+        let before = words("2 Sept 8 Glass", false);
+        assert!(schedule(text).has_week(2, day("2026-09-08"), &before));
     }
 
     /// "10 Nov" starts with a day, also under "Week".

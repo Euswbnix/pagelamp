@@ -467,7 +467,7 @@ pub(super) fn week_dates(
 }
 
 /// Whether a column is about work that is due or tests.
-fn heads_work(heading: &str) -> bool {
+pub(super) fn heads_work(heading: &str) -> bool {
     static WORK: LazyLock<Regex> = LazyLock::new(|| {
         regex(
             r"(?i)(?-u:\b)(?:homework|hw|assignments?|problem\s+sets?|exercises?|(?:lab|work|exercise)\s*sheets?|devoirs?|travaux)(?-u:\b)|作业|作業",
