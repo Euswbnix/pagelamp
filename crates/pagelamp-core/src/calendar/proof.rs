@@ -246,6 +246,8 @@ pub struct Facts {
     pub classes: Vec<StatedClass>,
     /// The weekdays on which the class meets, where the text says so.
     pub weekdays: Vec<Weekday>,
+    /// The weekdays on which it may meet: the text gives them without saying of what they are.
+    pub bare_weekdays: Vec<Weekday>,
     pub marks: Vec<WeekMark>,
     /// Classes dated without a week number: the rows of a schedule of class days, and
     /// statements about one.
@@ -264,6 +266,11 @@ pub struct Facts {
 }
 
 impl Facts {
+    /// The weekdays on which a row may be a class.
+    fn perhaps_weekdays(&self) -> Vec<Weekday> {
+        [&self.weekdays[..], &self.bare_weekdays].concat()
+    }
+
     /// The day the text plainly calls the first class of the course (or the last), if it is one
     /// day and no term's.
     pub(super) fn stated_class(&self, last: bool) -> Option<NaiveDate> {
@@ -321,6 +328,7 @@ pub(super) fn facts(sources: &HashMap<String, SourceMaterial>, first_class: Naiv
         facts.unread.append(&mut own.unread);
         facts.other_years.append(&mut own.other_years);
         facts.weekdays.extend(weekdays);
+        facts.bare_weekdays.extend(forms::bare_weekdays(&text));
         lectures |= forms::has_lectures(&text);
     }
     for place in facts.days_off.iter_mut().filter(|_| lectures) {
@@ -885,10 +893,11 @@ impl Claimed<'_> {
         };
         // A row before it that names only work may be a class too.
         let weekdays = &self.facts.weekdays;
+        let perhaps = self.facts.perhaps_weekdays();
         let may_be_earlier = self
             .dated()
             .filter(opens)
-            .any(|(on, _, row)| on < date && is_on_day_of_class(row, &self.rows, weekdays, date));
+            .any(|(on, _, row)| on < date && is_on_day_of_class(row, &self.rows, &perhaps, date));
         if may_be_earlier || self.unclear.first {
             return false;
         }
@@ -915,7 +924,7 @@ impl Claimed<'_> {
         let shown = self.states(half, true, date).unwrap_or_else(|| {
             let exams = self.exam_period;
             let exams = exams.filter(|_| ends_course && !self.unclear.last);
-            let last = |exams| last_before_exams(&self.rows, &self.facts.weekdays, exams);
+            let last = |exams| last_before_exams(&self.rows, self.facts, exams);
             exams.is_some_and(|exams| last(exams) == Some(date))
         });
         (!shown || !self.is_class_day(date)).then(|| what.on(date).with(evidence.to_vec()))
@@ -1467,9 +1476,11 @@ fn says(evidence: &[DateEvidence], is_so: impl Fn(&str) -> bool) -> bool {
 /// The last day of a schedule of class days that runs to the final exams.
 pub(super) fn last_before_exams(
     rows: &[&ValidWeek],
-    weekdays: &[Weekday],
+    facts: &Facts,
     (exams, words): (DateSpan, &[DateEvidence]),
 ) -> Option<NaiveDate> {
+    let weekdays = &facts.weekdays;
+    let perhaps = facts.perhaps_weekdays();
     let is_exam = |row: &ValidWeek| forms::holds_final_exam(&row.evidence.words(), row.starts_on);
     let days = rows
         .iter()
@@ -1484,7 +1495,7 @@ pub(super) fn last_before_exams(
             .filter(|_| work.own_date && work.work == Work::Only);
         on.is_some_and(|on| last < on && on < exams.start)
             && !work.beside
-            && (is_on_day_of_class(work, rows, weekdays, last)
+            && (is_on_day_of_class(work, rows, &perhaps, last)
                 || are_together(work, row, rows, weekdays))
     });
     let may_be_work = may_be_beside(row, last, rows, weekdays);

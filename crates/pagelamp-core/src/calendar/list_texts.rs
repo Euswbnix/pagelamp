@@ -407,6 +407,29 @@ fn a_table_under_the_name_of_some_work_is_no_schedule() {
     }
 }
 
+/// The text gives the days of the week with a time, without saying of what: work on one of them may
+/// be the last class. On another day it is none.
+#[test]
+fn work_on_a_weekday_with_a_time_leaves_the_end_open() {
+    let once = rows(&ONCE, 13, ("Maps", "Harbours"), &in_words);
+    for what in ["Final paper due", "Final projects"] {
+        for (days, expected) in [
+            (
+                "Tues & Thurs 2:30-3:45 pm, Room 204",
+                "? exams 12-09..12-22 LastClass",
+            ),
+            ("Tuesdays 2:30-5:30", "12-01 exams 12-09..12-22"),
+            (
+                "Office hours:\nThursdays 2-3 pm",
+                "12-01 exams 12-09..12-22",
+            ),
+        ] {
+            let text = format!("{EXAMS}{days}\n\n{once}Week 13 (Dec 3): {what}\n");
+            assert_eq!(read(&text), format!("09-08..{expected}"), "{days} {what}");
+        }
+    }
+}
+
 /// A web table has one cell a line: work on another day of the last week leaves the end open where
 /// the classes are on one day and the text doesn't name it.
 #[test]

@@ -637,7 +637,7 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         && !input.checks.unclear.last
         && let Some(on) = last_before_exams(
             &all_rows,
-            &input.checks.facts.weekdays,
+            &input.checks.facts,
             (exams.span(), &exams.evidence),
         )
     {

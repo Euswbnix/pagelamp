@@ -932,7 +932,7 @@ fn weekdays_in(text: &str) -> Vec<(Weekday, Range<usize>)> {
 pub(super) fn class_weekdays(text: &str) -> Vec<Weekday> {
     static LINKS: LazyLock<Regex> = LazyLock::new(|| {
         regex(
-            r"(?i)^(?:[\s:：|,(（*_–—-]|(?-u:\b)(?:meets?|meetings?|times?|days?|hours?|schedule|is|are|will|be|held|on|every|each|the|when|takes?|place|twice|once|two|a|week|weekly|both|ont|lieu|le|les|tous|chaque|se|donnent?|immer)(?-u:\b)|时间|時間|每|在|于)*$",
+            r"(?i)^(?:[\s:：|,/(（*_–—-]|(?-u:\b)(?:meets?|meetings?|times?|days?|hours?|schedule|is|are|will|be|held|on|every|each|the|when|takes?|place|twice|once|two|a|week|weekly|both|ont|lieu|le|les|tous|chaque|se|donnent?|immer)(?-u:\b)|时间|時間|每|在|于)*$",
         )
     });
     static TIME: LazyLock<Regex> = LazyLock::new(|| {
@@ -953,7 +953,7 @@ pub(super) fn class_weekdays(text: &str) -> Vec<Weekday> {
     });
     // "MWF", "TTh", "M/W".
     static LETTERS: LazyLock<Regex> =
-        LazyLock::new(|| regex(r"(?-u:\b)(?:M/?W(?:/?F)?|M/?F|W/?F|T/?(?:Th|R))(?-u:\b)"));
+        LazyLock::new(|| regex(r"(?-u:\b)(?:M/?W(?:/?F)?|M/?F|W/?F|Tu?/?(?:Th|R))(?-u:\b)"));
     let mut out: Vec<Weekday> = Vec::new();
     for statement in text.lines().flat_map(wording::sentences) {
         if wording::names_days_off(statement).is_some() {
@@ -1010,6 +1010,27 @@ pub(super) fn class_weekdays(text: &str) -> Vec<Weekday> {
     }
     out.sort_by_key(|day| day.num_days_from_monday());
     out.dedup();
+    out
+}
+
+/// The weekdays of a line that gives a time and doesn't say of what: "Tues & Thurs 2:30-3:45 pm,
+/// Room 204", "When: MWF". They are the class's if nothing says otherwise, which shows nothing,
+/// but a day on them may be a class.
+pub(super) fn bare_weekdays(text: &str) -> Vec<Weekday> {
+    let mut above = "";
+    let mut out = Vec::new();
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let heading = std::mem::replace(&mut above, line);
+        let gives_time = line.contains(|c: char| c.is_ascii_digit() || ":：".contains(c));
+        let has_date = |line: &str| !dates_in(line, None).is_empty();
+        // ("Office hours", and not "Final exam period: December 9-22".)
+        let is_of_other = !has_date(heading) && wording::is_beside_classes(heading, None);
+        if gives_time && !is_of_other && !has_date(line) {
+            // ("Tues. and Thurs., 2:30" is one statement.)
+            let line = line.replace(". ", " ").replace(".,", ",");
+            out.extend(class_weekdays(&format!("Class: {line}")));
+        }
+    }
     out
 }
 
@@ -1706,6 +1727,31 @@ mod tests {
             ("The course pack is sold on Mondays.", vec![]),
         ] {
             assert_eq!(class_weekdays(text), expected, "{text}");
+            if expected.is_empty() {
+                assert_eq!(bare_weekdays(text), [], "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn weekdays_with_a_time_may_be_the_classes() {
+        use Weekday::*;
+        for (text, expected) in [
+            ("Tues & Thurs 2:30-3:45 pm, Room 204", vec![Tue, Thu]),
+            ("TuTh 10:00-11:15", vec![Tue, Thu]),
+            ("Tues. and Thurs., 2:30", vec![Tue, Thu]),
+            ("Days/Time: T/Th", vec![Tue, Thu]),
+            ("When: Tuesdays and Thursdays", vec![Tue, Thu]),
+            (
+                "Final exam period: December 9-22\nMWF 9:00",
+                vec![Mon, Wed, Fri],
+            ),
+            ("Thursday", vec![]),
+            ("Thursday, December 3, 2:30 pm", vec![]),
+            ("Office hours\nThursdays 2-3 pm", vec![]),
+            ("Final exam: Thursday 2-5 pm", vec![]),
+        ] {
+            assert_eq!(bare_weekdays(text), expected, "{text}");
         }
     }
 
