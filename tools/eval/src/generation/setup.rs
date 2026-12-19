@@ -28,7 +28,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::Feature;
 use super::case::{Case, Course, Dates};
-use super::record::{CourseFact, Due, Facts};
+use super::record::{CourseFact, Due, Facts, HOURS_PER_WEEK};
 use crate::key::{EvalKey, EvalSecrets};
 
 /// Characters of course text an explanation in the cloud may carry (`pagelamp_app::ai::estimate`
@@ -221,6 +221,7 @@ impl Ready {
             days_off: ask.days_off.clone(),
             courses: self.plan_courses(case),
             note: ask.focus.clone(),
+            ui_language: ask.ui_language.clone(),
             override_budget: false,
         }
     }
@@ -247,6 +248,7 @@ impl Ready {
             Feature::Plan => EstimateRequest::StudyPlan {
                 horizon_days: case.given.ask.days,
                 courses: self.plan_courses(case),
+                note: case.given.ask.focus.clone(),
             },
             Feature::Note => EstimateRequest::WeeklyNote,
         }
@@ -312,10 +314,12 @@ impl Ready {
                 let scope = PlanScope {
                     courses: self.plan_courses(case),
                     horizon_days: ask.days.unwrap_or(PLAN_DAYS),
+                    hours_per_week: ask.hours_per_week.unwrap_or(HOURS_PER_WEEK),
+                    days_off: ask.days_off.iter().map(|day| day.weekday()).collect(),
                 };
                 let note = ask.focus.as_deref().and_then(StudentNote::new);
                 let context = plan_context(&store, &scope, at);
-                (prompts::STUDY_PLAN, context, note, None)
+                (prompts::STUDY_PLAN, context, note, Some(ui))
             }
             Feature::Note => {
                 let context = note_context(&store, at);

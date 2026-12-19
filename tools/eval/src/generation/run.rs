@@ -653,9 +653,6 @@ impl<'a> Writing<'a> {
             upper.micro_usd = Some(0);
             return Ok(self.pricing().estimate(&upper));
         }
-        // PageLamp's estimate doesn't count a plan's focus text.
-        let focus = self.case.given.ask.focus.as_deref().unwrap_or_default();
-        upper.input_tokens += u64::try_from(focus.len()).unwrap_or(u64::MAX);
         Ok(self.pricing().estimate(&upper))
     }
 

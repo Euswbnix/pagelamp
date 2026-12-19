@@ -62,13 +62,13 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     return await condition()
 }
 
-private func meta(created: Date = TestClock.now) -> GenerationMeta {
+private func meta(created: Date = TestClock.now, trimmed: UInt32 = 0) -> GenerationMeta {
     GenerationMeta(
         generationId: "ex-1", feature: .weeklyExplanation, backendLabel: "OpenAI", model: "gpt-5.4-mini", onDevice: false,
         createdAt: created,
         usage: TokenUsage(inputTokens: 12_800, cachedInputTokens: 0, outputTokens: 1_100, reasoningTokens: nil),
         estCostMicroUsd: 3_100, estimated: false,
-        context: ContextSummary(courses: [], materialsIncluded: 2, materialsTrimmed: 0, leftOut: []), promptVersion: 1
+        context: ContextSummary(courses: [], materialsIncluded: 2, materialsTrimmed: trimmed, leftOut: []), promptVersion: 1
     )
 }
 
@@ -110,6 +110,22 @@ struct ExplainTextTests {
         #expect(text.droppedCitations(1) == "1 citation the model gave didn't match your materials and was removed.")
         #expect(en("mac.explain.reason", ["reason": "no readable text"]) == " (no readable text)")
         #expect(zh("mac.explain.reason", ["reason": "x"]) == "（x）")
+    }
+
+    @Test("how many materials were read only in part; nothing when all were read to their end")
+    func readInPart() {
+        let explanation = { (trimmed: UInt32) in
+            WeeklyExplanation(
+                meta: meta(trimmed: trimmed), courseId: "c", week: 4, sections: [], checkQuestions: [], leftOut: [],
+                stale: false, droppedCitations: 0, citeAiUse: false
+            )
+        }
+        #expect(text.readInPart(explanation(0)) == nil)
+        #expect(text.readInPart(explanation(1)) == "1 material was too long to read whole: only its first part was read.")
+        let two = "2 materials were too long to read whole: only the first part of each was read."
+        #expect(text.readInPart(explanation(2)) == two)
+        let zhText = ExplainText(l10n: zh, calendar: TestClock.calendar)
+        #expect(zhText.readInPart(explanation(2)) == "有 2 份资料太长，没有读完：只读了开头部分。")
     }
 
     @Test("the history's time and its button for VoiceOver")

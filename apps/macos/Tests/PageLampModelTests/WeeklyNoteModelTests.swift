@@ -912,7 +912,7 @@ struct NoteTextTests {
         #expect(text.description(note()) == "For the week of Sep 21, 2026")
         #expect(text.description(note(automatic: true)) == "For the week of Sep 21, 2026 · Prepared on Monday")
         #expect(text.regionLabel(note()) == "Weekly note for the week of Sep 21, 2026")
-        #expect(text.gradedLeftOut(1) == "1 focus item was left out because it looked like an answer to graded work.")
+        #expect(text.gradedLeftOut(1) == "1 part of the note was left out because it looked like an answer to graded work.")
         #expect(!text.isEarlierWeek(note(), now: TestClock.now))
         #expect(text.isEarlierWeek(note(weekOf: "2026-09-14"), now: TestClock.now))
         // Sunday still belongs to the week of the Monday before.

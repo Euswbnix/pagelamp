@@ -231,8 +231,8 @@ them, and the report counts how often the two disagree.
 
 A fault is the model's or PageLamp's. Where PageLamp itself sent a wrong day, left a deadline out or
 scheduled work on a free day, the report says so in a section of its own, and the model isn't blamed.
-The same goes for work that finds no place in a plan, as long as the prompt doesn't tell the model how
-many hours the student has and which days are free. Once it does, such work is the model's mistake.
+Work that finds no place in a plan is the model's mistake: the prompt says how many hours the student
+has and which days are free. In an answer to an older prompt, which didn't, it is PageLamp's.
 
 A check that is too strict makes good answers wrong, and no judge can overrule it. The report
 therefore counts, for each model, the wrong answers in which code found something and those in which a

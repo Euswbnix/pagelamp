@@ -30,10 +30,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::estimate::DEFAULT_PLAN_DAYS;
+use super::note::ui_answer_language;
 use super::prompts::PROMPT_VERSION;
 use super::run::{RunBackend, RunGate, RunRequest};
 use super::settings::backend_key;
-use super::{GenEvent, GenStage, GenerationMeta, feature_choice, request_shape_with_note};
+use super::{GenEvent, GenStage, GenerationMeta, feature_choice, request_shape_in};
 use crate::{App, AppError, AppErrorKind, Result};
 
 /// Study hours per week when the request doesn't say.
@@ -94,6 +95,9 @@ pub struct StudyPlanRequest {
     pub courses: Vec<String>,
     /// The student's own note ("focus on the midterm"), cut to 500 characters, sent as data.
     pub note: Option<String>,
+    /// The UI's language, e.g. "en" or "zh-CN" (English for any other): the plan is written in
+    /// it.
+    pub ui_language: Option<String>,
     /// The student chose to go over the monthly budget for this run.
     pub override_budget: bool,
 }
@@ -216,9 +220,13 @@ impl App {
         });
         let at = AsOf::now_local();
         let started = Utc::now().trunc_subsecs(0);
+        let days_off: Vec<chrono::Weekday> =
+            request.days_off.iter().map(|day| day.weekday()).collect();
         let scope = PlanScope {
             courses: request.courses.clone(),
             horizon_days: horizon,
+            hours_per_week: hours,
+            days_off: days_off.clone(),
         };
         // The gate first, so a plan with nothing to plan for asks no model server anything; the
         // store isn't held across the model calls.
@@ -240,8 +248,13 @@ impl App {
             let store = self.read_store()?;
             let context = gated_plan_context(&store, &scope, at)?;
             let note = request.note.as_deref().and_then(StudentNote::new);
-            let (prompt, output, max_output) =
-                request_shape_with_note(AiFeature::StudyPlan, &context, note.as_ref());
+            let language = ui_answer_language(request.ui_language.as_deref());
+            let (prompt, output, max_output) = request_shape_in(
+                AiFeature::StudyPlan,
+                &context,
+                note.as_ref(),
+                Some(language),
+            );
             if let Some(reason) = self.run_blocks(
                 &store,
                 &choice,
@@ -354,8 +367,6 @@ impl App {
             .iter()
             .map(|course| course.course_id.clone())
             .collect();
-        let days_off: Vec<chrono::Weekday> =
-            request.days_off.iter().map(|day| day.weekday()).collect();
         let scheduled = planner::schedule(
             &tasks,
             &PlannerInput {

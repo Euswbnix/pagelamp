@@ -11,6 +11,7 @@ import { useApiErrorText } from "@/lib/useApiErrorText";
 import { useFocusOnMount } from "@/lib/useFocusOnMount";
 import { PlanDraft } from "./PlanDraft";
 import { PlanForm } from "./PlanForm";
+import { planEstimate } from "./planEstimate";
 import { type PlanRunState, useAcceptStudyPlan, usePlanGeneration } from "./usePlanGeneration";
 
 /**
@@ -52,11 +53,7 @@ export function PlanPage() {
                 },
               })
             }
-            regenerate={{
-              feature: "study_plan",
-              courses: state.request.courses ?? [],
-              horizon_days: state.request.horizon_days,
-            }}
+            regenerate={planEstimate(state.request)}
             // A new run: going over the budget is chosen again, next to its estimate.
             onRegenerate={(overrideBudget) =>
               start({ ...state.request, override_budget: overrideBudget })

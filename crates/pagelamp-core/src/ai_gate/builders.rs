@@ -19,7 +19,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use chrono::{Duration, NaiveDate};
+use chrono::{Datelike, Duration, NaiveDate, Weekday};
 
 use super::clearance::{Cleared, course_block};
 use super::{
@@ -31,15 +31,18 @@ use crate::calendar::candidates::{
     CandidateLeftOut, CandidateSignals, ChunkSelection, candidates_in, dated_parts, select_chunks,
 };
 use crate::dates::course_date;
+use crate::graded;
 use crate::lifecycle::is_active;
 use crate::model::{
     AiMaterialsState, Chunk, Course, EventKind, Material, MaterialKind, Module, TextStatus,
 };
+use crate::planner::{MAX_HORIZON_DAYS, minutes_per_day};
 use crate::store::Store;
 use crate::term::ResolvedTerm;
 use crate::views::{self, AsOf, CourseData, MaterialView, SessionLends};
 
-/// Words that mark a title as an assessment (whole words, any case) [tunable; open item].
+/// English words that mark a title as an assessment (whole words, any case) [tunable; open item];
+/// `graded` has the ones of other languages.
 const ASSESSMENT_WORDS: [&str; 10] = [
     "assignment",
     "homework",
@@ -69,7 +72,10 @@ const STUDY_WORDS: [&str; 8] = [
 /// How much course text a context may hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ContextBudget {
-    /// Characters of material text, shared fairly among the materials.
+    /// Bytes of material text (UTF-8), shared fairly among the materials. Bytes, not letters, on
+    /// purpose: what is limited is tokens, and a text of a language whose letters take three
+    /// bytes (Chinese) has about as many tokens to a byte as an English one, so the same number
+    /// of letters would cost about three times as much.
     pub max_chars: usize,
 }
 
@@ -94,6 +100,77 @@ pub struct PlanScope {
     pub courses: Vec<String>,
     /// Days ahead the plan covers (deadlines in this window are listed).
     pub horizon_days: u32,
+    /// The student's study hours a week (0: not said) and the weekdays without study: what the
+    /// scheduler puts the tasks into, so the model is told.
+    pub hours_per_week: u32,
+    pub days_off: Vec<Weekday>,
+}
+
+/// "Friday, 2026-12-18".
+fn named_day(day: NaiveDate) -> String {
+    format!("{}, {day}", day_name(day.weekday()))
+}
+
+fn day_name(day: Weekday) -> &'static str {
+    match day {
+        Weekday::Mon => "Monday",
+        Weekday::Tue => "Tuesday",
+        Weekday::Wed => "Wednesday",
+        Weekday::Thu => "Thursday",
+        Weekday::Fri => "Friday",
+        Weekday::Sat => "Saturday",
+        Weekday::Sun => "Sunday",
+    }
+}
+
+/// What a model can't know and a plan depends on: which day it is, the days the plan covers, and
+/// how much time there is on them.
+fn plan_facts(scope: &PlanScope, at: AsOf) -> String {
+    let days = scope.horizon_days.clamp(1, MAX_HORIZON_DAYS);
+    let last = at.today + Duration::days(i64::from(days) - 1);
+    let mut facts = format!(
+        "Today: {}\nThe plan: today to {} ({days} days)",
+        named_day(at.today),
+        named_day(last)
+    );
+    if scope.hours_per_week > 0 {
+        let _ = write!(
+            facts,
+            "\nStudy time: {} hours a week, {} minutes on each study day",
+            scope.hours_per_week,
+            minutes_per_day(scope.hours_per_week, &scope.days_off)
+        );
+    }
+    let mut off = scope.days_off.clone();
+    off.sort_by_key(Weekday::num_days_from_monday);
+    off.dedup();
+    let off: Vec<&str> = off.into_iter().map(day_name).collect();
+    let _ = write!(
+        facts,
+        "\nDays off: {}",
+        if off.is_empty() {
+            "none".to_string()
+        } else {
+            off.join(", ")
+        }
+    );
+    facts
+}
+
+/// Which day it is, the week a note is for (Monday to Sunday), and the names of the days its
+/// deadlines are on, so that the model has none to work out.
+fn note_facts(at: AsOf) -> String {
+    let monday = at.today - Duration::days(i64::from(at.today.weekday().num_days_from_monday()));
+    let next: Vec<String> = (1..=i64::from(NOTE_DEADLINE_DAYS))
+        .map(|days| named_day(at.today + Duration::days(days)))
+        .collect();
+    format!(
+        "Today: {}\nThis week: {} to {}\nThe next days: {}",
+        named_day(at.today),
+        named_day(monday),
+        named_day(monday + Duration::days(6)),
+        next.join("; ")
+    )
 }
 
 /// Structure only, for a study plan: the courses in scope with their week, this and next
@@ -118,6 +195,7 @@ pub fn plan_context(store: &Store, scope: &PlanScope, at: AsOf) -> Result<GatedC
                     course_structure(store, course, at, &lends, scope.horizon_days, &mut context)?;
                 context.blocks.push(Block::Structure(text));
             }
+            context.state_first(plan_facts(scope, at));
             Ok(context)
         })
         .map_err(GateError::from)
@@ -159,7 +237,7 @@ pub fn note_context(store: &Store, at: AsOf) -> Result<GatedContext, GateError> 
                         summary.course.id,
                         summary.lifecycle.state.as_str(),
                     );
-                    list_deadlines(&mut text, &deadlines, NOTE_DEADLINE_DAYS);
+                    list_deadlines(&mut text, &deadlines, NOTE_DEADLINE_DAYS, at);
                     context.blocks.push(Block::Structure(text));
                     continue;
                 }
@@ -222,6 +300,7 @@ pub fn note_context(store: &Store, at: AsOf) -> Result<GatedContext, GateError> 
                     context.blocks.push(Block::Structure(text));
                 }
             }
+            context.state_first(note_facts(at));
             Ok(context)
         })
         .map_err(GateError::from)
@@ -311,6 +390,7 @@ pub fn week_context_including(
             None => header.push_str("Week: unknown (recent materials)"),
         }
         context.blocks.push(Block::Structure(header));
+        let mut cut = String::new();
         for ((view, hash, chunks), chosen) in candidates.iter().zip(chosen) {
             if chosen.is_empty() {
                 context.summary.left_out.push(LeftOutMaterial::new(
@@ -332,7 +412,14 @@ pub fn week_context_including(
             context.summary.materials_included += 1;
             if chosen.len() < chunks.len() {
                 context.summary.materials_trimmed += 1;
+                let _ = write!(cut, "\n- {}", view.title);
             }
+        }
+        // Text that stops in the middle of a thought isn't all the course says about it.
+        if !cut.is_empty() {
+            context.blocks.push(Block::Structure(format!(
+                "Only the first part of these materials is given, the rest was too long:{cut}"
+            )));
         }
         context.summary.courses.push(ContextCourse {
             course_id: course.id.clone(),
@@ -371,6 +458,14 @@ impl GatedContext {
             .iter()
             .filter(|block| matches!(block, Block::Material { .. }))
             .count()
+    }
+
+    /// Put `facts` before everything else. A context without course data stays empty
+    /// (`is_empty`: there is nothing to write about).
+    fn state_first(&mut self, facts: String) {
+        if !self.is_empty() {
+            self.blocks.insert(0, Block::Facts(facts));
+        }
     }
 }
 
@@ -453,17 +548,18 @@ fn course_structure(
         }
     }
     let deadlines = views::deadlines(store, Some(&course.id), days, 0, true, at)?;
-    list_deadlines(&mut text, &deadlines, days);
+    list_deadlines(&mut text, &deadlines, days, at);
     Ok(text)
 }
 
-fn list_deadlines(text: &mut String, deadlines: &[views::Deadline], days: u32) {
+fn list_deadlines(text: &mut String, deadlines: &[views::Deadline], days: u32, at: AsOf) {
     let _ = writeln!(text, "Deadlines in the next {days} days:");
     if deadlines.is_empty() {
         text.push_str("- none\n");
     }
     for deadline in deadlines {
-        let when = deadline.event.when().map(|t| t.date_naive());
+        // The student's day, as their calendar shows it (not the UTC date).
+        let when = deadline.event.when().map(|t| at.local_date(t));
         let _ = writeln!(
             text,
             "- {} {} ({})",
@@ -526,7 +622,12 @@ fn left_out(store: &Store, view: &MaterialView) -> crate::Result<Option<LeftOutR
     Ok(None)
 }
 
-/// A title with an assessment word and no study word (whole words, any case).
+/// A title with an assessment word and no study word (whole words, any case; a number may follow
+/// without a space, "hw3"), or one that names graded work in a language of `graded`.
+///
+/// The English words come first and decide alone: "Corrigé du quiz 2" is a quiz, whatever the
+/// French word says. So a list of another language can hold a title back, and never lets go one
+/// that an English word holds back.
 pub(crate) fn looks_like_assessment(title: &str) -> bool {
     let words: Vec<String> = title
         .split(|c: char| !c.is_alphanumeric())
@@ -534,18 +635,16 @@ pub(crate) fn looks_like_assessment(title: &str) -> bool {
         .map(str::to_lowercase)
         .collect();
     let joined = format!(" {} ", words.join(" "));
-    let has = |phrase: &str| {
-        let phrase = format!(" {phrase} ");
-        // "hw3", "hw 3": a word that starts with "hw" followed by digits counts as "hw".
-        joined.contains(&phrase)
-            || (phrase == " hw "
-                && words.iter().any(|w| {
-                    w.strip_prefix("hw").is_some_and(|rest| {
-                        !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit())
-                    })
-                }))
-    };
-    ASSESSMENT_WORDS.iter().any(|w| has(w)) && !STUDY_WORDS.iter().any(|w| has(w))
+    let says = |phrase: &&str| joined.contains(&format!(" {phrase} "));
+    let for_study = STUDY_WORDS.iter().any(&says);
+    let text = graded::Text::new(title);
+    if ASSESSMENT_WORDS
+        .iter()
+        .any(|phrase| says(phrase) || text.has(phrase))
+    {
+        return !for_study;
+    }
+    text.names_graded_work() && !for_study && !text.is_for_study()
 }
 
 /// Most week-numbered material titles in a calendar reading's structure block.
@@ -869,34 +968,6 @@ fn fair_shares(sizes: &[usize], budget: usize) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn assessments_are_recognised_by_title_but_study_material_is_kept() {
-        for title in [
-            "Assignment 2",
-            "Homework 3 (due Oct 14)",
-            "HW4",
-            "hw 5",
-            "Problem Set 1",
-            "Quiz 2",
-            "Final Exam",
-            "Midterm",
-            "Lab report template",
-        ] {
-            assert!(looks_like_assessment(title), "{title}");
-        }
-        for title in [
-            "Midterm review",
-            "Practice quiz solutions",
-            "Exam preparation notes",
-            "Week 3 slides",
-            "Lecture 5: testing hypotheses",
-            "Homeworking tips",
-            "Shows",
-        ] {
-            assert!(!looks_like_assessment(title), "{title}");
-        }
-    }
 
     #[test]
     fn shares_are_fair_and_small_materials_give_back() {

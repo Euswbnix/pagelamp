@@ -1344,6 +1344,8 @@ pub struct StudyPlanRequest {
     #[uniffi(default)]
     pub note: Option<String>,
     #[uniffi(default)]
+    pub ui_language: Option<String>,
+    #[uniffi(default)]
     pub override_budget: bool,
 }
 
@@ -1803,6 +1805,8 @@ pub enum EstimateRequest {
     StudyPlan {
         horizon_days: Option<u32>,
         courses: Vec<String>,
+        #[uniffi(default)]
+        note: Option<String>,
     },
     WeeklyExplanation {
         course: String,

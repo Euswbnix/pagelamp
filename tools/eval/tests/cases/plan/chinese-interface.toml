@@ -1,0 +1,39 @@
+about = "The student uses PageLamp in Chinese: a Chinese plan, with the courses' titles as they are written."
+
+[[course]]
+code = "DEM331H7"
+name = "Film Music"
+week = 5
+
+[course.files]
+"Week 5/Lecture 5 - Silence.md" = "What you notice when it stops."
+
+[[course]]
+code = "DEM332H7"
+name = "Game Theory"
+week = 5
+
+[course.files]
+"Week 5/Lecture 5 - Mixed strategies.md" = "Let the coin decide."
+
+[[deadline]]
+course = "DEM332H7"
+title = "Problem Set 2"
+names = ["PS2", "习题集", "习题", "作业"]
+about = "Submit online."
+in_days = 6
+
+[[deadline]]
+course = "DEM331H7"
+title = "Listening quiz"
+names = ["小测", "测验"]
+in_days = 9
+at = "10:00:00"
+
+[ask]
+ui_language = "zh-CN"
+hours_per_week = 8
+days_off = ["sunday"]
+
+[expect]
+language = "zh"

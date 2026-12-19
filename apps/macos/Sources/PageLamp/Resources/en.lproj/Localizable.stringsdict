@@ -387,6 +387,22 @@
 			<string>%1$ld citations the model gave didn't match your materials and were removed.</string>
 		</dict>
 	</dict>
+	<key>explain.result.readInPart</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$ld material was too long to read whole: only its first part was read.</string>
+			<key>other</key>
+			<string>%1$ld materials were too long to read whole: only the first part of each was read.</string>
+		</dict>
+	</dict>
 	<key>explain.running.reading</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -1166,9 +1182,9 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>one</key>
-			<string>%1$ld focus item was left out because it looked like an answer to graded work.</string>
+			<string>%1$ld part of the note was left out because it looked like an answer to graded work.</string>
 			<key>other</key>
-			<string>%1$ld focus items were left out because they looked like answers to graded work.</string>
+			<string>%1$ld parts of the note were left out because they looked like answers to graded work.</string>
 		</dict>
 	</dict>
 </dict>

@@ -95,6 +95,12 @@ struct ExplanationView: View {
             if !explanation.leftOut.isEmpty {
                 leftOut
             }
+            if let readInPart = text.readInPart(explanation) {
+                Text(readInPart)
+                    .font(PLType.callout.font)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if explanation.citeAiUse {
                 Text(l10n("explain.result.citeAiUse"))
                     .font(PLType.callout.font)

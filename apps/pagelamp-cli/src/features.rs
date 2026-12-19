@@ -166,6 +166,7 @@ pub async fn plan(app: &App, args: PlanArgs, json: bool) -> anyhow::Result<()> {
         days_off: args.days_off.into_iter().map(DayOfWeek::from).collect(),
         courses: args.courses,
         note: args.note,
+        ui_language: None,
         override_budget: args.over_budget,
     };
     let draft = app
@@ -389,6 +390,12 @@ fn print_explanation(explanation: &WeeklyExplanation) {
             material.title, material.material_id
         );
     }
+    let in_part = explanation.meta.context.materials_trimmed;
+    if in_part > 0 {
+        println!(
+            "{in_part} material(s) were too long to send whole: only the first part was read."
+        );
+    }
     println!(
         "\nAI-generated · {} · {} · {}",
         explanation.meta.backend_label,
@@ -446,6 +453,12 @@ fn print_note(note: &WeeklyNote, codes: &HashMap<String, String>) {
                 None => println!("  {}. {}", n + 1, item.text),
             }
         }
+    }
+    if note.graded_work_left_out > 0 {
+        println!(
+            "\nLeft out {} part(s) that looked like doing graded work for you.",
+            note.graded_work_left_out
+        );
     }
     println!(
         "\nAI-generated · {} · {} · {}",

@@ -55,7 +55,7 @@ public struct NoteText: Sendable {
         return "\(name): \(item.text)"
     }
 
-    /// "1 focus item was left out because it looked like an answer to graded work."
+    /// "1 part of the note was left out because it looked like an answer to graded work."
     public func gradedLeftOut(_ count: UInt32) -> String {
         l10n.plural("weeklyNote.gradedLeftOut", count: Int(count))
     }

@@ -3,6 +3,7 @@
 //! nothing to write about), the disclosure, an unpriced model, and the monthly budget. Local
 //! and cheap: DB reads only, no network call.
 
+use chrono::Weekday;
 use pagelamp_core::ai::{AiFeature, BlockReason, Destination, ModelErrorKind};
 use pagelamp_core::ai_gate::{
     AnswerLanguage, ContextBudget, GateError, GatedContext, PlanScope, RenderedPrompt, StudentNote,
@@ -21,17 +22,20 @@ use super::{BackendRef, CostEstimate, EstimateRequest, HeldCourse, ModelChoice, 
 use crate::course::calendar::{sources_of, unreadable};
 use crate::{App, AppError, AppErrorKind, Result};
 
-/// Characters of material text an explanation may carry (design §4.2 starting value).
+/// Material text an explanation may carry, in UTF-8 bytes (`ContextBudget::max_chars` says why;
+/// design §4.2 starting value).
 pub(crate) const EXPLANATION_CONTEXT_CHARS: usize = 200_000;
 /// The same for a model on this computer (a smaller context window, design §4.2).
 pub(crate) const EXPLANATION_LOCAL_CONTEXT_CHARS: usize = 24_000;
 /// Output budgets per feature (tokens).
 pub(crate) const EXPLANATION_MAX_OUTPUT: u32 = 6_000;
 pub(crate) const PLAN_MAX_OUTPUT: u32 = 4_000;
-pub(crate) const NOTE_MAX_OUTPUT: u32 = 1_000;
+/// Room to think, which counts against this limit with some providers: a note is a few hundred
+/// tokens long. Its prompt says how long it is, and what is longer is cut (`MAX_NOTE_CHARS`).
+pub(crate) const NOTE_MAX_OUTPUT: u32 = 3_000;
 /// A syllabus reading (calendar design §7.3).
 pub(crate) const CALENDAR_MAX_OUTPUT: u32 = 4_000;
-/// Characters of material text a syllabus reading may carry, in the cloud and on this computer.
+/// Material text a syllabus reading may carry (UTF-8 bytes), in the cloud and on this computer.
 pub(crate) const CALENDAR_CONTEXT_CHARS: usize = 60_000;
 pub(crate) const CALENDAR_LOCAL_CONTEXT_CHARS: usize = 24_000;
 /// The default study-plan horizon (days).
@@ -65,10 +69,15 @@ impl App {
             EstimateRequest::StudyPlan {
                 horizon_days,
                 courses,
+                ..
             } => {
+                // The request doesn't ask for the hours and the days off: the run never says more
+                // about them than this.
                 let scope = PlanScope {
                     courses: courses.clone(),
                     horizon_days: horizon_days.unwrap_or(DEFAULT_PLAN_DAYS),
+                    hours_per_week: super::plan::MAX_HOURS_PER_WEEK,
+                    days_off: LONGEST_DAYS_OFF.to_vec(),
                 };
                 // No course to plan for blocks before the click, as the run refuses it.
                 super::plan::writable_plan_context(&store, &scope, at)
@@ -115,7 +124,13 @@ impl App {
         };
         let courses = count(context.summary().courses.len());
         let language = estimate_language(&store, feature)?;
-        let (prompt, output, max_output) = request_shape_in(feature, &context, None, language);
+        // What the student asks the plan to focus on is sent along.
+        let note = match request {
+            EstimateRequest::StudyPlan { note, .. } => note.as_deref().and_then(StudentNote::new),
+            _ => None,
+        };
+        let (prompt, output, max_output) =
+            request_shape_in(feature, &context, note.as_ref(), language);
         let estimate = pagelamp_llm::estimate::estimate(
             &profile,
             &choice.model,
@@ -605,18 +620,8 @@ pub(crate) fn request_shape(
     request_shape_in(feature, context, None, None)
 }
 
-/// `request_shape` with the student's own note (a study plan's "focus on the midterm"), sent
-/// as data.
-pub(crate) fn request_shape_with_note(
-    feature: AiFeature,
-    context: &GatedContext,
-    note: Option<&StudentNote>,
-) -> (RenderedPrompt, OutputSpec, u32) {
-    request_shape_in(feature, context, note, None)
-}
-
-/// `request_shape_with_note` with the answer-language line the run adds (an explanation's and
-/// the note's), in the answer format the run asks for.
+/// `request_shape` with the student's own note (a study plan's "focus on the midterm"), sent as
+/// data, and the answer-language line the run adds, in the answer format the run asks for.
 pub(crate) fn request_shape_in(
     feature: AiFeature,
     context: &GatedContext,
@@ -650,8 +655,8 @@ pub(crate) fn request_shape_in(
 
 /// The answer-language line the estimate assumes for a run of `feature`, never shorter than the
 /// run's: an explanation in the course's language gets that line exactly; one in the UI's
-/// language, and the note (whose language is the UI's too), get the longest line the run could
-/// add, since the estimate doesn't know the UI's language. A failed read is an error, as in
+/// language, the note and the plan (whose language is the UI's too) get the longest line the run
+/// could add, since the estimate doesn't know the UI's language. A failed read is an error, as in
 /// the run.
 fn estimate_language(store: &Store, feature: AiFeature) -> Result<Option<AnswerLanguage>> {
     Ok(match feature {
@@ -664,14 +669,24 @@ fn estimate_language(store: &Store, feature: AiFeature) -> Result<Option<AnswerL
                 super::OutputLanguage::Ui => LONGEST_UI_LANGUAGE,
             })
         }
-        AiFeature::WeeklyNote => Some(LONGEST_UI_LANGUAGE),
-        AiFeature::StudyPlan | AiFeature::CourseCalendar => None,
+        AiFeature::WeeklyNote | AiFeature::StudyPlan => Some(LONGEST_UI_LANGUAGE),
+        AiFeature::CourseCalendar => None,
     })
 }
 
 /// Of the languages a run in the UI's language can use (English, Simplified Chinese), the one
 /// with the longer instruction.
 const LONGEST_UI_LANGUAGE: AnswerLanguage = AnswerLanguage::SimplifiedChinese;
+
+/// The days off that take the most words: all but one (a plan needs a study day).
+const LONGEST_DAYS_OFF: [Weekday; 6] = [
+    Weekday::Mon,
+    Weekday::Tue,
+    Weekday::Wed,
+    Weekday::Thu,
+    Weekday::Sat,
+    Weekday::Sun,
+];
 
 /// An estimate for a run that can't start.
 fn blocked_estimate(reason: BlockReason) -> CostEstimate {
@@ -695,7 +710,7 @@ mod tests {
 
     use super::super::OutputLanguage;
     use super::super::explain::{answer_language, explanation_output};
-    use super::super::note::{note_language, note_output};
+    use super::super::note::{note_output, ui_answer_language};
     use super::*;
 
     fn here(preset: &str) -> ProviderProfile {
@@ -790,6 +805,20 @@ mod tests {
                 );
             }
         }
+        let language = estimate_language(&store, AiFeature::StudyPlan).unwrap();
+        let (prompt, output, max_output) =
+            request_shape_in(AiFeature::StudyPlan, &context, None, language);
+        let estimated = price(&prompt, &output, max_output);
+        for ui in [None, Some("en"), Some("zh-CN")] {
+            let language = Some(ui_answer_language(ui));
+            let (prompt, output, max_output) =
+                request_shape_in(AiFeature::StudyPlan, &context, None, language);
+            let run = price(&prompt, &output, max_output);
+            assert!(
+                estimated.micro_usd_upper >= run.micro_usd_upper,
+                "plan {ui:?}: {estimated:?} < {run:?}"
+            );
+        }
         let language = estimate_language(&store, AiFeature::WeeklyNote).unwrap();
         let (prompt, output, max_output) =
             request_shape_in(AiFeature::WeeklyNote, &context, None, language);
@@ -799,7 +828,7 @@ mod tests {
                 prompts::WEEKLY_NOTE,
                 &context,
                 None,
-                Some(note_language(ui)),
+                Some(ui_answer_language(ui)),
             );
             let run = price(&run, &note_output(), NOTE_MAX_OUTPUT);
             assert!(

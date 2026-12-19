@@ -174,6 +174,7 @@ it("sends the commands and arguments the Rust side expects", async () => {
       days_off: ["saturday"],
       courses: [COURSE],
       note: "contract test",
+      ui_language: "en",
       override_budget: false,
     },
     "contract-test-plan",
@@ -258,7 +259,12 @@ it("sends the commands and arguments the Rust side expects", async () => {
   await api.setMonthlyBudget(5_000_000);
   await api.setMonthlyBudget(null);
   await api.estimateGeneration({ feature: "weekly_explanation", course: COURSE, week: 3 });
-  await api.estimateGeneration({ feature: "study_plan", courses: [COURSE], horizon_days: 7 });
+  await api.estimateGeneration({
+    feature: "study_plan",
+    courses: [COURSE],
+    horizon_days: 7,
+    note: "contract test",
+  });
   await api.usageSummary("2026-09-01");
   await api.usageSummary(null);
   await api.removeAllAiData();

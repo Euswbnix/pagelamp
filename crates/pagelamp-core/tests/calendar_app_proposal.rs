@@ -424,6 +424,7 @@ fn a_proposals_free_text_is_plain_data_and_never_reaches_a_prompt() {
         &PlanScope {
             courses: Vec::new(),
             horizon_days: 14,
+            ..PlanScope::default()
         },
         at(24),
     )

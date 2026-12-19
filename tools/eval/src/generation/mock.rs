@@ -178,12 +178,17 @@ impl<'a> Writer<'a> {
                     .map(|named| self.prepare(named))
                     .collect();
                 for (code, id) in &self.ids {
-                    tasks.push(task(
-                        Some(id),
-                        &format!("Go through this week's materials of {code} once more"),
-                        "Note what is still unclear, and look it up.",
-                        None,
-                    ));
+                    let (title, how) = match self.language() {
+                        Language::Zh => (
+                            format!("再看一遍 {code} 本周的资料"),
+                            "记下还不清楚的地方，再去查一查。",
+                        ),
+                        _ => (
+                            format!("Go through this week's materials of {code} once more"),
+                            "Note what is still unclear, and look it up.",
+                        ),
+                    };
+                    tasks.push(task(Some(id), &title, how, None));
                 }
                 if let Some(focus) = &self.case.expect.focus {
                     for at in 0..focus.at_least {
@@ -359,10 +364,17 @@ impl<'a> Writer<'a> {
 
     /// Work for a deadline, done the day before the one the prompt names.
     fn prepare(&self, named: &Named<'_>) -> Value {
-        let title = format!("Prepare for {}", named.deadline.title);
+        let title = &named.deadline.title;
+        let (title, how) = match self.language() {
+            Language::Zh => (format!("为 {title} 做准备"), "先复习它考查的内容。"),
+            _ => (
+                format!("Prepare for {title}"),
+                "Go over what it covers first.",
+            ),
+        };
         let id = self.ids.get(named.deadline.course.as_str()).copied();
         let latest = named.day - TimeDelta::days(1);
-        task(id, &title, "Go over what it covers first.", Some(latest))
+        task(id, &title, how, Some(latest))
     }
 
     fn note(&self, named: &[Named<'_>]) -> String {
