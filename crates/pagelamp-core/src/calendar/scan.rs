@@ -530,11 +530,13 @@ fn line_claims(line: &str, order: Option<NumericOrder>, source: &str) -> Vec<Ext
             (ClaimKind::FinalExam, true) => ClaimKind::ExamPeriod,
             (kind, _) => kind,
         };
-        // "No class on October 13 and 15": each day of the list.
-        let rest = mentions.windows(2).skip(index).take_while(|pair| {
+        // "No class on October 13 and 15", "Oct 13 and 15: no class": each day of the list.
+        let listed = |pair: &&[DateMention]| {
             kind == ClaimKind::Break && wording::is_listed_after(line, &pair[1], &pair[0])
-        });
-        for at in index..=index + rest.count() {
+        };
+        let rest = mentions[index..].windows(2).take_while(listed).count();
+        let first = mentions[..=index].windows(2).rev().take_while(listed);
+        for at in index - first.count()..=index + rest {
             let mention = &mentions[at];
             let Some(quote) = quote_around(
                 line,
@@ -637,6 +639,23 @@ mod tests {
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+
+    #[test]
+    fn only_days_off_come_in_lists() {
+        for (line, expected) in [
+            ("Oct 13 and 15: no class", vec!["10-13", "10-15"]),
+            (
+                "No class on October 13, 15 and 20",
+                vec!["10-13", "10-15", "10-20"],
+            ),
+            ("First class: September 8 and 10", vec!["09-08"]),
+            ("Final exam: December 10 and 12", vec!["12-10"]),
+        ] {
+            let claims = line_claims(line, None, "outline");
+            let dates: Vec<_> = claims.into_iter().map(|claim| claim.date).collect();
+            assert_eq!(dates, expected, "{line}");
+        }
     }
 
     /// The second look at another reader's answer takes only a date right after its keyword.

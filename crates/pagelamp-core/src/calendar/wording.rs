@@ -390,7 +390,16 @@ pub(super) fn week_dates(
             || is_whole_cell(row, &cells, mention, columns)
             || ends_row_under_date(row, mention, headings)
     };
-    let (own, others): (Vec<_>, Vec<_>) = mentions.into_iter().partition(own);
+    let (mut own, others): (Vec<_>, Vec<_>) = mentions.into_iter().partition(own);
+    // "Week 6 (Oct 13 and 15)": both.
+    for mention in &others {
+        if own
+            .last()
+            .is_some_and(|last| is_listed_after(row, mention, last))
+        {
+            own.push(mention.clone());
+        }
+    }
     if !own.is_empty() {
         return WeekDates {
             dates: own,
@@ -1349,14 +1358,10 @@ impl OffDay {
     }
 }
 
-/// The days that a row with a date of its `own` calls off in other words than that date: "Week 6
+/// The days that a row with dates of its `own` calls off in other words than those: "Week 6
 /// (Oct 12–16): Cells; no class on Monday". Such a week has classes. None for a week off by its
 /// name ("Reading week, no class on Monday or Tuesday").
-pub(super) fn days_off_in(
-    row: &str,
-    own: &DateMention,
-    order: Option<NumericOrder>,
-) -> Vec<DayOff> {
+pub(super) fn days_off_in(row: &str, own: &WeekDates, order: Option<NumericOrder>) -> Vec<DayOff> {
     static WEEKDAY: LazyLock<Regex> = LazyLock::new(|| {
         regex(concat!(
             r"(?i)(?-u:\b)(?:(?P<mo>mon(?:day)?|lun(?:di)?|montag)|(?P<tu>tue(?:s(?:day)?)?|mardi|dienstag)|(?P<we>wed(?:nesday)?|mercredi|mittwoch)",
@@ -1369,16 +1374,10 @@ pub(super) fn days_off_in(
             r"(?i)^(?:[\s,:&/·(（–—-]|['’]s|(?-u:\b)(?:on|the|this|that|for|is|are|and|class|classes|lecture|session|le|la|les|cours|et|am|und|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs?(?:day)?)?|fri(?:day)?)(?-u:\b))*$",
         )
     });
-    if is_named_week(row) {
+    if !own.own || is_named_week(row) {
         return Vec::new();
     }
     let dates = find_dates(row, order);
-    // "Week 6 (Oct 13 and 15)": both are the row's.
-    let own_days = dates.iter().fold(own.range.clone(), |days, date| {
-        let listed =
-            days.end <= date.range.start && AND_ALSO.is_match(&row[days.end..date.range.start]);
-        days.start..if listed { date.range.end } else { days.end }
-    });
     let mut out = Vec::new();
     let ends = |(at, c): (usize, char)| {
         (matches!(c, '|' | '\n') || ends_statement(row, at, c)).then(|| at + c.len_utf8())
@@ -1403,7 +1402,7 @@ pub(super) fn days_off_in(
         };
         let others = dates.iter().filter(|date| {
             range.contains(&date.range.start)
-                && !own_days.contains(&date.range.start)
+                && !own.dates.contains(date)
                 && may_be_days_off(row, date)
         });
         out.extend(others.map(|date| DayOff {
@@ -1457,13 +1456,17 @@ pub(super) fn says_begins(text: &str, mention: &DateMention) -> bool {
 /// Whether a date is only where days off begin or end ("Fall break begins October 26", "no class
 /// until September 8").
 pub(super) fn is_one_end(text: &str, mention: &DateMention) -> bool {
+    mention.end.is_none() && (says_begins(text, mention) || says_ends(text, mention))
+}
+
+/// "… and ends on October 28", "until September 8".
+pub(super) fn says_ends(text: &str, mention: &DateMention) -> bool {
     static ENDS: LazyLock<Regex> = LazyLock::new(|| {
         regex(
             r"(?i)(?:(?-u:\b)(?:ends?|ending|until|till?|through|thru|finish(?:es)?|se\s+termine|jusqu['’]au|bis|endet)(?-u:\b)[\s:]*(?:(?:on|the|le|am|zum)\s+)*|[到至])\s*$",
         )
     });
-    let before = &text[..mention.range.start];
-    mention.end.is_none() && (says_begins(text, mention) || ENDS.is_match(before))
+    ENDS.is_match(&text[..mention.range.start])
 }
 
 /// The dates of a break row that may be the break's: in a cell that names the break, or in one

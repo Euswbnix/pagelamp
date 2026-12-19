@@ -860,8 +860,8 @@ fn claim_dates(
     // "Week 6 (Oct 12–16): Cells; no class on October 12": that day only.
     if kind == ClaimKind::Break {
         let row = wording::week_dates(text, None, order);
-        let own = row.dates.first().filter(|_| row.own);
-        let mut off = own.map_or(Vec::new(), |own| wording::days_off_in(text, own, order));
+        let own = row.dates.first();
+        let mut off = wording::days_off_in(text, &row, order);
         off.retain(|off| off.beside);
         if !off.is_empty() {
             let date = off.iter().find_map(|off| match &off.day {
@@ -902,19 +902,20 @@ fn claim_dates(
             .find(|end| ends && claimed_end.is_none() && same_day(end, claimed))
             .map(|end| found(end, None, None));
     };
-    // "Fall break begins October 26, and classes resume on October 29."
-    if kind == ClaimKind::Break
-        && start.end.is_none()
-        && (wording::says_begins(text, start) || !wording::is_named_week(text))
-        && let Some(back) = all
-            .iter()
-            .find(|m| m.range.start > start.range.end && wording::is_return(text, m))
+    // "Fall break begins October 26, and classes resume on October 29", or "ends on October 28".
+    let begins = wording::says_begins(text, start);
+    if kind == ClaimKind::Break && start.end.is_none() && (begins || !wording::is_named_week(text))
     {
-        let until_return = day_before(back.start);
-        return until_return.map(|end| Found {
-            until_return: true,
-            ..found(start.start, Some(end), None)
-        });
+        let mut later = all.iter().filter(|m| m.range.start > start.range.end);
+        if let Some(back) = later.clone().find(|m| wording::is_return(text, m)) {
+            return day_before(back.start).map(|end| Found {
+                until_return: true,
+                ..found(start.start, Some(end), None)
+            });
+        }
+        if let Some(last) = later.find(|m| begins && wording::says_ends(text, m)) {
+            return Some(found(start.start, Some(last.start), None));
+        }
     }
     let names_week = kind == ClaimKind::Break
         && start.end.is_none()
@@ -1112,8 +1113,7 @@ fn check_row<'a>(
     }
     let week_dates = wording::week_dates(&text, headings.as_deref(), order);
     // "Cells; no class on Monday": classes, and a day off.
-    let own_date = week_dates.dates.first().filter(|_| week_dates.own);
-    let mut days_off = own_date.map_or(Vec::new(), |own| wording::days_off_in(&text, own, order));
+    let mut days_off = wording::days_off_in(&text, &week_dates, order);
     days_off.retain(|off| off.beside);
     let kind = match row.kind {
         _ if !days_off.is_empty() => WeekKind::Teaching,

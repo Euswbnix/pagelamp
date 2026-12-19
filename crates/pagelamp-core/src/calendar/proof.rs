@@ -310,8 +310,7 @@ impl Place<'_> {
             facts.unread.push(self.quote(row));
         }
         self.read_classes(row, &dates, facts);
-        let own = found.dates.first().filter(|_| found.own);
-        self.read_days_off(row, &dates, own, Some(week), facts);
+        self.read_days_off(row, &dates, Some(&found), Some(week), facts);
     }
 
     fn read_sentence(&self, sentence: &str, facts: &mut Facts) {
@@ -345,12 +344,12 @@ impl Place<'_> {
         }
     }
 
-    /// `own`: the date of the row itself.
+    /// `row`: the dates of the schedule row that the text is.
     fn read_days_off(
         &self,
         text: &str,
         dates: &[DateMention],
-        own: Option<&DateMention>,
+        row: Option<&wording::WeekDates>,
         week: Option<u32>,
         facts: &mut Facts,
     ) {
@@ -358,7 +357,10 @@ impl Place<'_> {
             return;
         };
         // "Oct 12–16 | Loops (no class on Monday, Oct 12)": the row's days aren't those off.
-        let rows = |date: &&DateMention| !named.whole_week && own == Some(*date);
+        let row = row.filter(|row| row.own);
+        let is_own = |date: &DateMention| row.is_some_and(|row| row.dates.contains(date));
+        let own = row.and_then(|row| row.dates.first());
+        let rows = |date: &DateMention| !named.whole_week && is_own(date);
         let mut spans: Vec<DateSpan> = dates
             .iter()
             .filter(|date| named.own && !rows(date) && wording::may_be_days_off(text, date))
@@ -374,8 +376,8 @@ impl Place<'_> {
             })
             .collect();
         // "No class on Monday", of the row's week.
-        if let Some((own, span)) = own.and_then(|own| Some((own, self.span(own)?))) {
-            let days = wording::days_off_in(text, own, self.order);
+        if let Some((row, span)) = row.zip(own.and_then(|own| self.span(own))) {
+            let days = wording::days_off_in(text, row, self.order);
             let sure = days.iter().any(|off| off.beside);
             let days = days.iter().filter(|off| off.beside || !sure);
             let days = days.filter_map(|off| match off.day {

@@ -1073,6 +1073,13 @@ pub(super) mod tests {
         ));
         let proposal = read(&format!("{FALL_DATES}{quote}\n"), claims, Vec::new());
         assert!(open(&proposal).contains(&NotShownCode::BreakNotStated));
+        // One day needs the words too.
+        let table = tuesdays("Week 8 (Oct 27): topic", true, |_| true);
+        let mut claims = fall_claims();
+        let quote = "Week 8 (Oct 27): topic";
+        claims.push(claim(ClaimKind::Break, "2026-10-27", None, quote));
+        let proposal = read(&format!("{FALL_DATES}\n{table}"), claims, Vec::new());
+        assert_eq!(open(&proposal), [NotShownCode::BreakNotStated]);
         // "Midterm week" has classes.
         let quote = "Week 7 | Oct 20 | Midterm week";
         let text = format!("{FALL_DATES}\nWeek 6 | Oct 13 | Maps\n{quote}\n");
@@ -1273,6 +1280,18 @@ pub(super) mod tests {
             assert_eq!(breaks(&proposal), off);
             assert_eq!(open(&proposal), []);
         }
+        let words = "Fall break begins on October 26 and ends on October 28.";
+        for proposal in [
+            scanned(&text(words)),
+            reader(words, "2026-10-26", None),
+            reader(words, "2026-10-26", Some("2026-10-30")),
+        ] {
+            let off = [(span("2026-10-26", "2026-10-28"), true)];
+            assert_eq!(breaks(&proposal), off);
+            assert_eq!(open(&proposal), []);
+        }
+        let last = reader(words, "2026-10-28", None);
+        assert_eq!(open(&last), [NotShownCode::DaysOff]);
         // Without it, nothing says how long the break is.
         let words = "Fall break begins October 26.";
         for proposal in [scanned(&text(words)), reader(words, "2026-10-26", None)] {
@@ -1305,6 +1324,11 @@ pub(super) mod tests {
         for (words, table, days) in [
             (
                 "No class on October 13 and 15.",
+                &full,
+                vec![(tue, tue), (thu, thu)],
+            ),
+            (
+                "Oct 13 and 15: no class.",
                 &full,
                 vec![(tue, tue), (thu, thu)],
             ),
@@ -1355,7 +1379,26 @@ pub(super) mod tests {
             assert_eq!(open(&proposal), [], "{words}");
             assert!(proposal.conflicts.is_empty(), "{words}");
         }
-        // Two lectures a week: both are the row's days.
+        // Two classes a week: both are the row's days, and the words may be about either.
+        for (row, days, left) in [
+            (
+                "Week 8 (Oct 27 and 29): no class",
+                vec!["2026-10-27", "2026-10-29"],
+                vec![],
+            ),
+            (
+                "Week 8 (Oct 27 and 29): film, discussion and a short test, no class",
+                vec![],
+                vec![NotShownCode::DaysOff],
+            ),
+        ] {
+            let table = tuesdays(row, true, |_| true);
+            let proposal = scanned(&format!("{FALL_DATES}\n{table}"));
+            let days: Vec<_> = days.into_iter().map(|day| span(day, day)).collect();
+            let spans: Vec<_> = breaks(&proposal).iter().map(|(at, _)| *at).collect();
+            assert_eq!(spans, days, "{row}");
+            assert_eq!(open(&proposal), left, "{row}");
+        }
         let row = "Week 8 (Oct 27 and 29): Reading week, no class";
         let table = tuesdays(row, true, |_| true);
         let proposal = scanned(&format!("{FALL_DATES}\n{table}"));

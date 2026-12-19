@@ -759,7 +759,8 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
             // A day off: numbered when a row of the table is about it.
             let own_row = |row: &Row| row.stated.is_some_and(|s| field.span().contains(s.on));
             numbering.numbered[index] = rows.iter().any(own_row);
-        } else if !field.named {
+        }
+        if !field.named {
             let what = NotShown::new(NotShownCode::BreakNotStated, segment_of(field.date));
             not_shown.push(what.during(field.span()).with(field.evidence.clone()));
         }
