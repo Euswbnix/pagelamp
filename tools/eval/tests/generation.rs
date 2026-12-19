@@ -627,7 +627,11 @@ async fn calls_without_token_counts_are_charged() {
     let bench = Bench::new();
     let (cases, known) = (cases(), known());
     let models = [WRITER.to_string(), JUDGE.to_string()];
+    let lock = bench.out().join("run.lock");
     let server = pagelamp_eval::mock::serve(&models, KEY, move |request| {
+        // From the first request to the last, nobody else can take the folder.
+        let taken = std::fs::File::open(&lock).unwrap().try_lock();
+        assert!(matches!(taken, Err(std::fs::TryLockError::WouldBlock)));
         let body: Value = serde_json::from_slice(&request.body).unwrap();
         let (_, answer) = rehearsal::answer(&cases, &known, &body, Manner::Right).unwrap();
         let model = body["model"].as_str().unwrap();
