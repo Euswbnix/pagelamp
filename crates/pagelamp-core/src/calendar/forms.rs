@@ -271,6 +271,24 @@ pub(super) fn class_days(text: &str, dates: &[DateMention]) -> Vec<ClassDay> {
     kinds.flat_map(unclear).collect()
 }
 
+/// Whether the day of a first or a last class stands there and isn't among the `dates` read:
+/// "Letzte Sitzung: 25.1.", which may be a section too.
+pub(super) fn has_unread_class_day(text: &str, dates: &[DateMention]) -> bool {
+    static NAME: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:(?:erste|letzte)[rns]?\s+(?:sitzung|vorlesung|veranstaltung|termin)|vorlesungs(?:beginn|ende))(?-u:\b)",
+        )
+    });
+    static DOTTED: LazyLock<Regex> = LazyLock::new(|| regex(r"\d{1,2}\.\s?\d{1,2}\."));
+    NAME.find_iter(text).any(|name| {
+        DOTTED.find_iter(&text[name.end()..]).any(|day| {
+            let at = name.end() + day.start();
+            SMALL.is_match(&text[name.end()..at])
+                && !dates.iter().any(|date| date.range.contains(&at))
+        })
+    })
+}
+
 /// Whether the words of a schedule row call its own day the first or the last class, as a cell
 /// or a part of one: "Last class", "First class: welcome".
 pub(super) fn names_class(row: &str) -> Option<bool> {

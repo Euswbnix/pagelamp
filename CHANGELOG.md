@@ -262,7 +262,8 @@ On the main branch for the next pre-release; in no release yet.
   tables whose week column isn't the first one and in tables with two lectures a week, and uses a
   break that only the schedule table names. The scan without AI gains from part of this (English
   text with such dates, tables from web pages with empty cells, sentences wrapped over several
-  lines); it still doesn't read French or German outlines, or Markdown tables with bars.
+  lines); it still doesn't read French or German outlines, or Markdown tables with bars. Two winter
+  dates side by side ("Feb 11 and Mar 25") no longer stop the scan of a sync.
 - More course outlines are found by their names: names with underscores or with their words joined,
   "Module guide", "Course handbook", "Unit profile", "Plan de cours", "Descriptif du cours",
   "Seminarplan", "Kursübersicht", "课程说明" and the like, and files that are named only after the
