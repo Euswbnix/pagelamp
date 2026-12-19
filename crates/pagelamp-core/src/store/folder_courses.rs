@@ -140,7 +140,8 @@ impl Store {
     /// Give a course a new id, for a folder with a new name: everything the student set stays
     /// with it, and what refers to it (events, calendars, generated items, the study plan,
     /// records in settings) follows. `prefixes` are the old and new start of the ids of its
-    /// modules and materials; their rows go, and the sync reads them again under the new ids.
+    /// modules and materials, and of the addresses of its files; their rows go, and the sync reads
+    /// them again under the new ids.
     /// `NotFound` for an unknown course; the new id must be free.
     pub fn change_course_id(
         &self,

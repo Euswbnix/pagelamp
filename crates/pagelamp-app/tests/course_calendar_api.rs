@@ -2205,6 +2205,49 @@ async fn a_renamed_folder_brings_no_dismissed_proposal_back() {
     assert_eq!(proposals().len(), 1);
 }
 
+/// A proposal that waits stays the one it is when the course's folder gets a new name, so a card
+/// that is open can still be accepted: what it quotes names the file where it is now.
+#[tokio::test]
+async fn a_waiting_proposal_stays_when_its_folder_is_renamed() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = App::open_at_with_secrets(temp.path().join("data"), Arc::new(MemorySecrets::new()))
+        .unwrap();
+    let root = temp.path().join("Courses");
+    let outline = root.join("DEMO707 Field Methods/Course outline.md");
+    std::fs::create_dir_all(outline.parent().unwrap()).unwrap();
+    let dates = format!("{}\n{}", first_class_words(), last_class_words());
+    let words = format!("# DEMO707 Course Outline\n\n{dates}\n\n{}", week_rows());
+    std::fs::write(&outline, words).unwrap();
+    let source = app.add_folder_source(&root, None, None).unwrap();
+    let sync = || app.sync_source(&source.id, pagelamp_app::SyncRequest::default(), |_| {});
+    let proposals = || app.course_calendar("DEMO707").unwrap().proposals;
+    sync().await.unwrap();
+    let open = proposals().remove(0);
+    let addresses = |proposal: &CalendarProposal| {
+        let json = serde_json::to_string(proposal).unwrap();
+        (
+            json.matches("DEMO707%20Field%20Methods").count(),
+            json.matches("DEMO707%20Fall").count(),
+        )
+    };
+    let (quoted, none) = addresses(&open);
+    assert!(quoted > 0 && none == 0, "{open:?}");
+
+    std::fs::rename(outline.parent().unwrap(), root.join("DEMO707 Fall")).unwrap();
+    // The sync that finds the new name, the one after it, and a scan the student asks for.
+    for _ in 0..2 {
+        sync().await.unwrap();
+        let now = proposals();
+        assert_eq!(now.len(), 1);
+        assert_eq!(now[0].id, open.id);
+        assert_eq!(addresses(&now[0]), (0, quoted));
+    }
+    let scanned = app.scan_course_calendar("DEMO707").unwrap().unwrap();
+    assert_eq!(scanned.id, open.id);
+    let view = app.accept_calendar_proposal(open.id, None).unwrap();
+    assert_eq!(view.accepted.unwrap().calendar, open.calendar);
+}
+
 /// Choosing the proposal's own dates accepts it as it is, and a question can be answered although
 /// the outline gives no last class for its exam period.
 #[test]

@@ -242,6 +242,7 @@ export type ApplySkipReason =
   | "not_same_session"
   | "from_course"
   | "no_dates"
+  | "starts_late"
   | "dates_not_confirmed"
   | "own_calendar"
   | "unknown_course";
@@ -3508,6 +3509,12 @@ export interface SessionCourses {
    * none, and then `courses` is empty.
    */
   session?: string | null;
+  /**
+   * The student's dates here start later than the term: the student joined late, or the course
+   * begins in a later week or in the second half of the year. The other courses began when the
+   * term did, so nothing is copied (`ApplySkipReason::StartsLate`).
+   */
+  starts_late?: boolean;
 }
 /**
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema

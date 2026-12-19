@@ -43,6 +43,7 @@ describe("mock: the other courses of a session", () => {
       campus: null,
       courses: [],
       copy_refused: false,
+      starts_late: false,
       copy_in_doubt: false,
     });
   });
@@ -58,6 +59,26 @@ describe("mock: the other courses of a session", () => {
     await expect(
       api.setCourseDates(FITTED, { last_class: "2026-12-04", breaks: [] }),
     ).rejects.toMatchObject({ kind: "invalid", message: "Set the first day of classes." });
+  });
+
+  it("keeps dates that start later than the term in their course, like the facade", async () => {
+    const api = mock();
+    const late = async () => (await api.sessionCourses(FITTED)).starts_late;
+    const before = (await api.courseOverview(UNLABELLED)).timeline;
+    await api.setCourseDates(FITTED, {
+      first_class: "2026-09-21",
+      first_week_number: 3,
+      breaks: [],
+    });
+    expect(await late()).toBe(true);
+    expect(await api.applyCourseDatesTo(FITTED, [UNLABELLED])).toEqual({
+      applied: [],
+      skipped: [{ course_id: UNLABELLED, reason: "starts_late" }],
+      replaced: [],
+    });
+    expect((await api.courseOverview(UNLABELLED)).timeline).toEqual(before);
+    await api.setCourseDates(FITTED, { first_class: "2026-09-08", breaks: [] });
+    expect(await late()).toBe(false);
   });
 
   it("copies a course's own dates to the courses chosen, and skips what it can't", async () => {
