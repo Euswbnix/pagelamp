@@ -669,6 +669,29 @@ mod tests {
         };
         assert!(has("Lab 2"));
         assert!(!has("No class"));
+        // The same with a cell a line for the labs.
+        let cells = |labs: &str| {
+            let text = format!(
+                "Lectures\nWeek 2 (September 15): Kiln\nWeek 3 (September 22): No class\n\
+                 Labs\n2\nSeptember 15\nLab 1\n3\nSeptember 22\n{labs}\n"
+            );
+            schedule(&text).has_week(3, day("2026-09-22"), &before)
+        };
+        assert!(cells("Lab 2"));
+        assert!(!cells("No class"));
+    }
+
+    /// Rows with a cell a line, and no heading above them: the topic can stand between the number
+    /// and the day.
+    #[test]
+    fn a_row_with_its_topic_before_the_day_says_that_there_are_no_classes() {
+        let before = words("3\nKiln\nSeptember 22", false);
+        let has = |topic: &str| {
+            let text = format!("2\nClay\nSeptember 15\n3\n{topic}\nSeptember 22\n4\nFiring\n");
+            schedule(&text).has_week(3, day("2026-09-22"), &before)
+        };
+        assert!(has("Glaze"));
+        assert!(!has("No class"));
     }
 
     /// One row gives the week a day some weeks from the old one, which still stands somewhere else.
@@ -776,19 +799,23 @@ mod tests {
                 assert!(!has(&moved), "{moved}");
             }
         }
-        // Weeks in running text, and the numbers of pages.
-        let before = words("Week 3 (September 22): Kiln", false);
-        let weeks = "Week 2 (September 15): Clay\nWeek 3 (September 22): Glaze\n";
-        for list in [
-            "Lab\nDate\n3\nOct 1",
-            "3\nOctober 1: Firing",
-            "3. October 1: Quiz 3",
+        // Weeks in running text, and the numbers of pages. (A row with wide gaps is no heading.)
+        for weeks in [
+            "Week 2 (September 15): Clay\nWeek 3 (September 22): Glaze\n",
+            "Week  2  September 15  Clay\nWeek  3  September 22  Glaze\n",
         ] {
-            let text = format!("{weeks}{list}\n");
-            assert!(
-                schedule(&text).has_week(3, day("2026-09-22"), &before),
-                "{text}"
-            );
+            let before = weeks.lines().last().unwrap().replace("Glaze", "Kiln");
+            let before = words(&before, false);
+            for list in [
+                "Lab\nDate\n3\nOct 1",
+                "3\nOctober 1: Firing",
+                "3. October 1: Quiz 3",
+                "3  October 1  Firing",
+            ] {
+                let text = format!("{weeks}{list}\n");
+                let schedule = schedule(&text);
+                assert!(schedule.has_week(3, day("2026-09-22"), &before), "{text}");
+            }
         }
     }
 
