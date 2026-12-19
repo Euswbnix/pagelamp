@@ -66,6 +66,10 @@ pub struct AcceptedCalendar {
     pub stale_since: Option<NaiveDate>,
     /// Ids of the quoted materials that changed.
     pub changed_materials: Vec<String>,
+    /// PageLamp isn't sure about these dates (`CalendarInForce::in_doubt`): the weeks count as an
+    /// estimate until the student saves or confirms the dates.
+    #[serde(default)]
+    pub in_doubt: bool,
 }
 
 /// A proposal checked and assembled, before storage gives it an id (schema v4

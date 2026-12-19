@@ -212,8 +212,9 @@ enum CourseCommand {
         course: String,
     },
     /// The course's calendar: the dates in force, proposals with their quotes, the materials
-    /// a reading uses. --scan or --read make a proposal; --accept or --dismiss decide one.
-    #[command(group = clap::ArgGroup::new("action").multiple(false).args(["scan", "read", "accept", "dismiss"]))]
+    /// a reading uses. --scan or --read make a proposal; --accept or --dismiss decide one;
+    /// --confirm says that the dates in force are right.
+    #[command(group = clap::ArgGroup::new("action").multiple(false).args(["scan", "read", "accept", "dismiss", "confirm"]))]
     Calendar {
         /// The course's code, name or id.
         course: String,
@@ -226,12 +227,19 @@ enum CourseCommand {
         /// With --read: go over the monthly budget for this run.
         #[arg(long, requires = "read")]
         over_budget: bool,
-        /// Accept this proposal (its number).
+        /// Accept this proposal (its number). One the outline doesn't show all of is listed
+        /// first, and needs --yes.
         #[arg(long)]
         accept: Option<i64>,
+        /// With --accept: you compared the dates with the outline.
+        #[arg(long, requires = "accept")]
+        yes: bool,
         /// Dismiss this proposal (its number).
         #[arg(long)]
         dismiss: Option<i64>,
+        /// The dates in force are right: their weeks no longer count as an estimate.
+        #[arg(long)]
+        confirm: bool,
     },
     /// Remove courses from PageLamp: hidden at once, their local data deleted after 7 days
     /// (or now with --now). Your own folders are never changed. --dry-run shows what goes.
@@ -713,13 +721,16 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     read,
                     over_budget,
                     accept,
+                    yes,
                     dismiss,
+                    confirm,
                 } => {
                     let action = match (scan, read, accept, dismiss) {
                         (true, ..) => course::CalendarAction::Scan,
                         (_, true, ..) => course::CalendarAction::Read { over_budget },
-                        (_, _, Some(id), _) => course::CalendarAction::Accept(id),
+                        (_, _, Some(id), _) => course::CalendarAction::Accept { id, yes },
                         (_, _, _, Some(id)) => course::CalendarAction::Dismiss(id),
+                        _ if confirm => course::CalendarAction::Confirm,
                         _ => course::CalendarAction::Show,
                     };
                     return course::calendar(&app, &course, action, json).await;

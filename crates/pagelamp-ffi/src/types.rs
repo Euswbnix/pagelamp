@@ -2254,6 +2254,8 @@ pub struct AcceptedCalendar {
     pub stale: bool,
     pub stale_since: Option<IsoDate>,
     pub changed_materials: Vec<String>,
+    #[uniffi(default)]
+    pub in_doubt: bool,
 }
 
 #[uniffi::remote(Enum)]

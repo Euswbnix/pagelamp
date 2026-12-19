@@ -38,6 +38,9 @@ pub const KEEP_SUPERSEDED: usize = 3;
 /// Days a dismissed row is kept.
 pub const KEEP_DISMISSED_DAYS: i64 = 30;
 
+/// The fingerprint of the student's own dates (no materials were read).
+const USER_FINGERPRINT: &str = "user";
+
 /// The fingerprint of a calendar copied from another course of the session. Never one of a
 /// reading (those hash the course's materials), so a scan of the course's own syllabus still
 /// proposes what it says; and it tells a copy from a calendar the course has of its own.
@@ -161,6 +164,16 @@ impl CalendarRow {
     /// Copied from another course of the session (`Store::copy_calendar`).
     pub fn is_copy(&self) -> bool {
         self.fingerprint == COPIED_FINGERPRINT
+    }
+
+    /// The student's own dates (`Store::set_student_calendar`).
+    pub fn is_students_own(&self) -> bool {
+        self.fingerprint == USER_FINGERPRINT
+    }
+
+    /// Whether PageLamp doubts this calendar (`CalendarInForce::in_doubt`).
+    pub fn in_doubt(&self, staleness: &Staleness) -> bool {
+        self.checks.disagrees_with_notes || !self.checks.not_shown.is_empty() || staleness.stale
     }
 }
 
@@ -437,13 +450,18 @@ impl Store {
     /// replaced. Returns its id.
     pub fn insert_calendar_proposal(&self, row: &NewCalendarRow, now: Timestamp) -> Result<i64> {
         self.atomic(|| {
+            // The older one goes after the new one is in: its number isn't given to other dates,
+            // which a card still on the screen would then accept unseen.
             self.conn.execute(
-                "DELETE FROM course_calendars
+                "UPDATE course_calendars SET state = 'replaced'
                  WHERE course_id = ?1 AND origin = ?2 AND state = 'proposed'",
                 params![row.course_id, row.origin.as_str()],
             )?;
+            let id = self.insert_calendar_row(row, CalendarState::Proposed, now, None)?;
+            self.conn
+                .execute("DELETE FROM course_calendars WHERE state = 'replaced'", [])?;
             self.prune_dismissed_calendars(now)?;
-            self.insert_calendar_row(row, CalendarState::Proposed, now, None)
+            Ok(id)
         })
     }
 
@@ -482,6 +500,22 @@ impl Store {
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
+    }
+
+    /// What is known about row `id`'s dates now; the dates themselves stay.
+    pub fn set_calendar_checks(&self, id: i64, checks: &CalendarChecks) -> Result<()> {
+        let row = self
+            .calendar_row(id)?
+            .ok_or_else(|| crate::Error::NotFound(format!("calendar {id}")))?;
+        let stored = StoredChecks {
+            checks: checks.clone(),
+            on_device: row.provenance.is_some_and(|p| p.on_device),
+        };
+        self.conn.execute(
+            "UPDATE course_calendars SET checks_json = ?2 WHERE id = ?1",
+            params![id, json(&stored)],
+        )?;
+        Ok(())
     }
 
     /// One row by id, in any state.
@@ -581,7 +615,7 @@ impl Store {
                         ..CalendarChecks::default()
                     },
                     manifest: Vec::new(),
-                    fingerprint: "user".to_string(),
+                    fingerprint: USER_FINGERPRINT.to_string(),
                     provenance: None,
                 },
                 CalendarState::Accepted,
@@ -637,11 +671,7 @@ impl Store {
     /// the record a removal keeps: one that can't be read whole is in doubt.
     pub(super) fn calendar_in_doubt(&self, course_id: &str) -> Result<bool> {
         Ok(match self.accepted_calendar(course_id) {
-            Ok(Some(row)) => {
-                row.checks.disagrees_with_notes
-                    || !row.checks.not_shown.is_empty()
-                    || self.calendar_staleness(&row)?.stale
-            }
+            Ok(Some(row)) => row.in_doubt(&self.calendar_staleness(&row)?),
             Ok(None) => false,
             Err(_) => true,
         })
@@ -748,6 +778,24 @@ impl Store {
         let n: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM course_calendars
              WHERE course_id = ?1 AND origin = ?2 AND fingerprint = ?3 AND state = 'dismissed'",
+            params![course_id, origin.as_str(), fingerprint],
+            |row| row.get(0),
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Whether the student accepted a proposal of these materials before: it is in force, or was
+    /// (among the calendars kept).
+    pub fn calendar_fingerprint_accepted(
+        &self,
+        course_id: &str,
+        origin: CalendarOrigin,
+        fingerprint: &str,
+    ) -> Result<bool> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM course_calendars
+             WHERE course_id = ?1 AND origin = ?2 AND fingerprint = ?3
+               AND state IN ('accepted', 'superseded')",
             params![course_id, origin.as_str(), fingerprint],
             |row| row.get(0),
         )?;
@@ -1246,6 +1294,52 @@ mod tests {
             assert!(!undo(id, replaced));
             assert_eq!(in_force(), own);
         }
+    }
+
+    /// What tells the student's own dates and an accepted proposal from a new one, and the checks
+    /// that a second reading of the same dates brings.
+    #[test]
+    fn what_is_known_about_a_calendar() {
+        let store = demo_store();
+        let (scan, now) = (CalendarOrigin::Scan, at("2026-09-28"));
+        let id = store
+            .insert_calendar_proposal(&proposal(scan, "2026-09-08", "fp"), now)
+            .unwrap();
+        let accepted = |origin, of| {
+            store
+                .calendar_fingerprint_accepted(COURSE, origin, of)
+                .unwrap()
+        };
+        assert!(!accepted(scan, "fp"), "a proposal isn't accepted yet");
+        let before = store.calendar_row(id).unwrap().unwrap();
+        let checks = CalendarChecks {
+            disagrees_with_notes: true,
+            ..before.checks.clone()
+        };
+        store.set_calendar_checks(id, &checks).unwrap();
+        let after = store.calendar_row(id).unwrap().unwrap();
+        assert!(after.checks.disagrees_with_notes);
+        assert_eq!(after.calendar, before.calendar);
+        assert_eq!(after.provenance, before.provenance);
+        assert!(store.set_calendar_checks(999, &checks).is_err());
+
+        store.accept_calendar_proposal(id, None, now).unwrap();
+        assert!(accepted(scan, "fp"));
+        assert!(!accepted(scan, "other"));
+        assert!(!accepted(CalendarOrigin::Ai, "fp"));
+        let row = store.accepted_calendar(COURSE).unwrap().unwrap();
+        let fresh = Staleness::default();
+        assert!(row.in_doubt(&fresh) && !row.is_students_own());
+        let calendar = row.calendar.clone();
+        let own = store.set_student_calendar(COURSE, Some(&calendar), now);
+        let own = own.unwrap().unwrap();
+        assert!(own.is_students_own() && !own.in_doubt(&fresh));
+        let stale = Staleness {
+            stale: true,
+            ..fresh
+        };
+        assert!(own.in_doubt(&stale));
+        assert!(accepted(scan, "fp"), "still, after it was replaced");
     }
 
     #[test]

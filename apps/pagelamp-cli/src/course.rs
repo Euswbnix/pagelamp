@@ -14,6 +14,7 @@ use pagelamp_core::calendar::CourseCalendar;
 use pagelamp_core::calendar::assemble::{CalendarConflict, ConflictCode, DateKind, ProposedDate};
 use pagelamp_core::calendar::candidates::{CandidateLeftOut, CandidateReason};
 use pagelamp_core::calendar::proof::{NotShown, NotShownCode};
+use pagelamp_core::calendar::proposal::CalendarProposal;
 use pagelamp_core::calendar::validate::DateEvidence;
 use pagelamp_core::model::{
     AiLabel, CalendarOrigin, Confidence, CourseGroup, CourseLifecycle, CoursePhase, CourseTimeline,
@@ -363,12 +364,19 @@ pub fn keep(
 pub enum CalendarAction {
     Show,
     Scan,
-    Read { over_budget: bool },
-    Accept(i64),
+    Read {
+        over_budget: bool,
+    },
+    /// `yes`: the student compared a proposal that isn't shown whole with the outline.
+    Accept {
+        id: i64,
+        yes: bool,
+    },
     Dismiss(i64),
+    Confirm,
 }
 
-/// `pagelamp course calendar <course> [--scan|--read|--accept N|--dismiss N]`
+/// `pagelamp course calendar <course> [--scan|--read|--accept N [--yes]|--dismiss N|--confirm]`
 pub async fn calendar(
     app: &App,
     course: &str,
@@ -427,10 +435,28 @@ pub async fn calendar(
                 println!("Proposal #{} read by AI.", proposal.id);
             }
         }
-        CalendarAction::Accept(id) => {
+        CalendarAction::Accept { id, yes } => {
+            let view = app.course_calendar(course)?;
+            if let Some(proposal) = view.proposals.iter().find(|p| p.id == id)
+                && !proposal.passing
+                && !yes
+            {
+                if !json {
+                    print_proposal(proposal);
+                }
+                let command = format!(
+                    "The outline doesn't show all of proposal #{id}. Compare its dates with the \
+                     outline; if they match: `{CLI_NAME} course calendar <course> --accept {id} \
+                     --yes`"
+                );
+                anyhow::bail!(crate::text::for_course(&command, course));
+            }
             app.accept_calendar_proposal(id, None)?;
         }
         CalendarAction::Dismiss(id) => app.dismiss_calendar_proposal(id)?,
+        CalendarAction::Confirm => {
+            app.confirm_course_calendar(course)?;
+        }
     }
     let view = app.course_calendar(course)?;
     if json {
@@ -487,48 +513,19 @@ fn print_calendar_view(view: &CourseCalendarView, course: &str) {
                 provenance(accepted.origin, accepted.ai_label.as_ref())
             );
             print_course_calendar(&accepted.calendar, "  ");
+            if accepted.in_doubt {
+                let estimate = format!(
+                    "The weeks count as an estimate: the outline doesn't show all of these dates, \
+                     or disagrees with them. If they are right: `{CLI_NAME} course calendar \
+                     <course> --confirm`"
+                );
+                println!("  {}", crate::text::for_course(&estimate, course));
+            }
         }
         None => println!("No calendar in force."),
     }
     for proposal in &view.proposals {
-        let questions = questions(&proposal.dates, &proposal.conflicts);
-        let verdict = if proposal.passing {
-            "the materials show all of it".to_string()
-        } else if !questions.is_empty() {
-            format!("{} thing(s) to check before you accept", questions.len())
-        } else if proposal.low_quality {
-            "many dates were left out: check the others".to_string()
-        } else {
-            "compare it with the outline before you accept".to_string()
-        };
-        let week = proposal
-            .resulting_week_today
-            .map_or_else(|| "no week".to_string(), |week| format!("week {week}"));
-        println!(
-            "Proposal #{}: {}; {verdict}; after accepting: {week}, {}",
-            proposal.id,
-            provenance(proposal.origin, proposal.ai_label.as_ref()),
-            phase_word(proposal.resulting_phase)
-        );
-        for date in &proposal.dates {
-            let when = match date.end {
-                Some(end) => format!("{} – {end}", date.date),
-                None => date.date.to_string(),
-            };
-            println!("  {:<11} {when}", kind_word(date.kind));
-            print_quotes(&date.evidence);
-        }
-        for question in questions {
-            println!("  {:<11} {question}", "to check");
-        }
-        for what in &proposal.not_shown {
-            println!("  {:<11} {}", "not shown", not_shown(what));
-            print_quotes(&what.evidence);
-        }
-        let dropped: u32 = proposal.dropped.iter().map(|d| d.count).sum();
-        if dropped > 0 {
-            println!("  {dropped} item(s) left out: their words weren't in the materials");
-        }
+        print_proposal(proposal);
     }
     if view.sources_unreadable {
         println!("{}", crate::text::sources_unreadable());
@@ -566,6 +563,53 @@ fn print_calendar_view(view: &CourseCalendarView, course: &str) {
     }
 }
 
+/// A proposal, its dates with their quotes, and what the student has to look at.
+fn print_proposal(proposal: &CalendarProposal) {
+    let questions = questions(&proposal.dates, &proposal.conflicts);
+    let verdict = if proposal.passing {
+        "compare the dates with your outline".to_string()
+    } else if !questions.is_empty() {
+        format!("{} thing(s) to check before you accept", questions.len())
+    } else if proposal.low_quality {
+        "many dates were left out: check the others".to_string()
+    } else {
+        "the outline doesn't show all of it, compare the dates".to_string()
+    };
+    let week = proposal
+        .resulting_week_today
+        .map_or_else(|| "no week".to_string(), |week| format!("week {week}"));
+    println!(
+        "Proposal #{}: {}; {verdict}; after accepting: {week}, {}",
+        proposal.id,
+        provenance(proposal.origin, proposal.ai_label.as_ref()),
+        phase_word(proposal.resulting_phase)
+    );
+    for date in &proposal.dates {
+        let when = match date.end {
+            Some(end) => format!("{} – {}", day(date.date), day(end)),
+            None => day(date.date),
+        };
+        println!("  {:<11} {when}", kind_word(date.kind));
+        print_quotes(&date.evidence);
+    }
+    for question in questions {
+        println!("  {:<11} {question}", "to check");
+    }
+    for what in &proposal.not_shown {
+        println!("  {:<11} {}", "not shown", not_shown(what));
+        print_quotes(&what.evidence);
+    }
+    let dropped: u32 = proposal.dropped.iter().map(|d| d.count).sum();
+    if dropped > 0 {
+        println!("  {dropped} item(s) left out: their words weren't in the materials");
+    }
+}
+
+/// "2026-09-08 (Tue)": with its weekday a date is easier to compare with the outline.
+fn day(date: NaiveDate) -> String {
+    date.format("%Y-%m-%d (%a)").to_string()
+}
+
 fn print_quotes(evidence: &[DateEvidence]) {
     for evidence in evidence {
         if let Some(quote) = &evidence.quote {
@@ -580,12 +624,11 @@ fn print_quotes(evidence: &[DateEvidence]) {
 
 fn print_course_calendar(calendar: &CourseCalendar, indent: &str) {
     for segment in &calendar.segments {
-        let end = segment
-            .last_class
-            .map_or_else(|| "?".to_string(), |d| d.to_string());
+        let end = segment.last_class.map_or_else(|| "?".to_string(), day);
         println!(
-            "{indent}Classes {} – {end} (weeks from {})",
-            segment.first_class, segment.first_week_number
+            "{indent}Classes {} – {end}, weeks from {}",
+            day(segment.first_class),
+            segment.first_week_number
         );
     }
     for item in &calendar.breaks {

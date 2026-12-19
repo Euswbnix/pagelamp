@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::dates::{add_days, days_between};
 use crate::term::phase::teaching_week_on;
 use crate::term::{
-    AiLabel, BreakKind, CalendarBreak, CalendarOrigin, DateSpan, MAX_YEAR_TERM_DAYS, MIN_TERM_DAYS,
+    AiLabel, CalendarBreak, CalendarOrigin, DateSpan, MAX_YEAR_TERM_DAYS, MIN_TERM_DAYS,
     TeachingSegment, TermResolution,
 };
 
@@ -139,7 +139,7 @@ pub enum DatesProblem {
     ExamsEndBeforeLastClass,
     /// An end of exams needs a last day of classes.
     ExamsEndWithoutLastClass,
-    /// The exams end more than 8 weeks after the last class.
+    /// The exams end more than 12 weeks after the last class.
     ExamsTooLong,
     /// The course (both halves) is longer than 36 weeks.
     CourseTooLong,
@@ -169,7 +169,7 @@ impl DatesProblem {
             DatesProblem::ExamsEndWithoutLastClass => {
                 "set the last day of classes before the end of exams"
             }
-            DatesProblem::ExamsTooLong => "exams end more than 8 weeks after the last class",
+            DatesProblem::ExamsTooLong => "exams end more than 12 weeks after the last class",
             DatesProblem::CourseTooLong => "the course is longer than 36 weeks",
             DatesProblem::SecondSegmentOverlaps => {
                 "the second half must start after the first half's last day of classes"
@@ -190,8 +190,9 @@ impl DatesProblem {
 
 /// The highest number a course's first week can have: the weeks of the longest course.
 const MAX_FIRST_WEEK: u32 = 36;
-/// Longest exam period after the last class in the dates form (8 weeks).
-const MAX_EXAM_DAYS: i64 = 56;
+/// The end of exams comes at most so long after the last class (12 weeks): where the latest and
+/// longest exam period of a proposal ends.
+const MAX_EXAM_DAYS: i64 = *assemble::EXAMS_FROM_LAST_CLASS.end() + assemble::MAX_EXAM_DAYS - 1;
 /// Longest break (5 weeks), in the dates form and in a proposal.
 const MAX_BREAK_DAYS: i64 = 35;
 /// At most this many breaks of 3 or more weekdays (shorter holidays don't count).
@@ -292,10 +293,13 @@ fn from_dates(
             } else if days_between(last, end) > MAX_EXAM_DAYS {
                 problems.push(DatesProblem::ExamsTooLong);
             }
-            Some(DateSpan {
+            // An end nobody changed keeps the proposal's first day of exams.
+            let exams = proposed.and_then(|calendar| calendar.exam_period);
+            let kept = exams.filter(|exams| exams.end == end && exams.start > last);
+            Some(kept.unwrap_or(DateSpan {
                 start: add_days(last, 1).min(end),
                 end,
-            })
+            }))
         }
     };
     let course_span_end = draft.exams_end.or(course_last);
@@ -411,6 +415,7 @@ pub fn legacy_calendar(start: NaiveDate, end: Option<NaiveDate>) -> CourseCalend
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::term::BreakKind;
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()
@@ -501,6 +506,43 @@ mod tests {
             ..draft
         };
         assert_eq!(calendar_from_choices(&reversed, &proposed), Err(problem));
+    }
+
+    /// What a proposal may say about the exams can be saved as it is, and looking at the dates
+    /// doesn't move their first day.
+    #[test]
+    fn the_dates_form_takes_the_exams_of_a_proposal() {
+        let last = date(2026, 12, 8);
+        let mut proposed = legacy_calendar(date(2026, 9, 8), Some(last));
+        let exams = DateSpan {
+            start: date(2026, 12, 10),
+            end: date(2026, 12, 21),
+        };
+        proposed.exam_period = Some(exams);
+        let draft = |end: NaiveDate| DatesDraft {
+            first_class: date(2026, 9, 8),
+            first_week_number: 1,
+            last_class: Some(last),
+            exams_end: Some(end),
+            breaks: Vec::new(),
+            second_segment: None,
+        };
+        let same = calendar_from_choices(&draft(exams.end), &proposed).unwrap();
+        assert_eq!(same.exam_period, Some(exams));
+        // Another end is the student's own period, from the day after the last class.
+        let other = calendar_from_choices(&draft(date(2026, 12, 18)), &proposed).unwrap();
+        let from = other.exam_period.unwrap();
+        assert_eq!(
+            (from.start, from.end),
+            (date(2026, 12, 9), date(2026, 12, 18))
+        );
+        // The latest end that a proposal can have, and the day after it.
+        let latest = date(2027, 3, 5);
+        assert!(calendar_from_dates(&draft(latest)).is_ok());
+        assert_eq!(
+            calendar_from_dates(&draft(add_days(latest, 1))),
+            Err(vec![DatesProblem::ExamsTooLong])
+        );
     }
 
     #[test]
