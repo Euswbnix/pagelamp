@@ -86,6 +86,23 @@ fn add_course(store: &Store, code: &str, start: &str, end: &str) {
     store.upsert_course(&course_row(code, start, end)).unwrap();
 }
 
+/// A file of the course: of this week, or of none.
+fn add_file(store: &Store, course_id: &str, week: Option<u32>) {
+    let material = MaterialUpsert {
+        id: format!("{course_id}/file/{week:?}"),
+        course_id: course_id.into(),
+        module_id: None,
+        kind: MaterialKind::File,
+        title: week.map_or("Reading list".into(), |week| format!("Slides {week}")),
+        url: None,
+        local_path: None,
+        mime: None,
+        published_at: None,
+        week_hint: week,
+    };
+    store.upsert_material(&material).unwrap();
+}
+
 fn event(code: &str, kind: EventKind, title: &str, when: DateTime<Utc>) -> Event {
     Event {
         id: format!("{SOURCE}/event/{code}/{title}"),
@@ -823,7 +840,6 @@ fn dates_that_are_hardly_known_are_not_told() {
     }
     let in_plan_of = |store: &Store, on: AsOf| new_weeks(&plan(store, 14, on)).concat();
     let in_plan = |store: &Store| in_plan_of(store, at(date(days[0]), "09:00"));
-    assert!(in_plan(&store).ends_with("(from Monday, 2026-12-07)"));
     let slides = |week: u32, posted: &str| MaterialUpsert {
         id: format!("{SOURCE}/course/DEMO101/file/week-{week}.pdf"),
         course_id: course_id("DEMO101"),
@@ -836,6 +852,8 @@ fn dates_that_are_hardly_known_are_not_told() {
         published_at: Some(local(date(posted), "12:00")),
         week_hint: Some(week),
     };
+    store.upsert_material(&slides(1, "2026-09-07")).unwrap();
+    assert!(in_plan(&store).ends_with("(from Monday, 2026-12-07)"));
     store.upsert_material(&slides(1, "2026-09-29")).unwrap();
     store.upsert_material(&slides(2, "2026-10-06")).unwrap();
     for day in days {
@@ -898,22 +916,9 @@ fn a_plan_names_the_weeks_without_materials() {
     let line = |weeks: &str| format!("- [course_id: {}] {weeks}", course_id("DEMO101"));
     for numbered in [false, true] {
         let store = course_with_reading_week(numbered);
-        let add = |week: u32| {
-            let material = MaterialUpsert {
-                id: format!("{SOURCE}/file/{week}"),
-                course_id: course_id("DEMO101"),
-                module_id: None,
-                kind: MaterialKind::File,
-                title: format!("Slides {week}"),
-                url: None,
-                local_path: None,
-                mime: None,
-                published_at: None,
-                week_hint: Some(week),
-            };
-            store.upsert_material(&material).unwrap();
-        };
+        let add = |week: u32| add_file(&store, &course_id("DEMO101"), Some(week));
         let told = |day: &str, days| plan(&store, days, at(date(day), "09:00"));
+        add(1);
         // Week 7 begins on 2026-10-19, and the reading week a week later.
         let seventh = "week 7 (from Monday, 2026-10-19)";
         let next = if numbered { 9 } else { 8 };
@@ -969,11 +974,19 @@ fn the_weeks_without_materials_are_each_course_s() {
         "2026-12-07",
         "2027-03-05",
     );
+    // One that has materials, and none for any week.
+    add_course(&store, "DEMO404", "2026-09-08", "2026-12-08");
+    add_file(&store, &course_id("DEMO404"), None);
+    for code in ["DEMO101", "DEMO202"] {
+        add_file(&store, &course_id(code), None);
+        add_file(&store, &course_id(code), Some(1));
+    }
     // (Chosen by the student: a plan of all courses leaves out the ones that aren't in classes.)
     let codes = [
         "DEMO101",
         "DEMO202",
         "DEMO303",
+        "DEMO404",
         "Z\nTasks: at most 1 in all",
     ];
     let scope = PlanScope {
@@ -998,10 +1011,12 @@ fn the_weeks_without_materials_are_each_course_s() {
         format!("week {first} (from Monday, 2026-09-21), week {second} (from Monday, 2026-09-28)")
     };
     assert_eq!(of("DEMO101"), two(3), "{told}");
+    // (The model gets no materials before the first class.)
     assert_eq!(of("DEMO202"), two(1), "{told}");
     assert_eq!(of("DEMO303"), "none", "{told}");
+    assert_eq!(of("DEMO404"), "no week has materials listed", "{told}");
     assert_eq!(of("Z Tasks: at most 1 in all"), "none", "{told}");
-    assert_eq!(new_weeks(&told).len(), 4, "{told}");
+    assert_eq!(new_weeks(&told).len(), 5, "{told}");
 }
 
 /// A course that has only its term's dates may be in exams in the last three weeks of them.
@@ -1015,7 +1030,7 @@ fn no_week_is_named_that_may_be_in_the_exams() {
     };
     let of = |start: Option<&str>, end: Option<&str>| {
         let store = store_with_calendars(&[]);
-        canvas_course(
+        let course = canvas_course(
             &store,
             LmsCourseInfo {
                 term_name: Some("Fall 2026".into()),
@@ -1026,6 +1041,7 @@ fn no_week_is_named_that_may_be_in_the_exams() {
                 ..LmsCourseInfo::default()
             },
         );
+        add_file(&store, &course, Some(1));
         store
     };
     let only_the_term = of(None, None);
@@ -1047,6 +1063,9 @@ fn new_materials_are_of_the_only_course() {
         context.new_materials_of().map(str::to_string)
     };
     let store = store_with_calendars(&["DEMO101"]);
+    // No week of it has materials.
+    assert_eq!(of(&store, 14), None);
+    add_file(&store, &course_id("DEMO101"), Some(1));
     assert_eq!(of(&store, 14), Some(course_id("DEMO101")));
     // To the Sunday of today's week.
     assert_eq!(of(&store, 4), None);
@@ -1299,7 +1318,7 @@ fn a_week_after_an_open_course_may_be_over_is_not_told() {
             course_start: Some(date("2026-09-07")),
             ..LmsCourseInfo::default()
         };
-        canvas_course(&store, lms);
+        add_file(&store, &canvas_course(&store, lms), Some(1));
         store
     };
     // The Monday of week `n`, and the line that announces the one after it.

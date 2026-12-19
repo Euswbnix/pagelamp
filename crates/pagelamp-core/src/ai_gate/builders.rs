@@ -313,7 +313,7 @@ pub fn plan_context(store: &Store, scope: &PlanScope, at: AsOf) -> Result<GatedC
                 context.blocks.push(Block::Structure(text));
             }
             let unlinked = unlinked_deadlines(store, ahead, at)?;
-            if let ([(course, weeks)], None) = (&new_weeks[..], &unlinked)
+            if let ([(course, NewWeeks::Named(weeks))], None) = (&new_weeks[..], &unlinked)
                 && !weeks.is_empty()
             {
                 context.new_materials_of = Some(course.to_string());
@@ -420,10 +420,19 @@ fn progress_line(progress: PlanProgress) -> String {
     format!("Study plan progress: {span} {done} of {planned} items done.\n")
 }
 
+/// The later weeks of a course on a plan's days that a task for new materials could be for.
+enum NewWeeks {
+    /// With their Mondays.
+    Named(Vec<(u32, NaiveDate)>),
+    /// There are such weeks, but the course has no materials for any week, also none that the model
+    /// isn't given: nothing says that they come week by week.
+    NoWeekHas,
+}
+
 /// The weeks of classes that begin after today, up to `last`, of which no material is listed for the
-/// model, with their Mondays. A break's week is none of them, also where it has a number, nor is
-/// one that may be in the exams. None where the dates can't tell the weeks: they put today in
-/// another week than the course's modules do, or the course may be over by then.
+/// model. A break's week is none of them, also where it has a number, nor is one that may be in the
+/// exams. None where the dates can't tell the weeks: they put today in another week than the
+/// course's modules do, or the course may be over by then.
 fn weeks_without_materials(
     store: &Store,
     course: &Course,
@@ -432,7 +441,7 @@ fn weeks_without_materials(
     timeline: &CourseTimeline,
     last: NaiveDate,
     context: &GatedContext,
-) -> crate::Result<Vec<(u32, NaiveDate)>> {
+) -> crate::Result<NewWeeks> {
     let term = &timeline.term;
     let dates_tell = match timeline.phase {
         CoursePhase::NotStarted | CoursePhase::Break => true,
@@ -440,7 +449,7 @@ fn weeks_without_materials(
         _ => false,
     };
     if !dates_tell || term.anchor_confidence == Confidence::Low {
-        return Ok(Vec::new());
+        return Ok(NewWeeks::Named(Vec::new()));
     }
     // The end of a term that nobody gave as the last class has the exams in it.
     let end = term.teaching.last().and_then(|half| half.last_class);
@@ -466,20 +475,27 @@ fn weeks_without_materials(
                 .any(|b| makes_break_week(&b.span, *monday))
         })
         .filter_map(|monday| Some((teaching_week_on(term, monday)?, monday)));
-    Ok(weeks.filter(|(week, _)| !listed.contains(week)).collect())
+    let weeks: Vec<_> = weeks.filter(|(week, _)| !listed.contains(week)).collect();
+    let has_a_week = |material| data.week_of(&resolved, material).is_some();
+    if !weeks.is_empty() && !data.materials.iter().any(has_a_week) {
+        return Ok(NewWeeks::NoWeekHas);
+    }
+    Ok(NewWeeks::Named(weeks))
 }
 
 /// The last of a plan's facts: what the model can't count for itself.
-fn name_new_weeks(facts: &mut String, courses: &[(&str, Vec<(u32, NaiveDate)>)]) {
+fn name_new_weeks(facts: &mut String, courses: &[(&str, NewWeeks)]) {
     facts.push_str("\nLater weeks of classes in the plan with no materials listed:");
     for (course_id, weeks) in courses {
-        let weeks: Vec<String> = weeks
-            .iter()
-            .map(|(week, monday)| format!("week {week} (from {})", named_day(*monday)))
-            .collect();
-        let weeks = match weeks.is_empty() {
-            true => "none".to_string(),
-            false => weeks.join(", "),
+        let weeks = match weeks {
+            NewWeeks::NoWeekHas => "no week has materials listed".to_string(),
+            NewWeeks::Named(weeks) if weeks.is_empty() => "none".to_string(),
+            NewWeeks::Named(weeks) => {
+                let named = weeks
+                    .iter()
+                    .map(|(week, monday)| format!("week {week} (from {})", named_day(*monday)));
+                named.collect::<Vec<_>>().join(", ")
+            }
         };
         // (A folder's course has its name in the id.)
         let _ = write!(facts, "\n- [course_id: {}] {weeks}", one_line(course_id));
