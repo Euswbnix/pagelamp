@@ -9,7 +9,8 @@
 //!   zeroed), compacts the full-text index and marks the tombstone `purged`, with
 //!   `files_pending` set in the same transaction when downloaded files are left to move. The
 //!   caller then moves the files to the Trash, only then clears `files_pending`, and after the
-//!   last course truncates the WAL (`checkpoint_after_purge`, outside a transaction).
+//!   last course rewrites the database file without what was deleted and truncates the WAL
+//!   (`checkpoint_after_purge`, outside a transaction).
 //! - A purge that keeps the downloaded files records how it renames their folders
 //!   (`record_set_aside`), so an undo after a quit can put them back; and where the student
 //!   asked for the pre-update backup to go, the purge's transaction records that too
@@ -27,8 +28,8 @@ use crate::Result;
 use crate::calendar::CourseCalendar;
 use crate::model::Timestamp;
 use crate::removal::{
-    BACKUP_DELETION_KEY, BackupDeletion, CourseSettings, PURGE_AFTER_DAYS, RemovalReason,
-    SET_ASIDE_PREFIX, SetAside, Tombstone, TombstoneState, dates_only,
+    BACKUP_DELETION_KEY, BackupDeletion, CourseSettings, PURGE_AFTER_DAYS, REWRITE_DUE_KEY,
+    RemovalReason, SET_ASIDE_PREFIX, SetAside, Tombstone, TombstoneState, dates_only,
 };
 use crate::term::{CONFIRMED_DATES_KEY, CalendarOrigin};
 
@@ -324,11 +325,8 @@ impl Store {
     /// its files keep in mind which those are (`ClosedText::files`). `NotFound` without a
     /// tombstone.
     pub fn purge_course(&self, course_id: &str, now: Timestamp, files_pending: bool) -> Result<()> {
-        // For this connection: pages the deletes free are overwritten with zeros.
-        self.conn.execute_batch("PRAGMA secure_delete = ON;")?;
+        self.overwrite_what_is_deleted()?;
         self.atomic(|| {
-            // A write first: it waits for another connection's, where a read turned into a
-            // write would fail at once.
             let changed = self.conn.execute(
                 "UPDATE course_tombstones
                  SET state = 'purged', purged_at = ?2, purge_after = NULL, files_pending = ?3
@@ -362,18 +360,30 @@ impl Store {
             // So do its entries in the dates records (confirmed, copied from or to it).
             crate::term::forget_dates_records(self, |id| id == course_id)?;
             self.forget_file_records(|id| id == course_id)?;
-            // The delete triggers only add FTS5 delete keys; merge the segments so the old
-            // terms go.
-            self.conn
-                .execute("INSERT INTO chunks_fts(chunks_fts) VALUES('optimize')", [])?;
-            Ok(())
+            self.clean_up_after_delete()
         })
     }
 
-    /// After a purge, outside any transaction: copy the zeroed pages into the database and
-    /// empty the WAL, so no older copy of the deleted rows stays in it. Best effort: a reader
-    /// holding the WAL open only delays it to a later checkpoint.
+    /// After a purge or a source's removal, outside any transaction, so that nothing of what was
+    /// deleted stays in the files. First the database file is rewritten with what it still holds
+    /// (`VACUUM`, if `REWRITE_DUE_KEY` says so): zeroed or not, SQLite leaves copies of rows
+    /// where it moved them within or between pages, and of text that a sync replaced. Then the
+    /// WAL is emptied. Best effort: a rewrite that can't have the database now is tried again at
+    /// the next sync, one that fails otherwise (it needs up to twice the file's size of free
+    /// space) isn't; a reader holding the WAL open only delays it to a later checkpoint.
     pub fn checkpoint_after_purge(&self) {
+        if let Ok(Some(true)) = self.setting_or_absent(REWRITE_DUE_KEY) {
+            let rewritten = self
+                .conn
+                .execute_batch("VACUUM")
+                .map_err(crate::Error::from);
+            if let Err(err) = &rewritten {
+                tracing::warn!("could not rewrite the database after a removal: {err}");
+            }
+            if !rewritten.is_err_and(|err| err.is_database_busy()) {
+                let _ = self.remove_setting(REWRITE_DUE_KEY);
+            }
+        }
         let _ = self
             .conn
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));

@@ -13,6 +13,7 @@
 //! | `removal.set_aside:<course id>`   | the renames of a purge that keeps the files       |
 //! | `removal.set_aside:<source id>`   | the renames of a source's removal (no Trash)      |
 //! | `removal.delete_backup`           | `BackupDeletion`: the pre-update backup is to go  |
+//! | `removal.rewrite_due`             | the database file still holds what was deleted    |
 
 pub(crate) mod calendar;
 pub(crate) mod dates;

@@ -6,6 +6,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use pagelamp_core::Error;
 use pagelamp_core::model::*;
+use pagelamp_core::removal::RemovalReason;
 use pagelamp_core::store::{
     MAX_PLAN_ID_CHARS, MAX_PLAN_ITEMS, MAX_PLAN_MATERIAL_IDS, MAX_PLAN_TEXT_CHARS,
     MAX_PLAN_TITLE_CHARS, MAX_SEARCH_LIMIT, MAX_STORED_STUDY_PLANS, Store,
@@ -1551,6 +1552,411 @@ fn save_and_read_latest_study_plan() {
     let mut empty = plan(vec![]);
     empty.horizon_end = empty.horizon_start;
     store.save_study_plan(&empty).unwrap();
+}
+
+#[test]
+fn a_model_never_reads_a_hidden_course_s_plan_items() {
+    let store = demo_store();
+    for (external, code, name) in [
+        ("202", "DEMO 202", "Hidden Demo Studies"),
+        ("203", "DEMO203", "Other Demo Studies"),
+    ] {
+        store
+            .upsert_course(&course(external, Some(code), name))
+            .unwrap();
+    }
+    let item = |course: Option<&str>, title: &str| StudyPlanItem {
+        course_id: course.map(str::to_string),
+        ..plan_item(title)
+    };
+    let hidden_id = course_id("202");
+    store
+        .save_study_plan(&plan(vec![
+            item(Some(&course_id("101")), "Visible by id"),
+            item(Some("demo101"), "Visible by code"),
+            item(None, "No course"),
+            item(Some("A course PageLamp doesn't know"), "Unknown course"),
+            item(Some(&hidden_id), "Hidden by id"),
+            // As an AI app may write it: the code in other case and spacing, the name.
+            item(Some("demo202"), "Hidden by code"),
+            item(Some("Hidden Demo Studies"), "Hidden by name"),
+            // DEMO202 or DEMO203: it could be the hidden one.
+            item(Some("DEMO20"), "Ambiguous"),
+        ]))
+        .unwrap();
+    let titles = |plan: Option<StoredStudyPlan>| -> Vec<String> {
+        plan.unwrap()
+            .plan
+            .items
+            .into_iter()
+            .map(|item| item.title)
+            .collect()
+    };
+    // Nothing hidden yet: all of it.
+    assert_eq!(titles(store.latest_visible_study_plan().unwrap()).len(), 8);
+
+    store.set_course_hidden(&hidden_id, true).unwrap();
+    assert_eq!(
+        titles(store.latest_visible_study_plan().unwrap()),
+        [
+            "Visible by id",
+            "Visible by code",
+            "No course",
+            "Unknown course"
+        ]
+    );
+    // The student's own screens still show every item.
+    assert_eq!(titles(store.latest_study_plan().unwrap()).len(), 8);
+}
+
+#[test]
+fn a_removed_course_s_plan_items_are_hidden_by_id_name_or_code() {
+    let store = demo_store();
+    for (external, code, name) in [
+        ("202", "DEMO 202", "Removed Demo Studies"),
+        ("303", "DEMO303", "Another Demo Seminar"),
+    ] {
+        store
+            .upsert_course(&course(external, Some(code), name))
+            .unwrap();
+    }
+    let item = |course: &str, title: &str| StudyPlanItem {
+        course_id: Some(course.to_string()),
+        ..plan_item(title)
+    };
+    store
+        .save_study_plan(&plan(vec![
+            item(&course_id("101"), "Current by id"),
+            item(&course_id("202"), "Removed by id"),
+            item("demo202", "Removed by code"),
+            item("Removed Demo Studies", "Removed by name"),
+            item("DEMO303", "Current by code"),
+        ]))
+        .unwrap();
+    store
+        .remove_course(
+            &course_id("202"),
+            pagelamp_core::removal::RemovalReason::Ended,
+            false,
+            false,
+            Utc::now(),
+        )
+        .unwrap();
+    let titles = |plan: Option<StoredStudyPlan>| -> Vec<String> {
+        plan.unwrap()
+            .plan
+            .items
+            .into_iter()
+            .map(|item| item.title)
+            .collect()
+    };
+    for plan in [
+        store.latest_study_plan().unwrap(),
+        store.latest_visible_study_plan().unwrap(),
+    ] {
+        assert_eq!(titles(plan), ["Current by id", "Current by code"]);
+    }
+
+    // A course PageLamp still has decides before a removed one with the same code.
+    store
+        .upsert_course(&course("204", Some("DEMO202"), "Demo Studies again"))
+        .unwrap();
+    assert_eq!(
+        titles(store.latest_study_plan().unwrap()),
+        ["Current by id", "Removed by code", "Current by code"]
+    );
+}
+
+#[test]
+fn an_ai_app_s_edit_keeps_the_items_it_could_not_see() {
+    let store = demo_store();
+    store
+        .upsert_course(&course("202", Some("DEMO202"), "Hidden Demo Studies"))
+        .unwrap();
+    let item = |course: &str, title: &str, day: &str| StudyPlanItem {
+        course_id: Some(course.to_string()),
+        date: date(day),
+        ..plan_item(title)
+    };
+    store
+        .save_study_plan(&plan(vec![
+            item(&course_id("101"), "Read chapter 1", "2026-09-28"),
+            item("DEMO202", "Hidden course item", "2026-09-29"),
+        ]))
+        .unwrap();
+    store.set_course_hidden(&course_id("202"), true).unwrap();
+
+    // The app sees one item and sends back an edit of it: the hidden one stays, in date order.
+    let seen = store.latest_visible_study_plan().unwrap().unwrap();
+    assert_eq!(seen.plan.items.len(), 1);
+    let mut edited = seen.plan.clone();
+    edited.items[0].title = "Read chapter 1 and 2".into();
+    edited
+        .items
+        .push(item(&course_id("101"), "Quiz yourself", "2026-09-30"));
+    store.save_study_plan_keeping_unseen(&edited).unwrap();
+    let stored: Vec<String> = store
+        .latest_study_plan()
+        .unwrap()
+        .unwrap()
+        .plan
+        .items
+        .into_iter()
+        .map(|item| item.title)
+        .collect();
+    assert_eq!(
+        stored,
+        [
+            "Read chapter 1 and 2",
+            "Hidden course item",
+            "Quiz yourself"
+        ]
+    );
+    let seen = store.latest_visible_study_plan().unwrap().unwrap();
+    assert_eq!(seen.plan.items.len(), 2);
+
+    // Nothing hidden: the plan is saved as sent.
+    store.set_course_hidden(&course_id("202"), false).unwrap();
+    let only = plan(vec![item(&course_id("101"), "Only this", "2026-09-28")]);
+    store.save_study_plan_keeping_unseen(&only).unwrap();
+    assert_eq!(
+        store.latest_study_plan().unwrap().unwrap().plan.items.len(),
+        1
+    );
+    // And the limits apply to what was sent.
+    let empty_title = plan(vec![item(&course_id("101"), " ", "2026-09-28")]);
+    assert!(matches!(
+        store.save_study_plan_keeping_unseen(&empty_title),
+        Err(Error::Invalid(_))
+    ));
+}
+
+/// What each reference names for the AI app: the course it names best.
+#[test]
+fn a_plan_item_s_course_is_the_one_it_names_best() {
+    let store = demo_store();
+    for (external, code, name) in [
+        ("1", "DEM135H1", "Demo Chemistry"),
+        ("2", "DEM135H1", "Demo Chemistry Labs"),
+        // As a folder has it.
+        ("3", "DEM135H1", "DEM135H1"),
+        ("4", "DEM137", "Calculus"),
+        ("5", "DEM137Y1", "Calculus with Proofs"),
+        ("6", "DEM120", "Demo Biology"),
+        ("7", "DEMO101 Lab", "Demo Labs"),
+        ("8", "DEM131H1 F LEC0101 20269", "Demo Physics"),
+        ("9", "DEM108H1 F", "Organic Programming and Statistics"),
+        ("10", "DEM108H1", "Demo Programming"),
+    ] {
+        let course = course(external, Some(code), name);
+        store.upsert_course(&course).unwrap();
+    }
+    for hidden in ["2", "3", "6", "7", "8"] {
+        store.set_course_hidden(&course_id(hidden), true).unwrap();
+    }
+    for removed in ["4", "9"] {
+        let id = course_id(removed);
+        store
+            .remove_course(&id, RemovalReason::Other, false, false, Utc::now())
+            .unwrap();
+    }
+    // Whether the AI app gets an item, and whether the app shows it.
+    let given = |reference: &str| {
+        let item = StudyPlanItem {
+            course_id: Some(reference.to_string()),
+            ..plan_item("Read")
+        };
+        store.save_study_plan(&plan(vec![item])).unwrap();
+        let has_it = |plan: Option<StoredStudyPlan>| !plan.unwrap().plan.items.is_empty();
+        (
+            has_it(store.latest_visible_study_plan().unwrap()),
+            has_it(store.latest_study_plan().unwrap()),
+        )
+    };
+    for reference in [
+        // The only one of that code the AI app knows; the hidden ones have it, too.
+        "DEM135H1",
+        "Demo Chemistry",
+        "DEM135H1 Demo Chemistry",
+        "DEM137Y1",
+        "dem137y1: calculus",
+        "Calculus with Proofs",
+        "with proofs",
+        "DEMO101",
+        "DEMO101: Intro",
+        "DEM108H1",
+        "Something else",
+        "Physics of everything",
+        "—",
+        "",
+    ] {
+        assert_eq!(given(reference), (true, true), "{reference}");
+    }
+    for reference in [
+        "Demo Chemistry Labs",
+        "DEM135H1: Demo Chemistry Labs",
+        "Demo Chemistry Labs (DEM135H1)",
+        // Part of a visible one's, too.
+        "DEM135",
+        "DEM120",
+        "dem 120",
+        "DEM-120",
+        "DEM120: Demo Biology",
+        "DEM120 - Demo Biology",
+        "DEM120 Demo Biology",
+        "DEM120 — Demo Biology",
+        "[DEM120] Demo Biology",
+        "Demo Biology (DEM120)",
+        "Demo Biology lab",
+        "biology",
+        "DEMO101 Lab",
+        "DEMO101 Lab: Demo Labs",
+        "DEMO101 Lab - week 3",
+        "DEM131H1",
+        "DEM131H1 F: Demo Physics",
+        "DEM131H1 — Demo Physics",
+        // Only like a removed course's name: perhaps another course.
+        "Statistics",
+    ] {
+        assert_eq!(given(reference), (false, true), "{reference}");
+    }
+    for reference in [
+        // Though a current course's code and name begin with them.
+        "DEM137",
+        "Calculus",
+        "DEM137: Calculus",
+        "DEM108H1 F: Intro",
+    ] {
+        assert_eq!(given(reference), (false, false), "{reference}");
+    }
+}
+
+/// An edit keeps what the AI app can't see, once, and not for ever.
+#[test]
+fn kept_plan_items_neither_multiply_nor_stay_for_ever() {
+    let store = demo_store();
+    for (external, code) in [("202", "DEMO202"), ("303", "DEMO303")] {
+        store
+            .upsert_course(&course(external, Some(code), "Hidden Demo Studies"))
+            .unwrap();
+        store.set_course_hidden(&course_id(external), true).unwrap();
+    }
+    let item = |course: &str, title: &str, day: i64| StudyPlanItem {
+        date: date("2026-09-28") + TimeDelta::days(day),
+        course_id: Some(course.to_string()),
+        ..plan_item(title)
+    };
+    let titles = || -> Vec<String> {
+        let plan = store.latest_study_plan().unwrap().unwrap().plan;
+        plan.items.into_iter().map(|item| item.title).collect()
+    };
+    let save = |items: Vec<StudyPlanItem>| {
+        store.save_study_plan_keeping_unseen(&plan(items)).unwrap();
+        titles()
+    };
+    save(vec![
+        item("DEMO101", "Read", 0),
+        item("DEMO202", "Bio lab", 1),
+        item("DEMO303", "Essay", 2),
+    ]);
+    // The AI app still has the tasks of one course, from before it was hidden: it sends them
+    // again, then on other days, under another title, with the course's id.
+    for (course, title, day) in [
+        ("DEMO202", "Bio lab", 1),
+        ("DEMO202", "Bio lab", 2),
+        ("DEMO202", "Lab report", 2),
+        (course_id("202").as_str(), "Lab report", 3),
+    ] {
+        let sent = vec![item("DEMO101", "Read", 0), item(course, title, day)];
+        let mut now = save(sent);
+        now.sort();
+        assert_eq!(
+            now,
+            if title == "Bio lab" {
+                ["Bio lab", "Essay", "Read"]
+            } else {
+                ["Essay", "Lab report", "Read"]
+            }
+        );
+    }
+    // It doesn't send them: they stay.
+    assert_eq!(
+        save(vec![item("DEMO101", "Read more", 0)]),
+        ["Read more", "Essay", "Lab report"]
+    );
+    // In the order sent when nothing is added.
+    let order = vec![item("DEMO202", "Last", 3), item("DEMO303", "First", 1)];
+    assert_eq!(save(order), ["Last", "First"]);
+
+    // A plan for later days is a new one.
+    let mut later = plan(Vec::new());
+    later.horizon_start += TimeDelta::days(4);
+    store.save_study_plan_keeping_unseen(&later).unwrap();
+    assert!(titles().is_empty());
+}
+
+/// With a source goes what says that its courses are hidden or removed: their tasks go too, in
+/// every saved plan. The other tasks stay.
+#[test]
+fn a_removed_source_takes_the_plan_items_it_hid() {
+    let store = demo_store();
+    for (external, code, name) in [
+        ("202", "DEMO202", "Hidden Demo Studies"),
+        ("303", "DEMO303", "Removed Demo Studies"),
+        ("404", "DEMO404", "Doubled Demo Studies"),
+    ] {
+        store
+            .upsert_course(&course(external, Some(code), name))
+            .unwrap();
+    }
+    let folder = source("folder:demo", SourceKind::Folder, "Demo");
+    store.upsert_source(&folder).unwrap();
+    let double = CourseUpsert {
+        id: "folder:demo/course/DEMO404".into(),
+        source_id: folder.id,
+        ..course("404", Some("DEMO404 F LEC0101"), "Doubled Demo Studies")
+    };
+    store.upsert_course(&double).unwrap();
+    let item = |course: Option<&str>, title: &str| StudyPlanItem {
+        course_id: course.map(str::to_string),
+        ..plan_item(title)
+    };
+    let items = vec![
+        item(Some("DEMO101"), "Visible"),
+        item(Some(&course_id("202")), "Hidden by id"),
+        item(Some("DEMO202"), "Hidden by code"),
+        item(Some("Removed Demo Studies"), "Removed by name"),
+        // Perhaps another course: never deleted.
+        item(Some("demo studies"), "Not sure"),
+        // The course is in another source as well.
+        item(Some("DEMO404"), "Elsewhere"),
+        item(None, "No course"),
+    ];
+    store.save_study_plan(&plan(items)).unwrap();
+    store.set_course_hidden(&course_id("202"), true).unwrap();
+    store
+        .remove_course(
+            &course_id("303"),
+            RemovalReason::Other,
+            false,
+            false,
+            Utc::now(),
+        )
+        .unwrap();
+    store.set_course_hidden(&course_id("404"), true).unwrap();
+    store.remove_source(SOURCE).unwrap();
+    let titles = |plan: StoredStudyPlan| -> Vec<String> {
+        plan.plan.items.into_iter().map(|item| item.title).collect()
+    };
+    for plan in [
+        store.latest_study_plan().unwrap().unwrap(),
+        store.latest_visible_study_plan().unwrap().unwrap(),
+    ] {
+        assert_eq!(
+            titles(plan),
+            ["Visible", "Not sure", "Elsewhere", "No course"]
+        );
+    }
 }
 
 #[test]

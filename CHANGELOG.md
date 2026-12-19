@@ -157,6 +157,21 @@ On the main branch for the next pre-release; in no release yet.
   for the Northwest Territories, and for other places that changed their clock rules in 2026, such
   as Morocco. PageLamp now goes by your computer's own time zone rules on macOS and Linux, and by
   current ones on Windows. Entries it already has are corrected by the next sync.
+- **Your AI app no longer gets a hidden course's tasks from your study plan.** In v0.1.0 and
+  v0.3.0-alpha.1 a hidden course left its course list, search and deadlines, but not the study plan
+  your AI app had saved: it went on getting the titles and descriptions of the course's tasks. They
+  are left out now, also when the plan names the course by its code or name; the same goes for a
+  removed course. (PageLamp can't tell for a task that names no course.) The app still shows you a
+  hidden course's tasks, and when your AI app saves a new version of the plan, the tasks it can't
+  see stay in it, from the new plan's first day on. When you remove a source, the tasks of its
+  hidden and removed courses go too.
+- **Removing a source also clears its text out of the database file.** In v0.1.0 and
+  v0.3.0-alpha.1 neither PageLamp nor your AI app could read it any more, but the text of its
+  materials, the names of its courses and the name of your Canvas account could stay in
+  `pagelamp.db` until PageLamp needed the space. PageLamp now rewrites the file without it, which
+  can take a while if you have many materials, and needs free disk space of up to twice the file's
+  size for a moment. That also clears what those versions left there before. Saved study plans
+  stay, with their tasks for courses you could see.
 - A list of coming deadlines goes to the end of its last day. In v0.1.0 and v0.3.0-alpha.1 it
   stopped at the current time on that day, so your AI app, asked in the morning what is due
   tomorrow, could miss work due tomorrow at 23:59.

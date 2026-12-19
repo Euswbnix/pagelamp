@@ -109,7 +109,8 @@ pub fn note_context(store: &Store, at: AsOf) -> Result<GatedContext, GateError> 
                 let text = course_structure(store, course, at, &lends, 7, &mut context)?;
                 context.blocks.push(Block::Structure(text));
             }
-            if let Some(plan) = store.latest_study_plan()? {
+            // Hidden courses' items too: a hidden course is never sent.
+            if let Some(plan) = store.latest_visible_study_plan()? {
                 let week_ago = at.today - Duration::days(7);
                 let last_week: Vec<_> = plan
                     .plan
