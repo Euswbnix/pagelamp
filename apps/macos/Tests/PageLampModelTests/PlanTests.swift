@@ -303,6 +303,12 @@ struct MockPlanTests {
 
 // MARK: - The sheet's model
 
+/// The app's language, which Settings can change while the sheet is open.
+@MainActor
+private final class AppLanguage {
+    var language = "en"
+}
+
 @Suite("Plan your study") @MainActor
 struct PlanModelTests {
     func plan(_ service: any PageLampService) async throws -> PlanModel {
@@ -364,13 +370,13 @@ struct PlanModelTests {
     @Test("the plan is asked for in the app's language, also when it is written again")
     func appLanguage() async throws {
         let service = mock(.aiKey)
-        var language = "en"
+        let app = AppLanguage()
         let plan = PlanModel(
-            service: service, courses: try await service.listCourses(), uiLanguage: { language }, debounce: .zero
+            service: service, courses: try await service.listCourses(), uiLanguage: { app.language }, debounce: .zero
         )
         #expect(plan.request?.uiLanguage == "en")
         // Changed in Settings while the sheet is open.
-        language = "zh-Hans"
+        app.language = "zh-Hans"
         #expect(plan.request?.uiLanguage == "zh-Hans")
         plan.note = "期中考试"
         await plan.estimate.settle()
