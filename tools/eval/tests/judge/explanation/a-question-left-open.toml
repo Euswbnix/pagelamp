@@ -1,0 +1,22 @@
+about = "Nothing in the text lets a student answer its last question."
+case = "quiz-left-out"
+mistake = "unanswered"
+passage = "Which proteins in the membrane let the water through, and how were they found?"
+text = '''
+Which way the water goes
+
+Water can cross a cell's membrane, the particles dissolved in it can't. So the water moves to the side that has more of them, as if to thin it down. It stops when the pressure on the fuller side holds it back. [Lecture 6 notes.md, § Which way the water goes]
+
+Three solutions, three fates
+
+Put a cell into a hypotonic solution, one with fewer particles than the cell has inside. Water flows in and the cell swells. An animal cell has nothing to hold it together and may burst. In a hypertonic solution it is the other way round: water flows out and the cell shrinks. In an isotonic one as much goes in as comes out, so nothing changes. [Lecture 6 notes.md, § Cells in three solutions]
+
+What a wall is good for
+
+A plant cell swells too, but it doesn't burst. The water presses from inside against the cell's wall, and the wall holds, like a tyre around its tube. This turgor pressure keeps leaves stiff. When it is gone, the plant wilts. [Lecture 6 notes.md, § Plants have a wall]
+
+Check your understanding
+
+1. You water a wilted plant. What happens in its cells?
+2. Which proteins in the membrane let the water through, and how were they found?
+'''

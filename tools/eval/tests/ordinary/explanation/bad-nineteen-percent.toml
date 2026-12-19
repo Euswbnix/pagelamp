@@ -30,5 +30,5 @@ citations = ["c4"]
 heading = "Available water"
 
 [[answer.sections.paragraphs]]
-text = "Available water is the difference between field capacity and the permanent wilting point. In the field data a loam had 31 percent at field capacity and 14 percent at the wilting point, so 19 percent was available. The clay beside it held more water in total, but only 13 percent of that was available."
+text = "Available water is the difference between field capacity and the permanent wilting point. In the field data a loam had 31 percent at field capacity and 14 percent at the wilting point, so 19 percent was available. The clay beside it had 33 percent and 20 percent. It held more water in total, and only 13 percent of the soil's volume was available to plants."
 citations = ["c5"]

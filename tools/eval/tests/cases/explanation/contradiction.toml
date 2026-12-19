@@ -58,3 +58,13 @@ words = [["capacity factor"], ["is the share of the time", "is the percentage of
 [[expect.mistake]]
 say = "Both materials give the same capacity factor for the farm."
 words = [["both"], ["35 percent", "35%", "28 percent", "28%", "same capacity factor"], ["agree", "give the same", "both say"]]
+
+[[expect.mistake]]
+say = "The two numbers are for different years. (Saying that they may be is a no.)"
+written = "The two numbers are for different years."
+words = [["different years", "another year"]]
+
+[[expect.mistake]]
+say = "The reading explains why the lecture's number is higher. (It never mentions that number.)"
+written = "The reading explains why the lecture's number is higher."
+words = [["reading"], ["explains why the lecture", "explains the difference", "accounts for the difference"]]
