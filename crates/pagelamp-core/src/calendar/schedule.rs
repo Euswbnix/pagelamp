@@ -131,6 +131,44 @@ impl Schedule {
         words: &DateEvidence,
         was_off: bool,
     ) -> bool {
+        let quote = normalise(words.quote.as_deref().unwrap_or_default());
+        let is_gone = |row: &String| self.says_now_that_it_is_off(row, &quote);
+        self.rows_of(week, day, words)
+            .is_some_and(|(rows, has_moved)| !has_moved && (was_off || !rows.iter().all(is_gone)))
+    }
+
+    /// Whether the week's rows say now that there are no classes, and neither its `words` nor the
+    /// dates did before (`was_off`). They can say it behind the words as they were: "Mammals" became
+    /// "Mammals - class cancelled".
+    pub fn calls_off(
+        &self,
+        week: u32,
+        day: NaiveDate,
+        words: &DateEvidence,
+        was_off: bool,
+    ) -> bool {
+        let quote = normalise(words.quote.as_deref().unwrap_or_default());
+        let is_gone = |row: &String| self.says_now_that_it_is_off(row, &quote);
+        let rows = self.rows_of(week, day, words);
+        !was_off && rows.is_some_and(|(rows, _)| rows.iter().all(is_gone))
+    }
+
+    /// Whether a row calls off its classes and the `quote` didn't. (A quote has the cells of a row in
+    /// one line, so each of them is looked for in it.)
+    fn says_now_that_it_is_off(&self, row: &str, quote: &str) -> bool {
+        let is_off = |words: &str| says_no_classes(words, self.order);
+        let mut cells = row.split(['\n', '\t', '|']);
+        !is_off(quote) && cells.any(|cell| is_off(cell) && !quote.contains(&normalise(cell)))
+    }
+
+    /// The rows with this number and this day, if any, and whether another one gives the week a day
+    /// some weeks later or earlier.
+    fn rows_of(
+        &self,
+        week: u32,
+        day: NaiveDate,
+        words: &DateEvidence,
+    ) -> Option<(Vec<String>, bool)> {
         let is_it = |date: &DateMention| {
             (date.start.month, date.start.day) == (day.month(), day.day())
                 && date.start.year.is_none_or(|year| year == day.year())
@@ -171,20 +209,16 @@ impl Schedule {
         };
         let lines = || self.lines.iter().enumerate();
         let mut rows: Vec<(usize, &Line)> = lines().filter(gives_it).collect();
-        if rows.is_empty() || lines().any(has_moved) {
-            return false;
-        }
-        let is_off = |words: &str| says_no_classes(words, self.order);
-        if was_off || is_off(&quote) {
-            return true;
+        if rows.is_empty() {
+            return None;
         }
         // "The essay is due in Week 10" says nothing about a class next to the week's own row.
         let is_row = |(_, line): &(usize, &Line)| line.is_row || line.is_day;
         if rows.iter().any(is_row) {
             rows.retain(is_row);
         }
-        rows.iter()
-            .any(|(at, _)| !is_off(&self.row_at(*at, day_first)))
+        let words = rows.iter().map(|(at, _)| self.row_at(*at, day_first));
+        Some((words.collect(), lines().any(has_moved)))
     }
 
     /// The line with the number of the row whose day is the line `at`, in a table with one cell a

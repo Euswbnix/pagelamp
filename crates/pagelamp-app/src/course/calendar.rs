@@ -5447,6 +5447,54 @@ mod tests {
         assert_eq!(after_a_sync(&store, &course).len(), 1);
     }
 
+    /// The teacher leaves the topic and writes behind it that there is no class: the old row is still
+    /// the beginning of the new one.
+    #[test]
+    fn a_row_that_keeps_its_topic_can_say_that_there_are_no_classes() {
+        let rows = |eight: &str, nine: &str| {
+            format!(
+                "{BARE}Week 7 (October 20, 2026): Fish\n{eight}\nWeek 9 (November 3, 2026): {nine}\n"
+            )
+        };
+        let table = |eight: &str, nine: &str| {
+            format!(
+                "{BARE}Week\tDate\tTopic\n7\tOctober 20, 2026\tFish\n{eight}\n\
+                 9\tNovember 3, 2026\t{nine}\n"
+            )
+        };
+        let cells = |eight: &str, nine: &str| table(eight, nine).replace('\t', "\n");
+        // (A cell behind the topic.)
+        let readings = |eight: &str, nine: &str| {
+            let rows = cells(eight, nine).replace("Topic\n", "Topic\nReading\n");
+            let rows = rows.replace("Fish\n", "Fish\nChapter 7\n");
+            rows.replace("\n9\n", "\nChapter 8\n9\n") + "Chapter 9\n"
+        };
+        type Layout<'a> = (&'a dyn Fn(&str, &str) -> String, &'a str);
+        let layouts: [Layout; 5] = [
+            (&rows, "Week 8 (October 27, 2026): Mammals"),
+            (&rows, "Week 8 (October 27, 2026)"),
+            (&table, "8\tOctober 27, 2026\tMammals"),
+            (&cells, "8\tOctober 27, 2026\tMammals"),
+            (&readings, "8\tOctober 27, 2026\tMammals"),
+        ];
+        for (text, row) in layouts {
+            let (store, course) = demo();
+            outline(&store, &text(row, "Insects"));
+            accept(&store, after_a_sync(&store, &course)[0].id);
+            for topic in [" and birds", " - quiz 2 cancelled", " (lab cancelled)"] {
+                outline(&store, &text(&format!("{row}{topic}"), "Insects"));
+                assert!(after_a_sync(&store, &course).is_empty(), "{row}{topic}");
+            }
+            outline(&store, &text(&format!("{row} - CANCELLED"), "Insects"));
+            let asked = after_a_sync(&store, &course);
+            assert_eq!(asked.len(), 1, "{row}");
+            // Once is enough: the new card quotes the row as it is now.
+            dismiss(&store, asked[0].id);
+            outline(&store, &text(&format!("{row} - CANCELLED"), "Viruses"));
+            assert!(after_a_sync(&store, &course).is_empty(), "{row}");
+        }
+    }
+
     /// The card asked which of two reading weeks is right, and the student dismissed it. Then the
     /// wrong one goes. The class in a week that a question quotes may get another topic.
     #[test]

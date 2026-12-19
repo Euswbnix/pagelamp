@@ -433,17 +433,19 @@ impl Store {
                 let mut breaks = row.calendar.breaks.iter();
                 !is_dismissed && breaks.any(|b| b.span.start <= day && day <= b.span.end)
             };
-            let has_week = |date: &ProposedDate, words: &DateEvidence| {
-                let was_off = is_off(date.date);
-                date.kind == DateKind::WeekStart
-                    && date
-                        .week
-                        .is_some_and(|week| schedule.gives_week(week, date.date, words, was_off))
-            };
             let is_there = |(date, words): &(Option<&ProposedDate>, &DateEvidence)| {
                 let quote = words.quote.as_deref().unwrap_or_default();
-                find_quote(&parts, quote).is_some()
-                    || date.is_some_and(|date| has_week(date, words))
+                let is_quoted = find_quote(&parts, quote).is_some();
+                let of_week = date.filter(|date| date.kind == DateKind::WeekStart);
+                let Some((week, day)) = of_week.and_then(|date| Some((date.week?, date.date)))
+                else {
+                    return is_quoted;
+                };
+                let was_off = is_off(day);
+                match is_quoted {
+                    true => !schedule.calls_off(week, day, words, was_off),
+                    false => schedule.gives_week(week, day, words, was_off),
+                }
             };
             if !quoted.iter().all(is_there) {
                 staleness.stale = true;
