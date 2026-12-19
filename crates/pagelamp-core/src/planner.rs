@@ -1513,24 +1513,29 @@ fn is_done_alone(words: &[Word], text: &str) -> bool {
                 .into_iter()
                 .any(|w| w.clause == words[at].clause && is(w, &AFTERWARDS))
     });
+    // "… on your own (draft)", "… on your own – results and discussion": which part of it. Not
+    // "(answers: B, C, D)", "(answers B, C, D)", "(answer: 12)"; "(answers to questions 1-3)",
+    // "(answer questions 1-3)" and "(answer: 300 words)" are parts.
+    static WHICH_PART: LazyLock<Regex> =
+        LazyLock::new(|| graded::regex("\\bon your own *[(\\[–‐-]"));
+    static ANSWERS: LazyLock<Regex> = LazyLock::new(|| {
+        graded::regex(
+            "\\bon your own *(?:[(\\[–‐-]+ *(?:answers|solutions) *:\
+             |[(\\[–‐—-]+ *(?:(?:answers|solutions)(?: *: *| +)(?:[a-z]|[0-9]+)\\b\
+             |(?:answer|solution) *: *(?:[b-z]\\b|(?:a|[0-9]+) *(?:$|[,;.)\\]]))))",
+        )
+    });
+    let lower = text.nfkc().collect::<String>().to_lowercase();
+    let gives_answers = ANSWERS.is_match(&lower);
     let your_own = (0..texts.len().saturating_sub(2)).any(|at| match texts[at..at + 3] {
         ["on", "your", "own"] => {
             let next = words.get(at + 3).filter(|w| w.clause == words[at].clause);
-            !next.is_some_and(|w| is(w, &OWN_THINGS))
+            !gives_answers && !next.is_some_and(|w| is(w, &OWN_THINGS))
         }
         ["your", "own", "work"] | ["write" | "draft", "your", "own"] => true,
         _ => false,
     });
-    // "… on your own (draft)", "… on your own – results and discussion": which part of it. Not
-    // "(answers: B, C, D)", "(answers B, C, D)"; "(answers to questions 1-3)" is a part.
-    static WHICH_PART: LazyLock<Regex> = LazyLock::new(|| {
-        graded::regex(
-            "\\bon your own *[(\\[–‐-]+ *((?:answers|solutions)(?: *:| +(?:[a-z]|[0-9]+)\\b))?",
-        )
-    });
-    let lower = text.nfkc().collect::<String>().to_lowercase();
-    let part = WHICH_PART.captures(&lower);
-    let your_own = your_own || part.is_some_and(|part| part.get(1).is_none());
+    let your_own = your_own || !gives_answers && WHICH_PART.is_match(&lower);
     let is_yours = (texts.windows(2)).any(|two| matches!(two, ["is" | "are", "yours"]));
     let time_for_it = texts.starts_with(&["work", "on"]);
     yourself || your_own || is_yours || time_for_it || graded::is_done_alone_in_chinese(text)
@@ -1856,12 +1861,14 @@ fn title_tells_an_answer(title: &str, description: &str) -> bool {
         named: &[],
         only_ahead: false,
     };
-    // "The solution to the second question is B", "… to question two …", "… to the prelab …".
+    // "The solution to the second question is B", "… to question two …", "… to the prelab …". What
+    // is numbered in brackets can be an equation: "the solution to (1) is y = Ce^(kt)" tells none.
     static A_QUESTION: LazyLock<Regex> = LazyLock::new(|| {
         graded::regex(
             "\\b(?:first|second|third|fourth|fifth|last|final|bonus) (?:question|problem|exercise|part)\\b\
              |\\b(?:question|problem|exercise|part) (?:one|two|three|four|five|six)\\b\
-             |\\bsolutions? (?:to|for) (?:the )?(?:pre-?lab\\b|worksheet\\b|take-?home\\b|#[0-9]|\\(?[a-z0-9]\\)\
+             |\\bsolutions? (?:to|for) (?:the )?(?:pre-?lab\\b|worksheet\\b|take-?home\\b|#[0-9]|\\(?[a-z]\\)|[0-9]+\\)\
+             |\\([0-9]+\\) (?:is|are) (?:[0-9]|[a-z] *(?:$|[,;.!?)]))\
              |(?:question|problem|exercise|part) (?:seven|eight|nine|ten|eleven|twelve|[a-z]+teen|twenty)\\b\
              |(?:[0-9]+(?:st|nd|rd|th)|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|[a-z]+teenth) \
               (?:question|problem|exercise|part)\\b)",
@@ -3017,6 +3024,19 @@ pub struct CheckedTasks {
     pub without_notes: Vec<PlanTask>,
 }
 
+/// `tasks` with the course of those that go through new materials, where only one can be meant
+/// (`GatedContext::new_materials_of`): the prompt asks for one such task a week for all courses
+/// together, so it may come without a course. A task is one if it reads, names no material and has
+/// no course.
+pub fn with_the_only_course(mut tasks: Vec<PlanTask>, course: Option<&str>) -> Vec<PlanTask> {
+    for task in &mut tasks {
+        if task.course_id.is_none() && task.material_ids.is_empty() && task.kind.is_reading() {
+            task.course_id = course.map(str::to_string);
+        }
+    }
+    tasks
+}
+
 /// `tasks` without what produces graded work (`produces_graded_work`). Where a title does it alone,
 /// the task goes, unless its description makes it practice or the student's own work. Where it takes
 /// the description, only that goes, the whole of it (the rest may complete the answer): the time
@@ -3048,6 +3068,34 @@ mod tests {
 
     fn day(d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 10, d).unwrap()
+    }
+
+    /// The task for a week whose materials aren't there yet is asked for without a course. In a
+    /// plan of one course it is that course's; anything else stays as the model gave it.
+    #[test]
+    fn a_new_week_s_task_belongs_to_the_only_course() {
+        let of = |kind, course: Option<&str>, materials: &[&str]| PlanTask {
+            kind,
+            course_id: course.map(Into::into),
+            material_ids: materials.iter().map(ToString::to_string).collect(),
+            ..task("Go through the new materials", 40, None)
+        };
+        let tasks = vec![
+            of(TaskKind::Read, None, &[]),
+            of(TaskKind::CatchUp, None, &[]),
+            of(TaskKind::Practice, None, &[]),
+            of(TaskKind::Read, None, &["m1"]),
+            of(TaskKind::Read, Some("made-up"), &[]),
+        ];
+        let courses = |only: Option<&str>| -> Vec<Option<String>> {
+            let tasks = with_the_only_course(tasks.clone(), only);
+            tasks.into_iter().map(|task| task.course_id).collect()
+        };
+        let as_given = [None, None, None, None, Some("made-up".to_string())];
+        let mut filled = as_given.clone();
+        filled[..2].fill(Some("c1".to_string()));
+        assert_eq!(courses(Some("c1")), filled);
+        assert_eq!(courses(None), as_given);
     }
 
     fn task(title: &str, minutes: u32, latest: Option<NaiveDate>) -> PlanTask {
@@ -4828,6 +4876,8 @@ mod tests {
             "Remember that the general solution is y = Ce^(kt) || Before the MAT 101 term test.",
             "Verify that the solution of the initial value problem is y = e^x || Before Quiz 3.",
             "Verify that the solution to the initial value problem is y = e^x || Before Quiz 3.",
+            // (A numbered equation is no question.)
+            "Verify that the solution to (1) is y = Ce^(kt) || Before Quiz 3.",
             "Verify that the solution to the initial value problem is y = e^x || Before Quiz 3, worth 10%",
             "Show that the solution to a boundary value problem is unique || Before Quiz 3.",
             "Make sure the pH of the solution is 7.4 || Prelab for Lab 3, due Monday.",
@@ -4891,6 +4941,20 @@ mod tests {
             "对照正确答案：订正为利率上升 || 作业 2。",
             "对照正确答案：找出 B || 作业 2。",
             "看正确答案：理解成利率上升 || 作业 2。",
+            "对照正确答案：订正 B || 作业 2。",
+            "对照正确答案：订正成对 || 作业 2。",
+            "对照正确答案：订正为主动运输 || 作业 2。",
+            "对照正确答案：订正为主键 || 作业 2。",
+            "对照正确答案：订正成对数函数 || 作业 2。",
+            "对照正确答案：订正成像距变大 || 作业 2。",
+            "对照正确答案：订正成键能增大 || 作业 2。",
+            "对照正确答案：订正成功率 50 W || 作业 2。",
+            "核对正确答案：1 题 A，2 题 B || 作业 2。",
+            "核对正确答案：1、2 题分别是 B 和 C || 作业 2。",
+            "核对正确答案：5 道题：BCADA || 作业 2。",
+            "核对正确答案：1-5 题 BCADA 6-10 题 CCDAB || 作业 2。",
+            "核对正确答案：1 题 A 2 题 B 3 题 C || 作业 2。",
+            "核对正确答案：1-5 题 B/C/A/D/A || 作业 2。",
             // What a course says of solutions, where the graded work is the work itself.
             "The general solution is y = Ce^(kt) || Assignment 2.",
             "The only solution is x = 0 || Assignment 2.",
@@ -4916,6 +4980,11 @@ mod tests {
             "The solution for the take-home is B || Before Quiz 3.",
             "The solution to #7 is 12 || Before Quiz 3.",
             "The solution to b) is 12 || Before Quiz 3.",
+            "The solution to (b) is 12 || Before Quiz 3.",
+            "The solution to 1) is 12 || Before Quiz 3.",
+            "The solution to (3) is 12 || Before Quiz 3.",
+            "The solution to (2) is B || Before Quiz 3.",
+            "The solution to 12) is 12 || Before Quiz 3.",
             "The solution to question seven is B || Before Quiz 3.",
             "The solution to the 3rd problem is 12 || Before Quiz 3.",
             "The solution to the seventh problem is 12 || Before Quiz 3.",
@@ -4954,6 +5023,36 @@ mod tests {
             "核对正确答案：1-5 题 || 作业 2。",
             "看正确答案：20 分钟 || 小测 1 讲评。",
             "对照正确答案：找出错因 || 小测 1 讲评。",
+            "看正确答案：理解成像公式 || 小测 1 讲评。",
+            "看正确答案：理解成键方式 || 小测 1 讲评。",
+            "看正确答案：理解成员函数 || 小测 1 讲评。",
+            "看正确答案：理解成对样本的检验 || 小测 1 讲评。",
+            "看正确答案：理解为主，不死记 || 小测 1 讲评。",
+            "看正确答案：理解 DFA、NFA 的区别 || 小测 1 讲评。",
+            "看正确答案：弄懂为啥错 || 小测 1 讲评。",
+            "看正确答案：弄懂 a、b 小问 || 小测 1 讲评。",
+            "对照正确答案：订正成完整步骤 || 小测 1 讲评。",
+            "对照正确答案：订正是非题 || 小测 1 讲评。",
+            "核对正确答案：3 题 a、b 小问 || 小测 1 讲评。",
+            "核对正确答案：1-5 题，A、B 卷 || 小测 1 讲评。",
+            "核对正确答案：1、2 题 a 和 b 小问 || 小测 1 讲评。",
+            "核对正确答案：5 道错题 || 小测 1 讲评。",
+            "核对正确答案：5 道选择题 || 小测 1 讲评。",
+            "核对正确答案：5 道题，每题 2 分钟 || 小测 1 讲评。",
+            "核对正确答案：10 题，选难的重做 || 小测 1 讲评。",
+            "核对正确答案：1-5 题，题目见讲义第 3 页 || 作业 2。",
+            "核对答案：5 道题，题目见讲义 || 作业 2。",
+            "核对答案：10 道题，题型为选择和填空 || 作业 2。",
+            "核对答案：3 道题，A2 第 1-3 题 || 作业 2。",
+            "核对答案：10 题，Ch3 || 作业 2。",
+            "核对答案：1-5 题，A4 纸订正 || 作业 2。",
+            "核对答案：3 题 a-c 小问 || 作业 2。",
+            "核对答案：3 题 a/b 小问 || 作业 2。",
+            "核对答案：3 题 a 和 b 两小问 || 作业 2。",
+            "核对答案：1-5 题，A 和 B 两卷 || 作业 2。",
+            "核对答案：3 道 A/B 测试题 || 作业 2。",
+            "核对答案：3 道 E-R 图题 || 作业 2。",
+            "核对答案：3 道 C/C++ 题 || 作业 2。",
         ] {
             let (task, checked) = of(text);
             assert_eq!(checked.tasks, [task], "{text}");
@@ -5308,6 +5407,16 @@ mod tests {
             "Solve Assignment 3 on your own (problems 1-3: integrals)",
             "Solve Assignment 3 on your own (goal: finish problems 1-3)",
             "Solve Assignment 3 on your own (answers to questions 1-3)",
+            "Solve Assignment 3 on your own (answer questions 1-3)",
+            "Solve Assignment 3 on your own (answer 3 questions)",
+            "Solve Assignment 3 on your own (answer 1-5)",
+            "Solve Assignment 3 on your own (answer in full sentences)",
+            "Solve Assignment 3 on your own - answer questions 1-3",
+            "Solve Assignment 3 on your own — part 2: integrals",
+            "Finish Assignment 3 on your own — answers: full sentences",
+            "Answer the A2 reflection question on your own (answer: 300 words)",
+            "Answer the A2 reflection question on your own (answer: a short paragraph)",
+            "Write up Assignment 3 on your own (solution: 2 pages)",
             "Solve Assignment 3 on your own (2/2)",
             "Prepare for the midterm || Choose the formula you forget most often and write that formula on a card.",
             "Midterm revision || Solve two tutorial problems for each week.",
@@ -5384,6 +5493,10 @@ mod tests {
             "Solve Assignment 3 on your own (answers B, C, D)",
             "Solve Assignment 3 on your own [solutions: x = 4, y = 2]",
             "Solve Assignment 3 on your own – answers: B, C, D",
+            "Solve Assignment 3 on your own — answers: B, C, D",
+            "Solve Assignment 3 on your own (answer: 12)",
+            "Solve Assignment 3 on your own (answer: B)",
+            "Solve Assignment 3 on your own (solution: x = 4)",
             "Write A2's answers",
             "Solve HW3",
             "Write the full essay",

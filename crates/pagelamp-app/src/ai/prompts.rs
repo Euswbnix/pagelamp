@@ -19,7 +19,9 @@
 ///    doesn't call a calendar entry of unknown kind an assignment or guess its course.
 /// 9: a study plan of any length, not only of more than two weeks, may have one task for each later
 ///    week of classes whose materials aren't listed yet.
-pub const PROMPT_VERSION: u32 = 9;
+/// 10: PageLamp names these weeks in the facts, for each course, and a study plan has a task for
+///    none but these.
+pub const PROMPT_VERSION: u32 = 10;
 
 /// Study plan (structure only): propose tasks; PageLamp's scheduler dates them. The facts name
 /// the day, the days the plan covers and the minutes a study day holds (`plan_context`): without
@@ -48,9 +50,10 @@ pub const STUDY_PLAN: &str = "You help a university student plan their study tim
     the same latest day into the study days up to it, never more than the week's hours in any \
     seven days. No task is longer than one study day: give longer work as separate tasks, each \
     with its own thing to do. Where there isn't time for everything, or there would be more tasks \
-    than <pagelamp_facts> allows, propose what matters most and leave the rest out. For each later \
-    week of classes in the plan whose materials aren't listed yet, plan at most one task to go \
-    through them, for all courses together, without saying what's in them. In a break, plan \
+    than <pagelamp_facts> allows, propose what matters most and leave the rest out. \
+    <pagelamp_facts> names each course's later weeks of classes that have no materials listed yet. \
+    For each week named there plan at most one task to go through its materials, for all courses \
+    together, without saying what's in them. If none is named, plan no such task. In a break, plan \
     catching up and review. Plan nothing for a morning exam on its own day. \
     PageLamp puts each task on the emptiest day of its window, the first one if several are \
     equal: don't choose dates beyond that window or name the day a task is done on. Give the \
@@ -187,13 +190,13 @@ mod tests {
         assert_eq!(left_out, ["Write A2's answers"]);
     }
 
-    /// A plan of any length may go through weeks whose materials aren't there yet: with one task
-    /// each at most, and no guess at what is in them.
+    /// A plan of any length may go through weeks whose materials aren't there yet: the ones that
+    /// PageLamp names, with one task each at most, and no guess at what is in them.
     #[test]
     fn the_plan_prompt_gives_each_new_week_one_task_at_most() {
-        let rule = "For each later week of classes in the plan whose materials aren't listed yet, \
-                    plan at most one task to go through them, for all courses together, \
-                    without saying what's in them.";
+        let rule = "For each week named there plan at most one task to go through its materials, \
+                    for all courses together, without saying what's in them. If none is named, \
+                    plan no such task.";
         assert!(STUDY_PLAN.contains(rule));
         assert!(!STUDY_PLAN.contains("two weeks"));
     }

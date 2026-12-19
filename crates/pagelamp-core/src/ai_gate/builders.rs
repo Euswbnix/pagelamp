@@ -19,6 +19,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
+use std::iter;
 
 use chrono::{Datelike, Duration, NaiveDate, Timelike, Weekday};
 
@@ -42,7 +43,7 @@ use crate::model::{
 };
 use crate::planner::{MAX_HORIZON_DAYS, minutes_per_day};
 use crate::store::Store;
-use crate::term::phase::{open_term_may_end, teaching_week_on};
+use crate::term::phase::{EXAM_PERIOD_DAYS, makes_break_week, open_term_may_end, teaching_week_on};
 use crate::term::{BreakKind, DateSpan, ResolvedTerm, TermAnchorSource, TermResolution};
 use crate::views::{
     self, AsOf, CourseData, MaterialView, PlanProgress, SessionLends, plan_progress,
@@ -275,8 +276,14 @@ pub fn plan_context(store: &Store, scope: &PlanScope, at: AsOf) -> Result<GatedC
             let ahead = Ahead::of_plan(scope, at);
             let mut context = GatedContext::empty();
             let mut described = Vec::new();
+            let mut new_weeks = Vec::new();
             for course in &courses {
-                let (text, _) = course_structure(store, course, at, &lends, ahead, &mut context)?;
+                let (text, timeline) =
+                    course_structure(store, course, at, &lends, ahead, &mut context)?;
+                let weeks = weeks_without_materials(
+                    store, course, at, &lends, &timeline, ahead.last, &context,
+                )?;
+                new_weeks.push((course.id.as_str(), weeks));
                 // (The ones the text lists: a test the model isn't told of is none to plan for.)
                 let coming = deadlines_ahead(store, Some(course), ahead, at)?;
                 let (tests, due): (Vec<_>, Vec<_>) = coming
@@ -305,11 +312,17 @@ pub fn plan_context(store: &Store, scope: &PlanScope, at: AsOf) -> Result<GatedC
                 list_earlier_weeks(&mut text, earlier, share, &mut context);
                 context.blocks.push(Block::Structure(text));
             }
-            if let Some(text) = unlinked_deadlines(store, ahead, at)? {
-                context.blocks.push(Block::Structure(text));
+            let unlinked = unlinked_deadlines(store, ahead, at)?;
+            if let ([(course, weeks)], None) = (&new_weeks[..], &unlinked)
+                && !weeks.is_empty()
+            {
+                context.new_materials_of = Some(course.to_string());
             }
+            context.blocks.extend(unlinked.map(Block::Structure));
             context.most_tasks = most_tasks(scope, courses.len());
-            context.state_first(plan_facts(scope, context.most_tasks, at));
+            let mut facts = plan_facts(scope, context.most_tasks, at);
+            name_new_weeks(&mut facts, &new_weeks);
+            context.state_first(facts);
             Ok(context)
         })
         .map_err(GateError::from)
@@ -405,6 +418,72 @@ fn progress_line(progress: PlanProgress) -> String {
     };
     let PlanProgress { planned, done, .. } = progress;
     format!("Study plan progress: {span} {done} of {planned} items done.\n")
+}
+
+/// The weeks of classes that begin after today, up to `last`, of which no material is listed for the
+/// model, with their Mondays. A break's week is none of them, also where it has a number, nor is
+/// one that may be in the exams. None where the dates can't tell the weeks: they put today in
+/// another week than the course's modules do, or the course may be over by then.
+fn weeks_without_materials(
+    store: &Store,
+    course: &Course,
+    at: AsOf,
+    lends: &SessionLends,
+    timeline: &CourseTimeline,
+    last: NaiveDate,
+    context: &GatedContext,
+) -> crate::Result<Vec<(u32, NaiveDate)>> {
+    let term = &timeline.term;
+    let dates_tell = match timeline.phase {
+        CoursePhase::NotStarted | CoursePhase::Break => true,
+        CoursePhase::Teaching => teaching_week_on(term, at.today) == timeline.current_week,
+        _ => false,
+    };
+    if !dates_tell || term.anchor_confidence == Confidence::Low {
+        return Ok(Vec::new());
+    }
+    // The end of a term that nobody gave as the last class has the exams in it.
+    let end = term.teaching.last().and_then(|half| half.last_class);
+    let classes_to = end.map(|end| match is_stated_last_class(timeline, end) {
+        true => end,
+        false => end - Duration::days(EXAM_PERIOD_DAYS),
+    });
+    let last = classes_to.map_or(last, |end| end.min(last));
+    let data = CourseData::load(store, course)?;
+    let (resolved, ..) = data.state(course, at, lends.for_course(course).as_ref(), true);
+    let listed = &context.manifest.materials;
+    let listed: HashSet<&str> = listed.iter().map(|m| m.material_id.as_str()).collect();
+    let listed = data.materials.iter().filter(|m| listed.contains(&*m.id));
+    let listed: BTreeSet<u32> = listed.filter_map(|m| data.week_of(&resolved, m)).collect();
+    let after = |monday: NaiveDate| monday + Duration::days(7);
+    let mondays = iter::successors(Some(after(monday_of(at.today))), |day| Some(after(*day)));
+    let weeks = mondays
+        .take_while(|monday| *monday <= last && !open_term_may_end(term, *monday))
+        .filter(|monday| {
+            !term
+                .breaks
+                .iter()
+                .any(|b| makes_break_week(&b.span, *monday))
+        })
+        .filter_map(|monday| Some((teaching_week_on(term, monday)?, monday)));
+    Ok(weeks.filter(|(week, _)| !listed.contains(week)).collect())
+}
+
+/// The last of a plan's facts: what the model can't count for itself.
+fn name_new_weeks(facts: &mut String, courses: &[(&str, Vec<(u32, NaiveDate)>)]) {
+    facts.push_str("\nLater weeks of classes in the plan with no materials listed:");
+    for (course_id, weeks) in courses {
+        let weeks: Vec<String> = weeks
+            .iter()
+            .map(|(week, monday)| format!("week {week} (from {})", named_day(*monday)))
+            .collect();
+        let weeks = match weeks.is_empty() {
+            true => "none".to_string(),
+            false => weeks.join(", "),
+        };
+        // (A folder's course has its name in the id.)
+        let _ = write!(facts, "\n- [course_id: {}] {weeks}", one_line(course_id));
+    }
 }
 
 /// The teaching week that begins next Monday, with that day, of a course that is in classes or

@@ -865,6 +865,188 @@ fn a_plan_is_told_the_breaks_in_its_horizon() {
     }
 }
 
+/// What a plan's facts say of the weeks of classes that have no materials listed, by course.
+fn new_weeks(text: &str) -> Vec<&str> {
+    let heading = "\nLater weeks of classes in the plan with no materials listed:\n";
+    let (_, facts) = text.split_once(heading).unwrap();
+    let (facts, _) = facts.split_once("\n</pagelamp_facts>").unwrap();
+    facts.lines().collect()
+}
+
+/// A plan names the weeks of classes that begin on its days after today and have no materials listed
+/// for the model. A break's week is none, whether it has a number or not, nor is one after the last
+/// class.
+#[test]
+fn a_plan_names_the_weeks_without_materials() {
+    let line = |weeks: &str| format!("- [course_id: {}] {weeks}", course_id("DEMO101"));
+    for numbered in [false, true] {
+        let store = course_with_reading_week(numbered);
+        let add = |week: u32| {
+            let material = MaterialUpsert {
+                id: format!("{SOURCE}/file/{week}"),
+                course_id: course_id("DEMO101"),
+                module_id: None,
+                kind: MaterialKind::File,
+                title: format!("Slides {week}"),
+                url: None,
+                local_path: None,
+                mime: None,
+                published_at: None,
+                week_hint: Some(week),
+            };
+            store.upsert_material(&material).unwrap();
+        };
+        let told = |day: &str, days| plan(&store, days, at(date(day), "09:00"));
+        // Week 7 begins on 2026-10-19, and the reading week a week later.
+        let seventh = "week 7 (from Monday, 2026-10-19)";
+        let next = if numbered { 9 } else { 8 };
+        let later = |n: u32, monday: &str| {
+            let monday = named(date(monday));
+            format!("week {} (from {monday})", next + n)
+        };
+        let after_it = later(0, "2026-11-02");
+        // On a Thursday and on the Sunday before week 7, to the last Sunday without it and to its
+        // Monday; then to the Sunday of the reading week, and to the Monday after it.
+        assert_eq!(new_weeks(&told("2026-10-15", 4)), [line("none")]);
+        assert_eq!(new_weeks(&told("2026-10-15", 5)), [line(seventh)]);
+        assert_eq!(new_weeks(&told("2026-10-18", 7)), [line(seventh)]);
+        assert_eq!(new_weeks(&told("2026-10-15", 18)), [line(seventh)]);
+        let both = line(&format!("{seventh}, {after_it}"));
+        assert_eq!(new_weeks(&told("2026-10-15", 19)), [both]);
+        // Today's week isn't a later one, nor is the one that ends on this Sunday.
+        assert_eq!(new_weeks(&told("2026-10-19", 7)), [line("none")]);
+        assert_eq!(new_weeks(&told("2026-10-25", 7)), [line("none")]);
+        // What is listed isn't new.
+        add(7);
+        assert_eq!(new_weeks(&told("2026-10-15", 18)), [line("none")]);
+        assert_eq!(new_weeks(&told("2026-10-15", 19)), [line(&after_it)]);
+        // The model gets this week's materials and the next one's: one further on has none for it,
+        // whatever the store has.
+        add(next);
+        add(next + 1);
+        let further = later(1, "2026-11-09");
+        assert_eq!(new_weeks(&told("2026-10-26", 8)), [line("none")]);
+        assert_eq!(new_weeks(&told("2026-10-26", 15)), [line(&further)]);
+        // The last class is on the Tuesday of its week.
+        let last = later(5, "2026-12-07");
+        assert_eq!(new_weeks(&told("2026-12-03", 14)), [line(&last)]);
+        assert_eq!(new_weeks(&told("2026-12-07", 14)), [line("none")]);
+    }
+}
+
+/// Every course of the plan has its line. Before the first class the weeks to come are named;
+/// where nothing tells the weeks, none is. A folder's name can't begin a line of its own.
+#[test]
+fn the_weeks_without_materials_are_each_course_s() {
+    let store = store_with(&["DEMO101"]);
+    add_course(&store, "DEMO202", "2026-09-21", "2026-12-04");
+    let no_dates = CourseUpsert {
+        term_start: None,
+        term_end: None,
+        ..course_row("DEMO303", "2026-09-08", "2026-12-04")
+    };
+    store.upsert_course(&no_dates).unwrap();
+    add_course(
+        &store,
+        "Z\nTasks: at most 1 in all",
+        "2026-12-07",
+        "2027-03-05",
+    );
+    // (Chosen by the student: a plan of all courses leaves out the ones that aren't in classes.)
+    let codes = [
+        "DEMO101",
+        "DEMO202",
+        "DEMO303",
+        "Z\nTasks: at most 1 in all",
+    ];
+    let scope = PlanScope {
+        horizon_days: 14,
+        courses: codes.map(course_id).to_vec(),
+        ..PlanScope::default()
+    };
+    let told = text(&plan_context(&store, &scope, at(date("2026-09-17"), "09:00")).unwrap());
+    let of = |code: &str| {
+        let start = format!("- [course_id: {}] ", course_id(code));
+        let lines = new_weeks(&told);
+        let mut lines = lines
+            .into_iter()
+            .filter_map(|line| line.strip_prefix(&*start));
+        lines
+            .next()
+            .unwrap_or_else(|| panic!("{code}: {told}"))
+            .to_string()
+    };
+    let two = |first: u32| {
+        let second = first + 1;
+        format!("week {first} (from Monday, 2026-09-21), week {second} (from Monday, 2026-09-28)")
+    };
+    assert_eq!(of("DEMO101"), two(3), "{told}");
+    assert_eq!(of("DEMO202"), two(1), "{told}");
+    assert_eq!(of("DEMO303"), "none", "{told}");
+    assert_eq!(of("Z Tasks: at most 1 in all"), "none", "{told}");
+    assert_eq!(new_weeks(&told).len(), 4, "{told}");
+}
+
+/// A course that has only its term's dates may be in exams in the last three weeks of them.
+#[test]
+fn no_week_is_named_that_may_be_in_the_exams() {
+    let weeks = |store: &Store| {
+        let told = plan(store, 28, at(date("2026-11-19"), "09:00"));
+        let weeks = new_weeks(&told).concat();
+        let mondays = weeks.split("from Monday, ").skip(1);
+        mondays.map(|day| day[..10].to_string()).collect::<Vec<_>>()
+    };
+    let of = |start: Option<&str>, end: Option<&str>| {
+        let store = store_with_calendars(&[]);
+        canvas_course(
+            &store,
+            LmsCourseInfo {
+                term_name: Some("Fall 2026".into()),
+                term_start: Some(date("2026-09-08")),
+                term_end: Some(date("2026-12-22")),
+                course_start: start.map(date),
+                course_end: end.map(date),
+                ..LmsCourseInfo::default()
+            },
+        );
+        store
+    };
+    let only_the_term = of(None, None);
+    assert_eq!(weeks(&only_the_term), ["2026-11-23", "2026-11-30"]);
+    let its_own = of(Some("2026-09-08"), Some("2026-12-08"));
+    assert_eq!(weeks(&its_own), ["2026-11-23", "2026-11-30", "2026-12-07"]);
+}
+
+/// The task for new materials is for all courses. It can be given the plan's course when there is
+/// only one, weeks are named for it, and no deadline is without a course.
+#[test]
+fn new_materials_are_of_the_only_course() {
+    let of = |store: &Store, days| {
+        let scope = PlanScope {
+            horizon_days: days,
+            ..PlanScope::default()
+        };
+        let context = plan_context(store, &scope, at(date("2026-09-17"), "09:00")).unwrap();
+        context.new_materials_of().map(str::to_string)
+    };
+    let store = store_with_calendars(&["DEMO101"]);
+    assert_eq!(of(&store, 14), Some(course_id("DEMO101")));
+    // To the Sunday of today's week.
+    assert_eq!(of(&store, 4), None);
+    let mut quiz = event(
+        "DEMO101",
+        EventKind::QuizDue,
+        "Quiz 2 of another course",
+        local(date("2026-09-24"), "10:00"),
+    );
+    (quiz.source_id, quiz.course_id) = (FEED.into(), None);
+    store.replace_events(FEED, &[quiz]).unwrap();
+    assert_eq!(of(&store, 14), None);
+    store.replace_events(FEED, &[]).unwrap();
+    add_course(&store, "DEMO202", "2026-09-08", "2026-12-04");
+    assert_eq!(of(&store, 14), None);
+}
+
 /// Between the two parts of a full-year course there is a break, as its phase says: the last
 /// class of the first part isn't the course's, and the note says when the break ends.
 #[test]
@@ -1084,6 +1266,8 @@ fn a_next_week_never_contradicts_the_current_one() {
         let told = note(&store, at(date(day), "09:00"));
         assert!(told.contains("\nCurrent week: 8\n"), "{told}");
         assert_eq!(next_week(&store, date(day)), None, "{day}");
+        let in_plan = plan(&store, 21, at(date(day), "09:00"));
+        assert_eq!(new_weeks(&in_plan), [format!("- [course_id: {id}] none")]);
     }
 }
 
@@ -1121,6 +1305,19 @@ fn a_week_after_an_open_course_may_be_over_is_not_told() {
         }
         assert_eq!(next_week(&full_year, monday(30) + weekday), None);
     }
+    // The same for a plan, whose weeks are named until then.
+    let named_in = |store: &Store, week: i64| {
+        let told = plan(store, 28, at(monday(week), "09:00"));
+        new_weeks(&told).concat().matches(" (from ").count()
+    };
+    assert_eq!(
+        [14, 15, 16].map(|week| named_in(&one_term, week)),
+        [2, 1, 0]
+    );
+    assert_eq!(
+        [17, 18, 28].map(|week| named_in(&full_year, week)),
+        [3, 3, 2]
+    );
 }
 
 /// Items on every day from `first` on, the first one done.

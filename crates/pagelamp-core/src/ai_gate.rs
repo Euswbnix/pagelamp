@@ -59,7 +59,7 @@
 //! A context can't be built by hand either:
 //! ```compile_fail,E0451
 //! # use pagelamp_core::ai_gate::*;
-//! let context = GatedContext { blocks: Vec::new(), summary: ContextSummary::default(), manifest: ContextManifest::default(), planned: Vec::new(), tests: Vec::new(), due: Vec::new(), most_tasks: 0 };
+//! let context = GatedContext { blocks: Vec::new(), summary: ContextSummary::default(), manifest: ContextManifest::default(), planned: Vec::new(), tests: Vec::new(), due: Vec::new(), new_materials_of: None, most_tasks: 0 };
 //! ```
 
 mod builders;
@@ -215,6 +215,9 @@ pub struct GatedContext {
     tests: Vec<(String, NaiveDate)>,
     /// The days of the other deadlines a study plan's prompt lists for the courses, by course id.
     due: Vec<(String, NaiveDate)>,
+    /// The only course of a study plan, if its facts name weeks whose materials aren't there yet,
+    /// and the prompt lists no deadline without a course.
+    new_materials_of: Option<String>,
     /// The most tasks a study plan's prompt asks for.
     most_tasks: u32,
 }
@@ -229,6 +232,7 @@ impl GatedContext {
             planned: Vec::new(),
             tests: Vec::new(),
             due: Vec::new(),
+            new_materials_of: None,
             most_tasks: builders::PLAN_TASKS,
         }
     }
@@ -259,6 +263,12 @@ impl GatedContext {
     /// two blocks of work with one of them between their last days are for two assignments.
     pub fn due(&self) -> &[(String, NaiveDate)] {
         &self.due
+    }
+
+    /// The course whose materials a study plan's task without a course goes through, when only one
+    /// can be meant (`planner::with_the_only_course`).
+    pub fn new_materials_of(&self) -> Option<&str> {
+        self.new_materials_of.as_deref()
     }
 
     /// The most tasks a study plan's prompt asks for: what its answer has to have room for.
@@ -526,6 +536,7 @@ mod tests {
             planned: Vec::new(),
             tests: Vec::new(),
             due: Vec::new(),
+            new_materials_of: None,
             most_tasks: 0,
         }
     }

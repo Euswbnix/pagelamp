@@ -419,8 +419,9 @@ impl App {
             .iter()
             .map(|course| course.course_id.clone())
             .collect();
+        let tasks = planner::with_the_only_course(checked.tasks, context.new_materials_of());
         let scheduled = planner::schedule(
-            &checked.tasks,
+            &tasks,
             &PlannerInput {
                 start: at.today,
                 now: at.time_of_day(),
