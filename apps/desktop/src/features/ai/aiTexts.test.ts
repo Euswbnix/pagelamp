@@ -35,6 +35,8 @@ const candidatesRs = join(process.cwd(), "../../crates/pagelamp-core/src/calenda
 const buildersRs = join(process.cwd(), "../../crates/pagelamp-core/src/ai_gate/builders.rs");
 const viewsRs = join(process.cwd(), "../../crates/pagelamp-core/src/views.rs");
 const cliTexts = join(process.cwd(), "../pagelamp-cli/src/text.rs");
+const zhLocales = join(process.cwd(), "src/i18n/locales/zh-CN");
+const macTexts = join(process.cwd(), "../macos/Localization");
 const TEXTS = { en, "zh-CN": zh };
 const PROPOSALS = { en: enProposals, "zh-CN": zhProposals };
 const COURSE = { en: enCourse, "zh-CN": zhCourse };
@@ -49,7 +51,7 @@ const snake = (variant: string) => variant.replace(/\B[A-Z]/g, "_$&").toLowerCas
 const NAMES: Record<AiFeature, RegExp> = {
   study_plan: /study plans?|\bplans\b|计划/i,
   weekly_explanation: /explanations?|explain|讲解/i,
-  weekly_note: /weekly notes?|plans and notes|小结|周记/i,
+  weekly_note: /weekly notes?|plans and notes|每周笔记/i,
   course_calendar: /syllab(us|i)|course calendars?|课程大纲/i,
 };
 const FEATURES = Object.keys(NAMES) as AiFeature[];
@@ -115,7 +117,7 @@ const LINES: Record<string, { en: RegExp; "zh-CN": RegExp }> = {
   Phase: { en: /in classes, a break or exams/, "zh-CN": /正在上课、放假还是考试/ },
   "Study plan progress": {
     en: /a weekly note also sends how much of your study plan you've done/,
-    "zh-CN": /每周小结还会发送学习计划完成了多少/,
+    "zh-CN": /每周笔记还会发送学习计划完成了多少/,
   },
   Today: { en: /what it has for today/, "zh-CN": /今天的计划项/ },
 };
@@ -338,6 +340,23 @@ describe("what the other screens say is sent", () => {
     }
   });
 
+  it("calls the weekly note by its card's name in every Chinese text, the Mac's too", () => {
+    expect(zhWeeklyNote.title).toBe("每周笔记");
+    const strings = (value: unknown, key: string): [string, string][] =>
+      typeof value === "string"
+        ? [[key, value]]
+        : Object.entries(value as object).flatMap(([k, v]) => strings(v, `${key}.${k}`));
+    const texts = [zhLocales, macTexts].flatMap((dir) =>
+      readdirSync(dir)
+        .filter((file) => (dir === macTexts ? /\.zh-CN\.json$/ : /\.json$/).test(file))
+        .flatMap((file) => strings(JSON.parse(readFileSync(join(dir, file), "utf8")), file)),
+    );
+    expect(texts.some(([, text]) => text.includes("每周笔记"))).toBe(true);
+    const other = texts.filter(([, text]) => /小结|周记|周报/.test(text)).map(([key]) => key);
+    // The feature's name in Settings still has the older one.
+    expect(other.filter((key) => key !== "ai.json.features.name.weekly_note")).toEqual([]);
+  });
+
   it("names the weekly note on the Explain tab as its card does", () => {
     expect(zhExplain.withoutCloud.structure).toContain(zhWeeklyNote.title);
     expect(enExplain.withoutCloud.structure.toLowerCase()).toContain(
@@ -439,7 +458,7 @@ describe("the disclosure's wording", () => {
     // still change under it. From the first release with 4 on, every change raises it.
     expect({ version, sha256 }).toEqual({
       version: 4,
-      sha256: "0b0c3f3d78428ad9735a76e861eaba64bbdd7695946d70bf62e3f1ff3bc63481",
+      sha256: "a1c49bd60450f101b40210b0ec837f9f811350b60c30dfc66bf97bd4ee065b7c",
     });
   });
 
