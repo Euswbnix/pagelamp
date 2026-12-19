@@ -1499,8 +1499,16 @@ pub(super) fn last_before_exams(
                 || are_together(work, row, rows, weekdays))
     });
     let may_be_work = may_be_beside(row, last, rows, weekdays);
+    // "Lectures: Wednesdays and Fridays", and a schedule that gives only the Wednesdays.
+    let has_another_day = perhaps.iter().any(|day| {
+        let on = add_days(monday_of(last), day.num_days_from_monday().into());
+        let classes = rows.iter().filter(|row| row.own_date && has_class(row));
+        let written = classes.filter_map(|row| row.starts_on.filter(|on| on.weekday() == *day));
+        last < on && on < exams.start && written.collect::<HashSet<_>>().len() < SCHEDULE_ROWS
+    });
     (says(words, forms::names_final_exams)
         && !may_go_on
+        && !has_another_day
         && !may_be_work
         && !stands_for_week
         && !has_second_day(row)
@@ -2105,6 +2113,15 @@ mod tests {
         };
         assert_eq!(off("Tutorial"), [DaysOff]);
         assert_eq!(off("Notes"), []);
+        // Also where a reader gives the day.
+        let first = "The first class is on September 8.";
+        let part = "Week 6 (Oct 13): topic; no seminar";
+        let text = format!("{DATES}\n{}", table.replace("Week 6 (Oct 13): topic", part));
+        let given = vec![
+            claim(ClaimKind::FirstClass, "2026-09-08", None, first),
+            claim(ClaimKind::Break, "2026-10-13", None, part),
+        ];
+        assert!(open(&super::tests::read(&text, given, Vec::new())).contains(&DaysOff));
         // A list under its heading. (The scan has the first one.)
         assert_eq!(left("No class:\nOctober 13\nOctober 15"), [DaysOff]);
         assert_eq!(left("Holidays:\n- November 10 (conference)"), [DaysOff]);

@@ -430,6 +430,61 @@ fn work_on_a_weekday_with_a_time_leaves_the_end_open() {
     }
 }
 
+/// The class also meets on a later day of the last week, which the schedule gives in no week or in
+/// one: its last row may not be the last class.
+#[test]
+fn a_schedule_with_one_of_two_weekdays_leaves_the_end_open() {
+    let once = rows(&ONCE, 13, ("Maps", "Harbours"), &in_words);
+    let extra = once.replacen("Week 13", "Week 12 (Nov 26): Dams\nWeek 13", 1);
+    let twice = rows(&TWICE, 13, ("Maps", "Harbours"), &in_words);
+    let earlier = twice.replace("Week 13 (Dec 3): Harbours\n", "");
+    assert!(extra.contains("Nov 26") && !earlier.contains("Dec 3"));
+    for (days, schedule, expected) in [
+        (
+            "Lectures: Tuesdays and Thursdays, 10-12",
+            &once,
+            "? LastClass",
+        ),
+        ("Tues & Thurs 2:30-3:45 pm, Room 204", &once, "? LastClass"),
+        (
+            "Lectures: Tuesdays and Thursdays, 10-12",
+            &extra,
+            "? LastClass",
+        ),
+        ("Lectures: Mondays and Tuesdays, 10-12", &once, "12-01"),
+        ("Lectures: Tuesdays and Thursdays, 10-12", &twice, "12-03"),
+        // The schedule gives the Thursdays, so the last one would be there too.
+        ("Lectures: Tuesdays and Thursdays, 10-12", &earlier, "12-01"),
+    ] {
+        let found = read(&format!("{EXAMS}{days}\n\n{schedule}"));
+        let (last, code) = expected.split_once(' ').unwrap_or((expected, ""));
+        let expected = format!("09-08..{last} exams 12-09..12-22 {code}");
+        assert_eq!(found, expected.trim(), "{days}\n{schedule}");
+    }
+}
+
+/// A row that calls off only the seminar or the tutorial gives the course no day off.
+#[test]
+fn a_part_called_off_is_no_day_off() {
+    let once = rows(&ONCE, 13, ("Maps", "Harbours"), &in_words);
+    let tutorials = rows(&ONCE, 13, ("Maps", "Harbours"), &|week, on, topic| {
+        let tutorial = if week == 6 { "No meeting" } else { "-" };
+        format!("{week}\t{on}\t{topic}\t{tutorial}")
+    });
+    let with = |topic: &str| once.replace("Rivers 5", topic);
+    let table = |heading: &str| format!("Week\tDate\tTopic\t{heading}\n{tutorials}");
+    for (text, expected) in [
+        (with("Lecture as usual, no seminar"), 0),
+        (with("No class"), 1),
+        (table("Tutorial"), 0),
+        (table("Notes"), 1),
+    ] {
+        let outline = format!("DEMO101 Demo, Fall 2026\n{EXAMS}\n{text}");
+        let found = inputs(&[("outline", &outline)], FALL).scan(None).unwrap();
+        assert_eq!(found.calendar.breaks.len(), expected, "{text}");
+    }
+}
+
 /// A web table has one cell a line: work on another day of the last week leaves the end open where
 /// the classes are on one day and the text doesn't name it.
 #[test]

@@ -335,13 +335,6 @@ struct Field {
 }
 
 impl Field {
-    /// Another place with the same date. (A row can be found as a row and by its words.)
-    fn add(&mut self, evidence: &DateEvidence) {
-        if !self.evidence.contains(evidence) {
-            self.evidence.push(evidence.clone());
-        }
-    }
-
     /// A reading week only the school's calendar gives: shown as its own, without a quote.
     fn from_school(span: DateSpan) -> Field {
         Field {
@@ -452,7 +445,7 @@ impl Field {
         };
         for other in &dates[1..] {
             if (other.date, other.end) == (field.date, field.end) {
-                field.add(&other.evidence);
+                field.evidence.push(other.evidence.clone());
             } else if let Some(alt) = field
                 .alternatives
                 .iter_mut()
@@ -693,7 +686,7 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         let confirms =
             |row: &&ValidDate| table_ok && row.date <= span.end && span.start <= row.span().end;
         for row in validated.confirming_rows.iter().filter(confirms) {
-            field.add(&row.evidence);
+            field.evidence.push(row.evidence.clone());
             field.named |= row.named;
         }
     }

@@ -1025,7 +1025,7 @@ pub(super) fn bare_weekdays(text: &str) -> Vec<Weekday> {
         let has_date = |line: &str| !dates_in(line, None).is_empty();
         // ("Office hours", and not "Final exam period: December 9-22".)
         let is_of_other = !has_date(heading) && wording::is_beside_classes(heading, None);
-        if gives_time && !is_of_other && !has_date(line) {
+        if gives_time && !is_of_other {
             // ("Tues. and Thurs., 2:30" is one statement.)
             let line = line.replace(". ", " ").replace(".,", ",");
             out.extend(class_weekdays(&format!("Class: {line}")));
