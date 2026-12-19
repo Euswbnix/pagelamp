@@ -27,12 +27,17 @@ use crate::{App, AppError, AppErrorKind, Result};
 pub(crate) const EXPLANATION_CONTEXT_CHARS: usize = 200_000;
 /// The same for a model on this computer (a smaller context window, design §4.2).
 pub(crate) const EXPLANATION_LOCAL_CONTEXT_CHARS: usize = 24_000;
-/// Output budgets per feature (tokens).
-pub(crate) const EXPLANATION_MAX_OUTPUT: u32 = 6_000;
-/// What one task of a study plan takes, with the thinking that counts against the same limit: the
-/// limit is this for each task the model may propose (`GatedContext::most_tasks`, which its
-/// prompt names), so that a long plan isn't cut off and lost.
+/// Output budgets per feature (tokens). The longest explanation its prompt allows takes about 4,000,
+/// and a model may think for longer than that before it answers.
+pub(crate) const EXPLANATION_MAX_OUTPUT: u32 = 12_000;
+/// The same for a model that may not be asked for so much (`has_room`).
+pub(crate) const EXPLANATION_LOW_MAX_OUTPUT: u32 = 6_000;
+/// What one task of a study plan takes: the limit has this for each task the model may propose
+/// (`GatedContext::most_tasks`, which its prompt names), so that a long plan isn't cut off and lost.
 pub(crate) const PLAN_OUTPUT_PER_TASK: u32 = 200;
+/// What a model may think before it writes a plan, which counts against the same limit with some
+/// providers. Only where `has_room`.
+pub(crate) const PLAN_OUTPUT_TO_THINK: u32 = 4_000;
 /// Room to think, which counts against this limit with some providers: a note is a few hundred
 /// tokens long. Its prompt says how long it is, and what is longer is cut (`MAX_NOTE_CHARS`).
 pub(crate) const NOTE_MAX_OUTPUT: u32 = 3_000;
@@ -140,6 +145,7 @@ impl App {
             feature,
             &context,
             &profile,
+            &choice.model,
             destination,
             note.as_ref(),
             language,
@@ -244,8 +250,13 @@ impl App {
             let budget = calendar_budget(destination);
             match calendar_context(&store, &course.id, at, destination, budget, &signals) {
                 Ok(context) => {
-                    let (prompt, output, max_output) =
-                        request_shape(AiFeature::CourseCalendar, &context, &profile, destination);
+                    let (prompt, output, max_output) = request_shape(
+                        AiFeature::CourseCalendar,
+                        &context,
+                        &profile,
+                        &choice.model,
+                        destination,
+                    );
                     let one = pagelamp_llm::estimate::estimate(
                         &profile,
                         &choice.model,
@@ -642,15 +653,16 @@ fn count(courses: usize) -> u32 {
     u32::try_from(courses).unwrap_or(u32::MAX)
 }
 
-/// The prompt, answer format and output budget a feature's run with a model of `profile` at
+/// The prompt, answer format and output budget a feature's run with `model` of `profile` at
 /// `destination` would use.
 pub(crate) fn request_shape(
     feature: AiFeature,
     context: &GatedContext,
     profile: &ProviderProfile,
+    model: &str,
     destination: Destination,
 ) -> (RenderedPrompt, OutputSpec, u32) {
-    request_shape_in(feature, context, profile, destination, None, None)
+    request_shape_in(feature, context, profile, model, destination, None, None)
 }
 
 /// `request_shape` with the student's own note (a study plan's "focus on the midterm"), sent as
@@ -659,6 +671,7 @@ pub(crate) fn request_shape_in(
     feature: AiFeature,
     context: &GatedContext,
     profile: &ProviderProfile,
+    model: &str,
     destination: Destination,
     note: Option<&StudentNote>,
     language: Option<AnswerLanguage>,
@@ -667,12 +680,12 @@ pub(crate) fn request_shape_in(
         AiFeature::StudyPlan => (
             assemble_in(prompts::STUDY_PLAN, context, note, language),
             OutputSpec::for_type::<PlanTasks>("study_plan_tasks").unwrap_or(OutputSpec::Text),
-            PLAN_OUTPUT_PER_TASK * context.most_tasks(),
+            plan_max_output(profile, model, destination, context.most_tasks()),
         ),
         AiFeature::WeeklyExplanation => (
             assemble_in(prompts::WEEKLY_EXPLANATION, context, None, language),
             super::explain::explanation_output(),
-            EXPLANATION_MAX_OUTPUT,
+            explanation_max_output(profile, model, destination),
         ),
         AiFeature::WeeklyNote => (
             assemble_in(prompts::WEEKLY_NOTE, context, None, language),
@@ -729,6 +742,42 @@ const LONGEST_DAYS_OFF: [Weekday; 6] = [
 /// models here, and unknown.
 pub(crate) fn small_window(profile: &ProviderProfile, destination: Destination) -> bool {
     destination == Destination::OnDevice || (profile.id == "custom" && profile.on_device())
+}
+
+/// Whether `model` may be asked for a long answer: it runs in the cloud, and the price list knows
+/// how much it writes at most, so that the request and the estimate keep to that
+/// (`ProviderProfile::output_limit`). A limit above a model's own can be refused, and on this
+/// computer the context PageLamp asks for, and the memory it takes, grows with it.
+fn has_room(profile: &ProviderProfile, model: &str, destination: Destination) -> bool {
+    !small_window(profile, destination) && profile.knows_output_limit(model)
+}
+
+/// How much a weekly explanation may write.
+pub(crate) fn explanation_max_output(
+    profile: &ProviderProfile,
+    model: &str,
+    destination: Destination,
+) -> u32 {
+    if has_room(profile, model, destination) {
+        EXPLANATION_MAX_OUTPUT
+    } else {
+        EXPLANATION_LOW_MAX_OUTPUT
+    }
+}
+
+/// How much a study plan of so many tasks may write.
+fn plan_max_output(
+    profile: &ProviderProfile,
+    model: &str,
+    destination: Destination,
+    most_tasks: u32,
+) -> u32 {
+    let to_think = if has_room(profile, model, destination) {
+        PLAN_OUTPUT_TO_THINK
+    } else {
+        0
+    };
+    PLAN_OUTPUT_PER_TASK * most_tasks + to_think
 }
 
 /// How much a syllabus reading may write.
@@ -857,10 +906,10 @@ mod tests {
         ];
         let cost = runs.map(|(feature, times, text, answer)| {
             let empty = GatedContext::empty();
-            let (prompt, format, limit) =
-                request_shape(feature, &empty, profile, Destination::Cloud);
-            let input = input_tokens(profile.wire, &prompt, &format) + text.div_ceil(4) as u64;
             let model = model_for(feature);
+            let (prompt, format, limit) =
+                request_shape(feature, &empty, profile, model, Destination::Cloud);
+            let input = input_tokens(profile.wire, &prompt, &format) + text.div_ceil(4) as u64;
             let price = lookup(&profile.id, model).unwrap_or_else(|| panic!("no price: {model}"));
             let usage = Usage {
                 input_uncached: input,
@@ -920,6 +969,7 @@ mod tests {
                 AiFeature::WeeklyExplanation,
                 &context,
                 profile,
+                model,
                 Destination::Cloud,
                 None,
                 language,
@@ -933,7 +983,8 @@ mod tests {
                     None,
                     Some(answer_language(setting, ui)),
                 );
-                let run = price(&run, &explanation_output(), EXPLANATION_MAX_OUTPUT);
+                let most = explanation_max_output(profile, model, Destination::Cloud);
+                let run = price(&run, &explanation_output(), most);
                 assert!(
                     estimated.micro_usd_upper >= run.micro_usd_upper,
                     "{setting:?} {ui:?}: {estimated:?} < {run:?}"
@@ -945,6 +996,7 @@ mod tests {
             AiFeature::StudyPlan,
             &context,
             profile,
+            model,
             Destination::Cloud,
             None,
             language,
@@ -956,6 +1008,7 @@ mod tests {
                 AiFeature::StudyPlan,
                 &context,
                 profile,
+                model,
                 Destination::Cloud,
                 None,
                 language,
@@ -971,6 +1024,7 @@ mod tests {
             AiFeature::WeeklyNote,
             &context,
             profile,
+            model,
             Destination::Cloud,
             None,
             language,

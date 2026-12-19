@@ -59,7 +59,7 @@
 //! A context can't be built by hand either:
 //! ```compile_fail,E0451
 //! # use pagelamp_core::ai_gate::*;
-//! let context = GatedContext { blocks: Vec::new(), summary: ContextSummary::default(), manifest: ContextManifest::default(), planned: Vec::new(), tests: Vec::new(), most_tasks: 0 };
+//! let context = GatedContext { blocks: Vec::new(), summary: ContextSummary::default(), manifest: ContextManifest::default(), planned: Vec::new(), tests: Vec::new(), due: Vec::new(), most_tasks: 0 };
 //! ```
 
 mod builders;
@@ -213,6 +213,8 @@ pub struct GatedContext {
     planned: Vec<String>,
     /// The days of the quizzes and exams a study plan has to be ready for, by course id.
     tests: Vec<(String, NaiveDate)>,
+    /// The days of the other deadlines a study plan's prompt lists for the courses, by course id.
+    due: Vec<(String, NaiveDate)>,
     /// The most tasks a study plan's prompt asks for.
     most_tasks: u32,
 }
@@ -226,6 +228,7 @@ impl GatedContext {
             manifest: ContextManifest::default(),
             planned: Vec::new(),
             tests: Vec::new(),
+            due: Vec::new(),
             most_tasks: builders::PLAN_TASKS,
         }
     }
@@ -250,6 +253,12 @@ impl GatedContext {
     /// id: the last review before one goes right before it.
     pub fn tests(&self) -> &[(String, NaiveDate)] {
         &self.tests
+    }
+
+    /// The days of the other deadlines a study plan's prompt lists for the courses, by course id:
+    /// two blocks of work with one of them between their last days are for two assignments.
+    pub fn due(&self) -> &[(String, NaiveDate)] {
+        &self.due
     }
 
     /// The most tasks a study plan's prompt asks for: what its answer has to have room for.
@@ -516,6 +525,7 @@ mod tests {
             manifest: ContextManifest::default(),
             planned: Vec::new(),
             tests: Vec::new(),
+            due: Vec::new(),
             most_tasks: 0,
         }
     }

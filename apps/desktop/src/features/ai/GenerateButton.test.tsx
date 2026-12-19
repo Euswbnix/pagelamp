@@ -91,7 +91,7 @@ describe("≈ $x before Generate", () => {
       );
     }
     const { user } = renderWithProviders(<Switching />, { scenario: "ai-key" });
-    expect(await screen.findByText("≈ $0.07 at most")).toBeInTheDocument();
+    expect(await screen.findByText("≈ $0.10 at most")).toBeInTheDocument();
     await vi.waitFor(() => expect(generate()).not.toHaveAttribute("aria-disabled"));
     await user.click(screen.getByRole("button", { name: "Change" }));
     // The previous request's "≈ $x" is still shown, but nothing runs from it.

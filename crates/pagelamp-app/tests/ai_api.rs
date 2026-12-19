@@ -363,6 +363,8 @@ async fn the_estimate_prices_the_run_s_answer_format() {
         include: vec![quiz.clone()],
     };
 
+    // (Two answers of this model cost more than the budget a new student starts with.)
+    app.set_monthly_budget(None).unwrap();
     let estimate = app.estimate_generation(&request).unwrap();
     assert_eq!(estimate.would_block, None);
     assert!(estimate.repair_possible, "{estimate:?}");

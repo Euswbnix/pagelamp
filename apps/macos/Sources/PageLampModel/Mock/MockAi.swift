@@ -303,13 +303,17 @@ enum MockAiFixtures {
     }
 
     /// The tokens a run of `request` sends and may get back (the Tauri mock's workload).
-    /// - Parameter lifted: the included materials an explanation sends too (each one more
-    ///   material's worth, like the Tauri mock's).
-    static func workload(_ request: EstimateRequest, lifted: Int = 0) -> (input: UInt64, output: UInt64) {
+    /// - Parameters:
+    ///   - lifted: the included materials an explanation sends too (each one more material's worth,
+    ///     like the Tauri mock's).
+    ///   - listed: a cloud model the price list knows, which may write longer answers than others.
+    static func workload(
+        _ request: EstimateRequest, lifted: Int = 0, listed: Bool
+    ) -> (input: UInt64, output: UInt64) {
         switch request {
         case .studyPlan(_, let courses, let note):
-            (6_000 + 1_500 * UInt64(courses.count) + UInt64(((note ?? "").utf16.count + 2) / 3), 8_000)
-        case .weeklyExplanation: (45_000 + 15_000 * UInt64(lifted), 6_000)
+            (6_000 + 1_500 * UInt64(courses.count) + UInt64(((note ?? "").utf16.count + 2) / 3), listed ? 8_000 : 4_000)
+        case .weeklyExplanation: (45_000 + 15_000 * UInt64(lifted), listed ? 12_000 : 6_000)
         case .weeklyNote: (3_000, 1_500)
         case .courseCalendar(let courses): (15_000 * UInt64(max(1, courses.count)), 4_000)
         }

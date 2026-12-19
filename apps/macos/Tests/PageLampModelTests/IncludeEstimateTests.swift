@@ -118,8 +118,8 @@ struct IncludePricingTests {
         let (read, leftOut) = MockService.explanationSelection([notes, slides, test], include: ["t"])
         #expect(read.map { $0.id } == ["n", "s"] && leftOut.map { $0.reason } == [.overBudget])
         let request = EstimateRequest.weeklyExplanation(course: "c", week: 4, include: ["t"])
-        #expect(MockAiFixtures.workload(request, lifted: 0).input == 45_000)
-        #expect(MockAiFixtures.workload(request, lifted: 2).input == 75_000)
+        #expect(MockAiFixtures.workload(request, lifted: 0, listed: true).input == 45_000)
+        #expect(MockAiFixtures.workload(request, lifted: 2, listed: true).input == 75_000)
     }
 }
 

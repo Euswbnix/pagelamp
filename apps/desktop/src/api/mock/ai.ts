@@ -160,16 +160,23 @@ function last4(key: string): string {
 }
 
 /** Input tokens and output limits per feature (a rough stand-in for the backend's estimator). */
-/** `lifted`: the included materials an explanation sends too (`liftedIncludes`). */
-function workload(req: EstimateRequest, lifted: number): { input: number; output: number } {
+/**
+ * `lifted`: the included materials an explanation sends too (`liftedIncludes`). `listed`: a cloud
+ * model the price list knows, which may write longer answers than others.
+ */
+function workload(
+  req: EstimateRequest,
+  lifted: number,
+  listed: boolean,
+): { input: number; output: number } {
   switch (req.feature) {
     case "study_plan":
       return {
         input: 6_000 + 1_500 * req.courses.length + Math.ceil((req.note ?? "").length / 3),
-        output: 8_000,
+        output: listed ? 8_000 : 4_000,
       };
     case "weekly_explanation":
-      return { input: 45_000 + 15_000 * lifted, output: 6_000 };
+      return { input: 45_000 + 15_000 * lifted, output: listed ? 12_000 : 6_000 };
     case "weekly_note":
       return { input: 3_000, output: 1_500 };
     case "course_calendar":
@@ -922,7 +929,8 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
               ctx.now(),
             ).length
           : 0;
-      const { input, output } = workload(counted, lifted);
+      const listed = !onDevice && choice.model in MOCK_PRICES;
+      const { input, output } = workload(counted, lifted, listed);
       const reasoning = Math.max(REASONING[choice.effort], info?.reasoning_always_on ? 8_000 : 0);
       const record =
         choice.backend.kind === "provider" ? findProvider(choice.backend.provider_id) : null;
