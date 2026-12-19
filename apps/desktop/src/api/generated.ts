@@ -242,6 +242,7 @@ export type ApplySkipReason =
   | "not_same_session"
   | "from_course"
   | "no_dates"
+  | "starts_late"
   | "dates_not_confirmed"
   | "own_calendar"
   | "unknown_course";
@@ -440,6 +441,7 @@ export type NotShownCode =
   | "break_not_stated"
   | "days_off"
   | "week_does_not_fit"
+  | "class_in_reading_week"
   | "unread_date"
   | "dates_dont_fit"
   | "notes_disagree";
@@ -1904,7 +1906,7 @@ export interface ProposedDate {
   end?: string | null;
   evidence: DateEvidence[];
   /**
-   * For `break_span`: a reading week of the school's calendar that no material names. It has
+   * For `break_span`: a reading week of the school's calendar that no material dates. It has
    * no quote.
    */
   from_institution?: boolean;
@@ -3513,6 +3515,12 @@ export interface SessionCourses {
    * none, and then `courses` is empty.
    */
   session?: string | null;
+  /**
+   * The student's dates here start later than the term: the student joined late, or the course
+   * begins in a later week or in the second half of the year. The other courses began when the
+   * term did, so nothing is copied (`ApplySkipReason::StartsLate`).
+   */
+  starts_late?: boolean;
 }
 /**
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema

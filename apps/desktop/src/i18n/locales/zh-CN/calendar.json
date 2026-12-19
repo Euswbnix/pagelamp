@@ -160,6 +160,8 @@
       "not_same_session_other": "未用于 {{courses}}：已不是本学期的课。",
       "no_dates_one": "未用于 {{courses}}：这里没有你设置的日期可用。",
       "no_dates_other": "未用于 {{courses}}：这里没有你设置的日期可用。",
+      "starts_late_one": "未用于 {{courses}}：这里的日期比学期开始得晚。",
+      "starts_late_other": "未用于 {{courses}}：这里的日期比学期开始得晚。",
       "unknown_course_one": "未用于 {{courses}}：已不在你的课程中。",
       "unknown_course_other": "未用于 {{courses}}：已不在你的课程中。",
       "from_course_one": "未用于 {{courses}}：这些日期就来自这门课。",
@@ -173,7 +175,8 @@
     "ownCalendarThere_one": "未用于 {{courses}}：按自己的日历计算周数。请在相应课程的“教学进度”标签页里，用“课程日期”修改它的日历。",
     "ownCalendarThere_other": "未用于 {{courses}}：按自己的日历计算周数。请在相应课程的“教学进度”标签页里，用“课程日期”修改它的日历。",
     "sourceCalendar": "这门课按自己的日历计算周数，不能在这里把它用于其他课。请用 {{command}} 命令复制整份日历，包括假期和考试日期。",
-    "sourceCalendarRefused": "这门课的日历里没有第一天上课的日期，所以不能用于其他课。"
+    "sourceCalendarRefused": "这门课的日历里没有第一天上课的日期，所以不能用于其他课。",
+    "startsLate": "这些日期比学期开始得晚，只用于这门课。"
   },
   "checkDates": {
     "title": "检查这门课的日期",
@@ -190,6 +193,7 @@
     "ownCalendar": "这些日期来自这门课自己的日历，它决定这门课的周数，不能在这里修改。请用 {{command}} 命令修改该日历。",
     "copiedCalendar": "这些日期来自从另一门课复制来的日历。在这里保存，会用下面的两个日期替换整份复制的日历，包括其中的假期、周数和考试结束日期。",
     "inDoubt": "{{product}} 对其中一些日期没有把握。如果它们和课程大纲一致，请保存。",
+    "breaksUnknown": "{{product}} 没有在课程资料里找到假期，而学校校历有阅读周。如果这门课没有阅读周，请原样保存这些日期。",
     "copyInDoubt": "{{product}} 对这些从另一门课复制来的日期没有把握。如果它们适合这门课，请保存。",
     "copiedCalendarInDoubt": "{{product}} 对这份从另一门课复制来的日历没有把握。请确认显示的周数是否正确。",
     "start": "第一天上课",

@@ -14,6 +14,7 @@
 //!   downloaded yet.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use chrono::Utc;
@@ -237,25 +238,23 @@ impl App {
     }
 
     /// S10: after a sync, scan the source's courses (hidden and withheld ones too: the scan
-    /// sends nothing anywhere) and propose what changed. Problems never fail the sync.
+    /// sends nothing anywhere) and propose what changed. Problems never fail the sync, and those
+    /// of one course leave the others alone.
     pub(crate) fn scan_after_sync(&self, source_id: &str) {
-        let result = (|| -> Result<usize> {
+        let result = (|| -> Result<(usize, usize)> {
             let store = self.write_store()?;
             let at = AsOf::now_local();
-            let mut proposed = 0;
-            for course in store.list_courses(true)? {
-                if course.source_id == source_id
-                    && scan_course(&store, &course, at, true)?.is_some()
-                {
-                    proposed += 1;
-                }
-            }
-            Ok(proposed)
+            let mut courses = store.list_courses(true)?;
+            courses.retain(|course| course.source_id == source_id);
+            Ok(scan_each(&courses, |course| {
+                Ok(scan_course(&store, course, at, true)?.is_some())
+            }))
         })();
         match result {
-            Ok(n) => {
-                tracing::info!(target: "pagelamp::calendar", "scan after sync: {n} proposal(s)")
-            }
+            Ok((proposed, failed)) => tracing::info!(
+                target: "pagelamp::calendar",
+                "scan after sync: {proposed} proposal(s), {failed} course(s) failed"
+            ),
             Err(err) => tracing::warn!(
                 target: "pagelamp::calendar",
                 "scan after sync failed: {:?}",
@@ -287,8 +286,9 @@ impl App {
     }
 
     /// "These dates are right": the calendar in force, as it is, becomes the student's own, so
-    /// its weeks no longer count as an estimate (`AcceptedCalendar::in_doubt`). One that isn't
-    /// in doubt stays as it is; `NotFound` without one.
+    /// its weeks no longer count as an estimate (`AcceptedCalendar::in_doubt`), and the timeline
+    /// no longer says that its breaks aren't known. Any other stays as it is; `NotFound` without
+    /// one.
     pub fn confirm_course_calendar(&self, course: &str) -> Result<CourseCalendarView> {
         let store = self.write_store()?;
         let course = store.resolve_course_with(course, true)?;
@@ -298,7 +298,8 @@ impl App {
                 format!("{} has no calendar to confirm.", course.display_name()),
             ));
         };
-        if row.in_doubt(&store.calendar_staleness(&row)?) {
+        let in_doubt = row.in_doubt(&store.calendar_staleness(&row)?);
+        if in_doubt || views::calendar_may_miss_a_break(&store, &course, AsOf::now_local())? {
             store.in_transaction(|store| {
                 store.set_student_calendar(&course.id, Some(&row.calendar), Utc::now())?;
                 super::session::forget_copied(store, &course.id)?;
@@ -809,7 +810,7 @@ impl App {
         course: &Course,
         at: AsOf,
     ) -> Result<CourseCalendarView> {
-        let timeline = views::course_timeline(store, course, at)?;
+        let (timeline, full_year) = views::course_timeline_and_length(store, course, at)?;
         let accepted_row = store.accepted_calendar(&course.id)?;
         // What accepting each proposal would change, against the calendar in force now (another
         // proposal may have been accepted since it was made).
@@ -822,7 +823,7 @@ impl App {
             .calendar_proposals(&course.id)?
             .into_iter()
             .map(|row| {
-                let outcome = outcome_of(&row.calendar, &current, at.today, false);
+                let outcome = outcome_of(&row.calendar, &current, at.today, full_year);
                 CalendarProposal {
                     resulting_week_today: outcome.resulting_week_today,
                     resulting_phase: outcome.resulting_phase,
@@ -923,6 +924,27 @@ fn reading_allowed(
         .materials
         .iter()
         .any(|sent| signals.choice(&sent.material_id, sent.content_hash.as_deref()) == Some(false)))
+}
+
+/// Scans each course by itself: how many have a new proposal, and how many failed. A panic is
+/// one course's failure too (what it had begun to write is rolled back); the log says no more,
+/// since its message may quote the text.
+fn scan_each<T>(courses: &[T], scan: impl Fn(&T) -> Result<bool>) -> (usize, usize) {
+    let (mut proposed, mut failed) = (0, 0);
+    for course in courses {
+        let result = catch_unwind(AssertUnwindSafe(|| scan(course)));
+        let problem = match result {
+            Ok(Ok(found)) => {
+                proposed += usize::from(found);
+                continue;
+            }
+            Ok(Err(err)) => format!("{:?}", err.kind),
+            Err(_) => "panicked".to_string(),
+        };
+        failed += 1;
+        tracing::warn!(target: "pagelamp::calendar", "scan of a course failed: {problem}");
+    }
+    (proposed, failed)
 }
 
 /// The deterministic scan of one course (§7.2). Nothing new → `None`: the student dismissed a
@@ -1055,6 +1077,7 @@ fn checks_of(assembled: &Assembled) -> CalendarChecks {
         passing: assembled.passing,
         disagrees_with_notes: assembled.disagrees_with_notes,
         saved: false,
+        school_weeks_known: assembled.school_weeks_known,
         resulting_week_today: assembled.resulting_week_today,
         resulting_phase: Some(assembled.resulting_phase),
         changes: assembled.changes.clone(),
@@ -1153,4 +1176,27 @@ fn no_proposal(id: i64) -> AppError {
         AppErrorKind::NotFound,
         format!("There is no calendar proposal {id}."),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A text that trips the reader costs its own course the proposal, and no other one; nor
+    /// does it end the sync the scan runs in.
+    #[test]
+    fn a_panic_or_an_error_in_one_course_leaves_the_others_alone() {
+        let courses = ["a", "panics", "fails", "nothing", "b"];
+        let seen = std::cell::RefCell::new(Vec::new());
+        let counts = scan_each(&courses, |course| {
+            seen.borrow_mut().push(*course);
+            match *course {
+                "panics" => panic!("a text the reader trips over"),
+                "fails" => Err(no_proposal(1)),
+                course => Ok(course != "nothing"),
+            }
+        });
+        assert_eq!(counts, (2, 2));
+        assert_eq!(*seen.borrow(), courses);
+    }
 }

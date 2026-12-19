@@ -2,6 +2,7 @@
 //! (CAL-n, by their design names). All dates and courses are synthetic.
 
 use chrono::{DateTime, NaiveDate, Utc};
+use pagelamp_core::calendar::assemble::{CurrentCalendar, outcome_of};
 use pagelamp_core::calendar::{
     CalendarInForce, DatesDraft, DatesProblem, SecondSegment, calendar_from_dates,
 };
@@ -1422,6 +1423,7 @@ fn user_calendar(draft: &DatesDraft) -> CalendarInForce {
         stale: false,
         copied: false,
         saved: false,
+        school_weeks_known: false,
     }
 }
 
@@ -1679,6 +1681,57 @@ fn full_year_course() {
     // The whole span (213 days) is plausible for the student's own dates.
     assert_eq!(case.timeline("2027-03-10").phase, CoursePhase::Teaching);
     assert_eq!(case.lifecycle("2027-02-24").state, LifecycleState::Current);
+}
+
+/// Two halves whose last classes nobody stated: each ends after 16 weeks, whether or not something
+/// says that the course runs all year, and the card of a proposal says what accepting it gives.
+#[test]
+fn two_open_halves_end_like_any_other_course() {
+    let draft = DatesDraft {
+        first_class: date("2026-09-08"),
+        first_week_number: 1,
+        last_class: Some(date("2026-12-08")),
+        exams_end: None,
+        breaks: Vec::new(),
+        second_segment: Some(SecondSegment {
+            first_class: date("2027-01-11"),
+            last_class: Some(date("2027-04-09")),
+            restart_numbering: true,
+            first_week_number: None,
+        }),
+    };
+    let term = || canvas_term("Fall-Winter 2026", "2026-09-01", "2027-01-31");
+    let all_year = "DEM137Y5 Y LEC0101 20269";
+    for (code, full_year) in [(all_year, true), ("DEM137", false)] {
+        let mut case = Case::new(course(UOFT, code, &format!("{code} Demo Year")), term());
+        // (The form asks for the last class of a first half, an outline may not say it.)
+        let mut calendar = user_calendar(&draft);
+        for segment in &mut calendar.calendar.segments {
+            segment.last_class = None;
+        }
+        case.calendar = Some(calendar.clone());
+        let calendar = calendar.calendar;
+        for (day, week, phase) in [
+            // Week 10 of the winter half, and one in June.
+            ("2027-03-17", Some(10), CoursePhase::Teaching),
+            ("2027-06-16", None, CoursePhase::Unknown),
+            // The last weeks of the fall, and the days between the halves.
+            ("2026-12-22", Some(16), CoursePhase::Teaching),
+            ("2026-12-30", None, CoursePhase::Unknown),
+        ] {
+            let accepted = case.timeline(day);
+            let nothing_yet = CurrentCalendar {
+                calendar: None,
+                week: None,
+                phase: CoursePhase::Unknown,
+            };
+            let card = outcome_of(&calendar, &nothing_yet, date(day), full_year);
+            let shown = (card.resulting_week_today, card.resulting_phase);
+            assert_eq!(shown, (week, phase), "{code} on {day}, the card");
+            let accepted = (accepted.current_week, accepted.phase);
+            assert_eq!(accepted, (week, phase), "{code} on {day}, accepted");
+        }
+    }
 }
 
 /// The student's own calendar can start at "Week 0": week 1 is the week after its first class,
@@ -2285,6 +2338,8 @@ fn a_calendar_read_without_a_break_says_where_the_school_has_one() {
         assert_eq!(says(&|c| c.origin = origin), expected, "{origin:?}");
     }
     assert!(!says(&|c| c.saved = true));
+    // Read when the school's weeks were known: it has them, or classes then.
+    assert!(!says(&|c| c.school_weeks_known = true));
     // A break it has, a class in that week, or an end before it: nothing is missing.
     let own = a_break(BreakKind::Other, "2026-11-09", "2026-11-13", false);
     assert!(!says(&|c| c.calendar.breaks = vec![own.clone()]));

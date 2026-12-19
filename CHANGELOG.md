@@ -50,7 +50,8 @@ On the main branch for the next pre-release; in no release yet.
   a course with dates you set says they would be replaced. On the command line: `pagelamp course
   copy-dates <from> [<to>…]` (or `--same-session` for all of them, hidden ones too). It replaces
   dates you set in those courses without asking, and it has no undo. Without courses to copy to, it
-  only lists them, and says which have dates you set.
+  only lists them, and says which have dates you set. Dates that start later than the term, because
+  you joined the course late or it begins later, stay in that course.
 - The school calendar file has the 2026-27 Fall and Winter dates (first and last day of classes,
   reading week, exam period) of the school whose session codes PageLamp reads; its courses without
   usable dates of their own count their weeks from them. Dates of your own, of Canvas or of a folder
@@ -243,7 +244,9 @@ On the main branch for the next pre-release; in no release yet.
   encryption, unless the proxy was set to leave this computer out. Feeds and Canvas sites on the
   internet aren't affected. A model server on this computer (`pagelamp ai`) is reached directly too.
 - `pagelamp course term <course> --end <date>` keeps the start date you set before, and `--start`
-  the end date; it prints both, and asks you to check a date from 0.1 that it kept.
+  the end date; it prints both, and asks you to check a date from 0.1 that it kept. For a course
+  whose weeks are counted by a calendar of its own it says so and saves nothing, since dates set
+  there would change nothing.
   `pagelamp course policy <course> <policy>` without `--note` keeps the note; `--note ""` clears it.
   Both used to clear what you left out.
 - If you stop a sync while it reads a file it has just downloaded, the next full sync reads that
@@ -260,7 +263,8 @@ On the main branch for the next pre-release; in no release yet.
   were read correctly. It now knows French and German dates, ranges that name the month once at the end
   ("the 26th to the 30th of October"), dates broken at the end of a line, weeks in Markdown tables, in
   tables whose week column isn't the first one and in tables with two lectures a week, and uses a
-  break that only the schedule table names.
+  break that only the schedule table names. Two winter dates side by side ("Feb 11 and Mar 25") no
+  longer stop the scan of a sync.
 - The scan without AI (after every sync, or `--scan`) reads many more outlines: French, German and
   Chinese ones, Markdown tables, weeks given as headings or lists, tables whose week column isn't the
   first one, tables from web pages with empty cells, sentences such as "we begin on … and finish on
@@ -271,9 +275,11 @@ On the main branch for the next pre-release; in no release yet.
   "Module guide", "Course handbook", "Unit profile", "Plan de cours", "Descriptif du cours",
   "Seminarplan", "Kursübersicht", "课程说明" and the like, and files that are named only after the
   course and hold its dates. Names that much else has too ("Learning guide", "Organisatorisches",
-  "Essay 1 outline"), and those of a series ("Module Guide 1" to "10"), count only when the text has
-  a dated schedule. Titles of graded work stay out, also beside such a name ("Assignment 2 - Teaching
-  plan"). As before, you see which materials would be read, and can remove any of them.
+  "Essay 1 outline"), and those of a series ("Module Guide 1" to "10", "DEMO101 Session 1" to "12"),
+  count only when the text has a dated schedule. Titles of graded work stay out, also beside such a name ("Assignment 2 - Teaching
+  plan", "Devoir 2 - Plan de cours"), and so do lists of a class's people or marks. A name with all
+  its words joined is found only for some of them ("unitoutline.pdf" isn't). As before, you see which
+  materials would be read, and can remove any of them.
 - Proposed dates are there to compare with your outline, and nothing is accepted unseen. PageLamp
   reads the outline a second time itself and lists what it doesn't show in plain words: the first or
   last class, which week number follows a break, the year, or days off it can't place ("The outline
@@ -290,9 +296,14 @@ On the main branch for the next pre-release; in no release yet.
   doesn't number, also in the second half of a full-year course.
 - When your outline names no reading week, accepting its dates no longer takes away the one of the
   university's calendar, which made every later week one too high. It comes with the proposal, marked
-  as the university calendar's, and you can take it out with *Edit…*. A full-year outline that names
-  only the fall's reading week is no longer asked about the winter's. A course whose dates you
-  accepted before, without any break, says that breaks aren't known.
+  as the university calendar's, and you can take it out with *Edit…*. If your outline has a class or
+  a test in that week, the week stays out and PageLamp shows you the place. A full-year outline that
+  names only the fall's reading week is no longer asked about the winter's. A course whose dates you
+  accepted before, without any break, says that breaks aren't known; saving its dates as they are
+  ends that.
+- A list of only some weeks ("Week 4: Quiz 1", "Week 9: Quiz 2") no longer gives a reading week a
+  number, which made the weeks after it one too high. When the last row of a schedule names two
+  days, PageLamp asks you to compare the last day of classes instead of taking the first of them.
 - Dates from an outline no longer disagree with your professor's materials only because next week's
   slides are posted on Thursdays or Fridays.
 - When an outline gives two dates for the same thing, the proposal asks you which one is right.

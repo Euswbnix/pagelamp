@@ -1707,6 +1707,27 @@ fn one_course_s_dates_serve_and_copy_to_the_others_of_its_session() {
         "{calendar_now}"
     );
 
+    // Dates that start later than the term stay in their course: the listing says so instead of
+    // asking for courses, and a copy skips each of them.
+    calendar.segments[0].first_week_number = 3;
+    store
+        .set_student_calendar(&from.id, Some(&calendar), chrono::Utc::now())
+        .unwrap();
+    let listed = ok(&pagelamp(&home, &["course", "copy-dates", own]));
+    assert!(
+        listed.contains("dates start later than the term, so they stay in that course."),
+        "{listed}"
+    );
+    assert!(!listed.contains("Name the courses to copy to"), "{listed}");
+    let copy = ok(&pagelamp(&home, &["course", "copy-dates", own, target]));
+    assert!(copy.contains("No course got the dates of"), "{copy}");
+    assert!(
+        copy.contains(&format!(
+            "Skipped {target}: the dates of the course to copy from start later than the term"
+        )),
+        "{copy}"
+    );
+
     // A calendar without a first day of classes (nothing in PageLamp makes one): the listing
     // says why it can't be copied instead of asking for courses, and a copy is refused.
     calendar.segments.clear();
@@ -1817,7 +1838,7 @@ fn a_proposal_says_which_reading_week_is_the_universitys() {
     );
     assert_eq!(
         lines.next().unwrap_or_default().trim(),
-        "from the university's calendar; your materials don't name it",
+        "from the university's calendar; no dates for it in your materials",
         "{said}"
     );
 }

@@ -160,6 +160,8 @@
       "not_same_session_other": "Not used in {{courses}}: they aren't courses of this term any more.",
       "no_dates_one": "Not used in {{courses}}: there were no dates of yours here to give.",
       "no_dates_other": "Not used in {{courses}}: there were no dates of yours here to give.",
+      "starts_late_one": "Not used in {{courses}}: the dates here start later than the term.",
+      "starts_late_other": "Not used in {{courses}}: the dates here start later than the term.",
       "unknown_course_one": "Not used in {{courses}}: it isn't among your courses any more.",
       "unknown_course_other": "Not used in {{courses}}: they aren't among your courses any more.",
       "from_course_one": "Not used in {{courses}}: it's the course these dates are from.",
@@ -173,7 +175,8 @@
     "ownCalendarThere_one": "Not used in {{courses}}: it counts its weeks from a calendar of its own. Change that calendar under Course dates, on that course's Timeline tab.",
     "ownCalendarThere_other": "Not used in {{courses}}: they count their weeks from calendars of their own. Change those calendars under Course dates, on each course's Timeline tab.",
     "sourceCalendar": "This course counts its weeks from a calendar of its own, which isn't given to other courses from here. Copy it, breaks and exams included, with the {{command}} command.",
-    "sourceCalendarRefused": "This course's calendar has no first day of classes, so it can't be given to other courses."
+    "sourceCalendarRefused": "This course's calendar has no first day of classes, so it can't be given to other courses.",
+    "startsLate": "These dates start later than the term, so they stay in this course."
   },
   "checkDates": {
     "title": "Check this course's dates",
@@ -190,6 +193,7 @@
     "ownCalendar": "These dates come from this course's own calendar, which counts its weeks: they can't be changed here. Change that calendar with the {{command}} command.",
     "copiedCalendar": "These dates come from a calendar copied from another course. Saving here replaces that copy, its breaks, week numbers and end of exams included, with the two dates below.",
     "inDoubt": "{{product}} isn't sure about all of these dates. If they match your outline, save them.",
+    "breaksUnknown": "{{product}} found no break in your materials, and the university's calendar has a reading week. If this course has none, save the dates as they are.",
     "copyInDoubt": "{{product}} isn't sure about these dates, which were copied from another course. If they're right for this one, save them.",
     "copiedCalendarInDoubt": "{{product}} isn't sure about this calendar, which was copied from another course. Check that the week shown is right.",
     "start": "First day of classes",

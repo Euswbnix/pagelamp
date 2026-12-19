@@ -88,6 +88,38 @@ async fn sync_stores_events_and_links_courses() {
     );
 }
 
+/// A due date an earlier version stored as a class event becomes one with the next sync, as the
+/// same event: one entry with the same id and time, so nothing is listed or reminded twice.
+#[tokio::test]
+async fn an_event_whose_kind_changes_stays_the_same_event() {
+    let (_dir, db) = db();
+    let lab = "BEGIN:VEVENT\r\nUID:event-assignment-9\r\nDTSTART:20260930T035900Z\r\n\
+        DTEND:20260930T035900Z\r\nSUMMARY:Lab 1 [DEMO101]\r\nEND:VEVENT\r\n";
+    let (_server, url) = serve(200, feed(lab)).await;
+    let all = || {
+        let from = chrono::DateTime::<chrono::Utc>::MIN_UTC;
+        let to = chrono::DateTime::<chrono::Utc>::MAX_UTC;
+        let store = Store::open(&db).unwrap();
+        store.list_events(from, to, None).unwrap()
+    };
+    sync_ical(&db, SOURCE, &url, &no_progress).await.unwrap();
+    let mut stored = all();
+    stored[0].kind = EventKind::ClassEvent;
+    let store = Store::open(&db).unwrap();
+    store.replace_events(SOURCE, &stored).unwrap();
+    drop(store);
+
+    sync_ical(&db, SOURCE, &url, &no_progress).await.unwrap();
+    let now = all();
+    assert_eq!(now.len(), 1);
+    assert_eq!(now[0].kind, EventKind::AssignmentDue);
+    assert_eq!(now[0].id, "ical:demo/event/event-assignment-9");
+    assert_eq!(
+        (&now[0].id, now[0].due_at),
+        (&stored[0].id, stored[0].due_at)
+    );
+}
+
 #[tokio::test]
 async fn failures_keep_existing_events_and_never_leak_the_url() {
     let (_dir, db) = db();

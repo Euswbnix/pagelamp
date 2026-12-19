@@ -486,6 +486,7 @@
 "calendar.evidence.week_from_second_half" = "Counted from the week of %1$@, which is week %2$@ → week %3$@";
 "calendar.evidence.week_labels_fit" = "Week-numbered materials posted over %1$@ weeks put week 1 in the week of %2$@";
 "calendar.form.breaksNote" = "Reading weeks and exam dates can't be set here yet.";
+"calendar.form.breaksUnknown" = "PageLamp found no break in your materials, and the university's calendar has a reading week. If this course has none, save the dates as they are.";
 "calendar.form.clear" = "Clear my dates";
 "calendar.form.cleared" = "Your dates were cleared";
 "calendar.form.copiedCalendar" = "These dates come from a calendar copied from another course. Saving here replaces that copy, its breaks, week numbers and end of exams included, with the two dates below.";
@@ -592,6 +593,7 @@
 "calendar.sameSession.ownDates" = "Has its own dates: they would be replaced.";
 "calendar.sameSession.sourceCalendar" = "This course counts its weeks from a calendar of its own, which isn't given to other courses from here. Copy it, breaks and exams included, with the %1$@ command.";
 "calendar.sameSession.sourceCalendarRefused" = "This course's calendar has no first day of classes, so it can't be given to other courses.";
+"calendar.sameSession.startsLate" = "These dates start later than the term, so they stay in this course.";
 "calendar.sameSession.undo" = "Undo";
 "calendar.sameSession.undoFailed" = "The other courses couldn't be put back: they keep this course's dates.";
 "calendar.signal.dates" = "the course dates";
@@ -1367,7 +1369,7 @@
 "proposals.card.editTitle" = "Edit the proposed dates";
 "proposals.card.fileUnavailable" = "%1$@ isn't on this computer, or it isn't a document PageLamp opens.";
 "proposals.card.found" = "Dates found. Compare them with your outline.";
-"proposals.card.fromSchool" = "From the university's calendar. Your materials don't name it.";
+"proposals.card.fromSchool" = "From the university's calendar. PageLamp found no dates for it in your materials.";
 "proposals.card.kind.break_span" = "Break";
 "proposals.card.kind.exam_period" = "Exam period";
 "proposals.card.kind.final_exam" = "Final exam";
@@ -1411,6 +1413,7 @@
 "proposals.notShown.after_break" = "The outline doesn't show whether the break of %1$@ has a week number.";
 "proposals.notShown.another_year" = "The outline has dates of another year.";
 "proposals.notShown.break_not_stated" = "The outline doesn't say in words that %1$@ is a break.";
+"proposals.notShown.class_in_reading_week" = "The university's calendar has a reading week here, and the outline has a class on %1$@. These dates have no break that week.";
 "proposals.notShown.date_doesnt_fit" = "%1$@ doesn't fit the other dates.";
 "proposals.notShown.dates_dont_fit" = "These dates don't fit each other.";
 "proposals.notShown.days_off" = "The outline names days off that PageLamp couldn't match with these dates.";
@@ -1424,6 +1427,7 @@
 "proposals.notShown.second_half_number" = "The outline doesn't show which week number the second part starts with. These dates start it with week %1$@.";
 "proposals.notShown.unread_date" = "The outline has a date here that PageLamp can't read.";
 "proposals.notShown.week_after_break" = "The outline doesn't show which week number follows the break of %1$@. These dates go on with week %2$@.";
+"proposals.notShown.week_after_the_end" = "The outline has a week %1$@, and these dates end before it.";
 "proposals.notShown.week_does_not_fit" = "The outline puts %1$@ in week %2$@, and these dates put it in another week or none.";
 "proposals.notShown.week_numbers" = "The outline doesn't show enough week numbers with their dates to check the count.";
 "proposals.notShown.year" = "The outline doesn't show which year its dates are in.";

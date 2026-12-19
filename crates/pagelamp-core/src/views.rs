@@ -594,9 +594,27 @@ pub fn session_courses(store: &Store, course: &Course, at: AsOf) -> Result<Sessi
 /// Timeline of one course: its resolved dates, phase and week (see `timeline`), without a
 /// week when the course's lifecycle leaves the week-based views (`CourseData::state`).
 pub fn course_timeline(store: &Store, course: &Course, at: AsOf) -> Result<CourseTimeline> {
+    Ok(course_timeline_and_length(store, course, at)?.0)
+}
+
+/// `course_timeline`, and whether the course runs the full year (`ResolvedTerm::full_year`).
+pub fn course_timeline_and_length(
+    store: &Store,
+    course: &Course,
+    at: AsOf,
+) -> Result<(CourseTimeline, bool)> {
     let data = CourseData::load(store, course)?;
     let lend = data.session_lend(store, course, at, true)?;
-    Ok(data.state(course, at, lend.as_ref(), true).1)
+    let (resolved, timeline, _) = data.state(course, at, lend.as_ref(), true);
+    Ok((timeline, resolved.full_year))
+}
+
+/// Whether the dates the course counts its weeks from start later than its term
+/// (`ResolvedTerm::joined_late`): they say nothing about when another course started.
+pub fn starts_late(store: &Store, course: &Course, at: AsOf) -> Result<bool> {
+    let data = CourseData::load(store, course)?;
+    let lend = data.session_lend(store, course, at, true)?;
+    Ok(data.timeline(course, at, lend.as_ref(), true).0.joined_late)
 }
 
 /// "What's going on in this course right now". `course` is resolved with
@@ -1193,6 +1211,18 @@ pub fn calendar_of(store: &Store, course_id: &str) -> Result<Option<CalendarInFo
     Ok(calendar_in_force(store, course_id)?.0)
 }
 
+/// Whether the course's calendar in force may miss a reading week that the school has
+/// (`CalendarInForce::may_miss_a_break`): the timeline says then that breaks aren't known.
+pub fn calendar_may_miss_a_break(store: &Store, course: &Course, at: AsOf) -> Result<bool> {
+    let data = CourseData::load(store, course)?;
+    let Some(in_force) = data.calendar.as_ref() else {
+        return Ok(false);
+    };
+    let lend = data.session_lend(store, course, at, true)?;
+    let resolved = resolve_term(&data.input(course, at, lend.as_ref(), true));
+    Ok(in_force.may_miss_a_break(resolved.institution.as_ref()))
+}
+
 /// The course's calendar in force and its status (§7.8: stale when a quote is gone from a
 /// changed material; proposed when only proposals wait).
 fn calendar_in_force(
@@ -1235,6 +1265,7 @@ fn calendar_in_force(
             stale,
             copied,
             saved: row.checks.saved,
+            school_weeks_known: row.checks.school_weeks_known,
         }),
         status,
     ))

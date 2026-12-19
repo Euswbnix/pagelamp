@@ -75,8 +75,9 @@ struct Try {
     jumps: bool,
     /// Rows whose number comes after the last class.
     beyond: usize,
-    /// Weeks of classes whose number the table leaves out, between two that it lists.
-    left_out: usize,
+    /// Halves whose table leaves out the number of a week of classes, between two that it lists.
+    /// (How many weeks says nothing: a list of some weeks would give every break a number.)
+    incomplete: usize,
 }
 
 /// The course's halves and breaks, and the rows to fit them to.
@@ -85,6 +86,8 @@ pub(super) struct Table<'a> {
     pub halves: &'a [TeachingSegment],
     /// The breaks; `numbered` is what is looked for.
     pub breaks: &'a [CalendarBreak],
+    /// The breaks that only the school's calendar gives.
+    pub schools: &'a [DateSpan],
     pub rows: &'a [Row],
     /// Break rows without a number.
     pub noted: &'a [NotedBreak],
@@ -193,7 +196,7 @@ impl Table<'_> {
             wrong: 0,
             jumps: false,
             beyond: 0,
-            left_out: 0,
+            incomplete: 0,
         };
         teaching_week_on(&self.term(&from_zero, index), monday)
     }
@@ -320,10 +323,10 @@ impl Table<'_> {
             let (Some(from), Some(to)) = (listed.iter().min(), listed.iter().max()) else {
                 continue;
             };
-            let missing = weeks.iter().filter(|(number, is_break)| {
+            let is_missing = |(number, is_break): &(u32, bool)| {
                 !is_break && (from..=to).contains(&number) && !listed.contains(number)
-            });
-            tried.left_out += missing.count();
+            };
+            tried.incomplete += usize::from(weeks.iter().any(is_missing));
         }
         tried
     }
@@ -358,7 +361,7 @@ impl Table<'_> {
             wrong: 0,
             jumps: false,
             beyond: 0,
-            left_out: 0,
+            incomplete: 0,
         };
         teaching_week_on(&self.term(&tried, index), monday)
     }
@@ -402,7 +405,7 @@ impl Table<'_> {
             wrong: 0,
             jumps: false,
             beyond: 0,
-            left_out: 0,
+            incomplete: 0,
         };
         let no_rows = self.rows.is_empty();
         let tried_breaks = if no_rows || deciding.len() > MAX_BREAKS {
@@ -458,9 +461,15 @@ impl Table<'_> {
             let restarts = self.restarts && t.first.get(1).is_some_and(|first| *first != 1);
             (restarts, breaks.filter(|(own, usual)| own != usual).count())
         };
+        // A number that is skipped is the week off that the outline names, and not the school's.
+        let own_with_number = |t: &Try| {
+            let own = self.breaks.iter().zip(&t.numbered);
+            own.filter(|(b, numbered)| **numbered && !self.schools.contains(&b.span))
+                .count()
+        };
         let chosen = all
             .iter()
-            .min_by_key(|t| (t.left_out, t.beyond, unusual(t)))
+            .min_by_key(|t| (t.incomplete, t.beyond, unusual(t), own_with_number(t)))
             .unwrap_or(&plain);
         Numbering {
             first: chosen.first.clone(),
@@ -566,6 +575,7 @@ mod tests {
                 span,
                 ..weeks_off("2026-10-26", "2026-10-30")
             }],
+            schools: &[],
             rows,
             noted,
             restarts: false,
@@ -654,6 +664,7 @@ mod tests {
         let table = Table {
             halves: &halves,
             breaks: &[],
+            schools: &[],
             rows: &rows,
             noted: &[],
             restarts: false,
@@ -688,6 +699,7 @@ mod tests {
             let table = Table {
                 halves: &[half(FALL.0, FALL.1)],
                 breaks: &[weeks_off("2026-10-13", "2026-10-13")],
+                schools: &[],
                 rows: &[off(row(6, Some(on)))],
                 noted: &[],
                 restarts: false,
@@ -729,6 +741,7 @@ mod tests {
             let table = Table {
                 halves: &halves,
                 breaks: &breaks,
+                schools: &[],
                 rows,
                 noted: &[],
                 restarts,
@@ -763,6 +776,7 @@ mod tests {
         let table = Table {
             halves: &[half("2026-09-12", Some("2026-11-14"))],
             breaks: &[],
+            schools: &[],
             rows: &[row(1, Some("2026-09-12")), row(2, Some("2026-09-19"))],
             noted: &[],
             restarts: false,

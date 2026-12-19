@@ -29,7 +29,9 @@ use serde::{Deserialize, Serialize};
 
 use super::extraction::{ClaimKind, WeekKind};
 use super::numbering::{Numbering, Row, Stated, Table};
-use super::proof::{Claimed, Facts, NotShown, NotShownCode, WeekMark, last_before_exams};
+use super::proof::{
+    Claimed, DatedClass, Facts, NotShown, NotShownCode, WeekMark, last_before_exams,
+};
 use super::validate::{
     DateEvidence, DropCount, DropReason, MAX_TOPIC_CHARS, ValidDate, ValidWeek, Validated,
 };
@@ -54,7 +56,7 @@ const MAX_SEGMENT_WEEKS: i64 = 20;
 const MAX_COURSE_WEEKS: i64 = 36;
 const MAX_LONG_BREAKS: usize = 4;
 /// Weekdays off from which a break keeps a week from being one of classes.
-const LONG_BREAK_WEEKDAYS: i64 = 3;
+pub(super) const LONG_BREAK_WEEKDAYS: i64 = 3;
 /// Two reading weeks closer than this are one, read twice.
 const SAME_BREAK_DAYS: i64 = 56;
 /// Rows of two tables with one number and dates this near are about the same week.
@@ -123,7 +125,7 @@ pub struct ProposedDate {
     /// For `break_span`.
     pub break_kind: Option<BreakKind>,
     pub numbered: Option<bool>,
-    /// For `break_span`: a reading week of the school's calendar that no material names. It has
+    /// For `break_span`: a reading week of the school's calendar that no material dates. It has
     /// no quote.
     #[serde(default)]
     pub from_institution: bool,
@@ -272,6 +274,9 @@ pub struct Assembled {
     pub dropped: Vec<DropCount>,
     /// Many claims dropped, the week table dropped, or the stated term from another year.
     pub low_quality: bool,
+    /// The school's reading weeks were known: the proposal has them, or the materials say
+    /// otherwise.
+    pub school_weeks_known: bool,
     /// What the materials leave open: the student compares the dates with them.
     pub not_shown: Vec<NotShown>,
     /// The materials show every part of it (nothing in `not_shown`), and there is no conflict
@@ -303,7 +308,7 @@ struct Field {
     named: bool,
     /// For a break worked out from one day in it: that day.
     day: Option<NaiveDate>,
-    /// A reading week of the school's calendar that no material names.
+    /// A reading week of the school's calendar that no material dates.
     from_institution: bool,
 }
 
@@ -329,9 +334,17 @@ impl Field {
         }
     }
 
-    /// Whether its words call it the term's week off, or it is the school's.
+    /// Whether its words call it the term's week off, or it is the school's. (A reader's label
+    /// may be another part of its words: "No classes October 19–23 (reading week)".)
     fn is_reading_week(&self) -> bool {
-        self.break_kind() == BreakKind::ReadingWeek || wording::break_week(&self.label).is_some()
+        let quotes = || {
+            let mut quotes = self.evidence.iter().filter_map(|e| e.quote.as_deref());
+            weekdays(self.span()) >= LONG_BREAK_WEEKDAYS
+                && quotes.any(|quote| wording::break_week(quote).is_some())
+        };
+        self.break_kind() == BreakKind::ReadingWeek
+            || wording::break_week(&self.label).is_some()
+            || quotes()
     }
 
     /// A date only a row of the week table gives.
@@ -721,8 +734,13 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         &input.checks.school_reading_weeks,
         (&first_fields, &last_fields, &break_fields),
         exam_field.as_ref(),
-        (&all_rows, &input.checks.facts.marks),
+        (&all_rows, &input.checks.facts),
     );
+    for (_, class) in &school.with_class {
+        let half = segment_of(class.on);
+        let what = NotShown::new(NotShownCode::ClassInReadingWeek, half).on(class.on);
+        not_shown.push(what.with(vec![class.evidence.clone()]));
+    }
 
     // V7, by itself: an over-long exam period is dropped.
     let exam_field = exam_field.filter(|exam| {
@@ -792,6 +810,8 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
             label: field.label.clone(),
         })
         .collect();
+    let of_the_school = break_fields.iter().filter(|field| field.from_institution);
+    let schools: Vec<DateSpan> = of_the_school.map(Field::span).collect();
     let mut segments: Vec<TeachingSegment> = first_fields
         .iter()
         .zip(&last_fields)
@@ -819,6 +839,7 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         let table = Table {
             halves: &segments,
             breaks: &breaks,
+            schools: &schools,
             rows: &rows,
             noted: &validated.noted_breaks,
             restarts: input.checks.facts.restarts,
@@ -833,6 +854,7 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
     let table = Table {
         halves: &segments,
         breaks: &breaks,
+        schools: &schools,
         rows: &rows,
         noted: &validated.noted_breaks,
         restarts: input.checks.facts.restarts,
@@ -1098,6 +1120,7 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         Table {
             halves,
             breaks,
+            schools: &schools,
             rows: &rows,
             noted: &validated.noted_breaks,
             restarts: input.checks.facts.restarts,
@@ -1196,6 +1219,7 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         conflicts,
         dropped,
         low_quality,
+        school_weeks_known: !input.checks.school_reading_weeks.is_empty(),
         not_shown,
         disagrees_with_notes: disagrees,
         resulting_week_today,
@@ -1487,16 +1511,19 @@ struct SchoolWeeks {
     added: Vec<DateSpan>,
     /// The materials put the half's reading week elsewhere: that one, and the school's.
     elsewhere: Vec<(AlternativeDate, DateSpan)>,
+    /// The materials have a class in it, and no number of that week shows how it counts.
+    with_class: Vec<(DateSpan, DatedClass)>,
 }
 
 /// What the school's reading weeks are to a proposal, each by itself: only those inside a half
 /// count, between its first and its last class (or the exams). A break of the proposal in the same
-/// week is the same one; a day off in it isn't.
+/// week is the same one; a day off in it isn't. It is taken only when the materials say nothing
+/// about it and nothing against it: in doubt it stays out, and the place is listed.
 fn school_weeks(
     weeks: &[DateSpan],
     (firsts, lasts, breaks): (&[Field], &[Option<Field>], &[Field]),
     exams: Option<&Field>,
-    (rows, marks): (&[&ValidWeek], &[WeekMark]),
+    (rows, facts): (&[&ValidWeek], &Facts),
 ) -> SchoolWeeks {
     let overlaps = |a: &DateSpan, b: &DateSpan| a.start <= b.end && b.start <= a.end;
     let is_same = |own: &Field, week: &DateSpan| {
@@ -1528,17 +1555,79 @@ fn school_weeks(
                 let words = mark.evidence.quote.as_deref().unwrap_or_default();
                 wording::names_days_off(words).is_some_and(|named| named.own)
             };
-            let mut numbered = marks.iter().filter(|mark| !named_off(mark));
+            let mut numbered = facts.marks.iter().filter(|mark| !named_off(mark));
             stated.any(|row| week.contains(row.on) || makes_break_week(week, row.monday))
-                || numbered.any(|mark| mark.proves().is_some_and(|on| makes_break_week(week, on)))
+                || numbered.any(|mark| {
+                    mark.has_class()
+                        .is_some_and(|on| makes_break_week(week, on))
+                })
+        };
+        // A class without a week number.
+        let dated = || {
+            let is_in = |on: NaiveDate| week.contains(on) || makes_break_week(week, monday_of(on));
+            facts.dated_classes.iter().find(|class| is_in(class.on))
         };
         if let Some(own) = own {
             found.elsewhere.push((own.as_option(), *week));
-        } else if !has_class() {
-            found.added.push(*week);
+        } else if !has_class() && !lists_class_in(week, half, rows, (firsts, lasts, breaks)) {
+            match dated() {
+                Some(class) => found.with_class.push((*week, class.clone())),
+                None => found.added.push(*week),
+            }
         }
     }
     found
+}
+
+/// Whether the table has a class in `week`, by the numbers of its rows alone: from the first to
+/// the last class each calendar week has one ("Week 1" to "Week 13" in 13 weeks), or each that the
+/// outline's own breaks leave. Without a last class, or with a number missing, it doesn't say so.
+/// Rows that go on counting in the second half are counted through both.
+fn lists_class_in(
+    week: &DateSpan,
+    half: usize,
+    rows: &[&ValidWeek],
+    (firsts, lasts, breaks): (&[Field], &[Option<Field>], &[Field]),
+) -> bool {
+    let restarts = rows.iter().any(|row| row.run > 0);
+    let (halves, run) = match restarts {
+        true => (half..half + 1, half as u32),
+        false => (0..firsts.len(), 0),
+    };
+    let mut mondays = Vec::new();
+    for half in halves {
+        let Some(last) = &lasts[half] else {
+            return false;
+        };
+        let start = week_one_monday(firsts[half].date);
+        let weeks = days_between(start, monday_of(last.date)) / 7;
+        mondays.extend((0..=weeks).map(|week| add_days(start, 7 * week)));
+    }
+    let mut numbers: BTreeMap<u32, bool> = BTreeMap::new();
+    for row in rows.iter().filter(|row| row.run == run) {
+        *numbers.entry(row.week).or_default() |=
+            row.kind == WeekKind::Teaching && row.week_off != Some(true);
+    }
+    let Some(first) = numbers.keys().next().copied().filter(|first| *first <= 1) else {
+        return false;
+    };
+    // The outline's own weeks off have a row too, or no number.
+    let is_own = |monday: &NaiveDate| {
+        let mut own = breaks.iter().map(Field::span);
+        own.any(|span| makes_break_week(&span, *monday))
+    };
+    let others: Vec<NaiveDate> = mondays.iter().copied().filter(|m| !is_own(m)).collect();
+    let is_whole = |weeks: &Vec<NaiveDate>| {
+        let mut of_weeks = first..first + weeks.len() as u32;
+        of_weeks.all(|number| numbers.contains_key(&number))
+    };
+    let Some(weeks) = [mondays, others].into_iter().find(is_whole) else {
+        return false;
+    };
+    let in_week = (first..)
+        .zip(&weeks)
+        .find(|(_, monday)| makes_break_week(week, **monday));
+    in_week.is_some_and(|(number, _)| numbers[&number])
 }
 
 /// Whether two breaks of one half that don't overlap are one read twice: two weeks off by the
@@ -1684,7 +1773,7 @@ fn break_kind(label: &str, start: NaiveDate, end: NaiveDate) -> BreakKind {
     }
 }
 
-fn weekdays(span: DateSpan) -> i64 {
+pub(super) fn weekdays(span: DateSpan) -> i64 {
     let days = days_between(span.start, span.end) + 1;
     (0..days.clamp(0, 400))
         .map(|i| add_days(span.start, i))
@@ -1758,7 +1847,7 @@ pub fn outcome_of(
         &resolution_of(calendar),
         Confidence::High,
         today,
-        full_year || calendar.segments.len() == 2,
+        full_year,
         false,
         None,
     );
@@ -2654,6 +2743,8 @@ mod tests {
         let a = with_school(&validated(no_break(), Vec::new()), &school);
         assert_eq!(schools(&a), [(date(2026, 10, 26), Some(false))]);
         assert!(a.conflicts.is_empty() && !a.disagrees_with_notes);
+        assert!(a.school_weeks_known);
+        assert!(!with_school(&validated(no_break(), Vec::new()), &[]).school_weeks_known);
         // Only what was missing without it is.
         assert_eq!(open(&a), [(NotShownCode::WeekNumbers, 0)]);
         let term = resolution_of(&a.calendar);
@@ -2773,6 +2864,7 @@ mod tests {
                 on: date(2026, 10, 26),
                 mondays: vec![date(2026, 10, 26)],
                 beside,
+                class: beside,
                 evidence: DateEvidence {
                     quote: Some(words.into()),
                     ..evidence("outline")
@@ -2902,6 +2994,30 @@ mod tests {
         assert_eq!(question.options[0].evidence.len(), 1);
         assert!(question.options[1].evidence.is_empty());
         assert_eq!(schools(&a), []);
+
+        // Its words say so, whatever a reader calls it; two days beside it aren't the week.
+        for (words, last, is_asked) in [
+            ("No classes February 22–26 (reading week)", 26, true),
+            (
+                "No classes February 22–23 (reading week is next)",
+                23,
+                false,
+            ),
+        ] {
+            let mut both = year();
+            let mut own = claim(
+                ClaimKind::Break,
+                winter.start,
+                Some(date(2027, 2, last)),
+                "No classes",
+            );
+            own.evidence.quote = Some(words.into());
+            both.push(own);
+            let a = with_school(&validated(both, Vec::new()), &[fall, school]);
+            let asked = a.conflicts.iter().any(|c| c.code == code);
+            assert_eq!(asked, is_asked, "{words} {:?}", a.conflicts);
+            assert_eq!(schools(&a).len(), usize::from(!is_asked), "{words}");
+        }
 
         // A school with two in one half: the outline names one of them.
         let a = with_school(
