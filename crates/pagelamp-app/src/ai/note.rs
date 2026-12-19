@@ -75,7 +75,7 @@ pub struct WeeklyNote {
     pub focus: Vec<NoteFocus>,
     /// Prepared at launch on Monday (the opt-in), not by a click.
     pub automatic: bool,
-    /// Focus items left out because they would produce graded work.
+    /// Sentences and focus items left out because they would produce graded work.
     pub graded_work_left_out: u32,
 }
 

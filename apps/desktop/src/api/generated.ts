@@ -695,6 +695,11 @@ export type EstimateRequest =
       courses: string[];
       feature: "study_plan";
       horizon_days?: number | null;
+      /**
+       * What the student asks the plan to focus on (`StudyPlanRequest::note`): sent along, so
+       * counted.
+       */
+      note?: string | null;
     }
   | {
       course: string;
@@ -3865,6 +3870,11 @@ export interface StudyPlanRequest {
    * The student chose to go over the monthly budget for this run.
    */
   override_budget?: boolean;
+  /**
+   * The UI's language, e.g. "en" or "zh-CN" (English for any other): the plan is written in
+   * it.
+   */
+  ui_language?: string | null;
 }
 /**
  * The student's sync settings.

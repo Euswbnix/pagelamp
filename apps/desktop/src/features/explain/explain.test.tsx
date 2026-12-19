@@ -364,6 +364,29 @@ describe("Course → Explain: what the facade does", () => {
     expect(explain).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    [0, null],
+    [1, "1 material was too long to read whole: only its first part was read."],
+    [2, "2 materials were too long to read whole: only the first part of each was read."],
+  ])("says when a reading was read only in part (%i)", async (cut, line) => {
+    const api = mockApi();
+    const original = api.explainWeek.bind(api);
+    vi.spyOn(api, "explainWeek").mockImplementation(async (...args) => {
+      const written = await original(...args);
+      const context = written.meta.context;
+      if (!context) throw new Error("an explanation says what it was written from");
+      return {
+        ...written,
+        meta: { ...written.meta, context: { ...context, materials_trimmed: cut } },
+      };
+    });
+    const { user } = renderRoute(`${paths.course(READABLE)}?tab=explain`, { api });
+    await user.click(await explainButton());
+    const article = within(await screen.findByRole("article"));
+    if (line) expect(article.getByText(line)).toBeInTheDocument();
+    else expect(article.queryByText(/too long to read whole/)).toBeNull();
+  });
+
   it("Include adds to what the explanation's run included", async () => {
     const api = mockApi({ scenario: "ai-key" });
     const assignment = await assignmentOf(api);

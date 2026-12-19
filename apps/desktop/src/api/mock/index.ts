@@ -604,8 +604,8 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     respond,
     step: () => sleep(syncStep),
     activity,
-    gate: (courses, horizonDays, overrideBudget) =>
-      aiGate({ feature: "study_plan", courses, horizon_days: horizonDays }, overrideBudget),
+    gate: (courses, horizonDays, note, overrideBudget) =>
+      aiGate({ feature: "study_plan", courses, horizon_days: horizonDays, note }, overrideBudget),
     planCourses,
   });
 

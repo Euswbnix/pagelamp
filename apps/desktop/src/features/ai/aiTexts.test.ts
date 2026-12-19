@@ -104,7 +104,17 @@ const LINES: Record<string, { en: RegExp; "zh-CN": RegExp }> = {
     "zh-CN": /每周小结还会发送学习计划完成了多少/,
   },
   Today: { en: /what it has for today/, "zh-CN": /今天的计划项/ },
+  "The plan": { en: /the days it covers/, "zh-CN": /要计划的日期/ },
+  "Study time": { en: /your study hours/, "zh-CN": /学习时间/ },
+  "Days off": { en: /days off/, "zh-CN": /休息日/ },
 };
+
+/** Lines that tell the model about the calendar or about what is sent, nothing of the student's. */
+const NOTHING_NEW = [
+  "This week",
+  "The next days",
+  "Only the first part of these materials is given, the rest was too long",
+];
 
 describe("the features this build has", () => {
   it("are the facade's list, and those it runs a model for", () => {
@@ -222,7 +232,9 @@ describe("what the note says is sent", () => {
     const rust = readFileSync(buildersRs, "utf8");
     const built = new Set<string>();
     for (const name of [
+      "plan_facts",
       "plan_context",
+      "note_facts",
       "note_context",
       "week_context_including",
       "course_structure",
@@ -242,7 +254,7 @@ describe("what the note says is sent", () => {
         }
       }
     }
-    expect([...built].sort()).toEqual(Object.keys(LINES).sort());
+    expect([...built].sort()).toEqual([...Object.keys(LINES), ...NOTHING_NEW].sort());
 
     const { structure, material_text } = TEXTS[lang].disclosure.sent;
     const unnamed = Object.entries(LINES).filter(([, name]) => !name[lang].test(structure));
@@ -250,9 +262,9 @@ describe("what the note says is sent", () => {
     // Plans and notes: the ids beside the titles, and courses no AI may read; a plan's own words.
     expect(rust).toContain("[course_id: {}]");
     const plansAndNotes = {
-      en: /including those marked “No AI” or with AI access turned off, and sends {{product}}'s ids for courses and materials, which include your Canvas site's address or your folder and file names\. A study plan also sends what you ask it to focus on;/,
+      en: /including those marked “No AI” or with AI access turned off, and sends {{product}}'s ids for courses and materials, which include your Canvas site's address or your folder and file names\. A study plan also sends the days it covers, your study hours and days off, and what you ask it to focus on;/,
       "zh-CN":
-        /包括标为“禁止使用 AI”或已关闭 AI 读取资料的课程，并会发送 {{product}} 给课程和资料的编号，其中含有你的 Canvas 网站地址，或你的文件夹和文件的名称。学习计划还会发送你填写的想重点准备的内容；/,
+        /包括标为“禁止使用 AI”或已关闭 AI 读取资料的课程，并会发送 {{product}} 给课程和资料的编号，其中含有你的 Canvas 网站地址，或你的文件夹和文件的名称。学习计划还会发送要计划的日期、学习时间、休息日，以及你填写的想重点准备的内容；/,
     };
     expect(structure).toMatch(plansAndNotes[lang]);
     // An explanation: one week, or the last days when the weeks aren't known; graded work only

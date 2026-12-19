@@ -43,6 +43,7 @@ describe("Plan your study", () => {
         hours_per_week: 20,
         days_off: ["saturday", "sunday"],
         note: "the midterm",
+        ui_language: "en",
         override_budget: false,
       }),
       expect.any(String),
@@ -110,12 +111,19 @@ describe("Plan your study", () => {
   it("shows Write again's estimate before a second run", async () => {
     const api = mockApi();
     const generate = vi.spyOn(api, "generateStudyPlan");
+    const estimate = vi.spyOn(api, "estimateGeneration");
     const { user } = renderRoute("/plan", { api });
-    await user.click(await planForm());
+    await planForm();
+    await user.type(screen.getByLabelText("Anything to focus on? (optional)"), "the midterm");
+    await user.click(await ready());
     await screen.findByRole("region", { name: "Your draft plan" });
     const again = screen.getByRole("button", { name: "Write again" });
     await waitFor(() => expect(again).not.toHaveAttribute("aria-disabled"));
     expect(again).toHaveAccessibleDescription(/≈/);
+    // What the student asks for goes to the model, so "≈ $x" counts it: in the form and here.
+    const priced = estimate.mock.calls.map(([request]) => request);
+    expect(priced.at(-1)).toMatchObject({ feature: "study_plan", note: "the midterm" });
+    expect(priced[0]).toMatchObject({ feature: "study_plan", note: null });
     await user.click(again);
     await waitFor(() => expect(generate).toHaveBeenCalledTimes(2));
   });

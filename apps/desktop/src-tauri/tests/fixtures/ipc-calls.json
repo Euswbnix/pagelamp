@@ -506,6 +506,7 @@
           "folder:contract-test/course/DEMO101"
         ],
         "note": "contract test",
+        "ui_language": "en",
         "override_budget": false
       },
       "generationId": "contract-test-plan",
@@ -972,7 +973,8 @@
         "courses": [
           "folder:contract-test/course/DEMO101"
         ],
-        "horizon_days": 7
+        "horizon_days": 7,
+        "note": "contract test"
       }
     }
   },

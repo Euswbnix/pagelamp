@@ -118,8 +118,9 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
     with PageLamp's ids for the course and those materials, which include your Canvas site's
     address or your folder and file names. Courses whose AI access is off, whose AI policy is "No
     AI" or that you answered `not-allowed` for are planned from this structure too, also with a
-    model in the cloud; hidden and removed courses are left out. What you type in *Anything to
-    focus on?* (`--note`, up to 500 characters) is sent with it and not kept.
+    model in the cloud; hidden and removed courses are left out. Today's
+    date, the days the plan covers, your study hours and your days off are sent with it, and so is
+    what you type in *Anything to focus on?* (`--note`, up to 500 characters), which is not kept.
   - *Explain a week* (`pagelamp explain <course>`) sends the text of one week of a course's
     materials (or of its last 14 days' materials when the course's weeks aren't known), with the
     course's name, the week number and the materials' titles. It never runs for a hidden course or
@@ -287,7 +288,7 @@ and respect each course's AI policy — but you are responsible for following yo
 university rules.
 
 **(next)** Study plans, explanations and weekly notes carry the same label, and PageLamp drops
-plan tasks and weekly-note focus items whose wording looks like doing graded work (such as "Write
+plan tasks and parts of weekly notes whose wording looks like doing graded work (such as "Write
 A2's answers").
 
 ## Logs and diagnostic reports

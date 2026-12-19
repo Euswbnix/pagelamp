@@ -1,7 +1,6 @@
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import type { EstimateRequest } from "@/api/ai";
 import type { DayOfWeek, PlanLimits, StudyPlanRequest } from "@/api/plan";
 import { useCourses, usePlanLimits } from "@/api/queries";
 import { WEEKDAYS } from "@/api/reminders";
@@ -16,6 +15,7 @@ import { GenerateButton } from "@/features/ai/GenerateButton";
 import { paths } from "@/lib/routes";
 import { useApiErrorText } from "@/lib/useApiErrorText";
 import { activeCourses } from "./activeCourses";
+import { planEstimate } from "./planEstimate";
 
 /**
  * What to plan (design §5.1): days from today, hours per week, days off, which courses (the
@@ -89,11 +89,10 @@ function PlanFields({
           days_off: daysOff,
           courses: chosen,
           note: note.trim() === "" ? null : note.trim(),
+          ui_language: i18n.language,
         }
       : null;
-  const estimate: EstimateRequest | null = request
-    ? { feature: "study_plan", courses: chosen, horizon_days: horizonDays }
-    : null;
+  const estimate = request ? planEstimate(request) : null;
 
   const ids = {
     horizon: useId(),
