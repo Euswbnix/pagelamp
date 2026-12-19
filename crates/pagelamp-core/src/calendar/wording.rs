@@ -98,7 +98,7 @@ static BREAK_WORD: LazyLock<Regex> = LazyLock::new(|| {
 /// Words that go with a break's name and say nothing of their own.
 static BREAK_FILLER: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)(?-u:\b)(?:fall|autumn|winter|spring|reading|study|mid-?term|the|and|or|university|campus|college|is|on|from|to|all|week|wk|semaine|lectures?|tutorials?|seminars?|labs?|class(?:es)?|no)(?-u:\b)",
+        r"(?i)(?-u:\b)(?:fall|autumn|winter|spring|reading|study|mid-?term|the|and|or|university|campus|college|is|on|from|to|all|week|wk|semaine|woche|kw|lectures?|tutorials?|seminars?|labs?|class(?:es)?|no)(?-u:\b)",
     )
 });
 
@@ -845,10 +845,30 @@ pub(super) fn names_break(row: &str) -> Option<bool> {
         .split(|c: char| !c.is_alphabetic())
         .filter(|word| word.chars().count() > 1)
         .filter(|word| !in_date(word.as_ptr() as usize - rest.as_ptr() as usize));
-    // "Break" alone may be about something else ("Loops and break").
-    let named = break_week(row).is_some() || break_phrase(row).is_some();
+    // "Break" alone may be about something else ("Loops and break"), and so may a lesson's topic.
+    let named = (break_week(row).is_some() || break_phrase(row).is_some()) && !is_topic(row);
     let most = if named { MAX_OTHER_WORDS } else { 0 };
     (words.count() <= most).then_some(true)
+}
+
+/// Whether the only words for a break in a row may be a lesson's topic: "Unité 5 : Les vacances",
+/// "Lesson 5: 假期", "Bachmann, Osterwoche". Not "Vacances d'automne", nor "Feiertag (keine
+/// Vorlesung)".
+fn is_topic(row: &str) -> bool {
+    static TOPIC: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)^(?:vacances|假期|feiertag|ferien|(?:weihnachts|herbst|oster|pfingst)(?:pause|ferien|woche))$",
+        )
+    });
+    static OF_THE_YEAR: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?:^|[^\p{L}\s]\s*)vacances\s+d(?:['’]\s*(?:automne|hiver)|[ue]\s+(?:printemps|no[ëe]l|p[âa]ques|la\s+toussaint))\b",
+        )
+    });
+    let mut names = BREAK_WORD.find_iter(row).peekable();
+    names.peek().is_some()
+        && names.all(|name| TOPIC.is_match(name.as_str()))
+        && !OF_THE_YEAR.is_match(row)
 }
 
 /// Whether a schedule row's week is off, whatever else the row says ("Week 8 (Oct 26): Mid-term
@@ -1688,6 +1708,12 @@ mod tests {
             ("Week 8: Fall recess", Some(true)),
             ("第8周：阅读周", Some(true)),
             ("Semaine 8 : relâche", Some(true)),
+            ("Week 8: No class, Smith away", Some(true)),
+            ("Week 8: No seminar, Smith away", Some(true)),
+            ("Woche 8: Herbstferien", Some(true)),
+            // A lesson's topic, too.
+            ("Woche 8: Kapitel 5, Herbstferien", None),
+            ("Semaine 8 : Les vacances", None),
             ("Week 4: loops, break and continue statements", None),
             ("Week 6: Cells and tissues; no class on Monday", None),
             ("Week 7: Midterm week", Some(false)),

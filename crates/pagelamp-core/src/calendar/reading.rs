@@ -2126,6 +2126,104 @@ pub(super) mod tests {
         }
     }
 
+    /// "No seminar" takes the class away where the seminar is the class; beside lectures of their
+    /// own it may be a group's, and is listed.
+    #[test]
+    fn no_seminar_beside_lectures_is_listed() {
+        for (text, off) in [
+            ("No seminar on October 13.", true),
+            ("There are no seminars on October 13.", true),
+            (
+                "No seminar on October 13.\nGuest lecture: October 20.",
+                true,
+            ),
+            (
+                "Lectures: Tuesdays 10-12.\nNo seminars on October 13.",
+                false,
+            ),
+            (
+                "The lecture is on Tuesday.\nNo seminar on October 13.",
+                false,
+            ),
+            (
+                "Vorlesung: Dienstag, 10 Uhr.\nKein Seminar am October 13.",
+                false,
+            ),
+            // The lecture is off too.
+            (
+                "Lectures: Tuesdays 10-12.\nNo lecture and no seminar on October 13.",
+                true,
+            ),
+        ] {
+            let p = scanned(&format!(
+                "Fall 2026\n{FALL_DATES}{text}\n{}",
+                tuesdays("", false, |_| true)
+            ));
+            let has = breaks(&p).contains(&(span("2026-10-13", "2026-10-13"), true))
+                || breaks(&p)
+                    .iter()
+                    .any(|(days, _)| days.contains(day("2026-10-13")));
+            let listed = open(&p).contains(&NotShownCode::DaysOff);
+            assert_eq!((has, listed), (off, !off), "{text}");
+        }
+        // Also where a model gives the day.
+        for (lectures, listed) in [("", false), ("Lectures: Tuesdays 10-12.\n", true)] {
+            let off = "No seminar on October 13.";
+            let text = format!(
+                "{FALL_DATES}{lectures}{off}\n{}",
+                tuesdays("", false, |_| true)
+            );
+            let mut claims = fall_claims();
+            claims.push(claim(ClaimKind::Break, "2026-10-13", None, off));
+            let p = read(&text, claims, vec![]);
+            assert_eq!(
+                open(&p).contains(&NotShownCode::DaysOff),
+                listed,
+                "{lectures}"
+            );
+        }
+    }
+
+    /// A lesson about holidays is a class; a row with nothing but a break's name isn't.
+    #[test]
+    fn a_lesson_about_holidays_is_a_class() {
+        for (words, off) in [
+            ("Unité 5 : Les vacances", false),
+            ("Les vacances", false),
+            ("Les vacances d'été", false),
+            ("Colette, Vacances", false),
+            ("Lesson 5: 假期", false),
+            ("Kapitel 5: Weihnachtsferien", false),
+            ("Bachmann, Osterwoche", false),
+            ("Brecht, Weihnachtspause", false),
+            ("Vacances d'automne", true),
+            ("Pas de cours", true),
+            ("Semaine de relâche", true),
+            ("Weihnachtspause", true),
+            ("Feiertag (keine Vorlesung)", true),
+            ("Feiertag: keine Sitzung", true),
+            ("假期", true),
+            ("国庆假期", true),
+            ("国庆节假期", true),
+            ("国庆节，假期停课", true),
+        ] {
+            let rows = tuesdays("", false, |_| true).replacen(
+                "(Oct 6): topic",
+                &format!("(Oct 6): {words}"),
+                1,
+            );
+            assert!(rows.contains(words), "{rows}");
+            let p = scanned(&format!("Fall 2026\n{FALL_DATES}{rows}"));
+            let mut days = breaks(&p).into_iter().map(|(days, _)| days);
+            assert_eq!(
+                days.any(|days| days.contains(day("2026-10-06"))),
+                off,
+                "{words}"
+            );
+            assert!(off || open(&p).contains(&NotShownCode::DaysOff), "{words}");
+        }
+    }
+
     #[test]
     fn a_reading_heading_is_no_reading_week() {
         for (text, named) in [

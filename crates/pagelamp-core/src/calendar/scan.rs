@@ -434,6 +434,16 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
     leave_out_the_schools(&mut claims, sources);
     leave_out_the_parts(&mut claims, sources);
     leave_out_no_final_exam(&mut claims, sources);
+    // "No seminar on October 14" beside lectures of their own: which class is off isn't said.
+    if sources
+        .values()
+        .map(all_text)
+        .any(|text| forms::has_lectures(&text))
+    {
+        claims.retain(|claim| {
+            claim.kind != ClaimKind::Break || !forms::is_only_no_seminar(&claim.quote)
+        });
+    }
     dedupe(&mut claims);
     let not_found = not_found(&claims, &weeks);
     CalendarExtraction {

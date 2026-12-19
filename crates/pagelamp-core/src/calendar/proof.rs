@@ -261,6 +261,7 @@ pub(super) fn facts(sources: &HashMap<String, SourceMaterial>, first_class: Naiv
     let mut facts = Facts::default();
     let mut sources: Vec<&SourceMaterial> = sources.values().collect();
     sources.sort_by(|a, b| a.material_id.cmp(&b.material_id));
+    let mut lectures = false;
     for source in sources {
         let parts: Vec<String> = source
             .parts
@@ -300,6 +301,11 @@ pub(super) fn facts(sources: &HashMap<String, SourceMaterial>, first_class: Naiv
         facts.unread.append(&mut own.unread);
         facts.other_years.append(&mut own.other_years);
         facts.weekdays.extend(weekdays);
+        lectures |= forms::has_lectures(&text);
+    }
+    for place in facts.days_off.iter_mut().filter(|_| lectures) {
+        let quote = place.evidence.quote.as_deref();
+        place.simple &= !quote.is_some_and(forms::is_only_no_seminar);
     }
     facts
 }

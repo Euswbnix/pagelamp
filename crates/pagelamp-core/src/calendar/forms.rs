@@ -897,6 +897,31 @@ pub(super) fn is_only_work(words: &str) -> bool {
     said.contains(&OnDay::Work) && !said.contains(&OnDay::Class)
 }
 
+/// Whether a text names lectures as classes of their own ("Lectures: Wednesdays", "The lecture is
+/// on ..."). Then "No seminar on October 14" may be about a group beside them.
+pub(super) fn has_lectures(text: &str) -> bool {
+    static LECTURES: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?im)(?:^|[^\p{L}])(no|any|guest|public|special|keine?)?\s*(?:lectures?|vorlesung(?:en)?|cours\s+magistra(?:l|ux))(?:\s*(?:[:：|\t(]|$)|\s+(?:is|are|will|meets?|takes?|runs?|goes|(?:on|every|each|am|jeden|le)\s+(?:mon|tue|wed|thu|fri|mi|di|do|fr|lun|mar|mer|jeu|ven)\w*|findet|finden|ist)(?-u:\b))",
+        )
+    });
+    let mut found = LECTURES.captures_iter(text);
+    found.any(|found| found.get(1).is_none())
+}
+
+/// Whether a statement calls off only a seminar: "No seminars on October 14".
+pub(super) fn is_only_no_seminar(text: &str) -> bool {
+    static NO: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:no\s+seminars?|keine?\s+seminare?|pas\s+d(?:e\s+|['’])s[ée]minaires?)(?-u:\b)",
+        )
+    });
+    NO.is_match(text) && {
+        let rest = NO.replace_all(text, " ");
+        wording::names_days_off(&rest).is_none()
+    }
+}
+
 /// Whether a row's words say only that there is nothing on its day: "OFF", "n/a", "Receso". Not
 /// "No tutorials" (the lecture may be held), nor "TBA".
 pub(super) fn is_off(words: &str) -> bool {
