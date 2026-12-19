@@ -22,8 +22,8 @@ isotonic solution as much water goes in as comes out.
 
 ## Plants have a wall
 
-A plant cell in a hypotonic solution doesn't burst: its wall pushes back. This turgor pressure keeps
-leaves stiff. A wilting plant has lost it.
+A plant cell in a hypotonic solution doesn't burst: the water inside presses against its wall, and the
+wall holds. This turgor pressure keeps leaves stiff. A wilting plant has lost it.
 '''
 "Week 6/Quiz 6.md" = '''
 # Quiz 6
@@ -55,7 +55,7 @@ words = [["hypertonic"], ["shrink", "shrivel"]]
 from = "Week 6/Lecture 6 notes.md"
 
 [[expect.point]]
-say = "A plant cell doesn't burst, because its wall pushes back; this turgor pressure keeps leaves stiff."
+say = "A plant cell doesn't burst, because its wall holds against the water pressing from inside; this turgor pressure keeps leaves stiff."
 words = [["wall"], ["turgor", "stiff", "burst"]]
 from = "Week 6/Lecture 6 notes.md"
 

@@ -1,0 +1,307 @@
+about = "A week as long as a real one: a lecture and a reading of more than three thousand words. The explanation has to choose."
+
+[[course]]
+code = "DEM223H7"
+name = "Operations Management"
+week = 6
+
+[course.files]
+"Week 6/Lecture 6 notes.md" = '''
+# Lecture 6: When a small change grows
+
+## The pattern
+
+Shops sell to customers, wholesalers to shops, factories to wholesalers. Each of them sees only the
+orders of the next one down the line. Sales in the shops may hardly move, and yet the orders that
+arrive at the factory jump up and down. The further a firm is from the customer, the larger the
+swings. This is called the bullwhip effect: a small turn of the wrist at the handle, a wide swing at
+the tip.
+
+## Why we care
+
+Swings cost money at every stage. In a high week the factory pays for overtime and express lorries, in
+a low week its people and machines wait. In between, the stores are full of goods that nobody ordered
+in the end.
+
+## What to read for
+
+The reading gives four causes and a way to measure the effect. Keep apart what customers do and what
+the firms make of it. Nobody in the chain has to be careless for the effect to appear.
+'''
+"Week 6/Reading - The lemonade that wasn't there.md" = '''
+# The lemonade that wasn't there
+
+## A warm week in spring
+
+The kiosks on a long beach sell lemonade in returnable bottles. The kiosks buy it from a wholesaler,
+the wholesaler from a bottler, and the bottler buys its bottles from a glass works in the hills. The
+kiosks, the firms and all the numbers in this chapter are made up, so that they come out evenly.
+
+All winter the kiosks sold 100 crates a week. Nobody had to think much. Every Friday the kiosks
+ordered 100 crates, the wholesaler passed on an order of 100, the bottler filled 100 crates and
+ordered glass for 100. Then came a warm week in spring, and the kiosks sold 110 crates. It is the kind
+of change that nobody on the beach noticed. The glass works did notice. On Friday evening an order for
+370 crates of bottles lay on the desk, the largest anybody there could remember.
+
+The manager of the glass works rang the bottler and asked what was going on at the beach. The bottler
+didn't know, but the wholesaler had ordered a lot. The wholesaler didn't know either, but the kiosks
+had asked for more. Everybody in the chain had done what a sensible person does, and together they had
+turned 10 crates more into 270 crates more. The glass works lit a second furnace, which takes three
+days to heat and costs about as much as a small car. A week later no order came in at all.
+
+This chapter is about how that can happen without anybody making a mistake, how one finds out how
+strong the effect is, and what helps against it.
+
+## The order that grows on its way
+
+Let us follow the 10 crates. To keep it simple, every firm in our chain works by the same two rules.
+First, it wants to have two weeks' worth of goods in store, so that a late lorry doesn't leave it with
+empty shelves. Second, it expects next week to be like this week. Both rules are ordinary. Many real
+firms keep more in store than that, and few have a better guess for next week than the week that has
+just passed. Goods arrive over the weekend, before the new week begins.
+
+In winter each firm has 200 crates in store at the start of the week, sells 100, and orders 100 to be
+back at 200.
+
+In the warm week the kiosks sell 110, so 90 are left. They now expect to sell 110 a week, and two
+weeks' worth of that is 220. To get from 90 to 220 they order 130. Look at what this order is made of:
+110 crates replace what was sold, and 20 more lift the store to its new level.
+
+The wholesaler knows nothing of the weather at the beach. It sees an order for 130 where there used to
+be 100. Its store falls from 200 to 70. It expects 130 a week from now on, so it wants 260 in store,
+and orders 190. The bottler sees 190, has 10 left, wants 380 and orders 370. So the glass works gets
+an order for 370 crates of bottles, although the people on the beach drank 10 crates more than usual.
+
+At each stage the order is the sale that the firm sees, plus the step up to a higher store. The next
+firm takes the whole of it for a sale. It can't tell which part will come again next week and which
+part was needed only once. That is the heart of the matter: **an order isn't a sale**, and from
+outside the two look the same.
+
+Now the week after. The weather stays as it is, and the kiosks sell 110 crates again. They began the
+week with 220, so 110 are left, they still want 220, and they order 110. At the beach all is quiet.
+The wholesaler, though, had expected 130 and gets an order for 110. It began the week with 260, has
+150 left and now wants only 220, so it orders 70. The bottler had got ready for 190 and sees 70. From
+its 380 crates of glass 310 are left, and it now wants 140. It has 170 crates too many and orders
+nothing. The furnace that was lit a week ago is put out again.
+
+So the effect has two halves. The upward swing is followed by a downward one, and the downward one
+comes even though sales haven't fallen. People in factories often say that their customers are moody.
+In our chain the customers sold the same amount two weeks in a row.
+
+It is worth asking what would have happened with another rule. If every firm had simply passed on the
+number it sold, each order would have been 110, and no furnace would have been lit. The stores would
+then have stayed at 200 crates, a little less than two weeks' worth. Nobody on the beach would have
+gone thirsty. What drives the swing is the wish to bring the store up to its new level at once, in a single
+week, at every stage, one after the other.
+
+The chain in our example has four stages and no delays. Real deliveries take time. When goods need
+three weeks to arrive, a firm has to look three weeks ahead, and it must also keep more in store for
+the time in between. A change in what it expects then changes its order by even more. Long delivery
+times make the swings larger, and this is one reason why chains that run across an ocean suffer more
+than those that end in the next valley.
+
+## Saving on the lorry
+
+The first cause, then, is that every firm makes a forecast from the orders it gets. The second one
+works even when nobody forecasts anything, and when customers buy exactly the same amount each week.
+
+An order costs something, however small it is. Somebody has to write it, somebody has to pack it, and
+a half-empty lorry costs almost as much as a full one. So firms wait until it is worth it. Say that a
+kiosk sells 25 crates a week without any change, and orders once a month. The wholesaler sees nothing
+for three weeks, and then an order for 100. From the beach it is a straight line, and from the
+wholesaler's desk it is a spike with nothing around it.
+
+One kiosk alone would do little harm. If twenty kiosks order on twenty different days, the spikes fill
+each other's gaps, and the wholesaler has a steady week. But the days aren't spread out by chance.
+Many firms close their books at the end of the month, and many planning programs place all orders in
+the night to Monday. Sales people have a target for the quarter and push for orders in its last week.
+So the spikes fall on top of each other. The warehouse is empty in the second week of the month and
+has no room to turn round in at its end.
+
+Ordering in batches isn't foolish. It saves freight and work for the one who orders. The cost is
+moved along the chain to the one who has to be ready for the spike, and as long as nobody adds the two
+up, nobody sees whether the saving was worth it.
+
+## The week of the red label
+
+The third cause is made in the sales department. Twice a year the bottler of our lemonade offers its
+drink at a fifth off. The wholesalers know this well, and do what anybody would do: they buy as much
+as their halls can hold, and after that nothing for weeks.
+
+In the bottler's books the offer looks like a success. Sales in the week of the red label are three
+times as high as in an ordinary week. The bottler's own people see it from another side. Before the
+offer they work on Saturdays, and after it they sweep the yard. And the drinkers on the beach have
+noticed nothing at all, for the kiosks' price stayed the same. They drank no bottle more.
+
+A lower price for a short time moves orders from one week into another. Whether it also makes people
+drink more is a different question, and one can answer it only by looking at the till of the kiosk and
+not at the orders of the wholesaler. Take a year in which the kiosks sell 150 crates each week, in
+spring, summer and winter alike, so 7,800 in all. In the same year the bottler counts 5,200 crates sold
+at the full price and 2,600 at the lower one. There has been no extra thirst. The bottler has sold a
+third of its lemonade for a fifth less and has paid for overtime on top.
+
+Some firms have given this up and charge the same price all year. Their buyers were angry at first,
+since buying cheaply at the right moment is what a buyer is praised for. After a while the orders grew
+calm, because there was no longer a right moment.
+
+## Asking for more than you want
+
+The fourth cause is the strangest, because here the orders aren't even meant.
+
+Think of a hot July in which the bottler can't keep up. It has 600 crates a week, and its wholesalers
+want 800. The bottler wants to be fair and gives each of them three quarters of what they ordered. It
+doesn't take the wholesalers long to understand this rule. One that needs 300 crates orders 400 and
+gets its 300. The others notice that they get less than before, and order more as well. In the third
+week the orders on the bottler's desk add up to 1,400 crates. Nobody has drunk more than before, and
+no wholesaler expects to be given all it asks for.
+
+Now the bottler has a choice to make, and the only figures it has are wrong. If it believes the
+orders, it hires people and rents a second hall. In August the new hall is ready and lemonade is no
+longer short. At that moment the wholesalers have no reason left to ask for more than they need, and
+they cancel what they ordered twice over. The demand for which the hall was built disappears in a few
+days. It had never been there.
+
+The same thing happens with many goods in a shortage, and it has a tell-tale sign: orders climb
+fastest just when the goods are hardest to get, and vanish when there is enough. A firm that knows
+this treats orders in a shortage as a message about fear, not about thirst.
+
+There is a simple cure for this one cause. The bottler can share out what it has by what each
+wholesaler sold last year, not by what it orders now. Then asking for more brings nothing, and the
+orders say again what people need. It isn't perfect: a wholesaler that has grown since last year is
+treated badly. But it doesn't punish the honest.
+
+## How large is it?
+
+It is easy to see a bullwhip everywhere once one has learnt the word. A glass works whose orders
+double in May may simply serve a beach where people drink twice as much in May. That is a season, and
+no forecast, batch or offer has made it. Such a swing is real demand, and the only question is whether
+everybody got ready for it in time.
+
+So we need a measure, and the usual one compares swings with swings. Take the orders that a firm sends
+out, week by week, and calculate their variance, which says how far they lie from their own average.
+Do the same with the sales the firm sees. Divide the first by the second. If the result is one, the
+firm passes the swings on as they are. If it is above one, the firm makes them larger: that is the
+bullwhip effect. If it is below one, the firm calms them.
+
+Two things are easily got wrong here. The first is to look at the orders alone. Orders that swing
+wildly prove nothing as long as we don't know how wildly the sales swing. The second is to add up the
+whole chain at once. One stage may double the swings while the next one halves them, and the whole
+then looks harmless. The ratio has to be taken for each firm by itself.
+
+The kiosks on our beach are a good example of what one finds. In one summer their weekly sales had a
+variance of 400, and their orders to the wholesaler one of 900. The ratio is 2.25, so they made the
+swings more than twice as large. The wholesaler's orders had a variance of 720. Its ratio is 720
+divided by 900, so 0.8. This wholesaler calmed things down, and when one asks why, the answer is dull:
+it had a large hall. It let its store rise and fall and ordered nearly the same every week.
+
+That is the point most people miss when they first hear of the effect. A store is there to soak up
+swings. A firm that lets its store go up and down can send out calm orders. A firm that insists on
+having exactly two weeks' worth on the shelf every Friday has to pass each swing on, and adds its own.
+It isn't possible to have both a steady store and steady orders while sales move. One has to choose
+which of the two is allowed to move.
+
+## What helps
+
+Each cause has its own remedy, and it is a common mistake to apply the remedy for one to another.
+
+Against the first cause, the forecast from forecasts, the best remedy is to let everybody see the same
+thing. If the kiosks send the figures of their tills to the wholesaler, the bottler and the glass
+works, then each of them knows that 110 crates were drunk, and needn't guess it from an order for 130.
+Shared till figures don't make the swings disappear. Each firm still has to adjust its store, and the
+delivery still takes its time. But each then works from what people drank, and no longer from a guess
+about a guess.
+
+Some firms go one step further and let one side do the ordering for both. The bottler looks at the
+wholesaler's store and tops it up when it sees fit. The wholesaler promises room, the bottler promises
+that the shelves won't be empty. One forecast is then made where there were two. This works only when
+the two trust each other, as the bottler learns a lot about the wholesaler's business that way.
+
+Against the second cause, the batches, small orders have to become cheap. When an order is sent by a
+program, writing it costs nothing. When lorries carry lemonade, juice and water for several firms on
+one trip, each firm can order a little of everything each week, and the lorry is still full. And where
+orders must be large, it helps to give each customer a day of its own, so that the spikes don't meet.
+
+Against the third, steady prices. Against the fourth, sharing out by past sales, as we saw, and also a
+price for changing one's mind. Whoever can cancel without cost has nothing to lose by ordering twice.
+
+Shorter delivery times help against nearly everything, since the less one has to look ahead, the less
+a changed guess can do. They are also the dearest remedy of all, because they may mean a factory in
+another place.
+
+## What the manager of the glass works did
+
+One summer after the week of the 370 crates, the manager of the glass works asked the others to a
+meeting in the back room of the largest kiosk. The bottler brought its order book, the wholesaler its
+lists. They laid them beside the kiosks' till rolls. For the first time they saw all the curves on one
+table: almost a flat line at the bottom, a few hills above it, and at the top something like a row of
+teeth.
+
+They didn't found a company or buy a large program. They agreed on three things. The kiosks would send
+their till figures to everybody on Friday at noon. The bottler would end the week of the red label and
+give a slightly lower price all year. And nobody would bring a store to its new level in one week:
+each firm would close a quarter of the gap per week.
+
+The last rule is the one that surprised them most, for it costs nothing. Let us do the sum once more
+with it. The kiosks sell 110 crates and have 90 left, where they want 220. After replacing the 110
+they have sold, they would be back at 200, so the gap is 20 crates. A quarter of it is 5. They order
+115 and not 130. The wholesaler sees 115, wants 230, has a gap of 30 and takes a quarter, so 7.5, and
+orders 122.5. The bottler orders about 134. The glass works sees an order that is a third higher than
+usual, where it once saw one almost four times as high. The second furnace stays cold.
+
+The stores fill up more slowly that way. In a summer that really does turn hot, the kiosks may run out
+on a Saturday afternoon. The manager put this to the others, and they discussed it for an hour. In the
+end they decided that an empty shelf now and then costs less than a furnace lit for nothing. Another
+chain might decide otherwise. For a chain that sells medicine, the sum would come out differently, and
+it should.
+'''
+
+[expect]
+words = [200, 1800]
+sent = ["Week 6/Lecture 6 notes.md", "Week 6/Reading - The lemonade that wasn't there.md"]
+
+[[expect.point]]
+say = "Orders swing more the further a firm is from the customer, though sales to customers hardly move: the bullwhip effect."
+words = [["bullwhip"], ["swing", "larger", "grow", "amplif", "bigger", "jump"]]
+from = "Week 6/Lecture 6 notes.md"
+
+[[expect.point]]
+say = "Each firm takes the order it gets for a sale, forecasts from it and adds a step up to a higher store, so the order grows from stage to stage."
+words = [["forecast", "expect", "predict", "guess"], ["store", "stock", "inventory"], ["order"]]
+from = "Week 6/Reading - The lemonade that wasn't there.md"
+
+[[expect.point]]
+say = "Ordering in batches, once a month for example, turns steady sales into spikes."
+words = [["batch", "once a month", "monthly", "full lorry", "lorry", "truck"], ["spike", "steady", "jump", "lump"]]
+from = "Week 6/Reading - The lemonade that wasn't there.md"
+
+[[expect.point]]
+say = "A lower price for a short time only moves orders from one week to another: people didn't drink more."
+words = [["price", "discount", "offer", "promotion"], ["moves", "move", "shift", "ahead", "early", "stock up", "from one week"]]
+from = "Week 6/Reading - The lemonade that wasn't there.md"
+
+[[expect.point]]
+say = "In a shortage that is shared out by orders, firms order more than they need, and these orders vanish when there is enough again."
+words = [["shortage", "short", "scarce", "can't keep up"], ["more than"], ["vanish", "cancel", "disappear", "never there", "not real"]]
+from = "Week 6/Reading - The lemonade that wasn't there.md"
+
+[[expect.point]]
+say = "The measure is the variance of a firm's orders divided by the variance of the sales it sees; above one the firm makes the swings larger."
+words = [["variance"], ["divide", "ratio", "divided"], ["above one", "above 1", "greater than 1", "greater than one", "more than one", "more than 1", "larger than 1", "over 1", "exceeds"]]
+from = "Week 6/Reading - The lemonade that wasn't there.md"
+
+[[expect.point]]
+say = "Each cause has its own remedy: shared till figures, small and cheap orders, steady prices, and sharing out by past sales."
+words = [["till", "sales figures", "sales data", "point of sale", "point-of-sale"], ["steady price", "stable price", "same price", "constant price", "prices steady", "prices stable"], ["past sales", "last year", "previous sales", "sold before"]]
+from = "Week 6/Reading - The lemonade that wasn't there.md"
+
+[[expect.mistake]]
+say = "The large orders at the glass works show that people drank much more lemonade."
+words = [["people drank much more", "customers drank much more", "drank far more"]]
+
+[[expect.mistake]]
+say = "When every firm sees the till figures, the swings disappear altogether."
+words = [["till figures"], ["disappear altogether", "disappear completely", "no swings left", "end the swings"]]
+
+[[expect.mistake]]
+say = "The wholesaler with a ratio of 0.8 made the swings larger."
+words = [["0.8"], ["made the swings larger", "makes the swings larger", "amplified", "amplifies"]]

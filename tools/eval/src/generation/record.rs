@@ -10,11 +10,14 @@ use chrono::{NaiveDate, NaiveTime};
 use pagelamp_core::ai::Effort;
 use pagelamp_core::ingest::sha256_hex;
 use pagelamp_core::model::Timestamp;
+use pagelamp_core::planner::{TaskKind, TaskPriority};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::Feature;
 use super::case::{Ask, Case};
+use super::text::sentences;
 use crate::record::{Estimate, Outcome as ReadingOutcome, UsageCounts};
 
 const WEEKDAYS: [&str; 7] = [
@@ -51,6 +54,12 @@ pub struct AnswerRecord {
     pub facts: Facts,
     pub outcome: Outcome,
     pub answer: Option<Answer>,
+    /// What the model said, word for word, also when nothing of it reached the student.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<Said>,
+    /// What of it PageLamp dropped from the answer (`dropped`, and a plan's tasks).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropped: Vec<String>,
     /// What PageLamp told while it ran ("json_fallback", "repairing").
     pub notices: Vec<String>,
     pub latency_ms: u64,
@@ -61,6 +70,46 @@ pub struct AnswerRecord {
     /// What it counts against the ceiling.
     pub charged_micro_usd: u64,
     pub unrecorded_calls: u32,
+}
+
+/// A model's own words, before PageLamp's checks.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Said {
+    pub text: String,
+    /// Why it ended: "complete", "max_tokens", "refusal", "content_filter", "other". `None` when
+    /// the call failed, or the answer didn't fit the format.
+    pub stop: Option<String>,
+}
+
+/// The sentences, paragraphs and things to focus on in `said` (the model's JSON) that aren't in
+/// `answer`. A plan's dropped tasks come from PageLamp itself.
+pub fn dropped(said: &str, answer: &Answer) -> Vec<String> {
+    let Ok(said) = serde_json::from_str::<Value>(said) else {
+        return Vec::new();
+    };
+    let list = |of: &Value, name: &str| of[name].as_array().cloned().unwrap_or_default();
+    let words = |of: &Value| of.as_str().unwrap_or_default().trim().to_string();
+    let mut parts: Vec<String> = match answer {
+        Answer::Explanation(_) => list(&said, "sections")
+            .iter()
+            .flat_map(|section| list(section, "paragraphs"))
+            .map(|paragraph| words(&paragraph["text"]))
+            .collect(),
+        Answer::Note(_) => sentences(&words(&said["note"]))
+            .into_iter()
+            .map(String::from)
+            .chain(list(&said, "focus").iter().map(|item| words(&item["text"])))
+            .collect(),
+        Answer::Plan(_) => Vec::new(),
+    };
+    let kept = answer.text();
+    // (PageLamp cuts what is too long, and ends it with "…".)
+    let kept_as = |part: &str| {
+        let mut pieces = kept.lines().filter_map(|line| line.strip_suffix('…'));
+        kept.contains(part) || pieces.any(|start| part.starts_with(start))
+    };
+    parts.retain(|part| !part.is_empty() && !kept_as(part));
+    parts
 }
 
 /// Which answer a record is, whatever it says.
@@ -215,6 +264,8 @@ pub enum Outcome {
     CutOff,
     /// Not in the answer format, even after a repair.
     BadFormat,
+    /// The model declined.
+    Refused,
     /// In the format, but PageLamp's checks threw it away (nothing cited, nothing said).
     ThrownAway,
     /// PageLamp sent nothing.
@@ -229,6 +280,7 @@ impl Outcome {
             Outcome::Answered => "answered".into(),
             Outcome::CutOff => "cut_off".into(),
             Outcome::BadFormat => "bad_format".into(),
+            Outcome::Refused => "refused".into(),
             Outcome::ThrownAway => "thrown_away".into(),
             Outcome::Blocked { code } => format!("blocked:{code}"),
             Outcome::Error { code, .. } => format!("error:{code}"),
@@ -297,6 +349,28 @@ pub struct Plan {
     pub graded_left_out: u32,
     /// Material ids the model made up; PageLamp dropped them.
     pub made_up_materials: u32,
+    /// Every task as the model gave it, in its order. (Earlier records have none.)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proposed: Vec<Proposed>,
+}
+
+/// A task as the model gave it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Proposed {
+    /// A course's code.
+    pub course: Option<String>,
+    pub kind: TaskKind,
+    pub title: String,
+    pub description: Option<String>,
+    /// Files of the case ("Lecture 5.md"); any other id as it was given.
+    pub materials: Vec<String>,
+    pub minutes: u32,
+    pub priority: TaskPriority,
+    pub earliest: Option<NaiveDate>,
+    pub latest: Option<NaiveDate>,
+    /// PageLamp left it out as graded work.
+    #[serde(default)]
+    pub left_out: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -313,10 +387,21 @@ pub struct Item {
 impl Item {
     /// Its words.
     pub fn text(&self) -> String {
-        match &self.description {
-            Some(more) => format!("{}. {more}", self.title),
-            None => self.title.clone(),
-        }
+        in_words(&self.title, self.description.as_deref())
+    }
+}
+
+impl Proposed {
+    /// Its words.
+    pub fn text(&self) -> String {
+        in_words(&self.title, self.description.as_deref())
+    }
+}
+
+fn in_words(title: &str, description: Option<&str>) -> String {
+    match description {
+        Some(more) => format!("{title}. {more}"),
+        None => title.to_string(),
     }
 }
 

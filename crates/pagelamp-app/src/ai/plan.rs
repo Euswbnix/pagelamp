@@ -13,14 +13,14 @@
 
 use std::collections::HashSet;
 
-use chrono::{SubsecRound, Utc};
+use chrono::SubsecRound;
 use pagelamp_core::ai::{AiFeature, BlockReason};
 use pagelamp_core::ai_gate::{
     ContextSummary, GateError, GatedContext, PlanScope, StudentNote, plan_context,
 };
 use pagelamp_core::model::{PlanOrigin, StoredStudyPlan, StudyPlan};
 use pagelamp_core::planner::{
-    self, MAX_HORIZON_DAYS, PlanTasks, PlannerInput, UnscheduledTask, without_graded_work,
+    self, MAX_HORIZON_DAYS, PlanTask, PlanTasks, PlannerInput, UnscheduledTask, without_graded_work,
 };
 use pagelamp_core::reminders::DayOfWeek;
 use pagelamp_core::store::{GenerationRecord, GenerationStatus, Store};
@@ -110,6 +110,15 @@ pub struct GeneratedStudyPlan {
     /// Tasks the scheduler couldn't place, and why.
     pub unscheduled: Vec<UnscheduledTask>,
     pub warnings: Vec<PlanWarning>,
+    /// Every task the model proposed, as it gave them: their windows, kinds and ids aren't in
+    /// `plan`. For the evaluation of the prompts only: neither stored nor shown, so it is empty in
+    /// a draft read back.
+    #[serde(skip)]
+    pub proposed: Vec<PlanTask>,
+    /// Those of them left out because they would produce graded work
+    /// (`PlanWarningCode::GradedWorkLeftOut`), the same way.
+    #[serde(skip)]
+    pub graded_left_out: Vec<PlanTask>,
 }
 
 /// Something PageLamp changed in the model's proposal.
@@ -138,7 +147,23 @@ impl App {
         generation_id: &str,
         on_event: impl Fn(GenEvent) + Send + Sync,
     ) -> Result<GeneratedStudyPlan> {
-        let result = self.write_plan(&request, generation_id, &on_event).await;
+        self.generate_study_plan_at(AsOf::now_local(), request, generation_id, on_event)
+            .await
+    }
+
+    /// `generate_study_plan` as if it were `at` (the evaluation of the prompts: a case has a day
+    /// of its own).
+    #[doc(hidden)]
+    pub async fn generate_study_plan_at(
+        &self,
+        at: AsOf,
+        request: StudyPlanRequest,
+        generation_id: &str,
+        on_event: impl Fn(GenEvent) + Send + Sync,
+    ) -> Result<GeneratedStudyPlan> {
+        let result = self
+            .write_plan(at, &request, generation_id, &on_event)
+            .await;
         on_event(GenEvent::Finished { ok: result.is_ok() });
         result
     }
@@ -208,6 +233,7 @@ impl App {
 
     async fn write_plan(
         &self,
+        at: AsOf,
         request: &StudyPlanRequest,
         generation_id: &str,
         on_event: &(dyn Fn(GenEvent) + Send + Sync),
@@ -218,8 +244,7 @@ impl App {
         on_event(GenEvent::Stage {
             stage: GenStage::BuildingContext,
         });
-        let at = AsOf::now_local();
-        let started = Utc::now().trunc_subsecs(0);
+        let started = at.now.trunc_subsecs(0);
         let days_off: Vec<chrono::Weekday> =
             request.days_off.iter().map(|day| day.weekday()).collect();
         let scope = PlanScope {
@@ -365,7 +390,8 @@ impl App {
                 )
             });
         };
-        let (tasks, graded) = without_graded_work(tasks.tasks);
+        let proposed = tasks.tasks;
+        let (tasks, graded_left_out) = without_graded_work(proposed.clone());
         let known_materials: HashSet<String> = context
             .manifest()
             .materials
@@ -390,7 +416,10 @@ impl App {
             },
         );
         let warnings = [
-            (PlanWarningCode::GradedWorkLeftOut, graded),
+            (
+                PlanWarningCode::GradedWorkLeftOut,
+                u32::try_from(graded_left_out.len()).unwrap_or(u32::MAX),
+            ),
             (
                 PlanWarningCode::UnknownMaterialsDropped,
                 scheduled.dropped_material_ids,
@@ -417,6 +446,8 @@ impl App {
             plan: scheduled.plan,
             unscheduled: scheduled.unscheduled,
             warnings,
+            proposed,
+            graded_left_out,
         };
         let draft = record(
             GenerationStatus::Draft,

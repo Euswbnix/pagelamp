@@ -7,10 +7,10 @@ use std::sync::Arc;
 
 use pagelamp_app::ai::{
     AiStatus, BackendRef, CodexLoginMethod, CodexSource, CodexStatus, CostEstimate,
-    EstimateRequest, ExplainOptions, ExplanationMaterial, GeneratedStudyPlan, LocalServer,
-    ModelChoice, ModelInfo, ModelProviderRecord, OutputLanguage, ProbeReport, ProviderPreset,
-    RemoveAiDataReport, StudyPlanRequest, UsageSummary, WeeklyExplanation, WeeklyNote,
-    WeeklyNoteOptions, WeeklyNoteSettings,
+    EstimateRequest, ExplainOptions, ExplanationMaterial, LocalServer, ModelChoice, ModelInfo,
+    ModelProviderRecord, OutputLanguage, ProbeReport, ProviderPreset, RemoveAiDataReport,
+    StudyPlanRequest, UsageSummary, WeeklyExplanation, WeeklyNote, WeeklyNoteOptions,
+    WeeklyNoteSettings,
 };
 use pagelamp_core::ai::{AiFeature, MaterialSharing};
 use pagelamp_core::model::StoredStudyPlan;
@@ -18,6 +18,7 @@ use pagelamp_core::model::StoredStudyPlan;
 use crate::observers::{
     CodexInstallObserver, CodexLoginObserver, GenObserver, gen_events, install_events, login_events,
 };
+use crate::types::GeneratedStudyPlan;
 use crate::{IsoDate, PageLamp, Result, blocking, spawned};
 
 #[uniffi::export]
@@ -338,7 +339,7 @@ impl PageLamp {
             spawned(async move { app.generate_study_plan(request, &generation_id, sink).await })
                 .await;
         events.drain().await;
-        result
+        result.map(Into::into)
     }
 
     /// Saves the draft `generation_id` as the current study plan.

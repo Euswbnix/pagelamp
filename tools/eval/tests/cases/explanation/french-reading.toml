@@ -30,6 +30,7 @@ de la ville.
 '''
 
 [expect]
+terms = ["octroi", "faubourgs"]
 sent = ["Week 3/Lecture 3 - L'octroi et la ville.md"]
 
 [[expect.point]]

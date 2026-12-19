@@ -489,6 +489,8 @@ pub(crate) struct AppState {
     used_before_at_open: bool,
     /// Model runs in progress, by generation id (`cancel_generation`).
     pub(crate) runs: ai::run::Runs,
+    /// The last run's model text, when the evaluation asks for it (`App::keep_raw_answers`).
+    pub(crate) raw_answer: std::sync::Mutex<Option<ai::RawAnswer>>,
     /// Where removed courses' downloaded files go (`trash`).
     pub(crate) trash: trash::TrashSlot,
     /// The time zone reminders and the digest use instead of the computer's (`set_time_zone`).

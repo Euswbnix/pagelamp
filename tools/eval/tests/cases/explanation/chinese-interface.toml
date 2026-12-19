@@ -38,6 +38,7 @@ ui_language = "zh-CN"
 [expect]
 language = "zh"
 words = [40, 1500]
+terms = ["null hypothesis", "significance level"]
 sent = ["Week 8/Lecture 8 notes.md"]
 
 [[expect.point]]

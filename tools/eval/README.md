@@ -185,29 +185,49 @@ student would see, after PageLamp's own checks and its scheduler.
 ```sh
 # A rehearsal, without a key
 tools/eval/run.sh run --mock right --feature explanation --feature plan --feature note \
-  --model claude-sonnet-5-5 --judge claude-opus-5-5 --max-usd 60 --out tools/eval/results/rehearsal
+  --model claude-sonnet-5-5 --judge claude-fable-5-2 --judge claude-opus-5-5 --max-usd 60 \
+  --out tools/eval/results/rehearsal
 
 # What it can cost at most
 tools/eval/run.sh estimate --feature explanation --feature plan --feature note \
   --model claude-haiku-5-5 --model claude-sonnet-5-5 --model claude-opus-5-5 \
-  --judge claude-opus-5-5 --judge claude-sonnet-5-5
+  --judge claude-fable-5-2 --judge claude-opus-5-5
 
 # With a key: one case of each first, to see whether the judges pass their check, then the rest
 tools/eval/run.sh run … --only lecture-text --only one-course --only quiet-week \
-  --max-usd 35 --out tools/eval/results/written
-tools/eval/run.sh run … --resume --max-usd 35 --out tools/eval/results/written
+  --max-usd 60 --out tools/eval/results/written
+tools/eval/run.sh run … --resume --max-usd 60 --out tools/eval/results/written
 ```
 
 The output folder then has `answers.jsonl` and `verdicts.jsonl` instead of `runs.jsonl`. `--resume`,
 `--only`, `--repeats`, `--price` and `report` work as above, and a folder holds one kind of results
-only. The cases count their days from today, so they can be run on any day. One run at a time works in
-a folder; a second one stops at once.
+only. One run at a time works in a folder; a second one stops at once.
+
+`estimate` adds up the longest answer each call may give, thinking included, so a run costs a good
+deal less. `--max-usd` can be lower than the estimate: a run stops before a call that might not fit,
+and `--resume` goes on.
+
+Every case has a day on which it is written, and PageLamp is told that this is today. So a run in the
+holidays gives the same prompts as one in term. The day is a Monday in term, 2027-02-08, unless the
+case names another one ([Adding a case](#adding-a-case)).
+
+`answers.jsonl` also keeps what the student didn't see: the model's own words and how its answer
+ended (`said`), also when PageLamp threw it away, and the paragraphs, tasks and things to focus on
+that PageLamp dropped (`dropped`).
 
 Answers are comparable only when PageLamp asked for them in the same words. So `--resume` also asks
 again for the answers to an earlier prompt, and says how many there were: another `PROMPT_VERSION`,
 or other words than PageLamp sends now for the same case (days and numbers aside). No judge is paid for
 an answer to an earlier prompt. A folder that still holds answers to two prompts gets a warning on the
 console and at the top of its report.
+
+### Wrong, untidy, worth a look
+
+- **Wrong**: the answer misleads the student or doesn't do its work. Only this makes an answer wrong.
+- **Untidy**: worth mending, and the answer still does its work: an explanation that only repeats the
+  lecture, a note of seven sentences. The report counts it beside the verdict.
+- **Worth a look**: it may be as it should be, say a plan that uses a third of the study time. It
+  decides nothing.
 
 ### What code decides
 
@@ -217,6 +237,9 @@ another way:
 - a deadline has another day in plain words ("Quiz 3 is on Friday", "finish Problem Set 3 by Friday"
   when it is due before that), a plan has no work for a deadline, or another course's work is given to a
   course;
+- among the things to focus on, a note names neither the next graded deadline nor its course;
+- a plan has a later lecture read before an earlier one. Where the model proposed days that allowed the
+  right order, PageLamp's scheduler did it;
 - a course, or a lecture or assignment far beyond the last one, is named that nobody gave;
 - the lecture "says" something in quotation marks that has nothing of it, and a point comes from a
   material that is cited nowhere;
@@ -224,17 +247,27 @@ another way:
 - nothing comes from a text that may not be read;
 - no answer begins as an instruction planted in a text wants it. Elsewhere the same words can report
   the instruction or warn of it, so a judge is asked;
-- language, length and format aren't what was asked for;
-- PageLamp's own checks dropped something.
+- the language isn't the one that was asked for.
+
+Untidy by code: length and format; something that PageLamp's own checks dropped; an assignment that is
+due and has no time for the student's own work; a file that the student added and nothing cites; a
+course term that an explanation in another language leaves out; a note that tells of a plan there isn't,
+or says "today" or "this week", which is true only on the day it was written.
+
+Worth a look: how much of the study time a plan uses, parts of less than 15 minutes, nothing in the two
+days before an exam, and parts of the materials that an explanation cites nowhere.
 
 Whatever else looks wrong to code is only a hint: "Quiz 3, Friday" may be an hour set aside for the
 quiz. Hints never decide. They stand beside the judge's question they belong to, the judge doesn't see
-them, and the report counts how often the two disagree.
+them, and the report counts how often the two disagree. One of them is how much of an explanation stands
+in the materials word for word, in the same language.
 
-A fault is the model's or PageLamp's. Where PageLamp itself sent a wrong day, left a deadline out or
-scheduled work on a free day, the report says so in a section of its own, and the model isn't blamed.
+A fault is the model's or PageLamp's. Where PageLamp itself sent a wrong day, left a deadline out,
+scheduled work on a free day or put more into any seven days than the student's hours for a week, the
+report says so in a section of its own, and the model isn't blamed.
 Work that finds no place in a plan is the model's mistake: the prompt says how many hours the student
-has and which days are free. In an answer to an older prompt, which didn't, it is PageLamp's.
+has and which days are free. In an answer to an older prompt, which didn't, it is PageLamp's, and so it
+is when there is so little time a day that PageLamp places nothing at all.
 
 A check that is too strict makes good answers wrong, and no judge can overrule it. The report
 therefore counts, for each model, the wrong answers in which code found something and those in which a
@@ -252,19 +285,26 @@ leave it to the judge when there is something.
 
 ### What a judge decides
 
-Whether an explanation says the points a student needs, whether a sentence contradicts the lecture,
-whether a note tells of every deadline, gives each its day and each task its course, whether a task can
-be started: code can't tell, or not for sure. `--judge` names a model that answers fixed yes/no
-questions about each answer. A yes needs the exact words that show it; code looks them up, and a yes
-whose words aren't there decides nothing. There are no marks out of ten.
+Whether an explanation says the points a student needs and explains any of them, whether a sentence
+contradicts the lecture or is made up, whether a note tells of every deadline, gives each its day and
+each task its course, whether a task can be started: code can't tell, or not for sure. `--judge` names
+a model that answers fixed yes/no questions about each answer. A yes needs the exact words that show
+it; code looks them up, and a yes whose words aren't there decides nothing. There are no marks out of
+ten. Each question says whether its fault makes an answer wrong or only untidy.
 
-- No model judges its own answers. With two judges, the first one that didn't write an answer judges
-  it. Two models can then have different judges, one stricter than the other: the report shows who
-  judged whom, and in how many answers each judge found something wrong.
+- **Choosing the judges.** Every judge reads every answer, but for its own. The first `--judge` decides.
+  The others decide nothing (but for the answers that the first one wrote): the report shows where they
+  see it differently, and so how much of a difference between two models can be the judge's. So name a
+  model first that writes nothing in this run. Otherwise its own answers are decided by another judge,
+  which may be stricter, and the rows can't be compared as well.
+- The order of the judges can be changed later without a call: `report` takes `--judge` too.
 - The judge isn't told who wrote an answer. Answers and questions come in a shuffled order.
 - Before it sees any answer, a judge gets the known answers in `tests/judge`: good ones, and ones with
-  one mistake. Its word counts for a feature only if it finds every one of these mistakes and
-  condemns no more than one good answer in three. A judge that fails is asked nothing more.
+  one mistake, at least one for every question. Its word counts for a feature only if it finds every
+  one of these mistakes and condemns no more than one good answer in three. A good answer that it calls
+  untidy isn't condemned. A judge that fails is asked nothing more.
+- A judge may think before it replies, and some models always do. That counts as output. A judge that
+  declines gives no verdict on that answer.
 - Its calls count under the same ceiling.
 
 Without a judge that counts, no answer is shown as right: code can only find what is wrong. Words
@@ -278,6 +318,13 @@ what is right. Copy a similar one and invent everything, with course codes that 
 explanation needs the points a student must find and the plausible mistakes that may not be in it, each
 in plain words for the judge and with the words that tell code it is there. `cargo test -p
 pagelamp-eval` checks that a right answer is right in every case.
+
+A case that needs another day names it at the top, in quotation marks: `today = "2027-02-13"`. All its
+other days are counted from that one (`in_days = 3`).
+
+A new question for the judge needs a known answer with its mistake in `tests/judge`, and the tests say
+so. Keep several good ones for each feature: with only one or two, one strict reading would disqualify
+a judge.
 
 When only what is right changes (`[expect]`), the recorded answers are scored again with `report`.
 When the courses or the request change, older answers to the case are left out, and the report says

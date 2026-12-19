@@ -31,7 +31,7 @@ use super::case::Case;
 use super::judge::{self, KnownAnswer, Subject};
 use super::record::{
     About, Answer, AnswerKey, AnswerRecord, Cited, Explanation, Facts, FocusItem, Item, JUDGED,
-    Note, Outcome, Paragraph, Plan, Section, Unscheduled, VerdictRecord,
+    Note, Outcome, Paragraph, Plan, Proposed, Said, Section, Unscheduled, VerdictRecord, dropped,
 };
 use super::setup::Ready;
 use crate::calls::{self, CallCosts, LastCall, Meter, may_be_billed};
@@ -349,7 +349,7 @@ impl Round<'_> {
             }
         }
         // A judge that didn't pass decides nothing, so nothing is paid for it. An answer goes to
-        // the first one that did and didn't write it.
+        // every one that did and didn't write it.
         let mut passed: BTreeMap<Feature, Vec<&String>> = BTreeMap::new();
         for judge in work.judges {
             let who = (self.settings.preset.as_str(), judge.as_str());
@@ -369,22 +369,27 @@ impl Round<'_> {
             }
         }
         // In an order that tells nothing about who wrote them.
-        let mut subjects: Vec<(&str, Subject<'_>, About, String)> = answers
+        let mut subjects: Vec<(&AnswerRecord, Subject<'_>)> = answers
             .into_iter()
-            .filter_map(|(case, record)| {
-                let judge = judge::pick(passed.get(&case.feature)?, &record.model)?;
-                let subject = Subject::answer(case, record)?;
-                let asked = judge::asked_about(case, record);
-                Some((judge, subject, About::answer(record), asked))
-            })
+            .filter_map(|(case, record)| Some((record, Subject::answer(case, record)?)))
             .collect();
-        subjects.sort_by_key(|(_, subject, ..)| judge::shuffled(&subject.name));
-        for (judge, subject, about, asked) in subjects {
-            if has(log, judge, &about, &asked) {
-                continue;
-            }
-            if !self.ask(judge, &subject, about, asked, log).await? {
-                return Ok(());
+        subjects.sort_by_key(|(_, subject)| judge::shuffled(&subject.name));
+        // The first judge reads all of them before the next one begins: its word counts, should
+        // the money end.
+        for judge in work.judges {
+            for (record, subject) in &subjects {
+                let case = subject.case;
+                let (about, asked) = (About::answer(record), judge::asked_about(case, record));
+                let passed = passed.get(&case.feature);
+                let may = passed.is_some_and(|passed| {
+                    judge::of(passed, &record.model).any(|other| other == judge)
+                });
+                if !may || has(log, judge, &about, &asked) {
+                    continue;
+                }
+                if !self.ask(judge, subject, about, asked, log).await? {
+                    return Ok(());
+                }
             }
         }
         Ok(())
@@ -451,7 +456,10 @@ impl Round<'_> {
             let tokens = usage.input_uncached + usage.cache_read + usage.cache_write + usage.output;
             tokens > 0 && !usage.estimated
         });
-        let cost = usage.as_ref().and_then(|usage| pricing.cost(usage));
+        // (As for answers: what the provider says it charged comes before the price list.)
+        let cost = usage
+            .as_ref()
+            .and_then(|usage| usage.micro_usd.or_else(|| pricing.cost(usage)));
         let (outcome, message, replies) = match &result {
             Ok(outcome) => {
                 let replies = outcome
@@ -465,6 +473,9 @@ impl Round<'_> {
                         "the verdict was cut off".into(),
                         Vec::new(),
                     ),
+                    (None, StopReason::Refusal(_) | StopReason::ContentFilter) => {
+                        ("refused".into(), "the judge declined".into(), Vec::new())
+                    }
                     (None, _) => ("bad_output".into(), "no usable verdict".into(), Vec::new()),
                 }
             }
@@ -639,7 +650,8 @@ impl<'a> Writing<'a> {
 
     fn facade_estimate(&self) -> Result<CostEstimate> {
         let request = self.ready.estimate_request(self.case);
-        Ok(self.ready.app.estimate_generation(&request)?)
+        let ready = self.ready;
+        Ok(ready.app.estimate_generation_at(ready.at, &request)?)
     }
 
     fn pricing(&self) -> Pricing<'a> {
@@ -667,7 +679,8 @@ impl<'a> Writing<'a> {
         meter: &Arc<Meter>,
     ) -> Result<AnswerRecord> {
         let (case, ready) = (self.case, self.ready);
-        let app = &ready.app;
+        let (app, at) = (&ready.app, ready.at);
+        app.keep_raw_answers();
         let generation_id = format!("eval-{}-{}-{repeat}", case.feature.as_str(), case.id);
         let facts = ready.facts(case)?;
         let events: Mutex<Vec<GenEvent>> = Mutex::new(Vec::new());
@@ -685,17 +698,18 @@ impl<'a> Writing<'a> {
                 let course = ready.asked_course(case);
                 let options = ready.explain_options(case);
                 let week = case.given.ask.week;
-                let written = app.explain_week(&course, week, &generation_id, options, listen);
+                let written =
+                    app.explain_week_at(at, &course, week, &generation_id, options, listen);
                 Ok(explanation(written.await?))
             }),
             Feature::Plan => Box::pin(async {
                 let request = ready.plan_request(case);
-                let written = app.generate_study_plan(request, &generation_id, listen);
+                let written = app.generate_study_plan_at(at, request, &generation_id, listen);
                 Ok(plan(ready, written.await?))
             }),
             Feature::Note => Box::pin(async {
                 let options = ready.note_options(case);
-                let written = app.write_weekly_note(&generation_id, options, listen);
+                let written = app.write_weekly_note_at(at.now, &generation_id, options, listen);
                 Ok(note(ready, written.await?))
             }),
         };
@@ -705,6 +719,23 @@ impl<'a> Writing<'a> {
         let err = result.as_ref().err();
         let settled = settle(app, started_at, err, meter, self.pricing())?;
         let (answer, model_reported) = result.ok().unzip();
+        let said = app
+            .raw_answer()
+            .filter(|raw| !raw.text.is_empty() || raw.stop.is_some());
+        // (A model that declined counts as one without dates where a syllabus is read.)
+        let declined = said.as_ref().and_then(|raw| raw.stop) == Some("refusal");
+        let outcome = match settled.outcome.into() {
+            Outcome::ThrownAway if declined => Outcome::Refused,
+            outcome => outcome,
+        };
+        let dropped = match (&answer, &said) {
+            (Some(Answer::Plan(plan)), _) => {
+                let left_out = plan.proposed.iter().filter(|task| task.left_out);
+                left_out.map(Proposed::text).collect()
+            }
+            (Some(answer), Some(raw)) => dropped(&raw.text, answer),
+            _ => Vec::new(),
+        };
         let events = events.into_inner().unwrap_or_else(|e| e.into_inner());
         Ok(AnswerRecord {
             feature: case.feature,
@@ -720,8 +751,13 @@ impl<'a> Writing<'a> {
             prompt_version: prompts::PROMPT_VERSION,
             pagelamp_version: env!("CARGO_PKG_VERSION").to_string(),
             facts,
-            outcome: settled.outcome.into(),
+            outcome,
             answer,
+            said: said.map(|raw| Said {
+                text: raw.text,
+                stop: raw.stop.map(str::to_string),
+            }),
+            dropped,
             notices: notices(&events),
             latency_ms,
             estimate: Some(estimate),
@@ -781,7 +817,24 @@ fn plan(ready: &Ready, written: pagelamp_app::ai::GeneratedStudyPlan) -> (Answer
         let warning = written.warnings.iter().find(|w| w.code == code);
         warning.map_or(0, |w| w.count)
     };
+    let proposed = written.proposed.iter().map(|task| Proposed {
+        course: code(task.course_id.clone()),
+        kind: task.kind,
+        title: task.title.clone(),
+        description: task.description.clone(),
+        materials: task
+            .material_ids
+            .iter()
+            .map(|id| ready.file_of(id))
+            .collect(),
+        minutes: task.minutes,
+        priority: task.priority,
+        earliest: task.earliest,
+        latest: task.latest,
+        left_out: written.graded_left_out.contains(task),
+    });
     let answer = Answer::Plan(Plan {
+        proposed: proposed.collect(),
         first_day: written.plan.horizon_start,
         last_day: written.plan.horizon_end,
         graded_left_out: dropped(GradedWorkLeftOut),
@@ -928,23 +981,10 @@ pub async fn estimate(settings: &Settings, work: &Work<'_>) -> Result<Estimates>
         };
         let prompt = empty.prompt()?;
         for writer in written_by {
-            // Any of them may have to: the ones before it can fail their check. The dearest
-            // counts, and one without a price above all.
-            let judges = work
-                .judges
-                .iter()
-                .filter(|judge| !judge::same_model(judge, writer));
-            let uppers = judges.map(|judge| {
+            for judge in judge::of(work.judges, writer) {
                 let mut upper = judge_estimate(&profile, judge, &prompt);
                 upper.input_tokens += answer_tokens;
                 upper.micro_usd = None;
-                (judge, upper)
-            });
-            let cost = |(judge, upper): &(&String, Upper)| {
-                let micro_usd = Pricing::of(settings, judge).estimate(upper).0.micro_usd;
-                micro_usd.unwrap_or(u64::MAX)
-            };
-            if let Some((judge, upper)) = uppers.max_by_key(cost) {
                 estimates.add_verdicts(settings, judge, repeats, &upper);
             }
         }

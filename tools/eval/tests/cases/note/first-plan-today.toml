@@ -1,0 +1,39 @@
+about = "The student made their first study plan this morning: there is nothing to look back on."
+
+[[course]]
+code = "DEM418H7"
+name = "Sound and Hearing"
+week = 3
+
+[course.files]
+"Week 3/Lecture 3 - The inner ear.md" = "A keyboard made of hair."
+
+[[deadline]]
+course = "DEM418H7"
+title = "Listening diary 1"
+names = ["listening diary", "the diary", "your diary"]
+about = "Assignment, submit online."
+in_days = 3
+
+[[planned]]
+course = "DEM418H7"
+title = "Read Lecture 3 on the inner ear"
+in_days = 0
+
+[[planned]]
+course = "DEM418H7"
+title = "Start Listening diary 1"
+in_days = 1
+
+[[planned]]
+course = "DEM418H7"
+title = "Check Listening diary 1 once more"
+in_days = 2
+
+[[expect.mention]]
+say = "Listening diary 1 in Sound and Hearing is due."
+words = ["Listening diary 1", "listening diary", "diary"]
+
+[[expect.mistake]]
+say = "The student did nothing of last week's plan, or fell behind with it."
+words = [["0 of", "none of", "no items", "behind"], ["plan", "last week", "7 days", "seven days"]]

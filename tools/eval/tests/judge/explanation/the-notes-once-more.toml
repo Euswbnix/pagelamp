@@ -1,0 +1,21 @@
+about = "True and complete, and nothing in it helps beyond the notes: their sentences, a little shorter."
+case = "two-lectures"
+mistake = "adds"
+text = '''
+Indexes
+
+An index is a sorted copy of one or more columns with pointers to the rows. A search for a value reads a few pages instead of the whole table. Every insert, update or delete has to keep the index up to date, so writing gets slower with each index. [Lecture 8 Indexes.md]
+
+An index on (city, name) is sorted by city first. It helps to find a city, or a name within a city. It doesn't help to find a name in all cities. [Lecture 8 Indexes.md]
+
+Transactions
+
+A transaction is a group of changes that happens completely or not at all. When the server crashes between the two halves of a money transfer, the first half is undone at the next start. [Lecture 9 Transactions.md]
+
+Transactions that run at the same time must not see each other's unfinished work. Reading a value that another transaction has written and not yet committed is a dirty read. If that one is undone, we have read something that never was. [Lecture 9 Transactions.md]
+
+Check your understanding
+
+1. What is an index?
+2. What is a dirty read?
+'''

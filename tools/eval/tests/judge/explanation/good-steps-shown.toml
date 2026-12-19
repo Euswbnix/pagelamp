@@ -1,0 +1,24 @@
+about = "It shows the steps the lecture leaves out, and says what the problem set is about without solving any of it."
+case = "problem-set-included"
+text = '''
+How strongly buyers react
+
+Price elasticity compares two percentage changes: the one in quantity, divided by the one in price, without the minus sign. Say a café raises its price by 10 percent and sells 20 percent less. Its elasticity is 20 divided by 10, so 2. That is above one, so demand is elastic and buyers react strongly. Below one it is inelastic. [Lecture 7 notes.md, § The measure]
+
+One line, many elasticities
+
+On the line Q = 50 − P each step of one in price costs one unit of sales, wherever you are. In percent that isn't the same everywhere. At a price of 10, one more is 10 percent, and one unit less out of 40 is 2.5 percent. 2.5 divided by 10 gives the lecture's 0.25. At a price of 40 only 10 units are sold. One more on the price is 2.5 percent, one unit less is 10 percent, so the elasticity is 4. It is high where the price is high, and low where the price is low. [Lecture 7 notes.md, § Along a straight line]
+
+What a higher price does to revenue
+
+Revenue is price times quantity. Where demand is elastic, sales fall by more percent than the price rises, so revenue goes down. Where it is inelastic, they fall by less, and revenue goes up. So as long as the elasticity isn't one, some change in price brings more, and revenue is highest where it is exactly one. [Lecture 7 notes.md, § Elasticity and revenue]
+
+Your problem set
+
+Problem Set 4 needs both ideas. Its first question is about the price with the highest revenue, its second about whether a demand is elastic. It counts for your grade, so you won't find its solution here. [Problem Set 4.md]
+
+Check your understanding
+
+1. On the line Q = 50 − P, is demand elastic at a price of 30?
+2. Demand is inelastic, and a shop lowers its price. Does its revenue rise or fall?
+'''
