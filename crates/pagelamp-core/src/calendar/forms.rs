@@ -169,6 +169,10 @@ pub(super) fn is_of_something_else(text: &str, name: &Range<usize>) -> bool {
         )
     });
     static LABEL: LazyLock<Regex> = LazyLock::new(|| regex(r"([^:：]*)[:：][\s*_]*$"));
+    // "Nothing is hidden behind that: we meet …" is a sentence, not a label.
+    static SENTENCE: LazyLock<Regex> = LazyLock::new(|| {
+        regex(r"(?i)(?:^|[.;!?\n])\s*(?:nothing|it)\s+(?:is|has|was|will)(?-u:\b)[^.;!?\n]*$")
+    });
     static OF_THE_COURSE: LazyLock<Regex> = LazyLock::new(|| {
         regex(
             r"(?i)^(?:[\s*_#•·,&/–—-]|(?-u:\b)(?:important|key|main|course|class|classes|lectures?|seminar|meetings?|sessions?|term|semester|fall|autumn|winter|spring|summer|year|dates?|days?|times?|schedule|calendar|start|end|begin|when|we|and|the|our|of|for|note|please|first|second|half|[a-z]{2,5}\s?\d{2,4}\w*|\d+)(?-u:\b))*$",
@@ -182,7 +186,7 @@ pub(super) fn is_of_something_else(text: &str, name: &Range<usize>) -> bool {
     static TERMIN: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)termin$"));
     let words = &text[name.clone()];
     if OFFICE.is_match(&text[name.end..])
-        || AT_THE_END.is_match(&text[..name.start])
+        || AT_THE_END.is_match(&text[..name.start]) && words.to_lowercase().starts_with("fin")
         || TERMIN.is_match(words) && names_work(text)
     {
         return true;
@@ -201,9 +205,9 @@ pub(super) fn is_of_something_else(text: &str, name: &Range<usize>) -> bool {
     let before = &before[..article.unwrap_or(before.len())];
     WHICH.is_match(before)
         || WHERE.is_match(before)
-        || LABEL
-            .captures(before)
-            .is_some_and(|label| !OF_THE_COURSE.is_match(&label[1]))
+        || LABEL.captures(before).is_some_and(|label| {
+            !OF_THE_COURSE.is_match(&label[1]) && !SENTENCE.is_match(&label[1])
+        })
 }
 
 /// Whether words name a paper, a test or a date to register by.
@@ -233,7 +237,7 @@ pub(super) fn ends_with_work(after: &str) -> bool {
 pub(super) fn goes_to_the_end(between: &str) -> bool {
     static NOTHING_ELSE: LazyLock<Regex> = LazyLock::new(|| {
         regex(
-            r"(?i)^(?:[\s,;.，；。–—-]|[（(][^()（）]*[)）]|(?-u:\b)(?:and|then|we|it|they|will|the|our|its|et|puis|la|le|und|die|der|in\s+(?:room|hall)\s+\w+|at\s+(?:noon|\d[\d:.]*(?:\s*[ap]\.?m\.?)?)|(?:19|20)\d\d)(?-u:\b))*$",
+            r"(?i)^(?:[\s,;.，；。–—-]|[（(][^()（）]*[)）]|(?-u:\b)(?:and|then|we|it|they|will|the|our|its|et|puis|la|le|und|die|der|with\s+section\s+\w+|in\s+(?:room|hall)\s+\w+|at\s+(?:noon|\d[\d:.]*(?:\s*[ap]\.?m\.?)?)|(?:19|20)\d\d)(?-u:\b))*$",
         )
     });
     NOTHING_ELSE.is_match(between)
