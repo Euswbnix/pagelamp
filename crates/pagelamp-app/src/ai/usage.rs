@@ -33,11 +33,20 @@ fn month_range(first: NaiveDate) -> Result<(Timestamp, Timestamp)> {
 /// Estimated spend of the current local month (priced rows only: what the budget counts).
 pub(crate) fn spent_this_month(store: &Store) -> Result<u64> {
     let (from, to) = month_range(month_start(Local::now().date_naive()))?;
-    Ok(store
-        .ai_usage_between(from, to)?
-        .iter()
-        .filter_map(|record| record.micro_usd)
-        .sum())
+    Ok(spent(&store.ai_usage_between(from, to)?))
+}
+
+/// Whether a run that costs up to `micro_usd` could take this month's spend past the budget.
+pub(crate) fn over_budget(store: &Store, micro_usd: Option<u64>) -> Result<bool> {
+    let (Some(cap), Some(cost)) = (settings::monthly_budget(store)?, micro_usd) else {
+        return Ok(false);
+    };
+    Ok(spent_this_month(store)?.saturating_add(cost) > cap)
+}
+
+/// What `records` cost, as far as a cost is known: what the budget counts.
+fn spent(records: &[UsageRecord]) -> u64 {
+    records.iter().filter_map(|record| record.micro_usd).sum()
 }
 
 pub(crate) fn budget_status(store: &Store) -> Result<BudgetStatus> {
@@ -46,6 +55,17 @@ pub(crate) fn budget_status(store: &Store) -> Result<BudgetStatus> {
         spent_micro_usd: spent_this_month(store)?,
         warn_at_percent: BUDGET_WARN_AT_PERCENT,
     })
+}
+
+/// How the cost of a model's runs is known, from all of them: one run with a cost is enough. (A
+/// model without a listed price has one only where OpenRouter said what it charged, so not for a
+/// run that was refused or stopped.)
+fn basis_of(records: &[UsageRecord]) -> CostBasis {
+    let bases: Vec<CostBasis> = records.iter().map(|r| cost_basis(&r.cost_basis)).collect();
+    [CostBasis::Priced, CostBasis::Unpriced, CostBasis::Plan]
+        .into_iter()
+        .find(|basis| bases.contains(basis))
+        .unwrap_or(CostBasis::FreeOnDevice)
 }
 
 fn cost_basis(text: &str) -> CostBasis {
@@ -78,8 +98,7 @@ impl App {
         }
         let mut rows = Vec::new();
         for ((backend, model, _), records) in grouped {
-            let basis = cost_basis(&records[0].cost_basis);
-            let priced: Vec<u64> = records.iter().filter_map(|r| r.micro_usd).collect();
+            let basis = basis_of(&records);
             rows.push(UsageRow {
                 backend_label: labels.get(&backend).cloned().unwrap_or(backend),
                 model,
@@ -93,17 +112,13 @@ impl App {
                 reasoning_tokens: records.iter().filter_map(|r| r.reasoning).sum(),
                 cost_basis: basis,
                 micro_usd: match basis {
-                    CostBasis::Priced | CostBasis::FreeOnDevice => Some(priced.iter().sum()),
+                    CostBasis::Priced | CostBasis::FreeOnDevice => Some(spent(&records)),
                     CostBasis::Unpriced | CostBasis::Plan => None,
                 },
                 estimated: records.iter().any(|r| r.estimated),
             });
         }
-        let total_micro_usd = rows
-            .iter()
-            .filter(|r| r.cost_basis == CostBasis::Priced)
-            .filter_map(|r| r.micro_usd)
-            .sum();
+        let total_micro_usd = rows.iter().filter_map(|r| r.micro_usd).sum();
         Ok(UsageSummary {
             month: first,
             rows,

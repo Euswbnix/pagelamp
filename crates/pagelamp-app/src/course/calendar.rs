@@ -510,6 +510,7 @@ impl App {
         // Where the model runs, decided by this run now (a model server here is asked for its
         // list), never an estimate's answer; question (b) is checked against it below.
         let destination = self.run_destination(&choice, &cancel).await?;
+        let (profile, _) = self.estimate_profile(&choice)?;
         let (course, choice, destination, context, prompt, inputs, by_handle) = {
             let store = self.read_store()?;
             // Before calendar_context reads question (b) (`stop_course_runs`, cloud only).
@@ -527,7 +528,8 @@ impl App {
                 Err(GateError::Blocked(reason)) => return Err(blocked(reason)),
                 Err(GateError::Store(err)) => return Err(err.into()),
             };
-            let (prompt, output, max_output) = request_shape(AiFeature::CourseCalendar, &context);
+            let (prompt, output, max_output) =
+                request_shape(AiFeature::CourseCalendar, &context, &profile, destination);
             if let Some(reason) = self.run_blocks(
                 &store,
                 &choice,
@@ -551,7 +553,8 @@ impl App {
                 by_handle,
             )
         };
-        let (_, output, max_output) = request_shape(AiFeature::CourseCalendar, &context);
+        let (_, output, max_output) =
+            request_shape(AiFeature::CourseCalendar, &context, &profile, destination);
         let provider_id = match &choice.backend {
             BackendRef::Provider { provider_id } => Some(provider_id.clone()),
             _ => None,
@@ -580,10 +583,19 @@ impl App {
                     prompt,
                     output,
                     max_output_tokens: max_output,
+                    override_budget: options.override_budget,
                 },
                 on_event,
             )
             .await;
+        // Blocked as by the check above: another run took what was left of the budget since.
+        if let Err(AppError {
+            blocked: Some(reason),
+            ..
+        }) = run
+        {
+            return Err(blocked(reason));
+        }
         let generation = |status, output_json, error_kind: Option<&str>| GenerationRecord {
             id: generation_id.to_string(),
             feature: AiFeature::CourseCalendar,
@@ -1034,9 +1046,9 @@ fn block_message(reason: BlockReason) -> &'static str {
         BlockReason::NoReadableMaterials => "This course has no syllabus or outline to read.",
         BlockReason::DisclosureNotAcknowledged => "Review what is sent and to whom first.",
         BlockReason::WeeklyRunCapReached => "This week's ChatGPT-plan runs are used up.",
-        BlockReason::BudgetReached => "This would go past your monthly AI budget.",
+        BlockReason::BudgetReached => "This could go past your monthly AI budget.",
         BlockReason::PriceUnknownNotAcknowledged => {
-            "This model has no known price, so its cost doesn't count toward your monthly budget: \
+            "This model has no known price, so your monthly budget can't hold back its runs: \
              confirm to use it."
         }
         _ => "Reading the syllabus with AI isn't available right now.",

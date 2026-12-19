@@ -42,6 +42,14 @@ On the main branch for the next pre-release; in no release yet.
   without usable dates of their own count their weeks from them.
 - `pagelamp ai`: add model providers (with an API key, or a model server on this computer), list
   their models, test one, choose the model a feature uses, and set a monthly budget.
+  The budget counts runs that failed, were stopped or were cut off too, for what the provider may
+  bill (with OpenRouter, what it says it charged if that is more than the listed price), and leaves
+  a margin for text that is longer than estimated. A run counts from its first request on, so one
+  that ends with the app or is still going isn't missed, and a failed call is tried again only if
+  the budget has room for it. Ctrl-C stops a run and counts what it used. An answer cut off at its
+  length limit says so,
+  and an Anthropic key that covers a whole organization says to create one for a single workspace
+  instead.
   `pagelamp course sharing` records whether a course's materials may be shared with AI
   services: a model in the cloud gets their text only once you answer `allowed` for the course.
   One feature uses a model so far: syllabus reading (the next item). The app's screens for it are

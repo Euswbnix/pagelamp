@@ -326,6 +326,38 @@ async fn a_reading_stopped_before_codex_starts_is_no_run_of_the_week() {
     }
 }
 
+/// Two readings at once, and room for one: the other is blocked as if it had come later. A reading
+/// whose Codex can't start is none of the week's.
+#[tokio::test]
+async fn the_weekly_cap_is_checked_again_as_a_reading_starts() {
+    let temp = tempfile::tempdir().unwrap();
+    let (app, _) = app_reading_through(temp.path(), "never started");
+    app.set_mode_a_weekly_cap(Some(1)).unwrap();
+    for (other_run, blocked) in [
+        (false, None),
+        (true, Some(BlockReason::WeeklyRunCapReached)),
+    ] {
+        let store = Store::open(&app.db_path()).unwrap();
+        let options = ReadCalendarOptions::default();
+        let result = app
+            .read_course_calendar("DEMO101", "gen-1", options, |event| {
+                if other_run && matches!(event, GenEvent::Started { .. }) {
+                    let store = Store::open(&app.db_path()).unwrap();
+                    store.record_ai_usage(&codex_run()).unwrap();
+                }
+            })
+            .await;
+        let err = result.unwrap_err();
+        assert_eq!(err.blocked, blocked, "{err:?}");
+        assert_eq!(err.kind == AppErrorKind::Blocked, other_run);
+        let usage = app.usage_summary(None).unwrap().mode_a.unwrap();
+        assert_eq!(usage.runs_this_week, u32::from(other_run));
+        // A blocked reading never started: no record of a failed one.
+        assert_eq!(store.generation("gen-1").unwrap().is_none(), other_run);
+        store.remove_all_ai_data(&[]).unwrap();
+    }
+}
+
 /// One stopped while Codex runs has sent its prompt: it counts. (A script stands in for Codex.)
 #[cfg(unix)]
 #[tokio::test]

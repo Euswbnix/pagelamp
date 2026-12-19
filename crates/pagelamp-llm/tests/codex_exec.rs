@@ -53,7 +53,7 @@ fn answer(text: &str) -> Vec<String> {
         json!({"type": "turn.started"}),
         json!({"type": "item.completed", "item": {"id": "r1", "type": "reasoning", "text": "thinking"}}),
         json!({"type": "item.completed", "item": {"id": "m1", "type": "agent_message", "text": text}}),
-        json!({"type": "turn.completed", "usage": {"input_tokens": 1200, "cached_input_tokens": 200, "cache_write_input_tokens": 0, "output_tokens": 300, "reasoning_output_tokens": 100}}),
+        json!({"type": "turn.completed", "usage": {"input_tokens": 1200, "cached_input_tokens": 200, "cache_write_input_tokens": 700, "output_tokens": 300, "reasoning_output_tokens": 100}}),
     ])
 }
 
@@ -93,11 +93,14 @@ async fn a_run_names_its_model_sends_the_prompt_on_stdin_and_reads_the_answer() 
         (
             outcome.usage.input_uncached,
             outcome.usage.cache_read,
+            outcome.usage.cache_write,
             outcome.usage.output,
             outcome.usage.reasoning
         ),
-        (1000, 200, 300, Some(100))
+        (300, 200, 700, 300, Some(100)),
+        "what was read from a cache or written to one is a part of the 1,200"
     );
+    assert_eq!(outcome.usage.input(), 1200);
 
     let run = &observed(exec.home.dir())[0];
     // The prompt went on stdin (the golden: exactly the user part) and never into argv.

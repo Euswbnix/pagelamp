@@ -507,8 +507,6 @@ impl<'a> Reading<'a> {
     ) -> Result<RunRecord> {
         let app = &self.course.app;
         let generation_id = format!("eval-{}-{repeat}", fixture.id);
-        // What the request allows. (The estimate's output may hold an allowance for thinking too.)
-        let max_output = self.facade_estimate()?.max_output_tokens;
         let events: Mutex<Vec<GenEvent>> = Mutex::new(Vec::new());
         let started_at = Utc::now();
         let today = AsOf::now_local().today;
@@ -547,9 +545,11 @@ impl<'a> Reading<'a> {
         let store = Store::open(&app.db_path())?;
         let hour = TimeDelta::hours(1);
         let ledger = store.ai_usage_between(started_at - hour, Utc::now() + hour)?;
-        // (PageLamp guesses the tokens of a reading that was stopped.)
-        let ledger = ledger.last().filter(|row| !row.estimated);
-        let mut outcome = outcome_of(result.as_ref().err(), ledger, max_output);
+        let ledger = ledger.last();
+        let mut outcome = outcome_of(result.as_ref().err(), ledger);
+        // Where the provider gave no count for one of the calls, PageLamp guesses it: too little
+        // to hold a ceiling with, so every call of that reading counts at the most it can cost.
+        let ledger = ledger.filter(|row| !row.estimated);
         if meter.stopped() && outcome.code() == "error:cancelled" {
             outcome = Outcome::Error {
                 code: NO_ROOM.into(),
@@ -653,10 +653,11 @@ async fn scan(settings: &Settings, fixture: &Fixture) -> Result<RunRecord> {
     })
 }
 
-/// How a reading ended, from the facade's error and the ledger's row. PageLamp reports an
-/// unusable answer as `bad_output` whatever the reason; the ledger tells a wrong format (the
-/// call counts as failed) and an answer that used every output token from the rest.
-fn outcome_of(err: Option<&AppError>, ledger: Option<&UsageRecord>, max_output: u64) -> Outcome {
+/// How a reading ended, from the facade's error and the ledger's row. PageLamp reports an answer
+/// without usable dates and one in the wrong format as `bad_output`; the ledger tells them apart
+/// (the second counts as failed). A model that declined gave an answer too, one without dates. The
+/// provider's filter is not the model's answer: a reading it stopped is an error, to make again.
+fn outcome_of(err: Option<&AppError>, ledger: Option<&UsageRecord>) -> Outcome {
     let Some(err) = err else {
         return Outcome::Proposal;
     };
@@ -665,12 +666,16 @@ fn outcome_of(err: Option<&AppError>, ledger: Option<&UsageRecord>, max_output: 
             code: reason.as_str().to_string(),
         };
     }
-    if err.model_error == Some(ModelErrorKind::BadOutput) {
-        return match ledger {
-            Some(row) if row.outcome == "ok" && row.output >= max_output => Outcome::CutOff,
-            Some(row) if row.outcome == "ok" => Outcome::NoDates,
-            _ => Outcome::BadFormat,
-        };
+    match err.model_error {
+        Some(ModelErrorKind::BadOutput) => {
+            return match ledger {
+                Some(row) if row.outcome == "ok" => Outcome::NoDates,
+                _ => Outcome::BadFormat,
+            };
+        }
+        Some(ModelErrorKind::CutOff) => return Outcome::CutOff,
+        Some(ModelErrorKind::Refused) => return Outcome::NoDates,
+        _ => {}
     }
     let code = match (err.model_error, err.kind) {
         (Some(kind), _) => kind.as_str().to_string(),
@@ -830,19 +835,31 @@ mod tests {
     #[test]
     fn an_unusable_answer_is_told_apart_by_the_ledger() {
         let bad = model_error(ModelErrorKind::BadOutput);
-        let of = |row: UsageRecord| outcome_of(Some(&bad), Some(&row), 4000);
+        let of = |row: UsageRecord| outcome_of(Some(&bad), Some(&row));
         assert_eq!(of(row("ok", 310)), Outcome::NoDates);
-        assert_eq!(of(row("ok", 4000)), Outcome::CutOff);
-        assert_eq!(of(row("failed", 0)), Outcome::BadFormat);
-        assert_eq!(outcome_of(None, None, 4000), Outcome::Proposal);
+        assert_eq!(of(row("failed", 310)), Outcome::BadFormat);
+        let cut_off = model_error(ModelErrorKind::CutOff);
+        let cut_off = outcome_of(Some(&cut_off), Some(&row("cut_off", 4000)));
+        assert_eq!(cut_off, Outcome::CutOff);
+        let declined = model_error(ModelErrorKind::Refused);
+        let declined = outcome_of(Some(&declined), Some(&row("refused", 40)));
+        assert_eq!(declined, Outcome::NoDates);
+        // Stopped by the provider's filter, in the answer or before it.
+        let filtered = model_error(ModelErrorKind::ContentFiltered);
+        for row in [row("content_filtered", 40), row("failed", 0)] {
+            let filtered = outcome_of(Some(&filtered), Some(&row));
+            assert_eq!(filtered.code(), "error:content_filtered");
+            assert!(!filtered.is_answer());
+        }
+        assert_eq!(outcome_of(None, None), Outcome::Proposal);
         let blocked = AppError::blocked(BlockReason::BudgetReached, "demo");
         assert_eq!(
-            outcome_of(Some(&blocked), None, 4000).code(),
+            outcome_of(Some(&blocked), None).code(),
             "blocked:budget_reached"
         );
         let busy = model_error(ModelErrorKind::Overloaded);
         assert_eq!(
-            outcome_of(Some(&busy), Some(&row("failed", 0)), 4000).code(),
+            outcome_of(Some(&busy), Some(&row("failed", 0))).code(),
             "error:overloaded"
         );
     }
@@ -866,6 +883,19 @@ mod tests {
         meter.failed("bad_output", false);
         assert_eq!(last_call(&Outcome::BadFormat, &meter), LastCall::Failed);
         assert_eq!(last_call(&Outcome::NoDates, &meter), LastCall::Answered);
+
+        // A prompt that the provider's filter refused: one call, perhaps billed.
+        let costs = CallCosts {
+            first: 10,
+            repair: 15,
+        };
+        let meter = Meter::new(costs, 100);
+        meter.started();
+        meter.failed("content_filtered", true);
+        let filtered = model_error(ModelErrorKind::ContentFiltered);
+        let filtered = outcome_of(Some(&filtered), Some(&row("failed", 0)));
+        let charge = meter.charge(None, last_call(&filtered, &meter));
+        assert_eq!((charge.micro_usd, charge.unrecorded_calls), (10, 1));
     }
 
     #[test]

@@ -122,6 +122,7 @@ export const BLOCK_REASONS = Object.keys(BLOCK_REASON_SET) as BlockReason[];
 const MODEL_ERROR_SET: Record<ModelErrorKind, true> = {
   not_signed_in: true,
   auth_rejected: true,
+  key_needs_workspace: true,
   billing_or_quota: true,
   usage_limit: true,
   rate_limited: true,
@@ -131,6 +132,7 @@ const MODEL_ERROR_SET: Record<ModelErrorKind, true> = {
   context_too_long: true,
   refused: true,
   content_filtered: true,
+  cut_off: true,
   network: true,
   timeout: true,
   bad_output: true,

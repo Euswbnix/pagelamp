@@ -50,9 +50,9 @@ pub struct RunRecord {
     /// What the reading counts against the ceiling: its cost, and the most that each of
     /// `unrecorded_calls` can have cost.
     pub charged_micro_usd: u64,
-    /// Calls of this reading that may have been billed without PageLamp recording their tokens:
-    /// tries that broke off, and answers it threw away. (Records made before this was counted
-    /// don't have it.)
+    /// Calls of this reading that count at the most they can cost, because the provider gave no
+    /// count for one of them: a try that broke off, or a server that reports none. (Records made
+    /// before this was counted don't have it.)
     #[serde(default)]
     pub unrecorded_calls: u32,
 }
@@ -63,10 +63,10 @@ pub struct RunRecord {
 pub enum Outcome {
     /// A proposal was stored.
     Proposal,
-    /// The answer came, but held no first day of classes that PageLamp could check (also what a
-    /// model that declined looks like: PageLamp doesn't keep why a model stopped).
+    /// The answer came, but held no first day of classes that PageLamp could check. Also a model
+    /// that declined.
     NoDates,
-    /// The same, with every allowed output token used: the answer was cut off.
+    /// The answer was cut off at the longest one allowed.
     CutOff,
     /// The answer wasn't in the asked-for format.
     BadFormat,
