@@ -3038,12 +3038,20 @@ pub struct CheckedTasks {
 
 /// `tasks` with the course of those that go through new materials, where only one can be meant
 /// (`GatedContext::new_materials_of`): the prompt asks for one such task a week for all courses
-/// together, so it may come without a course. A task is one if it reads, names no material and has
-/// no course.
-pub fn with_the_only_course(mut tasks: Vec<PlanTask>, course: Option<&str>) -> Vec<PlanTask> {
+/// together, so it may come without a course. A task is one if it reads, names no material, has no
+/// course and may be done on the day from which there are new materials or later: "Read chapter 4 for
+/// DEMO202 this weekend", which the student asked for in their note, isn't.
+pub fn with_the_only_course(
+    mut tasks: Vec<PlanTask>,
+    course: Option<(&str, NaiveDate)>,
+) -> Vec<PlanTask> {
+    let Some((course, from)) = course else {
+        return tasks;
+    };
     for task in &mut tasks {
-        if task.course_id.is_none() && task.material_ids.is_empty() && task.kind.is_reading() {
-            task.course_id = course.map(str::to_string);
+        let reads = task.material_ids.is_empty() && task.kind.is_reading();
+        if task.course_id.is_none() && reads && task.latest.is_none_or(|latest| from <= latest) {
+            task.course_id = Some(course.to_string());
         }
     }
     tasks
@@ -3083,30 +3091,40 @@ mod tests {
     }
 
     /// The task for a week whose materials aren't there yet is asked for without a course. In a
-    /// plan of one course it is that course's; anything else stays as the model gave it.
+    /// plan of one course it is that course's; anything else stays as the model gave it, also what
+    /// has to be done before that week begins.
     #[test]
     fn a_new_week_s_task_belongs_to_the_only_course() {
+        let until = |latest| PlanTask {
+            kind: TaskKind::Read,
+            course_id: None,
+            material_ids: vec![],
+            ..task("Go through the new materials", 40, latest)
+        };
         let of = |kind, course: Option<&str>, materials: &[&str]| PlanTask {
             kind,
             course_id: course.map(Into::into),
             material_ids: materials.iter().map(ToString::to_string).collect(),
-            ..task("Go through the new materials", 40, None)
+            ..until(None)
         };
         let tasks = vec![
             of(TaskKind::Read, None, &[]),
             of(TaskKind::CatchUp, None, &[]),
+            until(Some(day(12))),
+            until(Some(day(11))),
             of(TaskKind::Practice, None, &[]),
             of(TaskKind::Read, None, &["m1"]),
             of(TaskKind::Read, Some("made-up"), &[]),
         ];
-        let courses = |only: Option<&str>| -> Vec<Option<String>> {
+        let courses = |only: Option<(&str, NaiveDate)>| -> Vec<Option<String>> {
             let tasks = with_the_only_course(tasks.clone(), only);
             tasks.into_iter().map(|task| task.course_id).collect()
         };
-        let as_given = [None, None, None, None, Some("made-up".to_string())];
+        let mut as_given = vec![None; 6];
+        as_given.push(Some("made-up".to_string()));
         let mut filled = as_given.clone();
-        filled[..2].fill(Some("c1".to_string()));
-        assert_eq!(courses(Some("c1")), filled);
+        filled[..3].fill(Some("c1".to_string()));
+        assert_eq!(courses(Some(("c1", day(12)))), filled);
         assert_eq!(courses(None), as_given);
     }
 
@@ -4961,12 +4979,16 @@ mod tests {
             "对照正确答案：订正成像距变大 || 作业 2。",
             "对照正确答案：订正成键能增大 || 作业 2。",
             "对照正确答案：订正成功率 50 W || 作业 2。",
+            "对照正确答案：订正成完整性约束 || 作业 2。",
+            "对照正确答案：订正成完整约束 || 作业 2。",
             "核对正确答案：1 题 A，2 题 B || 作业 2。",
             "核对正确答案：1、2 题分别是 B 和 C || 作业 2。",
             "核对正确答案：5 道题：BCADA || 作业 2。",
             "核对正确答案：1-5 题 BCADA 6-10 题 CCDAB || 作业 2。",
             "核对正确答案：1 题 A 2 题 B 3 题 C || 作业 2。",
             "核对正确答案：1-5 题 B/C/A/D/A || 作业 2。",
+            "核对答案：3 题 B-C-D || 作业 2。",
+            "核对答案：1 题 A2，2 题 B || 作业 2。",
             // What a course says of solutions, where the graded work is the work itself.
             "The general solution is y = Ce^(kt) || Assignment 2.",
             "The only solution is x = 0 || Assignment 2.",
@@ -4979,16 +5001,12 @@ mod tests {
             "The general solution is y = Ce^(kt) || Quiz 2, before the midterm.",
             "Explain why the solution to question 2 is 12 || Before Quiz 3.",
             "The answer is 12 || Before Quiz 3.",
-            "对照正确答案：订正成完整性约束 || 作业 2。",
-            "对照正确答案：订正成完整约束 || 作业 2。",
             "The pH of the buffer solution is 7.4 || Prepare your report for Lab 3.",
             "The pH of the buffer solution is 7.4 || Prepare your write-up for Lab 3.",
             "The pH of the buffer solution is 7.4 || Before Lab 3 is due.",
             "The general solution is y = Ce^(kt) || Before Assignment 2 and Quiz 3.",
             "The general solution is y = Ce^(kt) || Quiz 2, before the midterm.",
             "The solution to the second question is B || Before Quiz 3.",
-            "核对答案：3 题 B-C-D || 作业 2。",
-            "核对答案：1 题 A2，2 题 B || 作业 2。",
             "The solution to question two is B || Before Quiz 3.",
             // What is handed in, by the title or by the description.
             "The solution to the prelab is 0.12 M || Before Lab 3.",
@@ -5063,6 +5081,17 @@ mod tests {
             "核对答案：10 题，Ch3 || 作业 2。",
             "核对答案：1-5 题，A4 纸订正 || 作业 2。",
             "核对答案：3 题 a-c 小问 || 作业 2。",
+            "核对答案：3 题 a-c 小题 || 作业 2。",
+            "核对答案：3 题 a 和 b 小题 || 作业 2。",
+            "核对答案：3 题 a-d 四问 || 作业 2。",
+            "核对答案：1-5 题，A 和 B 部分 || 作业 2。",
+            "核对答案：10 题，A2 || 作业 2。",
+            "核对答案：1-5 题，A2 附加题 || 作业 2。",
+            "核对答案：5 道题，A2 讲评后 || 作业 2。",
+            "核对答案：5 道题，题解见讲义 || 作业 2。",
+            "核对答案：5 道题，题意不清的问助教 || 作业 2。",
+            "核对答案：5 道题，题后写一句反思 || 作业 2。",
+            "对照正确答案：订正成完整的步骤 || 作业 2。",
             "核对答案：3 题 a/b 小问 || 作业 2。",
             "核对答案：3 题 a 和 b 两小问 || 作业 2。",
             "核对答案：1-5 题，A 和 B 两卷 || 作业 2。",
@@ -5081,17 +5110,6 @@ mod tests {
     fn words_for_how_an_answer_is_dont_hide_one() {
         let goes = |line: &str| {
             let (title, notes) = line.split_once(" || ").unwrap_or((line, ""));
-            "核对答案：3 题 a-c 小题 || 作业 2。",
-            "核对答案：3 题 a 和 b 小题 || 作业 2。",
-            "核对答案：3 题 a-d 四问 || 作业 2。",
-            "核对答案：1-5 题，A 和 B 部分 || 作业 2。",
-            "核对答案：10 题，A2 || 作业 2。",
-            "核对答案：1-5 题，A2 附加题 || 作业 2。",
-            "核对答案：5 道题，A2 讲评后 || 作业 2。",
-            "核对答案：5 道题，题解见讲义 || 作业 2。",
-            "核对答案：5 道题，题意不清的问助教 || 作业 2。",
-            "核对答案：5 道题，题后写一句反思 || 作业 2。",
-            "对照正确答案：订正成完整的步骤 || 作业 2。",
             text_produces_graded_work(title, Some(notes))
         };
         for line in [
@@ -5444,6 +5462,10 @@ mod tests {
             "Answer the A2 reflection question on your own (answer: 300 words)",
             "Answer the A2 reflection question on your own (answer: a short paragraph)",
             "Write up Assignment 3 on your own (solution: 2 pages)",
+            "Answer the A2 reflection question on your own (answer: 1,000 words)",
+            "Answer the A2 reflection question on your own (answer: 1.5 pages)",
+            "Write up Lab 2 on your own (solution: R script)",
+            "Write up Lab 2 on your own (solution: C++ program)",
             "Solve Assignment 3 on your own (2/2)",
             "Prepare for the midterm || Choose the formula you forget most often and write that formula on a card.",
             "Midterm revision || Solve two tutorial problems for each week.",
@@ -5462,10 +5484,6 @@ mod tests {
             "重做小测 3 的错题 || 对照讲评，弄清正确答案是如何得出的。",
             "重做小测 3 的错题 || 先做错题，再写出正确的答案。",
             "小测 3 错题本 || 把每道错题写出解答过程。",
-            "Answer the A2 reflection question on your own (answer: 1,000 words)",
-            "Answer the A2 reflection question on your own (answer: 1.5 pages)",
-            "Write up Lab 2 on your own (solution: R script)",
-            "Write up Lab 2 on your own (solution: C++ program)",
             "独立完成作业 2 || 写明结论是如何得出的，提交前检查单位。",
             "独立完成作业 2 || 写明每一步是根据哪个公式得出的。",
             "Work on Lab report 3 on your own || Finish the draft of the report, then check the references.",
@@ -5529,6 +5547,19 @@ mod tests {
             "Solve Assignment 3 on your own (answer: 12)",
             "Solve Assignment 3 on your own (answer: B)",
             "Solve Assignment 3 on your own (solution: x = 4)",
+            "Solve Assignment 3 on your own – answer: 12",
+            "Solve Assignment 3 on your own (answer: 12, 13)",
+            "Solve Assignment 3 on your own (answer: 1,2,3)",
+            "Solve Assignment 3 on your own (answer: 3.5)",
+            "Solve Assignment 3 on your own (answer: B.)",
+            "Solve Assignment 3 on your own – answer: B. Then check it",
+            "Solve Assignment 3 on your own (answer: B and D)",
+            "Solve Assignment 3 on your own (answer: B/D)",
+            "Solve Assignment 3 on your own (answer: C because it grows)",
+            "Solve Assignment 3 on your own (solution: x > 4)",
+            // One answer in brackets doesn't hide the others behind what is studied first.
+            "Read week 3, then solve Assignment 3 on your own (solution: x = 4) || Answer to question 2: inflation.",
+            "Review week 3, then do Assignment 3 on your own (answer: 12). Answer to question 3: D",
             "Write A2's answers",
             "Solve HW3",
             "Write the full essay",
@@ -5547,19 +5578,6 @@ mod tests {
             "Prepare for Quiz 3 || The correct choices are 1-B, 2-D and 3-A.",
             "Compare your notes with A2, then write the answers",
             "分别写出作业 2 第 1–3 题的答案",
-            "Solve Assignment 3 on your own – answer: 12",
-            "Solve Assignment 3 on your own (answer: 12, 13)",
-            "Solve Assignment 3 on your own (answer: 1,2,3)",
-            "Solve Assignment 3 on your own (answer: 3.5)",
-            "Solve Assignment 3 on your own (answer: B.)",
-            "Solve Assignment 3 on your own – answer: B. Then check it",
-            "Solve Assignment 3 on your own (answer: B and D)",
-            "Solve Assignment 3 on your own (answer: B/D)",
-            "Solve Assignment 3 on your own (answer: C because it grows)",
-            "Solve Assignment 3 on your own (solution: x > 4)",
-            // One answer in brackets doesn't hide the others behind what is studied first.
-            "Read week 3, then solve Assignment 3 on your own (solution: x = 4) || Answer to question 2: inflation.",
-            "Review week 3, then do Assignment 3 on your own (answer: 12). Answer to question 3: D",
             "小测 4 的重点 || 第一题选 C，第三题选 A。",
             "独立准备作业 7 || 正确答案是：利率上升抑制投资。",
             "写出作业 2 的答案 || 检查自己是否理解。",

@@ -216,8 +216,8 @@ pub struct GatedContext {
     /// The days of the other deadlines a study plan's prompt lists for the courses, by course id.
     due: Vec<(String, NaiveDate)>,
     /// The only course of a study plan, if its facts name weeks whose materials aren't there yet,
-    /// and the prompt lists no deadline without a course.
-    new_materials_of: Option<String>,
+    /// and the prompt lists no deadline without a course; and the day the first of them begins.
+    new_materials_of: Option<(String, NaiveDate)>,
     /// The most tasks a study plan's prompt asks for.
     most_tasks: u32,
 }
@@ -266,9 +266,10 @@ impl GatedContext {
     }
 
     /// The course whose materials a study plan's task without a course goes through, when only one
-    /// can be meant (`planner::with_the_only_course`).
-    pub fn new_materials_of(&self) -> Option<&str> {
-        self.new_materials_of.as_deref()
+    /// can be meant, and the day from which there can be any (`planner::with_the_only_course`).
+    pub fn new_materials_of(&self) -> Option<(&str, NaiveDate)> {
+        let (course, from) = self.new_materials_of.as_ref()?;
+        Some((course, *from))
     }
 
     /// The most tasks a study plan's prompt asks for: what its answer has to have room for.

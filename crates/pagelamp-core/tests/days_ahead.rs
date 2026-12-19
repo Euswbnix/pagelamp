@@ -828,7 +828,8 @@ fn a_reading_week_with_a_number_is_told_with_it() {
 }
 
 /// Where PageLamp hardly knows when a course's weeks are, it names no dates: here the slides of
-/// weeks 1 and 2 came out a week after the term's dates say.
+/// weeks 1 and 2 came out a week after the term's dates say. Only a plan is told the Mondays of the
+/// weeks to come, without their numbers: there are classes, whatever the week is called.
 #[test]
 fn dates_that_are_hardly_known_are_not_told() {
     let told_on = |store: &Store, day: &str| dated(store, day).join("; ");
@@ -875,7 +876,12 @@ fn dates_that_are_hardly_known_are_not_told() {
     let timeline = &list_courses(&store, false, on).unwrap()[0].timeline;
     assert_eq!(timeline.term.anchor_confidence, Confidence::Low);
     assert_eq!(timeline.current_week, Some(5));
-    assert!(in_plan_of(&store, on).ends_with("] none"));
+    let coming =
+        ["2026-10-12", "2026-10-19"].map(|day| format!("the week from {}", named(date(day))));
+    assert!(in_plan_of(&store, on).ends_with(&format!("] {}", coming.join(", "))));
+    // The next week by the course's count is listed.
+    add_file(&store, &course_id("DEMO101"), Some(6));
+    assert!(in_plan_of(&store, on).ends_with(&format!("] {}", coming[1])));
 }
 
 /// A plan is told the same for the days it covers, the last of them included.
@@ -956,8 +962,9 @@ fn a_plan_names_the_weeks_without_materials() {
     }
 }
 
-/// Every course of the plan has its line. Before the first class the weeks to come are named;
-/// where nothing tells the weeks, none is. A folder's name can't begin a line of its own.
+/// Every course of the plan has its line, with the id that its structure has. Before the first class
+/// the weeks to come are named; where nothing tells the weeks, none is. A folder's name can't begin
+/// a line of its own.
 #[test]
 fn the_weeks_without_materials_are_each_course_s() {
     let store = store_with(&["DEMO101"]);
@@ -1017,6 +1024,19 @@ fn the_weeks_without_materials_are_each_course_s() {
     assert_eq!(of("DEMO404"), "no week has materials listed", "{told}");
     assert_eq!(of("Z Tasks: at most 1 in all"), "none", "{told}");
     assert_eq!(new_weeks(&told).len(), 5, "{told}");
+    // White space in a folder's name stays: the model may copy the id from here.
+    for code in [
+        "PHYS 110  Optics",
+        "数据结构\u{3000}周",
+        "DEMO\u{a0}505",
+        "DEMO 505",
+    ] {
+        let store = store_with(&[code]);
+        let told = plan(&store, 14, at(date("2026-09-17"), "09:00"));
+        let id = format!("[course_id: {}]", course_id(code));
+        assert!(new_weeks(&told).concat().contains(&id), "{told}");
+        assert_eq!(told.matches(&id).count(), 2, "{told}");
+    }
 }
 
 /// A course that has only its term's dates may be in exams in the last three weeks of them.
@@ -1060,13 +1080,15 @@ fn new_materials_are_of_the_only_course() {
             ..PlanScope::default()
         };
         let context = plan_context(store, &scope, at(date("2026-09-17"), "09:00")).unwrap();
-        context.new_materials_of().map(str::to_string)
+        let of = context.new_materials_of();
+        of.map(|(course, from)| (course.to_string(), from))
     };
     let store = store_with_calendars(&["DEMO101"]);
     // No week of it has materials.
     assert_eq!(of(&store, 14), None);
     add_file(&store, &course_id("DEMO101"), Some(1));
-    assert_eq!(of(&store, 14), Some(course_id("DEMO101")));
+    let from = date("2026-09-21");
+    assert_eq!(of(&store, 14), Some((course_id("DEMO101"), from)));
     // To the Sunday of today's week.
     assert_eq!(of(&store, 4), None);
     let mut quiz = event(
@@ -1302,9 +1324,76 @@ fn a_next_week_never_contradicts_the_current_one() {
         let told = note(&store, at(date(day), "09:00"));
         assert!(told.contains("\nCurrent week: 8\n"), "{told}");
         assert_eq!(next_week(&store, date(day)), None, "{day}");
-        let in_plan = plan(&store, 21, at(date(day), "09:00"));
-        assert_eq!(new_weeks(&in_plan), [format!("- [course_id: {id}] none")]);
     }
+    // A plan names the Mondays alone, as it is told once the course has materials for a week.
+    let line = |weeks: &str| [format!("- [course_id: {id}] {weeks}")];
+    let in_plan = || plan(&store, 12, at(date("2026-11-05"), "09:00"));
+    assert_eq!(new_weeks(&in_plan()), line("no week has materials listed"));
+    add_file(&store, &id, Some(1));
+    let both = "the week from Monday, 2026-11-09, the week from Monday, 2026-11-16";
+    assert_eq!(new_weeks(&in_plan()), line(both));
+    // Week 9 is the one after the modules' week, though the dates would count 10.
+    add_file(&store, &id, Some(10));
+    assert_eq!(new_weeks(&in_plan()), line(both));
+    add_file(&store, &id, Some(9));
+    assert_eq!(
+        new_weeks(&in_plan()),
+        line("the week from Monday, 2026-11-16")
+    );
+}
+
+/// The module of the week that begins next Monday may open on the Friday, the Saturday or the Sunday
+/// before: the dates and the modules still count alike. On a Thursday that can't be told from a
+/// course that counts otherwise.
+#[test]
+fn a_module_that_opens_before_its_week_leaves_the_numbers() {
+    let monday = date("2026-10-05");
+    for (opens, numbered) in [(4, false), (3, true), (2, true), (1, true)] {
+        let store = store_with_calendars(&[]);
+        let id = canvas_course(
+            &store,
+            LmsCourseInfo {
+                course_start: Some(date("2026-09-08")),
+                course_end: Some(date("2026-12-08")),
+                ..LmsCourseInfo::default()
+            },
+        );
+        add_file(&store, &id, Some(1));
+        let day = monday - Duration::days(opens);
+        let fifth = Module {
+            id: format!("{id}/module/5"),
+            course_id: id.clone(),
+            name: "Week 5".into(),
+            position: Some(5),
+            unlock_at: Some(local(day, "08:00")),
+            week_hint: Some(5),
+        };
+        store.replace_modules(&id, &[fifth]).unwrap();
+        let told = plan(&store, 14, at(day, "09:00"));
+        assert!(told.contains("\nCurrent week: 5\n"), "{told}");
+        let week = |number: u32, from: &str| match numbered {
+            true => format!("week {number} (from {})", named(date(from))),
+            false => format!("the week from {}", named(date(from))),
+        };
+        let both = [week(5, "2026-10-05"), week(6, "2026-10-12")].join(", ");
+        let weeks = new_weeks(&told).concat();
+        assert!(weeks.ends_with(&format!("] {both}")), "{day}: {weeks}");
+    }
+}
+
+/// The week of the first class is told from that day, and not in a plan that ends before it.
+#[test]
+fn the_first_week_begins_with_the_first_class() {
+    let store = store_with(&[]);
+    add_course(&store, "DEMO101", "2027-01-14", "2027-04-09");
+    add_file(&store, &course_id("DEMO101"), Some(1));
+    let told = |days| plan(&store, days, at(date("2027-01-07"), "09:00"));
+    let line = |weeks: &str| [format!("- [course_id: {}] {weeks}", course_id("DEMO101"))];
+    assert_eq!(new_weeks(&told(7)), line("none"));
+    let first = "week 1 (from Thursday, 2027-01-14)";
+    assert_eq!(new_weeks(&told(8)), line(first));
+    let second = "week 2 (from Monday, 2027-01-18)";
+    assert_eq!(new_weeks(&told(12)), line(&format!("{first}, {second}")));
 }
 
 /// With a start alone a course's weeks are counted for a while (16, or 30 in a full-year course);
@@ -1341,19 +1430,200 @@ fn a_week_after_an_open_course_may_be_over_is_not_told() {
         }
         assert_eq!(next_week(&full_year, monday(30) + weekday), None);
     }
-    // The same for a plan, whose weeks are named until then.
+    // A plan names weeks up to three before that: the last ones counted may be exams.
     let named_in = |store: &Store, week: i64| {
         let told = plan(store, 28, at(monday(week), "09:00"));
         new_weeks(&told).concat().matches(" (from ").count()
     };
     assert_eq!(
-        [14, 15, 16].map(|week| named_in(&one_term, week)),
-        [2, 1, 0]
+        [12, 13, 14, 15, 16].map(|week| named_in(&one_term, week)),
+        [1, 0, 0, 0, 0]
     );
     assert_eq!(
-        [17, 18, 28].map(|week| named_in(&full_year, week)),
-        [3, 3, 2]
+        [14, 17, 18, 26, 28].map(|week| named_in(&full_year, week)),
+        [0, 3, 3, 1, 0]
     );
+}
+
+/// The slides of a course's weeks from Monday, 2026-09-07 on, each posted `ahead` of its Monday at
+/// 8:00. `off`: the Monday without classes, whose week has no number.
+fn weekly_slides(id: &str, ahead: Duration, off: Option<&str>) -> Vec<MaterialUpsert> {
+    let off = off.map(date);
+    let mondays = (0..13).map(|n| date("2026-09-07") + Duration::weeks(n));
+    let weeks = mondays.filter(|monday| Some(*monday) != off).zip(1..);
+    let slides = weeks.map(|(monday, week)| MaterialUpsert {
+        id: format!("{id}/file/week-{week}"),
+        course_id: id.into(),
+        module_id: None,
+        kind: MaterialKind::File,
+        title: format!("Week {week} slides"),
+        url: None,
+        local_path: None,
+        mime: None,
+        published_at: Some(local(monday, "08:00") - ahead),
+        week_hint: Some(week),
+    });
+    slides.collect()
+}
+
+/// On every day of ten weeks, of a course whose slides are there once they are posted: how many plans
+/// name no week, how many name one without its number, and the last day that any of them names. Each
+/// named day is one on which the app shows classes, and the week it shows is the one that is named.
+#[test]
+fn every_day_of_a_term_names_weeks_of_classes() {
+    let own_dates = |term: Option<(&str, &str)>, end: Option<&str>| LmsCourseInfo {
+        course_start: Some(date("2026-09-08")),
+        course_end: end.map(date),
+        term_name: Some("Fall 2026".into()),
+        term_start: term.map(|(start, _)| date(start)),
+        term_end: term.map(|(_, end)| date(end)),
+        ..LmsCourseInfo::default()
+    };
+    let canvas = |lms: LmsCourseInfo| {
+        let store = store_with_calendars(&[]);
+        let id = canvas_course(&store, lms);
+        (store, id)
+    };
+    let school = |lms: LmsCourseInfo| {
+        let store = store_with_calendars(&[]);
+        let id = canvas_course_in(&store, SCHOOL, "DEM101H5 F LEC0101 20269", lms);
+        (store, id)
+    };
+    let with_break = |numbered| (course_with_reading_week(numbered), course_id("DEMO101"));
+    let early = Some(("2026-09-01", "2026-12-31"));
+    let only_the_term = LmsCourseInfo {
+        course_start: None,
+        ..own_dates(early, None)
+    };
+    let to_the_last_class = |term| canvas(own_dates(term, Some("2026-12-08")));
+    let without_an_end = own_dates(Some(("2026-09-08", "2026-12-22")), None);
+    let (friday, sunday) = (Duration::hours(62), Duration::hours(14));
+    let (no, off) = (Duration::zero(), Some("2026-10-26"));
+    let (term, its_end) = (("2026-09-14", 14), ("2026-10-12", 28));
+    // The course; how long before its Monday a week's slides are posted, and whether in a module
+    // that opens then; the week without classes; the first of the days, and how many a plan has.
+    // Then what is told.
+    let rows = [
+        (
+            to_the_last_class(None),
+            no,
+            false,
+            None,
+            term,
+            (0, 0, "2026-11-30"),
+        ),
+        (
+            to_the_last_class(early),
+            no,
+            false,
+            None,
+            term,
+            (7, 63, "2026-11-16"),
+        ),
+        (
+            school(LmsCourseInfo::default()),
+            no,
+            false,
+            off,
+            term,
+            (1, 0, "2026-11-30"),
+        ),
+        (
+            school(only_the_term),
+            no,
+            false,
+            off,
+            term,
+            (8, 62, "2026-11-30"),
+        ),
+        (
+            to_the_last_class(None),
+            friday,
+            true,
+            None,
+            term,
+            (0, 0, "2026-11-30"),
+        ),
+        (
+            to_the_last_class(None),
+            sunday,
+            true,
+            None,
+            term,
+            (0, 0, "2026-11-30"),
+        ),
+        (
+            with_break(false),
+            no,
+            false,
+            off,
+            term,
+            (1, 0, "2026-11-30"),
+        ),
+        (
+            with_break(true),
+            no,
+            false,
+            None,
+            term,
+            (1, 0, "2026-11-30"),
+        ),
+        (
+            canvas(without_an_end),
+            no,
+            false,
+            None,
+            its_end,
+            (21, 0, "2026-11-30"),
+        ),
+    ];
+    for (row, ((store, id), ahead, in_modules, off, (first, days), expected)) in
+        rows.into_iter().enumerate()
+    {
+        let slides = weekly_slides(&id, ahead, off);
+        let module = |slide: &MaterialUpsert| Module {
+            id: slide.id.replace("/file/", "/module/"),
+            course_id: id.clone(),
+            name: slide.title.replace(" slides", ""),
+            position: slide.week_hint.map(Into::into),
+            unlock_at: slide.published_at,
+            week_hint: slide.week_hint,
+        };
+        if in_modules {
+            let modules: Vec<Module> = slides.iter().map(module).collect();
+            store.replace_modules(&id, &modules).unwrap();
+        }
+        let (mut none, mut without_number, mut named) = (0, 0, Vec::new());
+        for day in (0..70).map(|n| date(first) + Duration::days(n)) {
+            let now = at(day, "20:00");
+            for slide in slides.iter().filter(|s| s.published_at <= Some(now.now)) {
+                store.upsert_material(slide).unwrap();
+            }
+            let told = new_weeks(&plan(&store, days, now)).concat();
+            none += u32::from(told.ends_with("] none"));
+            without_number += u32::from(told.contains("the week from "));
+            let mut mondays = told.split("from Monday, ");
+            let mut before = mondays.next().unwrap();
+            for rest in mondays {
+                let number = before.trim_end_matches([' ', '(']).rsplit(' ').next();
+                named.push((day, date(&rest[..10]), number.unwrap().parse().ok()));
+                before = rest;
+            }
+        }
+        let last = named.iter().map(|(_, monday, _)| *monday).max().unwrap();
+        let told = (none, without_number, &*last.to_string());
+        assert_eq!(told, expected, "row {row}");
+        for (day, monday, number) in named {
+            let shown = &list_courses(&store, false, at(monday, "20:00")).unwrap()[0].timeline;
+            let week: Option<u32> = number.or(shown.current_week);
+            let shown = (shown.phase, shown.current_week);
+            assert_eq!(
+                shown,
+                (CoursePhase::Teaching, week),
+                "row {row}, {day}: {monday}"
+            );
+        }
+    }
 }
 
 /// Items on every day from `first` on, the first one done.

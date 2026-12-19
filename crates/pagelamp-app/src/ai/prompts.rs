@@ -53,8 +53,11 @@ pub const STUDY_PLAN: &str = "You help a university student plan their study tim
     than <pagelamp_facts> allows, propose what matters most and leave the rest out. \
     <pagelamp_facts> names each course's later weeks of classes that have no materials listed yet. \
     For each week named there plan at most one task to go through its materials, for all courses \
-    together, without saying what's in them. If none is named, plan no such task. In a break, plan \
-    catching up and review. Plan nothing for a morning exam on its own day. \
+    together, without saying what's in them. Where it says \"none\" for a course, there is no such \
+    week or none can be told: plan no such task for it. Where it says \"no week has materials \
+    listed\", nothing shows that the course gives out materials week by week: don't count on any, \
+    and plan no such task for it. In a break, plan catching up and review. Plan nothing for a \
+    morning exam on its own day. \
     PageLamp puts each task on the emptiest day of its window, the first one if several are \
     equal: don't choose dates beyond that window or name the day a task is done on. Give the \
     last review before a quiz or an exam an earliest day one or two study days before it. The app \
@@ -195,9 +198,13 @@ mod tests {
     #[test]
     fn the_plan_prompt_gives_each_new_week_one_task_at_most() {
         let rule = "For each week named there plan at most one task to go through its materials, \
-                    for all courses together, without saying what's in them. If none is named, \
-                    plan no such task.";
+                    for all courses together, without saying what's in them.";
         assert!(STUDY_PLAN.contains(rule));
+        // As the facts write them (`name_new_weeks`).
+        for none in ["none", "no week has materials listed"] {
+            let says = format!("Where it says \"{none}\"");
+            assert!(STUDY_PLAN.contains(&says), "{none}");
+        }
         assert!(!STUDY_PLAN.contains("two weeks"));
     }
 
