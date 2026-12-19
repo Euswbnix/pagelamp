@@ -3266,11 +3266,9 @@ mod tests {
 
     #[test]
     fn a_title_can_name_a_year_before_the_course() {
-        let own = OwnName {
-            code: OwnCode::of("DEMO2025"),
-            words: Vec::new(),
-            years: vec!["2001".into(), "2026".into()],
-        };
+        let (_, mut course) = store_of_course("World Politics since 2001, Fall 2026");
+        course.code = Some("DEMO2025".into());
+        let own = OwnName::of(&course);
         let earlier =
             |title: &str, start: &str| years_before(title, &own, start.parse().unwrap()) > 0;
         for title in [

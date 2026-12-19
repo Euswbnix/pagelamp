@@ -1381,6 +1381,25 @@ mod tests {
     }
 
     #[test]
+    fn a_weeks_number_without_a_day_is_no_date() {
+        for (text, expected) in [
+            ("The last class is on December 4.", true),
+            ("Week 5 (October 5): Rivers of the north", true),
+            (
+                "Week 4: Rivers of the north\nMy office hours move to September 30.",
+                false,
+            ),
+            ("Welcome to the course.", false),
+        ] {
+            let part = TextPart {
+                locator: None,
+                text: text.into(),
+            };
+            assert_eq!(finds_dates(&[part]), expected, "{text}");
+        }
+    }
+
+    #[test]
     fn only_days_off_come_in_lists() {
         for (line, expected) in [
             ("Oct 13 and 15: no class", vec!["10-13", "10-15"]),
