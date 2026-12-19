@@ -505,11 +505,17 @@ fn fill_course(store: &Store, dir: &str, other: &str) {
     add_calendar(store, &course_id, "user", "accepted");
     let conn = store.conn();
     conn.execute(
-        "UPDATE course_calendars SET evidence_json = ?2, manifest_json = ?3 WHERE course_id = ?1",
+        "UPDATE course_calendars SET evidence_json = ?2, manifest_json = ?3, checks_json = ?4
+         WHERE course_id = ?1",
         [
             &course_id,
             &json!([{ "material_id": file, "quote": "classes start" }]).to_string(),
             &json!([{ "material_id": file, "content_hash": "h", "chunk_ords": [0] }]).to_string(),
+            &json!({
+                "conflicts": [{ "options": [{ "evidence": [{ "material_id": file }] }] }],
+                "not_shown": [{ "evidence": [{ "material_id": file, "quote": "Week 8" }] }],
+            })
+            .to_string(),
         ],
     )
     .unwrap();
@@ -638,6 +644,7 @@ fn a_renamed_folder_keeps_everything_set_for_the_course() {
         "courses.id",
         "courses.calendar_sources",
         "course_calendars.course_id",
+        "course_calendars.checks_json",
         "course_calendars.evidence_json",
         "course_calendars.manifest_json",
         "generations.course_id",
