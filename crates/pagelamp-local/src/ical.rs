@@ -13,8 +13,7 @@ use chrono::{DateTime, Local, NaiveTime, TimeDelta, TimeZone, Utc};
 use icalendar::{CalendarDateTime, Component, DatePerhapsTime};
 use pagelamp_core::Store;
 use pagelamp_core::calendar_entry::{
-    assignment_kind, canvas_feed_kind, described_kind, kind_behind_a_code, meeting_kind,
-    named_kind, names_a_class,
+    assignment_kind, canvas_feed_kind, described_kind, kind_behind_a_code, meeting_kind, named_kind,
 };
 use pagelamp_core::dates::{end_of_day, local_to_utc, time_zone};
 use pagelamp_core::ingest::sha256_hex;
@@ -449,9 +448,9 @@ struct Entry<'a> {
 ///
 /// The description says what an entry is only where that is a moment in another calendar. That of
 /// a class says when homework is due as often as not, and Canvas's are an assignment's
-/// instructions ("test your code"), so of these it counts only where it begins with the quiz or the
-/// exam that this is (`described_kind`), and the title says nothing. It is only used here: it is
-/// never stored (docs/ARCHITECTURE.md §3 rule 4).
+/// instructions ("test your code"), so of these it counts only where the title says nothing and it
+/// names the quiz, the exam or the due time that this is (`described_kind`). It is only used here:
+/// it is never stored (docs/ARCHITECTURE.md §3 rule 4).
 fn classify(entry: &Entry<'_>) -> EventKind {
     let canvas = canvas_feed_kind(entry.uid);
     if canvas == Some(EventKind::AssignmentDue) {
@@ -471,10 +470,7 @@ fn classify(entry: &Entry<'_>) -> EventKind {
             return named_kind(entry.description).unwrap_or(EventKind::ClassEvent);
         }
     }
-    if names_a_class(entry.title) {
-        return EventKind::ClassEvent;
-    }
-    described_kind(entry.description).unwrap_or(EventKind::ClassEvent)
+    described_kind(entry.title, entry.description).unwrap_or(EventKind::ClassEvent)
 }
 
 /// How long an entry lasts ("PT1H30M", "P1W", RFC 5545 §3.3.6), which a calendar may say in place
@@ -948,6 +944,151 @@ mod tests {
         }
     }
 
+    /// An entry that lasts, or one of Canvas's calendar, whose title says nothing is what its
+    /// description begins with or has on a line of its own. What else a description says is about
+    /// another entry.
+    #[test]
+    fn a_description_can_say_what_an_entry_is() {
+        use EventKind::{AssignmentDue, ClassEvent, Exam, QuizDue};
+        for (title, description, kind) in [
+            ("DEMO101", "Event type: Exam", Exam),
+            ("DEMO101", "Type: Exam", Exam),
+            ("DEMO101", "Activity: Exam", Exam),
+            ("DEMO101", "Category: Exam", Exam),
+            ("DEMO101", "Component: Exam", Exam),
+            ("DEMO101", "Course: DEMO101\nType: Exam", Exam),
+            (
+                "DEMO101",
+                "Introduction to Demo Studies\nFinal Exam\nRoom B12",
+                Exam,
+            ),
+            ("DEMO101", "Intro<br>Final Exam<br>Gym A", Exam),
+            ("DEMO101", "<p>Intro to Demo</p><p>Final Exam</p>", Exam),
+            ("DEMO101", "Intro to Demo Studies\nFinal Exam\nGym A", Exam),
+            ("DEMO101", "In-class midterm", Exam),
+            ("DEMO101", "First midterm", Exam),
+            ("DEMO101", "1st midterm", Exam),
+            ("DEMO101", "Online exam", Exam),
+            ("DEMO101", "Lab exam", Exam),
+            ("DEMO101", "Cumulative final exam", Exam),
+            ("DEMO101", "Deferred exam", Exam),
+            ("DEMO101", "Final (cumulative)", Exam),
+            ("DEMO101", "Final", Exam),
+            ("DEMO101", "&nbsp;Midterm 1", Exam),
+            ("DEMO101", "DEMO101H1 F\nFinal exam", Exam),
+            ("DEMO101", "Examination", Exam),
+            ("DEMO101", "Instructor: A. Demo\nFinal exam", Exam),
+            ("DEMO101", "Midterm in two weeks", Exam),
+            ("DEMO101", "Final exam, seat 43", Exam),
+            ("DEMO101", "DEMO101 - Final exam", Exam),
+            ("DEMO101", "Quiz", QuizDue),
+            ("DEMO101", "In-class quiz", QuizDue),
+            ("DEMO101", "Term test", QuizDue),
+            ("DEMO101", "Unit test 2", QuizDue),
+            ("DEMO101", "Term test 1", QuizDue),
+            ("DEMO101", "Quiz 1", QuizDue),
+            ("DEMO101", "Intro to Demo Studies\nUnit test", QuizDue),
+            // An outline of the course, or another entry.
+            ("DEMO101", "Final remarks", ClassEvent),
+            ("DEMO101", "Quiz yourself before class", ClassEvent),
+            ("DEMO101", "Test your code before class", ClassEvent),
+            ("DEMO101", "Exam review, bring questions", ClassEvent),
+            ("DEMO101", "For the final exam", ClassEvent),
+            (
+                "DEMO101",
+                "Intro to Demo\nMidterm: Oct 14\nFinal exam: Dec 10",
+                ClassEvent,
+            ),
+            ("DEMO101", "Grading: midterm 30%, final 40%", ClassEvent),
+            ("DEMO101", "Assessment: Exam", ClassEvent),
+            ("DEMO101", "Recursion\nMidterm 1 on Friday", ClassEvent),
+            (
+                "DEMO101",
+                "Homework 30%\nMidterm 30%\nFinal 40%",
+                ClassEvent,
+            ),
+            (
+                "DEMO101",
+                "Intro to Demo\nAssessment:\n- Homework\n- Midterm\n- Final exam",
+                ClassEvent,
+            ),
+            (
+                "DEMO101",
+                "Intro to Demo\n• Midterm\n• Final exam",
+                ClassEvent,
+            ),
+            (
+                "DEMO101",
+                "Intro to Demo<ul>\n<li>Midterm</li>\n<li>Final exam</li>\n</ul>",
+                ClassEvent,
+            ),
+            (
+                "DEMO101",
+                "Intro to Demo\nFinal exam:\nDecember",
+                ClassEvent,
+            ),
+            ("DEMO101", "Assignment 2 is due on Friday", ClassEvent),
+            ("DEMO101", "Homework 2 is due tomorrow", ClassEvent),
+            ("DEMO101", "Submit it online", ClassEvent),
+            ("DEMO101", "Due next week: Homework 3", ClassEvent),
+            ("DEMO101", "Due Friday: Homework 3", ClassEvent),
+            ("DEMO101", "Due to the holiday, no class", ClassEvent),
+            ("DEMO101", "Homework 30\nMidterm 30\nFinal 40", ClassEvent),
+            // In a class a quiz can be held, unless it is on another day.
+            ("Lecture 12", "Midterm 1 (covers lectures 1-11)", Exam),
+            ("DEMO101 Lecture", "Midterm 1 in class, chapters 1-5", Exam),
+            (
+                "Tutorial 4",
+                "Quiz 2 (first 20 minutes), then problems",
+                QuizDue,
+            ),
+            ("DEMO101 (Lecture Hall 3)", "Final exam", Exam),
+            ("Lecture 12", "Recursion\nMidterm 1", Exam),
+            ("Lecture 12", "Midterm 1 is today, Oct 14", Exam),
+            ("Lecture 12", "Midterm 1 will be held in class", Exam),
+            ("Lecture 9", "Midterm in two weeks", ClassEvent),
+            ("Lecture 9", "Midterm 1 is next week", ClassEvent),
+            ("Lecture 9", "Midterm 1 on Friday! Recursion", ClassEvent),
+            ("Lecture 9", "Quiz 12 tomorrow", ClassEvent),
+            ("Lecture 9", "Midterm 1 will be held on Monday", ClassEvent),
+            ("Lecture 9", "Midterm is Oct 14", ClassEvent),
+            ("Tutorial 4", "Quiz 2 next class", ClassEvent),
+            ("Lecture 9", "Quiz 2 solutions, then recursion", ClassEvent),
+            ("Lecture 9", "Quiz 3 prep", ClassEvent),
+            ("Lecture 9", "Midterm 1 review", ClassEvent),
+            // A review is about the exam, and what is due in a class is homework.
+            ("Midterm review", "Midterm 1, chapters 1-5", ClassEvent),
+            ("Review session", "For the final exam", ClassEvent),
+            ("Review session", "Final exam\nRoom 5", ClassEvent),
+            ("Lecture 5", "Assignment 2 is due next week", ClassEvent),
+            ("Lecture 5", "Due 11:59 pm: homework 2", ClassEvent),
+            ("Tutorial 5", "Submit homework 2 by 5 pm", ClassEvent),
+            // Due then.
+            ("Essay 1", "Due 11:59 pm on the course site", AssignmentDue),
+            ("Project proposal", "Submit the PDF by 5 pm", AssignmentDue),
+            ("Lab report 2", "Due today", AssignmentDue),
+            ("Reading response 3", "due before class", AssignmentDue),
+            ("Case study write-up", "Due at noon", AssignmentDue),
+            ("Pset 3", "Due at 5pm", AssignmentDue),
+            ("Poster", "Assignment due: upload the PDF", AssignmentDue),
+            ("Poster", "Deadline 5 pm", AssignmentDue),
+            ("Poster", "<p>Due at noon</p>", AssignmentDue),
+            ("Lab 3", "Submit it online", ClassEvent),
+        ] {
+            for (uid, lasts) in [
+                ("1@example.edu", true),
+                ("event-calendar-event-1", true),
+                ("event-calendar-event-1", false),
+            ] {
+                assert_eq!(
+                    kind_of(uid, title, description, lasts),
+                    kind,
+                    "{uid} {lasts}: {title} / {description}"
+                );
+            }
+        }
+    }
+
     /// The bracket at the end of a title is the course in Canvas's feed, and in another calendar
     /// where it names one of the student's: what the course is called says nothing about the entry.
     /// Else it can be the kind itself.
@@ -1010,6 +1151,47 @@ mod tests {
                 ClassEvent,
             ),
             ("11@example.edu", "Homework 2 [Quiz]", AssignmentDue),
+            ("18@example.edu", "Room B12 [DEMO101 Final]", Exam),
+            ("19@example.edu", "Room B12 [DEMO101 Mid-term 1]", Exam),
+            ("20@example.edu", "Room B12 [DEMO101 Term test]", QuizDue),
+            ("21@example.edu", "Room B12 [DEMO101 Unit test]", QuizDue),
+            ("22@example.edu", "Room B12 [DEMO101 Test II]", QuizDue),
+            (
+                "23@example.edu",
+                "Chapter 3 problems [DEMO101 Homework 2]",
+                AssignmentDue,
+            ),
+            (
+                "24@example.edu",
+                "Chapter 3 problems [DEMO101 Assignment 2 due]",
+                AssignmentDue,
+            ),
+            ("25@example.edu", "Essay 1 [DEMO101 due]", AssignmentDue),
+            (
+                "26@example.edu",
+                "Room B12 [DEMO101 Due Process]",
+                ClassEvent,
+            ),
+            (
+                "27@example.edu",
+                "Room B12 [DEMO101 Homework Help]",
+                ClassEvent,
+            ),
+            (
+                "28@example.edu",
+                "Room B12 [DEMO101 Software Test]",
+                ClassEvent,
+            ),
+            (
+                "29@example.edu",
+                "Room B12 [DEMO101 Unit Test Design]",
+                ClassEvent,
+            ),
+            (
+                "30@example.edu",
+                "Room B12 [DEMO101 Final Year Project II]",
+                ClassEvent,
+            ),
         ] {
             let entry = |end: &str| {
                 format!(
