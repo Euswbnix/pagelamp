@@ -540,6 +540,17 @@ static HOW_MANY_ZH: LazyLock<Regex> =
     LazyLock::new(|| regex("^[0-9]+(?:[-–~、,到至和][0-9]+)*(?:分钟|个?小时|道|题)"));
 /// "正确答案是利率上升", and what comes after "是".
 static CORRECT_ZH: LazyLock<Regex> = LazyLock::new(|| regex("正确答案(是|为|:)([^,。;:!?\n]+)"));
+/// After "核对正确答案:", "对照正确答案:": what the student does with it.
+static GOES_OVER_ZH: LazyLock<Regex> = LazyLock::new(|| regex("^(?:找出|订正|弄懂|理解)"));
+/// A text to learn: "听写这段话:第 5 课课文", "默写这段文字:…", "抄写这段话:第 8 课第二段". Copied
+/// words can be for an essay, unless they are named by their place.
+static DICTATED_ZH: LazyLock<Regex> = LazyLock::new(|| {
+    let words = "(?:(?:下面|以下)这?|这)一?[句段](?:话|文字):";
+    regex(&format!(
+        "[听默]写(?:下|出)?{words}\
+         |抄写{words}(?:第[0-9一二两三四五六七八九十]+[课章节页段句])+(?:$|[。,;!?\n])",
+    ))
+});
 /// "写明主要原因是…", "在报告里写上结论是…", the same.
 static STATED_ZH: LazyLock<Regex> = LazyLock::new(|| {
     regex(
@@ -785,8 +796,16 @@ fn is_given_in_chinese(text: &str) -> bool {
         |found: regex::Captures| !FOUND_ZH.is_match(&found[1]) && !FOUND_OUT_ZH.is_match(&found[1]);
     let correct = |found: regex::Captures| {
         let before = part_before(text, found.get_match().start());
-        let taken_as = &found[1] == "为" && TAKEN_AS_ZH.is_match(before);
-        !taken_as && !FOUND_OUT_ZH.is_match(&found[2])
+        let value = &found[2];
+        let no_answer = match &found[1] {
+            "为" => TAKEN_AS_ZH.is_match(before),
+            ":" => {
+                let goes_over = [&HOW_MANY_ZH, &TO_DO_ZH, &GOES_OVER_ZH];
+                WORKS_ON_ZH.is_match(before) && goes_over.iter().any(|what| what.is_match(value))
+            }
+            _ => false,
+        };
+        !no_answer && !FOUND_OUT_ZH.is_match(value)
     };
     ANSWER_GIVEN_ZH.is_match(text)
         || (NUMBER_GIVEN_ZH.captures_iter(text)).any(|found| {
@@ -836,6 +855,11 @@ pub(crate) fn gives_an_answer_in_chinese(text: &str) -> bool {
         !no_answer && !unsure && !FOUND_OUT_ZH.is_match(value) && !PROPERTY_ZH.is_match(value)
     });
     of_a_question || is_given_in_chinese(&text)
+}
+
+/// The same for a task's title alone, where a text to learn is no answer.
+pub(crate) fn title_gives_an_answer_in_chinese(title: &str) -> bool {
+    gives_an_answer_in_chinese(&DICTATED_ZH.replace_all(&squeezed(title), ""))
 }
 
 /// Whether a Chinese text that names graded work asks for the work itself ("写出作业 2 的答案",

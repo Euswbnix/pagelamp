@@ -1571,15 +1571,16 @@ fn random_plans_count_every_day_once() {
     let week_ago = today - Duration::days(7);
     // (Shown, day, course, title) of an item, and whether it is done.
     type Key = (NaiveDate, usize, usize);
+    type Items = Vec<(Key, bool)>;
     let (mut several, mut since_a_day, mut again) = (0, 0, 0);
     let (mut evenings, mut repeated) = (0, 0);
     for round in 0..600 {
         store.conn().execute("DELETE FROM study_plans", []).unwrap();
         // The day each was saved on, the first it speaks of by that, and its items.
-        let mut plans: Vec<(NaiveDate, NaiveDate, Vec<(Key, bool)>)> = Vec::new();
+        let mut plans: Vec<(NaiveDate, NaiveDate, Items)> = Vec::new();
         let mut saved = today - Duration::days(below(14) as i64);
         for _ in 0..1 + below(4) {
-            let mut items: Vec<(Key, bool)> = Vec::new();
+            let mut items = Items::new();
             // An edited copy keeps the days that are over, or some of them.
             if let Some((.., last)) = plans.last()
                 && below(3) == 0
@@ -1616,7 +1617,7 @@ fn random_plans_count_every_day_once() {
         }
 
         // The plans that were the newest at some time in these days, the newest first.
-        let mut read: Vec<(NaiveDate, Vec<(Key, bool)>, &[(Key, bool)])> = Vec::new();
+        let mut read: Vec<(NaiveDate, Items, &Items)> = Vec::new();
         for (saved, begins, all) in plans.iter().rev() {
             let mut items = all.clone();
             items.retain(|((day, ..), _)| (week_ago..today).contains(day));

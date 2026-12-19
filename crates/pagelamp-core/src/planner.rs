@@ -1441,8 +1441,8 @@ fn is(word: &Word, one_of: &[&str]) -> bool {
 /// What ends the search for what a verb makes: "Finish the readings before the essay".
 const OBJECT_ENDS: [&str; 4] = ["before", "until", "till", "for"];
 
-fn asks_for_graded_work(text: &str, wording: Wording) -> bool {
-    let words = in_clauses(text);
+/// Whether the word at `at` names graded work.
+fn names_graded_work(words: &[Word], at: usize) -> bool {
     let numbered = |w: &str, prefix: &str| {
         w.strip_prefix(prefix)
             .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()))
@@ -1468,15 +1468,19 @@ fn asks_for_graded_work(text: &str, wording: Wording) -> bool {
             _ => false,
         }
     };
-    let names = |at: usize| {
-        let word = &words[at];
-        (is(word, &GRADED_WORDS) && !no_name(at))
-            || ["a", "hw", "ps", "q"]
-                .iter()
-                .any(|prefix| numbered(&word.text, prefix))
-            || (word.text == "problem" && words.get(at + 1).is_some_and(|w| w.text == "set"))
-    };
-    let named: Vec<usize> = (0..words.len()).filter(|at| names(*at)).collect();
+    let word = &words[at];
+    (is(word, &GRADED_WORDS) && !no_name(at))
+        || ["a", "hw", "ps", "q"]
+            .iter()
+            .any(|prefix| numbered(&word.text, prefix))
+        || (word.text == "problem" && words.get(at + 1).is_some_and(|w| w.text == "set"))
+}
+
+fn asks_for_graded_work(text: &str, wording: Wording) -> bool {
+    let words = in_clauses(text);
+    let named: Vec<usize> = (0..words.len())
+        .filter(|at| names_graded_work(&words, *at))
+        .collect();
     let named_abroad =
         graded::Text::new(text).names_graded_work() || graded::names_an_essay_in_chinese(text);
     if named.is_empty() && !named_abroad {
@@ -1559,19 +1563,72 @@ fn tells_an_answer(asked: &Asked<'_>, text: &str) -> bool {
 /// Whether a task's title tells an answer, or the words to hand in, where only its description
 /// names the graded work: "The answer to question 2 is 12 || Hand it in with Assignment 3.", "Your
 /// thesis is that trade lowered wages || Essay 2.". A title that asks for work tells none ("Solve
-/// problems 1-5 || Problem Set 3").
-fn title_tells_an_answer(title: &str) -> bool {
+/// problems 1-5 || Problem Set 3"), nor does one that names a text to study ("Memorise this text:
+/// …"), or what a course says of solutions, for a test or a lab that is still ahead.
+fn title_tells_an_answer(title: &str, description: &str) -> bool {
     let words = in_clauses(title);
     let asked = Asked {
         words: &words,
         named: &[],
         only_ahead: false,
     };
-    let told = |at: usize| asked.is_told_the_answer(at) && !asked.is_about_solutions(at);
+    // "The solution to the second question is B", "… to question two …".
+    static A_QUESTION: LazyLock<Regex> = LazyLock::new(|| {
+        graded::regex(
+            "\\b(?:first|second|third|fourth|fifth|last|final|bonus) (?:question|problem|exercise|part)\\b\
+             |\\b(?:question|problem|exercise|part) (?:one|two|three|four|five|six)\\b",
+        )
+    });
+    let a_fact = !(0..words.len()).any(|at| asked.names_a_question(at))
+        && !A_QUESTION.is_match(&title.to_lowercase())
+        && names_only_what_is_ahead(description);
+    let told = |at: usize| {
+        let of_solutions = is(&words[at], &["solution", "solutions"]);
+        asked.is_told_the_answer(at) && !asked.is_about_solutions(at) && !(a_fact && of_solutions)
+    };
     (0..words.len()).any(|at| told(at) || asked.is_told_the_words(at))
         || answers_a_question(title)
-        || graded::gives_an_answer_in_chinese(title)
-        || gives_the_words(title)
+        || graded::title_gives_an_answer_in_chinese(title)
+        || hands_over_the_words(title)
+}
+
+/// Whether the graded work that a description names is only a test or a lab that the task prepares
+/// for: "Section 2.1, before Friday's quiz", "Prelab for Lab 3", "Lab 4 preparation". Not "Lab
+/// report 3", "Prepare your report for Lab 3", "Before Assignment 2 is due".
+fn names_only_what_is_ahead(description: &str) -> bool {
+    let words = in_clauses(description);
+    let ahead = |at: usize| {
+        let same = |w: &&Word| w.clause == words[at].clause;
+        let digits = |w: &&Word| w.text.chars().all(|c| c.is_ascii_digit());
+        let after = words[at + 1..].iter().take_while(same);
+        let after: Vec<_> = after.skip_while(digits).take(2).collect();
+        let before: Vec<_> = words[..at].iter().rev().take_while(same).collect();
+        let lab = words[at].text == "lab";
+        let goes_to = |one_of: &[&str], most: usize| {
+            let to = before.iter().take(most).position(|w| is(w, one_of));
+            to.is_some_and(|to| {
+                !before[..to].iter().any(|w| {
+                    is(w, &PRODUCE_VERBS) || is(w, QUESTIONS) || is(w, &["solve", "answer", "in"])
+                })
+            })
+        };
+        let says = |at: usize, one_of: &[&str]| after.get(at).is_some_and(|w| is(w, one_of));
+        // ("Prepare your write-up for Lab 3" is the work itself.)
+        let prepares = before
+            .iter()
+            .any(|w| is(w, &["prelab", "pre", "read", "prepare"]))
+            && !before.iter().any(|w| is(w, &PRODUCE_VERBS));
+        (is(&words[at], &SAT) || lab)
+            && (says(0, &["prep", "preparation", "prelab", "revision", "recap"])
+                || lab && says(0, &["manual", "handout"])
+                || lab && before.first().is_some_and(|w| w.text == "pre")
+                || goes_to(&["before", "until", "ahead"], 5)
+                    && !(lab && says(0, &["is"]) && says(1, &["due", "handed", "submitted"]))
+                || goes_to(&["for"], 5) && (!lab || prepares))
+    };
+    (0..words.len()).all(|at| !names_graded_work(&words, at) || ahead(at))
+        && !graded::Text::new(description).names_graded_work()
+        && !graded::names_an_essay_in_chinese(description)
 }
 
 /// A text that names graded work, for the question whether a word of it asks for that work.
@@ -2046,6 +2103,54 @@ impl Asked<'_> {
 /// "Start with this sentence: The crisis began …": what comes after it is to be handed in.
 /// Not "Read the following text: Chapter 3".
 fn gives_the_words(text: &str) -> bool {
+    gives_words_that(text, |_, _, _| true)
+}
+
+/// The same for a title alone, where only words to hand in count: "Use this thesis: …", "Explain
+/// the crash with this sentence: …". Not "Memorise this text: …", "Run this code: …", "Rewrite
+/// these sentences: workbook page 14", where a text to study has the same form.
+fn hands_over_the_words(title: &str) -> bool {
+    static HANDS_OVER: LazyLock<Regex> = LazyLock::new(|| {
+        graded::regex(
+            "(?:^|[.,;:!?])(?: ?(?:and|then))?$|\\b(?:with|using|around)$\
+             |\\b(?:end|finish|close|conclude|open)(?: (?:the|your) [a-z]+)? on$\
+             |\\b(?:use|submit|add|include|insert|paste|put|quote|state|upload|hand in|turn in\
+             |write|type|copy|rewrite)(?: (?:down|out|in|up|exactly|only|just|also))*\
+             (?: (?:to|in|into) (?:the|your) [a-z]+)?$",
+        )
+    });
+    static COPIES: LazyLock<Regex> =
+        LazyLock::new(|| graded::regex("\\b(?:write|type|copy|rewrite)\\b[^.,;:!?]*$"));
+    static A_PLACE: LazyLock<Regex> = LazyLock::new(|| {
+        graded::regex(
+            "^(?:(?:the|your) )?(?:(?:workbook|textbook|handout|worksheet|notes),? )?\
+             (?:page|pp?\\.|chapter|ch\\.|unit|lesson|section|lecture|exercise|example|dialogue)s? ?[0-9]",
+        )
+    });
+    // "Chapter 3 shows that the dream has failed" is no place.
+    static SAYS: LazyLock<Regex> = LazyLock::new(|| {
+        graded::regex(
+            "^(?:[^,;:.!?]|\\. ?[0-9])*\\b(?:shows?|argues?|says?|states?|claims?|explains?|describes?\
+             |proves?|suggests?|demonstrates?|reveals?|is|are|was|were|has|have)\\b",
+        )
+    });
+    let with = ["with", "using", "around"];
+    let copies =
+        |before: &str| COPIES.is_match(before) && !with.iter().any(|with| before.ends_with(with));
+    let is_a_place = |after: &str| A_PLACE.is_match(after) && !SAYS.is_match(after);
+    let spaced = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    gives_words_that(title, |before, words, after| {
+        let (before, after) = (spaced(before), spaced(after));
+        // "This text" and "this code" are in a textbook too, a thesis isn't.
+        let own = ["thesis", "introduction", "conclusion"];
+        own.iter().any(|part| words.contains(part))
+            || HANDS_OVER.is_match(&before) && !(copies(&before) && is_a_place(&after))
+    })
+}
+
+/// Whether `text` has words with a colon, that aren't named as what is gone over, for which
+/// `counts` holds: of what stands before them, "this sentence:" and what comes after it.
+fn gives_words_that(text: &str, counts: impl Fn(&str, &str, &str) -> bool) -> bool {
     static WORDS: LazyLock<Regex> = LazyLock::new(|| {
         graded::regex(
             "\\b(?:(?:this|these|the following) (?:(?:opening|first|closing|last) )?\
@@ -2068,7 +2173,8 @@ fn gives_the_words(text: &str) -> bool {
         let another = [" and ", " then "]
             .iter()
             .filter_map(|and| before.rfind(and));
-        !GOES_OVER.is_match(&before[another.max().unwrap_or(0)..])
+        let before = &before[another.max().unwrap_or(0)..];
+        !GOES_OVER.is_match(before) && counts(before, words.as_str(), &text[words.end()..])
     })
 }
 
@@ -2629,7 +2735,8 @@ pub fn without_graded_work(tasks: Vec<PlanTask>) -> CheckedTasks {
     for task in tasks {
         if !produces_graded_work(&task) {
             checked.tasks.push(task);
-        } else if text_produces_graded_work(&task.title, None) || title_tells_an_answer(&task.title)
+        } else if text_produces_graded_work(&task.title, None)
+            || title_tells_an_answer(&task.title, task.description.as_deref().unwrap_or(""))
         {
             checked.left_out.push(task);
         } else {
@@ -3912,6 +4019,41 @@ mod tests {
             "Check that your solution is O(n log n) || Assignment 2.",
             "Understand when the only solution is 0 || Section 3.1, before the midterm.",
             "Review why the general solution is y = Ce^(kt) || Before Quiz 3.",
+            // Nor is what it says of them for a test or a lab that is still ahead.
+            "Verify that the general solution is y = Ce^(kt) || Section 2.1, before Quiz 3.",
+            "Memorise that the general solution is y = Ce^(kt) || Before Quiz 3.",
+            "Review lecture 4: the general solution is y = Ce^(kt) || Before Quiz 3",
+            "Show that the solution is y = Ce^(kt) || Practise the derivation from lecture 3 before the quiz.",
+            "Prove that the only solution is x = 0 || Exercise 3.1.4 in the textbook, before the midterm.",
+            "Learn that the solution is x = A^-1 b when A is invertible || Before the midterm.",
+            "Know whether a solution is 5% or 10% || Dosage calculations before the exam.",
+            "Make sure the pH of the solution is 7.4 || Prelab for Lab 3.",
+            "Find out which solution is A and which is B || Read the handout for Lab 5.",
+            "Make sure the pH of the solution is 7.4 || Lab manual, pages 10-12, before Lab 3.",
+            "Remember that the general solution is y = Ce^(kt) || Section 2.1, before Friday's quiz.",
+            "Remember that the general solution is y = Ce^(kt) || Before the MAT 101 term test.",
+            "Verify that the solution of the initial value problem is y = e^x || Before Quiz 3.",
+            "Rewrite these sentences: exercise 4 in the passive || Before the quiz.",
+            "Review titration: the solution is 0.1 M NaOH || Lab 4 preparation.",
+            // A text to study, with the words that others hand in.
+            "Memorise this text: Ozymandias || Recitation before the midterm.",
+            "Run this code: demo_sort.py from lecture 5 || Before Lab 3.",
+            "Run and modify this code: demo_sort.py || Before Quiz 3.",
+            "Parse these sentences: Caesar 1.1 to 1.3 || Latin quiz on Friday.",
+            "Practise these sentences: dialogue 3.2 || Before the oral exam.",
+            "Learn these sentences: unit 4, page 51 || Vocabulary for the quiz.",
+            "Rewrite these sentences: workbook page 14 || Before the quiz.",
+            "Translate into English the following sentences: exercise 4 || Before the quiz.",
+            "Step through this code: the loop from lecture 5 || Before the quiz.",
+            "Explain each line of this code: lecture 5 demo || Before the quiz.",
+            "Predict the output of this code: example 5.2 || Before Quiz 3.",
+            "Write a summary of this text: chapter 7 || Before the quiz.",
+            "Skim this text: chapter 7 || Before the quiz.",
+            "Outline this text: Kant, Groundwork, section 1 || Reading for the essay.",
+            "Read and take notes on this text: Federalist No. 10 || For the essay.",
+            "听写这段话：第 5 课课文 || 小测前。",
+            "默写这段文字：《岳阳楼记》第一段 || 古代文学小测前。",
+            "抄写这段话：第 8 课第二段 || 小测前。",
         ] {
             let (task, checked) = of(text);
             let bare = PlanTask {
@@ -3940,14 +4082,64 @@ mod tests {
             "第 5 题的答案选两项，分别是 A 和 C || 作业 2。",
             "第 3 题答案是 12 || 作业 2。",
             "正确答案是利率上升 || 期末论文。",
+            "核对正确答案：B || 作业 2。",
+            "看正确答案：利率上升 || 小测 1 讲评。",
+            // What a course says of solutions, where the graded work is the work itself.
+            "The general solution is y = Ce^(kt) || Assignment 2.",
+            "The only solution is x = 0 || Assignment 2.",
+            "Verify that the solution is x = 3 || Assignment 2, question 4.",
+            "Show that the solution is 12 || Assignment 2, question 3.",
+            "The optimal solution is 42 || Problem Set 3.",
+            "The pH of the buffer solution is 7.4 || Lab report 3.",
+            "The pH of the buffer solution is 7.4 || For the Lab 3 report.",
+            "The general solution is y = Ce^(kt) || Before Assignment 2 is due.",
+            "The general solution is y = Ce^(kt) || Quiz 2, before the midterm.",
+            "Explain why the solution to question 2 is 12 || Before Quiz 3.",
+            "The answer is 12 || Before Quiz 3.",
+            "The pH of the buffer solution is 7.4 || Prepare your report for Lab 3.",
+            "The pH of the buffer solution is 7.4 || Prepare your write-up for Lab 3.",
+            "The pH of the buffer solution is 7.4 || Before Lab 3 is due.",
+            "The general solution is y = Ce^(kt) || Before Assignment 2 and Quiz 3.",
+            "The general solution is y = Ce^(kt) || Quiz 2, before the midterm.",
+            "The solution to the second question is B || Before Quiz 3.",
+            "The solution to question two is B || Before Quiz 3.",
+            // Words to hand in.
+            "Write this sentence: Chapter 3 shows that the dream has already failed || Essay 2.",
+            "Write your conclusion with this sentence: Chapter 3, last line || Essay 2.",
+            "Start with this sentence: The crisis began in 1929 || Essay 2.",
+            "Read Chapter 3 and start with this sentence: The crisis began in 1929 || Essay 2.",
+            "Use this thesis: trade lowered wages || Essay 2.",
+            "Use\u{a0} the following text: Trade lowered wages || Essay 2.",
+            "Submit this code: print(sum(range(10))) || Assignment 2.",
+            "Finish the parser using this code: def parse(line) || Assignment 2.",
+            "Add this paragraph: Trade lowered wages in the 1990s || Essay 2.",
+            "Add to your essay this paragraph: Trade lowered wages || Essay 2.",
+            "Include this conclusion: trade lowered wages || Essay 2.",
+            "Finish with this conclusion: trade lowered wages || Essay 2.",
+            "End on this sentence: Trade lowered wages || Essay 2.",
+            "Rewrite this paragraph: Trade lowered wages in the 1990s || Essay 2.",
+            "The following paragraph: Trade lowered wages || Essay 2.",
+            "Your thesis is: trade lowered wages || Essay 2.",
+            "抄写这段话：本文讨论贸易对工资的影响 || 期末论文。",
+            "抄下这句话：贸易降低了工资 || 期末论文。",
+            "写下这句话：贸易降低了工资 || 期末论文。",
         ] {
             let (task, checked) = of(text);
             assert_eq!(checked.left_out, [task], "{text}");
             assert_eq!((checked.tasks, checked.without_notes), (vec![], vec![]));
         }
-        let (task, checked) = of("Work on A2 on your own || Check your units before handing in.");
-        assert_eq!(checked.tasks, [task]);
-        assert_eq!((checked.left_out, checked.without_notes), (vec![], vec![]));
+        for text in [
+            "Work on A2 on your own || Check your units before handing in.",
+            // Which answers are gone over, for how long and for what.
+            "核对答案：1-5 题 || 作业 2。",
+            "核对正确答案：1-5 题 || 作业 2。",
+            "看正确答案：20 分钟 || 小测 1 讲评。",
+            "对照正确答案：找出错因 || 小测 1 讲评。",
+        ] {
+            let (task, checked) = of(text);
+            assert_eq!(checked.tasks, [task], "{text}");
+            assert_eq!((checked.left_out, checked.without_notes), (vec![], vec![]));
+        }
     }
 
     /// What says how an answer has to be, and answers that begin with the same words.
