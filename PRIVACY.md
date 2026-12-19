@@ -116,10 +116,11 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
     for each visible, active course (or each one you pick), its name, whether its AI settings let AI
     read its materials, its current week, the titles and kinds of this and next week's materials (or
     of the last 14 days' materials when its weeks aren't known), those of up to 40 of its other
-    materials (160 in a plan) when it has a quiz or an exam in the days you plan or is in its exam
-    period, and the titles, kinds and dates of its calendar items (deadlines, exams, classes) in the
-    days you plan, with PageLamp's ids for the course and those materials, which include your Canvas
-    site's address or your folder and file names. Courses whose AI access is off, whose AI policy is
+    materials (160 in a plan), by week and with how many there are, when it has a quiz or an exam in
+    the days you plan or on the day after, or is in its exam period, and the titles, kinds and dates
+    of its calendar items (deadlines, exams, classes) in the same days, with PageLamp's ids for the
+    course and those materials, which include your Canvas site's address or your folder and file
+    names. Courses whose AI access is off, whose AI policy is
     "No AI" or that you haven't answered `allowed` for are planned from this structure too, also
     with a model in the cloud; hidden and removed courses are left out. If you hide or remove one
     while a plan or a weekly note is being written, nothing is sent again and the result isn't kept.

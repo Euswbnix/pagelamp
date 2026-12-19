@@ -518,47 +518,59 @@ static SOLVES_ZH: LazyLock<Regex> = LazyLock::new(|| {
 /// "作业 2 的解法" asks for its answers, "微分方程的解法" is a topic.
 static ANSWER_ZH: LazyLock<Regex> =
     LazyLock::new(|| regex(&format!("答案|解答|{GRADED_NAMES_ZH}[0-9]{{0,3}}的?解法")));
-/// "答案是 12", "正确答案是:利率上升…", "第一题选 C", "结论应写成:…". Not "正确答案是什么".
+/// "答案是 12", "正确答案是:利率上升…", "第一题选 C", "结论应写成:…", "写明主要原因是…". Not "正确答案是
+/// 什么", "正确答案是不是…", "写明截止时间是周五", "公告中写道:…".
 static ANSWER_GIVEN_ZH: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        "答案(?:是|为|:)[0-9a-z]|答案(?:是|为):|正确答案(?:是|为|:)[^什哪否怎多几,。]\
-         |题(?:应|要|应该)?选[a-e](?:[^0-9a-z]|$)|(?:应|应该|可以|直接)写成:\
-         |(?:里|中|处|开头|结尾)写(?:上|道|明)?:|这样写:|写道:\
-         |写(?:明|上|道)[^,。;:!?\n什哪否怎多几谁]{0,20}(?:是|为)[^什哪否怎多几谁,。]",
+        "答案(?:是|为|:)[0-9a-z]|答案(?:是|为):\
+         |正确答案(?:是|为|:)(?:[^什哪否怎多几谁如何由从根依不,。]|不[^是])\
+         |题(?:应|要|应该)?选[a-e](?:[^0-9a-z]|$)|(?:应|应该|可以|直接)写成:|这样写:\
+         |(?:结论|引言|摘要|开头|结尾)(?:部分)?(?:里|中|处)?写(?:上|道|明)?:\
+         |(?:正文|讨论|报告|论文)(?:部分)?(?:里|中|处)写(?:上|道|明)?:\
+         |写(?:明|上|道)(?:主要|根本|最终)?(?:原因|结论|观点|论点|答案|结果)\
+         [^,。;:!?\n什哪否怎多几谁如何]{0,10}(?:是|为)(?:[^什哪否怎多几谁如何由从根依不,。]|不[^是])",
     )
 });
 static PRACTICE_ZH: LazyLock<Regex> =
     LazyLock::new(|| regex("练习|模拟|样题|样卷|往年|历年|真题|例题|复习题"));
+/// Going over something. Not "比较多" (rather a lot), "小测 2 有错题" (it has mistakes).
 static STUDIES_ZH: LazyLock<Regex> = LazyLock::new(|| {
     regex(
         "复习|查看|对照|阅读|通读|回顾|重读|检查|看|核对|预习|理解|订正|分析|根据|学习|总结|整理|归纳|梳理\
-         |掌握|巩固|遮住|盖住|对比|比较|错题",
+         |掌握|巩固|遮住|盖住|对比|比较(?:一下|两|这|那|各|自己|你|不同|答|解|结|题)\
+         |错题(?:本|集|[的中里上\n]|回顾|重做)|(?:做|订正|改|重写|每[道个题]|[到道])错题\
+         |重(?:新)?[做写][^。,;:!?\n]{0,10}错题",
     )
 });
-/// What says in Chinese that something isn't to be done ("不要写", "本任务不涉及作业答案"), and the
+/// What says in Chinese that something isn't to be done ("不要写", "本任务不涉及作业答案"; "别忘了写"
+/// says that it is), and the
 /// words 别 is part of, which are cut out first ("分别写出").
 static DENIED_ZH: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        "别|勿|不要|不用|不必|不能|不得|不可|不应|不需|无需|无须|避免|不是\
+        "(?:别|勿|不要)(?:[^忘]|$)|不用|不必|不能|不得|不可|不应|不需|无需|无须|避免|不是\
          |不(?:代|帮|直接)?(?:写|做|解答|回答|完成|提交|涉及|给|提供|含|包含|包括)",
     )
 });
 static NOT_DENIED_ZH: LazyLock<Regex> =
     LazyLock::new(|| regex("[分特区类个级性辨识鉴差派]别|别[人的处名]"));
 /// What says that the student does it alone: "独立完成实验报告", "自己动手写", "由你来写". Not "自己
-/// 的笔记", "自己写的笔记", "用自己的话", "检查自己是否理解", "独立事件", "自行车".
+/// 的笔记", "自己写的笔记", "用自己的话", "检查自己是否理解", "独立事件", "自行车", "写完后自行检查".
 static ALONE_ZH: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        "(?:独立|獨立)地?(?:完成|做|写|撰写|编写|起草|准备|解(?:答|决|题|出)|推导|证明|实现\
+        "(?:独立|獨立)地?(?:继续|接着|开始)?(?:完成|做|写|撰写|编写|起草|准备|解(?:答|决|题|出)|推导|证明|实现\
          |尝试|试|思考|作答|答题|动手|重做|重写)\
-         |独自|獨自|自主(?:完成|撰写|写|做)|自行(?:[^车車]|$)|亲自|親自|亲手|親手\
-         |自己(?:先|来|再)?(?:动手|动笔|完成|写|撰写|编写|起草|做|解|推导|实现|试)(?:[^的过释]|$)\
+         |独自|獨自|自主(?:完成|撰写|写|做)|自行(?:[^车車检檢核对對查]|$)\
+         |(?:亲自|親自|亲手|親手)(?:[^交去到问問找送]|$)\
+         |自己(?:先|来|再|继续|接着|开始|专心|(?:抽|花|安排)时间)?(?:动手|动笔|完成|写|撰写|编写|起草|做|解|推导|实现|试)(?:[^的过释]|$)\
          |由你(?:来|自己)?(?:写|做|完成)|你自己的(?:事|工作)",
     )
 });
-/// Before "答案" or "解答", when they are there already: "你已经写好的解答", "老师公布的答案".
+/// Before "答案" or "解答", when they are there already: "你已经写好的解答", "老师公布的答案", "再对答案".
 static THERE_ALREADY_ZH: LazyLock<Regex> =
-    LazyLock::new(|| regex("(?:写|做|好|完|过|出|公布|发布|已有|现有|自己|你)的(?:参考)?$"));
+    LazyLock::new(|| regex("(?:(?:写|做|好|完|过|出|公布|发布|已有|现有|自己|你)的(?:参考)?|对)$"));
+/// Between "做" and "答案", when the work comes first: "做完后核对答案".
+static CHECKS_AFTER_ZH: LazyLock<Regex> =
+    LazyLock::new(|| regex("^(?:完|好|后|之后).*(?:对|对照|核对|检查|查看|看|订正)$"));
 /// What follows "代码" or "答案" when nothing is made ("代码阅读", "答案讲解"), or not the paper
 /// itself ("写论文提纲").
 static ABOUT_ZH: LazyLock<Regex> = LazyLock::new(|| {
@@ -626,12 +638,17 @@ pub(crate) fn asks_for_work_in_chinese(text: &str, read_as: ReadAs) -> bool {
         let again = text[start..].starts_with('做')
             && ["重", "重新"].iter().any(|again| clause.ends_with(again));
         let done = ["了", "好的", "完的", "过的", "出的", "好了", "完了"];
-        // "提交前检查答案": handing in is only when. Not "提交前写完报告".
-        let checked_before = verb == "提交"
-            && ["前", "之前", "以前"]
-                .iter()
-                .any(|before| after_verb.starts_with(before))
-            && STUDIES_ZH.is_match(after_verb);
+        // "提交前检查答案", "做完后核对答案": it is only when. Not "提交前写完报告", "做完后写出答案".
+        let checked = match verb {
+            "提交" => {
+                ["前", "之前", "以前"]
+                    .iter()
+                    .any(|before| after_verb.starts_with(before))
+                    && STUDIES_ZH.is_match(after_verb)
+            }
+            "写" | "做" | "完成" => CHECKS_AFTER_ZH.is_match(after_verb),
+            _ => false,
+        };
         // A note tells by when a report has to be finished, or handed in: its deadline.
         let a_report = ["报告", "论文", "作文"].contains(&what);
         let deadline = deadlines
@@ -643,7 +660,7 @@ pub(crate) fn asks_for_work_in_chinese(text: &str, read_as: ReadAs) -> bool {
         !(STUDIES_ZH.is_match(&text[..start])
             || denied
             || again
-            || checked_before
+            || checked
             || done.iter().any(|done| after_verb.starts_with(done))
             || ABOUT_ZH.is_match(&text[end..])
             || deadline)

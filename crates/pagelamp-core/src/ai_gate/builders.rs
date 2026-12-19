@@ -607,7 +607,8 @@ impl EarlierWeeks {
 /// What a course had before this week and isn't in `context` yet, for a study plan with a quiz or
 /// an exam to review for (`for_a_test`) or in the course's exam period: without it a plan for the
 /// finals knows the last two weeks' materials or, two weeks after the last class, none. (Where the
-/// week numbers start again in a second half, as everywhere, weeks of one number are one week.)
+/// week numbers start again in a second half, as everywhere, weeks of one number are one week: the
+/// first half's weeks numbered from this week on count as still to come, until the exam period.)
 fn earlier_weeks(
     store: &Store,
     course: &Course,
@@ -670,14 +671,21 @@ fn list_earlier_weeks(
     } else {
         "Earlier weeks, the newest first:\n"
     });
-    if room < all {
+    let sizes: Vec<usize> = earlier.weeks.iter().map(|(_, all)| all.len()).collect();
+    let shares = week_shares(&sizes, room);
+    if shares.contains(&0) {
+        let _ = writeln!(
+            text,
+            "The list isn't complete: {room} of {all} titles, the first one of each week below. \
+             There are more weeks, or materials of no week, that aren't listed."
+        );
+    } else if room < all {
         let _ = writeln!(
             text,
             "The list isn't complete: {room} of {all} titles, the first ones of each week."
         );
     }
-    let sizes: Vec<usize> = earlier.weeks.iter().map(|(_, all)| all.len()).collect();
-    for ((week, mut materials), share) in earlier.weeks.into_iter().zip(week_shares(&sizes, room)) {
+    for ((week, mut materials), share) in earlier.weeks.into_iter().zip(shares) {
         materials.truncate(share);
         if materials.is_empty() {
             continue;

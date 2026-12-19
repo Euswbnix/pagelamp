@@ -611,6 +611,23 @@ fn a_plan_with_a_test_to_review_for_lists_the_earlier_weeks() {
             assert!(titles.iter().any(|title| title == kept), "{kept}");
         }
     }
+
+    // More weeks than titles: one of each of the last weeks, and the model is told of the others.
+    term(None, None);
+    for week in 3..=30 {
+        add(&format!("Weekly {week}"), file, Some(week), None);
+    }
+    let scope = PlanScope {
+        horizon_days: 10,
+        small_window: true,
+        ..PlanScope::default()
+    };
+    let shown = text(&plan_context(&store, &scope, at()).unwrap());
+    let told = " titles, the first one of each week below. There are more weeks, or materials of no \
+                week, that aren't listed.";
+    assert!(shown.contains("The list isn't complete: 20 of "), "{shown}");
+    assert!(shown.contains(told), "{shown}");
+    assert!(shown.contains("Week 11 materials:") && !shown.contains("Week 10 materials:"));
 }
 
 /// The titles of earlier weeks a plan has room for are shared evenly among the courses with a

@@ -17,9 +17,9 @@
 //!   single day is split across days, no part shorter than 15 minutes (up to 14 minutes of an
 //!   estimate are dropped for that); a task that doesn't fit at all is unscheduled.
 //! - Whatever finds a place by urgency alone, the hours spread evenly over the study days, finds
-//!   one here: a task that would be lost is placed before the others. Where that doesn't help (in
-//!   a plan with far too much in it), the whole plan goes by urgency alone, and a reading comes
-//!   first only where there is room left for that.
+//!   one here: a task that would be lost is placed before the others, more urgent ones included.
+//!   Where that doesn't help (mostly where too much is due within a few days), the whole plan goes
+//!   by urgency alone, and a reading comes first only where there is room left for that.
 //! - Limits of a saved plan (`store::MAX_PLAN_*`) are enforced; material and course ids the
 //!   context didn't contain are dropped.
 
@@ -225,11 +225,14 @@ pub fn schedule(tasks: &[PlanTask], input: &PlannerInput<'_>) -> PlannerOutput {
         if lost.peek().is_none() {
             return frame.output(ordered);
         }
-        // Once more, with them and what they use placed before the others.
+        // Once more, with them and what they use placed before the others. A task lost again had
+        // its room taken by its own reading: it goes before that one too.
         for at in lost {
             first[at] += 1;
-            for &reading in &frame.readings[at] {
-                first[reading] = first[reading].max(first[at]);
+            if first[at] == 1 {
+                for &reading in &frame.readings[at] {
+                    first[reading] = first[reading].max(1);
+                }
             }
         }
     }
@@ -462,6 +465,11 @@ impl<'a> Frame<'a> {
         let (reads, uses): (Vec<usize>, Vec<usize>) =
             (0..tasks.len()).partition(|&at| tasks[at].kind.is_reading());
         for at in uses.into_iter().chain(reads.into_iter().rev()) {
+            // A reading that is needed before another one can begin doesn't wait for that one.
+            if let Some(by) = frame.used_by[at] {
+                let windows = &frame.windows;
+                frame.readings[at].retain(|&other| windows[other].is_ok_and(|(low, _)| low <= by));
+            }
             let (high, priority, ..) = frame.urgency[at];
             for &reading in &frame.readings[at] {
                 let (own_high, own_priority, ..) = frame.urgency[reading];
@@ -894,14 +902,44 @@ fn is_done_alone(words: &[Word], text: &str) -> bool {
         "to",
         "treat",
     ];
+    // "Check them yourself": what comes after the work.
+    const AFTERWARDS: [&str; 5] = ["check", "convince", "correct", "mark", "teach"];
+    // "Base it on your own notes".
+    const OWN_THINGS: [&str; 17] = [
+        "answers",
+        "computer",
+        "data",
+        "draft",
+        "examples",
+        "experience",
+        "ideas",
+        "laptop",
+        "notes",
+        "observations",
+        "outline",
+        "reading",
+        "research",
+        "results",
+        "solutions",
+        "sources",
+        "words",
+    ];
     let texts: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
-    let yourself = (0..texts.len())
-        .any(|at| texts[at] == "yourself" && !(at > 0 && ANOTHER_SENSE.contains(&texts[at - 1])));
-    let your_own = texts.windows(3).any(|three| {
-        matches!(
-            three,
-            ["on", "your", "own"] | ["your", "own", "work"] | ["write" | "draft", "your", "own"]
-        )
+    let yourself = (0..texts.len()).any(|at| {
+        let near = words[at.saturating_sub(3)..at].iter();
+        texts[at] == "yourself"
+            && !(at > 0 && ANOTHER_SENSE.contains(&texts[at - 1]))
+            && !near
+                .into_iter()
+                .any(|w| w.clause == words[at].clause && is(w, &AFTERWARDS))
+    });
+    let your_own = (0..texts.len().saturating_sub(2)).any(|at| match texts[at..at + 3] {
+        ["on", "your", "own"] => {
+            let next = words.get(at + 3).filter(|w| w.clause == words[at].clause);
+            !next.is_some_and(|w| is(w, &OWN_THINGS))
+        }
+        ["your", "own", "work"] | ["write" | "draft", "your", "own"] => true,
+        _ => false,
     });
     let is_yours = (texts.windows(2)).any(|two| matches!(two, ["is" | "are", "yours"]));
     let time_for_it = texts.starts_with(&["work", "on"]);
@@ -1067,7 +1105,8 @@ fn asks_for_graded_work(text: &str, wording: Wording) -> bool {
         let digits = |w: &&Word| w.text.chars().all(|c| c.is_ascii_digit());
         let after = words[at + 1..].iter().find(|w| !digits(w));
         let prepares = after.is_some_and(|w| {
-            w.clause == words[at].clause && is(w, &["prep", "preparation"]) && is(&words[at], &SAT)
+            let study = ["prep", "preparation", "recap", "revision", "warm"];
+            w.clause == words[at].clause && is(w, &study) && is(&words[at], &SAT)
         });
         if prepares {
             return true;
@@ -1164,38 +1203,38 @@ impl Asked<'_> {
     }
 
     /// Whether the student is told what to write from `at` on: "Write that the main cause was the
-    /// crash", "Your thesis is that …". Not "Write that section".
+    /// crash", "Your thesis is that …". Not "Write that down", "Write that section", "The
+    /// instructions state that …", "The point is that …".
     fn is_told_the_words(&self, at: usize) -> bool {
         const SAYS: [&str; 7] = [
             "argue", "claim", "conclude", "explain", "say", "state", "write",
         ];
         const POINTS: [&str; 5] = ["thesis", "argument", "claim", "conclusion", "point"];
-        const A_PART: [&str; 18] = [
-            "answer",
-            "chapter",
-            "code",
-            "concept",
-            "draft",
-            "essay",
-            "idea",
-            "one",
-            "out",
-            "page",
-            "paragraph",
-            "part",
-            "question",
-            "report",
-            "section",
-            "step",
-            "to",
-            "up",
+        // What a sentence begins with, or the verb after its first word.
+        const BEGINS: [&str; 11] = [
+            "it", "its", "our", "the", "their", "there", "these", "they", "those", "we", "your",
         ];
+        const THEN: [&str; 8] = ["is", "are", "was", "were", "has", "had", "caused", "led"];
         let after = &self.words[self.object(at, 4, &[])];
         let texts: Vec<&str> = after.iter().map(|w| w.text.as_str()).collect();
         let word = &self.words[at];
+        let clause = self.words[..at].iter().rev();
+        let mut clause = clause.take_while(|w| w.clause == word.clause);
         match texts[..] {
-            ["that", next, ..] if is(word, &SAYS) => !A_PART.contains(&next) && self.is_told(at),
-            ["is", "that", ..] | ["should", "be", "that", ..] => is(word, &POINTS),
+            ["that", next, ..] if is(word, &SAYS) => {
+                // An order: not a verb with someone else before it.
+                let order = match clause.next() {
+                    None => true,
+                    Some(w) if is(w, &["and", "then", "should", "must"]) => true,
+                    Some(w) => clause.last().unwrap_or(w).text == "in",
+                };
+                let says = BEGINS.contains(&next)
+                    || texts[2..].iter().take(1).any(|then| THEN.contains(then));
+                order && says && self.is_told(at)
+            }
+            ["is", "that", ..] | ["should", "be", "that", ..] => {
+                is(word, &POINTS) && clause.take(3).any(|w| w.text == "your")
+            }
             _ => false,
         }
     }
@@ -1212,9 +1251,16 @@ impl Asked<'_> {
         const WHEN: [&str; 8] = [
             "if", "when", "since", "because", "as", "while", "although", "unless",
         ];
+        // "Don't", not "a t-test".
+        const SHORT: [&str; 19] = [
+            "ain", "aren", "can", "couldn", "didn", "doesn", "don", "hadn", "hasn", "haven", "isn",
+            "mustn", "needn", "shouldn", "shan", "wasn", "weren", "won", "wouldn",
+        ];
         let cue = &self.words[at];
         let denies = |i: usize| {
-            is(&self.words[i], &["not", "never", "without", "t"])
+            let word = &self.words[i];
+            let short = word.text == "t" && i > 0 && is(&self.words[i - 1], &SHORT);
+            (short || is(word, &["not", "never", "without"]))
                 && !self.words.get(i + 1).is_some_and(|w| is(w, &STILL))
         };
         // "Do" of "Do not write".
@@ -1225,9 +1271,14 @@ impl Asked<'_> {
         let before = &self.words[start..at];
         let looks =
             |two: &[Word]| is(&two[0], &["go", "look"]) && is(&two[1], &["over", "at", "through"]);
-        // (What stands before "list" is another thing to do.)
-        let list = before.iter().rposition(|w| w.text == "list");
-        let near = &before[list.unwrap_or(0)..];
+        // (What stands before "list", "and give" or "then work out" is another thing to do.)
+        let another = (0..before.len()).rfind(|&i| {
+            let next = |by: usize| before.get(i + by).map_or("", |w| w.text.as_str());
+            let gives = ["give", "prepare", "produce", "provide"].contains(&next(1))
+                || (next(1), next(2)) == ("work", "out");
+            before[i].text == "list" || is(&before[i], &["and", "then"]) && gives
+        });
+        let near = &before[another.unwrap_or(0)..];
         if is(cue, &OUTPUT_NOUNS[..4])
             && (near
                 .iter()
@@ -1241,8 +1292,20 @@ impl Asked<'_> {
                 && self.words[start..i]
                     .iter()
                     .any(|w| w.clause == self.words[i].clause && is(w, &WHEN));
-            !aside && !self.words[i..at].iter().any(|w| is(w, &TURNS))
+            !aside && !self.words[i..at].iter().any(|w| is(w, &TURNS)) && !self.asks_anew(i, at)
         })
+    }
+
+    /// Whether another part of the sentence asks for work after the "not" at `denied`, up to the cue
+    /// at `cue`: "Don't wait: write A2's answers". Not "Do not write, draft or submit any answers",
+    /// where that work is what is denied.
+    fn asks_anew(&self, denied: usize, cue: usize) -> bool {
+        let clause = self.words[denied].clause;
+        let mut after = self.words[denied + 1..=cue].iter();
+        let mut what = self.words[self.object(denied, 3, &[])].iter();
+        let work =
+            |w: &Word| is(w, &PRODUCE_VERBS) || is(w, &["solve", "answer", "give", "list", "work"]);
+        after.any(|w| w.clause != clause && work(w)) && !what.any(|w| is(w, &PRODUCE_VERBS))
     }
 
     /// A task's title, its description, or a thing to focus on.
@@ -1411,7 +1474,22 @@ fn gives_the_words(text: &str) -> bool {
 /// "… to question 2 is 12", "… are B and D": what follows "answer" says what it is. Not "are 3
 /// pages long", "is 2-3 sentences".
 fn gives_an_answer(after: &[Word]) -> bool {
-    const UNITS: [&str; 16] = [
+    const UNITS: [&str; 31] = [
+        "decimal",
+        "decimals",
+        "digit",
+        "digits",
+        "figure",
+        "figures",
+        "file",
+        "files",
+        "mark",
+        "marks",
+        "pdf",
+        "pdfs",
+        "significant",
+        "slide",
+        "slides",
         "page",
         "pages",
         "point",
@@ -1687,6 +1765,31 @@ mod tests {
             assert_eq!(days_of(&output, "Week 4 once more"), [(day(6), 60)]);
             assert_eq!(days_of(&output, "Use week 4"), [(day(7), 60)]);
         }
+        // A second one doesn't wait for a first one that begins too late for what uses it.
+        let of = |kind, title: &str, weeks: &[&str], earliest, latest| PlanTask {
+            material_ids: weeks.iter().map(|week| week.to_string()).collect(),
+            earliest,
+            ..of_kind(kind, title, latest)
+        };
+        let week_5 = of(TaskKind::Read, "Week 5", &["w5"], Some(day(8)), None);
+        let both = of(
+            TaskKind::CatchUp,
+            "Weeks 4 and 5",
+            &["w4", "w5"],
+            None,
+            None,
+        );
+        let review = of(
+            TaskKind::Review,
+            "Go over week 4",
+            &["w4"],
+            None,
+            Some(day(7)),
+        );
+        let output = schedule(&[week_5, both, review], &known.input(10, &[]));
+        assert_eq!(days_of(&output, "Weeks 4 and 5"), [(day(5), 60)]);
+        assert_eq!(days_of(&output, "Go over week 4"), [(day(6), 60)]);
+        assert_eq!(days_of(&output, "Week 5"), [(day(8), 60)]);
         // One whose days are over isn't waited for, but the next one is.
         let tasks = [
             of_kind(TaskKind::Read, "Too late", Some(day(4))),
@@ -1734,6 +1837,29 @@ mod tests {
         assert_eq!(days_of(&output, "Read week 5"), [(day(5), 60)]);
         assert_eq!(days_of(&output, "Read week 6"), [(day(6), 60)]);
         assert_eq!(days_of(&output, "Use week 6"), [(day(7), 60)]);
+
+        // Also when it is its own reading that takes its room: it goes before that one then, and
+        // the rest of the plan stays as it was.
+        let tests = [("c2".to_string(), day(15))];
+        let input = PlannerInput {
+            horizon_days: 14,
+            tests: &tests,
+            ..known.input(10, &[])
+        };
+        let tasks = [
+            of("c1", "m1", TaskKind::Read, "Read week 4", None),
+            of("c1", "m1", TaskKind::Practice, "Use week 4", Some(day(5))),
+            of("c2", "m2", TaskKind::Review, "Go over it", Some(day(14))),
+            of("c3", "m3", TaskKind::Read, "Read week 5", None),
+            of("c3", "m3", TaskKind::Practice, "Use week 5", Some(day(8))),
+        ];
+        let output = schedule(&tasks, &input);
+        assert!(output.unscheduled.is_empty());
+        assert_eq!(days_of(&output, "Use week 4"), [(day(5), 60)]);
+        assert_eq!(days_of(&output, "Read week 4"), [(day(6), 60)]);
+        assert_eq!(days_of(&output, "Read week 5"), [(day(7), 60)]);
+        assert_eq!(days_of(&output, "Use week 5"), [(day(8), 60)]);
+        assert_eq!(days_of(&output, "Go over it"), [(day(14), 60)]);
     }
 
     /// A course's last review stands right before its test, never on its day while there is room
@@ -2004,6 +2130,34 @@ mod tests {
         for stays in [
             "Work on A2 on your own",
             "Work on A2 on your own || Have the week 4 slides ready. Finish the questions you left open, and check your answers and units before you hand it in.",
+            "Work on A2 on your own || Note where you get stuck, write that down and bring it to office hours.",
+            "Work on the essay on your own || Pick the section you know best and write that first.",
+            "Work on the essay on your own || The point is that you get a full draft down; polish it later.",
+            "Work on the essay on your own || Find enough sources to argue that the reform failed.",
+            "Work on the lab report on your own || Have the handout ready. The instructions state that every figure needs a caption, so check yours.",
+            "Work on A2 on your own || Make sure you can explain that result in your own words.",
+            "Work on A2 on your own || Check that every numerical answer is 3 significant figures.",
+            "Work on A2 on your own || Before handing in, check that your solutions are 1 PDF file.",
+            "Write the essay on your own (part 1)",
+            "Prepare for the midterm || Choose the formula you forget most often and write that formula on a card.",
+            "Midterm revision || Solve two tutorial problems for each week.",
+            "Quiz 3 revision || Answer the questions at the end of Chapter 4.",
+            "Go over Quiz 3 and note which answers cost you marks",
+            "Go through Problem Set 4 and its solutions",
+            "Go over Assignment 1 || Do not copy the solutions, the answers or the code.",
+            "Outline the essay || Do not write, draft or submit any answers.",
+            "自己继续写论文 || 准备好提纲和文献，提交前检查引用格式。",
+            "自己安排时间写论文 || 准备好提纲。",
+            "独立继续写论文 || 准备好提纲，检查引用。",
+            "准备小测 3 || 做第 5 章课后题，做完后核对答案。",
+            "准备期中考试 || 做第 1–4 周的课后题，写完后检查答案。",
+            "准备小测 3 || 做第 5 章课后题，再对答案。",
+            "复习小测 2 || 想一想正确答案是不是和你的一样，不一样就找出原因。",
+            "重做小测 3 的错题 || 对照讲评，弄清正确答案是如何得出的。",
+            "重做小测 3 的错题 || 先做错题，再写出正确的答案。",
+            "小测 3 错题本 || 把每道错题写出解答过程。",
+            "独立完成作业 2 || 写明结论是如何得出的，提交前检查单位。",
+            "独立完成作业 2 || 写明每一步是根据哪个公式得出的。",
             "Work on Lab report 3 on your own || Finish the draft of the report, then check the references.",
             "Set aside time to write the report yourself",
             "Write your essay on your own || Two quiet hours, with your notes and the marking criteria.",
@@ -2096,7 +2250,27 @@ mod tests {
             "写出作业 2 的答案 || 对照自己写的笔记。",
             "写出作业 2 的答案 || 给自己解释每一步。",
             "Go through Assignment 2 and list the answers to questions 1-3",
+            "Go through Assignment 2 and work out the answers to questions 1-3",
+            "Go through Problem Set 4 and give full solutions to problems 1-3",
+            "Go over A2 and prepare the answers to questions 1-3",
+            "Look at question 2 of A2 and give the answer",
             "Quiz 3 prep || Write the answers to the quiz.",
+            "Quiz 3 revision || Write the answers to the quiz.",
+            "Assignment 2 (revision 1) || Write the answers to questions 1-3.",
+            // A "not" that is about something else.
+            "Don't wait: write A2's answers today.",
+            "Assignment 2 || It's not due until Friday, write the solutions to questions 1-3 today.",
+            "Assignment 3 || Run a t-test on the survey data and write the answers to questions 1-3.",
+            "别忘了写出作业 2 的答案",
+            // "Own" and "yourself" in another sense.
+            "Write the full essay || Base it on your own notes from week 3.",
+            "Write A2's answers || Check them yourself afterwards.",
+            "写出作业 2 的答案 || 写完后自行检查。",
+            "写完整篇论文 || 给自己安排两小时写。",
+            "作业 2 || 题目比较多，今晚写出第 1–3 题的答案。",
+            "作业 2 || 时间比较紧，今晚写出第 1–3 题的答案。",
+            "作业 2 || 做完后对照讲义写出答案。",
+            "独立完成小测 2 || 正确答案是不变。",
             "Write the essay from your outline",
             "实验报告 || 提交前写完实验报告。",
             "提交前三题的答案 || 作业 2",
@@ -2157,6 +2331,9 @@ mod tests {
             "先完成 A3 的第 1 题！",
             "周一写出作业 2 的解法。",
             "本周先写实验报告。",
+            "作业 2 比较长，周一先写出第 1–3 题的答案。",
+            "小测 2 有错题，今晚写出作业 2 的答案。",
+            "Don't wait until Friday, write the answers to Assignment 2 today.",
             "周末分别写出作业 2 第 1–3 题的答案。",
             "Finish the answers to Assignment 2 tonight.",
             "For Assignment 2, do questions 1-3 on Saturday.",
@@ -2204,6 +2381,14 @@ mod tests {
             "The solutions of Assignment 1 are 3 pages long.",
             "Finish the problem set and the questions on the reading.",
             "别急着写实验报告。",
+            "别拖到周四晚上才写实验报告。",
+            // What a page says.
+            "课程日历上写明期末考试的日期是 12 月 20 日。",
+            "作业 2 的页面写明截止时间是周五 23:59，记得提前上传。",
+            "课程公告中写道：作业 2 推迟到周五。",
+            "作业要求里写明：迟交每天扣 5%。",
+            "可以看看小测 2 的正确答案是如何推出来的。",
+            "The new quiz 3 solutions are: 1 file for each question.",
             "本周不用写实验报告的代码。",
             "写下小测可能会问的问题。",
         ] {
