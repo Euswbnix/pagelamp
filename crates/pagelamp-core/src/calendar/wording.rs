@@ -1065,7 +1065,7 @@ pub(super) fn row_number(line: &str, headings: Option<&[String]>) -> Option<u32>
 /// Whether a row has something that looks like a date and isn't among the `dates` read in it.
 pub(super) fn has_unread_date(row: &str, dates: &[DateMention]) -> bool {
     static NAMED: LazyLock<Regex> = LazyLock::new(|| {
-        let month = "jan(?:uary|vier|uar)?|feb(?:ruary|ruar)?|f[ée]v(?:r(?:ier)?)?|mar(?:ch|s)|m[äa]rz|apr(?:il)?|avr(?:il)?|ma[iy]|jun[ei]?|juin|jul[yi]?|juil(?:let)?|aug(?:ust)?|ao[ûu]t|sep(?:t(?:ember|embre)?)?|o[ck]t(?:ober|obre)?|nov(?:ember|embre)?|de[cz](?:ember)?|d[ée]c(?:embre)?";
+        let month = "jan(?:uary|vier|uar)?|feb(?:ruary|ruar)?|f[ée]v(?:r(?:ier)?)?|mar(?:ch|s)?|m[äa]rz|apr(?:il)?|avr(?:il)?|ma[iy]|jun[ei]?|juin|jul[yi]?|juil(?:let)?|aug(?:ust)?|ao[ûu]t|sep(?:t(?:ember|embre)?)?|o[ck]t(?:ober|obre)?|nov(?:ember|embre)?|de[cz](?:ember)?|d[ée]c(?:embre)?";
         regex(&format!(
             r"(?i)(?-u:\b)(?:(?:{month})\.?\s*[-–]?\s*\d{{1,2}}(?-u:\b)|\d{{1,2}}(?:st|nd|rd|th|er|\.)?\s*[-–]?\s*(?:of\s+)?(?:{month})(?:\W|$))|\d{{1,2}}\s*月\s*\d{{1,2}}"
         ))
@@ -1083,16 +1083,39 @@ pub(super) fn has_unread_date(row: &str, dates: &[DateMention]) -> bool {
         || dates.is_empty() && in_cells.any(|cell| NUMBERS.is_match(&row[cell]))
 }
 
-/// Whether a text has a date in numbers alone that isn't among the `dates` read in it
-/// ("13.10.2026", or "11/10" where nothing tells the month from the day).
+/// Whether a text has numbers that may be a date and aren't among the `dates` read in it
+/// ("13.10", "10-13-2026", or "11/10" where nothing tells the month from the day). Not a time, a
+/// percentage or an amount.
 pub(super) fn has_unread_numbers(text: &str, dates: &[DateMention]) -> bool {
     static NUMBERS: LazyLock<Regex> = LazyLock::new(|| {
-        regex(r"(?-u:\b)\d{1,2}(?:\.\s?\d{1,2}\.(?:\s?\d{2,4})?|/\d{1,2}(?:/\d{2,4})?)")
+        regex(r"(?P<a>\d{1,4})\s?[-./]\s?(?P<b>\d{1,2})(?:\s?[-./]\s?(?P<c>\d{2,4}))?")
     });
-    let mut numbers = NUMBERS.find_iter(text);
-    numbers.any(|found| {
-        let mut dates = dates.iter();
-        !dates.any(|date| date.range.start < found.end() && found.start() < date.range.end)
+    static NO_DATE: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?i)^(?::\d|\d|\s*(?:%|[ap]\.?m(?-u:\b)|h(?-u:\b)|uhr|percent))"));
+    NUMBERS.captures_iter(text).any(|found| {
+        let whole = found.get(0).map_or(0..0, |whole| whole.range());
+        let is_read = dates
+            .iter()
+            .any(|date| date.range.start < whole.end && whole.start < date.range.end);
+        let part = |name: &str| {
+            found
+                .name(name)
+                .and_then(|n| n.as_str().parse::<u32>().ok())
+        };
+        let parts = match (part("a"), part("b"), part("c")) {
+            // The year first.
+            (Some(32..), Some(b), Some(c)) => Some((b, c)),
+            (Some(a), Some(b), _) => Some((a, b)),
+            _ => None,
+        };
+        let is_date = |(a, b): (u32, u32)| {
+            (1..=12).contains(&a) && (1..=31).contains(&b)
+                || (1..=12).contains(&b) && (1..=31).contains(&a)
+        };
+        parts.is_some_and(is_date)
+            && !is_read
+            && !text[..whole.start].ends_with([':', '$', '€', '£'])
+            && !NO_DATE.is_match(&text[whole.end..])
     })
 }
 
@@ -1617,9 +1640,28 @@ mod tests {
             ("Week 4 (Sept 29): read pages 1-18", false),
             ("Week 4: topic, chapter 3", false),
             ("Week 4: marching on, 12 people", false),
+            ("Cours annulé mar. 13", true),
         ] {
             let dates = find_dates(row, None);
             assert_eq!(has_unread_date(row, &dates), unread, "{row}: {dates:?}");
+        }
+        for (text, unread) in [
+            ("No class on 10-13-2026.", true),
+            ("No class on 13.10 and on 14.10", true),
+            ("No class on 6/10", true),
+            ("2026.10.13停课", true),
+            ("10.1-10.7国庆放假", true),
+            ("No class on October 13, 10.30 am to 12.00 pm", false),
+            ("No class at 10:15-11:45", false),
+            ("No class: 2.5 % of the grade, or $10.25", false),
+            ("No class on 2026-10-13", false),
+        ] {
+            let dates = find_dates(text, None);
+            assert_eq!(
+                has_unread_numbers(text, &dates),
+                unread,
+                "{text}: {dates:?}"
+            );
         }
     }
 

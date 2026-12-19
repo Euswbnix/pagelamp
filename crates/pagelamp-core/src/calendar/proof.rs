@@ -45,6 +45,8 @@ const TO_EXAMS_DAYS: i64 = 14;
 const SAME_HALF_DAYS: i64 = 84;
 /// Later than this is another year's course.
 const A_YEAR_DAYS: i64 = 365;
+/// A day off this near to the first or the last class may be outside the course.
+const NEAR_COURSE_DAYS: i64 = 45;
 /// At most this many places of one kind are listed.
 const MAX_PLACES: usize = 3;
 /// A quoted place is at most this long.
@@ -796,6 +798,10 @@ impl Claimed<'_> {
                 .exam_period
                 .is_some_and(|exams| exams.contains(span.start))
             || self.final_exam == Some(span.start);
+        // A day further away is one that was read wrongly.
+        let exams_end = self.exam_period.map(|exams| exams.end);
+        let end = last.map(|last| exams_end.map_or(last, |end| end.max(last)));
+        let near = |from, to| days_between(from, to) <= NEAR_COURSE_DAYS;
         let days = (0..=days_between(span.start, span.end).clamp(0, 400))
             .map(|day| add_days(span.start, day));
         known
@@ -803,8 +809,9 @@ impl Claimed<'_> {
                 .filter(|day| !matches!(day.weekday(), Weekday::Sat | Weekday::Sun))
                 .all(|day| {
                     covered(day)
-                        || first.is_some_and(|first| day < first)
+                        || first.is_some_and(|first| near(day, first) && day < first)
                         || last.is_some_and(|last| day > last)
+                            && end.is_some_and(|end| near(end, day))
                         || self.between_halves(day)
                 })
     }
@@ -1132,6 +1139,15 @@ mod tests {
         assert_eq!(super::tests::left(&format!("{DATES}\n{}", until(10))), []);
         let text = format!("{DATES}{away}\n\n{}", until(10));
         assert_eq!(super::tests::left(&text), [DaysOff]);
+        // Outside the classes, and too far away for a day of this course.
+        for (on, expected) in [
+            ("January 4", vec![]),
+            ("March 15", vec![DaysOff]),
+            ("July 12", vec![DaysOff]),
+        ] {
+            let words = format!("The lecture of {on} will not be held.");
+            assert_eq!(left(&words), expected, "{words}");
+        }
         // With the place's own words.
         let proposal = scanned(&format!("{DATES}Mid-term recess is in Week 11.\n\n{table}"));
         let quote = proposal.not_shown[0].evidence[0].quote.as_deref();

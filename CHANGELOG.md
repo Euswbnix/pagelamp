@@ -85,6 +85,9 @@ On the main branch for the next pre-release; in no release yet.
 - More words are understood: days "cancelled" or "closed", breaks and recesses by their other names,
   shortened dates ("8/9/26", "8-Sep"), times beside dates, and days listed together ("October 13 and
   15"). A day off inside a week of classes ("no class on Monday") no longer takes the whole week off.
+- Dates beside other numbers are read more carefully: a row's number, a time, a page or a mark next to
+  a date no longer changes its day, its year or the order of day and month. Where nothing tells which
+  number is the day, the date isn't read and is listed with the proposal.
 - When a folder's `course.toml` has both `term_start` and `term_end`, they are used to tell whether
   a date is far from the course's term, so a past course's syllabus can be read too.
 
