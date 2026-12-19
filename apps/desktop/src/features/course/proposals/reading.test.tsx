@@ -210,7 +210,7 @@ describe("Read the syllabus with AI", () => {
   });
 
   const NO_OUTLINE =
-    "There's no readable outline or schedule yet. Under “Materials to read dates from”, download the outline file or tick a material.";
+    "There's no readable outline or schedule yet. On its Timeline tab, under “Materials to read dates from”, download the outline file or tick a material.";
 
   it("says there's no outline to read, not that a week has no materials", async () => {
     const api = await mockApi();
@@ -337,6 +337,32 @@ describe("Read the syllabus with AI", () => {
     await leave();
     expect((await back()).queryByText(/^Dates read\./)).toBeNull();
     expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it("tells how it ended although another tab of the course was open then", async () => {
+    const api = await mockApi();
+    let fail: (error: unknown) => void = () => {};
+    api.readCourseCalendar = vi.fn(
+      () =>
+        new Promise<never>((_, reject) => {
+          fail = reject;
+        }),
+    );
+    const { user, section, router } = await openReading(UNLABELLED, api);
+    await user.click(within(section).getByRole("button", { name: "Read the syllabus with AI" }));
+    await user.click(screen.getByRole("tab", { name: "This week" }));
+    await act(async () =>
+      fail(new ApiError("model", "No credit.", { model_error: "billing_or_quota" })),
+    );
+    await act(() => router.navigate(paths.sources));
+    const back = async () => {
+      await act(() => router.navigate(`${paths.course(UNLABELLED)}?tab=timeline`));
+      return within(await screen.findByRole("region", { name: "Read with AI" }));
+    };
+    expect((await back()).getByRole("alert")).toHaveTextContent(en.modelError.billing_or_quota);
+    // Told: forgotten once the student leaves.
+    await act(() => router.navigate(paths.sources));
+    expect((await back()).queryByRole("alert")).toBeNull();
   });
 
   it("finds dates without AI, or says there's nothing new", async () => {
@@ -689,8 +715,10 @@ describe("Read syllabi for N courses", () => {
     expect(within(region).getByRole("alert")).toHaveTextContent("Something unexpected went wrong.");
 
     // Back to what it offers.
-    await user.click(within(region).getByRole("button", { name: "Start over" }));
+    within(region).getByRole("button", { name: "Start over" }).focus();
+    await user.keyboard("{Enter}");
     expect(within(region).queryByRole("alert")).toBeNull();
+    expect(within(region).getByRole("heading", { name: "Read syllabi with AI" })).toHaveFocus();
     expect(
       await within(region).findByRole("button", { name: /^Read syllabi for/ }),
     ).toBeInTheDocument();
@@ -716,7 +744,12 @@ describe("Read syllabi for N courses", () => {
       { error: "model", model_error: "auth_rejected" },
       { not_tried: true },
     );
-    expect(within(region).getByText(/^Ended early\. 0 courses have dates/)).toBeInTheDocument();
+    // The first one was tried.
+    expect(
+      within(region).getByText(
+        "Ended early. 0 courses have dates to check; not every course was tried.",
+      ),
+    ).toBeInTheDocument();
     const { modelError } = en;
     expect(within(region).getAllByText(modelError.auth_rejected)).toHaveLength(1);
     expect(said).toEqual(["Couldn't be read", "Not tried"]);
@@ -759,9 +792,11 @@ describe("Read syllabi for N courses", () => {
       return within(await screen.findByRole("region", { name: "Read with AI" }));
     };
     const one = await timeline(UNLABELLED);
-    expect(one.getByText(/^This course is being read now, together with others\./)).toBeVisible();
+    expect(
+      one.getByText(/^This course is part of the reading you started on the Courses page\./),
+    ).toBeVisible();
     expect(one.queryByRole("button", { name: "Read the syllabus with AI" })).toBeNull();
-    await user.click(one.getByRole("link", { name: "See it on the Courses page" }));
+    await user.click(one.getByRole("link", { name: "See how far it is" }));
     expect((await card()).getByText(/^Reading 1 of 2 · DEM332/)).toBeInTheDocument();
     expect((await card()).getByRole("button", { name: "Stop the rest" })).toBeInTheDocument();
     expect((await card()).queryByRole("button", { name: /^Read syllabi for/ })).toBeNull();
@@ -795,9 +830,47 @@ describe("Read syllabi for N courses", () => {
     expect((await card()).queryByRole("button", { name: "Accept the ticked ones" })).toBeNull();
     expect(start).toHaveBeenCalledTimes(1);
 
-    await user.click((await card()).getByRole("button", { name: "Done" }));
+    (await card()).getByRole("button", { name: "Done" }).focus();
+    await user.keyboard("{Enter}");
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Done" })).not.toBeInTheDocument(),
     );
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("still lists a course that was removed meanwhile, and accepts the others", async () => {
+    const api = await batchApi();
+    const { user, queryClient, region, rows } = await readAll(api);
+    for (const box of await within(region).findAllByRole("checkbox")) await user.click(box);
+    const real = api.courseCalendar.bind(api);
+    const gone = new ApiError("not_found", "No such course.");
+    const courses = await api.listCourses();
+    api.courseCalendar = async (id) => {
+      if (id === FITTED) throw gone;
+      return real(id);
+    };
+    api.listCourses = async () => courses.filter((c) => c.course.id !== FITTED);
+    const accepted = vi.spyOn(api, "acceptPassingProposals");
+    await act(() => queryClient.invalidateQueries());
+
+    const first = rows()[0] as HTMLElement;
+    expect(await within(first).findByText("This course was removed.")).toBeInTheDocument();
+    expect(first).toHaveTextContent(/^DEM332/);
+    expect(within(first).queryByRole("link")).toBeNull();
+    expect(within(first).queryByRole("checkbox")).toBeNull();
+    await user.click(within(region).getByRole("button", { name: "Accept the ticked ones" }));
+    expect(await within(region).findByText("Dates accepted for 1 course.")).toBeInTheDocument();
+    expect(accepted.mock.calls.map(([ids]) => ids.length)).toEqual([1]);
+  });
+
+  it("keeps the dates in its list when the computer's clock is set back", async () => {
+    const api = await batchApi();
+    const { queryClient, region } = await readAll(api);
+    expect(await within(region).findAllByRole("checkbox")).toHaveLength(2);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now - 3_600_000);
+    await act(() => queryClient.invalidateQueries());
+    clock.mockRestore();
+    expect(within(region).getAllByRole("checkbox")).toHaveLength(2);
   });
 });

@@ -219,6 +219,54 @@ describe("mock calendar proposals", () => {
     expect(view.proposals).toEqual([]);
   });
 
+  it("settles a proposal with the dates saved in the form, and clears them again", async () => {
+    const api = createMockApi(fast);
+    const [proposal] = (await api.courseCalendar(UNLABELLED)).proposals;
+    if (!proposal) throw new Error("the unlabelled course has a proposal");
+    const dates = calendarToInput(proposal.calendar);
+    const view = await api.setCourseDates(UNLABELLED, dates);
+    expect(view.proposals).toEqual([]);
+    expect(view.status).toBe("accepted");
+    const { segments, breaks } = proposal.calendar;
+    expect(view.accepted).toMatchObject({ origin: "user", calendar: { segments, breaks } });
+    expect((await api.setCourseDates(UNLABELLED, null)).status).toBe("none");
+    // Other dates leave it waiting.
+    const other = createMockApi(fast);
+    const later = { ...dates, exams_end: dates.last_class };
+    expect((await other.setCourseDates(UNLABELLED, later)).proposals).toHaveLength(1);
+  });
+
+  it("says the same on the card as in the preview of a proposal", async () => {
+    const api = createMockApi(fast);
+    for (const id of [FITTED, UNLABELLED]) {
+      for (const proposal of (await api.courseCalendar(id)).proposals) {
+        const { calendar, ...after } = await api.previewCalendarProposal(proposal.id, null);
+        expect(proposal).toMatchObject({ calendar, ...after });
+      }
+    }
+  });
+
+  it("leaves a course to the reading that had it when the batch began", async () => {
+    const api = createMockApi(fast);
+    await allow(api, FITTED);
+    await allow(api, UNLABELLED);
+    const single = { override_budget: false };
+    const one = api.readCourseCalendar(UNLABELLED, "gen-1", single, () => {});
+    let started: string[] = [];
+    const batch = api.readCourseCalendars([FITTED, UNLABELLED], "batch", single, (event) => {
+      if (event.type === "gen" && event.event.type === "started") {
+        started = [...started, event.course_id];
+      }
+    });
+    await one;
+    const ends = (await batch).map((o) => [o.course_id, o.error]);
+    expect(ends).toEqual([
+      [FITTED, null],
+      [UNLABELLED, "busy"],
+    ]);
+    expect(started).toEqual([FITTED]);
+  });
+
   it("refuses a batch accept of a proposal with conflicts, and dismisses", async () => {
     const api = createMockApi(fast);
     const id = (await api.courseCalendar(FITTED)).proposals[0]?.id ?? 0;

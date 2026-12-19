@@ -532,7 +532,7 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>other</key>
-			<string>提前结束。有 %1$ld 门课的日期需要核对，其余的没有开始。</string>
+			<string>提前结束。有 %1$ld 门课的日期需要核对，有的课没有开始读取。</string>
 		</dict>
 	</dict>
 	<key>proposals.batch.finished</key>

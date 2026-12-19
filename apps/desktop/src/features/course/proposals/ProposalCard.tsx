@@ -144,6 +144,9 @@ export function ProposalCard({
   const refused =
     chosen !== null && !!preview.error && toApiError(preview.error).kind === "invalid";
   const held = unanswered ? "chooseFirst" : refused ? "chosenDontFit" : null;
+  // Whether they can isn't known yet, for a moment after a choice: the card shows the last one's.
+  const checking = chosen !== null && (preview.isPending || preview.isPlaceholderData);
+  const waits = busy || checking || held !== null;
 
   /** The form's dates, changed or not, are the student's own. */
   async function saveDates(dates: CourseDatesInput) {
@@ -158,7 +161,7 @@ export function ProposalCard({
   }
 
   async function onAccept() {
-    if (busy || held) return;
+    if (waits) return;
     try {
       await accept.mutateAsync({ proposalId: proposal.id, edits: chosen });
       onGone();
@@ -330,7 +333,7 @@ export function ProposalCard({
             ) : null}
             <div className="flex flex-wrap gap-2">
               <Button
-                aria-disabled={busy || held !== null || undefined}
+                aria-disabled={waits || undefined}
                 aria-describedby={held ? `${headingId}-held` : undefined}
                 className="aria-disabled:opacity-50"
                 onClick={() => void onAccept()}

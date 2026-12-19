@@ -20,13 +20,18 @@ import { routes } from "@/app/router";
 export interface RenderRouteOptions extends MockOptions {
   /** Use this API instead of a new mock (e.g. a mock wrapped with vi.fn spies). */
   api?: PageLampApi;
+  /** Use this client instead of one that never asks again (e.g. the app's own). */
+  queryClient?: QueryClient;
 }
+
+const testClient = () =>
+  new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Number.POSITIVE_INFINITY } },
+  });
 
 export function renderRoute(path: string, options: RenderRouteOptions = {}) {
   const api = options.api ?? createMockApi({ latencyMs: 0, syncStepMs: 0, ...options });
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: Number.POSITIVE_INFINITY } },
-  });
+  const queryClient = options.queryClient ?? testClient();
   const router = createMemoryRouter(routes, { initialEntries: [path] });
   const user = userEvent.setup();
   const result = render(
@@ -43,9 +48,7 @@ export function renderRoute(path: string, options: RenderRouteOptions = {}) {
  */
 export function renderWithProviders(ui: ReactElement, options: RenderRouteOptions = {}) {
   const api = options.api ?? createMockApi({ latencyMs: 0, syncStepMs: 0, ...options });
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: Number.POSITIVE_INFINITY } },
-  });
+  const queryClient = options.queryClient ?? testClient();
   const router = createMemoryRouter([{ path: "*", element: ui }], { initialEntries: ["/"] });
   const user = userEvent.setup();
   const result = render(

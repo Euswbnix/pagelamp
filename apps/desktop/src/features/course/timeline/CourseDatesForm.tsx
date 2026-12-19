@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/select";
 import { addDays } from "@/features/courses/lib/plan";
 import { TechnicalDetails } from "@/features/sources/TechnicalDetails";
+import { breaksClash } from "@/lib/calendarInput";
 import { useApiErrorText } from "@/lib/useApiErrorText";
 import { SameSessionCourses, useApplyToSession, useSameSession } from "./SameSessionCourses";
 
@@ -201,13 +202,8 @@ function inOrder(s: DatesState): boolean {
   return chainOk && secondOk && s.breaks.every((b) => b.start <= b.end);
 }
 
-/** Whether two breaks share a day: one of them would be counted twice (the facade refuses it). */
-function breaksOverlap(s: DatesState): boolean {
-  const breaks = [...s.breaks].sort((a, b) => a.start.localeCompare(b.start));
-  return breaks.some((b, i) => {
-    const before = breaks[i - 1];
-    return !!before && b.start <= before.end;
-  });
+function breaksOverlap({ breaks }: DatesState): boolean {
+  return breaks.some((one, i) => breaks.slice(i + 1).some((other) => breaksClash(one, other)));
 }
 
 /** `initial`: what the form was filled with, for the numbering the student left as it was. */

@@ -606,9 +606,9 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>one</key>
-			<string>Ended early. %1$ld course has dates to check; the rest weren't tried.</string>
+			<string>Ended early. %1$ld course has dates to check; not every course was tried.</string>
 			<key>other</key>
-			<string>Ended early. %1$ld courses have dates to check; the rest weren't tried.</string>
+			<string>Ended early. %1$ld courses have dates to check; not every course was tried.</string>
 		</dict>
 	</dict>
 	<key>proposals.batch.finished</key>

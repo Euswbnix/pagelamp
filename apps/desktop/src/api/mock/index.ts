@@ -1515,6 +1515,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
         ownCalendars.delete(courseId);
         copiedCalendars.delete(courseId);
         clearStudentDates(c);
+        courseProposals.saveOwn(c, null);
         return courseProposals.api.courseCalendar(courseId);
       }
       const problem = datesProblem(dates);
@@ -1523,6 +1524,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       copiedCalendars.delete(courseId);
       ownCalendars.add(courseId);
       setCalendar(c, dates);
+      courseProposals.saveOwn(c, dates);
       return courseProposals.api.courseCalendar(courseId);
     },
 

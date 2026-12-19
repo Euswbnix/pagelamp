@@ -8,5 +8,7 @@ export function useWeekAfter(): (
   const { t } = useTranslation("proposals");
   const { t: tcal } = useTranslation("calendar");
   return ({ resulting_phase: phase, resulting_week_today: week }) =>
-    phase === "teaching" && week ? tcal("phase.teaching", { week }) : t(`card.phase.${phase}`);
+    phase === "teaching" && week != null
+      ? tcal("phase.teaching", { week })
+      : t(`card.phase.${phase}`);
 }

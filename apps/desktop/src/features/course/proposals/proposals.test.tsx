@@ -5,6 +5,7 @@ import type { PageLampApi } from "@/api/client";
 import { ApiError } from "@/api/errors";
 import { createMockApi } from "@/api/mock";
 import type { CalendarCandidate, ProposedDate, SourceSyncResult } from "@/api/types";
+import { createQueryClient } from "@/app/Providers";
 import { brand } from "@/brand";
 import { addDays } from "@/features/courses/lib/plan";
 import { calendarToInput } from "@/lib/calendarInput";
@@ -310,6 +311,45 @@ describe("calendar proposal cards", () => {
     expect(c.getByRole("button", { name: "Edit…" })).toBeEnabled();
   });
 
+  it("doesn't accept answers that are refused, also while the app would ask again", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
+    const queryClient = createQueryClient();
+    const real = api.previewCalendarProposal.bind(api);
+    let refuse = () => {};
+    const preview = vi
+      .spyOn(api, "previewCalendarProposal")
+      .mockImplementationOnce(async (id, edits) => ({
+        ...(await real(id, edits)),
+        resulting_week_today: 0,
+      }))
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            refuse = () => reject(new ApiError("invalid", "the dates are out of order"));
+          }),
+      );
+    const accept = vi.spyOn(api, "acceptCalendarProposal");
+    const { user } = await openCourse(FITTED, { query: "tab=timeline", api, queryClient });
+    const c = within(await screen.findByRole("region", { name: "Proposed dates" }));
+    const choose = async (index: number) => {
+      const exams = c.getByRole("radiogroup", { name: /^Exam period: / });
+      await user.click(within(exams).getAllByRole("radio")[index] as HTMLElement);
+    };
+    await choose(0);
+    expect(await c.findByText("Today will be: Week 0")).toBeInTheDocument();
+    const button = c.getByRole("button", { name: "Accept with my choices" });
+    expect(button).not.toHaveAttribute("aria-disabled");
+
+    // Not known yet, then refused: at once, not after another try.
+    await choose(1);
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    await act(async () => refuse());
+    expect(await c.findByText(/^The dates you chose don't fit together\./)).toBeInTheDocument();
+    await user.click(button);
+    expect(accept).not.toHaveBeenCalled();
+    expect(preview).toHaveBeenCalledTimes(2);
+  });
+
   it("dismisses a proposal", async () => {
     const { user, api, section } = await openProposals(FITTED);
     const dismiss = vi.spyOn(api, "dismissCalendarProposal");
@@ -530,11 +570,11 @@ describe("materials to read dates from", () => {
   });
 
   it.each([
-    ["source_choices_unreadable", 2],
-    ["course_policy_prohibited", 1],
-    ["no_model_chosen", 1],
-    [null, 1],
-  ] as const)("says that what was left out can't be read (AI: %s)", async (blocked, times) => {
+    "source_choices_unreadable",
+    "course_policy_prohibited",
+    "no_model_chosen",
+    null,
+  ] as const)("says that what was left out can't be read (AI: %s)", async (blocked) => {
     const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
     const real = api.courseCalendar.bind(api);
     api.courseCalendar = async (courseId) => {
@@ -554,8 +594,11 @@ describe("materials to read dates from", () => {
     const text =
       "PageLamp can't read which materials you left out, so nothing is read. Tick the ones to read.";
     expect(within(sources).getByText(text)).toBeInTheDocument();
-    // Where AI reading would start too, when that is what stops it.
-    expect(screen.getAllByText(text)).toHaveLength(times);
+    // Where AI reading would start too, when that is what stops it, with the place to tick them.
+    const there = /^PageLamp can't read which .* On its Timeline tab, under “Materials to read/;
+    expect(screen.queryAllByText(there)).toHaveLength(
+      blocked === "source_choices_unreadable" ? 1 : 0,
+    );
     // The scan has nothing to read either.
     const button = screen.getByRole("button", { name: "Find dates without AI" });
     expect(button).toHaveAttribute("aria-disabled", "true");

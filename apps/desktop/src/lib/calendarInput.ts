@@ -9,6 +9,7 @@ import type {
   DateKind,
   TermResolution,
 } from "@/api/types";
+import { addDays, mondayOf } from "./isoDate";
 
 export function calendarToInput(calendar: CourseCalendar): CourseDatesInput {
   const [first, second] = calendar.segments;
@@ -169,4 +170,29 @@ function withBreak(
   const breaks = [...others, chosen].sort((a, b) => a.start.localeCompare(b.start));
   const same = asked && asked.start === chosen.start && asked.end === chosen.end;
   return having(breaks, same ? [] : [asked?.start, chosen.start]);
+}
+
+/** A break as the dates form has it. */
+type BreakDays = Pick<CourseDatesInput["breaks"][number], "start" | "end">;
+
+/**
+ * Whether two breaks both decide about one week (three of its weekdays or more are in each), or
+ * are the same days: the facade refuses that. A holiday in a reading week is fine: it takes no
+ * week out of the count.
+ */
+export function breaksClash(one: BreakDays, other: BreakDays): boolean {
+  if (one.start === other.start && one.end === other.end) return true;
+  const last = one.end < other.end ? one.end : other.end;
+  let monday = mondayOf(one.start > other.start ? one.start : other.start);
+  for (; monday <= last; monday = addDays(monday, 7)) {
+    if (takesWeek(one, monday) && takesWeek(other, monday)) return true;
+  }
+  return false;
+}
+
+const BREAK_WEEKDAYS = 3;
+
+function takesWeek({ start, end }: BreakDays, monday: string): boolean {
+  const weekdays = [0, 1, 2, 3, 4].map((day) => addDays(monday, day));
+  return weekdays.filter((day) => start <= day && day <= end).length >= BREAK_WEEKDAYS;
 }

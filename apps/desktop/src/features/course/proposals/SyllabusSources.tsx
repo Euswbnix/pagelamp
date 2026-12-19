@@ -35,7 +35,7 @@ export function SyllabusSources({ course }: { course: Course }) {
         </h3>
         <p className="text-sm text-muted-foreground">{t("sources.description")}</p>
         {data.sources_unreadable ? (
-          <p className="text-sm">{t("sources.blocked.source_choices_unreadable")}</p>
+          <p className="text-sm">{t("sources.choicesUnreadable")}</p>
         ) : null}
       </div>
       {data.candidates.length === 0 ? (

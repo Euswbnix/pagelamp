@@ -24,6 +24,9 @@ export type ReadingState =
   | { phase: "stopped" }
   | { phase: "failed"; error: unknown };
 
+/** Course id → what the batch calls it: a course removed meanwhile is still in its list. */
+export type CourseNames = Readonly<Record<string, string>>;
+
 export type BatchState =
   | { phase: "idle" }
   | {
@@ -31,6 +34,7 @@ export type BatchState =
       id: string;
       /** The courses it was started for, in the order they are read. */
       courses: readonly string[];
+      names: CourseNames;
       courseId: string | null;
       index: number;
       total: number;
@@ -42,8 +46,7 @@ export type BatchState =
   | {
       phase: "finished";
       outcomes: readonly CalendarRunOutcome[];
-      /** When: a course's dates as they were shown before say nothing about its outcome. */
-      at: number;
+      names: CourseNames;
       stopped: boolean;
       /** The proposals ticked so far: comparing one with its outline leads to another page. */
       ticked: readonly number[];

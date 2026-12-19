@@ -2,8 +2,9 @@ import { onlineManager, useMutation, useQuery } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError, type ErrorKind } from "@/api/errors";
 import { createMockApi } from "@/api/mock";
-import { Providers } from "./Providers";
+import { createQueryClient, Providers } from "./Providers";
 
 afterEach(() => onlineManager.setOnline(true));
 
@@ -35,5 +36,28 @@ describe("the app while the computer is offline", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("button", { name: "Saved" })).toBeInTheDocument();
     expect(save).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a read that fails", () => {
+  it.each<[ErrorKind, number]>([
+    ["not_found", 1],
+    ["invalid", 1],
+    ["internal", 2],
+  ])("is asked again only if that can help (%s)", async (kind, times) => {
+    vi.useFakeTimers();
+    const read = vi.fn(async () => {
+      throw new ApiError(kind, "It failed.");
+    });
+    const asked = createQueryClient().fetchQuery({
+      queryKey: ["probe"],
+      queryFn: read,
+      retry: createQueryClient().getDefaultOptions().queries?.retry,
+    });
+    const failed = expect(asked).rejects.toMatchObject({ kind });
+    await vi.runAllTimersAsync();
+    await failed;
+    vi.useRealTimers();
+    expect(read).toHaveBeenCalledTimes(times);
   });
 });

@@ -126,8 +126,11 @@ const newOutcome = (courseId: string): CalendarRunOutcome => ({
   not_tried: false,
 });
 
-/** The calendar the dates form's input stands for; `from`: the proposal the student answered. */
-function calendarOf(input: CourseDatesInput, from: CourseCalendar): CourseCalendar {
+/**
+ * The calendar the dates form's input stands for; `from`: the proposal the student answered, if
+ * the dates are answers to one.
+ */
+function calendarOf(input: CourseDatesInput, from?: CourseCalendar): CourseCalendar {
   const first = input.first_class ?? "";
   const firstWeek = input.first_week_number ?? 1;
   const second = input.second_segment ?? null;
@@ -160,7 +163,7 @@ function calendarOf(input: CourseDatesInput, from: CourseCalendar): CourseCalend
     exam_period:
       exams === null
         ? null
-        : exams === from.exam_period?.end
+        : exams === from?.exam_period?.end
           ? from.exam_period
           : { start: last ? addDays(last, 1) : exams, end: exams },
     final_exam_on: null,
@@ -371,7 +374,11 @@ export function createProposalsMock(deps: {
     return {
       course_id: c.course.id,
       accepted: state.accepted,
-      proposals: state.proposals,
+      proposals: state.proposals.map((p) => {
+        // What accepting it changes, as its preview says it (one outcome_of in the facade).
+        const { calendar: _, ...after } = preview(p.id, null);
+        return { ...p, ...after };
+      }),
       status: statusOf(state),
       candidates,
       // In the facade's order (reading_block): what no model could read first.
@@ -427,6 +434,32 @@ export function createProposalsMock(deps: {
     );
     sync(c);
     return view(c);
+  }
+
+  /**
+   * The student saved the dates form (null: cleared it): those dates are in force, and a proposal
+   * of the same ones has nothing left to ask (the facade's set_student_calendar).
+   */
+  function saveOwn(c: MockCourse, dates: CourseDatesInput | null) {
+    const state = stateOf(c.course.id);
+    if (dates === null) state.accepted = null;
+    else {
+      const calendar = calendarOf(dates);
+      state.accepted = {
+        id: nextId++,
+        origin: "user",
+        calendar,
+        dates: [],
+        ai_label: null,
+        accepted_at: now().toISOString(),
+        stale: false,
+        stale_since: null,
+        changed_materials: [],
+        lost_quotes_in: [],
+      };
+      state.proposals = state.proposals.filter((p) => !sameDates(p.calendar, calendar));
+    }
+    sync(c);
   }
 
   /** What accepting it with these answers would put in force; nothing is stored. */
@@ -652,17 +685,6 @@ export function createProposalsMock(deps: {
         { reason: "unsupported_quote", count: 2 },
         { reason: "date_not_in_quote", count: 1 },
       ];
-      base.changes = [
-        {
-          code: "break_added",
-          params: [
-            { key: "kind", value: "reading_week" },
-            { key: "start", value: on(3) },
-            { key: "end", value: on(3, 4) },
-          ],
-        },
-        { code: "exams_end_moved", params: [{ key: "to", value: on(12, 1) }] },
-      ];
       stateOf(fitted.course.id).proposals.push(base);
       sync(fitted);
     }
@@ -670,17 +692,7 @@ export function createProposalsMock(deps: {
     if (unlabelled) {
       addMaterial(unlabelled, "Syllabus.pdf", "file", 0, "not_downloaded");
       const info = addMaterial(unlabelled, "Course information", "page", 3);
-      const scan = proposal(unlabelled, "scan", info, {
-        resulting_week_today: 4,
-        changes: [
-          {
-            code: "week_today_changes",
-            // Unknown today: no `from`.
-            params: [{ key: "to", value: "4" }],
-          },
-          { code: "new_calendar", params: [] },
-        ],
-      });
+      const scan = proposal(unlabelled, "scan", info);
       stateOf(unlabelled.course.id).proposals.push(scan);
       sync(unlabelled);
     }
@@ -882,7 +894,9 @@ export function createProposalsMock(deps: {
     const outcomes: CalendarRunOutcome[] = [];
     const courses = [...new Set(courseIds)];
     runningBatches.add(batchId);
-    for (const id of courses) if (!claimed.has(id)) claimed.set(id, batchId);
+    // Read by another run as the batch starts: left to it, also when it ends before their turn.
+    const taken = new Set(courses.filter((id) => claimed.has(id)));
+    for (const id of courses) if (!taken.has(id)) claimed.set(id, batchId);
     let stumbled = false;
     try {
       for (const [index, courseId] of courses.entries()) {
@@ -890,6 +904,7 @@ export function createProposalsMock(deps: {
         onEvent({ type: "course_started", course_id: courseId, index, total: courses.length });
         let outcome: CalendarRunOutcome;
         try {
+          if (taken.has(courseId)) throw alreadyRead();
           const made = await readOne(
             courseId,
             `${batchId}/${courseId}`,
@@ -1057,6 +1072,7 @@ export function createProposalsMock(deps: {
 
   return {
     api: { ...api, ...runs } satisfies ProposalsApi,
+    saveOwn,
     forgetAi,
     cancelAll,
     stopCourse,

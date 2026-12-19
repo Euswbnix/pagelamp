@@ -5,6 +5,7 @@ import { toApiError } from "@/api/errors";
 import { queryKeys } from "@/api/queries";
 import { type ReadingState, useCalendarReadings, useReadingState } from "@/stores/calendarReadings";
 import { useCloudReadings } from "@/stores/cloudReadings";
+import { useCourseTab } from "../useCourseParams";
 
 /**
  * One "Read the syllabus with AI" run (calendar design §7.3): its GenEvents as state, Stop
@@ -16,7 +17,8 @@ export function useCalendarReading(courseId: string) {
   const api = useApi();
   const client = useQueryClient();
   const state = useReadingState(courseId);
-  useForgetWhenLeft(courseId);
+  const [tab] = useCourseTab();
+  useForgetWhenLeft(courseId, tab === "timeline");
 
   const start = useCallback(
     async (overrideBudget: boolean) => {
@@ -74,10 +76,14 @@ export function useCalendarReading(courseId: string) {
   return { state, start, stop };
 }
 
-/** Forget how the course's reading ended once its page is left; a running one stays. */
-function useForgetWhenLeft(courseId: string) {
+/**
+ * Forget how the course's reading ended once the student leaves the Timeline tab; a running one
+ * stays. `visible`: the tab is there, hidden, while another one is open, and tells nothing then.
+ */
+function useForgetWhenLeft(courseId: string, visible: boolean) {
   const shown = useRef<string | null>(null);
   useEffect(() => {
+    if (!visible) return;
     shown.current = courseId;
     return () => {
       shown.current = null;
@@ -90,5 +96,5 @@ function useForgetWhenLeft(courseId: string) {
         setSingle(courseId, (s) => (s === seen ? { phase: "idle" } : s));
       });
     };
-  }, [courseId]);
+  }, [courseId, visible]);
 }

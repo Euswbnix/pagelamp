@@ -1,10 +1,11 @@
 import { CircleAlert, CircleCheck, CircleMinus, FileSearch } from "lucide-react";
 import { useId, useRef } from "react";
+import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { awaitsSharingAnswer, type EstimateRequest, type HeldCourse } from "@/api/ai";
 import { useCostEstimate } from "@/api/ai-queries";
-import { ApiError } from "@/api/errors";
+import { ApiError, isApiError } from "@/api/errors";
 import {
   useAcceptPassingProposals,
   useCourseCalendars,
@@ -19,7 +20,7 @@ import { AskSharingButton, GenerateButton, GenerateSteps } from "@/features/ai/G
 import { useAiErrorText } from "@/features/ai/useAiErrorText";
 import { paths } from "@/lib/routes";
 import { useApiErrorText } from "@/lib/useApiErrorText";
-import { type BatchState, useCalendarReadings } from "@/stores/calendarReadings";
+import { type BatchState, type CourseNames, useCalendarReadings } from "@/stores/calendarReadings";
 import { translateWithText } from "../timeline/evidence";
 import { useBlockText } from "./blockText";
 import { FoundDates } from "./FoundDates";
@@ -75,6 +76,16 @@ export function ReadSyllabiBatch({
       // Nor with nothing to read and nothing to ask (e.g. every course "not allowed").
       (reads.length === 0 && waiting.length === 0));
 
+  /** The list, or the failure, was seen: its button goes, so focus stays on the card, or near. */
+  function startOver() {
+    flushSync(batch.reset);
+    (heading.current ?? focusWhenGone())?.focus();
+  }
+
+  /** What the list calls the courses read, whatever becomes of them meanwhile. */
+  const names = (): CourseNames =>
+    Object.fromEntries(reads.map((id) => [id, courseLabel(byId, id)]));
+
   // Around the card: the question stays open when what is picked in it leaves no card behind it.
   return (
     <GenerateSteps fallbackFocus={() => heading.current ?? focusWhenGone()}>
@@ -99,7 +110,9 @@ export function ReadSyllabiBatch({
                   <GenerateButton
                     request={request}
                     label={t("batch.read", { count: reads.length })}
-                    onGenerate={({ overrideBudget }) => void batch.start(reads, overrideBudget)}
+                    onGenerate={({ overrideBudget }) =>
+                      void batch.start(reads, names(), overrideBudget)
+                    }
                   />
                 ) : null}
                 {waiting.length > 0 ? (
@@ -122,9 +135,9 @@ export function ReadSyllabiBatch({
               </div>
             ) : null}
             {state.phase === "finished" ? (
-              <BatchResults batch={state} byId={byId} onTick={batch.tick} onDone={batch.reset} />
+              <BatchResults batch={state} byId={byId} onTick={batch.tick} onDone={startOver} />
             ) : null}
-            <BatchFailure state={state} onStartOver={batch.reset} />
+            <BatchFailure state={state} onStartOver={startOver} />
           </CardContent>
         </Card>
       )}
@@ -133,10 +146,9 @@ export function ReadSyllabiBatch({
 }
 
 /** The course's code, with its name when another course has the same code. */
-function courseLabel(byId: Map<string, CourseSummary>, id: string | null): string {
-  if (!id) return "";
+function courseLabel(byId: Map<string, CourseSummary>, id: string, names?: CourseNames): string {
   const c = byId.get(id)?.course;
-  if (!c) return id;
+  if (!c) return names?.[id] ?? id;
   if (!c.code) return c.name;
   const shared = [...byId.values()].some((o) => o.course.id !== id && o.course.code === c.code);
   return shared ? `${c.code} — ${c.name}` : c.code;
@@ -258,7 +270,7 @@ function BatchProgress({
                   t,
                   "batch.progress",
                   { done: running.index + 1, total: running.total },
-                  { course: courseLabel(byId, running.courseId) },
+                  { course: courseLabel(byId, running.courseId, running.names) },
                 )
               : t("reading.starting")}
           </p>
@@ -284,10 +296,10 @@ function BatchProgress({
 /**
  * Each course's outcome with its dates, and "Accept the ticked ones": none is ticked at first.
  * What became of a course's dates is read from the course: they can be accepted, dismissed or
- * read again on its own page while this list is open.
+ * read again on its own page while this list is open, and the course can be removed.
  */
 function BatchResults({
-  batch: { outcomes, at, stopped, ticked },
+  batch: { outcomes, names, stopped, ticked },
   byId,
   onTick,
   onDone,
@@ -304,14 +316,13 @@ function BatchResults({
   const hintId = useId();
   const withDates = outcomes.filter((o) => o.proposal_id != null);
   const calendars = useCourseCalendars(withDates.map((o) => o.course_id));
-  const views = new Map(
-    calendars.flatMap(({ data, dataUpdatedAt }) =>
-      data && dataUpdatedAt >= at ? [[data.course_id, data] as const] : [],
-    ),
-  );
+  const queries = new Map(withDates.map((o, i) => [o.course_id, calendars[i]] as const));
   const rows = outcomes.map((outcome) => {
     const id = outcome.proposal_id ?? null;
-    const view = id === null ? undefined : views.get(outcome.course_id);
+    const calendar = queries.get(outcome.course_id);
+    // What was read of a course before it was removed is still in `data`.
+    if (isApiError(calendar?.error, "not_found")) return { outcome, decided: "removed" } as const;
+    const view = calendar?.data;
     const proposal = view?.proposals.find((p) => p.id === id);
     const decided = !view || proposal ? null : view.accepted?.id === id ? "accepted" : "gone";
     return { outcome, proposal, decided } as const;
@@ -348,7 +359,7 @@ function BatchResults({
           <OutcomeRow
             key={row.outcome.course_id}
             {...row}
-            name={courseLabel(byId, row.outcome.course_id)}
+            name={courseLabel(byId, row.outcome.course_id, names)}
             whySaid={row.outcome === cause}
             ticked={!!row.proposal && ticked.includes(row.proposal.id)}
             onTick={onTick}
@@ -407,9 +418,12 @@ function OutcomeRow({
   outcome: CalendarRunOutcome;
   name: string;
   /** Its proposal as it is stored now, if it still waits. */
-  proposal: CalendarProposal | undefined;
-  /** Accepted, or gone another way (dismissed, replaced by another reading); null: waits. */
-  decided: "accepted" | "gone" | null;
+  proposal?: CalendarProposal | undefined;
+  /**
+   * Accepted, gone another way (dismissed, replaced by another reading), or gone with its course;
+   * null: waits.
+   */
+  decided: "accepted" | "gone" | "removed" | null;
   /** The reason it failed is said above the list. */
   whySaid: boolean;
   ticked: boolean;
@@ -425,8 +439,8 @@ function OutcomeRow({
   if (decided === "accepted") {
     icon = <CircleCheck className="size-4 text-success" aria-hidden />;
     text = t("batch.outcome.accepted");
-  } else if (decided === "gone") {
-    text = t("batch.outcome.gone");
+  } else if (decided === "gone" || decided === "removed") {
+    text = t(`batch.outcome.${decided}`);
   } else if (o.proposal_id != null) {
     icon = <CircleAlert className="size-4 text-warning" aria-hidden />;
     text = t((proposal ?? o).passing ? "batch.outcome.compare" : "batch.outcome.notShown");
@@ -463,12 +477,16 @@ function OutcomeRow({
         )}
       </span>
       <div className="min-w-0 flex-1 space-y-1">
-        <Link
-          to={`${paths.course(o.course_id)}?tab=timeline`}
-          className="font-medium underline-offset-4 hover:underline"
-        >
-          {name}
-        </Link>
+        {decided === "removed" ? (
+          <p className="font-medium">{name}</p>
+        ) : (
+          <Link
+            to={`${paths.course(o.course_id)}?tab=timeline`}
+            className="font-medium underline-offset-4 hover:underline"
+          >
+            {name}
+          </Link>
+        )}
         <p className="text-muted-foreground">{text}</p>
         {proposal ? <FoundDates id={ids.dates} proposal={proposal} /> : null}
         {proposal && !proposal.passing ? <NotShownTexts proposal={proposal} /> : null}
