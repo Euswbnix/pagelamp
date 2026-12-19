@@ -224,7 +224,7 @@ pub struct CandidateMaterial<'a> {
     pub text_chars: usize,
     /// The text names a calendar word (only needed for announcements).
     pub names_calendar: bool,
-    /// The text has a date, and a word that the scan or `names_calendar` looks for (only needed for
+    /// The text has a date next to a calendar word, or `scanned_date` (only needed for
     /// announcements).
     pub gives_date: bool,
     /// The scan finds one of the course's dates or a week's in it (only needed for announcements).
@@ -1006,10 +1006,13 @@ fn signal(
 /// The announcements that may be candidates, up to 4 in all and none with an assessment-looking
 /// title:
 /// - those that a calendar quotes for a date;
-/// - the 2 closest to the start of teaching, and the newest of the others.
+/// - the 2 closest to the start of teaching;
+/// - of the others the newest in which the scan finds a date. If there is none, or a calendar
+///   quotes it, the newest without one, for an AI to read. (Not an older one with a date: each sync
+///   would then bring up what is said further back, with nothing new in the course.)
 ///
-/// The first is the newest that no calendar quotes, then come the quoted ones, the newest first. A
-/// newer one in which the scan finds no date comes after an older one with a date.
+/// The first to be read is the newest of all, one in which the scan finds a date before one without.
+/// Then come the quoted ones, the newest first, the closest and the newest of the others.
 ///
 /// The closest and the newest are posted from 21 days before the start, within 120 days before it
 /// and naming a calendar word, or within 120 days after it and giving a date.
@@ -1043,16 +1046,29 @@ fn announcement_ids(
         let mut closest = closest.iter();
         closest.any(|(_, id)| *id == entry.material.id)
     };
-    let (quoted, mut read): (Vec<_>, Vec<_>) = posts.into_iter().partition(|entry| entry.quoted);
-    read.retain(|entry| distance(entry).is_some());
-    read.sort_by_key(|entry| !entry.scanned_date);
-    let newest = read.iter().position(|entry| !is_close(entry));
-    let mut at = 0..;
-    read.retain(|entry| at.next() == newest || is_close(entry));
-    let first = read.len().min(1);
-    read.splice(first..first, quoted);
-    let ids = read.into_iter().map(|entry| entry.material.id.clone());
-    ids.take(MAX_ANNOUNCEMENTS).collect()
+    let mut fitting = posts.clone();
+    fitting.retain(|entry| distance(entry).is_some());
+    fitting.sort_by_key(|entry| !entry.scanned_date);
+    let newest = fitting.first().copied();
+    let (close, others): (Vec<_>, Vec<_>) = fitting.into_iter().partition(|entry| is_close(entry));
+    let scanned = others.iter().find(|entry| entry.scanned_date);
+    let newest_other = scanned.filter(|entry| !entry.quoted).or_else(|| {
+        let mut others = others.iter();
+        others.find(|entry| !entry.scanned_date && !entry.quoted)
+    });
+    let quoted = posts.iter().copied().filter(|entry| entry.quoted);
+    let read = newest
+        .into_iter()
+        .chain(quoted)
+        .chain(close)
+        .chain(newest_other.copied());
+    let mut ids: Vec<String> = Vec::new();
+    for entry in read {
+        if ids.len() < MAX_ANNOUNCEMENTS && !ids.contains(&entry.material.id) {
+            ids.push(entry.material.id.clone());
+        }
+    }
+    ids
 }
 
 /// How many years before the one the course starts in a title names, if it names no later one:
@@ -1275,13 +1291,19 @@ pub fn course_may_download(store: &Store, course: &Course, at: AsOf) -> crate::R
     Ok(may_download(course, &lifecycle))
 }
 
-/// Whether an announcement has a date, and a word for one of the course's.
-fn gives_date(chunks: &[Chunk]) -> bool {
-    chunks.iter().any(|chunk| calendar_words(&chunk.text) > 0)
-        && chunks.iter().any(|chunk| {
-            let order = numeric_order(&chunk.text);
-            !find_dates(&chunk.text, order).is_empty()
-        })
+/// Whether an announcement gives a date of the course, and whether the scan finds it: a date next to
+/// a calendar word may be one that only an AI reads.
+fn gives_date(chunks: &[Chunk]) -> (bool, bool) {
+    let has_date = |chunk: &Chunk| {
+        let order = numeric_order(&chunk.text);
+        !find_dates(&chunk.text, order).is_empty()
+    };
+    if !chunks.iter().any(has_date) {
+        return (false, false);
+    }
+    let is_scanned = scan::finds_dates(&rebuild_parts(chunks));
+    let has_word = |chunk: &Chunk| calendar_words(&chunk.text) > 0;
+    (is_scanned || chunks.iter().any(has_word), is_scanned)
 }
 
 /// `course_candidates` over rows already loaded.
@@ -1321,7 +1343,10 @@ pub(crate) fn candidates_in(
             true => store.get_chunks(&material.id, 0, None)?,
             false => Vec::new(),
         };
-        let gives_date = material.kind == MaterialKind::Announcement && gives_date(&chunks);
+        let (gives_date, scanned_date) = match material.kind {
+            MaterialKind::Announcement => gives_date(&chunks),
+            _ => (false, false),
+        };
         let title = &material.title;
         let says = if is_document(material) {
             let same = titles.get(&title_key(title, &own));
@@ -1360,7 +1385,7 @@ pub(crate) fn candidates_in(
             text_chars: chunks.iter().map(|c| c.text.chars().count()).sum(),
             names_calendar: chunks.iter().any(|c| CALENDAR_WORDS.is_match(&c.text)),
             gives_date,
-            scanned_date: gives_date && scan::finds_dates(&rebuild_parts(&chunks)),
+            scanned_date,
             quoted: quoted.contains(&material.id),
             years_before: teaching_start
                 .map_or(0, |start| years_before(&own.title_words(title), start)),
@@ -3063,26 +3088,23 @@ mod tests {
         let before = [("a", "2026-09-02", ""), ("b", "2026-09-05", "")];
         let with = |more: &[(&str, &str, &str)]| read_posts(&[&before, more].concat());
         // After the newest, before the closest, and up to 4 in all.
-        let more = [
-            ("c", "2026-09-16", "sq"),
-            ("d", "2026-09-23", "s"),
-            ("e", "2026-09-30", "s"),
-        ];
-        assert_eq!(with(&more), ["e", "c", "b", "a"]);
-        let more = [more[0], ("d", "2026-09-23", "sq"), more[2]];
-        assert_eq!(with(&more), ["e", "d", "c", "b"]);
-        let more = [
-            more[0],
-            more[1],
-            ("e", "2026-09-30", "sq"),
-            ("f", "2026-10-07", "d"),
-        ];
-        assert_eq!(with(&more), ["f", "e", "d", "c"]);
-        // Too many: the newest, and the newest of the quoted ones.
-        let more = [&more[..], &[("g", "2026-09-09", "sq")]].concat();
-        assert_eq!(with(&more), ["f", "e", "d", "c"]);
+        let c = ("c", "2026-09-16", "sq");
+        let (d, e) = (("d", "2026-09-23", "s"), ("e", "2026-09-30", "s"));
+        assert_eq!(with(&[c, d, e]), ["e", "c", "b", "a"]);
+        let quoted = |(id, posted, _)| (id, posted, "sq");
+        assert_eq!(with(&[c, quoted(d), e]), ["e", "d", "c", "b"]);
+        let many = [c, quoted(d), quoted(e), ("f", "2026-10-05", "sq")];
+        let more = [&many[..], &[("g", "2026-10-07", "s")]].concat();
+        assert_eq!(with(&more), ["g", "f", "e", "d"]);
         // However it was found: long before the start, or without a date of its own.
         assert_eq!(with(&[("c", "2026-03-02", "q")]), ["b", "c", "a"]);
+        // Once the newest is quoted, an older one with a date doesn't come in for it: nothing is
+        // new. One without a date that the scan finds does, for an AI, and only if there is room.
+        assert_eq!(with(&[c, d, quoted(e)]), ["e", "c", "b", "a"]);
+        assert_eq!(with(&[d, quoted(e)]), ["e", "b", "a"]);
+        let f = ("f", "2026-10-07", "d");
+        assert_eq!(with(&[d, quoted(e), f]), ["e", "b", "a", "f"]);
+        assert_eq!(with(&[c, quoted(e), f]), ["e", "c", "b", "a"]);
     }
 
     /// The newest announcement isn't left out for older ones that a calendar quotes, even if it is

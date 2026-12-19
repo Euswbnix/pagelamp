@@ -5601,6 +5601,12 @@ mod tests {
                 LastClass,
                 "2026-12-04",
             ),
+            // (No calendar word that the list of readings looks for.)
+            (
+                "Le cours se termine le vendredi 4 décembre 2026.",
+                LastClass,
+                "2026-12-04",
+            ),
             (
                 "Reading week: October 26-30, 2026 (no classes).",
                 BreakSpan,
