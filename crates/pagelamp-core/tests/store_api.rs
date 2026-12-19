@@ -1866,7 +1866,7 @@ fn a_hidden_course_is_known_by_the_code_inside_its_own() {
     type Courses<'a> = &'a [(Is, Option<&'a str>, &'a str)];
     let long = "DEMO135H1 F LEC0101 20269";
     let long_name = "DEMO135H1 F LEC0101 20269:Chemistry: Physical Principles";
-    let cases: [(Courses, &[&str], &[&str]); 8] = [
+    let cases: [(Courses, &[&str], &[&str]); 9] = [
         (
             &[(Is::Hidden, Some(long), long_name)],
             &["DEMO136 lab", "DEMO1355", "Problem set 3"],
@@ -1981,6 +1981,39 @@ fn a_hidden_course_is_known_by_the_code_inside_its_own() {
                 "DEM1234 project",
                 "DEMO 100",
                 "DEMO 100 lab",
+            ],
+        ),
+        // Numbers that belong to a title, and terms that aren't one.
+        (
+            &[
+                (
+                    Is::Visible,
+                    Some("DEMO-122-001"),
+                    "DEMO-122-001: General Chemistry 2 (Fall 2026)",
+                ),
+                (Is::Hidden, None, "Organic Chemistry 2"),
+                (Is::Visible, Some("DEMO 102"), "Physics 1"),
+                (Is::Removed, None, "Physics 1"),
+                (Is::Visible, Some("DEMO 103"), "Biology"),
+                (Is::Hidden, Some("DEMO 104"), "DEMO 104 Fall 2026"),
+                (Is::Hidden, Some("DEMO 105"), "DEMO 105 Lab"),
+                (Is::Hidden, None, "Sociology 106 Notes"),
+            ],
+            &[
+                "General Chemistry 2",
+                "General Chemistry 2 homework",
+                "Physics 1",
+                "Physics 1 Lab",
+                "Physics 1 (Fall 2026)",
+                "Biology (Fall 2026)",
+                "Biology Lab",
+            ],
+            &[
+                "Organic Chemistry 2",
+                "Organic Chemistry 2 homework",
+                "DEMO 104 (Fall 2026)",
+                "DEMO 105 homework",
+                "Sociology 106 homework",
             ],
         ),
         // One course twice, and the folder's copy is hidden.

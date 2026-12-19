@@ -2589,16 +2589,19 @@ impl<'a> CourseKey<'a> {
     fn new(course: ItemCourse, id: &'a str, code: Option<&str>, name: &str) -> Self {
         let words = [words(code.unwrap_or_default()), words(name)];
         let [code, name] = &words;
-        let mut codes = subject_codes(code);
+        let mut codes = subject_codes(code, false);
         if codes.is_empty() {
-            codes = subject_codes(name);
+            codes = subject_codes(name, true);
         }
         let mut names = vec![name.concat()];
-        names.extend(name.strip_prefix(code.as_slice()).map(<[String]>::concat));
+        let titles = (1..name.len())
+            .filter(|&title| codes.contains(&name[..title].concat()))
+            .map(|title| &name[title..])
+            .chain(name.strip_prefix(code.as_slice()));
         names.extend(
-            (1..name.len())
-                .filter(|&title| codes.contains(&name[..title].concat()))
-                .map(|title| name[title..].concat()),
+            titles
+                .filter(|title| !is_term_or_section(title))
+                .map(<[String]>::concat),
         );
         let code = code.concat();
         if code.contains(|c: char| c.is_ascii_digit()) {
@@ -2742,25 +2745,39 @@ fn has_run_with_start(words: &[String], start: &str) -> bool {
     })
 }
 
-/// The codes among the words of a course's code or name, each as one word: a subject and a
-/// number, such as DEMO101H1, "DEMO 101" or "DEMO 1A"; not a term or section ("Fall 2026", FA26,
-/// LEC0101). With the session letter after it as well: DEMO101H1F is another way to write
-/// "DEMO101H1 F".
-fn subject_codes(words: &[String]) -> Vec<String> {
-    const NO_SUBJECT: [&str; 32] = [
-        "FALL", "AUTUMN", "WINTER", "SPRING", "SUMMER", "FA", "WI", "SP", "SU", "FW", "SS", "TERM",
-        "SEM", "SEMESTER", "QUARTER", "YEAR", "WEEK", "GRADE", "LEVEL", "PART", "UNIT", "MODULE",
-        "GROUP", "SEC", "SECTION", "LEC", "LECTURE", "TUT", "TUTORIAL", "PRA", "LAB", "CLASS",
-    ];
-    let is_code = |text: &str| {
+/// Words that stand before a number in a course's code or name and aren't its subject.
+const NO_SUBJECT: [&str; 37] = [
+    "FALL", "AUTUMN", "WINTER", "SPRING", "SUMMER", "FA", "WI", "SP", "SU", "FW", "SS", "TERM",
+    "SEM", "SEMESTER", "QUARTER", "YEAR", "WEEK", "GRADE", "LEVEL", "PART", "UNIT", "MODULE",
+    "GROUP", "SEC", "SECTION", "LEC", "LECTURE", "TUT", "TUTORIAL", "PRA", "LAB", "CLASS", "TEST",
+    "QUIZ", "EXAM", "PERIOD", "CHAPTER",
+];
+
+/// Whether all are such words or have a digit: "Fall 2026", "LEC0101", "001".
+fn is_term_or_section(words: &[String]) -> bool {
+    words.iter().all(|word| {
+        NO_SUBJECT.contains(&word.as_str()) || word.contains(|c: char| c.is_ascii_digit())
+    })
+}
+
+/// The codes among the words of a course's code (or of its name), each as one word: a subject
+/// and a number, such as DEMO101H1, "DEMO 101" or "DEMO 1A"; not a term or section ("Fall 2026",
+/// FA26, LEC0101), and in a name not what may be its title ("General Chemistry 2"). With the
+/// session letter after it as well: DEMO101H1F is another way to write "DEMO101H1 F".
+fn subject_codes(words: &[String], in_name: bool) -> Vec<String> {
+    let is_code = |text: &str, is_first: bool| {
         let number = text.trim_start_matches(char::is_alphabetic);
         let subject = &text[..text.len() - number.len()];
         let letters = length(subject);
         let digits = number.chars().take_while(char::is_ascii_digit).count();
-        // ("SM2" is a semester, "DEMO 2" a course.)
-        (letters >= 2 && (2..=5).contains(&digits) || letters >= 3 && digits == 1)
-            && !NO_SUBJECT.contains(&subject)
-            && length(number) <= digits + 3
+        let fits = match digits {
+            1 => !in_name && is_first && (3..=5).contains(&letters),
+            2 | 4 => letters >= 2 && (!in_name || letters <= 6),
+            3 => letters >= 2,
+            5 => letters >= 2 && !in_name,
+            _ => false,
+        };
+        fits && !NO_SUBJECT.contains(&subject) && length(number) <= digits + 3
     };
     let alone = (0..words.len()).map(|at| at..at + 1);
     let apart = (1..words.len())
@@ -2770,7 +2787,7 @@ fn subject_codes(words: &[String]) -> Vec<String> {
     let mut codes = Vec::new();
     for at in alone.chain(apart) {
         let code = words[at.clone()].concat();
-        if is_code(&code) {
+        if is_code(&code, is_term_or_section(&words[..at.start])) {
             let session = words
                 .get(at.end)
                 .filter(|word| matches!(word.as_str(), "F" | "S" | "Y"));
