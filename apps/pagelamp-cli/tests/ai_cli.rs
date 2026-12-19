@@ -375,53 +375,74 @@ fn a_reading_on_this_computer_goes_past_an_http_proxy() {
     assert_eq!(*through_proxy.lock().unwrap(), [""; 0]);
 }
 
-/// Ctrl-C while a model reads: the reading is stopped, and what it used is counted. Pressed
+/// Ctrl-C while a model reads or writes: the run is stopped, and what it used is counted. Pressed
 /// twice, or if it never gets to its end, the estimate it began with is.
 #[cfg(unix)]
 #[test]
-fn ctrl_c_stops_a_reading_and_counts_it() {
+fn ctrl_c_stops_a_run_and_counts_it() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().join("home");
     synced_demo_course_with_syllabus(&home, &temp.path().join("Courses"));
+    // Whatever day it is, this is week 1 or 2 of the course.
+    let start = (Utc::now().date_naive() - chrono::TimeDelta::days(7)).to_string();
+    let term = ["course", "term", "DEMO101", "--start", &start];
+    ok(&pagelamp(&home, &term));
     let (url, chats) = local_model_server_answering(Some(NO_REPLY));
     let add = ["--json", "ai", "add", "lm_studio", "--base-url", &url];
     let added = json_out(&pagelamp(&home, &add));
     let id = added["provider_id"].as_str().unwrap();
-    let model = ["ai", "use", "course-calendar", id, "local-model", "--yes"];
-    ok(&pagelamp(&home, &model));
-
-    let reading = Command::new(env!("CARGO_BIN_EXE_pagelamp"))
-        .env("PAGELAMP_HOME", &home)
-        .env("HOME", &home)
-        .args(["course", "calendar", "DEMO101", "--read"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while chats.lock().unwrap().is_empty() {
-        assert!(std::time::Instant::now() < deadline, "nothing was sent");
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    let outcomes = || -> Vec<(String, bool)> {
+    let last_run = || -> (usize, String, bool) {
         let store = Store::open(&home.join("pagelamp.db")).unwrap();
         let day = chrono::Duration::days(1);
         let rows = store.ai_usage_between(Utc::now() - day, Utc::now() + day);
-        let row = |row: pagelamp_core::ai::UsageRecord| (row.outcome, row.input_uncached > 0);
-        rows.unwrap().into_iter().map(row).collect()
+        let rows = rows.unwrap();
+        let last = rows.last().unwrap();
+        (rows.len(), last.outcome.clone(), last.input_uncached > 0)
     };
-    assert_eq!(outcomes(), [("unfinished".to_string(), true)]);
-    let interrupted = Command::new("kill")
-        .args(["-INT", &reading.id().to_string()])
-        .status()
-        .unwrap();
-    assert!(interrupted.success());
-    let output = reading.wait_with_output().unwrap();
-    // Not ended by the signal: it ended itself, with the run's own error.
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert!(stderr(&output).contains("Stopping…"), "{output:?}");
-    assert_eq!(outcomes(), [("cancelled".to_string(), true)]);
+    let runs: [(&str, &[&str]); 4] = [
+        (
+            "course-calendar",
+            &["course", "calendar", "DEMO101", "--read"],
+        ),
+        ("weekly-explanation", &["explain", "DEMO101", "--week", "1"]),
+        ("study-plan", &["plan"]),
+        ("weekly-note", &["note"]),
+    ];
+    for (n, (feature, args)) in (1..).zip(runs) {
+        ok(&pagelamp(
+            &home,
+            &["ai", "use", feature, id, "local-model", "--yes"],
+        ));
+        chats.lock().unwrap().clear();
+        let running = Command::new(env!("CARGO_BIN_EXE_pagelamp"))
+            .env("PAGELAMP_HOME", &home)
+            .env("HOME", &home)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while chats.lock().unwrap().is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{feature}: nothing was sent"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(last_run(), (n, "unfinished".to_string(), true), "{feature}");
+        let interrupted = Command::new("kill")
+            .args(["-INT", &running.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(interrupted.success());
+        let output = running.wait_with_output().unwrap();
+        // Not ended by the signal: it ended itself, with the run's own error.
+        assert_eq!(output.status.code(), Some(1), "{feature}: {output:?}");
+        assert!(stderr(&output).contains("Stopping…"), "{output:?}");
+        assert_eq!(last_run(), (n, "cancelled".to_string(), true), "{feature}");
+    }
 }
 
 #[test]

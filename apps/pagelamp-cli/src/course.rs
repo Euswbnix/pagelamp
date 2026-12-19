@@ -443,7 +443,7 @@ pub async fn calendar(
 
 /// Ctrl-C stops run `id` and waits for its end, so what it used is counted. A second one ends the
 /// process at once (then the run's estimate is counted).
-fn stop_on_ctrl_c(app: &App, id: &str) {
+pub(crate) fn stop_on_ctrl_c(app: &App, id: &str) {
     let (app, id) = (app.clone(), id.to_string());
     tokio::spawn(async move {
         if tokio::signal::ctrl_c().await.is_err() {
