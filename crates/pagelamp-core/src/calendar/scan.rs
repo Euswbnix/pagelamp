@@ -1619,6 +1619,8 @@ mod tests {
             "Deferred exam period: January 11-15",
             "No exams are held December 3 to 8.",
             "Oral exams: December 3-4",
+            "Oral exams are held December 3-4 in my office.",
+            "The oral exams will be held from December 3 to 4.",
             "Two exams are held December 14-15",
             "Exams will be held on October 13 and 14.",
             "You may look at your exams January 4-8 in my office.",
@@ -1766,6 +1768,7 @@ mod tests {
             "We meet every Wednesday from September 9 to October 14 for the first part of the course.",
             "Our first novel is The Mill, which we start on September 16 and finish on October 7.",
             "Student presentations: we begin on September 30, two a week.",
+            "Tutorials: classes begin on September 21.",
             "The film club is open to all: we meet every Wednesday from September 9 to December 2.",
             "In the labs we start on September 16.",
             "The workshop begins on October 14.",
@@ -1788,6 +1791,18 @@ mod tests {
             let class = |c: &&Claim| matches!(c.0, FirstClass | LastClass);
             assert_eq!(claims.iter().find(class), None, "{text}");
         }
+        // A label that says nothing of it, before words that name the classes themselves.
+        for label in [
+            "About the schedule, after all",
+            "Room 204",
+            "Hello everyone",
+            "The seminar on tides",
+        ] {
+            let text = format!("{label}: Classes begin on September 9.");
+            assert_eq!(claims_in(&text), [claim(FirstClass, "09-09")], "{text}");
+        }
+        let text = "Correction: we begin on September 9.";
+        assert_eq!(claims_in(text), [claim(FirstClass, "09-09")]);
         let exam = "The course ends on December 14 with the final exam.";
         assert_eq!(claims_in(exam), [claim(FinalExam, "12-14")]);
         let half = "Dernière séance : 9 décembre\nReprise : 20 janvier";

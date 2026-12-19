@@ -162,6 +162,11 @@ pub(super) fn is_of_something_else(text: &str, name: &Range<usize>) -> bool {
             r"(?i)(?-u:\b)(?:begins?|starts?|meets?|ends?|finish(?:es)?|stops?|runs?|held|back|resumes?)(?-u:\b)",
         )
     });
+    static SUBJECT: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:class(?:es)?|lectures?|seminars?|course|teaching|instruction)(?-u:\b)",
+        )
+    });
     static WHICH: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)(?-u:\b)(?:which|that|whom)\s*$"));
     static WHERE: LazyLock<Regex> = LazyLock::new(|| {
         regex(
@@ -175,7 +180,7 @@ pub(super) fn is_of_something_else(text: &str, name: &Range<usize>) -> bool {
     });
     static OF_THE_COURSE: LazyLock<Regex> = LazyLock::new(|| {
         regex(
-            r"(?i)^(?:[\s*_#•·,&/–—-]|(?-u:\b)(?:important|key|main|course|class|classes|lectures?|seminar|meetings?|sessions?|term|semester|fall|autumn|winter|spring|summer|year|dates?|days?|times?|schedule|calendar|start|end|begin|when|we|and|the|our|of|for|note|please|first|second|half|[a-z]{2,5}\s?\d{2,4}\w*|\d+)(?-u:\b))*$",
+            r"(?i)^(?:[\s*_#•·,&/–—-]|(?-u:\b)(?:important|key|main|course|class|classes|lectures?|seminar|meetings?|sessions?|term|semester|fall|autumn|winter|spring|summer|year|dates?|days?|times?|schedule|calendar|start|end|begin|when|we|and|the|our|of|for|about|after|all|note|notice|news|please|reminder|corrections?|corrected|changes?|changed|updates?|updated|confirmed|is|has|new|first|second|half|[a-z]{2,5}\s?\d{2,4}\w*|\d+)(?-u:\b))*$",
         )
     });
     static AT_THE_END: LazyLock<Regex> =
@@ -203,11 +208,16 @@ pub(super) fn is_of_something_else(text: &str, name: &Range<usize>) -> bool {
             .then_some(at)
     });
     let before = &before[..article.unwrap_or(before.len())];
+    // "About the schedule, after all: Classes begin …" names the classes itself.
+    let is_label = |label: &str| match SUBJECT.is_match(words) {
+        true => names_group(label),
+        false => !OF_THE_COURSE.is_match(label) && !SENTENCE.is_match(label),
+    };
     WHICH.is_match(before)
         || WHERE.is_match(before)
-        || LABEL.captures(before).is_some_and(|label| {
-            !OF_THE_COURSE.is_match(&label[1]) && !SENTENCE.is_match(&label[1])
-        })
+        || LABEL
+            .captures(before)
+            .is_some_and(|label| is_label(&label[1]))
 }
 
 /// Whether words name a paper, a test or a date to register by.
@@ -319,7 +329,8 @@ pub(super) fn exam_date(text: &str, name: &Range<usize>, date: &Range<usize>) ->
             r"|没有|沒有|无|無|不[设設]|不安排|不[举舉]行|不[进進]行|代替|取代|替代|第二次|期中)$",
         ))
     });
-    static ORAL: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\boral\s+exam[a-z]*$"));
+    // (Not "Oral and written exams".)
+    static ORAL: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\boral[\s*_]+$"));
     // "Final exam review", "Exams for deferred students", "Examen final différé", "期末考试补考".
     static AFTER: LazyLock<Regex> = LazyLock::new(|| {
         regex(concat!(
@@ -350,9 +361,11 @@ pub(super) fn exam_date(text: &str, name: &Range<usize>, date: &Range<usize>) ->
         &text[near.map_or(0, |(at, _)| at)..]
     }
     let before = tail(&text[..name.start]);
+    let words = text[name.clone()].to_lowercase();
     let between = text.get(name.end..date.start).unwrap_or_default();
     if BEFORE.is_match(before)
-        || ORAL.is_match(tail(&text[..name.end]))
+        || ORAL.is_match(before)
+        || words.starts_with("oral")
         || AFTER.is_match(&text[name.end..])
         || TO_DATE.is_match(between)
         || TO_DATE_ZH.is_match(between)
