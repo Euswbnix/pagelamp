@@ -634,10 +634,11 @@ fn scan_text(parts: &[TextPart]) -> CalendarExtraction {
     scan(&HashMap::from([(String::new(), source)]))
 }
 
-/// Whether the scan finds one of the course's dates or a week's in a text.
+/// Whether the scan finds one of the course's dates or a week's in a text ("Week 4: Rivers" has
+/// none).
 pub(super) fn finds_dates(parts: &[TextPart]) -> bool {
     let found = scan_text(parts);
-    !found.claims.is_empty() || !found.weeks.is_empty()
+    !found.claims.is_empty() || found.weeks.iter().any(|row| row.starts_on.is_some())
 }
 
 /// How many weeks of a schedule with dates of their own a text has.

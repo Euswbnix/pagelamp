@@ -5706,6 +5706,7 @@ mod tests {
             announce(&store, &format!("{}", 7 + n), text, day);
             let waits = after_a_sync(&store, &course);
             assert_eq!((waits[0].id, &waits[0].dates), (both.id, &both.dates));
+            assert!(announcements_read(&store, &course).contains(&material("announcement/1")));
             let last = both
                 .dates
                 .iter()
@@ -5721,11 +5722,67 @@ mod tests {
             announce(&store, &format!("{}", 11 + n), text, day);
             assert!(after_a_sync(&store, &course).is_empty(), "{text}");
             assert_eq!(own_scan(&store, &course), None);
+            assert!(announcements_read(&store, &course).contains(&material("announcement/1")));
         }
         // Once its words are gone, or the student doesn't want it read, that is asked about.
         tick(&store, "announcement/1", false);
         let left = own_scan(&store, &course).unwrap();
         assert!(!left.dates.iter().any(|d| d.date == date("2026-12-04")));
+    }
+
+    /// The announcements that a scan reads.
+    fn announcements_read(store: &Store, course: &Course) -> Vec<String> {
+        let signals = store.calendar_signals(COURSE).unwrap();
+        let inputs = reading_inputs(store, course, at(), &signals).unwrap();
+        let mut ids: Vec<String> = inputs.sources.into_keys().collect();
+        ids.retain(|id| id.contains("/announcement/"));
+        ids.sort();
+        ids
+    }
+
+    /// The newest place is for a date of the course. A note without one that the scan finds gets it
+    /// only if there is no other.
+    #[test]
+    fn a_weekly_note_takes_no_place_from_a_date_of_the_course() {
+        let (store, course) = demo();
+        let posts = [
+            ("1", "Welcome to the course.", "2026-09-02"),
+            ("2", "The room is on the map.", "2026-09-05"),
+            (
+                "4",
+                "Week 4: Rivers and lakes of the north\nMy office hours move to September 30.",
+                "2026-09-28",
+            ),
+            // No calendar word.
+            ("5", "The library closes early on October 9.", "2026-09-29"),
+        ];
+        for (id, text, day) in posts {
+            announce(&store, id, text, day);
+        }
+        let read = |expected: &[&str]| {
+            let expected = expected
+                .iter()
+                .map(|id| material(&format!("announcement/{id}")));
+            assert_eq!(
+                announcements_read(&store, &course),
+                expected.collect::<Vec<_>>()
+            );
+        };
+        read(&["1", "2", "4"]);
+        announce(
+            &store,
+            "3",
+            "The last class is on December 4.",
+            "2026-09-16",
+        );
+        read(&["1", "2", "3"]);
+        // It comes back beside one that a card quotes: the scan finds nothing in it.
+        let row = after_a_sync(&store, &course).remove(0);
+        assert!(row.dates.iter().any(|d| d.date == date("2026-12-04")));
+        read(&["1", "2", "3", "4"]);
+        let waits = after_a_sync(&store, &course);
+        assert_eq!(waits.len(), 1);
+        assert_eq!((waits[0].id, &waits[0].dates), (row.id, &row.dates));
     }
 
     /// The list on the screen, the scan and an AI reading have the same announcements, also one
@@ -5745,9 +5802,10 @@ mod tests {
         announce(
             &store,
             "4",
-            "The exam schedule of October 2 has rooms now.",
+            "Reading week is October 26-30, no classes.",
             "2026-09-18",
         );
+        announce(&store, "5", "Bring your books.", "2026-09-06");
         let read = || -> [Vec<String>; 3] {
             let signals = store.calendar_signals(COURSE).unwrap();
             let listed = sources_of(&store, &course, at()).unwrap();
@@ -5778,7 +5836,7 @@ mod tests {
                 .collect()
         };
         let [listed, scanned, sent] = read();
-        assert_eq!(listed, ids(&["1", "2", "4"]));
+        assert_eq!(listed, ids(&["1", "2", "4", "5"]));
         assert_eq!((&scanned, &sent), (&listed, &listed));
         let removed = ["1", "4"].map(|id| (material(&format!("announcement/{id}")), false));
         store.set_calendar_sources(COURSE, &removed.into()).unwrap();
