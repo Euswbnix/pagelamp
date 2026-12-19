@@ -11,6 +11,8 @@ export type PhaseLabel =
   | { kind: "break"; breakKind: BreakKind }
   | { kind: "examsAfter"; week: number }
   | { kind: "exams" }
+  | { kind: "finishing" }
+  | { kind: "current" }
   | { kind: "ended" }
   | { kind: "folderNotFound" }
   | { kind: "inactive" }
@@ -74,7 +76,14 @@ export function describePhase(timeline: CourseTimeline, lifecycle?: CourseLifecy
       return last !== null ? { kind: "examsAfter", week: last } : { kind: "exams" };
     }
     case "ended":
-      return { kind: "ended" };
+      // Past its dates, but still with the current courses (grades to come, new posts, "I'm still
+      // taking this"): the lifecycle's word, never "Ended".
+      return {
+        kind:
+          lifecycle?.state === "finishing" || lifecycle?.state === "current"
+            ? lifecycle.state
+            : "ended",
+      };
     case "not_started": {
       // The facade's day teaching starts (a weekend first class gives the next Monday).
       const start = timeline.starts_on ?? null;
