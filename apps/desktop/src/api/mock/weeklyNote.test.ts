@@ -6,6 +6,11 @@ const MONDAY = new Date(2026, 8, 28, 10, 0); // Monday 2026-09-28
 const TUESDAY = new Date(2026, 8, 29, 10, 0);
 const fast = { latencyMs: 0, syncStepMs: 0 };
 const openai = { kind: "provider", provider_id: "openai" } as const;
+const REMOVE = {
+  keep_downloaded_files: false,
+  delete_pre_update_backup: false,
+  purge_now: false,
+};
 
 /** OpenAI with a key, its disclosure read, chosen for the weekly note. */
 async function withNoteModel(api: ReturnType<typeof createMockApi>) {
@@ -140,13 +145,43 @@ describe("mock weekly note", () => {
       const ended = expect(run).rejects.toMatchObject({ kind: "cancelled" });
       await vi.waitFor(() => expect(types).toContain("started"), { interval: 1 });
       if (leave === "hide") await api.setCourseHidden(course, true);
-      else
-        await api.removeCourses([course], {
-          keep_downloaded_files: false,
-          delete_pre_update_backup: false,
-          purge_now: false,
-        });
+      else await api.removeCourses([course], REMOVE);
       await ended;
+      expect(await api.weeklyNotes()).toEqual([]);
+    }
+  });
+
+  it("writes about a course that isn't active for its deadlines this week, and checks it too", async () => {
+    const course = "folder:demo-courses/course/DEMO101";
+    // It ended by its dates, but a problem set and a quiz are still due this week.
+    const ended = async (options: { syncStepMs: number }) => {
+      const api = createMockApi({ ...fast, ...options, scenario: "ai-key", now: () => TUESDAY });
+      await api.setCourseDates(course, {
+        first_class: "2026-01-12",
+        last_class: "2026-04-10",
+        exams_end: "2026-04-24",
+        breaks: [],
+      });
+      const found = (await api.listCourses()).find((c) => c.course.id === course);
+      expect(found?.lifecycle.is_active).toBe(false);
+      return api;
+    };
+    const note = await (await ended({ syncStepMs: 0 })).writeWeeklyNote("n-1", {}, () => {});
+    expect(note.meta.context?.courses).toContainEqual({
+      course_id: course,
+      state: "readable",
+      text_included: false,
+    });
+
+    for (const leave of ["hide", "remove"] as const) {
+      const api = await ended({ syncStepMs: 150 });
+      const types: string[] = [];
+      const run = api.writeWeeklyNote("n-2", {}, (e) => types.push(e.type));
+      const stopped = expect(run).rejects.toMatchObject({ kind: "cancelled" });
+      await vi.waitFor(() => expect(types).toContain("started"), { interval: 1 });
+      if (leave === "hide") await api.setCourseHidden(course, true);
+      else await api.removeCourses([course], REMOVE);
+      await stopped;
       expect(await api.weeklyNotes()).toEqual([]);
     }
   });

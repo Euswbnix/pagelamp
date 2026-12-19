@@ -207,6 +207,15 @@ struct MockPlanTests {
         #expect(twice.meta.context.courses.map(\.courseId) == [named.course.id])
     }
 
+    @Test("a plan sends no material text, whatever a course's state, like the facade")
+    func structureOnly() async throws {
+        let service = mock(.aiKey)
+        let draft = try await service.generateStudyPlan(request: request(), generationId: "g1", observer: GenEventStream())
+        let context = draft.meta.context
+        #expect(context.courses.contains { $0.state == .readable })
+        #expect(context.courses.allSatisfy { !$0.textIncluded } && context.materialsIncluded == 0)
+    }
+
     @Test("a draft: the events in order, tasks on study days only, at most the day's share")
     func draft() async throws {
         let service = mock(.aiKey)

@@ -140,20 +140,16 @@ extension MockService {
             ))
         }
 
-        let context = courses.map { course in
-            let state = Self.aiMaterials(course.course)
-            return ContextCourse(courseId: course.course.id, state: state, textIncluded: state == .readable)
+        // Structure only, like the facade: no course's material text is ever sent for a plan.
+        let context = courses.map {
+            ContextCourse(courseId: $0.course.id, state: Self.aiMaterials($0.course), textIncluded: false)
         }
-        let included = courses.filter { Self.aiMaterials($0.course) == .readable }
-            .reduce(0) { $0 + min(3, $1.materials.count) }
         let draft = GeneratedStudyPlan(
             meta: GenerationMeta(
                 generationId: generationId, feature: .studyPlan, backendLabel: run.backendLabel, model: run.model,
                 onDevice: run.onDevice, createdAt: now(), usage: usage,
                 estCostMicroUsd: run.onDevice ? nil : 4_200, estimated: false,
-                context: ContextSummary(
-                    courses: context, materialsIncluded: UInt32(included), materialsTrimmed: 0, leftOut: []
-                ),
+                context: ContextSummary(courses: context, materialsIncluded: 0, materialsTrimmed: 0, leftOut: []),
                 promptVersion: 1
             ),
             plan: StudyPlan(
