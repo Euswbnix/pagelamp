@@ -243,7 +243,9 @@ On the main branch for the next pre-release; in no release yet.
   encryption, unless the proxy was set to leave this computer out. Feeds and Canvas sites on the
   internet aren't affected. A model server on this computer (`pagelamp ai`) is reached directly too.
 - `pagelamp course term <course> --end <date>` keeps the start date you set before, and `--start`
-  the end date; it prints both, and asks you to check a date from 0.1 that it kept.
+  the end date; it prints both, and asks you to check a date from 0.1 that it kept. For a course
+  whose weeks are counted by a calendar of its own it says so and saves nothing, since dates set
+  there would change nothing.
   `pagelamp course policy <course> <policy>` without `--note` keeps the note; `--note ""` clears it.
   Both used to clear what you left out.
 - If you stop a sync while it reads a file it has just downloaded, the next full sync reads that
