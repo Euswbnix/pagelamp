@@ -170,7 +170,7 @@
       "open": "打开"
     },
     "blocked": {
-      "course_policy_prohibited": "这门课标记为“禁止 AI”，所以 AI 不会读取它的教学大纲。扫描和日期表单仍然可用。",
+      "course_policy_prohibited": "这门课标记为“禁止使用 AI”，所以 AI 不会读取它的教学大纲。扫描和日期表单仍然可用。",
       "course_ai_turned_off": "这门课的资料已关闭 AI 访问，所以 AI 不会读取它的教学大纲。扫描和日期表单仍然可用。",
       "course_hidden": "这门课已隐藏，所以 AI 不会读取它的教学大纲。",
       "no_readable_materials": "还没有可读取的课程大纲或课程安排。请在它的“教学进度”标签页的“从哪些资料读取日期”中下载大纲文件，或勾选一份资料。",

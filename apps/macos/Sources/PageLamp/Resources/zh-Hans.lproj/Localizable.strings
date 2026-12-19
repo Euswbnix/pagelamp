@@ -1440,7 +1440,7 @@
 "proposals.section.title" = "提议的日期";
 "proposals.sources.blocked.course_ai_turned_off" = "这门课的资料已关闭 AI 访问，所以 AI 不会读取它的教学大纲。扫描和日期表单仍然可用。";
 "proposals.sources.blocked.course_hidden" = "这门课已隐藏，所以 AI 不会读取它的教学大纲。";
-"proposals.sources.blocked.course_policy_prohibited" = "这门课标记为“禁止 AI”，所以 AI 不会读取它的教学大纲。扫描和日期表单仍然可用。";
+"proposals.sources.blocked.course_policy_prohibited" = "这门课标记为“禁止使用 AI”，所以 AI 不会读取它的教学大纲。扫描和日期表单仍然可用。";
 "proposals.sources.blocked.material_sharing_not_allowed" = "你说过这门课不允许把资料分享给云端 AI。本机上的模型、扫描和日期表单仍然可用。";
 "proposals.sources.blocked.material_sharing_not_sure" = "你不确定这门课的资料可不可以分享给云端 AI，所以 PageLamp 不会把它们发给云端 AI。确认之后，请在它的“教学进度”标签页的“用 AI 读取”中回答。本机上的模型、扫描和日期表单仍然可用。";
 "proposals.sources.blocked.material_sharing_unanswered" = "你还没有回答这门课的资料可不可以分享给云端 AI，所以 PageLamp 不会把它们发给云端 AI。在它的“教学进度”标签页中点“用 AI 读取课程大纲”时，会先问你这个问题。本机上的模型、扫描和日期表单不需要这个回答。";

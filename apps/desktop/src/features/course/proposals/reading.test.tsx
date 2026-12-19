@@ -863,6 +863,22 @@ describe("Read syllabi for N courses", () => {
     expect(accepted.mock.calls.map(([ids]) => ids.length)).toEqual([1]);
   });
 
+  it("doesn't take a course's dates from before the batch for what became of them", async () => {
+    const api = await batchApi();
+    const { user, router } = renderRoute(`${paths.course(FITTED)}?tab=timeline`, { api });
+    await screen.findByRole("region", { name: "Read with AI" });
+    await act(() => router.navigate(paths.courses));
+    const region = await screen.findByRole("region", { name: "Read syllabi with AI" });
+    const read = await within(region).findByRole("button", { name: /^Read syllabi for/ });
+    await waitFor(() => expect(read).not.toHaveAttribute("aria-disabled"));
+    // What the course says now takes its time.
+    api.courseCalendar = () => new Promise(() => {});
+    await user.click(read);
+    await within(region).findByText(/^Done:/);
+    const found = "Dates found. Compare them with your outline.";
+    expect(within(rowsOf(region)[0] as HTMLElement).getByText(found)).toBeInTheDocument();
+  });
+
   it("keeps the dates in its list when the computer's clock is set back", async () => {
     const api = await batchApi();
     const { queryClient, region } = await readAll(api);
