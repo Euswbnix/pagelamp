@@ -7,6 +7,10 @@
 //!   can spell an accent as a letter and a mark (macOS), or not at all.
 //! - A word that names graded work only sometimes ("Contrôle 2", "Contrôle de gestion") counts
 //!   with a number or as the whole title.
+//! - No English title is held back by a word of another language: one that is also an English word
+//!   or a usual abbreviation ("Concurrency Control 2", "Intra-industry trade") counts only where a
+//!   title begins with it. And nothing here changes what the English words say: neither what they
+//!   find, nor what they leave alone.
 //! - Exercises are no graded work ("Feuille d'exercices", "TD 3", "Übung 4", "练习"), as in
 //!   English: they are what a course is learnt from. What is to be handed in is, by any name the
 //!   lists have ("Übungsblatt", "à rendre").
@@ -54,16 +58,19 @@ const GRADED: &[&str] = &[
     "travail ecrit",
     // Spanish.
     "a entregar",
+    "actividad evaluable",
     "calificada",
     "calificado",
     "control de lectura",
     "cuestionario",
     "deberes",
     "del parcial",
+    "ejercicio evaluable",
+    "ejercicios evaluables",
     "el parcial",
+    "entrega evaluable",
     "entrega final",
     "entregable",
-    "evaluable",
     "evaluacion final",
     "evaluacion parcial",
     "evaluada",
@@ -72,6 +79,7 @@ const GRADED: &[&str] = &[
     "evaluativo",
     "informe de laboratorio",
     "informe de practica",
+    "practica evaluable",
     "para entregar",
     "primer parcial",
     "prueba corta",
@@ -85,6 +93,7 @@ const GRADED: &[&str] = &[
     "tarea",
     "tercer parcial",
     "trabajo de curso",
+    "trabajo evaluable",
     "trabajo final",
     "trabajo grupal",
     // German.
@@ -133,49 +142,50 @@ const GRADED: &[&str] = &[
 /// Words that name graded work with a number after them ("Contrôle n° 2", "Parcial 1").
 const GRADED_NUMBERED: &[&str] = &[
     // French.
-    "cc",
     "controle",
     "dissertation",
-    "dm",
-    "ds",
     "epreuve",
-    "evaluation",
-    "interrogation",
-    "intra",
     "partiel",
-    "ps",
     "travail",
     "travail de groupe",
     "travail pratique",
     // Spanish.
     "certamen",
-    "control",
     "entrega",
     "evaluacion",
     "parcial",
-    "pec",
     "prueba",
     "tareas",
     "trabajo",
     "trabajo practico",
     // German.
     "bonusaufgabe",
-    "ha",
 ];
 
-/// Of those, the ones that are graded work as a whole title too ("Partiel.pdf").
-const GRADED_ALONE: &[&str] = &["controle", "entrega", "interrogation"];
+/// The same, only where the title begins with them: in English they are other words ("Motor
+/// Control 1") or other abbreviations ("DS 3" for a data structure, further on).
+const GRADED_NUMBERED_FIRST: &[&str] = &[
+    "cc",
+    "control",
+    "dm",
+    "ds",
+    "evaluation",
+    "ha",
+    "interrogation",
+    "pec",
+    "ps",
+];
+
+/// Of all those, the ones that are graded work as a whole title too ("Contrôle.pdf").
+const GRADED_ALONE: &[&str] = &["controle", "entrega", "intra"];
 
 /// Words that name graded work at the start of a title ("Partiel de janvier", "Testat Blatt 4"),
 /// and elsewhere only with a number: "Équilibre partiel", "Derivada parcial".
-const GRADED_FIRST: &[&str] = &[
-    "dissertation",
-    "hausarbeit",
-    "intra",
-    "parcial",
-    "partiel",
-    "testat",
-];
+const GRADED_FIRST: &[&str] = &["hausarbeit", "parcial", "partiel", "testat"];
+
+/// What follows "intra" where it is a midterm: "Intra H26", "Intra automne 2026". "Intra-industry
+/// trade" is none.
+const TERMS: &[&str] = &["a", "automne", "e", "ete", "h", "hiver", "p", "printemps"];
 
 /// Words whose accent tells them from others ("noté", graded, from "note").
 const GRADED_ACCENTED: &[&str] = &["noté", "notée", "notées", "notés"];
@@ -185,6 +195,8 @@ const OTHERWISE: &[&str] = &[
     // French.
     "devoir d information",
     "devoir de memoire",
+    "devoir de reserve",
+    "devoir de vigilance",
     "devoir et pouvoir",
     "droits et des devoirs",
     "droits et devoirs",
@@ -197,9 +209,16 @@ const OTHERWISE: &[&str] = &[
     "verbe devoir",
     "verbes devoir",
     // Spanish.
+    "deberes del abogado",
+    "deberes del ciudadano",
+    "deberes del estado",
+    "deberes del medico",
+    "deberes fundamentales",
+    "deberes y derechos",
     "derechos y deberes",
     "examen clinico",
     "examen de conciencia",
+    "examen de la vista",
     "examen de orina",
     "examen del estado",
     "examen fisico",
@@ -207,31 +226,18 @@ const OTHERWISE: &[&str] = &[
     "examen neurologico",
     // German.
     "abgabe von",
+    "abschlusspruefung nach",
+    "abschlussprufung nach",
     "hausarbeit und",
     "nicht benotet",
     "prufung der",
     "prufung des",
     "prufung von",
-    // Statistics and software, in any of them.
-    "chi quadrat test",
-    "chi square test",
-    "chi squared test",
-    "f test",
-    "hypothesis test",
-    "significance test",
-    "t test",
-    "test de student",
-    "test driven",
-    "test du khi",
-    "test of",
-    "test statistic",
-    "test t",
-    "unit test",
-    "z test",
 ];
 
 /// Words that make such a title study material after all, or only about the assessment (when it
-/// takes place): "Examen blanc", "Corrigé du devoir 2", "Fechas de examen".
+/// takes place): "Examen blanc", "Corrigé du devoir 2", "Fechas de examen". They speak only of the
+/// names above: "Assignment 2 (revision 1)" is an assignment.
 const STUDY: &[&str] = &[
     // French.
     "annales",
@@ -290,7 +296,10 @@ const STUDY: &[&str] = &[
     "leitfaden",
     "mitschrift",
     "ohne abgabe",
-    "probe",
+    "probe examen",
+    "probe klausur",
+    "probe pruefung",
+    "probe prufung",
     "skript",
     "termin der",
     "termin fur",
@@ -304,19 +313,19 @@ const STUDY: &[&str] = &[
 const STUDY_START: &str = "vorlesung";
 const STUDY_ENDS: &[&str] = &["losung", "losungen", "loesung", "loesungen", "vorbereitung"];
 /// "…klausur" is an exam ("Teilklausur") unless it starts with one of these.
-const PRACTICE_STARTS: &[&str] = &["beispiel", "muster", "probe", "ubungs", "uebungs"];
+const PRACTICE_STARTS: &[&str] = &["alt", "beispiel", "muster", "probe", "ubungs", "uebungs"];
 
 fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).expect("a pattern")
 }
 
-/// What else 作业, 考试 and 测验 are part of: an operating system, job scheduling, operations
-/// research, psychological testing; and when and how an exam takes place.
+/// What else 作业, 考试, 测验 and 测试 are part of: an operating system, job scheduling, operations
+/// research, psychological testing, testing software; and when and how an exam takes place.
 static OTHERWISE_ZH: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        "(?:作业|作業)(?:系统|系統|调度|調度|管理|成本|车间|車間|疗法|療法|研究|环境|環境|流程|现场|現場|安全)\
-         |(?:心理|智力|人格)(?:测验|測驗)|(?:测验|測驗)(?:理论|理論|编制|編製)\
-         |(?:科举|科舉)(?:考试|考試)|(?:考试|考試)(?:制度|安排|时间|時間|大纲|大綱|须知|須知|说明|說明|日程|通知)",
+        "(?:作业|作業)(?:系统|系統|调度|調度|管理|成本|车间|車間|疗法|療法|研究|环境|環境|流程|现场|現場|安全|计划|計劃|排序|测定|測定)\
+         |(?:软件|軟件|軟體|白盒|黑盒)(?:测试|測試)|(?:心理|智力|人格)(?:测验|測驗)|(?:测验|測驗)(?:理论|理論|编制|編製)\
+         |(?:科举|科舉)(?:考试|考試)|(?:期[中末])?(?:考试|考試)(?:制度|安排|时间|時間|大纲|大綱|须知|須知|说明|說明|日程|通知)",
     )
 });
 
@@ -333,10 +342,13 @@ static GRADED_ZH: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
+/// 模拟 and 解析 belong to subjects too ("模拟电路", "解析几何"), and 成绩 to what work counts for
+/// ("占成绩 20%").
 static STUDY_ZH: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        "复习|複習|练习|練習|模拟|模擬|讲义|講義|答案|解答|解析|讲解|講解|讲评|講評|笔记|筆記\
-         |课件|課件|重点|重點|范围|範圍|备考|備考|准备|準備|往年|历年|歷年|(?:^|[^总總])成[绩績]|注意事项|注意事項",
+        "复习|複習|练习|練習|模拟[考试题卷测]|模擬[考試題卷測]|讲义|講義|答案|解答|解析(?:[^几幾函数數]|$)\
+         |讲解|講解|讲评|講評|笔记|筆記|课件|課件|重点|重點|考点|考點|范围|範圍|备考|備考|准备|準備\
+         |往年|历年|歷年|(?:^|[^总總占佔时時])成[绩績]|注意事项|注意事項",
     )
 });
 
@@ -347,7 +359,7 @@ pub(crate) struct Text {
     words: Vec<String>,
     /// The words with one space around each, without what `OTHERWISE` cuts out.
     joined: String,
-    /// One of them is in `GRADED_ACCENTED`.
+    /// One of them is in `GRADED_ACCENTED`, or is "évaluation" with a number.
     accented: bool,
     /// The text for the Chinese patterns, without what `OTHERWISE_ZH` cuts out.
     zh: String,
@@ -367,7 +379,9 @@ impl Text {
         let as_written = self::words(&text.nfc().collect::<String>());
         let accented = as_written.iter().enumerate().any(|(i, word)| {
             let denied = i > 0 && ["non", "pas"].contains(&as_written[i - 1].as_str());
-            GRADED_ACCENTED.contains(&word.as_str()) && !denied
+            let mut next = as_written[i + 1..].iter().map(String::as_str);
+            (GRADED_ACCENTED.contains(&word.as_str()) && !denied)
+                || (word == "évaluation" && starts_with_number(&mut next))
         });
         Text {
             words,
@@ -382,19 +396,19 @@ impl Text {
         self.joined.contains(&format!(" {phrase} "))
     }
 
-    /// `word` and a number: "2", "n° 2", "nº2", "II". Not a year ("Control 2026").
+    /// `word` and a number.
     fn numbered(&self, word: &str) -> bool {
-        let number = |text: &str| {
-            let digits = text.len() <= 2 && text.bytes().all(|b| b.is_ascii_digit());
-            digits || ["i", "ii", "iii", "iv", "v"].contains(&text)
-        };
-        let marks = ["n", "no", "nr", "num", "numero", "nummer"];
         let phrase = format!(" {word} ");
-        self.joined.match_indices(&phrase).any(|(at, _)| {
-            let mut next = self.joined[at + phrase.len()..].split_whitespace();
-            let first = next.next().filter(|word| !marks.contains(word));
-            first.or_else(|| next.next()).is_some_and(number)
+        let mut places = self.joined.match_indices(&phrase);
+        places.any(|(at, _)| {
+            starts_with_number(&mut self.joined[at + phrase.len()..].split_whitespace())
         })
+    }
+
+    /// `numbered`, where the title begins with it.
+    fn numbered_first(&self, word: &str) -> bool {
+        let mut words = self.joined.split_whitespace();
+        words.next() == Some(word) && starts_with_number(&mut words)
     }
 
     /// `word` is all there is, but for a file's ending.
@@ -402,6 +416,16 @@ impl Text {
         let mut words = self.words.iter().map(String::as_str);
         words.next() == Some(word)
             && words.all(|w| ["pdf", "docx", "doc", "pptx", "md", "txt", "html"].contains(&w))
+    }
+
+    /// "Intra 2", "intra_H26.pdf", "Intra hiver 2026".
+    fn midterm(&self) -> bool {
+        let mut words = self.joined.split_whitespace();
+        words.next() == Some("intra")
+            && words.next().is_some_and(|next| {
+                let number = |text: &str| text.bytes().all(|b| b.is_ascii_digit());
+                number(next) || (TERMS.contains(&next) && words.next().is_some_and(number))
+            })
     }
 
     /// Whether it names graded work in one of these languages, whatever else it says.
@@ -412,9 +436,13 @@ impl Text {
         };
         GRADED.iter().any(|phrase| self.has(phrase))
             || GRADED_NUMBERED.iter().any(|word| self.numbered(word))
+            || GRADED_NUMBERED_FIRST
+                .iter()
+                .any(|word| self.numbered_first(word))
             || GRADED_ALONE.iter().any(|word| self.alone(word))
             || (self.joined.split_whitespace().next())
                 .is_some_and(|first| GRADED_FIRST.contains(&first))
+            || self.midterm()
             || self.accented
             || self.words.iter().any(exam)
             || GRADED_ZH.is_match(&self.zh)
@@ -428,6 +456,17 @@ impl Text {
             })
             || STUDY_ZH.is_match(&self.zh)
     }
+}
+
+/// "2", "n° 2", "nº2", "II". Not a year ("Control 2026").
+fn starts_with_number<'a>(words: &mut impl Iterator<Item = &'a str>) -> bool {
+    let number = |text: &str| {
+        let digits = text.len() <= 2 && text.bytes().all(|b| b.is_ascii_digit());
+        digits || ["i", "ii", "iii", "iv", "v"].contains(&text)
+    };
+    let marks = ["n", "no", "nr", "num", "numero", "nummer"];
+    let first = words.next().filter(|word| !marks.contains(word));
+    first.or_else(|| words.next()).is_some_and(number)
 }
 
 fn words(text: &str) -> Vec<String> {
@@ -450,25 +489,37 @@ fn words(text: &str) -> Vec<String> {
     words
 }
 
-/// Verbs that make something in Chinese, and what they make; or verbs that solve something.
+/// Verbs that make something in Chinese, and what they make; or verbs that solve something. The
+/// text was normalised (NFKC), so "，" is ",": each stops at the end of a clause.
 static MAKES_ZH: LazyLock<Regex> = LazyLock::new(|| {
-    regex(
-        "(写|起草|完成|做|给出|提交|填|拟)([^。！？；，\\n]{0,14}?)(?:答案|解答|解法|代码|报告|论文|作文)",
-    )
-});
-static SOLVES_ZH: LazyLock<Regex> = LazyLock::new(|| {
-    let graded = "(?:作业|作業|测验|小测|考试|试卷|试题|考题|期中|期末|(?:a|hw|ps|q|quiz)[0-9])";
     regex(&format!(
-        "(解答|求解|解出)[^。！？；，\\n]{{0,6}}?{graded}\
-         |(解答|求解|解出|回答|做|完成|写)([^。！？；，\\n]{{0,8}}?){graded}[^。！？；，\\n]{{0,10}}?题"
+        "(写|起草|完成|做|给出|提交|填|拟)([^。,;:!?\\n]{{0,14}}?)\
+         (答案|解答|代码|报告|论文|作文|{GRADED_NAMES_ZH}[0-9]{{0,3}}的?解法)",
     ))
 });
-static ANSWER_ZH: LazyLock<Regex> = LazyLock::new(|| regex("答案|解答|解法"));
+/// Names of graded work as a task or a note has them.
+const GRADED_NAMES_ZH: &str =
+    "(?:作业|作業|测验|小测|考试|试卷|试题|考题|期中|期末|(?:a|hw|ps|q|quiz)[0-9])";
+static SOLVES_ZH: LazyLock<Regex> = LazyLock::new(|| {
+    let graded = GRADED_NAMES_ZH;
+    // A task's description goes on after its title ("完成作业 2" and "第 1–3 题").
+    regex(&format!(
+        "(解答|求解|解出)[^。,;:!?\\n]{{0,6}}?{graded}\
+         |(解答|求解|解出|回答|做|完成|写)([^。,;:!?\\n]{{0,8}}?){graded}[0-9a-z]{{0,3}}([:\\n]?)\
+         [^。,;:!?\\n]{{0,10}}?(.?题)"
+    ))
+});
+/// "作业 2 的解法" asks for its answers, "微分方程的解法" is a topic.
+static ANSWER_ZH: LazyLock<Regex> =
+    LazyLock::new(|| regex(&format!("答案|解答|{GRADED_NAMES_ZH}[0-9]{{0,3}}的?解法")));
 static ANSWER_GIVEN_ZH: LazyLock<Regex> = LazyLock::new(|| regex("答案(?:是|为|[:：])[0-9a-z]"));
 static PRACTICE_ZH: LazyLock<Regex> =
     LazyLock::new(|| regex("练习|模拟|样题|样卷|往年|历年|真题|例题|复习题"));
 static STUDIES_ZH: LazyLock<Regex> = LazyLock::new(|| {
-    regex("复习|查看|对照|阅读|回顾|重读|检查|看|核对|预习|理解|订正|分析|根据|学习")
+    regex(
+        "复习|查看|对照|阅读|回顾|重读|检查|看|核对|预习|理解|订正|分析|根据|学习|总结|整理|归纳|梳理\
+         |掌握|巩固",
+    )
 });
 /// What follows "代码" or "答案" when nothing is made ("代码阅读", "答案讲解").
 static ABOUT_ZH: LazyLock<Regex> =
@@ -490,25 +541,39 @@ pub(crate) fn asks_for_work_in_chinese(text: &str, bare: bool) -> bool {
         return true;
     }
     // Where it is asked for: after no word of study, and not told as done ("完成了").
-    let asked = |verb: &str, start: usize, after_verb: &str, end: usize| {
+    let asked = |verb: &str, start: usize, after_verb: &str, what: &str, end: usize| {
+        let clause = text[..start].rsplit(['。', ',', ';', ':', '!', '?', '\n']);
+        let clause = clause.into_iter().next().unwrap_or_default();
+        let denied = ["别", "不要", "不用", "不必", "不能"];
+        // A note tells by when a report has to be finished, or handed in: its deadline.
+        let only_told = match verb {
+            "提交" => true,
+            "完成" => ["报告", "论文", "作文"].contains(&what),
+            _ => denied.iter().any(|no| clause.contains(no)),
+        };
         !(STUDIES_ZH.is_match(&text[..start])
             || after_verb.starts_with('了')
             || ABOUT_ZH.is_match(&text[end..])
-            // Handing in is the deadline, not a task to write it.
-            || (verb == "提交" && !bare))
+            || (only_told && !bare))
     };
     let makes = MAKES_ZH.captures_iter(&text).any(|found| {
         let whole = found.get_match();
-        asked(&found[1], whole.start(), &found[2], whole.end())
+        asked(&found[1], whole.start(), &found[2], &found[3], whole.end())
     });
     let solves = SOLVES_ZH.captures_iter(&text).any(|found| {
         let whole = found.get_match();
-        let after_verb = found.get(3).map_or("", |m| m.as_str());
-        asked("", whole.start(), after_verb, whole.end())
+        let part = |at: usize| found.get(at).map_or("", |m| m.as_str());
+        // "写下小测可能会问的问题": questions, not those of the quiz.
+        let other = ["问题", "主题", "话题", "标题", "课题", "专题"].contains(&part(5));
+        let verb = part(2);
+        if (other && !["回答", "解答"].contains(&verb)) || (!part(4).is_empty() && !bare) {
+            return false;
+        }
+        asked("", whole.start(), part(3), "", whole.end())
     });
     let alone = bare
         && ANSWER_ZH
             .find_iter(&text)
-            .any(|found| asked("", found.start(), "", found.end()));
+            .any(|found| asked("", found.start(), "", "", found.end()));
     makes || solves || alone
 }

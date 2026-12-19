@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, HashSet};
 use chrono::{Datelike, Duration, NaiveDate, Weekday};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::graded;
 use crate::model::{StudyPlan, StudyPlanItem};
@@ -246,9 +247,11 @@ pub fn schedule(tasks: &[PlanTask], input: &PlannerInput<'_>) -> PlannerOutput {
         dropped_material_ids += (task.material_ids.len() - known.len()) as u32;
         let split = parts.len() > 1;
         parts.sort_by_key(|(day, _)| *day);
+        let many = parts.len();
         for (part, (day, take)) in parts.into_iter().enumerate() {
+            // (No words: the plan is in the student's language.)
             let title = if split {
-                format!("{} (part {})", task.title, part + 1)
+                format!("{} ({}/{many})", task.title, part + 1)
             } else {
                 task.title.clone()
             };
@@ -353,14 +356,16 @@ pub fn produces_graded_work(task: &PlanTask) -> bool {
 /// `produces_graded_work` for any title and description (a weekly note's focus items too).
 pub fn text_produces_graded_work(title: &str, description: Option<&str>) -> bool {
     asks_for_graded_work(
-        &format!("{title} {}", description.unwrap_or("")),
+        &format!("{title}\n{}", description.unwrap_or("")),
         Wording::Task,
     )
 }
 
 /// `text` (several sentences) without the sentences that ask for graded work or give its
 /// answers, and how many were left out. Sentences tell what is, not only what to do: "The quiz 3
-/// solutions are posted" and "Hand in the lab report on Friday" stay.
+/// solutions are posted", "The first draft of your essay is due on Friday" and "Finish the lab
+/// report by Thursday" stay. In doubt one stays: the prompt asks for no answers in the first
+/// place, and with a sentence goes the deadline it tells of.
 pub fn without_graded_sentences(text: &str) -> (String, u32) {
     let mut left_out = 0;
     let mut kept = String::new();
@@ -409,81 +414,245 @@ enum Wording {
     Sentence,
 }
 
+/// A word of a text, in lower case, and the part of a sentence it stands in.
+struct Word {
+    text: String,
+    clause: usize,
+}
+
+/// The words of `text`. A part of a sentence ends at a comma, a stop, a colon or a line break.
+fn in_clauses(text: &str) -> Vec<Word> {
+    let mut words: Vec<Word> = Vec::new();
+    let mut clause = 0;
+    let mut goes_on = false;
+    let mut chars = text.nfkc().peekable();
+    while let Some(c) = chars.next() {
+        if c.is_alphanumeric() {
+            if !goes_on {
+                words.push(Word {
+                    text: String::new(),
+                    clause,
+                });
+            }
+            if let Some(word) = words.last_mut() {
+                word.text.extend(c.to_lowercase());
+            }
+        } else if matches!(c, ',' | ';' | ':' | '!' | '?' | '\n' | '。' | '、' | '—') {
+            clause += 1;
+        } else if c == '.' && chars.peek().is_none_or(|next| next.is_whitespace()) {
+            // "2.5 hours" goes on.
+            clause += 1;
+        }
+        goes_on = c.is_alphanumeric();
+    }
+    // "A2's answers" is "A2 answers".
+    words.retain(|word| word.text != "s");
+    words
+}
+
+fn is(word: &Word, one_of: &[&str]) -> bool {
+    one_of.contains(&word.text.as_str())
+}
+
+/// What ends the search for what a verb makes: "Finish the readings before the essay".
+const OBJECT_ENDS: [&str; 4] = ["before", "until", "till", "for"];
+
 fn asks_for_graded_work(text: &str, wording: Wording) -> bool {
-    let words: Vec<String> = text
-        .split(|c: char| !c.is_alphanumeric())
-        // "A2's answers" is "A2 answers".
-        .filter(|w| !w.is_empty() && *w != "s")
-        .map(str::to_lowercase)
-        .collect();
+    let words = in_clauses(text);
     let numbered = |w: &str, prefix: &str| {
         w.strip_prefix(prefix)
             .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()))
     };
-    let named = words.iter().enumerate().filter(|(i, w)| {
-        GRADED_WORDS.contains(&w.as_str())
+    let names = |at: usize| {
+        let word = &words[at];
+        is(word, &GRADED_WORDS)
             || ["a", "hw", "ps", "q"]
                 .iter()
-                .any(|prefix| numbered(w, prefix))
-            || (*w == "problem" && words.get(i + 1).is_some_and(|next| next == "set"))
-    });
-    let named: Vec<usize> = named.map(|(i, _)| i).collect();
+                .any(|prefix| numbered(&word.text, prefix))
+            || (word.text == "problem" && words.get(at + 1).is_some_and(|w| w.text == "set"))
+    };
+    let named: Vec<usize> = (0..words.len()).filter(|at| names(*at)).collect();
     let named_abroad = graded::Text::new(text).names_graded_work();
-    if (named.is_empty() && !named_abroad)
-        || words.iter().any(|w| PRACTICE_WORDS.contains(&w.as_str()))
-    {
+    if (named.is_empty() && !named_abroad) || words.iter().any(|w| is(w, &PRACTICE_WORDS)) {
         return false;
     }
     if graded::asks_for_work_in_chinese(text, wording == Wording::Task) {
         return true;
     }
-    // "Do the week 4 problems before the quiz": it is named only as what the work leads to.
-    let only_ahead = !named_abroad
-        && named.iter().all(|&at| {
-            words[at.saturating_sub(4)..at].iter().any(|w| {
-                ["before", "until", "ahead"].contains(&w.as_str())
-                    || (w == "for" && SAT.contains(&words[at].as_str()))
-            })
+    // "Do the week 4 problems before the quiz": it is named only as what the work leads to. Not
+    // "Before Friday, do A2 problems 1-3".
+    let leads_to = |at: usize| {
+        let before = at.saturating_sub(4)..at;
+        let ahead = before.rev().find(|&i| {
+            is(&words[i], &["before", "until", "ahead"])
+                || (words[i].text == "for" && is(&words[at], &SAT))
         });
-    let outputs = if only_ahead {
-        &OUTPUT_NOUNS[..10]
-    } else {
-        &OUTPUT_NOUNS[..]
+        ahead.is_some_and(|i| {
+            let mut between = words[i..at].iter();
+            !between.any(|w| is(w, &PRODUCE_VERBS) || is(w, &["solve", "answer"]))
+        })
+    };
+    let only_ahead = !named_abroad && named.iter().all(|&at| leads_to(at));
+    let asked = Asked {
+        words: &words,
+        named: &named,
+        only_ahead,
     };
     // The first cue that asks for the work itself.
-    let cue = words.iter().enumerate().position(|(i, w)| {
-        let next = |many: usize| words[i + 1..].iter().take(many);
-        let makes = match wording {
-            // "answer(s)", "solution(s)" themselves.
-            Wording::Task => OUTPUT_NOUNS[..4].contains(&w.as_str()),
-            // "Answer the midterm questions", "the answer to question 2 is 12".
-            Wording::Sentence => {
-                (w == "answer" && next(4).any(|n| OUTPUT_NOUNS[10..].contains(&n.as_str())))
-                    || (OUTPUT_NOUNS[..4].contains(&w.as_str()) && gives_an_answer(&words[i + 1..]))
-            }
-        };
-        makes
-            || w == "solve"
-            || (PRODUCE_VERBS.contains(&w.as_str())
-                // Handing in is the student's deadline, not a task to write it.
-                && !(w == "submit" && wording == Wording::Sentence)
-                && next(5).any(|n| outputs.contains(&n.as_str())))
+    let cue = (0..words.len()).find(|&at| match wording {
+        Wording::Task => asked.by_a_task(at),
+        Wording::Sentence => asked.by_a_sentence(at),
     });
     // Going over something first ("Review the posted solutions") is study.
-    cue.is_some_and(|at| {
-        !words[..at]
-            .iter()
-            .any(|w| STUDY_VERBS.contains(&w.as_str()))
-    })
+    cue.is_some_and(|at| !words[..at].iter().any(|w| is(w, &STUDY_VERBS)))
 }
 
-/// "… to question 2 is 12", "… are B and D": what follows "answer" says what it is.
-fn gives_an_answer(after: &[String]) -> bool {
-    let after = &after[..after.len().min(10)];
-    after.windows(2).any(|pair| {
-        let value = pair[1].starts_with(|c: char| c.is_ascii_digit())
-            || (pair[1].len() == 1 && pair[1] != "a");
-        ["is", "are"].contains(&pair[0].as_str()) && value
+/// A text that names graded work, for the question whether a word of it asks for that work.
+struct Asked<'a> {
+    words: &'a [Word],
+    /// Where it is named.
+    named: &'a [usize],
+    /// Only as what something else leads to.
+    only_ahead: bool,
+}
+
+impl Asked<'_> {
+    /// How far what the verb at `at` makes may stand from it.
+    fn object(&self, at: usize, most: usize, ends: &[&str]) -> std::ops::Range<usize> {
+        let clause = self.words[at].clause;
+        let from = at + 1;
+        let many = self.words[from..].iter().take(most);
+        let many = many.take_while(|w| w.clause == clause && !is(w, ends));
+        from..from + many.count()
+    }
+
+    fn has(&self, part: &std::ops::Range<usize>, nouns: &[&str]) -> bool {
+        self.words[part.clone()].iter().any(|w| is(w, nouns))
+    }
+
+    fn has_graded(&self, part: &std::ops::Range<usize>) -> bool {
+        self.named.iter().any(|at| part.contains(at)) || {
+            let words: Vec<&str> = self.words[part.clone()]
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect();
+            graded::Text::new(&words.join(" ")).names_graded_work()
+        }
+    }
+
+    /// A task's title, its description, or a thing to focus on.
+    fn by_a_task(&self, at: usize) -> bool {
+        let word = &self.words[at];
+        let mut object = self.object(at, 5, &OBJECT_ENDS);
+        // "Finish A2: questions 1-3", "Complete A2" and then "Questions 1-3" below it.
+        let past_the_end = self.words.get(object.end);
+        if self.has_graded(&object)
+            && past_the_end.is_some_and(|w| w.clause == word.clause + 1 && !is(w, &PRODUCE_VERBS))
+        {
+            object.end += self.object(object.end, 3, &OBJECT_ENDS).count() + 1;
+        }
+        if self.only_ahead {
+            // "Answer the questions in the reading before the quiz", "Solve two integrals for it".
+            let of_the_reading = is(word, &["answer", "solve"]);
+            return !of_the_reading
+                && (is(word, &OUTPUT_NOUNS[..4])
+                    || (is(word, &PRODUCE_VERBS) && self.has(&object, &OUTPUT_NOUNS[..10])));
+        }
+        // "answer(s)", "solution(s)" themselves, or "solve".
+        is(word, &OUTPUT_NOUNS[..4])
+            || word.text == "solve"
+            || (is(word, &PRODUCE_VERBS) && self.has(&object, &OUTPUT_NOUNS))
+    }
+
+    /// A sentence of a note. It is cut only when it plainly tells the student to do the graded
+    /// work, or gives its answer.
+    fn by_a_sentence(&self, at: usize) -> bool {
+        const ENDS: [&str; 13] = [
+            "before", "until", "till", "for", "when", "because", "since", "while", "so", "after",
+            "once", "if", "unless",
+        ];
+        let word = &self.words[at];
+        if is(word, &OUTPUT_NOUNS[..4]) {
+            let clause = self.object(at, 10, &[]);
+            if gives_an_answer(&self.words[clause]) {
+                return true;
+            }
+        }
+        // Handing in is the student's deadline, not a task to write it.
+        let verbs = [&PRODUCE_VERBS[..8], &["solve", "answer"]].concat();
+        if !is(word, &verbs) || !self.is_told(at) {
+            return false;
+        }
+        let mut object = self.object(at, 8, &ENDS);
+        // "Finish the problem set and the questions on the reading": two things.
+        let mut more = object.clone().skip(1);
+        if let Some(and) = more.find(|&i| {
+            let next = self.words.get(i + 1).map(|w| w.text.as_str());
+            let number = |text: &str| text.starts_with(|c: char| c.is_ascii_digit());
+            self.words[i].text == "and" && !next.is_some_and(number)
+        }) {
+            object.end = and;
+        }
+        let of_graded = self.has_graded(&object) || self.is_about_graded(at);
+        match word.text.as_str() {
+            "solve" => of_graded,
+            "answer" => of_graded && self.has(&object, &OUTPUT_NOUNS[10..]),
+            // Finishing a report is its deadline. Finishing its answers isn't.
+            "do" | "complete" | "finish" => {
+                let answers = self.has(&object, &OUTPUT_NOUNS[..6])
+                    || self.has(&object, &OUTPUT_NOUNS[8..10]);
+                (answers && !self.only_ahead)
+                    || (of_graded && self.has(&object, &OUTPUT_NOUNS[10..]))
+            }
+            _ => !self.only_ahead && self.has(&object, &OUTPUT_NOUNS[..10]),
+        }
+    }
+
+    /// Whether the verb at `at` tells the student to do it now: not "the first draft", "don't
+    /// write", "before you write".
+    fn is_told(&self, at: usize) -> bool {
+        const NOUN_AFTER: [&str; 14] = [
+            "a", "an", "the", "this", "that", "your", "my", "first", "second", "last", "final",
+            "full", "rough", "next",
+        ];
+        // ("don't" is two words here.)
+        const NOT_NOW: [&str; 15] = [
+            "t", "not", "never", "without", "before", "until", "after", "when", "while", "once",
+            "if", "help", "helps", "asks", "asked",
+        ];
+        let clause = self.words[at].clause;
+        let before = self.words[at.saturating_sub(4)..at].iter();
+        let before: Vec<&Word> = before.filter(|w| w.clause == clause).collect();
+        !before.last().is_some_and(|w| is(w, &NOUN_AFTER))
+            && !before.iter().any(|w| is(w, &NOT_NOW))
+    }
+
+    /// "For Assignment 2, do questions 1-3", "in A2 do …": graded work that isn't sat in class is
+    /// named just before the verb at `at` as what it is about.
+    fn is_about_graded(&self, at: usize) -> bool {
+        let clause = self.words[at].clause;
+        let mut named = self.named.iter().filter(|&&named| named < at);
+        named.any(|&named| {
+            let near = self.words[named].clause + 1 >= clause;
+            let before = &self.words[named.saturating_sub(3)..named];
+            near && !is(&self.words[named], &SAT)
+                && (before.is_empty() || before.iter().any(|w| is(w, &["for", "in", "on", "from"])))
+        })
+    }
+}
+
+/// "… to question 2 is 12", "… are B and D": what follows "answer" says what it is. Not "are 3
+/// pages long".
+fn gives_an_answer(after: &[Word]) -> bool {
+    const UNITS: [&str; 8] = [
+        "page", "pages", "point", "points", "percent", "minutes", "hours", "days",
+    ];
+    after.windows(2).enumerate().any(|(at, pair)| {
+        let (verb, value) = (pair[0].text.as_str(), pair[1].text.as_str());
+        let given =
+            value.starts_with(|c: char| c.is_ascii_digit()) || (value.len() == 1 && value != "a");
+        let unit = after.get(at + 2).is_some_and(|w| is(w, &UNITS));
+        ["is", "are"].contains(&verb) && given && !unit
     })
 }
 
@@ -593,7 +762,7 @@ mod tests {
         let output = schedule(&[task("Big reading", 120, None)], &input);
         let parts: Vec<&StudyPlanItem> = output.plan.items.iter().collect();
         assert!(parts.len() >= 3, "{parts:?}");
-        assert!(parts[0].title.ends_with("(part 1)"));
+        assert!(parts[0].title.ends_with(&format!("(1/{})", parts.len())));
         assert_eq!(parts.iter().map(|p| p.minutes.unwrap()).sum::<u32>(), 120);
 
         let tasks = vec![
@@ -725,6 +894,15 @@ mod tests {
             "解答小测 3",
             "起草实验报告",
             "回答期中考试的问题",
+            // Named after "before", and still the thing to do.
+            "Before Friday, do A2 problems 1-3",
+            "Before Friday, finish Assignment 2 questions 1-3",
+            "Before the quiz, do A2 problems 1-3",
+            "Before Friday, write A2's answers",
+            // Past the end of a part of the sentence.
+            "Finish A2: questions 1-3",
+            "Do HW3, problems 1-4",
+            "写出作业 2 的解法",
         ] {
             assert!(produces_graded_work(&titled(title)), "{title}");
         }
@@ -748,9 +926,30 @@ mod tests {
             "完成期中模拟题",
             "完成第 3 周的代码阅读，为作业 2 做准备",
             "做第 4 周的习题",
+            "Finish the readings before the essay",
+            "Finish readings before the essay",
+            "Complete the readings for the report",
+            "Finish the outline for your essay",
+            "Solve two integrals from lecture 5 before the quiz",
+            "Answer the questions in the reading before Thursday's quiz",
+            "Do the week 5 problems on Concurrency Control 2",
+            "完成第 4 周阅读，为实验报告做准备",
+            "做第 5 章(微分方程的解法)的习题，为小测 3 做准备",
+            "总结线性方程组的解法，准备期中考试",
+            "做第 5 章习题，对照作业 1 的答案",
         ] {
             assert!(!produces_graded_work(&titled(title)), "{title}");
         }
+        let described = |title: &str, description: &str| {
+            let mut task = titled(title);
+            task.description = Some(description.into());
+            produces_graded_work(&task)
+        };
+        // Title and description are two things, unless the one goes on in the other.
+        assert!(!described("完成第 4 周的阅读", "为小测 3 准备问题"));
+        assert!(!described("Finish the readings", "The essay comes next."));
+        assert!(described("Complete A2", "Questions 1-3"));
+        assert!(described("完成作业 2", "第 1–3 题"));
         // The description counts too.
         let mut sneaky = titled("Assignment 2");
         sneaky.description = Some("Write the answers to questions 1-3.".into());
@@ -777,6 +976,13 @@ mod tests {
             "周一写出作业 2 的答案。",
             "作业 2 第 1 题的答案是 12。",
             "先完成 A3 的第 1 题！",
+            "周一写出作业 2 的解法。",
+            "本周先写实验报告。",
+            "Finish the answers to Assignment 2 tonight.",
+            "For Assignment 2, do questions 1-3 on Saturday.",
+            "Do problems 1 and 2 of A2 first.",
+            "Assignment 2 is due on Friday, so write the answers today.",
+            "Then write the essay!",
         ] {
             let note = format!("A quiet week. {sentence} Rest on Sunday.");
             let (kept, left_out) = without_graded_sentences(&note);
@@ -793,6 +999,26 @@ mod tests {
             "A2 is due on Friday.\n\nMidterms are over.",
             "作业 2 周五截止，先重读第 4 周讲义。上周完成了实验报告！",
             "小测 3 的答案已经公布。",
+            // When it has to be finished, or handed in.
+            "Your lab report is due on Friday, so finish the report by Thursday evening.",
+            "The first draft of your essay is due on Friday.",
+            "Submit the first draft of your lab report by Thursday.",
+            "Your draft report is due on Friday.",
+            "There is a lot to do this week: an essay on Friday and two quizzes.",
+            "You have two readings left to finish before the essay is due on Friday.",
+            "Finish Problem Set 4 by Sunday.",
+            "本周五前要完成实验报告。",
+            "上周完成 3 项，本周五交实验报告。",
+            "本周先完成第 4 周阅读，周五交实验报告。",
+            // Study for it, and what it is like.
+            "Solve two integrals from Lecture 5 before Thursday's quiz.",
+            "The quiz asks you to solve two integrals.",
+            "Outline your argument before you write the essay.",
+            "Don't write the essay the night before.",
+            "The solutions of Assignment 1 are 3 pages long.",
+            "Finish the problem set and the questions on the reading.",
+            "别急着写实验报告。",
+            "写下小测可能会问的问题。",
         ] {
             assert_eq!(without_graded_sentences(note), (note.to_string(), 0));
         }
