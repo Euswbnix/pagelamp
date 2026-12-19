@@ -104,15 +104,17 @@ function weekdaysOf(start: string, end: string): string {
 }
 
 /** Whether a calendar has this date. */
-function hasDate(calendar: CourseCalendar, { kind, segment }: Asked, option: AlternativeDate) {
+function hasDate(calendar: CourseCalendar, kind: DateKind, option: AlternativeDate) {
   const { date, end } = option;
   if (kind === "break_span") {
     const days = weekdaysOf(date, end ?? date);
     return calendar.breaks.some(({ span }) => weekdaysOf(span.start, span.end) === days);
   }
   if (kind === "exam_period") return calendar.exam_period?.end === optionKey(kind, option);
-  const part = calendar.segments[segment];
-  return date === (kind === "first_class" ? part?.first_class : part?.last_class);
+  // (The last class of a year stands in the first part while no start of a second one is known.)
+  return calendar.segments.some(
+    (part) => date === (kind === "first_class" ? part.first_class : part.last_class),
+  );
 }
 
 const isSource = (code: ConflictCode): code is DateSource =>
@@ -183,7 +185,7 @@ export function questionsOf(
     // Its date is what it asks, whatever the reasons: an answer stays when one of them goes.
     const own = options.find((option) => isOwn(kind, segment, option)) ?? options[0];
     const key = kind === "break_span" && own ? optionKey(kind, own) : segment;
-    const isInForce = (option: Option) => !!inForce && hasDate(inForce, question, option);
+    const isInForce = (option: Option) => !!inForce && hasDate(inForce, kind, option);
     const moves = !!own && !isInForce(own) && options.some(isInForce);
     const required = question.required || moves;
     return { ...question, key: `${kind}-${key}`, options, required };

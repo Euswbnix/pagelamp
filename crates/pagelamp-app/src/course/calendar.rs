@@ -3632,6 +3632,21 @@ mod tests {
             remove(&store, "file/schedule");
             assert!(after_a_sync(&store, &course).is_empty(), "{by_ai}");
         }
+
+        // The student typed the week with its weekends.
+        let (store, course) = demo_at_school();
+        let row = after_a_sync(&store, &course).remove(0);
+        let mut calendar = row.calendar.clone();
+        calendar.breaks[0].span = DateSpan {
+            start: date("2026-10-24"),
+            end: date("2026-11-01"),
+        };
+        accept(&store, row.id);
+        let saved = store.set_student_calendar(COURSE, Some(&calendar), later());
+        saved.unwrap();
+        let (kind, title) = (MaterialKind::File, "Course schedule.pdf");
+        put(&store, "file/schedule", kind, title, table, "2026-09-18");
+        assert_eq!(after_a_sync(&store, &course).len(), 1);
     }
 
     /// A class in the school's reading week is no news to a sync when the dates in force count that
@@ -3724,6 +3739,28 @@ mod tests {
             let found = own_scan(&store, &course);
             let has_it = found.map(|found| has_the_schools_week(&found.calendar));
             assert_eq!(has_it, is_gone.then_some(true));
+        }
+
+        // Nor is it back when the outline changes in another place, for dates that an AI read too;
+        // and a card about the class goes on waiting.
+        for (by_ai, waits) in [(false, false), (true, false), (false, true)] {
+            let (store, course) = demo_at_school();
+            announce(&store, "1", note, "2026-08-25");
+            let row = after_a_sync(&store, &course).remove(0);
+            if !waits {
+                let id = match by_ai {
+                    true => read_by_ai(&store, &row, row.calendar.clone()),
+                    false => row.id,
+                };
+                assert!(!has_the_schools_week(&accept(&store, id).calendar));
+            }
+            two_take_its_place(&store, &course);
+            for text in [BARE.to_owned(), format!("{BARE}Office hours: Mondays.\n")] {
+                outline(&store, &text);
+                let waiting = after_a_sync(&store, &course);
+                let ids: Vec<_> = waiting.iter().map(|row| row.id).collect();
+                assert_eq!(ids, waits.then_some(row.id).into_iter().collect::<Vec<_>>());
+            }
         }
 
         // The class is gone, and something else of then is only not read.

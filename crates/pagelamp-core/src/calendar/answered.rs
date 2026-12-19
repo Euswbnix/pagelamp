@@ -238,9 +238,34 @@ impl ReadingInputs {
         let (without, now) = (Told::by_scan(without.as_ref()), Told::by_scan(found));
         let then = Told::by_row(row);
 
+        let by_scan = row.origin == CalendarOrigin::Scan;
+
+        let (schools, days) = (then.weeks_of_the_school(), now.days());
+        let is_told = |day: &Day, words: &[&DateEvidence]| {
+            !words.is_empty() || by_scan && schools.contains(day)
+        };
+        let missing = then.evidence().into_iter();
+        let missing: Vec<_> = missing
+            .filter(|(day, words)| !days.contains(day) && is_told(day, words))
+            .collect();
+        // A school's week that the row didn't tell is back: the class in it is gone, or only not
+        // read now. (No material says that week, so it would be a new day next to other texts.)
+        let mut not_read = now.weeks_of_the_school();
+        not_read.retain(|day| !then.days().contains(day));
+        let with_them = match missing.is_empty() && not_read.is_empty() {
+            true => None,
+            false => self.scan_with_materials_of(store, row)?,
+        };
+        let is_read = with_them.is_none();
+        let with_them = Told::by_scan(with_them.as_ref()).days();
+        let is_gone = |day: &Day| is_read || with_them.contains(day);
+        let is_back = by_scan && not_read.iter().any(is_gone);
+        not_read.retain(|day| !is_gone(day));
+
         let decided = in_force.map(Told::by_row).unwrap_or_default();
         let calendar = in_force.map(|row| &row.calendar);
         let mut known = then.days();
+        known.extend(&not_read);
         known.extend(without.days());
         known.extend(decided.days());
         let (news, exam) = now.adds_to(&known, calendar);
@@ -250,7 +275,6 @@ impl ReadingInputs {
             exam,
             ..Since::default()
         };
-        let by_scan = row.origin == CalendarOrigin::Scan;
 
         // Days whose week the student was told, or has in force, with another number, and now with
         // a new material or a changed outline: what they have.
@@ -290,30 +314,17 @@ impl ReadingInputs {
 
         // A new material has a class in the school's reading week: the weeks after it have other
         // numbers then than in force.
-        let (schools, days) = (then.weeks_of_the_school(), now.days());
-        let is_in_force = |day: &Day| calendar.is_some_and(|calendar| has_day(calendar, day));
+        let is_in_force = |day: &Day| {
+            calendar.is_some_and(|calendar| has_day(calendar, day) || has_week(calendar, day))
+        };
         let mut taken_out = schools.difference(&days);
         since.news |= taken_out.any(|day| days_without.contains(day) && is_in_force(day));
 
+        since.less |= is_back;
+        since.unread |= !not_read.is_empty();
         // (An AI can read the same words in another way than the scan does.)
-        let is_part = by_scan || !now.adds_to(&then.days(), calendar).0;
-        let is_told = |day: &Day, words: &[&DateEvidence]| {
-            !words.is_empty() || by_scan && schools.contains(day)
-        };
-        let missing = then.evidence().into_iter();
-        let missing: Vec<_> = missing
-            .filter(|(day, words)| !days.contains(day) && is_told(day, words))
-            .collect();
-        // The school's week is back: the class in it is gone, or only not read now.
-        let mut back = now.weeks_of_the_school();
-        back.retain(|day| by_scan && !then.days().contains(day));
-        let with_them = match missing.is_empty() && back.is_empty() {
-            true => None,
-            false => self.scan_with_materials_of(store, row)?,
-        };
-        let is_read = with_them.is_none();
-        let with_them = Told::by_scan(with_them.as_ref()).days();
-        since.less |= back.iter().any(|day| is_read || with_them.contains(day));
+        not_read.extend(then.days());
+        let is_part = by_scan || !now.adds_to(&not_read, calendar).0;
         for (day, words) in missing {
             let mut are_there = with_them.contains(&day);
             for evidence in words {

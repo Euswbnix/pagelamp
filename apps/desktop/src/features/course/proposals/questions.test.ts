@@ -40,8 +40,8 @@ describe("a choice between the day in force and another one", () => {
   const cases: [DateKind, segment: number, inForce: Days, other: Days, third: Days][] = [
     ["first_class", 0, ["2026-09-08"], ["2026-09-10"], ["2026-09-15"]],
     ["last_class", 0, ["2026-12-08"], ["2026-12-04"], ["2026-12-01"]],
-    ["first_class", 1, ["2027-01-11"], ["2027-01-12"], ["2026-09-08"]],
-    ["last_class", 1, ["2027-04-09"], ["2027-04-06"], ["2026-12-08"]],
+    ["first_class", 1, ["2027-01-11"], ["2027-01-12"], ["2027-01-18"]],
+    ["last_class", 1, ["2027-04-09"], ["2027-04-06"], ["2027-04-02"]],
     [
       "exam_period",
       0,
@@ -69,6 +69,13 @@ describe("a choice between the day in force and another one", () => {
     expect(mustChoose(kind, segment, other, inForce)).toBe(true);
     expect(mustChoose(kind, segment, inForce, other)).toBe(false);
     expect(mustChoose(kind, segment, other, third)).toBe(false);
+  });
+
+  it("has no default for the last class of a year that is one part still", () => {
+    const year = [{ ...CALENDAR.segments[0], last_class: "2027-04-09" }];
+    const inForce = { ...CALENDAR, segments: year } as CourseCalendar;
+    expect(mustChoose("last_class", 1, ["2027-04-06"], ["2027-04-09"], inForce)).toBe(true);
+    expect(mustChoose("last_class", 1, ["2027-04-09"], ["2027-04-06"], inForce)).toBe(false);
   });
 
   it("has one while no dates are in force, or ones without that date", () => {
