@@ -306,7 +306,7 @@ fn all_text(source: &SourceMaterial) -> String {
 
 /// Whether the line at `index` heads a table whose columns can't be told apart ("Week
 /// Wednesday Topic"): it has no number, and the next line starts with one and a date.
-fn heads_rows(lines: &[&str], index: usize, order: Option<NumericOrder>) -> bool {
+pub(super) fn heads_rows(lines: &[&str], index: usize, order: Option<NumericOrder>) -> bool {
     static WEEK_FIRST: LazyLock<Regex> =
         LazyLock::new(|| regex(r"(?i)^\s*(?:week|wk|semaine|sem\.?|周次|周|週)(?-u:\b)?[^\d]*$"));
     let next = lines.get(index + 1).copied().unwrap_or_default();

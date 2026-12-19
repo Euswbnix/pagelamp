@@ -294,7 +294,6 @@ impl ReadingInputs {
             (without.weeks_of_the_school(), now.weeks_of_the_school());
         let is_written = |day: &Day| {
             by_school.contains(day)
-                && days.contains(day)
                 && !still_by_school.contains(day)
                 && !has_it(weeks, day)
                 && !has_it(Some(&row.calendar), day)
@@ -378,33 +377,44 @@ impl ReadingInputs {
     }
 
     /// Whether an outline or a schedule has another text since `row` was made, and now says a day
-    /// that the row told by other words: the teacher has taken over the date of a note. Not a day
-    /// that the calendar `in_force` has, nor a final exam while none is in force. (An announcement
-    /// or a file that is new only repeats it.)
+    /// that only announcements had said to the row: the teacher has taken over the date of a note.
+    /// Not a day that the calendar `in_force` has, nor a final exam while none is in force, unless
+    /// this reading `says_exams`. (An announcement or a file that is new only repeats it.)
     pub fn takes_over_a_day(
         &self,
         row: &CalendarRow,
         found: &Assembled,
         in_force: &CourseCalendar,
+        says_exams: bool,
     ) -> bool {
-        let told = Told::by_row(row).days();
+        let told = Told::by_row(row);
+        let (days, had_said) = (told.days(), told.said());
+        let is_of_a_note = |day: &Day| {
+            let mut words = had_said.get(day).into_iter().flatten();
+            words.all(|words| self.is_announcement(&words.material_id))
+        };
         let is_open = |day: &Day| {
-            told.contains(day)
+            days.contains(day)
+                && is_of_a_note(day)
                 && !has_day(in_force, day)
                 && !has_week(in_force, day)
-                && (day.0 != DateKind::FinalExam || in_force.final_exam_on.is_some())
+                && (day.0 != DateKind::FinalExam || says_exams || in_force.final_exam_on.is_some())
         };
-        let is_taken_over = |day: &Day, words: &DateEvidence| {
+        let has_changed = |words: &DateEvidence| {
             let id = &words.material_id;
             let is_it = |entry: &&ManifestEntry| entry.material_id == *id;
-            let now = self.manifest.iter().find(is_it);
-            !self.is_announcement(id)
-                && row.manifest.iter().any(|then| is_it(&then))
-                && now.is_some_and(|now| !had_said(row, day, now))
+            let (then, now) = (
+                row.manifest.iter().find(is_it),
+                self.manifest.iter().find(is_it),
+            );
+            let is_another = then
+                .zip(now)
+                .is_some_and(|(then, now)| !is_same_text(then, now));
+            is_another && !self.is_announcement(id)
         };
         let said = Told::by_scan(Some(found)).said();
         let mut said = said.iter().filter(|(day, _)| is_open(day));
-        said.any(|(day, words)| words.iter().any(|words| is_taken_over(day, words)))
+        said.any(|(_, words)| words.iter().any(|words| has_changed(words)))
     }
 
     /// Whether what is read now is what was read for `row`.

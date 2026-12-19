@@ -4,7 +4,7 @@
 
 use chrono::{Datelike, NaiveDate};
 
-use super::scan::{cell_table, heads_columns};
+use super::scan::{cell_table, heads_columns, heads_rows};
 use super::text::TextPart;
 use super::validate::{DateEvidence, MAX_QUOTE_CHARS, heads_week_column};
 use super::wording::{
@@ -74,7 +74,9 @@ impl Schedule {
                 heads_week_column(line) || heads_columns(line) && row_number(line, None).is_none()
             };
             let heads_weeks = heads_weeks(&texts[at]);
-            if heads_weeks || headings_at(&texts, at).is_some_and(|cells| heads_week(&cells)) {
+            if heads_weeks && starts_weeks(&texts, at, order)
+                || headings_at(&texts, at).is_some_and(|cells| heads_week(&cells))
+            {
                 last_week = Some(0);
             }
             week_column = heads_weeks.then_some(texts[at]).or(week_column);
@@ -314,6 +316,23 @@ impl Line {
         own.retain(|day| found.own && !heading_of(row, columns, day).is_some_and(heads_work));
         (found.dates, own)
     }
+}
+
+/// Whether a line that begins with the word for week is a heading, and no sentence or title ("Week
+/// numbers are those of the university calendar", "week, except during the exams", "周四实验安排").
+fn starts_weeks(lines: &[&str], at: usize, order: Option<NumericOrder>) -> bool {
+    let line = lines[at].trim();
+    let mut start = line.chars();
+    let is_weekday = matches!(start.next(), Some('周' | '週'))
+        && start
+            .next()
+            .is_some_and(|day| "一二三四五六日天末".contains(day));
+    let is_short = |cell: &str| cell.split_whitespace().count() <= 3;
+    let has_columns =
+        line.contains(['|', '\t']) || line.contains("  ") || line.split([',', '，']).all(is_short);
+    heads_week(&[line.to_string()])
+        || heads_columns(line) && has_columns
+        || heads_rows(lines, at, order) && !is_weekday
 }
 
 /// How many days lie between the two, in the nearest year if the date has none.
@@ -692,6 +711,14 @@ mod tests {
         };
         assert!(has("Glaze"));
         assert!(!has("No class"));
+        // Below the last row and a blank line, a note is about other days.
+        for row in ["3\nSeptember 22\nGlaze", "3\nGlaze\nSeptember 22"] {
+            let text = format!("2\nSeptember 15\nClay\n{row}\n\nNo classes during exams.\n");
+            assert!(
+                schedule(&text).has_week(3, day("2026-09-22"), &before),
+                "{row}"
+            );
+        }
     }
 
     /// One row gives the week a day some weeks from the old one, which still stands somewhere else.
@@ -732,9 +759,12 @@ mod tests {
         for other in [
             "Week 8: Essay due November 6",
             "Week 8: Essay (hand in by November 6)",
+            "Week 8: Glaze, the tutorials start on November 6",
             "Week\tDue\tHomework\n8\tNovember 6\tEssay",
             "Week 8 (October 27, November 3): Glaze, two classes",
+            "Week\tDates\tTopic\n8\tOctober 27, November 3\tGlaze",
             "November 3: Week 8 homework due",
+            "Week\tDate\tTopic\n8\tOctober 27\tGlaze\nNovember 3: Week 8 homework due",
             "Due\tWhat\nNovember 3\tWeek 8 homework",
             "Lab\tDate\tTopic\n7\tOctober 29\tKiln\n8\tNovember 5\tGlaze",
             "8. November 5: Quiz 8",
@@ -819,6 +849,62 @@ mod tests {
         }
     }
 
+    /// A line between the weeks and the next table that begins with the word for week, and is no
+    /// heading, gives the numbers below it to no week.
+    #[test]
+    fn a_sentence_about_weeks_heads_no_weeks() {
+        let weeks = "Week\tDate\tTopic\n1\tSept 8\tClay\n2\tSept 15\tKiln\n3\tSept 22\tGlaze\n";
+        let before = words("3\tSept 22\tGlass", false);
+        let has = |between: &str, rows: &str| {
+            let text = format!("{weeks}\n{between}\n{rows}\n");
+            schedule(&text).has_week(3, day("2026-09-22"), &before)
+        };
+        let labs = "Lab\tDate\tTopic\n1\tSept 15\tCones\n2\tSept 22\tAsh\n3\tSept 29\tSalt";
+        for between in [
+            "Week numbers are those of the university calendar.",
+            "Week-by-week labs",
+            "The laboratory meets every\nweek except during the reading week.",
+            "The laboratory meets every\nweek, except during the reading week.",
+            "Semaine de lecture : aucun labo",
+            "周四实验安排",
+        ] {
+            assert!(has(between, labs), "{between}");
+        }
+        let bare = labs.split_once('\n').unwrap().1;
+        assert!(has("周四实验安排", bare));
+        // Another list of weeks says where they are now.
+        let moved = bare.replace('\t', " ");
+        for heading in [
+            "Week",
+            "Week Date Topic",
+            "Week, Date, Topic",
+            "Week  Date  Topic",
+        ] {
+            assert!(!has(heading, &moved), "{heading}");
+        }
+    }
+
+    #[test]
+    fn a_day_without_a_year_is_the_nearest_one() {
+        let apart = |text: &str, from: &str| days_apart(&find_dates(text, None)[0], day(from));
+        assert_eq!(apart("December 29", "2027-01-05"), Some(7));
+        assert_eq!(apart("January 5", "2026-12-29"), Some(7));
+        assert_eq!(apart("January 5, 2026", "2026-12-29"), Some(358));
+    }
+
+    /// The numbers can stand in the second column.
+    #[test]
+    fn a_week_moves_under_a_heading_that_starts_with_the_day() {
+        let before = words("Sept 22\t3\tGlass", false);
+        let has = |on: &str| {
+            let rows = format!("Sept 15\t2\tClay\n{on}\t3\tGlaze\n");
+            let old = "In Week 3 the tutorial of September 22 is online.";
+            let text = format!("Date\tWeek\tTopic\n{rows}\n{old}\n");
+            schedule(&text).has_week(3, day("2026-09-22"), &before)
+        };
+        assert!(has("Sept 22") && !has("Sept 29"));
+    }
+
     /// Whether a row says now that there are no classes is asked only of a week that had some.
     #[test]
     fn a_week_that_was_off_is_there_whatever_its_row_says() {
@@ -867,6 +953,10 @@ mod tests {
         // Dates below the last row.
         let below = format!("2\nKiln\n3\nGlaze\nQuiz 1\nOctober 2\n\n{OLD}");
         assert!(has("Week 3 (September 22): Glass", &below));
+        let headed = format!("Week\nTopic\n1\nClay\nChapter 1\n{below}");
+        assert!(has("Week 3 (September 22): Glass", &headed));
+        let last = "Week 2 (September 15): Kiln\nWeek 3 (September 22): Glaze\nOctober 6\nFiring\n";
+        assert!(has("Week 3 (September 22): Glass", last));
     }
 
     /// Text that isn't a word of any language: an accent after an underscore.
@@ -949,6 +1039,12 @@ mod tests {
             assert!(!has(3, "2026-09-22", &moved), "{moved}");
             let moved = text("Glaze", "Sept 24: quiz on September 22");
             assert!(!has(3, "2026-09-22", &moved), "{moved}");
+            // The second day of a row isn't where its week is now.
+            let two = format!(
+                "{}\nWeek 3 (September 22): Lab 2\n",
+                text("Glaze", "Sept 24, Oct 1")
+            );
+            assert!(has(3, "2026-09-22", &two), "{two}");
         }
     }
 
