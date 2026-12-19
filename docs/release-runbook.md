@@ -95,6 +95,11 @@ move.
   comes with `jiff-tzdb`; governments change their clocks at a few weeks' notice. Run
   `cargo update jiff-tzdb@1`, regenerate the notices (`node .github/scripts/third-party-notices.mjs`)
   and commit both if there is a newer one.
+- **The AppImage plugin's pin is current.** Upstream builds it anew on the 1st of every month, also
+  from an unchanged commit, and the Linux job then stops at "Pin the AppImage tools". Compare the
+  SHA-256 in `release.yml` with
+  `gh api repos/linuxdeploy/linuxdeploy-plugin-appimage/releases/tags/continuous --jq '.assets[] | [.name, .digest]'`,
+  and don't let a month begin between the rehearsal and the tag.
 - A rehearsal of that commit passed (next section).
 
 ## Rehearsal from main
@@ -238,7 +243,7 @@ still checked in every rehearsal.
   again for the Cargo version (a `tauri signer sign --app-version` step was skipped or changed);
   "another key" means the secret and `plugins.updater.pubkey` aren't a pair.
 - **app-linux-build, "Pin the AppImage tools":** a pinned linuxdeploy tool changed upstream (the
-  AppImage plugin comes from upstream's `continuous` release, which is replaced now and then).
+  AppImage plugin comes from upstream's `continuous` release, which is built anew every month).
   Find out why before updating its SHA-256 in `release.yml`; the step's comment says where the
   new digest comes from. A download from `tool-downloads-disabled.invalid` in the bundle step
   means a newer Tauri CLI wants a tool that isn't pinned yet.
