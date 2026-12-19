@@ -14,6 +14,7 @@
 //!   downloaded yet.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use chrono::Utc;
@@ -237,25 +238,23 @@ impl App {
     }
 
     /// S10: after a sync, scan the source's courses (hidden and withheld ones too: the scan
-    /// sends nothing anywhere) and propose what changed. Problems never fail the sync.
+    /// sends nothing anywhere) and propose what changed. Problems never fail the sync, and those
+    /// of one course leave the others alone.
     pub(crate) fn scan_after_sync(&self, source_id: &str) {
-        let result = (|| -> Result<usize> {
+        let result = (|| -> Result<(usize, usize)> {
             let store = self.write_store()?;
             let at = AsOf::now_local();
-            let mut proposed = 0;
-            for course in store.list_courses(true)? {
-                if course.source_id == source_id
-                    && scan_course(&store, &course, at, true)?.is_some()
-                {
-                    proposed += 1;
-                }
-            }
-            Ok(proposed)
+            let mut courses = store.list_courses(true)?;
+            courses.retain(|course| course.source_id == source_id);
+            Ok(scan_each(&courses, |course| {
+                Ok(scan_course(&store, course, at, true)?.is_some())
+            }))
         })();
         match result {
-            Ok(n) => {
-                tracing::info!(target: "pagelamp::calendar", "scan after sync: {n} proposal(s)")
-            }
+            Ok((proposed, failed)) => tracing::info!(
+                target: "pagelamp::calendar",
+                "scan after sync: {proposed} proposal(s), {failed} course(s) failed"
+            ),
             Err(err) => tracing::warn!(
                 target: "pagelamp::calendar",
                 "scan after sync failed: {:?}",
@@ -922,6 +921,27 @@ fn reading_allowed(
         .any(|sent| signals.choice(&sent.material_id, sent.content_hash.as_deref()) == Some(false)))
 }
 
+/// Scans each course by itself: how many have a new proposal, and how many failed. A panic is
+/// one course's failure too (what it had begun to write is rolled back); the log says no more,
+/// since its message may quote the text.
+fn scan_each<T>(courses: &[T], scan: impl Fn(&T) -> Result<bool>) -> (usize, usize) {
+    let (mut proposed, mut failed) = (0, 0);
+    for course in courses {
+        let result = catch_unwind(AssertUnwindSafe(|| scan(course)));
+        let problem = match result {
+            Ok(Ok(found)) => {
+                proposed += usize::from(found);
+                continue;
+            }
+            Ok(Err(err)) => format!("{:?}", err.kind),
+            Err(_) => "panicked".to_string(),
+        };
+        failed += 1;
+        tracing::warn!(target: "pagelamp::calendar", "scan of a course failed: {problem}");
+    }
+    (proposed, failed)
+}
+
 /// The deterministic scan of one course (§7.2). Nothing new → `None`: the student dismissed a
 /// scan of these materials, or the calendar in force came from them or says the same. While a
 /// scan proposal of the same materials waits, it stays as long as the scan finds the same (the
@@ -1149,4 +1169,27 @@ fn no_proposal(id: i64) -> AppError {
         AppErrorKind::NotFound,
         format!("There is no calendar proposal {id}."),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A text that trips the reader costs its own course the proposal, and no other one; nor
+    /// does it end the sync the scan runs in.
+    #[test]
+    fn a_panic_or_an_error_in_one_course_leaves_the_others_alone() {
+        let courses = ["a", "panics", "fails", "nothing", "b"];
+        let seen = std::cell::RefCell::new(Vec::new());
+        let counts = scan_each(&courses, |course| {
+            seen.borrow_mut().push(*course);
+            match *course {
+                "panics" => panic!("a text the reader trips over"),
+                "fails" => Err(no_proposal(1)),
+                course => Ok(course != "nothing"),
+            }
+        });
+        assert_eq!(counts, (2, 2));
+        assert_eq!(*seen.borrow(), courses);
+    }
 }

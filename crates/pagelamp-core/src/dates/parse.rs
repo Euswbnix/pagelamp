@@ -445,8 +445,28 @@ pub fn find_dates(text: &str, order: Option<NumericOrder>) -> Vec<DateMention> {
         }
     }
     kept.extend(month_name_readings(&text, run));
+    let kept = without_overlaps(&text, kept);
     let dates = with_listed_days(&text, join_ranges(&text, kept));
     join_between(&text, without_open_ends(&text, dates))
+}
+
+/// Each date begins where the one before it has ended: "mar" in "2 Mar 29 Nov" is the first
+/// one's month, and no mardi. One that has no day of its own left is none.
+fn without_overlaps(text: &str, dates: Vec<DateMention>) -> Vec<DateMention> {
+    let mut out: Vec<DateMention> = Vec::with_capacity(dates.len());
+    for mut date in dates {
+        let from = out.last().map_or(0, |last| last.range.end);
+        if date.range.start < from {
+            let rest = text.get(from..date.range.end);
+            let Some(day) = rest.and_then(|rest| rest.find(char::is_numeric)) else {
+                continue;
+            };
+            date.range.start = from + day;
+            date.start.weekday = None;
+        }
+        out.push(date);
+    }
+    out
 }
 
 /// Without the dates that another number is joined to which may be a day of theirs and wasn't
@@ -742,13 +762,13 @@ fn join_between(text: &str, mentions: Vec<DateMention>) -> Vec<DateMention> {
         // "zwischen dem 26. und dem 30. Oktober"
         let in_german = is_german_form(&text[date.range.clone()]);
         let between = |first: &DateMention| {
-            let between = &text[first.range.end..date.range.start];
+            let between = text.get(first.range.end..date.range.start)?;
             let after_dot = between.strip_prefix('.').filter(|_| in_german);
-            after_dot.unwrap_or(between)
+            Some(after_dot.unwrap_or(between))
         };
         let opens = |first: &&mut DateMention| {
             (first.end.is_none() && date.end.is_none())
-                && AND.is_match(between(first))
+                && between(first).is_some_and(|between| AND.is_match(between))
                 && BETWEEN.is_match(&text[..first.range.start])
         };
         match out.last_mut().filter(opens) {
@@ -766,15 +786,17 @@ fn join_between(text: &str, mentions: Vec<DateMention>) -> Vec<DateMention> {
 /// 15 October". Days in a row are a range ("October 26 and 27").
 fn with_listed_days(text: &str, mentions: Vec<DateMention>) -> Vec<DateMention> {
     let mut out: Vec<DateMention> = Vec::new();
-    for mention in mentions {
+    let mut mentions = mentions.into_iter().peekable();
+    while let Some(mention) = mentions.next() {
         let from = out.last().map_or(0, |last| last.range.end);
+        let to = mentions.peek().map_or(text.len(), |next| next.range.start);
         let day_first = day_comes_first(&text[mention.range.clone()]);
         let listed = match mention.form {
             _ if is_german_form(&text[mention.range.clone()]) => {
                 german_days_before(text, from, &mention)
             }
             DateForm::MonthName if day_first => listed_before(text, from, &mention),
-            DateForm::MonthName | DateForm::Chinese => listed_after(text, &mention),
+            DateForm::MonthName | DateForm::Chinese => listed_after(text, &mention, to),
             _ => Vec::new(),
         };
         let mut dates = vec![mention];
@@ -799,8 +821,9 @@ fn with_listed_days(text: &str, mentions: Vec<DateMention>) -> Vec<DateMention> 
 }
 
 /// "and 15" after "October 13", ", 26 and 30" after "Nov 24", "/15", "and Thu 15"; ", 15" where
-/// nothing comes after it that the number may count.
-fn listed_after(text: &str, first: &DateMention) -> Vec<DateMention> {
+/// nothing comes after it that the number may count. None from `to`, where the next date
+/// starts: "Feb 11 and Mar 25" has no mardi 25 February.
+fn listed_after(text: &str, first: &DateMention, to: usize) -> Vec<DateMention> {
     static LIST: LazyLock<Regex> = LazyLock::new(|| {
         let weekday = format!(r"(?:(?:{WEEKDAY}|{FRENCH_WEEKDAY})\s*,?\s+)?");
         let nth = "(?:st|nd|rd|th|[日号號])?";
@@ -818,6 +841,9 @@ fn listed_after(text: &str, first: &DateMention) -> Vec<DateMention> {
     let (Some(last), whole) = (list.name("last"), list[0].len()) else {
         return Vec::new();
     };
+    if first.range.end + last.end() > to {
+        return Vec::new();
+    }
     if NOT_A_BARE_DAY.is_match(&rest[last.end()..]) || COUNTED.is_match(&rest[whole..]) {
         return Vec::new();
     }
@@ -2951,6 +2977,172 @@ mod tests {
                 .collect();
             assert_eq!(found, dates, "{text}");
         }
+    }
+
+    /// "Mar" before a day is March, unless the date before it has taken it.
+    #[test]
+    fn a_list_of_days_ends_where_the_next_date_starts() {
+        for (text, expected) in [
+            ("Feb 11 and Mar 25", vec![(2, 11), (3, 25)]),
+            (
+                "Midterms: Feb. 11 and Mar. 25, 2027",
+                vec![(2, 11), (3, 25)],
+            ),
+            (
+                "Midterms: Feb 11, Mar 25, in class.",
+                vec![(2, 11), (3, 25)],
+            ),
+            ("Feb 11/Mar 25", vec![(2, 11), (3, 25)]),
+            ("Feb 11, Mar 18, Apr 22", vec![(2, 11), (3, 18), (4, 22)]),
+            (
+                "Quizzes: Jan 28, Feb 11, Mar 25, Apr 8",
+                vec![(1, 28), (2, 11), (3, 25), (4, 8)],
+            ),
+            ("Essay 1: Oct 9 and Mar 12", vec![(10, 9), (3, 12)]),
+            ("9月11日 and Mar 25", vec![(9, 11), (3, 25)]),
+            ("2 Mar 29 Nov", vec![(3, 2), (11, 29)]),
+            ("Mar 23, Mar 25", vec![(3, 23), (3, 25)]),
+            ("Quizzes: Mar 23, Mar 25.", vec![(3, 23), (3, 25)]),
+            ("Mar 2, Mar 16 and Mar 30", vec![(3, 2), (3, 16), (3, 30)]),
+            ("Mar 2 & Mar 23", vec![(3, 2), (3, 23)]),
+            ("Mar. 2 and Mar. 23, 2027", vec![(3, 2), (3, 23)]),
+            ("Mar 2/Mar 23", vec![(3, 2), (3, 23)]),
+        ] {
+            let expected: Vec<_> = expected.into_iter().map(|day| (day, None)).collect();
+            assert_eq!(found(text, None), expected, "{text}");
+        }
+        let weekdays = |text| {
+            let dates = find_dates(text, None).into_iter();
+            dates.map(|date| date.start.weekday).collect::<Vec<_>>()
+        };
+        assert_eq!(weekdays("2 Mar 29 Nov"), [None, None]);
+        assert_eq!(weekdays("Mar 2 & Mar 23"), [None, None]);
+        // With French around, it is mardi.
+        assert_eq!(weekdays("les mar. 13 et mar. 20 octobre").len(), 2);
+        // (These gave a February 13 too, and an April 6.)
+        let range = [((2, 11), None), ((3, 13), Some((3, 15)))];
+        assert_eq!(found("Feb 11 and Mar 13-15", None), range);
+        let next = [((7, 31), Some((4, 1))), ((6, 23), None)];
+        assert_eq!(found("31 July - 1 April 2026, 6/23", None), next);
+        // A list that stops before the next date stays one.
+        let listed = [((2, 11), None), ((2, 25), None), ((3, 18), None)];
+        assert_eq!(found("Feb 11 and 25, Mar 18", None), listed);
+    }
+
+    /// Any dates side by side, in any form, joined by anything: none reaches into another, and
+    /// each is a piece of the text.
+    #[test]
+    fn dates_in_any_mix_stay_apart() {
+        const PIECES: [&str; 64] = [
+            "Feb 11",
+            "Mar 25",
+            "Mar. 25, 2027",
+            "September 8",
+            "Sept. 8, 2026",
+            "Tue, Oct 13",
+            "Oct 13 (Tue)",
+            "Oct 26–30",
+            "Oct 26 - Nov 1",
+            "Sep-14",
+            "14-Sep-2026",
+            "8 September 2026",
+            "2 Mar",
+            "29 Nov",
+            "31 July",
+            "1 April 2026",
+            "8th of October",
+            "the 26th to the 30th of October",
+            "13 and 15 October",
+            "3 Sept 26",
+            "May 4",
+            "8 septembre",
+            "mardi 13 octobre",
+            "mar. 13/10",
+            "1er déc.",
+            "du 26 au 30 octobre",
+            "14. Oktober 2026",
+            "Mi, 14.10.",
+            "Mar 25.",
+            "26.–30.10.2026",
+            "26.10.26–30.10.26",
+            "am 3., 10. und 17. November",
+            "vom 21. Dezember bis 8. Januar",
+            "Mo–Fr, 16.11.–20.11.2026",
+            "SA 2.1.",
+            "25.",
+            "12. Nov",
+            "3.4.",
+            "9月8日",
+            "2026年9月8日（周二）",
+            "10月26日至30日",
+            "9/22",
+            "22/9/2026",
+            "9/8",
+            "Tue 10/6",
+            "2026-09-08",
+            "2026/09/08",
+            "13",
+            "15",
+            "30",
+            "26",
+            "2026",
+            "15–17",
+            "10:30",
+            "10 am",
+            "14 h",
+            "16 Uhr",
+            "Week 3",
+            "第3周",
+            "Mon",
+            "mar",
+            "Do",
+            "Friday",
+            "dernière séance",
+        ];
+        const JOINS: [&str; 24] = [
+            " ", ", ", " and ", " et ", " und ", " or ", " & ", "/", " / ", "-", " - ", "–", " – ",
+            " to ", " au ", " bis ", "至", "和", "、", ". ", ": ", " | ", "\n", "",
+        ];
+        const BEFORE: [&str; 6] = ["", "between ", "zwischen ", "Reading week: ", "am ", "1 | "];
+        let check = |line: &str| {
+            let text = normalise(line);
+            for order in [
+                None,
+                Some(NumericOrder::MonthFirst),
+                Some(NumericOrder::DayFirst),
+                Some(NumericOrder::German),
+            ] {
+                let mut from = 0;
+                for date in find_dates(line, order) {
+                    assert!(date.range.start >= from, "{line:?} {order:?}: {date:?}");
+                    let piece = text.get(date.range.clone());
+                    let piece = piece.unwrap_or_else(|| panic!("{line:?} {order:?}: {date:?}"));
+                    assert!(
+                        piece.contains(char::is_numeric),
+                        "{line:?} {order:?}: {date:?}"
+                    );
+                    from = date.range.end;
+                }
+            }
+        };
+        // Every two pieces side by side in some way, then three of them, all spread evenly.
+        let mut lines = 0;
+        for (a, first) in PIECES.iter().enumerate() {
+            for (b, second) in PIECES.iter().enumerate() {
+                let pair = a * PIECES.len() + b;
+                let join = |nth: usize| JOINS[(pair + nth * 7) % JOINS.len()];
+                check(&format!("{first}{}{second}", join(0)));
+                let third = PIECES[(pair * 11 + 5) % PIECES.len()];
+                let before = BEFORE[pair % BEFORE.len()];
+                check(&format!(
+                    "{before}{first}{}{second}{}{third}",
+                    join(1),
+                    join(2)
+                ));
+                lines += 2;
+            }
+        }
+        assert!(lines > 8000, "{lines}");
     }
 
     #[test]
