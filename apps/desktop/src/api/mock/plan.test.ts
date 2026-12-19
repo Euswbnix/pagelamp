@@ -57,6 +57,30 @@ describe("mock study plans", () => {
     }
   });
 
+  it("lists the deadlines without a task, soonest first, without each course's next test", async () => {
+    const api = createMockApi({ ...fast, scenario: "ai-key" });
+    const { onEvent } = events();
+    const write = (horizon_days: number, id: string) =>
+      api.generateStudyPlan({ horizon_days }, id, onEvent);
+    const all = (await write(14, "plan-1")).without_a_task ?? [];
+    expect(all[0]).toEqual({
+      course_id: "folder:demo-courses/course/DEMO101",
+      title: "Problem Set 2",
+      kind: "assignment_due",
+      due: "2026-09-30",
+    });
+    const titles = all.map((d) => d.title);
+    expect(titles).toContain("Midterm test");
+    expect(titles).not.toContain("Quiz 3 — Sampling");
+    expect(titles).not.toContain("Lecture 9");
+    expect(all.map((d) => d.due)).toEqual(all.map((d) => d.due).sort());
+    // The Midterm test is on the day after a plan of 12 days, then later than that.
+    const named = async (days: number) =>
+      (await write(days, `plan-${days}`)).without_a_task?.map((d) => d.title);
+    expect(await named(12)).toContain("Midterm test");
+    expect(await named(11)).not.toContain("Midterm test");
+  });
+
   it("writes a draft on study days only, at most 4 hours a day, and saves it when accepted", async () => {
     const api = createMockApi(fast);
     const { list, onEvent } = events();

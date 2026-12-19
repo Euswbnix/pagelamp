@@ -1508,6 +1508,8 @@
 "plan.unscheduled.reason.outside_horizon" = "no day of the plan fits it";
 "plan.unscheduled.reason.too_many_items" = "too many tasks";
 "plan.unscheduled.title" = "Not in the plan";
+"plan.withoutTask.hint" = "PageLamp doesn't know what you have already handed in.";
+"plan.withoutTask.title" = "Deadlines in these days without a task in the plan";
 "proposals.batch.acceptTicked" = "Accept the ticked ones";
 "proposals.batch.answer" = "Answer…";
 "proposals.batch.dates.break" = "%1$@: %2$@";

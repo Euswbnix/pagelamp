@@ -1,6 +1,7 @@
 // The draft to review (design §5.1, §7; the Tauri app's PlanDraft): by day and course, with what
-// PageLamp left out and why, which courses were planned from structure only, and the AI-generated
-// line. The sheet's buttons (with Write Again's own "≈ $x") use, rewrite or discard it.
+// PageLamp left out and why, the deadlines of its days that no task is for, which courses were
+// planned from structure only, and the AI-generated line. The sheet's buttons (with Write Again's
+// own "≈ $x") use, rewrite or discard it.
 
 import SwiftUI
 import PageLampKit
@@ -68,8 +69,33 @@ struct PlanDraftView: View {
                         .font(PLType.body.font.weight(.semibold))
                         .accessibilityAddTraits(.isHeader)
                     ForEach(Array(draft.unscheduled.enumerated()), id: \.offset) { _, task in
-                        unscheduledRow(task)
+                        row(task.courseId, task.title, note: text.reason(task.reason))
                     }
+                }
+            }
+
+            if !draft.withoutATask.isEmpty {
+                VStack(alignment: .leading, spacing: PLSpace.s1) {
+                    Text(l10n("plan.withoutTask.title"))
+                        .font(PLType.body.font.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(l10n("plan.withoutTask.hint"))
+                        .font(PLType.callout.font)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: PLSpace.s1) {
+                        ForEach(Array(PlanText.shown(draft.withoutATask).enumerated()), id: \.offset) { _, deadline in
+                            row(deadline.courseId, deadline.title, note: text.day(deadline.due))
+                        }
+                        if let more = text.more(draft.withoutATask) {
+                            Text(more)
+                                .font(PLType.callout.font)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(l10n("plan.withoutTask.title"))
                 }
             }
         }
@@ -135,15 +161,16 @@ struct PlanDraftView: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func unscheduledRow(_ task: UnscheduledTask) -> some View {
+    /// "DEMO101 · Read chapter 4 (no study day left)", or with a deadline's day.
+    private func row(_ courseId: String?, _ title: String, note: String) -> some View {
         var parts: [Text] = []
-        if let course = courseLabel(task.courseId) {
+        if let course = courseLabel(courseId) {
             parts.append(Text(course).foregroundStyle(.secondary))
             parts.append(Text(verbatim: " · ").foregroundStyle(.secondary))
         }
-        parts.append(Text(task.title))
+        parts.append(Text(title))
         // " (reason)" / "（原因）": the space is the language's.
-        parts.append(Text(l10n("mac.plan.reason", ["reason": text.reason(task.reason)])).foregroundStyle(.secondary))
+        parts.append(Text(l10n("mac.plan.reason", ["reason": note])).foregroundStyle(.secondary))
         return InlineText.joined(parts)
             .font(PLType.callout.font)
             .fixedSize(horizontal: false, vertical: true)

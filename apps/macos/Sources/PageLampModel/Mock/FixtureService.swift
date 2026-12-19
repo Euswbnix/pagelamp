@@ -45,6 +45,8 @@ public struct FixtureService: ForwardingService {
     /// Added to the deadlines (e.g. one due within the hour for Next up).
     public var extraDeadlines: [Deadline]
     public var plan: Plan
+    /// Added to the deadlines without a task of a plan's draft (e.g. more than the draft names).
+    public var extraWithoutATask: [PlanDeadline]
     /// Overrides `status().syncInProgress` (another process syncing, e.g. the first sync).
     public var syncInProgress: Bool?
     public var failing: Set<Part>
@@ -61,6 +63,7 @@ public struct FixtureService: ForwardingService {
         deadlines: [Deadline]? = nil,
         extraDeadlines: [Deadline] = [],
         plan: Plan = .base,
+        extraWithoutATask: [PlanDeadline] = [],
         syncInProgress: Bool? = nil,
         failing: Set<Part> = [],
         aiAccessOff: Bool = false,
@@ -72,6 +75,7 @@ public struct FixtureService: ForwardingService {
         self.deadlines = deadlines
         self.extraDeadlines = extraDeadlines
         self.plan = plan
+        self.extraWithoutATask = extraWithoutATask
         self.syncInProgress = syncInProgress
         self.failing = failing
         self.aiAccessOff = aiAccessOff
@@ -176,6 +180,18 @@ public struct FixtureService: ForwardingService {
         case .none: return nil
         case .stored(let stored): return stored
         }
+    }
+
+    public func generateStudyPlan(
+        request: StudyPlanRequest, generationId: String, observer: any GenObserver
+    ) async throws(PageLampFailure) -> GeneratedStudyPlan {
+        let draft = try await base.generateStudyPlan(request: request, generationId: generationId, observer: observer)
+        guard !extraWithoutATask.isEmpty else { return draft }
+        return GeneratedStudyPlan(
+            meta: draft.meta, plan: draft.plan, unscheduled: draft.unscheduled,
+            withoutATask: (draft.withoutATask + extraWithoutATask).sorted { $0.due < $1.due },
+            warnings: draft.warnings
+        )
     }
 
     public func courseOverview(course reference: String) async throws(PageLampFailure) -> CourseOverview {

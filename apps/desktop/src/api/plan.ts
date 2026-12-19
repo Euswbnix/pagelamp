@@ -11,6 +11,7 @@ export type {
   GenerationMeta,
   LeftOutMaterial,
   LeftOutReason,
+  PlanDeadline,
   PlanLimits,
   PlanOrigin,
   PlanWarning,

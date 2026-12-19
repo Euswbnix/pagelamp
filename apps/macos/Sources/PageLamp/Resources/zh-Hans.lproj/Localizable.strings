@@ -1508,6 +1508,8 @@
 "plan.unscheduled.reason.outside_horizon" = "计划里没有适合它的日子";
 "plan.unscheduled.reason.too_many_items" = "任务太多";
 "plan.unscheduled.title" = "未排入计划";
+"plan.withoutTask.hint" = "PageLamp 不知道你已经交了哪些。";
+"plan.withoutTask.title" = "这几天的截止和考试，计划里没有安排任务";
 "proposals.batch.acceptTicked" = "接受打勾的课";
 "proposals.batch.answer" = "回答…";
 "proposals.batch.dates.break" = "%1$@：%2$@";

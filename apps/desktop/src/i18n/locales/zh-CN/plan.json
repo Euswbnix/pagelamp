@@ -66,6 +66,12 @@
       "too_many_items": "任务太多"
     }
   },
+  "withoutTask": {
+    "title": "这几天的截止和考试，计划里没有安排任务",
+    "hint": "{{product}} 不知道你已经交了哪些。",
+    "more_one": "……还有 {{count}} 项",
+    "more_other": "……还有 {{count}} 项"
+  },
   "warnings": {
     "graded_work_left_out_one": "有 {{count}} 项任务看起来像是在替你完成计分作业，已被去掉。",
     "graded_work_left_out_other": "有 {{count}} 项任务看起来像是在替你完成计分作业，已被去掉。",

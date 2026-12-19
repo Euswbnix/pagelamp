@@ -259,6 +259,18 @@ struct MockPlanTests {
         #expect(draft.unscheduled.allSatisfy { $0.reason == .noTimeBeforeLatest })
     }
 
+    @Test("the deadlines without a task: soonest first, without each course's next test")
+    func withoutATask() async throws {
+        let draft = try await mock(.aiKey).generateStudyPlan(
+            request: request(), generationId: "g1", observer: GenEventStream()
+        )
+        let left = draft.withoutATask
+        #expect(left.contains { $0.title == "Problem Set 2" } && left.contains { $0.title == "Midterm test" })
+        #expect(!left.contains { $0.title == "Quiz 3 — Sampling" || $0.title == "Lecture 9" })
+        #expect(left.map(\.due) == left.map(\.due).sorted())
+        #expect(left.allSatisfy { $0.due >= draft.plan.horizonStart })
+    }
+
     @Test("the request's limits")
     func limits() async throws {
         let service = mock(.aiKey)
@@ -814,6 +826,13 @@ struct PlanTextTests {
         #expect(text.structureOnly([]) == nil)
         #expect(PlanText.days(plan.items).map(\.date) == ["2026-09-25", "2026-09-26"])
         #expect(PlanText.days(plan.items).last?.items.map(\.title) == ["B", "C"])
+        let deadline = { (title: String) in
+            PlanDeadline(courseId: "c1", title: title, kind: .assignmentDue, due: "2026-09-26")
+        }
+        let deadlines = ["1", "2", "3", "4", "5", "6"].map(deadline)
+        #expect(PlanText.shown(deadlines).map(\.title) == ["1", "2", "3", "4", "5"])
+        #expect(text.more(deadlines) == "…and 1 more" && text.more(deadlines + deadlines) == "…and 7 more")
+        #expect(text.more(Array(deadlines.prefix(5))) == nil && text.more([]) == nil)
         #expect(text.stage(nil) == "Writing your plan" && text.stage(.scheduling) == "Placing tasks on your study days")
         for stage in [GenStage.buildingContext, .waitingForModel, .validating, .repairing, .scheduling] {
             for feature in ["plan", "explain", "weeklyNote"] {
