@@ -3,6 +3,7 @@
 //! the Past group and removal (docs/design/v0.3-course-calendar.md §7.13). Every default and
 //! grouping comes from the facade; this module only renders.
 
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::NaiveDate;
@@ -456,7 +457,7 @@ pub(crate) fn stop_on_ctrl_c(app: &App, id: &str) {
         }
         INTERRUPTED.store(true, Ordering::SeqCst);
         // Said first: the process may end as soon as the run has.
-        eprintln!("Stopping… Press Ctrl-C again to quit at once.");
+        say_stopping();
         let _ = app.cancel_generation(&id); // (a run that ended is fine)
         if tokio::signal::ctrl_c().await.is_ok() {
             end_by_interrupt();
@@ -465,9 +466,29 @@ pub(crate) fn stop_on_ctrl_c(app: &App, id: &str) {
     });
 }
 
-/// For the end of `main`, when a command failed: after Ctrl-C the process ends by the signal, as
-/// it would have without `stop_on_ctrl_c`. A shell then leaves its loop too, and doesn't start
-/// the next course's run.
+/// Says that the run is being stopped. Nobody may be reading any more (`2>&1 | tee` ends by the
+/// same Ctrl-C): that neither ends the process nor panics, or the run would never be stopped and
+/// counted. SIGPIPE is back to ending the process right after, as `main` set it.
+fn say_stopping() {
+    #[cfg(unix)]
+    // SAFETY: changes what one signal does; no handler of ours runs.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
+    let _ = writeln!(
+        std::io::stderr(),
+        "Stopping… Press Ctrl-C again to quit at once."
+    );
+    #[cfg(unix)]
+    // SAFETY: as above.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+}
+
+/// For the end of `main`: after Ctrl-C the process ends by the signal, as it would have without
+/// `stop_on_ctrl_c`, also when the run ended well in that moment (its answer is kept and printed).
+/// A shell then leaves its loop too, and doesn't start the next course's run.
 pub(crate) fn end_if_interrupted() {
     if INTERRUPTED.load(Ordering::SeqCst) {
         end_by_interrupt();

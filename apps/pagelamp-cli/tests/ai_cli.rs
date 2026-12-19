@@ -457,6 +457,132 @@ fn ctrl_c_stops_a_run_and_counts_it() {
     }
 }
 
+/// A home whose DEMO101 is explained by a local model that answers `answer`, and its server's
+/// chats. `explain DEMO101 --week 1` is ready to run.
+#[cfg(unix)]
+fn ready_to_explain(home: &Path, root: &Path, answer: &str) -> Arc<Mutex<Vec<String>>> {
+    synced_demo_course_with_syllabus(home, root);
+    let start = (Utc::now().date_naive() - chrono::TimeDelta::days(7)).to_string();
+    ok(&pagelamp(
+        home,
+        &["course", "term", "DEMO101", "--start", &start],
+    ));
+    let (url, chats) = local_model_server_answering(Some(answer));
+    let add = ["--json", "ai", "add", "lm_studio", "--base-url", &url];
+    let added = json_out(&pagelamp(home, &add));
+    let id = added["provider_id"].as_str().unwrap();
+    let choose = [
+        "ai",
+        "use",
+        "weekly-explanation",
+        id,
+        "local-model",
+        "--yes",
+    ];
+    ok(&pagelamp(home, &choose));
+    chats.lock().unwrap().clear();
+    chats
+}
+
+#[cfg(unix)]
+fn explaining(home: &Path) -> std::process::Child {
+    Command::new(env!("CARGO_BIN_EXE_pagelamp"))
+        .env("PAGELAMP_HOME", home)
+        .env("HOME", home)
+        .args(["explain", "DEMO101", "--week", "1"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+#[cfg(unix)]
+fn interrupt(running: &std::process::Child) {
+    let pid = running.id().to_string();
+    let sent = Command::new("kill").args(["-INT", &pid]).status().unwrap();
+    assert!(sent.success());
+}
+
+/// Waits until `test` holds, for 10 seconds at most.
+#[cfg(unix)]
+fn until(what: &str, test: impl Fn() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !test() {
+        assert!(std::time::Instant::now() < deadline, "never: {what}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// How the last run ended, by its usage row.
+#[cfg(unix)]
+fn last_outcome(home: &Path) -> Option<String> {
+    let store = Store::open(&home.join("pagelamp.db")).unwrap();
+    let day = chrono::Duration::days(1);
+    let rows = store.ai_usage_between(Utc::now() - day, Utc::now() + day);
+    rows.unwrap().last().map(|row| row.outcome.clone())
+}
+
+/// Ctrl-C when the run has just ended well: its answer is kept and printed whole, and the process
+/// still ends by the signal, so a shell's loop doesn't go on to the next course.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_as_a_run_ends_well_ends_a_loop_too() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    // More than a pipe holds: it can't end printing before somebody reads.
+    let long = format!("{}The end.", "Stomata open in light. ".repeat(20_000));
+    let answer = serde_json::json!({
+        "sections": [{ "heading": "Stomata", "paragraphs": [
+            { "text": long, "citations": ["c1"] }
+        ] }],
+        "check_questions": ["What do stomata do?"],
+    });
+    let root = temp.path().join("Courses");
+    ready_to_explain(&home, &root, &answer.to_string());
+    let mut running = explaining(&home);
+    let mut said = BufReader::new(running.stderr.take().unwrap());
+    let app = App::open_at_with_secrets(home.clone(), Arc::new(MemorySecrets::new())).unwrap();
+    until("the explanation is kept", || {
+        let saved = app.saved_explanations("DEMO101", Some(1)).unwrap();
+        !saved.is_empty()
+    });
+    interrupt(&running);
+    let mut line = String::new();
+    while !line.starts_with("Stopping…") {
+        line.clear();
+        assert_ne!(said.read_line(&mut line).unwrap(), 0, "it ended unasked");
+    }
+    let output = running.wait_with_output().unwrap();
+    assert!(String::from_utf8_lossy(&output.stdout).contains("The end."));
+    assert_eq!(output.status.signal(), Some(libc::SIGINT));
+    assert_eq!(last_outcome(&home).as_deref(), Some("ok"));
+}
+
+/// `pagelamp explain … 2>&1 | tee notes.md`: the same Ctrl-C ends tee, so nobody reads
+/// "Stopping…". The run is stopped and counted all the same.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_counts_the_run_when_nobody_reads_its_errors() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let chats = ready_to_explain(&home, &temp.path().join("Courses"), NO_REPLY);
+    let mut running = explaining(&home);
+    until("a request is sent", || !chats.lock().unwrap().is_empty());
+    assert_eq!(last_outcome(&home).as_deref(), Some("unfinished"));
+    drop(running.stderr.take());
+    interrupt(&running);
+    let output = running.wait_with_output().unwrap();
+    assert_eq!(
+        last_outcome(&home).as_deref(),
+        Some("cancelled"),
+        "{output:?}"
+    );
+    // By one of the two signals: it has an error to say, and nobody reads that either.
+    assert!(output.status.signal().is_some(), "{output:?}");
+    assert!(!home.join("logs").join("last-crash.json").exists());
+}
+
 #[test]
 fn only_an_allowed_course_is_read_by_a_cloud_model_from_the_cli() {
     let temp = tempfile::tempdir().unwrap();

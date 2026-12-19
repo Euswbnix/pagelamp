@@ -531,7 +531,10 @@ fn main() -> ExitCode {
     // EOF, so after a stop signal (stdin still open) dropping the runtime would hang.
     runtime.shutdown_background();
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => {
+            course::end_if_interrupted();
+            ExitCode::SUCCESS
+        }
         Err(err) => {
             // Redacted like the log: stderr of `pagelamp mcp` ends up in the AI app's logs.
             eprintln!(
