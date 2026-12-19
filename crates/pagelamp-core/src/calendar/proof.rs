@@ -1405,9 +1405,7 @@ fn may_be_beside(
         .filter(|other| other.own_date && !other.week_of && has_class(other));
     let others = others.filter_map(|other| other.starts_on);
     let others: HashSet<NaiveDate> = others.filter(|day| *day != on && is_near(*day)).collect();
-    !others.is_empty()
-        && !others.iter().any(|day| day.weekday() == on.weekday())
-        && !weekdays.contains(&on.weekday())
+    !others.iter().any(|day| day.weekday() == on.weekday()) && !weekdays.contains(&on.weekday())
 }
 
 /// Whether a row that names only work may be a class all the same: it is on a day of the week on

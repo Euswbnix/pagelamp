@@ -956,10 +956,9 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
     let last = last_fields.last().and_then(Option::as_ref);
     if let Some((exam, last)) = exam.zip(last)
         && days_between(exam.date, last.date) > TO_EXAMS_DAYS
-        && !not_shown.iter().any(|what| match what.code {
-            NotShownCode::FinalExam => true,
-            NotShownCode::Year | NotShownCode::AnotherYear => what.is_about(&exam.evidence),
-            _ => false,
+        && !not_shown.iter().any(|what| {
+            let of_year = [NotShownCode::Year, NotShownCode::AnotherYear];
+            of_year.contains(&what.code) && what.is_about(&exam.evidence)
         })
     {
         let what = NotShown::new(NotShownCode::FinalExam, 0);

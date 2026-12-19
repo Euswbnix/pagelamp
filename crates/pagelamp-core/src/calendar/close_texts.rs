@@ -459,6 +459,21 @@ fn a_deadline_after_the_last_class_fills_no_week() {
     }
     let (breaks, found) = at_school("- Dec 9 (week 13): Final exam\n", Some(7));
     assert_eq!((breaks, &*found), (1, "09-09..12-02 exam 12-09"));
+    // The same in the schedule itself.
+    for (last, exam) in [("Final paper due", ""), ("Final exam", " exam 12-09")] {
+        let text = format!(
+            "DEMO101 Demo, Fall 2026\n{first}Week | Date | Topic\n{}13 | Dec 9 | {last}\n",
+            weeks(Some(7))
+        );
+        let mut inputs = inputs(&[("outline", &text)], FALL);
+        inputs.checks.school_reading_weeks = vec![DateSpan {
+            start: "2026-10-26".parse().unwrap(),
+            end: "2026-10-30".parse().unwrap(),
+        }];
+        let found = inputs.scan(None).unwrap();
+        assert_eq!(found.calendar.breaks.len(), 1, "{last}");
+        assert_eq!(result(Some(found)), format!("09-09..12-02{exam}"), "{last}");
+    }
     // Within the classes its number counts.
     let (breaks, _) = at_school("Dec 2 (week 13): Final paper due\n", None);
     assert_eq!(breaks, 0);

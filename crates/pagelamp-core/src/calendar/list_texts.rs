@@ -239,6 +239,48 @@ fn a_schedule_may_be_a_little_shorter_than_the_points_beside_it() {
     }
 }
 
+/// A list of points with classes stays the schedule beside a table in which something is due every
+/// week.
+#[test]
+fn a_table_of_work_is_not_the_schedule_of_points() {
+    let weeks: Vec<i64> = (1..14).collect();
+    for form in [FORMS[2], FORMS[3]] {
+        let points = schedule("2026-09-09", form);
+        let work = list("2026-09-11", &weeks, "Essay {n} due", FORMS[1]);
+        for text in [format!("{points}\n{work}"), format!("{work}\n{points}")] {
+            assert_eq!(read(&format!("{EXAMS}{text}")), WEDNESDAYS, "{text}");
+        }
+    }
+}
+
+/// Something else after the last class, on a day on which the class doesn't meet by the text.
+#[test]
+fn an_event_after_the_last_class_is_asked_about_on_a_day_of_class() {
+    let table = schedule("2026-09-09", FORMS[1]);
+    let event = "Week | Date | Event\n13 | Dec 4 | Open evening\n";
+    let read = |said: &str| read(&format!("{said}{EXAMS}{table}\n{event}"));
+    assert_eq!(read("Lectures: Wednesdays, 10-12\n"), WEDNESDAYS);
+    let open = "09-09..? exams 12-09..12-22 LastClass";
+    assert_eq!(read(""), open);
+    assert_eq!(read("Lectures: Wednesdays and Fridays, 10-12\n"), open);
+}
+
+/// Four dated rows beside a longer list without dates, all in the same words: which is the schedule
+/// isn't clear.
+#[test]
+fn a_longer_list_without_dates_may_be_the_schedule() {
+    let dated = list("2026-09-11", &[1, 5, 9, 13], "Grelbin {n}", FORMS[0]);
+    let undated = (1..)
+        .zip(TOPICS)
+        .map(|(week, topic)| format!("Week {week}: {topic}\n"));
+    let undated: String = undated.collect();
+    for text in [format!("{dated}\n{undated}"), format!("{undated}\n{dated}")] {
+        let found = read(&format!("{EXAMS}{text}"));
+        let is_open = found.contains("FirstClass") && found.contains("LastClass");
+        assert!(is_open || found == "nothing", "{text}{found}");
+    }
+}
+
 /// A table of five guests beside a schedule of points: too short to be the schedule, whatever it
 /// looks like.
 #[test]

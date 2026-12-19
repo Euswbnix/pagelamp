@@ -390,7 +390,7 @@ pub(super) fn beside(
     let mut unclear = Unclear::default();
     for list in dated {
         if list.is_outside(&schedule) {
-            if (list.has_classes() || !main.has_classes()) && list.goes_on_after(&schedule) {
+            if list.goes_on_after(&schedule) {
                 schedule.push(list);
                 continue;
             }
