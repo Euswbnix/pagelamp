@@ -138,6 +138,31 @@ describe("Plan your study", () => {
     expect(screen.getByRole("button", { name: "Write my plan" })).toBeInTheDocument();
   });
 
+  it("an empty draft doesn't say there were no tasks above a list of them", async () => {
+    const api = mockApi();
+    const write = api.generateStudyPlan.bind(api);
+    const left = { course_id: null, title: "Finish the essay", reason: "no_time_before_latest" };
+    let unscheduled = [left] as Awaited<ReturnType<typeof write>>["unscheduled"];
+    vi.spyOn(api, "generateStudyPlan").mockImplementation(async (...args) => {
+      const draft = await write(...args);
+      return { ...draft, plan: { ...draft.plan, items: [] }, unscheduled };
+    });
+    const { user } = renderRoute("/plan", { api });
+    const none = "The model proposed no tasks for these days.";
+
+    await user.click(await planForm());
+    let draft = await screen.findByRole("region", { name: "Your draft plan" });
+    expect(within(draft).getByText("Finish the essay")).toBeInTheDocument();
+    expect(within(draft).queryByText(none)).not.toBeInTheDocument();
+    await user.click(within(draft).getByRole("button", { name: "Discard" }));
+
+    unscheduled = [];
+    await user.click(await ready());
+    draft = await screen.findByRole("region", { name: "Your draft plan" });
+    expect(within(draft).getByText(none)).toBeInTheDocument();
+    expect(within(draft).queryByRole("table")).not.toBeInTheDocument();
+  });
+
   it("says what's missing before anything is sent", async () => {
     const { user } = renderRoute("/plan", { api: mockApi() });
     await planForm();

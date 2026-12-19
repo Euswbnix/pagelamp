@@ -19,7 +19,8 @@
 //!   minutes of an estimate are dropped for that); a task that doesn't fit at all is unscheduled.
 //! - A plan made in the evening leaves the first day what is left of it: half of the time until
 //!   10 pm for any task, all of it until midnight for one that can be on no other day, or finds its
-//!   other days full (at most a study day either way).
+//!   other days full (at most a study day either way). What can be on no other day and is too long
+//!   for the time until midnight gets that time.
 //! - Whatever finds a place by urgency alone, the hours spread evenly over the study days, finds
 //!   one here: a task that would be lost is placed before the others, more urgent ones included.
 //!   Where that doesn't help (mostly where too much is due within a few days), the whole plan goes
@@ -457,6 +458,8 @@ struct Frame<'a> {
     input: &'a PlannerInput<'a>,
     end: NaiveDate,
     horizon: u32,
+    /// The minutes each task gets (`cut_to_tonight`).
+    minutes: Vec<u32>,
     /// Each task's window inside the plan, or why it has none.
     windows: Vec<Result<(NaiveDate, NaiveDate), UnscheduledReason>>,
     /// The readings each task uses: the first one of each of its materials in its course.
@@ -497,6 +500,9 @@ impl<'a> Frame<'a> {
             input,
             end,
             horizon,
+            minutes: (tasks.iter())
+                .map(|task| task.minutes.clamp(MIN_TASK_MINUTES, MAX_MINUTES_PER_DAY))
+                .collect(),
             windows: Vec::new(),
             readings: Vec::new(),
             used_by: vec![None; tasks.len()],
@@ -534,6 +540,7 @@ impl<'a> Frame<'a> {
                 }
             })
             .collect();
+        frame.cut_to_tonight(&time);
         for (course, test) in input.tests {
             let Some(last) = frame.last_work_before(course, *test) else {
                 continue;
@@ -575,11 +582,34 @@ impl<'a> Frame<'a> {
         frame
     }
 
+    /// Late in the evening a task that only today can hold may be longer than what is left until
+    /// midnight: it gets what is left then, if that is a part at all. (One that is too long for a
+    /// whole study day has no place at any time of the day.)
+    fn cut_to_tonight(&mut self, time: &Time) {
+        let start = self.input.start;
+        let Some(&rest) = time.days.get(&start) else {
+            return;
+        };
+        if !(MIN_TASK_MINUTES..time.per_day).contains(&rest) {
+            return;
+        }
+        for at in 0..self.tasks.len() {
+            let Ok((low, high)) = self.windows[at] else {
+                continue;
+            };
+            let only_today = time.days_in(self.window(at, low, high)).eq([start]);
+            let fits_a_day = self.minutes[at] < time.per_day + MIN_TASK_MINUTES;
+            if only_today && fits_a_day && !self.tonight[at] {
+                self.minutes[at] = self.minutes[at].min(rest);
+            }
+        }
+    }
+
     /// The last day task `at` may be on. One that was given tonight is done tonight, but for what
     /// is longer than any day and has to be split.
     fn last_day(&self, at: usize) -> NaiveDate {
         let per_day = minutes_per_day(self.input.hours_per_week, self.input.days_off);
-        if self.tonight[at] && self.minutes(at) <= per_day {
+        if self.tonight[at] && self.minutes[at] <= per_day {
             return self.input.start;
         }
         self.tasks[at].latest.map_or(self.end, |d| d.min(self.end))
@@ -614,7 +644,7 @@ impl<'a> Frame<'a> {
             let all = weeks.iter().zip(&time.weeks);
             let all: u32 = all.map(|(days, week)| days.min(week)).sum();
             let taken: u32 = parts.map(|(_, minutes)| minutes).sum();
-            taken + self.minutes(at) < all + MIN_TASK_MINUTES
+            taken + self.minutes[at] < all + MIN_TASK_MINUTES
         };
         let mut lost: Vec<usize> = (0..self.tasks.len())
             .filter(|&at| places[at].is_empty() && could(at) && has_time(at))
@@ -666,7 +696,7 @@ impl<'a> Frame<'a> {
             };
             // From the last reading back: the one that fills the day, and those before it, need
             // the study day before.
-            let mut taken = self.minutes(at);
+            let mut taken = self.minutes[at];
             for &reading in self.readings[at].iter().rev() {
                 let begins = self.windows[reading]
                     .ok()
@@ -678,11 +708,11 @@ impl<'a> Frame<'a> {
                     // One that can only begin later comes after what uses it.
                     last[reading] = Some(own.min(begins));
                 } else if own >= by {
-                    taken += self.minutes(reading);
+                    taken += self.minutes[reading];
                     if taken > time.per_day
                         && let Some(before) = last_in(reading, by - Duration::days(1))
                     {
-                        (by, taken) = (before, self.minutes(reading));
+                        (by, taken) = (before, self.minutes[reading]);
                     }
                     last[reading] = Some(by);
                 }
@@ -754,10 +784,6 @@ impl<'a> Frame<'a> {
         of(TaskKind::Review)
             .or_else(|| of(TaskKind::Practice))
             .or_else(|| of(TaskKind::PrepareDeadline))
-    }
-
-    fn minutes(&self, at: usize) -> u32 {
-        (self.tasks[at].minutes).clamp(MIN_TASK_MINUTES, MAX_MINUTES_PER_DAY)
     }
 
     fn window(&self, at: usize, low: NaiveDate, high: NaiveDate) -> Window<'_> {
@@ -889,14 +915,14 @@ impl<'a> Frame<'a> {
         let read = self.read_by(at, low, places);
         let best = if let Some(by) = self.used_by[at] {
             let window = self.window(at, read, high.min(by));
-            time.fit(window, self.minutes(at), Prefer::First)
+            time.fit(window, self.minutes[at], Prefer::First)
         } else {
             self.after_reading(at, read, time)
         };
         best.or_else(|| {
             if self.room_first {
                 let window = self.window(at, low, high);
-                return time.fit(window, self.minutes(at), Prefer::Emptiest);
+                return time.fit(window, self.minutes[at], Prefer::Emptiest);
             }
             // (The last review stays near its test also where it can't wait for a late reading.)
             self.after_reading(at, low, time)
@@ -945,11 +971,11 @@ impl<'a> Frame<'a> {
         let before_the_test = self.last_before[at].and_then(|test| {
             let before = high.min(test - Duration::days(1));
             let window = self.window(at, read, before);
-            time.fit(window, self.minutes(at), Prefer::LatestEmptiest)
+            time.fit(window, self.minutes[at], Prefer::LatestEmptiest)
         });
         before_the_test.or_else(|| {
             let window = self.window(at, read, high);
-            time.fit(window, self.minutes(at), Prefer::Emptiest)
+            time.fit(window, self.minutes[at], Prefer::Emptiest)
         })
     }
 
@@ -998,7 +1024,7 @@ impl<'a> Frame<'a> {
             });
             let parts = window
                 .ok()
-                .and_then(|window| time.fit(window, self.minutes(reading), Prefer::Earliest));
+                .and_then(|window| time.fit(window, self.minutes[reading], Prefer::Earliest));
             places[reading] = parts.unwrap_or_default();
             !places[reading].is_empty()
         });
@@ -1031,7 +1057,7 @@ impl<'a> Frame<'a> {
         for at in order {
             if let Ok((low, high)) = self.windows[at] {
                 let window = self.window(at, low, high);
-                let parts = time.fit_closely(window, self.minutes(at));
+                let parts = time.fit_closely(window, self.minutes[at]);
                 places[at] = parts.unwrap_or_default();
             }
         }
@@ -4864,6 +4890,72 @@ mod tests {
         assert_eq!(output.plan.horizon_start, monday);
     }
 
+    /// What can only be done tonight gets the time until midnight when that is shorter than its
+    /// estimate. By day, or with a later day to go to, nothing is cut.
+    #[test]
+    fn what_is_due_tonight_gets_what_is_left_of_it() {
+        let known = Known::new();
+        let (monday, tuesday) = (day(5), day(6));
+        let work = |title: &str, minutes, latest| PlanTask {
+            kind: TaskKind::PrepareDeadline,
+            material_ids: Vec::new(),
+            ..task(title, minutes, latest)
+        };
+        // Ten hours in seven days are 85 minutes a day.
+        let placed = |now, horizon_days, tasks: &[PlanTask]| {
+            let input = PlannerInput {
+                now,
+                horizon_days,
+                ..known.input(10, &[])
+            };
+            let output = schedule(tasks, &input);
+            let days = tasks.iter().map(|task| days_of(&output, &task.title));
+            days.collect::<Vec<_>>()
+        };
+        let essay = [work("Finish the essay", 85, Some(monday))];
+        for (hour, minute, left) in [(22, 0, 85), (22, 49, 71), (22, 50, 70), (23, 45, 15)] {
+            let time = clock(hour, minute);
+            assert_eq!(placed(time, 7, &essay), [[(monday, left)]]);
+        }
+        assert_eq!(placed(clock(23, 50), 7, &essay), [[]]);
+        // Two of them: the more urgent one, and no scrap of the other.
+        let both = [
+            work("Finish the essay", 85, Some(monday)),
+            work("Check the essay", 20, Some(monday)),
+        ];
+        assert_eq!(
+            placed(clock(22, 50), 7, &both),
+            [vec![(monday, 70)], vec![]]
+        );
+        for time in [None, clock(12, 0), clock(20, 0)] {
+            assert_eq!(placed(time, 7, &both), [vec![(monday, 85)], vec![]]);
+        }
+        // A plan for today alone has no other day either. What fits isn't changed.
+        let reading = [task("Read ahead", 60, None), task("Problems", 40, None)];
+        assert_eq!(
+            placed(clock(23, 0), 1, &reading),
+            [vec![(monday, 60)], vec![]]
+        );
+        assert_eq!(placed(clock(23, 10), 1, &reading[..1]), [[(monday, 50)]]);
+        // What is too long for any day has no place in the evening either, and what can be done
+        // tomorrow is done tomorrow, all of it.
+        let long = [work("Finish the project", 120, Some(monday))];
+        for time in [None, clock(22, 0), clock(22, 50)] {
+            assert_eq!(placed(time, 7, &long), [[]]);
+        }
+        let tomorrow = [work("Finish the essay", 85, Some(tuesday))];
+        assert_eq!(placed(clock(22, 50), 7, &tomorrow), [[(tuesday, 85)]]);
+        // Nor is one cut that goes tonight because tomorrow is full.
+        let blocks = [
+            work("Draft the essay", 85, Some(tuesday)),
+            work("Finish the essay", 60, Some(tuesday)),
+        ];
+        assert_eq!(
+            placed(clock(22, 50), 7, &blocks),
+            [[(tuesday, 85)], [(monday, 60)]]
+        );
+    }
+
     /// Work that is due tomorrow isn't lost while there is time tonight. What has a place tomorrow
     /// stays there, and what has no last day never takes the evening.
     #[test]
@@ -4998,7 +5090,7 @@ mod tests {
         let known_courses: HashSet<String> = ["c1", "c2"].map(String::from).into();
         let mut pairs = 0;
         let mut without_room = 0;
-        let (mut evenings, mut late_days, mut given_tonight) = (0, 0, 0);
+        let (mut evenings, mut late_days, mut given_tonight, mut cut) = (0, 0, 0, 0);
         for round in 0..1000 {
             let start = day(1) + Duration::days(rng.below(30) as i64);
             let horizon_days = 1 + rng.below(u64::from(MAX_HORIZON_DAYS)) as u32;
@@ -5073,7 +5165,7 @@ mod tests {
             }
             let frame = Frame::new(&tasks, &input);
             let plain = frame.place_plainly(even_share(hours_per_week, &days_off));
-            for (task, parts) in tasks.iter().zip(plain) {
+            for (at, (task, parts)) in tasks.iter().zip(plain).enumerate() {
                 let placed: Vec<u32> = days_of(&out, &task.title).iter().map(|d| d.1).collect();
                 assert!(
                     parts.is_empty() || !placed.is_empty(),
@@ -5089,7 +5181,18 @@ mod tests {
                 assert!(task.kind != TaskKind::Review || !on_a_test, "{round}");
                 let (all, wanted) = (placed.iter().sum::<u32>(), task.minutes);
                 let wanted = wanted.clamp(MIN_TASK_MINUTES, MAX_MINUTES_PER_DAY);
-                assert!(placed.is_empty() || (all <= wanted && all + MIN_TASK_MINUTES > wanted));
+                assert!(all <= wanted, "round {round}");
+                if !placed.is_empty() && all + MIN_TASK_MINUTES <= wanted {
+                    // Only what can be on no other day is cut, to all that is left of tonight.
+                    let per_day = minutes_per_day(hours_per_week, &days_off);
+                    let (_, rest) = rest_of_day(per_day, now);
+                    assert!(rest < per_day, "round {round}");
+                    assert_eq!(days, [(start, rest)], "round {round}");
+                    let (low, high) = frame.windows[at].unwrap();
+                    let time = frame.time(per_day);
+                    assert_eq!(time.days_in(frame.window(at, low, high)).count(), 1);
+                    cut += 1;
+                }
             }
             let mut time = frame.time(minutes_per_day(hours_per_week, &days_off));
             let days: Vec<_> = tasks.iter().map(|t| days_of(&out, &t.title)).collect();
@@ -5107,7 +5210,7 @@ mod tests {
                 if left_out == [UnscheduledReason::NoTimeBeforeLatest] {
                     let (low, high) = frame.windows[at].unwrap();
                     let window = frame.window(at, low, high);
-                    let room = time.fit(window, frame.minutes(at), Prefer::Emptiest);
+                    let room = time.fit(window, frame.minutes[at], Prefer::Emptiest);
                     assert!(room.is_none(), "round {round}: there is room for {task:?}");
                     without_room += 1;
                 }
@@ -5123,7 +5226,7 @@ mod tests {
                 }
                 time.give_back_all(&days[at]);
                 let after = frame.window(at, read.unwrap(), frame.windows[at].unwrap().1);
-                let room = time.fit(after, frame.minutes(at), Prefer::Emptiest);
+                let room = time.fit(after, frame.minutes[at], Prefer::Emptiest);
                 assert!(room.is_none(), "round {round}: {at} is before its reading");
                 time.take_all(&days[at]);
             }
@@ -5186,6 +5289,7 @@ mod tests {
         assert!(without_room > 300, "{without_room}");
         assert!(evenings > 20 && late_days > 20, "{evenings} {late_days}");
         assert!(given_tonight > 5, "{given_tonight}");
+        assert!(cut > 5, "{cut}");
     }
 
     /// The answer to a question that is named goes, in words too, and so does one that stands behind

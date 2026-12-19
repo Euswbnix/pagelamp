@@ -54,11 +54,12 @@ struct PlanDraftView: View {
             }
 
             let days = PlanText.days(draft.plan.items)
-            if days.isEmpty {
+            if !days.isEmpty {
+                table(days)
+            } else if draft.unscheduled.isEmpty {
+                // (With tasks that found no place, the list below says so.)
                 Text(l10n("plan.draft.noItems"))
                     .foregroundStyle(.secondary)
-            } else {
-                table(days)
             }
 
             if !draft.unscheduled.isEmpty {
