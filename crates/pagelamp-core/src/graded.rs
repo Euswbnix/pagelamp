@@ -568,16 +568,20 @@ static OF_A_QUESTION_ZH: LazyLock<Regex> = LazyLock::new(|| {
 /// Before "第 2 题的答案:", when that is what the student works on ("完成第 2 题的答案:先列公式").
 static WORKS_ON_ZH: LazyLock<Regex> =
     LazyLock::new(|| regex("[写做看解列改]|完成|核对|检查|对照|给出|整理|准备|复习"));
-/// How an answer is or has to be, and not what it is.
+/// How an answer is or has to be, and not what it is, or a condition ("答案是负的就重算").
 static PROPERTY_ZH: LazyLock<Regex> = LazyLock::new(|| {
     regex(
         "^(?:止|(?:清楚|正确|准确|齐全|规范|手写|打印|对|错)的|[有带]单位|最简|完整\
+         |(?:pdf|word)(?:格式|文件)|[中英]文(?:$|[写作答])|代码(?:和|$)\
+         |空(?:[就则时的]|$)|.{1,6}的?就(?:重|再|先|跳|回|检|要)\
+         |第[0-9一二三四五六七八九十]+题(?:要|会|需)\
          |以[^为]{1,8}为单位|保留到?[0-9一二两三四五六七八九十几]+位\
-         |[0-9一二两三四五六七八九十几]+(?:[-–~到至][0-9]+)?个?(?:位|有效|段|页|字|句|行))",
+         |[0-9一二两三四五六七八九十几]+(?:[-–~到至][0-9一二两三四五六七八九十]+)?个?(?:位|有效|段|页|字|句|行))",
     )
 });
-/// After "第 5 题的答案选": "选项", "选好后".
-static CHOSEN_ZH: LazyLock<Regex> = LazyLock::new(|| regex("^[项好定出]"));
+/// After "第 5 题的答案选": "选项", "选好后", "选两项", "选择要有依据".
+static CHOSEN_ZH: LazyLock<Regex> =
+    LazyLock::new(|| regex("^(?:[项好定出]|择[^a-e]|[0-9一二两三四五]+[项个])"));
 /// Before "第 1 题的答案为基础", "正确答案为准": what is taken as something isn't told. Not "所以",
 /// "可以", "以上".
 static TAKEN_AS_ZH: LazyLock<Regex> = LazyLock::new(|| {
@@ -600,7 +604,9 @@ static FOUND_OUT_ZH: LazyLock<Regex> = LazyLock::new(|| {
     regex(
         "^(?:什|否(?:[^定]|$)|怎|多[少大长高久远重快]|几(?:[^何丁]|$)|谁|如何|何|不是|自己\
          |(?:由|从|用|通过|基于|根据|依据|依照)\
-         .*(?:得到|[得算推导求解看读查写]出|求得|算得|解得|来的|[算求解推]的|怎|如何|多少))\
+         .*(?:得到|[得算推导求解看读查写]出|求得|算得|解得|来的|[算求解推]的)\
+         |(?:通过|基于|根据|依据|依照).*(?:怎|如何|多少\
+         |(?:测量?|处理|整理|计算|统计|平均值|章|页|节)的$|(?:数据|资料|讲义|课本|教材|文献)的?$))\
          |还是|哪|什么|的(?:那|几|题|地方|部分)",
     )
 });
@@ -660,12 +666,17 @@ static ABOUT_ZH: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-/// "写邮件问作业 2", "写作中心看论文": after 写 comes a message or a place, and nothing is made. Not
-/// "写信息论作业的答案", "写信号处理的作业", "写消息队列作业的代码".
-static WRITES_TO_ZH: LazyLock<Regex> =
-    LazyLock::new(|| regex("^写(?:作中心|作辅导|邮件|信(?:[^息号]|$)|消息(?:[^队]|$))"));
+/// "写邮件问作业 2", "写一封信", "写作中心看论文": after 写 comes a message or a place, and nothing is
+/// made. Not the topics that begin with the same word: "写信息论作业的答案", "写信用风险的论文",
+/// "写邮件营销的报告", "写消息队列作业的代码".
+static WRITES_TO_ZH: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        "^写(?:作(?:指导)?中心|作辅导|作咨询|(?:一?[封个条])?(?:电子)?(?:邮件(?:[^系分营服客过模]|$)\
+         |短信(?:[^诈]|$)|信(?:[^息号用托贷任念仰道封誉使标赖噪条]|$)|消息(?:[^队中认推传]|$)))",
+    )
+});
 
-/// What `pattern`, which begins with a verb, finds in `text`; not where that verb writes to someone.
+/// What `pattern`, which begins with a verb, finds in `text`; not where the verb writes to someone.
 /// (The search goes on right after it: "写邮件说明情况并完成实验报告" asks for the report.)
 fn asked_by<'t>(pattern: &Regex, text: &'t str) -> Vec<regex::Captures<'t>> {
     let mut found = Vec::new();

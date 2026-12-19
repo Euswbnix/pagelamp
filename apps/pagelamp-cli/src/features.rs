@@ -210,8 +210,7 @@ fn print_draft(app: &App, draft: &GeneratedStudyPlan) {
                 warning.count
             ),
             PlanWarningCode::GradedNotesLeftOut => println!(
-                "Left out the notes of {} task(s): they looked like answers to graded work. The \
-                 tasks are still in the plan.",
+                "Left out only the notes of {} task(s): they looked like answers to graded work.",
                 warning.count
             ),
             PlanWarningCode::UnknownMaterialsDropped => println!(

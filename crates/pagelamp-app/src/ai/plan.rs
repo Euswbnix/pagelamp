@@ -4,9 +4,10 @@
 //! - `generate_study_plan`: registered as a run from the start (`cancel_generation` stops it,
 //!   `activity()` lists it), gated like every run (the plan context is structure only, for every
 //!   visible course whatever its AI state), then scheduled. Tasks that would produce graded work
-//!   are left out whatever the model said. The result is a draft (a `draft` generation row).
-//!   No course to plan for (no visible, active course, or only hidden ones named) is
-//!   `Blocked(NoCourseToPlan)`, which `estimate_generation` already says before the click.
+//!   are left out whatever the model said, or only their description where the title is fine. The
+//!   result is a draft (a `draft` generation row). No course to plan for (no visible, active
+//!   course, or only hidden ones named) is `Blocked(NoCourseToPlan)`, which `estimate_generation`
+//!   already says before the click.
 //! - `accept_study_plan`: the student keeps the draft; it is saved as the latest plan with
 //!   `origin = pagelamp`.
 //! - `set_study_plan_item_done` ticks an item (the weekly progress reminder counts it).
@@ -119,7 +120,7 @@ pub struct GeneratedStudyPlan {
     /// (`PlanWarningCode::GradedWorkLeftOut`), the same way.
     #[serde(skip)]
     pub graded_left_out: Vec<PlanTask>,
-    /// Those of them in the plan without their description, which the model gave them
+    /// Those of them that were scheduled without the description the model gave them
     /// (`PlanWarningCode::GradedNotesLeftOut`), the same way.
     #[serde(skip)]
     pub graded_notes_left_out: Vec<PlanTask>,
@@ -137,7 +138,8 @@ pub struct PlanWarning {
 pub enum PlanWarningCode {
     /// Tasks that would produce graded work (answers, solutions, write-ups) were left out.
     GradedWorkLeftOut,
-    /// Tasks are in the plan without their description: with it, they would.
+    /// Only the description of these tasks was left out: with it, they would. (The scheduler may
+    /// still have found no day for one of them.)
     GradedNotesLeftOut,
     /// Material ids the model made up were dropped.
     UnknownMaterialsDropped,

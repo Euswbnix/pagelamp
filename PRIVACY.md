@@ -388,8 +388,8 @@ and respect each course's AI policy — but you are responsible for following yo
 university rules.
 
 **(next)** Study plans, explanations and weekly notes carry the same label, and PageLamp drops
-plan tasks and parts of weekly notes whose wording looks like doing graded work (such as "Write
-A2's answers").
+plan tasks (or only their description) and parts of weekly notes whose wording looks like doing
+graded work (such as "Write A2's answers").
 
 ## Logs and diagnostic reports
 
