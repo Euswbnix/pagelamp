@@ -196,6 +196,41 @@ describe("calendar proposal cards", () => {
     expect(timeline.term.anchor_confidence).toBe("high");
   });
 
+  it("says which reading week is the school calendar's, in the dates and in a question", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
+    const real = api.courseCalendar.bind(api);
+    vi.spyOn(api, "courseCalendar").mockImplementation(async (id) => {
+      const view = await real(id);
+      const proposals = view.proposals.map((p) => {
+        const own = p.dates.find((d) => d.kind === "break_span");
+        if (!own) return p;
+        // The same first day as a day off of the outline's: two lines all the same.
+        const school = { ...own, label: "", evidence: [], from_institution: true };
+        const dates = [...p.dates, { ...own, end: null, break_kind: "holiday" as const }];
+        const options = [own, { date: "2026-11-09", end: "2026-11-13", label: "", evidence: [] }];
+        const code = "differs_from_institution_calendar" as const;
+        const asked = { code, kind: "break_span" as const, segment: 0, options };
+        return {
+          ...p,
+          dates: dates.map((d) => (d === own ? school : d)),
+          conflicts: [asked],
+        };
+      });
+      return { ...view, proposals };
+    });
+    const { section } = await openProposals(UNLABELLED, api);
+    const c = within(within(section).getByRole("article"));
+    const said = c.getByText("From the university's calendar. Your materials don't name it.");
+    expect(said.closest("li")).toHaveTextContent(/Reading week/);
+    expect(c.getAllByText(/From the university's calendar\./)).toHaveLength(1);
+    const question = within(c.getByRole("radiogroup", { name: /differs from the university's/ }));
+    const names = question.getAllByRole("radio").map((radio) => radio.getAttribute("id") ?? "");
+    const labels = names.map((id) => document.querySelector(`label[for="${id}"]`)?.textContent);
+    expect(labels[0]).toMatch(/ — from Course information$/);
+    expect(labels[1]).toMatch(/ — from the university's calendar$/);
+    expect(labels[2]).toBe("No break then");
+  });
+
   it("keeps an answer with its question when another one comes before it", async () => {
     const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
     const real = api.courseCalendar.bind(api);
