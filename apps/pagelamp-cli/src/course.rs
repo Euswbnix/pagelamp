@@ -701,6 +701,9 @@ fn print_proposal(proposal: &CalendarProposal) {
             None => day(date.date),
         };
         println!("  {:<11} {when}", kind_word(date.kind));
+        if date.from_institution {
+            println!("      from the university's calendar; your materials don't name it");
+        }
         print_quotes(&date.evidence);
     }
     for question in questions {

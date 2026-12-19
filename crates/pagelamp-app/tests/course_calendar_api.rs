@@ -2075,13 +2075,21 @@ fn dates_saved_in_a_proposals_form_are_the_students_own() {
         last_class: Some(day(71)),
         ..plain_form()
     };
+    let saved = || {
+        let store = Store::open(&app.db_path()).unwrap();
+        let course = store.resolve_course("DEMO202").unwrap();
+        let row = store.accepted_calendar(&course.id).unwrap().unwrap();
+        row.checks.saved
+    };
     for dates in [plain_form(), other] {
         let view = app.accept_calendar_proposal(scan(), Some(dates.clone()));
         assert!(view.unwrap().accepted.unwrap().in_doubt);
+        // (The breaks of changed dates are the student's, too.)
+        assert_eq!(saved(), dates != plain_form());
         app.set_course_dates("DEMO202", None).unwrap();
         let view = app.save_proposal_dates(scan(), dates.clone()).unwrap();
         let own = view.accepted.unwrap();
-        assert!(!own.in_doubt);
+        assert!(!own.in_doubt && saved());
         assert_eq!(own.calendar.segments[0].last_class, dates.last_class);
         let timeline = app.course_timeline("DEMO202").unwrap();
         assert_eq!(timeline.term.anchor_confidence, Confidence::High);

@@ -121,6 +121,7 @@ fn ai_proposal() -> NewCalendarRow {
             week: None,
             break_kind: None,
             numbered: None,
+            from_institution: false,
         }],
         checks: CalendarChecks {
             passing: true,

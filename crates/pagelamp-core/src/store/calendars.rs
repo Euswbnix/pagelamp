@@ -110,6 +110,8 @@ pub struct CalendarChecks {
     /// V8 found disagreement: once accepted, the calendar counts weeks at Medium. Of a copy
     /// (`Store::copy_calendar`): the calendar it was copied from was in doubt.
     pub disagrees_with_notes: bool,
+    /// The student saved the dates of the proposal in its form, or changed them.
+    pub saved: bool,
     /// Today's week and phase once accepted, and what accepting changes, as computed when the
     /// proposal was made.
     pub resulting_week_today: Option<u32>,
@@ -682,6 +684,13 @@ impl Store {
         })
     }
 
+    /// Whether the student saved the course's calendar in force (`CalendarInForce::saved`), for
+    /// the same record: one that can't be read whole isn't known to be saved.
+    pub(super) fn calendar_saved(&self, course_id: &str) -> bool {
+        let row = self.accepted_calendar(course_id).ok().flatten();
+        row.is_some_and(|row| row.checks.saved)
+    }
+
     /// The course's calendar in force, if it is a copy of another course's: its id.
     pub fn copied_calendar(&self, course_id: &str) -> Result<Option<i64>> {
         self.query_opt(
@@ -983,6 +992,7 @@ mod tests {
             week: None,
             break_kind: None,
             numbered: None,
+            from_institution: false,
         }];
         let id = store
             .insert_calendar_proposal(&row, at("2026-09-20"))
@@ -1183,6 +1193,7 @@ mod tests {
             not_shown: false,
             stale: true,
             copied: false,
+            saved: false,
         }
     }
 
@@ -1534,6 +1545,7 @@ mod tests {
             week: None,
             break_kind: None,
             numbered: None,
+            from_institution: false,
         }];
         let id = store
             .insert_calendar_proposal(&row, at("2026-09-20"))
