@@ -10,6 +10,9 @@
 //!   abbreviations, with or without accents. "mars" counts in lower case only (in English text
 //!   "4 Mars" is about the planet);
 //! - as spreadsheets write them ("14-Sep", "14-Sep-2026", "Sep-14");
+//! - German dates, day first with a dot ("Mittwoch, den 14. Oktober 2026", "26.–30. Okt."), also
+//!   in numbers: with a year ("14.10.2026"), a weekday ("Mi, 14.10."), as a range ("26.10. bis
+//!   30.10.") or alone in a table cell; "3.10." in a sentence may be a section;
 //! - ISO dates ("2026-09-08", "2026/09/08");
 //! - Chinese dates ("9月8日", "2026年9月8日", "9月8日（周二）");
 //! - numeric dates "9/22" or "22/9" (optionally "/2026" or "/26"): only when unambiguous (one
@@ -96,6 +99,9 @@ const MONTH: &str = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|ju
 const FRENCH_WEEKDAY: &str = r"(?:lun(?:di)?|mar(?:di)?|mer(?:c(?:redi)?)?|jeu(?:di)?|ven(?:d(?:redi)?)?|sam(?:edi)?|dim(?:anche)?)\.?";
 const FRENCH_MONTH: &str = r"(?:janv(?:ier)?|f[ée]v(?:r(?:ier)?)?|(?-i:mars)|avr(?:il)?|mai|juin|juil(?:l(?:et)?)?|ao[ûu]t|sept(?:embre)?|oct(?:obre)?|nov(?:embre)?|d[ée]c(?:embre)?)";
 
+const GERMAN_WEEKDAY: &str = r"(?:mo(?:ntags?)?|di(?:enstags?)?|mi(?:ttwochs?)?|do(?:nnerstags?)?|fr(?:eitags?)?|sa(?:mstags?)?|sonnabends?|so(?:nntags?)?)\.?";
+const GERMAN_MONTH: &str = r"(?:jan(?:uar)?|jänner|feb(?:ruar)?|märz|maerz|mrz|apr(?:il)?|mai|juni?|juli?|aug(?:ust)?|sep(?:t(?:ember)?)?|okt(?:ober)?|nov(?:ember)?|dez(?:ember)?)";
+
 fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).expect("valid date regex")
 }
@@ -136,6 +142,21 @@ static DASHED_MONTH_FIRST: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
+/// "14. Oktober 2026", "Mi, 14. Okt.", "Mittwoch, den 14. Oktober".
+static GERMAN: LazyLock<Regex> = LazyLock::new(|| {
+    regex(&format!(
+        r"(?i)(?-u:\b)(?:(?P<wd>{GERMAN_WEEKDAY})\s*,?\s+(?:de[nm]\s+)?)?(?P<day>\d{{1,2}})\.\s*(?P<mon>{GERMAN_MONTH})(?-u:\b)(?:(?P<dot>\.)?\s*(?P<year>\d{{4}})(?-u:\b))?"
+    ))
+});
+
+/// "14.10.2026", "14.10.26", "Mi, 14.10.", "14.10.": which of them are dates, `is_dotted_date`
+/// says.
+static DOTTED: LazyLock<Regex> = LazyLock::new(|| {
+    regex(&format!(
+        r"(?i)(?-u:\b)(?:(?P<wd>{GERMAN_WEEKDAY})\s*,?\s+(?:de[nm]\s+)?)?(?P<a>\d{{1,2}})\.\s?(?P<b>\d{{1,2}})\.(?:\s?(?P<year>\d{{4}}|\d{{2}})(?-u:\b))?"
+    ))
+});
+
 /// "2026-09-08", "2026/09/08".
 static ISO: LazyLock<Regex> = LazyLock::new(|| {
     regex(r"(?-u:\b)(?P<year>\d{4})[-/](?P<mon>\d{1,2})[-/](?P<day>\d{1,2})(?-u:\b)")
@@ -158,7 +179,7 @@ static NUMERIC: LazyLock<Regex> = LazyLock::new(|| {
 /// Between the ends of a range.
 static RANGE_JOIN: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)^\s*(?:-+|–+|—+|~|～|to|through|thru|until|till|至|到|au|jusqu['’]au)\s*(?:(?:the|le)\s+)?",
+        r"(?i)^\s*(?:-+|–+|—+|~|～|to|through|thru|until|till|至|到|au|jusqu['’]au|bis(?:\s+(?:zum|einschließlich))?)\s*(?:(?:the|le|den)\s+)?",
     )
 });
 
@@ -174,7 +195,7 @@ static END_DAY: LazyLock<Regex> = LazyLock::new(|| {
 /// classes") isn't a time.
 static NOT_A_BARE_DAY: LazyLock<Regex> = LazyLock::new(|| {
     regex(&format!(
-        r"(?i)^(?:\d|\s*(?:/|:\d|\.\d|{MONTH}(?-u:\b)|{FRENCH_MONTH}(?-u:\b)|月|[ap]\.?m(?-u:\b)|h(?:\d|(?-u:\b))))"
+        r"(?i)^(?:\d|\s*(?:/|:\d|\.\d|\.?\s*{GERMAN_MONTH}(?-u:\b)|{MONTH}(?-u:\b)|{FRENCH_MONTH}(?-u:\b)|月|[ap]\.?m(?-u:\b)|h(?:\d|(?-u:\b))))"
     ))
 });
 
@@ -189,7 +210,7 @@ static COUNTED: LazyLock<Regex> = LazyLock::new(|| {
 /// 26th to the " before "30th of October".
 static FIRST_DAY: LazyLock<Regex> = LazyLock::new(|| {
     regex(&format!(
-        r"(?i)(?:^|[^\w/.,:$-])(?:(?P<wd>{WEEKDAY}|{FRENCH_WEEKDAY})\s*,?\s+)?(?P<day>\d{{1,2}})(?P<ordinal>st|nd|rd|th|er)?(?:(?P<dash>\s*(?:-|–|—|~)\s*)|\s+(?:to|through|thru|until|till|au|jusqu['’]au)\s+(?:(?:the|le)\s+)?)$"
+        r"(?i)(?:^|[^\w/.,:$-])(?:(?P<wd>{WEEKDAY}|{FRENCH_WEEKDAY}|{GERMAN_WEEKDAY})\s*,?\s+(?:de[nm]\s+)?)?(?P<day>\d{{1,2}})(?P<ordinal>st|nd|rd|th|er|\.)?(?:(?P<dash>\s*(?:-|–|—|~)\s*)|\s+(?:to|through|thru|until|till|au|jusqu['’]au|bis(?:\s+zum)?)\s+(?:(?:the|le|den)\s+)?)$"
     ))
 });
 
@@ -197,7 +218,7 @@ static FIRST_DAY: LazyLock<Regex> = LazyLock::new(|| {
 /// after a colon or a dash ("Week: 3 - 14 September").
 static NUMBERING_WORD: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)(?:(?-u:\b)(?:week|wk|lecture|lec|lesson|class|session|seminar|workshop|meeting|unit|chapter|chap|ch|module|topic|part|section|sec|page|pg|pp|p|paper|assignment|homework|essay|project|presentation|midterm|quiz|test|exam|lab|tutorial|tut|problem|set|reading|group|room|day|no|nos|semaine|sem|cours|s[ée]ance|examen|chapitre|partie|salle|jour)s?\.?|#|[周週第章])\s*[-–—:]?\s*$",
+        r"(?i)(?:(?-u:\b)(?:week|wk|lecture|lec|lesson|class|session|seminar|workshop|meeting|unit|chapter|chap|ch|module|topic|part|section|sec|page|pg|pp|p|paper|assignment|homework|essay|project|presentation|midterm|quiz|test|exam|lab|tutorial|tut|problem|set|reading|group|room|day|no|nos|semaine|sem|cours|s[ée]ance|examen|chapitre|partie|salle|jour|woche|sitzung|vorlesung|kapitel|termin|teil|raum|blatt|nr)s?\.?|#|[周週第章])\s*[-–—:]?\s*$",
     )
 });
 
@@ -237,7 +258,7 @@ const FIRST_DAY_REACH: usize = 48;
 /// The names `normalise` puts together again when a line broke them.
 static FULL_NAME: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)^(?:january|february|march|april|june|july|august|september|october|november|december|monday|tuesday|wednesday|thursday|friday|saturday|sunday|janvier|f[ée]vrier|avril|juillet|septembre|octobre|novembre|d[ée]cembre|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)$",
+        r"(?i)^(?:january|february|march|april|june|july|august|september|october|november|december|monday|tuesday|wednesday|thursday|friday|saturday|sunday|janvier|f[ée]vrier|avril|juillet|septembre|octobre|novembre|d[ée]cembre|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|januar|februar|oktober|dezember|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonnabend|sonntag)$",
     )
 });
 
@@ -261,7 +282,7 @@ pub fn normalise(text: &str) -> String {
             other => other,
         })
         .collect();
-    let mut text: String = if text.contains(['\u{0300}', '\u{0301}', '\u{0302}']) {
+    let mut text: String = if text.contains(['\u{0300}', '\u{0301}', '\u{0302}', '\u{0308}']) {
         text.nfc().collect()
     } else {
         text
@@ -307,9 +328,10 @@ fn without_emphasis(text: &str) -> String {
 }
 
 /// The order numeric dates have in `material`: fixed by the unambiguous ones ("9/22" → month
-/// first, "22/9" → day first). One is enough with a year, a weekday or its week's number beside
-/// it ("Week 3 (9/22)"); without, it takes two different days, since "10/20" may be a mark.
-/// None when there are none, or when both kinds appear.
+/// first, "22/9", "22.9.2026" → day first) and by a German weekday ("Do, 4.2."). One is enough
+/// with a year, a weekday or its week's number beside it ("Week 3 (9/22)"), or as one end of a
+/// range with dots ("21.12.–8.1."); without, it takes two different days, since "10/20" may be a
+/// mark. None when there are none, or when both kinds appear.
 pub fn numeric_order(material: &str) -> Option<NumericOrder> {
     static NUMBERED_WEEK: LazyLock<Regex> = LazyLock::new(|| {
         regex(
@@ -340,6 +362,24 @@ pub fn numeric_order(material: &str) -> Option<NumericOrder> {
             .iter()
             .any(|name| captures.name(name).is_some())
             || NUMBERED_WEEK.is_match(&text[..whole.start]);
+    }
+    for captures in DOTTED.captures_iter(&text) {
+        let (Some(a), Some(b)) = (number(&captures, "a"), number(&captures, "b")) else {
+            continue;
+        };
+        let order = dotted_order(&captures).filter(|_| is_dotted_date(&text, &captures));
+        let (days, day, at) = match order {
+            Some(NumericOrder::MonthFirst) => (&mut after, b, 0),
+            Some(NumericOrder::DayFirst) => (&mut before, a, 1),
+            None => continue,
+        };
+        if !days.contains(&day) {
+            days.push(day);
+        }
+        sure[at] |= ["year", "wd"]
+            .iter()
+            .any(|name| captures.name(name).is_some())
+            || is_in_dotted_range(&text, &captures);
     }
     match (sure[0] || after.len() > 1, sure[1] || before.len() > 1) {
         (true, false) => Some(NumericOrder::MonthFirst),
@@ -382,8 +422,20 @@ pub fn find_dates(text: &str, order: Option<NumericOrder>) -> Vec<DateMention> {
             found.extend(month_name_date(&text, &captures));
         }
     }
+    for captures in GERMAN.captures_iter(&text) {
+        found.extend(month_name_date(&text, &captures));
+    }
     // "September 10:00" names no day.
     found.retain(|m| !is_time(&text, m));
+    if DOTTED.is_match(&text) {
+        // Dots say nothing about the order either: "10.11.2026" may be October 11.
+        let order = order.or_else(|| numeric_order(&text));
+        for captures in DOTTED.captures_iter(&text) {
+            if is_dotted_date(&text, &captures) {
+                found.extend(dotted_date(&captures, order));
+            }
+        }
+    }
     for captures in ISO.captures_iter(&text) {
         found.extend(simple_date(&captures, DateForm::Iso, None));
     }
@@ -503,6 +555,21 @@ fn number_before(text: &str, first: &DateMention, second: &DateMention) -> Numbe
         .is_none_or(|line| before.ends_with('\n') || !line.chars().any(char::is_alphanumeric));
     let after = text[second.range.end..].trim_start();
     let small = first.start.day <= LAST_ROW_NUMBER;
+    // "2. September 8: maps" is a list; "am 2. September 8 Uhr" and "2. September 10–12 Uhr" are
+    // German days with a time.
+    let with_dot = text[first.range.clone()]
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .starts_with('.');
+    if with_dot && !NUMBERING_WORD.is_match(before) {
+        static CLOCK: LazyLock<Regex> =
+            LazyLock::new(|| regex(r"(?i)^(?:\s*[-–—:.]\s*\d{1,2})*\s*Uhr(?-u:\b)"));
+        let in_list = opens_line && small && !CLOCK.is_match(after);
+        return match in_list {
+            true if SHORT_YEARS.contains(&second.start.day) => NumberBefore::Open,
+            true => NumberBefore::Counts,
+            false => NumberBefore::Day,
+        };
+    }
     // "2 Sep 7–11 Maps", "4 Sep 28 – Oct 2": the days go on from the number after the month.
     let joined = after.trim_start_matches(['-', '–', '—']).trim_start();
     let end_day = END_DAY.captures(joined).filter(|end| {
@@ -885,7 +952,7 @@ fn first_day(text: &str, from: usize, last: &DateMention) -> Option<(PartialDate
 
 /// "30 October" rather than "October 30".
 fn day_comes_first(date: &str) -> bool {
-    [&*DAY_FIRST, &*FRENCH, &*DASHED_DAY_FIRST]
+    [&*DAY_FIRST, &*FRENCH, &*GERMAN, &*DASHED_DAY_FIRST]
         .iter()
         .any(|pattern| {
             pattern
@@ -1055,17 +1122,90 @@ fn numeric_date(captures: &Captures<'_>, order: Option<NumericOrder>) -> Option<
     })
 }
 
+/// Whether numbers with dots are a date and no section ("see 3.10.") or version: they have a
+/// year or a weekday, are one end of a range, or fill a table cell or a line.
+fn is_dotted_date(text: &str, captures: &Captures<'_>) -> bool {
+    static CELL_BEFORE: LazyLock<Regex> = LazyLock::new(|| regex(r"(?:^|[\n\t|(]| {2})\s*$"));
+    static CELL_AFTER: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"^\s*(?:$|[\n\t|):]| {2}| [–-] )"));
+    let Some(whole) = captures.get(0) else {
+        return false;
+    };
+    let (before, after) = (&text[..whole.start()], &text[whole.end()..]);
+    // "1.2.10.2026": a longer number's middle.
+    if before.ends_with(['.', '/', '-']) && !DOTTED_RANGE_START.is_match(before)
+        || after.starts_with(|c: char| c.is_ascii_digit())
+    {
+        return false;
+    }
+    let two_digits = captures["a"].len() == 2 && captures["b"].len() == 2;
+    let year = captures.name("year").map(|year| year.len());
+    year.is_some_and(|digits| digits == 4 || two_digits)
+        || captures.name("wd").is_some()
+        || is_in_dotted_range(text, captures)
+        || two_digits && CELL_BEFORE.is_match(before) && CELL_AFTER.is_match(after)
+}
+
+/// What stands before the second end of a range with dots: "26.10.–", "26. bis zum ".
+static DOTTED_RANGE_START: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?i)(?-u:\b)\d{1,2}\.(?:\s?\d{1,2}\.(?:\s?\d{4})?)?\s*(?:-|–|—|bis(?:\s+zum)?)\s*$")
+});
+
+/// Whether numbers with dots are one end of a range of days ("26.10. bis Fr, 30.10.").
+fn is_in_dotted_range(text: &str, captures: &Captures<'_>) -> bool {
+    static END: LazyLock<Regex> = LazyLock::new(|| {
+        regex(&format!(
+            r"(?i)^\s*(?:-|–|—|bis(?:\s+zum)?)\s*(?:{GERMAN_WEEKDAY}\s*,?\s*)?\d{{1,2}}\.\s?\d{{1,2}}\."
+        ))
+    });
+    captures.get(0).is_some_and(|whole| {
+        END.is_match(&text[whole.end()..]) || DOTTED_RANGE_START.is_match(&text[..whole.start()])
+    })
+}
+
+/// The order a date with dots shows by itself.
+fn dotted_order(captures: &Captures<'_>) -> Option<NumericOrder> {
+    let (a, b) = (number(captures, "a")?, number(captures, "b")?);
+    let full_year = captures.name("year").is_some_and(|year| year.len() == 4);
+    match (a, b) {
+        (13..=31, 1..=12) => Some(NumericOrder::DayFirst),
+        (1..=12, 13..=31) if full_year => Some(NumericOrder::MonthFirst),
+        (1..=12, 1..=12) if captures.name("wd").is_some() => Some(NumericOrder::DayFirst),
+        _ => None,
+    }
+}
+
+fn dotted_date(captures: &Captures<'_>, order: Option<NumericOrder>) -> Option<DateMention> {
+    let (a, b) = (number(captures, "a")?, number(captures, "b")?);
+    let (month, day) = match dotted_order(captures).or(order)? {
+        NumericOrder::MonthFirst => (a, b),
+        NumericOrder::DayFirst => (b, a),
+    };
+    let year = captures.name("year").and_then(|year| {
+        let value: i32 = year.as_str().parse().ok()?;
+        Some(if year.len() == 2 { 2000 + value } else { value })
+    });
+    let weekday = captures.name("wd").and_then(|m| weekday_of(m.as_str()));
+    Some(DateMention {
+        start: PartialDate::new(year, month, day, weekday)?,
+        end: None,
+        range: captures.get(0)?.range(),
+        form: DateForm::Numeric,
+    })
+}
+
 /// An abbreviated month name, whose dot doesn't end the sentence.
 fn is_short_month(name: &str) -> bool {
     let name = name.to_lowercase();
     !FULL_NAME.is_match(&name)
         && !matches!(
             name.as_str(),
-            "may" | "mars" | "mai" | "juin" | "août" | "aout"
+            "may" | "mars" | "mai" | "juin" | "août" | "aout" | "juni" | "juli" | "märz" | "maerz"
         )
 }
 
-/// The month of an English or French name or abbreviation ("Sept.", "août", "fevr").
+/// The month of an English, French or German name or abbreviation ("Sept.", "août", "fevr",
+/// "Okt").
 fn month_number(text: &str) -> Option<u32> {
     let name: String = text
         .trim_end_matches('.')
@@ -1074,13 +1214,14 @@ fn month_number(text: &str) -> Option<u32> {
         .map(|c| match c {
             'é' => 'e',
             'û' => 'u',
+            'ä' => 'a',
             other => other,
         })
         .collect();
     let month = match name.get(..3)? {
         "jan" => 1,
         "feb" | "fev" => 2,
-        "mar" => 3,
+        "mar" | "mrz" | "mae" => 3,
         "apr" | "avr" => 4,
         "may" | "mai" => 5,
         "jun" => 6,
@@ -1089,19 +1230,37 @@ fn month_number(text: &str) -> Option<u32> {
         "jui" => 7,
         "aug" | "aou" => 8,
         "sep" => 9,
-        "oct" => 10,
+        "oct" | "okt" => 10,
         "nov" => 11,
-        "dec" => 12,
+        "dec" | "dez" => 12,
         _ => return None,
     };
     Some(month)
 }
 
-/// English or French (no abbreviation means two days: "mar." is only read as a weekday where
-/// the French pattern found one).
+/// English, French or German (no abbreviation means two days: "mar." is only read as a weekday
+/// where the French pattern found one).
 fn weekday_of(text: &str) -> Option<Weekday> {
     let name = text.trim_end_matches('.').to_ascii_lowercase();
+    let german = match name.as_str() {
+        "mo" => Some(Weekday::Mon),
+        "di" => Some(Weekday::Tue),
+        "mi" => Some(Weekday::Wed),
+        "do" => Some(Weekday::Thu),
+        "fr" => Some(Weekday::Fri),
+        "sa" | "sonnabend" | "sonnabends" => Some(Weekday::Sat),
+        "so" => Some(Weekday::Sun),
+        _ => None,
+    };
+    if german.is_some() {
+        return german;
+    }
     Some(match name.get(..3)? {
+        "die" => Weekday::Tue,
+        "mit" => Weekday::Wed,
+        "don" => Weekday::Thu,
+        "fre" => Weekday::Fri,
+        "son" => Weekday::Sun,
         "mon" | "lun" => Weekday::Mon,
         "tue" | "mar" => Weekday::Tue,
         "wed" | "mer" => Weekday::Wed,
@@ -1130,16 +1289,18 @@ fn chinese_weekday(text: &str) -> Option<Weekday> {
 // Week tokens in schedule tables
 // ---------------------------------------------------------------------------------------------
 
-/// "Week 0", "week 3", "Wk 12", "第3周": a schedule's week number (0 allowed).
+/// "Week 0", "week 3", "Wk 12", "第3周", "Woche 3": a schedule's week number (0 allowed). "KW
+/// 42" is a week of the year, no week of a course.
 static WEEK_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)(?:(?-u:\b)(?:week|wk|semaine|sem\.)\s*[-–—.:#]?\s*(?P<n>\d{1,2})(?-u:\b)|第\s*(?P<zh>\d{1,2})\s*[周週])",
+        r"(?i)(?:(?-u:\b)(?:week|wk|semaine|sem\.|(?:semester|vorlesungs)?woche)\s*[-–—.:#]?\s*(?P<n>\d{1,2})(?-u:\b)|第\s*(?P<zh>\d{1,2})\s*[周週])",
     )
 });
 
 /// A header cell that names the week column.
-static WEEK_HEADER: LazyLock<Regex> =
-    LazyLock::new(|| regex(r"(?i)(?:(?-u:\b)(?:week|wk|semaines?|sem)(?-u:\b)|[周週])"));
+static WEEK_HEADER: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?i)(?:(?-u:\b)(?:week|wk|semaines?|sem|(?:semester|vorlesungs)?woche)(?-u:\b)|[周週])")
+});
 
 /// A row that starts with a bare number ("1  Demo basics"), also in a Markdown table, whose
 /// rows may start with a bar ("| 1 | Demo basics |", "| **1** | …").
@@ -1965,6 +2126,106 @@ mod tests {
     }
 
     #[test]
+    fn german_dates_have_a_dot_after_the_day() {
+        for (text, month, day) in [
+            ("Die Vorlesung beginnt am 14. Oktober 2026.", 10, 14),
+            ("Mittwoch, den 14. Oktober", 10, 14),
+            ("Mi, 14. Okt.", 10, 14),
+            ("am Donnerstag, dem 4. Februar 2027", 2, 4),
+            ("1. Dezember", 12, 1),
+            ("3. März", 3, 3),
+            ("3. Ma\u{308}rz", 3, 3),
+            ("9. Juni", 6, 9),
+            ("14.10.2026", 10, 14),
+            ("14.10.26", 10, 14),
+            ("Do, 4.2.", 2, 4),
+            ("Mo. 02.11.", 11, 2),
+            ("3 | 28.10. | Quellen", 10, 28),
+            ("28.10.  Quellen", 10, 28),
+        ] {
+            assert_eq!(found(text, None), [((month, day), None)], "{text}");
+        }
+        for (text, from, to) in [
+            ("26.–30. Oktober 2026", (10, 26), (10, 30)),
+            ("vom 26. bis zum 30. Oktober", (10, 26), (10, 30)),
+            ("vom 21. Dezember bis 8. Januar", (12, 21), (1, 8)),
+            ("26.10.–30.10.2026", (10, 26), (10, 30)),
+            ("21.12.2026 bis 8.1.2027", (12, 21), (1, 8)),
+            ("Mo, 26.10. bis Fr, 30.10.", (10, 26), (10, 30)),
+            ("Vom 26.10. bis 30.10. frei", (10, 26), (10, 30)),
+        ] {
+            assert_eq!(found(text, None), [(from, Some(to))], "{text}");
+        }
+        // Which part is the month has to be shown: by another date or by the material.
+        for text in [
+            "No class on 10.11.2026.",
+            "04.02.2027",
+            "3 | 05.11. | Quellen",
+        ] {
+            assert!(find_dates(text, None).is_empty(), "{text}");
+        }
+        // One date alone doesn't show it: two different days do.
+        let rows = "28.10. | Karten\n04.11. | Quellen";
+        assert_eq!(found(rows, None), [((10, 28), None)]);
+        assert_eq!(
+            found(&format!("{rows}\n18.11. | Texte"), None),
+            [((10, 28), None), ((11, 4), None), ((11, 18), None)]
+        );
+        for (material, expected) in [
+            ("Erste Sitzung: 14.10.2026", (11, 10)),
+            ("Erste Sitzung: Do, 5.11.", (11, 10)),
+            ("First class: 10.14.2026", (10, 11)),
+        ] {
+            let order = numeric_order(material);
+            assert_eq!(found("10.11.2026", order), [(expected, None)], "{material}");
+        }
+        for material in [
+            "5.11.2026",
+            "see 3.14.",
+            "see 14.3. and 15.3. again",
+            "14.10.2026, 10.14.2026",
+        ] {
+            assert_eq!(numeric_order(material), None, "{material}");
+        }
+        let full = &find_dates("Mi, 14.10.2026", None)[0].start;
+        assert_eq!((full.year, full.weekday), (Some(2026), Some(Weekday::Wed)));
+        let range = &find_dates("21.12.–8.1.2027", None)[0];
+        assert_eq!(range.start.year, Some(2026));
+        assert_eq!(range.end.unwrap().year, Some(2027));
+        // Sections, versions, times, marks, computers, and items of a list.
+        for text in [
+            "see section 3.10.",
+            "Kapitel 2.4. bis heute",
+            "version 1.10.3",
+            "10.15 Uhr",
+            "Note 2.3.",
+            "192.10.12.2026",
+            "9. Marsch",
+            "1. 2. 3.",
+            "Version 3.1.26",
+        ] {
+            // (Without an order no such number is read at all.)
+            for order in [None, Some(NumericOrder::DayFirst)] {
+                assert!(find_dates(text, order).is_empty(), "{text} {order:?}");
+            }
+        }
+        assert_eq!(
+            found("2. September 8: maps\n3. September 15: rivers", None),
+            [((9, 8), None), ((9, 15), None)]
+        );
+        for (text, expected) in [
+            ("Beginn am 2. September 8 Uhr", vec![(9, 2)]),
+            ("2. September 10–12 Uhr: Karten", vec![(9, 2)]),
+            ("Lecture 2. September 8", vec![(9, 8)]),
+            // A list's number, or a short year.
+            ("2. September 26: maps", vec![]),
+        ] {
+            let expected: Vec<_> = expected.into_iter().map(|day| (day, None)).collect();
+            assert_eq!(found(text, None), expected, "{text}");
+        }
+    }
+
+    #[test]
     fn a_name_broken_at_a_line_end_is_one_word() {
         for text in [
             "The last class is on Decem-\nber 2.",
@@ -2202,6 +2463,16 @@ mod tests {
             assert_eq!(unordered.is_empty(), d <= 12, "{numeric}");
             let day_first = find_dates(&format!("{d}/{m}"), Some(NumericOrder::DayFirst));
             assert_eq!((day_first[0].start.month, day_first[0].start.day), (m, d));
+            // With dots too, a day up to 12 needs an order that is known.
+            let dotted = day.format("%d.%m.%Y").to_string();
+            let parsed = find_dates(&dotted, Some(NumericOrder::DayFirst));
+            assert_eq!(parsed.len(), 1, "{dotted}");
+            let start = parsed[0].start;
+            assert_eq!(
+                (start.year, start.month, start.day),
+                (Some(day.year()), m, d)
+            );
+            assert_eq!(find_dates(&dotted, None).is_empty(), d <= 12, "{dotted}");
             // Ranges from this day.
             for length in [1, 4, 6, 13, 34] {
                 let end = add_days(day, length);
