@@ -176,6 +176,8 @@ pub struct ValidWeek {
     pub kind: WeekKind,
     /// Whether the row's words say that the whole week is off; `None` when they leave it open.
     pub week_off: Option<bool>,
+    /// For a row that calls off some days of its week: whether `starts_on` is one of them.
+    pub called_off: Option<bool>,
     /// The date is the row's own, not just one that occurs in its words.
     pub own_date: bool,
     /// The date may be the start of the week rather than a class: the row gives a stretch of
@@ -797,10 +799,7 @@ fn check_claim<'a>(
         found.week_of = wording::is_week_of(&statement, own);
     }
     if claim.kind == ClaimKind::Break {
-        let is_one_end = found.end.is_none()
-            && !wording::is_named_week(&statement)
-            && own.is_some_and(|own| wording::is_one_end(&statement, own));
-        found.named = wording::mentions_break(&statement) && !is_one_end;
+        found.named = wording::mentions_break(&statement);
     }
     Ok((source, found))
 }
@@ -1005,6 +1004,7 @@ impl CheckedRow<'_> {
             monday: None,
             kind: self.kind,
             week_off: self.week_off,
+            called_off: None,
             own_date: false,
             week_of: false,
             topic: topic.map(|topic| clean(topic, MAX_TOPIC_CHARS)),
@@ -1047,7 +1047,13 @@ impl CheckedRow<'_> {
     /// The row with the date its words state.
     fn dated(&self, run: u32, date: NaiveDate, found: &Found) -> ValidWeek {
         let monday = Self::monday(date, found);
+        let mut off = self
+            .days_off
+            .iter()
+            .filter_map(|off| off.day.placed(monday));
+        let is_off = off.any(|(start, end)| start <= date && date <= end.unwrap_or(start));
         ValidWeek {
+            called_off: (!self.days_off.is_empty()).then_some(is_off),
             starts_on: Some(date),
             monday: Some(monday),
             own_date: self.own_date,
@@ -1110,11 +1116,9 @@ fn check_row<'a>(
     let mut days_off = own_date.map_or(Vec::new(), |own| wording::days_off_in(&text, own, order));
     days_off.retain(|off| off.beside);
     let kind = match row.kind {
-        WeekKind::Break if number.is_some() && !days_off.is_empty() => WeekKind::Teaching,
+        _ if !days_off.is_empty() => WeekKind::Teaching,
         // A reading week the reader took for a week of classes.
-        WeekKind::Teaching if days_off.is_empty() && wording::names_week_off(&text, order) => {
-            WeekKind::Break
-        }
+        WeekKind::Teaching if wording::names_week_off(&text, order) => WeekKind::Break,
         kind => kind,
     };
     let wording::WeekDates { dates, own } = week_dates;
@@ -1147,14 +1151,11 @@ fn check_row<'a>(
         week,
         numbered: number.is_some(),
         kind,
-        week_off: match days_off.is_empty() {
-            true => wording::week_off(kind, &text),
-            false => Some(false),
-        },
+        week_off: wording::week_off(kind, &text),
         found,
         own_date: own,
         claimed,
-        states: (kind == WeekKind::Break && days_off.is_empty())
+        states: (kind == WeekKind::Break)
             .then(|| break_words(&text, headings.as_deref(), order))
             .flatten(),
         days_off,

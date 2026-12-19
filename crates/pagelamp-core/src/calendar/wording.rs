@@ -624,7 +624,7 @@ fn deadlines(text: &str) -> Vec<Range<usize>> {
 }
 
 /// `text` with what stands in closed brackets blanked ("Last class (quiz 5)").
-fn without_asides(text: &str) -> String {
+pub(super) fn without_asides(text: &str) -> String {
     static ASIDE: LazyLock<Regex> = LazyLock::new(|| regex(r"\([^()]*\)|（[^（）]*）"));
     ASIDE
         .replace_all(text, |found: &regex::Captures<'_>| {
@@ -727,19 +727,6 @@ pub(super) fn names_week_off(row: &str, order: Option<NumericOrder>) -> bool {
     let first = sentences(rest).into_iter().next().unwrap_or_default();
     let parts = first.split([',', ':', '(', '–', '—']);
     is_name(first) || parts.into_iter().next().is_some_and(is_name)
-}
-
-/// Whether a schedule row is a break's: it names one, and calls off no day of its own week.
-pub(super) fn is_week_off(row: &str, dates: &WeekDates, order: Option<NumericOrder>) -> bool {
-    let is_break = names_break(row) == Some(true) || names_week_off(row, order);
-    is_break && !calls_off_days(row, dates, order)
-}
-
-/// Whether a row with a date of its own calls off other days than that ("Week 6 (Oct 12–16):
-/// Cells; no class on Monday").
-pub(super) fn calls_off_days(row: &str, dates: &WeekDates, order: Option<NumericOrder>) -> bool {
-    let own = dates.dates.first().filter(|_| dates.own);
-    own.is_some_and(|own| days_off_in(row, own, order).iter().any(|off| off.beside))
 }
 
 /// Whether a schedule row's week is off, by its words and what the reader made of it; `None`
@@ -1115,7 +1102,7 @@ pub(super) fn says_when(text: &str, dates: &[DateMention]) -> bool {
     static WHEN: LazyLock<Regex> = LazyLock::new(|| {
         regex(concat!(
             r"(?i)(?-u:\b)(?:(?:mon|tues|wednes|thurs|fri)day|(?:january|february|march|april|june|july|august|september|october|november|december)",
-            r"|(?:that|this|first|second|third|last|one|next|same|following)\s+(?:\w+\s+)?(?:week|day|class|lecture|session)|the\s+(?:week|day|class|lecture|session)\s+(?:of|after|before|following|when)",
+            r"|(?:that|this|first|second|third|last|one|next|same|following|thanksgiving|easter|christmas|election|labou?r\s+day|golden|conference)\s+(?:\w+\s+)?(?:week|day|class|lecture|session)|the\s+(?:week|day|class|lecture|session)\s+(?:of|after|before|following|when)",
             r"|(?:lun|mar|mercre|jeu|vendre)di|janvier|f[ée]vrier|avril|juillet|septembre|octobre|novembre|d[ée]cembre|(?:la|cette|une)\s+(?:\w+\s+)?semaine",
             r"|(?:mon|diens|donners|frei)tag|mittwoch|(?:der|die|in\s+der)\s+(?:\w+\s+)?woche)(?-u:\b)",
             r"|[周週][一二三四五]|星期[一二三四五]|[那这這本][一个個]*[周週]|月",
@@ -1288,10 +1275,11 @@ static DAYS_OFF: LazyLock<Regex> = LazyLock::new(|| {
     let class = "(?:class(?:es)?|lectures?|seminars?|sessions?|meetings?|teaching)";
     regex(&format!(
         concat!(
-            r"(?i)(?-u:\b)(?:cancel(?:l?ed|l?ations?|s)?|called\s+off|postponed|(?:is|are|be)\s+off|no\s+(?:seminars?|workshops?|lessons?)",
+            r"(?i)(?-u:\b)(?:cancel(?:l?ed|l?ations?|s)?|called\s+off|postponed|(?:is|are|be)\s+off|suspended|skip(?:s|ped|ping)?|stops?\s+for|no\s+(?:seminars?|workshops?|lessons?)",
             r"|(?:not|never|{class}\s+isn['’]t)\s+(?:be\s+)?(?:held|taking\s+place|take\s+place|meet(?:ing)?|have\s+(?:a\s+)?{class}|in\s+session)",
             r"|\w*n['’]t\s+(?:be\s+)?(?:held|taking\s+place|take\s+place|meet(?:ing)?|have\s+(?:a\s+)?{class}|(?:any\s+|a\s+)?{class}|in\s+session)|without\s+(?:a\s+)?{class}",
-            r"|pas\s+de\s+(?:s[ée]ance|s[ée]minaire|cours)|keine?\s+(?:vorlesung|sitzung|veranstaltung|seminar|lehre)|f[äa]llt\s+aus|entf[äa]llt|vorlesungsfrei\w*|ferien|feiertage?)(?-u:\b)",
+            r"|(?:teaching|lecture|class)[-\s]free|non[-\s](?:teaching|contact|instructional)|(?:consolidation|activity|enrichment|flex(?:ible)?|catch[-\s]?up|independent\s+(?:work|study)|self[-\s]study)\s+weeks?|well(?:ness|[-\s]?being)\s+(?:days?|weeks?)",
+            r"|pas\s+de\s+(?:s[ée]ance|s[ée]minaire|cours)|keine?\s+(?:vorlesung|sitzung|veranstaltung|seminar|lehre)|f[äa]llt\s+aus|entf[äa]llt|vorlesungsfrei\w*|\w*ferien|feiertage?)(?-u:\b)",
             r"|(?-u:\b)(?:annul[ée]|ferm(?:é|ee))|[不没沒]上[课課]|[无無][课課]|[没沒]有?[课課]|暂停|暫停|取消|[长長]假|[国國][庆慶]",
         ),
         class = class
@@ -1467,11 +1455,11 @@ pub(super) fn says_begins(text: &str, mention: &DateMention) -> bool {
 }
 
 /// Whether a date is only where days off begin or end ("Fall break begins October 26", "no class
-/// until September 8"): the rest of them is stated elsewhere, or not at all.
+/// until September 8").
 pub(super) fn is_one_end(text: &str, mention: &DateMention) -> bool {
     static ENDS: LazyLock<Regex> = LazyLock::new(|| {
         regex(
-            r"(?i)(?:(?-u:\b)(?:ends?|ending|until|till|through|finish(?:es)?|se\s+termine|jusqu['’]au|bis|endet)(?-u:\b)[\s:]*(?:(?:on|the|le|am|zum)\s+)*|[到至])\s*$",
+            r"(?i)(?:(?-u:\b)(?:ends?|ending|until|till?|through|thru|finish(?:es)?|se\s+termine|jusqu['’]au|bis|endet)(?-u:\b)[\s:]*(?:(?:on|the|le|am|zum)\s+)*|[到至])\s*$",
         )
     });
     let before = &text[..mention.range.start];

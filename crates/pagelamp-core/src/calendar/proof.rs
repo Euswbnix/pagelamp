@@ -157,6 +157,8 @@ pub struct DaysOff {
     pub week: Option<u32>,
     /// It names a break that takes a whole week.
     pub whole_week: bool,
+    /// Its day is where the days off begin or end, and the rest isn't stated.
+    pub one_end: bool,
     /// It has a date that can't be read.
     pub unread: bool,
     pub evidence: DateEvidence,
@@ -240,8 +242,14 @@ impl Place<'_> {
                 wording::row_number(line, columns).is_some()
             });
             let text: Vec<&str> = lines[at..at + count].iter().map(|l| l.trim()).collect();
-            for sentence in wording::sentences(&text.join(" ")) {
+            let text = text.join(" ");
+            let sentences = wording::sentences(&text);
+            for (index, sentence) in sentences.iter().enumerate() {
                 self.read_sentence(sentence, facts);
+                let goes_on = |sentence: &&&str| sentence.ends_with([';', '；']);
+                let rest = &sentences[index..];
+                let listed = rest.iter().take_while(goes_on).count() + 1;
+                self.read_list_of_days_off(&rest[..listed.min(rest.len())], facts);
             }
             // "Last class" on one line and its day on the next.
             if count == 1
@@ -262,23 +270,32 @@ impl Place<'_> {
         }
     }
 
-    /// "No class:" with its dates on the next lines.
-    fn read_list_of_days_off(&self, lines: &[&str], facts: &mut Facts) {
-        let Some((heading, rest)) = lines.split_first() else {
+    /// "No class:" with its dates on the next lines, or "No class: October 13; October 27".
+    fn read_list_of_days_off(&self, list: &[&str], facts: &mut Facts) {
+        let Some((heading, rest)) = list.split_first() else {
             return;
         };
         let names = wording::names_days_off(heading).is_some_and(|named| named.own);
-        if !names || !find_dates(heading, self.order).is_empty() {
+        let dates = find_dates(heading, self.order);
+        let words = dates
+            .first()
+            .map_or(*heading, |date| &heading[..date.range.start]);
+        let words = words.trim();
+        if !names || words.is_empty() {
             return;
         }
-        let heading = heading.trim();
-        for line in rest {
-            let is_item = wording::is_date_cell(line, self.order)
-                || heading.ends_with([':', '：']) && wording::opens_with_date(line, self.order);
+        let opens = dates.is_empty() && words.ends_with([':', '：']);
+        for item in rest {
+            let is_item = wording::is_date_cell(&wording::without_asides(item), self.order)
+                || opens && wording::opens_with_date(item, self.order);
             if !is_item {
                 break;
             }
-            let both = format!("{heading} {}", line.trim());
+            // (One that names its own days off is read by itself.)
+            if wording::names_days_off(item).is_some() {
+                continue;
+            }
+            let both = format!("{words} {}", item.trim());
             self.read_days_off(&both, &find_dates(&both, self.order), None, None, facts);
         }
     }
@@ -369,6 +386,12 @@ impl Place<'_> {
         }
         let within = own.filter(|_| named.own && spans.is_empty());
         let week = week.filter(|_| named.own && spans.is_empty() && own.is_none());
+        // "No classes until October 28": where the days off begin or end, and not both.
+        let mut ends = dates.iter().filter(|date| wording::is_one_end(text, date));
+        let one_end = named.own
+            && !wording::is_named_week(text)
+            && (ends.next().is_some() && ends.next().is_none())
+            && !dates.iter().any(|date| wording::is_return(text, date));
         // "No class the Tuesday before Thanksgiving": a day, and not which.
         let in_words = named.own
             && !named.whole_week
@@ -384,6 +407,7 @@ impl Place<'_> {
             week,
             spans,
             whole_week: named.whole_week,
+            one_end,
             unread: in_words
                 || wording::has_unread_date(text, dates)
                 || wording::has_unread_numbers(text, dates),
@@ -711,6 +735,10 @@ impl Claimed<'_> {
         if place.unread {
             return false;
         }
+        if place.one_end {
+            let mut spans = place.spans.iter().peekable();
+            return spans.peek().is_some() && spans.all(|span| self.knows(span, &|_| false));
+        }
         if let Some(within) = place.within {
             let days = days_between(within.start, within.end).clamp(0, 400);
             return (0..=days).any(|day| covered(add_days(within.start, day)));
@@ -799,11 +827,11 @@ fn week_around(day: NaiveDate, days: i64) -> DateSpan {
     }
 }
 
-/// Whether a row is about a class, and no day off.
+/// Whether a row's date is a class, and no day off.
 fn has_class(row: &ValidWeek) -> bool {
     let quote = row.evidence.quote.as_deref().unwrap_or_default();
-    let off = wording::names_days_off(quote).is_some_and(|named| named.own);
-    row.kind == WeekKind::Teaching && !off
+    let named = || wording::names_days_off(quote).is_some_and(|named| named.own);
+    row.kind == WeekKind::Teaching && !row.called_off.unwrap_or_else(named)
 }
 
 fn same_material(a: &ValidWeek, b: &ValidWeek) -> bool {
@@ -1062,6 +1090,9 @@ mod tests {
             // A time in words only.
             "There is no class on the last Tuesday of October.",
             "The quiz is on October 20, with no class that week.",
+            "There is no class in Thanksgiving week.",
+            "We skip October 13.",
+            "Consolidation week: October 12-16.",
         ] {
             assert_eq!(left(words), [DaysOff], "{words}");
         }
@@ -1086,6 +1117,13 @@ mod tests {
             [DaysOff, DaysOff]
         );
         assert_eq!(left("Holidays:\n- November 10 (conference)"), [DaysOff]);
+        // (The scan has the first one.)
+        assert_eq!(left("No class: November 3; November 24."), [DaysOff]);
+        let words = "No class: November 3; November 24 (conference).";
+        assert_eq!(left(words), [DaysOff]);
+        assert_eq!(left("No class November 3; quiz on November 24."), []);
+        let words = "Holidays: November 3 (Election Day); November 11 (Remembrance Day)";
+        assert_eq!(left(words), [DaysOff, DaysOff]);
         // No date and no week: it would show in the numbers to the end.
         let away = "Classes are cancelled for the conference.";
         assert_eq!(left(away), []);

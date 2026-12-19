@@ -82,7 +82,8 @@ On the main branch for the next pre-release; in no release yet.
 - When an outline gives two dates for the same thing, the proposal asks you which one is right.
   Choosing the dates of a break, or that there is none, now changes the calendar you accept.
 - More words are understood: days "cancelled" or "closed", breaks and recesses by their other names,
-  shortened dates ("8/9/26", "8-Sep"), and times beside dates.
+  shortened dates ("8/9/26", "8-Sep"), times beside dates, and days listed together ("October 13 and
+  15"). A day off inside a week of classes ("no class on Monday") no longer takes the whole week off.
 - When a folder's `course.toml` has both `term_start` and `term_end`, they are used to tell whether
   a date is far from the course's term, so a past course's syllabus can be read too.
 

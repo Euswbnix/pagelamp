@@ -1176,10 +1176,11 @@ fn first_of_rows(weeks: &[ValidWeek]) -> Option<(Field, Vec<AlternativeDate>)> {
     Some((Field::from_row(first), others.collect()))
 }
 
-/// Whether a row is about a day off ("Labour Day, no class").
+/// Whether a row's date is a day off ("Labour Day, no class").
 fn is_day_off(row: &ValidWeek) -> bool {
     let quote = row.evidence.quote.as_deref().unwrap_or_default();
-    wording::names_break(quote) == Some(true)
+    row.called_off
+        .unwrap_or_else(|| wording::names_break(quote) == Some(true))
 }
 
 /// The first classes the materials state in plain words, for a reader that gave none: where the
@@ -1934,6 +1935,7 @@ mod tests {
             own_date: true,
             week_of: false,
             week_off: Some(kind == WeekKind::Break),
+            called_off: None,
             topic: None,
             evidence: DateEvidence {
                 quote: Some(format!("Week {week}: {kind:?}")),

@@ -393,7 +393,8 @@ impl Rows<'_> {
             |c: &ExtractedClaim| matches!(c.kind, ClaimKind::ExamPeriod | ClaimKind::FinalExam);
         let headings = header.and_then(wording::headings);
         let own = wording::week_dates(cells, headings.as_deref(), self.order);
-        let kind = if wording::is_week_off(cells, &own, self.order) {
+        let names_break = wording::names_break(cells) == Some(true);
+        let kind = if names_break || wording::names_week_off(cells, self.order) {
             WeekKind::Break
         } else if claims.iter().any(exam) {
             WeekKind::Exam

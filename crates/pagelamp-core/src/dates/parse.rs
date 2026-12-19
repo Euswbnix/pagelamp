@@ -371,7 +371,7 @@ pub fn find_dates(text: &str, order: Option<NumericOrder>) -> Vec<DateMention> {
         }
     }
     kept.extend(month_name_readings(&text, run));
-    with_listed_days(&text, join_ranges(&text, kept))
+    join_between(&text, with_listed_days(&text, join_ranges(&text, kept)))
 }
 
 /// Whether the number after the month is a time.
@@ -535,6 +535,32 @@ fn join_ranges(text: &str, mentions: Vec<DateMention>) -> Vec<DateMention> {
     out
 }
 
+/// "Between October 12 and October 16" is a range.
+fn join_between(text: &str, mentions: Vec<DateMention>) -> Vec<DateMention> {
+    static BETWEEN: LazyLock<Regex> = LazyLock::new(|| {
+        regex(r"(?i)(?-u:\b)(?:between|entre|zwischen)\s+(?:(?:the|le|dem)\s+)?$")
+    });
+    static AND: LazyLock<Regex> = LazyLock::new(|| {
+        regex(r"(?i)^(?:st|nd|rd|th|er)?\s*(?:and|&|et|und)\s*(?:(?:the|le|dem)\s+)?$")
+    });
+    let mut out: Vec<DateMention> = Vec::new();
+    for date in mentions {
+        let opens = |first: &&mut DateMention| {
+            (first.end.is_none() && date.end.is_none())
+                && AND.is_match(&text[first.range.end..date.range.start])
+                && BETWEEN.is_match(&text[..first.range.start])
+        };
+        match out.last_mut().filter(opens) {
+            Some(first) => {
+                first.end = Some(date.start);
+                first.range.end = date.range.end;
+            }
+            None => out.push(date),
+        }
+    }
+    out
+}
+
 /// With the days that name their month once: "October 13 and 15", "Nov 24, 26 and 30", "13 and
 /// 15 October". Days in a row are a range ("October 26 and 27").
 fn with_listed_days(text: &str, mentions: Vec<DateMention>) -> Vec<DateMention> {
@@ -609,8 +635,8 @@ fn listed_after(text: &str, first: &DateMention) -> Vec<DateMention> {
     }
 }
 
-/// "13 and " before "15 October", "24, 26 and " before "30 November"; not a number that counts
-/// something else ("Cases 3 and 15 October").
+/// "on 13 and " before "15 October", "24th, 26th and " before "30 November"; not a number that
+/// may count something else ("Cases 3 and 15 October").
 fn listed_before(text: &str, from: usize, last: &DateMention) -> Vec<DateMention> {
     static LIST: LazyLock<Regex> = LazyLock::new(|| {
         regex(
@@ -633,7 +659,7 @@ fn listed_before(text: &str, from: usize, last: &DateMention) -> Vec<DateMention
     };
     let before = &text[..near + listed.start()];
     let sure = list.name("ordinal").is_some() || BEFORE_DAYS.is_match(before);
-    if !sure || NUMBERING_WORD.is_match(before) && !NAMED_WEEK.is_match(before) {
+    if !sure {
         return Vec::new();
     }
     let mut days = Vec::new();
@@ -1228,6 +1254,17 @@ mod tests {
             ),
             ("the 26th and 27th of October", vec![(26, Some(27))]),
             ("les 13 et 15 octobre", vec![(13, None), (15, None)]),
+            ("between October 12 and October 16", vec![(12, Some(16))]),
+            ("between October 12 and 16", vec![(12, Some(16))]),
+            (
+                "between the 12th and the 16th of October",
+                vec![(12, Some(16))],
+            ),
+            ("entre le 12 et le 16 octobre", vec![(12, Some(16))]),
+            (
+                "between October 12, 14 and October 16",
+                vec![(12, None), (16, None)],
+            ),
             ("10月12日和14日停课", vec![(12, None), (14, None)]),
             // Something else that is counted.
             ("due October 13 and 15 points", vec![(13, None)]),
