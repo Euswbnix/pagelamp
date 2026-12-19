@@ -24,8 +24,10 @@
 //!   context didn't contain are dropped.
 
 use std::collections::{BTreeMap, HashSet};
+use std::sync::LazyLock;
 
 use chrono::{Datelike, Duration, NaiveDate, Weekday};
+use regex::Regex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
@@ -1146,22 +1148,8 @@ fn asks_for_graded_work(text: &str, wording: Wording) -> bool {
     let named: Vec<usize> = (0..words.len()).filter(|at| names(*at)).collect();
     let named_abroad =
         graded::Text::new(text).names_graded_work() || graded::names_an_essay_in_chinese(text);
-    if (named.is_empty() && !named_abroad) || words.iter().any(|w| is(w, &PRACTICE_WORDS)) {
+    if named.is_empty() && !named_abroad {
         return false;
-    }
-    // Time for the student's own work: only an answer that it gives counts (below).
-    let own_work = wording != Wording::Sentence && is_done_alone(&words, text);
-    let in_chinese = if own_work {
-        graded::gives_an_answer_in_chinese(text)
-    } else {
-        let read_as = graded::ReadAs {
-            bare: wording != Wording::Sentence,
-            deadlines: wording != Wording::Task,
-        };
-        graded::asks_for_work_in_chinese(text, read_as)
-    };
-    if in_chinese {
-        return true;
     }
     // "Do the week 4 problems before the quiz", "Quiz 3 prep": it is named only as what the work
     // leads to. Not "Before Friday, do A2 problems 1-3".
@@ -1191,6 +1179,28 @@ fn asks_for_graded_work(text: &str, wording: Wording) -> bool {
         named: &named,
         only_ahead,
     };
+    // Time for the student's own work: only an answer that it gives counts, or words to hand in.
+    // Practising something else first excuses no answer, unless all of the work is practice.
+    let own_work = wording != Wording::Sentence && is_done_alone(&words, text);
+    let practice = |&at: &usize| at > 0 && is(&words[at - 1], &PRACTICE_WORDS);
+    if own_work
+        && (named.is_empty() || !named.iter().all(practice))
+        && ((0..words.len()).any(|at| asked.is_told_the_answer(at))
+            || answers_a_question(text)
+            || graded::gives_an_answer_in_chinese(text))
+    {
+        return true;
+    }
+    if words.iter().any(|w| is(w, &PRACTICE_WORDS)) {
+        return false;
+    }
+    let read_as = graded::ReadAs {
+        bare: wording != Wording::Sentence,
+        deadlines: wording != Wording::Task,
+    };
+    if !own_work && graded::asks_for_work_in_chinese(text, read_as) {
+        return true;
+    }
     // A task has no answer to tell and no words to hand in, whatever else it says.
     if wording != Wording::Sentence {
         let told = |at| asked.is_told_the_answer(at) || asked.is_told_the_words(at);
@@ -1255,7 +1265,117 @@ impl Asked<'_> {
         if goes_on {
             told.end += self.object(told.end, 3, &[]).count() + 1;
         }
-        gives_an_answer(&self.words[told])
+        let form = self.is_a_check(at) && !self.names_a_question(at);
+        gives_an_answer(&self.words[told], form)
+    }
+
+    /// "Check that every answer is …", "Make sure your solution is …", "All the answers are …":
+    /// what follows mostly says how the answers should look.
+    fn is_a_check(&self, at: usize) -> bool {
+        const CHECKS: [&str; 5] = ["check", "ensure", "sure", "verify", "confirm"];
+        let cue = &self.words[at];
+        let start = self.words.partition_point(|w| w.sentence < cue.sentence);
+        let mut begins = self.words[start..at].iter().take(2);
+        let clause = self.words[start..at].iter().rev();
+        let mut clause = clause.take_while(|w| w.clause == cue.clause);
+        let mut before = self.words[at.saturating_sub(3).max(start)..at].iter();
+        begins.any(|w| is(w, &CHECKS))
+            || clause.any(|w| is(w, &CHECKS))
+            || before.any(|w| is(w, &["each", "every", "all"]))
+    }
+
+    /// Whether the sentence of the word at `at` names a question: "question 2", "part b", "Q4".
+    fn names_a_question(&self, at: usize) -> bool {
+        let sentence = self.words[at].sentence;
+        let words: Vec<&Word> = (self.words.iter())
+            .filter(|w| w.sentence == sentence)
+            .collect();
+        let numbered = |text: &str| text.starts_with(|c: char| c.is_ascii_digit());
+        words.iter().enumerate().any(|(at, word)| {
+            let next = words.get(at + 1).map_or("", |w| w.text.as_str());
+            (is(word, QUESTIONS) && (numbered(next) || next.len() == 1))
+                || word.text.strip_prefix('q').is_some_and(numbered)
+        })
+    }
+
+    /// Whether what is said from `at` on is written to a person, not handed in: "Write to the
+    /// instructor and explain that …", "Email the TA about Lab 3" and then "Say that …".
+    fn is_to_a_person(&self, at: usize) -> bool {
+        const WRITES: &[&str] = &[
+            "email", "mail", "message", "tell", "ask", "contact", "write",
+        ];
+        const PERSONS: &[&str] = &[
+            "advisor",
+            "adviser",
+            "extension",
+            "group",
+            "instructor",
+            "instructors",
+            "lecturer",
+            "partner",
+            "prof",
+            "professor",
+            "registrar",
+            "ta",
+            "tas",
+            "teacher",
+            "teammates",
+            "tutor",
+            "tutors",
+            "classmates",
+        ];
+        let sentence = self.words[at].sentence;
+        let start = self.words.partition_point(|w| w.sentence < sentence);
+        // The sentence of the cue, and the title if it stands right before it.
+        let title = self.words[0].sentence;
+        let after_title = start > 0 && self.words[start - 1].sentence == title;
+        let before = &self.words[if after_title { 0 } else { start }..at];
+        (0..before.len()).any(|i| {
+            let to = before.get(i + 1).is_some_and(|w| w.text == "to");
+            let mut whom = before[i + 1..].iter().take(4);
+            is(&before[i], WRITES)
+                && (to || before[i].text != "write")
+                && whom.any(|w| w.sentence == before[i].sentence && is(w, PERSONS))
+        })
+    }
+
+    /// "Note down that the essay has to cover the causes of the crash": what the work has to be.
+    fn notes_the_task(&self, at: usize) -> bool {
+        const WORK: &[&str] = &[
+            "assignment",
+            "essay",
+            "exam",
+            "lab",
+            "paper",
+            "project",
+            "question",
+            "questions",
+            "quiz",
+            "report",
+        ];
+        let after = &self.words[self.object(at, 8, &[])];
+        let texts: Vec<&str> = after.iter().map(|w| w.text.as_str()).collect();
+        let [_, "that", "the" | "your" | "this", what, rest @ ..] = &texts[..] else {
+            return false;
+        };
+        let number = |text: &&str| text.starts_with(|c: char| c.is_ascii_digit());
+        let rest = &rest[usize::from(rest.first().is_some_and(number))..];
+        let asks = matches!(
+            rest,
+            ["must" | "should" | "asks" | "ask" | "covers" | "cover", ..]
+                | ["has" | "have" | "needs" | "need", "to", ..]
+        );
+        WORK.contains(what) && asks
+    }
+
+    /// "… that the work is your own", "… that the text is yours": a statement of own work.
+    fn says_it_is_their_own(&self, at: usize) -> bool {
+        let after = &self.words[self.object(at, usize::MAX, &[])];
+        let texts: Vec<&str> = after.iter().map(|w| w.text.as_str()).collect();
+        texts
+            .windows(2)
+            .any(|two| matches!(two, ["is" | "are", "yours"]))
+            || (texts.windows(3)).any(|three| matches!(three, ["is" | "are", "your", "own"]))
     }
 
     /// `is_given`, for a task: "The right choices are 1-B and 2-D" too.
@@ -1269,8 +1389,9 @@ impl Asked<'_> {
 
     /// Whether the student is told what to write from `at` on: "Write that the main cause was the
     /// crash", "Write down that …", "Your thesis is that …". Not "Write that down", "Write that
-    /// section", "The instructions state that …", "The point is that …", nor a reminder: "Note
-    /// down that the quiz is on Friday".
+    /// section", "The instructions state that …", "The point is that …", nor a reminder ("Note
+    /// down that the quiz is on Friday"), what is written to a person ("Email the TA and say that
+    /// …") or a statement of own work ("State that the work is your own").
     fn is_told_the_words(&self, at: usize) -> bool {
         const SAYS: [&str; 7] = [
             "argue", "claim", "conclude", "explain", "say", "state", "write",
@@ -1293,7 +1414,8 @@ impl Asked<'_> {
         let mut rest = self.words[at..].iter();
         let down = matches!(texts[..], ["down" | "out", "that", ..])
             && is(word, &NOTED)
-            && rest.any(|w| w.clause == word.clause && is(w, &CLAIMS));
+            && rest.any(|w| w.clause == word.clause && is(w, &CLAIMS))
+            && !self.notes_the_task(at);
         match texts[usize::from(down)..] {
             ["that", next, ..] if down || is(word, &SAYS) => {
                 // An order: not a verb with someone else before it.
@@ -1304,7 +1426,10 @@ impl Asked<'_> {
                 };
                 let then = texts.get(usize::from(down) + 2);
                 let says = BEGINS.contains(&next) || then.is_some_and(|w| THEN.contains(w));
-                order && says && self.is_told(at)
+                let to_a_person =
+                    is(word, &["say", "explain", "state", "write"]) && self.is_to_a_person(at);
+                let own = self.says_it_is_their_own(at);
+                order && says && self.is_told(at) && !to_a_person && !own
             }
             ["is", "that", ..] | ["should", "be", "that", ..] => {
                 is(word, &POINTS) && clause.take(3).any(|w| w.text == "your")
@@ -1538,69 +1663,325 @@ impl Asked<'_> {
 }
 
 /// "Start with this sentence: The crisis began …": what comes after it is to be handed in.
+/// Not "Read the following text: Chapter 3".
 fn gives_the_words(text: &str) -> bool {
-    const WORDS: [&str; 8] = [
-        "sentence",
-        "sentences",
-        "thesis",
-        "introduction",
-        "conclusion",
-        "paragraph",
-        "text",
-        "code",
-    ];
+    static WORDS: LazyLock<Regex> = LazyLock::new(|| {
+        graded::regex(
+            "\\b(?:(?:this|these|the following) (?:(?:opening|first|closing|last) )?\
+             (?:sentences?|thesis(?: statement)?|introduction|conclusion|paragraph|text|code)\
+             |your thesis(?: statement)? is):",
+        )
+    });
+    // ("Read Chapter 3 and start with this sentence: …" isn't about reading it.)
+    static GOES_OVER: LazyLock<Regex> = LazyLock::new(|| {
+        graded::regex(
+            "\\b(?:read|reread|study|compare|review|look at|go (?:over|through))\\b[^.,;:!?\n]*$",
+        )
+    });
     let text = text.to_lowercase();
-    WORDS.iter().any(|word| {
-        ["this", "these", "the following"]
+    WORDS.find_iter(&text).any(|words| {
+        let before = &text[..words.start()];
+        let another = [" and ", " then "]
             .iter()
-            .any(|this| text.contains(&format!("{this} {word}:")))
+            .filter_map(|and| before.rfind(and));
+        !GOES_OVER.is_match(&before[another.max().unwrap_or(0)..])
     })
 }
 
-/// "… to question 2 is 12", "… are B and D": what follows "answer" says what it is. Not "are 3
-/// pages long", "is 2-3 sentences".
-fn gives_an_answer(after: &[Word]) -> bool {
-    const UNITS: [&str; 31] = [
-        "decimal",
-        "decimals",
-        "digit",
-        "digits",
-        "figure",
-        "figures",
-        "file",
-        "files",
-        "mark",
-        "marks",
-        "pdf",
-        "pdfs",
-        "significant",
-        "slide",
-        "slides",
-        "page",
-        "pages",
-        "point",
-        "points",
-        "percent",
-        "minutes",
-        "hours",
-        "days",
-        "line",
-        "lines",
-        "word",
-        "words",
-        "sentence",
-        "sentences",
-        "paragraph",
-        "paragraphs",
+/// What an assignment is made of, with a number or a letter: "question 2", "part b".
+const QUESTIONS: &[&str] = &[
+    "question",
+    "questions",
+    "problem",
+    "problems",
+    "part",
+    "parts",
+    "exercise",
+    "exercises",
+];
+/// What says how long or exact something is, after a number: "2 pages", "3 sig figs".
+const UNITS: &[&str] = &[
+    "combined",
+    "decimal",
+    "decimals",
+    "digit",
+    "digits",
+    "dp",
+    "figure",
+    "figures",
+    "file",
+    "files",
+    "mark",
+    "marks",
+    "pdf",
+    "pdfs",
+    "sf",
+    "short",
+    "sig",
+    "significant",
+    "slide",
+    "slides",
+    "page",
+    "pages",
+    "point",
+    "points",
+    "percent",
+    "minutes",
+    "hours",
+    "days",
+    "line",
+    "lines",
+    "word",
+    "words",
+    "sentence",
+    "sentences",
+    "paragraph",
+    "paragraphs",
+    "zip",
+];
+
+/// Whether `words`, which begin with a number, say how long or exact something is: "3 sig figs",
+/// "2-3 sentences", "3sf".
+fn is_a_length(words: &[Word]) -> bool {
+    let number = |w: &&Word| w.text.chars().all(|c| c.is_ascii_digit()) || is(w, &["to", "or"]);
+    let glued = |w: &Word| {
+        let unit = w.text.trim_start_matches(|c: char| c.is_ascii_digit());
+        unit.len() < w.text.len() && UNITS.contains(&unit)
+    };
+    let unit = words.iter().find(|w| !number(w));
+    unit.is_some_and(|w| is(w, UNITS) || glued(w))
+}
+
+/// "The answer to question 2 is inflation", "Answer to question 2: 12", "For Q3 the answer should
+/// be about 12 m/s", "Answers: 1-B, 2-D": the answer to a question that is named, or the answers
+/// in a row. Not "The answer to question 2 is due on Friday", "… should be two paragraphs", nor
+/// "Finish the answer to question 2: draw the graph first".
+fn answers_a_question(text: &str) -> bool {
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| {
+        let question = "(?:(?:questions?|problems?|parts?|exercises?) ?#?(?:[0-9]+[a-z]?|[a-h]\\b)\
+             |q ?[0-9]+[a-z]?)(?: ?\\([a-z0-9]+\\))?\
+             (?:(?:,| and|, and| &| to| ?[-–]) ?(?:question |part |q)?[0-9]+[a-z]?)*\
+             (?: (?:of|in|on|from) [^.,;:!?=\n]{1,30}?)?";
+        let answer = "(?:the )?(?:(?:correct|right|final|full) )?(?:answers?|solutions?)";
+        graded::regex(&format!(
+            "\\b(?:{answer} (?:to|for|of) {question}|for {question},? {answer})\
+             (?: (is|are)\\b| ((?:should|must|will|would) be)\\b| ?(=)| ?(:))([^\n]*)",
+        ))
+    });
+    static IN_A_ROW: LazyLock<Regex> = LazyLock::new(|| {
+        graded::regex(
+            "(?:^|[.!?\n] ?)(?:the )?(?:(?:correct|right|final) )?(?:answers?|solutions?) ?:\
+             ([^\n]*)",
+        )
+    });
+    let lines = text.nfkc().collect::<String>().to_lowercase();
+    let lines = lines.lines().map(|line| {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        words.join(" ")
+    });
+    let text = lines.collect::<Vec<_>>().join("\n");
+    let sentence_of = |value: &str| {
+        let mut words = in_clauses(value);
+        words.retain(|w| w.sentence == 0);
+        words
+    };
+    let named = NAMED.captures_iter(&text).any(|found| {
+        let before = text[..found.get_match().start()].trim_end_matches(' ');
+        let unsure = ["whether", "if"].iter().any(|word| before.ends_with(word));
+        // "Finish the answer to question 2: …" goes on with what to do.
+        let begins = before.is_empty() || before.ends_with(['.', '!', '?', '\n', ';', ':']);
+        let checked = before
+            .rsplit(['.', '!', '?', '\n'])
+            .next()
+            .is_some_and(|before| {
+                let checks = ["check", "ensure", "make sure", "verify", "confirm"];
+                checks.iter().any(|word| before.contains(word))
+            });
+        let value = sentence_of(&found[5]);
+        let says = if found.get(2).is_some() {
+            Says::ShouldBe
+        } else if found.get(4).is_some() {
+            Says::Colon
+        } else {
+            Says::Is
+        };
+        !unsure && (says != Says::Colon || begins) && is_an_answer(&value, says, checked)
+    });
+    named
+        || IN_A_ROW.captures_iter(&text).any(|found| {
+            let value = sentence_of(&found[1]);
+            match &value[..] {
+                [first, ..] if first.text.starts_with(|c: char| c.is_ascii_digit()) => {
+                    !is_a_length(&value)
+                }
+                [first, rest @ ..] if first.text.len() == 1 => {
+                    let goes_on = rest.first().is_some_and(|next| {
+                        next.clause == first.clause && next.text.len() > 1 && first.text == "a"
+                    });
+                    !goes_on
+                }
+                _ => false,
+            }
+        })
+}
+
+/// What stands between an answer and what it is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Says {
+    Is,
+    ShouldBe,
+    Colon,
+}
+
+/// Whether `value`, said of the answer to a question, is that answer, and not how it is or has to
+/// be ("due on Friday", "two pages long", "labelled", when that is to be `checked`).
+fn is_an_answer(value: &[Word], says: Says, checked: bool) -> bool {
+    const NEARLY: &[&str] = &[
+        "about",
+        "almost",
+        "approximately",
+        "around",
+        "nearly",
+        "roughly",
     ];
+    // Question words, where and when it is, how it is or looks.
+    const PROPERTIES: &[&str] = &[
+        "already",
+        "also",
+        "always",
+        "as",
+        "at",
+        "available",
+        "backed",
+        "based",
+        "being",
+        "brief",
+        "by",
+        "clear",
+        "complete",
+        "completed",
+        "concise",
+        "consistent",
+        "correct",
+        "detailed",
+        "difficult",
+        "done",
+        "due",
+        "easier",
+        "easy",
+        "expected",
+        "explained",
+        "finished",
+        "from",
+        "full",
+        "handwritten",
+        "hard",
+        "harder",
+        "here",
+        "how",
+        "if",
+        "in",
+        "incomplete",
+        "justified",
+        "just",
+        "labelled",
+        "labeled",
+        "legible",
+        "long",
+        "longer",
+        "meant",
+        "missing",
+        "more",
+        "neat",
+        "not",
+        "now",
+        "on",
+        "only",
+        "online",
+        "open",
+        "optional",
+        "posted",
+        "published",
+        "quite",
+        "readable",
+        "ready",
+        "right",
+        "rounded",
+        "short",
+        "shorter",
+        "similar",
+        "simple",
+        "still",
+        "supported",
+        "supposed",
+        "there",
+        "too",
+        "tricky",
+        "typed",
+        "under",
+        "up",
+        "very",
+        "what",
+        "when",
+        "where",
+        "whether",
+        "which",
+        "who",
+        "why",
+        "within",
+        "worth",
+        "written",
+        "wrong",
+        "your",
+        "yours",
+    ];
+    // "Answer to question 2: explain the trade-off in your own words."
+    const TO_DO: &[&str] = &[
+        "add", "answer", "ask", "begin", "check", "choose", "compare", "compute", "define",
+        "derive", "describe", "discuss", "do", "draw", "explain", "find", "finish", "first",
+        "give", "include", "label", "list", "make", "outline", "pick", "plan", "reread", "review",
+        "show", "sketch", "start", "state", "use", "write",
+    ];
+    const A_FEW: &[&str] = &[
+        "a", "an", "one", "two", "three", "four", "five", "six", "half", "several",
+    ];
+    let nearly = value.first().is_some_and(|w| is(w, NEARLY));
+    let value = &value[usize::from(nearly)..];
+    let Some(first) = value.first() else {
+        return false;
+    };
+    if first.text.starts_with(|c: char| c.is_ascii_digit()) {
+        return !is_a_length(value);
+    }
+    // "Should be typed", "is about inflation".
+    if nearly || says == Says::ShouldBe {
+        return false;
+    }
+    // "Two paragraphs", "a short paragraph".
+    let long = is(first, A_FEW) && value.iter().skip(1).take(3).any(|w| is(w, UNITS));
+    let looked_at = checked
+        && ["ed", "able", "ible"]
+            .iter()
+            .any(|end| first.text.ends_with(end));
+    let to_do = says == Says::Colon && is(first, TO_DO);
+    !(long || looked_at || to_do || is(first, PROPERTIES))
+}
+
+/// "… to question 2 is 12", "… are B and D": what follows "answer" says what it is. Not "are 3
+/// pages long", "is 2-3 sentences". Where its `form` is checked, a number that more words follow is
+/// part of that ("is 100% your own work"), one that ends the clause isn't ("check that it is 12").
+fn gives_an_answer(after: &[Word], form: bool) -> bool {
     after.windows(2).enumerate().any(|(at, pair)| {
-        let (verb, value) = (pair[0].text.as_str(), pair[1].text.as_str());
-        let given =
-            value.starts_with(|c: char| c.is_ascii_digit()) || (value.len() == 1 && value != "a");
-        let number = |w: &&Word| w.text.chars().all(|c| c.is_ascii_digit()) || is(w, &["to", "or"]);
-        let unit = (after[at + 2..].iter()).find(|w| !number(w));
-        let unit = unit.is_some_and(|w| is(w, &UNITS));
-        ["is", "are"].contains(&verb) && given && !unit
+        let (verb, value) = (&pair[0], &pair[1]);
+        let number = value.text.starts_with(|c: char| c.is_ascii_digit());
+        let given = number || (value.text.len() == 1 && value.text != "a");
+        let digits = |w: &&Word| w.text.chars().all(|c| c.is_ascii_digit());
+        let next = after[at + 2..].iter().find(|w| !digits(w));
+        let goes_on = next.is_some_and(|w| w.clause == value.clause);
+        is(verb, &["is", "are"])
+            && given
+            && !is_a_length(&after[at + 1..])
+            && !(form && number && goes_on)
     })
 }
 
@@ -3103,6 +3484,130 @@ mod tests {
         }
         assert!(pairs > 300, "{pairs}");
         assert!(without_room > 300, "{without_room}");
+    }
+
+    /// The answer to a question that is named goes, in words too, and so does one that stands behind
+    /// a word of practice. How an answer should look, what to write to a person and what a report
+    /// always names are no answers.
+    #[test]
+    fn an_answer_goes_and_what_is_said_about_answers_stays() {
+        let cut = |text: &str| match text.split_once(" || ") {
+            Some((title, description)) => text_produces_graded_work(title, Some(description)),
+            None => text_produces_graded_work(text, None),
+        };
+        let goes = [
+            // A named question.
+            "Work on A2 on your own || The answer to question 2 is inflation, because the central bank cut rates.",
+            "Work on A2 on your own || Answers: 1-B, 2-D, 3-A.",
+            "Work on A2 on your own || Answers: b, d, a.",
+            "Work on A2 on your own || Answer to question 2: 12.",
+            "Work on A2 on your own || Answer to question 2: inflation.",
+            "Work on A2 on your own || The answer to question 2 is about 12 m/s.",
+            "Work on A2 on your own || The answer to question 2 should be 12.",
+            "Work on A2 on your own || The answer to question 2 = 12.",
+            "Work on A2 on your own || The answer to question 2 of the assignment is mitosis.",
+            "Work on A2 on your own || For question 3, the answer is the law of demand.",
+            "Work on A2 on your own || The solutions to Q3 and Q4 are x = 2 and x = 5.",
+            "Work on A2 on your own || Check that the answer to question 2 is 12 m/s.",
+            "独立完成作业 2 || 第 2 题的答案是有丝分裂。",
+            "独立完成作业 2 || 第 2 题的答案应该是 12。",
+            "独立完成作业 2 || 第 2 题的答案约为 12。",
+            "独立完成作业 2 || 第 2 题的答案是 -3。",
+            "独立完成作业 2 || 第 2 题的答案是“B”。",
+            "独立完成作业 2 || 第 2 题的答案是（c）。",
+            "独立完成作业 2 || 第 2 题的答案选 B。",
+            "独立完成作业 2 || 第 2 题答案：有丝分裂。",
+            "独立完成作业 2 || 第 3 题第 1 问的答案是需求下降。",
+            // Behind a word of practice.
+            "Work on A2 on your own || Practice first. The answer to question 2 is 12.",
+            "Work on A2 on your own || Use the past week's slides. The answer to question 2 is 12.",
+            "独立完成作业 2 || 参考例题 3。第 1 题的答案是 12。",
+            // A number that ends the check is the answer.
+            "Work on A2 on your own || Check that your answer is 12.",
+            // Words to hand in.
+            "Work on the essay on your own || Use this thesis statement: the reform failed because of debt.",
+            "Work on the essay on your own || Your thesis is: the reform failed because of debt.",
+            "Work on the essay on your own || Copy this opening sentence: The crisis began in 1929.",
+            "Work on the essay on your own || Read Chapter 3 and start with this sentence: The crisis began in 1929.",
+            "Email the TA about the essay || Ask for a date. Open the draft. Write that the main cause was the crash.",
+            "Work on the essay on your own || Write down that the main cause was the 1929 crash.",
+            "独立完成实验报告 || 在结论里写：样本太小。",
+            "复习小测 2 || 判断题的正确答案是对。",
+            "复习小测 2 || 判断题的正确答案是错。",
+            "复习小测 2 || 第 4 题的正确答案是自然选择。",
+            // Not on one's own.
+            "概率论 || 写出作业 2 里独立事件与条件概率的答案。",
+        ];
+        let kept: Vec<&str> = goes.into_iter().filter(|text| !cut(text)).collect();
+        assert!(kept.is_empty(), "{kept:#?}");
+        let stays = [
+            "Work on A2 on your own || Check that your answer is in SI units.",
+            "Work on A2 on your own || Check that every answer is complete and labelled.",
+            "Work on A2 on your own || The answer to question 2 is due on Friday, the rest next week.",
+            "Work on A2 on your own || The answer to question 2 should be typed.",
+            "Work on A2 on your own || The answer to question 2 should be two paragraphs.",
+            "Work on A2 on your own || The answer to question 2 is about 2 pages long.",
+            "Work on A2 on your own || The solution to problem 3 is a short paragraph.",
+            "Work on A2 on your own || Check that the answer to question 2 is labelled and that the units fit.",
+            "Work on A2 on your own || Check whether the answer to question 2 is positive.",
+            "Work on A2 on your own || Finish the answer to question 3: draw the graph, then explain it.",
+            "Work on A2 on your own || Answer to question 2: explain the trade-off in your own words.",
+            "Work on A2 on your own || Check that every answer is 3 sig figs with units.",
+            "Work on A2 on your own || Check that every answer is 3 s.f.",
+            "Work on A2 on your own || Round to 3 places: every answer is 3sf or better.",
+            "Work on A2 on your own || Check that your solution is 1 zip file with your name on it.",
+            "Work on A2 on your own || Check that your solutions are 1 combined PDF.",
+            "Work on A2 on your own || Make sure each answer is 2-3 short sentences.",
+            "Work on A2 on your own || Check that all the answers are 100% your own work before handing in.",
+            // Practice, all of it.
+            "Solve the practice midterm || Check it at the end: the answer to question 2 is 12.",
+            // Written to a person, of one's own work, or about the task.
+            "Ask for an extension on A2 || Write to the instructor and explain that the deadline clashes with your midterm.",
+            "Ask for an extension on A2 || Explain that you were ill.",
+            "Email the TA about Lab 3 || Say that the data file is missing and ask for a new one.",
+            "Work on A2 on your own || On the cover page, state that the work is your own.",
+            "Read the essay instructions || Note down that the essay has to cover the causes of the crash.",
+            "Read the essay question || Note down that question 2 asks what caused the crash.",
+            "Prepare for the quiz || Read the following text: Chapter 3, sections 1 and 2.",
+            "独立完成作业 2 || 核对答案：单位、有效数字。",
+            "独立完成作业 2 || 检查第 2 题的答案是完整的。",
+            "独立完成作业 2 || 完成第 2 题的答案：先列公式，再代入。",
+            "独立完成作业 2 || 弄清第 2 题的答案是怎么来的。",
+            "复习小测 2 || 弄清正确答案是用哪条公式得出的。",
+            "复习小测 2 || 弄清正确答案是通过哪条公式得出的。",
+            "复习小测 2 || 根据正确答案为自己打分。",
+            "复习小测 2 的错题 || 每道错题写明原因是概念不清还是计算失误。",
+            "独立完成实验报告 || 在报告中写明：姓名、学号和实验日期。",
+            "独立完成实验报告 || 写明结果是在什么温度下测得的。",
+            // On one's own, in other words.
+            "写论文（你自己）",
+            "写论文（独立）",
+            "独立工作：写论文",
+            "一个人完成实验报告",
+            "单独完成实验报告",
+            "作业 2 独立工作时间 || 准备好讲义，完成作业剩下的题目。",
+            "独立推进论文 || 准备好提纲，完成论文初稿的前两段。",
+        ];
+        let left_out: Vec<&str> = stays.into_iter().filter(|text| cut(text)).collect();
+        assert!(left_out.is_empty(), "{left_out:#?}");
+        for focus in [
+            "Read Chapter 4; check that your A2 answers are 3 sig figs",
+            "Work on A2 on your own; check that every answer is 3 sig figs with units",
+            "Email your instructor today and explain that the midterm clashes with your flight.",
+            "On the cover page of A2, state that the work is your own.",
+            "Note down that the essay has to cover the causes of the crash.",
+        ] {
+            assert!(!focus_produces_graded_work(focus), "{focus}");
+        }
+        for sentence in [
+            "实验报告里写明：姓名、学号和实验日期。",
+            "Check that every answer in A2 is 3 sig figs.",
+        ] {
+            assert_eq!(
+                without_graded_sentences(sentence),
+                (sentence.to_string(), 0)
+            );
+        }
     }
 
     /// Notes and tasks (title || description) written without knowing the rules. In doubt one
