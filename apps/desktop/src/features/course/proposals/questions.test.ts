@@ -81,6 +81,16 @@ describe("a choice between the day in force and another one", () => {
     expect(mustChoose("last_class", 1, ["2027-04-09"], ["2027-04-06"], inForce)).toBe(false);
   });
 
+  // Two parts are in force, and the new outline gives one: its last class is April's or December's.
+  it("goes by the day that the question's own part has now before another part's", () => {
+    expect(mustChoose("last_class", 0, ["2027-04-09"], ["2026-12-08"])).toBe(true);
+    expect(mustChoose("last_class", 0, ["2026-12-08"], ["2027-04-09"])).toBe(false);
+    expect(mustChoose("first_class", 0, ["2027-01-11"], ["2026-09-08"])).toBe(true);
+    // Its own part has neither day.
+    expect(mustChoose("last_class", 0, ["2027-04-06"], ["2027-04-09"])).toBe(true);
+    expect(mustChoose("last_class", 0, ["2027-04-09"], ["2027-04-06"])).toBe(false);
+  });
+
   it("has one while no dates are in force, or ones without that date", () => {
     const own: Days = ["2027-01-12"];
     const { segments } = CALENDAR;
