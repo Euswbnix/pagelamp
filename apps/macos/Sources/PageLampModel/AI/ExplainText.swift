@@ -80,8 +80,8 @@ public struct ExplainText: Sendable {
     /// "2 materials were too long to read whole: only the first part of each was read."; nil when
     /// everything that was read was read to its end.
     public func readInPart(_ explanation: WeeklyExplanation) -> String? {
-        guard let count = explanation.meta.context?.materialsTrimmed, count > 0 else { return nil }
-        return l10n.plural("explain.result.readInPart", count: Int(count))
+        let count = explanation.meta.context.materialsTrimmed
+        return count > 0 ? l10n.plural("explain.result.readInPart", count: Int(count)) : nil
     }
 
     // MARK: The history

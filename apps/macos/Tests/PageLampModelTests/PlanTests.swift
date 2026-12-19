@@ -373,7 +373,9 @@ struct PlanModelTests {
         await plan.generate()
         #expect(plan.draftRequest?.uiLanguage == "zh-Hans")
         #expect(plan.againEstimate.request == plan.estimateRequest)
-        #expect(plan.draftRequest?.with(overrideBudget: true).uiLanguage == "zh-Hans")
+        await plan.againEstimate.settle()
+        await plan.writeAgain()
+        #expect(plan.draftRequest?.uiLanguage == "zh-Hans")
     }
 
     @Test("no active course: nothing to plan")

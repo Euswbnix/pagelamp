@@ -45,7 +45,7 @@ export function ExplanationView({
   // The facade says which left-out materials "include" brings back.
   const includable = explanation.left_out.filter((m) => m.includable);
   const includeNoteId = useId();
-  const readInPart = explanation.meta.context?.materials_trimmed ?? 0;
+  const readInPart = explanation.meta.context.materials_trimmed;
 
   return (
     <article className="space-y-5">

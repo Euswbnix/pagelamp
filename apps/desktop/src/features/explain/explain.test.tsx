@@ -358,12 +358,8 @@ describe("Course → Explain: what the facade does", () => {
     const original = api.explainWeek.bind(api);
     vi.spyOn(api, "explainWeek").mockImplementation(async (...args) => {
       const written = await original(...args);
-      const context = written.meta.context;
-      if (!context) throw new Error("an explanation says what it was written from");
-      return {
-        ...written,
-        meta: { ...written.meta, context: { ...context, materials_trimmed: cut } },
-      };
+      const context = { ...written.meta.context, materials_trimmed: cut };
+      return { ...written, meta: { ...written.meta, context } };
     });
     const { user } = renderRoute(`${paths.course(READABLE)}?tab=explain`, { api });
     await user.click(await explainButton());
