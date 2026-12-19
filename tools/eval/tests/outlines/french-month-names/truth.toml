@@ -4,7 +4,6 @@ folder = "DEM271H7 Les jardins"
 expected = "proposal"
 
 not_stated = ["exam_period", "final_exam", "weeks"]
-known_limit = "PageLamp's date reader doesn't know French month names, so every date is dropped"
 
 [[segment]]
 first_class = { date = "2026-09-09", quote = "Les cours commencent le mercredi 9 septembre 2026" }

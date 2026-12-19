@@ -105,7 +105,12 @@ describe("mock calendar proposals", () => {
     expect(proposal?.conflicts[0]?.options).toHaveLength(2);
     // The schedule page's date, and PageLamp's own (no label, no quote).
     expect(proposal?.dates[0]?.alternatives).toHaveLength(2);
-    expect(proposal?.conflicts.map((c) => c.options.length)).toEqual([2, 0]);
+    expect(proposal?.conflicts).toHaveLength(1);
+    expect(proposal?.not_shown?.map((w) => w.code)).toEqual([
+      "week_after_break",
+      "days_off",
+      "days_off",
+    ]);
     expect(view.candidates.map((c) => c.reason).sort()).toEqual(["syllabus", "title_schedule"]);
     // Listed before question (b) is answered: what would be sent is what the answer is about.
     expect(view.blocked).toBe("material_sharing_unanswered");
@@ -136,6 +141,8 @@ describe("mock calendar proposals", () => {
     const after = await api.courseOverview(FITTED);
     expect(after.timeline.notes_week).toBe(before.timeline.notes_week);
     expect(after.lifecycle.last_activity).toBe(before.lifecycle.last_activity);
+    // Its outline doesn't show all of it: an estimate, until the dates are saved.
+    expect(after.timeline.term.anchor_confidence).toBe("medium");
   });
 
   it("keeps the notes' week and the last activity when dates are saved with the form", async () => {

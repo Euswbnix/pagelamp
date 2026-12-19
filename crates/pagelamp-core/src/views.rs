@@ -1231,6 +1231,7 @@ fn calendar_in_force(
             origin: row.origin,
             ai_label,
             disagrees_with_notes: row.checks.disagrees_with_notes,
+            not_shown: !row.checks.not_shown.is_empty(),
             stale,
             copied,
         }),

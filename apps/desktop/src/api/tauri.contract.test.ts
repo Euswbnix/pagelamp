@@ -139,6 +139,13 @@ it("sends the commands and arguments the Rust side expects", async () => {
   await api.downloadMaterialFiles(COURSE, ["contract-test-material"], onEvent);
   await api.scanCourseCalendar(COURSE);
   await api.acceptCalendarProposal(1, null);
+  await api.saveProposalDates(1, {
+    first_class: "2026-09-08",
+    last_class: "2026-12-08",
+    exams_end: null,
+    breaks: [],
+    second_segment: null,
+  });
   await api.acceptPassingProposals([1]);
   await api.dismissCalendarProposal(1);
   await api.syllabusReadingOffers();

@@ -570,7 +570,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     },
     backendExists: async (backend) =>
       (await ai.aiStatus()).backends.some((b) => sameBackend(b.backend, backend)),
-    applyCalendar: (c, input, origin, aiLabel) => {
+    applyCalendar: (c, input, origin, aiLabel, doubted) => {
       // Accepted: the course's own calendar, and its dates no longer the copied ones.
       ownCalendars.add(c.course.id);
       copiedCalendars.delete(c.course.id);
@@ -586,6 +586,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       c.lifecycle = { ...next.lifecycle, last_activity: c.lifecycle.last_activity };
       c.course.term_start = input.first_class ?? c.course.term_start;
       c.course.term_source = "user";
+      if (doubted) markInDoubt(c);
     },
   });
 
@@ -921,14 +922,14 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
   }
 
   /**
-   * PageLamp doubts the calendar in force (its materials disagree, or changed since), so it
-   * counts weeks at Medium, and a copy of it does too: like the facade.
+   * PageLamp doubts the calendar in force (its materials disagree, don't show all of it, or
+   * changed since), so it counts weeks at Medium, and a copy of it does too: like the facade.
    */
   function inDoubt(c: MockCourse): boolean {
     return hasCalendar(c) && c.timeline.term.anchor_confidence !== "high";
   }
 
-  /** The calendar just copied here counts weeks at Medium, until it is saved here. */
+  /** The calendar just put in force here counts weeks at Medium, until it is saved here. */
   function markInDoubt(c: MockCourse) {
     const { timeline } = c;
     c.timeline = {

@@ -313,6 +313,8 @@ const MIRRORED: &[&str] = &[
     "ProposedDate",
     "ConflictCode",
     "CalendarConflict",
+    "NotShownCode",
+    "NotShown",
     "DropReason",
     "DropCount",
     "ChangeCode",

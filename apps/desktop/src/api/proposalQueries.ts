@@ -2,7 +2,7 @@
 // §7; F3). Beside queries.ts so the course lane's additions stay in their own file; the keys
 // live under `queryKeys.all`, so every sync and every mutation refreshes them.
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "./context";
 import { queryKeys } from "./queries";
 import type { CourseDatesInput, SyncEvent } from "./types";
@@ -17,12 +17,22 @@ function useInvalidateAll() {
   return () => client.invalidateQueries({ queryKey: queryKeys.all });
 }
 
-export function useCourseCalendar(courseId: string, enabled = true) {
+export function useCourseCalendar(courseId: string) {
   const api = useApi();
   return useQuery({
     queryKey: proposalKeys.courseCalendar(courseId),
     queryFn: () => api.courseCalendar(courseId),
-    enabled,
+  });
+}
+
+/** The calendars of several courses at once (one query each, same cache as useCourseCalendar). */
+export function useCourseCalendars(courseIds: string[]) {
+  const api = useApi();
+  return useQueries({
+    queries: courseIds.map((courseId) => ({
+      queryKey: proposalKeys.courseCalendar(courseId),
+      queryFn: () => api.courseCalendar(courseId),
+    })),
   });
 }
 
@@ -73,6 +83,17 @@ export function useAcceptCalendarProposal() {
   return useMutation({
     mutationFn: (v: { proposalId: number; edits: CourseDatesInput | null }) =>
       api.acceptCalendarProposal(v.proposalId, v.edits),
+    onSuccess: invalidate,
+  });
+}
+
+/** Accept a proposal with the dates saved in its form (the student's own). */
+export function useSaveProposalDates() {
+  const api = useApi();
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: (v: { proposalId: number; dates: CourseDatesInput }) =>
+      api.saveProposalDates(v.proposalId, v.dates),
     onSuccess: invalidate,
   });
 }

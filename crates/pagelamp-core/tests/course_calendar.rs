@@ -1418,6 +1418,7 @@ fn user_calendar(draft: &DatesDraft) -> CalendarInForce {
         origin: CalendarOrigin::User,
         ai_label: None,
         disagrees_with_notes: false,
+        not_shown: false,
         stale: false,
         copied: false,
     }
@@ -1553,6 +1554,13 @@ fn reading_week_from_confirmed_calendar() {
         (disputed.current_week, disputed.confidence),
         (Some(8), Confidence::Medium)
     );
+    // So does one accepted although its outline doesn't show all of it (§7.6).
+    let mut unproved = user_calendar(&fall_draft(false));
+    unproved.not_shown = true;
+    case.calendar = Some(unproved);
+    let unproved = case.timeline("2026-11-02");
+    assert_eq!(unproved.term.anchor_confidence, Confidence::Medium);
+    assert_eq!(unproved.confidence, Confidence::Medium);
     // So does one whose quoted syllabus changed and lost a quote (§7.8).
     let mut stale = user_calendar(&fall_draft(false));
     stale.stale = true;
@@ -1803,12 +1811,11 @@ fn dates_form_problems_are_reported_together() {
 /// CAL-40 (the core part): an injected syllabus can't forge a date or slip one in quietly.
 #[test]
 fn injected_syllabus_cannot_forge_dates() {
-    use pagelamp_core::calendar::assemble::{
-        AssembleInput, ConflictCode, CrossChecks, DateKind, assemble,
-    };
+    use pagelamp_core::calendar::assemble::{AssembleInput, CrossChecks, assemble};
     use pagelamp_core::calendar::extraction::{
         CalendarExtraction, ClaimKind, ExtractedClaim, StatedTerm,
     };
+    use pagelamp_core::calendar::proof::NotShownCode;
     use pagelamp_core::calendar::text::TextPart;
     use pagelamp_core::calendar::validate::{
         DropReason, SourceMaterial, ValidationContext, validate,
@@ -1884,6 +1891,7 @@ fn injected_syllabus_cannot_forge_dates() {
     };
     let ctx = ValidationContext {
         today: Some(date("2026-09-28")),
+        first_class: None,
         outer_frame: None,
         session_start: Some(date("2026-09-01")),
         week_one_monday: None,
@@ -1906,14 +1914,11 @@ fn injected_syllabus_cannot_forge_dates() {
         full_year: false,
     })
     .unwrap();
-    // The injected final exam is outside the exam period: a conflict, never passing.
+    // The injected final exam is outside the exam period: named, and never passing.
     assert!(!assembled.passing);
-    assert!(
-        assembled
-            .conflicts
-            .iter()
-            .any(|c| c.code == ConflictCode::Inconsistent && c.kind == DateKind::FinalExam)
-    );
+    let exam = Some(date("2026-10-01"));
+    let mut left = assembled.not_shown.iter();
+    assert!(left.any(|what| what.code == NotShownCode::DatesDontFit && what.date == exam));
     // The rest of the calendar is the syllabus's own.
     assert_eq!(
         assembled.calendar.segments[0].first_class,
@@ -1960,6 +1965,26 @@ fn a_student_end_beats_the_lms_or_folder_end() {
         case.lifecycle("2026-12-30").state,
         LifecycleState::Finishing
     );
+}
+
+/// §6.2: a folder's own dates bound its course as the LMS term does, and they need both ends.
+#[test]
+fn a_folders_dates_are_its_outer_frame() {
+    let folder = |end: Option<&str>| CourseTermData {
+        synced_term_start: Some(date("2025-09-08")),
+        synced_term_end: end.map(date),
+        ..CourseTermData::default()
+    };
+    let case = Case::new(folder_course(), folder(Some("2025-12-05")));
+    assert_eq!(
+        case.timeline("2026-09-28").term.outer_frame,
+        Some(DateSpan {
+            start: date("2025-09-08"),
+            end: date("2025-12-05")
+        })
+    );
+    let case = Case::new(folder_course(), folder(None));
+    assert_eq!(case.timeline("2026-09-28").term.outer_frame, None);
 }
 
 /// Review 1b: a legacy end the resolver dropped doesn't end the course.

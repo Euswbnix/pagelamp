@@ -162,6 +162,6 @@ folder would hold). Copy a similar one. Invent everything: no real course, schoo
 date needs the exact words it comes from, and everything the outline doesn't say goes under
 `not_stated`. Where a schedule gives its weeks' dates, say which week the first class is in
 (`first_week`) and whether a break has a number (`numbered`); elsewhere PageLamp counts the weeks by
-itself, and they aren't scored (but for `year-prose`, which keeps a known limit tested). `cargo test
--p pagelamp-eval` checks that the words are really in the text PageLamp reads, and that a perfect
-answer would be right.
+itself, and they aren't scored (but for `year-prose`, which tests that the winter half goes on from the
+fall's count). `cargo test -p pagelamp-eval` checks that the words are really in the text PageLamp
+reads, and that a perfect answer would be right.

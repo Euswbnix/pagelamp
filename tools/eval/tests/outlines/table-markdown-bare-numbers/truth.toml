@@ -4,7 +4,6 @@ folder = "DEM203H7 The Physics of Kites"
 expected = "proposal"
 
 not_stated = ["exam_period", "final_exam"]
-known_limit = "a row copied as it stands starts with a vertical bar, so PageLamp doesn't see its bare week number and drops the whole table"
 week_header = "| Week | Date | Topic |"
 stated_term = { text = "Fall 2026", quote = "Fall 2026. One class a week" }
 

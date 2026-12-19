@@ -14,12 +14,16 @@ use pagelamp_app::ai::{
     GenStage, HeldCourse, ModelChoice, RetentionFact,
 };
 use pagelamp_app::{
-    ActivityItem, ActivityKind, App, AppErrorKind, CalendarBatchEvent, ReadCalendarOptions,
+    ActivityItem, ActivityKind, App, AppErrorKind, CalendarBatchEvent, CourseDatesInput,
+    ReadCalendarOptions,
 };
 use pagelamp_core::ai::{
     AiFeature, BlockReason, Effort, MaterialSharing, ModelErrorKind, ProviderRow, UsageRecord,
 };
 use pagelamp_core::calendar::candidates::{CandidateLeftOut, CandidateReason};
+use pagelamp_core::calendar::proof::NotShownCode;
+use pagelamp_core::calendar::proposal::CalendarProposal;
+use pagelamp_core::dates::{days_between, week_one_monday};
 use pagelamp_core::model::*;
 use pagelamp_core::secrets::{MemorySecrets, SecretBackend};
 use pagelamp_core::store::{GenerationStatus, Store};
@@ -49,6 +53,17 @@ fn first_class_words() -> String {
 
 fn last_class_words() -> String {
     format!("The last day of classes is {}.", spoken(day(70)))
+}
+
+/// Rows of the schedule near its start and its end, which show how the weeks are counted.
+fn week_rows() -> String {
+    let start = week_one_monday(day(-13));
+    let weeks = days_between(start, day(70)) / 7;
+    let row = |week: i64| {
+        let tuesday = start + TimeDelta::days(7 * (week - 1) + 1);
+        format!("Week {week} ({}): Topic {week}\n", spoken(tuesday))
+    };
+    format!("{}{}", row(2), row(weeks))
 }
 
 fn add_material(
@@ -134,9 +149,10 @@ fn app_with_courses(dir: &Path) -> App {
     let syllabus = format!(
         "{} {} Office hours are posted on the course page every week, and the late policy \
          and the grading scheme are in the outline. Bring questions to tutorials: they are \
-         the best place to practise before the tests.",
+         the best place to practise before the tests.\n{}",
         first_class_words(),
-        last_class_words()
+        last_class_words(),
+        week_rows()
     );
     add_material(
         &store,
@@ -582,7 +598,7 @@ async fn a_model_reads_the_syllabus_into_a_proposal_the_student_accepts() {
         .unwrap();
     assert_eq!(proposal.origin, CalendarOrigin::Ai);
     assert_eq!(proposal.calendar.segments[0].first_class, day(-13));
-    assert!(proposal.passing, "{:?}", proposal.conflicts);
+    assert!(proposal.passing, "{proposal:?}");
     let label = proposal.ai_label.clone().unwrap();
     assert_eq!(
         (label.backend_label.as_str(), label.model.as_str()),
@@ -641,6 +657,67 @@ async fn a_model_reads_the_syllabus_into_a_proposal_the_student_accepts() {
     let timeline = app.course_timeline("DEMO101").unwrap();
     assert_eq!(timeline.term.anchor_origin, Some(CalendarOrigin::Ai));
     assert!(timeline.term.week_one_monday.is_some());
+}
+
+/// What the materials state in plain words is looked up beside the model's answer: in the
+/// outlines that are read, never in one the student removed, nor in another material whose
+/// dated part went along.
+#[tokio::test]
+async fn a_removed_outline_is_not_searched_for_dates_either() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let other_dates = format!(
+        "Classes begin {}. The last day of classes is {}.",
+        spoken(day(-12)),
+        spoken(day(71))
+    );
+    let store = Store::open(&app.db_path()).unwrap();
+    for (id, title) in [
+        ("file/old", "Old course outline.pdf"),
+        ("file/notes", "Notes for tutorials"),
+    ] {
+        add_material(&store, "101", id, MaterialKind::File, title, &other_dates);
+    }
+    drop(store);
+    let notes = format!("{SOURCE}/file/notes");
+    let server = with_local_model(&app).await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(answer(&good_extraction()))
+        .mount(&server)
+        .await;
+    let read = async |id: &str| {
+        let options = ReadCalendarOptions::default();
+        app.read_course_calendar("DEMO101", id, options, |_| {})
+            .await
+            .unwrap()
+    };
+    let sources = |proposal: &CalendarProposal| -> Vec<String> {
+        let conflicts = proposal.conflicts.iter().flat_map(|c| &c.options);
+        conflicts
+            .flat_map(|option| &option.evidence)
+            .map(|evidence| evidence.title.clone())
+            .collect()
+    };
+
+    // Read too: its dates, which the model passed over, are shown beside the others.
+    app.set_calendar_sources("DEMO101", vec![], vec![notes.clone()])
+        .unwrap();
+    let proposal = read("gen-1").await;
+    assert!(!proposal.passing);
+    assert!(sources(&proposal).contains(&"Old course outline.pdf".to_string()));
+
+    let old = format!("{SOURCE}/file/old");
+    app.set_calendar_sources("DEMO101", vec![], vec![old])
+        .unwrap();
+    let proposal = read("gen-2").await;
+    assert!(proposal.passing, "{proposal:?}");
+
+    // The notes' dated part goes to the model, and the notes are still no outline.
+    app.set_calendar_sources("DEMO101", vec![notes], vec![])
+        .unwrap();
+    let proposal = read("gen-3").await;
+    assert_eq!(sources(&proposal), Vec::<String>::new());
 }
 
 /// The notes' "class events (which can include some deadlines)": the events a calendar feed says
@@ -1912,6 +1989,223 @@ async fn a_restored_scan_calendar_is_offered_again_in_full() {
     assert!(again.calendar.breaks.iter().any(|b| !b.label.is_empty()));
 }
 
+/// An outline that states the classes and numbers no week: the proposal says what to compare,
+/// asks nothing, isn't accepted with others, and counts weeks as an estimate until the student
+/// saves the dates.
+#[test]
+fn what_the_outline_doesnt_show_is_listed_and_counts_as_an_estimate() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let store = Store::open(&app.db_path()).unwrap();
+    let dates = format!("{} {}", first_class_words(), last_class_words());
+    let kind = MaterialKind::File;
+    add_material(&store, "202", "file/o", kind, "Course outline", &dates);
+    let proposal = app.scan_course_calendar("DEMO202").unwrap().unwrap();
+    let codes: Vec<NotShownCode> = proposal.not_shown.iter().map(|what| what.code).collect();
+    assert_eq!(codes, [NotShownCode::WeekNumbers]);
+    assert!(!proposal.passing && proposal.conflicts.is_empty());
+    let refused = app.accept_passing_proposals(vec![proposal.id]).unwrap_err();
+    assert_eq!(refused.kind, AppErrorKind::Invalid);
+
+    let view = app.accept_calendar_proposal(proposal.id, None).unwrap();
+    assert_eq!(view.status, CalendarStatus::Accepted);
+    let confidence = || {
+        let timeline = app.course_timeline("DEMO202").unwrap();
+        timeline.term.anchor_confidence
+    };
+    assert_eq!(confidence(), Confidence::Medium);
+    assert!(view.accepted.unwrap().in_doubt);
+    app.set_course_dates("DEMO202", Some(plain_form())).unwrap();
+    assert_eq!(confidence(), Confidence::High);
+}
+
+/// The dates form with the dates of the outlines here.
+fn plain_form() -> CourseDatesInput {
+    CourseDatesInput {
+        first_class: Some(day(-13)),
+        first_week_number: None,
+        last_class: Some(day(70)),
+        exams_end: None,
+        breaks: vec![],
+        second_segment: None,
+    }
+}
+
+/// An app whose course DEMO202 has an outline that gives the classes and numbers no week.
+fn app_with_a_bare_outline(dir: &Path) -> App {
+    let app = app_with_courses(dir);
+    let store = Store::open(&app.db_path()).unwrap();
+    let dates = format!("{} {}", first_class_words(), last_class_words());
+    let kind = MaterialKind::File;
+    add_material(&store, "202", "file/o", kind, "Course outline", &dates);
+    app
+}
+
+/// "These dates are right" ends the estimate without a change of the dates, once.
+#[test]
+fn the_dates_in_force_can_be_confirmed_as_they_are() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_a_bare_outline(temp.path());
+    let confirm = || app.confirm_course_calendar("DEMO202");
+    assert_eq!(confirm().unwrap_err().kind, AppErrorKind::NotFound);
+    let proposal = app.scan_course_calendar("DEMO202").unwrap().unwrap();
+    assert_eq!(confirm().unwrap_err().kind, AppErrorKind::NotFound);
+    let view = app.accept_calendar_proposal(proposal.id, None).unwrap();
+    let before = view.accepted.unwrap();
+    assert!(before.in_doubt);
+
+    let after = confirm().unwrap().accepted.unwrap();
+    assert_eq!(after.calendar, before.calendar);
+    assert_eq!(after.origin, CalendarOrigin::User);
+    assert!(!after.in_doubt);
+    let timeline = app.course_timeline("DEMO202").unwrap();
+    assert_eq!(timeline.term.anchor_confidence, Confidence::High);
+    // Nothing is left to confirm: the calendar in force stays the one it is.
+    assert_eq!(confirm().unwrap().accepted.unwrap(), after);
+}
+
+/// What the student saves in a proposal's form is the student's own, changed or not; an answer
+/// to its questions leaves open what the outline doesn't show.
+#[test]
+fn dates_saved_in_a_proposals_form_are_the_students_own() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_a_bare_outline(temp.path());
+    let scan = || app.scan_course_calendar("DEMO202").unwrap().unwrap().id;
+    let other = CourseDatesInput {
+        last_class: Some(day(71)),
+        ..plain_form()
+    };
+    for dates in [plain_form(), other] {
+        let view = app.accept_calendar_proposal(scan(), Some(dates.clone()));
+        assert!(view.unwrap().accepted.unwrap().in_doubt);
+        app.set_course_dates("DEMO202", None).unwrap();
+        let view = app.save_proposal_dates(scan(), dates.clone()).unwrap();
+        let own = view.accepted.unwrap();
+        assert!(!own.in_doubt);
+        assert_eq!(own.calendar.segments[0].last_class, dates.last_class);
+        let timeline = app.course_timeline("DEMO202").unwrap();
+        assert_eq!(timeline.term.anchor_confidence, Confidence::High);
+        app.set_course_dates("DEMO202", None).unwrap();
+    }
+}
+
+/// Once the student took a proposal and saved the dates, a sync doesn't offer it again; the scan
+/// the student asks for still says what it finds, and a changed outline is news.
+#[tokio::test]
+async fn a_sync_doesnt_offer_again_what_the_student_settled() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = App::open_at_with_secrets(temp.path().join("data"), Arc::new(MemorySecrets::new()))
+        .unwrap();
+    let root = temp.path().join("Courses");
+    let outline = root.join("DEMO707 Field Methods/Course outline.md");
+    std::fs::create_dir_all(outline.parent().unwrap()).unwrap();
+    let dates = format!("{}\n{}", first_class_words(), last_class_words());
+    let words = format!("{dates}\n\n{}", week_rows());
+    std::fs::write(&outline, format!("# DEMO707 Course Outline\n\n{words}")).unwrap();
+    let source = app.add_folder_source(&root, None, None).unwrap();
+    let sync = || app.sync_source(&source.id, pagelamp_app::SyncRequest::default(), |_| {});
+    let proposals = || app.course_calendar("DEMO707").unwrap().proposals;
+    sync().await.unwrap();
+    app.accept_calendar_proposal(proposals()[0].id, None)
+        .unwrap();
+    app.set_course_dates("DEMO707", Some(plain_form())).unwrap();
+    sync().await.unwrap();
+    assert!(proposals().is_empty());
+    assert!(app.scan_course_calendar("DEMO707").unwrap().is_some());
+    app.dismiss_calendar_proposal(proposals()[0].id).unwrap();
+    let more = "Office hours move to Thursdays.";
+    std::fs::write(
+        &outline,
+        format!("# DEMO707 Course Outline\n\n{words}{more}\n"),
+    )
+    .unwrap();
+    sync().await.unwrap();
+    assert_eq!(proposals().len(), 1);
+}
+
+/// Choosing the proposal's own dates accepts it as it is, and a question can be answered although
+/// the outline gives no last class for its exam period.
+#[test]
+fn a_question_can_be_answered_where_the_last_class_is_open() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let store = Store::open(&app.db_path()).unwrap();
+    let (start, end) = (day(75), day(85));
+    let text = format!(
+        "{}\nFinal exam period: {} to {}.\nFinal exam: {}.\n{}",
+        first_class_words(),
+        spoken(start),
+        spoken(end),
+        spoken(day(78)),
+        week_rows()
+    );
+    let other = format!("Classes begin {}.", spoken(day(-12)));
+    let kind = MaterialKind::File;
+    add_material(&store, "202", "file/o", kind, "Course outline", &text);
+    add_material(&store, "202", "file/s", kind, "Lecture schedule", &other);
+    let scan = || app.scan_course_calendar("DEMO202").unwrap().unwrap();
+    let answer = |first_class: NaiveDate| CourseDatesInput {
+        first_class: Some(first_class),
+        first_week_number: Some(1),
+        last_class: None,
+        exams_end: Some(end),
+        breaks: vec![],
+        second_segment: None,
+    };
+    let proposal = scan();
+    let first = proposal.calendar.segments[0].first_class;
+    assert_eq!(proposal.calendar.segments[0].last_class, None);
+    let exams = proposal.calendar.exam_period.unwrap();
+    assert_eq!((exams.start, exams.end), (start, end));
+    let questions = proposal.conflicts.len();
+    let readings = proposal.dates.iter().map(|date| date.alternatives.len());
+    assert_eq!(questions + readings.sum::<usize>(), 1, "{proposal:?}");
+
+    let accept = |id, first_class| {
+        let view = app.accept_calendar_proposal(id, Some(answer(first_class)));
+        view.unwrap().accepted.unwrap().calendar
+    };
+    let same = accept(proposal.id, first);
+    assert_eq!(same, proposal.calendar, "with its final exam and its weeks");
+    app.set_course_dates("DEMO202", None).unwrap();
+    let other = if first == day(-13) {
+        day(-12)
+    } else {
+        day(-13)
+    };
+    let changed = accept(scan().id, other);
+    assert_eq!(changed.segments[0].first_class, other);
+    assert_eq!(changed.segments[0].last_class, None);
+    assert_eq!(changed.exam_period, Some(exams));
+}
+
+/// What an earlier version of the scan proposed is replaced once the scan finds other dates.
+/// While it finds the same ones the proposal stays the one the student may be looking at, with
+/// what is known about them now.
+#[test]
+fn a_waiting_scan_proposal_follows_the_scan() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let scan = || app.scan_course_calendar("DEMO101").unwrap().unwrap();
+    let first = scan();
+    assert_eq!(scan(), first);
+    let store = Store::open(&app.db_path()).unwrap();
+    let earlier = "UPDATE course_calendars SET checks_json = '{\"passing\":false}' WHERE id = ?1";
+    store.conn().execute(earlier, [first.id]).unwrap();
+    let again = scan();
+    assert!(first.passing, "{first:?}");
+    assert_eq!(again, first);
+    assert_eq!(app.course_calendar("DEMO101").unwrap().proposals, [again]);
+    let (last, other) = (day(70).to_string(), day(69).to_string());
+    let earlier = "UPDATE course_calendars SET calendar_json = replace(calendar_json, ?2, ?3)
+                   WHERE id = ?1";
+    let changed = store.conn().execute(earlier, (first.id, last, other));
+    assert_eq!(changed.unwrap(), 1);
+    let again = scan();
+    assert_ne!(again.id, first.id);
+    assert_eq!(again.calendar, first.calendar);
+}
+
 #[test]
 fn what_a_proposal_changes_follows_the_calendar_in_force() {
     let temp = tempfile::tempdir().unwrap();
@@ -2099,6 +2393,7 @@ fn saving_or_accepting_a_calendar_ends_the_copied_mark() {
         .scan_course_calendar("DEMO101")
         .unwrap()
         .expect("dates in the syllabus");
+    assert!(proposal.passing, "{proposal:?}");
     app.accept_passing_proposals(vec![proposal.id]).unwrap();
     assert!(!marked());
     assert!(!says_copied(&app));
@@ -3276,7 +3571,12 @@ async fn scan_works_on_prohibited_course() {
         ("303", BlockReason::CourseHidden),
     ] {
         let course = format!("DEMO{external}");
-        let dates = format!("{} {}", first_class_words(), last_class_words());
+        let dates = format!(
+            "{} {}\n{}",
+            first_class_words(),
+            last_class_words(),
+            week_rows()
+        );
         add_material(
             &store,
             external,

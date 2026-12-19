@@ -7,7 +7,11 @@
 //! week arithmetic.
 
 use chrono::NaiveDate;
-use pagelamp_core::model::BreakKind;
+use pagelamp_core::calendar::{
+    CourseCalendar, DatesDraft, DatesProblem, SecondSegment, calendar_from_choices,
+    calendar_from_dates,
+};
+use pagelamp_core::model::{BreakKind, CalendarBreak, DateSpan};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -54,17 +58,59 @@ pub struct SegmentInput {
 impl CourseDatesInput {
     /// The calendar these dates make (`calendar_from_dates` computes the week numbering);
     /// `Invalid` without a first day of classes, or listing every problem at once.
-    pub(crate) fn to_calendar(&self) -> crate::Result<pagelamp_core::calendar::CourseCalendar> {
-        use pagelamp_core::calendar::{DatesDraft, SecondSegment, calendar_from_dates};
-        use pagelamp_core::model::{CalendarBreak, DateSpan};
+    pub(crate) fn to_calendar(&self) -> crate::Result<CourseCalendar> {
+        calendar_from_dates(&self.draft()?).map_err(|problems| refused(&problems))
+    }
 
+    /// `to_calendar` for the student's choices in a proposal (`calendar_from_choices`).
+    pub(crate) fn with_choices(&self, proposed: &CourseCalendar) -> crate::Result<CourseCalendar> {
+        calendar_from_choices(&self.draft()?, proposed).map_err(|problems| refused(&problems))
+    }
+
+    /// Whether these are the dates of `calendar`: the student chose what it already says.
+    pub(crate) fn is_of(&self, calendar: &CourseCalendar) -> bool {
+        let (first, second) = match calendar.segments.as_slice() {
+            [first] => (first, None),
+            [first, second] => (first, Some(second)),
+            _ => return false,
+        };
+        let same_second = match (&self.second_segment, second) {
+            (None, None) => true,
+            (Some(own), Some(second)) => {
+                own.first_class == second.first_class
+                    && own.last_class == second.last_class
+                    && own.first_week_number == Some(second.first_week_number)
+            }
+            _ => false,
+        };
+        // A break's label needn't be sent back.
+        let is_break = |own: &BreakInput| {
+            calendar.breaks.iter().any(|other| {
+                let span = DateSpan {
+                    start: own.start,
+                    end: own.end,
+                };
+                (own.kind, span, own.numbered) == (other.kind, other.span, other.numbered)
+                    && own.label.as_ref().is_none_or(|label| *label == other.label)
+            })
+        };
+        self.first_class == Some(first.first_class)
+            && self.first_week_number.unwrap_or(1) == first.first_week_number
+            && self.last_class == first.last_class
+            && self.exams_end == calendar.exam_period.map(|exams| exams.end)
+            && self.breaks.len() == calendar.breaks.len()
+            && self.breaks.iter().all(is_break)
+            && same_second
+    }
+
+    fn draft(&self) -> crate::Result<DatesDraft> {
         let first_class = self.first_class.ok_or_else(|| {
             crate::AppError::new(
                 crate::AppErrorKind::Invalid,
                 "Set the first day of classes.",
             )
         })?;
-        let draft = DatesDraft {
+        Ok(DatesDraft {
             first_class,
             first_week_number: self.first_week_number.unwrap_or(1),
             last_class: self.last_class,
@@ -95,10 +141,12 @@ impl CourseDatesInput {
                 restart_numbering: s.restart_numbering,
                 first_week_number: s.first_week_number,
             }),
-        };
-        calendar_from_dates(&draft).map_err(|problems| {
-            let text: Vec<&str> = problems.iter().map(|p| p.message()).collect();
-            crate::AppError::new(crate::AppErrorKind::Invalid, text.join("; "))
         })
     }
+}
+
+/// Every problem with the dates at once.
+fn refused(problems: &[DatesProblem]) -> crate::AppError {
+    let text: Vec<&str> = problems.iter().map(|p| p.message()).collect();
+    crate::AppError::new(crate::AppErrorKind::Invalid, text.join("; "))
 }
