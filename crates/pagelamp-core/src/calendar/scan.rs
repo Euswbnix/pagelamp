@@ -401,15 +401,18 @@ impl Rows<'_> {
     fn push(&mut self, cells: &str, header: Option<&str>) {
         let cells = cells.trim();
         let row = cells.replace('\n', " ");
-        let token = week_number(&row);
+        let headings = header.and_then(wording::headings);
         let bare = || header.and_then(|_| ROW_NUMBER.captures(&row)?[1].parse::<u32>().ok());
-        let Some(week) = token.or_else(bare) else {
+        let own = wording::row_number(&row, headings.as_deref()).or_else(bare);
+        // "3 | Sept 22 | Quiz 1 (week 1)": a week named later in the row isn't its own.
+        let opening = wording::row_number(&row, None);
+        let token = opening.or_else(|| week_number(&row).filter(|_| own.is_none()));
+        let Some(week) = token.or(own) else {
             return self.push_break(cells, header);
         };
         let mut claims = line_claims(&row, self.order, self.source);
         let exam =
             |c: &ExtractedClaim| matches!(c.kind, ClaimKind::ExamPeriod | ClaimKind::FinalExam);
-        let headings = header.and_then(wording::headings);
         let own = wording::week_dates(cells, headings.as_deref(), self.order);
         let names_break = wording::names_break(cells) == Some(true);
         let kind = if names_break || wording::names_week_off(cells, self.order) {

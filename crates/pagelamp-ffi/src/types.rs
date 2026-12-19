@@ -2124,6 +2124,8 @@ pub struct AlternativeDate {
     pub evidence: Vec<DateEvidence>,
     #[uniffi(default)]
     pub numbered: Option<bool>,
+    #[uniffi(default)]
+    pub first_week_number: Option<u32>,
 }
 
 #[uniffi::remote(Record)]

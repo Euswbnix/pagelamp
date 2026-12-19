@@ -371,9 +371,11 @@ pub(super) fn title(before: &str) -> Option<&str> {
 
 /// The line above the schedule whose heading, or one of whose rows, is at `at`.
 pub(super) fn title_at<'a>(lines: &[&'a str], at: usize) -> Option<&'a str> {
-    let is_row = |line: &&str| line.is_empty() || row_number(line, None).is_some();
-    let above = lines[..at].iter().rev().map(|line| line.trim());
-    let title = above.skip_while(is_row).next()?;
+    let is_row = |line: &&str| {
+        line.is_empty() || line.contains(['|', '\t']) || row_number(line, None).is_some()
+    };
+    let mut above = lines[..at].iter().rev().map(|line| line.trim());
+    let title = above.find(|line| !is_row(line))?;
     (title.chars().count() <= MAX_TITLE_CHARS && !title.ends_with(['.', '。'])).then_some(title)
 }
 

@@ -11,7 +11,8 @@
 //! - stated (its own words give its date): its week has its number;
 //! - a break row without a date: the week with its number is a break week, where the half has
 //!   one; a teaching row without a date: it isn't;
-//! - a row without a date is no week before the first class;
+//! - a row without a date is no week before the first class (but "Week 0: orientation" may be
+//!   the one before it, where a dated row shows the number);
 //! - a break row without a number between two numbered rows: the numbers go on past it, or
 //!   leave one out for it (heard only where the other rows leave it open).
 //!
@@ -27,6 +28,8 @@ use crate::term::{CalendarBreak, DateSpan, TeachingSegment, TermResolution};
 
 /// More breaks than this aren't tried one by one (the proposal doesn't pass anyway, V7).
 const MAX_BREAKS: usize = 6;
+/// How many numbers of rows are tried for a half's first week, the most frequent ones.
+const MAX_SUGGESTED: usize = 4;
 /// Weeks of a half whose last class isn't known.
 const OPEN_WEEKS: i64 = 30;
 /// A week with at most this many weekdays off has classes: it usually takes a number.
@@ -212,6 +215,7 @@ impl Table<'_> {
         if self.halves[0].first_class.weekday() == Weekday::Sat {
             numbers.push(2);
         }
+        let mut suggested = Vec::new();
         for (_, row, stated) in self.stated().filter(|(half, ..)| *half == 0) {
             // Above 1 only where no break could explain the difference.
             let no_break = self
@@ -228,9 +232,10 @@ impl Table<'_> {
                 && no_break
                 && number > 1
             {
-                numbers.push(number);
+                suggested.push(number);
             }
         }
+        numbers.extend(most_frequent(suggested));
         dedup(numbers)
     }
 
@@ -241,10 +246,12 @@ impl Table<'_> {
         let restarted = self.rows.iter().filter(|row| row.restarted);
         numbers.push(restarted.map(|row| row.number).min().unwrap_or(1));
         numbers.extend(self.first_saturday(1));
-        for (_, row, stated) in self.stated().filter(|(half, ..)| *half == 1) {
-            let before = self.weeks_before(numbered, 1, stated.monday);
-            numbers.extend(before.and_then(|before| row.number.checked_sub(before)));
-        }
+        let rows = self.stated().filter(|(half, ..)| *half == 1);
+        let suggested = rows.filter_map(|(_, row, stated)| {
+            let before = self.weeks_before(numbered, 1, stated.monday)?;
+            row.number.checked_sub(before)
+        });
+        numbers.extend(most_frequent(suggested.collect()));
         dedup(numbers)
     }
 
@@ -252,10 +259,11 @@ impl Table<'_> {
         let terms: Vec<TermResolution> = (0..self.halves.len())
             .map(|half| self.term(&tried, half))
             .collect();
+        let mut first_shown = false;
         for (half, row, stated) in self.stated() {
-            if teaching_week_on(&terms[half], stated.monday) != Some(row.number) {
-                tried.wrong += 1;
-            }
+            let fits = teaching_week_on(&terms[half], stated.monday) == Some(row.number);
+            tried.wrong += usize::from(!fits);
+            first_shown |= fits && half == 0;
         }
         for half in 0..self.halves.len() {
             let saturday = self.first_saturday(half);
@@ -300,7 +308,10 @@ impl Table<'_> {
             match (week, row.week_off) {
                 (Some((half, false)), Some(true)) if has_break(half) => tried.wrong += 1,
                 (Some((_, true)), Some(false)) => tried.wrong += 1,
-                (None, _) if !row.restarted && row.number < tried.first[0] => tried.wrong += 1,
+                (None, _) if !row.restarted && row.number < tried.first[0] => {
+                    let just_before = first_shown && row.number + 1 == tried.first[0];
+                    tried.wrong += usize::from(!just_before);
+                }
                 (None, _) => tried.beyond += 1,
                 _ => {}
             }
@@ -363,6 +374,18 @@ impl Table<'_> {
                 numbering.first[0].checked_sub(u32::try_from(before).ok()?)
             }
         }
+    }
+
+    /// `solve`, and for a day off whether it has a number: where a row is about that day.
+    pub(super) fn numbers(&self) -> Numbering {
+        let mut numbering = self.solve();
+        for (numbered, b) in numbering.numbered.iter_mut().zip(self.breaks) {
+            if !self.takes_week(&b.span) {
+                let about_it = |row: &Row| row.stated.is_some_and(|s| b.span.contains(s.on));
+                *numbered = self.rows.iter().any(about_it);
+            }
+        }
+        numbering
     }
 
     pub(super) fn solve(&self) -> Numbering {
@@ -462,6 +485,15 @@ impl Table<'_> {
             || weeks.first() == Some(&self.first_week(0))
             || weeks.len() > 1
     }
+}
+
+/// The numbers that most rows suggest, at most `MAX_SUGGESTED`.
+fn most_frequent(suggested: Vec<u32>) -> Vec<u32> {
+    let times = |number: &u32| suggested.iter().filter(|other| *other == number).count();
+    let mut numbers = dedup(suggested.clone());
+    numbers.sort_by_key(|number| std::cmp::Reverse(times(number)));
+    numbers.truncate(MAX_SUGGESTED);
+    numbers
 }
 
 fn dedup(numbers: Vec<u32>) -> Vec<u32> {
@@ -606,6 +638,64 @@ mod tests {
         let numbering = solve(&with_zero, &[]);
         assert_eq!(numbering.first, [0]);
         assert!(numbering.fits);
+    }
+
+    /// However many numbers a hostile table gives its weeks, few are tried, and the one that most
+    /// rows have is among them.
+    #[test]
+    fn only_a_few_numbers_are_tried() {
+        let halves = [
+            half("2026-09-08", Some("2026-12-08")),
+            half("2027-01-12", Some("2027-04-06")),
+        ];
+        let every = |on: &'static str| (1..=40).map(move |number| row(number, Some(on)));
+        let mut rows: Vec<Row> = every("2026-09-08").chain(every("2027-01-12")).collect();
+        rows.extend([row(8, Some("2026-09-15")), row(21, Some("2027-01-19"))]);
+        let table = Table {
+            halves: &halves,
+            breaks: &[],
+            rows: &rows,
+            noted: &[],
+            restarts: false,
+        };
+        let first = table.first_numbers(&[]);
+        assert!(first.len() <= 4 + MAX_SUGGESTED, "{first:?}");
+        assert!(first.contains(&7));
+        let second = table.second_numbers(&[], 1);
+        assert!(second.len() <= 4 + MAX_SUGGESTED, "{second:?}");
+        assert!(second.contains(&20));
+        assert!(!table.solve().fits);
+    }
+
+    /// "Week 0: orientation" without a date, above a table that shows Week 1 for the first class.
+    #[test]
+    fn a_week_before_the_first_one_may_stand_above_the_dated_rows() {
+        let dated = [row(1, Some("2026-09-08")), row(2, Some("2026-09-15"))];
+        let numbering = solve(&[&[row(0, None)][..], &dated].concat(), &[]);
+        assert_eq!(numbering.first, [1]);
+        assert!(numbering.fits);
+        // Two weeks before it are too many.
+        let third = [row(3, Some("2026-09-08")), row(4, Some("2026-09-15"))];
+        assert!(solve(&[&[row(2, None)][..], &third].concat(), &[]).fits);
+        assert!(!solve(&[&[row(1, None)][..], &third].concat(), &[]).fits);
+        // Without a date on any row, the first of them is the first week.
+        assert_eq!(solve(&[row(0, None), row(1, None)], &[]).first, [0]);
+    }
+
+    #[test]
+    fn a_day_off_has_the_number_of_a_row_about_it() {
+        let numbered = |on: &str| {
+            let table = Table {
+                halves: &[half(FALL.0, FALL.1)],
+                breaks: &[weeks_off("2026-10-13", "2026-10-13")],
+                rows: &[off(row(6, Some(on)))],
+                noted: &[],
+                restarts: false,
+            };
+            table.numbers().numbered
+        };
+        assert_eq!(numbered("2026-10-13"), [true]);
+        assert_eq!(numbered("2026-10-20"), [false]);
     }
 
     #[test]

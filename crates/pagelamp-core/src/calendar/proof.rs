@@ -318,20 +318,26 @@ impl Place<'_> {
                 let listed = rest.iter().take_while(goes_on).count() + 1;
                 self.read_list_of_days_off(&rest[..listed.min(rest.len())], facts);
             }
-            // "Last class" on one line and its day on the next.
+            let heading = at + count - 1;
+            let is_date = |line: &&&str| wording::is_date_cell(line, self.order);
+            // "Last class" on one line and its day on the next; or on the one before, in a list
+            // of dates and events, which ends with an event.
+            let list = lines[heading..].iter().enumerate();
+            let list = list
+                .take_while(|(at, line)| !line.trim().is_empty() && is_date(line) == (at % 2 == 1));
+            let dates_first = list.count() % 2 == 1;
+            let before = heading.checked_sub(1).and_then(|at| lines.get(at));
+            let before = before.filter(|line| dates_first && is_date(line));
             if count == 1
-                && let Some(next) = lines.get(at + 1)
-                && wording::is_date_cell(next, self.order)
+                && let Some(day) = before.or(lines.get(at + 1).filter(is_date))
                 && find_dates(line, self.order).is_empty()
             {
-                let both = format!("{line}: {}", next.trim());
+                let both = format!("{line}: {}", day.trim());
                 self.read_classes(&both, &find_dates(&both, self.order), facts);
             }
-            // (In a list of dates and events, the next date is the next event's.)
-            let heading = at + count - 1;
-            let follows_date = heading > 0 && wording::is_date_cell(lines[heading - 1], self.order);
-            if !follows_date {
-                self.read_list_of_days_off(&lines[heading..], facts);
+            match before {
+                Some(day) => self.read_list_of_days_off(&[lines[heading], day], facts),
+                None => self.read_list_of_days_off(&lines[heading..], facts),
             }
             at += count;
         }
@@ -692,8 +698,6 @@ impl Claimed<'_> {
             let exams = self.exam_period.filter(|_| ends_course);
             exams.is_some_and(|exams| last_before_exams(&self.rows, exams) == Some(date))
         });
-        let later = |on: NaiveDate| on > date && days_between(date, on) <= SAME_START_DAYS;
-        let shown = shown && !self.class_rows().any(later);
         (!shown || !self.is_class_day(date)).then(|| what.on(date).with(evidence.to_vec()))
     }
 
@@ -821,9 +825,22 @@ impl Claimed<'_> {
             NotShownCode::DaysOff,
             off.map(|evidence| (None, None, evidence)).collect(),
         );
+        // The app shows a Sunday in the week before it: the number of a course that meets on
+        // Sundays isn't the one the schedule gives its day.
+        let classes: Vec<NaiveDate> = self
+            .classes
+            .iter()
+            .flatten()
+            .flatten()
+            .map(|c| c.0)
+            .collect();
+        let week = |on: NaiveDate, monday| match classes.contains(&on) {
+            true => monday_of(on),
+            false => monday,
+        };
         let rows = self
             .dated()
-            .map(|(on, monday, row)| (on, vec![monday], row.week, &row.evidence));
+            .map(|(on, monday, row)| (on, vec![week(on, monday)], row.week, &row.evidence));
         let marks = self.facts.marks.iter();
         let marks = marks.map(|mark| (mark.on, mark.mondays.clone(), mark.week, &mark.evidence));
         let misfits = rows.chain(marks).filter(|(_, mondays, week, _)| {
@@ -1084,9 +1101,31 @@ mod tests {
         assert_eq!(left(&text), [WeekAfterBreak]);
         let jump = format!("{DATES}\n{}Week 12 (Nov 3): topic\n", weeks(&[7]));
         assert_eq!(left(&jump), [WeekAfterBreak, WeekDoesNotFit]);
-        // The break's own number is worth both sides.
+        // The number of a deadline shows nothing.
+        let due = format!("{DATES}The essay is due in Week 8 (November 3).\n\n");
+        assert_eq!(left(&format!("{due}{}", weeks(&[7]))), [WeekAfterBreak]);
+        // The break's own number is worth both sides, but not those of a month.
         let numbered = DATES.replace("Reading week:", "Reading week (Week 8):");
         assert_eq!(left(&numbered), []);
+        let winter = |days: &str, week: &str| {
+            let dates = "The first class is on October 13. The last class is on February 9.";
+            let rows: String = (1..=10)
+                .map(|week| {
+                    let on = add_days(day("2026-10-06"), 7 * week).format("%b %-d");
+                    format!("Week {week} ({on}): topic\n")
+                })
+                .collect();
+            let own = format!("{week} ({days}): Winter break\n");
+            let break_row = if week.is_empty() { "" } else { &own };
+            left(&format!(
+                "DEM101 Demos, Fall 2026\n{dates}\nWinter break: {days}.\n\n{rows}{break_row}"
+            ))
+        };
+        assert_eq!(winter("December 21 - January 1", "Week 11"), []);
+        assert_eq!(
+            winter("December 21 - January 15", "Week 11"),
+            [WeekAfterBreak]
+        );
         // Two breaks, each with its own weeks around it.
         let two = format!("{DATES}No classes November 16-20.\n\n{}", weeks(&[7, 9]));
         let proposal = scanned(&two);
@@ -1235,6 +1274,40 @@ mod tests {
         // The last row is no class, and the one before it too early.
         let closed = exams("December 22 to 23").replace("(Dec 8): topic", "(Dec 8): no class");
         assert_eq!(left(&closed), [LastClass]);
+        // Exams by another name, and rows that stand for their weeks.
+        let some = exams("December 10 to 21").replace("Final exam period", "Exams");
+        assert_eq!(left(&some), [LastClass]);
+        let words = "Exams: December 10 to 21.";
+        let first = "The first class is on September 8.";
+        let claims = vec![
+            claim(ClaimKind::FirstClass, "2026-09-08", None, first),
+            claim(
+                ClaimKind::ExamPeriod,
+                "2026-12-10",
+                Some("2026-12-21"),
+                words,
+            ),
+        ];
+        assert!(open(&read(&some, claims, Vec::new())).contains(&LastClass));
+        let of_week = exams("December 10 to 21").replace("(Dec 8)", "(week of Dec 7)");
+        assert_eq!(left(&of_week), [LastClass]);
+        // Of a part of the course, or in words that don't settle it.
+        let before = "Last class before the winter break: December 8.";
+        let words = DATES.replace("The last class is on December 8.", before);
+        assert!(left(&format!("{words}\n{table}")).contains(&LastClass));
+        let was = "The last class was on December 8.";
+        let words = DATES.replace("The last class is on December 8.", was);
+        let claims = vec![
+            claim(
+                ClaimKind::FirstClass,
+                "2026-09-08",
+                None,
+                "The first class is on September 8.",
+            ),
+            claim(ClaimKind::LastClass, "2026-12-08", None, was),
+        ];
+        let proposal = read(&format!("{words}\n{table}"), claims, Vec::new());
+        assert!(open(&proposal).contains(&LastClass));
         // Words that call another day so, also on the line above it.
         for words in [
             "The last lecture is on December 1.",
@@ -1243,6 +1316,88 @@ mod tests {
             let two = format!("{DATES}{words}\n\n{table}");
             assert!(left(&two).contains(&LastClass), "{words}");
         }
+    }
+
+    /// Rule of its own: whatever the words and the rows say, the class meets on that weekday.
+    #[test]
+    fn the_first_and_the_last_class_are_on_a_day_the_class_meets() {
+        let table = weeks(&(1..=14).collect::<Vec<_>>());
+        let left = |words: &str| left(&format!("{DATES}{words}\n\n{table}"));
+        assert_eq!(left("Lectures: Tuesdays, 1-3 pm"), []);
+        assert_eq!(left("Lectures: Tuesdays and Thursdays"), []);
+        let other = left("Lectures: Thursdays, 1-3 pm");
+        assert_eq!(other, [FirstClass, LastClass]);
+        // A course on Sundays: the app shows its days with the week before.
+        let sundays = |week: i64| {
+            let on = add_days(day("2026-09-06"), 7 * week).format("%b %-d");
+            format!("Week {week} ({on}): topic\n")
+        };
+        let words = "DEM101 Demos, Fall 2026\nThe first class is on September 13.";
+        let rows: String = (1..=13).map(sundays).collect();
+        let proposal = scanned(&format!(
+            "{words} The last class is on December 6.\n\n{rows}"
+        ));
+        assert_eq!(open(&proposal), [WeekDoesNotFit, WeekDoesNotFit]);
+        assert_eq!(proposal.conflicts, [], "no question with one date twice");
+    }
+
+    #[test]
+    fn the_line_above_the_rows_says_whose_they_are() {
+        let table = weeks(&(1..=14).collect::<Vec<_>>());
+        let dates = DATES.replace("The first class is on September 8. ", "");
+        let under = |title: &str| left(&format!("{dates}\n{title}\n{table}"));
+        assert_eq!(under("Schedule"), []);
+        assert_eq!(under("Lab schedule"), [FirstClass]);
+        // A sentence about the labs is no title.
+        let long = "In the labs everyone looks at what the readings of the week before say";
+        assert_eq!(under(long), []);
+        // Also of the last row, and of one that is called the last class.
+        let dates = DATES.replace(" The last class is on December 8.", "");
+        let called = table.replace("(Dec 8): topic", "(Dec 8): last class");
+        let under = |title: &str| left(&format!("{dates}\n{title}\n{called}"));
+        assert_eq!(under("Schedule"), []);
+        assert_eq!(under("Lab schedule"), [LastClass]);
+        assert_eq!(under(long), []);
+        let exams = format!("{dates}Final exam period: December 10 to 21.\n\nLab schedule\n");
+        assert_eq!(left(&format!("{exams}{table}")), [LastClass]);
+    }
+
+    #[test]
+    fn a_final_exam_is_stated_as_one() {
+        let table = weeks(&(1..=14).collect::<Vec<_>>());
+        let left = |words: &str| left(&format!("{DATES}{words}\n\n{table}"));
+        assert_eq!(left("Final exam: December 15"), []);
+        let home = "Take-home final exam: due December 15";
+        assert_eq!(left(home), [FinalExam]);
+    }
+
+    /// Lists of important dates with the day on the line before its event, and after it.
+    #[test]
+    fn a_day_in_a_list_is_its_own_events() {
+        let table = weeks(&(1..=14).collect::<Vec<_>>());
+        let events = [
+            (ClaimKind::FirstClass, "September 8", "First class"),
+            (ClaimKind::Break, "October 26-30", "Reading week"),
+            (ClaimKind::LastClass, "December 8", "Last class"),
+        ];
+        let left = |dates_first: bool| {
+            let line = |(_, on, what): &(ClaimKind, &str, &str)| match dates_first {
+                true => format!("{on}\n{what}\n"),
+                false => format!("{what}\n{on}\n"),
+            };
+            let on = ["2026-09-08", "2026-10-26", "2026-12-08"];
+            let claims = events.iter().zip(on).map(|(event, on)| {
+                let end = (event.0 == ClaimKind::Break).then_some("2026-10-30");
+                claim(event.0, on, end, line(event).trim())
+            });
+            let list: String = events.iter().map(line).collect();
+            let text = format!("DEM101 Demos, Fall 2026\nImportant dates\n{list}\n{table}");
+            let proposal = read(&text, claims.collect(), Vec::new());
+            assert_eq!(proposal.conflicts, []);
+            open(&proposal)
+        };
+        assert_eq!(left(true), []);
+        assert_eq!(left(false), []);
     }
 
     #[test]
@@ -1344,6 +1499,15 @@ mod tests {
             let words = format!("We don't meet on {on}.");
             assert_eq!(left(&words), expected, "{words}");
         }
+        // A week off in a row, and a calendar that has only its day.
+        let words = "No class on October 20.\n";
+        let without = DATES.replace("Reading week: October 26-30.\n", words);
+        let on = |week: i64| add_days(day("2026-09-01"), 7 * week).format("%b %-d");
+        let rows = (1..=14).map(|week| format!("Week {week} ({}): topic\n", on(week)));
+        let rows = rows.collect::<String>();
+        let rows = rows.replace("(Oct 20): topic", "(Oct 20): Reading week");
+        let codes = super::tests::left(&format!("{without}\n{rows}"));
+        assert_eq!(codes, [DaysOff]);
         // With the place's own words.
         let proposal = scanned(&format!("{DATES}Mid-term recess is in Week 11.\n\n{table}"));
         let quote = proposal.not_shown[0].evidence[0].quote.as_deref();

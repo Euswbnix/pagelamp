@@ -202,8 +202,11 @@ pub fn original_words(parts: &[TextPart], quote: &str) -> Option<OriginalWords> 
         .join("\n");
     let (mut seen, mut start, mut end) = (0, None, None);
     for (at, c) in text.char_indices() {
-        let mut one = [0; 4];
-        let counts = letters(c.encode_utf8(&mut one));
+        let counts = if c.is_ascii() {
+            usize::from(c.is_ascii_alphanumeric())
+        } else {
+            letters(c.encode_utf8(&mut [0; 4]))
+        };
         if counts == 0 {
             continue;
         }

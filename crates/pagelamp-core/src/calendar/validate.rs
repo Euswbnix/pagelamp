@@ -62,6 +62,10 @@ pub const MAX_QUOTE_CHARS: usize = 300;
 /// V11 limits.
 pub const MAX_LABEL_CHARS: usize = 80;
 pub const MAX_TOPIC_CHARS: usize = 120;
+/// More rows or claims than this are no outline of one course (four materials of a full-year
+/// course with a lecture, a lab and a tutorial a week have fewer), and each is looked up in the
+/// text.
+const MAX_STATEMENTS: usize = 400;
 /// V6: dates this far outside the outer frame are dropped.
 const FRAME_BEFORE_DAYS: i64 = 30;
 const FRAME_AFTER_DAYS: i64 = 45;
@@ -240,6 +244,10 @@ pub fn validate(
     ctx: &ValidationContext,
 ) -> Validated {
     let mut out = Validated::default();
+    if extraction.weeks.len().max(extraction.claims.len()) > MAX_STATEMENTS {
+        out.bad_output = true;
+        return out;
+    }
     let mut dropped: BTreeMap<DropReason, u32> = BTreeMap::new();
     let mut drop = |reason: DropReason| *dropped.entry(reason).or_default() += 1;
     let today = ctx.today.unwrap_or(NaiveDate::MIN);
@@ -356,14 +364,17 @@ pub fn validate(
     out.elsewhere = elsewhere.keys().map(|id| id.to_string()).collect();
     let of_this_year = |source: &SourceMaterial| !elsewhere.contains_key(&*source.material_id);
 
-    // V5: the anchor for the first class's year.
-    let explicit = claims
+    // V5: the anchor for the first class's year, not a date of another year's material.
+    let dates = claims
         .iter()
-        .map(|(_, _, found)| found.start)
-        .chain(
-            rows.iter()
-                .filter_map(|(_, _, found)| found.as_ref().map(|f| f.start)),
-        )
+        .map(|(_, source, found)| (source, found.start));
+    let row_dates = rows
+        .iter()
+        .filter_map(|(row, _, found)| Some((&row.source, found.as_ref()?.start)));
+    let explicit = dates
+        .chain(row_dates)
+        .filter(|(source, _)| of_this_year(source))
+        .map(|(_, start)| start)
         .find_map(|partial| {
             partial
                 .year
@@ -1120,9 +1131,11 @@ fn check_row<'a>(
         .first()
         .is_some_and(|first| !text[..first.range.start].chars().any(char::is_alphanumeric));
     // "28 oct. | Semaine de lecture": 28 is a day.
-    let number = leading_week_number(&row.quote, header.as_deref())
-        .filter(|_| !opens_with_date || week_number(&row.quote).is_some())
-        .or_else(|| wording::week_cell(&text, headings.as_deref()));
+    let named = || {
+        leading_week_number(&row.quote, header.as_deref())
+            .filter(|_| !opens_with_date || week_number(&row.quote).is_some())
+    };
+    let number = wording::row_number(&text, headings.as_deref()).or_else(named);
     if number.is_some_and(|number| number != week) {
         return Err(DropReason::DateNotInQuote);
     }

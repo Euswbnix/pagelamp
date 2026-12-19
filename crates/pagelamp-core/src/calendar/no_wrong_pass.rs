@@ -4,6 +4,7 @@
 
 use super::assemble::Assembled;
 use super::extraction::{ClaimKind, ExtractedClaim, ExtractedWeek, WeekKind};
+use super::proof::NotShownCode;
 use super::reading::tests::{FALL, claim, day, inputs};
 use super::scan;
 use crate::dates::add_days;
@@ -380,4 +381,135 @@ fn a_schedule_that_runs_to_the_exams_ends_the_classes() {
     // Not where the exams are weeks later: the rows may stop early.
     let proposal = scanned_on(&text("Final exam period: January 11 to 22."), FALL).unwrap();
     assert_eq!((last(&proposal), proposal.passing), (None, false));
+}
+
+/// The right reading of a few outlines that once gave another.
+#[test]
+fn what_the_scan_takes_from_an_outline() {
+    let dates = format!("{FIRST}{LAST}");
+    let calendar = |text: &str| scanned_on(text, FALL).unwrap().calendar;
+    // Two tables of one half: the first class is the earlier one's.
+    let plain = |first: &str| rows(first, 13, |week, on| format!("{week} | {on} | topic"));
+    let (group, all) = (plain("2026-09-10"), plain("2026-09-08"));
+    let two = format!(
+        "{LAST}\nGroup work\nWeek | Date | Topic\n{group}\nSchedule\nWeek | Date | Topic\n{all}"
+    );
+    let first = calendar(&fall(&two, "")).segments[0].first_class;
+    assert_eq!(first, day("2026-09-08"));
+    // A week of tests is no exam period, and a class that was moved has no range of days.
+    let midterms = format!("{dates}Midterm exam week: October 19-23\n");
+    assert_eq!(calendar(&fall(&midterms, &tuesdays())).exam_period, None);
+    let moved = format!("{FIRST}The last class has been moved from December 1 to December 8.\n");
+    let last = calendar(&fall(&moved, &tuesdays())).segments[0].last_class;
+    assert_eq!(last, None);
+    // A table with one cell a line and days for homework, and a break's row without a number:
+    // after a full row, or after its dash.
+    let cells = |first: &str, count, to: i64| {
+        rows(first, count, |week, on| {
+            let homework = add_days(day(first), 7 * week - 5).format("%b %-d");
+            format!("{}\n{on}\n{homework}\ntopic", week + to)
+        })
+    };
+    let (before, after) = (cells("2026-09-08", 7, 0), cells("2026-11-03", 6, 7));
+    for row in [
+        "Oct 26-30\nReading week",
+        "more\n–\nOct 26-30\nReading week",
+    ] {
+        let table = format!("Week\nDate\nHomework\nTopic\n{before}{row}\n{after}");
+        let proposal = scanned_on(&fall(&dates, &table), FALL).unwrap();
+        let breaks = proposal.calendar.breaks.iter();
+        let breaks: Vec<_> = breaks.map(|b| (b.span.start, b.span.end)).collect();
+        assert_eq!(breaks, [(day("2026-10-26"), day("2026-10-30"))], "{row:?}");
+        assert!(proposal.passing, "{row:?}: {:?}", proposal.not_shown);
+    }
+}
+
+/// Another year's material beside this one's: its dates are read around its own first class, and
+/// what the calendar takes from it is listed.
+#[test]
+fn a_date_of_another_years_material_is_named() {
+    let outline = fall(&format!("{FIRST}{LAST}"), &tuesdays());
+    let beside = |other: &str| {
+        let both = [("outline", &*outline), ("other", other)];
+        inputs(&both, FALL).scan(None).unwrap()
+    };
+    let proposal = beside("DEM101 Demos, Winter 2026\nFinal exam: April 20, 2026.");
+    assert_eq!(proposal.calendar.final_exam_on, Some(day("2026-04-20")));
+    let codes: Vec<_> = proposal.not_shown.iter().map(|what| what.code).collect();
+    assert_eq!(codes, [NotShownCode::AnotherYear]);
+    // Its full date doesn't move this year's.
+    for (term, exam) in [("2026", "April 20, 2026"), ("2025", "April 16, 2025")] {
+        let proposal = beside(&format!("DEM101 Demos, Winter {term}\nFinal exam: {exam}."));
+        let half = &proposal.calendar.segments[0];
+        assert_eq!(half.first_class, day("2026-09-08"), "{exam}");
+    }
+    // The years of a material's other dates go by its own first class.
+    let proposal =
+        beside("DEM101 Demos\nThe first class is on January 14.\nFinal exam: April 16, 2025.");
+    let halves = proposal.calendar.segments.iter();
+    let firsts: Vec<_> = halves.map(|half| half.first_class).collect();
+    assert_eq!(firsts, [day("2026-09-08")]);
+    // A date without a year is of its own material's year.
+    let proposal = beside("DEM101 Demos, Fall 2025\nFinal exam: April 20.");
+    assert_eq!(proposal.calendar.final_exam_on, Some(day("2026-04-20")));
+    let codes: Vec<_> = proposal.not_shown.iter().map(|what| what.code).collect();
+    assert_eq!(codes, [NotShownCode::AnotherYear, NotShownCode::Year]);
+    let dates = "The first class is on January 12. The last class is on April 6.\n";
+    let proposal = beside(&format!("DEM101 Demos\n{dates}Final exam: April 20, 2026."));
+    let last = proposal
+        .calendar
+        .segments
+        .iter()
+        .map(|half| half.last_class);
+    assert!(last.into_iter().any(|last| last == Some(day("2026-04-06"))));
+    assert!(!proposal.passing);
+}
+
+/// "Quiz 1 (week 1)" in the row of week 3 is no other number of the row.
+#[test]
+fn a_rows_number_is_the_one_it_begins_with() {
+    let dates = format!("{FIRST}{LAST}");
+    let table = rows("2026-09-08", 14, |week, on| {
+        let quiz = if week == 3 {
+            "Quiz 1 (week 1)"
+        } else {
+            "topic"
+        };
+        format!("{week} | {on} | {quiz}")
+    });
+    let text = fall(&dates, &format!("Week | Date | Topic\n{table}"));
+    let outline = inputs(&[("outline", &*text)], FALL);
+    let mut answer = scan::scan(&outline.sources);
+    let numbers: Vec<i64> = answer.weeks.iter().map(|row| row.week).collect();
+    assert_eq!(numbers, (1..=14).collect::<Vec<_>>());
+    let on = |proposal: &Assembled, number: u32| {
+        let mut weeks = proposal.calendar.weeks.iter();
+        weeks
+            .find(|row| row.number == number)
+            .map(|row| row.starts_on)
+    };
+    let proposal = outline.scan(None).unwrap();
+    assert!(proposal.passing, "{:?}", proposal.not_shown);
+    assert_eq!(on(&proposal, 3), Some(day("2026-09-22")));
+    // A reader that took the other one isn't believed.
+    answer.weeks[2].week = 1;
+    let proposal = outline.propose(&answer, &outline.sources, None).unwrap();
+    assert_eq!(on(&proposal, 1), Some(day("2026-09-08")));
+    assert_eq!(on(&proposal, 3), None);
+}
+
+/// Hundreds of weeks are no outline of one course: nothing is read from them, and nothing is
+/// counted.
+#[test]
+fn an_outline_of_hundreds_of_weeks_is_not_read() {
+    let of = |count: i64| {
+        let week = |at: i64| {
+            let on = add_days(day("2026-09-08"), 7 * (at % 14)).format("%b %-d");
+            format!("Week {} ({on}): topic {at}\n", 1 + at % 14)
+        };
+        let weeks: String = (0..count).map(week).collect();
+        scanned_on(&fall(&format!("{FIRST}{LAST}"), &weeks), FALL)
+    };
+    assert!(of(42).is_some());
+    assert!(of(420).is_none());
 }

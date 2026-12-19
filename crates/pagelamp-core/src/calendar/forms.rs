@@ -684,6 +684,7 @@ mod tests {
         for text in [
             "The last meeting before the break is on December 8.",
             "We meet on Tuesday, September 8.",
+            "November 2: first class after reading week",
             "The first essay is due on September 8.",
             "Tutorials begin on September 8.",
             "Read this before the first class: September 8.",
@@ -703,6 +704,7 @@ mod tests {
             ("Review for the last class test", None),
             ("Last class of section 2", None),
             ("No last class", None),
+            ("13 | Dec 1 | Last class | moved to Dec 8", None),
             ("First and last class", None),
         ] {
             assert_eq!(names_class(row), expected, "{row}");
@@ -729,6 +731,8 @@ mod tests {
             ("No classes on Monday, October 12", vec![]),
             ("There is no class on Mondays in November.", vec![]),
             ("Our first class is on Tuesday, September 8.", vec![]),
+            ("First lecture: Tuesday, September 8", vec![]),
+            ("The lecture on Monday is about rivers.", vec![]),
             ("The class on Monday is cancelled.", vec![]),
             ("The course pack is sold on Mondays.", vec![]),
         ] {
@@ -796,6 +800,7 @@ mod tests {
             "No class the week after reading week.",
             "No class on the last day of October.",
             "No classes until October 28.",
+            "No classes from October 13.",
             // Digits that may be a date.
             "No class on 10-13-2026.",
             "No class on 13.10 and on 14.10",

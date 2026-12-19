@@ -160,6 +160,9 @@ impl ReadingInputs {
         current: Option<&CourseCalendar>,
     ) -> Result<Assembled, BadOutput> {
         let validated = validate(extraction, sources, &self.validation);
+        if validated.bad_output {
+            return Err(BadOutput);
+        }
         let checks = self.second_look(&validated, sources);
         self.assemble(&validated, checks, current)
     }
@@ -270,7 +273,7 @@ impl ReadingInputs {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::calendar::assemble::{CalendarConflict, DateKind, resolution_of};
+    use crate::calendar::assemble::{AlternativeDate, CalendarConflict, DateKind, resolution_of};
     use crate::calendar::extraction::{ExtractedClaim, ExtractedWeek, WeekKind};
     use crate::calendar::proof::NotShownCode;
     use crate::calendar::text::TextPart;
@@ -1148,11 +1151,94 @@ pub(super) mod tests {
             };
             assert_eq!(spans, expected, "{next}");
         }
+        // Each answer is counted with the rows: here the week off has the number between them.
+        for (next, numbered) in [("Week 9 (Nov 3): topic\n", true), ("", false)] {
+            let proposal = scanned(&format!("{words}{next}"));
+            let questions = proposal.conflicts.iter();
+            let options = questions.flat_map(|question| &question.options);
+            let whole = |option: &&AlternativeDate| option.end == Some(whole.end);
+            let option = options.into_iter().find(whole).unwrap();
+            assert_eq!(option.numbered, Some(numbered), "{next}");
+            let mut chosen = proposal.calendar.clone();
+            chosen.breaks[0].span.start = option.date;
+            chosen.breaks[0].span.end = option.end.unwrap();
+            chosen.breaks[0].numbered = numbered;
+            let after = teaching_week_on(&resolution_of(&chosen), add_days(option.date, 8));
+            assert_eq!(after, Some(if numbered { 9 } else { 8 }), "{next}");
+        }
         // These leave out one week, and two may be the one.
         let rows = "Thanksgiving: October 12.\n\nWeek 5 (Oct 6): topic\nWeek 8 (Nov 3): topic\n";
         let words = text("Fall break: October 28.").replace("Week 7 (Oct 20): topic\n", rows);
         let spans: Vec<_> = breaks(&scanned(&words)).iter().map(|(at, _)| *at).collect();
         assert_eq!(spans, [span("2026-10-12", "2026-10-12"), span(day, day)]);
+    }
+
+    /// Whichever first class the student chooses, the rows keep their numbers.
+    #[test]
+    fn another_first_class_comes_with_its_number() {
+        let rows = |from: i64| {
+            let first = add_days(day("2026-09-15"), 7 * (from - 2));
+            rows_from(&first.to_string(), |week, on| {
+                format!("Week {} ({}): topic", week + from - 1, on.format("%b %-d"))
+            })
+        };
+        let says = |on: &str| format!("DEM101 Demos, Fall 2026\nThe first class is on {on}.\n");
+        for (rows, after) in [
+            (rows(2), Some(2)),
+            (rows(1), Some(2)),
+            (String::new(), Some(1)),
+        ] {
+            let expected = [(day("2026-09-08"), Some(1)), (day("2026-09-15"), after)];
+            let one = format!("{}\n{rows}", says("September 8"));
+            let mut inputs = inputs(&[("one", &*one), ("two", &*says("September 15"))], FALL);
+            // What was published later is proposed, the other one asked for.
+            for (later, [proposed, other]) in [("one", [0, 1]), ("two", [1, 0])] {
+                for source in inputs.sources.values_mut() {
+                    let at = if source.material_id == later {
+                        "02"
+                    } else {
+                        "01"
+                    };
+                    source.published_at = format!("2026-09-{at}T12:00:00Z").parse().ok();
+                }
+                let proposal = inputs.scan(None).unwrap();
+                let half = &proposal.calendar.segments[0];
+                let found = (half.first_class, Some(half.first_week_number));
+                assert_eq!(found, expected[proposed], "{rows}");
+                let mut dates = proposal.dates.iter();
+                let field = dates.find(|date| date.kind == DateKind::FirstClass);
+                let others = field.unwrap().alternatives.iter();
+                let others: Vec<_> = others.map(|it| (it.date, it.first_week_number)).collect();
+                assert_eq!(others, [expected[other]], "{rows}");
+            }
+        }
+    }
+
+    /// Three first classes of one half are one question with three answers.
+    #[test]
+    fn a_third_first_class_is_one_more_answer() {
+        let text = "DEM101 Demos, Fall 2026\nThe first class is on September 8.\n\
+                    The first class is on October 13.\nThe first class is on November 17.\n";
+        let claims = [
+            ("2026-09-08", "September 8"),
+            ("2026-10-13", "October 13"),
+            ("2026-11-17", "November 17"),
+        ];
+        let claims = claims.map(|(on, words)| {
+            let quote = format!("The first class is on {words}.");
+            claim(ClaimKind::FirstClass, on, None, &quote)
+        });
+        let proposal = read(text, claims.to_vec(), Vec::new());
+        assert_eq!(proposal.calendar.segments.len(), 1);
+        let questions: Vec<_> = proposal
+            .conflicts
+            .iter()
+            .map(|q| (q.kind, q.segment))
+            .collect();
+        assert_eq!(questions, [(DateKind::FirstClass, 0)]);
+        let options = proposal.conflicts[0].options.iter();
+        let options: Vec<_> = options.map(|option| option.date.to_string()).collect();
+        assert_eq!(options, ["2026-09-08", "2026-10-13", "2026-11-17"]);
     }
 
     #[test]

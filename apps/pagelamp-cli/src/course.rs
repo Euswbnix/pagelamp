@@ -1085,6 +1085,7 @@ mod tests {
             label: String::new(),
             evidence: Vec::new(),
             numbered: None,
+            first_week_number: None,
         };
         let conflict = |code, kind, options| CalendarConflict {
             code,

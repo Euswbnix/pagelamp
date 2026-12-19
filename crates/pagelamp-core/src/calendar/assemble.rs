@@ -28,7 +28,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::extraction::{ClaimKind, WeekKind};
-use super::numbering::{Row, Stated, Table};
+use super::numbering::{Numbering, Row, Stated, Table};
 use super::proof::{Claimed, Facts, NotShown, NotShownCode, last_before_exams};
 use super::validate::{
     DateEvidence, DropCount, DropReason, MAX_TOPIC_CHARS, ValidDate, ValidWeek, Validated,
@@ -63,8 +63,8 @@ const FIRST_CLASSES_APART_DAYS: i64 = 84;
 /// A week worked out from one date this near to a stated break is about the same one.
 const NEAR_BREAK_DAYS: i64 = 21;
 /// Where the exams come after a long vacation, up to two months lie between.
-const EXAMS_FROM_LAST_CLASS: std::ops::RangeInclusive<i64> = -3..=60;
-const MAX_EXAM_DAYS: i64 = 28;
+pub(super) const EXAMS_FROM_LAST_CLASS: std::ops::RangeInclusive<i64> = -3..=60;
+pub(super) const MAX_EXAM_DAYS: i64 = 28;
 /// V8 limits.
 const FIT_DISAGREE_DAYS: i64 = 7;
 const MIN_FIT_WEEKS: usize = 3;
@@ -97,10 +97,13 @@ pub struct AlternativeDate {
     /// Material text (rule 8); empty for dates from PageLamp's own evidence.
     pub label: String,
     pub evidence: Vec<DateEvidence>,
-    /// Of a break the calendar doesn't have yet (the school's reading week): whether the
-    /// schedule gives its week a number.
+    /// Of a break in a question: whether the schedule gives its week a number.
     #[serde(default)]
     pub numbered: Option<bool>,
+    /// Of a first class the student can choose: the number of its week, as the schedule counts
+    /// it.
+    #[serde(default)]
+    pub first_week_number: Option<u32>,
 }
 
 /// One date of a proposal, with its quotes and the other readings.
@@ -384,6 +387,7 @@ impl Field {
                     label: other.label.clone(),
                     evidence: vec![other.evidence.clone()],
                     numbered: None,
+                    first_week_number: None,
                 });
             }
         }
@@ -397,6 +401,7 @@ impl Field {
             label: self.label.clone(),
             evidence: self.evidence.clone(),
             numbered: None,
+            first_week_number: None,
         }
     }
 
@@ -529,7 +534,17 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
             && (last_fields[1].is_some() || validated.weeks.iter().any(in_second));
         let apart = days_between(first_fields[0].date, first_fields[1].date);
         if !shown && apart < FIRST_CLASSES_APART_DAYS {
-            let options = first_fields.iter().map(Field::as_option).collect();
+            let mut options: Vec<_> = first_fields.iter().map(Field::as_option).collect();
+            // A third one is another reading of it too: one question.
+            conflicts.retain(|question| {
+                let third = (question.kind, question.segment) == (DateKind::FirstClass, 1);
+                for option in question.options.iter().filter(|_| third) {
+                    if options.iter().all(|own| own.date != option.date) {
+                        options.push(option.clone());
+                    }
+                }
+                !third
+            });
             conflicts.push(conflict(DateKind::FirstClass, 0, options));
             first_fields.truncate(1);
             last_fields = last_fields_of(&first_fields);
@@ -770,13 +785,8 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         noted: &validated.noted_breaks,
         restarts: input.checks.facts.restarts,
     };
-    let mut numbering = table.solve();
-    for (index, field) in break_fields.iter().enumerate() {
-        if !table.takes_week(&field.span()) {
-            // A day off: numbered when a row of the table is about it.
-            let own_row = |row: &Row| row.stated.is_some_and(|s| field.span().contains(s.on));
-            numbering.numbered[index] = rows.iter().any(own_row);
-        }
+    let numbering = table.numbers();
+    for field in &break_fields {
         if !field.named {
             let what = NotShown::new(NotShownCode::BreakNotStated, segment_of(field.date));
             not_shown.push(what.during(field.span()).with(field.evidence.clone()));
@@ -802,7 +812,11 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
             .iter()
             .chain(last_fields.iter().flatten())
             .any(|field| field.readings().any(|date| date == stated.date));
-        if let Some(own) = own.filter(|_| !read)
+        let asked = conflicts.iter().any(|question| {
+            let mut options = question.options.iter();
+            question.kind == kind && options.any(|option| option.date == stated.date)
+        });
+        if let Some(own) = own.filter(|_| !read && !asked)
             && let Some(other) = Field::from_dates(vec![stated])
         {
             let options = vec![own.as_option(), other.as_option()];
@@ -1024,33 +1038,12 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
             .filter(|b| segment_of(b.span.start) == half)
             .min_by_key(|b| days_between(b.span.start, school.start).abs());
         let own = nearest.map(|b| AlternativeDate {
-            date: b.span.start,
             end: Some(b.span.end),
             label: b.label.clone(),
-            evidence: Vec::new(),
-            numbered: None,
-        });
-        // Added to the others, its week has a number where the rows count on through it.
-        let added = own.is_none().then(|| {
-            let mut breaks = calendar.breaks.clone();
-            breaks.push(CalendarBreak {
-                kind: BreakKind::ReadingWeek,
-                span: *school,
-                numbered: false,
-                label: String::new(),
-            });
-            let table = Table {
-                halves: &calendar.segments,
-                breaks: &breaks,
-                rows: &rows,
-                noted: &validated.noted_breaks,
-                restarts: input.checks.facts.restarts,
-            };
-            table.solve().numbered.last() == Some(&true)
+            ..own_option(b.span.start)
         });
         let schools = AlternativeDate {
             end: Some(school.end),
-            numbered: added,
             ..own_option(school.start)
         };
         conflicts.push(CalendarConflict {
@@ -1059,6 +1052,26 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
             segment: u32::try_from(half).unwrap_or(0),
             options: own.into_iter().chain([schools]).collect(),
         });
+    }
+
+    // What each answer makes of the week numbers: the table is counted again with it.
+    let count = |halves: &[TeachingSegment], breaks: &[CalendarBreak]| {
+        Table {
+            halves,
+            breaks,
+            rows: &rows,
+            noted: &validated.noted_breaks,
+            restarts: input.checks.facts.restarts,
+        }
+        .numbers()
+    };
+    for question in &mut conflicts {
+        let half = question.segment as usize;
+        count_options(question.kind, half, &mut question.options, &calendar, count);
+    }
+    for (half, field) in first_fields.iter_mut().enumerate() {
+        let others = &mut field.alternatives;
+        count_options(DateKind::FirstClass, half, others, &calendar, count);
     }
 
     // The proposal's dates, as the student reviews them.
@@ -1364,13 +1377,57 @@ fn ask_about_rows(
         let next_half = firsts.get(half + 1).map(|next| monday_of(next.date));
         let later = dated.iter().rfind(|(stated, row)| {
             row.kind == WeekKind::Teaching
-                && stated.monday > last.date
+                && stated.on > last.date
                 && next_half.is_none_or(|next| stated.monday < next)
         });
         if let Some((stated, row)) = later {
             let options = vec![last.as_option(), option(stated.on, row)];
             conflicts.push(conflict(DateKind::LastClass, half, options));
         }
+    }
+}
+
+/// Gives each option of a question what the schedule counts with it in the calendar: whether a
+/// break's week takes a number, or the number of a first class's week.
+fn count_options(
+    kind: DateKind,
+    half: usize,
+    options: &mut [AlternativeDate],
+    calendar: &CourseCalendar,
+    count: impl Fn(&[TeachingSegment], &[CalendarBreak]) -> Numbering,
+) {
+    let span = |option: &AlternativeDate| DateSpan {
+        start: option.date,
+        end: option.end.unwrap_or(option.date),
+    };
+    match kind {
+        DateKind::FirstClass => {
+            for option in options {
+                let mut halves = calendar.segments.clone();
+                let Some(asked) = halves.get_mut(half) else {
+                    continue;
+                };
+                asked.first_class = option.date;
+                let first = count(&halves, &calendar.breaks).first;
+                option.first_week_number = first.get(half).copied();
+            }
+        }
+        DateKind::BreakSpan => {
+            let asked: Vec<DateSpan> = options.iter().map(span).collect();
+            let mut breaks = calendar.breaks.clone();
+            breaks.retain(|own| !asked.contains(&own.span));
+            for (option, span) in options.iter_mut().zip(asked) {
+                let chosen = CalendarBreak {
+                    kind: BreakKind::ReadingWeek,
+                    span,
+                    numbered: false,
+                    label: String::new(),
+                };
+                let with = [&breaks[..], &[chosen]].concat();
+                option.numbered = count(&calendar.segments, &with).numbered.last().copied();
+            }
+        }
+        _ => {}
     }
 }
 
@@ -1546,6 +1603,7 @@ fn own_option(date: NaiveDate) -> AlternativeDate {
         label: String::new(),
         evidence: Vec::new(),
         numbered: None,
+        first_week_number: None,
     }
 }
 
@@ -2505,7 +2563,10 @@ mod tests {
             "Winter reading week",
         );
         both.push(winter);
-        let choice = [(date(2027, 2, 22), None), (date(2027, 2, 15), None)];
+        let choice = [
+            (date(2027, 2, 22), Some(false)),
+            (date(2027, 2, 15), Some(false)),
+        ];
         assert_eq!(asked(both, vec![], school), choice);
     }
 
