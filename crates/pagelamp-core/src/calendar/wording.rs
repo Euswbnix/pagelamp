@@ -1245,6 +1245,12 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
             class = CLASS,
         ))
     });
+    // "课程取消", and not "实验课取消" (the lab) or "习题课取消" (the exercises).
+    static CHINESE_OFF: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?P<other>实验|實驗|辅导|輔導|习题|習題|答疑|讨论|討論|上机|上機)?[课課]程?(?:取消|暂停|暫停)",
+        )
+    });
     // "No lecture notes", "no class participation marks". (With a capital, it is the next cell of a
     // table that lost its columns: "No class Assignment 2 due".)
     static OF_CLASS: LazyLock<Regex> = LazyLock::new(|| {
@@ -1262,7 +1268,7 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
                 r"|(?:pas\s+de|aucune?)\s+(?:cours|s[ée]ances?|s[ée]minaires?)",
                 r"|keine?\s+{german}|{german}\s+(?:f[äa]llt|fallen|entf[äa]ll(?:t|en)|find(?:et|en)\s+nicht)|(?:vorlesungs|unterrichts)frei\w*|lesewochen?)(?-u:\b)",
                 r"|(?-u:\b)(?:cours|s[ée]ances?)(?:(?:\s*,\s*{french})*\s*(?:/|&|et|ou)\s*{french})?\s+(?:est\s+|sont\s+)?annul[ée]",
-                r"|停[课課]|放假|期中假|[不没沒]上[课課]|[无無][课課]|[没沒]有?[课課]|[课課]程?(?:取消|暂停|暫停)",
+                r"|停[课課]|放假|期中假|[不没沒]上[课課]|[无無][课課]|[没沒]有?[课課]",
             ),
             german = german,
             french =
@@ -1396,7 +1402,9 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
             let elsewhere = ELSEWHERE.find(&part[found.start()..]);
             !is_other(start + found.end()) && elsewhere.is_none_or(|it| it.start() >= found.len())
         };
+        let mut off_in_chinese = CHINESE_OFF.captures_iter(part);
         if FREE_WEEK.is_match(part)
+            || off_in_chinese.any(|found| found.name("other").is_none())
             || NO_CLASS.find_iter(part).any(is_class)
             || CLASS_OFF.find_iter(part).any(is_off)
         {
@@ -1784,6 +1792,12 @@ mod tests {
             "Lectures/labs cancelled",
             "Cancelled: lecture and tutorial",
             "Cours et TD annulés",
+            "课程取消",
+            "本周课程取消",
+            "陶土课取消",
+            "停课一周",
+            "本周停课，实验照常",
+            "實驗課照常，課程取消",
             "Instructor away, no class",
             "No lecture this week, online quiz instead",
             "No lecture notes, as there is no lecture",
@@ -1815,6 +1829,12 @@ mod tests {
             "Glaze; tutorial and lab cancelled",
             "Lecture as usual, tutorial cancelled",
             "Cancelled: quiz 2",
+            "实验课取消",
+            "釉料；辅导课取消",
+            "釉料（习题课取消）",
+            "釉料；答疑课取消",
+            "釉料；討論課暫停",
+            "釉料；上机课程取消",
             // Another week, or one day.
             "Reading week is next week",
             "Reading week, next week",
