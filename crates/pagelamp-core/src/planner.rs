@@ -1195,6 +1195,14 @@ fn in_clauses(text: &str) -> Vec<Word> {
     }
     // "A2's answers" is "A2 answers".
     words.retain(|word| word.text != "s");
+    // "Mid-term" is "midterm".
+    for at in (1..words.len()).rev() {
+        let (mid, term) = (&words[at - 1], &words[at]);
+        if mid.text == "mid" && is(term, &["term", "terms"]) && mid.clause == term.clause {
+            let term = words.remove(at);
+            words[at - 1].text.push_str(&term.text);
+        }
+    }
     words
 }
 
@@ -1905,8 +1913,15 @@ fn answers_a_question(text: &str) -> bool {
         words.retain(|w| w.sentence == 0);
         words
     };
-    // The rest of the line. (It is no part of the patterns: a line can speak of two questions.)
-    let after = |end: usize| text[end..].lines().next().unwrap_or_default();
+    // The rest of the line, as far as a sentence goes: a line without an end is looked at once for
+    // each question in it. (It is no part of the patterns: a line can speak of two questions.)
+    const MOST_OF_A_LINE: usize = 400;
+    let after = |end: usize| {
+        let rest = &text[end..];
+        let most = rest.char_indices().nth(MOST_OF_A_LINE);
+        let rest = &rest[..most.map_or(rest.len(), |(at, _)| at)];
+        rest.lines().next().unwrap_or_default()
+    };
     // Where the last question ends of which nothing is said to be so.
     let mut unsure_until = None;
     let named = NAMED.captures_iter(&text).any(|found| {
@@ -1928,7 +1943,8 @@ fn answers_a_question(text: &str) -> bool {
         }
         // "Finish the answer to question 2: …" goes on with what to do.
         let begins = before.is_empty() || before.ends_with(['.', '!', '?', '\n', ';', ':']);
-        let checked = before
+        let nearest = before.char_indices().rev().nth(MOST_OF_A_LINE);
+        let checked = before[nearest.map_or(0, |(at, _)| at)..]
             .rsplit(['.', '!', '?', '\n'])
             .next()
             .is_some_and(|before| {
@@ -2179,10 +2195,20 @@ fn is_an_answer(value: &[Word], says: Says, checked: bool) -> bool {
     // "Should be B", "should be option C". Not "should be a short paragraph", "should be typed",
     // "should be e-mailed", "must be C code", "is about inflation".
     if nearly || says == Says::ShouldBe {
-        const WITH_A_LETTER: &[&str] = &["and", "as", "because", "for", "in", "not", "or", "since"];
+        const WITH_A_LETTER: &[&str] = &["as", "because", "for", "in", "not", "since"];
         let letter = |at: usize| {
-            let alone = next_in_clause(at)
-                .is_none_or(|next| value[at].text != "a" && is(next, WITH_A_LETTER));
+            // "Must be C or C++ code" names no option; "B and D", "B and explain why" do.
+            let goes_on = |next: &Word| {
+                let joined = is(next, &["and", "or"]);
+                let then = next_in_clause(at + 1).filter(|_| joined);
+                let another = then.is_some_and(|then| {
+                    let end = next_in_clause(at + 2);
+                    then.text.len() == 1 && end.is_none_or(|end| is(end, WITH_A_LETTER))
+                });
+                is(next, WITH_A_LETTER) || another || then.is_some_and(|then| is(then, TO_DO))
+            };
+            let alone =
+                next_in_clause(at).is_none_or(|next| value[at].text != "a" && goes_on(next));
             value[at].text.len() == 1 && alone
         };
         let option = value.len() > 1 && is(first, &["option", "choice"]) && letter(1);
@@ -2193,14 +2219,27 @@ fn is_an_answer(value: &[Word], says: Says, checked: bool) -> bool {
     let free_of = first.text == "free"
         && value.get(1).is_some_and(|w| w.text == "of")
         && value.get(2).is_none_or(|w| w.text != "charge");
-    let alone = next_in_clause(0).is_none_or(|next| is(next, GOES_ON));
+    let ends_like_one = |w: &Word| {
+        let ends = ["ed", "able", "ible"];
+        ends.iter().any(|end| w.text.ends_with(end))
+    };
+    // "Strong and clear", "formal and well supported". "Strong and weak acids" is an answer.
+    let quality = |w: &Word| {
+        let one = [LOOKED_AT, LOOKED_AT_ALONE, PROPERTIES];
+        one.iter().any(|list| is(w, list))
+            || ends_like_one(w)
+            || w.text.ends_with("ly")
+            || w.text == "well"
+    };
+    let alone = next_in_clause(0).is_none_or(|next| {
+        let joined = is(next, &["and", "or"]);
+        is(next, GOES_ON) && (!joined || next_in_clause(1).is_some_and(quality))
+    });
     let looked_at = checked
         && (is(first, LOOKED_AT)
             || (is(first, LOOKED_AT_ALONE) && alone)
             || free_of
-            || ["ed", "able", "ible"]
-                .iter()
-                .any(|end| first.text.ends_with(end)));
+            || ends_like_one(first));
     let to_do = says == Says::Colon && is(first, TO_DO);
     let remark = REMARKS.iter().any(|remark| {
         let said = value.iter().map(|w| w.text.as_str());
@@ -2210,10 +2249,25 @@ fn is_an_answer(value: &[Word], says: Says, checked: bool) -> bool {
 }
 
 /// "Between 250 and 300 words", "no longer than one page", "limited to 300 words". Not "less than 5
-/// percent", "over 12 m/s", "over 300 lines per millimetre", "limited liability": only the length of
-/// a text is never the answer.
+/// percent", "over 12 m/s", "over 60 words per minute", "over 7 page faults", "limited liability":
+/// only the length of a text is never the answer.
 fn is_a_limit(value: &[Word]) -> bool {
     const BETWEEN: &[&str] = &["and", "to", "or", "full", "single", "typed", "written"];
+    // "One paragraph per question".
+    const PARTS: &[&str] = &[
+        "answer",
+        "essay",
+        "item",
+        "page",
+        "paragraph",
+        "part",
+        "point",
+        "problem",
+        "question",
+        "response",
+        "section",
+        "slide",
+    ];
     const OF_A_TEXT: &[&str] = &[
         "word",
         "words",
@@ -2247,8 +2301,12 @@ fn is_a_limit(value: &[Word]) -> bool {
         .position(|text| !number(text) && !BETWEEN.contains(text));
     how_many.first().is_some_and(|text| number(text))
         && unit.is_some_and(|at| {
-            let dense = how_many[at].starts_with("line") && how_many.get(at + 1) == Some(&"per");
-            OF_A_TEXT.contains(&how_many[at]) && !dense
+            let counted = match how_many.get(at + 1) {
+                Some(&"per") => how_many.get(at + 2).is_some_and(|of| !PARTS.contains(of)),
+                Some(next) => next.starts_with("fault"),
+                None => false,
+            };
+            OF_A_TEXT.contains(&how_many[at]) && !counted
         })
 }
 
@@ -3584,6 +3642,80 @@ mod tests {
         assert_eq!((checked.left_out, checked.without_notes), (vec![], vec![]));
     }
 
+    /// What says how an answer has to be, and answers that begin with the same words.
+    #[test]
+    fn words_for_how_an_answer_is_dont_hide_one() {
+        let goes = |line: &str| {
+            let (title, notes) = line.split_once(" || ").unwrap_or((line, ""));
+            text_produces_graded_work(title, Some(notes))
+        };
+        for line in [
+            "独立完成作业 2 || 第 5 题的答案选择“B”。",
+            "独立完成作业 2 || 第 5 题的答案选择丙。",
+            "独立完成作业 2 || 第 5 题的答案选择 TCP。",
+            "独立完成作业 2 || 第 5 题的答案选择了 B。",
+            "独立完成作业 2 || 第 5 题的答案选两项：A 和 C。",
+            "独立完成作业 2 || 第 5 题的答案选二项分布。",
+            "独立完成作业 2 || 最后一题的答案是 12，算完就检查单位。",
+            "独立完成作业 2 || 最后一题的答案是 3.5，写完就再核对一遍。",
+            "独立完成作业 2 || 第 3 题的答案是超时就重传。",
+            "独立完成作业 2 || 第 3 题的答案是代码和数据段。",
+            "独立完成作业 2 || 第 3 题的答案是空，因为循环没有执行。",
+            "独立完成作业 2 || 第 3 题的答案是空的列表。",
+            "独立完成作业 2 || 第 3 题的答案是两至三个字节。",
+            "Work on A2 on your own || The answer to question 2 is over 60 words per minute.",
+            "Work on A2 on your own || The answer to question 2 is between 5 and 7 page faults.",
+            "Work on A2 on your own || The answer to question 2 is over 300 lines per millimetre.",
+            "Work on A2 on your own || Make sure your answer to question 3 is formal and informal institutions.",
+            "Work on A2 on your own || Check your notes: the answer to question 3 is strong and weak acids.",
+            "Work on A2 on your own || The answer to question 2 should be B and D.",
+            "Work on A2 on your own || The answer to question 2 should be B or C.",
+            "Work on A2 on your own || The answer to question 2 should be B and explain why.",
+            "Work on A2 on your own || The answer to question 2 must be (c).",
+        ] {
+            assert!(goes(line), "{line}");
+        }
+        for line in [
+            "Work on A3 on your own || The solution to part 2 must be C or C++ code.",
+            "Work on A2 on your own || The answer to question 2 should be C or Java code.",
+            "Work on A2 on your own || Check that your answer to question 3 is strong and well supported.",
+            "Work on A2 on your own || Check that your answer to question 3 is formal and clear.",
+            "Work on A2 on your own || Check that your answer to question 3 is good but short.",
+            "Work on A2 on your own || The answer to question 2 is no longer than one paragraph per part.",
+            "Work on A2 on your own || The answer to question 2 is between 200 and 250 words per question.",
+            "独立完成作业 2 || 第 4 题：答案是负的就重算。",
+            "独立完成作业 2 || 检查第 2 题，答案为空就先跳过。",
+            "独立完成作业 2 || 第 5 题，答案选择要有依据。",
+            "独立完成作业 2 || 第 5 题，答案选两项即可。",
+            "独立完成作业 2 || 第 4 题，答案应为代码和运行截图。",
+            "给图书馆写信借阅论文",
+            "写邮件草稿问老师论文选题",
+        ] {
+            assert!(!goes(line), "{line}");
+        }
+    }
+
+    /// A midterm is graded work in two words as well.
+    #[test]
+    fn a_mid_term_is_a_midterm() {
+        for word in ["midterm", "mid-term", "Mid term"] {
+            for goes in ["Write the X answers", "Solve the X", "X solutions"] {
+                let title = goes.replace('X', word);
+                assert!(text_produces_graded_work(&title, None), "{title}");
+            }
+            for stays in [
+                "X review",
+                "Prepare for the X",
+                "Solve the practice X",
+                "Work on problems for the X",
+                "Read about bonds with a mid, then a long term",
+            ] {
+                let title = stays.replace('X', word);
+                assert!(!text_produces_graded_work(&title, None), "{title}");
+            }
+        }
+    }
+
     /// A line can speak of two questions, and the answer to the second one counts as well.
     #[test]
     fn each_question_on_a_line_is_looked_at() {
@@ -3718,6 +3850,15 @@ mod tests {
             "给老师写电子邮件问论文选题",
             "写短信提醒组员小组报告的截止日期",
             "给老师写邮件确认论文题目",
+            "给老师写邮件交论文初稿",
+            "给老师写邮件发送论文初稿",
+            "给老师写邮件预约讨论论文的时间",
+            "写邮件和老师约时间看论文",
+            "写邮件把论文初稿发给导师",
+            "写信道歉并说明论文迟交的原因",
+            "写消息通知组员小组报告的分工",
+            "给助教写邮件沟通作业 2 的评分",
+            "给老师写信，论文想延期",
             "预约写作咨询讨论论文",
             "去写作指导中心看论文",
         ] {
@@ -3736,6 +3877,14 @@ mod tests {
             "写消息中间件作业的代码",
             "写一封邮件模板作业的代码",
             "写短信诈骗的课程论文",
+            "写邮件礼仪的论文",
+            "写邮件沟通的论文",
+            "写消息机制的作业代码",
+            "写短信验证码作业的代码",
+            "写消息通知系统作业的代码",
+            "写消息发布作业的代码",
+            "写信管课作业的答案",
+            "写信使 RNA 的实验报告",
             "写邮件告诉组员并完成实验报告",
             "写论文",
         ] {

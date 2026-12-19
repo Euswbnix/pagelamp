@@ -41,6 +41,7 @@ export const ASSESSMENT_WORDS = [
   "quiz",
   "exam",
   "midterm",
+  "mid term",
   "test",
   "lab report",
 ];

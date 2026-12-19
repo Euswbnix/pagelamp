@@ -718,9 +718,9 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>one</key>
-			<string>Only the notes of %1$ld task were left out, because they looked like answers to graded work.</string>
+			<string>%1$ld task is shown without its notes, because the notes looked like answers to graded work.</string>
 			<key>other</key>
-			<string>Only the notes of %1$ld tasks were left out, because they looked like answers to graded work.</string>
+			<string>%1$ld tasks are shown without their notes, because the notes looked like answers to graded work.</string>
 		</dict>
 	</dict>
 	<key>plan.warnings.graded_work_left_out</key>

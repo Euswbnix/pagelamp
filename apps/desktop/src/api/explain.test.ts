@@ -36,5 +36,7 @@ describe("the mock's include, against the facade", () => {
     expect(looksLikeAssessment("HW3 solutions")).toBe(false);
     expect(looksLikeAssessment("hw3")).toBe(true);
     expect(looksLikeAssessment("Midterm review")).toBe(false);
+    expect(looksLikeAssessment("Mid-term 1")).toBe(true);
+    expect(looksLikeAssessment("Mid-term review")).toBe(false);
   });
 });

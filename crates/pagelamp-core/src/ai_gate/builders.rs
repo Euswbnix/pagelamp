@@ -45,7 +45,7 @@ use crate::views::{self, AsOf, CourseData, MaterialView, SessionLends};
 
 /// English words that mark a title as an assessment (whole words, any case) [tunable; open item];
 /// `graded` has the ones of other languages.
-const ASSESSMENT_WORDS: [&str; 10] = [
+const ASSESSMENT_WORDS: [&str; 11] = [
     "assignment",
     "homework",
     "hw",
@@ -54,6 +54,7 @@ const ASSESSMENT_WORDS: [&str; 10] = [
     "quiz",
     "exam",
     "midterm",
+    "mid term",
     "test",
     "lab report",
 ];

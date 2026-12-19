@@ -808,7 +808,7 @@ struct PlanTextTests {
         #expect(text.day("2026-09-25") == "Fri, Sep 25")
         #expect(text.minutes(45) == "45 min")
         #expect(text.warning(PlanWarning(code: .gradedWorkLeftOut, count: 1)) == "1 task was left out because it looked like an answer to graded work.")
-        #expect(text.warning(PlanWarning(code: .gradedNotesLeftOut, count: 2)) == "Only the notes of 2 tasks were left out, because they looked like answers to graded work.")
+        #expect(text.warning(PlanWarning(code: .gradedNotesLeftOut, count: 2)) == "2 tasks are shown without their notes, because the notes looked like answers to graded work.")
         #expect(text.reason(.noTimeBeforeLatest) == "no time left before it's due")
         #expect(text.structureOnly(["DEMO101", "DEMO205"]) == "Planned from structure only (no material text was shared): DEMO101 and DEMO205.")
         #expect(text.structureOnly([]) == nil)

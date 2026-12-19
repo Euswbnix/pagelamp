@@ -103,6 +103,8 @@ const STILL_HELD_BACK: &[&str] = &[
 /// Let through before, and still: English titles.
 const STILL_LET_THROUGH: &[&str] = &[
     "Midterm review",
+    "Mid-term review",
+    "Past mid-term 2023 with solutions",
     "Practice quiz solutions",
     "Exam preparation notes",
     "Week 3 slides",
@@ -154,6 +156,10 @@ const NOW_HELD_BACK: &[(&str, &[&str])] = &[
             "Problem Set3",
             "DEM301H7_assignment2_instructions_v3.docx",
         ],
+    ),
+    (
+        "a midterm in two words",
+        &["Mid-term 1.pdf", "Mid Term (Fall 2026)", "mid_term_v2.pdf"],
     ),
     (
         "begins like graded work in French or Spanish, and may well be English: a title can't tell",

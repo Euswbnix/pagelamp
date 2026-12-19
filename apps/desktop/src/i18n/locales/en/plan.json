@@ -69,8 +69,8 @@
   "warnings": {
     "graded_work_left_out_one": "{{count}} task was left out because it looked like an answer to graded work.",
     "graded_work_left_out_other": "{{count}} tasks were left out because they looked like answers to graded work.",
-    "graded_notes_left_out_one": "Only the notes of {{count}} task were left out, because they looked like answers to graded work.",
-    "graded_notes_left_out_other": "Only the notes of {{count}} tasks were left out, because they looked like answers to graded work.",
+    "graded_notes_left_out_one": "{{count}} task is shown without its notes, because the notes looked like answers to graded work.",
+    "graded_notes_left_out_other": "{{count}} tasks are shown without their notes, because the notes looked like answers to graded work.",
     "unknown_materials_dropped_one": "{{count}} material the model named isn't in your courses, so it was left out.",
     "unknown_materials_dropped_other": "{{count}} materials the model named aren't in your courses, so they were left out."
   },
