@@ -759,10 +759,13 @@ fn blocked_estimate(reason: BlockReason) -> CostEstimate {
 #[cfg(test)]
 mod tests {
     use pagelamp_core::ai::Effort;
+    use pagelamp_llm::catalog::{cost_micro_usd, lookup};
+    use pagelamp_llm::suggest::models_for;
+    use pagelamp_llm::{Usage, estimate::input_tokens};
 
-    use super::super::OutputLanguage;
     use super::super::explain::{answer_language, explanation_output};
     use super::super::note::{note_output, ui_answer_language};
+    use super::super::{DEFAULT_MONTHLY_BUDGET_MICRO_USD, OutputLanguage};
     use super::*;
 
     fn here(preset: &str) -> ProviderProfile {
@@ -826,6 +829,65 @@ mod tests {
         assert!(!small_window(&elsewhere, Destination::Cloud));
         let openai = pagelamp_llm::profile::preset("openai").unwrap();
         assert!(!small_window(openai, Destination::Cloud));
+    }
+
+    /// What a month costs at list prices without caching, in micro-dollars (design §3.5): five
+    /// courses, which have 22 weeks a month between them. Course text counts as 4 characters a
+    /// token.
+    fn month(profile: &ProviderProfile, model_for: impl Fn(AiFeature) -> &'static str) -> u64 {
+        // The longest explanation that its prompt allows, with the JSON around it. Thinking, which
+        // some models can't leave out, comes on top.
+        assert!(prompts::WEEKLY_EXPLANATION.contains("under about 1,500 words"));
+        const LONGEST_EXPLANATION: u32 = 4_000;
+        let text = explanation_budget(Destination::Cloud).max_chars;
+        let syllabus = calendar_budget(Destination::Cloud).max_chars;
+        // How often, with how much course text, and the tokens of the answer (else its limit).
+        let runs = [
+            (
+                AiFeature::WeeklyExplanation,
+                22,
+                text,
+                Some(LONGEST_EXPLANATION),
+            ),
+            // A note sends titles and deadlines, which have no limit of their own. Five courses
+            // have far fewer than this.
+            (AiFeature::WeeklyNote, 5, syllabus, None),
+            (AiFeature::CourseCalendar, 5, syllabus, None),
+            // Study plans go here once a model is marked for them.
+        ];
+        let cost = runs.map(|(feature, times, text, answer)| {
+            let empty = GatedContext::empty();
+            let (prompt, format, limit) =
+                request_shape(feature, &empty, profile, Destination::Cloud);
+            let input = input_tokens(profile.wire, &prompt, &format) + text.div_ceil(4) as u64;
+            let model = model_for(feature);
+            let price = lookup(&profile.id, model).unwrap_or_else(|| panic!("no price: {model}"));
+            let usage = Usage {
+                input_uncached: input,
+                output: u64::from(answer.unwrap_or(limit)),
+                ..Usage::default()
+            };
+            times * cost_micro_usd(price.prices(input), &usage)
+        });
+        cost.iter().sum()
+    }
+
+    /// A month with the models this release suggests stays inside the default budget at every
+    /// provider that has prices. What has no mark there is done by the one for course calendars.
+    #[test]
+    fn a_month_with_the_suggested_models_stays_inside_the_default_budget() {
+        for preset in ["openai", "anthropic", "gemini", "openrouter"] {
+            let plans = models_for(preset, AiFeature::StudyPlan);
+            assert!(plans.is_empty(), "{preset}: count study plans in the month");
+            let marked = |feature| models_for(preset, feature).first().copied();
+            let small = marked(AiFeature::CourseCalendar).expect("a model for calendars");
+            let profile = pagelamp_llm::profile::preset(preset).unwrap();
+            let cost = month(profile, |feature| marked(feature).unwrap_or(small));
+            assert!(
+                cost <= DEFAULT_MONTHLY_BUDGET_MICRO_USD,
+                "{preset}: {cost} micro-USD a month"
+            );
+        }
     }
 
     /// For every output-language setting and UI language, the estimate's prompt costs at least

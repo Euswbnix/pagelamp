@@ -1021,15 +1021,22 @@ mod tests {
                 },
             )
         };
-        for (preset, id) in [
-            ("openai", "gpt-6-luna"),
-            ("anthropic", "claude-haiku-5-5-20261007"),
-            ("gemini", "gemini-3.5-flash-lite"),
-            ("openrouter", "openai/gpt-6-luna"),
+        let calendars: &[AiFeature] = &[AiFeature::CourseCalendar];
+        let and_notes = &[AiFeature::WeeklyNote, AiFeature::CourseCalendar];
+        // Never for plans, which this build runs too.
+        for (preset, id, features) in [
+            ("openai", "gpt-6-luna", calendars),
+            ("anthropic", "claude-haiku-5-5-20261007", and_notes),
+            (
+                "anthropic",
+                "claude-sonnet-5-5",
+                &[AiFeature::WeeklyExplanation],
+            ),
+            ("gemini", "gemini-3.5-flash-lite", calendars),
+            ("openrouter", "openai/gpt-6-luna", calendars),
         ] {
             let model = listed(preset, id);
-            // Not for plans, notes or explanations, which this build runs too.
-            assert_eq!(model.suggested_for, [AiFeature::CourseCalendar], "{id}");
+            assert_eq!(model.suggested_for, features, "{id}");
             assert!(model.price_known && !model.runs_in_cloud, "{id}");
         }
         assert!(listed("openai", "gpt-6-astra").suggested_for.is_empty());
@@ -1044,6 +1051,8 @@ mod tests {
             luna(&[AiFeature::WeeklyExplanation, AiFeature::WeeklyNote]),
             []
         );
+        let haiku = suggested_in(&[AiFeature::WeeklyNote], "anthropic", "claude-haiku-5-5");
+        assert_eq!(haiku, [AiFeature::WeeklyNote]);
     }
 
     /// Ollama on this computer, set up without asking it anything.

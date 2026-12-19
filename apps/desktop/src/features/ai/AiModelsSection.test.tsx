@@ -459,6 +459,31 @@ describe("Settings → AI models", () => {
     expect(await within(row).findByText(/has no price for gpt-6-preview-0929/)).toBeInTheDocument();
   });
 
+  it("marks a model for the features it is suggested for, at providers that have one", async () => {
+    // Keys of two providers: OpenAI has a mark for course calendars alone.
+    const { user } = renderRoute("/settings", { scenario: "ai-keychain-locked" });
+    const section = await aiSection();
+    const marked = {
+      study_plan: [],
+      weekly_explanation: ["claude-sonnet-5 (suggested)"],
+      weekly_note: ["claude-haiku-4-5 (suggested)"],
+      course_calendar: ["gpt-6-luna (suggested)", "claude-haiku-4-5 (suggested)"],
+    };
+    for (const feature of AI_FEATURES) {
+      const name = `Model for ${en.features.name[feature]}`;
+      await user.click(await within(section).findByRole("combobox", { name }));
+      await screen.findByRole("option", { name: /claude-opus-5-5/ });
+      const options = screen.getAllByRole("option").map((option) => option.textContent ?? "");
+      expect(options.length, feature).toBeGreaterThan(5);
+      const suggested = options.filter((text) => text.includes("suggested"));
+      expect(
+        suggested.map((text) => text.replace(/\s*\(/, " (")),
+        feature,
+      ).toEqual(marked[feature]);
+      await user.keyboard("{Escape}");
+    }
+  });
+
   it("shows the budget, warns near it, and can remove it", async () => {
     const { user } = renderRoute("/settings", { scenario: "ai-budget" });
     const section = await aiSection();

@@ -119,7 +119,8 @@ enum MockAiFixtures {
     /// US$5 a month (decision D18).
     static let defaultBudget: UInt64 = 5_000_000
     static let features: [AiFeature] = [.studyPlan, .weeklyExplanation, .weeklyNote, .courseCalendar]
-    /// What a suggested model is suggested for, as the facade marks it (SUGGESTED_FEATURES).
+    /// What most suggested models are suggested for. A provider can have more
+    /// (suggested-models.toml).
     static let suggested: [AiFeature] = [.courseCalendar]
 
     /// Keys of a coding plan (only for the vendor's own tools): refused.
@@ -233,8 +234,8 @@ enum MockAiFixtures {
             model("gpt-6-preview-0929", context: 400_000),
         ],
         "anthropic": [
-            model("claude-haiku-4-5", suggested: suggested),
-            model("claude-sonnet-5"),
+            model("claude-haiku-4-5", suggested: [.weeklyNote, .courseCalendar]),
+            model("claude-sonnet-5", suggested: [.weeklyExplanation]),
             model("claude-opus-5-5", reasoning: true),
         ],
         "gemini": [
