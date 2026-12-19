@@ -12,7 +12,7 @@
 //!   there is room in their windows.
 //! - Placement: on the study day in the task's window with the most time left (ties: the
 //!   earliest), which spreads the work. A reading that others wait for goes on the first day with
-//!   room for it, and the last review before a quiz or an exam on the latest of the emptiest days
+//!   room for it (one longer than a day begins on the first empty day), and the last review before a quiz or an exam on the latest of the emptiest days
 //!   before it. No review is put on the day of its course's quiz or exam. A task too long for any
 //!   single day is split across days, no part shorter than 15 minutes (up to 14 minutes of an
 //!   estimate are dropped for that); a task that doesn't fit at all is unscheduled.
@@ -46,8 +46,9 @@ pub const MIN_TASK_MINUTES: u32 = 15;
 /// The shortest study day (minutes), as far as the week's hours go: 3 hours a week are four days
 /// of work, not seven times 25 minutes.
 pub const MIN_STUDY_DAY_MINUTES: u32 = 45;
-/// How often tasks that found no place are placed once more, before the others.
-const TRIES: usize = 12;
+/// The most tries for an order in which nothing is lost (each looks at all tasks, so a long list
+/// doesn't get more and more of them).
+const MAX_TRIES: usize = 60;
 /// A split task this long can lose a rest of less than `MIN_TASK_MINUTES` without being missed.
 const TRIMMED_FROM_MINUTES: u32 = 60;
 
@@ -159,7 +160,7 @@ pub struct PlannerInput<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum UnscheduledReason {
-    /// Its window doesn't overlap the plan's dates.
+    /// Its last day is before the plan's first one, or its first day after the plan's last one.
     OutsideHorizon,
     /// Its window has no study day (all days off, or, for a review, only the test's own day).
     NoStudyDays,
@@ -216,27 +217,8 @@ pub fn schedule(tasks: &[PlanTask], input: &PlannerInput<'_>) -> PlannerOutput {
     let frame = Frame::new(tasks, input);
     // What finds a place by urgency alone: none of it may be lost to the order.
     let plain = frame.place_plainly();
-    let mut first = vec![0; tasks.len()];
-    for _ in 0..TRIES {
-        let ordered = frame.place(&first);
-        let mut lost = (0..tasks.len())
-            .filter(|&at| ordered[at].is_empty() && !plain[at].is_empty())
-            .peekable();
-        if lost.peek().is_none() {
-            return frame.output(ordered);
-        }
-        // Once more, with them and what they use placed before the others. A task lost again had
-        // its room taken by its own reading: it goes before that one too.
-        for at in lost {
-            first[at] += 1;
-            if first[at] == 1 {
-                for &reading in &frame.readings[at] {
-                    first[reading] = first[reading].max(1);
-                }
-            }
-        }
-    }
-    frame.output(plain)
+    let places = frame.place_in_order(&plain);
+    frame.output(places.unwrap_or_else(|| frame.filled(plain)))
 }
 
 /// The days each task is on, with its minutes there (none: it found no place).
@@ -249,7 +231,8 @@ enum Prefer {
     Emptiest,
     /// The emptiest, the last one if several are equal.
     LatestEmptiest,
-    /// The first with room for all of it, else the first ones.
+    /// The first with room for all of it (for a task longer than a day, the first empty one and the
+    /// ones after it), else the first ones.
     First,
     /// The first ones, however little room they have.
     Earliest,
@@ -266,6 +249,8 @@ struct Window<'a> {
 /// The time left on each study day, and in each seven days from the plan's start.
 struct Time {
     start: NaiveDate,
+    /// What an empty study day holds.
+    per_day: u32,
     days: BTreeMap<NaiveDate, u32>,
     weeks: Vec<u32>,
 }
@@ -333,10 +318,15 @@ impl Time {
         prefer: Prefer,
     ) -> Option<Vec<(NaiveDate, u32)>> {
         if prefer == Prefer::First {
-            let day = self.days_in(window).find(|day| self.left(*day) >= minutes);
+            let most = minutes.min(self.per_day);
+            let day = self.days_in(window).find(|day| self.left(*day) >= most);
             if let Some(day) = day {
-                self.take(day, minutes);
-                return Some(vec![(day, minutes)]);
+                // (No day holds a longer task: it isn't put together from what is left on the
+                // first ones while there are empty ones.)
+                let from = Window { low: day, ..window };
+                if let Some(parts) = self.fit(from, minutes, Prefer::Earliest) {
+                    return Some(parts);
+                }
             }
         }
         let mut parts: Vec<(NaiveDate, u32)> = Vec::new();
@@ -439,7 +429,10 @@ impl<'a> Frame<'a> {
         frame.windows = tasks
             .iter()
             .map(|task| {
-                let low = task.earliest.map_or(input.start, |d| d.max(input.start));
+                // (A first day after the last one is a slip: the last one is what counts.)
+                let slip = |first: &NaiveDate| task.latest.is_some_and(|last| *first > last);
+                let earliest = task.earliest.filter(|first| !slip(first));
+                let low = earliest.map_or(input.start, |d| d.max(input.start));
                 let high = task.latest.map_or(end, |d| d.min(end));
                 if low > high {
                     Err(UnscheduledReason::OutsideHorizon)
@@ -491,6 +484,7 @@ impl<'a> Frame<'a> {
         let start = self.input.start;
         Time {
             start,
+            per_day,
             days: (0..self.horizon)
                 .map(|offset| start + Duration::days(i64::from(offset)))
                 .filter(|day| !self.input.days_off.contains(&day.weekday()))
@@ -567,6 +561,34 @@ impl<'a> Frame<'a> {
         ends.fold(low, NaiveDate::max)
     }
 
+    /// Each task where it is best, so that every task with a place in `plain` has one. `None` if no
+    /// order of them does it.
+    fn place_in_order(&self, plain: &Places) -> Option<Places> {
+        let tasks = self.tasks.len();
+        let mut first = vec![0; tasks];
+        // (A try can lose as little as one task, and each may have to go before its reading too.)
+        for _ in 0..(2 * tasks + 1).min(MAX_TRIES) {
+            let places = self.place(&first);
+            let mut lost = (0..tasks)
+                .filter(|&at| places[at].is_empty() && !plain[at].is_empty())
+                .peekable();
+            if lost.peek().is_none() {
+                return Some(places);
+            }
+            // Once more, with them and what they use placed before the others. A task lost again
+            // had its room taken by its own reading: it goes before that one too.
+            for at in lost {
+                first[at] += 1;
+                if first[at] == 1 {
+                    for &reading in &self.readings[at] {
+                        first[reading] = first[reading].max(1);
+                    }
+                }
+            }
+        }
+        None
+    }
+
     /// Each task where it is best, the ones with the highest number in `first` first.
     fn place(&self, first: &[u32]) -> Places {
         let mut order: Vec<usize> = (0..self.tasks.len()).collect();
@@ -575,30 +597,62 @@ impl<'a> Frame<'a> {
         let mut time = self.time(per_day);
         let mut places: Places = vec![Vec::new(); self.tasks.len()];
         for at in order {
-            let Ok((low, high)) = self.windows[at] else {
-                continue;
-            };
-            let read = self.read_by(at, low, &places);
-            let best = if let Some(by) = self.used_by[at] {
-                time.fit(
-                    self.window(at, read, high.min(by)),
-                    self.minutes(at),
-                    Prefer::First,
-                )
-            } else {
-                self.after_reading(at, read, &mut time)
-            };
-            places[at] = best
-                .or_else(|| {
-                    time.fit(
-                        self.window(at, low, high),
-                        self.minutes(at),
-                        Prefer::Emptiest,
-                    )
-                })
-                .unwrap_or_default();
+            places[at] = self.room_for(at, &places, &mut time).unwrap_or_default();
         }
         self.put_in_order(&mut places, &mut time);
+        self.fill(&mut places, &mut time);
+        places
+    }
+
+    /// The days that suit task `at` best: a reading before what uses it, another task after what
+    /// it uses, or else anywhere in its window.
+    fn room_for(
+        &self,
+        at: usize,
+        places: &Places,
+        time: &mut Time,
+    ) -> Option<Vec<(NaiveDate, u32)>> {
+        let (low, high) = self.windows[at].ok()?;
+        let read = self.read_by(at, low, places);
+        let best = if let Some(by) = self.used_by[at] {
+            let window = self.window(at, read, high.min(by));
+            time.fit(window, self.minutes(at), Prefer::First)
+        } else {
+            self.after_reading(at, read, time)
+        };
+        best.or_else(|| {
+            let window = self.window(at, low, high);
+            time.fit(window, self.minutes(at), Prefer::Emptiest)
+        })
+    }
+
+    /// Put the tasks without a place where there is room for them after all: readings that moved
+    /// and crumbs that were dropped can have left some.
+    fn fill(&self, places: &mut Places, time: &mut Time) {
+        let mut left: Vec<usize> = (0..self.tasks.len())
+            .filter(|&at| places[at].is_empty())
+            .collect();
+        left.sort_by_key(|&at| self.urgency[at]);
+        loop {
+            let before = left.len();
+            left.retain(|&at| {
+                places[at] = self.room_for(at, places, time).unwrap_or_default();
+                places[at].is_empty()
+            });
+            if left.len() == before {
+                break;
+            }
+            // One of them may be a reading that others were waiting for.
+            self.put_in_order(places, time);
+        }
+    }
+
+    /// `places` by urgency alone (`place_plainly`), filled up.
+    fn filled(&self, mut places: Places) -> Places {
+        let per_day = minutes_per_day(self.input.hours_per_week, self.input.days_off);
+        let mut time = self.time(per_day);
+        places.iter().for_each(|parts| time.take_all(parts));
+        self.fill(&mut places, &mut time);
         places
     }
 
@@ -1896,6 +1950,211 @@ mod tests {
 
     /// A course's last review stands right before its test, never on its day while there is room
     /// before it. What comes before it, and work for an assignment, stays early.
+    /// Blocks of work due close together and a reading that one of them uses: each try for an order
+    /// loses one block more, so there are as many tries as the list needs.
+    #[test]
+    fn many_blocks_of_work_keep_their_order_and_their_minutes() {
+        let mut known = Known::new();
+        known.courses.insert("c2".into());
+        // 4 h a week, 45 minutes a day. `on(0)` is the plan's first day.
+        let on = |days: u32| day(5 + days);
+        let tests = [("c2".to_string(), on(21))];
+        let input = PlannerInput {
+            horizon_days: 28,
+            tests: &tests,
+            ..known.input(4, &[])
+        };
+        let of = |course: &str, kind, title: &str, materials: &[&str], latest| PlanTask {
+            course_id: Some(course.into()),
+            kind,
+            material_ids: materials.iter().map(|id| id.to_string()).collect(),
+            ..task(title, 45, latest)
+        };
+        let block = |course: &str, title: &str, materials: &[&str], latest| PlanTask {
+            priority: TaskPriority::High,
+            ..of(
+                course,
+                TaskKind::PrepareDeadline,
+                title,
+                materials,
+                Some(latest),
+            )
+        };
+        let tasks = [
+            of("c1", TaskKind::Read, "Read Lec 5", &["m5"], None),
+            block("c1", "Work on A2, part one", &["m5"], on(6)),
+            block("c1", "Work on A2, part two", &[], on(6)),
+            block("c1", "Work on A2, part three", &[], on(6)),
+            block("c2", "Work on the essay, part one", &[], on(7)),
+            block("c2", "Work on the essay, part two", &[], on(7)),
+            block("c2", "Work on the essay, part three", &[], on(7)),
+            of("c2", TaskKind::Read, "Read W3", &["w3"], None),
+            of("c2", TaskKind::Review, "Go over W3", &["w3"], Some(on(20))),
+        ];
+        let output = schedule(&tasks, &input);
+        assert!(output.unscheduled.is_empty(), "{:?}", output.unscheduled);
+        for task in &tasks {
+            let days = days_of(&output, &task.title);
+            let [(_, 45)] = days[..] else {
+                panic!("{}: {days:?}", task.title);
+            };
+        }
+        assert!(days_of(&output, "Read W3")[0].0 < days_of(&output, "Go over W3")[0].0);
+    }
+
+    /// Two assignments due close together, with time to spare before their days: an order in
+    /// which nothing is lost is found every time.
+    #[test]
+    fn work_that_fits_before_its_days_never_loses_the_order() {
+        let mut rng = Rng(0x5DEE_CE66_D1CE_4E5B);
+        let mut known = Known::new();
+        known.courses.insert("c2".into());
+        let mut plans = 0;
+        for round in 0..2000 {
+            let hours = 4 + rng.below(9) as u32;
+            let input = PlannerInput {
+                horizon_days: 28,
+                ..known.input(hours, &[])
+            };
+            let per_day = minutes_per_day(hours, &[]);
+            let mut tasks = Vec::new();
+            let mut due = Vec::new();
+            for course in ["c1", "c2"] {
+                let latest = 3 + rng.below(7) as u32;
+                let of = |kind, title: &str, minutes, materials: &[&str], latest| PlanTask {
+                    course_id: Some(course.into()),
+                    kind,
+                    material_ids: materials.iter().map(|id| id.to_string()).collect(),
+                    ..task(title, minutes, latest)
+                };
+                tasks.push(of(
+                    TaskKind::Read,
+                    "Read",
+                    30 + 15 * rng.below(3) as u32,
+                    &["m"],
+                    None,
+                ));
+                for at in 0..2 + rng.below(3) {
+                    let minutes = (30 + 15 * rng.below(3) as u32).min(per_day);
+                    let materials: &[&str] = if at == 0 { &["m"] } else { &[] };
+                    let latest = Some(day(5 + latest));
+                    tasks.push(PlanTask {
+                        priority: TaskPriority::High,
+                        ..of(
+                            TaskKind::PrepareDeadline,
+                            "Work on it",
+                            minutes,
+                            materials,
+                            latest,
+                        )
+                    });
+                    due.push((latest, minutes));
+                }
+            }
+            // Up to 85% of the time before each day is spoken for.
+            let fits = (4..=10).all(|days: u32| {
+                let before = due
+                    .iter()
+                    .filter(|(latest, _)| *latest <= Some(day(4 + days)));
+                let wanted: u32 = before.map(|(_, minutes)| minutes).sum();
+                let weeks = week_minutes(hours);
+                let time = (days.min(7) * per_day).min(weeks) + (days.saturating_sub(7)) * per_day;
+                wanted * 100 <= time * 85
+            });
+            if !fits {
+                continue;
+            }
+            plans += 1;
+            let frame = Frame::new(&tasks, &input);
+            let plain = frame.place_plainly();
+            assert!(frame.place_in_order(&plain).is_some(), "round {round}");
+        }
+        assert!(plans > 500, "{plans}");
+    }
+
+    /// No day holds a task longer than a day: a reading that others wait for begins on the first
+    /// empty day then, instead of on what the days before it have left.
+    #[test]
+    fn a_reading_longer_than_a_day_isn_t_put_together_from_scraps() {
+        let known = Known::new();
+        // 10 h a week: 85 minutes a day.
+        let input = PlannerInput {
+            horizon_days: 14,
+            ..known.input(10, &[])
+        };
+        let of = |kind, title: &str, minutes, materials: &[&str]| PlanTask {
+            kind,
+            material_ids: materials.iter().map(|id| id.to_string()).collect(),
+            ..task(title, minutes, None)
+        };
+        let mut tasks = vec![
+            of(TaskKind::Read, "Read Lecture 5", 60, &["l5"]),
+            of(TaskKind::Read, "Read Lecture 6", 60, &["l6"]),
+            of(TaskKind::Read, "Read Lecture 7", 60, &["l7"]),
+            of(TaskKind::Read, "Read Chapter 4", 90, &["c4"]),
+            of(
+                TaskKind::Practice,
+                "Practise lectures 5-7",
+                60,
+                &["l5", "l6", "l7"],
+            ),
+            of(TaskKind::Practice, "Problems of chapter 4", 60, &["c4"]),
+        ];
+        let output = schedule(&tasks, &input);
+        assert!(output.unscheduled.is_empty());
+        assert_eq!(days_of(&output, "Read Chapter 4"), [(day(8), 85)]);
+        assert!(days_of(&output, "Problems of chapter 4")[0].0 > day(8));
+        // With no empty day before it is needed, what is left has to do.
+        tasks[5].latest = Some(day(8));
+        for lecture in &mut tasks[..3] {
+            lecture.latest = Some(day(7));
+        }
+        tasks.push(PlanTask {
+            priority: TaskPriority::High,
+            ..of(TaskKind::PrepareDeadline, "Work on A2", 60, &[])
+        });
+        tasks[6].latest = Some(day(8));
+        tasks[6].earliest = Some(day(8));
+        let output = schedule(&tasks, &input);
+        assert!(!days_of(&output, "Read Chapter 4").is_empty(), "{output:?}");
+    }
+
+    /// A first day after the last one is a slip of the model's: the last day counts.
+    #[test]
+    fn a_first_day_after_the_last_one_is_left_out() {
+        let known = Known::new();
+        let tests = [("c1".to_string(), day(14))];
+        let input = PlannerInput {
+            horizon_days: 14,
+            tests: &tests,
+            ..known.input(10, &[])
+        };
+        let review = PlanTask {
+            kind: TaskKind::Review,
+            earliest: Some(day(14)),
+            ..task("Last look", 60, Some(day(13)))
+        };
+        // The last day before the plan, and the first one after it, still are no days of it.
+        let over = PlanTask {
+            earliest: Some(day(6)),
+            ..task("Due yesterday", 30, Some(day(4)))
+        };
+        let later = PlanTask {
+            earliest: Some(day(25)),
+            ..task("After the plan", 30, None)
+        };
+        let output = schedule(&[review, over, later], &input);
+        assert_eq!(days_of(&output, "Last look"), [(day(13), 60)]);
+        let reasons: Vec<_> = (output.unscheduled.iter())
+            .map(|task| (&*task.title, task.reason))
+            .collect();
+        let outside = UnscheduledReason::OutsideHorizon;
+        assert_eq!(
+            reasons,
+            [("Due yesterday", outside), ("After the plan", outside)]
+        );
+    }
+
     #[test]
     fn the_last_review_is_right_before_the_test() {
         let known = Known::new();
@@ -2668,7 +2927,7 @@ mod tests {
     /// its task's window and a study day; no day holds more than its capacity; limits hold; every
     /// task is either placed (but for a rest of under 15 minutes) or unscheduled; no part is
     /// shorter than 15 minutes; a week holds its hours at most; what finds a place by urgency alone
-    /// finds one.
+    /// finds one; a task left out has one true reason.
     #[test]
     fn random_plans_keep_every_date_inside_the_horizon_and_capacity() {
         let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
@@ -2684,6 +2943,7 @@ mod tests {
         let known_materials: HashSet<String> = ["m1", "m2", "m3"].map(String::from).into();
         let known_courses: HashSet<String> = ["c1", "c2"].map(String::from).into();
         let mut pairs = 0;
+        let mut without_room = 0;
         for round in 0..1000 {
             let start = day(1) + Duration::days(rng.below(30) as i64);
             let horizon_days = 1 + rng.below(u64::from(MAX_HORIZON_DAYS)) as u32;
@@ -2762,10 +3022,28 @@ mod tests {
                 let wanted = wanted.clamp(MIN_TASK_MINUTES, MAX_MINUTES_PER_DAY);
                 assert!(placed.is_empty() || (all <= wanted && all + MIN_TASK_MINUTES > wanted));
             }
-            // A material is read before it is used, or the task that uses it has no room after it.
             let mut time = frame.time(minutes_per_day(hours_per_week, &days_off));
             let days: Vec<_> = tasks.iter().map(|t| days_of(&out, &t.title)).collect();
             days.iter().for_each(|parts| time.take_all(parts));
+            // What is left out once, with a reason that is true: there is no room for it.
+            for (at, task) in tasks.iter().enumerate() {
+                let left_out: Vec<_> = (out.unscheduled.iter())
+                    .filter(|left| left.title == task.title)
+                    .map(|left| left.reason)
+                    .collect();
+                // (Plans that are too full for all parts lose some of a task's, not checked here.)
+                if out.plan.items.len() < MAX_PLAN_ITEMS {
+                    assert_eq!(left_out.len(), usize::from(days[at].is_empty()), "{round}");
+                }
+                if left_out == [UnscheduledReason::NoTimeBeforeLatest] {
+                    let (low, high) = frame.windows[at].unwrap();
+                    let window = frame.window(at, low, high);
+                    let room = time.fit(window, frame.minutes(at), Prefer::Emptiest);
+                    assert!(room.is_none(), "round {round}: there is room for {task:?}");
+                    without_room += 1;
+                }
+            }
+            // A material is read before it is used, or the task that uses it has no room after it.
             for (at, readings) in frame.readings.iter().enumerate() {
                 pairs += readings.len();
                 let read = readings.iter().flat_map(|&reading| &days[reading]);
@@ -2805,8 +3083,9 @@ mod tests {
                     .iter()
                     .find(|t| item.title.starts_with(&t.title))
                     .expect("an item comes from a task");
+                let slip = task.earliest > task.latest && task.latest.is_some();
                 assert!(
-                    task.earliest.is_none_or(|e| e <= item.date),
+                    slip || task.earliest.is_none_or(|e| e <= item.date),
                     "round {round}"
                 );
                 assert!(task.latest.is_none_or(|l| item.date <= l), "round {round}");
@@ -2823,6 +3102,7 @@ mod tests {
             assert_eq!((out.plan.horizon_start, out.plan.horizon_end), (start, end));
         }
         assert!(pairs > 300, "{pairs}");
+        assert!(without_room > 300, "{without_room}");
     }
 
     /// Notes and tasks (title || description) written without knowing the rules. In doubt one
