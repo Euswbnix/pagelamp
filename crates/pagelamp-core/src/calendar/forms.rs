@@ -911,10 +911,72 @@ pub(super) fn holds_class(words: &str) -> bool {
     says_of_day(words).contains(&OnDay::Class)
 }
 
-/// Whether the words name only work that is due on the day: "Essay 1 due", "Final paper".
+/// Words that say that something is due.
+static DUE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?-u:\b)(?:due|deadlines?|submit(?:ted)?|submissions?|hand(?:ed)?[-\s]?in|take-?\s?home|remises?|remettre|rendre|date\s+limite|soumettre|abgabe|abzugeben)(?-u:\b)|[ée]ch[ée]ance|d[ée]p[ôo]ts?(?-u:\b)|截止|提交|上交|交作[业業]",
+    )
+});
+
+pub(super) fn says_due(words: &str) -> bool {
+    DUE.is_match(words)
+}
+
+/// Whether the words of a schedule row name only work: "Essay 1 due", "Final paper", "Grades
+/// posted". Anything else in them may be a class ("Conclusion and final paper due", "Review and
+/// feedback").
 pub(super) fn is_only_work(words: &str) -> bool {
-    let said = says_of_day(words);
-    said.contains(&OnDay::Work) && !said.contains(&OnDay::Class)
+    static COURSE_OUTLINE: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?i)(?-u:\b)(?:course|class)\s+outline|plan\s+de\s+cours"));
+    static NAMES: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:(?:hw|ps)\d*|essays?|papers?|reports?|projects?|proposals?|drafts?|homework|assignments?|problem\s+sets?|psets?|reflections?|journals?|exercises?|bibliograph(?:y|ies)|outlines?|portfolios?|devoirs?|projets?|travaux|travail(?:\s+de\s+session)?|hausarbeit(?:en)?)(?-u:\b)|作[业業]|[论論]文",
+        )
+    });
+    // Names that are work only where it is due: "Quiz 3" and "小组报告" are held.
+    static NAMES_DUE: LazyLock<Regex> = LazyLock::new(|| {
+        regex(&format!(
+            r"(?i)(?-u:\b)(?:{TEST}|surveys?|questionnaires?|worksheets?|peer\s+reviews?|slides|rapports?|\w+(?:arbeit(?:en)?|berichte?s?|aufgaben?|bl[äa]tt(?:er)?))(?-u:\b)|[报報]告"
+        ))
+    });
+    // They may also stand in a topic: "Feedback loops", "Register and style".
+    static WEAK: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:feedback|grades?|marks|register|registration|enrol(?:l?ment)?|sign[-\s]?ups?|available|posted|opens?|closes?|returned|released|drop|withdraw(?:al)?|abandon|office\s+hours?)(?-u:\b)|成[绩績]|退[选選课課]",
+        )
+    });
+    static SMALL: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:the|an?|your|our|my|group|final|first|second|third|last|research|term|short|reading|annotated|individual|written|course|class|week|wk|semaine|woche|room|day|dates?|online|canvas|(?:web)?site|and|or|of|for|to|by|at|on|in|is|are|be|add|from|until|before|start|beginning|end|noon|midnight|[ap]m|one|two|three|four|five|et|le|la|les|du|des|de|en|finale?|und|der|die|das|dem|den|bis|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)(?-u:\b)|[的及与與和第次前日周週本请請一二三四五]|[课課]程|[学學]期|期末|最[终終]",
+        )
+    });
+    if wording::names_days_off(words).is_some_and(|named| named.own) {
+        return false;
+    }
+    let dates = dates_in(words, None);
+    let (mut work, mut more) = (false, false);
+    for part in parts(words, &dates) {
+        let dates = dates.iter().filter(|date| part.contains(&date.range.start));
+        let dates: Vec<Range<usize>> = dates
+            .map(|date| date.range.start - part.start..date.range.end.min(part.end) - part.start)
+            .collect();
+        let mut rest = without(&words[part], dates.iter());
+        rest = COURSE_OUTLINE
+            .replace_all(&rest, "introduction")
+            .into_owned();
+        let due = says_due(&rest);
+        for names in [&*DUE, &*NAMES_DUE, &*NAMES, &*WEAK] {
+            if due || !std::ptr::eq(names, &*NAMES_DUE) {
+                work |= names.is_match(&rest);
+                rest = names.replace_all(&rest, " ").into_owned();
+            }
+        }
+        more |= SMALL
+            .replace_all(&rest, "")
+            .chars()
+            .any(char::is_alphabetic);
+    }
+    work && !more
 }
 
 /// Whether a text names lectures as classes of their own ("Lectures: Wednesdays", "The lecture is

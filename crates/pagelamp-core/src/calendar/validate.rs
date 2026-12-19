@@ -216,6 +216,9 @@ pub struct ValidWeek {
     /// Sunday, a column "Week of", or most of the table's dates are Mondays and nothing says
     /// that classes are on Mondays), or be a lab's or a tutorial's.
     pub week_of: bool,
+    /// The row names only work ("Final paper due"): it numbers its week, but its day is no first
+    /// and no last class. Not in a schedule whose every row names some.
+    pub only_work: bool,
     pub topic: Option<String>,
     pub evidence: DateEvidence,
     /// When the material was published (V9).
@@ -664,6 +667,22 @@ pub fn validate(
         let days: Vec<NaiveDate> = rows.iter().filter_map(|row| row.starts_on).collect();
         if forms::are_weeks(&days, &forms::class_weekdays(&material_text(source))) {
             rows.into_iter().for_each(|row| row.week_of = true);
+        }
+    }
+
+    // "Exercise 1" to "Exercise 12" is what the class does; a list of deadlines leaves out weeks,
+    // or says "due".
+    let mut tables: BTreeMap<(String, u32), Vec<&mut ValidWeek>> = BTreeMap::new();
+    for row in &mut placed_rows {
+        let table = (row.evidence.material_id.clone(), row.run);
+        tables.entry(table).or_default().push(row);
+    }
+    for rows in tables.into_values() {
+        let due = |row: &&mut ValidWeek| !row.only_work || forms::says_due(&row.evidence.words());
+        let gap = |pair: &[&mut ValidWeek]| pair[1].week > pair[0].week + 1;
+        let many = rows.len() >= MIN_RUN_WEEKS as usize;
+        if many && !rows.iter().any(due) && !rows.windows(2).any(gap) {
+            rows.into_iter().for_each(|row| row.only_work = false);
         }
     }
 
@@ -1126,6 +1145,7 @@ impl CheckedRow<'_> {
             called_off: None,
             own_date: false,
             week_of: false,
+            only_work: forms::is_only_work(&normalise(&self.row.quote)),
             topic: topic.map(|topic| clean(topic, MAX_TOPIC_CHARS)),
             evidence: self.evidence(false),
             published_at: self.source.published_at,
@@ -1478,6 +1498,8 @@ struct Tables {
     tables: BTreeMap<(String, u32), Table>,
     /// The last number and run listed, by material.
     last: HashMap<String, (u32, u32)>,
+    /// The last own date of each run, as the rows give it.
+    last_day: HashMap<(String, u32), PartialDate>,
     /// Where each numbered row is: its material, its place there, its number.
     places: Vec<(String, usize, u32)>,
 }
@@ -1487,10 +1509,21 @@ impl Tables {
     fn list(&mut self, row: &ExtractedWeek, checked: Option<&CheckedRow<'_>>) -> u32 {
         let week = u32::try_from(row.week).unwrap_or(0);
         let (before, mut run) = self.last.get(&row.source).copied().unwrap_or((0, 0));
-        if week <= 1 && before >= MIN_RUN_WEEKS {
+        let own = checked.filter(|checked| checked.own_date);
+        let day = own.and_then(|checked| Some(checked.found.as_ref()?.start));
+        // A second half begins after the first one ends. (Deadlines above the schedule.)
+        let last_day = self.last_day.get(&(row.source.clone(), run));
+        let is_later = day.as_ref().zip(last_day).is_none_or(|(day, last)| {
+            let day_of_year = |date: &PartialDate| i64::from(date.month) * 31 + i64::from(date.day);
+            (1..=186).contains(&(day_of_year(day) - day_of_year(last)).rem_euclid(12 * 31))
+        });
+        if week <= 1 && before >= MIN_RUN_WEEKS && is_later {
             run += 1;
         }
         self.last.insert(row.source.clone(), (week, run));
+        if let Some(day) = day {
+            self.last_day.insert((row.source.clone(), run), day);
+        }
         let week_off = match checked {
             Some(checked) => checked.week_off,
             None => wording::week_off(row.kind, &normalise(&row.quote)),

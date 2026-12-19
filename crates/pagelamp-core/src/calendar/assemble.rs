@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use super::extraction::{ClaimKind, WeekKind};
 use super::numbering::{Numbering, Row, Said, Stated, Table};
 use super::proof::{
-    Claimed, DatedClass, Facts, NotShown, NotShownCode, WeekMark, is_only_work, last_before_exams,
+    Claimed, DatedClass, Facts, NotShown, NotShownCode, WeekMark, last_before_exams,
 };
 use super::validate::{
     DateEvidence, DropCount, DropReason, MAX_TOPIC_CHARS, ValidDate, ValidWeek, Validated,
@@ -621,7 +621,11 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
     // No words for the last class: the last row of a schedule that runs to the exams.
     if let Some(last @ None) = last_fields.last_mut()
         && let Some(exams) = &exam_field
-        && let Some(on) = last_before_exams(&all_rows, (exams.span(), &exams.evidence))
+        && let Some(on) = last_before_exams(
+            &all_rows,
+            &input.checks.facts.weekdays,
+            (exams.span(), &exams.evidence),
+        )
     {
         let row = all_rows.iter().find(|row| row.starts_on == Some(on));
         *last = row.map(|row| Field::from_row((on, row)));
@@ -1268,7 +1272,7 @@ fn is_of_first_half(row: &ValidWeek, start: Option<NaiveDate>) -> bool {
 fn first_of_rows(weeks: &[ValidWeek]) -> Option<(Field, Vec<AlternativeDate>)> {
     let start = first_day(weeks.iter());
     // A list of deadlines gives no first class, and beside a schedule's rows none of its own.
-    let taught = |row: &&ValidWeek| !is_only_work(row);
+    let taught = |row: &&ValidWeek| !row.only_work;
     let of = |row: &ValidWeek, first: bool| {
         let others = weeks.iter().filter(taught);
         let mut same = others.filter(|other| {
@@ -1471,7 +1475,7 @@ fn ask_about_rows(
         let next_half = firsts.get(half + 1).map(|next| monday_of(next.date));
         let later = dated.iter().rfind(|(stated, row)| {
             row.kind == WeekKind::Teaching
-                && !is_only_work(row)
+                && !row.only_work
                 && stated.on > last.date
                 && next_half.is_none_or(|next| stated.monday < next)
         });
@@ -1633,8 +1637,14 @@ fn lists_class_in(
         let weeks = days_between(start, monday_of(last.date)) / 7;
         mondays.extend((0..=weeks).map(|week| add_days(start, 7 * week)));
     }
+    // "Dec 9 (week 13): Final paper due" after the last class is no week of classes.
+    let last = lasts[half].as_ref().map(|last| last.date);
+    let is_after = |row: &ValidWeek| {
+        let is_exam = || super::forms::names_final_exam(&row.evidence.words(), None);
+        row.own_date && row.starts_on > last && (row.only_work || is_exam())
+    };
     let mut numbers: BTreeMap<u32, bool> = BTreeMap::new();
-    for row in rows.iter().filter(|row| row.run == run) {
+    for row in rows.iter().filter(|row| row.run == run && !is_after(row)) {
         *numbers.entry(row.week).or_default() |=
             row.kind == WeekKind::Teaching && row.week_off != Some(true);
     }
@@ -2297,6 +2307,7 @@ mod tests {
             kind,
             own_date: true,
             week_of: false,
+            only_work: false,
             week_off: Some(kind == WeekKind::Break),
             called_off: None,
             topic: None,

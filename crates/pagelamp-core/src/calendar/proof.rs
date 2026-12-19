@@ -805,7 +805,10 @@ impl Claimed<'_> {
             true => self.rows.iter().any(goes_on),
             false => self.number(*monday) == Some(outer.week),
         };
-        let runs_to = || *monday == monday_of(date) || fits();
+        // "13 | Dec 2 | Final paper due" is that very day.
+        let on_that_day =
+            |(on, _, row): (NaiveDate, NaiveDate, &ValidWeek)| last && on == date && row.only_work;
+        let runs_to = || *monday == monday_of(date) || fits() || self.dated().any(on_that_day);
         is_class_day && (terms == TermWords::EveryCourse || runs_to())
     }
 
@@ -838,16 +841,25 @@ impl Claimed<'_> {
     /// Whether every schedule of class days starts on `date`.
     fn is_first_row(&self, half: usize, date: NaiveDate) -> bool {
         let first_week = self.numbering.first[half];
-        let is_first = |(on, monday, row): &(NaiveDate, NaiveDate, &ValidWeek)| {
+        let opens = |(on, monday, row): &(NaiveDate, NaiveDate, &ValidWeek)| {
             let goes_on =
                 half > 0 && row.week == first_week && self.table.half_of(*monday) == Some(half);
-            (row.week <= 1 || goes_on)
-                && days_between(*on, date).abs() <= SAME_START_DAYS
-                && !row.week_of
-                && has_class(row)
+            (row.week <= 1 || goes_on) && days_between(*on, date).abs() <= SAME_START_DAYS
         };
+        // A row before it that names only work may be a class too.
+        let weekdays = &self.facts.weekdays;
+        let may_be_earlier = self
+            .dated()
+            .filter(opens)
+            .any(|(on, _, row)| on < date && is_on_day_of_class(row, &self.rows, weekdays, date));
+        if may_be_earlier {
+            return false;
+        }
         let mut firsts: HashMap<&str, NaiveDate> = HashMap::new();
-        for (on, _, row) in self.dated().filter(is_first) {
+        let is_first = |(_, _, row): &(NaiveDate, NaiveDate, &ValidWeek)| {
+            !row.week_of && (has_class(row) || opens_schedule(row, &self.rows))
+        };
+        for (on, _, row) in self.dated().filter(opens).filter(is_first) {
             let first = firsts.entry(&row.evidence.material_id).or_insert(on);
             *first = on.min(*first);
         }
@@ -862,7 +874,8 @@ impl Claimed<'_> {
         let ends_course = half + 1 == self.classes.len();
         let shown = self.states(half, true, date).unwrap_or_else(|| {
             let exams = self.exam_period.filter(|_| ends_course);
-            exams.is_some_and(|exams| last_before_exams(&self.rows, exams) == Some(date))
+            let last = |exams| last_before_exams(&self.rows, &self.facts.weekdays, exams);
+            exams.is_some_and(|exams| last(exams) == Some(date))
         });
         (!shown || !self.is_class_day(date)).then(|| what.on(date).with(evidence.to_vec()))
     }
@@ -1288,13 +1301,61 @@ fn has_class(row: &ValidWeek) -> bool {
     row.kind == WeekKind::Teaching
         && !row.called_off.unwrap_or_else(named)
         && !A_DAY.is_match(quote)
-        && !is_only_work(row)
+        && !row.only_work
 }
 
-/// Whether a row only says what is due ("Dec 4 (week 13): Final paper due"): it numbers its
-/// week, but is no first and no last class.
-pub(super) fn is_only_work(row: &ValidWeek) -> bool {
-    forms::is_only_work(row.evidence.quote.as_deref().unwrap_or_default())
+/// Whether a row that names only work may be a class all the same: it is on a day of the week on
+/// which the class meets, by the text or by the schedule's rows around `near`.
+fn is_on_day_of_class(
+    row: &ValidWeek,
+    rows: &[&ValidWeek],
+    weekdays: &[Weekday],
+    near: NaiveDate,
+) -> bool {
+    let Some(on) = row.starts_on.filter(|_| row.own_date && row.only_work) else {
+        return false;
+    };
+    let meets = |row: &&ValidWeek| {
+        let day = row.starts_on.filter(|_| row.own_date && !row.week_of);
+        let day = day.filter(|day| days_between(*day, near).abs() < SAME_HALF_DAYS);
+        day.is_some_and(|day| day.weekday() == on.weekday()) && has_class(row)
+    };
+    weekdays.contains(&on.weekday()) || rows.iter().any(meets)
+}
+
+/// Whether a row that names only work opens a schedule whose other rows are in the same form and
+/// on its day of the week: "Week 1 (Sep 8): Homework 1 posted", "Week 2 (Sep 15): Maps". With
+/// another row in the first weeks it isn't clear which one does.
+fn opens_schedule(row: &ValidWeek, rows: &[&ValidWeek]) -> bool {
+    let form = |row: &ValidWeek| {
+        let words = row.evidence.words();
+        let start = words.find(char::is_alphanumeric).unwrap_or(0);
+        let letter = words[start..].starts_with(char::is_alphabetic);
+        (letter, words[..start].trim().to_string())
+    };
+    let table = |row: &ValidWeek| (row.run, row.evidence.material_id.clone());
+    let own = |other: &&&ValidWeek| table(other) == table(row) && other.own_date;
+    let mut others = rows.iter().filter(own);
+    let weekday = |row: &ValidWeek| row.starts_on.map(|on| on.weekday());
+    row.only_work
+        && others
+            .clone()
+            .all(|other| other.week > 1 || other.starts_on == row.starts_on)
+        && others.any(|other| {
+            has_class(other) && weekday(other) == weekday(row) && form(other) == form(row)
+        })
+}
+
+/// Whether two rows stand in the same week of one table.
+fn are_together(a: &ValidWeek, b: &ValidWeek) -> bool {
+    let is_cells = |row: &ValidWeek| {
+        let quote = row.evidence.quote.as_deref().unwrap_or_default();
+        quote.contains(['|', '\t'])
+    };
+    a.monday == b.monday
+        && a.evidence.material_id == b.evidence.material_id
+        && is_cells(a)
+        && is_cells(b)
 }
 
 /// Whether words that a date comes from are so.
@@ -1305,17 +1366,18 @@ fn says(evidence: &[DateEvidence], is_so: impl Fn(&str) -> bool) -> bool {
 /// The last day of a schedule of class days that runs to the final exams.
 pub(super) fn last_before_exams(
     rows: &[&ValidWeek],
+    weekdays: &[Weekday],
     (exams, words): (DateSpan, &[DateEvidence]),
 ) -> Option<NaiveDate> {
     let days = rows.iter().filter(|row| row.own_date && has_class(row));
     let days = days.filter_map(|row| Some((row.starts_on?, row.week_of, *row)));
     let (last, stands_for_week, row) = days.max_by_key(|(day, week_of, _)| (*day, *week_of))?;
     let gap = days_between(last, exams.start);
-    // Work that is due on a later day of class may be handed in there.
-    let mut work = rows.iter().filter(|row| row.own_date && is_only_work(row));
-    let may_go_on = work.any(|row| {
-        let on = row.starts_on.filter(|on| last < *on && *on < exams.start);
-        on.is_some_and(|on| on.weekday() == last.weekday())
+    // A later row that names only work may be a class too.
+    let may_go_on = rows.iter().any(|work| {
+        let on = work.starts_on.filter(|_| work.own_date && work.only_work);
+        on.is_some_and(|on| last < on && on < exams.start)
+            && (is_on_day_of_class(work, rows, weekdays, last) || are_together(work, row))
     });
     (says(words, forms::names_final_exams)
         && !may_go_on

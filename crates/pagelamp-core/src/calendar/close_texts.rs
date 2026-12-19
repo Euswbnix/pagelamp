@@ -7,6 +7,7 @@ use super::reading::tests::{FALL, inputs};
 use super::scan;
 use crate::dates::add_days;
 use crate::dates::parse::normalise;
+use crate::term::DateSpan;
 
 /// "09-08..12-03", and with what is listed "09-08..12-03 LastClass"; "nothing" without one.
 fn result(found: Option<Assembled>) -> String {
@@ -87,6 +88,318 @@ fn in_cells(week: i64, on: &str, topic: &str) -> String {
 
 const TWICE: [&str; 2] = ["2026-09-08", "2026-09-10"];
 const ONCE: [&str; 1] = ["2026-09-08"];
+
+/// The last topics of a course on Tuesdays and Thursdays to December 3.
+#[test]
+fn a_row_is_only_work_when_nothing_else_is_left_in_it() {
+    let last = |topic: &str, line: &dyn Fn(i64, &str, &str) -> String| {
+        let heading = "Week | Date | Topic\n";
+        read(&format!(
+            "{EXAMS}{heading}{}",
+            rows(&TWICE, 13, ("Maps", topic), line)
+        ))
+    };
+    let exams = "exams 12-09..12-22";
+    for topic in [
+        "Harbours",
+        "Final presentations and papers due",
+        "Wrap-up and final paper due",
+        "Conclusion and final paper due",
+        "Conclusion / Final paper due",
+        "Project 4 due and critique",
+        "Review and feedback",
+        "Presentations & portfolio submission",
+        "Review and take-home exam handed out",
+        "Feedback control",
+        "Open questions and outlook",
+        "Withdrawal and relapse",
+        "Due diligence",
+        "Register allocation",
+        "What is available light?",
+        "Conclusion et remise des travaux",
+        "Präsentationen und Abgabe der Projektberichte",
+        "课堂展示与论文提交",
+        "Review, final paper due",
+        "Wrap-up (final paper due)",
+        "Quiz 4",
+        "Peer review",
+        "Worksheet 12",
+    ] {
+        for line in [&in_words as &dyn Fn(i64, &str, &str) -> String, &in_cells] {
+            assert_eq!(
+                last(topic, line),
+                format!("09-08..12-03 {exams}"),
+                "{topic}"
+            );
+        }
+    }
+    // Work alone on a day of class may be handed in there.
+    for topic in [
+        "Final paper due",
+        "Feedback on projects",
+        "Final projects",
+        "Group projects",
+        "Final paper",
+        "Essay 2 and reflection due",
+        "Essay outline and bibliography due",
+        "Annotated bibliography and essay due",
+        "Survey due",
+        "Last day to drop the course",
+        "Grades posted",
+        "Abgabe der Essays",
+        "Abgabe der Projektberichte",
+        "Remise du travail final",
+        "提交期末论文",
+    ] {
+        for line in [&in_words as &dyn Fn(i64, &str, &str) -> String, &in_cells] {
+            let expected = format!("09-08..? {exams} LastClass");
+            assert_eq!(last(topic, line), expected, "{topic}");
+        }
+    }
+}
+
+/// The same for the first topics, and for a course that meets once a week.
+#[test]
+fn a_first_row_is_only_work_when_nothing_else_is_left_in_it() {
+    let read_days =
+        |days: &[&str], ends| read(&format!("{EXAMS}{}", rows(days, 13, ends, &in_words)));
+    for topic in [
+        "Registration and introductions",
+        "Introduction and sign-up for presentations",
+        "Introduction et remise du plan de cours",
+        "Course outline and deadlines",
+        "Syllabus and registration",
+        "Welcome and sign-up",
+        "课程介绍及成绩评定方式",
+        "What is due process?",
+    ] {
+        let twice = read_days(&TWICE, (topic, "Harbours"));
+        assert_eq!(twice, "09-08..12-03 exams 12-09..12-22", "{topic}");
+        let once = read_days(&ONCE, (topic, "Harbours"));
+        assert_eq!(once, "09-08..12-01 exams 12-09..12-22", "{topic}");
+    }
+    for topic in [
+        "Survey due",
+        "Assignment 0 posted",
+        "Registration opens",
+        "Project 1",
+    ] {
+        let twice = read_days(&TWICE, (topic, "Harbours"));
+        assert_eq!(
+            twice, "09-10..12-03 exams 12-09..12-22 FirstClass",
+            "{topic}"
+        );
+        // The only row of its week opens the schedule.
+        let once = read_days(&ONCE, (topic, "Harbours"));
+        assert_eq!(once, "09-08..12-01 exams 12-09..12-22", "{topic}");
+    }
+    for topic in ["Wrap-up and feedback", "Harbours and final paper due"] {
+        let once = read_days(&ONCE, ("Maps", topic));
+        assert_eq!(once, "09-08..12-01 exams 12-09..12-22", "{topic}");
+    }
+    let once = read_days(&ONCE, ("Maps", "Final paper due"));
+    assert_eq!(once, "09-08..? exams 12-09..12-22 LastClass");
+    // Another weekday than the class's, and a week before its first one.
+    let later = rows(&ONCE, 13, ("Maps", "Harbours"), &in_words);
+    let later = later.split_once('\n').unwrap().1;
+    for first in [
+        "Week 1 (Sep 11): Survey due\n",
+        "Week 1 (Sep 7): Registration opens\n",
+        "- Sep 11 (week 1): Survey due\n",
+        "- Sep 8 (week 1): Survey due\n",
+    ] {
+        let found = read(&format!("{EXAMS}{first}{later}"));
+        assert!(found.contains("FirstClass"), "{first}{found}");
+    }
+    let before = format!(
+        "{EXAMS}Week 0 (Sep 1): Registration opens\n{}",
+        rows(&ONCE, 13, ("Maps", "Harbours"), &in_words)
+    );
+    assert_eq!(
+        read(&before),
+        "09-08..12-01 exams 12-09..12-22 FirstClass FirstClass?"
+    );
+}
+
+/// Deadlines beside the schedule: on a day without a class they change nothing.
+#[test]
+fn work_on_a_day_of_class_leaves_the_ends_open() {
+    let schedule = rows(&TWICE, 13, ("Maps", "Harbours"), &in_words);
+    for (list, passes) in [
+        ("Week 13 (Dec 4): Final paper due\n", true),
+        ("- Dec 4 (week 13): Final paper due\n", true),
+        ("- Sep 11 (week 1): Survey due\n", true),
+        ("Week 13 (Dec 3): Final paper due\n", true),
+        ("Week 14 (Dec 8): Final paper due\n", false),
+        ("- Dec 8 (week 14): Final paper due\n", false),
+    ] {
+        let found = read(&format!("{EXAMS}{schedule}\nDeadlines\n{list}"));
+        let expected = match passes {
+            true => "09-08..12-03 exams 12-09..12-22",
+            false => "09-08..? exams 12-09..12-22 LastClass",
+        };
+        assert_eq!(found, expected, "{list}");
+    }
+    // The text's weekdays count too: here each row gives only the Tuesday.
+    let tuesdays = rows(&ONCE, 13, ("Maps", "Harbours"), &in_words);
+    let found = read(&format!(
+        "Lectures: Tuesdays and Thursdays\n{EXAMS}{tuesdays}\nWeek 13 (Dec 3): Final paper due\n"
+    ));
+    assert!(found.ends_with("LastClass"), "{found}");
+    // In the same table and week as the last class.
+    let table = format!(
+        "Week | Date | Topic\n{}",
+        rows(&ONCE, 13, ("Maps", "Harbours"), &in_cells)
+    );
+    let found = read(&format!("{EXAMS}{table}13 | Dec 4 | Final paper due\n"));
+    assert_eq!(found, "09-08..? exams 12-09..12-22 LastClass");
+    // Below that table, it's a list of deadlines.
+    let found = read(&format!(
+        "{EXAMS}{table}\nDeadlines\nWeek 13 (Dec 4): Final paper due\n"
+    ));
+    assert_eq!(found, "09-08..12-01 exams 12-09..12-22");
+    // "Classes run to" the day on which only a paper is due.
+    let table = format!(
+        "Week | Date | Topic\n{}",
+        rows(&ONCE, 13, ("Maps", "Final paper due"), &in_cells)
+    );
+    let run = |to: &str| {
+        read(&format!(
+            "Classes run from September 8 to {to}, 2026.\n{table}"
+        ))
+    };
+    assert_eq!(run("December 1"), "09-08..12-01");
+    assert!(run("December 15").contains("LastClass"));
+    // Two rows of work before the first topic: either may be the first class.
+    let later = |week: i64, on: &str, topic: &str| in_words(week + 1, on, topic);
+    let later = rows(&["2026-09-15"], 12, ("Roads", "Harbours"), &later);
+    let first = |lines: &str| read(&format!("{EXAMS}{lines}{later}"));
+    assert_eq!(
+        first("Week 1 (Sep 8): Survey due\n"),
+        "09-08..12-01 exams 12-09..12-22"
+    );
+    for lines in [
+        "Week 0 (Sep 1): Registration opens\nWeek 1 (Sep 8): Survey due\n",
+        "Week 0 (Sep 1): Registration opens\nWeek 1 (Sep 8): Maps\n",
+        "Week 1 (Sep 11): Survey due\n",
+        "Week 1 (Sep 7): Registration opens\n",
+    ] {
+        assert!(
+            first(lines).contains(" FirstClass"),
+            "{lines} {}",
+            first(lines)
+        );
+    }
+}
+
+/// A schedule whose every row names an exercise is one all the same.
+#[test]
+fn a_schedule_of_exercises_is_no_list_of_deadlines() {
+    let of = |topic: &dyn Fn(i64) -> String| {
+        let line = |week: i64, on: &str, _: &str| in_words(week, on, &topic(week));
+        read(&format!("{EXAMS}{}", rows(&ONCE, 13, ("", ""), &line)))
+    };
+    let exams = "exams 12-09..12-22";
+    for what in ["Exercise", "Project", "Problem set", "Journal"] {
+        let found = of(&|week| format!("{what} {week}"));
+        assert_eq!(found, format!("09-08..12-01 {exams}"), "{what}");
+    }
+    assert_eq!(of(&|week| format!("Essay {week} due")), "nothing");
+    assert_eq!(
+        read(&format!(
+            "{EXAMS}Week 1 (Sep 8): Essay 1\nWeek 6 (Oct 13): Essay 2\n"
+        )),
+        "nothing"
+    );
+    let essays = "Week 1 (Sep 8): Essay 1\nWeek 5 (Oct 6): Essay 2\nWeek 9 (Nov 3): Essay 3\nWeek 13 (Dec 1): Final paper\n";
+    assert_eq!(read(&format!("{EXAMS}{essays}")), "nothing");
+    // One paper in another material is no schedule.
+    let schedule = format!(
+        "DEMO101 Demo, Fall 2026\n{EXAMS}{}",
+        rows(&ONCE, 13, ("Maps", "Harbours"), &in_words)
+    );
+    let paper = "DEMO101 Essays, Fall 2026\nWeek 13 (Dec 4): Final paper\n";
+    let both = inputs(&[("outline", &schedule), ("essays", paper)], FALL);
+    assert_eq!(result(both.scan(None)), format!("09-08..12-01 {exams}"));
+}
+
+/// Deadlines in a list above the schedule are no first half of the course.
+#[test]
+fn a_list_above_the_schedule_is_no_half_of_it() {
+    let schedule = rows(&["2026-09-09"], 13, ("Maps", "Harbours"), &in_words);
+    for list in [
+        "- Week 4 (Oct 2): Essay 1 due\n- Week 11 (Nov 20): Essay 2 due\n- Week 13 (Dec 4): Final paper due\n",
+        "* Week 5 (Oct 7): Essay due\n",
+        "- Week 4 (Sep 30): Quiz 1\n- Week 8 (Oct 28): Quiz 2\n",
+        "- Week 4, October 2: Essay 1 due\n",
+    ] {
+        for text in [format!("{list}\n{schedule}"), format!("{schedule}\n{list}")] {
+            let found = read(&format!("{EXAMS}{text}"));
+            assert_eq!(found, "09-09..12-02 exams 12-09..12-22", "{text}");
+        }
+    }
+    // A second half begins after the first one, with dates and without.
+    let winter = rows(&["2027-01-13"], 12, ("Seas", "Coasts"), &in_words);
+    for winter in [
+        winter,
+        "Week 1: Seas\nWeek 2: Coasts\nWeek 3: Ports\n".into(),
+    ] {
+        let text = format!("DEMO101 Demo, Fall 2026 and Winter 2027\n{schedule}\n{winter}");
+        let found = inputs(&[("outline", &text)], FALL).scan(None).unwrap();
+        assert!(
+            found.calendar.segments.len() == 2 || !found.passing,
+            "{text}"
+        );
+    }
+}
+
+/// A deadline after the last class has the number of no week of classes.
+#[test]
+fn a_deadline_after_the_last_class_fills_no_week() {
+    let first = "First class: September 9, 2026. Last class: December 2, 2026.\n";
+    let weeks = |skipped: Option<i64>| -> String {
+        (0..13)
+            .filter(|week| Some(*week) != skipped)
+            .enumerate()
+            .map(|(at, week)| {
+                let on = add_days("2026-09-09".parse().unwrap(), 7 * week).format("%b %-d");
+                format!("{} | {on} | Rivers {at}\n", at + 1)
+            })
+            .collect()
+    };
+    let at_school = |list: &str, skipped| {
+        let text = format!(
+            "DEMO101 Demo, Fall 2026\n{first}Week | Date | Topic\n{}\nDeadlines\n{list}",
+            weeks(skipped)
+        );
+        let mut inputs = inputs(&[("outline", &text)], FALL);
+        let week = DateSpan {
+            start: "2026-10-26".parse().unwrap(),
+            end: "2026-10-30".parse().unwrap(),
+        };
+        inputs.checks.school_reading_weeks = vec![week];
+        let found = inputs.scan(None).unwrap();
+        (found.calendar.breaks.len(), result(Some(found)))
+    };
+    for list in [
+        "Nov 4 (week 8): Essay 2 due\nDec 9 (week 13): Final paper due\n",
+        "- Dec 9 (week 13): Final paper due\n",
+        "- Week 13 (Dec 9): Final paper due\n",
+        "Dec 9 (week 13): Take-home exam due\n",
+        "Dec 2 (week 12): Final paper due\n",
+    ] {
+        assert_eq!(
+            at_school(list, Some(7)),
+            (1, "09-09..12-02".into()),
+            "{list}"
+        );
+    }
+    let (breaks, found) = at_school("- Dec 9 (week 13): Final exam\n", Some(7));
+    assert_eq!((breaks, &*found), (1, "09-09..12-02 exam 12-09"));
+    // Within the classes its number counts.
+    let (breaks, _) = at_school("Dec 2 (week 13): Final paper due\n", None);
+    assert_eq!(breaks, 0);
+}
 
 /// What becomes of a model's answer that quotes each line of `text` as it stands.
 fn answered(text: &str) -> String {
