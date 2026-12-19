@@ -2417,6 +2417,58 @@ async fn old_ai_records_go_at_a_run_and_at_a_sync() {
     assert!(store.generation("gen-1").unwrap().is_none());
 }
 
+/// A reading over the budget is held back, unless the student chose to go past it: then its
+/// requests go out. (To an address where nothing answers, that counts as a provider's all the
+/// same: a server on 127.0.0.1 is free or has no price.)
+#[tokio::test]
+async fn a_reading_past_the_budget_is_made_only_when_the_student_says_so() {
+    let temp = tempfile::tempdir().unwrap();
+    let secrets = Arc::new(MemorySecrets::new());
+    secrets.set("llm:openai", "demo-key-0000").unwrap();
+    drop(app_with_courses(temp.path()));
+    let app = App::open_at_with_secrets(temp.path().join("data"), secrets).unwrap();
+    let store = Store::open(&app.db_path()).unwrap();
+    let provider = ProviderRow {
+        id: "openai".into(),
+        preset: "openai".into(),
+        label: "OpenAI".into(),
+        wire: "openai_responses".into(),
+        base_url: "https://0.0.0.0:9/v1".into(),
+        created_at: Utc::now().trunc_subsecs(0),
+        last_probe_json: None,
+    };
+    store.insert_model_provider(&provider).unwrap();
+    let backend = BackendRef::Provider {
+        provider_id: "openai".into(),
+    };
+    let choice = ModelChoice {
+        backend: backend.clone(),
+        model: "gpt-6-luna".into(),
+        effort: Effort::Lowest,
+    };
+    app.set_feature_model(AiFeature::CourseCalendar, Some(choice))
+        .unwrap();
+    let version = app.ai_status().unwrap().backends[0].disclosure.version;
+    app.acknowledge_ai_disclosure(&backend, version).unwrap();
+    app.set_course_material_sharing("DEMO101", MaterialSharing::Allowed)
+        .unwrap();
+    app.set_monthly_budget(Some(0)).unwrap();
+    for override_budget in [false, true] {
+        let options = ReadCalendarOptions { override_budget };
+        let result = app.read_course_calendar("DEMO101", "gen-1", options, |_| {});
+        let err = result.await.unwrap_err();
+        let rows = usage_rows(&app);
+        if override_budget {
+            assert_eq!(err.model_error, Some(ModelErrorKind::Network), "{err:?}");
+            // Nothing got there, so nothing is billed.
+            assert_eq!((rows.len(), rows[0].micro_usd), (1, Some(0)));
+        } else {
+            assert_eq!(err.blocked, Some(BlockReason::BudgetReached), "{err:?}");
+            assert_eq!(rows, []);
+        }
+    }
+}
+
 /// A reading is in the ledger from its request on, so one that dies with the app leaves its
 /// estimate there. Its end takes the same line.
 #[tokio::test]
