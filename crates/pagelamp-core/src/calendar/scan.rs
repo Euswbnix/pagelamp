@@ -538,7 +538,8 @@ pub(super) fn without_earlier_years(
 }
 
 /// "The university's last day of classes is April 6", "fall classes begin": dates for every
-/// course. They don't count where the course names its own, inside them.
+/// course. They don't count where the course names its own, inside them; on the same day they
+/// confirm it.
 fn leave_out_the_schools(
     claims: &mut Vec<ExtractedClaim>,
     sources: &HashMap<String, SourceMaterial>,
@@ -601,7 +602,7 @@ fn leave_out_the_schools(
                     ClaimKind::LastClass => days_to(own, &all),
                     _ => None,
                 };
-                *kind == claim.kind && days.is_some_and(|days| (0..MIN_TERM_DAYS).contains(&days))
+                *kind == claim.kind && days.is_some_and(|days| (1..MIN_TERM_DAYS).contains(&days))
             };
             !(schools(claim) && own.iter().any(around))
         })
@@ -1790,6 +1791,15 @@ mod tests {
             claims_in(&own),
             [claim(FirstClass, "09-10"), claim(LastClass, "12-03")]
         );
+        // On the course's own day it confirms that day; another day stays out.
+        let note = "The last day of classes is December 4.";
+        for (own, confirmed) in [("December 4", 1), ("December 3", 0)] {
+            let own = format!("Draft: the last class is on {own}.");
+            let sources = HashMap::from([text("draft", &own), text("note", note)]);
+            let found = scan(&sources).claims;
+            let of = |source: &str| found.iter().filter(|c| c.source == source).count();
+            assert_eq!((of("draft"), of("note")), (1, confirmed), "{own}");
+        }
         // In other languages, with the school's name on either side of the words.
         for (schools, own) in [
             (
