@@ -574,6 +574,17 @@ impl EventKind {
             EventKind::Other => "other",
         }
     }
+
+    /// Something to have done by a day, or an exam: not a lecture or another calendar entry.
+    pub fn is_deadline(self) -> bool {
+        matches!(
+            self,
+            EventKind::AssignmentDue
+                | EventKind::QuizDue
+                | EventKind::Exam
+                | EventKind::PlannerItem
+        )
+    }
 }
 
 /// A dated item used for planning. PageLamp never fetches assignment instructions to solve

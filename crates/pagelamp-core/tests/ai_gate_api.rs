@@ -420,7 +420,7 @@ fn plans_and_notes_begin_with_the_day_and_the_student_s_time() {
     let note = text(&note_context(&store, at).unwrap());
     let facts = "<pagelamp_facts>\n\
         Today: Thursday, 2026-09-24\n\
-        This week: Monday, 2026-09-21 to Sunday, 2026-09-27\n\
+        The note covers: Thursday, 2026-09-24 to Thursday, 2026-10-01\n\
         The next days: Friday, 2026-09-25; Saturday, 2026-09-26; Sunday, 2026-09-27; \
         Monday, 2026-09-28; Tuesday, 2026-09-29; Wednesday, 2026-09-30; Thursday, 2026-10-01\n\
         </pagelamp_facts>\n<course_structure>\n";
@@ -480,7 +480,7 @@ fn a_material_sent_in_part_is_named() {
     assert!(!text(&whole).contains("Only the first part"));
 }
 
-/// A deadline is listed under the day the student's own calendar shows, whatever the day is in
+/// A deadline is listed under the day and time the student's own calendar shows, whatever the day is in
 /// UTC then: late in the evening in the Americas it is already the next one, and early in the
 /// morning at UTC+14 still the one before.
 #[test]
@@ -537,8 +537,8 @@ fn deadlines_are_listed_under_the_students_local_day() {
             let prompt = assemble("Plan.", &context, None);
             let text = prompt.user_text();
             for line in [
-                "- 2026-09-29 Essay plan (assignment_due)",
-                "- 2026-09-30 Reading log (assignment_due)",
+                "- Tuesday, 2026-09-29, 23:59: Essay plan (assignment_due)",
+                "- Wednesday, 2026-09-30, 00:05: Reading log (assignment_due)",
             ] {
                 assert!(text.contains(line), "{zone}: {line:?} is not in\n{text}");
             }

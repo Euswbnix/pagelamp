@@ -19,7 +19,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use chrono::{Datelike, Duration, NaiveDate, Weekday};
+use chrono::{Datelike, Duration, NaiveDate, Timelike, Weekday};
 
 use super::clearance::{Cleared, course_block};
 use super::{
@@ -30,15 +30,17 @@ use crate::ai::{BlockReason, Destination, MaterialSharing};
 use crate::calendar::candidates::{
     CandidateLeftOut, CandidateSignals, ChunkSelection, candidates_in, dated_parts, select_chunks,
 };
-use crate::dates::course_date;
+use crate::dates::{course_date, monday_of, week_one_monday};
 use crate::graded;
 use crate::lifecycle::is_active;
 use crate::model::{
-    AiMaterialsState, Chunk, Course, EventKind, Material, MaterialKind, Module, TextStatus,
+    AiMaterialsState, Chunk, Confidence, Course, CoursePhase, CourseTimeline, EventKind, Material,
+    MaterialKind, Module, StoredStudyPlan, TextStatus,
 };
 use crate::planner::{MAX_HORIZON_DAYS, minutes_per_day};
 use crate::store::Store;
-use crate::term::ResolvedTerm;
+use crate::term::phase::{skips_a_week, teaching_week_on};
+use crate::term::{BreakKind, DateSpan, ResolvedTerm, TermResolution};
 use crate::views::{self, AsOf, CourseData, MaterialView, SessionLends};
 
 /// English words that mark a title as an assessment (whole words, any case) [tunable; open item];
@@ -89,8 +91,50 @@ pub enum GateError {
     Store(#[from] crate::Error),
 }
 
-/// The days of deadlines a weekly note lists.
-const NOTE_DEADLINE_DAYS: u32 = 7;
+/// How many days after the one it is written on a weekly note covers.
+const NOTE_DAYS: u32 = 7;
+/// A plan and a note also say which break ended in so many days before today.
+const JUST_ENDED_DAYS: i64 = 7;
+
+/// The days a weekly note covers, whatever weekday it is written on: that day and the 7 after it.
+/// On a Monday that is the week and the next Monday, on a Saturday or Sunday the whole coming
+/// week.
+pub fn note_days(today: NaiveDate) -> DateSpan {
+    DateSpan {
+        start: today,
+        end: today + Duration::days(i64::from(NOTE_DAYS)),
+    }
+}
+
+/// The days ahead a context speaks of.
+#[derive(Clone, Copy)]
+struct Ahead {
+    /// "Deadlines in the next {days} days".
+    days: u32,
+    /// The last day whose term dates (a break, the last class, the end of exams) are told.
+    last: NaiveDate,
+    /// The deadlines of `last` to its end (a note, which is about whole days), or those due
+    /// within `days` times 24 hours (a plan).
+    whole_days: bool,
+}
+
+impl Ahead {
+    fn of_note(at: AsOf) -> Ahead {
+        Ahead {
+            days: NOTE_DAYS,
+            last: note_days(at.today).end,
+            whole_days: true,
+        }
+    }
+
+    fn of_plan(scope: &PlanScope, at: AsOf) -> Ahead {
+        Ahead {
+            days: scope.horizon_days,
+            last: scope.last_day(at),
+            whole_days: false,
+        }
+    }
+}
 
 /// Which courses a study plan covers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -104,6 +148,17 @@ pub struct PlanScope {
     /// scheduler puts the tasks into, so the model is told.
     pub hours_per_week: u32,
     pub days_off: Vec<Weekday>,
+}
+
+impl PlanScope {
+    /// How many days the plan covers, today included.
+    fn days(&self) -> u32 {
+        self.horizon_days.clamp(1, MAX_HORIZON_DAYS)
+    }
+
+    fn last_day(&self, at: AsOf) -> NaiveDate {
+        at.today + Duration::days(i64::from(self.days()) - 1)
+    }
 }
 
 /// "Friday, 2026-12-18".
@@ -126,12 +181,11 @@ fn day_name(day: Weekday) -> &'static str {
 /// What a model can't know and a plan depends on: which day it is, the days the plan covers, and
 /// how much time there is on them.
 fn plan_facts(scope: &PlanScope, at: AsOf) -> String {
-    let days = scope.horizon_days.clamp(1, MAX_HORIZON_DAYS);
-    let last = at.today + Duration::days(i64::from(days) - 1);
     let mut facts = format!(
-        "Today: {}\nThe plan: today to {} ({days} days)",
+        "Today: {}\nThe plan: today to {} ({} days)",
         named_day(at.today),
-        named_day(last)
+        named_day(scope.last_day(at)),
+        scope.days()
     );
     if scope.hours_per_week > 0 {
         let _ = write!(
@@ -157,25 +211,29 @@ fn plan_facts(scope: &PlanScope, at: AsOf) -> String {
     facts
 }
 
-/// Which day it is, the week a note is for (Monday to Sunday), and the names of the days its
-/// deadlines are on, so that the model has none to work out.
+/// Which day it is, the days the note covers (`note_days`) and each one's name, so that the model
+/// has none to work out.
 fn note_facts(at: AsOf) -> String {
-    let monday = at.today - Duration::days(i64::from(at.today.weekday().num_days_from_monday()));
-    let next: Vec<String> = (1..=i64::from(NOTE_DEADLINE_DAYS))
-        .map(|days| named_day(at.today + Duration::days(days)))
+    let covered = note_days(at.today);
+    let next: Vec<String> = covered
+        .start
+        .iter_days()
+        .skip(1)
+        .take_while(|day| *day <= covered.end)
+        .map(named_day)
         .collect();
     format!(
-        "Today: {}\nThis week: {} to {}\nThe next days: {}",
+        "Today: {}\nThe note covers: {} to {}\nThe next days: {}",
         named_day(at.today),
-        named_day(monday),
-        named_day(monday + Duration::days(6)),
+        named_day(covered.start),
+        named_day(covered.end),
         next.join("; ")
     )
 }
 
-/// Structure only, for a study plan: the courses in scope with their week, this and next
-/// week's materials (titles and ids) and the deadlines in the horizon. Hidden and removed
-/// courses are left out.
+/// Structure only, for a study plan: the courses in scope with their week, where they are in
+/// their term, this and next week's materials (titles and ids) and the deadlines in the horizon.
+/// Hidden and removed courses are left out.
 pub fn plan_context(store: &Store, scope: &PlanScope, at: AsOf) -> Result<GatedContext, GateError> {
     store
         .in_read_transaction(|store| {
@@ -191,8 +249,8 @@ pub fn plan_context(store: &Store, scope: &PlanScope, at: AsOf) -> Result<GatedC
             let lends = SessionLends::load(store, at, false, None)?;
             let mut context = GatedContext::empty();
             for course in &courses {
-                let text =
-                    course_structure(store, course, at, &lends, scope.horizon_days, &mut context)?;
+                let ahead = Ahead::of_plan(scope, at);
+                let (text, _) = course_structure(store, course, at, &lends, ahead, &mut context)?;
                 context.blocks.push(Block::Structure(text));
             }
             context.state_first(plan_facts(scope, at));
@@ -201,28 +259,22 @@ pub fn plan_context(store: &Store, scope: &PlanScope, at: AsOf) -> Result<GatedC
         .map_err(GateError::from)
 }
 
-/// Structure and study-plan progress, for the weekly note, chosen like the weekly digest:
-/// every visible, active course (lifecycle `is_active`) with its week, lifecycle and phase, its
-/// materials' titles and its deadlines in the next 7 days; every other visible course with
-/// deadlines in those 7 days, with those deadlines only (a course wrongly judged finished still
-/// counts); last week's plan progress and today's plan items. Hidden and removed courses are
-/// left out. A break appears as its kind, never its label. Empty (`is_empty`) when there is
-/// nothing to write about.
+/// Structure and study-plan progress, for the weekly note, on the days it covers (`note_days`):
+/// every visible, active course (lifecycle `is_active`) with its week, the one that begins next,
+/// lifecycle and phase, its materials' titles and its deadlines on those days; every other visible
+/// course with deadlines on them, with those deadlines only (a course wrongly judged finished
+/// still counts); the plan's progress in the last 7 days and today's plan items, where there are
+/// any. Hidden and removed courses are left out. A break appears as its kind and days, never its
+/// label. Empty (`is_empty`) when there is nothing to write about.
 pub fn note_context(store: &Store, at: AsOf) -> Result<GatedContext, GateError> {
     store
         .in_read_transaction(|store| {
             let lends = SessionLends::load(store, at, false, None)?;
+            let ahead = Ahead::of_note(at);
             let mut context = GatedContext::empty();
             for summary in views::list_courses(store, false, at)? {
                 if !is_active(&summary.lifecycle, at.today) {
-                    let deadlines = views::deadlines(
-                        store,
-                        Some(&summary.course.id),
-                        NOTE_DEADLINE_DAYS,
-                        0,
-                        true,
-                        at,
-                    )?;
+                    let deadlines = deadlines_ahead(store, &summary.course, ahead, at)?;
                     if deadlines.is_empty() {
                         continue;
                     }
@@ -237,78 +289,82 @@ pub fn note_context(store: &Store, at: AsOf) -> Result<GatedContext, GateError> 
                         summary.course.id,
                         summary.lifecycle.state.as_str(),
                     );
-                    list_deadlines(&mut text, &deadlines, NOTE_DEADLINE_DAYS, at);
+                    list_deadlines(&mut text, &deadlines, ahead, at);
                     context.blocks.push(Block::Structure(text));
                     continue;
                 }
-                let mut text = course_structure(
-                    store,
-                    &summary.course,
-                    at,
-                    &lends,
-                    NOTE_DEADLINE_DAYS,
-                    &mut context,
-                )?;
-                let timeline = &summary.timeline;
-                let _ = write!(
-                    text,
-                    "Lifecycle: {}\nPhase: {}",
-                    summary.lifecycle.state.as_str(),
-                    timeline.phase.as_str()
-                );
-                if let Some(kind) = timeline.current_break_kind {
-                    let _ = write!(text, " ({})", kind.as_str());
+                let (mut text, timeline) =
+                    course_structure(store, &summary.course, at, &lends, ahead, &mut context)?;
+                if let Some((week, monday)) = next_teaching_week(&timeline, at.today) {
+                    let _ = writeln!(text, "Week {week}: from {}", named_day(monday));
                 }
-                if let Some(week) = timeline.last_teaching_week {
-                    let _ = write!(text, " (after week {week})");
-                }
-                text.push('\n');
+                let _ = writeln!(text, "Lifecycle: {}", summary.lifecycle.state.as_str());
                 context.blocks.push(Block::Structure(text));
             }
             // Hidden courses' items too: a hidden course is never sent.
             if let Some(plan) = store.latest_visible_study_plan()? {
-                let week_ago = at.today - Duration::days(7);
-                let last_week: Vec<_> = plan
-                    .plan
-                    .items
-                    .iter()
-                    .filter(|item| item.date >= week_ago && item.date < at.today)
-                    .collect();
-                let today: Vec<_> = plan
-                    .plan
-                    .items
-                    .iter()
-                    .filter(|i| i.date == at.today)
-                    .collect();
-                if !last_week.is_empty() || !today.is_empty() {
-                    let done = last_week.iter().filter(|item| item.done).count();
-                    let mut text = format!(
-                        "Study plan progress: last 7 days {done} of {} items done.\nToday:",
-                        last_week.len()
-                    );
-                    if today.is_empty() {
-                        text.push_str(" nothing planned.");
-                    }
-                    context.planned = store.plan_item_course_ids(&today)?;
-                    let described = &context.summary.courses;
-                    context
-                        .planned
-                        .retain(|id| described.iter().all(|course| course.course_id != *id));
-                    for item in today {
-                        let _ = write!(
-                            text,
-                            "\n- {}{}",
-                            item.title,
-                            if item.done { " (done)" } else { "" }
-                        );
-                    }
+                let items = &plan.plan.items;
+                let today: Vec<_> = items.iter().filter(|i| i.date == at.today).collect();
+                let mut text = plan_progress(&plan, at).unwrap_or_default();
+                if !today.is_empty() {
+                    text.push_str("Today:\n");
+                }
+                for item in &today {
+                    let done = if item.done { " (done)" } else { "" };
+                    let _ = writeln!(text, "- {}{done}", item.title);
+                }
+                if !text.is_empty() {
                     context.blocks.push(Block::Structure(text));
                 }
+                context.planned = store.plan_item_course_ids(&today)?;
+                let described = &context.summary.courses;
+                context
+                    .planned
+                    .retain(|id| described.iter().all(|course| course.course_id != *id));
             }
             context.state_first(note_facts(at));
             Ok(context)
         })
         .map_err(GateError::from)
+}
+
+/// How much of `plan` was done in the last 7 days; `None` when it has nothing on them. Only the
+/// newest plan is read, so one saved since then says nothing of the days before it: the line
+/// names the day it begins, the one it was saved on or an earlier one it has an item for.
+fn plan_progress(plan: &StoredStudyPlan, at: AsOf) -> Option<String> {
+    let week_ago = at.today - Duration::days(7);
+    let items = plan.plan.items.iter();
+    let past: Vec<_> = items
+        .filter(|item| item.date >= week_ago && item.date < at.today)
+        .collect();
+    let first = past.iter().map(|item| item.date).min()?;
+    let done = past.iter().filter(|item| item.done).count();
+    let since = at.local_date(plan.created_at).min(first);
+    let span = if since <= week_ago {
+        "last 7 days".to_string()
+    } else {
+        format!("since {}:", named_day(since))
+    };
+    Some(format!(
+        "Study plan progress: {span} {done} of {} items done.\n",
+        past.len()
+    ))
+}
+
+/// The teaching week that begins next Monday, with that day, of a course in classes whose dates
+/// are known well enough: a note of a Saturday is about that week, and "Current week" isn't.
+/// `None` when a break takes that week's place.
+fn next_teaching_week(timeline: &CourseTimeline, today: NaiveDate) -> Option<(u32, NaiveDate)> {
+    let term = &timeline.term;
+    if timeline.phase != CoursePhase::Teaching || term.anchor_confidence == Confidence::Low {
+        return None;
+    }
+    let monday = monday_of(today) + Duration::days(7);
+    let mut breaks = term.breaks.iter();
+    if breaks.any(|b| b.span.contains(monday) && skips_a_week(b)) {
+        return None;
+    }
+    Some((teaching_week_on(term, monday)?, monday))
 }
 
 /// Material text of one course week, for an explanation: blocked unless the course is visible
@@ -489,17 +545,17 @@ fn scoped_courses(store: &Store, wanted: &[String]) -> crate::Result<Vec<Course>
     Ok(courses)
 }
 
-/// The structure block of one course: its state, week, this and next week's materials and the
-/// deadlines in the next `days` days. Adds the course to the summary and its listed materials to
-/// the manifest (ids only).
+/// The structure block of one course, and the timeline it was written from: its state, week, this
+/// and next week's materials, the phase of its term and the deadlines `ahead`. Adds the course to
+/// the summary and its listed materials to the manifest (ids only).
 fn course_structure(
     store: &Store,
     course: &Course,
     at: AsOf,
     lends: &SessionLends,
-    days: u32,
+    ahead: Ahead,
     context: &mut GatedContext,
-) -> crate::Result<String> {
+) -> crate::Result<(String, CourseTimeline)> {
     let state = course.ai_materials();
     context.summary.courses.push(ContextCourse {
         course_id: course.id.clone(),
@@ -552,26 +608,122 @@ fn course_structure(
             list_materials(&mut text, "Recent materials", &this_week.materials, context);
         }
     }
-    let deadlines = views::deadlines(store, Some(&course.id), days, 0, true, at)?;
-    list_deadlines(&mut text, &deadlines, days, at);
-    Ok(text)
+    list_phase(&mut text, &this_week.timeline, at.today, ahead.last);
+    let deadlines = deadlines_ahead(store, course, ahead, at)?;
+    list_deadlines(&mut text, &deadlines, ahead, at);
+    Ok((text, this_week.timeline))
 }
 
-fn list_deadlines(text: &mut String, deadlines: &[views::Deadline], days: u32, at: AsOf) {
-    let _ = writeln!(text, "Deadlines in the next {days} days:");
+/// Where a course is in its term and, when its dates are known well enough, the breaks, the last
+/// class and the end of exams on the days from `today` to `last`; also a break that ended just
+/// before. Kinds and days only: a break's label is material text (rule 8).
+fn list_phase(text: &mut String, timeline: &CourseTimeline, today: NaiveDate, last: NaiveDate) {
+    let _ = write!(text, "Phase: {}", timeline.phase.as_str());
+    if let Some(kind) = timeline.current_break_kind {
+        let _ = write!(text, " ({})", kind.as_str());
+    }
+    if let Some(week) = timeline.last_teaching_week {
+        let _ = write!(text, " (after week {week})");
+    }
+    text.push('\n');
+    let term = &timeline.term;
+    if term.anchor_confidence == Confidence::Low {
+        return;
+    }
+    for (kind, span) in breaks_of(term) {
+        let kind = kind.as_str();
+        let end = named_day(span.end);
+        if span.end < today {
+            if span.end >= today - Duration::days(JUST_ENDED_DAYS) {
+                let _ = writeln!(text, "Break: {kind}, until {end}");
+            }
+        } else if span.start == span.end && span.start <= last {
+            let _ = writeln!(text, "Break: {kind}, {end}");
+        } else if span.start <= last {
+            let _ = writeln!(text, "Break: {kind}, {} to {end}", named_day(span.start));
+        }
+    }
+    let ahead = DateSpan {
+        start: today,
+        end: last,
+    };
+    let last_classes = term.teaching.iter().filter_map(|part| part.last_class);
+    for day in last_classes.filter(|day| ahead.contains(*day)) {
+        let _ = writeln!(text, "Last class: {}", named_day(day));
+    }
+    if let Some(day) = term.exams_end.filter(|day| ahead.contains(*day)) {
+        let _ = writeln!(text, "Exams until: {}", named_day(day));
+    }
+}
+
+/// The breaks of a term in order. The weeks between the two parts of a full-year course are one
+/// too, as in its phase (`phase_on`), in place of any the calendar has inside them: without it,
+/// the first part's last class would pass for the course's.
+fn breaks_of(term: &TermResolution) -> Vec<(BreakKind, DateSpan)> {
+    let between: Vec<DateSpan> = term
+        .teaching
+        .windows(2)
+        .filter_map(|parts| {
+            let start = parts[0].last_class? + Duration::days(1);
+            let end = week_one_monday(parts[1].first_class) - Duration::days(1);
+            (start <= end).then_some(DateSpan { start, end })
+        })
+        .collect();
+    let inside = |span: &DateSpan| {
+        let mut between = between.iter();
+        between.any(|b| b.contains(span.start) && b.contains(span.end))
+    };
+    let mut breaks: Vec<(BreakKind, DateSpan)> = term
+        .breaks
+        .iter()
+        .map(|b| (b.kind, b.span))
+        .filter(|(_, span)| !inside(span))
+        .collect();
+    breaks.extend(between.iter().map(|span| (BreakKind::WinterBreak, *span)));
+    breaks.sort_by_key(|(_, span)| span.start);
+    breaks
+}
+
+/// The course's deadlines `ahead`, soonest first. Classes and other calendar entries aren't any:
+/// with a timetable in the calendar, "the nearest deadline" would always be the next lecture.
+fn deadlines_ahead(
+    store: &Store,
+    course: &Course,
+    ahead: Ahead,
+    at: AsOf,
+) -> crate::Result<Vec<views::Deadline>> {
+    // For whole days: more than the day that is still missing, as one can have 25 hours.
+    let days = ahead.days + if ahead.whole_days { 2 } else { 0 };
+    let mut deadlines = views::deadlines(store, Some(&course.id), days, 0, true, at)?;
+    deadlines.retain(|deadline| {
+        let event = &deadline.event;
+        let in_time = |when| !ahead.whole_days || at.local_date(when) <= ahead.last;
+        event.kind.is_deadline() && event.when().is_some_and(in_time)
+    });
+    Ok(deadlines)
+}
+
+/// "- Tuesday, 2026-12-22, 09:00: Final exam (exam)": the student's day and time, as their
+/// calendar shows them (not in UTC), and the day's name, so that the model has none to work out.
+/// tools/eval reads this line back (`Facts::sent_as`).
+fn list_deadlines(text: &mut String, deadlines: &[views::Deadline], ahead: Ahead, at: AsOf) {
+    let _ = writeln!(text, "Deadlines in the next {} days:", ahead.days);
     if deadlines.is_empty() {
         text.push_str("- none\n");
     }
     for deadline in deadlines {
-        // The student's day, as their calendar shows it (not the UTC date).
-        let when = deadline.event.when().map(|t| at.local_date(t));
-        let _ = writeln!(
-            text,
-            "- {} {} ({})",
-            when.map(|d: NaiveDate| d.to_string()).unwrap_or_default(),
-            deadline.event.title,
-            deadline.event.kind.as_str()
-        );
+        let event = &deadline.event;
+        let Some(when) = event.when().map(|when| at.local(when)) else {
+            continue;
+        };
+        let _ = write!(text, "- {}", named_day(when.date_naive()));
+        // An entry for a whole day is stored at its end: an exam isn't at 23:59.
+        let all_day = matches!(event.kind, EventKind::QuizDue | EventKind::Exam)
+            && (when.hour(), when.minute()) == (23, 59);
+        if !all_day {
+            let _ = write!(text, ", {}", when.format("%H:%M"));
+        }
+        let _ = writeln!(text, ": {} ({})", event.title, event.kind.as_str());
     }
 }
 
