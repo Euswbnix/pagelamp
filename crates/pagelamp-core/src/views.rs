@@ -33,8 +33,10 @@ use crate::timeline;
 use crate::{Error, Result};
 
 mod digest;
+mod progress;
 
 pub use digest::{DigestCourse, DigestPlan, WeeklyDigest, weekly_digest};
+pub(crate) use progress::{PlanProgress, plan_progress};
 
 /// Window for "recent" materials/announcements in overviews.
 pub const RECENT_DAYS: u32 = 14;
