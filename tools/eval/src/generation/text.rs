@@ -80,7 +80,7 @@ pub fn ends_with_name(text: &str, name: &str) -> bool {
     })
 }
 
-fn is_cjk(c: char) -> bool {
+pub(super) fn is_cjk(c: char) -> bool {
     matches!(u32::from(c), 0x3400..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x3134F)
 }
 
@@ -225,7 +225,7 @@ const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 const WEEKDAYS: [&str; 7] = ["Mon", "Tues", "Wednes", "Thurs", "Fri", "Satur", "Sun"];
-const SMALL_NUMBERS: [&str; 13] = [
+pub(super) const SMALL_NUMBERS: [&str; 13] = [
     "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
     "eleven", "twelve",
 ];
@@ -468,6 +468,14 @@ pub struct Portion {
     pub what: String,
 }
 
+/// "3", "three".
+pub(super) fn number(text: &str) -> Option<u32> {
+    text.parse().ok().or_else(|| {
+        let at = SMALL_NUMBERS.iter().position(|n| *n == text)?;
+        u32::try_from(at).ok()
+    })
+}
+
 pub fn shares(text: &str) -> Vec<Portion> {
     static SHARE: LazyLock<Regex> = LazyLock::new(|| {
         let n = format!("(\\d{{1,3}}|{})", SMALL_NUMBERS[1..].join("|"));
@@ -479,12 +487,6 @@ pub fn shares(text: &str) -> Vec<Portion> {
     static SLASHED: LazyLock<Regex> = LazyLock::new(|| {
         regex(r"\b(\d{1,3}) ?/ ?(\d{1,3}) (done|finished|complete|planned|study|items?|tasks?)")
     });
-    let number = |text: &str| {
-        text.parse().ok().or_else(|| {
-            let at = SMALL_NUMBERS.iter().position(|n| *n == text)?;
-            u32::try_from(at).ok()
-        })
-    };
     let text = fold(text);
     SHARE
         .captures_iter(&text)

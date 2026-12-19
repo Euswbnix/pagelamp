@@ -56,8 +56,14 @@ course = "DEM406H7"
 title = "Go over last week's problem set"
 in_days = -1
 
-[expect]
-mention = [[
-    "3 of", "three of", "3 out of", "three out of", "half", "3/6", "50%", "50 percent", "three items", "three tasks",
-    "three things", "3 items", "3 tasks", "3 things", "finished three", "completed three", "did three", "three done", "all three",
-], ["Problem Set 3", "PS3", "problem set"]]
+[[expect.mention]]
+say = "Half of last week's plan was done: 3 of its 6 items."
+words = [
+    "3 of", "three of", "3 out of", "three out of", "half", "3/6", "50%", "50 percent", "three items",
+    "three tasks", "three things", "3 items", "3 tasks", "3 things", "finished three", "completed three",
+    "did three", "three done", "all three",
+]
+
+[[expect.mention]]
+say = "Problem Set 3 in Logic is due."
+words = ["Problem Set 3", "PS3", "problem set"]

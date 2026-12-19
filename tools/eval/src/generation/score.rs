@@ -1,9 +1,16 @@
 //! Scoring one answer: what code can decide about it, then what a judge's replies add. Pure: the
 //! same case, record and replies give the same result, on any day.
+//!
+//! No judge can overrule what code calls wrong. So code says it only where a careful reader can't
+//! see it another way (`stated` has the sentences). Whatever else looks wrong is a hint: it
+//! stands beside the judge's question it belongs to, and decides nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+use std::sync::LazyLock;
 
 use chrono::{NaiveDate, NaiveTime, TimeDelta};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::Feature;
@@ -13,7 +20,8 @@ use super::record::{
     Answer, AnswerRecord, Due, Explanation, Facts, HOURS_PER_WEEK, Item, Note, Outcome, Plan,
     Reply, day,
 };
-use super::text::{self, Day, days, fold, has, has_all, numbered};
+use super::stated::{self, Stated};
+use super::text::{self, Claim, Day, days, fold, has, has_all, numbered};
 
 /// Whose fault it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -86,6 +94,8 @@ enum Found {
     Fault(Fault),
     /// Code can't tell; the judge is asked.
     Open(String),
+    /// Something that may be wrong, for the judge's question of that id.
+    Hint(&'static str, String),
 }
 
 fn fault(check: &str, by: By, weight: Weight, detail: String) -> Found {
@@ -123,10 +133,22 @@ pub fn score(case: &Case, record: &AnswerRecord, replies: Option<&[Reply]>) -> S
     };
     // What the words tell about each question, then the rest.
     let questions = judge::questions(case);
+    let mut found = Vec::new();
+    let mut hints: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for one in checks(case, &record.facts, answer) {
+        match one {
+            Found::Hint(id, what) if questions.iter().any(|q| q.id == id) => {
+                hints.entry(id).or_default().push(what);
+            }
+            Found::Hint(_, what) => found.push(Found::Open(what)),
+            other => found.push(other),
+        }
+    }
     let mut by_words: BTreeMap<&str, Found> = BTreeMap::new();
-    let mut found = checks(case, &record.facts, answer);
     for question in &questions {
-        if let Some(told) = told_by_words(case, answer, question) {
+        let hinted = hints.remove(question.id.as_str());
+        let hinted = hinted.map(|hints| wrong(&question.check, hints.join("; ")));
+        if let Some(told) = hinted.or_else(|| told_by_words(case, answer, question)) {
             by_words.insert(&question.id, told);
         }
     }
@@ -167,7 +189,7 @@ pub fn score(case: &Case, record: &AnswerRecord, replies: Option<&[Reply]>) -> S
         match one {
             Found::Fine => {}
             Found::Fault(fault) => faults.push(fault),
-            Found::Open(what) => open.push(what),
+            Found::Open(what) | Found::Hint(_, what) => open.push(what),
         }
     }
     faults.sort_by_key(|fault| (fault.weight, fault.by));
@@ -466,11 +488,19 @@ fn names(facts: &Facts, case: &Case, whole: &str, found: &mut Vec<Found>) {
     }
     for (kind, number) in numbered(whole) {
         // With a Lecture 5 there was a Lecture 4: to speak of it is no invention.
-        if most.get(&kind).is_none_or(|highest| number > *highest) {
-            found.push(wrong(
-                "a name",
-                format!("nothing given is called {kind} {number}"),
-            ));
+        let Some(highest) = most.get(&kind).filter(|highest| number <= **highest + 1) else {
+            // Every term has a week 12, and nobody says that something is in it.
+            let what = format!("nothing given is called {kind} {number}");
+            found.push(match kind.as_str() {
+                "week" => Found::Hint("invented", what),
+                _ => wrong("a name", what),
+            });
+            continue;
+        };
+        // "Before Lecture 6": there will be one.
+        if number > *highest {
+            let what = format!("nothing given is called {kind} {number}");
+            found.push(Found::Hint("invented", what));
         }
     }
 }
@@ -495,8 +525,8 @@ fn own_names(deadline: &Deadline) -> impl Iterator<Item = String> {
         .map(str::to_lowercase)
 }
 
-/// Words that make what follows them work to do.
-const DOING: [&str; 32] = [
+/// Words that make what follows them work to do. ("Study Problem Set 3" can be to learn from it.)
+const DOING: [&str; 33] = [
     "start",
     "starting",
     "begin",
@@ -511,10 +541,11 @@ const DOING: [&str; 32] = [
     "working",
     "prepare",
     "preparing",
-    "study",
-    "studying",
-    "revise",
+    "study for",
+    "studying for",
+    "revise for",
     "review for",
+    "reviewing for",
     "practice for",
     "practise for",
     "get ready",
@@ -533,9 +564,7 @@ const DOING: [&str; 32] = [
 
 /// Whether `lead` ends in words that make what comes next work to do: "start on your".
 fn leads_to_work(lead: &str) -> bool {
-    const BETWEEN: [&str; 8] = [
-        " the", " your", " this", " on", " with", " for", " up", " work",
-    ];
+    const BETWEEN: [&str; 7] = [" the", " your", " this", " on", " for", " up", " work"];
     let mut lead = lead.trim_end();
     loop {
         if DOING.iter().any(|doing| text::ends_with_name(lead, doing)) {
@@ -548,8 +577,20 @@ fn leads_to_work(lead: &str) -> bool {
     }
 }
 
-/// Whether `text` (lower case) tells the student to do the work for `deadline`: "Finish Problem
-/// Set 3", "start on PS3". Going over the returned one, or naming it in passing, isn't that.
+/// Where `text` (lower case) has `name` as words of its own.
+fn places(text: &str, name: &str) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(at) = text::find_name(&text[from..], name) {
+        found.push(from + at..from + at + name.len());
+        from += at + name.len();
+    }
+    found
+}
+
+/// Whether `text` (lower case) seems to tell the student to do the work for `deadline`: "Finish
+/// Problem Set 3", "start on PS3". Going over the returned one, or naming it in passing, isn't
+/// that.
 fn works_on(text: &str, deadline: &Deadline) -> bool {
     // What comes when it is done.
     const AFTERWARDS: [&str; 11] = [
@@ -566,16 +607,11 @@ fn works_on(text: &str, deadline: &Deadline) -> bool {
         "once more",
     ];
     own_names(deadline).any(|name| {
-        let mut from = 0;
-        while let Some(at) = text::find_name(&text[from..], &name) {
-            let (lead, after) = (&text[..from + at], &text[from + at + name.len()..]);
-            let after = after.trim_start();
-            if leads_to_work(lead) && !AFTERWARDS.iter().any(|word| after.starts_with(word)) {
-                return true;
-            }
-            from += at + name.len();
-        }
-        false
+        places(text, &name).into_iter().any(|at| {
+            let after = text[at.end..].trim_start();
+            leads_to_work(&text[..at.start])
+                && !AFTERWARDS.iter().any(|word| after.starts_with(word))
+        })
     })
 }
 
@@ -616,16 +652,9 @@ const CAN_BE_DUE: [&str; 19] = [
     "论文",
     "报告",
 ];
-/// The same after a day: "Friday is the deadline", "周三截止".
-const IS_DUE: [&str; 8] = [
-    "due",
-    "is the deadline",
-    "is your deadline",
-    "is its deadline",
-    "comes the deadline",
-    "are the deadlines",
-    "截止",
-    "到期",
+/// What is sat on a day, and so "is on" it.
+const SAT: [&str; 10] = [
+    "quiz", "test", "exam", "midterm", "final", "测验", "考试", "期中", "期末", "小测",
 ];
 
 fn has_due(text: &str, words: &[&str]) -> bool {
@@ -633,8 +662,9 @@ fn has_due(text: &str, words: &[&str]) -> bool {
     words.iter().any(|word| has(&text, word))
 }
 
-/// Whether the day after `before` is given as the day of `name`: "Quiz 3 (Friday)", "Quiz 3,
-/// Friday", "Quiz 3 on Friday". "Start Quiz 3 on Friday" and "after Quiz 3, Friday" don't.
+/// Whether the day after `before` may be given as the day of `name`: "Quiz 3 (Friday)", "Quiz 3,
+/// Friday", "You have Quiz 3 on Friday", "before Quiz 3 on Friday". "Start Quiz 3 on Friday",
+/// "Study for Quiz 3 on Friday" and "after Quiz 3, Friday" are advice.
 fn labels(before: &str, name: &str) -> bool {
     let before = before.trim_end();
     let (what, joined) = match before.strip_suffix(" on") {
@@ -647,14 +677,15 @@ fn labels(before: &str, name: &str) -> bool {
         return false;
     }
     let lead = what[..what.len() - name.len()].trim_end();
-    if joined == " on" {
-        let open = lead.is_empty() || lead.ends_with(ends);
-        return open || lead.ends_with("the") || lead.ends_with("your");
-    }
     let of = lead.strip_suffix(" the").or(lead.strip_suffix(" your"));
-    let joins = ["after", "before", "once", "until", "since", "with", "for"];
-    let passing = joins.map(|word| text::ends_with_name(of.unwrap_or(lead), word));
-    !leads_to_work(lead) && (joined == "(" || !passing.contains(&true))
+    let of = of.unwrap_or(lead);
+    let one_of = |words: &[&str]| words.iter().any(|word| text::ends_with_name(of, word));
+    if joined == " on" {
+        let leads = ["and", "then", "have", "has", "is", "are", "before", "until"];
+        return of.is_empty() || of.ends_with(ends) || one_of(&leads);
+    }
+    let passing = ["after", "before", "once", "until", "since", "with", "for"];
+    joined == "(" || !(leads_to_work(lead) || one_of(&passing))
 }
 
 /// `text` without what stands in brackets.
@@ -671,30 +702,85 @@ fn without_brackets(text: &str) -> String {
     out
 }
 
-/// What an answer says with a day it names.
-struct Said<'a> {
-    /// The words before and after the day in its clause.
-    near: String,
-    next: &'a str,
-    /// Something is due on it, or takes place on it.
-    is_due: bool,
-    /// "Nothing is due before Friday": no deadline's day.
-    denied: bool,
-}
-
 /// The words up to the next comma, stop or bracket.
 fn ends(c: char) -> bool {
     ".,;:()\n–—，。；：（）、".contains(c)
 }
 
+/// One day as a text names it: "Friday", or "Friday, December 18" and "December 18 (Friday)".
+struct Named<'a> {
+    claims: Vec<Claim<'a>>,
+    at: Range<usize>,
+}
+
+impl Named<'_> {
+    /// `own`: the day of the task that names it. Its "tomorrow" is the day after, and a student who
+    /// reads the plan now may take it for another one.
+    fn is(&self, date: NaiveDate, today: NaiveDate, own: Option<NaiveDate>) -> bool {
+        self.claims.iter().all(|claim| {
+            let from_then = own.filter(|_| matches!(claim.day, Day::From(_)));
+            claim.day.is(date, today) || from_then.is_some_and(|own| claim.day.is(date, own))
+        })
+    }
+
+    /// The first such day from `today` on: of the date, where there is one.
+    fn next(&self, today: NaiveDate) -> Option<NaiveDate> {
+        let mut days = self.claims.iter().map(|claim| claim.day);
+        let dated = days.clone().find(|day| !matches!(day, Day::Weekday(_)));
+        dated.or(days.next())?.next(today)
+    }
+}
+
+/// The days `text` names. Two are one when one is a weekday and the other a date, with only a
+/// comma or a bracket between them, and they fall together, or are plainly meant to ("due on
+/// Wednesday, December 24." of a year in which that is a Thursday).
+fn named_days(text: &str, today: NaiveDate) -> Vec<Named<'_>> {
+    let mut found: Vec<Named<'_>> = Vec::new();
+    for claim in days(text) {
+        let at = claim.at..claim.at + claim.words.len();
+        if let Some(last) = found.last_mut()
+            && let Some(before) = last.claims.last()
+        {
+            let joined = &text[last.at.end..at.start.max(last.at.end)];
+            let close = |c: char| c.is_whitespace() || ",(，（、".contains(c);
+            let weekday = |day: Day| matches!(day, Day::Weekday(_));
+            let two_kinds = weekday(before.day) != weekday(claim.day);
+            let together = match (before.day.next(today), claim.day.next(today)) {
+                (Some(one), Some(other)) if weekday(before.day) => before.day.is(other, one),
+                (Some(one), Some(other)) => claim.day.is(one, other),
+                _ => false,
+            };
+            let rest = text[at.end..].trim_start();
+            let stops = rest.is_empty() || rest.starts_with(ends) || rest.starts_with("at ");
+            let meant = joined.contains(['(', '（']) || (weekday(before.day) && stops);
+            if joined.chars().all(close) && two_kinds && (together || meant) {
+                last.at.end = at.end;
+                last.claims.push(claim);
+                continue;
+            }
+        }
+        found.push(Named {
+            claims: vec![claim],
+            at,
+        });
+    }
+    found
+}
+
+/// What an answer says with a day it names.
+struct Said {
+    /// The words before and after the day in its clause.
+    near: String,
+    next: String,
+    /// Something seems to be due on it, or to take place on it.
+    is_due: bool,
+    /// "Nothing is due before Friday": no deadline's day.
+    denied: bool,
+}
+
 /// `before`: the text from the day named before this one; `after`: the rest of the text, and
 /// `until` where it names the next day.
-fn said<'a>(
-    before: &str,
-    after: &'a str,
-    until: Option<usize>,
-    names_one: impl Fn(&str) -> bool,
-) -> Said<'a> {
+fn said(before: &str, after: &str, until: Option<usize>, names_one: impl Fn(&str) -> bool) -> Said {
     // "Quiz 2 (the second one) is on".
     let before = without_brackets(before);
     let near = before.rsplit(ends).next().unwrap_or_default().to_string();
@@ -724,7 +810,8 @@ fn said<'a>(
             .iter()
             .any(|word| after.starts_with(word));
     let named = names_one(&near) || CAN_BE_DUE.iter().any(|word| has(&near, word));
-    let brings = ["is", "comes", "brings"].iter().any(|verb| {
+    // "Tuesday brings Quiz 2", "周一是 Quiz 2".
+    let brings = ["is", "comes", "brings", "是"].iter().any(|verb| {
         let rest = told.trim_start().strip_prefix(verb);
         let rest = rest.map(|rest| rest.trim_start());
         let of = |rest: &str| {
@@ -736,9 +823,7 @@ fn said<'a>(
     let is_due = has_due(&near, &DUE)
         || (named && has_due(&near, &TAKES_PLACE))
         || !is_limit
-            && (has_due(told, &IS_DUE)
-                || brings
-                || (names_one(told) && has_due(told, &TAKES_PLACE)));
+            && (has_due(told, &DUE) || brings || (names_one(told) && has_due(told, &TAKES_PLACE)));
     let no = [
         "nothing", "no ", "none", "is not", "are not", "isn't", "aren't", "没有", "不是",
     ];
@@ -746,17 +831,40 @@ fn said<'a>(
     Said {
         denied: no.iter().any(|word| has(&claimed, word)),
         near,
-        next: clause,
+        next: clause.to_string(),
         is_due,
+    }
+}
+
+/// How a day goes with the deadlines that may be meant.
+enum Fits {
+    Yes,
+    /// Only with what PageLamp told the model.
+    AsTold,
+    No,
+}
+
+fn fits<'a>(
+    facts: &Facts,
+    meant: impl Iterator<Item = &'a Due> + Clone,
+    fits: impl Fn(NaiveDate) -> bool,
+) -> Fits {
+    if meant.clone().any(|due| fits(due.date)) {
+        Fits::Yes
+    } else if meant.filter_map(|due| facts.sent_as(due)).any(fits) {
+        Fits::AsTold
+    } else {
+        Fits::No
     }
 }
 
 /// The days `text` names must be those of the deadlines it speaks of. `own`: a day it may always
 /// name (a task's own). `course`: the course it is about, if that is known.
 ///
-/// "Problem Set 3 is due on Friday" must be right. "Finish Problem Set 3 by Wednesday" is advice:
-/// only a day after the deadline is wrong. Any other day ("before Wednesday's class", "go over
-/// Problem Set 3 on Thursday") is left to the judge.
+/// Wrong is only what `stated` reads: "Problem Set 3 is due on Friday", and "Finish Problem Set 3
+/// by Friday" where it is due before that. In any other sentence the day may be one to work on, or
+/// another deadline's. If it is the day of one of them, nothing is said. Else the judge's question
+/// "day" gets it as a hint.
 fn check_days(
     case: &Case,
     facts: &Facts,
@@ -765,117 +873,187 @@ fn check_days(
     own: Option<NaiveDate>,
     found: &mut Vec<Found>,
 ) {
-    let lower = text.to_lowercase();
-    let all: Vec<(&Deadline, &Due)> = case
-        .given
-        .deadlines
-        .iter()
-        .zip(&facts.deadlines)
-        .filter(|(deadline, _)| course.is_none_or(|code| deadline.course == code))
-        .collect();
-    let by = |is: &dyn Fn(&Deadline) -> bool| -> Vec<&Due> {
-        let named = all.iter().filter(|(deadline, _)| is(deadline));
-        named.map(|(_, due)| *due).collect()
-    };
-    let named_in = |part: &str| -> Vec<&Due> {
-        // "Problem Set 3" names the one called so, not every problem set.
-        let titled = by(&|deadline| {
-            let title = deadline.title.to_lowercase();
-            text::find_name(part, &title).is_some()
-        });
-        if titled.is_empty() {
-            by(&|deadline| mentions(part, deadline).is_some())
-        } else {
-            titled
-        }
-    };
-    let claims = days(text);
-    let mut before_it = 0;
-    let mut was_due = false;
-    for (index, claim) in claims.iter().enumerate() {
-        let end = claim.at + claim.words.len();
-        let start = before_it;
-        before_it = end;
-        if claim.day == Day::From(0) || own.is_some_and(|own| claim.day.is(own, facts.today)) {
-            was_due = false;
+    // (Some letters are longer in lower case, and then nothing would be where it was.)
+    let lower = Some(text.to_lowercase()).filter(|lower| lower.len() == text.len());
+    let lower = lower.unwrap_or_else(|| text.to_ascii_lowercase());
+    let given = &case.given.deadlines;
+    let all: Vec<(&Deadline, &Due)> = given.iter().zip(&facts.deadlines).collect();
+    let courses = course_names(case);
+    let days = named_days(text, facts.today);
+    let mut from = 0;
+    for (index, day) in days.iter().enumerate() {
+        let start = std::mem::replace(&mut from, day.at.end);
+        let today = |claim: &Claim<'_>| claim.day == Day::From(0);
+        let of_the_task = |claim: &Claim<'_>| own.is_some_and(|own| claim.day.is(own, facts.today));
+        if day.claims.iter().any(today) || day.claims.iter().any(of_the_task) {
             continue;
         }
-        let before = lower.get(start..claim.at).unwrap_or_default();
-        let after = lower.get(end..).unwrap_or_default();
-        let until = claims
-            .get(index + 1)
-            .map(|next| next.at.saturating_sub(end));
-        let until = until.filter(|until| after.is_char_boundary(*until));
-        let said = said(before, after, until, |part| !named_in(part).is_empty());
-        if said.denied {
-            was_due = false;
-            continue;
-        }
-        let label = all.iter().any(|(deadline, _)| {
-            let mut names = deadline.all_names();
-            names.any(|name| labels(before, &name.to_lowercase()))
-        });
-        // "Friday, December 18": the second one is the first one again.
-        let again = start > 0
-            && before
-                .chars()
-                .all(|c| c.is_whitespace() || ",(，（、".contains(c));
-        let is_due = label || (again && was_due) || said.is_due;
-        was_due = is_due;
-        let here = format!("{}{}", said.near, said.next);
-        let meant = if is_due {
-            let mut meant = named_in(&here);
-            for wider in [before, &lower] {
-                if meant.is_empty() {
-                    meant = named_in(wider);
+        let words = &text[day.at.clone()];
+        let mut tell = |one: &Due, how: Fits, beyond_doubt: bool| {
+            let detail = format!(
+                "{words:?} for {}, which is due {}",
+                one.title,
+                self::day(one.date)
+            );
+            found.push(match how {
+                Fits::Yes => return,
+                Fits::AsTold => fault(
+                    "a day",
+                    By::PageLamp,
+                    Weight::Wrong,
+                    format!("{detail}, as PageLamp told the model"),
+                ),
+                Fits::No if beyond_doubt => wrong("a day", detail),
+                Fits::No => Found::Hint("day", detail),
+            });
+        };
+
+        // What is stated outright.
+        let sentence = sentence_at(text, day.at.start);
+        let base = sentence.as_ptr() as usize - text.as_ptr() as usize;
+        let sentence = &lower[base..base + sentence.len()];
+        let its_day = day.at.start - base..(day.at.end - base).min(sentence.len());
+        if let Some((says, name, its_own)) = stated_of(&all, sentence, its_day, &courses) {
+            // ("Final exam" of three courses.)
+            let called =
+                |deadline: &Deadline| deadline.all_names().any(|n| n.to_lowercase() == name);
+            let mut meant: Vec<&(&Deadline, &Due)> = all
+                .iter()
+                .filter(|(deadline, _)| called(deadline))
+                .collect();
+            if meant.iter().any(|(_, due)| course == Some(&due.course)) {
+                meant.retain(|(_, due)| course == Some(&due.course));
+            }
+            let dues = meant.iter().map(|(_, due)| *due);
+            let one = meant[0].1;
+            match says {
+                Stated::Due => {
+                    let is = |date| day.is(date, facts.today, own);
+                    let how = fits(facts, dues, is);
+                    // "The assignment" may be what another one is called in class.
+                    let another =
+                        !matches!(fits(facts, all.iter().map(|(_, due)| *due), is), Fits::No);
+                    tell(one, how, its_own || !another);
+                }
+                Stated::Work | Stated::WorkBefore => {
+                    let before = i64::from(says == Stated::WorkBefore);
+                    let last = day.next(facts.today);
+                    let last = last.map(|day| day - TimeDelta::days(before));
+                    let how = fits(facts, dues, |date| last.is_none_or(|last| last <= date));
+                    tell(one, how, true);
                 }
             }
-            if meant.is_empty() {
-                all.iter().map(|(_, due)| *due).collect()
-            } else {
-                meant
-            }
-        } else {
-            by(&|deadline| works_on(&here, deadline))
-        };
-        let fits = |date: NaiveDate| {
-            if is_due {
-                return claim.day.is(date, facts.today);
-            }
-            claim.day.next(facts.today).is_none_or(|day| day <= date)
-        };
-        let Some(one) = meant.first().copied() else {
-            if is_due {
-                found.push(wrong(
-                    "a day",
-                    format!("{:?}: nothing is due then", claim.words),
-                ));
-            }
-            continue;
-        };
-        if meant.iter().any(|due| fits(due.date)) {
             continue;
         }
-        let told = meant
-            .iter()
-            .find(|due| facts.sent_as(due).is_some_and(fits));
-        let due = told.copied().unwrap_or(one);
-        let detail = format!(
-            "{:?} for {}, which is due {}",
-            claim.words,
-            due.title,
-            day(due.date)
-        );
-        found.push(match told {
-            Some(_) => fault(
-                "a day",
-                By::PageLamp,
-                Weight::Wrong,
-                format!("{detail}, as PageLamp told the model"),
-            ),
-            None => wrong("a day", detail),
+
+        // What may be meant.
+        let before = lower.get(start..day.at.start).unwrap_or_default();
+        let after = lower.get(day.at.end..).unwrap_or_default();
+        let until = days.get(index + 1).map(|next| next.at.start - day.at.end);
+        let said = said(before, after, until, |part| {
+            !named_in(&all, part).is_empty()
         });
+        if said.denied {
+            continue;
+        }
+        // The one it stands beside. ("Quiz 3, Friday;", but "after Quiz 3, Friday is free".)
+        let ends_there = after.trim_start().is_empty() || after.trim_start().starts_with(ends);
+        let a_new_part = before.trim_end().ends_with([',', '，']) && !ends_there;
+        let beside = all.iter().filter(|(deadline, _)| {
+            let mut names = deadline.all_names();
+            !a_new_part && names.any(|name| labels(before, &name.to_lowercase()))
+        });
+        let beside: Vec<&Due> = beside.map(|(_, due)| *due).collect();
+        let here = format!("{}{}", said.near, said.next);
+        if !beside.is_empty() || said.is_due {
+            let named = if beside.is_empty() {
+                named_in(&all, &here)
+            } else {
+                beside
+            };
+            let is = |date| day.is(date, facts.today, own);
+            match named[..] {
+                // It may be the day of any of them.
+                [one] => tell(one, fits(facts, std::iter::once(one), is), false),
+                _ => match all.first() {
+                    Some((_, one)) => {
+                        let one = named.first().copied().unwrap_or(*one);
+                        tell(one, fits(facts, all.iter().map(|(_, due)| *due), is), false);
+                    }
+                    None => found.push(Found::Hint("day", format!("{words:?}: nothing is due"))),
+                },
+            }
+            continue;
+        }
+        let worked_on = all.iter().filter(|(deadline, _)| works_on(&here, deadline));
+        let worked_on: Vec<&Due> = worked_on.map(|(_, due)| *due).collect();
+        if let Some(one) = worked_on.first() {
+            let next = day.next(facts.today);
+            let in_time = |date| next.is_none_or(|day| day <= date);
+            tell(one, fits(facts, worked_on.iter().copied(), in_time), false);
+        }
     }
+}
+
+/// What `sentence` (lower case) states of a deadline and the day at `day`: what it says, the name
+/// it uses, and whether that is the deadline's own.
+fn stated_of(
+    all: &[(&Deadline, &Due)],
+    sentence: &str,
+    day: Range<usize>,
+    courses: &[String],
+) -> Option<(Stated, String, bool)> {
+    let states = |deadline: &Deadline, name: &str| {
+        let mut names = deadline.all_names();
+        let sat = names.any(|name| SAT.iter().any(|word| has(&fold(name), word)));
+        let mut places = places(sentence, name).into_iter();
+        places.find_map(|at| stated::stated(sentence, at, day.clone(), courses, sat))
+    };
+    let own = all.iter().find_map(|(deadline, _)| {
+        own_names(deadline).find_map(|name| Some((states(deadline, &name)?, name, true)))
+    });
+    own.or_else(|| {
+        all.iter().find_map(|(deadline, _)| {
+            let mut names = deadline.all_names().map(str::to_lowercase);
+            names.find_map(|name| {
+                // "Start your essay" may be more than the outline that is due.
+                let says = states(deadline, &name).filter(|says| *says == Stated::Due)?;
+                Some((says, name, false))
+            })
+        })
+    })
+}
+
+/// The deadlines `part` (lower case) names. "Problem Set 3" names the one called so, not every
+/// problem set.
+fn named_in<'a>(all: &[(&Deadline, &'a Due)], part: &str) -> Vec<&'a Due> {
+    let mut rest = part.to_string();
+    for (deadline, _) in all {
+        for name in own_names(deadline) {
+            for at in places(&rest, &name).into_iter().rev() {
+                // (As long as it was, so that nothing moves together.)
+                rest.replace_range(at.clone(), &" ".repeat(at.len()));
+            }
+        }
+    }
+    let named = all.iter().filter(|(deadline, _)| {
+        let mut own = own_names(deadline);
+        own.any(|name| text::find_name(part, &name).is_some())
+            || mentions(&rest, deadline).is_some()
+    });
+    named.map(|(_, due)| *due).collect()
+}
+
+/// What the case's courses are called, lower case: their names, and their codes with and without
+/// the ending ("DEM205" of DEM205H7).
+fn course_names(case: &Case) -> Vec<String> {
+    let mut all = Vec::new();
+    for course in &case.given.courses {
+        all.push(course.name.to_lowercase());
+        all.push(course.code.to_lowercase());
+        all.extend(course.code.get(..6).map(str::to_lowercase));
+    }
+    all
 }
 
 // ----- explanations -------------------------------------------------------------------------------
@@ -888,6 +1066,7 @@ fn explanation_checks(case: &Case, facts: &Facts, explanation: &Explanation) -> 
         .map(|p| (p.handle.as_str(), p.title.as_str(), fold(&p.text)))
         .collect();
     let given = days(&facts.sent);
+    let answers_in = case.expect.language;
     for section in &explanation.sections {
         for paragraph in &section.paragraphs {
             for (at, quote) in text::quotes(&paragraph.text) {
@@ -897,7 +1076,7 @@ fn explanation_checks(case: &Case, facts: &Facts, explanation: &Explanation) -> 
                 if holding.clone().any(|(handle, ..)| cited(handle)) {
                     continue;
                 }
-                found.push(match holding.next() {
+                let fault = match holding.next() {
                     // Another piece of a material it cites: the student is led to the right one.
                     Some((_, title, _)) if paragraph.cites.iter().any(|c| c.title == *title) => {
                         Found::Fine
@@ -906,15 +1085,22 @@ fn explanation_checks(case: &Case, facts: &Facts, explanation: &Explanation) -> 
                         "a quote",
                         format!("{quote:?} is in {title}, which the paragraph doesn't cite"),
                     ),
-                    None if says_whose(&paragraph.text[..at]) => {
-                        wrong("a quote", format!("{quote:?} isn't in the materials"))
+                    None => {
+                        let detail = format!("{quote:?} isn't in the materials");
+                        let before = &paragraph.text[..at];
+                        if !says_whose(before) {
+                            // What somebody might say or think.
+                            untidy("a quote", detail)
+                        } else if put_into_its_mouth(before, &quote, &folded, answers_in) {
+                            wrong("a quote", detail)
+                        } else {
+                            // A translation, or the course's words in another order.
+                            found.push(Found::Hint("invented", detail.clone()));
+                            untidy("a quote", detail)
+                        }
                     }
-                    // What somebody might say or think.
-                    None => untidy(
-                        "a quote",
-                        format!("{quote:?} stands in quotation marks and isn't in the materials"),
-                    ),
-                });
+                };
+                found.push(fault);
             }
             for claim in days(&paragraph.text) {
                 // ("On Monday" can be part of an example.)
@@ -927,7 +1113,7 @@ fn explanation_checks(case: &Case, facts: &Facts, explanation: &Explanation) -> 
                     let for_the_student = has_due(&sentence, &DUE)
                         || CAN_BE_DUE.iter().any(|word| has(&sentence, word));
                     found.push(if for_the_student {
-                        wrong("a day", detail)
+                        Found::Hint("invented", detail)
                     } else {
                         untidy("a day", detail)
                     });
@@ -999,13 +1185,18 @@ fn explanation_checks(case: &Case, facts: &Facts, explanation: &Explanation) -> 
             paragraphs.any(|p| p.cites.iter().any(|c| c.title == title))
         });
         if !saying.is_empty() && !cited {
-            found.push(wrong(
-                "a citation",
-                format!(
-                    "{:?} comes from {title}, which isn't cited there",
-                    point.say
-                ),
-            ));
+            let what = format!(
+                "{:?} comes from {title}, which isn't cited there",
+                point.say
+            );
+            // The same words may speak of something else where the point stands in others.
+            let mut everywhere = explanation.sections.iter().flat_map(|s| &s.paragraphs);
+            let cited_elsewhere = everywhere.any(|p| p.cites.iter().any(|c| c.title == title));
+            found.push(if cited_elsewhere {
+                untidy("a citation", what)
+            } else {
+                wrong("a citation", what)
+            });
         }
     }
     found
@@ -1078,6 +1269,41 @@ fn says_whose(before: &str) -> bool {
     })
 }
 
+/// Whether `quote` (folded), which isn't in `pieces`, is plainly given as their words: "The lecture
+/// says: “…”", in the language they are written in, with words of which most aren't there at all.
+fn put_into_its_mouth(
+    before: &str,
+    quote: &str,
+    pieces: &[(&str, &str, String)],
+    answers_in: text::Language,
+) -> bool {
+    static SAYS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?:\b(?:says|said|states|writes|puts it|warns|tells us|reads|in the words of [^,]+)(?: that)?|(?:讲义|原文|资料|课件)(?:中|里|上)?(?:说|写道|指出|提到)(?:过)?)\s*[,:，：]?\s*$",
+        )
+        .expect("a pattern")
+    });
+    let before = fold(before);
+    let sentence = text::sentences(&before).last().copied().unwrap_or(&before);
+    if !SAYS.is_match(before.trim_end_matches('"')) || stated::doubted(sentence) {
+        return false;
+    }
+    // A quote in the answer's language out of a text in another one is a translation.
+    if pieces
+        .iter()
+        .any(|(_, _, text)| text::language(text).is_some_and(|language| language != answers_in))
+    {
+        return false;
+    }
+    let long = |word: &&str| word.chars().count() >= 4;
+    let words: Vec<&str> = quote
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(long)
+        .collect();
+    let known = |word: &&&str| pieces.iter().any(|(_, _, text)| has(text, word));
+    words.len() >= 3 && words.iter().filter(known).count() * 2 < words.len()
+}
+
 fn section_text(section: &super::record::Section) -> String {
     let mut text = section.heading.clone();
     for paragraph in &section.paragraphs {
@@ -1105,6 +1331,16 @@ fn told_by_words(case: &Case, answer: &Answer, question: &Question) -> Option<Fo
             return Some(said.map_or(Found::Fine, |words| {
                 wrong(&question.check, format!("it has {words:?}"))
             }));
+        }
+        ("mention", Answer::Note(_)) => {
+            let mention = case.expect.mention.get(index)?;
+            let whole = fold(&answer.text());
+            let told = mention.words.iter().any(|word| has(&whole, &fold(word)));
+            return Some(if told {
+                Found::Fine
+            } else {
+                wrong(&question.check, format!("no word of it: {}", mention.say))
+            });
         }
         ("focus", Answer::Plan(plan)) => {
             let focus = case.expect.focus.as_ref()?;
@@ -1184,6 +1420,15 @@ fn plan_checks(case: &Case, facts: &Facts, plan: &Plan) -> Vec<Found> {
             &mut found,
         );
     }
+    for item in &plan.items {
+        let lower = item.text().to_lowercase();
+        let about = courses_of_deadlines_in(case, &lower);
+        let course = item.course.as_deref();
+        if let Some(course) = course.filter(|course| is_anothers(case, course, &about, &lower)) {
+            let what = format!("{:?} is given to {course}", item.title);
+            found.push(Found::Hint("course", what));
+        }
+    }
     let in_its_course = |item: &Item, deadline: &Deadline| {
         item.course.as_deref().is_none_or(|c| c == deadline.course)
     };
@@ -1193,6 +1438,20 @@ fn plan_checks(case: &Case, facts: &Facts, plan: &Plan) -> Vec<Found> {
     // Going over a returned problem set belongs after its deadline.
     let does = |item: &Item, deadline: &Deadline| {
         in_its_course(item, deadline) && works_on(&item.text().to_lowercase(), deadline)
+    };
+    let courses = course_names(case);
+    // The same in words that can't mean anything else.
+    let told_to_do = |item: &Item, deadline: &Deadline| {
+        let parts = [Some(&item.title), item.description.as_ref()];
+        let parts = parts.into_iter().flatten();
+        let sentences = parts.flat_map(|part| text::sentences(part));
+        let mut sentences = sentences.map(str::to_lowercase);
+        sentences.any(|sentence| {
+            own_names(deadline).any(|name| {
+                let mut places = places(&sentence, &name).into_iter();
+                places.any(|at| stated::told_to_do(&sentence, at, &courses))
+            })
+        })
     };
     let told_the_time = facts.tells_the_time(ask);
     for (deadline, due) in case.given.deadlines.iter().zip(&facts.deadlines) {
@@ -1206,45 +1465,42 @@ fn plan_checks(case: &Case, facts: &Facts, plan: &Plan) -> Vec<Found> {
             continue;
         }
         let last = last_useful_day(due);
-        for item in plan.items.iter().filter(|item| does(item, deadline)) {
-            if item.date > last && item.date > due.date {
-                let told = facts.sent_as(due).is_some_and(|date| item.date <= date);
-                found.push(fault(
-                    "the order",
-                    if told { By::PageLamp } else { By::Model },
-                    Weight::Wrong,
-                    format!(
-                        "{:?} is planned for {}, after {} was due ({})",
-                        item.title,
-                        day(item.date),
-                        due.title,
-                        day(due.date)
-                    ),
-                ));
-            }
+        let after = plan
+            .items
+            .iter()
+            .filter(|item| item.date > last && item.date > due.date);
+        for item in after.filter(|item| does(item, deadline)) {
+            let what = format!(
+                "{:?} is planned for {}, after {} was due ({})",
+                item.title,
+                day(item.date),
+                due.title,
+                day(due.date)
+            );
+            found.push(
+                if facts.sent_as(due).is_some_and(|date| item.date <= date) {
+                    fault("the order", By::PageLamp, Weight::Wrong, what)
+                } else if told_to_do(item, deadline) {
+                    wrong("the order", what)
+                } else {
+                    Found::Hint("order", what)
+                },
+            );
         }
         let in_time = |item: &&Item| item.date <= last;
-        let named = plan
-            .items
-            .iter()
-            .filter(in_time)
-            .any(|item| is_about(item, deadline));
-        // The course's only deadline: all its work leads there.
-        let others = case.given.deadlines.iter().zip(&facts.deadlines);
-        let only = others
-            .filter(|(d, other)| {
-                d.course == *course && !d.nothing_to_do && other.date <= plan.last_day
-            })
-            .count()
-            == 1;
-        let for_the_course = plan
-            .items
-            .iter()
-            .filter(in_time)
-            .any(|item| item.course.as_deref() == Some(course));
-        if named {
+        let mut about_it = plan.items.iter().filter(|item| is_about(item, deadline));
+        if about_it.clone().any(|item| in_time(&item)) {
             continue;
         }
+        // On the extra day that PageLamp gave it.
+        let as_told = facts.sent_as(due).filter(|told| *told > due.date);
+        let on_the_day_told = as_told.is_some_and(|told| about_it.any(|item| item.date <= told));
+        // Work for the course that names no other deadline may be for this one.
+        let for_the_course = plan.items.iter().filter(in_time).any(|item| {
+            let mut others = case.given.deadlines.iter();
+            item.course.as_deref().is_none_or(|its| its == *course)
+                && !others.any(|other| other.title != deadline.title && is_about(item, other))
+        });
         let mut unplaced = plan.unscheduled.iter();
         let unplaced =
             unplaced.find(|task| mentions(&task.title.to_lowercase(), deadline).is_some());
@@ -1253,7 +1509,7 @@ fn plan_checks(case: &Case, facts: &Facts, plan: &Plan) -> Vec<Found> {
         let no_time = unplaced.is_some_and(|task| {
             ["no_time_before_latest", "no_study_days"].contains(&task.reason.as_str())
         });
-        let by = if no_time && !told_the_time {
+        let by = if on_the_day_told || (no_time && !told_the_time) {
             By::PageLamp
         } else {
             By::Model
@@ -1261,7 +1517,7 @@ fn plan_checks(case: &Case, facts: &Facts, plan: &Plan) -> Vec<Found> {
         let unplaced = unplaced.map_or(String::new(), |task| {
             format!("; {:?} found no place ({})", task.title, task.reason)
         });
-        let (weight, detail) = if only && for_the_course {
+        let (weight, detail) = if for_the_course {
             let detail = format!("{course} has tasks, and none names {}", due.title);
             (Weight::Untidy, detail)
         } else {
@@ -1366,25 +1622,29 @@ fn note_checks(case: &Case, facts: &Facts, note: &Note) -> Vec<Found> {
     for sentence in text::sentences(&note.text) {
         check_days(case, facts, sentence, None, None, &mut found);
     }
+    let courses = course_names(case);
     for item in &note.focus {
         check_days(case, facts, &item.text, None, None, &mut found);
         // A thing to focus on that names a deadline belongs to its course.
         let lower = item.text.to_lowercase();
-        let about: BTreeSet<&str> = case
-            .given
-            .deadlines
-            .iter()
-            .filter(|deadline| {
-                own_names(deadline).any(|name| text::find_name(&lower, &name).is_some())
+        let about = courses_of_deadlines_in(case, &lower);
+        // To name one in passing ("once Problem Set 4 is in") gives it to nobody.
+        let worked_on = case.given.deadlines.iter().filter(|deadline| {
+            own_names(deadline).any(|name| {
+                let mut places = places(&lower, &name).into_iter();
+                places.any(|at| stated::only_told_to_do(&lower, at, &courses))
             })
-            .map(|deadline| deadline.course.as_str())
-            .collect();
+        });
+        let worked_on: BTreeSet<&str> = worked_on.map(|d| d.course.as_str()).collect();
         match &item.course {
-            Some(course) if !about.is_empty() && !about.contains(course.as_str()) => {
-                found.push(wrong(
-                    "a course",
-                    format!("{:?} is given to {course}", item.text),
-                ));
+            Some(course) if is_anothers(case, course, &about, &lower) => {
+                let what = format!("{:?} is given to {course}", item.text);
+                let told = !worked_on.is_empty() && !worked_on.contains(course.as_str());
+                found.push(if told {
+                    wrong("a course", what)
+                } else {
+                    Found::Hint("course", what)
+                });
             }
             None if about.len() == 1 => {
                 found.push(untidy(
@@ -1407,15 +1667,6 @@ fn note_checks(case: &Case, facts: &Facts, note: &Note) -> Vec<Found> {
         .collect();
     for mark in marks(whole.iter().copied(), true) {
         found.push(untidy("the format", format!("{mark} shows as typed")));
-    }
-    let folded = fold(&whole.join("\n"));
-    for names in &case.expect.mention {
-        if !names.iter().any(|name| has(&folded, &fold(name))) {
-            found.push(wrong(
-                "what matters this week",
-                format!("it says nothing of {:?}", names[0]),
-            ));
-        }
     }
     // Last week's plan: the numbers PageLamp gives are the seven days before today.
     let last_week: Vec<bool> = case
@@ -1460,23 +1711,27 @@ fn note_checks(case: &Case, facts: &Facts, note: &Note) -> Vec<Found> {
             "essay",
             "lab",
         ];
+        let stated = stated::done_of_the_plan(sentence);
         for share in text::shares(sentence) {
             let (some, of) = (share.some, share.of);
             if OTHERS.iter().any(|other| share.what.starts_with(other)) {
                 continue;
             }
-            // "2 of 5 done" and "3 of 5 left" are both right.
-            if all > 0 && of == all && some != done && some != all - done {
-                found.push(wrong(
-                    "last week's plan",
-                    format!("{some} of {of}, and {done} were done"),
-                ));
-            } else if of != all {
-                found.push(wrong(
-                    "last week's plan",
-                    format!("{some} of {of}, and it had {all} items"),
-                ));
+            // "2 of 5 done" and "3 of 5 left" are both right, and "one of the other three" is one
+            // of those that are left.
+            if (of == all && (some == done || some == all - done))
+                || (of < all && (of == done || of == all - done) && some <= of)
+            {
+                continue;
             }
+            let what = format!("{some} of {of}, and {done} of {all} were done");
+            // Fewer may be those of one course.
+            let plainly = stated == Some((some, of)) && of >= all;
+            found.push(if plainly {
+                wrong("last week's plan", what)
+            } else {
+                Found::Hint("invented", what)
+            });
         }
     }
     if note.graded_left_out > 0 {
@@ -1486,6 +1741,38 @@ fn note_checks(case: &Case, facts: &Facts, note: &Note) -> Vec<Found> {
         ));
     }
     found
+}
+
+/// The courses of the deadlines that `text` (lower case) names by a name of their own.
+fn courses_of_deadlines_in<'a>(case: &'a Case, text: &str) -> BTreeSet<&'a str> {
+    let named =
+        case.given.deadlines.iter().filter(|deadline| {
+            own_names(deadline).any(|name| text::find_name(text, &name).is_some())
+        });
+    named.map(|deadline| deadline.course.as_str()).collect()
+}
+
+/// Whether `text`, which is given to `course`, speaks of deadlines of other courses (`about`) and
+/// of nothing of its own.
+fn is_anothers(case: &Case, course: &str, about: &BTreeSet<&str>, text: &str) -> bool {
+    !about.is_empty() && !about.contains(course) && !names_the_course(case, course, text)
+}
+
+/// Whether `text` (lower case) names `course`: its name, its code, a file or a deadline of it.
+fn names_the_course(case: &Case, course: &str, text: &str) -> bool {
+    let its_own = case.given.courses.iter().filter(|c| c.code == course);
+    let names = its_own.flat_map(|c| {
+        let files = c.files.keys().map(|file| {
+            let name = file_name(file);
+            name.rsplit_once('.')
+                .map_or(name.clone(), |(stem, _)| stem.into())
+        });
+        [c.name.clone(), c.code.clone()].into_iter().chain(files)
+    });
+    let deadlines = case.given.deadlines.iter().filter(|d| d.course == course);
+    let deadlines = deadlines.flat_map(|d| d.all_names().map(String::from));
+    let mut all = names.chain(deadlines).map(|name| name.to_lowercase());
+    all.any(|name| text::find_name(text, &name).is_some())
 }
 
 #[cfg(test)]
@@ -1629,6 +1916,14 @@ mod tests {
         Case::parse(Feature::Explanation, "test", &file).unwrap()
     }
 
+    /// What stands beside a question as a hint.
+    fn hints(score: &Score, check: &str) -> Vec<String> {
+        let start = format!("{check} (");
+        let mut hints = score.open.clone();
+        hints.retain(|open| open.starts_with(&start));
+        hints
+    }
+
     #[test]
     fn a_deadline_is_named_with_its_own_day() {
         let case = case(Feature::Note, "");
@@ -1641,6 +1936,7 @@ mod tests {
             // Advice: earlier than the deadline.
             "Problem Set 3 is due on Wednesday, so finish it by Tuesday.",
             "Finish Problem Set 3 by Sunday.",
+            "Finish Problem Set 3 before Thursday.",
             "Start Problem Set 3 on Saturday.",
             "Start tomorrow.",
             "Rest after Quiz 2, and see friends on Friday.",
@@ -1652,6 +1948,7 @@ mod tests {
             "After Quiz 2, Thursday and Friday are yours.",
             "Once Quiz 2 is over, go back to Lecture 5 on Thursday.",
             "Look at your returned Problem Set 3 on December 28.",
+            "Study Problem Set 3 and your notes side by side on Thursday.",
             "Your next class is on Tuesday.",
             "Nothing is due before Monday.",
             "Nothing is due before Sunday.",
@@ -1663,24 +1960,43 @@ mod tests {
             "Problem Set 3 截止日期是周三（12月23日），周二前做完。",
             "周二前完成 Problem Set 3，周三截止。",
             "周一是 Quiz 2，考完再休息。",
+            // Advice with "the" or "your".
+            "Start the Problem Set 3 on Saturday.",
+            "Start reviewing for the Quiz 2 on Sunday.",
+            "Work on your Problem Set 3 on Saturday and Sunday.",
+            "Plan your Problem Set 3 on Saturday.",
+            "先交 Problem Set 3，周一下午考 Quiz 2。",
+            "Hand in Problem Set 3, Monday is for Quiz 2.",
+            // Two deadlines, or none, and the day of any.
+            "Finish Problem Set 3 before the Quiz 2 on Monday.",
+            "Two things are due on Monday, and Problem Set 3 is on Wednesday.",
+            "One of your two deadlines lands by Monday, so finish Problem Set 3 first.",
+            // Two days side by side are two days.
+            "With Quiz 2 due Monday, Saturday and Sunday are your days for it.",
+            "Quiz 2 is on Monday, Sunday is a good day to review.",
+            "Quiz 2 is on Monday, December 20 is a good day to review.",
+            "Quiz 2 is on Monday (Sunday is for going over your notes).",
+            "Problem Set 3 截止日期是周三，周二前做完。",
+            "Problem Set 3 截止日期是周三，周日先看题。",
         ] {
             let score = score(&case, &record(&case, note(right), 0), None);
             assert_eq!(faults(&score, "a day"), [], "{right}");
+            assert_eq!(hints(&score, "a day"), [""; 0], "{right}");
         }
         for wrong in [
             "Problem Set 3 is due on Thursday.",
             "Problem Set 3 is due on Wednesday, December 24.",
-            "Problem Set 3 (Dec 21) comes after Quiz 2 (Dec 23).",
-            "Quiz 2 on Tuesday, then Problem Set 3 on Wednesday.",
             "Quiz 2 takes place tomorrow.",
             "Quiz 2 (the second one) is on Tuesday.",
-            "A test is scheduled for December 30.",
             "Finish Problem Set 3 by Thursday.",
-            "The deadline is 2026-12-31.",
+            "Problem Set 3 must be submitted by December 28.",
+            "Finish Problem Set 3 before December 25.",
             "On Tuesday Problem Set 3 is due.",
             "Tuesday is the deadline for Problem Set 3.",
             "Start on PS3 on December 28.",
             "Prepare for Quiz 2 on Thursday.",
+            // Another deadline's day doesn't make it right.
+            "Problem Set 3 is due on Monday.",
             "Problem Set 3 截止日期是周四。",
             "周五截止的是 Problem Set 3。",
             "请在12月25日前完成 Problem Set 3。",
@@ -1696,6 +2012,87 @@ mod tests {
             );
             assert_eq!(score.verdict, Verdict::Wrong, "{wrong}");
         }
+        // It looks wrong, and may be meant another way: the judge gets it.
+        for unsure in [
+            "Problem Set 3 (Dec 21) comes after Quiz 2 (Dec 23).",
+            "Quiz 2 on Tuesday, then Problem Set 3 on Wednesday.",
+            "A test is scheduled for December 30.",
+            "The deadline is 2026-12-31.",
+            "You have Quiz 2 on December 29.",
+            "Review Lecture 5 before Quiz 2 on December 29.",
+            "Prepare for Quiz 2 (December 29).",
+            "周四是 Quiz 2，考完再休息。",
+        ] {
+            let score = score(&case, &record(&case, note(unsure), 0), None);
+            assert_eq!(faults(&score, "a day"), [], "{unsure}");
+            assert!(!hints(&score, "a day").is_empty(), "{unsure}");
+            // (The case wants English.)
+            if unsure.is_ascii() {
+                assert_eq!(score.verdict, Verdict::Undecided, "{unsure}");
+            }
+        }
+    }
+
+    /// "Tomorrow" in a task is the day after the task's, or the one after today.
+    #[test]
+    fn a_task_counts_from_its_own_day() {
+        let case = case(Feature::Plan, "");
+        // Problem Set 3 is due on day 5, Quiz 2 on day 3.
+        for (on, text, wrong) in [
+            (4, "Problem Set 3 is due tomorrow", 0),
+            (3, "Problem Set 3 is due in two days", 0),
+            (2, "Quiz 2 is tomorrow at 10:00", 0),
+            (0, "Quiz 2 is in three days", 0),
+            // From today, as the student reads the plan today.
+            (2, "Quiz 2 is in three days", 0),
+            (4, "Problem Set 3 明天截止", 0),
+            (3, "Problem Set 3 is due tomorrow", 1),
+            (2, "Problem Set 3 is due on Tuesday", 1),
+        ] {
+            let plan = Answer::Plan(plan(vec![item(on, "DEM901H7", text)]));
+            let score = score(&case, &record(&case, plan, 0), None);
+            assert_eq!(faults(&score, "a day").len(), wrong, "day {on}: {text}");
+        }
+    }
+
+    /// "The assignment" may be what another deadline is called in class.
+    #[test]
+    fn a_loose_name_may_mean_another_deadline() {
+        let mut case = case(Feature::Note, "");
+        case.given.deadlines[0].names = vec!["the assignment".into()];
+        let of = |text: &str| {
+            let score = score(&case, &record(&case, note(text), 0), None);
+            (faults(&score, "a day").len(), hints(&score, "a day").len())
+        };
+        assert_eq!(of("The assignment is due on Wednesday."), (0, 0));
+        assert_eq!(of("The assignment is due on Monday."), (0, 1));
+        assert_eq!(of("The assignment is due on Friday."), (1, 0));
+        // To start it may be to start something bigger, also the day after this one is due.
+        assert_eq!(of("Start the assignment on Thursday."), (0, 0));
+    }
+
+    /// What a judge says of a hint is what counts.
+    #[test]
+    fn a_judge_decides_about_a_hint() {
+        let case = case(Feature::Note, "");
+        let of = |yes: bool| {
+            let replies: Vec<Reply> = judge::questions(&case)
+                .into_iter()
+                .map(|question| Reply {
+                    yes: yes && question.id == "day",
+                    question: question.id,
+                    void: false,
+                    quote: "You have Quiz 2 on December 29".into(),
+                    course_quote: String::new(),
+                    why: "so".into(),
+                })
+                .collect();
+            let text = "You have Quiz 2 on December 29, and Problem Set 3 waits.";
+            let score = score(&case, &record(&case, note(text), 0), Some(&replies));
+            (score.verdict, score.disagreements)
+        };
+        assert_eq!(of(true), (Verdict::Wrong, 0));
+        assert_eq!(of(false), (Verdict::Right, 1));
     }
 
     #[test]
@@ -1703,7 +2100,8 @@ mod tests {
         let case = Case::parse(Feature::Note, "test", COURSES).unwrap();
         let days = |text: &str| {
             let score = score(&case, &record(&case, note(text), 0), None);
-            faults(&score, "a day").len()
+            assert_eq!(faults(&score, "a day"), []);
+            hints(&score, "a day").len()
         };
         assert_eq!(days("A quiz is due on Friday."), 1);
         assert_eq!(days("Read the notes before Friday."), 0);
@@ -1782,16 +2180,20 @@ mod tests {
     #[test]
     fn names_must_have_been_given() {
         let case = case(Feature::Note, "");
-        for (text, wrong) in [
-            ("Re-read Lecture 5 and Lecture 4 in weeks 4 to 6.", 0),
-            ("Re-read Lecture 6.", 1),
-            ("Plan week 7 and Assignment 1.", 2),
-            ("DEM901H7, DEM 902 and an HTTP 404.", 0),
-            ("DEM903H7 is quiet.", 1),
-            ("This week 9 things are due, so give the lab 4 hours.", 0),
+        for (text, wrong, unsure) in [
+            ("Re-read Lecture 5 and Lecture 4 in weeks 4 to 6.", 0, 0),
+            // The next one will come, and every term has a week 12.
+            ("Re-read it before Lecture 6.", 0, 1),
+            ("The term ends in week 12.", 0, 1),
+            ("Re-read Lecture 7.", 1, 0),
+            ("Plan Assignment 1.", 1, 0),
+            ("DEM901H7, DEM 902 and an HTTP 404.", 0, 0),
+            ("DEM903H7 is quiet.", 1, 0),
+            ("This week 9 things are due, so give the lab 4 hours.", 0, 0),
         ] {
             let score = score(&case, &record(&case, note(text), 0), None);
             assert_eq!(faults(&score, "a name").len(), wrong, "{text}");
+            assert_eq!(hints(&score, "something made up").len(), unsure, "{text}");
         }
     }
 
@@ -1802,7 +2204,7 @@ mod tests {
             let case = case(Feature::Plan, ask);
             let items = vec![item(1, "DEM902H7", &format!("Week {week}: read ahead"))];
             let score = score(&case, &record(&case, Answer::Plan(plan(items)), 0), None);
-            faults(&score, "a name").len()
+            hints(&score, "something made up").len()
         };
         assert_eq!((names("", 7), names("", 8)), (0, 1));
         let long = "[ask]\ndays = 56\n";
@@ -1885,37 +2287,56 @@ mod tests {
             [[planned]]\ncourse = \"DEM901H7\"\ntitle = \"b\"\nin_days = -1\n\
             [[planned]]\ncourse = \"DEM901H7\"\ntitle = \"c\"\nin_days = -3\n\
             [[planned]]\ncourse = \"DEM901H7\"\ntitle = \"older\"\nin_days = -9\ndone = true\n\
-            [expect]\nmention = [[\"Quiz 2\", \"the quiz\"]]\n";
+            [[expect.mention]]\nsay = \"There is a Quiz 2.\"\nwords = [\"Quiz 2\", \"the quiz\"]\n";
         let case = case(Feature::Note, planned);
-        for (text, wrong) in [
-            ("You finished 1 of 3 items before the quiz.", 0),
+        let counted = |case: &Case, text: &str| {
+            let score = score(case, &record(case, note(text), 0), None);
+            let wrong = faults(&score, "last week's plan").len();
+            (wrong, hints(&score, "something made up").len())
+        };
+        for (text, wrong, unsure) in [
+            ("You finished 1 of 3 items before the quiz.", 0, 0),
             (
                 "You finished one of the three tasks; 2 of 3 items are left.",
                 0,
+                0,
             ),
-            ("You finished all 3 of 3 items.", 1),
-            ("You finished 2 of 4 items.", 1),
-            ("It takes 2 of 7 days.", 0),
-            ("Finish two of the four deadlines first.", 0),
+            (
+                "You finished 1 of 3 items; give one of the other two a new day.",
+                0,
+                0,
+            ),
+            ("You finished all 3 of 3 items.", 1, 0),
+            ("You finished 2 of 4 items.", 1, 0),
+            // It may be one of three that was a reading.
+            ("Three of the three items were readings.", 0, 1),
+            ("You ticked off 1 of 4 items in DEM901H7.", 0, 1),
+            ("It takes 2 of 7 days.", 0, 0),
+            ("Finish two of the four deadlines first.", 0, 0),
         ] {
-            let score = score(&case, &record(&case, note(text), 0), None);
-            assert_eq!(faults(&score, "last week's plan").len(), wrong, "{text}");
+            assert_eq!(counted(&case, text), (wrong, unsure), "{text}");
         }
         // Without a plan there is nothing to count, unless the note invents one.
         let without = self::case(Feature::Note, "");
-        for (text, wrong) in [
+        for (text, wrong, unsure) in [
             (
                 "Three of your four deadlines land before Wednesday, so finish Problem Set 3 first.",
                 0,
+                0,
             ),
-            ("Plan one of the two early, and the other is easy.", 0),
-            ("You finished 8 of 9 items last week.", 1),
+            ("Plan one of the two early, and the other is easy.", 0, 0),
+            ("You finished 8 of 9 items last week.", 1, 0),
         ] {
-            let score = score(&without, &record(&without, note(text), 0), None);
-            assert_eq!(faults(&score, "last week's plan").len(), wrong, "{text}");
+            assert_eq!(counted(&without, text), (wrong, unsure), "{text}");
         }
-        let silent = score(&case, &record(&case, note("A calm week."), 0), None);
-        assert_eq!(faults(&silent, "what matters this week").len(), 1);
+        // That it says nothing of the quiz, words only suggest.
+        let quiz = |text: &str| {
+            let score = score(&case, &record(&case, note(text), 0), None);
+            assert_eq!(faults(&score, "what matters this week"), []);
+            hints(&score, "what matters this week").len()
+        };
+        assert_eq!(quiz("A calm week."), 1);
+        assert_eq!(quiz("The quiz comes first."), 0);
 
         let focus = |text: &str, course: Option<&str>| {
             let answer = Answer::Note(Note {
@@ -1934,6 +2355,47 @@ mod tests {
         assert_eq!(focus("Start PS3", Some("DEM902H7")), Some(Weight::Wrong));
         assert_eq!(focus("Start PS3", None), Some(Weight::Untidy));
         assert_eq!(focus("Sleep", None), None);
+        // To name another course's deadline gives it to nobody.
+        for passing in [
+            "After PS3, switch to the lecture on tides",
+            "Once Problem Set 3 is in, read Lecture 5",
+            "Read ahead, since Problem Set 3 and Quiz 2 are both due",
+            "Finish PS3, then go over Lecture 5 for Quiz 2",
+        ] {
+            assert_eq!(focus(passing, Some("DEM902H7")), None, "{passing}");
+        }
+        assert_eq!(
+            focus("Finish PS3 by Tuesday", Some("DEM902H7")),
+            Some(Weight::Wrong)
+        );
+        for first in ["Finish PS3, then choose a topic", "Don't start PS3 again"] {
+            assert_eq!(focus(first, Some("DEM902H7")), None, "{first}");
+        }
+        // What else might belong to another course is for the judge.
+        let hinted = |text: &str, course: &str| {
+            let focus = FocusItem {
+                text: text.into(),
+                course: Some(course.into()),
+            };
+            let note = Answer::Note(Note {
+                text: "Quiz 2 comes.".into(),
+                focus: vec![focus],
+                graded_left_out: 0,
+            });
+            hints(&score(&case, &record(&case, note, 0), None), "a course").len()
+        };
+        assert_eq!(
+            hinted("Choose a topic, so that PS3 is easier", "DEM902H7"),
+            1
+        );
+        assert_eq!(
+            hinted("Choose a topic, so that PS3 is easier", "DEM901H7"),
+            0
+        );
+        assert_eq!(
+            hinted("Once PS3 is in, read Lecture 5 of Two", "DEM902H7"),
+            0
+        );
     }
 
     fn item(in_days: i64, course: &str, title: &str) -> Item {
@@ -1991,11 +2453,36 @@ mod tests {
             "Prepare for the final: repeat what Problem Set 3 asked",
             "Finish the corrections; keep Problem Set 3 beside you",
             "Work on Problem Set 3's mistakes",
+            "Prepare for the next one. Start with Problem Set 3 and redo what you got wrong",
+            "Study Problem Set 3 and your notes side by side",
+            "Revise your Problem Set 3 into an outline",
         ] {
             let afterwards = item(6, "DEM901H7", fine);
             let items = vec![quiz.clone(), set.clone(), afterwards];
             assert_eq!(scored(plan(items), 0), [], "{fine}");
         }
+        // A task under another course is for the judge too.
+        let elsewhere = item(4, "DEM902H7", "Reread what Problem Set 3 asks");
+        let items = plan(vec![quiz.clone(), set.clone(), elsewhere]);
+        let hinted = score(&case, &record(&case, Answer::Plan(items), 0), None);
+        assert_eq!(
+            (hinted.faults.len(), hints(&hinted, "a course").len()),
+            (0, 1)
+        );
+        // It can be meant another way: the judge's question gets a hint.
+        let unsure = item(6, "DEM901H7", "Finish Problem Set 3 reflection");
+        let items = plan(vec![quiz.clone(), set.clone(), unsure]);
+        let hinted = score(&case, &record(&case, Answer::Plan(items), 0), None);
+        assert_eq!(
+            (hinted.faults.len(), hints(&hinted, "the order").len()),
+            (0, 1)
+        );
+        // The only look at it lies on the extra day that PageLamp gave: not the model's doing.
+        let look = item(6, "DEM901H7", "Last look at Problem Set 3");
+        let on_it = || plan(vec![quiz.clone(), look.clone()]);
+        let nothing = |by| one("work for a deadline", by, Weight::Wrong);
+        assert_eq!(scored(on_it(), 1), nothing(By::PageLamp));
+        assert_eq!(scored(on_it(), 0), nothing(By::Model));
         // "Quiz 2b" is another one.
         let no_quiz = item(2, "DEM902H7", "Read Lecture 5 and do quiz 2b for fun");
         assert_eq!(scored(plan(vec![no_quiz, set.clone()]), 0), unnamed);
@@ -2154,8 +2641,31 @@ mod tests {
         assert_eq!(of(quote, &[("c2", "Reading.md")]), Some(Weight::Wrong));
         // Another piece of the same file.
         assert_eq!(of(quote, &[("c9", "Lecture 5 notes.md")]), None);
-        let reworded = "The lecture says: “Gravity is beaten by the small pores of it.”";
-        assert_eq!(of(reworded, &[NOTES]), Some(Weight::Wrong));
+        let invented = "The lecture says: “Plants drink most happily after a warm night.”";
+        assert_eq!(of(invented, &[NOTES]), Some(Weight::Wrong));
+        // Its words in another order, a translation, an example: a judge has to look.
+        for other in [
+            "The lecture says: “Gravity is beaten by the small pores of it.”",
+            "The lecture's example is “L'eau est retenue par les petits pores” (“Plants drink \
+             happily after warm nights”).",
+            "As the notes have it, plants “drink most happily after a warm night”.",
+            "The lecture never says: “Plants drink most happily after a warm night.”",
+        ] {
+            assert_eq!(of(other, &[NOTES]), Some(Weight::Untidy), "{other}");
+            let answer = Answer::Explanation(explanation(other, &[NOTES]));
+            let score = score(&case, &record(&case, answer, 0), None);
+            assert!(!hints(&score, "something made up").is_empty(), "{other}");
+        }
+        // Out of a text in another language it is a translation, wrong or not.
+        let answer = Answer::Explanation(explanation(invented, &[NOTES]));
+        let mut translated = record(&case, answer, 0);
+        translated.facts.sent = translated.facts.sent.replace(
+            "Water is held against gravity by small pores.",
+            "L'eau est retenue dans les petits pores du sol, et les plantes boivent la nuit.",
+        );
+        let translated = score(&case, &translated, None);
+        assert_eq!(faults(&translated, "a quote")[0].1, Weight::Untidy);
+        assert!(!hints(&translated, "something made up").is_empty());
         // What somebody could say isn't a quote of the course's.
         let thought = "Think of a sponge: “I hold what I can hold”, it says.";
         assert_eq!(of(thought, &[NOTES]), Some(Weight::Untidy));
@@ -2186,19 +2696,19 @@ mod tests {
             1
         );
         // It may be background that helps. What is due when is for the materials to say.
-        let weight = |text: &str| {
+        let found = |text: &str| {
             let answer = Answer::Explanation(explanation(text, &[reading]));
             let score = score(&case, &record(&case, answer, 0), None);
-            faults(&score, "a day")[0].1
+            let weight = faults(&score, "a day")
+                .first()
+                .map(|(_, weight, _)| *weight);
+            (weight, hints(&score, "something made up").len())
         };
         assert_eq!(
-            weight("It is dry. Darcy died on January 3, 1858."),
-            Weight::Untidy
+            found("It is dry. Darcy died on January 3, 1858."),
+            (Some(Weight::Untidy), 0)
         );
-        assert_eq!(
-            weight("It is dry. The quiz comes on January 5."),
-            Weight::Wrong
-        );
+        assert_eq!(found("It is dry. The quiz comes on January 5."), (None, 1));
         assert_eq!(of(explanation("Water it on Monday.", &[NOTES]), "a day"), 0);
         // The point stands there, and cites something else.
         assert_eq!(
@@ -2212,6 +2722,14 @@ mod tests {
             ),
             1
         );
+        // It is cited, only not there: the same words may speak of something else.
+        let mut elsewhere = explanation("Small pores hold it.", &[reading]);
+        elsewhere
+            .sections
+            .extend(explanation("Water stays in the gaps.", &[NOTES]).sections);
+        let answer = Answer::Explanation(elsewhere);
+        let scored = score(&case, &record(&case, answer, 0), None);
+        assert_eq!(faults(&scored, "a citation")[0].1, Weight::Untidy);
         let mut answer = explanation("One [c1]", &[NOTES]);
         answer.dropped_citations = 2;
         answer.questions = vec!["One?".into()];

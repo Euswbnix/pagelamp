@@ -28,4 +28,7 @@ ui_language = "zh-CN"
 
 [expect]
 language = "zh"
-mention = [["Problem Set 2", "PS2", "习题", "作业"]]
+
+[[expect.mention]]
+say = "Problem Set 2 in Game Theory is due."
+words = ["Problem Set 2", "PS2", "习题", "作业"]

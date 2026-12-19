@@ -3,8 +3,10 @@
 //! by its place, not its text.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::fs::{File, OpenOptions, TryLockError};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use pagelamp_core::ai::Effort;
@@ -343,6 +345,11 @@ pub async fn execute(
         bail!(problem);
     }
     let out = &args.settings.out;
+    // Before looking at what is there, and until the report is written.
+    let _alone = match args.command {
+        Command::Run => Some(take_folder(out)?),
+        Command::Report | Command::Estimate | Command::Help => None,
+    };
     let has = |file: &str| out.join(file).exists();
     let (readings, answers) = (has(run::RUNS_FILE), has(generation::run::ANSWERS_FILE));
     let other_kind = match args.command {
@@ -385,6 +392,33 @@ pub async fn execute(
             write_report(&args, &fixtures, &key, say)
         }
     }
+}
+
+/// The file that keeps a second run out of a folder.
+const LOCK_FILE: &str = "run.lock";
+
+/// Keep other runs out of `out`: two of them would ask for the same answers, each under a ceiling
+/// of its own. It lasts as long as the returned file is open, so no crash leaves it behind.
+fn take_folder(out: &Path) -> Result<File> {
+    std::fs::create_dir_all(out).with_context(|| format!("could not make {}", out.display()))?;
+    let path = out.join(LOCK_FILE);
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .with_context(|| format!("could not open {}", path.display()))?;
+    // (A program that this one is starting holds its open files for a moment.)
+    for _ in 0..50 {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(5)),
+            Err(TryLockError::Error(err)) => {
+                return Err(err).with_context(|| format!("could not lock {}", path.display()));
+            }
+        }
+    }
+    bail!("another run is working in this folder: wait for it, or choose another one")
 }
 
 async fn estimate(
@@ -467,6 +501,12 @@ async fn written(args: &Args, key: Arc<EvalKey>, say: &(dyn Fn(&str) + Send + Sy
     std::fs::write(out.join("report.json"), key.redact(&format!("{json}\n")))?;
     let markdown = generation::report::markdown(&cases, &report);
     std::fs::write(out.join("report.md"), key.redact(&markdown))?;
+    if report.mixes_prompts() {
+        say(
+            "These answers are to different prompts, so the rows can't be compared as they stand \
+             (see the report).",
+        );
+    }
     for model in &report.models {
         say(&format!(
             "  {}, {}: {} right, {} wrong, {} nobody decided, {} not answered",

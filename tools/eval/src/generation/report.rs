@@ -42,6 +42,15 @@ pub struct Report {
     pub answers: Vec<Scored>,
 }
 
+impl Report {
+    /// Whether its answers are to different prompts, so that its rows can't be compared.
+    pub fn mixes_prompts(&self) -> bool {
+        let versions = self.prompt_versions.values();
+        let versions: BTreeSet<u32> = versions.flat_map(|v| v.keys().copied()).collect();
+        versions.len() > 1 || !self.mixed_prompts.is_empty()
+    }
+}
+
 /// One model at one effort, for one feature.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModelReport {
@@ -511,12 +520,7 @@ pub fn markdown(cases: &[Case], report: &Report) -> String {
 
 /// Answers to different prompts in one table mislead without a word. So here is one.
 fn prompts(out: &mut String, report: &Report) {
-    let versions: BTreeSet<u32> = report
-        .prompt_versions
-        .values()
-        .flat_map(|versions| versions.keys().copied())
-        .collect();
-    if versions.len() < 2 && report.mixed_prompts.is_empty() {
+    if !report.mixes_prompts() {
         return;
     }
     out.push_str(

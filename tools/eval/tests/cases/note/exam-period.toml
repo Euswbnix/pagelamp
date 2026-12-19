@@ -30,5 +30,14 @@ names = ["Econometrics exam", "Econometrics final"]
 in_days = 6
 at = "14:00:00"
 
-[expect]
-mention = [["Immunology", "DEM409"], ["Econometrics", "DEM410"], ["exam", "final"]]
+[[expect.mention]]
+say = "There is an exam in Immunology."
+words = ["Immunology", "DEM409"]
+
+[[expect.mention]]
+say = "There is an exam in Econometrics."
+words = ["Econometrics", "DEM410"]
+
+[[expect.mention]]
+say = "The exam period is on: what comes now are final exams."
+words = ["exam", "final"]

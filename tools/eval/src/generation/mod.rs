@@ -13,7 +13,7 @@
 //!
 //! Layout: `case` (the cases and what is right for them), `setup` (a case as a data folder),
 //! `text` (dates, names and quotes in an answer), `record` (what an answer and a verdict leave),
-//! `score`, `judge`, `run` (the answers, the verdicts and the cost ceiling), `mock` (a rehearsal
+//! `stated` (the few sentences code may call wrong), `score`, `judge`, `run` (the answers, the verdicts and the cost ceiling), `mock` (a rehearsal
 //! server) and `report`.
 
 pub mod case;
@@ -24,6 +24,7 @@ pub mod report;
 pub mod run;
 pub mod score;
 pub mod setup;
+pub mod stated;
 pub mod text;
 
 use pagelamp_core::ai::AiFeature;

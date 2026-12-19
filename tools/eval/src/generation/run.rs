@@ -104,8 +104,10 @@ pub async fn run(
         failures: 0,
         given_up: BTreeSet::new(),
     };
-    if round.write(work, &mut answers).await? {
-        round.judge(work, &answers.records, &mut verdicts).await?;
+    if let Some(of_today) = round.write(work, &mut answers).await? {
+        round
+            .judge(work, &answers.records, &of_today, &mut verdicts)
+            .await?;
     }
     Ok(round.summary)
 }
@@ -185,8 +187,12 @@ impl Round<'_> {
 
     // ----- the answers ------------------------------------------------------------------------
 
-    /// `false`: the run is over.
-    async fn write(&mut self, work: &Work<'_>, log: &mut Log<AnswerRecord>) -> Result<bool> {
+    /// The answers there are now to the prompts PageLamp sends today. `None`: the run is over.
+    async fn write(
+        &mut self,
+        work: &Work<'_>,
+        log: &mut Log<AnswerRecord>,
+    ) -> Result<Option<BTreeSet<AnswerKey>>> {
         let settings = self.settings;
         // An answer to another prompt than today's isn't comparable: it is asked for again, and
         // the new one takes its place.
@@ -245,7 +251,7 @@ impl Round<'_> {
                     let (estimate, costs) = writing.estimate()?;
                     let costs = costs.ok_or_else(|| no_price(model))?;
                     if !self.fits(costs, &format!("{} by {model}", case.name())) {
-                        return Ok(false);
+                        return Ok(None);
                     }
                     let meter = Meter::new(costs, self.room());
                     let record = writing.write(repeat, estimate, &meter).await?;
@@ -269,12 +275,12 @@ impl Round<'_> {
                         }
                     };
                     if !self.go_on(model, error) {
-                        return Ok(false);
+                        return Ok(None);
                     }
                 }
             }
         }
-        Ok(true)
+        Ok(Some(done))
     }
 
     // ----- the verdicts -----------------------------------------------------------------------
@@ -283,6 +289,7 @@ impl Round<'_> {
         &mut self,
         work: &Work<'_>,
         answers: &[AnswerRecord],
+        of_today: &BTreeSet<AnswerKey>,
         log: &mut Log<VerdictRecord>,
     ) -> Result<()> {
         if work.judges.is_empty() {
@@ -296,14 +303,24 @@ impl Round<'_> {
                     && v.outcome == JUDGED
             })
         };
-        let answers: Vec<(&Case, &AnswerRecord)> = latest(answers)
-            .into_iter()
-            .filter(|record| record.answer.is_some())
+        let answers = latest(answers).into_iter();
+        let answers = answers.filter(|record| record.answer.is_some());
+        let answers: Vec<(&Case, &AnswerRecord)> = answers
             .filter_map(|record| {
                 let case = work.cases.iter().find(|case| record.answers(case))?;
                 Some((case, record))
             })
             .collect();
+        // A verdict on an answer to an earlier prompt would be paid for, and compare nothing.
+        let (answers, earlier): (Vec<_>, Vec<_>) = answers
+            .into_iter()
+            .partition(|(_, record)| of_today.contains(&record.key()));
+        if !earlier.is_empty() {
+            (self.say)(&format!(
+                "{} answer(s) to an earlier prompt are not judged",
+                earlier.len()
+            ));
+        }
         // First the answers whose verdict is known.
         let features: BTreeSet<Feature> = answers.iter().map(|(case, _)| case.feature).collect();
         for known in work
