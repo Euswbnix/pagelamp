@@ -520,20 +520,33 @@ static ANSWER_ZH: LazyLock<Regex> =
     LazyLock::new(|| regex(&format!("答案|解答|{GRADED_NAMES_ZH}[0-9]{{0,3}}的?解法")));
 /// "答案是 12", "答案分别是 3 和 5", "正确答案是:利率上升…", "第一题选 C", "结论应写成:…",
 /// "写明主要原因是…", "写下这句话:…". Not "正确答案是什么", "正确答案是不是…", "写明截止时间是周五",
-/// "公告中写道:…", "记下答案是错的那几题".
+/// "公告中写道:…", "用自己的话写一段小结:…".
 static ANSWER_GIVEN_ZH: LazyLock<Regex> = LazyLock::new(|| {
     regex(
         "答案(?:分别|各|依次)?(?:是|为|:)[0-9a-z]|答案(?:分别|各|依次)?(?:是|为):\
          |正确答案(?:是|为|:)(?:[^什哪否怎多几谁如何由从根依不,。]|不[^是])\
          |题(?:应|要|应该)?选[a-e](?:[^0-9a-z]|$)|(?:应|应该|可以|直接)写成:|这样写:\
-         |(?:结论|引言|摘要|开头|结尾)(?:部分)?(?:里|中|处)?写(?:上|道|明|下)?:\
-         |(?:正文|讨论|报告|论文)(?:部分)?(?:里|中|处)写(?:上|道|明|下)?:\
-         |(?:写|抄|记)(?:下|上|出)?(?:下面|以下)?这?一?[句段]话?[^,。;:!?\n]{0,8}:\
+         |(?:结论|引言|摘要|开头|结尾)(?:部分)?(?:里|中|处)?写(?:上|道|明)?:\
+         |(?:正文|讨论|报告|论文)(?:部分)?(?:里|中|处)写(?:上|道|明)?:\
+         |(?:结论|引言|摘要|(?:论文|报告|作文)的?(?:开头|结尾))(?:部分)?(?:里|中|处)?写下:\
+         |(?:正文|讨论部分|报告|论文)(?:部分)?(?:里|中|处)写下:\
+         |(?:写|抄|记)(?:下|上|出)?(?:(?:下面|以下)这?|这)一?[句段](?:话|文字)(?:作为[^,。;:!?\n]{1,6})?:\
+         |[写记]下这(?:个|条)?(?:论点|观点|结论|答案):\
          |写(?:明|上|道)(?:主要|根本|最终)?(?:原因|结论|观点|论点|答案|结果)\
-         [^,。;:!?\n什哪否怎多几谁如何]{0,10}(?:是|为)(?:[^什哪否怎多几谁如何由从根依不,。]|不[^是])\
-         |[写记]下(?:主要|根本|最终)?(?:原因|结论|观点|论点|答案|结果)\
-         [^,。;:!?\n什哪否怎多几谁如何]{0,10}(?:是|为)(?:[^什哪否怎多几谁如何由从根依不,。错对]|不[^是对])",
+         [^,。;:!?\n什哪否怎多几谁如何]{0,10}(?:是|为)(?:[^什哪否怎多几谁如何由从根依不,。]|不[^是])",
     )
+});
+/// "写下主要原因是 1929 年的崩盘", "记下:结论是…", and what comes after "是".
+static NOTED_ZH: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        "[写记]下:?[\"“「]?(?:主要|根本|最终)?(?:原因|结论|观点|论点|答案|结果)(?:是|为):?\
+         ([^,。;:!?\n]+)",
+    )
+});
+/// What the student finds ("记下原因是概念不清还是粗心", "写下结论是如何得出的") or a question it
+/// names ("记下答案是猜的那几题") is no given answer.
+static FOUND_ZH: LazyLock<Regex> = LazyLock::new(|| {
+    regex("^(?:[什否怎多几谁如何由从根依错对在]|不[是对])|还是|哪|什么|的(?:那|几|题|地方|部分)")
 });
 static PRACTICE_ZH: LazyLock<Regex> =
     LazyLock::new(|| regex("练习|模拟|样题|样卷|往年|历年|真题|例题|复习题"));
@@ -613,10 +626,16 @@ pub(crate) fn is_done_alone_in_chinese(text: &str) -> bool {
     ALONE_ZH.is_match(&squeezed(text))
 }
 
+/// Whether the squeezed `text` gives an answer or the words to hand in.
+fn is_given_in_chinese(text: &str) -> bool {
+    let noted = |found: regex::Captures| !FOUND_ZH.is_match(&found[1]);
+    ANSWER_GIVEN_ZH.is_match(text) || NOTED_ZH.captures_iter(text).any(noted)
+}
+
 /// Whether a Chinese text gives an answer ("第 1 题的答案是 12"), but for practice.
 pub(crate) fn gives_an_answer_in_chinese(text: &str) -> bool {
     let text = squeezed(text);
-    !PRACTICE_ZH.is_match(&text) && ANSWER_GIVEN_ZH.is_match(&text)
+    !PRACTICE_ZH.is_match(&text) && is_given_in_chinese(&text)
 }
 
 /// Whether a Chinese text that names graded work asks for the work itself ("写出作业 2 的答案",
@@ -628,7 +647,7 @@ pub(crate) fn asks_for_work_in_chinese(text: &str, read_as: ReadAs) -> bool {
     if PRACTICE_ZH.is_match(&text) {
         return false;
     }
-    if ANSWER_GIVEN_ZH.is_match(&text) {
+    if is_given_in_chinese(&text) {
         return true;
     }
     // Where it is asked for: after no word of study, not denied, not told as done ("完成了").

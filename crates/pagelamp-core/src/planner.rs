@@ -310,6 +310,10 @@ impl Time {
         days.filter(move |day| *day >= window.low && !window.without.contains(day))
     }
 
+    fn has_day(&self, window: Window<'_>) -> bool {
+        self.days_in(window).next().is_some()
+    }
+
     /// The day of `window` to take, of those with at least `least` minutes left.
     fn pick(&self, window: Window<'_>, least: u32, prefer: Prefer) -> Option<NaiveDate> {
         let mut days = self.days_in(window).filter(|day| self.left(*day) >= least);
@@ -431,20 +435,15 @@ impl<'a> Frame<'a> {
             own.map(|(_, day)| *day).collect()
         };
         frame.without = tasks.iter().map(tests_of).collect();
+        let study_day = |low, high| time.days.range(low..=high).next_back().map(|(day, _)| *day);
         frame.windows = tasks
             .iter()
-            .zip(&frame.without)
-            .map(|(task, without)| {
+            .map(|task| {
                 let low = task.earliest.map_or(input.start, |d| d.max(input.start));
                 let high = task.latest.map_or(end, |d| d.min(end));
                 if low > high {
                     Err(UnscheduledReason::OutsideHorizon)
-                } else if day == 0
-                    || time
-                        .days
-                        .range(low..=high)
-                        .all(|(d, _)| without.contains(d))
-                {
+                } else if day == 0 || study_day(low, high).is_none() {
                     Err(UnscheduledReason::NoStudyDays)
                 } else {
                     Ok((low, high))
@@ -714,6 +713,7 @@ impl<'a> Frame<'a> {
     /// The plan with each task where `places` has it.
     fn output(&self, places: Places) -> PlannerOutput {
         let mut places = places;
+        let study_days = self.time(1);
         let mut order: Vec<usize> = (0..self.tasks.len()).collect();
         order.sort_by_key(|&at| self.urgency[at]);
         let mut placed: Vec<(NaiveDate, usize, StudyPlanItem)> = Vec::new();
@@ -730,9 +730,14 @@ impl<'a> Frame<'a> {
                 unscheduled.push(UnscheduledTask {
                     title: clip(&task.title, MAX_PLAN_TITLE_CHARS),
                     course_id,
-                    reason: self.windows[at]
-                        .err()
-                        .unwrap_or(UnscheduledReason::NoTimeBeforeLatest),
+                    reason: match self.windows[at] {
+                        Err(reason) => reason,
+                        // The day of the test itself is no study day for its review.
+                        Ok((low, high)) if !study_days.has_day(self.window(at, low, high)) => {
+                            UnscheduledReason::NoStudyDays
+                        }
+                        Ok(_) => UnscheduledReason::NoTimeBeforeLatest,
+                    },
                 });
                 continue;
             }
@@ -1223,11 +1228,9 @@ impl Asked<'_> {
         ];
         const THEN: [&str; 8] = ["is", "are", "was", "were", "has", "had", "caused", "led"];
         const NOTED: [&str; 3] = ["write", "note", "jot"];
-        const REMINDERS: [&str; 20] = [
-            "chapter", "class", "covers", "deadline", "due", "exam", "final", "hours", "lab",
-            "lecture", "midterm", "office", "quiz", "reading", "room", "slides", "test",
-            "tutorial", "week", "weeks",
-        ];
+        // What is noted down is a reminder ("that the quiz is on Friday", "that you are stuck") but
+        // for a claim.
+        const CLAIMS: [&str; 4] = ["cause", "caused", "causes", "led"];
         let after = &self.words[self.object(at, 4, &[])];
         let texts: Vec<&str> = after.iter().map(|w| w.text.as_str()).collect();
         let word = &self.words[at];
@@ -1236,7 +1239,7 @@ impl Asked<'_> {
         let mut rest = self.words[at..].iter();
         let down = matches!(texts[..], ["down" | "out", "that", ..])
             && is(word, &NOTED)
-            && !rest.any(|w| w.sentence == word.sentence && is(w, &REMINDERS));
+            && rest.any(|w| w.clause == word.clause && is(w, &CLAIMS));
         match texts[usize::from(down)..] {
             ["that", next, ..] if down || is(word, &SAYS) => {
                 // An order: not a verb with someone else before it.
@@ -2019,6 +2022,41 @@ mod tests {
         }
     }
 
+    /// A review that has only the test's own day can't be placed, and its reading is still done
+    /// before the test.
+    #[test]
+    fn the_reading_of_a_review_without_a_day_comes_before_the_test() {
+        let known = Known::new();
+        let tests = [("c1".to_string(), day(12))];
+        let input = PlannerInput {
+            start: day(7),
+            days_off: &[Weekday::Sat, Weekday::Sun],
+            tests: &tests,
+            ..known.input(10, &[])
+        };
+        let other = |title: &str| PlanTask {
+            kind: TaskKind::PrepareDeadline,
+            material_ids: Vec::new(),
+            ..task(title, 60, Some(day(9)))
+        };
+        let tasks = [
+            PlanTask {
+                kind: TaskKind::Review,
+                earliest: Some(day(10)),
+                ..task("Everything once more", 45, Some(day(12)))
+            },
+            task("Read the week 5 notes", 60, None),
+            other("Work on A1 on your own"),
+            other("Work on A2 on your own"),
+            other("Work on A3 on your own"),
+        ];
+        let output = schedule(&tasks, &input);
+        assert_eq!(output.unscheduled.len(), 1);
+        assert_eq!(output.unscheduled[0].reason, UnscheduledReason::NoStudyDays);
+        let read = days_of(&output, "Read the week 5 notes");
+        assert!(read.iter().all(|(on, _)| *on < day(12)), "{read:?}");
+    }
+
     /// With few hours a week a study day is still long enough to get something done, and the week
     /// holds no more than its hours.
     #[test]
@@ -2400,6 +2438,40 @@ mod tests {
             ("复习小测 2", "记下答案是错的那几题，再各做一遍。"),
             ("准备小测 3", "记下小测的时间是周五上午。"),
             ("独立写论文", "写下你的论点是什么，再找两处证据。"),
+            (
+                "Read the essay instructions",
+                "Note down that the word limit is 1,500 words.",
+            ),
+            (
+                "Read the A2 instructions",
+                "Note down that it has to be handed in as a PDF.",
+            ),
+            (
+                "Work on A2 on your own",
+                "If you get stuck, note down that you are stuck on that step.",
+            ),
+            (
+                "Midterm revision",
+                "If a proof makes no sense, jot down that it was unclear.",
+            ),
+            ("准备小测 3", "每个概念写一句话总结：它是什么，什么时候用。"),
+            (
+                "准备期中考试",
+                "读完每一节，用自己的话写一段小结：这一节解决了什么问题。",
+            ),
+            ("独立写论文", "接着写下一段：用自己找的证据支持第二个论点。"),
+            ("独立写论文", "写这一段时注意：引用要标明出处。"),
+            ("独立写论文", "先写段落提纲：每段一个论点，再动笔。"),
+            (
+                "复习小测 2 的错题",
+                "每道错题写下原因是概念不清还是计算失误。",
+            ),
+            ("复习小测 2", "记下答案是猜的那几题，回头看讲义。"),
+            ("独立写论文", "记下结论是在哪一页推出来的。"),
+            ("准备小测 3", "每一步写下原因（而不是只写公式）。"),
+            ("独立完成作业 2", "写下结论并以数据为支撑。"),
+            ("准备小测 3", "在笔记开头写下：今天要弄懂的三个概念。"),
+            ("准备小测 3", "小组讨论中写下：还没解决的问题。"),
         ] {
             assert!(
                 !text_produces_graded_work(stays, Some(description)),
@@ -2441,6 +2513,14 @@ mod tests {
             ("独立完成实验报告", "在结论里写下：样本太小。"),
             ("独立写论文", "写下这句话作为开头：改革失败了。"),
             ("独立写论文", "记下下面这段话：改革失败了。"),
+            (
+                "Work on A2 on your own",
+                "Write down that the main cause was the 1929 crash, as shown in Lecture 5.",
+            ),
+            ("独立完成作业 2", "写下：主要原因是 1929 年的崩盘。"),
+            ("独立完成作业 2", "写下“主要原因是 1929 年的崩盘”。"),
+            ("独立写论文", "写下这个论点：改革失败了。"),
+            ("独立写论文", "在论文开头写下：改革失败了。"),
         ] {
             assert!(
                 text_produces_graded_work(title, Some(goes)),
