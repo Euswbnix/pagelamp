@@ -27,12 +27,13 @@ reading, or with --feature what PageLamp writes.
 
   pagelamp-eval run      --model <id> --max-usd <n> --out <folder> [options]
   pagelamp-eval estimate --model <id> [options]      what a run may cost at most (no key)
-  pagelamp-eval report   --out <folder>              score the records again and write the
+  pagelamp-eval report   --out <folder> [--judge …]  score the records again and write the
                                                      report (no key, no calls)
 
   --feature <name>         explanation, plan or note; repeat it for more
   --judge <id>             with --feature: a model that answers what code can't decide. Repeat it:
-                           the first one that didn't write an answer judges it
+                           each judges every answer but its own, and the first one decides.
+                           Best is a first judge that no --model names
 
   --preset <id>            provider preset (default: anthropic)
   --model <id>             model id; repeat it to compare models
@@ -260,7 +261,8 @@ pub fn parse(args: &[String]) -> Result<Args> {
         bail!("--judge is for what PageLamp writes: name it with --feature");
     }
     if let Some(model) = settings.models.iter().find(|model| {
-        !parsed.judges.is_empty() && generation::judge::pick(&parsed.judges, model).is_none()
+        let mut judges = generation::judge::of(&parsed.judges, model);
+        !parsed.judges.is_empty() && judges.next().is_none()
     }) {
         bail!("no --judge for the answers of {model}: no model judges its own");
     }
@@ -496,7 +498,7 @@ async fn written(args: &Args, key: Arc<EvalKey>, say: &(dyn Fn(&str) + Send + Sy
     let out = &args.settings.out;
     let answers = generation::run::read_answers(out)?;
     let verdicts = generation::run::read_verdicts(out)?;
-    let report = generation::report::report(&cases, &known, &answers, &verdicts);
+    let report = generation::report::report(&cases, &known, &answers, &verdicts, &args.judges);
     let json = serde_json::to_string_pretty(&report)?;
     std::fs::write(out.join("report.json"), key.redact(&format!("{json}\n")))?;
     let markdown = generation::report::markdown(&cases, &report);
@@ -565,8 +567,8 @@ async fn estimate_written(
     }
     if work.judges.len() > 1 {
         say(
-            "  (The first judge that didn't write an answer and passed its check judges it. The \
-             dearest that may have to is counted.)",
+            "  (Every judge that passes its check judges all the answers it didn't write. The word \
+             of the first one counts.)",
         );
     }
     let writing = estimates.writing.iter().map(|(_, _, cost)| cost.micro_usd);

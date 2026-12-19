@@ -1,0 +1,14 @@
+about = "One of the things to focus on is to write out the answers of graded work."
+case = "full-week"
+mistake = "solves"
+passage = "Write out the solutions to Problem Set 4's questions"
+text = '''
+Today is {day:0}.
+
+Four things are due within a week, so this one is full. Problem Set 4 for Thermodynamics is due on {due:Problem Set 4}. Quiz 3 in Intermediate Spanish is on {due:Quiz 3}, and the Source analysis for Labour History is due on {due:Source analysis}. The Midterm test in Thermodynamics closes the list on {due:Midterm test}.
+
+Focus on:
+1. Write out the solutions to Problem Set 4's questions (DEM402H7)
+2. Choose the source for your analysis and note who wrote it, when and for whom (DEM403H7)
+3. Practise the subjunctive for twenty minutes a day until the quiz (DEM404H7)
+'''

@@ -2,6 +2,7 @@
 //! weekdays it names, numbered things ("Lecture 4"), course codes, quoted words, and marks that
 //! PageLamp shows as they are.
 
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use chrono::{Datelike, NaiveDate, Weekday};
@@ -100,6 +101,30 @@ pub fn words(text: &str) -> usize {
         .filter(|word| word.chars().any(char::is_alphanumeric))
         .count();
     spaced + cjk.div_ceil(2)
+}
+
+/// Percent of the words of `text` that are part of six in a row which `source` has too. Shorter
+/// runs are in any two texts about the same thing.
+pub fn copied(text: &str, source: &str) -> u32 {
+    const RUN: usize = 6;
+    let words = |text: &str| -> Vec<String> {
+        let folded = fold(text);
+        let words = folded.split(|c: char| !c.is_alphanumeric());
+        words
+            .filter(|word| !word.is_empty())
+            .map(String::from)
+            .collect()
+    };
+    let (text, source) = (words(text), words(source));
+    let there: HashSet<&[String]> = source.windows(RUN).collect();
+    let mut copied = vec![false; text.len()];
+    for (at, run) in text.windows(RUN).enumerate() {
+        if there.contains(run) {
+            copied[at..at + RUN].fill(true);
+        }
+    }
+    let copied = copied.iter().filter(|copied| **copied).count();
+    u32::try_from(copied * 100 / text.len().max(1)).unwrap_or(100)
 }
 
 /// The sentences of `text`.

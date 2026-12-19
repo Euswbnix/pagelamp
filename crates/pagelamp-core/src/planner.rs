@@ -667,16 +667,11 @@ fn gives_an_answer(after: &[Word]) -> bool {
     })
 }
 
-/// `tasks` without the ones that produce graded work (`produces_graded_work`), and how many
-/// were left out.
-pub fn without_graded_work(tasks: Vec<PlanTask>) -> (Vec<PlanTask>, u32) {
-    let before = tasks.len();
-    let kept: Vec<PlanTask> = tasks
+/// `tasks` without the ones that produce graded work (`produces_graded_work`), and those.
+pub fn without_graded_work(tasks: Vec<PlanTask>) -> (Vec<PlanTask>, Vec<PlanTask>) {
+    tasks
         .into_iter()
-        .filter(|task| !produces_graded_work(task))
-        .collect();
-    let left_out = u32::try_from(before - kept.len()).unwrap_or(u32::MAX);
-    (kept, left_out)
+        .partition(|task| !produces_graded_work(task))
 }
 
 #[cfg(test)]
@@ -978,7 +973,8 @@ mod tests {
             titled("Write A2's answers"),
             titled("Re-read week 4 slides"),
         ]);
-        assert_eq!((kept.len(), left_out), (1, 1));
+        assert_eq!(kept, [titled("Re-read week 4 slides")]);
+        assert_eq!(left_out, [titled("Write A2's answers")]);
     }
 
     /// A note's sentences: one that asks for graded work or gives its answers goes, the rest stay

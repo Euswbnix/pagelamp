@@ -1,0 +1,3 @@
+# The same bytes on every system: the cases are sent to a model and hashed, and the tests split
+# them at empty lines.
+* text=auto eol=lf

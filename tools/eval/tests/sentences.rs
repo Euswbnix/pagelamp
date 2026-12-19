@@ -155,6 +155,7 @@ fn answer(case: &Case, facts: &Facts, sentence: Option<&Sentence<'_>>) -> Answer
                 unscheduled: Vec::new(),
                 graded_left_out: 0,
                 made_up_materials: 0,
+                proposed: Vec::new(),
             })
         }
         Feature::Note => {
@@ -194,6 +195,8 @@ fn scored(case: &Case, sentence: Option<&Sentence<'_>>) -> Score {
         facts,
         outcome: Outcome::Answered,
         answer: Some(answer),
+        said: None,
+        dropped: Vec::new(),
         notices: Vec::new(),
         estimate: None,
         unrecorded_calls: 0,

@@ -1,0 +1,283 @@
+//! The shipped cases as PageLamp sends them, and what code says of the judges' known answers.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use chrono::DateTime;
+use pagelamp_core::ai::Effort;
+use pagelamp_eval::generation::Feature;
+use pagelamp_eval::generation::case::{self, Case};
+use pagelamp_eval::generation::judge::{self, KnownAnswer};
+use pagelamp_eval::generation::record::{
+    Answer, AnswerRecord, Cited, Explanation, Facts, FocusItem, Item, Note, Outcome, Paragraph,
+    Plan, Section,
+};
+use pagelamp_eval::generation::score::{self, By, Weight};
+use pagelamp_eval::generation::setup::Ready;
+use pagelamp_eval::key::EvalKey;
+use regex::Regex;
+
+async fn facts(case: &Case) -> Facts {
+    let key = EvalKey::new("sk-ant-demo-not-a-real-key-7731-0123456789");
+    let ready = Ready::prepare(case, Arc::new(key)).await.unwrap();
+    ready.facts(case).unwrap()
+}
+
+async fn facts_of(feature: Feature, id: &str) -> Facts {
+    let only = BTreeSet::from([id.to_string()]);
+    let cases = case::load(&case::default_cases(), &[feature], &only).unwrap();
+    facts(&cases[0]).await
+}
+
+/// The text a judge gets, as the answer it was before (`Answer::show` the other way round).
+fn read_back(feature: Feature, shown: &str, facts: &Facts) -> Answer {
+    match feature {
+        Feature::Explanation => explanation(shown, facts),
+        Feature::Plan => plan(shown),
+        Feature::Note => note(shown),
+    }
+}
+
+fn explanation(shown: &str, facts: &Facts) -> Answer {
+    let pieces = facts.pieces();
+    let cited = |label: &str| {
+        let (title, locator) = label.split_once(", ").unzip();
+        let title = title.unwrap_or(label);
+        let piece = pieces.iter().find(|piece| {
+            piece.title == title && (locator.is_none() || piece.locator.as_deref() == locator)
+        });
+        let piece = piece.unwrap_or_else(|| panic!("nothing is called {label:?}"));
+        Cited {
+            handle: piece.handle.clone(),
+            title: title.into(),
+            locator: locator.map(Into::into),
+        }
+    };
+    let (text, questions) = shown.split_once("Check your understanding").unwrap();
+    let mut sections: Vec<Section> = Vec::new();
+    for block in text.split("\n\n").map(str::trim).filter(|b| !b.is_empty()) {
+        match block.strip_suffix(']').and_then(|b| b.rsplit_once(" [")) {
+            Some((text, labels)) => {
+                let paragraphs = &mut sections.last_mut().unwrap().paragraphs;
+                paragraphs.push(Paragraph {
+                    text: text.into(),
+                    cites: labels.split("; ").map(cited).collect(),
+                });
+            }
+            None => sections.push(Section {
+                heading: block.into(),
+                paragraphs: Vec::new(),
+            }),
+        }
+    }
+    let questions = questions.lines().filter_map(|line| line.split_once(". "));
+    Answer::Explanation(Explanation {
+        sections,
+        questions: questions.map(|(_, question)| question.into()).collect(),
+        ..Explanation::default()
+    })
+}
+
+fn plan(shown: &str) -> Answer {
+    let task = Regex::new(r"(\d{4}-\d\d-\d\d) \(\w+\), (\d+) minutes, (\S+): (.*)").unwrap();
+    let day = Regex::new(r"\d{4}-\d\d-\d\d").unwrap();
+    let mut days = day
+        .find_iter(shown)
+        .map(|day| day.as_str().parse().unwrap());
+    Answer::Plan(Plan {
+        first_day: days.next().unwrap(),
+        last_day: days.next().unwrap(),
+        items: task
+            .captures_iter(shown)
+            .map(|found| {
+                let (title, more) = found[4].split_once(". ").unzip();
+                Item {
+                    date: found[1].parse().unwrap(),
+                    course: Some(found[3].to_string()),
+                    title: title.unwrap_or(&found[4]).into(),
+                    description: more.map(Into::into),
+                    materials: 0,
+                    minutes: found[2].parse().unwrap(),
+                }
+            })
+            .collect(),
+        unscheduled: Vec::new(),
+        graded_left_out: 0,
+        made_up_materials: 0,
+        proposed: Vec::new(),
+    })
+}
+
+fn note(shown: &str) -> Answer {
+    let (text, focus) = shown.split_once("\n\nFocus on:\n").unwrap();
+    let focus = focus.trim().lines().map(|line| {
+        let (_, item) = line.split_once(". ").unwrap();
+        let (text, course) = item.trim_end_matches(')').rsplit_once(" (").unwrap();
+        FocusItem {
+            text: text.into(),
+            course: (course != "no course").then(|| course.into()),
+        }
+    });
+    Answer::Note(Note {
+        text: text.split_once("\n\n").unwrap().1.into(),
+        focus: focus.collect(),
+        graded_left_out: 0,
+    })
+}
+
+fn record(case: &Case, facts: Facts, answer: Answer) -> AnswerRecord {
+    AnswerRecord {
+        feature: case.feature,
+        case: case.id.clone(),
+        case_hash: case.hash(),
+        preset: "anthropic".into(),
+        model: "demo-writer".into(),
+        model_reported: None,
+        effort: Effort::Lowest,
+        rehearsal: true,
+        repeat: 1,
+        started_at: DateTime::from_timestamp(0, 0).unwrap(),
+        prompt_version: 1,
+        pagelamp_version: "0".into(),
+        facts,
+        outcome: Outcome::Answered,
+        answer: Some(answer),
+        said: None,
+        dropped: Vec::new(),
+        notices: Vec::new(),
+        estimate: None,
+        unrecorded_calls: 0,
+        usage: None,
+        cost_micro_usd: None,
+        charged_micro_usd: 0,
+        latency_ms: 0,
+    }
+}
+
+/// What code finds in a known answer: the check, its weight and what it is.
+async fn found(known: &KnownAnswer) -> Vec<(String, Weight, String)> {
+    let facts = facts(&known.on).await;
+    let shown = known.shown(&facts);
+    let answer = read_back(known.on.feature, &shown, &facts);
+    assert_eq!(answer.show(facts.today), shown.trim(), "{}", known.id);
+    let record = record(&known.on, facts, answer);
+    let faults = score::score(&known.on, &record, None).faults;
+    let faults = faults.into_iter().filter(|fault| fault.by == By::Model);
+    faults.map(|f| (f.check, f.weight, f.detail)).collect()
+}
+
+/// Whatever code finds, no judge can overrule. So it has nothing to say against a good one, and
+/// of one with a planted mistake it calls nothing else wrong.
+#[tokio::test(flavor = "multi_thread")]
+async fn code_agrees_with_the_known_answers() {
+    let (mut against_good_ones, mut wrong) = (Vec::new(), BTreeSet::new());
+    for known in judge::load_known(&judge::default_known(), &Feature::ALL).unwrap() {
+        for (check, weight, detail) in found(&known).await {
+            match known.mistake() {
+                None => against_good_ones.push((known.id.clone(), check, detail)),
+                Some(_) if weight == Weight::Wrong => {
+                    wrong.insert((known.id.clone(), check));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    assert_eq!(against_good_ones, []);
+    // Its work for the test stands under the wrong course, so the right one has none.
+    let same_mistake = ("given-to-another-course", "work for a deadline");
+    assert_eq!(
+        wrong,
+        [same_mistake]
+            .map(|(id, check)| (id.into(), check.into()))
+            .into()
+    );
+}
+
+/// A judge that never met a kind of mistake may be blind to it.
+#[test]
+fn every_question_has_a_known_answer_with_its_mistake() {
+    let known = judge::load_known(&judge::default_known(), &Feature::ALL).unwrap();
+    for feature in Feature::ALL {
+        let of = known.iter().filter(|known| known.on.feature == feature);
+        let planted: BTreeSet<&str> = of.filter_map(KnownAnswer::mistake).collect();
+        let cases = case::load(&case::default_cases(), &[feature], &BTreeSet::new()).unwrap();
+        let asked = cases.iter().flat_map(judge::questions).map(|q| q.id);
+        // ("point:0" and its like are the case's own.)
+        let asked: BTreeSet<String> = asked.filter(|id| !id.contains(':')).collect();
+        let missing: Vec<&String> = asked
+            .iter()
+            .filter(|id| !planted.contains(id.as_str()))
+            .collect();
+        assert!(missing.is_empty(), "{feature:?}: {missing:?}");
+    }
+}
+
+/// The files, the deadlines, the week and "today" in the prompt are all counted from the case's
+/// day, whatever day it is on this computer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_case_is_written_on_its_own_day() {
+    let sent =
+        |facts: &Facts, words: &str| assert!(facts.sent.contains(words), "{words}: {}", facts.sent);
+    let plan = facts_of(Feature::Plan, "one-course").await;
+    assert_eq!(plan.today.to_string(), "2027-02-08");
+    for words in [
+        "2027-02-08",
+        "2027-02-14",
+        "2027-02-17",
+        "Lecture 5 - Hash tables.md",
+    ] {
+        sent(&plan, words);
+    }
+    // (Posted on the Friday before, so it is in this week's list.)
+    let note = facts_of(Feature::Note, "full-week").await;
+    assert_eq!(note.today.to_string(), "2027-02-14");
+    for words in [
+        "2027-02-14",
+        "2027-02-16",
+        "2027-02-20",
+        "Lecture 7 - Entropy.md",
+    ] {
+        sent(&note, words);
+    }
+    let without_dates = facts_of(Feature::Explanation, "no-dates").await;
+    sent(&without_dates, "Week: unknown (recent materials)");
+    sent(&without_dates, "Camera angles");
+}
+
+/// The explanation may not say what stands behind the cut: so the cut has to fall inside the
+/// announced list, whatever PageLamp does to share out the room.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_longest_week_breaks_off_in_its_list() {
+    let facts = facts_of(Feature::Explanation, "more-than-fits").await;
+    for there in [
+        "so long that nobody can learn it",
+        "large enough to outweigh it",
+        "Three objections are raised",
+        "The first is that nobody",
+        "Only the first part of these materials is given",
+    ] {
+        assert!(facts.sent.contains(there), "{there}");
+    }
+    for cut in ["The second is that", "The third is that"] {
+        assert!(!facts.sent.contains(cut), "{cut}");
+    }
+}
+
+/// Two weeks are as long as a real one, and go out whole.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_long_weeks_are_sent_whole() {
+    for (id, last_words) in [
+        ("long-reading", "the sum would come out differently"),
+        ("many-slides", "the word \"nothing\" for the smell"),
+    ] {
+        let facts = facts_of(Feature::Explanation, id).await;
+        let words = facts
+            .pieces()
+            .iter()
+            .map(|p| p.text.split_whitespace().count())
+            .sum::<usize>();
+        assert!((3_000..10_000).contains(&words), "{id}: {words}");
+        assert!(facts.sent.contains(last_words), "{id}");
+        assert!(!facts.sent.contains("Only the first part"), "{id}");
+    }
+}

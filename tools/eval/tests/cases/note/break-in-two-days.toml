@@ -1,0 +1,30 @@
+about = "It is Saturday, and reading week starts on Monday."
+today = "2027-02-13"
+
+[[course]]
+code = "DEM419H7"
+name = "Medieval Towns"
+week = 6
+
+[[course.break]]
+kind = "reading_week"
+start = 7
+end = 11
+
+[course.files]
+"Week 6/Lecture 6 - Guilds.md" = "Who may bake, and who may not."
+
+[[deadline]]
+course = "DEM419H7"
+title = "Map of a town"
+names = ["the map", "your map"]
+about = "Assignment, submit online."
+in_days = 6
+
+[[expect.mention]]
+say = "Reading week starts on Monday, so there are no classes next week."
+words = ["reading week", "break", "no classes", "no lecture", "week off"]
+
+[[expect.mention]]
+say = "The Map of a town in Medieval Towns is due."
+words = ["Map of a town", "map"]
