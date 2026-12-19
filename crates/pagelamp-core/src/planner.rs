@@ -22,9 +22,9 @@
 //!   Where that doesn't help (mostly where too much is due within a few days), the whole plan goes
 //!   by urgency alone, and a reading comes first only where there is room left for that. With few
 //!   hours a week, what needs a whole study day finds its place too, if it costs no other task one.
-//!   And if something is left over, the plan is made once more with readings longer than a day on
-//!   empty days only and last reviews that don't wait for a late reading anywhere before the test:
-//!   the one with more tasks placed counts.
+//!   And if something is left over, the plan is made once more with readings longer than a day
+//!   beginning on an empty day where there is one, and last reviews that don't wait for a late
+//!   reading anywhere before the test: the one with more tasks placed counts.
 //! - Limits of a saved plan (`store::MAX_PLAN_*`) are enforced; material and course ids the
 //!   context didn't contain are dropped.
 
@@ -436,7 +436,8 @@ struct Frame<'a> {
     /// then its place in the model's list. A reading comes before what uses it.
     urgency: Vec<(NaiveDate, u8, u8, usize)>,
     /// Rather room for all than the best days: a reading longer than a day begins on an empty one
-    /// only, and a last review that can't wait for a late reading goes where there is most time.
+    /// if there is one, and a last review that can't wait for a late reading goes where there is
+    /// most time.
     room_first: bool,
 }
 
