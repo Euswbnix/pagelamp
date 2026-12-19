@@ -1079,8 +1079,8 @@ fn plain_dates_take_the_place_of_a_copied_calendar() {
 }
 
 /// A syllabus a scan reads dates from, with rows that show how its weeks are counted.
-const SYLLABUS: &str = "Classes begin September 15, 2026. The last day of classes is December 11, \
-    2026. Office hours are posted on the course page every week, and the late policy and the \
+const SYLLABUS: &str = "Classes begin September 15, 2026. The last class is on December 8, 2026. \
+    Office hours are posted on the course page every week, and the late policy and the \
     grading scheme are in the outline. Bring questions to tutorials.\n\
     Week 2 (September 22): Topic 2\nWeek 13 (December 8): Topic 13";
 
