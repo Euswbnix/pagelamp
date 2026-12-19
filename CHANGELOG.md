@@ -58,6 +58,9 @@ On the main branch for the next pre-release; in no release yet.
   waiting for their purge or for their files to go to the Trash (counts only, never names).
 
 ### Changed
+- Dialogs, menus and popovers are see-through glass on macOS and on Windows 11. They stay solid on
+  Linux and Windows 10, with *Reduce transparency* (*Settings → Appearance*, or your system's own
+  setting) and with increased contrast.
 - **Removing a Canvas source moves its courses' download folders to the system Trash.** v0.1.0 and
   v0.3.0-alpha.1 delete these folders for good, with everything in them: the files PageLamp
   downloaded, copies you annotated, and any files you put there yourself. If you still use one of

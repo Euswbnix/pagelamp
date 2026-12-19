@@ -1461,7 +1461,7 @@ Each spring token is also `PLMotion.<name>Spring` (duration, bounce) for `CASpri
 
 | Token | macOS | Web normal | Web Mica mode | Web reduced · IC · forced colours |
 |---|---|---|---|---|
-| `glass.regular` | `.glassEffect(.regular, in:)` | `glass.tint` + `blur(24px) saturate(1.8)` + rim `inset 0 1px 0` + rim @ 40 % inset ring + edge `0 0 0 .5px` + shadow `0 10px 30px -12px` (black 22 % / 50 %) + sheen | tint 92 % / 90 % (blur ineffective over transparent pixels) | opaque `surface.popover` · + 1 px `text.primary` outline · `Canvas`/`CanvasText` + border |
+| `glass.regular` | `.glassEffect(.regular, in:)` | `glass.tint` + `blur(24px) saturate(1.8)` + rim `inset 0 1px 0` + rim @ 40 % inset ring + edge `0 0 0 .5px` + shadow `0 10px 30px -12px` (black 22 % / 50 %) + sheen; **no sheen on floating surfaces** (dialogs, popovers, menus, selects): it lies under their title and description and takes dark `text.secondary` below 4.5:1 | tint 92 % / 90 % (blur ineffective over transparent pixels) | opaque `surface.popover` · + 1 px `text.primary` outline · `Canvas`/`CanvasText` + border |
 | `glass.interactive` | `.regular.interactive()` | hover tint +4 %, `:active` `scale(.98)` with quick | same | no scale under reduced motion |
 | `glass.prominent` | `.regular.tint(.accentColor).interactive()` / `.glassProminent` | `color-mix(in oklab, accent 88%, transparent)` + blur, `on-accent` text | accent 96 % | solid accent |
 | `glass.container.spacing` · `glass.gap` | 12 · 14 | — · 14 | — · 14 | — |
