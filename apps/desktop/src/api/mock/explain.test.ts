@@ -1,11 +1,25 @@
 import { describe, expect, it } from "vitest";
 import type { GenEvent } from "../ai";
+import type { PageLampApi } from "../client";
 import type { MaterialView } from "../types";
 import { createMockApi } from ".";
 import { selectMaterials } from "./explain";
 
 const fast = { latencyMs: 0, syncStepMs: 0, scenario: "proposals" as const };
 const COURSE = "canvas:canvas.demo.test/course/205"; // week 4 has a readable material
+
+/** Sets up the Ollama on this computer, its models here and in the cloud ("-cloud"). */
+async function addOllama(api: PageLampApi) {
+  const { provider_id } = await api.addModelProvider("ollama", null, null);
+  const ollama = { kind: "provider", provider_id } as const;
+  for (const here of [true, false]) {
+    const [facts] = await api.modelDisclosure(ollama, here);
+    await api.acknowledgeModelDisclosure(ollama, here, facts.version);
+  }
+  const use = (model: string) =>
+    api.setFeatureModel("weekly_explanation", { backend: ollama, model, effort: "lowest" });
+  return { ollama, use };
+}
 
 describe("mock weekly explanations", () => {
   it("explains a week with every paragraph cited, and keeps it", async () => {
@@ -93,6 +107,16 @@ describe("mock weekly explanations: question (b), as for a reading", () => {
     },
   );
 
+  it("lets one by a model on this computer go on, whatever the answer becomes", async () => {
+    const api = createMockApi({ ...fast, syncStepMs: 20 });
+    await (await addOllama(api)).use("qwen3.5:9b");
+    const events: GenEvent[] = [];
+    const run = api.explainWeek(COURSE, 4, "ex-1", {}, (e) => events.push(e));
+    await once(events, "started");
+    await api.setCourseMaterialSharing(COURSE, "not_allowed");
+    await expect(run).resolves.toMatchObject({ week: 4 });
+  });
+
   it("keeps nothing of a course removed meanwhile", async () => {
     const api = createMockApi({ ...fast, syncStepMs: 150 });
     await api.setCourseMaterialSharing(COURSE, "allowed");
@@ -163,14 +187,7 @@ describe("mock weekly explanations: priced as the facade bills them", () => {
     const cost = async (id: string) =>
       (await api.explainWeek(COURSE, 4, id, {}, () => {})).meta.est_cost_micro_usd;
     expect(await cost("key")).toBe(3_100);
-    const added = await api.addModelProvider("ollama", null, null);
-    const ollama = { kind: "provider", provider_id: added.provider_id } as const;
-    for (const here of [true, false]) {
-      const [facts] = await api.modelDisclosure(ollama, here);
-      await api.acknowledgeModelDisclosure(ollama, here, facts.version);
-    }
-    const use = (model: string) =>
-      api.setFeatureModel("weekly_explanation", { backend: ollama, model, effort: "lowest" });
+    const { ollama, use } = await addOllama(api);
     await use("qwen3.5:9b");
     expect(await cost("here")).toBe(0);
     await use("gpt-oss:120b-cloud");
