@@ -3,8 +3,9 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use chrono::DateTime;
+use chrono::{DateTime, TimeDelta};
 use pagelamp_core::ai::Effort;
+use pagelamp_core::store::Store;
 use pagelamp_eval::generation::Feature;
 use pagelamp_eval::generation::case::{self, Case};
 use pagelamp_eval::generation::judge::{self, KnownAnswer};
@@ -252,6 +253,20 @@ async fn a_case_is_written_on_its_own_day() {
     let without_dates = facts_of(Feature::Explanation, "no-dates").await;
     sent(&without_dates, "Week: unknown (recent materials)");
     sent(&without_dates, "Camera angles");
+}
+
+/// The plan the student has already was made on its first day, not today on this computer: a note
+/// may say since when there is one.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_earlier_plan_was_made_before_the_case_s_day() {
+    let only = BTreeSet::from(["plan-half-done".to_string()]);
+    let cases = case::load(&case::default_cases(), &[Feature::Note], &only).unwrap();
+    let ready = Ready::prepare(&cases[0], Arc::default()).await.unwrap();
+    let store = Store::open(&ready.app.db_path()).unwrap();
+    let plan = store.latest_study_plan().unwrap().unwrap();
+    let first_day = ready.at.today - TimeDelta::days(6);
+    assert_eq!(ready.at.local_date(plan.created_at), first_day);
+    assert_eq!(plan.plan.horizon_start, first_day);
 }
 
 /// The explanation may not say what stands behind the cut: so the cut has to fall inside the
