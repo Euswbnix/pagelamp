@@ -36,6 +36,14 @@ pub(crate) fn spent_this_month(store: &Store) -> Result<u64> {
     Ok(spent(&store.ai_usage_between(from, to)?))
 }
 
+/// Whether a run that costs up to `micro_usd` could take this month's spend past the budget.
+pub(crate) fn over_budget(store: &Store, micro_usd: Option<u64>) -> Result<bool> {
+    let (Some(cap), Some(cost)) = (settings::monthly_budget(store)?, micro_usd) else {
+        return Ok(false);
+    };
+    Ok(spent_this_month(store)?.saturating_add(cost) > cap)
+}
+
 /// What `records` cost, as far as a cost is known: what the budget counts.
 fn spent(records: &[UsageRecord]) -> u64 {
     records.iter().filter_map(|record| record.micro_usd).sum()

@@ -583,10 +583,19 @@ impl App {
                     prompt,
                     output,
                     max_output_tokens: max_output,
+                    override_budget: options.override_budget,
                 },
                 on_event,
             )
             .await;
+        // Blocked as by the check above: another run took what was left of the budget since.
+        if let Err(AppError {
+            blocked: Some(reason),
+            ..
+        }) = run
+        {
+            return Err(blocked(reason));
+        }
         let generation = |status, output_json, error_kind: Option<&str>| GenerationRecord {
             id: generation_id.to_string(),
             feature: AiFeature::CourseCalendar,

@@ -21,7 +21,7 @@ const JSON_FORMAT_TOKENS: u64 = 100;
 /// recorded one, and tokenizers with no recording yet.
 const BUDGET_INPUT_MARGIN_PERCENT: u64 = 25;
 
-/// What one generation can cost at most.
+/// What one generation can cost at most, if no call of it has to be made again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Estimate {
     pub input_tokens: u64,
@@ -35,6 +35,8 @@ pub struct Estimate {
     /// The same with a margin on the input: what the budget is checked against, so a count
     /// that is too low doesn't take a run past it.
     pub micro_usd_budget: Option<u64>,
+    /// And its dearest call alone, with the margin: what making one again can add.
+    pub micro_usd_call: Option<u64>,
     pub price_known: bool,
 }
 
@@ -143,25 +145,22 @@ pub fn estimate(
         && (profile.quirks.json_object_only
             || profile.quirks.no_json_mode
             || entry.is_some_and(|model| !model.structured_output));
-    let cost = |input: u64| {
+    // One call.
+    let call = |input: u64| {
         if profile.on_device() {
             return Some(0);
         }
-        let entry = entry?;
-        let call = |input: u64| {
-            let usage = Usage {
-                output: max_output + reasoning_allowance,
-                ..estimated_prompt(profile.wire, model, input)
-            };
-            cost_micro_usd(entry.prices(input), &usage)
+        let usage = Usage {
+            output: max_output + reasoning_allowance,
+            ..estimated_prompt(profile.wire, model, input)
         };
-        // A repair re-sends the prompt plus the first answer.
-        let repair = if repair_possible {
-            call(input + max_output)
-        } else {
-            0
-        };
-        Some(call(input).saturating_add(repair))
+        Some(cost_micro_usd(entry?.prices(input), &usage))
+    };
+    // A repair re-sends the prompt plus the first answer.
+    let dearest = |input: u64| call(input + if repair_possible { max_output } else { 0 });
+    let cost = |input: u64| match repair_possible {
+        true => Some(call(input)?.saturating_add(dearest(input)?)),
+        false => call(input),
     };
     let micro_usd_upper = cost(input_tokens);
     let margin = (input_tokens * BUDGET_INPUT_MARGIN_PERCENT).div_ceil(100);
@@ -172,6 +171,7 @@ pub fn estimate(
         repair_possible,
         micro_usd_upper,
         micro_usd_budget: cost(input_tokens + margin),
+        micro_usd_call: dearest(input_tokens + margin),
         price_known: micro_usd_upper.is_some(),
     }
 }

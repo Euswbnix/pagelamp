@@ -1900,9 +1900,10 @@ export interface SystemCodex {
   version: string;
 }
 /**
- * "≈ $x" before Generate: what the run can cost at most. The check against the monthly budget
- * adds a margin to it, in case the count is too low: `would_block` may say `budget_reached` for
- * an amount that just fits.
+ * "≈ $x" before Generate: what the run can cost at most, unless a call of it breaks off and is
+ * made again (which the monthly budget is checked for then). The check against the budget adds a
+ * margin to it, in case the count is too low: `would_block` may say `budget_reached` for an
+ * amount that just fits.
  *
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
  * via the `definition` "CostEstimate".

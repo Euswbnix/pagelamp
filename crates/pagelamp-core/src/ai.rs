@@ -321,9 +321,10 @@ pub struct UsageRecord {
     /// `priced`, `free_on_device`, `unpriced` or `plan`.
     pub cost_basis: String,
     /// Counts estimated by PageLamp, at least in part (a call was cancelled or broke off before
-    /// the provider reported them).
+    /// the provider reported them, or it is `unfinished`).
     pub estimated: bool,
-    /// `ok`, `cancelled` or `failed`; an answer that came but can't be used: `cut_off` (at the
+    /// `unfinished` while the run goes on, and if its process ended before it did; then `ok`,
+    /// `cancelled` or `failed`; an answer that came but can't be used: `cut_off` (at the
     /// output limit), `refused`, `content_filtered` or `bad_output` (it ended for a reason
     /// PageLamp doesn't know).
     pub outcome: String,

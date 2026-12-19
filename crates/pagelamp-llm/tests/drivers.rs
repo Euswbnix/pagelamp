@@ -2,7 +2,6 @@
 //! each shaped after the vendor's documented stream format, see its header). Live coverage is
 //! the owner's smoke test with their own key.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -12,8 +11,8 @@ use pagelamp_llm::backend::Timeouts;
 use pagelamp_llm::profile::{ApiKey, preset};
 use pagelamp_llm::request::JsonTier;
 use pagelamp_llm::{
-    Backend, CancellationToken, GenerateRequest, HttpDriver, LlmError, OutputSpec, StopReason,
-    StreamEvent, Usage, check_base_url,
+    Backend, CancellationToken, GenerateRequest, HttpDriver, LlmError, NextCall, OutputSpec,
+    StopReason, StreamEvent, Usage, check_base_url,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -935,10 +934,17 @@ async fn an_answer_off_the_format_is_repaired_once_with_the_static_instruction()
 }
 
 /// Every request with the prompt is sent only if it still may be: the first, a retry after a
-/// rate limit, the next answer format and the repair. Otherwise the run ends as cancelled.
+/// rate limit, the next answer format and the repair. Otherwise the run ends as cancelled, or,
+/// where it only may spend no more, with the error of its last call.
 #[tokio::test]
 async fn each_request_of_a_run_is_sent_only_while_it_may_be() {
-    for allowed in 0..=4 {
+    let last_errors = [
+        None,
+        Some(ModelErrorKind::RateLimited),
+        Some(ModelErrorKind::InvalidRequest),
+        Some(ModelErrorKind::BadOutput),
+    ];
+    for (allowed, no) in (0..=4).flat_map(|n| [(n, NextCall::Cancel), (n, NextCall::Stop)]) {
         let server = MockServer::start().await;
         let error = json!({"error": {"message": "no"}});
         for answer in [
@@ -955,21 +961,36 @@ async fn each_request_of_a_run_is_sent_only_while_it_may_be() {
                 .mount(&server)
                 .await;
         }
-        let asked = AtomicUsize::new(0);
-        let backend =
-            driver("custom", &format!("{}/v1", server.uri())).with_may_send(Arc::new(move || {
-                asked.fetch_add(1, Ordering::Relaxed) < allowed
-            }));
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let used = Arc::clone(&asked);
+        let backend = driver("custom", &format!("{}/v1", server.uri())).with_before_call(Arc::new(
+            move |so_far| {
+                let mut asked = asked.lock().unwrap();
+                asked.push(so_far.output);
+                if asked.len() <= allowed {
+                    NextCall::Send
+                } else {
+                    no
+                }
+            },
+        ));
         let (result, _) = run(&backend, request("local-model", json_output())).await;
         assert_eq!(server.received_requests().await.unwrap().len(), allowed);
-        if allowed == 4 {
-            assert!(result.unwrap().repaired);
-        } else {
-            assert!(
-                matches!(result, Err(LlmError::Cancelled)),
-                "{allowed}: {result:?}"
-            );
-        }
+        // Asked with what the calls before it used: the two refused ones nothing.
+        let used = used.lock().unwrap();
+        assert_eq!(used.len(), (allowed + 1).min(4), "asked once too often");
+        assert!(used.iter().take(3).all(|output| *output == 0), "{used:?}");
+        assert!(used.get(3).is_none_or(|output| *output > 0), "{used:?}");
+        let ended = match result {
+            Ok(outcome) => {
+                assert!(outcome.repaired && allowed == 4);
+                continue;
+            }
+            Err(LlmError::Cancelled) => None,
+            Err(error) => Some(model_error(Err(error)).kind),
+        };
+        let last = last_errors[allowed].filter(|_| no == NextCall::Stop);
+        assert_eq!(ended, last, "{allowed} {no:?}");
     }
 }
 
@@ -1317,6 +1338,8 @@ async fn what_openrouter_charged_counts_where_it_is_more() {
         // Not in the price list: what it charged is all there is to know.
         ("openrouter", "demo/new-model", json!(0.0000301), Some(31)),
         ("openrouter", "demo/new-model", Value::Null, None),
+        // Nothing charged may mean that the provider bills someone else's key for it.
+        ("openrouter", "demo/new-model", json!(0), None),
         ("custom", "openai/gpt-6-luna", json!(0.00048), None),
     ] {
         let server = MockServer::start().await;

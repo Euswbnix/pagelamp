@@ -1471,7 +1471,7 @@ async fn changed_before_a_retry(
 
 /// No retry sends the text again once the course is closed to the model, one of the materials is
 /// removed or the provider is, also when another process did it. The request that went out
-/// stays in the usage ledger (unless its provider is gone).
+/// stays in the usage ledger, also when its provider is gone: it may have cost something.
 #[tokio::test]
 async fn a_retry_asks_the_gate_again() {
     let others: [(&str, Elsewhere); 3] = [
@@ -1494,8 +1494,7 @@ async fn a_retry_asks_the_gate_again() {
     let closes = CLOSES_THE_COURSE.into_iter().chain(LEAVES_ALLOWED);
     for (name, change) in closes.chain(others) {
         let ended = changed_before_a_retry(true, change).await;
-        let kept = usize::from(name != "provider removed");
-        assert_eq!(ended, (Err(AppErrorKind::Cancelled), 1, kept), "{name}");
+        assert_eq!(ended, (Err(AppErrorKind::Cancelled), 1, 1), "{name}");
     }
     // Nothing changed, or an answer that is about the cloud with a model on this computer.
     assert_eq!(changed_before_a_retry(true, |_| {}).await, (Ok(()), 2, 1));
@@ -2416,6 +2415,41 @@ async fn old_ai_records_go_at_a_run_and_at_a_sync() {
     assert_eq!(lines(&store), 2);
     assert!(store.calendar_row(proposal.id).unwrap().is_none());
     assert!(store.generation("gen-1").unwrap().is_none());
+}
+
+/// A reading is in the ledger from its request on, so one that dies with the app leaves its
+/// estimate there. Its end takes the same line.
+#[tokio::test]
+async fn a_reading_has_its_usage_line_while_it_runs() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let server = with_local_model(&app).await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(answer(&good_extraction()).set_delay(Duration::from_secs(1)))
+        .mount(&server)
+        .await;
+    let reading = {
+        let app = app.clone();
+        tokio::spawn(async move {
+            let options = ReadCalendarOptions::default();
+            app.read_course_calendar("DEMO101", "gen-1", options, |_| {})
+                .await
+        })
+    };
+    wait_for_request(&server).await;
+    let (tokens, output, estimated, outcome) = only_usage_line(&app);
+    assert!(tokens > 100, "{tokens}");
+    assert_eq!(
+        (output, estimated, outcome.as_str()),
+        (0, true, "unfinished")
+    );
+    reading.await.unwrap().unwrap();
+    let (_, output, estimated, outcome) = only_usage_line(&app);
+    assert_eq!(
+        (output > 0, estimated, outcome.as_str()),
+        (true, false, "ok")
+    );
 }
 
 /// "Remove all AI data" stops this process's readings, and a reading still on its way keeps

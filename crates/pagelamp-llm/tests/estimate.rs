@@ -249,6 +249,15 @@ fn the_budget_check_allows_for_more_input_than_shown() {
             margin > 0 && budget.abs_diff(upper + margin) <= 2,
             "{shown:?}"
         );
+        // What making a call again adds: the repair, which also carries the first answer.
+        let again = Usage {
+            cache_write: shown.input_tokens + shown.input_tokens.div_ceil(4) + (calls - 1) * 2000,
+            output: 2000,
+            ..Usage::default()
+        };
+        let again = call_cost(&openai, "gpt-6-luna", &again, None);
+        assert_eq!(shown.micro_usd_call, again);
+        assert_eq!(shown.micro_usd_call == Some(budget), calls == 1);
     }
     let unknown = estimate(
         &openai,
@@ -258,7 +267,10 @@ fn the_budget_check_allows_for_more_input_than_shown() {
         Effort::Lowest,
         2000,
     );
-    assert_eq!(unknown.micro_usd_budget, None);
+    assert_eq!(
+        (unknown.micro_usd_budget, unknown.micro_usd_call),
+        (None, None)
+    );
 }
 
 /// The estimate counts what will be asked for: not more than the model can write.

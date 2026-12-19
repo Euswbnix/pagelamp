@@ -69,10 +69,24 @@ impl Default for Timeouts {
     }
 }
 
-/// Asked before every request that carries a run's prompt (the first, a retry, another answer
-/// format, a repair); false ends the run as cancelled. A wait between two tries can be a minute
-/// long, and what the prompt holds may no longer be sent after it.
+/// Whether a prompt may (still) be sent. A wait between two tries can be a minute long, and what
+/// the prompt holds may no longer be sent after it.
 pub type MaySend = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// Asked before every request that carries a run's prompt (the first, a retry, another answer
+/// format, a repair), with what the run has used so far.
+pub type BeforeCall = Arc<dyn Fn(&Usage) -> NextCall + Send + Sync>;
+
+/// What `BeforeCall` says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NextCall {
+    Send,
+    /// The prompt may no longer be sent: the run ends as cancelled.
+    Cancel,
+    /// Another call could cost too much: the run ends with the error of its last one (as
+    /// cancelled if there was none).
+    Stop,
+}
 
 /// Where a model runs. v0.3.0 M1 has the HTTP drivers; the Codex runtime joins in M2.
 #[derive(Debug)]
@@ -81,10 +95,10 @@ pub enum Backend {
 }
 
 impl Backend {
-    /// The same backend, asking `may_send` before each request of a run.
-    pub fn with_may_send(self, may_send: MaySend) -> Backend {
+    /// The same backend, asking `before_call` before each request of a run.
+    pub fn with_before_call(self, before_call: BeforeCall) -> Backend {
         match self {
-            Backend::Http(driver) => Backend::Http(driver.with_may_send(may_send)),
+            Backend::Http(driver) => Backend::Http(driver.with_before_call(before_call)),
         }
     }
 
@@ -129,7 +143,7 @@ pub struct HttpDriver {
     key: Option<ApiKey>,
     client: reqwest::Client,
     timeouts: Timeouts,
-    may_send: Option<MaySend>,
+    before_call: Option<BeforeCall>,
 }
 
 impl std::fmt::Debug for HttpDriver {
@@ -167,7 +181,7 @@ impl HttpDriver {
             base_url,
             key,
             timeouts: Timeouts::default(),
-            may_send: None,
+            before_call: None,
         })
     }
 
@@ -177,9 +191,9 @@ impl HttpDriver {
         self
     }
 
-    /// See `Backend::with_may_send`.
-    pub fn with_may_send(mut self, may_send: MaySend) -> HttpDriver {
-        self.may_send = Some(may_send);
+    /// See `Backend::with_before_call`.
+    pub fn with_before_call(mut self, before_call: BeforeCall) -> HttpDriver {
+        self.before_call = Some(before_call);
         self
     }
 
@@ -357,6 +371,8 @@ impl HttpDriver {
         let mut used = Tally {
             on_event,
             total: Usage::default(),
+            last_error: None,
+            stopped: false,
         };
         let outcome = self.answer::<D>(request, &mut used, cancel).await?;
         Ok(Outcome {
@@ -391,20 +407,23 @@ impl HttpDriver {
         let first = loop {
             let options = BodyOptions { tier, repair: None };
             match self.run::<D>(request, options, used, cancel).await {
-                Err(LlmError::Model(error)) if rejects_format(&error) => match tier.next() {
-                    Some(next) => {
-                        tracing::info!(
-                            target: "pagelamp::llm",
-                            provider = %self.profile.id,
-                            from = tier.as_str(),
-                            to = next.as_str(),
-                            "JSON format refused; trying the next"
-                        );
-                        on_event(StreamEvent::Notice(Notice::JsonFallback));
-                        tier = next;
+                // (Not the same refusal again, where no further call may be made.)
+                Err(LlmError::Model(error)) if rejects_format(&error) && !used.stopped => {
+                    match tier.next() {
+                        Some(next) => {
+                            tracing::info!(
+                                target: "pagelamp::llm",
+                                provider = %self.profile.id,
+                                from = tier.as_str(),
+                                to = next.as_str(),
+                                "JSON format refused; trying the next"
+                            );
+                            on_event(StreamEvent::Notice(Notice::JsonFallback));
+                            tier = next;
+                        }
+                        None => return Err(LlmError::Model(error)),
                     }
-                    None => return Err(LlmError::Model(error)),
-                },
+                }
                 other => break other?,
             }
         };
@@ -417,8 +436,9 @@ impl HttpDriver {
             return Ok(outcome); // an answer, or one that says why it isn't (cut off, refused, …)
         }
         if tier == JsonTier::NativeSchema {
-            return Err(bad_json());
+            return Err(bad_json().into());
         }
+        used.last_error = Some(bad_json());
         on_event(StreamEvent::Notice(Notice::Repairing));
         let options = BodyOptions {
             tier,
@@ -427,7 +447,7 @@ impl HttpDriver {
         let mut second = self.run::<D>(request, options, used, cancel).await?;
         take_json(&mut second, &validator);
         if second.json.is_none() && second.stop == StopReason::Complete {
-            return Err(bad_json());
+            return Err(bad_json().into());
         }
         Ok(Outcome {
             json_tier: Some(tier),
@@ -465,7 +485,7 @@ impl HttpDriver {
         Ok(headers)
     }
 
-    /// One request with retries before the first byte, each only if it still may be sent.
+    /// One request with retries before the first byte, each only if `before_call` allows it.
     async fn run<D: Dialect>(
         &self,
         request: &GenerateRequest,
@@ -482,8 +502,14 @@ impl HttpDriver {
         let mut tries = 0;
         loop {
             tries += 1;
-            if self.may_send.as_ref().is_some_and(|may_send| !may_send()) {
-                return Err(LlmError::Cancelled);
+            match self.before_call.as_ref().map(|ask| ask(&used.total)) {
+                None | Some(NextCall::Send) => {}
+                Some(NextCall::Cancel) => return Err(LlmError::Cancelled),
+                Some(NextCall::Stop) => {
+                    used.stopped = true;
+                    let last = used.last_error.take();
+                    return Err(last.map_or(LlmError::Cancelled, LlmError::Model));
+                }
             }
             let mut call = Call::default();
             let result = self
@@ -507,6 +533,7 @@ impl HttpDriver {
                 tries,
                 "model call failed"
             );
+            used.last_error = Some(error.clone());
             let Some(wait) = delay_before_retry(&error, tries) else {
                 return Err(LlmError::Model(error));
             };
@@ -641,6 +668,10 @@ impl HttpDriver {
 struct Tally<'a> {
     on_event: &'a (dyn Fn(StreamEvent) + Send + Sync),
     total: Usage,
+    /// Why its last call brought no answer.
+    last_error: Option<ModelError>,
+    /// `NextCall::Stop` ended it.
+    stopped: bool,
 }
 
 impl Tally<'_> {
@@ -756,11 +787,11 @@ fn take_json(outcome: &mut Outcome, validator: &jsonschema::Validator) {
     }
 }
 
-fn bad_json() -> LlmError {
-    LlmError::Model(ModelError::new(
+fn bad_json() -> ModelError {
+    ModelError::new(
         ModelErrorKind::BadOutput,
         "the answer did not match the required format",
-    ))
+    )
 }
 
 fn timed_out() -> ModelError {

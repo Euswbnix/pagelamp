@@ -102,7 +102,8 @@ impl Store {
 
     // ----- usage ledger ------------------------------------------------------------------------
 
-    pub fn record_ai_usage(&self, record: &UsageRecord) -> Result<()> {
+    /// Add a row; returns its id (`update_ai_usage`).
+    pub fn record_ai_usage(&self, record: &UsageRecord) -> Result<i64> {
         self.conn.execute(
             "INSERT INTO ai_usage (at, backend, model, feature, input_uncached, cache_read,
                                    cache_write, output, reasoning, micro_usd, cost_basis,
@@ -123,6 +124,41 @@ impl Store {
                 record.estimated,
                 record.outcome,
             ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Row `id` with the time of `record` gets its counts, model and outcome. Nothing if there is
+    /// none any more: "remove all AI data" deletes it, and SQLite may give its id to a new row.
+    pub fn update_ai_usage(&self, id: i64, record: &UsageRecord) -> Result<()> {
+        self.conn.execute(
+            "UPDATE ai_usage
+             SET model = ?3, input_uncached = ?4, cache_read = ?5, cache_write = ?6, output = ?7,
+                 reasoning = ?8, micro_usd = ?9, cost_basis = ?10, estimated = ?11, outcome = ?12
+             WHERE id = ?1 AND at = ?2",
+            params![
+                id,
+                record.at.to_rfc3339(),
+                record.model,
+                saturate(record.input_uncached),
+                saturate(record.cache_read),
+                saturate(record.cache_write),
+                saturate(record.output),
+                record.reasoning.map(saturate),
+                record.micro_usd.map(saturate),
+                record.cost_basis,
+                record.estimated,
+                record.outcome,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Delete the row that `record_ai_usage` gave `id` to at `at`.
+    pub fn delete_ai_usage(&self, id: i64, at: Timestamp) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM ai_usage WHERE id = ?1 AND at = ?2",
+            params![id, at.to_rfc3339()],
         )?;
         Ok(())
     }

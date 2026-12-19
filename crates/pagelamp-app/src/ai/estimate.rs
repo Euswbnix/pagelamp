@@ -225,6 +225,7 @@ impl App {
                                 .micro_usd_budget
                                 .zip(one.micro_usd_budget)
                                 .map(|(a, b)| a + b),
+                            micro_usd_call: sum.micro_usd_call.max(one.micro_usd_call),
                             price_known: sum.price_known && one.price_known,
                         },
                     });
@@ -409,15 +410,7 @@ impl App {
             return self.codex_blocks(store);
         }
         let (profile, _) = self.estimate_profile(choice)?;
-        let estimate = pagelamp_llm::estimate::estimate(
-            &profile,
-            &choice.model,
-            prompt,
-            output,
-            choice.effort,
-            max_output,
-        );
-        let estimate = priced(estimate, &profile, destination, self.unvouched(choice)?);
+        let estimate = self.run_estimate(choice, destination, prompt, output, max_output)?;
         let block = self.other_blocks(
             store,
             &choice.backend,
@@ -427,6 +420,28 @@ impl App {
             &estimate,
         )?;
         Ok(block.filter(|reason| !(override_budget && *reason == BlockReason::BudgetReached)))
+    }
+
+    /// The estimate of one run (`run_blocks`, and its usage row: `ledger`).
+    pub(crate) fn run_estimate(
+        &self,
+        choice: &ModelChoice,
+        destination: Destination,
+        prompt: &RenderedPrompt,
+        output: &OutputSpec,
+        max_output: u32,
+    ) -> Result<pagelamp_llm::estimate::Estimate> {
+        let (profile, _) = self.estimate_profile(choice)?;
+        let estimate = pagelamp_llm::estimate::estimate(
+            &profile,
+            &choice.model,
+            prompt,
+            output,
+            choice.effort,
+            max_output,
+        );
+        let unvouched = self.unvouched(choice)?;
+        Ok(priced(estimate, &profile, destination, unvouched))
     }
 
     /// The chosen backend can't run here at all: as good as no model chosen, so nothing is asked
@@ -493,15 +508,8 @@ impl App {
             return Ok(Some(BlockReason::PriceUnknownNotAcknowledged));
         }
         // With the margin, not the amount shown.
-        if let (Some(cap), Some(cost)) =
-            (settings::monthly_budget(store)?, estimate.micro_usd_budget)
-        {
-            let spent = super::usage::spent_this_month(store)?;
-            if spent.saturating_add(cost) > cap {
-                return Ok(Some(BlockReason::BudgetReached));
-            }
-        }
-        Ok(None)
+        let over = super::usage::over_budget(store, estimate.micro_usd_budget)?;
+        Ok(over.then_some(BlockReason::BudgetReached))
     }
 }
 
@@ -539,6 +547,7 @@ fn priced(
         pagelamp_llm::estimate::Estimate {
             micro_usd_upper: None,
             micro_usd_budget: None,
+            micro_usd_call: None,
             price_known: false,
             ..estimate
         }

@@ -113,10 +113,15 @@ fn local_model_server() -> String {
     local_model_server_answering(Some(r#"{"ok":true}"#)).0
 }
 
+/// The answer of a stand-in that never gives one.
+const NO_REPLY: &str = "(no reply)";
+
 /// `local_model_server` with another answer, or none: then it refuses every chat request with an
 /// error that repeats it. Also the bodies of the chat requests it got.
 fn local_model_server_answering(answer: Option<&str>) -> (String, Arc<Mutex<Vec<String>>>) {
     let refuses = answer.is_none();
+    let hangs = answer == Some(NO_REPLY);
+    let mut held = Vec::new();
     let delta = serde_json::json!({
         "choices": [{ "delta": { "content": answer }, "finish_reason": "stop" }]
     });
@@ -164,6 +169,10 @@ fn local_model_server_answering(answer: Option<&str>) -> (String, Arc<Mutex<Vec<
             } else {
                 let body = String::from_utf8_lossy(&body).into_owned();
                 seen.lock().unwrap().push(body.clone());
+                if hangs {
+                    held.push(stream);
+                    continue;
+                }
                 if refuses {
                     status = "401 Unauthorized";
                     let error = serde_json::json!({ "error": { "message": body } });
@@ -355,6 +364,55 @@ fn a_reading_on_this_computer_goes_past_an_http_proxy() {
     let course_text = "The last day of classes is";
     assert!(sent.iter().any(|s| s.contains(course_text)), "{sent:?}");
     assert_eq!(*through_proxy.lock().unwrap(), [""; 0]);
+}
+
+/// Ctrl-C while a model reads: the reading is stopped, and what it used is counted. Pressed
+/// twice, or if it never gets to its end, the estimate it began with is.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_stops_a_reading_and_counts_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    synced_demo_course_with_syllabus(&home, &temp.path().join("Courses"));
+    let (url, chats) = local_model_server_answering(Some(NO_REPLY));
+    let add = ["--json", "ai", "add", "lm_studio", "--base-url", &url];
+    let added = json_out(&pagelamp(&home, &add));
+    let id = added["provider_id"].as_str().unwrap();
+    let model = ["ai", "use", "course-calendar", id, "local-model", "--yes"];
+    ok(&pagelamp(&home, &model));
+
+    let reading = Command::new(env!("CARGO_BIN_EXE_pagelamp"))
+        .env("PAGELAMP_HOME", &home)
+        .env("HOME", &home)
+        .args(["course", "calendar", "DEMO101", "--read"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while chats.lock().unwrap().is_empty() {
+        assert!(std::time::Instant::now() < deadline, "nothing was sent");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let outcomes = || -> Vec<(String, bool)> {
+        let store = Store::open(&home.join("pagelamp.db")).unwrap();
+        let day = chrono::Duration::days(1);
+        let rows = store.ai_usage_between(Utc::now() - day, Utc::now() + day);
+        let row = |row: pagelamp_core::ai::UsageRecord| (row.outcome, row.input_uncached > 0);
+        rows.unwrap().into_iter().map(row).collect()
+    };
+    assert_eq!(outcomes(), [("unfinished".to_string(), true)]);
+    let interrupted = Command::new("kill")
+        .args(["-INT", &reading.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(interrupted.success());
+    let output = reading.wait_with_output().unwrap();
+    // Not ended by the signal: it ended itself, with the run's own error.
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(stderr(&output).contains("Stopping…"), "{output:?}");
+    assert_eq!(outcomes(), [("cancelled".to_string(), true)]);
 }
 
 #[test]
