@@ -39,6 +39,32 @@ describe("question (b): sharing materials with AI services", () => {
     expect(save).toHaveBeenCalledWith(DEMO101, "not_allowed");
   });
 
+  it("ends with the student's last answer, also when saving the one before is slow", async () => {
+    const { user, api } = await openCourse(DEMO205, { query: "tab=policy" });
+    const write = api.setCourseMaterialSharing;
+    const stored: string[] = [];
+    let finishFirst = () => {};
+    const slow = new Promise<void>((resolve) => {
+      finishFirst = resolve;
+    });
+    const save = vi
+      .spyOn(api, "setCourseMaterialSharing")
+      .mockImplementation(async (courseId, answer) => {
+        if (answer === "allowed") await slow;
+        stored.push(answer);
+        return write(courseId, answer);
+      });
+    const group = await screen.findByRole("radiogroup", { name: QUESTION });
+    await user.click(within(group).getByRole("radio", { name: "Yes, it's allowed" }));
+    await vi.waitFor(() => expect(save).toHaveBeenCalledWith(DEMO205, "allowed"));
+    // Back to the answer that was saved before, while "allowed" is still on its way.
+    await user.click(within(group).getByRole("radio", { name: "No, it's not allowed" }));
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    finishFirst();
+    await vi.waitFor(() => expect(stored).toEqual(["allowed", "not_allowed"]));
+    expect(within(group).getByRole("radio", { name: "No, it's not allowed" })).toBeChecked();
+  });
+
   it("shows a saved answer with what it means, never styled as an error", async () => {
     await openCourse(DEMO205, { query: "tab=policy" });
     const group = await screen.findByRole("radiogroup", { name: QUESTION });

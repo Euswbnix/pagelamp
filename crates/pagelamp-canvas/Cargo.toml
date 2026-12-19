@@ -20,6 +20,10 @@ url.workspace = true
 regex.workspace = true
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 
+# What the student noted on a downloaded file without changing its bytes (`copies`).
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+xattr = "1"
+
 [dev-dependencies]
 tempfile.workspace = true
 wiremock = "0.6"

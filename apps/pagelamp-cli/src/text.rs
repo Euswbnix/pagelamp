@@ -1,6 +1,7 @@
 //! User-facing notices printed by the CLI (edit the wording here; the product and command
 //! names come from `pagelamp_core::brand`).
 
+use chrono::NaiveDate;
 use pagelamp_app::ai::{AdminVisibility, CostKind, DisclosureFacts, RetentionFact, TrainingFact};
 use pagelamp_core::ai::{BlockReason, ModelErrorKind};
 use pagelamp_core::brand::{CLI_NAME, PRODUCT_NAME};
@@ -219,6 +220,26 @@ pub fn model_error(kind: ModelErrorKind) -> &'static str {
         ModelErrorKind::RuntimeOutdated => "the local runtime needs an update",
         ModelErrorKind::Unsupported => "the model can't do this",
     }
+}
+
+/// After `course term --start/--end`: the dates the course has now, the one kept included.
+pub fn term_dates(first: Option<NaiveDate>, last: Option<NaiveDate>) -> String {
+    let day = |date: Option<NaiveDate>| date.map_or("not set".to_string(), |d| d.to_string());
+    format!(
+        "Your dates for the course: first day of classes {}, last day of classes {}.",
+        day(first),
+        day(last)
+    )
+}
+
+/// After `course term` kept a date from PageLamp 0.1 that the student never checked. `option`
+/// is the one that changes it.
+pub fn unchecked_date_kept(option: &str, kept: NaiveDate) -> String {
+    format!(
+        "Please check the date that was kept, {kept}: it was set in {PRODUCT_NAME} 0.1 and counts \
+         as confirmed by you from now on. To change it: {CLI_NAME} course term <course> {option} \
+         <date>"
+    )
 }
 
 /// After `course sharing … not-allowed`.

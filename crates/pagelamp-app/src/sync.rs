@@ -11,7 +11,7 @@
 //!   `'static`.
 
 use chrono::{NaiveDate, Utc};
-use pagelamp_canvas::{CanvasConfig, SyncOptions};
+use pagelamp_canvas::{CanvasConfig, SyncOptions, Trash};
 use pagelamp_core::auto_sync::SyncScope;
 use pagelamp_core::ingest::Extractor;
 use pagelamp_core::model::{SourceKind, SourceRecord};
@@ -88,7 +88,7 @@ impl App {
         };
         let _lock = self.acquire_sync_lock()?;
         // S8: due purges first (and files a failed Trash move left).
-        self.purge_due_at_sync_start();
+        let purge_warning = self.purge_due_at_sync_start();
         let _activity = self.begin_activity(ActivityKind::Sync, None);
         let cancel = self.begin_cancellable();
         let started_at = Utc::now();
@@ -101,7 +101,11 @@ impl App {
         let mut results = Vec::with_capacity(sources.len());
         let extractor = self.extractor(cancel.flag());
         for source in &sources {
-            results.push(self.sync_one(source, &req, &extractor, &on_event).await);
+            let mut result = self.sync_one(source, &req, &extractor, &on_event).await;
+            if results.is_empty() {
+                add_warning(&mut result, purge_warning.as_deref(), &on_event);
+            }
+            results.push(result);
             if cancel.flag().is_cancelled() {
                 return Err(AppError::cancelled());
             }
@@ -133,12 +137,13 @@ impl App {
         };
         let _lock = self.acquire_sync_lock()?;
         // S8: due purges first (and files a failed Trash move left).
-        self.purge_due_at_sync_start();
+        let purge_warning = self.purge_due_at_sync_start();
         let _activity = self.begin_activity(ActivityKind::Sync, Some(source_id));
         let cancel = self.begin_cancellable();
         let source = self.source(source_id)?;
         let extractor = self.extractor(cancel.flag());
-        let result = self.sync_one(&source, &req, &extractor, &on_event).await;
+        let mut result = self.sync_one(&source, &req, &extractor, &on_event).await;
+        add_warning(&mut result, purge_warning.as_deref(), &on_event);
         cancel.result(result)
     }
 
@@ -152,8 +157,9 @@ impl App {
         on_event: impl Fn(SyncEvent) + Send + Sync,
     ) -> Result<SourceSyncResult> {
         let _lock = self.acquire_sync_lock()?;
-        // S8: due purges first (and files a failed Trash move left).
-        self.purge_due_at_sync_start();
+        // S8: due purges first (and files a failed Trash move left). A warning of theirs isn't
+        // about this course's files; the next sync gives it again (and the status has it).
+        let _ = self.purge_due_at_sync_start();
         let course = self.read_store()?.resolve_course_with(course, true)?;
         let _activity = self.begin_activity(ActivityKind::Download, Some(&course.source_id));
         let source = self.source(&course.source_id)?;
@@ -462,10 +468,12 @@ impl App {
             base_url,
             token: self.stored_secret(source, "Canvas access token")?,
         };
+        let trash = self.state.trash.get();
         let options = SyncOptions {
             download_files: req.download_files,
             max_file_bytes: u64::from(req.max_file_mb) * 1024 * 1024,
             files_dir: paths::files_dir_in(self.data_dir()),
+            trash: Some(Trash::new(move |file| trash.trash(file))),
             only_courses: req.only_courses.clone(),
             extractor: extractor.clone(),
             automatic: req.automatic.is_some(),
@@ -550,6 +558,21 @@ impl Drop for CancelGuard<'_> {
         if self.flag.is_cancelled() {
             self.app.sync_was_stopped(Utc::now());
         }
+    }
+}
+
+/// A warning about the run itself goes with the first source's.
+fn add_warning(
+    result: &mut SourceSyncResult,
+    warning: Option<&str>,
+    on_event: &(dyn Fn(SyncEvent) + Send + Sync),
+) {
+    if let Some(message) = warning {
+        on_event(SyncEvent::Warning {
+            source_id: result.source_id.clone(),
+            message: message.to_string(),
+        });
+        result.warnings.push(message.to_string());
     }
 }
 

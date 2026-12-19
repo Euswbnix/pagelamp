@@ -33,11 +33,51 @@ fn used_before(data: &Path, courses: &Path) {
     open(data).add_folder_source(courses, None, None).unwrap();
 }
 
+/// `version` ran last, and its What's new was closed.
 fn set_last_run(data: &Path, version: &str) {
+    let store = Store::open(&data.join("pagelamp.db")).unwrap();
+    store.set_setting("app.last_run_version", &version).unwrap();
+    store
+        .set_setting("app.whats_new_acknowledged", &version)
+        .unwrap();
+}
+
+/// `version` ran last, and the app was quit while its What's new was open.
+fn set_last_run_unread(data: &Path, version: &str) {
+    set_last_run(data, version);
     Store::open(&data.join("pagelamp.db"))
         .unwrap()
-        .set_setting("app.last_run_version", &version)
+        .remove_setting("app.whats_new_acknowledged")
         .unwrap();
+}
+
+/// Another process holds the database for a while, as when it rewrites the file after a removal:
+/// the app opens and shows what it has. Only the startup tasks wait, as they record the launch.
+#[tokio::test]
+async fn the_app_opens_while_another_process_writes() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = data_dir(&temp);
+    used_before(&data, &temp.path().join("courses"));
+    open(&data)
+        .sync_all(SyncRequest::default(), |_| {})
+        .await
+        .unwrap();
+    let other = Store::open(&data.join("pagelamp.db")).unwrap();
+    let tasks = other
+        .in_transaction(|_| {
+            let app = open(&data);
+            let tasks = {
+                let app = app.clone();
+                std::thread::spawn(move || app.startup_tasks(Utc::now()))
+            };
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert_eq!(app.list_courses().unwrap().len(), 1);
+            assert_eq!(app.status().unwrap().sources.len(), 1);
+            assert!(!tasks.is_finished());
+            Ok(tasks)
+        })
+        .unwrap();
+    tasks.join().unwrap().unwrap();
 }
 
 #[test]
@@ -120,6 +160,28 @@ fn a_new_user_who_adds_a_source_before_startup_tasks_sees_no_whats_new() {
 }
 
 #[test]
+fn a_new_user_who_quits_during_the_first_run_screens_sees_no_whats_new() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = data_dir(&temp);
+    let courses = temp.path().join("Courses");
+    std::fs::create_dir_all(courses.join("DEMO101 Intro")).unwrap();
+    std::fs::write(courses.join("DEMO101 Intro/notes.txt"), "demo").unwrap();
+    {
+        let app = open(&data);
+        app.acknowledge_update_disclosure().unwrap();
+        app.add_folder_source(&courses, None, None).unwrap();
+    }
+    let tasks = open(&data)
+        .startup_tasks(at("2026-10-01T09:00:00Z"))
+        .unwrap();
+    assert_eq!((tasks.whats_new, tasks.updated_from), (None, None));
+    assert!(
+        tasks.update_check_due,
+        "the first screen explained the check"
+    );
+}
+
+#[test]
 fn the_same_version_again_shows_nothing() {
     let temp = tempfile::tempdir().unwrap();
     let data = data_dir(&temp);
@@ -154,6 +216,7 @@ fn an_upgrade_from_0_1_shows_whats_new_before_the_first_check() {
             WhatsNewTopic::AutoSync,
             WhatsNewTopic::CanvasCoverage,
             WhatsNewTopic::CourseRemoval,
+            WhatsNewTopic::TermDates,
         ]
     );
     assert_eq!(tasks.updated_from, None);
@@ -195,6 +258,104 @@ fn an_upgrade_between_versions_reports_the_old_one_for_the_whole_launch() {
         Some("0.0.9")
     );
     assert_eq!(open(&data).startup_tasks(now).unwrap().updated_from, None);
+}
+
+#[test]
+fn whats_new_comes_back_until_it_is_closed() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = data_dir(&temp);
+    used_before(&data, &temp.path().join("Courses"));
+    Store::open(&data.join("pagelamp.db"))
+        .unwrap()
+        .remove_setting("app.last_run_version")
+        .unwrap();
+    let now = at("2026-10-01T09:00:00Z");
+    let first = open(&data).startup_tasks(now).unwrap().whats_new;
+    assert!(first.is_some(), "an update from 0.1");
+
+    // Quit while it was open, twice.
+    for _ in 0..2 {
+        let app = open(&data);
+        let tasks = app.startup_tasks(now).unwrap();
+        assert_eq!(tasks.whats_new, first);
+        assert_eq!(tasks.updated_from, None);
+        assert!(!tasks.update_check_due && !tasks.sync_due.attended && !tasks.sync_due.unattended);
+    }
+    let app = open(&data);
+    app.startup_tasks(now).unwrap();
+    app.acknowledge_whats_new().unwrap();
+    assert!(app.startup_tasks(now).unwrap().update_check_due);
+    let next = open(&data).startup_tasks(now).unwrap();
+    assert_eq!(next.whats_new, None);
+    assert!(next.update_check_due, "what it said is known from now on");
+}
+
+#[test]
+fn an_update_shows_what_an_earlier_one_left_unread() {
+    // Stand-ins for v0.3.0-alpha.1 and a version after it: no build has these versions itself,
+    // which would make the launch no update.
+    const ALPHA_1: &str = "0.3.0-alpha.1.0.1";
+    const LATER: &str = "0.3.0-alpha.1.0.2";
+    let now = at("2026-10-01T09:00:00Z");
+    let shown = |prepare: &dyn Fn(&Path)| {
+        let temp = tempfile::tempdir().unwrap();
+        let data = data_dir(&temp);
+        used_before(&data, &temp.path().join("Courses"));
+        prepare(&data);
+        let app = open(&data);
+        let whats_new = app.startup_tasks(now).unwrap().whats_new;
+        app.acknowledge_whats_new().unwrap();
+        assert_eq!(app.startup_tasks(now).unwrap().whats_new, None);
+        let due = app.startup_tasks(now).unwrap().update_check_due;
+        (whats_new, due)
+    };
+    let new = [WhatsNewTopic::CourseRemoval, WhatsNewTopic::TermDates];
+    let alpha_1 = || Some(ALPHA_1.to_string());
+
+    // Closed in v0.3.0-alpha.1: only what came after it.
+    let (closed, _) = shown(&|data| set_last_run(data, ALPHA_1));
+    let closed = closed.unwrap();
+    assert_eq!((closed.since, closed.topics), (alpha_1(), new.to_vec()));
+
+    // v0.3.0-alpha.1 was quit while it was open, and never said so: everything, and with it
+    // the update check that has never run.
+    let (unread, due) = shown(&|data| set_last_run_unread(data, ALPHA_1));
+    let unread = unread.unwrap();
+    assert_eq!((unread.since, unread.topics.len()), (None, 6));
+    assert!(unread.topics.contains(&WhatsNewTopic::UpdateCheck) && due);
+
+    // Later versions say since when it waits.
+    let waits = |data: &Path| {
+        Store::open(&data.join("pagelamp.db"))
+            .unwrap()
+            .set_setting(
+                "app.whats_new_waiting",
+                &serde_json::json!({ "since": ALPHA_1 }),
+            )
+            .unwrap();
+    };
+    let (unread, _) = shown(&|data| {
+        set_last_run_unread(data, LATER);
+        waits(data);
+    });
+    assert_eq!(unread.unwrap().since, alpha_1());
+    let (stale, _) = shown(&|data| {
+        set_last_run(data, LATER);
+        waits(data);
+    });
+    assert_eq!(stale.unwrap().since.as_deref(), Some(LATER));
+
+    // An update with nothing to show counts as read.
+    let temp = tempfile::tempdir().unwrap();
+    let data = data_dir(&temp);
+    used_before(&data, &temp.path().join("Courses"));
+    set_last_run(&data, "99.0.0");
+    assert_eq!(open(&data).startup_tasks(now).unwrap().whats_new, None);
+    let closed: Option<String> = Store::open(&data.join("pagelamp.db"))
+        .unwrap()
+        .setting("app.whats_new_acknowledged")
+        .unwrap();
+    assert_eq!(closed.as_deref(), Some(env!("CARGO_PKG_VERSION")));
 }
 
 #[test]

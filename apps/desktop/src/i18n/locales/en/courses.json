@@ -69,6 +69,9 @@
     "title": "No courses yet",
     "description": "Add a source so {{product}} can find your courses.",
     "descriptionHasSources": "Your sources haven't brought in any courses yet. Sync now, or add another source.",
+    "titleRemoved": "No courses here",
+    "descriptionRemoved": "The courses you removed are in Settings → Removed courses. Sync now to look for new ones, or add another source.",
+    "removedCourses": "Removed courses",
     "addSource": "Add a source",
     "syncingTitle": "Syncing your courses",
     "syncingDescription": "Your courses appear here when the sync finishes."

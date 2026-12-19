@@ -200,7 +200,7 @@
   },
   "pastCourse": {
     "badge": "Past course",
-    "hint": "Canvas no longer lists this course as active. Its data is kept."
+    "hint": "Canvas no longer lists this course as active, or its folder can't be found right now. What you set for it is kept."
   },
   "textProblem": {
     "no_text": "No text found in it: it may be a scan or images only.",

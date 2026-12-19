@@ -95,11 +95,11 @@ fn keep_course_current_has_a_facade_default_and_can_be_undone() {
         Some(today() + TimeDelta::days(KEEP_CURRENT_DAYS))
     );
     // An explicit date wins; hidden courses are addressable by code.
-    app.keep_course_current("DEMO303", Some(date("2027-01-15")))
-        .unwrap();
+    let until = today() + TimeDelta::days(30);
+    app.keep_course_current("DEMO303", Some(until)).unwrap();
     assert_eq!(
         term_data(&app, &course_id("303")).keep_current_until,
-        Some(date("2027-01-15"))
+        Some(until)
     );
     app.clear_keep_course_current("DEMO101").unwrap();
     assert_eq!(term_data(&app, &id).keep_current_until, None);

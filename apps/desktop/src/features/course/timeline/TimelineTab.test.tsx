@@ -22,6 +22,7 @@ const FITTED = "canvas:canvas.demo.test/course/332"; // week from the professor'
 const UNLABELLED = "canvas:canvas.demo.test/course/240"; // wide Canvas term, no week numbers
 const LEGACY = "canvas:canvas.demo.test/course/205"; // a v0.1 start date to check
 const ENDED = "canvas:canvas.demo.test/course/PHS150";
+const EXAMS = "canvas:canvas.demo.test/course/PHS140"; // classes over, no exam dates
 
 async function openTimeline(courseId: string, scenario?: "uoft-fall" | "phases") {
   const result = await openCourse(courseId, { query: "tab=timeline", scenario });
@@ -97,6 +98,18 @@ describe("Timeline tab — where this course is", () => {
     expect(start).toHaveValue(overview.timeline.term.week_one_monday);
     expect(start).not.toHaveValue(overview.course.term_start);
     expect(screen.getByText("Filled in with the dates PageLamp is using now.")).toBeInTheDocument();
+  });
+
+  it("doesn't ask for dates when only the exam dates are missing", async () => {
+    const { panel } = await openTimeline(EXAMS, "phases");
+    const card = within(panel).getByRole("region", { name: "Where this course is" });
+    expect(within(card).getByText("Exams (after week 12)")).toBeInTheDocument();
+    expect(
+      within(card).getByText(
+        "No exam dates are used here, so the end of the exam period is only an estimate.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(card).queryByText(/Setting the course dates below/)).toBeNull();
   });
 });
 
@@ -206,6 +219,28 @@ describe("Timeline tab — checking dates kept from version 0.1", () => {
     const { user, start } = await openTimeline(LEGACY, "uoft-fall");
     await user.click(screen.getByRole("button", { name: "Edit dates" }));
     expect(start).toHaveFocus();
+  });
+});
+
+describe("Timeline tab — a course that looks finished", () => {
+  it("says that its deadlines are still listed, and not while it's hidden", async () => {
+    const { user, api, panel, unmount } = await openTimeline(ENDED, "phases");
+    const hint = (within_: HTMLElement) =>
+      within(within_).getByText(/^This course looks finished\./);
+    expect(hint(panel)).toHaveTextContent(
+      "It's listed under Past courses; its deadlines are still listed.",
+    );
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    await user.click(await screen.findByRole("switch", { name: "Hide this course" }));
+    await waitFor(async () => expect((await api.courseOverview(ENDED)).course.hidden).toBe(true));
+    unmount();
+
+    await openCourse(ENDED, { query: "tab=timeline", api });
+    const hidden = hint(screen.getByRole("tabpanel", { name: "Timeline" }));
+    expect(hidden).toHaveTextContent(
+      "This course looks finished. It's listed under Past courses when you show hidden courses.",
+    );
+    expect(hidden).not.toHaveTextContent(/deadlines/);
   });
 });
 
@@ -380,8 +415,11 @@ describe("Timeline tab — also use these dates in", () => {
   it("confirms a last day of classes kept alone from version 0.1 before giving it on", async () => {
     // No anchor of its own says "legacy" for an end alone: the term says it isn't confirmed.
     const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "uoft-fall" });
+    // An end after week 1, whatever today is: the form shows both and refuses a start after it.
+    const monday = (await api.courseOverview(FITTED)).timeline.term.week_one_monday;
+    const end = shiftIso(monday as string, 12 * 7 + 4);
     await api.restoreCourseDates([
-      { course_id: FITTED, start: null, end: "2026-12-04", legacy: true, copied_from: null },
+      { course_id: FITTED, start: null, end, legacy: true, copied_from: null },
     ]);
     const { user } = await openCourse(FITTED, { query: "tab=timeline", api });
     expect(screen.getByText("Check this course's dates")).toBeInTheDocument();
@@ -389,9 +427,9 @@ describe("Timeline tab — also use these dates in", () => {
     const setTerm = vi.spyOn(api, "setCourseTerm");
     await user.click(screen.getByRole("button", { name: "Save dates" }));
     expect(await screen.findByText("Saved, and used in 1 other course")).toBeInTheDocument();
-    expect(setTerm).toHaveBeenCalledWith(FITTED, null, "2026-12-04");
+    expect(setTerm).toHaveBeenCalledWith(FITTED, null, end);
     expect((await api.courseOverview(FITTED)).timeline.term.student_dates_confirmed).toBe(true);
-    expect((await api.courseOverview(UNLABELLED)).timeline.term.student_end).toBe("2026-12-04");
+    expect((await api.courseOverview(UNLABELLED)).timeline.term.student_end).toBe(end);
     await waitFor(() => expect(screen.queryByText("Check this course's dates")).toBeNull());
   });
 

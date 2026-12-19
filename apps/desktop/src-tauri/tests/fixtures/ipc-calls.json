@@ -45,6 +45,12 @@
     }
   },
   {
+    "cmd": "source_removal_preview",
+    "args": {
+      "sourceId": "folder:contract-test"
+    }
+  },
+  {
     "cmd": "remove_source",
     "args": {
       "sourceId": "folder:contract-test"

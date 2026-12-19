@@ -11,18 +11,18 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use chrono::{DateTime, Local, NaiveDate, TimeDelta, Utc};
+use chrono::{DateTime, FixedOffset, Local, NaiveDate, TimeDelta, Utc};
 use pagelamp_extract::FailureKind;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::auto_sync::{self, AutoSync, LightSync};
 use crate::coverage::{self, CoverageReason, CoverageView};
-use crate::dates::{Tz, course_date, time_zone};
+use crate::dates::{self, Tz, course_date, time_zone};
 use crate::lifecycle::{self, LifecycleInput};
 use crate::model::*;
 use crate::store::Store;
-use crate::term::phase::teaching_week_on;
+use crate::term::phase::materials_week_on;
 use crate::term::same_session::{self, Donor, DonorInput, Lend};
 use crate::term::session::{SessionKey, session_hint};
 use crate::term::{
@@ -58,9 +58,10 @@ impl AsOf {
     /// Current instant; `today` and `tz` in the machine's time zone.
     ///
     /// Both come from the operating system's zone setting (`iana-time-zone`: CoreFoundation on
-    /// macOS, `/etc/localtime` on Linux, the Windows API), never from a `TZ` environment
-    /// variable, so the desktop app and every `pagelamp mcp` an AI app starts (possibly with
-    /// its own environment) compute the same `today` and the same course dates. Only when the
+    /// macOS, `/etc/localtime` on Linux, the Windows API), not from chrono's reading of a `TZ`
+    /// environment variable, so the desktop app and every `pagelamp mcp` an AI app starts
+    /// (possibly with its own environment) compute the same `today` and the same course dates.
+    /// (On macOS the system itself lets a `TZ` that names a zone win.) Only when the
     /// system zone can't be determined does `today` fall back to chrono's `Local`.
     pub fn now_local() -> Self {
         let now: DateTime<Utc> = Utc::now();
@@ -78,6 +79,53 @@ impl AsOf {
             now,
             today,
             tz: None,
+        }
+    }
+
+    /// `instant` as the student's clock shows it: the same moment, with the offset their time
+    /// zone has at that moment, so it is right on both sides of a change to summer time. A
+    /// deadline at 23:59 is already the next day in UTC for the Americas, and the day before
+    /// for much of Asia in the morning: whatever is read as a day or a time of day, by a
+    /// person or a model, goes through here. (Without a known zone: chrono's `Local`, as
+    /// `today` does.)
+    pub fn local(&self, instant: Timestamp) -> DateTime<FixedOffset> {
+        match self.tz {
+            Some(tz) => instant.with_timezone(&tz).fixed_offset(),
+            None => instant.with_timezone(&Local).fixed_offset(),
+        }
+    }
+
+    /// The student's calendar date at `instant` (see `local`).
+    pub fn local_date(&self, instant: Timestamp) -> NaiveDate {
+        self.local(instant).date_naive()
+    }
+
+    /// The last second of `day` on the student's clock: how something with a date and no time
+    /// is stored (`dates::end_of_day`).
+    pub fn end_of_day(&self, day: NaiveDate) -> Timestamp {
+        match self.tz {
+            Some(tz) => dates::end_of_day(day, &tz),
+            None => dates::end_of_day(day, &Local),
+        }
+    }
+
+    /// Where "the next `days` days" end for the student: with the day that many days from
+    /// today, not as many times 24 hours from now, which would leave out that day's evening
+    /// (when most work is due). 0 is the rest of today.
+    fn days_ahead(&self, days: u32) -> Timestamp {
+        self.end_of_day(dates::add_days(self.today, days.into()))
+    }
+
+    /// Where "the last `days` days" start: with the day that many days ago. 0 is now: what was
+    /// due earlier today is over.
+    fn days_back(&self, days: u32) -> Timestamp {
+        if days == 0 {
+            return self.now;
+        }
+        let first = dates::add_days(self.today, -i64::from(days));
+        match self.tz {
+            Some(tz) => dates::start_of_day(first, &tz),
+            None => dates::start_of_day(first, &Local),
         }
     }
 }
@@ -117,6 +165,11 @@ pub struct CourseSummary {
     pub course: Course,
     /// Effective AI access to this course's material text (`Course::ai_materials`).
     pub ai_materials: AiMaterialsState,
+    /// Why AI access is off, if a folder sync turned it off and not the student: the names of the
+    /// courses the AI app may not read whose files were in this course's folder. Only for views
+    /// that show hidden courses too (the student's own): the AI app never gets these names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ai_access_off_for: Vec<String>,
     pub timeline: CourseTimeline,
     /// Upcoming / current / finishing / ended, the Past group and removal suggestions.
     pub lifecycle: CourseLifecycle,
@@ -240,6 +293,9 @@ pub struct CourseOverview {
     pub course: Course,
     /// Effective AI access to this course's material text (`Course::ai_materials`).
     pub ai_materials: AiMaterialsState,
+    /// Why a folder sync turned AI access off (`CourseSummary`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ai_access_off_for: Vec<String>,
     pub timeline: CourseTimeline,
     pub lifecycle: CourseLifecycle,
     pub current_modules: Vec<Module>,
@@ -399,7 +455,7 @@ pub const MAX_READ_CHARS: usize = 50_000;
 /// toggle, the MCP server never does), ordered like `Store::list_courses`.
 pub fn list_courses(store: &Store, include_hidden: bool, at: AsOf) -> Result<Vec<CourseSummary>> {
     let sources = SourceIndex::load(store)?;
-    let upcoming = store.list_events(at.now, add_days(at.now, UPCOMING_DAYS), None)?;
+    let upcoming = store.list_events(at.now, at.days_ahead(UPCOMING_DAYS), None)?;
     let mut term_data = store.all_course_term_data()?;
     let confirmed = confirmed_courses(store)?;
     let copied = copied_courses(store)?;
@@ -417,6 +473,7 @@ pub fn list_courses(store: &Store, include_hidden: bool, at: AsOf) -> Result<Vec
         courses.push((course, data));
     }
     let lends = SessionLends::of(&courses, at, include_hidden);
+    let closed_text = store.closed_text_record()?;
     let mut summaries = Vec::new();
     for (course, data) in courses {
         if course.hidden && !include_hidden {
@@ -450,6 +507,11 @@ pub fn list_courses(store: &Store, include_hidden: bool, at: AsOf) -> Result<Vec
         let synced = sources.info(&course);
         summaries.push(CourseSummary {
             ai_materials,
+            ai_access_off_for: if include_hidden {
+                store.closed_for_names(&course, &closed_text)?
+            } else {
+                Vec::new()
+            },
             timeline,
             lifecycle,
             counts,
@@ -566,7 +628,7 @@ pub fn course_overview(
         recent.into_iter().map(|m| data.view(m)).collect()
     };
     let upcoming_deadlines = store
-        .list_events(at.now, add_days(at.now, UPCOMING_DAYS), Some(&course.id))?
+        .list_events(at.now, at.days_ahead(UPCOMING_DAYS), Some(&course.id))?
         .iter()
         .map(|event| deadline(event, Some(&course)))
         .collect();
@@ -585,6 +647,11 @@ pub fn course_overview(
         .count();
     Ok(CourseOverview {
         ai_materials: course.ai_materials(),
+        ai_access_off_for: if include_hidden {
+            store.closed_for_names(&course, &store.closed_text_record()?)?
+        } else {
+            Vec::new()
+        },
         timeline,
         lifecycle,
         current_modules,
@@ -698,6 +765,7 @@ pub(crate) fn week_materials_with(
         }
     };
     let note = note_kind.map(|kind| match kind {
+        _ if course.folder_not_found() => folder_not_found_note(),
         // The real reason: such a course may be inside its term dates, or have none.
         WeekNoteKind::OutsideTerm if no_current_week => no_current_week_note(),
         _ => week_note_text(kind, shown_week),
@@ -729,10 +797,11 @@ fn has_no_current_week(timeline: &CourseTimeline, lifecycle: &CourseLifecycle) -
     !lifecycle.state.in_week_views() && !own_dates_say_teaching
 }
 
-/// Events with `when()` in [now - days_back, now + days_ahead], soonest first, optionally for
-/// one course. Without a course filter, events of hidden and removed courses are excluded;
-/// events not linked to any course are kept, except a feed's events naming a removed course's
-/// code (calendar design §8.3). With a filter, `course` is resolved with
+/// Events from now to the end of the student's day `days_ahead` days from today (0: today), and
+/// with `days_back` those since the start of the day that many days ago; soonest first,
+/// optionally for one course. Without a course filter, events of hidden and removed courses are excluded;
+/// events not linked to any course are kept, except a feed's events naming a removed course
+/// (`model::hint_names_code`, calendar design §8.3). With a filter, `course` is resolved with
 /// `include_hidden` (desktop: `true`, MCP: `false`).
 pub fn deadlines(
     store: &Store,
@@ -742,8 +811,8 @@ pub fn deadlines(
     include_hidden: bool,
     at: AsOf,
 ) -> Result<Vec<Deadline>> {
-    let from = sub_days(at.now, days_back);
-    let to = add_days(at.now, days_ahead);
+    let from = at.days_back(days_back);
+    let to = at.days_ahead(days_ahead);
     if let Some(course) = course {
         let course = store.resolve_course_with(course, include_hidden)?;
         let events = store.list_events(from, to, Some(&course.id))?;
@@ -929,8 +998,8 @@ pub fn list_materials(
 /// Chunks starting at `from_chunk` until adding the next chunk would exceed `max_chars`
 /// (clamped to `MIN_READ_CHARS..=MAX_READ_CHARS`). When the first chunk alone is longer, it
 /// is returned cut to `max_chars` characters with `truncated = true`, so the limit always
-/// holds. Materials of hidden courses → `NotFound`. For a course whose material text is not
-/// readable (rule 8) no chunks are returned.
+/// holds. Materials of hidden and removed courses → `NotFound`. For a course whose material text
+/// is not readable (rule 8) no chunks are returned.
 pub fn read_material(
     store: &Store,
     material_id: &str,
@@ -939,6 +1008,10 @@ pub fn read_material(
 ) -> Result<MaterialText> {
     let not_found = || Error::NotFound(format!("material '{material_id}'"));
     let material = store.get_material(material_id)?.ok_or_else(not_found)?;
+    // Before the course: a restore's end puts the student's settings back as it deletes this.
+    if store.tombstone(&material.course_id)?.is_some() {
+        return Err(not_found());
+    }
     let course = store
         .get_course(&material.course_id)?
         .filter(|c| !c.hidden)
@@ -1450,14 +1523,15 @@ impl CourseData {
     }
 
     /// Teaching week of a material per the `week_materials` membership rule: its own week
-    /// number, its module's, else the teaching week it was published in by the resolved dates.
+    /// number, its module's, else the teaching week it was published in by the resolved dates (in
+    /// a break, the week before it).
     fn week_of(&self, resolved: &ResolvedTerm, material: &Material) -> Option<u32> {
         material
             .week_hint
             .or_else(|| self.module_weeks.get(material.module_id.as_ref()?).copied())
             .or_else(|| {
                 let published = course_date(material.published_at?, resolved.tz);
-                teaching_week_on(&resolved.resolution, published)
+                materials_week_on(&resolved.resolution, published)
             })
     }
 
@@ -1543,14 +1617,8 @@ fn days(n: u32) -> TimeDelta {
     TimeDelta::days(i64::from(n))
 }
 
-/// `now + n days`, saturating at the largest representable instant (the store clamps
+/// `now - n days`, saturating at the smallest representable instant (the store clamps
 /// out-of-range bounds, so huge windows simply mean "everything").
-fn add_days(now: Timestamp, n: u32) -> Timestamp {
-    now.checked_add_signed(days(n))
-        .unwrap_or(DateTime::<Utc>::MAX_UTC)
-}
-
-/// `now - n days`, saturating at the smallest representable instant.
 fn sub_days(now: Timestamp, n: u32) -> Timestamp {
     now.checked_sub_signed(days(n))
         .unwrap_or(DateTime::<Utc>::MIN_UTC)
@@ -1575,6 +1643,13 @@ fn no_current_week_note() -> String {
         "The course is over, inactive or hasn't started, so it has no current week; showing \
          materials published in the last {RECENT_DAYS} days."
     )
+}
+
+/// The note of a course whose folder is missing, whatever week was asked for.
+fn folder_not_found_note() -> String {
+    "The course's folder can't be found right now, so its materials aren't here. That doesn't \
+     mean that the course is over."
+        .to_string()
 }
 
 /// English text for `WeekMaterials.note` (UIs localise from `note_kind`).

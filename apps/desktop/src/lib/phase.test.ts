@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { type CalendarFields, calendarFields, lifecycle, resolution } from "@/api/mock/calendar";
+import {
+  type CalendarFields,
+  calendarFields,
+  ev,
+  lifecycle,
+  resolution,
+} from "@/api/mock/calendar";
 import type { CourseTimeline } from "@/api/types";
-import { describePhase, formatShortDate, outsideWeekViews } from "./phase";
+import { describePhase, formatShortDate, hasNoFolder, outsideWeekViews } from "./phase";
 
 function timeline(
   fields: Partial<CalendarFields> & Pick<CalendarFields, "phase">,
@@ -34,6 +40,19 @@ describe("describePhase with the lifecycle", () => {
     ).toEqual({ kind: "ended" });
   });
 
+  it("names a course whose folder is missing by that, not as ended", () => {
+    const evidence_items = [ev("folder_not_found")];
+    const missing = lifecycle({ state: "ended", evidence_items });
+    expect(describePhase(timeline({ phase: "teaching" }), missing)).toEqual({
+      kind: "folderNotFound",
+    });
+    // Kept current by the student it has its week; that the folder is missing is said apart.
+    const kept = lifecycle({ state: "current", evidence_items });
+    expect(describePhase(timeline({ phase: "teaching" }, 4), kept)).toMatchObject({ week: 4 });
+    expect([missing, kept].map(hasNoFolder)).toEqual([true, true]);
+    expect(hasNoFolder(lifecycle({ state: "ended" }))).toBe(false);
+  });
+
   it("says when an upcoming course starts, from the lifecycle or the timeline", () => {
     const unknown = timeline({ phase: "unknown" });
     expect(
@@ -48,6 +67,15 @@ describe("describePhase with the lifecycle", () => {
     expect(describePhase(unknown, lifecycle({ state: "upcoming" }))).toEqual({
       kind: "notStarted",
     });
+  });
+
+  it("calls a course past its dates finishing while it is still one of the current courses", () => {
+    const over = timeline({ phase: "ended" });
+    expect(describePhase(over, lifecycle({ state: "finishing" }))).toEqual({ kind: "finishing" });
+    // "I'm still taking this" keeps it with the current ones after its dates too.
+    expect(describePhase(over, lifecycle({ state: "current" }))).toEqual({ kind: "current" });
+    expect(describePhase(over, lifecycle({ state: "ended" }))).toEqual({ kind: "ended" });
+    expect(describePhase(over)).toEqual({ kind: "ended" });
   });
 
   it("keeps a week for the lifecycles that have one", () => {

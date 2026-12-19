@@ -96,7 +96,9 @@ pub fn db_path() -> Result<PathBuf> {
     Ok(db_path_in(&data_dir()?))
 }
 
-/// `<data_dir>/files` — cache of downloaded LMS files, laid out as `<course-dir>/<file>`.
+/// `<data_dir>/files` — downloaded LMS files, laid out as `<course-dir>/<file>`. Not a cache:
+/// the student can open it, so it may hold their changes and files of their own. Only a file
+/// PageLamp can show it wrote, unchanged since, may be replaced (`downloads`).
 pub fn files_dir() -> Result<PathBuf> {
     Ok(files_dir_in(&data_dir()?))
 }
