@@ -953,6 +953,170 @@ async fn a_plan_by_a_cloud_model_through_a_local_server_is_labelled_and_billed_a
     );
 }
 
+/// A long plan has more tasks than a short one: the model may propose as many as its answer has
+/// room for, and the estimate counts the limit the request then sends. A model on this computer
+/// has a small window, so it keeps the fewest.
+#[tokio::test]
+async fn a_long_plan_has_room_for_its_answer() {
+    for (cloud, days, tasks_at_most) in [(true, 14, 20), (true, 56, 40), (false, 56, 20)] {
+        let temp = tempfile::tempdir().unwrap();
+        let app = app_with_courses(temp.path());
+        let model = if cloud {
+            json!([{ "name": "local-model", "remote_host": "https://ollama.com:443" }])
+        } else {
+            json!([{ "name": "local-model" }])
+        };
+        let server = with_local_model_listing(&app, tags(model)).await;
+        let backend = BackendRef::Provider {
+            provider_id: "ollama".into(),
+        };
+        if cloud {
+            acknowledge_cloud_note(&app, &backend);
+            app.acknowledge_unpriced_model(&backend, "local-model")
+                .unwrap();
+        }
+        app.list_models(&backend).await.unwrap();
+        Mock::given(method("POST"))
+            .respond_with(answer(&tasks()))
+            .mount(&server)
+            .await;
+        let estimate = app
+            .estimate_generation(&EstimateRequest::StudyPlan {
+                horizon_days: Some(days),
+                courses: Vec::new(),
+                note: None,
+            })
+            .unwrap();
+        let request = StudyPlanRequest {
+            horizon_days: Some(days),
+            ..StudyPlanRequest::default()
+        };
+        app.generate_study_plan(request, "long", |_| {})
+            .await
+            .unwrap();
+        let body = chat_requests(&server).await.remove(0).body;
+        let sent: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let limit = 200 * tasks_at_most;
+        assert_eq!(estimate.max_output_tokens, limit, "{cloud} {days}");
+        assert_eq!(sent["options"]["num_predict"], limit, "{cloud} {days}");
+        let told = format!("Tasks: at most {tasks_at_most} in all");
+        let body = String::from_utf8(body).unwrap();
+        assert!(body.contains(&told), "{told:?} is not in {body}");
+    }
+}
+
+/// A server of the student's own on this computer (`custom`) counts as the cloud for what may be
+/// sent, but its window may be as small as that of other models here: it gets half of the earlier
+/// titles and the smaller answer, in the estimate and in the run.
+#[tokio::test]
+async fn a_server_of_ones_own_here_gets_the_shorter_list() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let store = Store::open(&app.db_path()).unwrap();
+    for n in 0..60 {
+        store
+            .upsert_material(&MaterialUpsert {
+                id: format!("{SOURCE}/file/older-{n}"),
+                course_id: course_id("101"),
+                module_id: None,
+                kind: MaterialKind::File,
+                title: format!("Older sheet {n}"),
+                url: None,
+                local_path: None,
+                mime: None,
+                published_at: None,
+                week_hint: Some(1 + n % 2),
+            })
+            .unwrap();
+    }
+    store
+        .replace_events(
+            SOURCE,
+            &[Event {
+                id: format!("{SOURCE}/quiz/1"),
+                source_id: SOURCE.into(),
+                course_id: Some(course_id("101")),
+                kind: EventKind::QuizDue,
+                title: "Quiz 1".into(),
+                starts_at: None,
+                ends_at: None,
+                due_at: Some(Utc::now() + TimeDelta::days(5)),
+                url: None,
+                updated_at: Utc::now(),
+                course_hint: None,
+            }],
+        )
+        .unwrap();
+    let server = MockServer::start().await;
+    store
+        .insert_model_provider(&ProviderRow {
+            id: "custom".into(),
+            preset: "custom".into(),
+            label: "My server".into(),
+            wire: "openai_chat".into(),
+            base_url: format!("{}/v1", server.uri()),
+            created_at: Utc::now().trunc_subsecs(0),
+            last_probe_json: None,
+        })
+        .unwrap();
+    drop(store);
+    let backend = BackendRef::Provider {
+        provider_id: "custom".into(),
+    };
+    app.set_feature_model(
+        AiFeature::StudyPlan,
+        Some(ModelChoice {
+            backend: backend.clone(),
+            model: "local-model".into(),
+            effort: Effort::Lowest,
+        }),
+    )
+    .unwrap();
+    acknowledge_cloud_note(&app, &backend);
+    app.acknowledge_unpriced_model(&backend, "local-model")
+        .unwrap();
+    let chunk = json!({ "model": "local-model", "choices": [{
+        "delta": { "content": tasks().to_string() }, "finish_reason": "stop" }] });
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(format!("data: {chunk}\n\ndata: [DONE]\n\n")),
+        )
+        .mount(&server)
+        .await;
+    let estimate = app
+        .estimate_generation(&EstimateRequest::StudyPlan {
+            horizon_days: Some(56),
+            courses: Vec::new(),
+            note: None,
+        })
+        .unwrap();
+    let (events, on_event) = collect();
+    let request = StudyPlanRequest {
+        horizon_days: Some(56),
+        ..StudyPlanRequest::default()
+    };
+    app.generate_study_plan(request, "here", on_event)
+        .await
+        .unwrap();
+    let body = chat_requests(&server).await.remove(0).body;
+    let sent: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(sent["max_tokens"], 4_000);
+    assert_eq!(estimate.max_output_tokens, 4_000);
+    let body = String::from_utf8(body).unwrap();
+    assert_eq!(body.matches("Older sheet").count(), 20);
+    // The estimate has the same titles: the run differs by its shorter lines about the time.
+    let events = events.lock().unwrap().clone();
+    let run = events.iter().find_map(|event| match event {
+        GenEvent::Context { input_tokens, .. } => *input_tokens,
+        _ => None,
+    });
+    let more = estimate.input_tokens.checked_sub(run.unwrap()).unwrap();
+    assert!(more < 100, "{more}");
+}
+
 /// Something another PageLamp process does to DEMO101, one of the courses of the plan, while this
 /// one's run goes on.
 type Elsewhere = fn(&Store);

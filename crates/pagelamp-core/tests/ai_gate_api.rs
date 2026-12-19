@@ -385,6 +385,7 @@ fn plans_and_notes_begin_with_the_day_and_the_student_s_time() {
         The plan: today to Saturday, 2026-10-03 (10 days)\n\
         Study time: 6 hours a week, at most 72 minutes on a study day\n\
         Days off: Saturday, Sunday\n\
+        Tasks: at most 20 in all\n\
         </pagelamp_facts>\n<course_structure>\n";
     assert!(plan.starts_with(facts), "{plan}");
     let scope = PlanScope {
@@ -679,6 +680,10 @@ fn courses_with_a_test_share_the_room_for_earlier_weeks() {
         };
         let context = plan_context(&store, &scope, at()).unwrap();
         let text = assemble("Plan.", &context, None).user_text().to_string();
+        // Eight courses and more have more to do: as many tasks as the answer has room for.
+        let tasks = if small_window { 20 } else { 40 };
+        assert_eq!(context.most_tasks(), tasks);
+        assert!(text.contains(&format!("\nTasks: at most {tasks} in all\n")));
         let titles: Vec<usize> = (1..=8)
             .map(|n| text.matches(&format!("TEST{n} sheet")).count())
             .collect();

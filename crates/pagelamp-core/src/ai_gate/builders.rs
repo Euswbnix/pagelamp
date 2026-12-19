@@ -110,6 +110,22 @@ pub struct PlanScope {
     pub small_window: bool,
 }
 
+/// The most tasks a plan's prompt asks for, and for a long plan or one of many courses. An answer
+/// has a limit, and one that is cut off is lost: the limit follows this number.
+pub(super) const PLAN_TASKS: u32 = 20;
+const LONG_PLAN_TASKS: u32 = 40;
+
+/// The most tasks to ask for in a plan of so many `courses`. A small window has no room for more
+/// than the fewest.
+fn most_tasks(scope: &PlanScope, courses: usize) -> u32 {
+    let long = scope.horizon_days > 14 || courses > 3;
+    if long && !scope.small_window {
+        LONG_PLAN_TASKS
+    } else {
+        PLAN_TASKS
+    }
+}
+
 /// "Friday, 2026-12-18".
 fn named_day(day: NaiveDate) -> String {
     format!("{}, {day}", day_name(day.weekday()))
@@ -127,9 +143,9 @@ fn day_name(day: Weekday) -> &'static str {
     }
 }
 
-/// What a model can't know and a plan depends on: which day it is, the days the plan covers, and
-/// how much time there is on them.
-fn plan_facts(scope: &PlanScope, at: AsOf) -> String {
+/// What a model can't know and a plan depends on: which day it is, the days the plan covers, how
+/// much time there is on them, and how many tasks its answer has room for.
+fn plan_facts(scope: &PlanScope, most_tasks: u32, at: AsOf) -> String {
     let days = scope.horizon_days.clamp(1, MAX_HORIZON_DAYS);
     let last = at.today + Duration::days(i64::from(days) - 1);
     let mut facts = format!(
@@ -158,6 +174,7 @@ fn plan_facts(scope: &PlanScope, at: AsOf) -> String {
             off.join(", ")
         }
     );
+    let _ = write!(facts, "\nTasks: at most {most_tasks} in all");
     facts
 }
 
@@ -223,7 +240,8 @@ pub fn plan_context(store: &Store, scope: &PlanScope, at: AsOf) -> Result<GatedC
                 list_earlier_weeks(&mut text, earlier, share, &mut context);
                 context.blocks.push(Block::Structure(text));
             }
-            context.state_first(plan_facts(scope, at));
+            context.most_tasks = most_tasks(scope, courses.len());
+            context.state_first(plan_facts(scope, context.most_tasks, at));
             Ok(context)
         })
         .map_err(GateError::from)

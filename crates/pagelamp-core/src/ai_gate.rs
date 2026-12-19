@@ -59,7 +59,7 @@
 //! A context can't be built by hand either:
 //! ```compile_fail,E0451
 //! # use pagelamp_core::ai_gate::*;
-//! let context = GatedContext { blocks: Vec::new(), summary: ContextSummary::default(), manifest: ContextManifest::default(), planned: Vec::new(), tests: Vec::new() };
+//! let context = GatedContext { blocks: Vec::new(), summary: ContextSummary::default(), manifest: ContextManifest::default(), planned: Vec::new(), tests: Vec::new(), most_tasks: 0 };
 //! ```
 
 mod builders;
@@ -213,6 +213,8 @@ pub struct GatedContext {
     planned: Vec<String>,
     /// The days of the quizzes and exams a study plan has to be ready for, by course id.
     tests: Vec<(String, NaiveDate)>,
+    /// The most tasks a study plan's prompt asks for.
+    most_tasks: u32,
 }
 
 impl GatedContext {
@@ -224,6 +226,7 @@ impl GatedContext {
             manifest: ContextManifest::default(),
             planned: Vec::new(),
             tests: Vec::new(),
+            most_tasks: builders::PLAN_TASKS,
         }
     }
 
@@ -247,6 +250,11 @@ impl GatedContext {
     /// id: the last review before one goes right before it.
     pub fn tests(&self) -> &[(String, NaiveDate)] {
         &self.tests
+    }
+
+    /// The most tasks a study plan's prompt asks for: what its answer has to have room for.
+    pub fn most_tasks(&self) -> u32 {
+        self.most_tasks
     }
 
     pub fn manifest(&self) -> &ContextManifest {
@@ -508,6 +516,7 @@ mod tests {
             manifest: ContextManifest::default(),
             planned: Vec::new(),
             tests: Vec::new(),
+            most_tasks: 0,
         }
     }
 

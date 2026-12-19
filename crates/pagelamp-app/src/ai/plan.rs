@@ -14,7 +14,7 @@
 use std::collections::HashSet;
 
 use chrono::{SubsecRound, Utc};
-use pagelamp_core::ai::{AiFeature, BlockReason, Destination};
+use pagelamp_core::ai::{AiFeature, BlockReason};
 use pagelamp_core::ai_gate::{
     ContextSummary, GateError, GatedContext, PlanScope, StudentNote, plan_context,
 };
@@ -34,7 +34,7 @@ use super::note::ui_answer_language;
 use super::prompts::PROMPT_VERSION;
 use super::run::{RunBackend, RunGate, RunRequest};
 use super::settings::backend_key;
-use super::{GenEvent, GenStage, GenerationMeta, feature_choice, request_shape_in};
+use super::{GenEvent, GenStage, GenerationMeta, feature_choice, request_shape_in, small_window};
 use crate::{App, AppError, AppErrorKind, Result};
 
 /// Study hours per week when the request doesn't say.
@@ -253,8 +253,9 @@ impl App {
         // Where the model runs, decided by this run now (a model server here is asked for its
         // list): its note, its price and its label follow it. A plan sends no material text.
         let destination = self.run_destination(&choice, &cancel).await?;
+        let (profile, _) = self.estimate_profile(&choice)?;
         let scope = PlanScope {
-            small_window: destination == Destination::OnDevice,
+            small_window: small_window(&profile, destination),
             ..scope
         };
         // The context again after that wait (up to Ollama's timeout): a course hidden or removed
@@ -262,7 +263,6 @@ impl App {
         let (context, prompt, output, max_output) = {
             let store = self.read_store()?;
             let context = gated_plan_context(&store, &scope, at)?;
-            let (profile, _) = self.estimate_profile(&choice)?;
             let note = request.note.as_deref().and_then(StudentNote::new);
             let language = ui_answer_language(request.ui_language.as_deref());
             let (prompt, output, max_output) = request_shape_in(
