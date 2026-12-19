@@ -387,6 +387,22 @@
 			<string>%1$ld citations the model gave didn't match your materials and were removed.</string>
 		</dict>
 	</dict>
+	<key>explain.result.droppedParagraphs</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$ld paragraph named no source in your materials and was left out.</string>
+			<key>other</key>
+			<string>%1$ld paragraphs named no source in your materials and were left out.</string>
+		</dict>
+	</dict>
 	<key>explain.result.readInPart</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>

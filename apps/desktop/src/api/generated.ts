@@ -4185,6 +4185,10 @@ export interface WeeklyExplanation {
    */
   dropped_citations: number;
   /**
+   * Paragraphs left out because they cite no material of the week.
+   */
+  dropped_paragraphs?: number;
+  /**
    * Materials not sent, and why ("include" sends one next time).
    */
   left_out: LeftOutMaterial[];

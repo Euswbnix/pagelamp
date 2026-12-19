@@ -1106,9 +1106,10 @@ fn only_an_allowed_course_is_explained_by_a_cloud_model() {
     );
 }
 
-/// A reading too long to send whole: the explanation says that it was written from its first part.
+/// A reading too long to send whole: the explanation says that it was written from its first part,
+/// and what was taken out of the answer.
 #[test]
-fn an_explanation_says_how_many_materials_were_read_in_part() {
+fn an_explanation_says_what_was_read_in_part_and_what_was_taken_out() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().join("home");
     let root = temp.path().join("Courses");
@@ -1119,7 +1120,8 @@ fn an_explanation_says_how_many_materials_were_read_in_part() {
     synced_demo_course(&home, &root);
     let answer = serde_json::json!({
         "sections": [{ "heading": "Basics", "paragraphs": [
-            { "text": "Leaves breathe through stomata.", "citations": ["c1"] }
+            { "text": "Leaves breathe through stomata.", "citations": ["c1", "c999"] },
+            { "text": "Nothing to back this.", "citations": [] }
         ] }],
         "check_questions": ["What do stomata do?"],
     });
@@ -1152,6 +1154,14 @@ fn an_explanation_says_how_many_materials_were_read_in_part() {
         ),
         "{shown}"
     );
+    // What was taken out of the answer is said too.
+    assert!(!shown.contains("Nothing to back this."), "{shown}");
+    for line in [
+        "\n1 citation(s) matched none of your materials and were removed.\n",
+        "\n1 paragraph(s) named no source in your materials and were left out.\n",
+    ] {
+        assert!(shown.contains(line), "{shown}");
+    }
     std::fs::write(&long, "# Page 0\n\nStomata open.\n").unwrap();
     ok(&pagelamp(&home, &["sync"]));
     let shown = explained(&["--week", "1"]);

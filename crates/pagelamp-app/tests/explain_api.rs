@@ -382,6 +382,10 @@ async fn an_explanation_is_grounded_in_the_week_s_materials() {
     );
     assert_eq!(result.dropped_citations, 2);
     assert_eq!(
+        result.dropped_paragraphs, 2,
+        "the one with a made-up handle, and the one without any"
+    );
+    assert_eq!(
         result.check_questions.len(),
         3,
         "2–3 questions, empty ones dropped"
@@ -781,6 +785,107 @@ async fn an_answer_citing_nothing_real_is_bad_output() {
             .unwrap()
             .is_empty()
     );
+}
+
+/// A long page has several handles, and a paragraph names the page once. The answer format asks
+/// for the handles.
+#[tokio::test]
+async fn a_paragraph_names_a_page_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let (app, _) = app_with_courses(temp.path());
+    let slides = format!("{SOURCE}/file/101-slides");
+    let page = |ord, locator: Option<&str>, text: &str| Chunk {
+        material_id: slides.clone(),
+        ord,
+        locator: locator.map(str::to_string),
+        text: text.into(),
+    };
+    Store::open(&app.db_path())
+        .unwrap()
+        .replace_chunks(
+            &slides,
+            &[
+                page(0, Some("slide 2"), "Stomata open in light."),
+                page(1, Some("slide 2"), "Guard cells swell."),
+                page(2, Some("slide 3"), "Stomata close at night."),
+                page(3, None, "Plants breathe."),
+                page(4, None, "Plants drink."),
+            ],
+        )
+        .unwrap();
+    let server = with_local_model(&app).await;
+    Mock::given(method("POST"))
+        .respond_with(answer(&json!({
+            "sections": [{"heading": "Stomata", "paragraphs": [
+                {"text": "All of it.", "citations": ["c2", "c1", "c3", "c4", "c5"]},
+                {"text": " ", "citations": []}
+            ]}],
+            "check_questions": []
+        })))
+        .mount(&server)
+        .await;
+    let result = app
+        .explain_week(
+            "DEMO101",
+            Some(3),
+            "explain-page",
+            ExplainOptions::default(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+    let cited: Vec<(&str, Option<&str>)> = result.sections[0].paragraphs[0]
+        .citations
+        .iter()
+        .map(|c| (c.handle.as_str(), c.locator.as_deref()))
+        .collect();
+    assert_eq!(
+        cited,
+        [
+            ("c2", Some("slide 2")),
+            ("c3", Some("slide 3")),
+            ("c4", None)
+        ]
+    );
+    assert_eq!(
+        (result.dropped_citations, result.dropped_paragraphs),
+        (0, 0),
+        "nothing was made up, and an empty paragraph is no loss"
+    );
+    let body = sent(&server, 0).await;
+    assert!(body.contains(r#"Handles like \"c3\", at least one."#));
+}
+
+/// Explanations kept by an earlier version have no count of paragraphs: they are still shown.
+#[tokio::test]
+async fn an_explanation_kept_without_the_count_of_paragraphs_is_still_shown() {
+    let temp = tempfile::tempdir().unwrap();
+    let (app, _) = app_with_courses(temp.path());
+    let server = with_local_model(&app).await;
+    Mock::given(method("POST"))
+        .respond_with(answer(&explanation()))
+        .mount(&server)
+        .await;
+    app.explain_week(
+        "DEMO101",
+        Some(3),
+        "explain-old",
+        ExplainOptions::default(),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    let db = rusqlite::Connection::open(app.db_path()).unwrap();
+    let changed = db
+        .execute(
+            "UPDATE generations SET output_json = json_remove(output_json, '$.dropped_paragraphs')",
+            [],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+    let kept = app.saved_explanations("DEMO101", Some(3)).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].dropped_paragraphs, 0);
 }
 
 /// "Delete generated content per course" (design §8), then everything.

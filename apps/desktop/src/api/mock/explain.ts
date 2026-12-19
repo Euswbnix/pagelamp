@@ -328,6 +328,7 @@ export function createExplainMock(deps: {
       left_out: leftOut,
       stale: false,
       dropped_citations: 0,
+      dropped_paragraphs: 0,
       cite_ai_use: c.course.ai_policy === "allowed_with_citation",
     };
     const list = saved.get(key(c.course.id, week)) ?? [];

@@ -128,6 +128,27 @@ struct ExplainTextTests {
         #expect(zhText.readInPart(explanation(2)) == "有 2 份资料太长，没有读完：只读了开头部分。")
     }
 
+    @Test("how many paragraphs without a source were left out; nothing when none was")
+    func droppedParagraphs() {
+        let explanation = { (dropped: UInt32) in
+            WeeklyExplanation(
+                meta: meta(), courseId: "c", week: 4, sections: [], checkQuestions: [], leftOut: [],
+                stale: false, droppedCitations: 0, droppedParagraphs: dropped, citeAiUse: false
+            )
+        }
+        #expect(text.droppedParagraphs(explanation(0)) == nil)
+        #expect(
+            text.droppedParagraphs(explanation(1))
+                == "1 paragraph named no source in your materials and was left out."
+        )
+        #expect(
+            text.droppedParagraphs(explanation(2))
+                == "2 paragraphs named no source in your materials and were left out."
+        )
+        let zhText = ExplainText(l10n: zh, calendar: TestClock.calendar)
+        #expect(zhText.droppedParagraphs(explanation(2)) == "有 2 段没有指明出自你的哪份资料，已略去。")
+    }
+
     @Test("the history's time and its button for VoiceOver")
     func history() throws {
         let date = try #require(TestClock.calendar.date(from: DateComponents(year: 2026, month: 9, day: 25, hour: 10, minute: 5)))
@@ -160,6 +181,21 @@ struct ExplainTextTests {
 
         1. What is a frame?
         2. Why sample?
+
+        AI-generated · OpenAI · gpt-5.4-mini · Sep 25, 2026 · 13,900 tokens
+        """)
+    }
+
+    @Test("Copy says how many materials were read only in part, before the AI label")
+    func copyReadInPart() {
+        let explanation = WeeklyExplanation(
+            meta: meta(trimmed: 1), courseId: "c", week: 4, sections: [], checkQuestions: ["Why sample?"], leftOut: [],
+            stale: false, droppedCitations: 0, citeAiUse: false
+        )
+        #expect(text.copyText(explanation) == """
+        1. Why sample?
+
+        1 material was too long to read whole: only its first part was read.
 
         AI-generated · OpenAI · gpt-5.4-mini · Sep 25, 2026 · 13,900 tokens
         """)

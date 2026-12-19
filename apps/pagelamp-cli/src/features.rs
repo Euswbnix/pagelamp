@@ -399,6 +399,18 @@ fn print_explanation(explanation: &WeeklyExplanation) {
             "{in_part} material(s) were too long to send whole: only the first part was read."
         );
     }
+    if explanation.dropped_citations > 0 {
+        println!(
+            "{} citation(s) matched none of your materials and were removed.",
+            explanation.dropped_citations
+        );
+    }
+    if explanation.dropped_paragraphs > 0 {
+        println!(
+            "{} paragraph(s) named no source in your materials and were left out.",
+            explanation.dropped_paragraphs
+        );
+    }
     println!(
         "\nAI-generated · {} · {} · {}",
         explanation.meta.backend_label,
