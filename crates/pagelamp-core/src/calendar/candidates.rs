@@ -2082,6 +2082,15 @@ mod tests {
                 78,
             ),
             (["Outline", "Outline.pdf", "Outline.docx"], 78),
+            // A syllabus says it outright, whatever else its title names.
+            (
+                [
+                    "Syllabus - Rivers.pdf",
+                    "Syllabus - Coasts.pdf",
+                    "Syllabus - Roads.pdf",
+                ],
+                80,
+            ),
             (["Outline v1.pdf", "Outline v2.pdf", "Outline_v3.pdf"], 78),
             (
                 ["Outline.pdf", "Copy of Outline.pdf", "Outline copy.pdf"],

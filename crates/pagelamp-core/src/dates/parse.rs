@@ -1297,7 +1297,8 @@ fn stands_in_german(text: &str, date: &DateMention) -> bool {
 /// - the text is (`is_german`), or its material (`NumericOrder::German`); or
 /// - it is joined to such a date ("am 3.11. und 10.11.").
 ///
-/// No number that an English date goes on with is one ("October 26–30. November 9 is …").
+/// No number that an English date goes on with is one ("October 26–30. November 9 is …");
+/// `others`: the dates with a month's name in the other languages.
 fn german_dates(
     text: &str,
     order: Option<NumericOrder>,
@@ -1314,11 +1315,7 @@ fn german_dates(
     let mut is_german_text = || {
         *german.get_or_insert_with(|| order.is_some_and(NumericOrder::is_german) || is_german(text))
     };
-    let mut ends: Vec<usize> = others
-        .iter()
-        .filter(|date| date.form == DateForm::MonthName)
-        .map(|date| date.range.end)
-        .collect();
+    let mut ends: Vec<usize> = others.iter().map(|date| date.range.end).collect();
     ends.sort_unstable();
     // Each with whether it counts by itself.
     let mut found: Vec<(DateMention, bool)> = Vec::new();
@@ -3011,6 +3008,8 @@ mod tests {
             "192.10.12.2026",
             "14.10.10–12 Uhr",
             "14.10.20–22 Uhr",
+            // The end of a range whose start can't be read, and no date by itself.
+            "Ferien 3-14.10.2026",
             "1.10.15",
             "01.10.15",
             "am 14.10.123",
@@ -3044,6 +3043,10 @@ mod tests {
         let days = find_dates(line, None);
         let days: Vec<_> = days.iter().map(|date| date.start.weekday).collect();
         assert_eq!(days, [Some(Weekday::Thu), Some(Weekday::Fri)]);
+        // A date in slashes before it is one of its own.
+        let days = find_dates("Klausuren: 26/10/2026, 2.11.2026", GERMAN);
+        let days: Vec<_> = days.iter().map(|d| (d.start.day, d.start.month)).collect();
+        assert_eq!(days, [(26, 10), (2, 11)]);
         // One date in dots says nothing about slashes.
         let material = "First class: Mi, 14.10.2026 or 9/8";
         assert_eq!(numeric_order(material), None);
