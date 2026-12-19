@@ -340,6 +340,8 @@ impl Ready {
                     horizon_days: ask.days.unwrap_or(PLAN_DAYS),
                     hours_per_week: ask.hours_per_week.unwrap_or(HOURS_PER_WEEK),
                     days_off: ask.days_off.iter().map(|day| day.weekday()).collect(),
+                    // As for a model in the cloud, like the explanations above.
+                    small_window: false,
                 };
                 let note = ask.focus.as_deref().and_then(StudentNote::new);
                 let context = plan_context(&store, &scope, at);

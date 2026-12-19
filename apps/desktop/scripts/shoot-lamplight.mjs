@@ -135,6 +135,19 @@ const SCREENS = {
   [...document.querySelectorAll("button")].find((b) => /Review and turn on|查看并启用/.test(b.textContent)).click();
   await wait(500);`,
   },
+  // Floating surfaces: an open dialog, an open select (dropdown), and (sync-details) a popover.
+  dialog: {
+    hash: "#/sources",
+    scenario: "demo",
+    act: `[...document.querySelectorAll(".pl-toolbar button")].at(0).click(); await wait(600);`,
+  },
+  dropdown: {
+    hash: "#/settings",
+    scenario: "demo",
+    act: `const trigger = document.querySelector('[data-slot="select-trigger"]');
+  trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
+  trigger.click(); await wait(600);`,
+  },
   // The accessory bar mid-sync, and its details.
   syncing: { hash: "#/courses", scenario: "demo", act: startSync },
   "sync-details": { hash: "#/courses", scenario: "demo", act: `${startSync}\n${openCapsule}` },

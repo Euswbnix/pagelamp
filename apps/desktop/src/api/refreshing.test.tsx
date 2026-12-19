@@ -1,6 +1,9 @@
+import { useQuery } from "@tanstack/react-query";
 import { act, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { DEMO101 } from "@/features/course/testing";
+import { explainKeys } from "@/features/explain/useExplanation";
+import { weeklyNoteKeys } from "@/features/weekly-note/useWeeklyNote";
 import { renderWithProviders } from "@/test/render";
 import type { BackendRef } from "./ai";
 import {
@@ -11,6 +14,7 @@ import {
   useModels,
   useSetCourseMaterialSharing,
 } from "./ai-queries";
+import { useApi } from "./context";
 import { createMockApi } from "./mock";
 import { useRefreshOnWindowFocus } from "./windowFocus";
 
@@ -75,4 +79,27 @@ it("has saved a sharing answer without waiting for Codex's status", async () => 
   await user.click(screen.getByRole("button", { name: "No" }));
   expect(await screen.findByText("Saved")).toBeInTheDocument();
   for (const call of again) expect(call).toHaveBeenCalled();
+});
+
+it("asks for notes and explanations again when the window is back: the CLI writes them too", async () => {
+  function Notes() {
+    useRefreshOnWindowFocus();
+    const api = useApi();
+    const asked = [
+      useQuery({ queryKey: weeklyNoteKeys.notes(), queryFn: () => api.weeklyNotes() }),
+      useQuery({
+        queryKey: explainKeys.saved(DEMO101, null),
+        queryFn: () => api.savedExplanations(DEMO101, null),
+      }),
+    ];
+    return <p>{asked.every((q) => q.isSuccess) ? "All shown" : "Loading"}</p>;
+  }
+  const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-key" });
+  renderWithProviders(<Notes />, { api });
+  await screen.findByText("All shown");
+  const again = [vi.spyOn(api, "weeklyNotes"), vi.spyOn(api, "savedExplanations")];
+  act(() => void window.dispatchEvent(new Event("focus")));
+  await waitFor(() => {
+    for (const call of again) expect(call).toHaveBeenCalledTimes(1);
+  });
 });

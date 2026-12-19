@@ -22,11 +22,10 @@ export function LifecycleBanner() {
   const [open, setOpen] = useState(false);
 
   const data = summary.data;
-  const shown = data?.show_banner === true;
-  // After a removal the banner goes away with its dialog; the toast (global) stays. But a
-  // dialog the student is in doesn't go because the banner would (the list changed under it).
-  if (!shown && !open) return null;
-  const candidates = (data?.courses ?? []).filter((c) => data?.suggested.includes(c.course_id));
+  // While the review is open, a refresh that takes the banner away (a removal, "Keep") leaves the
+  // dialog: it closes itself.
+  if (!data || (!data.show_banner && !open)) return null;
+  const candidates = data.courses.filter((c) => data.suggested.includes(c.course_id));
 
   async function notNow() {
     if (snooze.isPending) return;
@@ -40,33 +39,34 @@ export function LifecycleBanner() {
     }
   }
 
+  const banner = (
+    <section aria-label={t("banner.title", { count: candidates.length })}>
+      <Notice
+        icon={<Archive className="size-4 text-muted-foreground" aria-hidden />}
+        title={t("banner.title", { count: candidates.length })}
+        action={
+          <div className="flex gap-2">
+            <Button size="sm" onClick={() => setOpen(true)}>
+              {t("banner.review")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              aria-disabled={snooze.isPending || undefined}
+              onClick={() => void notNow()}
+            >
+              {t("banner.notNow")}
+            </Button>
+          </div>
+        }
+      >
+        <p>{t("banner.body", { count: candidates.length })}</p>
+      </Notice>
+    </section>
+  );
   return (
     <>
-      {shown ? (
-        <section aria-label={t("banner.title", { count: candidates.length })}>
-          <Notice
-            icon={<Archive className="size-4 text-muted-foreground" aria-hidden />}
-            title={t("banner.title", { count: candidates.length })}
-            action={
-              <div className="flex gap-2">
-                <Button size="sm" onClick={() => setOpen(true)}>
-                  {t("banner.review")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  aria-disabled={snooze.isPending || undefined}
-                  onClick={() => void notNow()}
-                >
-                  {t("banner.notNow")}
-                </Button>
-              </div>
-            }
-          >
-            <p>{t("banner.body")}</p>
-          </Notice>
-        </section>
-      ) : null}
+      {data.show_banner ? banner : null}
       <RemoveCoursesDialog
         open={open}
         onOpenChange={setOpen}

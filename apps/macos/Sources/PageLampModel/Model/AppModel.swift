@@ -882,8 +882,7 @@ public final class AppModel {
     /// update disclosure is never acknowledged here; that is the Tauri app's.
     public func acknowledgeWhatsNew() async {
         whatsNew = nil
-        // A failure is harmless: the facade offers What's new only on the first launch after an
-        // update, so it doesn't come back next time either.
+        // A failure is harmless: the facade offers What's new again at the next start.
         try? await service.acknowledgeWhatsNew()
     }
 

@@ -8,6 +8,7 @@
 //! - `dates`    — instants to course calendar dates (course time zone), Monday alignment.
 //! - `calendar` — course calendars the student accepted or typed (types, legacy overrides).
 //! - `coverage` — what a sync read of a Canvas course and what it didn't, with reasons.
+//! - `downloads` — the SHA-256 of each Canvas file as downloaded (is a copy still ours?).
 //! - `term`     — which dates count a course's weeks (plausibility, anchors, phases).
 //! - `lifecycle` — upcoming / current / finishing / ended, and removal suggestions.
 //! - `timeline` — pure functions that infer "which week is this course in" with evidence.
@@ -31,6 +32,7 @@ pub mod calendar;
 pub mod coverage;
 pub mod dates;
 pub mod diagnostics;
+pub mod downloads;
 pub mod error;
 pub(crate) mod graded;
 pub mod ingest;
@@ -41,6 +43,7 @@ pub mod planner;
 pub mod reminders;
 pub mod removal;
 pub mod secrets;
+pub mod snooze;
 pub mod source;
 pub mod store;
 pub mod term;

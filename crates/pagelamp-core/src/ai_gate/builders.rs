@@ -16,7 +16,8 @@
 //!   assessments (rule 4), external links, materials without text, and whatever doesn't fit
 //!   the budget (each material gets a fair share).
 
-use std::collections::BTreeSet;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
 
 use chrono::{Datelike, Duration, NaiveDate, Weekday};
@@ -30,15 +31,16 @@ use crate::ai::{BlockReason, Destination, MaterialSharing};
 use crate::calendar::candidates::{
     CandidateLeftOut, CandidateSignals, ChunkSelection, candidates_in, dated_parts, select_chunks,
 };
+use crate::calendar::reading::class_day;
 use crate::dates::course_date;
 use crate::graded;
-use crate::lifecycle::is_active;
+use crate::lifecycle::{LifecycleState, is_active};
 use crate::model::{
     AiMaterialsState, Chunk, Course, EventKind, Material, MaterialKind, Module, TextStatus,
 };
 use crate::planner::{MAX_HORIZON_DAYS, minutes_per_day};
 use crate::store::Store;
-use crate::term::ResolvedTerm;
+use crate::term::{CoursePhase, ResolvedTerm};
 use crate::views::{self, AsOf, CourseData, MaterialView, SessionLends};
 
 /// English words that mark a title as an assessment (whole words, any case) [tunable; open item];
@@ -104,6 +106,24 @@ pub struct PlanScope {
     /// scheduler puts the tasks into, so the model is told.
     pub hours_per_week: u32,
     pub days_off: Vec<Weekday>,
+    /// The model runs on this computer, where a long prompt is slow and a window often small.
+    pub small_window: bool,
+}
+
+/// The most tasks a plan's prompt asks for, and for a long plan or one of many courses. An answer
+/// has a limit, and one that is cut off is lost: the limit follows this number.
+pub(super) const PLAN_TASKS: u32 = 20;
+const LONG_PLAN_TASKS: u32 = 40;
+
+/// The most tasks to ask for in a plan of so many `courses`. A small window has no room for more
+/// than the fewest.
+fn most_tasks(scope: &PlanScope, courses: usize) -> u32 {
+    let long = scope.horizon_days > 14 || courses > 3;
+    if long && !scope.small_window {
+        LONG_PLAN_TASKS
+    } else {
+        PLAN_TASKS
+    }
 }
 
 /// "Friday, 2026-12-18".
@@ -123,9 +143,9 @@ fn day_name(day: Weekday) -> &'static str {
     }
 }
 
-/// What a model can't know and a plan depends on: which day it is, the days the plan covers, and
-/// how much time there is on them.
-fn plan_facts(scope: &PlanScope, at: AsOf) -> String {
+/// What a model can't know and a plan depends on: which day it is, the days the plan covers, how
+/// much time there is on them, and how many tasks its answer has room for.
+fn plan_facts(scope: &PlanScope, most_tasks: u32, at: AsOf) -> String {
     let days = scope.horizon_days.clamp(1, MAX_HORIZON_DAYS);
     let last = at.today + Duration::days(i64::from(days) - 1);
     let mut facts = format!(
@@ -136,7 +156,7 @@ fn plan_facts(scope: &PlanScope, at: AsOf) -> String {
     if scope.hours_per_week > 0 {
         let _ = write!(
             facts,
-            "\nStudy time: {} hours a week, {} minutes on each study day",
+            "\nStudy time: {} hours a week, at most {} minutes on a study day",
             scope.hours_per_week,
             minutes_per_day(scope.hours_per_week, &scope.days_off)
         );
@@ -154,6 +174,7 @@ fn plan_facts(scope: &PlanScope, at: AsOf) -> String {
             off.join(", ")
         }
     );
+    let _ = write!(facts, "\nTasks: at most {most_tasks} in all");
     facts
 }
 
@@ -174,8 +195,8 @@ fn note_facts(at: AsOf) -> String {
 }
 
 /// Structure only, for a study plan: the courses in scope with their week, this and next
-/// week's materials (titles and ids) and the deadlines in the horizon. Hidden and removed
-/// courses are left out.
+/// week's materials (titles and ids), the deadlines in the horizon and, where there is a test to
+/// review for, the titles of its earlier weeks. Hidden and removed courses are left out.
 pub fn plan_context(store: &Store, scope: &PlanScope, at: AsOf) -> Result<GatedContext, GateError> {
     store
         .in_read_transaction(|store| {
@@ -190,12 +211,37 @@ pub fn plan_context(store: &Store, scope: &PlanScope, at: AsOf) -> Result<GatedC
             };
             let lends = SessionLends::load(store, at, false, None)?;
             let mut context = GatedContext::empty();
+            let mut described = Vec::new();
             for course in &courses {
-                let text =
-                    course_structure(store, course, at, &lends, scope.horizon_days, &mut context)?;
+                let days = scope.horizon_days;
+                let text = course_structure(store, course, at, &lends, days, &mut context)?;
+                // (The ones the text lists: a test the model isn't told of is none to plan for.)
+                let coming = views::deadlines(store, Some(&course.id), days, 0, true, at)?;
+                let tests: Vec<NaiveDate> = coming
+                    .iter()
+                    .map(|deadline| &deadline.event)
+                    .filter(|event| matches!(event.kind, EventKind::QuizDue | EventKind::Exam))
+                    .filter_map(|event| Some(at.local_date(event.when()?)))
+                    .collect();
+                let earlier =
+                    earlier_weeks(store, course, at, &lends, !tests.is_empty(), &context)?;
+                described.push((text, earlier));
+                let tests = tests.into_iter().map(|day| (course.id.clone(), day));
+                context.tests.extend(tests);
+            }
+            // What the plan has room for, shared evenly among the courses with a test.
+            let half = if scope.small_window { 2 } else { 1 };
+            let wanted: Vec<usize> = described
+                .iter()
+                .map(|(_, earlier)| earlier.titles().min(EARLIER_TITLES / half))
+                .collect();
+            let shares = fair_shares(&wanted, EARLIER_TITLES_IN_ALL / half);
+            for ((mut text, earlier), share) in described.into_iter().zip(shares) {
+                list_earlier_weeks(&mut text, earlier, share, &mut context);
                 context.blocks.push(Block::Structure(text));
             }
-            context.state_first(plan_facts(scope, at));
+            context.most_tasks = most_tasks(scope, courses.len());
+            context.state_first(plan_facts(scope, context.most_tasks, at));
             Ok(context)
         })
         .map_err(GateError::from)
@@ -231,11 +277,18 @@ pub fn note_context(store: &Store, at: AsOf) -> Result<GatedContext, GateError> 
                         state: summary.course.ai_materials(),
                         text_included: false,
                     });
+                    // (A missing folder doesn't mean that the course is over.)
+                    let state = if summary.course.folder_not_found() {
+                        "unknown, its folder can't be found right now (its deadlines only)"
+                            .to_string()
+                    } else {
+                        let state = summary.lifecycle.state.as_str();
+                        format!("{state} (not active: its deadlines only)")
+                    };
                     let mut text = format!(
-                        "Course: {} [course_id: {}]\nLifecycle: {} (not active: its deadlines only)\n",
+                        "Course: {} [course_id: {}]\nLifecycle: {state}\n",
                         summary.course.display_name(),
                         summary.course.id,
-                        summary.lifecycle.state.as_str(),
                     );
                     list_deadlines(&mut text, &deadlines, NOTE_DEADLINE_DAYS, at);
                     context.blocks.push(Block::Structure(text));
@@ -524,7 +577,7 @@ fn course_structure(
                  AI service)"
             }
             (AiMaterialsState::Readable, MaterialSharing::Allowed) => "yes",
-            (AiMaterialsState::TurnedOff, _) => "no (turned off by the student)",
+            (AiMaterialsState::TurnedOff, _) => "no (turned off in PageLamp)",
             (AiMaterialsState::WithheldByPolicy, _) => "no (the course does not allow AI use)",
         }
     );
@@ -555,6 +608,135 @@ fn course_structure(
     let deadlines = views::deadlines(store, Some(&course.id), days, 0, true, at)?;
     list_deadlines(&mut text, &deadlines, days, at);
     Ok(text)
+}
+
+/// Most titles of earlier weeks in a study plan's context, of one course and of all of them
+/// [tunable]. A model on this computer gets half (`PlanScope::small_window`).
+const EARLIER_TITLES: usize = 40;
+const EARLIER_TITLES_IN_ALL: usize = 160;
+
+/// A course's earlier weeks.
+#[derive(Default)]
+struct EarlierWeeks {
+    /// With their materials, the newest first, then those of no week.
+    weeks: Vec<(Option<u32>, Vec<MaterialView>)>,
+    /// Without dates, which weeks were taught isn't known, and these are all the course has.
+    maybe_later: bool,
+}
+
+impl EarlierWeeks {
+    fn titles(&self) -> usize {
+        self.weeks.iter().map(|(_, all)| all.len()).sum()
+    }
+}
+
+/// What a course had before this week and isn't in `context` yet, for a study plan with a quiz or
+/// an exam to review for (`for_a_test`) or in the course's exam period: without it a plan for the
+/// finals knows the last two weeks' materials or, two weeks after the last class, none. (Where the
+/// week numbers start again in a second half, as everywhere, weeks of one number are one week: the
+/// first half's weeks numbered from this week on count as still to come, until the exam period.)
+fn earlier_weeks(
+    store: &Store,
+    course: &Course,
+    at: AsOf,
+    lends: &SessionLends,
+    for_a_test: bool,
+    context: &GatedContext,
+) -> crate::Result<EarlierWeeks> {
+    let data = CourseData::load(store, course)?;
+    let lend = lends.for_course(course);
+    let (resolved, timeline, lifecycle) = data.state(course, at, lend.as_ref(), true);
+    let begins_later = timeline.default_week.is_none()
+        && (timeline.phase == CoursePhase::NotStarted
+            || lifecycle.state == LifecycleState::Upcoming);
+    if begins_later || !(for_a_test || timeline.phase == CoursePhase::ExamPeriod) {
+        return Ok(EarlierWeeks::default());
+    }
+    let listed = &context.manifest.materials;
+    let listed: HashSet<&str> = listed.iter().map(|m| m.material_id.as_str()).collect();
+    // (No week sorts last.)
+    let mut weeks: BTreeMap<Reverse<Option<u32>>, Vec<MaterialView>> = BTreeMap::new();
+    for material in &data.materials {
+        let week = data.week_of(&resolved, material);
+        let before = match (week, timeline.default_week) {
+            (Some(week), Some(current)) => week < current,
+            _ => true,
+        };
+        let known = listed.contains(material.id.as_str());
+        if before && !known && material.kind != MaterialKind::Announcement {
+            weeks
+                .entry(Reverse(week))
+                .or_default()
+                .push(data.view(material));
+        }
+    }
+    if let Some(of_no_week) = weeks.get_mut(&Reverse(None)) {
+        of_no_week.sort_by_key(|material| Reverse(material.published_at));
+    }
+    let weeks = weeks.into_iter();
+    Ok(EarlierWeeks {
+        weeks: weeks.map(|(Reverse(week), all)| (week, all)).collect(),
+        maybe_later: timeline.default_week.is_none() && timeline.phase == CoursePhase::Unknown,
+    })
+}
+
+/// `room` titles of `earlier`. A review covers them all, so every week's first title comes before
+/// any week's second, and a model is told when there are more.
+fn list_earlier_weeks(
+    text: &mut String,
+    earlier: EarlierWeeks,
+    room: usize,
+    context: &mut GatedContext,
+) {
+    let all = earlier.titles();
+    if all == 0 {
+        return;
+    }
+    text.push_str(if earlier.maybe_later {
+        "Materials by week, the last first (which weeks were taught isn't known):\n"
+    } else {
+        "Earlier weeks, the newest first:\n"
+    });
+    let sizes: Vec<usize> = earlier.weeks.iter().map(|(_, all)| all.len()).collect();
+    let shares = week_shares(&sizes, room);
+    if shares.contains(&0) {
+        let _ = writeln!(
+            text,
+            "The list isn't complete: {room} of {all} titles, the first one of each week below. \
+             There are more weeks, or materials of no week, that aren't listed."
+        );
+    } else if room < all {
+        let _ = writeln!(
+            text,
+            "The list isn't complete: {room} of {all} titles, the first ones of each week."
+        );
+    }
+    for ((week, mut materials), share) in earlier.weeks.into_iter().zip(shares) {
+        materials.truncate(share);
+        if materials.is_empty() {
+            continue;
+        }
+        let heading = match week {
+            Some(week) => format!("Week {week} materials"),
+            None => "Materials of no week".to_string(),
+        };
+        list_materials(text, &heading, &materials, context);
+    }
+}
+
+/// `room` shared among weeks of `sizes` titles one by one, beginning with the first week.
+fn week_shares(sizes: &[usize], room: usize) -> Vec<usize> {
+    let mut shares = vec![0; sizes.len()];
+    let mut left = room.min(sizes.iter().sum());
+    while left > 0 {
+        for (share, size) in shares.iter_mut().zip(sizes) {
+            if left > 0 && *share < *size {
+                *share += 1;
+                left -= 1;
+            }
+        }
+    }
+    shares
 }
 
 fn list_deadlines(text: &mut String, deadlines: &[views::Deadline], days: u32, at: AsOf) {
@@ -940,8 +1122,8 @@ fn calendar_structure(
         .iter()
         .filter(|event| event.kind == EventKind::ClassEvent)
         .filter_map(|event| {
-            let at = event.starts_at.or(event.due_at)?;
-            Some((course_date(at, resolved.tz), event.title.as_str()))
+            let instant = event.starts_at.or(event.due_at)?;
+            Some((class_day(instant, resolved, at), event.title.as_str()))
         })
         .collect();
     classes.sort();
@@ -980,5 +1162,13 @@ mod tests {
         assert_eq!(fair_shares(&[10, 1000, 1000], 310), vec![10, 150, 150]);
         assert_eq!(fair_shares(&[10, 20], 1000), vec![10, 20]);
         assert_eq!(fair_shares(&[], 1000), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn every_week_keeps_its_first_titles_before_any_gets_more() {
+        assert_eq!(week_shares(&[30, 1, 8, 2], 10), vec![4, 1, 3, 2]);
+        assert_eq!(week_shares(&[2, 3], 40), vec![2, 3]);
+        assert_eq!(week_shares(&[5, 5, 5], 2), vec![1, 1, 0]);
+        assert_eq!(week_shares(&[], 40), Vec::<usize>::new());
     }
 }

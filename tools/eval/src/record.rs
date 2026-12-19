@@ -6,6 +6,7 @@ use pagelamp_core::ai::Effort;
 use pagelamp_core::calendar::CourseCalendar;
 use pagelamp_core::calendar::assemble::{CalendarConflict, ProposedDate};
 use pagelamp_core::calendar::extraction::CalendarExtraction;
+use pagelamp_core::calendar::proof::NotShown;
 use pagelamp_core::calendar::proposal::CalendarProposal;
 use pagelamp_core::calendar::validate::DropCount;
 use pagelamp_core::model::Timestamp;
@@ -105,6 +106,9 @@ pub struct Proposal {
     pub calendar: CourseCalendar,
     pub dates: Vec<ProposedDate>,
     pub conflicts: Vec<CalendarConflict>,
+    /// Records of before it was listed have none.
+    #[serde(default)]
+    pub not_shown: Vec<NotShown>,
     pub dropped: Vec<DropCount>,
     pub low_quality: bool,
     pub passing: bool,
@@ -114,6 +118,7 @@ impl From<CalendarProposal> for Proposal {
     fn from(proposal: CalendarProposal) -> Proposal {
         let mut dates = proposal.dates;
         let mut conflicts = proposal.conflicts;
+        let mut not_shown = proposal.not_shown;
         // A folder file's address is a path on this computer.
         let evidence = dates
             .iter_mut()
@@ -127,7 +132,8 @@ impl From<CalendarProposal> for Proposal {
                     .iter_mut()
                     .flat_map(|c| &mut c.options)
                     .flat_map(|o| &mut o.evidence),
-            );
+            )
+            .chain(not_shown.iter_mut().flat_map(|what| &mut what.evidence));
         for item in evidence {
             item.url = None;
         }
@@ -135,6 +141,7 @@ impl From<CalendarProposal> for Proposal {
             calendar: proposal.calendar,
             dates,
             conflicts,
+            not_shown,
             dropped: proposal.dropped,
             low_quality: proposal.low_quality,
             passing: proposal.passing,

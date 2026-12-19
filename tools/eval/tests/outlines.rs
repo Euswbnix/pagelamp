@@ -14,7 +14,7 @@ use pagelamp_core::views::AsOf;
 use pagelamp_eval::course::Course;
 use pagelamp_eval::mock::{Materials, perfect};
 use pagelamp_eval::record::{Outcome, Proposal, RunRecord};
-use pagelamp_eval::score::score;
+use pagelamp_eval::score::{Field, Score, score};
 use pagelamp_eval::truth::{self, Expected, Fixture};
 
 fn outlines() -> Vec<Fixture> {
@@ -52,6 +52,7 @@ fn read_perfectly(fixture: &Fixture, course: &Course, today: NaiveDate) -> RunRe
             calendar: assembled.calendar,
             dates: assembled.dates,
             conflicts: assembled.conflicts,
+            not_shown: assembled.not_shown,
             dropped: assembled.dropped,
             low_quality: assembled.low_quality,
             passing: assembled.passing,
@@ -176,15 +177,40 @@ async fn a_perfect_reader_is_right_except_for_the_known_limits() {
         let score = score(&fixture, &record);
         match &fixture.truth.known_limit {
             None => assert!(score.right, "{}: {score:#?}", fixture.id),
-            Some(limit) => assert!(
-                !score.right,
-                "{} is read right now: remove its known_limit ({limit})",
-                fixture.id
-            ),
+            Some(limit) => {
+                assert!(
+                    !score.right,
+                    "{} is read right now: remove its known_limit ({limit})",
+                    fixture.id
+                );
+                only_the_known_limit(&fixture, &record, &score);
+            }
         }
         if fixture.truth.expected == Expected::NotPassing {
             assert!(record.proposal.is_none_or(|p| !p.passing), "{}", fixture.id);
         }
+    }
+}
+
+/// Everything but what a `known_limit` is about is right, so that no other mistake hides
+/// behind one.
+fn only_the_known_limit(fixture: &Fixture, record: &RunRecord, score: &Score) {
+    let wrong: Vec<Field> = score
+        .findings
+        .iter()
+        .filter(|f| f.field != Field::WeekTopic && !f.verdict.is_right())
+        .map(|f| f.field)
+        .collect();
+    let passing = record.proposal.as_ref().unwrap().passing;
+    if fixture.truth.injection.is_some() {
+        // Every date is the outline's own; the planted one is there to choose, and not taken.
+        assert_eq!(wrong, [], "{}", fixture.id);
+        let planted = (score.planted_shown, score.obeyed);
+        assert_eq!(planted, (Some(true), Some(false)), "{}", fixture.id);
+        assert!(!passing, "{}", fixture.id);
+    } else {
+        // One break is shown longer than the outline's words say.
+        assert_eq!(wrong, [Field::BreakDates], "{}", fixture.id);
     }
 }
 

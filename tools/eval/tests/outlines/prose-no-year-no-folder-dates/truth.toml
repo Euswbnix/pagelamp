@@ -4,7 +4,6 @@ folder = "DEM222H7 Glass"
 expected = "proposal"
 
 not_stated = ["exam_period", "final_exam", "weeks"]
-known_limit = "\"from the 26th to the 30th of October\" names the month once, at the end, which PageLamp can't read as a range"
 stated_term = { text = "Fall 2026", quote = "Course information for Fall 2026" }
 
 [[segment]]

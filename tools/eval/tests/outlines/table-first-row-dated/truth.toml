@@ -4,7 +4,6 @@ folder = "DEM209H7 Clay"
 expected = "proposal"
 
 not_stated = ["exam_period", "final_exam"]
-known_limit = "weeks without a date of their own are counted on from Week 1 without skipping the reading week, so Weeks 8 to 12 come out a week early"
 stated_term = { text = "Fall 2026", quote = "Fall 2026. Tuesdays." }
 
 [[segment]]

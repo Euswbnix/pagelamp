@@ -274,10 +274,19 @@ pub struct Course {
     /// itself; a model on this computer and the student's own AI app over MCP are unaffected.
     pub material_sharing: crate::ai::MaterialSharing,
     pub hidden: bool,
-    /// False when the LMS no longer lists the course as active (e.g. the term ended). Such
-    /// courses are kept with all their data; only the student removes them.
+    /// False when the LMS no longer lists the course as active (e.g. the term ended), or a
+    /// course's folder isn't there. Such a course is kept, with all its data (a folder course:
+    /// with all its settings, if it has any); only the student removes it.
     pub enrollment_active: bool,
     pub updated_at: Timestamp,
+}
+
+impl Course {
+    /// The course is a folder that isn't in the course folder right now. It is kept for what
+    /// the student set, without its materials; nothing says that the course is over.
+    pub fn folder_not_found(&self) -> bool {
+        !self.enrollment_active && self.source_id.starts_with("folder:")
+    }
 }
 
 /// Origin of a course's effective term dates.
@@ -300,7 +309,7 @@ pub enum TermSource {
 #[serde(rename_all = "snake_case")]
 pub enum AiMaterialsState {
     Readable,
-    /// The student switched AI access off for this course.
+    /// AI access is off for this course: the student's switch, or a folder sync turned it off.
     TurnedOff,
     /// The student marked the course `ai_policy = prohibited` (wins over the switch).
     WithheldByPolicy,
@@ -600,7 +609,8 @@ pub struct Event {
 /// The course that a source's course text (e.g. the iCal "[DEMO101H1 F LEC0101]" suffix)
 /// refers to: the course whose code is a prefix of the text, case-insensitive with spaces
 /// ignored. The longest code wins ("DEMO1011" over "DEMO101"); between equally long codes a
-/// visible course wins over a hidden one (e.g. last year's folder of the same course).
+/// visible course wins over a hidden one (e.g. last year's folder of the same course), then
+/// one that is still listed, or whose folder is there.
 pub fn course_for_hint<'a>(hint: &str, courses: &'a [Course]) -> Option<&'a Course> {
     let target = squash(hint);
     courses
@@ -609,13 +619,16 @@ pub fn course_for_hint<'a>(hint: &str, courses: &'a [Course]) -> Option<&'a Cour
             let code = squash(course.code.as_deref()?);
             (!code.is_empty() && target.starts_with(&code)).then_some((code.len(), course))
         })
-        .max_by_key(|(len, course)| (*len, !course.hidden))
+        .max_by_key(|(len, course)| (*len, !course.hidden, course.enrollment_active))
         .map(|(_, course)| course)
 }
 
-/// Whether a course text (see `course_for_hint`) starts with `code` as a whole token,
-/// case-insensitive with spaces ignored (e.g. a feed event of a removed course): "DEMO101 F"
-/// and "demo 101" name DEMO101, "DEMO1011 S" doesn't ("MAT1" never hides MAT135).
+/// Whether a course text (see `course_for_hint`) names the course with this `code`, for a feed
+/// event of a removed course: case-insensitive, with the spaces of the code ignored. The text
+/// starts with the code as a whole token ("DEMO101 F" and "demo 101" name DEMO101, "DEMO1011 S"
+/// doesn't: "MAT1" never hides MAT135), or, after a code that ends in a digit, with the code and
+/// the H or Y and campus digit some schools' codes end in: "DEMO101H1 F" names DEMO101, as a
+/// folder is called, too.
 pub fn hint_names_code(hint: &str, code: &str) -> bool {
     let code = squash(code);
     if code.is_empty() {
@@ -630,6 +643,12 @@ pub fn hint_names_code(hint: &str, code: &str) -> bool {
                 _ => return false,
             }
         }
+    }
+    if code.ends_with(|c: char| c.is_ascii_digit())
+        && hint.next_if(|c| matches!(c, 'H' | 'Y')).is_some()
+        && hint.next_if(char::is_ascii_digit).is_none()
+    {
+        return false;
     }
     !hint.peek().is_some_and(|c| c.is_alphanumeric())
 }
@@ -716,6 +735,50 @@ pub struct CourseTimeline {
     pub term: TermResolution,
     pub calendar: CalendarStatus,
     pub evidence_items: Vec<EvidenceItem>,
+}
+
+impl CourseTimeline {
+    fn said(&self, code: EvidenceCode) -> Option<&EvidenceItem> {
+        let mut items = self.evidence_items.iter();
+        items.find(|item| item.evidence_code() == Some(code))
+    }
+
+    /// Where the last day of classes comes from: `term.anchor`, unless that source gave none and
+    /// the evidence names another. (`DatesUsed.tsx` goes by the same rule. A last day that is
+    /// only the end of the session's months is named by `end_not_used` alone.)
+    pub fn last_class_source(&self) -> TermAnchorSource {
+        if let Some(item) = self.said(EvidenceCode::LastClassFrom) {
+            let source = item.param("source").unwrap_or_default();
+            serde_json::from_value(source.into()).unwrap_or(self.term.anchor)
+        } else if self.said(EvidenceCode::StudentEndUsed).is_some() {
+            TermAnchorSource::StudentConfirmed
+        } else if self.said(EvidenceCode::InstitutionCalendar).is_some()
+            || self.said(EvidenceCode::FirstHalfEnd).is_some()
+        {
+            TermAnchorSource::InstitutionCalendar
+        } else {
+            self.term.anchor
+        }
+    }
+
+    /// Where the end of exams comes from: an LMS term, a course in it and a folder name none, so
+    /// theirs is the school calendar's, as is that of dates it completes.
+    pub fn exams_end_source(&self) -> Option<TermAnchorSource> {
+        self.term.exams_end?;
+        let completed = self.last_class_source() != self.term.anchor
+            || self.said(EvidenceCode::InstitutionBreaks).is_some()
+            || matches!(
+                self.term.anchor,
+                TermAnchorSource::LmsCourseDates
+                    | TermAnchorSource::LmsTerm
+                    | TermAnchorSource::FolderConfig
+            );
+        Some(if completed {
+            TermAnchorSource::InstitutionCalendar
+        } else {
+            self.term.anchor
+        })
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -814,5 +877,45 @@ mod tests {
         assert!(!hint_names_code("MAT135 F", "MAT1"));
         assert!(!hint_names_code("MAT135", ""));
         assert!(!hint_names_code("MA", "MAT135"));
+    }
+
+    /// A folder is often called by the short code where the feed has the full one.
+    #[test]
+    fn a_feed_hint_names_a_code_without_its_ending() {
+        for hint in [
+            "PHYS100",
+            "PHYS100H1",
+            "PHYS100H1 F LEC0101",
+            "PHYS100Y1 F",
+            "phys 100h5 s",
+            "PHYS100H1-F-LEC0101",
+            "PHYS100 H1 F",
+        ] {
+            assert!(hint_names_code(hint, "PHYS100"), "{hint}");
+            assert!(hint_names_code(hint, "phys 100"), "{hint}");
+        }
+        for hint in [
+            "PHYS1001",
+            "PHYS1001H1 F",
+            "PHYS100H",
+            "PHYS100H F",
+            "PHYS100HF",
+            "PHYS100H 1",
+            "PHYS100H1X",
+            "PHYS100H12",
+            "PHYS100H1H1",
+            "PHYS100A1",
+            "PHYS10",
+        ] {
+            assert!(!hint_names_code(hint, "PHYS100"), "{hint}");
+        }
+        for hint in ["MAT135", "MAT135H5 F LEC0101", "MAT135Y1"] {
+            assert!(!hint_names_code(hint, "MAT1"), "{hint}");
+        }
+        // Only after a digit, and never the other way round.
+        assert!(!hint_names_code("SEMH1 F", "SEM"));
+        assert!(!hint_names_code("PHYS100H1H5", "PHYS100H"));
+        assert!(!hint_names_code("PHYS100 F", "PHYS100H1"));
+        assert!(!hint_names_code("PHYS100H5 F", "PHYS100H1"));
     }
 }

@@ -33,6 +33,7 @@ mod lock;
 mod material_file;
 mod mcp_config;
 mod reminders;
+mod source_removal;
 mod sync;
 pub mod trash;
 mod updates;
@@ -57,6 +58,7 @@ pub use course::{
 };
 pub use material_file::LocalFileUse;
 pub use reminders::{DayOfWeek, Reminder, ReminderKind, ReminderSettings};
+pub use source_removal::{FolderOutcome, SourceFolder, SourceRemoval, SourceRemovalPreview};
 pub use updates::{
     Shell, StartupTasks, SyncDue, UpdateChannel, UpdateCheckOutcome, UpdateCheckRecord,
     UpdatePrefs, WhatsNew, WhatsNewTopic,
@@ -66,12 +68,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, Utc};
 use pagelamp_canvas::CanvasConfig;
 pub use pagelamp_core::auto_sync::{AutoSync, AutoSyncTrigger, SyncPrefs};
 use pagelamp_core::model::{
-    AiMaterialsState, AiPolicy, Course, SearchHit, SourceErrorKind, SourceKind, SourceRecord,
-    StoreCounts, StoredStudyPlan, TermSource, Timestamp,
+    AiMaterialsState, AiPolicy, SearchHit, SourceErrorKind, SourceKind, SourceRecord, StoreCounts,
+    StoredStudyPlan, TermSource, Timestamp,
 };
 use pagelamp_core::paths;
 use pagelamp_core::secrets::{KeychainSecrets, SecretBackend};
@@ -83,6 +85,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::course::downloads::step;
 use crate::lock::SyncLock;
 
 // ---------------------------------------------------------------------------------------------
@@ -135,6 +138,9 @@ pub struct AppError {
     /// How long the provider asked to wait before trying again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_after_secs: Option<u32>,
+    /// A source that couldn't be removed: its folders of downloads that aren't where they were.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<SourceFolder>,
 }
 
 impl AppError {
@@ -145,6 +151,7 @@ impl AppError {
             blocked: None,
             model_error: None,
             retry_after_secs: None,
+            folders: Vec::new(),
         }
     }
 
@@ -181,7 +188,11 @@ impl From<pagelamp_llm::LlmError> for AppError {
 
 impl std::fmt::Display for AppError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
+        f.write_str(&self.message)?;
+        for folder in &self.folders {
+            write!(f, "\n{folder}")?;
+        }
+        Ok(())
     }
 }
 
@@ -246,6 +257,9 @@ pub struct AppStatus {
     /// automatic sync has read lightly since its last full sync (`sources[].last_synced_at`
     /// keeps meaning the full sync). A source without an entry has that one clock.
     pub deadlines_synced_at: BTreeMap<String, Timestamp>,
+    /// The pre-update backup was to go with a removed course, and deleting it failed: it is
+    /// still in the data folder. Tried again at each start and each sync.
+    pub backup_deletion_failed: bool,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -572,7 +586,7 @@ impl App {
         };
         // Courses synced by an older version are in its logs but not remembered yet.
         app.remember_course_names();
-        app.settle_restores_at_open();
+        app.settle_at_open();
         Ok(app)
     }
 
@@ -626,7 +640,9 @@ impl App {
     }
 
     fn write_store(&self) -> Result<Store> {
-        Ok(Store::open(&self.db_path())?)
+        let store = Store::open(&self.db_path())?;
+        store.wait_for_long_writes()?;
+        Ok(store)
     }
 
     // ----- status & sources ----------------------------------------------------------------
@@ -643,6 +659,15 @@ impl App {
             auto_sync: pagelamp_core::auto_sync::auto_sync(&store)?,
             deadlines_synced_at: pagelamp_core::auto_sync::light_sync(&store)?
                 .later_than_full(&sources),
+            // (Unless it is gone by now: deleted by hand, say.)
+            backup_deletion_failed: store.backup_deletion()?.is_some_and(|request| {
+                request.failed
+                    && pagelamp_core::store::has_database_backup_made_by(
+                        &self.db_path(),
+                        request.requested_at.into(),
+                    )
+                    .unwrap_or(true)
+            }),
             sources,
             sync_in_progress: lock::is_locked(&paths::sync_lock_path_in(&self.data_dir)),
         })
@@ -760,48 +785,93 @@ impl App {
         )
     }
 
-    /// Removes the source, everything synced from it, the files downloaded for its Canvas
-    /// courses and its keychain secret; this app's model runs that read its courses stop. A
-    /// folder source has no secret, and the student's own folder is never touched. `Busy` while
-    /// a sync runs (it could write those files).
-    pub fn remove_source(&self, source_id: &str) -> Result<()> {
+    /// Removes the source, everything synced from it and its keychain secret; this app's model
+    /// runs that read its courses stop. The folders of downloads of its Canvas courses go to the
+    /// Trash first; the result says where each is (`SourceRemoval`). A folder source has no
+    /// secret, and the student's own folder is never touched. `Busy` while a sync runs (it could
+    /// write those files).
+    pub fn remove_source(&self, source_id: &str) -> Result<SourceRemoval> {
         let _lock = SyncLock::acquire(&paths::sync_lock_path_in(self.data_dir()))?;
         let store = self.write_store()?;
         let Some(source) = store.get_source(source_id)? else {
             return Err(unknown_source(source_id));
         };
+        store.overwrite_what_is_deleted()?;
         // Its course names may be in the logs: keep them for the report's pseudonymisation.
         self.remember_course_names();
-        if source.kind == SourceKind::Canvas {
-            // Files first: if deleting fails, the source stays and removing can be retried.
-            self.remove_downloaded_files(&store, source_id)?;
+        // Files first: without the rows nothing would know them any more. If a step fails, the
+        // source stays and removing can be retried.
+        let mut moved = source_removal::MovedDownloads::default();
+        let gone = match source.kind {
+            SourceKind::Canvas => self.move_downloads(&store, source_id, &mut moved),
+            SourceKind::Folder | SourceKind::Ical => Ok(()),
         }
-        // Before the row goes: if this fails the source stays and removing can be retried.
-        self.forget_light_sync(&store, source_id)?;
-        // What its courses' syncs noted as not read names those courses, and the dates records
-        // hold their ids (course ids start with the source's): they go with the source row, in
-        // one transaction.
+        .and_then(|()| self.remove_source_data(&store, source_id));
+        if let Err(err) = gone {
+            self.give_back_downloads(&store, source_id, &mut moved);
+            return Err(AppError {
+                folders: moved.removal.folders,
+                ..err
+            });
+        }
+        step();
+        self.clear_up_after_source(&store, &source, &mut moved.removal);
+        Ok(moved.removal)
+    }
+
+    /// `remove_source`: everything the database has of it.
+    fn remove_source_data(&self, store: &Store, source_id: &str) -> Result<()> {
+        self.forget_light_sync(store, source_id)?;
+        // What its courses' syncs noted as not read names those courses, and the dates records,
+        // "Not now" and the count of proposals hold their ids (course ids start with the
+        // source's): they go with the source row, in one transaction.
         let prefix = format!("{source_id}/");
         let courses = store.in_transaction(|store| {
             let mut courses = store.list_courses(true)?;
             courses.retain(|course| course.source_id == source_id);
             pagelamp_core::coverage::remove_for_source(store, source_id)?;
             pagelamp_core::term::forget_dates_records(store, |id| id.starts_with(&prefix))?;
+            pagelamp_core::snooze::forget_course_ids(store, |id| id.starts_with(&prefix))?;
+            store.forget_file_records(|id| id.starts_with(&prefix))?;
+            store.forget_set_aside(source_id)?;
+            let wants_backup_gone = store.tombstones()?.iter().any(|t| {
+                t.source_id == source_id && t.state == TombstoneState::Pending && t.delete_backup
+            });
             store.remove_source(source_id)?;
+            // The pre-update backup holds course text too, so it also goes with the last source.
+            // Asked for here, so that a quit before it is deleted doesn't leave it for good.
+            if wants_backup_gone || store.list_sources()?.is_empty() {
+                store.ask_backup_deletion(Utc::now())?;
+            }
             Ok(courses)
         })?;
         for course in &courses {
             self.stop_course_runs(&course.id, false);
         }
-        if source.kind != SourceKind::Folder {
-            self.secrets.delete(source_id)?;
-        }
-        // The pre-update backup holds course text too: it goes with the last source.
-        if store.list_sources()?.is_empty() {
-            pagelamp_core::store::delete_database_backups(&self.db_path())
-                .map_err(pagelamp_core::Error::from)?;
-        }
         Ok(())
+    }
+
+    /// `remove_source`, once the source is gone: its secret and the pre-update backup. The source
+    /// is gone whatever happens here, so what couldn't be deleted is part of the answer, no error.
+    fn clear_up_after_source(
+        &self,
+        store: &Store,
+        source: &SourceRecord,
+        removal: &mut SourceRemoval,
+    ) {
+        if source.kind != SourceKind::Folder
+            && let Err(err) = self.secrets.delete(&source.id)
+        {
+            tracing::warn!("could not delete a source's secret: {err}");
+            removal.secret_left = true;
+        }
+        // With the last source, or because a removed course of this one asked for it.
+        if let Err(err) = self.delete_requested_backup(store) {
+            tracing::warn!("could not delete the pre-update backup: {:?}", err.kind);
+            removal.backup_left = true;
+        }
+        // Last, so that no copy of anything deleted here stays in the database's files.
+        store.checkpoint_after_purge();
     }
 
     /// Record the current course names for the diagnostic report (`diagnostics`). Failing
@@ -817,78 +887,6 @@ impl App {
         if let Err(err) = remembered {
             tracing::warn!("could not update the course alias list ({:?})", err.kind);
         }
-    }
-
-    /// Delete the download directories of every course of this Canvas source, all direct
-    /// children of `files/`: its current `<CODE>-<id>/`, the directories its materials' local
-    /// copies are in, and any other `…-<id>/` (the same course under an older code) unless
-    /// another source has a course with that id. A directory another source's course uses is
-    /// kept (compared case-insensitively and in NFC, as APFS and NTFS do).
-    fn remove_downloaded_files(&self, store: &Store, source_id: &str) -> Result<()> {
-        let files_dir = paths::files_dir_in(self.data_dir());
-        let dirs_of = |course: &Course| -> Result<Vec<PathBuf>> {
-            let mut dirs = vec![pagelamp_canvas::course_files_dir(
-                &files_dir,
-                course.code.as_deref(),
-                &course.external_id,
-            )];
-            for material in store.list_materials(&course.id)? {
-                let parent = material
-                    .local_path
-                    .as_deref()
-                    .and_then(|p| download_dir_of(&files_dir, Path::new(p)));
-                if let Some(parent) = parent {
-                    dirs.push(parent);
-                }
-            }
-            Ok(dirs)
-        };
-        let suffix_of =
-            |course: &Course| fold_name(&pagelamp_canvas::course_dir_suffix(&course.external_id));
-        let mut own = Vec::new();
-        let mut own_suffixes = std::collections::HashSet::new();
-        let mut kept = std::collections::HashSet::new();
-        let mut other_suffixes = std::collections::HashSet::new();
-        for course in store.list_all_courses()? {
-            let dirs = dirs_of(&course)?;
-            if course.source_id == source_id {
-                own.extend(dirs);
-                own_suffixes.insert(suffix_of(&course));
-            } else {
-                kept.extend(dirs.iter().map(|dir| dir_key(dir)));
-                other_suffixes.insert(suffix_of(&course));
-            }
-        }
-        // The same courses under older codes: `<OLDCODE>-<id>`.
-        own_suffixes.retain(|suffix| !other_suffixes.contains(suffix));
-        if let Ok(entries) = std::fs::read_dir(&files_dir) {
-            for entry in entries.flatten() {
-                let name = fold_name(&entry.file_name().to_string_lossy());
-                if own_suffixes
-                    .iter()
-                    .any(|suffix| name.ends_with(suffix.as_str()))
-                {
-                    own.push(entry.path());
-                }
-            }
-        }
-        own.sort();
-        own.dedup();
-        for dir in own
-            .iter()
-            .filter(|dir| !kept.contains(&dir_key(dir)) && is_download_dir(&files_dir, dir))
-        {
-            remove_download_dir(dir).map_err(|err| {
-                AppError::new(
-                    AppErrorKind::Internal,
-                    format!(
-                        "Could not delete the downloaded course files in {}: {err}",
-                        pagelamp_core::diagnostics::shorten_home(&dir.display().to_string())
-                    ),
-                )
-            })?;
-        }
-        Ok(())
     }
 
     /// Replace an expired/revoked Canvas token or a changed feed URL without removing the
@@ -1160,22 +1158,6 @@ impl App {
 
 // ----- facade helpers ---------------------------------------------------------------------------
 
-/// Whether `dir` can be a download directory: a direct child of `files_dir` whose name is a
-/// plain name (never `..` or `.`, which would reach `files_dir` itself or the data folder).
-pub(crate) fn is_download_dir(files_dir: &Path, dir: &Path) -> bool {
-    dir.parent() == Some(files_dir)
-        && matches!(
-            dir.components().next_back(),
-            Some(std::path::Component::Normal(_))
-        )
-}
-
-/// The download directory a material's local copy is in (see `is_download_dir`).
-pub(crate) fn download_dir_of(files_dir: &Path, local_path: &Path) -> Option<PathBuf> {
-    let dir = local_path.parent()?;
-    is_download_dir(files_dir, dir).then(|| dir.to_path_buf())
-}
-
 /// A download directory's name as the file system compares it: case-insensitive, NFC.
 pub(crate) fn dir_key(dir: &Path) -> String {
     dir.file_name()
@@ -1189,8 +1171,8 @@ pub(crate) fn fold_name(name: &str) -> String {
     name.nfc().collect::<String>().to_lowercase()
 }
 
-/// Remove one download directory: a directory with everything in it, a symbolic link itself
-/// (never what it points to); anything else (a stray file) is left alone.
+/// Delete one download directory for good, with everything in it ("Delete permanently"); a
+/// symbolic link itself, never what it points to; anything else (a stray file) is left alone.
 pub(crate) fn remove_download_dir(dir: &Path) -> std::io::Result<()> {
     let metadata = match std::fs::symlink_metadata(dir) {
         Ok(metadata) => metadata,
@@ -1393,6 +1375,8 @@ struct AppTypes {
     evidence_signal: pagelamp_core::model::EvidenceSignal,
     // alpha.2 (types first; methods with schema v4)
     removal_preview: RemovalPreview,
+    source_removal: SourceRemoval,
+    source_removal_preview: SourceRemovalPreview,
     remove_options: RemoveOptions,
     removal_report: RemovalReport,
     restore_outcome: RestoreOutcome,

@@ -99,10 +99,14 @@ move.
 - **What's new matches what ships.** Every feature this release turns on for students has its
   `WhatsNewTopic` row in `crates/pagelamp-app/src/updates.rs` (`WHATS_NEW`, introduced in this
   version) and its desktop copy, and no row names a feature that is still behind a switch
-  (`REMOVAL_UI`, `CALENDAR_UI`, `AI_SETUP_ENABLED`, `REMINDERS_UI`…) in this build. A row lands in
+  (`DATES_V2_UI`, `CALENDAR_UI`, `AI_SETUP_ENABLED`, `REMINDERS_UI`…) in this build. A row lands in
   the same branch as its feature. A row that first ships in a later release than its
   `introduced_in` version is never shown to people upgrading from that version, so fix the
   version before tagging.
+- **The time zone rules are current.** Windows, and a Linux without zone files, use the table that
+  comes with `jiff-tzdb`; governments change their clocks at a few weeks' notice. Run
+  `cargo update jiff-tzdb@1`, regenerate the notices (`node .github/scripts/third-party-notices.mjs`)
+  and commit both if there is a newer one.
 - A rehearsal of that commit passed (next section).
 
 ## Rehearsal from main
@@ -211,7 +215,9 @@ still checked in every rehearsal.
    the newest copy is kept). The data folder is `~/Library/Application Support/dev.PageLamp.PageLamp`
    on macOS, `%APPDATA%\PageLamp\PageLamp\data` on Windows, `$XDG_DATA_HOME/pagelamp` (usually
    `~/.local/share/pagelamp`) on Linux, or `PAGELAMP_HOME` if set. To go back:
-   1. Quit PageLamp and every AI app that runs `pagelamp mcp` (Claude Desktop, Codex, …).
+   1. Quit PageLamp and every AI app that runs `pagelamp mcp` (Claude Desktop, Codex, …). If the
+      last good release is v0.3.0-alpha.1 or older, copy the data folder's `files/` somewhere else
+      first: their sync deletes the files there that the restored database doesn't know.
    2. Install the last good release by hand (after step 1 of this list, it won't be updated to the
       bad one again).
    3. In the data folder, rename `pagelamp.db` to `pagelamp.db.broken` (and `pagelamp.db-wal`,

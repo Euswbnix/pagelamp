@@ -43,7 +43,7 @@ pub struct AppProposalReply {
     pub dropped: Vec<DropCount>,
     /// Places where claims disagree: the student chooses.
     pub conflicts: u32,
-    /// No conflicts and not low quality.
+    /// The materials show every date, and nothing is left to choose (`Assembled::passing`).
     pub passing: bool,
     /// Proposals this course may still get today.
     pub left_today: u32,
@@ -69,6 +69,21 @@ pub enum AppProposalError {
 struct DayCounts {
     date: Option<NaiveDate>,
     counts: BTreeMap<String, u32>,
+}
+
+/// Drop the courses `gone` picks from the day's counts (`snooze::forget_course_ids`).
+pub(crate) fn forget_counts(store: &Store, gone: impl Fn(&str) -> bool) -> crate::Result<()> {
+    let Some(mut day) = store.setting_or_absent::<DayCounts>(COUNTS_KEY)? else {
+        return Ok(());
+    };
+    let before = day.counts.len();
+    day.counts.retain(|id, _| !gone(id));
+    if day.counts.is_empty() && before > 0 {
+        store.remove_setting(COUNTS_KEY)?;
+    } else if day.counts.len() != before {
+        store.set_setting(COUNTS_KEY, &day)?;
+    }
+    Ok(())
 }
 
 /// Check `extraction` against `course`'s materials and store the proposal (see the module
@@ -154,6 +169,7 @@ pub fn propose_from_ai_app(
                 dates: assembled.dates.clone(),
                 checks: CalendarChecks {
                     conflicts: assembled.conflicts.clone(),
+                    not_shown: assembled.not_shown.clone(),
                     dropped: assembled.dropped.clone(),
                     low_quality: assembled.low_quality,
                     passing: assembled.passing,

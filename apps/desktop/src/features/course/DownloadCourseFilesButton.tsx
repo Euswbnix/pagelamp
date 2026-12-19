@@ -54,10 +54,14 @@ export function DownloadCourseFilesButton({
       toast.info(tc("errors.busy"));
       return;
     }
-    const { lastSummary, runError } = useSyncStore.getState();
+    const { lastSummary, runError, stoppedByUser, bySource } = useSyncStore.getState();
     const result = lastSummary?.results[0];
-    // Files that were skipped (too large, locked) are only explained in the run's warnings.
-    const warnings = result?.warnings ?? [];
+    // Files that were skipped (too large, locked) are only explained in the run's warnings, and
+    // so is where the student's copy of a file with a new version is now. A run that was
+    // stopped or failed comes back without them, but it said them on its way.
+    const warnings = result?.ok
+      ? result.warnings
+      : Object.values(bySource).flatMap((source) => source.warnings);
     const description =
       warnings.length > 0 ? (
         <ul className="mt-1 space-y-0.5">
@@ -71,8 +75,10 @@ export function DownloadCourseFilesButton({
           ) : null}
         </ul>
       ) : undefined;
-    if (runError) toast.error(errorText(runError));
-    else if (result && !result.ok) toast.error(tc(`sourceError.${result.error_kind ?? "other"}`));
+    if (runError) toast.error(errorText(runError), { description });
+    else if (stoppedByUser) toast.info(tc("sync.stopped"), { description });
+    else if (result && !result.ok)
+      toast.error(tc(`sourceError.${result.error_kind ?? "other"}`), { description });
     else if (result?.files_downloaded) {
       toast.success(t("download.done", { count: result.files_downloaded }), { description });
     } else if (warnings.length > 0) toast.warning(t("download.someSkipped"), { description });

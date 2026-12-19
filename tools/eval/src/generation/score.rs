@@ -1866,10 +1866,12 @@ fn minutes_a_week(ask: &Ask) -> u32 {
     ask.hours_per_week.unwrap_or(HOURS_PER_WEEK) * 60
 }
 
-/// The most minutes a study day holds.
+/// The most minutes a study day holds: at least 45, as far as the week's hours go. (Counted here
+/// once more: the scheduler is checked with it.)
 fn minutes_a_day(ask: &Ask) -> u32 {
     let study_days = 7 - u32::try_from(free_days(ask).len()).unwrap_or(0).min(6);
-    (minutes_a_week(ask) / study_days).min(240)
+    let week = minutes_a_week(ask);
+    (week / study_days).min(240).max(week.min(45))
 }
 
 /// The week of the plan that `day` is in, counted from its first day.
