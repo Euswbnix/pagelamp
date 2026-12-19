@@ -1,8 +1,8 @@
 // The weekly note (M3, preview builds; design §5.3, §7; the Tauri app's WeeklyNoteCard), between
-// Next 7 days and Your study plan: a few sentences on the week and three things to focus on, from
-// the courses' structure and the plan (no material text is sent). The note shown (the run's new
-// one, the newest kept, or one picked from the earlier notes) with its week, the AI-generated line,
-// Copy and Delete…; "≈ $x" and Write My Weekly Note; the run's headline and stage with Stop; how it
+// Next 7 days and Your study plan: a few sentences on today and the next 7 days and up to three
+// things to focus on, from the courses' structure and the plan (no material text is sent). The note
+// shown (the run's new one, the newest kept, or one picked from the earlier notes) with the days it
+// covers, the AI-generated line, Copy and Delete…; "≈ $x" and Write My Weekly Note; the run's headline and stage with Stop; how it
 // ended; and Monday's line when Monday's note wasn't prepared.
 //
 // The run belongs to the app (WeeklyNoteModel): leaving This Week doesn't stop it. VoiceOver hears
@@ -306,8 +306,8 @@ private struct WeeklyNoteView: View {
                 .font(PLType.callout.font)
                 .foregroundStyle(.secondary)
             }
-            if text.isEarlierWeek(note, now: model.clock()) {
-                Text(l10n("weeklyNote.earlierWeek"))
+            if text.isOver(note, now: model.clock()) {
+                Text(l10n("weeklyNote.over"))
                     .font(PLType.callout.font)
                     .foregroundStyle(.secondary)
             }

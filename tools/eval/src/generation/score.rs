@@ -2396,7 +2396,12 @@ mod tests {
             for due in deadlines.iter().filter(|due| due.course == course.code) {
                 let late = if due.time == time { late } else { 0 };
                 let date = due.date + TimeDelta::days(late);
-                sent.push_str(&format!("- {date} {} (assignment_due)\n", due.title));
+                let when = format!(
+                    "{}, {}",
+                    date.format("%A, %Y-%m-%d"),
+                    due.time.format("%H:%M")
+                );
+                sent.push_str(&format!("- {when}: {} (assignment_due)\n", due.title));
             }
             sent.push_str("</course_structure>\n");
         }

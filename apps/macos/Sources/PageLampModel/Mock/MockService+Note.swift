@@ -1,6 +1,6 @@
 // Weekly notes in the mock (M3; design §5.3), like the Tauri mock's weeklyNote.ts where it follows
-// the facade: the note written from the courses' structure, the deadlines of the next 7 days and
-// the plan (never a material's text), the AI gate (Monday's run never goes over the budget), the
+// the facade: the note on the day it's written and the 7 after it (`NoteDays`), from the courses'
+// structure, the deadlines of those days and the plan (never a material's text), the AI gate (Monday's run never goes over the budget), the
 // run's stages with Stop between them, the last 5 kept, and "prepare it when I open PageLamp on
 // Monday": due on a Monday in the calendar's zone, with the opt-in on, a provider for the note
 // (an API key or a model on this computer), no try yet that day and something to write about, the
@@ -107,8 +107,8 @@ extension MockService {
     }
 
     /// What the note writes about at `date` (the facade's note context): the active courses that
-    /// show, the next 7 days' deadlines and the plan's items of the last week, a hidden or removed
-    /// course's left out.
+    /// show, the deadlines of the days it covers (no classes) and the plan's items of the last
+    /// week, a hidden or removed course's left out.
     struct NoteWeek {
         var active: [MockCourse]
         var due: [Deadline]
@@ -128,17 +128,9 @@ extension MockService {
         let planItems = db.studyPlan?.plan.items.filter { item in
             item.date >= weekAgo && item.date <= today && !(item.courseId.map { leftOut.contains($0) } ?? false)
         } ?? []
-        return NoteWeek(
-            active: active, due: deadlines(in: courses, daysAhead: 7, daysBack: 0, at: date), planItems: planItems
-        )
-    }
-
-    /// The Monday of `date`'s week, "YYYY-MM-DD" (whatever day the calendar's weeks start on).
-    func noteWeekOf(_ date: Date) -> String {
-        let day = calendar.startOfDay(for: date)
-        let sinceMonday = (calendar.component(.weekday, from: day) + 5) % 7
-        let monday = calendar.date(byAdding: .day, value: -sinceMonday, to: day) ?? day
-        return IsoDate.string(from: monday, calendar: calendar)
+        let due = NoteDays(now: date, calendar: calendar)
+            .deadlines(deadlines(in: courses, daysAhead: 9, daysBack: 0, at: date), from: date)
+        return NoteWeek(active: active, due: due, planItems: planItems)
     }
 
     // MARK: - A run
@@ -156,15 +148,13 @@ extension MockService {
         guard !week.isEmpty else {
             throw PageLampFailure(
                 kind: .blocked,
-                message: "There is nothing to write about this week: no active course, no deadline in the next 7 days and no study plan item.",
+                message: "There is nothing to write about: no active course, no deadline in the next 7 days and no study plan item.",
                 blocked: .nothingToWrite
             )
         }
         let active = week.active
         let due = week.due
         let run = try aiRun(.weeklyNote, overrideBudget: options.overrideBudget && !options.automatic)
-        // The "model's" note: what's due (not the classes) and the first things to get ahead on.
-        let dueWork = due.filter { $0.event.kind != .classEvent }
 
         let summary = ContextSummary(
             courses: active.map {
@@ -188,16 +178,24 @@ extension MockService {
         try await noteStep(generationId, 2, observer)
         observer.onEvent(event: .finished(ok: true))
 
+        // The "model's" note: what's due and the first things to get ahead on, with days by
+        // weekday and date as the prompt asks (a note is read on later days too).
+        let days = NoteDays(now: started, calendar: calendar)
+        let span = "From \(namedDay(days.from)) to \(namedDay(days.to))"
+        let text = if let first = due.first, let when = first.event.dueAt ?? first.event.startsAt {
+            "\(span), \(due.count) deadlines are ahead across your courses. The first is \(first.event.title) on "
+                + "\(namedDay(IsoDate.string(from: when, calendar: calendar))): start with it, and keep an hour for the readings."
+        } else {
+            "\(span), nothing is due in your courses. It's a good time to go over the last lectures."
+        }
         let note = WeeklyNote(
             meta: GenerationMeta(
                 generationId: generationId, feature: .weeklyNote, backendLabel: run.backendLabel, model: run.model,
                 onDevice: run.onDevice, createdAt: started, usage: usage,
                 estCostMicroUsd: run.onDevice ? nil : Self.noteCost, estimated: false, context: summary, promptVersion: 1
             ),
-            weekOf: noteWeekOf(started),
-            text: "This week you have \(dueWork.count) deadlines across \(active.count) active courses. Start with the "
-                + "earliest one, and keep an hour for this week's readings. Your study plan is on track so far.",
-            focus: dueWork.prefix(Self.focusItems).map {
+            from: days.from, to: days.to, text: text,
+            focus: due.prefix(Self.focusItems).map {
                 NoteFocus(text: "Get ahead on \($0.event.title) before it's due.", courseId: $0.event.courseId)
             },
             automatic: options.automatic,
@@ -206,6 +204,13 @@ extension MockService {
         db.features.runs.notes.insert(note, at: 0)
         db.features.runs.notes = Array(db.features.runs.notes.prefix(Self.notesKept))
         return note
+    }
+
+    /// "Tuesday, 2026-09-29", as the note's data name a day.
+    private func namedDay(_ iso: String) -> String {
+        guard let day = IsoDate.date(from: iso, calendar: calendar) else { return iso }
+        let style = Date.FormatStyle(locale: Locale(identifier: "en_US"), calendar: calendar, timeZone: calendar.timeZone)
+        return "\(day.formatted(style.weekday(.wide))), \(iso)"
     }
 
     /// A run's step, then Stop: a run asked to stop ends here, cancelled (nothing is kept; Monday's
