@@ -125,26 +125,26 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
     the dates of the breaks, the last class and the end of exams in the days you plan and of a break
     that ended in the 7 days before, the titles and kinds of this and next week's materials (or of
     the last 14 days' materials when its weeks aren't known), and the titles, kinds, dates and times
-    of its deadlines (assignments, quizzes, exams and planner items, and entries of its calendar
-    that may be work to hand in: those whose title looks like graded work, and those a calendar feed
-    has at one time of a day without a length; not its other classes) in the days you plan and on
-    the day after them, with PageLamp's ids for the course and those materials, which include your
-    Canvas site's address or your folder and file names. The titles, kinds, dates and times of the
-    deadlines in your calendar that no course is linked to are sent too, for the same days. PageLamp
-    can't tell whether such an entry is for a course or your own, so it goes by the words: an entry
-    whose title (or the text in brackets behind it) has a word such as quiz, test, exam, due or
-    submit is sent, even if it is your own ("Eye exam"), and so is whatever Canvas's calendar feed
-    says is an assignment. Your own notes in Canvas's planner, the entries of your Canvas calendar
-    that are for no course, and entries without such a word aren't sent. An entry that names a
-    course you hid or removed is left out, but when it doesn't name its course, PageLamp can't tell
-    that it belongs to one of those, and sends it like the others. Of a break only its kind is
-    sent, not the name your course gives it. Courses whose AI access is off, whose AI policy is "No
-    AI" or that you haven't answered `allowed` for are planned from this structure too, also with a
-    model in the cloud; hidden and removed courses are left out. If you hide or remove one while a
-    plan or a weekly note is being written, nothing is sent again and the result isn't kept. A
-    plan's request also holds today's date, the days the plan covers, your study hours, your days
-    off and what you type in *Anything to focus on?* (`--note`, up to 500 characters), which is not
-    kept.
+    of its deadlines (assignments, quizzes and exams, pages and discussions with a to-do date, and
+    entries of its calendar that may be work to hand in: those whose title looks like graded work,
+    and those a calendar feed has at one time of a day without a length; not its other classes) in
+    the days you plan and on the day after them, with PageLamp's ids for the course and those
+    materials, which include your Canvas site's address or your folder and file names. The titles,
+    kinds, dates and times of the deadlines in your calendar that no course is linked to are sent
+    too, for the same days. PageLamp can't tell whether such an entry is for a course or your own,
+    so it goes by the words: an entry whose title (or the text in brackets behind it) has a word
+    such as quiz, test, exam, due or submit is sent, even if it is your own ("Eye exam"), and so is
+    whatever Canvas's calendar feed says is an assignment. Your own notes in Canvas's planner (also
+    those you put under a course), the entries of your own Canvas calendar, and entries without such
+    a word aren't sent. An entry that names a course you hid or removed is left out, unless it names
+    one you see as well; when it doesn't name its course, PageLamp can't tell that it belongs to one
+    of those, and sends it like the others. Of a break only its kind is sent, not the name your
+    course gives it. Courses whose AI access is off, whose AI policy is "No AI" or that you haven't
+    answered `allowed` for are planned from this structure too, also with a model in the cloud;
+    hidden and removed courses are left out. If you hide or remove one while a plan or a weekly note
+    is being written, nothing is sent again and the result isn't kept. A plan's request also holds
+    today's date, the days the plan covers, your study hours, your days off and what you type in
+    *Anything to focus on?* (`--note`, up to 500 characters), which is not kept.
   - *Explain a week* (`pagelamp explain <course>`) sends the text of one week of a course's
     materials (or of its last 14 days' materials when the course's weeks aren't known), with the
     course's name, the week number and the materials' titles. It never runs for a hidden course or

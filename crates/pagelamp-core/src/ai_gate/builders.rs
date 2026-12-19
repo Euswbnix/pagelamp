@@ -37,7 +37,7 @@ use crate::graded;
 use crate::lifecycle::is_active;
 use crate::model::{
     AiMaterialsState, Chunk, Confidence, Course, CoursePhase, CourseTimeline, EventKind, Material,
-    MaterialKind, Module, StoredStudyPlan, TextStatus, title_names_code,
+    MaterialKind, Module, StoredStudyPlan, TextStatus, entry_names_course,
 };
 use crate::planner::{MAX_HORIZON_DAYS, minutes_per_day};
 use crate::store::Store;
@@ -746,24 +746,24 @@ fn deadlines_ahead(
 
 /// The block of the deadlines no course is linked to: a calendar names its courses otherwise than
 /// PageLamp, or not at all. Without it, every course says "none" and nothing seems to be due.
-/// Left out are those whose title names a course the student hid or removed, and none they see
-/// ("DEMO101: Quiz 2"). One that names no course at all can't be told apart. `None` when there are
-/// none.
+/// Left out are those that name a course the student hid or removed, and none they see ("DEMO101:
+/// Quiz 2", `entry_names_course`). One that names no course at all can't be told apart. `None` when
+/// there are none.
 fn unlinked_deadlines(store: &Store, ahead: Ahead, at: AsOf) -> crate::Result<Option<String>> {
     let (hidden, seen): (Vec<Course>, Vec<Course>) = store
         .list_courses(true)?
         .into_iter()
         .partition(|c| c.hidden);
-    let codes = |courses: Vec<Course>| courses.into_iter().filter_map(|course| course.code);
-    let removed = store.tombstones()?.into_iter().filter_map(|t| t.code);
-    let withheld: Vec<String> = codes(hidden).chain(removed).collect();
-    let seen: Vec<String> = codes(seen).collect();
+    let called = |courses: Vec<Course>| courses.into_iter().map(|c| (c.code, c.name));
+    let removed = store.tombstones()?.into_iter().map(|t| (t.code, t.name));
+    let withheld: Vec<(Option<String>, String)> = called(hidden).chain(removed).collect();
+    let seen: Vec<(Option<String>, String)> = called(seen).collect();
     let mut deadlines = deadlines_ahead(store, None, ahead, at)?;
     deadlines.retain(|deadline| {
         let event = &deadline.event;
-        let names = |code: &String| {
-            let hint = event.course_hint.as_deref().unwrap_or_default();
-            title_names_code(&event.title, code) || title_names_code(hint, code)
+        let names = |(code, name): &(Option<String>, String)| {
+            let hint = event.course_hint.as_deref();
+            entry_names_course(&event.title, hint, code.as_deref(), name)
         };
         !withheld.iter().any(names) || seen.iter().any(names)
     });

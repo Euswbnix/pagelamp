@@ -143,8 +143,22 @@ describe("mock weekly note", () => {
       false,
       false,
     ]);
-    const note = { ...due, kind: "planner_item" as const };
-    expect([note, { ...note, ...own }].map(isDeadline)).toEqual([true, false]);
+    // Its feed says it in the address, also for one the student put a course's name behind.
+    const inCalendar = (context: string) => ({
+      ...exam,
+      url: `https://lms.example.edu/calendar?include_contexts=${context}&month=10&year=2026`,
+    });
+    expect(["user_1", "course_101", "group_5"].map((c) => isDeadline(inCalendar(c)))).toEqual([
+      false,
+      true,
+      true,
+    ]);
+    expect(isDeadline({ ...inCalendar("course_101"), ...own })).toBe(true);
+    // A page with a to-do date counts in its course, the student's own note nowhere.
+    const page = { ...due, kind: "planner_item" as const };
+    expect([page, { ...page, ...own }].map(isDeadline)).toEqual([true, false]);
+    const note = { ...page, id: "canvas:demo/planner/planner_note/1", source_id: "canvas:demo" };
+    expect([note, { ...note, ...own }].map(isDeadline)).toEqual([false, false]);
   });
 
   it("blocks days with nothing to write about before the click, after no model chosen", async () => {

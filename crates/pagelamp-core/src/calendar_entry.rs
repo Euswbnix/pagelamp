@@ -598,6 +598,12 @@ fn is_in_canvas_s_calendar(event: &Event) -> bool {
     id.is_some_and(|id| id.starts_with("/planner/calendar_event/"))
 }
 
+/// A note the student wrote themselves in Canvas's planner, perhaps for a course.
+fn is_a_planner_note(event: &Event) -> bool {
+    let id = event.id.strip_prefix(event.source_id.as_str());
+    id.is_some_and(|id| id.starts_with("/planner/planner_note/"))
+}
+
 /// Whether an event is for a whole day, so that its time (`local`, the student's) says nothing. An
 /// all-day entry of a feed or of Canvas's calendar is stored at the last second of its day
 /// (`dates::end_of_day`): another time of day for a student who has travelled since, but still the
@@ -624,12 +630,29 @@ fn is_moment_in_a_feed(event: &Event) -> bool {
     canvas == Some(None) && event.due_at.is_some() && !is_all_day_in_a_feed(event)
 }
 
-/// Whether Canvas says that an event no course is linked to is the student's own: an event of a
-/// course always has it in Canvas's planner, and its name in brackets in Canvas's feed.
+/// Whether Canvas says that an entry is the student's own. In its planner, an event of a course
+/// always has the course. In its feed, the entry's address says whose calendar it is in, whatever
+/// the student typed in brackets behind their own ("Eye exam [left]"); where it doesn't say, an
+/// entry without a course in brackets is theirs.
 fn is_the_student_s_own(event: &Event) -> bool {
-    let in_the_feed = feed_uid(event).and_then(canvas_feed_kind) == Some(EventKind::ClassEvent);
-    event.course_id.is_none()
-        && (is_in_canvas_s_calendar(event) || in_the_feed && event.course_hint.is_none())
+    let names_no_course = event.course_id.is_none() && event.course_hint.is_none();
+    if feed_uid(event).and_then(canvas_feed_kind) == Some(EventKind::ClassEvent) {
+        return is_in_the_student_s_calendar(event).unwrap_or(names_no_course);
+    }
+    is_a_planner_note(event) || is_in_canvas_s_calendar(event) && event.course_id.is_none()
+}
+
+/// Whose calendar an entry of Canvas's feed is in: its address is that of the calendar's page with
+/// `include_contexts=user_1`, or `course_1`, `course_section_1`, `group_1` or `account_1`. `None`
+/// where it has none of them.
+fn is_in_the_student_s_calendar(event: &Event) -> Option<bool> {
+    let (_, context) = event.url.as_deref()?.split_once("include_contexts=")?;
+    if context.starts_with("user_") {
+        return Some(true);
+    }
+    let others = ["course_", "group_", "account_"];
+    let of_others = others.iter().any(|other| context.starts_with(other));
+    of_others.then_some(false)
 }
 
 /// What a study plan and a weekly note list `event` as, among the deadlines; `None` for one that
@@ -642,11 +665,15 @@ fn is_the_student_s_own(event: &Event) -> bool {
 /// "calendar_entry". A title that only says what a class or a notice is about ("Midterm break",
 /// `meeting_kind`) makes it none of these.
 ///
-/// An event no course is linked to can be the student's own. Where Canvas says so, it is never
-/// listed ("Eye exam"). Another calendar doesn't say it: there only what says by its UID, its
-/// title or the bracket behind it that it is graded work is listed, not what only its description
-/// made a deadline ("Dentist": "Payment due at the desk").
+/// What Canvas says is the student's own is never listed: their planner notes, also those for a
+/// course, and the entries of their own calendar ("Eye exam"). Another calendar doesn't say it: of
+/// what no course is linked to there, only what says by its UID, its title or the bracket behind it
+/// that it is graded work is listed, not what only its description made a deadline ("Dentist":
+/// "Payment due at the desk").
 pub fn deadline_kind(event: &Event) -> Option<&'static str> {
+    if is_the_student_s_own(event) {
+        return None;
+    }
     let of_a_course = event.course_id.is_some();
     let is_assignment =
         feed_uid(event).and_then(canvas_feed_kind) == Some(EventKind::AssignmentDue);
@@ -655,7 +682,7 @@ pub fn deadline_kind(event: &Event) -> Option<&'static str> {
             |text: &str| named_kind(text).is_some() || looks_like_assessment(text);
         let said = says_graded_work(&event.title)
             || event.course_hint.as_deref().is_some_and(says_graded_work);
-        if is_the_student_s_own(event) || !said {
+        if !said {
             return None;
         }
     }

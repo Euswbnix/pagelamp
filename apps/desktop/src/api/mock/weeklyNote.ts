@@ -67,18 +67,27 @@ function namesGradedWork(title: string): boolean {
  * class event can be one: Canvas's feed says in its UID that it is an assignment, its title looks
  * like graded work, or it is one moment of a day in another calendar (an all-day entry is stored at
  * the last second of its day). What no course is linked to counts when Canvas's UID or the title
- * says that it is graded work, and never when Canvas says that it is the student's own. Not taken
- * over: titles that only say what a class or a notice is about ("Midterm break"), and the text in
- * brackets behind a title, which the API doesn't give away.
+ * says that it is graded work, and what Canvas says is the student's own never does: their planner
+ * notes and the entries of their own calendar. Not taken over: titles that only say what a class or
+ * a notice is about ("Midterm break"), and the text in brackets behind a title, which the API
+ * doesn't give away.
  */
 export function isDeadline(event: Deadline): boolean {
   const ofACourse = !!event.course_id;
   const uid = feedUid(event);
   const isAssignment = uid !== null && /^event-(sub-)?assignment-/.test(uid);
-  const isCanvasEntry =
-    uid?.startsWith("event-calendar-event-") ||
-    event.id.startsWith(`${event.source_id}/planner/calendar_event/`);
-  if (!ofACourse && !isAssignment && (isCanvasEntry || !namesGradedWork(event.title))) return false;
+  const isPlanned = event.id.startsWith(`${event.source_id}/planner/calendar_event/`);
+  const isInCanvasFeed = !!uid?.startsWith("event-calendar-event-");
+  const isCanvasEntry = isInCanvasFeed || isPlanned;
+  // In Canvas's feed an entry's address says whose calendar it is in.
+  const owner = isInCanvasFeed
+    ? /include_contexts=(user|course|group|account)_/.exec(event.url ?? "")
+    : null;
+  const isOwn =
+    event.id.startsWith(`${event.source_id}/planner/planner_note/`) ||
+    (owner ? owner[1] === "user" : isCanvasEntry && !ofACourse);
+  if (isOwn) return false;
+  if (!ofACourse && !isAssignment && !namesGradedWork(event.title)) return false;
   if (event.kind === "planner_item") return ofACourse;
   if (event.kind !== "class_event") return event.kind !== "other";
   if (isAssignment || looksLikeAssessment(event.title)) return true;

@@ -321,10 +321,16 @@ async fn an_exam_in_canvas_s_calendar_is_in_what_a_plan_and_a_note_send() {
     let temp = tempfile::tempdir().unwrap();
     let secrets = Arc::new(MemorySecrets::new());
     let app = App::open_at_with_secrets(temp.path().join("data"), secrets).unwrap();
+    let later = at(5) + Duration::hours(1);
+    let mut note_for_the_course = planner_item("planner_note", 4, "Ask for an extension", later);
+    note_for_the_course["course_id"] = json!(101);
     let items = json!([
         planner_item("calendar_event", 1, "Midterm 1", at(3)),
         planner_item("calendar_event", 2, "Lecture 8", at(4)),
         planner_item("planner_note", 3, "Buy a lab coat", at(5)),
+        // Put under the course, and a page the course wants read by then.
+        note_for_the_course,
+        planner_item("wiki_page", 5, "Read chapter 4", at(6)),
     ]);
     let _canvas = sync_canvas(&app, items).await;
     let titles: Vec<String> = app
@@ -333,11 +339,19 @@ async fn an_exam_in_canvas_s_calendar_is_in_what_a_plan_and_a_note_send() {
         .into_iter()
         .map(|d| d.event.title)
         .collect();
-    assert_eq!(titles, ["Midterm 1", "Lecture 8", "Buy a lab coat"]);
+    let seen = [
+        "Midterm 1",
+        "Lecture 8",
+        "Buy a lab coat",
+        "Ask for an extension",
+        "Read chapter 4",
+    ];
+    assert_eq!(titles, seen, "the student sees all of them");
     for text in sent(&app).await {
         let line = format!("\n- {}: Midterm 1 (exam)\n", told(at(3)));
         assert!(text.contains(&line), "{text}");
-        for absent in ["Lecture 8", "lab coat"] {
+        assert!(text.contains(": Read chapter 4 (planner_item)\n"), "{text}");
+        for absent in ["Lecture 8", "lab coat", "extension"] {
             assert!(!text.contains(absent), "{absent}: {text}");
         }
     }
@@ -424,6 +438,120 @@ async fn the_student_s_own_entries_are_not_sent() {
             "visa form",
         ] {
             assert!(!text.contains(own), "{own}: {text}");
+        }
+    }
+}
+
+/// An entry of Canvas's feed is in the calendar that its address names, whatever the student typed
+/// in brackets behind it.
+#[tokio::test]
+async fn canvas_s_feed_says_whose_an_entry_is_in_its_address() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_a_course(temp.path());
+    let in_calendar = |context: &str, n: u32, title: &str| {
+        let url = format!(
+            "URL:https://lms.example.edu/calendar?include_contexts={context}&month=10&year=2026#{n}"
+        );
+        entry(&format!("event-calendar-event-{n}"), title, at(3), 60)
+            .replace("SUMMARY:", &format!("{url}\r\nSUMMARY:"))
+    };
+    let entries = [
+        in_calendar("user_7", 1, "Eye exam"),
+        in_calendar("user_7", 2, "Blood test [left]"),
+        in_calendar("user_7", 3, "Quiz myself [DEMO101]"),
+        in_calendar("course_101", 4, "Midterm 1 [DEMO101 [2026F]]"),
+        in_calendar("course_101", 5, "Midterm 2"),
+        in_calendar("course_section_9", 6, "Midterm 3"),
+        in_calendar("group_4", 7, "Midterm 4"),
+        in_calendar("account_1", 8, "Midterm 5"),
+        // An address that doesn't say it: the brackets do.
+        in_calendar("", 9, "Midterm 6"),
+        in_calendar("", 10, "Midterm 7 [DEMO404]"),
+    ];
+    let _feed = sync_feed(&app, &entries).await;
+    assert_eq!(app.list_deadlines(None, 7, 0).unwrap().len(), 10);
+    for text in sent(&app).await {
+        let heading = "No course is linked to these entries of the student's calendar:\n";
+        let (courses, block) = text.split_once(heading).expect("the block");
+        assert!(courses.contains(": Midterm 1 (exam)\n"), "{text}");
+        for n in [2, 3, 4, 5, 7] {
+            assert!(
+                block.contains(&format!(": Midterm {n} (exam)\n")),
+                "{n}: {text}"
+            );
+        }
+        for absent in ["Eye exam", "Blood test", "Quiz myself", "Midterm 6"] {
+            assert!(!text.contains(absent), "{absent}: {text}");
+        }
+    }
+}
+
+/// Canvas's codes have more in them than a calendar writes, and a folder's less; a code can be an
+/// ordinary word, and a course can have none.
+#[tokio::test]
+async fn a_hidden_course_is_known_by_its_code_or_its_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path(), &["DEMO202", "Math", "DEMO404"]);
+    let store = Store::open(&app.db_path()).unwrap();
+    for (n, code, name) in [
+        (
+            "1",
+            Some("DEMO101H1 F LEC0101 20269"),
+            "Intro to Demo Studies",
+        ),
+        ("2", Some("DEMO202H1 F LEC0101 20269"), "Demo Methods"),
+        ("3", None, "Organic Chemistry"),
+        ("4", Some("AB 12"), "Demo Systems"),
+    ] {
+        store
+            .upsert_course(&CourseUpsert {
+                id: format!("{FOLDER}/course/{n}"),
+                source_id: FOLDER.into(),
+                external_id: n.into(),
+                code: code.map(Into::into),
+                name: name.into(),
+                term_start: Some(day(-14)),
+                term_end: Some(day(90)),
+                url: None,
+                syllabus_text: None,
+                lms: Default::default(),
+            })
+            .unwrap();
+    }
+    // Last year's folder of a course that Canvas has this year.
+    for hidden in ["1", "3", "4", "DEMO202", "Math"] {
+        store
+            .set_course_hidden(&format!("{FOLDER}/course/{hidden}"), true)
+            .unwrap();
+    }
+    let left_out = [
+        "DEMO101: Quiz 1",
+        "DEMO101H1: Quiz 2",
+        "Quiz 3 (demo 101)",
+        "Organic Chemistry: Quiz 4",
+        "Math: Quiz 5",
+        "Quiz 6 (AB 12)",
+    ];
+    let listed = [
+        "DEMO202: Quiz 7",
+        "DEMO202H1: Quiz 8",
+        "Math exam",
+        "Organic Chemistry exam",
+        "DEMO404 and DEMO101: Quiz 9",
+    ];
+    let entries: Vec<String> = left_out
+        .iter()
+        .chain(&listed)
+        .enumerate()
+        .map(|(n, title)| entry(&n.to_string(), title, at(3), 0))
+        .collect();
+    let _feed = sync_feed(&app, &entries).await;
+    for text in sent(&app).await {
+        for absent in left_out {
+            assert!(!text.contains(absent), "{absent}: {text}");
+        }
+        for title in listed {
+            assert!(text.contains(title), "{title}: {text}");
         }
     }
 }
