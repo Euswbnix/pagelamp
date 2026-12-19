@@ -32,7 +32,6 @@ use chrono::Utc;
 use pagelamp_core::ai::{AiFeature, BlockReason, Destination, UsageRecord};
 use pagelamp_core::ai_gate::RenderedPrompt;
 use pagelamp_core::store::usage_cutoff;
-use pagelamp_llm::estimate::usage_cost;
 use pagelamp_llm::request::Notice;
 use pagelamp_llm::{
     CancellationToken, GenerateRequest, LlmError, MaySend, OutputSpec, StreamEvent, Usage,
@@ -231,9 +230,9 @@ impl SentFlag {
 
 /// How a run's cost is known, for its usage row.
 #[derive(Clone, Copy)]
-pub(crate) enum Billing<'a> {
-    /// An API key: the price list's cost, if the model has one.
-    Priced(&'a pagelamp_llm::ProviderProfile),
+pub(crate) enum Billing {
+    /// An API key: what its calls cost, if a price is known (`Usage::micro_usd`).
+    Priced,
     /// A model on this computer.
     OnDevice,
     /// A model that a server on this computer runs in the cloud: the price list doesn't know it
@@ -380,7 +379,7 @@ impl App {
         } else if profile.on_device() {
             Billing::Unpriced
         } else {
-            Billing::Priced(&profile)
+            Billing::Priced
         };
         let key = backend_key(&request.choice.backend);
         match result {
@@ -426,14 +425,12 @@ impl App {
         model: &str,
         feature: AiFeature,
         usage: Usage,
-        billing: Billing<'_>,
+        billing: Billing,
         outcome: &str,
     ) -> Result<TokenUsage> {
         let (micro_usd, cost_basis) = match billing {
-            Billing::Priced(profile) => match usage_cost(profile, model, &usage) {
-                Some(cost) => (Some(cost), "priced"),
-                None => (None, "unpriced"),
-            },
+            Billing::Priced if usage.micro_usd.is_some() => (usage.micro_usd, "priced"),
+            Billing::Priced => (None, "unpriced"),
             Billing::OnDevice => (Some(0), "free_on_device"),
             Billing::Unpriced => (None, "unpriced"),
             Billing::Plan => (None, "plan"),

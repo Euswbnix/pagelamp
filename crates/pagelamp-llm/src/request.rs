@@ -93,9 +93,9 @@ pub struct Usage {
     /// Estimated by us, at least in part (a call was cancelled or broke off before the
     /// provider reported all it used).
     pub estimated: bool,
-    /// What the provider says the calls cost beyond the listed prices, in micro-dollars.
-    /// (OpenRouter says what it charged, which depends on the host it chose.)
-    pub above_list: u64,
+    /// What the calls cost, in micro-dollars, each priced by itself as it ended
+    /// (`estimate::call_cost`); `None` if no call had a price.
+    pub micro_usd: Option<u64>,
 }
 
 /// Why the model stopped.
@@ -149,17 +149,18 @@ impl Usage {
 
     /// Both calls' counts.
     pub(crate) fn plus(self, other: Usage) -> Usage {
+        let sum = |a: Option<u64>, b: Option<u64>| match (a, b) {
+            (None, None) => None,
+            (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
+        };
         Usage {
             input_uncached: self.input_uncached + other.input_uncached,
             cache_read: self.cache_read + other.cache_read,
             cache_write: self.cache_write + other.cache_write,
             output: self.output + other.output,
-            reasoning: match (self.reasoning, other.reasoning) {
-                (None, None) => None,
-                (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
-            },
+            reasoning: sum(self.reasoning, other.reasoning),
             estimated: self.estimated || other.estimated,
-            above_list: self.above_list + other.above_list,
+            micro_usd: sum(self.micro_usd, other.micro_usd),
         }
     }
 }

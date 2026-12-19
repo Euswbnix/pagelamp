@@ -82,6 +82,8 @@ pub(crate) struct ListedModel {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Step {
     Text(String),
+    /// Thinking the service shows: billed as output, and only counted.
+    Thinking(String),
     Usage(Usage),
     /// What the provider says the call cost, in micro-dollars.
     Cost(u64),

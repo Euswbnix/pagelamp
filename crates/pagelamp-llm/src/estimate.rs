@@ -149,16 +149,11 @@ pub fn estimate(
         }
         let entry = entry?;
         let call = |input: u64| {
-            let mut prices = entry.prices(input);
-            if caches_unasked(profile.wire, model) {
-                prices.input = prices.input.max(prices.cache_write);
-            }
             let usage = Usage {
-                input_uncached: input,
                 output: max_output + reasoning_allowance,
-                ..Usage::default()
+                ..estimated_prompt(profile.wire, model, input)
             };
-            cost_micro_usd(prices, &usage)
+            cost_micro_usd(entry.prices(input), &usage)
         };
         // A repair re-sends the prompt plus the first answer.
         let repair = if repair_possible {
@@ -196,22 +191,32 @@ fn caches_unasked(wire: Wire, model: &str) -> bool {
     }
 }
 
-/// What `usage` of `model` cost (the ledger), if its price is known: by the price list, or what
-/// the provider said where that was more. 0 on this computer.
-pub fn usage_cost(profile: &ProviderProfile, model: &str, usage: &Usage) -> Option<u64> {
-    if profile.on_device() {
-        return Some(0);
-    }
-    match list_cost(profile, model, usage) {
-        Some(listed) => Some(listed.saturating_add(usage.above_list)),
-        None => (usage.above_list > 0).then_some(usage.above_list),
+/// A prompt of `tokens` as the provider bills it: as a cache write where it makes one unasked.
+pub(crate) fn estimated_prompt(wire: Wire, model: &str, tokens: u64) -> Usage {
+    let (input_uncached, cache_write) = match caches_unasked(wire, model) {
+        true => (0, tokens),
+        false => (tokens, 0),
+    };
+    Usage {
+        input_uncached,
+        cache_write,
+        ..Usage::default()
     }
 }
 
-/// What `usage` of `model` costs by the price list.
-pub(crate) fn list_cost(profile: &ProviderProfile, model: &str, usage: &Usage) -> Option<u64> {
-    let entry = catalog::lookup(&profile.id, model)?;
-    Some(cost_micro_usd(entry.prices(usage.input()), usage))
+/// What one call of `model` cost, in micro-dollars, if it can be told: by the price list, or what
+/// the provider says it `charged` where that is more (OpenRouter's charge depends on the host it
+/// chose). One call, never the sum of several: a provider sets the price by the length of each
+/// prompt.
+pub fn call_cost(
+    profile: &ProviderProfile,
+    model: &str,
+    call: &Usage,
+    charged: Option<u64>,
+) -> Option<u64> {
+    let listed = catalog::lookup(&profile.id, model)
+        .map(|entry| cost_micro_usd(entry.prices(call.input()), call));
+    listed.max(charged.filter(|charged| *charged > 0))
 }
 
 #[cfg(test)]

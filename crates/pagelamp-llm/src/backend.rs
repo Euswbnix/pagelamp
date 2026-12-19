@@ -14,7 +14,7 @@ use crate::client::{
     auth_headers, build_client, join_path, request_id, retry_after, transport_error,
 };
 use crate::error::{LlmError, ModelError};
-use crate::estimate::{cjk_tenths, count_tokens_upper, list_cost};
+use crate::estimate::{TokenCount, call_cost, cjk_tenths, estimated_prompt};
 use crate::profile::{ApiKey, EndpointCheck, ProviderProfile, Wire, check_endpoint};
 use crate::request::{
     GenerateRequest, JsonTier, ModelInfo, Notice, Outcome, OutputSpec, ProbeReport, StopReason,
@@ -476,7 +476,8 @@ impl HttpDriver {
         let url = join_path(&self.base_url, &D::generate_path(&request.model));
         let body = self.body::<D>(request, options);
         let wire = self.profile.wire;
-        let prompt_tokens = request_tokens(wire, request, options);
+        let tokens = request_tokens(wire, request, options);
+        let prompt = estimated_prompt(wire, &request.model, tokens);
         let headers = self.headers::<D>()?;
         let mut tries = 0;
         loop {
@@ -488,11 +489,9 @@ impl HttpDriver {
             let result = self
                 .attempt::<D>(&url, &headers, &body, &mut call, used.on_event, cancel)
                 .await;
-            let mut counts = call.counts(result.is_ok(), prompt_tokens, cjk_tenths(wire));
-            if let Some(charged) = call.cost.filter(|_| self.profile.quirks.cost_in_usage) {
-                let listed = list_cost(&self.profile, &request.model, &counts);
-                counts.above_list = charged.saturating_sub(listed.unwrap_or(0));
-            }
+            let mut counts = call.counts(result.is_ok(), prompt, cjk_tenths(wire));
+            let charged = call.cost.filter(|_| self.profile.quirks.cost_in_usage);
+            counts.micro_usd = call_cost(&self.profile, &request.model, &counts, charged);
             used.add(counts);
             let error = match result {
                 Ok(outcome) => return Ok(outcome),
@@ -656,6 +655,8 @@ impl Tally<'_> {
 #[derive(Default)]
 struct Call {
     text: String,
+    /// The tokens of the text and of the thinking that came, as estimated.
+    written: TokenCount,
     /// The provider's latest counts.
     usage: Usage,
     /// What the provider says it cost, in micro-dollars.
@@ -667,9 +668,10 @@ struct Call {
 impl Call {
     /// What the call counts for: nothing if it was never accepted, and the provider's counts if
     /// it ended well. One that broke off, or a server that reports no counts: the input as
-    /// estimated and the output by the text that came, where the provider's counts are missing
-    /// or lower (it counts the output at the end; thinking can't be seen).
-    fn counts(&self, ended_well: bool, prompt_tokens: u64, cjk_tenths: u64) -> Usage {
+    /// estimated (`prompt`) and the output by the text and the thinking that came, where the
+    /// provider's counts are missing or lower (it counts the output at the end; thinking that it
+    /// doesn't show can't be counted).
+    fn counts(&self, ended_well: bool, prompt: Usage, cjk_tenths: u64) -> Usage {
         if !self.billed {
             return Usage::default();
         }
@@ -678,9 +680,10 @@ impl Call {
         }
         let mut usage = self.usage;
         if usage.input() == 0 {
-            usage.input_uncached = prompt_tokens;
+            usage.input_uncached = prompt.input_uncached;
+            usage.cache_write = prompt.cache_write;
         }
-        usage.output = usage.output.max(count_tokens_upper(&self.text, cjk_tenths));
+        usage.output = usage.output.max(self.written.total(cjk_tenths));
         usage.estimated = true;
         usage
     }
@@ -699,8 +702,10 @@ fn apply(
                 return Err(after(too_long(), &call.text));
             }
             call.text.push_str(&delta);
+            call.written.add(&delta);
             on_event(StreamEvent::TextDelta(delta));
         }
+        Step::Thinking(piece) => call.written.add(&piece),
         Step::Usage(new) => call.usage = new,
         Step::Cost(new) => call.cost = Some(new),
         Step::Done { stop, model } => *finished = Some((stop, model)),

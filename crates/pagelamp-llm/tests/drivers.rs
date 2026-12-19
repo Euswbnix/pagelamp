@@ -142,7 +142,7 @@ async fn openai_streams_text_and_usage_with_store_off() {
             output: 90,
             reasoning: Some(64),
             estimated: false,
-            above_list: 0,
+            micro_usd: outcome.usage.micro_usd, // (its own tests are below)
         }
     );
     assert_eq!(
@@ -384,7 +384,7 @@ async fn anthropic_streams_text_skips_thinking_and_counts_cache() {
             output: 95,
             reasoning: None,
             estimated: false,
-            above_list: 0,
+            micro_usd: outcome.usage.micro_usd, // (its own tests are below)
         }
     );
     assert_eq!(
@@ -690,7 +690,7 @@ async fn openrouter_streams_with_privacy_routing_attribution_and_usage() {
             output: 90,
             reasoning: Some(64),
             estimated: false,
-            above_list: 0,
+            micro_usd: outcome.usage.micro_usd, // (its own tests are below)
         }
     );
     assert_eq!(outcome.model_reported.as_deref(), Some("openai/gpt-6-luna"));
@@ -1117,6 +1117,17 @@ async fn a_retried_call_that_had_been_accepted_counts_too() {
     assert_eq!(last_usage(&events), used);
 }
 
+/// What a run of a model with a known price used that the provider didn't accept.
+const NOTHING_USED: Usage = Usage {
+    input_uncached: 0,
+    cache_read: 0,
+    cache_write: 0,
+    output: 0,
+    reasoning: None,
+    estimated: false,
+    micro_usd: Some(0),
+};
+
 /// Nothing is billed for a request the service refused or that never reached it.
 #[tokio::test]
 async fn a_refused_or_unsent_request_counts_for_nothing() {
@@ -1138,7 +1149,7 @@ async fn a_refused_or_unsent_request_counts_for_nothing() {
         let backend = driver("anthropic", &base);
         let (result, events) = run(&backend, request("claude-sonnet-5", OutputSpec::Text)).await;
         assert_eq!(model_error(result).kind, kind);
-        assert_eq!(last_usage(&events), Usage::default(), "{kind:?}");
+        assert_eq!(last_usage(&events), NOTHING_USED, "{kind:?}");
     }
 }
 
@@ -1157,12 +1168,12 @@ async fn a_run_cancelled_before_it_starts_sends_and_counts_nothing() {
         )
         .await;
     assert!(matches!(result, Err(LlmError::Cancelled)), "{result:?}");
-    assert_eq!(last_usage(&seen.lock().unwrap()), Usage::default());
+    assert_eq!(last_usage(&seen.lock().unwrap()), NOTHING_USED);
     assert!(server.received_requests().await.unwrap().is_empty());
 }
 
 /// Cancelled or silent before the provider gave any count: the prompt was sent, so its input is
-/// estimated.
+/// estimated. OpenAI writes a prompt to its cache unasked, at a price above that of other input.
 #[tokio::test]
 async fn a_cancelled_or_silent_call_counts_its_prompt() {
     let base = stalling_server(FIRST_DELTA).await;
@@ -1190,9 +1201,13 @@ async fn a_cancelled_or_silent_call_counts_its_prompt() {
         .await;
     assert!(matches!(result, Err(LlmError::Cancelled)), "{result:?}");
     let used = last_usage(&seen.lock().unwrap());
-    assert_eq!(
-        (used.input_uncached, used.output, used.estimated),
-        (prompt, 2, true)
+    assert_eq!((used.cache_write, used.input()), (prompt, prompt));
+    assert_eq!((used.output, used.estimated), (2, true));
+    // A prompt written to the cache at $0.125 and the output at $0.50 per million.
+    let cost = |calls: u64, output: u64| calls * (prompt * 125_000).div_ceil(1_000_000) + output;
+    assert!(
+        used.micro_usd.unwrap().abs_diff(cost(1, 1)) <= 1,
+        "{used:?}"
     );
 
     // Not a word within the time limit, three times: each call may have been worked on.
@@ -1215,7 +1230,8 @@ async fn a_cancelled_or_silent_call_counts_its_prompt() {
     let (result, events) = run(&backend, request("gpt-6-luna", json_output())).await;
     assert_eq!(model_error(result).kind, ModelErrorKind::Timeout);
     let used = last_usage(&events);
-    assert_eq!((used.input_uncached, used.output), (3 * prompt, 0));
+    assert_eq!((used.cache_write, used.output), (3 * prompt, 0));
+    assert_eq!(used.micro_usd, Some(cost(3, 0)));
 }
 
 /// An answer in the wrong format was billed, and so was the repair of it.
@@ -1308,22 +1324,10 @@ async fn what_openrouter_charged_counts_where_it_is_more() {
             .respond_with(chat_answer("Yes.", "stop", counts(cost.clone())))
             .mount(&server)
             .await;
-        // (A server on this computer costs nothing, so the cost is asked of the real address.)
         let backend = driver(preset, &format!("{}/api/v1", server.uri()));
         let outcome = run(&backend, request(model, OutputSpec::Text)).await.0;
         let usage = outcome.unwrap().usage;
-        let real = match preset {
-            "custom" => "https://models.example.com/v1",
-            _ => "https://openrouter.ai/api/v1",
-        };
-        let profile = pagelamp_llm::profile::preset(preset)
-            .unwrap()
-            .with_base_url(check_base_url(real).unwrap());
-        assert_eq!(
-            pagelamp_llm::estimate::usage_cost(&profile, model, &usage),
-            spent,
-            "{preset} {model} {cost}"
-        );
+        assert_eq!(usage.micro_usd, spent, "{preset} {model} {cost}");
     }
 }
 
@@ -1357,7 +1361,100 @@ async fn what_each_call_cost_adds_up() {
     let outcome = run(&backend, sent).await.0.unwrap();
     assert!(outcome.repaired);
     // Listed 150 each, charged 400 and 10.
-    assert_eq!(outcome.usage.above_list, 250);
+    assert_eq!(outcome.usage.micro_usd, Some(400 + 150));
+}
+
+/// A provider sets the price by the length of each prompt, so a retried call doesn't take the
+/// run into the price of long ones.
+#[tokio::test]
+async fn each_call_has_the_price_of_its_own_length() {
+    let server = MockServer::start().await;
+    // Claude Haiku 5.5: $0.10 in and $0.50 out per million, five times that above 100,000.
+    let answered = fixture("anthropic/max_tokens.sse").replace("500,", "60000,");
+    let broken: String = answered
+        .split("\n\n")
+        .filter(|event| event.contains("message_start"))
+        .chain([r#"data: {"type": "error", "error": {"type": "overloaded_error"}}"#])
+        .map(|event| format!("{event}\n\n"))
+        .collect();
+    for (body, times) in [(broken, 1), (answered, 2)] {
+        Mock::given(method("POST"))
+            .respond_with(sse(body))
+            .up_to_n_times(times)
+            .mount(&server)
+            .await;
+    }
+    let backend = driver("anthropic", &server.uri());
+    let (result, _) = run(&backend, request("claude-haiku-5-5", OutputSpec::Text)).await;
+    let used = result.unwrap().usage;
+    assert_eq!((used.input_uncached, used.output), (120_000, 1 + 16));
+    assert_eq!(used.micro_usd, Some((6_000 + 1) + (6_000 + 8)));
+}
+
+/// Thinking that a service shows is billed as output. It counts where the service gave no count
+/// of its own, and is never a part of the answer, nor shown.
+#[tokio::test]
+async fn thinking_that_came_counts_but_is_never_shown() {
+    let thinking = "Let me look at the dates in the table first. ".repeat(20);
+    let chat = |delta: Value, finish: Value, usage: Value| {
+        let choice = json!({ "index": 0, "delta": delta, "finish_reason": finish });
+        format!(
+            "data: {}\n\n",
+            json!({ "choices": [choice], "usage": usage })
+        )
+    };
+    let broke_off = "data: {\"error\": {\"code\": 502, \"message\": \"Gone.\"}}\n\n";
+    let text = chat(json!({ "content": "Week 3" }), json!(null), json!(null));
+    let done = chat(json!({}), json!("stop"), json!(null));
+    let counted = json!({ "prompt_tokens": 900, "completion_tokens": 40 });
+    let counted = chat(json!({}), json!("stop"), counted);
+    let anthropic = |event: &str| {
+        fixture("anthropic/midstream_error.sse").replace("\nevent: content_block_delta\n", event)
+    };
+    let shown = json!({ "type": "content_block_delta", "index": 0,
+                        "delta": { "type": "thinking_delta", "thinking": thinking } });
+    let shown =
+        format!("\nevent: content_block_delta\ndata: {shown}\n\nevent: content_block_delta\n");
+    // The same calls without the thinking: what it adds is its own count.
+    let alone = pagelamp_llm::estimate::count_tokens_upper(&thinking, 15);
+    let mut cases = vec![(
+        "anthropic",
+        anthropic("\nevent: content_block_delta\n"),
+        anthropic(&shown),
+        alone,
+    )];
+    for delta in [
+        json!({ "reasoning": thinking }),
+        json!({ "reasoning_content": thinking }),
+        json!({ "reasoning": thinking, "reasoning_content": thinking }),
+    ] {
+        let thought = chat(delta, json!(null), json!(null));
+        for (rest, more) in [
+            (format!("{text}{broke_off}"), alone),
+            (format!("{text}{done}data: [DONE]\n\n"), alone),
+            // The service's own count has it already.
+            (format!("{text}{counted}data: [DONE]\n\n"), 0),
+        ] {
+            cases.push(("openrouter", rest.clone(), format!("{thought}{rest}"), more));
+        }
+    }
+    for (preset, without, with, more) in cases {
+        let mut outputs = Vec::new();
+        for body in [without, with] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .respond_with(sse(body))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let backend = driver(preset, &server.uri());
+            let (result, events) = run(&backend, request("demo-model", OutputSpec::Text)).await;
+            assert!(!format!("{events:?}{result:?}").contains("Let me look"));
+            outputs.push(last_usage(&events).output);
+        }
+        let added = outputs[1] - outputs[0];
+        assert!(added.abs_diff(more) <= 1, "{preset}: {added}, not {more}");
+    }
 }
 
 /// A repair that is cut off says so, not "wrong format", and both calls count.

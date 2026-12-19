@@ -8,7 +8,7 @@
 use pagelamp_core::ai::Effort;
 use pagelamp_core::ai_gate::RenderedPrompt;
 use pagelamp_llm::check_base_url;
-use pagelamp_llm::estimate::{estimate, usage_cost};
+use pagelamp_llm::estimate::{call_cost, estimate};
 use pagelamp_llm::profile::{ApiKey, ProviderProfile, preset};
 use pagelamp_llm::{GenerateRequest, HttpDriver, OutputSpec, Usage};
 use serde_json::json;
@@ -111,7 +111,7 @@ fn the_estimate_bounds_recorded_usage_in_english_and_chinese() {
             if id == "openai" {
                 recorded.cache_write = std::mem::take(&mut recorded.input_uncached);
             }
-            let spent = usage_cost(&provider, model, &recorded).unwrap();
+            let spent = call_cost(&provider, model, &recorded, None).unwrap();
             let upper = estimate.micro_usd_upper.unwrap();
             assert!(upper >= spent, "{id}: {upper} < {spent}");
             assert!(estimate.price_known);
@@ -154,7 +154,7 @@ fn the_estimate_uses_the_price_of_a_cache_write_where_one_happens_unasked() {
         };
         assert_eq!(
             estimate.micro_usd_upper,
-            usage_cost(&provider, model, &most),
+            call_cost(&provider, model, &most, None),
             "{id} {model}"
         );
     }
@@ -240,7 +240,7 @@ fn the_budget_check_allows_for_more_input_than_shown() {
             cache_write: calls * shown.input_tokens.div_ceil(4),
             ..Usage::default()
         };
-        let margin = usage_cost(&openai, "gpt-6-luna", &margin).unwrap();
+        let margin = call_cost(&openai, "gpt-6-luna", &margin, None).unwrap();
         let (upper, budget) = (
             shown.micro_usd_upper.unwrap(),
             shown.micro_usd_budget.unwrap(),
@@ -406,7 +406,7 @@ fn unknown_prices_are_unknown_and_local_models_are_free() {
     assert_eq!(unknown.micro_usd_upper, None);
     assert!(!unknown.price_known);
     assert_eq!(
-        usage_cost(&openai, "gpt-9-unreleased", &Usage::default()),
+        call_cost(&openai, "gpt-9-unreleased", &Usage::default(), None),
         None
     );
     let ollama = preset("ollama").unwrap().clone();

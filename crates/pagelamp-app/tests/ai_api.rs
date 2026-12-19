@@ -766,6 +766,50 @@ async fn usage_groups_runs_and_counts_only_priced_cost_toward_the_budget() {
     assert_eq!(summary.budget.spent_micro_usd, 200);
 }
 
+/// A model without a listed price has a cost only where OpenRouter said what it charged. One run
+/// without it (refused, stopped) doesn't hide the others', whichever came first, and the page's
+/// total is what the budget counts.
+#[test]
+fn a_run_without_a_cost_hides_no_other_run_s() {
+    let (free, unknown) = ("free_on_device", "unpriced");
+    for (runs, basis, cost) in [
+        (
+            vec![(None, unknown), (Some(30), "priced"), (Some(12), "priced")],
+            CostBasis::Priced,
+            Some(42),
+        ),
+        (
+            vec![(Some(30), "priced"), (None, unknown)],
+            CostBasis::Priced,
+            Some(30),
+        ),
+        // Not free altogether: one of them may have cost something.
+        (
+            vec![(Some(0), free), (None, unknown)],
+            CostBasis::Unpriced,
+            None,
+        ),
+        (vec![(Some(0), free)], CostBasis::FreeOnDevice, Some(0)),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let (app, _) = app_in(temp.path());
+        let store = Store::open(&app.db_path()).unwrap();
+        let count = runs.len();
+        for (micro_usd, basis) in runs {
+            let feature = AiFeature::StudyPlan;
+            let record = usage("provider:openrouter", feature, micro_usd, basis);
+            store.record_ai_usage(&record).unwrap();
+        }
+        let summary = app.usage_summary(None).unwrap();
+        assert_eq!(summary.rows.len(), 1);
+        let row = &summary.rows[0];
+        assert_eq!(row.runs as usize, count);
+        assert_eq!((row.cost_basis, row.micro_usd), (basis, cost));
+        assert_eq!(summary.total_micro_usd, cost.unwrap_or(0));
+        assert_eq!(summary.budget.spent_micro_usd, summary.total_micro_usd);
+    }
+}
+
 #[tokio::test]
 async fn removing_all_ai_data_takes_keys_settings_and_the_backup_too() {
     let temp = tempfile::tempdir().unwrap();

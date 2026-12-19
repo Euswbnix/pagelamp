@@ -196,7 +196,7 @@ fn usage(usage: &Value) -> Usage {
         output: count(&usage["output_tokens"]),
         reasoning: usage["output_tokens_details"]["reasoning_tokens"].as_u64(),
         estimated: false,
-        above_list: 0,
+        micro_usd: None,
     }
 }
 

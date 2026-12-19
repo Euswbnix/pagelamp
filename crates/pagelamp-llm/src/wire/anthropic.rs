@@ -100,12 +100,16 @@ impl Dialect for AnthropicMessages {
             }
             "content_block_delta" => {
                 let delta = &data["delta"];
-                match (delta["type"].as_str(), delta["text"].as_str()) {
-                    (Some("text_delta"), Some(text)) if !text.is_empty() => {
-                        vec![Step::Text(text.to_string())]
+                let piece = |field: &str| delta[field].as_str().filter(|t| !t.is_empty());
+                match delta["type"].as_str() {
+                    Some("text_delta") => piece("text").map(|t| Step::Text(t.to_string())),
+                    Some("thinking_delta") => {
+                        piece("thinking").map(|t| Step::Thinking(t.to_string()))
                     }
-                    _ => Vec::new(), // thinking and signature deltas are not answer text
+                    _ => None, // a signature is not text
                 }
+                .into_iter()
+                .collect()
             }
             "message_delta" => {
                 if let Some(reason) = data["delta"]["stop_reason"].as_str() {

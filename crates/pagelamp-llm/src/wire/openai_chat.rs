@@ -161,6 +161,14 @@ impl Dialect for OpenAiChat {
             if let Some(text) = delta["content"].as_str().filter(|t| !t.is_empty()) {
                 steps.push(Step::Text(text.to_string()));
             }
+            // (OpenRouter's name for it, and that of other servers.)
+            if let Some(thinking) = delta["reasoning"]
+                .as_str()
+                .or(delta["reasoning_content"].as_str())
+                .filter(|t| !t.is_empty())
+            {
+                steps.push(Step::Thinking(thinking.to_string()));
+            }
             if let Some(refusal) = delta["refusal"].as_str() {
                 state.refusal.push_str(refusal);
             }
@@ -259,7 +267,7 @@ fn usage(usage: &Value) -> Usage {
         output: count(&usage["completion_tokens"]).max(beyond_input),
         reasoning: usage["completion_tokens_details"]["reasoning_tokens"].as_u64(),
         estimated: false,
-        above_list: 0,
+        micro_usd: None,
     }
 }
 
