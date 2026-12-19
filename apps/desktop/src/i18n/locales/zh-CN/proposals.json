@@ -120,7 +120,7 @@
     "leftOut": {
       "no_text": "暂时没有可读取的文本",
       "scanned": "扫描件：无法提取文本",
-      "over_budget": "太长，无法完整读取",
+      "over_budget": "不读取：已有其他资料优先。勾选后会读取",
       "excluded_by_student": "已被你排除"
     },
     "download": "下载（在 Canvas 中算作查看）",
@@ -130,11 +130,21 @@
     "included": "扫描和 AI 会读取",
     "excluded": "已排除 {{title}}",
     "readded": "会重新读取 {{title}}",
+    "question": {
+      "title": "会发送文字的资料",
+      "hint": "不想读取的可以取消勾选。更改会立即保存，对扫描同样有效。",
+      "none": "没有勾选任何资料，所以没有可以读取的内容。",
+      "nowRead": "现在也会读取：{{title}}",
+      "noLongerRead": "不再读取：{{title}}",
+      "open": "打开"
+    },
     "blocked": {
       "course_policy_prohibited": "这门课标记为“禁止 AI”，所以 AI 不会读取它的教学大纲。扫描和日期表单仍然可用。",
       "course_ai_turned_off": "这门课的资料已关闭 AI 访问，所以 AI 不会读取它的教学大纲。扫描和日期表单仍然可用。",
       "course_hidden": "这门课已隐藏，所以 AI 不会读取它的教学大纲。",
       "no_readable_materials": "还没有可读取的课程大纲或课程安排。请下载大纲文件，或在下面勾选一份资料。",
+      "material_sharing_unanswered": "你还没有回答这门课的资料可不可以分享给云端 AI，所以 {{product}} 不会把它们发给云端 AI。在它的“教学进度”标签页中点“用 AI 读取课程大纲”时，会先问你这个问题。本机上的模型、扫描和日期表单不需要这个回答。",
+      "material_sharing_not_sure": "你不确定这门课的资料可不可以分享给云端 AI，所以 {{product}} 不会把它们发给云端 AI。确认之后，请在它的“教学进度”标签页的“用 AI 读取”中回答。本机上的模型、扫描和日期表单仍然可用。",
       "material_sharing_not_allowed": "你说过这门课不允许把资料分享给云端 AI。本机上的模型、扫描和日期表单仍然可用。",
       "source_choices_unreadable": "{{product}} 读不出你排除了哪些资料，所以什么都不会读取。请重新勾选要读取的资料。",
       "no_model_chosen": "请在“设置 → AI 模型”中设置用于读取教学大纲的 AI。"
@@ -167,7 +177,13 @@
     "stopped": "已停止，没有做任何更改。",
     "failed": "没能读取课程大纲",
     "setUp": "设置 AI 来读取课程大纲",
-    "runningOnDevice": "正在本机用 {{backend}} · {{model}} 读取"
+    "runningOnDevice": "正在本机用 {{backend}} · {{model}} 读取",
+    "withoutCloud": {
+      "title": "你仍然可以：",
+      "scan": "不用 AI，用上面的按钮直接查找日期；",
+      "local": "让这台电脑上的模型来读取（在“设置 → AI 模型”中选择）；",
+      "form": "在下面的“课程日期”中自己填写日期。"
+    }
   },
   "batch": {
     "title": "用 AI 读取课程大纲",
@@ -175,19 +191,29 @@
     "description_other": "有 {{count}} 门课还没有确认过日期。AI 可以读取它们的课程大纲，提出日期建议供你核对。",
     "read_one": "读取 {{count}} 门课的课程大纲",
     "read_other": "读取 {{count}} 门课的课程大纲",
+    "waiting_one": "有 {{count}} 门课在等你回答",
+    "waiting_other": "有 {{count}} 门课在等你回答",
+    "waitingHint": "{{product}} 把一门课资料中的文字发给云端模型之前，会先问你可不可以分享，每门课分别回答。",
+    "leftOut_one": "有 {{count}} 门课不会读取",
+    "leftOut_other": "有 {{count}} 门课不会读取",
+    "held": {
+      "material_sharing_unanswered": "尚未回答",
+      "material_sharing_not_sure": "你回答了“不确定”"
+    },
+    "answer": "回答…",
     "started_one": "正在读取 {{count}} 门课的课程大纲…",
     "started_other": "正在读取 {{count}} 门课的课程大纲…",
     "progress": "正在读取第 {{done}}/{{total}} 门 · {{course}}",
     "stop": "停止剩下的",
     "finished_one": "完成：有 {{count}} 门课的日期需要核对。",
     "finished_other": "完成：有 {{count}} 门课的日期需要核对。",
-    "stopped_one": "已停止。有 {{count}} 门课的日期需要核对，其余的没有读取。",
-    "stopped_other": "已停止。有 {{count}} 门课的日期需要核对，其余的没有读取。",
+    "stopped_one": "已停止。有 {{count}} 门课的日期需要核对，其余的没有读完。",
+    "stopped_other": "已停止。有 {{count}} 门课的日期需要核对，其余的没有读完。",
     "outcome": {
       "passing": "找到了日期，全部检查都通过了",
       "choose": "找到了日期，有些需要你来选",
       "accepted": "日期已确认",
-      "stopped": "没有读取（已停止）",
+      "stopped": "已停止，没有读完",
       "failed": "没能读取",
       "nothing": "没有找到日期"
     },

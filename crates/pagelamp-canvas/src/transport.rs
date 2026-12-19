@@ -175,7 +175,12 @@ impl TokenTransport {
         // No total deadline (a large file on a slow link would never finish); instead a
         // connect timeout and a read timeout between chunks. API calls add a per-request
         // deadline in `fetch_api`.
-        let client = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder();
+        // A Canvas on this computer is reached directly: an HTTP proxy would get the token.
+        if is_loopback(&base) {
+            builder = builder.no_proxy();
+        }
+        let client = builder
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(30))
             .read_timeout(Duration::from_secs(60))
@@ -637,14 +642,18 @@ fn classify_failure(status: StatusCode, body: &[u8]) -> CanvasError {
 /// loopback when Canvas itself is a loopback http server (tests) — `normalize_base_url`
 /// refuses http for any real Canvas, so production downloads are https-only.
 fn allowed_download_url(url: &Url, base: &Url) -> bool {
-    let loopback = |u: &Url| matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     match url.scheme() {
         "https" => url.username().is_empty() && url.password().is_none(),
         "http" => {
-            same_origin(url, base) || (base.scheme() == "http" && loopback(base) && loopback(url))
+            same_origin(url, base)
+                || (base.scheme() == "http" && is_loopback(base) && is_loopback(url))
         }
         _ => false,
     }
+}
+
+fn is_loopback(url: &Url) -> bool {
+    matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
 }
 
 /// reqwest errors without the URL (URLs can carry signed download parameters).

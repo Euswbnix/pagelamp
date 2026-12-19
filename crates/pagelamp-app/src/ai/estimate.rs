@@ -9,6 +9,7 @@ use pagelamp_core::ai_gate::{
     assemble_in, calendar_context, week_context_including,
 };
 use pagelamp_core::calendar::extraction::CalendarExtraction;
+use pagelamp_core::model::Course;
 use pagelamp_core::planner::PlanTasks;
 use pagelamp_core::store::Store;
 use pagelamp_core::views::AsOf;
@@ -16,7 +17,8 @@ use pagelamp_llm::OutputSpec;
 use pagelamp_llm::profile::ProviderProfile;
 
 use super::settings::{self, backend_key};
-use super::{BackendRef, CostEstimate, EstimateRequest, ModelChoice, prompts};
+use super::{BackendRef, CostEstimate, EstimateRequest, HeldCourse, ModelChoice, prompts};
+use crate::course::calendar::{sources_of, unreadable};
 use crate::{App, AppError, AppErrorKind, Result};
 
 /// Characters of material text an explanation may carry (design §4.2 starting value).
@@ -92,9 +94,26 @@ impl App {
         };
         let context = match context {
             Ok(context) => context,
-            Err(GateError::Blocked(reason)) => return Ok(blocked_estimate(reason)),
+            Err(GateError::Blocked(gate)) => {
+                let reason = self.gate_block(&choice, gate);
+                let held = match request {
+                    EstimateRequest::WeeklyExplanation { course, .. } if reason == gate => {
+                        vec![HeldCourse {
+                            course_id: store.resolve_course_with(course, true)?.id,
+                            reason,
+                        }]
+                    }
+                    _ => Vec::new(),
+                };
+                return Ok(CostEstimate {
+                    held,
+                    awaiting_answer: u32::from(reason.awaits_sharing_answer()),
+                    ..blocked_estimate(reason)
+                });
+            }
             Err(GateError::Store(err)) => return Err(err.into()),
         };
+        let courses = count(context.summary().courses.len());
         let language = estimate_language(&store, feature)?;
         let (prompt, output, max_output) = request_shape_in(feature, &context, None, language);
         let estimate = pagelamp_llm::estimate::estimate(
@@ -115,6 +134,9 @@ impl App {
                 repair_possible: estimate.repair_possible,
                 price_known: false,
                 would_block: self.codex_blocks(&store)?,
+                courses,
+                held: Vec::new(),
+                awaiting_answer: 0,
             });
         }
         let (upper, price_known) =
@@ -136,11 +158,15 @@ impl App {
             repair_possible: estimate.repair_possible,
             price_known,
             would_block,
+            courses,
+            held: Vec::new(),
+            awaiting_answer: 0,
         })
     }
 
-    /// "Read syllabi for N courses" (or one): each course's context gated on its own and
-    /// counted; blocked only when no course can be read, or by what stops every run.
+    /// "Read syllabi for N courses" (or one): each course's context gated on its own, and only
+    /// those that would be read counted; blocked only when no course can be read, or by what
+    /// stops every run.
     fn calendar_estimate(&self, courses: &[String]) -> Result<CostEstimate> {
         if courses.is_empty() {
             return Err(AppError::new(
@@ -149,15 +175,45 @@ impl App {
             ));
         }
         let store = self.read_store()?;
-        let Some(choice) = feature_choice(&store, AiFeature::CourseCalendar)? else {
-            return Ok(blocked_estimate(BlockReason::NoModelChosen));
+        let at = AsOf::now_local();
+        let courses = courses
+            .iter()
+            .map(|course| store.resolve_course_with(course, true))
+            .collect::<std::result::Result<Vec<Course>, _>>()?;
+        let mut held = Vec::new();
+        let choice = feature_choice(&store, AiFeature::CourseCalendar)?;
+        let usable = match choice {
+            None => Err(BlockReason::NoModelChosen),
+            Some(choice) => match self.backend_block(&choice) {
+                Some(reason) => Err(reason),
+                None => Ok(choice),
+            },
+        };
+        let choice = match usable {
+            Ok(choice) => choice,
+            // Without a model only what no model could read is known.
+            Err(no_model) => {
+                for course in &courses {
+                    if let Some(reason) =
+                        unreadable(&store, course, &sources_of(&store, course, at)?)?
+                    {
+                        held.push(HeldCourse {
+                            course_id: course.id.clone(),
+                            reason,
+                        });
+                    }
+                }
+                let all_held = held.len() == courses.len();
+                let reason = if all_held { held[0].reason } else { no_model };
+                return Ok(CostEstimate {
+                    held,
+                    ..blocked_estimate(reason)
+                });
+            }
         };
         let (profile, destination) = self.estimate_profile(&choice)?;
-        let at = AsOf::now_local();
         let mut total: Option<pagelamp_llm::estimate::Estimate> = None;
-        let mut first_block = None;
-        for course in courses {
-            let course = store.resolve_course_with(course, true)?;
+        for course in &courses {
             let signals = store.calendar_signals(&course.id)?;
             let budget = calendar_budget(destination);
             match calendar_context(&store, &course.id, at, destination, budget, &signals) {
@@ -187,16 +243,23 @@ impl App {
                         },
                     });
                 }
-                Err(GateError::Blocked(reason)) => {
-                    first_block.get_or_insert(reason);
-                }
+                Err(GateError::Blocked(reason)) => held.push(HeldCourse {
+                    course_id: course.id.clone(),
+                    reason,
+                }),
                 Err(GateError::Store(err)) => return Err(err.into()),
             }
         }
+        let awaiting = || held.iter().filter(|h| h.reason.awaits_sharing_answer());
+        let awaiting_answer = count(awaiting().count());
         let Some(estimate) = total else {
-            return Ok(blocked_estimate(
-                first_block.unwrap_or(BlockReason::NoReadableMaterials),
-            ));
+            // Nothing to read: a course that only waits for an answer is the next step.
+            let reason = awaiting().next().unwrap_or(&held[0]).reason;
+            return Ok(CostEstimate {
+                held,
+                awaiting_answer,
+                ..blocked_estimate(reason)
+            });
         };
         let codex = choice.backend == BackendRef::Codex;
         let (upper, price_known) =
@@ -222,6 +285,9 @@ impl App {
             repair_possible: estimate.repair_possible,
             price_known: !codex && price_known,
             would_block,
+            courses: count(courses.len() - held.len()),
+            held,
+            awaiting_answer,
         })
     }
 
@@ -377,9 +443,26 @@ impl App {
         Ok(block.filter(|reason| !(override_budget && *reason == BlockReason::BudgetReached)))
     }
 
+    /// The chosen backend can't run here at all: as good as no model chosen, so nothing is asked
+    /// about a course for it. (A Codex routing stored by an earlier build.)
+    pub(crate) fn backend_block(&self, choice: &ModelChoice) -> Option<BlockReason> {
+        (choice.backend == BackendRef::Codex && !self.chatgpt_plan_offered())
+            .then_some(BlockReason::BackendDisabledInThisBuild)
+    }
+
+    /// The gate's `reason` as a run of `choice` says it: nobody is asked whether a course may be
+    /// shared with a model that can't run here (`backend_block`).
+    pub(crate) fn gate_block(&self, choice: &ModelChoice, reason: BlockReason) -> BlockReason {
+        let about_sharing =
+            reason.awaits_sharing_answer() || reason == BlockReason::MaterialSharingNotAllowed;
+        self.backend_block(choice)
+            .filter(|_| about_sharing)
+            .unwrap_or(reason)
+    }
+
     /// The ChatGPT plan: the disclosure, then the weekly run cap.
     fn codex_blocks(&self, store: &Store) -> Result<Option<BlockReason>> {
-        // A Codex routing stored by an earlier build blocks here instead of running.
+        // Asked before a run gets here (`backend_block`); never past it without the plan.
         if !self.chatgpt_plan_offered() {
             return Ok(Some(BlockReason::BackendDisabledInThisBuild));
         }
@@ -510,6 +593,10 @@ pub(crate) fn calendar_budget(destination: Destination) -> ContextBudget {
     }
 }
 
+fn count(courses: usize) -> u32 {
+    u32::try_from(courses).unwrap_or(u32::MAX)
+}
+
 /// The prompt, answer format and output budget a feature's run would use.
 pub(crate) fn request_shape(
     feature: AiFeature,
@@ -594,6 +681,9 @@ fn blocked_estimate(reason: BlockReason) -> CostEstimate {
         max_output_tokens: 0,
         reasoning_allowance: 0,
         repair_possible: false,
+        courses: 0,
+        held: Vec::new(),
+        awaiting_answer: 0,
         price_known: false,
         would_block: Some(reason),
     }

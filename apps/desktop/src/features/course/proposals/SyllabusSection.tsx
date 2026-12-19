@@ -6,7 +6,7 @@ import { SyllabusSources } from "./SyllabusSources";
 
 /**
  * "Read the dates from the syllabus" on the Timeline tab (F3): which materials are read, then the
- * scan and "Read the syllabus with AI" with its cost, reminder and progress.
+ * scan and "Read the syllabus with AI" with its cost and progress.
  */
 export function SyllabusSection({ course }: { course: Course }) {
   const { t } = useTranslation("proposals");

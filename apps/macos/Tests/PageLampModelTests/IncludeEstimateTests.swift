@@ -10,10 +10,11 @@ import PageLampKit
 @testable import PageLampModel
 import Testing
 
+/// DEMO101's materials may be shared, so a model in the cloud explains its weeks.
 private func mock(_ scenario: MockScenario, gate: SyncStepGate? = nil) -> MockService {
     MockService(
         scenario: scenario, timing: MockService.Timing(latency: .zero, syncStep: .zero, gate: gate),
-        calendar: TestClock.calendar, now: { TestClock.now }
+        sharing: ["DEMO101": .allowed], calendar: TestClock.calendar, now: { TestClock.now }
     )
 }
 
@@ -182,20 +183,22 @@ struct IncludeEstimateModelTests {
         let later = WeeklyExplanation(
             meta: written.meta, courseId: written.courseId, week: written.week, sections: written.sections,
             checkQuestions: written.checkQuestions, leftOut: written.leftOut + [other], stale: false,
-            sharingReminder: false, droppedCitations: 0, citeAiUse: false
+            droppedCitations: 0, citeAiUse: false
         )
         #expect(explain.includeIds(later) == [assignment.id, "other"])
     }
 
     @Test("\"not allowed\" for sharing prices Include It again at once: blocked, not left enabled")
     func sharingRefusedBlocksInclude() async throws {
-        let explain = await model(mock(.aiKey))
+        let service = mock(.aiKey)
+        let explain = await model(service)
         await explain.generate(week: 4, uiLanguage: "en")
         let first = try #require(explain.shown(week: 4))
         explain.prepare(for: first, week: 4)
         await explain.includeEstimate.settle()
         #expect(explain.includeEstimate.canGenerate)
-        #expect(await explain.answerSharing(.notAllowed))
+        try await service.setCourseMaterialSharing(course: "DEMO101", answer: .notAllowed)
+        await explain.refresh(week: 4)
         #expect(explain.includeEstimate.block == .materialSharingNotAllowed && !explain.includeEstimate.canGenerate)
     }
 

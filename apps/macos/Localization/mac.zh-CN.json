@@ -123,6 +123,7 @@
   },
   "inspector": {
     "aiPolicy": "AI 使用规定",
+    "materialSharing": "分享资料",
     "courseMaterials": "课程资料",
     "termDates": "学期日期",
     "course": "课程"

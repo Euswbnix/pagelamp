@@ -16,6 +16,9 @@
     "useUnpriced": "仍然使用",
     "sharingAllowed": "可以",
     "sharingNotSure": "不确定",
-    "sharingNotAllowed": "不可以"
+    "sharingNotAllowed": "不可以",
+    "sharingScope": "只对这门课有效，适用于 {{product}} 自己运行的所有云端模型。你自己的 AI 应用不受影响。这个回答以后可以在检查器的“分享资料”中修改。",
+    "sharingLater": "暂不回答，关闭",
+    "sharingChange": "修改回答"
   }
 }

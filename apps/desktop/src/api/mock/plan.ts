@@ -99,13 +99,17 @@ export function createPlanMock(deps: {
         throw new ApiError("cancelled", "The plan was stopped.");
       }
     };
-    // Its provider went while it ran: nothing it brought back is kept, however it ends (the
-    // facade's last store step). A Stop or "Remove all AI data" meanwhile counts too.
+    // The facade's last store step: one of its courses removed since, its provider gone, or a
+    // course hidden, and nothing is kept, however the run ends. A Stop or "Remove all AI data"
+    // meanwhile counts too.
     const kept = async () => {
-      if (!(await deps.backendExists(run.backend))) {
+      const provider = await deps.backendExists(run.backend);
+      const there = courses.every((c) => db.courses.includes(c));
+      if (there && !provider) {
         onEvent({ type: "finished", ok: false });
         throw notKept("the study plan was written");
       }
+      if (!there || courses.some((c) => c.course.hidden)) cancelled.add(generationId);
       stop();
     };
     // Who it runs on, nothing else of the gate's answer.

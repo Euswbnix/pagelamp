@@ -1,6 +1,6 @@
 //! Which reminders were shown (`reminders_shown`, schema 4; model-access design §5.3, §5.4):
-//! reminder ids are kept 60 days. The table also holds one-time notices of other kinds (the
-//! question (b) reminder, `material_sharing:<course>`), which these methods never touch.
+//! their ids are kept 60 days. (Earlier builds also noted there which courses' sharing reminder,
+//! `material_sharing:<course>`, was shown: nothing reads those rows, and they go with the rest.)
 
 use std::collections::HashSet;
 
@@ -10,35 +10,23 @@ use rusqlite::params;
 use super::{Store, ts_text};
 use crate::Result;
 use crate::model::Timestamp;
-use crate::reminders::REMINDER_ID_PREFIXES;
 
 /// How long a shown reminder's id is kept.
 pub const REMINDERS_SHOWN_DAYS: i64 = 60;
 
-/// `id LIKE …` for every reminder prefix ('_' escaped: it is a LIKE wildcard).
-fn reminder_filter() -> String {
-    REMINDER_ID_PREFIXES
-        .iter()
-        .map(|prefix| format!("id LIKE '{}%' ESCAPE '\\'", prefix.replace('_', "\\_")))
-        .collect::<Vec<_>>()
-        .join(" OR ")
-}
-
 impl Store {
-    /// The ids of shown reminders (not other notices).
+    /// The ids of shown reminders.
     pub fn shown_reminders(&self) -> Result<HashSet<String>> {
         Ok(self
-            .query_list(
-                &format!("SELECT id FROM reminders_shown WHERE {}", reminder_filter()),
-                [],
-                |row| row.get::<_, String>(0),
-            )?
+            .query_list("SELECT id FROM reminders_shown", [], |row| {
+                row.get::<_, String>(0)
+            })?
             .into_iter()
             .collect())
     }
 
-    /// Record `ids` as shown at `now` (again: no change), and forget reminder ids older than
-    /// 60 days. The caller checks the ids are reminder ids.
+    /// Record `ids` as shown at `now` (again: no change), and forget what was shown more than
+    /// 60 days ago. The caller checks the ids are reminder ids.
     pub fn mark_reminders_shown(&self, ids: &[String], now: Timestamp) -> Result<()> {
         self.atomic(|| {
             for id in ids {
@@ -48,10 +36,7 @@ impl Store {
                 )?;
             }
             self.conn.execute(
-                &format!(
-                    "DELETE FROM reminders_shown WHERE shown_at < ?1 AND ({})",
-                    reminder_filter()
-                ),
+                "DELETE FROM reminders_shown WHERE shown_at < ?1",
                 [ts_text(now - Duration::days(REMINDERS_SHOWN_DAYS))],
             )?;
             Ok(())
@@ -65,31 +50,20 @@ mod tests {
 
     use super::*;
 
+    /// Also the rows of earlier builds' sharing reminders, which nothing else deletes.
     #[test]
-    fn reminder_ids_are_kept_60_days_and_other_notices_stay() {
+    fn whatever_was_shown_is_forgotten_after_60_days() {
         let store = Store::open_in_memory().unwrap();
         let old = Utc.with_ymd_and_hms(2026, 7, 1, 9, 0, 0).unwrap();
         let now = Utc.with_ymd_and_hms(2026, 11, 2, 9, 0, 0).unwrap();
-        store
-            .mark_reminders_shown(&["weekly_digest:2026-06-29".to_string()], old)
-            .unwrap();
-        assert!(
-            store
-                .claim_sharing_reminder("folder:x/course/A", old)
-                .unwrap()
-        );
-        store
-            .mark_reminders_shown(&["weekly_digest:2026-11-02".to_string()], now)
-            .unwrap();
+        let shown = |id: &str, at| store.mark_reminders_shown(&[id.to_string()], at).unwrap();
+        shown("weekly_digest:2026-06-29", old);
+        shown("material_sharing:folder:x/course/A", old);
+        assert_eq!(store.shown_reminders().unwrap().len(), 2);
+        shown("weekly_digest:2026-11-02", now);
         assert_eq!(
             store.shown_reminders().unwrap(),
             HashSet::from(["weekly_digest:2026-11-02".to_string()])
-        );
-        // The question (b) reminder is still claimed.
-        assert!(
-            !store
-                .claim_sharing_reminder("folder:x/course/A", now)
-                .unwrap()
         );
     }
 }

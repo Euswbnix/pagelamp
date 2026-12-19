@@ -22,8 +22,8 @@ pub(crate) use estimate::{
     calendar_budget, feature_choice, request_shape, request_shape_with_note,
 };
 pub use explain::{
-    Citation, ExplainOptions, ExplanationParagraph, ExplanationSection, OutputLanguage,
-    WeeklyExplanation,
+    Citation, ExplainOptions, ExplanationMaterial, ExplanationParagraph, ExplanationSection,
+    OutputLanguage, WeeklyExplanation,
 };
 pub use note::{MAX_FOCUS_ITEMS, NoteFocus, WeeklyNote, WeeklyNoteOptions, WeeklyNoteSettings};
 pub use plan::{
@@ -60,7 +60,7 @@ pub const AI_FEATURES: &[AiFeature] = &[
 /// Bumped whenever the fixed disclosure paragraphs (what AI is used for, what is sent, limitations
 /// and risks, ownership) change in the UIs: part of every `DisclosureFacts::version`, so the
 /// student is asked again, for each note accepted before.
-const DISCLOSURE_WORDING_VERSION: u32 = 3;
+const DISCLOSURE_WORDING_VERSION: u32 = 4;
 
 /// How long `detect_local_servers` waits for a local server.
 const DETECT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -488,13 +488,13 @@ impl App {
     }
 
     /// The student's answer to "may this course's materials be shared with an AI service?".
-    /// "Not allowed" stops this app's runs that send the course's materials to a cloud model
-    /// (`stop_course_runs`); a model on this computer may go on.
+    /// Any answer but "allowed" stops this app's runs that send the course's materials to a
+    /// cloud model (`stop_course_runs`); a model on this computer may go on.
     pub fn set_course_material_sharing(&self, course: &str, answer: MaterialSharing) -> Result<()> {
         let store = self.write_store()?;
         let course = store.resolve_course_with(course, true)?;
         store.set_course_material_sharing(&course.id, answer)?;
-        if answer == MaterialSharing::NotAllowed {
+        if answer != MaterialSharing::Allowed {
             self.stop_course_runs(&course.id, true);
         }
         Ok(())

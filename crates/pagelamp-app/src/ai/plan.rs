@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use super::estimate::DEFAULT_PLAN_DAYS;
 use super::prompts::PROMPT_VERSION;
-use super::run::{RunBackend, RunRequest, not_asked_again, not_kept};
+use super::run::{RunBackend, RunGate, RunRequest};
 use super::settings::backend_key;
 use super::{GenEvent, GenStage, GenerationMeta, feature_choice, request_shape_with_note};
 use crate::{App, AppError, AppErrorKind, Result};
@@ -268,12 +268,15 @@ impl App {
             });
             (context, prompt, output, max_output)
         };
+        // Asked again before each request and before the end is stored: the courses it describes,
+        // none hidden or removed since, and the provider.
+        let gate = RunGate::structure_of(context.summary(), &backend);
         let run = self
             .run_model(
                 RunRequest {
                     generation_id,
                     cancel: &cancel,
-                    may_send: not_asked_again(),
+                    may_send: self.may_send(&gate),
                     feature: AiFeature::StudyPlan,
                     choice: &choice,
                     backend: &backend,
@@ -315,9 +318,7 @@ impl App {
                         err.model_error.map(|kind| kind.as_str()),
                     ),
                 };
-                if !self.record_kept(&backend, &record(status, None, kind))? {
-                    return Err(not_kept(WRITING));
-                }
+                self.record_ending(&gate, &cancel, &record(status, None, kind), WRITING)?;
                 return Err(err);
             }
         };
@@ -331,9 +332,7 @@ impl App {
         else {
             let bad = pagelamp_core::ai::ModelErrorKind::BadOutput;
             let failed = record(GenerationStatus::Failed, None, Some(bad.as_str()));
-            if !self.record_kept(&backend, &failed)? {
-                return Err(not_kept(WRITING));
-            }
+            self.record_ending(&gate, &cancel, &failed, WRITING)?;
             return Err(AppError {
                 model_error: Some(bad),
                 ..AppError::new(
@@ -402,9 +401,7 @@ impl App {
             serde_json::to_string(&generated).ok(),
             None,
         );
-        if !self.record_kept(&backend, &draft)? {
-            return Err(not_kept(WRITING));
-        }
+        self.record_ending(&gate, &cancel, &draft, WRITING)?;
         Ok(generated)
     }
 }

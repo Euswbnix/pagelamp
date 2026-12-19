@@ -471,6 +471,16 @@
     }
   },
   {
+    "cmd": "explanation_materials",
+    "args": {
+      "course": "folder:contract-test/course/DEMO101",
+      "week": 4,
+      "include": [
+        "contract-test-material"
+      ]
+    }
+  },
+  {
     "cmd": "saved_explanations",
     "args": {
       "course": "folder:contract-test/course/DEMO101",

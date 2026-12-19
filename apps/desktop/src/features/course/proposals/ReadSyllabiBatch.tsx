@@ -3,7 +3,7 @@ import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { toast } from "sonner";
-import { type EstimateRequest, materialSharing } from "@/api/ai";
+import { awaitsSharingAnswer, type EstimateRequest, type HeldCourse } from "@/api/ai";
 import { useCostEstimate } from "@/api/ai-queries";
 import {
   useAcceptPassingProposals,
@@ -21,25 +21,31 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { GenerateButton, GenerateSteps } from "@/features/ai/GenerateButton";
-import { MaterialSharingReminder } from "@/features/ai/MaterialSharingNotices";
+import { AskSharingButton, GenerateButton, GenerateSteps } from "@/features/ai/GenerateButton";
 import { useAiErrorText } from "@/features/ai/useAiErrorText";
 import { focusPageHeading } from "@/lib/focus";
 import { paths } from "@/lib/routes";
 import { useApiErrorText } from "@/lib/useApiErrorText";
 import { translateWithText } from "../timeline/evidence";
 import { useBlockText } from "./blockText";
+import { ReadingMaterials } from "./ReadingMaterials";
 import { type BatchState, useCalendarBatch } from "./useCalendarBatch";
-import { useCloseAnsweredReminders } from "./useCalendarReading";
 
 /**
  * "Read syllabi for N courses" on the Courses page (calendar design §7.3): the courses the facade
  * offers (Current, Upcoming or Unknown, without an accepted calendar), the total "≈ $x" first,
  * then one course after another with Stop, and each course's outcome with a link to check it.
- * Proposals that passed every check can be accepted together; the rest wait on their course.
+ * Only the courses a run would read are counted and read: one that waits for its sharing question
+ * (D37) is listed with the question, each course on its own, and one held for another reason says
+ * why. Proposals that passed every check can be accepted together; the rest wait on their course.
  * "Not now" hides the offers for 14 days, like the lifecycle banner.
  */
-export function ReadSyllabiBatch() {
+export function ReadSyllabiBatch({
+  focusWhenGone,
+}: {
+  /** Where focus goes when an answer leaves nothing to read or ask, and the card goes with it. */
+  focusWhenGone: () => HTMLElement | null;
+}) {
   const { t } = useTranslation("proposals");
   const offers = useSyllabusReadingOffers();
   const courses = useCourses();
@@ -49,114 +55,215 @@ export function ReadSyllabiBatch() {
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const byId = new Map((courses.data ?? []).map((c) => [c.course.id, c]));
-  const { state, reminders, settle } = batch;
-  // Question (b) answered outside the app meanwhile for a course: its reminder is done.
-  useCloseAnsweredReminders(
-    new Map((courses.data ?? []).map((c) => [c.course.id, materialSharing(c.course)])),
-    courses.dataUpdatedAt,
-  );
+  const { state } = batch;
 
   const ids = offers.data?.map((o) => o.course_id) ?? [];
   const request: EstimateRequest | null =
     ids.length > 0 ? { feature: "course_calendar", courses: ids } : null;
   const estimate = useCostEstimate(request);
-  // A reminder still to answer keeps the card.
-  const quiet = state.phase === "idle" && reminders.length === 0;
-  if (quiet && ids.length === 0) return null;
-  // §7.12: no model, no nagging on the home screen (each Timeline tab says how to set it up).
-  if (quiet && estimate.data?.would_block === "no_model_chosen") return null;
+  const quiet = state.phase === "idle";
+  // What the estimate leaves out, in the order offered; nothing known yet = nothing left out.
+  const offered = new Set(ids);
+  const held = estimate.data?.held.filter((h) => offered.has(h.course_id)) ?? [];
+  const waiting = held.filter((h) => awaitsSharingAnswer(h.reason));
+  const others = held.filter((h) => !awaitsSharingAnswer(h.reason));
+  const heldIds = new Set(held.map((h) => h.course_id));
+  const reads = ids.filter((id) => !heldIds.has(id));
+  const noCard =
+    quiet &&
+    // §7.12: no model, no nagging on the home screen (each Timeline tab says how to set it up).
+    (estimate.data?.would_block === "no_model_chosen" ||
+      // Nor with nothing to read and nothing to ask (e.g. every course "not allowed").
+      (reads.length === 0 && waiting.length === 0));
 
   async function notNow() {
     if (snooze.isPending) return;
     try {
       await snooze.mutateAsync();
       toast.success(t("batch.snoozed"));
-      // The button goes, and the card with it unless reminders keep it: continue from the card's
-      // heading then, else from the page heading.
-      if (reminders.length > 0) heading.current?.focus();
-      else focusPageHeading();
+      // The card (and the focused button) goes away; continue from the page heading.
+      focusPageHeading();
     } catch (error) {
       toast.error(errorText(error));
     }
   }
 
+  // Around the card: the question stays open when what is picked in it leaves no card behind it.
   return (
-    <Card aria-labelledby={headingId} role="region">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <FileSearch className="size-4 text-muted-foreground" aria-hidden />
-          <h2 id={headingId} ref={heading} tabIndex={-1} className="outline-none">
-            {t("batch.title")}
-          </h2>
-        </CardTitle>
-        {state.phase === "idle" && ids.length > 0 ? (
-          <CardDescription>{t("batch.description", { count: ids.length })}</CardDescription>
-        ) : null}
-        {/* Nothing to snooze on a card that only its reminders keep. */}
-        {state.phase === "idle" && ids.length > 0 ? (
-          <CardAction>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              // Starts with the visible text; tells it apart from the lifecycle banner's "Not now".
-              aria-label={t("batch.notNowLabel")}
-              aria-disabled={snooze.isPending || undefined}
-              className="aria-disabled:opacity-50"
-              onClick={() => void notNow()}
-            >
-              {t("batch.notNow")}
-            </Button>
-          </CardAction>
-        ) : null}
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {/* First: while idle it is only its (out of flow) status line, so the steps' box below
-            is the last one and adds no gap under Generate. */}
-        <BatchProgress state={state} byId={byId} onStop={() => void batch.stop()} />
-        <GenerateSteps fallbackFocus={() => heading.current}>
-          {state.phase === "idle" && ids.length > 0 ? (
-            <GenerateButton
-              request={request}
-              label={t("batch.read", { count: ids.length })}
-              onGenerate={({ overrideBudget }) => void batch.start(ids, overrideBudget)}
-            />
-          ) : null}
-        </GenerateSteps>
-        {state.phase === "finished" ? (
-          <BatchResults
-            outcomes={state.outcomes}
-            stopped={state.stopped}
-            byId={byId}
-            onDone={batch.reset}
-          />
-        ) : null}
-        <BatchFailure state={state} />
-        {reminders.map((r) => (
-          <MaterialSharingReminder
-            key={r.courseId}
-            courseId={r.courseId}
-            courseName={courseLabel(byId, r.courseId)}
-            service={r.service}
-            onClose={() => {
-              settle(r.courseId);
-              // Not to the page: back to the card, from where the next one is a Tab away; to the
-              // page's main region when the card went with it.
-              requestAnimationFrame(() =>
-                (heading.current ?? document.getElementById("main"))?.focus(),
-              );
-            }}
-          />
-        ))}
-      </CardContent>
-    </Card>
+    <GenerateSteps fallbackFocus={() => heading.current ?? focusWhenGone()}>
+      {noCard ? null : (
+        <Card aria-labelledby={headingId} role="region">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <FileSearch className="size-4 text-muted-foreground" aria-hidden />
+              <h2 id={headingId} ref={heading} tabIndex={-1} className="outline-none">
+                {t("batch.title")}
+              </h2>
+            </CardTitle>
+            {state.phase === "idle" && ids.length > 0 ? (
+              <CardDescription>{t("batch.description", { count: ids.length })}</CardDescription>
+            ) : null}
+            {state.phase === "idle" ? (
+              <CardAction>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  // Starts with the visible text; tells it apart from the lifecycle banner's "Not now".
+                  aria-label={t("batch.notNowLabel")}
+                  aria-disabled={snooze.isPending || undefined}
+                  className="aria-disabled:opacity-50"
+                  onClick={() => void notNow()}
+                >
+                  {t("batch.notNow")}
+                </Button>
+              </CardAction>
+            ) : null}
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <BatchProgress state={state} byId={byId} onStop={() => void batch.stop()} />
+            {request && state.phase === "idle" ? (
+              <div className="space-y-4">
+                {reads.length > 0 ? (
+                  <GenerateButton
+                    request={request}
+                    label={t("batch.read", { count: reads.length })}
+                    onGenerate={({ overrideBudget }) => void batch.start(reads, overrideBudget)}
+                  />
+                ) : null}
+                {waiting.length > 0 ? (
+                  <HeldCourses
+                    title={t("batch.waiting", { count: waiting.length })}
+                    hint={t("batch.waitingHint")}
+                    held={waiting}
+                    request={request}
+                    byId={byId}
+                  />
+                ) : null}
+                {others.length > 0 ? (
+                  <HeldCourses
+                    title={t("batch.leftOut", { count: others.length })}
+                    held={others}
+                    request={request}
+                    byId={byId}
+                  />
+                ) : null}
+              </div>
+            ) : null}
+            {state.phase === "finished" ? (
+              <BatchResults
+                outcomes={state.outcomes}
+                stopped={state.stopped}
+                byId={byId}
+                onDone={batch.reset}
+              />
+            ) : null}
+            <BatchFailure state={state} />
+          </CardContent>
+        </Card>
+      )}
+    </GenerateSteps>
   );
 }
 
+/** The course's code, with its name when another course has the same code. */
 function courseLabel(byId: Map<string, CourseSummary>, id: string | null): string {
   if (!id) return "";
   const c = byId.get(id)?.course;
-  return c ? (c.code ?? c.name) : id;
+  if (!c) return id;
+  if (!c.code) return c.name;
+  const shared = [...byId.values()].some((o) => o.course.id !== id && o.course.code === c.code);
+  return shared ? `${c.code} — ${c.name}` : c.code;
+}
+
+/**
+ * Courses this batch doesn't read, each with its link. One that waits for its sharing question
+ * has the question's button: about that course alone, never one answer for all of them.
+ */
+function HeldCourses({
+  title,
+  hint,
+  held,
+  request,
+  byId,
+}: {
+  title: string;
+  hint?: string;
+  held: HeldCourse[];
+  /** The batch they are held out of. */
+  request: EstimateRequest;
+  byId: Map<string, CourseSummary>;
+}) {
+  const titleId = useId();
+  return (
+    <div className="space-y-2 text-sm">
+      <div className="space-y-1">
+        <p id={titleId} className="font-medium">
+          {title}
+        </p>
+        {hint ? <p className="text-muted-foreground">{hint}</p> : null}
+      </div>
+      <ul aria-labelledby={titleId} className="divide-y border-t">
+        {held.map((h) => (
+          <HeldRow
+            key={h.course_id}
+            held={h}
+            request={request}
+            name={courseLabel(byId, h.course_id)}
+          />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function HeldRow({
+  held: { course_id, reason },
+  request,
+  name,
+}: {
+  held: HeldCourse;
+  request: EstimateRequest;
+  name: string;
+}) {
+  const { t } = useTranslation("proposals");
+  const blockText = useBlockText();
+  const ids = { name: useId(), why: useId(), ask: useId() };
+  const asks = awaitsSharingAnswer(reason);
+  return (
+    <li className="flex items-start justify-between gap-3 py-2.5">
+      <div className="min-w-0">
+        <Link
+          id={ids.name}
+          to={`${paths.course(course_id)}?tab=timeline`}
+          className="font-medium underline-offset-4 hover:underline"
+        >
+          {name}
+        </Link>
+        <p id={ids.why} className="text-muted-foreground">
+          {asks ? t(`batch.held.${reason}`) : blockText(reason)}
+        </p>
+      </div>
+      {asks ? (
+        <AskSharingButton
+          id={ids.ask}
+          size="sm"
+          variant="outline"
+          // Named with its course: the card can ask about several.
+          aria-labelledby={`${ids.ask} ${ids.name}`}
+          aria-describedby={ids.why}
+          question={{
+            courseId: course_id,
+            courseName: name,
+            materials: <ReadingMaterials courseId={course_id} />,
+          }}
+          request={request}
+        >
+          {t("batch.answer")}
+        </AskSharingButton>
+      ) : null}
+    </li>
+  );
 }
 
 /** "Reading 2 of 5 · DEM332", the stage and Stop; announced when it starts, not per stage. */

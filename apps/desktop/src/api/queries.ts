@@ -8,7 +8,6 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useEffect } from "react";
 import { useApi } from "./context";
 import type {
   AiPolicy,
@@ -186,35 +185,6 @@ export function useMcpClientConfigs() {
     queryFn: () => api.mcpClientConfigs(),
     staleTime: Number.POSITIVE_INFINITY,
   });
-}
-
-/**
- * The AI app saves study plans (and the CLI may sync) while PageLamp's window is in the
- * background, so refresh what they change when the student comes back to the window.
- * Queries refetch only if something shows them. Mount once, in the app shell.
- */
-export function useRefreshOnWindowFocus() {
-  const api = useApi();
-  const client = useQueryClient();
-  useEffect(
-    () =>
-      api.onWindowFocus(() => {
-        // The weekly note's estimate too (ai-queries' aiKeys.estimate key, spelled out: importing
-        // it here would be circular): a sync elsewhere can give a week with nothing to write
-        // about something to write about, and only that one keeps Write off. The other estimates
-        // stay as they are, so their buttons don't change on every focus.
-        const noteEstimate = [...queryKeys.all, "ai", "estimate", { feature: "weekly_note" }];
-        for (const queryKey of [
-          queryKeys.studyPlan(),
-          queryKeys.courses(),
-          queryKeys.status(),
-          noteEstimate,
-        ]) {
-          void client.invalidateQueries({ queryKey });
-        }
-      }),
-    [api, client],
-  );
 }
 
 /** The setup check; refreshed after syncs (unreadable-file counts change). */

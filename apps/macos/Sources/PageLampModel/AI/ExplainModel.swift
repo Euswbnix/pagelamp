@@ -1,9 +1,11 @@
 // A course's Explain section (design §5.2, §7; the Tauri app's ExplainTab and useExplanation):
 // the week to explain, "≈ $x" and the facade's block (for Generate, and for Include It and Write
 // Again priced with the include each sends), the run with its stages and Stop, the
-// explanation shown (the run's new one, or one the student picked from the history), Delete, and
-// the one-time question about sharing the course's materials. It lives as long as the student
-// is on the course (the section can be left and come back to while a run goes on); leaving the
+// explanation shown (the run's new one, or one the student picked from the history) and Delete.
+// Before a run by a model in the cloud, the question whether the course's materials may be shared
+// (design D37): until the student answers "allowed", each of the three buttons asks it instead,
+// about what its run would send; an answer is saved and starts nothing.
+// It lives as long as the student is on the course (the section can be left and come back to while a run goes on); leaving the
 // course stops a run in flight. The facade decides everything; this keeps the student's choices.
 
 import Foundation
@@ -23,6 +25,13 @@ public final class ExplainModel {
         case courseHidden = "course_hidden"
         case turnedOff = "turned_off"
         case withheldByPolicy = "withheld_by_policy"
+    }
+
+    /// The sharing question while it's open: about the run the student was going to start.
+    public struct SharingQuestion: Equatable, Identifiable, Sendable {
+        public let id: Int
+        public let week: UInt32?
+        public let include: [String]
     }
 
     public let courseId: String
@@ -47,33 +56,31 @@ public final class ExplainModel {
     public private(set) var deleted: Set<String> = []
     public private(set) var deleting = false
     public private(set) var deleteFailure: PageLampFailure?
-    /// The explanation whose run said the sharing question (it shows with that one; any other
-    /// run's, under the run's outcome).
-    public private(set) var remindedBy: String?
+    /// The sharing question, while it's open.
+    public private(set) var question: SharingQuestion?
+    /// The materials whose text the run asked about would send.
+    public private(set) var questionMaterials: CourseLoadable<[ExplanationMaterial]> = .loading
+    /// An answer is being saved: nothing starts until it is stored and the costs are read again.
     public private(set) var savingSharing = false
     public private(set) var sharingFailure: PageLampFailure?
 
     @ObservationIgnored private let service: any PageLampService
-    /// The app's question (b) reminders, by course (they outlast this model).
-    @ObservationIgnored private let reminders: SharingReminders
     @ObservationIgnored private var savedLoads = 0
+    @ObservationIgnored private var questions = 0
     /// The include each run here sent, by its explanation (Write Again sends it again; Include It
     /// adds to it). Saved explanations from before don't say: none.
     @ObservationIgnored private var sentIncludes: [String: [String]] = [:]
     /// The week the section shows (`load(week:)`): a list read for another week is dropped.
     @ObservationIgnored private var shownWeek: UInt32??
 
-    /// - Parameter reminders: the app's question (b) reminders (tests pass their own, or none).
     public init(
         courseId: String,
         service: any PageLampService,
-        reminders: SharingReminders = SharingReminders(),
         debounce: Duration = .milliseconds(300),
         newId: @escaping @Sendable () -> String = randomGenerationId
     ) {
         self.courseId = courseId
         self.service = service
-        self.reminders = reminders
         run = GenerationRun(service: service, newId: newId)
         estimate = CostEstimateModel(service: service, debounce: debounce)
         includeEstimate = CostEstimateModel(service: service, debounce: debounce)
@@ -226,32 +233,18 @@ public final class ExplainModel {
     /// again for each run, so every line's tick goes with it (a tick left on another line would
     /// ride on its next run, the budget still reached).
     private func start(week: UInt32?, include: [String], from source: CostEstimateModel, uiLanguage: String) async {
-        guard source.canGenerate, !run.isRunning else { return }
+        guard source.canGenerate, !run.isRunning, !savingSharing else { return }
         let options = ExplainOptions(include: include, uiLanguage: uiLanguage, overrideBudget: source.goesOverBudget)
         let courseId = self.courseId
         shownId = nil
         for line in [estimate, includeEstimate, againEstimate] {
             line.overrideBudget = false
         }
-        // The one-time question (b) reminder comes however the run ends (the facade claims it once
-        // the text went out, a failed or stopped run too). It goes to the app's reminders once the
-        // run has ended, so the question shows once, with the explanation when there is one.
-        var remindedOf: String?
-        await run.run({ service, id, observer async throws(PageLampFailure) in
+        await run.run { service, id, observer async throws(PageLampFailure) in
             try await service.explainWeek(course: courseId, week: week, generationId: id, options: options, observer: observer)
-        }, onNotice: { code, progress in
-            if code == .materialSharingReminder { remindedOf = progress.backend ?? "" }
-        })
+        }
         if case .finished(let fresh) = run.phase {
             sentIncludes[fresh.meta.generationId] = include
-            if fresh.sharingReminder {
-                remindedOf = fresh.meta.backendLabel
-                remindedBy = fresh.meta.generationId
-            }
-        }
-        if let remindedOf {
-            reminders.add(courseId, service: remindedOf)
-            if let answer = await storedSharing() { reminders.see(courseId, answer) }
         }
         // Usage, the budget and the saved list changed, whatever the end (a stopped run is billed).
         await refresh(week: week)
@@ -269,20 +262,89 @@ public final class ExplainModel {
     }
 
     /// Stops a run the course no longer allows: hidden, AI off or withheld (changed from another
-    /// app), or a cloud run once its materials may not be shared. The facade stops its own runs;
-    /// this is the Tauri app's second guard, for changes made elsewhere.
+    /// app), or a cloud run once its materials are answered anything but "allowed". The facade
+    /// stops its own runs; this is the Tauri app's second guard, for changes made elsewhere.
     public func stopIfRefused(_ summary: CourseSummary) async {
         guard case .running(let progress) = run.phase, !progress.stopping else { return }
-        let sharingRefused = summary.course.materialSharing == .notAllowed && progress.onDevice == false
-        if Self.block(summary) != nil || sharingRefused {
-            await run.stop()
+        if Self.block(summary) == nil {
+            guard progress.onDevice == false, summary.course.materialSharing != .allowed else { return }
+            // The page's answer may be older than the one the run was let start by: read it anew.
+            let running = run.generationId
+            guard await storedSharing() != .allowed, run.generationId == running else { return }
         }
+        await run.stop()
     }
 
     /// The student left the course: a run in flight stops (nothing keeps writing, or costing,
     /// out of sight).
     public func leave() {
         run.cancelInFlight()
+    }
+
+    // MARK: - Sharing the course's materials (question (b))
+
+    /// Whether the button of `line` can be pressed: it starts its run, or asks first.
+    public func offers(_ line: CostEstimateModel) -> Bool {
+        (line.canGenerate || line.asksFirst) && !run.isRunning && !savingSharing
+    }
+
+    /// Opens the question for the run `line` prices, and reads what that run would send. Nothing
+    /// is sent or saved by it.
+    public func ask(_ line: CostEstimateModel) async {
+        guard line.asksFirst, offers(line), case .weeklyExplanation(_, let week, let include)? = line.request else { return }
+        questions += 1
+        let question = SharingQuestion(id: questions, week: week, include: include)
+        self.question = question
+        questionMaterials = .loading
+        sharingFailure = nil
+        let materials: CourseLoadable<[ExplanationMaterial]>
+        do throws(PageLampFailure) {
+            materials = .loaded(try await service.explanationMaterials(course: courseId, week: week, include: include))
+        } catch {
+            materials = .failed(error)
+        }
+        guard self.question == question else { return }
+        questionMaterials = materials
+    }
+
+    /// Closes the question. An answer on its way is saved all the same.
+    public func closeQuestion() {
+        question = nil
+    }
+
+    /// Saves the student's answer (also one given or changed in the inspector), closes the question
+    /// and prices every run again: what may be sent changed. It starts nothing. The caller reads
+    /// the course again.
+    public func answerSharing(_ answer: MaterialSharing) async -> Bool {
+        guard !savingSharing else { return false }
+        savingSharing = true
+        sharingFailure = nil
+        defer { savingSharing = false }
+        let answered = question
+        do throws(PageLampFailure) {
+            try await service.setCourseMaterialSharing(course: courseId, answer: answer)
+        } catch {
+            sharingFailure = error
+            return false
+        }
+        await estimate.refresh()
+        await includeEstimate.refresh()
+        await againEstimate.refresh()
+        settleHeldStart(answer)
+        if question == answered { question = nil }
+        return true
+    }
+
+    /// A start that failed only for want of a "yes" says nothing that is still so once the course
+    /// has another answer: its failure goes.
+    public func settleHeldStart(_ answer: MaterialSharing) {
+        guard case .failed(let failure) = run.phase, let heldFor = failure.blocked?.heldFor, heldFor != answer else { return }
+        run.reset()
+    }
+
+    /// The course's answer as stored now; nil when it can't be read.
+    private func storedSharing() async -> MaterialSharing? {
+        try? await service.courseOverview(course: courseId).course.materialSharing
     }
 
     // MARK: - Delete
@@ -304,62 +366,6 @@ public final class ExplainModel {
         deleted.insert(id)
         shownId = nil
         await loadSaved(week: week)
-        return true
-    }
-
-    // MARK: - Sharing the course's materials (question (b))
-
-    /// The course's one-time question (b) reminder still to answer (the first cloud run of a
-    /// course whose answer is missing or "not sure", however it ended), whichever run said it.
-    public var sharingQuestion: SharingReminders.Pending? {
-        reminders.pending[courseId]
-    }
-
-    /// Whether the question shows with `explanation`: the one whose run said it.
-    public func asksWithResult(_ explanation: WeeklyExplanation) -> Bool {
-        sharingQuestion != nil && remindedBy == explanation.meta.generationId
-    }
-
-    public func dismissSharingQuestion() {
-        reminders.settle(courseId)
-    }
-
-    /// Closes the question once the course has been answered elsewhere (another app, the CLI): a
-    /// decided answer, or one other than it was said with, as the Tauri app does. The answer is
-    /// read anew: what the page read before may be older than the reminder.
-    public func settleIfAnswered() async {
-        guard sharingQuestion != nil, let answer = await storedSharing(), let question = sharingQuestion else { return }
-        if answer == .allowed || answer == .notAllowed || (question.seen ?? answer) != answer {
-            reminders.settle(courseId)
-        } else {
-            // Not read when it was said: this is the answer it was said with, as far as known.
-            reminders.see(courseId, answer)
-        }
-    }
-
-    /// The course's answer to question (b) as stored now; nil when it can't be read.
-    private func storedSharing() async -> MaterialSharing? {
-        try? await service.courseOverview(course: courseId).course.materialSharing
-    }
-
-    /// Saves the student's answer; the question closes. The caller reads the course again (its
-    /// answer changes what may be sent).
-    public func answerSharing(_ answer: MaterialSharing) async -> Bool {
-        guard !savingSharing else { return false }
-        savingSharing = true
-        sharingFailure = nil
-        defer { savingSharing = false }
-        do throws(PageLampFailure) {
-            try await service.setCourseMaterialSharing(course: courseId, answer: answer)
-        } catch {
-            sharingFailure = error
-            return false
-        }
-        reminders.settle(courseId)
-        // What may be sent changed: every line is priced again (Include It and Write Again too).
-        await estimate.refresh()
-        await includeEstimate.refresh()
-        await againEstimate.refresh()
         return true
     }
 }

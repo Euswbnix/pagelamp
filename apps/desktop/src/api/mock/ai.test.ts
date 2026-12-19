@@ -84,10 +84,13 @@ describe("mock AI setup", () => {
 
     const demo205 = await courseId(api, "DEMO205");
     expect(materialSharing(demo205)).toBe("not_allowed");
-    const shared = await api.estimateGeneration({
-      feature: "weekly_explanation",
-      course: demo205.id,
+    const week3 = { feature: "weekly_explanation", course: demo205.id, week: 3 } as const;
+    // Nothing to read in a week comes before what question (b) would hold of it.
+    expect(await api.estimateGeneration({ ...week3, week: 4 })).toMatchObject({
+      would_block: "no_readable_materials",
+      held: [{ course_id: demo205.id, reason: "no_readable_materials" }],
     });
+    const shared = await api.estimateGeneration(week3);
     // A blocked estimate carries no amount and no tokens.
     expect(shared).toMatchObject({
       would_block: "material_sharing_not_allowed",
@@ -105,10 +108,7 @@ describe("mock AI setup", () => {
     // Answering "allowed" lifts the question-(b) block.
     await api.setCourseMaterialSharing(demo205.id, "allowed");
     expect(materialSharing(await courseId(api, "DEMO205"))).toBe("allowed");
-    const after = await api.estimateGeneration({
-      feature: "weekly_explanation",
-      course: demo205.id,
-    });
+    const after = await api.estimateGeneration(week3);
     expect(after.would_block).toBeNull();
   });
 
@@ -193,6 +193,7 @@ describe("mock AI setup", () => {
     const estimate = await api.estimateGeneration({
       feature: "weekly_explanation",
       course: demo205.id,
+      week: 3,
     });
     expect(estimate).toMatchObject({ micro_usd_upper: 0, would_block: null });
     const models = await api.listModels({ kind: "provider", provider_id: "ollama" });

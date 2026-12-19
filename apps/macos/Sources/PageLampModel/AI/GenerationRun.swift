@@ -57,16 +57,9 @@ public final class GenerationRun<Output: Sendable> {
     public var isRunning: Bool { generationId != nil }
 
     /// Runs `call` unless a run is in flight; returns once it has ended.
-    /// - Parameters:
-    ///   - onFailure: where a failure (not a Stop) leaves the run, instead of `.failed`
-    ///     (Monday's weekly note ends quietly); nil: `.failed`.
-    ///   - onNotice: the run's notices as they come, with what it has said so far: one may outlast
-    ///     the run's end (the question (b) reminder comes however the run ends).
-    public func run(
-        _ call: Call,
-        onFailure: ((PageLampFailure) -> Phase)? = nil,
-        onNotice: (@MainActor (GenNoticeCode, Progress) -> Void)? = nil
-    ) async {
+    /// - Parameter onFailure: where a failure (not a Stop) leaves the run, instead of `.failed`
+    ///   (Monday's weekly note ends quietly); nil: `.failed`.
+    public func run(_ call: Call, onFailure: ((PageLampFailure) -> Phase)? = nil) async {
         guard generationId == nil else { return }
         let id = newId()
         generationId = id
@@ -74,7 +67,7 @@ public final class GenerationRun<Output: Sendable> {
         let progress = GenEventStream()
         let events = Task { @MainActor [weak self] in
             for await event in progress.events {
-                self?.apply(event, to: id, onNotice: onNotice)
+                self?.apply(event, to: id)
             }
         }
         let result: Result<Output, PageLampFailure>
@@ -123,7 +116,7 @@ public final class GenerationRun<Output: Sendable> {
         phase = .idle
     }
 
-    private func apply(_ event: GenEvent, to id: String, onNotice: (@MainActor (GenNoticeCode, Progress) -> Void)?) {
+    private func apply(_ event: GenEvent, to id: String) {
         guard generationId == id, case .running(var progress) = phase else { return }
         switch event {
         case .started(_, let backendLabel, let model, let onDevice):
@@ -134,11 +127,8 @@ public final class GenerationRun<Output: Sendable> {
             progress.stage = stage
         case .context(let summary, _):
             progress.materialsIncluded = summary.materialsIncluded
-        case .notice(let code):
-            onNotice?(code, progress)
-            return
-        case .textDelta, .usage, .finished:
-            // Not shown: never text as it arrives.
+        case .textDelta, .notice, .usage, .finished:
+            // Not shown: never text as it arrives; notices come from the result.
             return
         }
         phase = .running(progress)

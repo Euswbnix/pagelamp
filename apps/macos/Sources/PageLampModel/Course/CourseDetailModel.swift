@@ -30,6 +30,8 @@ public enum CourseLoadable<Value: Sendable & Equatable>: Equatable, Sendable {
 /// Dates…") open the inspector scrolled to one of them.
 public enum CourseInspectorSection: String, CaseIterable, Hashable, Sendable {
     case aiPolicy
+    /// Whether the course's materials may be shared with an AI service (where Explain is on).
+    case materialSharing
     case courseMaterials
     case termDates
     case course
@@ -141,7 +143,7 @@ public final class CourseDetailModel {
     public func explainModel(using model: AppModel) -> ExplainModel {
         if let explain, explainService == model.serviceGeneration { return explain }
         explain?.leave()
-        let fresh = ExplainModel(courseId: courseId, service: model.service, reminders: model.sharingReminders)
+        let fresh = ExplainModel(courseId: courseId, service: model.service)
         explain = fresh
         explainService = model.serviceGeneration
         return fresh

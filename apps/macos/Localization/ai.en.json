@@ -16,6 +16,9 @@
     "useUnpriced": "Use It Anyway",
     "sharingAllowed": "Yes, It's Allowed",
     "sharingNotSure": "Not Sure",
-    "sharingNotAllowed": "No, It's Not Allowed"
+    "sharingNotAllowed": "No, It's Not Allowed",
+    "sharingScope": "For this course, and for every cloud model {{product}} runs itself. Your own AI app isn't affected. You can change this answer in the inspector, under “Sharing Materials”.",
+    "sharingLater": "Close Without Answering",
+    "sharingChange": "Change the Answer"
   }
 }

@@ -13,10 +13,11 @@ use chrono::NaiveDate;
 use pagelamp_app::LocalFileUse;
 use pagelamp_app::ai::{
     AiStatus, BackendRef, CodexLoginMethod, CodexSource, CodexStatus, CostEstimate,
-    DisclosureFacts, EstimateRequest, ExplainOptions, GenEvent, GeneratedStudyPlan, LocalServer,
-    LoginEvent, ModelChoice, ModelInfo, ModelProviderRecord, OutputLanguage, PlanLimits,
-    ProbeReport, ProviderPreset, RemoveAiDataReport, RuntimeEvent, StudyPlanRequest, UsageSummary,
-    WeeklyExplanation, WeeklyNote, WeeklyNoteOptions, WeeklyNoteSettings,
+    DisclosureFacts, EstimateRequest, ExplainOptions, ExplanationMaterial, GenEvent,
+    GeneratedStudyPlan, LocalServer, LoginEvent, ModelChoice, ModelInfo, ModelProviderRecord,
+    OutputLanguage, PlanLimits, ProbeReport, ProviderPreset, RemoveAiDataReport, RuntimeEvent,
+    StudyPlanRequest, UsageSummary, WeeklyExplanation, WeeklyNote, WeeklyNoteOptions,
+    WeeklyNoteSettings,
 };
 use pagelamp_app::diagnostics::{self, CrashReport, DoctorReport};
 use pagelamp_app::{
@@ -644,6 +645,18 @@ pub async fn explain_week(
             })
             .await
         })
+        .await
+}
+
+#[tauri::command]
+pub async fn explanation_materials(
+    backend: State<'_, Backend>,
+    course: String,
+    week: Option<u32>,
+    include: Vec<String>,
+) -> CmdResult<Vec<ExplanationMaterial>> {
+    backend
+        .blocking(move |app| app.explanation_materials(&course, week, &include))
         .await
 }
 

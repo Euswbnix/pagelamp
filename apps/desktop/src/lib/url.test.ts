@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isHttpUrl, isLoopbackUrl } from "./url";
+import { hostOf, isHttpUrl, isLoopbackUrl } from "./url";
 
 describe("isHttpUrl", () => {
   it("allows only http(s) links", () => {
@@ -34,5 +34,14 @@ describe("isLoopbackUrl", () => {
     ]) {
       expect(isLoopbackUrl(elsewhere)).toBe(false);
     }
+  });
+});
+
+describe("hostOf", () => {
+  it("gives the host, with a port that isn't the usual one, and never the rest", () => {
+    expect(hostOf("https://llm.example.edu/v1")).toBe("llm.example.edu");
+    expect(hostOf("https://llm.example.edu:8443/v1")).toBe("llm.example.edu:8443");
+    expect(hostOf("https://user:secret@llm.example.edu/v1?key=1")).toBe("llm.example.edu");
+    for (const none of ["", "llm.example.edu", "file:///v1"]) expect(hostOf(none)).toBeNull();
   });
 });

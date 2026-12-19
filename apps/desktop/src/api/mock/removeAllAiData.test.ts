@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { GenEvent } from "../ai";
 import type { PageLampApi } from "../client";
-import { createMockApi } from ".";
+import { createMockApi, type MockOptions } from ".";
 
 const NOW = new Date(2026, 8, 29, 10, 0); // Tuesday 2026-09-29
 const COURSE = "canvas:canvas.demo.test/course/205"; // "proposals": week 4 has one material
@@ -11,10 +11,18 @@ const UNLABELLED = "canvas:canvas.demo.test/course/240";
 
 const options = { latencyMs: 0, syncStepMs: 0, now: () => NOW, scenario: "proposals" as const };
 
+/** The mock with each course's materials allowed for a model in the cloud. */
+async function allowedApi(o: MockOptions = options): Promise<PageLampApi> {
+  const api = createMockApi(o);
+  for (const { course } of await api.listCourses())
+    await api.setCourseMaterialSharing(course.id, "allowed");
+  return api;
+}
+
 describe("mock “Remove all AI data”, as the facade's store does it", () => {
   it("drops explanations, notes and plan drafts, and the AI settings they use", async () => {
-    const baseline = (await createMockApi(options).removeAllAiData()).generations_removed;
-    const api = createMockApi(options);
+    const baseline = (await (await allowedApi()).removeAllAiData()).generations_removed;
+    const api = await allowedApi();
     await api.explainWeek(COURSE, 4, "ex-1", {}, () => {});
     await api.setAiOutputLanguage("course");
     await api.writeWeeklyNote("note-1", {}, () => {});
@@ -36,7 +44,7 @@ describe("mock “Remove all AI data”, as the facade's store does it", () => {
   });
 
   it("stops the runs going on, which then keep nothing", async () => {
-    const api = createMockApi({ ...options, syncStepMs: 20 });
+    const api = await allowedApi({ ...options, syncStepMs: 20 });
     const started = new Set<string>();
     const note = (id: string) => (e: GenEvent) => {
       if (e.type === "started") started.add(id);
@@ -66,7 +74,7 @@ describe("mock “Remove all AI data”, as the facade's store does it", () => {
       plan: (api: PageLampApi, on: (e: GenEvent) => void) => api.generateStudyPlan({}, "run-1", on),
     };
     for (const [kind, start] of Object.entries(runs)) {
-      const api = createMockApi({ ...options, syncStepMs: 20, scenario: "codex-plus" });
+      const api = await allowedApi({ ...options, syncStepMs: 20, scenario: "codex-plus" });
       let begun = () => {};
       const started = new Promise<void>((resolve) => {
         begun = resolve;
@@ -87,11 +95,11 @@ describe("mock “Remove all AI data”, as the facade's store does it", () => {
   });
 
   it("stops the calendar readings going on, a batch's next courses too", async () => {
-    const proposals = async (api: ReturnType<typeof createMockApi>) =>
+    const proposals = async (api: PageLampApi) =>
       (await api.courseCalendar(UNLABELLED)).proposals.map((p) => p.origin);
     const slow = { ...options, syncStepMs: 20 };
 
-    const one = createMockApi(slow);
+    const one = await allowedApi(slow);
     let begun = () => {};
     let started = new Promise<void>((resolve) => {
       begun = resolve;
@@ -104,7 +112,7 @@ describe("mock “Remove all AI data”, as the facade's store does it", () => {
     await expect(reading).rejects.toMatchObject({ kind: "cancelled" });
     expect(await proposals(one)).toEqual(["scan"]);
 
-    const all = createMockApi(slow);
+    const all = await allowedApi(slow);
     started = new Promise<void>((resolve) => {
       begun = resolve;
     });
@@ -126,14 +134,14 @@ describe("mock “Remove all AI data”, as the facade's store does it", () => {
 });
 
 describe("mock: a provider removed while its run goes on", () => {
-  it("keeps nothing the run brought back, but the reminder counts", async () => {
+  it("keeps nothing the run brought back", async () => {
     // "ai-errors": the provider fails each run, which says nothing once it's gone.
     const cases = [
       { scenario: "proposals", course: COURSE, week: 4, read: true },
       { scenario: "ai-errors", course: READABLE, week: null, read: false },
     ] as const;
     for (const { scenario, course, week, read } of cases) {
-      const api = createMockApi({ ...options, syncStepMs: 20, scenario });
+      const api = await allowedApi({ ...options, syncStepMs: 20, scenario });
       const choice = (await api.aiStatus()).features.find((f) => f.choice)?.choice;
       if (choice?.backend.kind !== "provider") throw new Error("no provider");
       if (!read) await api.acknowledgeUnpricedModel(choice.backend, choice.model);
@@ -167,10 +175,38 @@ describe("mock: a provider removed while its run goes on", () => {
         expect(types(id).includes("usage")).toBe(read);
         expect(events.get(id)?.at(-1)).toEqual({ type: "finished", ok: false });
       }
-      expect(types("ex-1")).toContain("notice");
       expect(await api.savedExplanations(course, week)).toEqual([]);
       expect(await api.weeklyNotes()).toEqual([]);
       await expect(api.acceptStudyPlan("plan-1")).rejects.toMatchObject({ kind: "not_found" });
+    }
+  });
+
+  it("says so too when a course was hidden meanwhile, as the facade's last step does", async () => {
+    const runs = {
+      note: (api: PageLampApi, on: (e: GenEvent) => void) => api.writeWeeklyNote("run-1", {}, on),
+      plan: (api: PageLampApi, on: (e: GenEvent) => void) => api.generateStudyPlan({}, "run-1", on),
+    };
+    for (const [kind, start] of Object.entries(runs)) {
+      const api = await allowedApi({ ...options, syncStepMs: 20 });
+      const choice = (await api.aiStatus()).features.find((f) => f.choice)?.choice;
+      if (choice?.backend.kind !== "provider") throw new Error("no provider");
+      let begun = () => {};
+      const started = new Promise<void>((resolve) => {
+        begun = resolve;
+      });
+      const run = expect(
+        start(api, (e) => {
+          if (e.type === "started") begun();
+        }),
+        kind,
+      ).rejects.toMatchObject({
+        kind: "cancelled",
+        message: expect.stringMatching(/wasn't kept\.$/),
+      });
+      await started;
+      await api.setCourseHidden(COURSE, true);
+      await api.removeModelProvider(choice.backend.provider_id);
+      await run;
     }
   });
 });
