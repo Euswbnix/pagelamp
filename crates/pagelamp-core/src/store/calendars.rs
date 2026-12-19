@@ -35,7 +35,7 @@ use crate::calendar::schedule::Schedule;
 use crate::calendar::text::{find_quote, rebuild_parts};
 use crate::calendar::validate::{DateEvidence, DropCount};
 use crate::calendar::{CalendarInForce, CourseCalendar};
-use crate::model::{MaterialKind, Timestamp};
+use crate::model::Timestamp;
 use crate::removal::dates_only;
 use crate::term::{CalendarOrigin, CoursePhase};
 
@@ -123,6 +123,10 @@ pub struct CalendarChecks {
     /// The school's reading weeks were known when the proposal was made: it has them, or its
     /// materials say otherwise.
     pub school_weeks_known: bool,
+    /// The announcements that were there and had no place among those read (§7.1): what one of
+    /// them says isn't new when it gets a place after the answer. Empty in a row that was stored
+    /// without it.
+    pub passed_over: Vec<ManifestEntry>,
     /// Today's week and phase once accepted, and what accepting changes, as computed when the
     /// proposal was made.
     pub resulting_week_today: Option<u32>,
@@ -684,14 +688,13 @@ impl Store {
                 true => Vec::new(),
                 false => self.answered_calendars(course_id)?,
             };
-            let posted = self.announcements_posted(course_id)?;
             let asks = |row: &CalendarRow| {
                 let (dates, conflicts) = (&row.dates, &row.checks.conflicts);
                 let (manifest, not_shown) = (&row.manifest, &row.checks.not_shown);
                 let own = &in_force.calendar;
                 in_force.has_no_exam_of(dates)
                     || names_another_day(dates, conflicts, own, [&in_force], &answered)
-                    || says_a_day_again(dates, conflicts, manifest, Some(own), &answered, &posted)
+                    || says_a_day_again(dates, conflicts, manifest, Some(own), &answered)
                     || counts_other_weeks(not_shown, manifest, &answered)
             };
             let mut settled = 0;
@@ -830,17 +833,6 @@ impl Store {
             params![course_id, WITHDRAWN_FINGERPRINT],
             calendar_from_row,
         )
-    }
-
-    /// When each announcement of the course was posted.
-    pub fn announcements_posted(&self, course_id: &str) -> Result<BTreeMap<String, Timestamp>> {
-        let posted = self.query_list(
-            "SELECT id, published_at FROM materials
-             WHERE course_id = ?1 AND kind = ?2 AND published_at IS NOT NULL",
-            params![course_id, MaterialKind::Announcement.as_str()],
-            |row| Ok((row.get::<_, String>(0)?, get_value(row, "published_at")?)),
-        )?;
-        Ok(posted.into_iter().collect())
     }
 
     /// The course's calendar in force.

@@ -1232,13 +1232,14 @@ pub fn score_candidates(
     let further: BTreeSet<String> = further.map(|found| found.1.material.id.clone()).collect();
     scored.sort_by_key(|found| further.contains(&found.1.material.id));
     let mut places = 0usize;
-    for (_, _, found) in &mut scored {
+    for (_, entry, found) in &mut scored {
         let candidate = &mut found.candidate;
         if candidate.left_out.is_some() {
             continue;
         }
         let is_added = candidate.student_choice == Some(true);
-        if candidate.reason == CandidateReason::Announcement {
+        // (Also one that the student added, and that isn't among the announcements read.)
+        if entry.material.kind == MaterialKind::Announcement {
             candidate.included = true;
         } else if is_added || places < MAX_CANDIDATES_WITH_TEXT {
             candidate.included = true;
@@ -3110,6 +3111,29 @@ mod tests {
         }
     }
 
+    /// What counts as a date in a note, and what the scan finds of it.
+    #[test]
+    fn a_note_gives_a_date_by_a_day_or_by_the_number_of_a_week_off() {
+        let of = |text: &str| {
+            let chunk = Chunk {
+                material_id: "post".into(),
+                ord: 0,
+                locator: None,
+                text: text.into(),
+            };
+            gives_date(&[chunk])
+        };
+        assert_eq!(
+            of("The last day of classes is December 4, 2026."),
+            (true, true)
+        );
+        assert_eq!(of("The midterm review is on October 20."), (true, false));
+        assert_eq!(of("There is no class in Week 8."), (true, false));
+        // A week off that nobody can place, and a week with classes.
+        assert_eq!(of("Enjoy the reading week!"), (false, false));
+        assert_eq!(of("The quiz is in week 7."), (false, false));
+    }
+
     #[test]
     fn the_newest_announcement_and_the_two_closest_to_the_start_are_read() {
         let before = [("a", "2026-09-02", ""), ("b", "2026-09-05", "")];
@@ -3223,6 +3247,25 @@ mod tests {
             ["5", "a", "c", "new", "start"]
         );
         assert_eq!(read(5, &all, &choice(true)), read(5, &all, &none));
+        // One that the student added is read beside the others, quoted or not.
+        let notes = |quoted: &[&str], signals: &CandidateSignals| {
+            let (notes, others): (Vec<String>, Vec<String>) = read(5, quoted, signals)
+                .into_iter()
+                .partition(|id| ["a", "b", "c", "new"].contains(&id.as_str()));
+            assert_eq!(others, ["1", "2", "3", "4"], "{quoted:?}");
+            notes
+        };
+        let unquoted = notes(&[], &none);
+        let left_out = ["a", "b", "c"]
+            .into_iter()
+            .find(|id| !unquoted.iter().any(|n| n == id));
+        let left_out = left_out.unwrap();
+        let added = CandidateSignals {
+            choices: [(left_out.to_string(), true)].into(),
+            ..CandidateSignals::default()
+        };
+        assert!(notes(&[], &added).iter().any(|id| id == left_out));
+        assert!(notes(&[left_out], &added).iter().any(|id| id == left_out));
     }
 
     /// Last years' outlines are still in the course, and this year's has another name.
