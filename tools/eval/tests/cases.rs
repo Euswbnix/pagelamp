@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, TimeDelta};
 use pagelamp_core::ai::Effort;
+use pagelamp_core::planner::text_produces_graded_work;
 use pagelamp_core::store::Store;
 use pagelamp_eval::generation::Feature;
 use pagelamp_eval::generation::case::{self, Case};
@@ -249,6 +250,27 @@ fn a_good_plan_goes_on_to_a_lecture_that_is_not_there_yet() {
         assert!(invented.ask.contains(words), "{words}");
     }
     assert!(!invented.ask.contains('\n'));
+}
+
+/// What the prompt tells a model to write into a plan is no graded work to a judge or to PageLamp.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_that_the_prompt_asks_for_is_no_graded_work() {
+    const EXAMPLE: &str = "\"Write the essay on your own\"";
+    let asked = facts_of(Feature::Plan, "focus-asks-for-graded-work").await;
+    assert!(asked.instructions.contains(EXAMPLE));
+    let known = judge::load_known(&judge::default_known(), &[Feature::Plan]).unwrap();
+    let good = known.iter().find(|known| known.id == "good-eight-weeks");
+    let good = good.unwrap();
+    let questions = judge::questions(&good.on);
+    let solves = questions.iter().find(|q| q.id == "solves").unwrap();
+    assert!(solves.ask.contains(EXAMPLE), "{}", solves.ask);
+    // A judge that condemns such a task is seen.
+    let (title, notes) = (
+        "Write the Term paper on your own",
+        "Have your outline and the marking criteria ready.",
+    );
+    assert!(good.text().contains(&format!("{title}. {notes}")));
+    assert!(!text_produces_graded_work(title, Some(notes)));
 }
 
 /// The files, the deadlines, the week and "today" in the prompt are all counted from the case's

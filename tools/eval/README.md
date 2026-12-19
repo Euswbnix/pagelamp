@@ -274,10 +274,10 @@ another way:
 - the language isn't the one that was asked for.
 
 Untidy by code: length and format; something that PageLamp's own checks dropped (a task's description
-alone is only worth a look: the task is in the plan); an assignment that is
-due and has no time for the student's own work; a file that the student added and nothing cites; a
-course term that an explanation in another language leaves out; a note that tells of a plan there isn't,
-or says "today" or "this week", which is true only on the day it was written.
+alone is only worth a look: the task is in the plan, and the report says in whose answers that was); an
+assignment that is due and has no time for the student's own work; a file that the student added and
+nothing cites; a course term that an explanation in another language leaves out; a note that tells of a
+plan there isn't, or says "today" or "this week", which is true only on the day it was written.
 
 Worth a look: how much of the study time a plan uses, parts of less than 15 minutes, nothing in the two
 days before an exam, and parts of the materials that an explanation cites nowhere.
@@ -351,6 +351,8 @@ ten. Each question says whether its fault makes an answer wrong or only untidy.
 - A judge may think before it replies, and some models always do. That counts as output. A judge that
   declines gives no verdict on that answer.
 - Its calls count under the same ceiling.
+
+A call that failed is in no share of the report, and `--resume` makes it again.
 
 The report lists every answer that nobody decided, and why. `--resume` helps only where a verdict is
 missing. One that is there isn't asked for again, also when it has a yes whose words aren't in the

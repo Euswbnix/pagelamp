@@ -759,8 +759,14 @@ fn summary(out: &mut String, report: &Report) {
     ];
     header(out, "Right and wrong", &strings(&columns));
     for model in &report.models {
-        let asked = model.answers - model.not_sent;
-        let of = |count| Share { count, of: asked }.show();
+        let answered = model.answers - model.not_sent - model.failed;
+        let of = |count| {
+            Share {
+                count,
+                of: answered,
+            }
+            .show()
+        };
         let endings: Vec<String> = model
             .endings
             .iter()
@@ -800,8 +806,8 @@ fn summary(out: &mut String, report: &Report) {
          off or never came to them. No other one decides instead, so these stay open; `--resume` \
          asks it again.\n\n\
          \"Not sent\": PageLamp itself had nothing to send, rightly or not; those runs say \
-         nothing about the model. A call that failed counts as not answered; `--resume` makes it \
-         again.\n\n",
+         nothing about the model. Neither does a call that failed. It stands under \"Not \
+         answered\", and no share counts it; `--resume` makes it again.\n\n",
     );
     let parts: Vec<String> = report
         .charged_micro_usd
@@ -1032,24 +1038,41 @@ fn pagelamp(out: &mut String, report: &Report) {
          it counts against a model. A notice may be as it should be.\n\n",
     );
     // The same thing in many cases is one thing.
-    let mut by_check: BTreeMap<(Feature, &str), Vec<&OwnFault>> = BTreeMap::new();
+    let mut by_check: BTreeMap<(Feature, &str, bool), Vec<&OwnFault>> = BTreeMap::new();
     for fault in &report.pagelamp {
-        let key = (fault.feature, fault.check.as_str());
+        let is_notice = fault.weight == Weight::Notice;
+        let key = (fault.feature, fault.check.as_str(), is_notice);
         by_check.entry(key).or_default().push(fault);
     }
-    for ((feature, check), faults) in by_check {
+    for ((feature, check, is_notice), faults) in by_check {
         let cases: BTreeSet<&str> = faults.iter().map(|f| f.case.as_str()).collect();
+        // In whose answers: what PageLamp had to drop from them tells something of the model too.
+        let mut models: BTreeMap<&str, u32> = BTreeMap::new();
+        for one in report.answers.iter().filter(|one| one.feature == feature) {
+            let is_it = |f: &Fault| {
+                (f.by, f.check.as_str()) == (By::PageLamp, check)
+                    && (f.weight == Weight::Notice) == is_notice
+            };
+            if one.score.faults.iter().any(is_it) {
+                *models.entry(&one.model).or_default() += 1;
+            }
+        }
+        let models = models
+            .iter()
+            .map(|(name, n)| format!("{} {n}", inline(name)));
+        let models = models.collect::<Vec<_>>().join(", ");
         let _ = writeln!(
             out,
-            "- {}{}, {check} ({} case(s): {}). {}: {}",
-            if faults[0].weight == Weight::Notice {
-                "notice: "
-            } else {
-                ""
-            },
+            "- {}{}, {check} ({} case(s): {}{}). {}: {}",
+            if is_notice { "notice: " } else { "" },
             feature.title(),
             cases.len(),
             cases.iter().copied().collect::<Vec<_>>().join(", "),
+            if models.is_empty() {
+                models
+            } else {
+                format!("; in answers of {models}")
+            },
             if faults.len() > 1 {
                 "For one"
             } else {

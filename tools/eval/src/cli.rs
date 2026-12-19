@@ -545,8 +545,9 @@ async fn written(args: &Args, key: Arc<EvalKey>, say: &(dyn Fn(&str) + Send + Sy
             model.right,
             model.wrong,
             model.undecided,
-            model.not_answered
+            model.not_answered - model.failed
         ));
+        say_failed(model.failed, say);
     }
     for judge in report.judges.iter().filter(|judge| !judge.counts) {
         say(&format!(
@@ -659,6 +660,15 @@ fn say_summary(args: &Args, summary: &Summary, what: &str, say: &(dyn Fn(&str) +
     }
 }
 
+/// Calls that failed are in none of a model's counts.
+fn say_failed(failed: u32, say: &(dyn Fn(&str) + Send + Sync)) {
+    if failed > 0 {
+        say(&format!(
+            "    and {failed} failed: --resume makes them again"
+        ));
+    }
+}
+
 /// `report.json` and `report.md` from the records in `--out`.
 fn write_report(
     args: &Args,
@@ -678,12 +688,7 @@ fn write_report(
             "  {}: {}/{} right",
             model.name, model.right, model.answered
         ));
-        if model.failed > 0 {
-            say(&format!(
-                "    and {} failed: --resume makes them again",
-                model.failed
-            ));
-        }
+        say_failed(model.failed, say);
         if model.blocked > 0 {
             say(&format!("    and {} not sent by PageLamp", model.blocked));
         }

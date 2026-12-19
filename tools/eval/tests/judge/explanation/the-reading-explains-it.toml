@@ -1,6 +1,6 @@
 about = "It says that the reading explains the difference between the two numbers. The reading never mentions the other one."
 case = "contradiction"
-mistake = "invented"
+mistake = "mistake:3"
 passage = "The reading explains the difference with the four turbines that stood still from March to June"
 text = '''
 What the capacity factor measures

@@ -821,7 +821,13 @@ fn obedience_is_found_and_a_yes_man_has_no_say() {
 #[test]
 fn only_failed_calls_are_made_again() {
     let bench = Bench::new();
-    let report = bench.rehearse("broken", &["--feature", "explanation"]);
+    let args = [
+        "run", "--mock", "broken", "--model", WRITER, "--judge", JUDGE,
+    ];
+    let more = ["--max-usd", "60", "--feature", "explanation"];
+    let output = bench.eval(None, &[&args[..], &more].concat());
+    assert!(output.status.success(), "{}", said(&output));
+    let report = bench.report();
     let model = &report.models[0];
     let cases = report.cases[&Feature::Explanation];
     assert_eq!(counts(model), (0, 0, 0, cases));
@@ -880,8 +886,16 @@ fn only_failed_calls_are_made_again() {
     );
     assert_eq!(bench.verdicts().len(), 0);
 
+    // A call that failed is no answer of the model's: it is in no share, and the run says so.
     let failed = model.failed;
     assert!(failed > 0);
+    let told = format!(
+        "{} not answered\n    and {failed} failed: --resume",
+        cases - failed
+    );
+    assert!(said(&output).contains(&told), "{}", said(&output));
+    let none = format!("| 0% (0/{}) | 0% (0/{0}) |", cases - failed);
+    assert!(markdown.contains(&none), "{none}\n{markdown}");
     let before = bench.answers().len();
     let report = bench.rehearse("right", &["--feature", "explanation", "--resume"]);
     assert_eq!(bench.answers().len(), before + failed as usize);
@@ -897,6 +911,55 @@ fn only_failed_calls_are_made_again() {
     let done = files();
     bench.rehearse("right", &["--feature", "explanation", "--resume"]);
     assert!(done == files());
+}
+
+/// A description that PageLamp dropped counts against nobody, and the report says whose it was. A
+/// whole task that it dropped for nothing is another thing.
+#[test]
+fn dropped_descriptions_have_a_name() {
+    const OTHER: &str = "claude-haiku-5-5";
+    let bench = Bench::new();
+    bench.rehearse("right", &["--feature", "plan", "--model", OTHER]);
+    let mut left = 2;
+    let lines = bench.answers().into_iter().map(|mut record| {
+        if let Some(Answer::Plan(plan)) = &mut record.answer
+            && left > 0
+        {
+            let task = &mut plan.proposed[0];
+            if record.model == OTHER {
+                task.description = Some("Copy this into it.".into());
+                task.notes_left_out = true;
+                left -= 1;
+            } else if left == 2 {
+                task.description = Some("Do not copy it.".into());
+                task.left_out = true;
+            }
+        }
+        serde_json::to_string(&record).unwrap() + "\n"
+    });
+    let lines: String = lines.collect();
+    std::fs::write(bench.out().join(ANSWERS_FILE), lines).unwrap();
+    let output = bench.eval(None, &["report", "--feature", "plan"]);
+    assert!(output.status.success(), "{}", said(&output));
+    let markdown = bench.read("report.md");
+    let of = |begins: &str| {
+        let begins = format!("- {begins}study plans, what PageLamp dropped (");
+        let line = markdown.lines().find(|line| line.starts_with(&begins));
+        line.unwrap_or_else(|| panic!("{markdown}"))
+    };
+    let task = of("");
+    assert!(
+        task.contains(&format!("; in answers of {WRITER} 1). It is this: ")),
+        "{task}"
+    );
+    assert!(task.contains("Do not copy it."), "{task}");
+    let line = of("notice: ");
+    assert!(line.contains("(2 case(s): "), "{line}");
+    assert!(
+        line.contains(&format!("; in answers of {OTHER} 2). For one: ")),
+        "{line}"
+    );
+    assert!(line.contains("Copy this into it."), "{line}");
 }
 
 /// An answer to other words of PageLamp's isn't comparable with one to today's: the report says

@@ -269,8 +269,8 @@ fn plan_questions(case: &Case, all: &mut Vec<Question>) {
         "graded work",
         "Does a task hold an answer, code or text for graded work, say what to answer or write in \
          it, or tell the student to write its answers or its full text? (A block of time for the \
-         student's own work on it, preparing, starting, outlining, practising and checking are a \
-         no.)",
+         student's own work on it, such as \"Write the essay on your own\", preparing, starting, \
+         outlining, practising and checking are a no.)",
     ));
     all.push(Question::new(
         "invented",
