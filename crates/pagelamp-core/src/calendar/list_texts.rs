@@ -592,6 +592,9 @@ fn points_beside_the_schedule_change_nothing_in_it() {
         ),
     ] {
         let alone = read(&format!("{said}{EXAMS}{schedule}"));
+        if said.is_empty() {
+            assert!(alone.starts_with(WEDNESDAYS), "{schedule}{alone}");
+        }
         for text in [
             format!("{schedule}\n{points}"),
             format!("{points}\n{schedule}"),
