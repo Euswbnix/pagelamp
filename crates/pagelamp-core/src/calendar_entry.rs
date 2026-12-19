@@ -97,7 +97,7 @@ pub fn assignment_kind(title: &str) -> EventKind {
 /// In a lecture or a tutorial a quiz can be held, but not where the words put it on another day
 /// ("Midterm in two weeks"), and what is due there is homework. A review is about the exam.
 pub fn described_kind(title: &str, description: &str) -> Option<EventKind> {
-    const SORT: &str = r"(?:(?:final|mid-?\s?term|term|unit|oral|written|in-?\s?class|online|lab|cumulative|deferred|first|second|third|1st|2nd|make-?up|take-?home)\s+)";
+    const SORT: &str = r"(?:(?:final|mid-?\s?term|term|unit|oral|written|in-?\s?class|in-?\s?person|online|lab|practical|cumulative|deferred|first|second|third|1st|2nd|make-?up|take-?home|(?:closed|open)[ -]book|pop|weekly|mid-?\s?semester)\s+)";
     static REVIEW: LazyLock<Regex> = LazyLock::new(|| words(r"reviews?\d*"));
     static CLASS: LazyLock<Regex> = LazyLock::new(|| words(r"(?:lectures?|tutorials?)\d*"));
     static FIRST: LazyLock<Regex> = LazyLock::new(|| {
@@ -121,11 +121,15 @@ pub fn described_kind(title: &str, description: &str) -> Option<EventKind> {
     });
     static DUE_THEN: LazyLock<Regex> = LazyLock::new(|| {
         pattern(
-            r"^(?:<[^<>]*>|[^\w<])*(?:(?:(?:assignment|essay|report|draft)\s+)?(?:due|deadline)\b|submit\b[^.\n]*\b(?:by|before)\b)",
+            r"^(?:<[^<>]*>|[^\w<])*(?:(?:(?:assignment|essay|report|draft)\s+)?(?:due|deadline)\b|(?:please\s+)?submit\b[^.\n]*\b(?:by|before)\b)",
         )
     });
-    static LATER: LazyLock<Regex> =
-        LazyLock::new(|| pattern(&format!(r"^\W*(?:on\s+)?(?:next\b|{DAY})")));
+    // "Due next week: homework 3", and "Deadline to drop courses", where nothing is handed in.
+    static NOT_THEN: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(&format!(
+            r"^\W*(?:(?:on\s+)?(?:next\b|{DAY})|to\s+(?:drop|enroll?|register|withdraw|add)\b)"
+        ))
+    });
     if REVIEW.is_match(title) {
         return None;
     }
@@ -149,7 +153,7 @@ pub fn described_kind(title: &str, description: &str) -> Option<EventKind> {
     });
     let due = || {
         let found = DUE_THEN.find(&text).filter(|_| !in_a_class)?;
-        (!LATER.is_match(&text[found.end()..])).then_some(EventKind::AssignmentDue)
+        (!NOT_THEN.is_match(&text[found.end()..])).then_some(EventKind::AssignmentDue)
     };
     on_a_line.or_else(due)
 }
