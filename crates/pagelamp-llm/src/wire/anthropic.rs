@@ -177,7 +177,8 @@ fn stop_reason(reason: &str) -> StopReason {
     match reason {
         "max_tokens" | "model_context_window_exceeded" => StopReason::MaxTokens,
         "refusal" => StopReason::Refusal(String::new()),
-        _ => StopReason::Complete, // end_turn, stop_sequence, pause_turn, …
+        "end_turn" | "stop_sequence" | "tool_use" => StopReason::Complete,
+        other => StopReason::Other(other.to_string()),
     }
 }
 

@@ -96,7 +96,8 @@ impl Dialect for OllamaNative {
             }));
             let stop = match data["done_reason"].as_str() {
                 Some("length") => StopReason::MaxTokens,
-                _ => StopReason::Complete,
+                Some("stop") | None => StopReason::Complete,
+                Some(other) => StopReason::Other(other.to_string()),
             };
             steps.push(Step::Done {
                 stop,

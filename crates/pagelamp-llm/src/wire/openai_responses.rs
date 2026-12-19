@@ -103,7 +103,9 @@ impl Dialect for OpenAiResponses {
                     StopReason::Complete
                 } else {
                     match response["incomplete_details"]["reason"].as_str() {
-                        Some("content_filter") => StopReason::ContentFilter,
+                        Some(filter) if filter.starts_with("content_filter") => {
+                            StopReason::ContentFilter
+                        }
                         _ => StopReason::MaxTokens,
                     }
                 };
@@ -172,7 +174,8 @@ fn from_code(code: Option<&str>, message: Option<&str>, fallback: ModelErrorKind
         "model_not_found" => ModelErrorKind::ModelNotFound,
         "rate_limit_exceeded" | "slow_down" => ModelErrorKind::RateLimited,
         "server_error" | "server_is_overloaded" => ModelErrorKind::Overloaded,
-        "content_policy_violation" | "content_filter" => ModelErrorKind::ContentFiltered,
+        "content_policy_violation" => ModelErrorKind::ContentFiltered,
+        filter if filter.starts_with("content_filter") => ModelErrorKind::ContentFiltered,
         "invalid_api_key" => ModelErrorKind::AuthRejected,
         "invalid_prompt" | "invalid_request_error" => ModelErrorKind::InvalidRequest,
         _ => fallback,

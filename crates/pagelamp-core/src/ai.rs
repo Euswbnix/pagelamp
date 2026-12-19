@@ -324,7 +324,8 @@ pub struct UsageRecord {
     /// the provider reported them).
     pub estimated: bool,
     /// `ok`, `cancelled` or `failed`; an answer that came but can't be used: `cut_off` (at the
-    /// output limit), `refused` or `content_filtered`.
+    /// output limit), `refused`, `content_filtered` or `bad_output` (it ended for a reason
+    /// PageLamp doesn't know).
     pub outcome: String,
 }
 

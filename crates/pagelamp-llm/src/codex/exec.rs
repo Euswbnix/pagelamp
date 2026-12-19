@@ -378,11 +378,13 @@ impl EventParser {
             "turn.completed" => {
                 let usage = &event["usage"];
                 let n = |key: &str| usage[key].as_i64().map_or(0, |v| v.max(0) as u64);
+                // (Both are a part of `input_tokens`.)
                 let cached = n("cached_input_tokens");
+                let written = n("cache_write_input_tokens");
                 self.usage = Usage {
-                    input_uncached: n("input_tokens").saturating_sub(cached),
+                    input_uncached: n("input_tokens").saturating_sub(cached + written),
                     cache_read: cached,
-                    cache_write: n("cache_write_input_tokens"),
+                    cache_write: written,
                     output: n("output_tokens"),
                     reasoning: usage["reasoning_output_tokens"]
                         .as_i64()

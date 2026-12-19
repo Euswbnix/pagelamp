@@ -1391,6 +1391,131 @@ async fn a_repair_cut_off_at_the_limit_says_so() {
     );
 }
 
+/// A driver of `preset_id` at `server` that asks for JSON below the native tier, where a wrong
+/// answer is sent back for a repair.
+fn repairing_driver(preset_id: &str, server: &MockServer) -> Backend {
+    let mut profile = preset(preset_id)
+        .unwrap()
+        .with_base_url(check_base_url(&format!("{}/v1", server.uri())).unwrap());
+    profile.quirks.json_object_only = true;
+    Backend::Http(HttpDriver::new(profile, Some(ApiKey::new(KEY))).unwrap())
+}
+
+/// Gemini's compatible endpoint says why its filter stopped the answer, behind the code. No
+/// repair is paid for: it would be stopped too.
+#[tokio::test]
+async fn whatever_the_filter_says_the_answer_is_filtered() {
+    for reason in ["content_filter", "content_filter: RECITATION"] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(chat_answer("{\"summ", reason, json!(null)))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let backend = repairing_driver("gemini", &server);
+        let (result, _) = run(&backend, request("gemini-3.7-flash", json_output())).await;
+        assert_eq!(result.unwrap().stop, StopReason::ContentFilter, "{reason}");
+
+        // In place of an answer, with the same code.
+        let error = json!({ "error": { "code": reason, "message": "Blocked." } });
+        for (preset, answer) in [
+            ("gemini", sse(format!("data: {error}\n\n"))),
+            ("gemini", ResponseTemplate::new(400).set_body_json(&error)),
+            ("openai", ResponseTemplate::new(400).set_body_json(&error)),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .respond_with(answer)
+                .expect(1)
+                .mount(&server)
+                .await;
+            let backend = driver(preset, &format!("{}/v1", server.uri()));
+            let (result, _) = run(&backend, request("demo-model", json_output())).await;
+            assert_eq!(model_error(result).kind, ModelErrorKind::ContentFiltered);
+        }
+
+        let server = MockServer::start().await;
+        let stopped = json!({ "type": "response.incomplete", "response": {
+            "model": "demo-model", "incomplete_details": { "reason": reason } } });
+        Mock::given(method("POST"))
+            .respond_with(sse(format!("data: {stopped}\n\n")))
+            .mount(&server)
+            .await;
+        let backend = driver("openai", &format!("{}/v1", server.uri()));
+        let (result, _) = run(&backend, request("gpt-6-luna", json_output())).await;
+        assert_eq!(result.unwrap().stop, StopReason::ContentFilter, "{reason}");
+    }
+}
+
+/// Some services say in the finish reason that they broke off: a failed call that counts, not an
+/// answer, and nothing to send back for a repair.
+#[tokio::test]
+async fn an_answer_the_service_broke_off_is_a_failed_call() {
+    let counts = json!({ "prompt_tokens": 700, "completion_tokens": 20 });
+    for reason in ["insufficient_system_resource", "aborted", "error"] {
+        for output in [OutputSpec::Text, json_output()] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .respond_with(chat_answer("{\"summ", reason, counts.clone()))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let backend = repairing_driver("custom", &server);
+            let (result, events) = run(&backend, request("demo-model", output)).await;
+            let error = model_error(result);
+            assert_eq!(error.kind, ModelErrorKind::Overloaded, "{reason}");
+            assert_eq!(error.provider_code.as_deref(), Some(reason));
+            let used = last_usage(&events);
+            assert_eq!((used.input(), used.output), (700, 20), "{reason}");
+            server.verify().await;
+        }
+    }
+}
+
+/// A finish reason nobody knows may mean anything: a text isn't taken as complete, and a JSON
+/// answer only if it is valid, which a cut one isn't.
+#[tokio::test]
+async fn an_answer_that_ended_for_an_unknown_reason_is_used_only_if_it_is_valid_json() {
+    let whole = r#"{"summary":"Week 3","citations":["c1"]}"#;
+    let unknown = StopReason::Other("moon_phase".into());
+    for (text, output, stop) in [
+        (whole, json_output(), StopReason::Complete),
+        ("{\"summ", json_output(), unknown.clone()),
+        ("Week 3 covers", OutputSpec::Text, unknown.clone()),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(chat_answer(text, "moon_phase", json!(null)))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let backend = repairing_driver("custom", &server);
+        let (result, _) = run(&backend, request("demo-model", output)).await;
+        let outcome = result.unwrap();
+        assert_eq!(outcome.json.is_some(), stop == StopReason::Complete);
+        assert_eq!(outcome.stop, stop, "{text}");
+        server.verify().await;
+    }
+
+    // The same on the other wires that say why an answer ended.
+    let anthropic = fixture("anthropic/text.sse").replace("end_turn", "moon_phase");
+    let ollama = fixture("ollama/text.ndjson")
+        .replace("\"done_reason\":\"stop\"", "\"done_reason\":\"moon_phase\"");
+    for (preset, answer) in [("anthropic", sse(anthropic)), ("ollama", ndjson(ollama))] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(answer)
+            .mount(&server)
+            .await;
+        let backend = driver(preset, &server.uri());
+        let (result, _) = run(&backend, request("demo-model", OutputSpec::Text)).await;
+        assert_eq!(result.unwrap().stop, unknown, "{preset}");
+    }
+    let error = unknown.failure().unwrap();
+    assert_eq!(error.kind, ModelErrorKind::BadOutput);
+    assert_eq!(error.provider_code.as_deref(), Some("moon_phase"));
+}
+
 #[test]
 fn only_a_complete_answer_can_be_used() {
     let kind = |stop: StopReason| stop.failure().map(|error| error.kind);

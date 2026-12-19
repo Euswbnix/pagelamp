@@ -92,7 +92,7 @@ pub(crate) trait Dialect {
     ) -> serde_json::Value;
     fn on_event(state: &mut Self::State, event: &RawEvent) -> Result<Vec<Step>, ModelError>;
     /// The stream ended without a `Done` step: what it means (`None`: it broke off).
-    fn on_end(_state: &mut Self::State) -> Option<Step> {
+    fn on_end(_state: &mut Self::State) -> Option<Result<Step, ModelError>> {
         None
     }
     /// An error response (`status` ≥ 400) as a model error.

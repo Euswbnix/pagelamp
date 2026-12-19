@@ -18,22 +18,56 @@ pub(crate) struct OpenAiChat;
 
 #[derive(Default)]
 pub(crate) struct State {
-    finish: Option<StopReason>,
+    finish: Option<Finish>,
     refusal: String,
     model: Option<String>,
 }
 
+/// What a `finish_reason` says.
+enum Finish {
+    Stopped(StopReason),
+    /// The service broke off (its word for it): no answer, whatever text came.
+    Interrupted(String),
+}
+
+impl Finish {
+    fn from_reason(reason: &str) -> Finish {
+        Finish::Stopped(match reason {
+            "stop" | "eos" | "eos_token" | "stop_sequence" | "end_turn" | "tool_calls"
+            | "function_call" | "" => StopReason::Complete,
+            "length" => StopReason::MaxTokens,
+            // Gemini's compatible endpoint adds why: `content_filter: RECITATION`.
+            filter if filter.starts_with("content_filter") => StopReason::ContentFilter,
+            "error" | "abort" | "aborted" | "insufficient_system_resource" => {
+                return Finish::Interrupted(reason.to_string());
+            }
+            _ => StopReason::Other(reason.to_string()),
+        })
+    }
+}
+
 impl State {
-    fn done(&mut self) -> Step {
+    /// The stream is over: the counts have come by now, also for an answer that broke off.
+    fn done(&mut self) -> Result<Step, ModelError> {
         let stop = if !self.refusal.is_empty() {
             StopReason::Refusal(std::mem::take(&mut self.refusal))
         } else {
-            self.finish.take().unwrap_or(StopReason::Complete)
+            match self.finish.take() {
+                None => StopReason::Complete,
+                Some(Finish::Stopped(stop)) => stop,
+                Some(Finish::Interrupted(reason)) => {
+                    return Err(ModelError::new(
+                        ModelErrorKind::Overloaded,
+                        "the service broke off the answer",
+                    )
+                    .with_code(Some(reason)));
+                }
+            }
         };
-        Step::Done {
+        Ok(Step::Done {
             stop,
             model: self.model.take(),
-        }
+        })
     }
 }
 
@@ -100,7 +134,7 @@ impl Dialect for OpenAiChat {
 
     fn on_event(state: &mut State, event: &RawEvent) -> Result<Vec<Step>, ModelError> {
         if event.data.trim() == "[DONE]" {
-            return Ok(vec![state.done()]);
+            return Ok(vec![state.done()?]);
         }
         let data = event_json(event)?;
         // OpenRouter and others report a failure mid-stream as an `error` object.
@@ -131,11 +165,7 @@ impl Dialect for OpenAiChat {
                 state.refusal.push_str(refusal);
             }
             if let Some(reason) = choice["finish_reason"].as_str() {
-                state.finish = Some(match reason {
-                    "length" => StopReason::MaxTokens,
-                    "content_filter" => StopReason::ContentFilter,
-                    _ => StopReason::Complete,
-                });
+                state.finish = Some(Finish::from_reason(reason));
             }
         }
         if data["usage"].is_object() {
@@ -148,7 +178,7 @@ impl Dialect for OpenAiChat {
     }
 
     /// Some servers end without `[DONE]`: complete if a finish reason came.
-    fn on_end(state: &mut State) -> Option<Step> {
+    fn on_end(state: &mut State) -> Option<Result<Step, ModelError>> {
         state.finish.is_some().then(|| state.done())
     }
 
@@ -201,7 +231,8 @@ fn from_code(code: Option<&str>, message: Option<&str>, fallback: ModelErrorKind
         "invalid_api_key" | "UNAUTHENTICATED" | "PERMISSION_DENIED" | "401" | "403" => {
             ModelErrorKind::AuthRejected
         }
-        "content_filter" | "content_policy_violation" => ModelErrorKind::ContentFiltered,
+        "content_policy_violation" => ModelErrorKind::ContentFiltered,
+        filter if filter.starts_with("content_filter") => ModelErrorKind::ContentFiltered,
         _ => fallback,
     };
     ModelError::new(kind, message.unwrap_or_default()).with_code(code.map(str::to_string))

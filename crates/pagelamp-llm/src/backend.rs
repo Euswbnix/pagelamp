@@ -412,12 +412,9 @@ impl HttpDriver {
             json_tier: Some(tier),
             ..first
         };
-        if outcome.stop != StopReason::Complete {
-            return Ok(outcome); // cut off or refused: nothing to validate
-        }
-        if let Some(value) = valid_json(&outcome.text, &validator) {
-            outcome.json = Some(value);
-            return Ok(outcome);
+        take_json(&mut outcome, &validator);
+        if outcome.json.is_some() || outcome.stop != StopReason::Complete {
+            return Ok(outcome); // an answer, or one that says why it isn't (cut off, refused, …)
         }
         if tier == JsonTier::NativeSchema {
             return Err(bad_json());
@@ -427,15 +424,12 @@ impl HttpDriver {
             tier,
             repair: Some(&outcome.text),
         };
-        let second = self.run::<D>(request, options, used, cancel).await?;
-        let json = match second.stop {
-            StopReason::Complete => {
-                Some(valid_json(&second.text, &validator).ok_or_else(bad_json)?)
-            }
-            _ => None, // cut off or refused: says so itself
-        };
+        let mut second = self.run::<D>(request, options, used, cancel).await?;
+        take_json(&mut second, &validator);
+        if second.json.is_none() && second.stop == StopReason::Complete {
+            return Err(bad_json());
+        }
         Ok(Outcome {
-            json,
             json_tier: Some(tier),
             repaired: true,
             ..second
@@ -616,6 +610,7 @@ impl HttpDriver {
                 && finished.is_none()
                 && let Some(step) = D::on_end(&mut state)
             {
+                let step = step.map_err(|error| after(error, &call.text))?;
                 apply(step, call, &mut finished, on_event)?;
             }
             if ended && finished.is_none() {
@@ -746,6 +741,17 @@ fn valid_json(text: &str, validator: &jsonschema::Validator) -> Option<serde_jso
         .unwrap_or(trimmed);
     let value: serde_json::Value = serde_json::from_str(unfenced.trim()).ok()?;
     validator.is_valid(&value).then_some(value)
+}
+
+/// Take the JSON of an answer the model finished, if it is valid. That also settles one that
+/// ended for a reason PageLamp doesn't know: a valid answer is a whole one.
+fn take_json(outcome: &mut Outcome, validator: &jsonschema::Validator) {
+    if matches!(outcome.stop, StopReason::Complete | StopReason::Other(_))
+        && let Some(value) = valid_json(&outcome.text, validator)
+    {
+        outcome.json = Some(value);
+        outcome.stop = StopReason::Complete;
+    }
 }
 
 fn bad_json() -> LlmError {

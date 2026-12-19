@@ -107,6 +107,9 @@ pub enum StopReason {
     /// The model declined; the text is its explanation, if any.
     Refusal(String),
     ContentFilter,
+    /// Ended for a reason PageLamp doesn't know (the service's own word for it). Such an answer
+    /// isn't taken as complete, but for a JSON answer that is valid (it isn't cut).
+    Other(String),
 }
 
 impl StopReason {
@@ -124,6 +127,15 @@ impl StopReason {
                 ModelErrorKind::ContentFiltered,
                 "the provider's content filter stopped the answer",
             ),
+            StopReason::Other(reason) => {
+                return Some(
+                    ModelError::new(
+                        ModelErrorKind::BadOutput,
+                        "the service ended the answer for a reason PageLamp doesn't know",
+                    )
+                    .with_code(Some(reason.clone())),
+                );
+            }
         };
         Some(ModelError::new(kind, message))
     }
