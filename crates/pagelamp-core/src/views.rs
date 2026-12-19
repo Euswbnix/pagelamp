@@ -800,8 +800,8 @@ fn has_no_current_week(timeline: &CourseTimeline, lifecycle: &CourseLifecycle) -
 /// Events from now to the end of the student's day `days_ahead` days from today (0: today), and
 /// with `days_back` those since the start of the day that many days ago; soonest first,
 /// optionally for one course. Without a course filter, events of hidden and removed courses are excluded;
-/// events not linked to any course are kept, except a feed's events naming a removed course's
-/// code (calendar design §8.3). With a filter, `course` is resolved with
+/// events not linked to any course are kept, except a feed's events naming a removed course
+/// (`model::hint_names_code`, calendar design §8.3). With a filter, `course` is resolved with
 /// `include_hidden` (desktop: `true`, MCP: `false`).
 pub fn deadlines(
     store: &Store,
