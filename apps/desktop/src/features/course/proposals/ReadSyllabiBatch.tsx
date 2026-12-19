@@ -1,83 +1,233 @@
 import { CircleAlert, CircleCheck, CircleMinus, FileSearch } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import type { EstimateRequest } from "@/api/ai";
+import { awaitsSharingAnswer, type EstimateRequest, type HeldCourse } from "@/api/ai";
 import { useCostEstimate } from "@/api/ai-queries";
-import { useAcceptPassingProposals, useSyllabusReadingOffers } from "@/api/proposalQueries";
+import {
+  useAcceptPassingProposals,
+  useCourseCalendars,
+  useSyllabusReadingOffers,
+} from "@/api/proposalQueries";
 import { useCourses } from "@/api/queries";
-import type { CalendarRunOutcome, CourseSummary } from "@/api/types";
+import type { CalendarProposal, CalendarRunOutcome, CourseSummary } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { GenerateButton } from "@/features/ai/GenerateButton";
+import { Checkbox } from "@/components/ui/checkbox";
+import { AskSharingButton, GenerateButton, GenerateSteps } from "@/features/ai/GenerateButton";
 import { useAiErrorText } from "@/features/ai/useAiErrorText";
 import { paths } from "@/lib/routes";
 import { useApiErrorText } from "@/lib/useApiErrorText";
 import { translateWithText } from "../timeline/evidence";
 import { useBlockText } from "./blockText";
+import { FoundDates } from "./FoundDates";
+import { NotShownTexts } from "./NotShownList";
+import { ReadingMaterials } from "./ReadingMaterials";
 import { type BatchState, useCalendarBatch } from "./useCalendarBatch";
 
 /**
  * "Read syllabi for N courses" on the Courses page (calendar design §7.3): the courses the facade
  * offers (Current, Upcoming or Unknown, without an accepted calendar), the total "≈ $x" first,
  * then one course after another with Stop, and each course's outcome with a link to check it.
- * Proposals that passed every check can be accepted together; the rest wait on their course.
+ * Only the courses a run would read are counted and read: one that waits for its sharing question
+ * (D37) is listed with the question, each course on its own, and one held for another reason says
+ * why. Nothing is accepted unseen: every course's dates are in the list, and the student ticks the
+ * ones that match the outline. Where the outline doesn't show them all, the course is opened.
  */
-export function ReadSyllabiBatch() {
+export function ReadSyllabiBatch({
+  focusWhenGone,
+}: {
+  /** Where focus goes when an answer leaves nothing to read or ask, and the card goes with it. */
+  focusWhenGone: () => HTMLElement | null;
+}) {
   const { t } = useTranslation("proposals");
   const offers = useSyllabusReadingOffers();
   const courses = useCourses();
   const batch = useCalendarBatch();
   const headingId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const byId = new Map((courses.data ?? []).map((c) => [c.course.id, c]));
   const { state } = batch;
 
   const ids = offers.data?.map((o) => o.course_id) ?? [];
   const request: EstimateRequest | null =
     ids.length > 0 ? { feature: "course_calendar", courses: ids } : null;
   const estimate = useCostEstimate(request);
-  if (state.phase === "idle" && ids.length === 0) return null;
-  // §7.12: no model, no nagging on the home screen (each Timeline tab says how to set it up).
-  if (state.phase === "idle" && estimate.data?.would_block === "no_model_chosen") return null;
-  const byId = new Map((courses.data ?? []).map((c) => [c.course.id, c]));
+  const quiet = state.phase === "idle";
+  // What the estimate leaves out, in the order offered; nothing known yet = nothing left out.
+  const offered = new Set(ids);
+  const held = estimate.data?.held.filter((h) => offered.has(h.course_id)) ?? [];
+  const waiting = held.filter((h) => awaitsSharingAnswer(h.reason));
+  const others = held.filter((h) => !awaitsSharingAnswer(h.reason));
+  const heldIds = new Set(held.map((h) => h.course_id));
+  const reads = ids.filter((id) => !heldIds.has(id));
+  const noCard =
+    quiet &&
+    // §7.12: no model, no nagging on the home screen (each Timeline tab says how to set it up).
+    (estimate.data?.would_block === "no_model_chosen" ||
+      // Nor with nothing to read and nothing to ask (e.g. every course "not allowed").
+      (reads.length === 0 && waiting.length === 0));
 
+  // Around the card: the question stays open when what is picked in it leaves no card behind it.
   return (
-    <Card aria-labelledby={headingId} role="region">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <FileSearch className="size-4 text-muted-foreground" aria-hidden />
-          <h2 id={headingId}>{t("batch.title")}</h2>
-        </CardTitle>
-        {state.phase === "idle" ? (
-          <CardDescription>{t("batch.description", { count: ids.length })}</CardDescription>
-        ) : null}
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {state.phase === "idle" ? (
-          <GenerateButton
-            request={request}
-            label={t("batch.read", { count: ids.length })}
-            onGenerate={({ overrideBudget }) => void batch.start(ids, overrideBudget)}
-          />
-        ) : null}
-        <BatchProgress state={state} byId={byId} onStop={() => void batch.stop()} />
-        {state.phase === "finished" ? (
-          <BatchResults
-            outcomes={state.outcomes}
-            stopped={state.stopped}
-            byId={byId}
-            onDone={batch.reset}
-          />
-        ) : null}
-        <BatchFailure state={state} />
-      </CardContent>
-    </Card>
+    <GenerateSteps fallbackFocus={() => heading.current ?? focusWhenGone()}>
+      {noCard ? null : (
+        <Card aria-labelledby={headingId} role="region">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <FileSearch className="size-4 text-muted-foreground" aria-hidden />
+              <h2 id={headingId} ref={heading} tabIndex={-1} className="outline-none">
+                {t("batch.title")}
+              </h2>
+            </CardTitle>
+            {state.phase === "idle" && ids.length > 0 ? (
+              <CardDescription>{t("batch.description", { count: ids.length })}</CardDescription>
+            ) : null}
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <BatchProgress state={state} byId={byId} onStop={() => void batch.stop()} />
+            {request && state.phase === "idle" ? (
+              <div className="space-y-4">
+                {reads.length > 0 ? (
+                  <GenerateButton
+                    request={request}
+                    label={t("batch.read", { count: reads.length })}
+                    onGenerate={({ overrideBudget }) => void batch.start(reads, overrideBudget)}
+                  />
+                ) : null}
+                {waiting.length > 0 ? (
+                  <HeldCourses
+                    title={t("batch.waiting", { count: waiting.length })}
+                    hint={t("batch.waitingHint")}
+                    held={waiting}
+                    request={request}
+                    byId={byId}
+                  />
+                ) : null}
+                {others.length > 0 ? (
+                  <HeldCourses
+                    title={t("batch.leftOut", { count: others.length })}
+                    held={others}
+                    request={request}
+                    byId={byId}
+                  />
+                ) : null}
+              </div>
+            ) : null}
+            {state.phase === "finished" ? (
+              <BatchResults
+                outcomes={state.outcomes}
+                stopped={state.stopped}
+                byId={byId}
+                onDone={batch.reset}
+              />
+            ) : null}
+            <BatchFailure state={state} />
+          </CardContent>
+        </Card>
+      )}
+    </GenerateSteps>
   );
 }
 
+/** The course's code, with its name when another course has the same code. */
 function courseLabel(byId: Map<string, CourseSummary>, id: string | null): string {
   if (!id) return "";
   const c = byId.get(id)?.course;
-  return c ? (c.code ?? c.name) : id;
+  if (!c) return id;
+  if (!c.code) return c.name;
+  const shared = [...byId.values()].some((o) => o.course.id !== id && o.course.code === c.code);
+  return shared ? `${c.code} — ${c.name}` : c.code;
+}
+
+/**
+ * Courses this batch doesn't read, each with its link. One that waits for its sharing question
+ * has the question's button: about that course alone, never one answer for all of them.
+ */
+function HeldCourses({
+  title,
+  hint,
+  held,
+  request,
+  byId,
+}: {
+  title: string;
+  hint?: string;
+  held: HeldCourse[];
+  /** The batch they are held out of. */
+  request: EstimateRequest;
+  byId: Map<string, CourseSummary>;
+}) {
+  const titleId = useId();
+  return (
+    <div className="space-y-2 text-sm">
+      <div className="space-y-1">
+        <p id={titleId} className="font-medium">
+          {title}
+        </p>
+        {hint ? <p className="text-muted-foreground">{hint}</p> : null}
+      </div>
+      <ul aria-labelledby={titleId} className="divide-y border-t">
+        {held.map((h) => (
+          <HeldRow
+            key={h.course_id}
+            held={h}
+            request={request}
+            name={courseLabel(byId, h.course_id)}
+          />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function HeldRow({
+  held: { course_id, reason },
+  request,
+  name,
+}: {
+  held: HeldCourse;
+  request: EstimateRequest;
+  name: string;
+}) {
+  const { t } = useTranslation("proposals");
+  const blockText = useBlockText();
+  const ids = { name: useId(), why: useId(), ask: useId() };
+  const asks = awaitsSharingAnswer(reason);
+  return (
+    <li className="flex items-start justify-between gap-3 py-2.5">
+      <div className="min-w-0">
+        <Link
+          id={ids.name}
+          to={`${paths.course(course_id)}?tab=timeline`}
+          className="font-medium underline-offset-4 hover:underline"
+        >
+          {name}
+        </Link>
+        <p id={ids.why} className="text-muted-foreground">
+          {asks ? t(`batch.held.${reason}`) : blockText(reason)}
+        </p>
+      </div>
+      {asks ? (
+        <AskSharingButton
+          id={ids.ask}
+          size="sm"
+          variant="outline"
+          // Named with its course: the card can ask about several.
+          aria-labelledby={`${ids.ask} ${ids.name}`}
+          aria-describedby={ids.why}
+          question={{
+            courseId: course_id,
+            courseName: name,
+            materials: <ReadingMaterials courseId={course_id} />,
+          }}
+          request={request}
+        >
+          {t("batch.answer")}
+        </AskSharingButton>
+      ) : null}
+    </li>
+  );
 }
 
 /** "Reading 2 of 5 · DEM332", the stage and Stop; announced when it starts, not per stage. */
@@ -129,7 +279,7 @@ function BatchProgress({
   );
 }
 
-/** Each course's outcome, a link to check it, and "Accept N that passed every check". */
+/** Each course's outcome with its dates, and "Accept the ticked ones": none is ticked at first. */
 function BatchResults({
   outcomes,
   stopped,
@@ -142,22 +292,36 @@ function BatchResults({
   onDone: () => void;
 }) {
   const { t } = useTranslation("proposals");
-  const blockText = useBlockText();
   const accept = useAcceptPassingProposals();
   const errorText = useApiErrorText();
+  const hintId = useId();
   const [accepted, setAccepted] = useState<Set<number>>(new Set());
-  const passing = outcomes.filter(
-    (o): o is CalendarRunOutcome & { proposal_id: number } =>
-      o.passing && o.proposal_id != null && !accepted.has(o.proposal_id),
-  );
+  const [ticked, setTicked] = useState<Set<number>>(new Set());
   const made = outcomes.filter((o) => o.proposal_id != null).length;
+  // The proposals as they are stored now: one may be replaced, or stop passing, while the list is
+  // open. Its box goes then, and a tick it had doesn't count.
+  const undecided = outcomes.filter((o) => o.proposal_id != null && !accepted.has(o.proposal_id));
+  const calendars = useCourseCalendars(undecided.map((o) => o.course_id));
+  const proposals = new Map(
+    calendars.flatMap((c) => c.data?.proposals ?? []).map((p) => [p.id, p] as const),
+  );
+  const boxes = undecided.flatMap((o) => {
+    const proposal = proposals.get(o.proposal_id as number);
+    return proposal?.passing ? [proposal.id] : [];
+  });
+  const chosen = boxes.filter((id) => ticked.has(id));
 
-  async function acceptAll() {
-    if (accept.isPending || passing.length === 0) return;
-    const ids = passing.map((o) => o.proposal_id);
+  function tick(id: number, on: boolean) {
+    setTicked((s) => new Set(on ? [...s, id] : [...s].filter((other) => other !== id)));
+  }
+
+  async function acceptTicked() {
+    if (accept.isPending || chosen.length === 0) return;
+    const ids = chosen;
     try {
       await accept.mutateAsync({ proposalIds: ids });
       setAccepted((s) => new Set([...s, ...ids]));
+      setTicked(new Set());
     } catch {
       // Shown below (accept.error).
     }
@@ -169,53 +333,33 @@ function BatchResults({
         {stopped ? t("batch.stopped", { count: made }) : t("batch.finished", { count: made })}
       </p>
       <ul className="divide-y border-t">
-        {outcomes.map((o) => {
-          const done = o.proposal_id != null && accepted.has(o.proposal_id);
-          let icon = <CircleAlert className="size-4 text-warning" aria-hidden />;
-          let text: string;
-          if (done) {
-            icon = <CircleCheck className="size-4 text-success" aria-hidden />;
-            text = t("batch.outcome.accepted");
-          } else if (o.proposal_id != null) {
-            icon = <CircleCheck className="size-4 text-success" aria-hidden />;
-            text = o.passing ? t("batch.outcome.passing") : t("batch.outcome.choose");
-          } else if (o.blocked) {
-            icon = <CircleMinus className="size-4 text-muted-foreground" aria-hidden />;
-            text = blockText(o.blocked);
-          } else if (o.error === "cancelled") {
-            icon = <CircleMinus className="size-4 text-muted-foreground" aria-hidden />;
-            text = t("batch.outcome.stopped");
-          } else if (o.error) {
-            text = t("batch.outcome.failed");
-          } else {
-            icon = <CircleMinus className="size-4 text-muted-foreground" aria-hidden />;
-            text = t("batch.outcome.nothing");
-          }
-          return (
-            <li key={o.course_id} className="flex items-start gap-3 py-2.5">
-              <span className="mt-0.5 shrink-0">{icon}</span>
-              <div className="min-w-0 flex-1">
-                <Link
-                  to={`${paths.course(o.course_id)}?tab=timeline`}
-                  className="font-medium underline-offset-4 hover:underline"
-                >
-                  {courseLabel(byId, o.course_id)}
-                </Link>
-                <p className="text-muted-foreground">{text}</p>
-              </div>
-            </li>
-          );
-        })}
+        {outcomes.map((o) => (
+          <OutcomeRow
+            key={o.course_id}
+            outcome={o}
+            name={courseLabel(byId, o.course_id)}
+            accepted={o.proposal_id != null && accepted.has(o.proposal_id)}
+            proposal={o.proposal_id == null ? undefined : proposals.get(o.proposal_id)}
+            ticked={o.proposal_id != null && ticked.has(o.proposal_id)}
+            onTick={tick}
+          />
+        ))}
       </ul>
+      {boxes.length > 0 ? (
+        <p id={hintId} className="text-muted-foreground">
+          {t("batch.tickHint")}
+        </p>
+      ) : null}
       <div className="flex flex-wrap gap-2">
-        {passing.length > 0 ? (
+        {boxes.length > 0 ? (
           <Button
             type="button"
-            onClick={() => void acceptAll()}
-            aria-disabled={accept.isPending || undefined}
+            onClick={() => void acceptTicked()}
+            aria-disabled={accept.isPending || chosen.length === 0 || undefined}
+            aria-describedby={hintId}
             className="aria-disabled:opacity-50"
           >
-            {t("batch.acceptPassing", { count: passing.length })}
+            {t("batch.acceptTicked")}
           </Button>
         ) : null}
         <Button type="button" variant="ghost" onClick={onDone}>
@@ -227,6 +371,80 @@ function BatchResults({
       ) : null}
       {accept.error ? <p role="alert">{errorText(accept.error)}</p> : null}
     </div>
+  );
+}
+
+/**
+ * One course of the batch. Its dates come from the proposal as it is stored now; the box to tick
+ * is there only beside them, and only where the outline shows them all.
+ */
+function OutcomeRow({
+  outcome: o,
+  name,
+  accepted,
+  proposal: stored,
+  ticked,
+  onTick,
+}: {
+  outcome: CalendarRunOutcome;
+  name: string;
+  accepted: boolean;
+  /** Its proposal as it is stored now, if it still waits. */
+  proposal: CalendarProposal | undefined;
+  ticked: boolean;
+  onTick: (proposalId: number, on: boolean) => void;
+}) {
+  const { t } = useTranslation("proposals");
+  const blockText = useBlockText();
+  const ids = { tick: useId(), dates: useId() };
+  const id = accepted ? null : (o.proposal_id ?? null);
+  const proposal = accepted ? undefined : stored;
+
+  let icon = <CircleMinus className="size-4 text-muted-foreground" aria-hidden />;
+  let text: string;
+  if (accepted) {
+    icon = <CircleCheck className="size-4 text-success" aria-hidden />;
+    text = t("batch.outcome.accepted");
+  } else if (id != null) {
+    icon = <CircleAlert className="size-4 text-warning" aria-hidden />;
+    text = t((proposal ?? o).passing ? "batch.outcome.compare" : "batch.outcome.notShown");
+  } else if (o.blocked) {
+    text = blockText(o.blocked);
+  } else if (o.error === "cancelled") {
+    text = t("batch.outcome.stopped");
+  } else if (o.error) {
+    icon = <CircleAlert className="size-4 text-warning" aria-hidden />;
+    text = t("batch.outcome.failed");
+  } else {
+    text = t("batch.outcome.nothing");
+  }
+  return (
+    <li className="flex items-start gap-3 py-2.5">
+      <span className="mt-0.5 shrink-0">
+        {proposal?.passing ? (
+          <Checkbox
+            id={ids.tick}
+            checked={ticked}
+            onCheckedChange={(value) => onTick(proposal.id, value === true)}
+            aria-label={t("batch.tick", { course: name })}
+            aria-describedby={ids.dates}
+          />
+        ) : (
+          icon
+        )}
+      </span>
+      <div className="min-w-0 flex-1 space-y-1">
+        <Link
+          to={`${paths.course(o.course_id)}?tab=timeline`}
+          className="font-medium underline-offset-4 hover:underline"
+        >
+          {name}
+        </Link>
+        <p className="text-muted-foreground">{text}</p>
+        {proposal ? <FoundDates id={ids.dates} proposal={proposal} /> : null}
+        {proposal && !proposal.passing ? <NotShownTexts proposal={proposal} /> : null}
+      </div>
+    </li>
   );
 }
 

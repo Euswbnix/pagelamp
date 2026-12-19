@@ -36,6 +36,7 @@ describe("mock updates", () => {
       "canvas_coverage",
       "course_removal",
       "term_dates",
+      "syllabus_reading",
     ]);
     expect(first.whats_new?.since).toBe("0.3.0-alpha.0");
     expect(first.update_check_due).toBe(false);

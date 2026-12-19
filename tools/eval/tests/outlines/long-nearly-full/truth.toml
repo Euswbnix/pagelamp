@@ -1,0 +1,94 @@
+about = "A long outline that just fits the context, with the dates on its last page"
+tags = ["long", "week_table"]
+folder = "DEM290H7 Tools"
+expected = "proposal"
+
+not_stated = ["final_exam"]
+stated_term = { text = "Fall 2026", quote = "Course outline, Fall 2026" }
+exam_period = { start = "2026-12-09", end = "2026-12-21", quote = "The final exam period is December 9 to December 21, 2026" }
+# Its third line used to say that the dates are in the last section.
+earlier_versions = ["44d2afb0341a81d4"]
+
+[[segment]]
+first_class = { date = "2026-09-08", quote = "Classes begin on Tuesday, September 8, 2026" }
+last_class = { date = "2026-12-01", quote = "The last class is on Tuesday, December 1, 2026" }
+first_week = 1
+
+[[break]]
+label = "Reading week"
+start = "2026-10-26"
+end = "2026-10-30"
+numbered = false
+quote = "October 26 to October 30, 2026, without classes"
+
+[[week]]
+week = 1
+date = "2026-09-08"
+topic = "What a tool is"
+quote = "Week 1, September 8: What a tool is"
+
+[[week]]
+week = 2
+date = "2026-09-15"
+topic = "Stone"
+quote = "Week 2, September 15: Stone"
+
+[[week]]
+week = 3
+date = "2026-09-22"
+topic = "Bone and antler"
+quote = "Week 3, September 22: Bone and antler"
+
+[[week]]
+week = 4
+date = "2026-09-29"
+topic = "Bronze"
+quote = "Week 4, September 29: Bronze"
+
+[[week]]
+week = 5
+date = "2026-10-06"
+topic = "Iron"
+quote = "Week 5, October 6: Iron"
+
+[[week]]
+week = 6
+date = "2026-10-13"
+topic = "Steel"
+quote = "Week 6, October 13: Steel"
+
+[[week]]
+week = 7
+date = "2026-10-20"
+topic = "Screws"
+quote = "Week 7, October 20: Screws"
+
+[[week]]
+week = 8
+date = "2026-11-03"
+topic = "Saws"
+quote = "Week 8, November 3: Saws"
+
+[[week]]
+week = 9
+date = "2026-11-10"
+topic = "Lathes"
+quote = "Week 9, November 10: Lathes"
+
+[[week]]
+week = 10
+date = "2026-11-17"
+topic = "Files and rasps"
+quote = "Week 10, November 17: Files and rasps"
+
+[[week]]
+week = 11
+date = "2026-11-24"
+topic = "Power tools"
+quote = "Week 11, November 24: Power tools"
+
+[[week]]
+week = 12
+date = "2026-12-01"
+topic = "Tools of the future"
+quote = "Week 12, December 1: Tools of the future"

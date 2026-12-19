@@ -3,7 +3,9 @@ import { cleanup, configure } from "@testing-library/react";
 import { toast } from "sonner";
 import { afterEach, beforeEach, vi } from "vitest";
 import i18n, { initI18n } from "@/i18n";
+import { useCloudReadings } from "@/stores/cloudReadings";
 import { useCodexStore } from "@/stores/codex";
+import { useSharingAnswer } from "@/stores/sharingAnswer";
 import { useSyncStore } from "@/stores/sync";
 import { useUiStore } from "@/stores/ui";
 import { useUpdateStore } from "@/stores/updates";
@@ -56,4 +58,6 @@ afterEach(() => {
   useSyncStore.getState().reset();
   useUpdateStore.getState().reset();
   useCodexStore.setState({ install: { phase: "idle" } });
+  useCloudReadings.setState({ running: {}, cutShort: [] });
+  useSharingAnswer.setState({ chosen: false });
 });

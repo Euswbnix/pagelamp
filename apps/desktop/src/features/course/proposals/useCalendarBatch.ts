@@ -5,6 +5,7 @@ import { useApi } from "@/api/context";
 import { toApiError } from "@/api/errors";
 import { queryKeys } from "@/api/queries";
 import type { CalendarRunOutcome } from "@/api/types";
+import { useCloudReadings } from "@/stores/cloudReadings";
 
 export type BatchState =
   | { phase: "idle" }
@@ -29,12 +30,15 @@ export function useCalendarBatch() {
   const client = useQueryClient();
   const [state, setState] = useState<BatchState>({ phase: "idle" });
   const batchId = useRef<string | null>(null);
+  /** The student pressed Stop in the running batch. */
+  const stopAsked = useRef(false);
 
   const start = useCallback(
     async (courseIds: string[], overrideBudget: boolean) => {
       if (batchId.current || courseIds.length === 0) return;
       const id = crypto.randomUUID();
       batchId.current = id;
+      stopAsked.current = false;
       const outcomes: CalendarRunOutcome[] = [];
       setState({
         phase: "running",
@@ -58,16 +62,26 @@ export function useCalendarBatch() {
                   ? { ...s, courseId: course_id, index, total, stage: null }
                   : s,
               );
+            } else if (event.type === "gen" && event.event.type === "started") {
+              // One course at a time: the batch's run is the course being read now.
+              if (!event.event.on_device) {
+                useCloudReadings.getState().started(id, event.course_id);
+              }
             } else if (event.type === "gen" && event.event.type === "stage") {
               const { stage } = event.event;
               setState((s) => (s.phase === "running" ? { ...s, stage } : s));
             } else if (event.type === "course_finished") {
+              useCloudReadings.getState().ended(id, event.outcome.error === "cancelled");
               outcomes.push(event.outcome);
               setState((s) => (s.phase === "running" ? { ...s, outcomes: [...outcomes] } : s));
             }
           },
         );
-        const stopped = all.some((o) => o.error === "cancelled") || all.length < courseIds.length;
+        // A course alone can end as cancelled too (its settings changed while it was read): the
+        // batch goes on to the next one, so that is no stop of the batch.
+        const stopped =
+          all.length < courseIds.length ||
+          (stopAsked.current && all.some((o) => o.error === "cancelled"));
         setState({ phase: "finished", outcomes: all, stopped });
       } catch (error) {
         setState(
@@ -77,6 +91,7 @@ export function useCalendarBatch() {
         );
       } finally {
         batchId.current = null;
+        useCloudReadings.getState().ended(id);
         await client.invalidateQueries({ queryKey: queryKeys.all });
       }
     },
@@ -86,6 +101,7 @@ export function useCalendarBatch() {
   const stop = useCallback(async () => {
     const id = batchId.current;
     if (!id) return;
+    stopAsked.current = true;
     setState((s) => (s.phase === "running" ? { ...s, stopping: true } : s));
     await api.cancelGeneration(id);
   }, [api]);

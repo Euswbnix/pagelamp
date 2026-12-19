@@ -35,6 +35,22 @@
 			<string>kept up to %1$ld days</string>
 		</dict>
 	</dict>
+	<key>calendar.sameSession.ownCalendarThere</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Not used in %1$@: it counts its weeks from a calendar of its own. Change that calendar under Course dates, on that course's Timeline tab.</string>
+			<key>other</key>
+			<string>Not used in %1$@: they count their weeks from calendars of their own. Change those calendars under Course dates, on each course's Timeline tab.</string>
+		</dict>
+	</dict>
 	<key>calendar.sameSession.saved</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -115,6 +131,38 @@
 			<string>Not used in %1$@: they aren't courses of this term any more.</string>
 		</dict>
 	</dict>
+	<key>calendar.sameSession.skipped.own_calendar</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%3$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Not used in %1$@: it counts its weeks from a calendar of its own. Change that calendar with the %2$@ command.</string>
+			<key>other</key>
+			<string>Not used in %1$@: they count their weeks from calendars of their own. Change those calendars with the %2$@ command.</string>
+		</dict>
+	</dict>
+	<key>calendar.sameSession.skipped.starts_late</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Not used in %1$@: the dates here start later than the term.</string>
+			<key>other</key>
+			<string>Not used in %1$@: the dates here start later than the term.</string>
+		</dict>
+	</dict>
 	<key>calendar.sameSession.skipped.unknown_course</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -129,6 +177,22 @@
 			<string>Not used in %1$@: it isn't among your courses any more.</string>
 			<key>other</key>
 			<string>Not used in %1$@: they aren't among your courses any more.</string>
+		</dict>
+	</dict>
+	<key>calendar.sameSession.undoLeft</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Left as it is: %1$@. Its dates changed since they were copied there.</string>
+			<key>other</key>
+			<string>Left as they are: %1$@. Their dates changed since they were copied there.</string>
 		</dict>
 	</dict>
 	<key>calendar.sameSession.undone</key>
@@ -515,22 +579,6 @@
 			<string>%1$ld plan tasks today</string>
 		</dict>
 	</dict>
-	<key>proposals.batch.acceptPassing</key>
-	<dict>
-		<key>NSStringLocalizedFormatKey</key>
-		<string>%1$#@count@</string>
-		<key>count</key>
-		<dict>
-			<key>NSStringFormatSpecTypeKey</key>
-			<string>NSStringPluralRuleType</string>
-			<key>NSStringFormatValueTypeKey</key>
-			<string>ld</string>
-			<key>one</key>
-			<string>Accept the %1$ld that passed every check</string>
-			<key>other</key>
-			<string>Accept the %1$ld that passed every check</string>
-		</dict>
-	</dict>
 	<key>proposals.batch.accepted</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -579,6 +627,22 @@
 			<string>Done: %1$ld courses have dates to check.</string>
 		</dict>
 	</dict>
+	<key>proposals.batch.leftOut</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$ld course isn't read</string>
+			<key>other</key>
+			<string>%1$ld courses aren't read</string>
+		</dict>
+	</dict>
 	<key>proposals.batch.read</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -622,9 +686,25 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>one</key>
-			<string>Stopped. %1$ld course has dates to check; the rest weren't read.</string>
+			<string>Stopped. %1$ld course has dates to check; the rest weren't finished.</string>
 			<key>other</key>
-			<string>Stopped. %1$ld courses have dates to check; the rest weren't read.</string>
+			<string>Stopped. %1$ld courses have dates to check; the rest weren't finished.</string>
+		</dict>
+	</dict>
+	<key>proposals.batch.waiting</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$ld course waits for your answer</string>
+			<key>other</key>
+			<string>%1$ld courses wait for your answer</string>
 		</dict>
 	</dict>
 	<key>proposals.card.dropped</key>

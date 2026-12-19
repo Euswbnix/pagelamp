@@ -8,8 +8,14 @@ use crate::Result;
 use crate::ai::{AiDataRemoved, MaterialSharing, ProviderRow, UsageRecord};
 use crate::model::Timestamp;
 
-/// How long usage rows are kept (design §3.5: 13 months).
-pub const USAGE_KEEP_DAYS: i64 = 13 * 31;
+/// How long usage rows are kept (design §3.5): 13 calendar months.
+pub const USAGE_KEEP_MONTHS: u32 = 13;
+
+/// The oldest moment a usage row is kept at `now`: 13 calendar months back.
+pub fn usage_cutoff(now: Timestamp) -> Timestamp {
+    now.checked_sub_months(chrono::Months::new(USAGE_KEEP_MONTHS))
+        .unwrap_or(now)
+}
 
 impl Store {
     // ----- providers ---------------------------------------------------------------------------
@@ -96,7 +102,8 @@ impl Store {
 
     // ----- usage ledger ------------------------------------------------------------------------
 
-    pub fn record_ai_usage(&self, record: &UsageRecord) -> Result<()> {
+    /// Add a row; returns its id (`update_ai_usage`).
+    pub fn record_ai_usage(&self, record: &UsageRecord) -> Result<i64> {
         self.conn.execute(
             "INSERT INTO ai_usage (at, backend, model, feature, input_uncached, cache_read,
                                    cache_write, output, reasoning, micro_usd, cost_basis,
@@ -117,6 +124,41 @@ impl Store {
                 record.estimated,
                 record.outcome,
             ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Row `id` with the time of `record` gets its counts, model and outcome. Nothing if there is
+    /// none any more: "remove all AI data" deletes it, and SQLite may give its id to a new row.
+    pub fn update_ai_usage(&self, id: i64, record: &UsageRecord) -> Result<()> {
+        self.conn.execute(
+            "UPDATE ai_usage
+             SET model = ?3, input_uncached = ?4, cache_read = ?5, cache_write = ?6, output = ?7,
+                 reasoning = ?8, micro_usd = ?9, cost_basis = ?10, estimated = ?11, outcome = ?12
+             WHERE id = ?1 AND at = ?2",
+            params![
+                id,
+                record.at.to_rfc3339(),
+                record.model,
+                saturate(record.input_uncached),
+                saturate(record.cache_read),
+                saturate(record.cache_write),
+                saturate(record.output),
+                record.reasoning.map(saturate),
+                record.micro_usd.map(saturate),
+                record.cost_basis,
+                record.estimated,
+                record.outcome,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Delete the row that `record_ai_usage` gave `id` to at `at`.
+    pub fn delete_ai_usage(&self, id: i64, at: Timestamp) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM ai_usage WHERE id = ?1 AND at = ?2",
+            params![id, at.to_rfc3339()],
         )?;
         Ok(())
     }
@@ -142,10 +184,14 @@ impl Store {
 
     // ----- remove all ---------------------------------------------------------------------------
 
-    /// Delete providers, generations and the usage ledger, and the students' plan provenance of
-    /// generated plans, in one transaction. (Keys, AI settings and the backup file are the
-    /// facade's part.) Must not be called inside `in_transaction`.
-    pub fn remove_all_ai_data(&self) -> Result<AiDataRemoved> {
+    /// Delete providers, generations and the usage ledger, the calendars PageLamp's AI read
+    /// that the student hasn't accepted (proposed, dismissed, superseded), and the links of
+    /// accepted calendars and generated plans to their runs, in one transaction. Those keep
+    /// their AI label. (Keys, AI settings and the backup file are the facade's part.) Must not
+    /// be called inside `in_transaction`. Only the providers in `delete` go (the facade has
+    /// deleted their keys); any other stays: one whose key it couldn't delete, or one added
+    /// while it ran.
+    pub fn remove_all_ai_data(&self, delete: &[String]) -> Result<AiDataRemoved> {
         self.in_transaction(|store| {
             let count = |table: &str| -> Result<u32> {
                 let n: i64 =
@@ -154,18 +200,28 @@ impl Store {
                         .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?;
                 Ok(u32::try_from(n).unwrap_or(u32::MAX))
             };
+            let ids: Vec<String> =
+                store.query_list("SELECT id FROM model_providers ORDER BY id", [], |row| {
+                    row.get(0)
+                })?;
             let removed = AiDataRemoved {
-                providers: count("model_providers")?,
+                providers: u32::try_from(ids.iter().filter(|id| delete.contains(id)).count())
+                    .unwrap_or(u32::MAX),
                 generations: count("generations")?,
                 usage_rows: count("ai_usage")?,
             };
             store.conn.execute_batch(
-                "UPDATE course_calendars SET generation_id = NULL WHERE generation_id IS NOT NULL;
+                "DELETE FROM course_calendars WHERE origin = 'ai' AND state <> 'accepted';
+                 UPDATE course_calendars SET generation_id = NULL WHERE generation_id IS NOT NULL;
                  UPDATE study_plans SET generation_id = NULL WHERE generation_id IS NOT NULL;
                  DELETE FROM generations;
-                 DELETE FROM ai_usage;
-                 DELETE FROM model_providers;",
+                 DELETE FROM ai_usage;",
             )?;
+            for id in ids.iter().filter(|id| delete.contains(id)) {
+                store
+                    .conn
+                    .execute("DELETE FROM model_providers WHERE id = ?1", [id])?;
+            }
             Ok(removed)
         })
     }

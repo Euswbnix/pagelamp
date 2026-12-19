@@ -259,6 +259,7 @@ const MIRRORED: &[&str] = &[
     "ProbeReport",
     "EstimateRequest",
     "CostEstimate",
+    "HeldCourse",
     "TokenUsage",
     "UsageRow",
     "CostBasis",
@@ -292,6 +293,7 @@ const MIRRORED: &[&str] = &[
     "RestoreOutcome",
     "PurgeReport",
     "CourseDatesInput",
+    "LocalFileUse",
     "BreakInput",
     "SegmentInput",
     // The courses of one session (alpha.2)
@@ -300,6 +302,7 @@ const MIRRORED: &[&str] = &[
     "ApplySkipReason",
     "SkippedCourse",
     "ReplacedDates",
+    "GivenDates",
     "ApplyDatesReport",
     // Course calendar proposals (v0.3 F3)
     "CourseCalendar",
@@ -310,6 +313,8 @@ const MIRRORED: &[&str] = &[
     "ProposedDate",
     "ConflictCode",
     "CalendarConflict",
+    "NotShownCode",
+    "NotShown",
     "DropReason",
     "DropCount",
     "ChangeCode",

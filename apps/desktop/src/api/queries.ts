@@ -2,13 +2,13 @@
 // methods directly for reads; they use these hooks so caching and invalidation stay consistent.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
 import { useApi } from "./context";
 import type { AiPolicy, IsoDate, StartupTasks, SyncPrefs, UpdatePrefs } from "./types";
 
 export const queryKeys = {
   all: ["pagelamp"] as const,
   status: () => [...queryKeys.all, "status"] as const,
+  activity: () => [...queryKeys.all, "activity"] as const,
   sources: () => [...queryKeys.all, "sources"] as const,
   courses: () => [...queryKeys.all, "courses"] as const,
   course: (courseId: string) => [...queryKeys.all, "course", courseId] as const,
@@ -50,6 +50,20 @@ export function useStatus() {
     queryFn: () => api.status(),
     // While another process (e.g. the CLI) is syncing, poll so "busy" clears by itself.
     refetchInterval: (query) => (query.state.data?.sync_in_progress ? 3000 : false),
+  });
+}
+
+/**
+ * What the app is doing (App::activity), polled while `watching`: the install dialog, so
+ * "Install and restart" comes back by itself when a reading or a Codex download ends.
+ */
+export function useActivity(watching: boolean) {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.activity(),
+    queryFn: () => api.activity(),
+    enabled: watching,
+    refetchInterval: watching ? 2000 : false,
   });
 }
 
@@ -108,41 +122,6 @@ export function useMcpClientConfigs() {
     queryFn: () => api.mcpClientConfigs(),
     staleTime: Number.POSITIVE_INFINITY,
   });
-}
-
-/**
- * The AI app saves study plans (and the CLI may sync, remove or restore courses) while
- * PageLamp's window is in the background, and the student may have looked into a download folder,
- * so refresh what that changes when the student comes back to the window.
- * Queries refetch only if something shows them. Mount once, in the app shell.
- */
-export function useRefreshOnWindowFocus() {
-  const api = useApi();
-  const client = useQueryClient();
-  useEffect(
-    () =>
-      api.onWindowFocus(() => {
-        // A removal refreshes everything when it ends. Before that, the page that asked for it
-        // would find its course gone, and take the dialog with it.
-        if (client.isMutating({ mutationKey: removingCourses }) > 0) return;
-        for (const queryKey of [
-          queryKeys.studyPlan(),
-          queryKeys.courses(),
-          queryKeys.status(),
-          queryKeys.lifecycleSummary(),
-          queryKeys.removedCourses(),
-          // Every window of deadlines, every open course with its weeks, and both questions
-          // before a removal, which count the files on disk.
-          [...queryKeys.all, "deadlines"],
-          [...queryKeys.all, "course"],
-          [...queryKeys.all, "removal-preview"],
-          ["source-removal-preview"],
-        ]) {
-          void client.invalidateQueries({ queryKey });
-        }
-      }),
-    [api, client],
-  );
 }
 
 /** The setup check; refreshed after syncs (unreadable-file counts change). */

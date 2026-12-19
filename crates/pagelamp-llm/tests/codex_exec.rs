@@ -3,13 +3,15 @@
 //! (plan M2 DoD 1). No real Codex and no network.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use pagelamp_core::ai::{Effort, ModelErrorKind};
 use pagelamp_core::ai_gate::RenderedPrompt;
-use pagelamp_llm::CancellationToken;
 use pagelamp_llm::codex::exec::{Exec, ExecRequest};
 use pagelamp_llm::codex::{CodexError, CodexHome, pin};
+use pagelamp_llm::{CancellationToken, MaySend};
 use serde_json::{Value, json};
 
 fn fake() -> PathBuf {
@@ -51,7 +53,7 @@ fn answer(text: &str) -> Vec<String> {
         json!({"type": "turn.started"}),
         json!({"type": "item.completed", "item": {"id": "r1", "type": "reasoning", "text": "thinking"}}),
         json!({"type": "item.completed", "item": {"id": "m1", "type": "agent_message", "text": text}}),
-        json!({"type": "turn.completed", "usage": {"input_tokens": 1200, "cached_input_tokens": 200, "cache_write_input_tokens": 0, "output_tokens": 300, "reasoning_output_tokens": 100}}),
+        json!({"type": "turn.completed", "usage": {"input_tokens": 1200, "cached_input_tokens": 200, "cache_write_input_tokens": 700, "output_tokens": 300, "reasoning_output_tokens": 100}}),
     ])
 }
 
@@ -69,6 +71,7 @@ fn request<'a>(prompt: &'a RenderedPrompt, model: &'a str) -> ExecRequest<'a> {
         effort: Effort::Lowest,
         output_schema: None,
         run_id: "run-1",
+        may_send: None,
     }
 }
 
@@ -90,11 +93,14 @@ async fn a_run_names_its_model_sends_the_prompt_on_stdin_and_reads_the_answer() 
         (
             outcome.usage.input_uncached,
             outcome.usage.cache_read,
+            outcome.usage.cache_write,
             outcome.usage.output,
             outcome.usage.reasoning
         ),
-        (1000, 200, 300, Some(100))
+        (300, 200, 700, 300, Some(100)),
+        "what was read from a cache or written to one is a part of the 1,200"
     );
+    assert_eq!(outcome.usage.input(), 1200);
 
     let run = &observed(exec.home.dir())[0];
     // The prompt went on stdin (the golden: exactly the user part) and never into argv.
@@ -245,6 +251,25 @@ async fn errors_are_classified_and_a_retired_default_falls_back_once() {
         ("from the fallback", "gpt-5.6-luna")
     );
     assert_eq!(observed(exec.home.dir()).len(), 2);
+    // Only while the prompt still may be sent: then neither the fallback nor the first run.
+    for allowed in [1, 0] {
+        let asked = AtomicUsize::new(0);
+        let may_send: MaySend = Arc::new(move || asked.fetch_add(1, Ordering::Relaxed) < allowed);
+        let before = observed(exec.home.dir()).len();
+        let err = exec
+            .run_with_fallback(
+                &ExecRequest {
+                    may_send: Some(&may_send),
+                    ..request(&prompt, "gpt-6-luna")
+                },
+                Some("gpt-5.6-luna"),
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CodexError::Cancelled), "{err}");
+        assert_eq!(observed(exec.home.dir()).len() - before, allowed);
+    }
 
     for (message, kind) in [
         (

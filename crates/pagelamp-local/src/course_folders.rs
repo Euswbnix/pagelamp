@@ -383,6 +383,7 @@ pub(crate) fn settle(
                 course,
                 key: folder.key.clone(),
                 course_id: folder.course_id.clone(),
+                path: folder.path.clone(),
             });
             gone.retain(|other| other.id != course.id);
         }
@@ -572,14 +573,21 @@ struct Rename<'a> {
     course: &'a Course,
     key: String,
     course_id: String,
+    path: PathBuf,
 }
 
 impl Rename<'_> {
     fn write(&self, store: &Store, source_id: &str) -> pagelamp_core::Result<()> {
-        let prefixes = ["file", "module"].map(|kind| {
+        let mut prefixes = Vec::from(["file", "module"].map(|kind| {
             let start = |key: &str| format!("{source_id}/{kind}/{key}/");
             (start(&self.course.external_id), start(&self.key))
-        });
+        }));
+        // What a calendar proposal quotes names its file by address too: with the old one the next
+        // scan would take the same words for new ones.
+        let now = url::Url::from_directory_path(&self.path).ok();
+        if let (Some(before), Some(now)) = (&self.course.url, now) {
+            prefixes.push((before.clone(), now.into()));
+        }
         store.change_course_id(&self.course.id, &self.course_id, &self.key, &prefixes)
     }
 }

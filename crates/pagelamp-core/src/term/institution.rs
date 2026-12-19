@@ -303,6 +303,7 @@ impl InstitutionCalendar {
             first_half_exams_end = fall.exams_end;
             DatesDraft {
                 first_class: fall.first_class,
+                first_week_number: 1,
                 last_class: Some(fall.last_class),
                 exams_end: winter.exams_end,
                 breaks: breaks_of(fall).chain(breaks_of(winter)).collect(),
@@ -310,6 +311,7 @@ impl InstitutionCalendar {
                     first_class: winter.first_class,
                     last_class: Some(winter.last_class),
                     restart_numbering: false,
+                    first_week_number: None,
                 }),
             }
         } else {
@@ -320,6 +322,7 @@ impl InstitutionCalendar {
                 .or_else(|| self.find(&hint.session, campus, None))?;
             DatesDraft {
                 first_class: dates.first_class,
+                first_week_number: 1,
                 last_class: Some(dates.last_class),
                 exams_end: dates.exams_end,
                 breaks: breaks_of(dates).collect(),

@@ -9,6 +9,7 @@ import type {
   BackendRef,
   BlockReason,
   Course,
+  DisclosureFacts,
   Effort,
   MaterialSharing,
   ModelErrorKind,
@@ -47,6 +48,7 @@ export type {
   GenerationMeta,
   GenNoticeCode,
   GenStage,
+  HeldCourse,
   LocalServer,
   LocalServerKind,
   LoginEvent,
@@ -72,14 +74,20 @@ export type {
   UsageSummary,
 } from "./generated";
 
+/**
+ * A model's note where it runs (`modelDisclosure`), and whether its version is acknowledged: the
+ * facade's pair, as it comes.
+ */
+export type ModelDisclosure = [facts: DisclosureFacts, acknowledged: boolean];
+
 // ----- lists in display order (typed against the generated unions) ------------------------------
 
-export const AI_FEATURES: readonly AiFeature[] = [
-  "study_plan",
-  "weekly_explanation",
-  "weekly_note",
-  "course_calendar",
-];
+/**
+ * The features this build runs a model for: the facade's `AI_FEATURES`, which `ai_status` goes by
+ * too. `AiFeature` also has those still to come: one joins both lists with the code that runs it,
+ * and the AI texts then name it (features/ai/aiTexts.test.ts checks all of it).
+ */
+export const AI_FEATURES: readonly AiFeature[] = ["course_calendar"];
 
 export const EFFORTS: readonly Effort[] = ["lowest", "low", "medium", "high"];
 
@@ -96,7 +104,10 @@ const BLOCK_REASON_SET: Record<BlockReason, true> = {
   course_ai_turned_off: true,
   course_hidden: true,
   no_readable_materials: true,
+  material_sharing_unanswered: true,
+  material_sharing_not_sure: true,
   material_sharing_not_allowed: true,
+  source_choices_unreadable: true,
   coding_plan_key: true,
   disclosure_not_acknowledged: true,
   no_model_chosen: true,
@@ -111,6 +122,7 @@ export const BLOCK_REASONS = Object.keys(BLOCK_REASON_SET) as BlockReason[];
 const MODEL_ERROR_SET: Record<ModelErrorKind, true> = {
   not_signed_in: true,
   auth_rejected: true,
+  key_needs_workspace: true,
   billing_or_quota: true,
   usage_limit: true,
   rate_limited: true,
@@ -120,6 +132,7 @@ const MODEL_ERROR_SET: Record<ModelErrorKind, true> = {
   context_too_long: true,
   refused: true,
   content_filtered: true,
+  cut_off: true,
   network: true,
   timeout: true,
   bad_output: true,
@@ -137,6 +150,21 @@ export type CourseWithSharing = Course & { material_sharing?: MaterialSharing | 
 
 export function materialSharing(course: Course): MaterialSharing {
   return (course as CourseWithSharing).material_sharing ?? "unanswered";
+}
+
+/**
+ * The reasons that only wait for question (b) (Rust's `awaits_sharing_answer`): the student can
+ * lift them by answering, so a screen asks instead of refusing.
+ */
+export type AwaitsSharingAnswer = Extract<
+  BlockReason,
+  "material_sharing_unanswered" | "material_sharing_not_sure"
+>;
+
+export function awaitsSharingAnswer(
+  reason: BlockReason | null | undefined,
+): reason is AwaitsSharingAnswer {
+  return reason === "material_sharing_unanswered" || reason === "material_sharing_not_sure";
 }
 
 // ----- helpers ------------------------------------------------------------------------------------

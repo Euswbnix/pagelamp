@@ -2,7 +2,14 @@
 // everything else is made up: prices, model lists, versions, usage, keys. Terms links point at
 // *.demo.test, like every other mock link.
 
-import type { AiFeature, DisclosureFacts, ModelInfo, ProviderPreset, UsageRow } from "../ai";
+import {
+  AI_FEATURES,
+  type AiFeature,
+  type DisclosureFacts,
+  type ModelInfo,
+  type ProviderPreset,
+  type UsageRow,
+} from "../ai";
 import type { MockScenario } from "./fixtures";
 
 const CLOUD = ["structure", "material_text"] as const;
@@ -131,7 +138,7 @@ export const MOCK_PRESETS: ProviderPreset[] = [
   },
   {
     id: "custom",
-    label: "Custom (OpenAI-compatible)",
+    label: "Other (OpenAI-compatible)",
     local: false,
     wire: "openai_chat",
     default_base_url: null,
@@ -149,12 +156,16 @@ export const MOCK_PRESETS: ProviderPreset[] = [
   },
 ];
 
-/** The facts of an Ollama cloud model: served through the local daemon, not on this computer. */
-export function ollamaCloudFacts(base: DisclosureFacts): DisclosureFacts {
+/**
+ * The note of a model that a server on this computer may run in the cloud (an Ollama model it
+ * lists as remote, any model of a custom server here), like the facade's
+ * `cloud_via_local_disclosure`: acknowledged apart from the server's own note.
+ */
+export function cloudViaLocalFacts(base: DisclosureFacts): DisclosureFacts {
   return {
     ...base,
     version: base.version + 50,
-    recipient: { name: "Ollama", terms_url: "https://ollama.demo.test/cloud-terms" },
+    training: { kind: "unknown" },
     retention: { kind: "provider_terms" },
     cost: "cloud_via_local",
     on_device: false,
@@ -174,8 +185,11 @@ export const MOCK_PRICES: Record<string, readonly [number, number]> = {
   "openai/gpt-6-luna": [100_000, 400_000],
 };
 
-const ALL: AiFeature[] = ["study_plan", "weekly_explanation", "weekly_note", "course_calendar"];
-const LIGHT: AiFeature[] = ["study_plan", "weekly_note", "course_calendar"];
+/**
+ * What a suggested model is suggested for, as the facade marks it: the features this build runs,
+ * and no model for explanations.
+ */
+export const SUGGESTED: AiFeature[] = AI_FEATURES.filter((f) => f !== "weekly_explanation");
 
 function model(id: string, extra: Partial<ModelInfo> = {}): ModelInfo {
   return {
@@ -194,27 +208,27 @@ function model(id: string, extra: Partial<ModelInfo> = {}): ModelInfo {
 /** The live model list per preset. */
 export const MOCK_MODELS: Record<string, ModelInfo[]> = {
   openai: [
-    model("gpt-6-luna", { suggested_for: LIGHT, context_window: 400_000 }),
-    model("gpt-5.4-mini", { suggested_for: ["weekly_explanation"], context_window: 400_000 }),
+    model("gpt-6-luna", { suggested_for: SUGGESTED, context_window: 400_000 }),
+    model("gpt-5.4-mini", { context_window: 400_000 }),
     model("gpt-6-astra", { context_window: 1_000_000 }),
     model("gpt-6-preview-0929", { context_window: 400_000 }),
   ],
   anthropic: [
-    model("claude-haiku-4-5", { suggested_for: ALL }),
-    model("claude-sonnet-5"),
+    model("claude-haiku-4-5", { suggested_for: SUGGESTED }),
+    model("claude-sonnet-5", { reasoning_always_on: true }),
     model("claude-opus-5-5", { reasoning_always_on: true }),
   ],
   gemini: [
-    model("gemini-2.5-flash-lite", { suggested_for: LIGHT, context_window: 1_000_000 }),
-    model("gemini-3.8-flash", { suggested_for: ["weekly_explanation"], context_window: 1_000_000 }),
+    model("gemini-2.5-flash-lite", { suggested_for: SUGGESTED, context_window: 1_000_000 }),
+    model("gemini-3.8-flash", { context_window: 1_000_000 }),
   ],
-  openrouter: [model("openai/gpt-6-luna", { suggested_for: ALL })],
+  openrouter: [model("openai/gpt-6-luna", { suggested_for: SUGGESTED })],
   ollama: [
     model("qwen3.5:9b", {
       on_device: true,
       price_known: true,
       context_window: 32_768,
-      suggested_for: ALL,
+      suggested_for: SUGGESTED,
     }),
     model("gemma4:12b", { on_device: true, price_known: true, context_window: 32_768 }),
     model("gpt-oss:120b-cloud", {
@@ -229,7 +243,7 @@ export const MOCK_MODELS: Record<string, ModelInfo[]> = {
       on_device: true,
       price_known: true,
       context_window: 32_768,
-      suggested_for: ALL,
+      suggested_for: SUGGESTED,
     }),
   ],
   custom: [model("demo-model-large", { context_window: 128_000 })],
@@ -253,7 +267,8 @@ function row(
   micro_usd: number | null,
   estimated = false,
 ): UsageRow {
-  const input = runs * (feature === "weekly_explanation" ? 42_000 : 7_500);
+  // A syllabus and schedule (calendar design §7.3: ≈ 60k characters at most).
+  const input = runs * 14_200;
   return {
     backend_label,
     // The facade decides how the cost is known; the mock derives it the same way.
@@ -270,33 +285,33 @@ function row(
 }
 
 /**
- * The usage ledger per scenario: `[monthsAgo, row]`. This month's API-key rows add up to the
- * budget use the scenario describes (40% of US$5 for ai-key, 99% for ai-budget, so its next explanation goes over).
+ * The usage ledger per scenario: `[monthsAgo, row]`, with rows of the features this build runs
+ * (AI_FEATURES), as the facade's has. This month's API-key rows add up to the budget use the
+ * scenario describes (40% of US$5 for ai-key, 99% for ai-budget, so its next costly run goes over).
  */
 export function mockUsage(scenario: MockScenario): [number, UsageRow][] {
   switch (scenario) {
     case "ai-key":
       return [
-        [0, row("OpenAI", "api_key", "gpt-6-luna", "study_plan", 6, 400_000)],
-        [0, row("OpenAI", "api_key", "gpt-5.4-mini", "weekly_explanation", 14, 1_600_000, true)],
-        [1, row("OpenAI", "api_key", "gpt-6-luna", "study_plan", 9, 620_000)],
-        [1, row("OpenAI", "api_key", "gpt-5.4-mini", "weekly_explanation", 21, 2_480_000)],
+        [0, row("OpenAI", "api_key", "gpt-6-luna", "course_calendar", 6, 400_000)],
+        [0, row("OpenAI", "api_key", "gpt-5.4-mini", "course_calendar", 14, 1_600_000, true)],
+        [1, row("OpenAI", "api_key", "gpt-6-luna", "course_calendar", 9, 620_000)],
+        [1, row("OpenAI", "api_key", "gpt-5.4-mini", "course_calendar", 21, 2_480_000)],
       ];
     case "ai-budget":
       return [
-        [0, row("OpenAI", "api_key", "gpt-6-luna", "study_plan", 10, 650_000)],
-        [0, row("OpenAI", "api_key", "gpt-5.4-mini", "weekly_explanation", 38, 4_310_000)],
+        [0, row("OpenAI", "api_key", "gpt-6-luna", "course_calendar", 10, 650_000)],
+        [0, row("OpenAI", "api_key", "gpt-5.4-mini", "course_calendar", 38, 4_310_000)],
       ];
     case "ai-unpriced":
       return [
-        [0, row("OpenAI", "api_key", "gpt-6-luna", "study_plan", 4, 260_000)],
-        [0, row("OpenAI", "api_key", "gpt-6-preview-0929", "weekly_explanation", 3, null)],
+        [0, row("OpenAI", "api_key", "gpt-6-luna", "course_calendar", 4, 260_000)],
+        [0, row("OpenAI", "api_key", "gpt-6-preview-0929", "course_calendar", 3, null)],
       ];
     case "ai-local":
       return [
-        [0, row("Ollama", "local", "qwen3.5:9b", "weekly_explanation", 9, 0)],
-        [0, row("Ollama", "local", "qwen3.5:9b", "study_plan", 5, 0)],
-        [0, row("Ollama", "local", "gpt-oss:120b-cloud", "weekly_explanation", 2, null)],
+        [0, row("Ollama", "local", "qwen3.5:9b", "course_calendar", 14, 0)],
+        [0, row("Ollama", "local", "gpt-oss:120b-cloud", "course_calendar", 2, null)],
       ];
     default:
       return [];

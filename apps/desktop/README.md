@@ -60,6 +60,7 @@ Pick a situation with `?scenario=` before the `#`:
 | `http://localhost:1420/?scenario=auto-sync-due#/courses` | the sources were last synced 13 hours ago: PageLamp syncs by itself at launch |
 | `http://localhost:1420/?scenario=canvas-old#/sources` | the folder and the feed synced 2 hours ago, Canvas 5 days ago, no error: the sidebar shows the oldest (automatic sync is off here) |
 | `http://localhost:1420/?scenario=light-synced#/sources` | an hour ago a sync with nobody at the app read only Canvas's deadlines and announcements, and found a course whose materials haven't been read yet (automatic sync is off here, so it stays) |
+| `http://localhost:1420/?scenario=sharing-unanswered#/courses` | a cloud model is chosen and no course's sharing question is answered: reading a syllabus with AI asks it first. `sharing-not-sure`, `sharing-not-allowed` and `sharing-allowed` start from those answers; `sharing-batch` has some of each, for "Read syllabi with AI" |
 | `http://localhost:1420/?scenario=canvas-hidden-lists#/sources` | one more Canvas course (DEMO312) whose Pages and Files lists aren't shown in Canvas: its Home page links to the notes and files; a sync says so on its row, and the course page says so in its header |
 
 In the mock, a Canvas token containing "expired" is rejected, and a folder path containing

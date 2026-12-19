@@ -5,6 +5,7 @@ import { useApi } from "@/api/context";
 import { toApiError } from "@/api/errors";
 import { queryKeys } from "@/api/queries";
 import type { CalendarProposal } from "@/api/types";
+import { useCloudReadings } from "@/stores/cloudReadings";
 
 export type ReadingState =
   | { phase: "idle" }
@@ -17,14 +18,7 @@ export type ReadingState =
       stage: GenStage | null;
       stopping: boolean;
     }
-  | {
-      phase: "done";
-      proposal: CalendarProposal;
-      /** Where the text went, for the question (b) reminder. */
-      backend: string;
-      /** The course's first cloud run: show the one-time reminder (D37 option 2). */
-      reminder: boolean;
-    }
+  | { phase: "done"; proposal: CalendarProposal }
   | { phase: "stopped" }
   | { phase: "failed"; error: unknown };
 
@@ -43,8 +37,6 @@ export function useCalendarReading(courseId: string) {
       if (runId.current) return;
       const id = crypto.randomUUID();
       runId.current = id;
-      let backend: string | null = null;
-      let reminder = false;
       setState({
         phase: "running",
         backend: null,
@@ -60,8 +52,8 @@ export function useCalendarReading(courseId: string) {
           { override_budget: overrideBudget },
           (event) => {
             if (event.type === "started") {
-              backend = event.backend_label;
               const { backend_label, model, on_device } = event;
+              if (!on_device) useCloudReadings.getState().started(id, courseId);
               setState((s) =>
                 s.phase === "running"
                   ? { ...s, backend: backend_label, model, onDevice: on_device }
@@ -70,25 +62,17 @@ export function useCalendarReading(courseId: string) {
             } else if (event.type === "stage") {
               const { stage } = event;
               setState((s) => (s.phase === "running" ? { ...s, stage } : s));
-            } else if (event.type === "notice" && event.code === "material_sharing_reminder") {
-              reminder = true;
             }
           },
         );
-        setState({
-          phase: "done",
-          proposal,
-          backend: backend ?? proposal.ai_label?.backend_label ?? "",
-          reminder: reminder || proposal.sharing_reminder,
-        });
+        setState({ phase: "done", proposal });
       } catch (error) {
-        setState(
-          toApiError(error).kind === "cancelled"
-            ? { phase: "stopped" }
-            : { phase: "failed", error },
-        );
+        const stopped = toApiError(error).kind === "cancelled";
+        useCloudReadings.getState().ended(id, stopped);
+        setState(stopped ? { phase: "stopped" } : { phase: "failed", error });
       } finally {
         runId.current = null;
+        useCloudReadings.getState().ended(id);
         await client.invalidateQueries({ queryKey: queryKeys.all });
       }
     },
@@ -102,10 +86,5 @@ export function useCalendarReading(courseId: string) {
     await api.cancelGeneration(id);
   }, [api]);
 
-  /** Close the result (after the reminder was answered or dismissed). */
-  const settle = useCallback(() => {
-    setState((s) => (s.phase === "done" ? { ...s, reminder: false } : s));
-  }, []);
-
-  return { state, start, stop, settle };
+  return { state, start, stop };
 }

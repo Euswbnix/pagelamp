@@ -83,6 +83,15 @@ pub struct AiBackendStatus {
     pub disclosure: DisclosureFacts,
     /// The disclosure version the student acknowledged, if any.
     pub disclosure_acknowledged: Option<u32>,
+    /// For a server on this computer that may run a model in the cloud (any but LM Studio;
+    /// every model of a server other than Ollama): the note for such a model, acknowledged
+    /// apart (`acknowledge_model_disclosure(backend, false, …)`); `disclosure` is then the one
+    /// for the models it runs here. `state` counts the note each routed model needs, or either
+    /// note when none is routed to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud_disclosure: Option<DisclosureFacts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud_disclosure_acknowledged: Option<u32>,
 }
 
 /// Everything the AI settings page shows (no network call).
@@ -328,7 +337,10 @@ pub enum EstimateRequest {
     },
 }
 
-/// "≈ $x" before Generate: an upper bound.
+/// "≈ $x" before Generate: what the run can cost at most, unless a call of it breaks off and is
+/// made again (which the monthly budget is checked for then). The check against the budget adds a
+/// margin to it, in case the count is too low: `would_block` may say `budget_reached` for an
+/// amount that just fits.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CostEstimate {
     /// `None` when the model's price is unknown.
@@ -338,9 +350,25 @@ pub struct CostEstimate {
     pub reasoning_allowance: u64,
     pub repair_possible: bool,
     pub price_known: bool,
-    /// What would stop the run if started now (over budget, price not acknowledged, a course
-    /// answered "not allowed", …).
+    /// What would stop the run if started now (over budget, price not acknowledged, the sharing
+    /// answer, …). For several courses only what stops them all; `held` has the rest.
     pub would_block: Option<BlockReason>,
+    /// How many courses the numbers count: the ones that would be read.
+    pub courses: u32,
+    /// The courses of the request that wouldn't be read if it started now, each with its reason,
+    /// in the request's order. (With no model chosen, only those that no model could read: the
+    /// sharing answer matters for a cloud model alone.)
+    pub held: Vec<HeldCourse>,
+    /// How many of `held` wait for the student to say whether their materials may be shared
+    /// with a cloud model (not answered, or "not sure"): ask for these first.
+    pub awaiting_answer: u32,
+}
+
+/// A course a run leaves out, and why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HeldCourse {
+    pub course_id: String,
+    pub reason: BlockReason,
 }
 
 /// Token counts of a run.
@@ -442,8 +470,6 @@ pub enum GenNoticeCode {
     CoursesStructureOnly,
     MaterialsLeftOut,
     ApiKeyBilling,
-    /// The course's first cloud run with question (b) unanswered or "not sure" (once per course).
-    MaterialSharingReminder,
 }
 
 /// What a generation reports while it runs.

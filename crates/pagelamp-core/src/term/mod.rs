@@ -241,6 +241,9 @@ pub struct AiLabel {
     pub backend_label: String,
     pub model: String,
     pub created_at: Timestamp,
+    /// The model ran on this computer ("on-device model — check the dates", §7.12).
+    #[serde(default)]
+    pub on_device: bool,
 }
 
 /// One stretch of teaching: one for a one-term course, two for a full-year course.
@@ -329,6 +332,18 @@ pub struct TermResolution {
     /// `CONFIRMED_DATES_KEY` list. Saving them confirms them; only confirmed dates can be
     /// copied to the other courses of the session.
     pub student_dates_confirmed: bool,
+    /// The course counts its weeks from a calendar in force: accepted from its syllabus, saved
+    /// with the dates form, or copied from another course of its session (a migrated 0.1
+    /// override is none). Its term dates only mirror that calendar's span, and saving them
+    /// changes nothing, except over a copied calendar, whose place they take. (Whether another
+    /// copy leaves the calendar alone is `SessionCourse::own_calendar`, false for a copied one.)
+    pub own_calendar: bool,
+    /// That calendar was copied from another course of the session and not saved here since: it
+    /// isn't the course's own, and any dates saved here (or copied here again) take its place.
+    /// Until then it counts weeks at Medium if the calendar it was copied from was in doubt
+    /// when it was copied; what becomes of that calendar later changes nothing here.
+    #[serde(default)]
+    pub copied_calendar: bool,
 }
 
 impl Default for TermResolution {
@@ -347,6 +362,8 @@ impl Default for TermResolution {
             student_start: None,
             student_end: None,
             student_dates_confirmed: true,
+            own_calendar: false,
+            copied_calendar: false,
         }
     }
 }

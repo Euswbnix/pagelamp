@@ -6,10 +6,11 @@ use pagelamp_core::ai::{Effort, ModelErrorKind};
 use serde_json::{Value, json};
 
 use super::{
-    BodyOptions, Dialect, REPAIR_INSTRUCTION, Step, count, event_json, kind_for_status,
-    status_message,
+    BodyOptions, Dialect, REPAIR_INSTRUCTION, Step, count, event_json, instructions,
+    kind_for_status, status_message,
 };
 use crate::error::ModelError;
+use crate::estimate::count_tokens_upper;
 use crate::profile::ProviderProfile;
 use crate::request::{GenerateRequest, JsonTier, OutputSpec, StopReason, Usage};
 use crate::sse::{Framing, RawEvent};
@@ -37,8 +38,10 @@ impl Dialect for OllamaNative {
         _profile: &ProviderProfile,
         options: BodyOptions,
     ) -> Value {
+        let instructions = instructions(req, options.tier);
+        let num_ctx = num_ctx(&instructions, req);
         let mut messages = vec![
-            json!({ "role": "system", "content": req.prompt.instructions() }),
+            json!({ "role": "system", "content": instructions }),
             json!({ "role": "user", "content": req.prompt.user_text() }),
         ];
         if let Some(previous) = options.repair {
@@ -50,7 +53,7 @@ impl Dialect for OllamaNative {
             "messages": messages,
             "stream": true,
             "options": {
-                "num_ctx": num_ctx(req),
+                "num_ctx": num_ctx,
                 "num_predict": req.max_output_tokens,
             },
         });
@@ -89,10 +92,12 @@ impl Dialect for OllamaNative {
                 output: count(&data["eval_count"]),
                 reasoning: None,
                 estimated: false,
+                micro_usd: None,
             }));
             let stop = match data["done_reason"].as_str() {
                 Some("length") => StopReason::MaxTokens,
-                _ => StopReason::Complete,
+                Some("stop") | None => StopReason::Complete,
+                Some(other) => StopReason::Other(other.to_string()),
             };
             steps.push(Step::Done {
                 stop,
@@ -116,8 +121,7 @@ impl Dialect for OllamaNative {
                     .filter_map(|model| {
                         let id = model["name"].as_str().or(model["model"].as_str())?;
                         let remote = model.get("remote_host").is_some_and(|h| !h.is_null())
-                            || id.ends_with("-cloud")
-                            || id.ends_with(":cloud");
+                            || crate::profile::is_cloud_model_id(id);
                         Some(super::ListedModel {
                             id: id.to_string(),
                             display_name: None,
@@ -161,10 +165,12 @@ fn from_message(message: &str, fallback: ModelErrorKind) -> ModelError {
 }
 
 /// A context size that fits the prompt and the answer: a conservative token count of the
-/// prompt (1 per 3 bytes, CJK text included) plus the output budget, rounded up to 1024.
-fn num_ctx(req: &GenerateRequest) -> u64 {
-    let prompt_bytes = req.prompt.instructions().len() + req.prompt.user_text().len();
-    let needed = (prompt_bytes as u64).div_ceil(3) + u64::from(req.max_output_tokens) + 512;
+/// prompt (one per digit and CJK character, else 1 per 3 bytes) plus the output budget,
+/// rounded up to 1024. Text beyond it would be dropped without a word.
+fn num_ctx(instructions: &str, req: &GenerateRequest) -> u64 {
+    let prompt =
+        count_tokens_upper(instructions, 10) + count_tokens_upper(req.prompt.user_text(), 10);
+    let needed = prompt + u64::from(req.max_output_tokens) + 512;
     needed
         .div_ceil(1024)
         .saturating_mul(1024)

@@ -13,21 +13,22 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use chrono::{Datelike, Duration, Local, TimeZone, Utc};
 use pagelamp_core::ai::{AiFeature, Effort, ModelErrorKind};
 use pagelamp_core::ai_gate::{GatedContext, assemble};
 use pagelamp_core::paths;
-use pagelamp_llm::CancellationToken;
 use pagelamp_llm::codex::{
     self, CodexError, CodexHome, Exec, ExecRequest, InstallError, InstallEvent, Runtime, Version,
     login,
 };
+use pagelamp_llm::{CancellationToken, MaySend, NextCall};
 
+use super::ledger::{Billing, RunLedger};
 use super::settings::{self, OutdatedSeen, WeeklyCap};
 use super::{
-    AdminVisibility, ChatGptPlanType, CodexLogin, CodexLoginMethod, CodexLoginState,
+    AI_FEATURES, AdminVisibility, ChatGptPlanType, CodexLogin, CodexLoginMethod, CodexLoginState,
     CodexOutdatedAction, CodexRuntime, CodexRuntimeState, CodexSource, CodexStatus, CostKind,
     DisclosureFacts, LoginEvent, ModelInfo, ProbeReport, Recipient, RetentionFact, RuntimeEvent,
     SentData, StructuredOutputTier, SystemCodex, TrainingFact, with_version,
@@ -43,6 +44,8 @@ pub const CHATGPT_PLAN_OFFERED: bool = false;
 pub const DEFAULT_WEEKLY_CAP: u32 = 40;
 /// The `backend` of Codex runs in the usage ledger.
 pub(crate) const USAGE_BACKEND: &str = "codex";
+/// How the ChatGPT plan is named in `ai_status`, run events and AI labels.
+pub(crate) const CODEX_LABEL: &str = "ChatGPT plan (through OpenAI Codex)";
 
 /// "Test": a structured answer, and no course data.
 const PROBE_INSTRUCTIONS: &str = "This is a connection test from PageLamp. Answer with the JSON \
@@ -493,10 +496,7 @@ impl App {
                 price_known: false,
                 context_window: None,
                 reasoning_always_on: false,
-                suggested_for: AiFeature::ALL
-                    .into_iter()
-                    .filter(|f| pin.models.default.get(*f) == id)
-                    .collect(),
+                suggested_for: suggested_in(AI_FEATURES, id),
             })
             .collect()
     }
@@ -522,6 +522,7 @@ impl App {
             effort: Effort::Lowest,
             output_schema: Some(&schema),
             run_id: &run_id,
+            may_send: None,
         };
         let result = {
             let _one_at_a_time = self.codex_state().runs.lock().await;
@@ -561,6 +562,98 @@ impl App {
         })
     }
 
+    /// One feature run through Codex (`run::App::run_model`): the pin's model for the feature
+    /// with its fallback, one Codex command at a time, the answer's JSON parsed (Codex holds it
+    /// to the schema), and one run of the weekly cap in the usage ledger.
+    pub(crate) async fn codex_run(
+        &self,
+        request: &super::run::RunRequest<'_>,
+        on_event: &(dyn Fn(super::GenEvent) + Send + Sync),
+        cancel: &CancellationToken,
+    ) -> Result<super::run::RunOutcome> {
+        let model = request.choice.model.as_str();
+        check_codex_model(model)?;
+        let binary = self.codex_binary().await?;
+        let exec = self.codex_exec(&binary);
+        let schema = match &request.output {
+            pagelamp_llm::OutputSpec::Json { schema, .. } => Some(schema),
+            pagelamp_llm::OutputSpec::Text => None,
+        };
+        on_event(super::GenEvent::Started {
+            generation_id: request.generation_id.to_string(),
+            backend_label: CODEX_LABEL.to_string(),
+            model: model.to_string(),
+            on_device: false,
+        });
+        on_event(super::GenEvent::Stage {
+            stage: super::GenStage::WaitingForModel,
+        });
+        let fallback = codex::pin().models.fallback.get(request.feature);
+        let run_folder = super::run::run_folder_name(request.generation_id);
+        let ledger = RunLedger::new(self, request, Billing::Plan)?;
+        let before_call = ledger.before_call(request);
+        let nothing_yet = pagelamp_llm::Usage::default();
+        let may_send: MaySend = Arc::new(move || before_call(&nothing_yet) == NextCall::Send);
+        let exec_request = ExecRequest {
+            prompt: &request.prompt,
+            model,
+            effort: request.choice.effort,
+            output_schema: schema,
+            run_id: &run_folder,
+            may_send: Some(&may_send),
+        };
+        let result = {
+            let _one_at_a_time = self.codex_state().runs.lock().await;
+            exec.run_with_fallback(
+                &exec_request,
+                (fallback != model).then_some(fallback),
+                cancel,
+            )
+            .await
+        };
+        match result {
+            Ok(outcome) => {
+                let usage = ledger.close(&outcome.model, &outcome.usage, "ok");
+                on_event(super::GenEvent::Usage { usage });
+                let json = match schema {
+                    Some(_) => Some(serde_json::from_str(&outcome.text).map_err(|_| {
+                        model_error(
+                            ModelErrorKind::BadOutput,
+                            "Codex's answer wasn't the JSON PageLamp asked for.",
+                        )
+                    })?),
+                    None => None,
+                };
+                Ok(super::run::RunOutcome {
+                    json,
+                    backend_label: CODEX_LABEL.to_string(),
+                    model: outcome.model,
+                    on_device: false,
+                })
+            }
+            Err(err) => {
+                let nothing_sent = ledger.nothing_sent();
+                if counts_as_run(&err, nothing_sent.is_none()) {
+                    let outcome = if matches!(err, CodexError::Cancelled) {
+                        "cancelled"
+                    } else {
+                        "failed"
+                    };
+                    ledger.close(model, &pagelamp_llm::Usage::default(), outcome);
+                } else {
+                    ledger.take_back()?;
+                }
+                if let (CodexError::Cancelled, Some(why)) = (&err, nothing_sent) {
+                    return Err(why);
+                }
+                if let CodexError::Failed { kind } = err {
+                    self.note_outdated(kind, &binary)?;
+                }
+                Err(codex_error(err))
+            }
+        }
+    }
+
     fn codex_exec(&self, binary: &Binary) -> Exec {
         Exec {
             binary: binary.path.clone(),
@@ -588,7 +681,7 @@ impl App {
         &self,
         store: &pagelamp_core::store::Store,
     ) -> Result<Option<super::ModeAUsage>> {
-        let chosen = settings::routing(store)?
+        let chosen = settings::routing_here(store)?
             .0
             .values()
             .any(|choice| choice.backend == super::BackendRef::Codex);
@@ -663,6 +756,18 @@ pub(crate) fn codex_disclosure(plan: Option<ChatGptPlanType>) -> DisclosureFacts
         on_device: false,
         location: None,
     })
+}
+
+/// Those of `features` (this build's, `AI_FEATURES`) that a pinned model is marked as suggested
+/// for: the ones it is the default for, except explanations. Their default does for a run, but
+/// which model is worth it there isn't measured yet, so no provider's list marks one.
+fn suggested_in(features: &[AiFeature], model: &str) -> Vec<AiFeature> {
+    let defaults = &codex::pin().models.default;
+    features
+        .iter()
+        .copied()
+        .filter(|f| *f != AiFeature::WeeklyExplanation && defaults.get(*f) == model)
+        .collect()
 }
 
 /// A model a run may name (`Invalid` otherwise: runs never use the account's default).
@@ -834,9 +939,61 @@ fn failure_text(kind: ModelErrorKind) -> &'static str {
     }
 }
 
+/// Whether a run that ended in `err` is one to count. Busy and stopped ones are if a try of it
+/// was let go (`sent`): the second try, after a model that was not found, can end so when the
+/// first has sent its prompt to OpenAI. A try whose runtime couldn't start was let go as well,
+/// but sent nothing.
+fn counts_as_run(err: &CodexError, sent: bool) -> bool {
+    match err {
+        CodexError::Busy | CodexError::Cancelled => sent,
+        CodexError::Start(_) => false,
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The weekly cap counts what reached OpenAI, also when only the first of two tries did.
+    #[test]
+    fn a_run_counts_once_a_try_of_it_was_sent() {
+        for err in [CodexError::Busy, CodexError::Cancelled] {
+            assert!(
+                !counts_as_run(&err, false),
+                "{err:?}: stopped before any try was sent"
+            );
+            assert!(counts_as_run(&err, true), "{err:?}: the first try was sent");
+        }
+        assert!(!counts_as_run(
+            &CodexError::Start("no such file".into()),
+            true
+        ));
+        let kind = ModelErrorKind::ModelNotFound;
+        assert!(counts_as_run(&CodexError::Failed { kind }, true));
+    }
+
+    /// The default for every feature, marked for all but explanations, and only for what this
+    /// build has.
+    #[test]
+    fn a_pinned_model_is_suggested_for_what_it_is_the_default_for_but_explanations() {
+        for feature in AiFeature::ALL {
+            assert_eq!(codex::pin().models.default.get(feature), "gpt-6-luna");
+        }
+        assert_eq!(
+            suggested_in(&AiFeature::ALL, "gpt-6-luna"),
+            [
+                AiFeature::StudyPlan,
+                AiFeature::WeeklyNote,
+                AiFeature::CourseCalendar
+            ]
+        );
+        assert_eq!(
+            suggested_in(&[AiFeature::CourseCalendar], "gpt-6-luna"),
+            [AiFeature::CourseCalendar]
+        );
+        assert_eq!(suggested_in(&AiFeature::ALL, "gpt-6-sol"), []);
+    }
 
     #[test]
     fn a_newer_version_error_says_install_the_pin_or_update_pagelamp() {

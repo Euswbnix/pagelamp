@@ -26,6 +26,7 @@ use tokio_util::sync::CancellationToken;
 use super::error::CodexError;
 use super::home::{CodexHome, RUN_OVERRIDES, toml_string};
 use super::process::{self, Purpose, RemoveOnDrop};
+use crate::backend::MaySend;
 use crate::request::Usage;
 
 /// No JSONL line for this long: the run is stuck.
@@ -62,6 +63,8 @@ pub struct ExecRequest<'a> {
     pub output_schema: Option<&'a serde_json::Value>,
     /// Names the per-run folder (letters, digits, `-`, `_`).
     pub run_id: &'a str,
+    /// Asked before each `codex exec` that gets the prompt; false ends the run as cancelled.
+    pub may_send: Option<&'a MaySend>,
 }
 
 /// A finished run.
@@ -139,6 +142,9 @@ impl Exec {
         }
         let lock = self.home.lock()?;
         self.home.write_config(&lock)?;
+        if request.may_send.is_some_and(|may_send| !may_send()) {
+            return Err(CodexError::Cancelled);
+        }
 
         let run_dir = self.runs_dir.join(request.run_id);
         pagelamp_core::paths::create_private_dir_all(&run_dir)?;
@@ -372,16 +378,19 @@ impl EventParser {
             "turn.completed" => {
                 let usage = &event["usage"];
                 let n = |key: &str| usage[key].as_i64().map_or(0, |v| v.max(0) as u64);
+                // (Both are a part of `input_tokens`.)
                 let cached = n("cached_input_tokens");
+                let written = n("cache_write_input_tokens");
                 self.usage = Usage {
-                    input_uncached: n("input_tokens").saturating_sub(cached),
+                    input_uncached: n("input_tokens").saturating_sub(cached + written),
                     cache_read: cached,
-                    cache_write: n("cache_write_input_tokens"),
+                    cache_write: written,
                     output: n("output_tokens"),
                     reasoning: usage["reasoning_output_tokens"]
                         .as_i64()
                         .map(|v| v.max(0) as u64),
                     estimated: false,
+                    micro_usd: None,
                 };
             }
             "turn.failed" => {

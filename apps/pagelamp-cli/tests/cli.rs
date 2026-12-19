@@ -1558,4 +1558,309 @@ fn one_course_s_dates_serve_and_copy_to_the_others_of_its_session() {
         message.contains("has no session code at the end of its code or name"),
         "{message}"
     );
+
+    // A calendar of its own (from "Week 0", with a break and exams) is copied whole, over the
+    // dates copied before.
+    let store =
+        pagelamp_core::store::Store::open(&pagelamp_core::paths::db_path_in(&home)).unwrap();
+    let from = store
+        .resolve_course_with("DEM240H7 F LEC0101 20289", true)
+        .unwrap();
+    let day = |m, d| chrono::NaiveDate::from_ymd_opt(2028, m, d).unwrap();
+    let mut calendar =
+        pagelamp_core::calendar::calendar_from_dates(&pagelamp_core::calendar::DatesDraft {
+            first_class: day(9, 5),
+            first_week_number: 1,
+            last_class: Some(day(12, 5)),
+            exams_end: Some(day(12, 20)),
+            breaks: vec![pagelamp_core::model::CalendarBreak {
+                kind: pagelamp_core::model::BreakKind::ReadingWeek,
+                span: pagelamp_core::model::DateSpan {
+                    start: day(10, 30),
+                    end: day(11, 3),
+                },
+                numbered: false,
+                label: String::new(),
+            }],
+            second_segment: None,
+        })
+        .unwrap();
+    calendar.segments[0].first_week_number = 0;
+    store
+        .set_student_calendar(&from.id, Some(&calendar), chrono::Utc::now())
+        .unwrap();
+    let listed = ok(&pagelamp(
+        &home,
+        &["course", "copy-dates", "DEM240H7 F LEC0101 20289"],
+    ));
+    assert!(
+        listed.contains("A copy gives them its whole calendar"),
+        "{listed}"
+    );
+    assert!(listed.contains("Name the courses to copy to"), "{listed}");
+    assert!(
+        listed.contains("(2028-09-05 → 2028-12-05), which would be replaced"),
+        "{listed}"
+    );
+    let copy = ok(&pagelamp(
+        &home,
+        &[
+            "course",
+            "copy-dates",
+            "DEM240H7 F LEC0101 20289",
+            "DEM332H7 F LEC0102 20289",
+        ],
+    ));
+    assert!(
+        copy.contains(
+            "The calendar of DEM240H7 F LEC0101 20289 — Demo course A now counts the weeks of \
+             these courses too:\n  DEM332H7 F LEC0102 20289\n"
+        ),
+        "{copy}"
+    );
+    let copied = ok(&pagelamp(
+        &home,
+        &["course", "calendar", "DEM332H7 F LEC0102 20289"],
+    ));
+    for line in [
+        "Classes 2028-09-05 (Tue) – 2028-12-05 (Tue), weeks from 0",
+        "Break 2028-10-30 – 2028-11-03\n",
+        "Exams 2028-12-06 – 2028-12-20",
+    ] {
+        assert!(copied.contains(line), "{copied}");
+    }
+    let timeline = ok(&pagelamp(
+        &home,
+        &["course", "timeline", "DEM332H7 F LEC0102 20289"],
+    ));
+    assert!(
+        timeline.contains("your dates were copied from DEM240H7 F LEC0101 20289"),
+        "{timeline}"
+    );
+    // A copy is no calendar of the course's own: it can be replaced again.
+    let listed = ok(&pagelamp(
+        &home,
+        &["course", "copy-dates", "DEM240H7 F LEC0101 20289"],
+    ));
+    assert!(
+        listed.contains("(2028-09-05 → 2028-12-20), which would be replaced"),
+        "{listed}"
+    );
+
+    // A calendar PageLamp isn't sure about: said in the listing and before a copy, which is an
+    // estimate too.
+    assert!(!listed.contains("isn't sure about"), "{listed}");
+    assert!(!copy.contains("isn't sure about"), "{copy}");
+    store
+        .conn()
+        .execute(
+            r#"UPDATE course_calendars SET checks_json = '{"disagrees_with_notes":true}'
+               WHERE course_id = ?1 AND state = 'accepted'"#,
+            [&from.id],
+        )
+        .unwrap();
+    let doubt = "PageLamp isn't sure about DEM240H7 F LEC0101 20289 — Demo course A's calendar";
+    let listed = ok(&pagelamp(
+        &home,
+        &["course", "copy-dates", "DEM240H7 F LEC0101 20289"],
+    ));
+    assert!(listed.contains(doubt), "{listed}");
+    let copy_again = [
+        "course",
+        "copy-dates",
+        "DEM240H7 F LEC0101 20289",
+        "DEM332H7 F LEC0102 20289",
+    ];
+    let copy = ok(&pagelamp(&home, &copy_again));
+    let (said, copied) = (copy.find(doubt), copy.find("now counts the weeks"));
+    assert!(said.is_some() && said < copied, "{copy}");
+    let json = pagelamp(&home, &[&copy_again[..], &["--json"]].concat());
+    assert!(String::from_utf8_lossy(&json.stderr).contains(doubt));
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(report["applied"].as_array().unwrap().len(), 1);
+
+    // One date set for a course with the copied calendar: the other is its last day of classes,
+    // not the end of its exams.
+    let target = "DEM332H7 F LEC0102 20289";
+    let set = ok(&pagelamp(
+        &home,
+        &["course", "term", target, "--start", "2028-09-06"],
+    ));
+    assert!(set.contains("last day of classes 2028-12-05"), "{set}");
+    let timeline = ok(&pagelamp(&home, &["course", "timeline", target]));
+    assert!(timeline.contains("2028-09-06 → 2028-12-05"), "{timeline}");
+    // A calendar of the course's own counts whatever `course term` would set: it says so.
+    let own = "DEM240H7 F LEC0101 20289";
+    for change in [&["--end", "2028-12-01"][..], &["--clear"]] {
+        let refused = pagelamp(&home, &[&["course", "term", own], change].concat());
+        assert!(!refused.status.success(), "{change:?}");
+        let said = String::from_utf8_lossy(&refused.stderr).to_string();
+        assert!(said.contains("Nothing was saved"), "{said}");
+        assert!(
+            said.contains(&format!("course calendar \"{own}\"")),
+            "{said}"
+        );
+    }
+    let calendar_now = ok(&pagelamp(&home, &["course", "calendar", own]));
+    assert!(
+        calendar_now.contains("Classes 2028-09-05 (Tue) – 2028-12-05 (Tue)"),
+        "{calendar_now}"
+    );
+
+    // Dates that start later than the term stay in their course: the listing says so instead of
+    // asking for courses, and a copy skips each of them.
+    calendar.segments[0].first_week_number = 3;
+    store
+        .set_student_calendar(&from.id, Some(&calendar), chrono::Utc::now())
+        .unwrap();
+    let listed = ok(&pagelamp(&home, &["course", "copy-dates", own]));
+    assert!(
+        listed.contains("dates start later than the term, so they stay in that course."),
+        "{listed}"
+    );
+    assert!(!listed.contains("Name the courses to copy to"), "{listed}");
+    let copy = ok(&pagelamp(&home, &["course", "copy-dates", own, target]));
+    assert!(copy.contains("No course got the dates of"), "{copy}");
+    assert!(
+        copy.contains(&format!(
+            "Skipped {target}: the dates of the course to copy from start later than the term"
+        )),
+        "{copy}"
+    );
+
+    // A calendar without a first day of classes (nothing in PageLamp makes one): the listing
+    // says why it can't be copied instead of asking for courses, and a copy is refused.
+    calendar.segments.clear();
+    store
+        .set_student_calendar(&from.id, Some(&calendar), chrono::Utc::now())
+        .unwrap();
+    drop(store);
+    let refused = ok(&pagelamp(
+        &home,
+        &["course", "copy-dates", "DEM240H7 F LEC0101 20289"],
+    ));
+    assert!(
+        refused.contains("Demo course A's calendar has no first day of classes"),
+        "{refused}"
+    );
+    assert!(
+        !refused.contains("Name the courses to copy to"),
+        "{refused}"
+    );
+    let copy = pagelamp(
+        &home,
+        &[
+            "course",
+            "copy-dates",
+            "DEM240H7 F LEC0101 20289",
+            "DEM332H7 F LEC0102 20289",
+        ],
+    );
+    assert!(!copy.status.success());
+    assert!(
+        String::from_utf8_lossy(&copy.stderr).contains("no first day of classes"),
+        "{}",
+        String::from_utf8_lossy(&copy.stderr)
+    );
+}
+
+/// `course calendar --accept` shows what the outline leaves open and waits for `--yes`; the
+/// weeks then count as an estimate until `--confirm`.
+#[test]
+fn a_proposal_is_compared_with_the_outline_before_it_is_accepted() {
+    use chrono::{Days, Local, NaiveDate};
+
+    let temp = tempfile::tempdir().unwrap();
+    let (home, courses) = (temp.path().join("home"), temp.path().join("Courses"));
+    // Two weeks ago, on a Tuesday.
+    let today = Local::now().date_naive();
+    let monday = today.week(chrono::Weekday::Mon).first_day();
+    let on = |week: u64| monday - Days::new(13) + Days::new(7 * week);
+    let words = |date: NaiveDate| date.format("%B %-d, %Y").to_string();
+    let outline = |rows: &str| {
+        format!(
+            "# Course outline\n\nClasses begin on {}.\nThe last class is on {}.\n\n{rows}",
+            words(on(0)),
+            words(on(12))
+        )
+    };
+    let rows = (1..=13).map(|week| format!("Week {week} ({}): topic\n", words(on(week - 1))));
+    let file = |course: &str| format!("{course}/Course outline.md");
+    write(
+        &courses,
+        &file("DEMO101 Intro to Demo Studies"),
+        &outline(""),
+    );
+    let whole = outline(&rows.collect::<String>());
+    write(&courses, &file("DEMO202 Advanced Demo Studies"), &whole);
+    ok(&pagelamp(
+        &home,
+        &["folder", "add", courses.to_str().unwrap()],
+    ));
+    ok(&pagelamp(&home, &["sync"]));
+
+    let calendar = |course: &str, more: &[&str]| {
+        let args = [&["course", "calendar", course][..], more].concat();
+        pagelamp(&home, &args)
+    };
+    let proposal = |course: &str| {
+        let args = ["--json", "course", "calendar", course];
+        let view = json_out(&pagelamp(&home, &args));
+        view["proposals"][0]["id"].as_i64().unwrap().to_string()
+    };
+    let (some, all) = (proposal("DEMO101"), proposal("DEMO202"));
+    let shown = ok(&calendar("DEMO101", &[]));
+    let first = format!("first class {}", on(0).format("%Y-%m-%d (%a)"));
+    assert!(shown.contains(&first), "{shown}");
+
+    // The other course's number decides nothing, with or without `--yes`.
+    for (course, other) in [("DEMO101", &all), ("DEMO202", &some)] {
+        for more in [
+            &["--accept", other][..],
+            &["--accept", other, "--yes"],
+            &["--dismiss", other],
+        ] {
+            let refused = calendar(course, more);
+            assert!(!refused.status.success(), "{course} {more:?}");
+            let err = String::from_utf8(refused.stderr).unwrap();
+            let says = format!("Proposal #{other} isn't one that waits for {course}");
+            assert!(err.contains(&says), "{err}");
+        }
+    }
+    assert_eq!(
+        (proposal("DEMO101"), proposal("DEMO202")),
+        (some.clone(), all.clone())
+    );
+    for course in ["DEMO101", "DEMO202"] {
+        assert!(ok(&calendar(course, &[])).contains("No calendar in force."));
+    }
+
+    // What the outline leaves open comes first, and nothing is accepted.
+    let refused = calendar("DEMO101", &["--accept", &some]);
+    assert!(!refused.status.success());
+    let (out, err) = (refused.stdout, refused.stderr);
+    let (out, err) = (
+        String::from_utf8(out).unwrap(),
+        String::from_utf8(err).unwrap(),
+    );
+    assert!(
+        out.contains("not shown   enough dated week numbers"),
+        "{out}"
+    );
+    let command = format!("pagelamp course calendar DEMO101 --accept {some} --yes");
+    assert!(err.contains(&command), "{err}");
+    assert!(ok(&calendar("DEMO101", &[])).contains("No calendar in force."));
+    assert!(!calendar("DEMO101", &["--yes"]).status.success());
+    assert!(!calendar("DEMO101", &["--confirm"]).status.success());
+
+    let estimate = "`pagelamp course calendar DEMO101 --confirm`";
+    let accepted = ok(&calendar("DEMO101", &["--accept", &some, "--yes"]));
+    assert!(accepted.contains(estimate), "{accepted}");
+    let confirmed = ok(&calendar("DEMO101", &["--confirm"]));
+    assert!(!confirmed.contains("--confirm"), "{confirmed}");
+    assert!(confirmed.contains("In force: your dates"), "{confirmed}");
+
+    // An outline that shows all of it.
+    let accepted = ok(&calendar("DEMO202", &["--accept", &all]));
+    assert!(!accepted.contains("--confirm"), "{accepted}");
 }

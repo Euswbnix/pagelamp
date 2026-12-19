@@ -270,8 +270,8 @@ pub struct Course {
     /// Use `ai_materials()` for the effective state — a `prohibited` policy wins over it.
     pub ai_access: bool,
     /// The student's answer to "May this course's materials be shared with an AI service?"
-    /// (question (b)). Only `not_allowed` keeps material text from cloud models PageLamp runs
-    /// itself; the student's own AI app over MCP is unaffected.
+    /// (question (b)). Only `allowed` lets material text go to cloud models PageLamp runs
+    /// itself; a model on this computer and the student's own AI app over MCP are unaffected.
     pub material_sharing: crate::ai::MaterialSharing,
     pub hidden: bool,
     /// False when the LMS no longer lists the course as active (e.g. the term ended), or a

@@ -215,6 +215,36 @@ enum CourseCommand {
         /// The course's code, name or id.
         course: String,
     },
+    /// The course's calendar: the dates in force, proposals with their quotes, the materials
+    /// a reading uses. --scan or --read make a proposal; --accept or --dismiss decide one;
+    /// --confirm says that the dates in force are right.
+    #[command(group = clap::ArgGroup::new("action").multiple(false).args(["scan", "read", "accept", "dismiss", "confirm"]))]
+    Calendar {
+        /// The course's code, name or id.
+        course: String,
+        /// Scan the syllabus for dates (no model).
+        #[arg(long)]
+        scan: bool,
+        /// Read the syllabus with the model chosen for syllabus reading.
+        #[arg(long)]
+        read: bool,
+        /// With --read: go over the monthly budget for this run.
+        #[arg(long, requires = "read")]
+        over_budget: bool,
+        /// Accept this proposal (its number). One the outline doesn't show all of is listed
+        /// first, and needs --yes.
+        #[arg(long)]
+        accept: Option<i64>,
+        /// With --accept: you compared the dates with the outline.
+        #[arg(long, requires = "accept")]
+        yes: bool,
+        /// Dismiss this proposal (its number).
+        #[arg(long)]
+        dismiss: Option<i64>,
+        /// The dates in force are right: their weeks no longer count as an estimate.
+        #[arg(long)]
+        confirm: bool,
+    },
     /// Remove courses from PageLamp: hidden at once, their local data deleted after 7 days
     /// (or now with --now). Downloaded files go to the Trash with it, with any files of your own
     /// in those folders (--keep-files keeps them). Your own course folders are never changed.
@@ -266,12 +296,15 @@ enum CourseCommand {
         /// The removed course's id (see `course removed`).
         removed_id: String,
     },
-    /// Use one course's dates (`course term`) for other courses of its school session too.
-    /// Without courses to copy to, list the session's courses.
+    /// Use one course's dates for other courses of its school session too: the first and last
+    /// day of classes you set for it, or the whole calendar you saved or accepted for it (week
+    /// numbers, breaks and exam period included). Without courses to copy to, list the
+    /// session's courses.
     CopyDates {
         /// The course whose dates to copy: its code, name or id.
         from: String,
-        /// The courses that get them (codes, names or ids). Their own dates are replaced.
+        /// The courses that get them (codes, names or ids). Their own dates are replaced,
+        /// except where a calendar you saved or accepted for them counts their weeks.
         to: Vec<String>,
         /// Copy to every other course of the session.
         #[arg(long, conflicts_with = "to")]
@@ -289,7 +322,8 @@ enum CourseCommand {
         clear: bool,
     },
     /// Override the term dates: first and last day of classes (or --clear to use the synced
-    /// ones). Setting one of the two keeps the other as you set it before.
+    /// ones). Setting one of the two keeps the other as you set it before. Not for a course whose
+    /// weeks a calendar of its own counts (see `course calendar`).
     #[command(group = clap::ArgGroup::new("dates").required(true).multiple(true).args(["start", "end", "clear"]))]
     Term {
         /// The course's code, name or id.
@@ -321,21 +355,25 @@ enum CourseCommand {
         /// on: your AI app may read the material text; off: titles and dates only.
         access: OnOff,
     },
-    /// May this course's materials be shared with an AI service? (Only not-allowed keeps
-    /// material text from cloud models PageLamp runs; your own AI app is unaffected.)
+    /// May this course's materials be shared with an AI service? PageLamp sends their text to a
+    /// cloud model only after you answer allowed; your own AI app is unaffected. Without an
+    /// answer: shows what you answered and what each answer does.
     Sharing {
         /// The course's code, name or id.
         course: String,
         /// Your answer, e.g. from the syllabus.
-        answer: SharingArg,
+        answer: Option<SharingArg>,
     },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
 enum SharingArg {
+    /// PageLamp may send the material text to the cloud model you chose, when you ask it to.
     Allowed,
+    /// Held back like not-allowed, until you know and answer allowed.
     #[value(alias = "not_sure")]
     NotSure,
+    /// No material text goes to a cloud model PageLamp runs.
     #[value(alias = "not_allowed")]
     NotAllowed,
 }
@@ -709,6 +747,26 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     until,
                     clear,
                 } => return course::keep(&app, &course, until, clear, json),
+                CourseCommand::Calendar {
+                    course,
+                    scan,
+                    read,
+                    over_budget,
+                    accept,
+                    yes,
+                    dismiss,
+                    confirm,
+                } => {
+                    let action = match (scan, read, accept, dismiss) {
+                        (true, ..) => course::CalendarAction::Scan,
+                        (_, true, ..) => course::CalendarAction::Read { over_budget },
+                        (_, _, Some(id), _) => course::CalendarAction::Accept { id, yes },
+                        (_, _, _, Some(id)) => course::CalendarAction::Dismiss(id),
+                        _ if confirm => course::CalendarAction::Confirm,
+                        _ => course::CalendarAction::Show,
+                    };
+                    return course::calendar(&app, &course, action, json).await;
+                }
                 CourseCommand::CopyDates {
                     from,
                     to,
@@ -757,12 +815,24 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     end,
                     clear,
                 } => {
+                    let before = app.course_timeline(&course)?.term;
+                    if before.own_calendar && !before.copied_calendar {
+                        anyhow::bail!(text::own_calendar_counts(&course));
+                    }
                     if clear {
                         app.set_course_term(&course, None, None)?;
                     } else {
-                        let before = app.course_timeline(&course)?.term;
-                        let (first, last) =
-                            (start.or(before.student_start), end.or(before.student_end));
+                        // (Of copied dates, the days of classes: their end can be the exams'.)
+                        let (kept_start, kept_end) = if before.copied_calendar {
+                            let (first, last) = (before.teaching.first(), before.teaching.last());
+                            (
+                                first.map(|segment| segment.first_class),
+                                last.and_then(|segment| segment.last_class),
+                            )
+                        } else {
+                            (before.student_start, before.student_end)
+                        };
+                        let (first, last) = (start.or(kept_start), end.or(kept_end));
                         app.set_course_term(&course, first, last)?;
                         if !json {
                             println!("{}", text::term_dates(first, last));
@@ -788,9 +858,13 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     app.set_course_ai_access(&course, matches!(access, OnOff::On))?
                 }
                 CourseCommand::Sharing { course, answer } => {
-                    app.set_course_material_sharing(&course, answer.into())?;
-                    if matches!(answer, SharingArg::NotAllowed) && !json {
-                        eprintln!("{}", text::sharing_not_allowed_note());
+                    let Some(answer) = answer.map(MaterialSharing::from) else {
+                        return course::sharing(&app, &course, json);
+                    };
+                    app.set_course_material_sharing(&course, answer)?;
+                    if !json {
+                        let meaning = text::sharing_meaning(answer);
+                        eprintln!("{meaning} {}", text::SHARING_SCOPE);
                     }
                 }
             }

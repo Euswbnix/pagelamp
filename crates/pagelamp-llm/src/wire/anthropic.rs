@@ -7,8 +7,8 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Value, json};
 
 use super::{
-    BodyOptions, Dialect, REPAIR_INSTRUCTION, Step, count, event_json, kind_for_status,
-    status_message,
+    BodyOptions, Dialect, REPAIR_INSTRUCTION, Step, count, event_json, instructions,
+    kind_for_status, output_limit, status_message,
 };
 use crate::error::ModelError;
 use crate::profile::ProviderProfile;
@@ -17,6 +17,10 @@ use crate::sse::{Framing, RawEvent};
 
 /// The API version header every request carries.
 const API_VERSION: &str = "2023-06-01";
+
+/// For a key that covers a whole organization (Anthropic's own text speaks of a header).
+const KEY_NEEDS_WORKSPACE: &str = "This Anthropic API key covers a whole organization. Create a \
+     key for one workspace in the Claude Console (API keys, Create key, Scope) and use that one.";
 
 pub(crate) struct AnthropicMessages;
 
@@ -56,8 +60,8 @@ impl Dialect for AnthropicMessages {
         }
         let mut body = json!({
             "model": req.model,
-            "max_tokens": req.max_output_tokens,
-            "system": req.prompt.instructions(),
+            "max_tokens": output_limit(req, profile, options),
+            "system": instructions(req, options.tier),
             "messages": messages,
             "stream": true,
         });
@@ -70,7 +74,7 @@ impl Dialect for AnthropicMessages {
             };
             output_config.insert("effort".into(), json!(effort));
         }
-        // Anthropic has no JSON-object mode: below the native schema, only the prompt asks.
+        // Anthropic has no JSON-object mode: below the native schema, only the instructions ask.
         if let OutputSpec::Json { schema, .. } = &req.output
             && options.tier == JsonTier::NativeSchema
         {
@@ -96,12 +100,16 @@ impl Dialect for AnthropicMessages {
             }
             "content_block_delta" => {
                 let delta = &data["delta"];
-                match (delta["type"].as_str(), delta["text"].as_str()) {
-                    (Some("text_delta"), Some(text)) if !text.is_empty() => {
-                        vec![Step::Text(text.to_string())]
+                let piece = |field: &str| delta[field].as_str().filter(|t| !t.is_empty());
+                match delta["type"].as_str() {
+                    Some("text_delta") => piece("text").map(|t| Step::Text(t.to_string())),
+                    Some("thinking_delta") => {
+                        piece("thinking").map(|t| Step::Thinking(t.to_string()))
                     }
-                    _ => Vec::new(), // thinking and signature deltas are not answer text
+                    _ => None, // a signature is not text
                 }
+                .into_iter()
+                .collect()
             }
             "message_delta" => {
                 if let Some(reason) = data["delta"]["stop_reason"].as_str() {
@@ -173,7 +181,8 @@ fn stop_reason(reason: &str) -> StopReason {
     match reason {
         "max_tokens" | "model_context_window_exceeded" => StopReason::MaxTokens,
         "refusal" => StopReason::Refusal(String::new()),
-        _ => StopReason::Complete, // end_turn, stop_sequence, pause_turn, …
+        "end_turn" | "stop_sequence" | "tool_use" => StopReason::Complete,
+        other => StopReason::Other(other.to_string()),
     }
 }
 
@@ -194,6 +203,15 @@ fn from_type(kind: Option<&str>, message: Option<&str>, fallback: ModelErrorKind
             ModelErrorKind::BillingOrQuota
         }
         "rate_limit_error" => ModelErrorKind::RateLimited,
+        // A key for a whole organization must name a workspace with each request. PageLamp has
+        // no setting for that: the student makes a key for one workspace instead.
+        "invalid_request_error"
+            if message.contains("anthropic-workspace-id")
+                || message.contains("not scoped to a workspace") =>
+        {
+            return ModelError::new(ModelErrorKind::KeyNeedsWorkspace, KEY_NEEDS_WORKSPACE)
+                .with_code(kind.map(str::to_string));
+        }
         "invalid_request_error" if message.contains("prompt is too long") => {
             ModelErrorKind::ContextTooLong
         }

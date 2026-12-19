@@ -7,7 +7,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use pagelamp_app::App;
+use pagelamp_core::ai::ProviderRow;
 use pagelamp_core::secrets::MemorySecrets;
+use pagelamp_core::store::Store;
 use pagelamp_desktop_lib::{Backend, with_commands};
 use serde_json::{Value, json};
 use tauri::ipc::{CallbackFn, InvokeBody};
@@ -201,6 +203,136 @@ fn folder_source_flow_through_the_ui_commands() {
         );
         assert!(config["launch"]["env"]["PAGELAMP_HOME"].is_string());
     }
+}
+
+/// CAL-44 through the Tauri commands (the gate itself, the facade and the command line have their
+/// own halves): a course AI may not read comes back blocked with its reason, alone and in "Read
+/// syllabi for N courses". Every state but the last doesn't depend on a model.
+#[test]
+fn a_course_ai_may_not_read_is_blocked_through_the_ui_commands() {
+    let data = tempfile::tempdir().expect("data dir");
+    let folder = tempfile::tempdir().expect("course folder");
+    course_folder(folder.path());
+    write(
+        &folder
+            .path()
+            .join("DEMO101 Intro to Demo Studies")
+            .join("Syllabus.md"),
+        "# Syllabus\n\nClasses begin September 8. Synthetic test syllabus.\n",
+    );
+    let facade =
+        App::open_at_with_secrets(data.path().to_path_buf(), Arc::new(MemorySecrets::new()))
+            .expect("open App");
+    let db = facade.db_path();
+    let app = with_commands(mock_builder())
+        .manage(Backend::from_app(facade))
+        .build(mock_context(noop_assets()))
+        .expect("mock app");
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .expect("webview");
+    ok(
+        &webview,
+        "add_folder_source",
+        json!({ "path": folder.path(), "termStart": null, "label": null }),
+    );
+    let summary = ok(
+        &webview,
+        "sync_all",
+        json!({ "req": {}, "onEvent": "__CHANNEL__:0" }),
+    );
+    assert_eq!(summary["ok"], true, "sync failed: {summary}");
+    let course = "DEMO101";
+
+    let blocked = |reason: &str| {
+        let options = json!({ "override_budget": false });
+        let err = invoke(
+            &webview,
+            "read_course_calendar",
+            json!({
+                "course": course,
+                "generationId": "gate-test",
+                "options": options,
+                "onEvent": "__CHANNEL__:0",
+            }),
+        )
+        .expect_err(reason);
+        assert_eq!(
+            (&err["kind"], &err["blocked"]),
+            (&json!("blocked"), &json!(reason))
+        );
+        let outcomes = ok(
+            &webview,
+            "read_course_calendars",
+            json!({
+                "courses": [course],
+                "batchId": "gate-test",
+                "options": options,
+                "onEvent": "__CHANNEL__:0",
+            }),
+        );
+        assert_eq!(outcomes[0]["blocked"], reason, "{outcomes}");
+        assert!(outcomes[0]["proposal_id"].is_null(), "{outcomes}");
+        let view = ok(&webview, "course_calendar", json!({ "course": course }));
+        assert_eq!(view["blocked"], reason, "{view}");
+    };
+    let set = |cmd: &str, name: &str, value: Value| {
+        let mut args = json!({ "course": course });
+        args[name] = value;
+        if cmd == "set_course_policy" {
+            args["note"] = Value::Null;
+        }
+        ok(&webview, cmd, args);
+    };
+    set("set_course_policy", "policy", json!("prohibited"));
+    blocked("course_policy_prohibited");
+    set("set_course_policy", "policy", json!("unknown"));
+    set("set_course_ai_access", "allowed", json!(false));
+    blocked("course_ai_turned_off");
+    set("set_course_ai_access", "allowed", json!(true));
+    set("set_course_hidden", "hidden", json!(true));
+    blocked("course_hidden");
+    set("set_course_hidden", "hidden", json!(false));
+    blocked("no_model_chosen");
+
+    // A model in the cloud: a server on this computer that can't say where its models run counts
+    // as one. Nothing listens there, so whatever got past the gate would reach nobody.
+    Store::open(&db)
+        .expect("store")
+        .insert_model_provider(&ProviderRow {
+            id: "custom".into(),
+            preset: "custom".into(),
+            label: "Custom".into(),
+            wire: "openai_chat".into(),
+            base_url: "http://127.0.0.1:9/v1".into(),
+            created_at: "2026-09-01T12:00:00Z".parse().expect("time"),
+            last_probe_json: None,
+        })
+        .expect("provider");
+    ok(
+        &webview,
+        "set_feature_model",
+        json!({
+            "feature": "course_calendar",
+            "choice": {
+                "backend": { "kind": "provider", "provider_id": "custom" },
+                "model": "demo-model",
+                "effort": "lowest",
+            },
+        }),
+    );
+    // The model runs in the cloud: nothing goes to it before the answer "allowed".
+    blocked("material_sharing_unanswered");
+    for (answer, reason) in [
+        ("not_sure", "material_sharing_not_sure"),
+        ("not_allowed", "material_sharing_not_allowed"),
+    ] {
+        set("set_course_material_sharing", "answer", json!(answer));
+        blocked(reason);
+    }
+    // Allowed, it gets as far as the note about what is sent, which nobody accepted here.
+    set("set_course_material_sharing", "answer", json!("allowed"));
+    blocked("disclosure_not_acknowledged");
 }
 
 /// Checks the folder that `pnpm run smoke` generates: every file but the videos becomes readable

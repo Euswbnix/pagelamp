@@ -1,16 +1,17 @@
 //! The course AI policy gate on synthetic DEMO courses in every state (design §4.4, M1 DoD 2):
 //! no text of a course that isn't `readable` ever reaches a prompt, hidden courses reach it not
-//! at all, a course answered "not allowed" to question (b) gives no text to a cloud model, and a
-//! policy change between two runs is honoured.
+//! at all, a course gives text to a cloud model only once question (b) is answered "allowed",
+//! and a policy change between two runs is honoured.
 //!
 //! Every material holds a unique canary word; the tests look for it in the assembled prompt.
 
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use pagelamp_core::ai::{BlockReason, Destination, MaterialSharing};
 use pagelamp_core::ai_gate::{
-    ContextBudget, GateError, LeftOutReason, PlanScope, assemble, note_context, plan_context,
-    week_context,
+    ContextBudget, GateError, LeftOutReason, PlanScope, assemble, calendar_context, note_context,
+    plan_context, text_block, week_context,
 };
+use pagelamp_core::calendar::candidates::CandidateSignals;
 use pagelamp_core::dates::time_zone;
 use pagelamp_core::model::*;
 use pagelamp_core::store::Store;
@@ -94,7 +95,8 @@ fn add_course(store: &Store, code: &str, canary: &str) -> String {
     id
 }
 
-/// DEMO101 readable, DEMO202 turned off, DEMO303 prohibited, DEMO404 hidden.
+/// DEMO101 readable, DEMO202 turned off, DEMO303 prohibited, DEMO404 hidden; question (b) is
+/// answered "allowed" for all of them.
 fn demo_store() -> Store {
     let store = Store::open_in_memory().unwrap();
     store
@@ -117,6 +119,11 @@ fn demo_store() -> Store {
         .unwrap();
     let hidden = add_course(&store, "DEMO404", "hiddencanary");
     store.set_course_hidden(&hidden, true).unwrap();
+    for course in store.list_courses(true).unwrap() {
+        store
+            .set_course_material_sharing(&course.id, MaterialSharing::Allowed)
+            .unwrap();
+    }
     store
 }
 
@@ -333,8 +340,13 @@ fn expected_block(
         Some(BlockReason::CoursePolicyProhibited)
     } else if !access {
         Some(BlockReason::CourseAiTurnedOff)
-    } else if sharing == MaterialSharing::NotAllowed && destination == Destination::Cloud {
-        Some(BlockReason::MaterialSharingNotAllowed)
+    } else if destination == Destination::Cloud {
+        match sharing {
+            MaterialSharing::Allowed => None,
+            MaterialSharing::Unanswered => Some(BlockReason::MaterialSharingUnanswered),
+            MaterialSharing::NotSure => Some(BlockReason::MaterialSharingNotSure),
+            MaterialSharing::NotAllowed => Some(BlockReason::MaterialSharingNotAllowed),
+        }
     } else {
         None
     }
@@ -400,60 +412,285 @@ fn every_policy_switch_visibility_sharing_and_destination_combination_is_gated()
         }
     }
     assert_eq!(cases, 160);
-    // Readable: 4 policies (all but prohibited) with the switch on and visible; each sends in
-    // every answer × destination pair but "not allowed" to the cloud.
-    assert_eq!(sent, 4 * (4 * 2 - 1));
+    // Readable: 4 policies (all but prohibited) with the switch on and visible; each sends to a
+    // model on this computer whatever the answer, and to the cloud only with "allowed".
+    assert_eq!(sent, 4 * (4 + 1));
 }
 
-#[test]
-fn not_allowed_keeps_text_from_cloud_models_only() {
+/// `demo_store` with a course outline in every course.
+fn calendar_store() -> Store {
     let store = demo_store();
+    for (code, canary) in ["DEMO101", "DEMO202", "DEMO303", "DEMO404"]
+        .into_iter()
+        .zip(ALL_CANARIES)
+    {
+        let id = format!("{SOURCE}/course/{code}/material/outline");
+        store
+            .upsert_material(&MaterialUpsert {
+                id: id.clone(),
+                course_id: format!("{SOURCE}/course/{code}"),
+                module_id: None,
+                kind: MaterialKind::File,
+                title: "Course outline".into(),
+                url: None,
+                local_path: None,
+                mime: None,
+                published_at: None,
+                week_hint: None,
+            })
+            .unwrap();
+        store
+            .set_text_state(&id, TextStatus::Ok, None, Some("hash"))
+            .unwrap();
+        store
+            .replace_chunks(
+                &id,
+                &[Chunk {
+                    material_id: id.clone(),
+                    ord: 0,
+                    locator: Some("p. 1".into()),
+                    text: format!("Classes begin September 8, 2026. {canary}outline"),
+                }],
+            )
+            .unwrap();
+    }
     store
-        .set_course_material_sharing(
-            &format!("{SOURCE}/course/DEMO101"),
-            MaterialSharing::NotAllowed,
-        )
-        .unwrap();
+}
+
+/// CAL-44 `calendar_gate_matrix` (the gate's half; the facade's and the CLI's are in their own
+/// tests): every policy × AI switch × visibility × sharing answer × destination gates a syllabus
+/// reading as it gates an explanation, and one that goes ahead carries its own course only.
+#[test]
+fn calendar_gate_matrix() {
+    let store = calendar_store();
+    let id = format!("{SOURCE}/course/DEMO101");
+    let mut sent = 0;
+    let mut blocks = std::collections::BTreeMap::new();
+    for policy in [
+        AiPolicy::Unknown,
+        AiPolicy::Prohibited,
+        AiPolicy::LearningAid,
+        AiPolicy::AllowedWithCitation,
+        AiPolicy::Unrestricted,
+    ] {
+        for access in [true, false] {
+            for hidden in [false, true] {
+                for sharing in MaterialSharing::ALL {
+                    store.set_course_policy(&id, policy, None).unwrap();
+                    store.set_course_ai_access(&id, access).unwrap();
+                    store.set_course_hidden(&id, hidden).unwrap();
+                    store.set_course_material_sharing(&id, sharing).unwrap();
+                    for destination in Destination::ALL {
+                        let case =
+                            format!("{policy:?} {access} {hidden} {sharing:?} {destination:?}");
+                        let result = calendar_context(
+                            &store,
+                            "DEMO101",
+                            at(),
+                            destination,
+                            BUDGET,
+                            &CandidateSignals::default(),
+                        );
+                        match expected_block(policy, access, hidden, sharing, destination) {
+                            Some(expected) => {
+                                assert_eq!(blocked(result), expected, "{case}");
+                                *blocks.entry(expected.as_str()).or_insert(0) += 1;
+                            }
+                            None => {
+                                let context = result.unwrap_or_else(|err| panic!("{case}: {err}"));
+                                let prompt = assemble("Read the syllabus.", &context, None);
+                                let text = prompt.user_text();
+                                assert!(text.contains("readablecanaryoutline"), "{case}: {text}");
+                                for other in &ALL_CANARIES[1..] {
+                                    assert!(!text.contains(other), "{case}: {other}");
+                                }
+                                sent += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // As for an explanation: 4 policies, the switch on, visible; every answer on this computer,
+    // "allowed" alone in the cloud.
+    assert_eq!(sent, 4 * (4 + 1));
+    let blocks: Vec<(&str, i32)> = blocks.into_iter().collect();
     assert_eq!(
-        blocked(week_context(
-            &store,
-            "DEMO101",
-            Some(3),
-            at(),
-            CLOUD,
-            BUDGET
-        )),
-        BlockReason::MaterialSharingNotAllowed
+        blocks,
+        [
+            ("course_ai_turned_off", 32),
+            ("course_hidden", 80),
+            ("course_policy_prohibited", 16),
+            ("material_sharing_not_allowed", 4),
+            ("material_sharing_not_sure", 4),
+            ("material_sharing_unanswered", 4),
+        ]
     );
-    let local = week_context(
-        &store,
-        "DEMO101",
-        Some(3),
-        at(),
-        Destination::OnDevice,
-        BUDGET,
-    )
-    .unwrap();
-    assert!(
-        assemble("Explain.", &local, None)
-            .user_text()
-            .contains("readablecanaryslides")
-    );
-    // The policy's own blocks come first.
+
+    // The other courses, each in its own state, give a reading nothing on either destination.
+    for (code, reason) in [
+        ("DEMO202", BlockReason::CourseAiTurnedOff),
+        ("DEMO303", BlockReason::CoursePolicyProhibited),
+        ("DEMO404", BlockReason::CourseHidden),
+    ] {
+        for destination in Destination::ALL {
+            let signals = CandidateSignals::default();
+            let result = calendar_context(&store, code, at(), destination, BUDGET, &signals);
+            assert_eq!(blocked(result), reason, "{code} {destination:?}");
+        }
+    }
+}
+
+/// Every answer but "allowed".
+const HELD: [(MaterialSharing, BlockReason); 3] = [
+    (
+        MaterialSharing::Unanswered,
+        BlockReason::MaterialSharingUnanswered,
+    ),
+    (
+        MaterialSharing::NotSure,
+        BlockReason::MaterialSharingNotSure,
+    ),
+    (
+        MaterialSharing::NotAllowed,
+        BlockReason::MaterialSharingNotAllowed,
+    ),
+];
+
+#[test]
+fn only_allowed_gives_text_to_a_cloud_model_and_each_other_answer_says_why() {
+    let store = calendar_store();
+    let id = format!("{SOURCE}/course/DEMO101");
+    let week = |destination| week_context(&store, "DEMO101", Some(3), at(), destination, BUDGET);
+    let signals = CandidateSignals::default();
+    let syllabus =
+        |destination| calendar_context(&store, "DEMO101", at(), destination, BUDGET, &signals);
+    for (answer, reason) in HELD {
+        store.set_course_material_sharing(&id, answer).unwrap();
+        assert_eq!(blocked(week(CLOUD)), reason);
+        assert_eq!(blocked(syllabus(CLOUD)), reason);
+        let course = store.get_course(&id).unwrap().unwrap();
+        assert_eq!(text_block(&course, CLOUD), Some(reason));
+        // A model on this computer reads the course whatever the answer, and what it was given
+        // may not go anywhere else.
+        assert_eq!(text_block(&course, Destination::OnDevice), None);
+        for context in [week(Destination::OnDevice), syllabus(Destination::OnDevice)] {
+            let prompt = assemble("Read.", &context.unwrap(), None);
+            assert!(prompt.user_text().contains("readablecanary"), "{answer:?}");
+            assert!(prompt.may_go_to(Destination::OnDevice), "{answer:?}");
+            assert!(!prompt.may_go_to(CLOUD), "{answer:?}");
+        }
+        // Structure isn't material text: question (b) doesn't limit it.
+        let plan = plan_context(&store, &PlanScope::default(), at()).unwrap();
+        assert!(assemble("Plan.", &plan, None).may_go_to(CLOUD));
+    }
     store
-        .set_course_ai_access(&format!("{SOURCE}/course/DEMO101"), false)
+        .set_course_material_sharing(&id, MaterialSharing::Allowed)
         .unwrap();
-    assert_eq!(
-        blocked(week_context(
-            &store,
-            "DEMO101",
-            Some(3),
-            at(),
-            CLOUD,
-            BUDGET
-        )),
-        BlockReason::CourseAiTurnedOff
-    );
+    for context in [week(CLOUD), syllabus(CLOUD)] {
+        let prompt = assemble("Read.", &context.unwrap(), None);
+        assert!(prompt.user_text().contains("readablecanary"));
+        assert!(prompt.may_go_to(CLOUD) && prompt.may_go_to(Destination::OnDevice));
+    }
+    let course = store.get_course(&id).unwrap().unwrap();
+    assert_eq!(text_block(&course, CLOUD), None);
+}
+
+/// The question is asked only where the answer decides something: a course whose state stops
+/// every run, or that has nothing to send, says that first.
+#[test]
+fn the_sharing_answer_comes_after_the_course_and_its_materials() {
+    let store = calendar_store();
+    let signals = CandidateSignals::default();
+    let id = |code: &str| format!("{SOURCE}/course/{code}");
+    for (answer, _) in HELD {
+        for code in ["DEMO101", "DEMO202", "DEMO303", "DEMO404"] {
+            store
+                .set_course_material_sharing(&id(code), answer)
+                .unwrap();
+        }
+        for (code, reason) in [
+            ("DEMO202", BlockReason::CourseAiTurnedOff),
+            ("DEMO303", BlockReason::CoursePolicyProhibited),
+            ("DEMO404", BlockReason::CourseHidden),
+        ] {
+            let course = store.get_course(&id(code)).unwrap().unwrap();
+            assert_eq!(text_block(&course, CLOUD), Some(reason));
+            assert_eq!(
+                blocked(week_context(&store, code, Some(3), at(), CLOUD, BUDGET)),
+                reason
+            );
+            assert_eq!(
+                blocked(calendar_context(
+                    &store,
+                    code,
+                    at(),
+                    CLOUD,
+                    BUDGET,
+                    &signals
+                )),
+                reason
+            );
+        }
+        // A week with nothing to read, and a budget that fits nothing.
+        let nothing = BlockReason::NoReadableMaterials;
+        let tiny = ContextBudget { max_chars: 5 };
+        for (week, budget) in [(9, BUDGET), (3, tiny)] {
+            assert_eq!(
+                blocked(week_context(
+                    &store,
+                    "DEMO101",
+                    Some(week),
+                    at(),
+                    CLOUD,
+                    budget
+                )),
+                nothing
+            );
+        }
+        assert_eq!(
+            blocked(calendar_context(
+                &store,
+                "DEMO101",
+                at(),
+                CLOUD,
+                tiny,
+                &signals
+            )),
+            nothing
+        );
+        // No outline among the course's materials, then source choices that can't be read.
+        let outline = format!("{}/material/outline", id("DEMO101"));
+        let mut without = CandidateSignals::default();
+        without.choices.insert(outline, false);
+        assert_eq!(
+            blocked(calendar_context(
+                &store,
+                "DEMO101",
+                at(),
+                CLOUD,
+                BUDGET,
+                &without
+            )),
+            nothing
+        );
+        let unreadable = CandidateSignals {
+            choices_unreadable: true,
+            ..CandidateSignals::default()
+        };
+        assert_eq!(
+            blocked(calendar_context(
+                &store,
+                "DEMO101",
+                at(),
+                CLOUD,
+                BUDGET,
+                &unreadable
+            )),
+            BlockReason::SourceChoicesUnreadable
+        );
+    }
 }
 
 #[test]

@@ -2,8 +2,9 @@
 //! names come from `pagelamp_core::brand`).
 
 use chrono::NaiveDate;
+use pagelamp_app::ApplySkipReason;
 use pagelamp_app::ai::{AdminVisibility, CostKind, DisclosureFacts, RetentionFact, TrainingFact};
-use pagelamp_core::ai::{BlockReason, ModelErrorKind};
+use pagelamp_core::ai::{AiFeature, BlockReason, MaterialSharing, ModelErrorKind};
 use pagelamp_core::brand::{CLI_NAME, PRODUCT_NAME};
 
 /// docs/ARCHITECTURE.md §3 rule 8: shown by `mcp-config` and on the first `… add`.
@@ -45,15 +46,29 @@ pub fn try_prompt() -> String {
 
 /// What a backend is sent and what happens to it, before its first use (design §3.8): the
 /// facts from the facade plus the fixed limitations-and-risks and ownership paragraphs.
-pub fn disclosure(facts: &DisclosureFacts) -> String {
+/// `checked`: where the model runs was asked of the server (`ai use` without --no-check).
+pub fn disclosure(facts: &DisclosureFacts, checked: bool) -> String {
     let name = &facts.recipient.name;
     let mut lines = vec![format!("What {PRODUCT_NAME} sends to {name}:")];
     lines.push(
-        "  • Your courses' titles, dates, week numbers and deadlines; for explanations and course \
-         calendars, also the text of course materials."
+        "  • Your courses' names and term dates, the titles, dates and week numbers of their \
+         modules, materials and class events (which can include some deadlines), and for course \
+         calendars the text of course materials."
             .to_string(),
     );
-    lines.push(if facts.on_device {
+    lines.push(if facts.cost == CostKind::CloudViaLocal {
+        format!(
+            "  • {name} runs on this computer, but {PRODUCT_NAME} can't confirm that this model \
+             does: {name} may pass what {PRODUCT_NAME} sends it on to a cloud service (Ollama \
+             does this for its cloud models). {}{}",
+            if checked {
+                "The"
+            } else {
+                "If it runs this model in the cloud, the"
+            },
+            only_allowed()
+        )
+    } else if facts.on_device {
         format!("  • {name} runs on this computer: nothing leaves it.")
     } else {
         let terms = facts
@@ -62,7 +77,10 @@ pub fn disclosure(facts: &DisclosureFacts) -> String {
             .as_deref()
             .map(|url| format!(" ({url})"))
             .unwrap_or_default();
-        format!("  • It goes to {name} under your account and {name}'s terms{terms}.")
+        format!(
+            "  • It goes to {name} under your account and {name}'s terms{terms}. The{}",
+            only_allowed()
+        )
     });
     lines.push(match &facts.training {
         TrainingFact::NoTraining => format!("  • Training: {name} says it doesn't train on it."),
@@ -112,13 +130,15 @@ pub fn disclosure(facts: &DisclosureFacts) -> String {
     lines.push(match facts.cost {
         CostKind::ApiBilling => format!(
             "  • Cost: billed to your API account. {PRODUCT_NAME} estimates each run first and \
-                 stops runs that could go over your monthly budget (`{CLI_NAME} ai budget`)."
+                 stops runs that could go over your monthly budget (`{CLI_NAME} ai budget`), except \
+                 with a model it has no price for."
         ),
         CostKind::PlanCredits => "  • Cost: counts against your plan's usage limits.".into(),
         CostKind::FreeOnDevice => "  • Cost: free; it runs on this computer.".into(),
-        CostKind::CloudViaLocal => {
-            "  • It is served by an app on this computer but runs in the cloud.".into()
-        }
+        CostKind::CloudViaLocal => format!(
+            "  • Cost: unknown to {PRODUCT_NAME}; if {name} runs it in the cloud, that service \
+             may charge for it."
+        ),
         CostKind::SelfHosted => "  • Costs, if any, are set by whoever runs this server.".into(),
     });
     if let Some(location) = &facts.location {
@@ -138,12 +158,30 @@ pub fn disclosure(facts: &DisclosureFacts) -> String {
     lines.join("\n")
 }
 
+/// The end of "The …" in a note about a model in the cloud: question (b)'s rule.
+fn only_allowed() -> String {
+    format!(
+        " text of a course's materials is only sent once you answered allowed for the course \
+         (`{CLI_NAME} course sharing`)."
+    )
+}
+
+/// Before both notes of an Ollama model chosen with `--no-check`.
+pub fn either_place(name: &str) -> String {
+    format!(
+        "{PRODUCT_NAME} asks {name} where it runs this model before each reading. Both notes \
+         below are accepted now: the first applies if it runs the model on this computer, the \
+         second if it runs it in the cloud."
+    )
+}
+
 /// Before the first use of a model without a known price (`unchecked`: the model list wasn't
 /// asked, so it may well have one).
 pub fn unpriced_model(unchecked: bool) -> String {
     format!(
-        "{} {PRODUCT_NAME} can't estimate its cost, so your monthly budget can't stop its runs; \
-         check the usage on the provider's own site.",
+        "{} {PRODUCT_NAME} can't estimate its cost beforehand, so the monthly budget can't stop its \
+         runs. Its cost counts toward the budget only with OpenRouter, which says what it charged; \
+         with others, check the usage on the provider's own site.",
         if unchecked {
             format!("If {PRODUCT_NAME} doesn't know this model's price,")
         } else {
@@ -153,7 +191,47 @@ pub fn unpriced_model(unchecked: bool) -> String {
 }
 
 pub const REMOVE_ALL_AI_DATA: &str = "Remove all AI data: providers and their keys, model \
-    choices, acknowledgements, usage records, generated texts and the pre-update database backup?";
+    choices, acknowledgements, usage records, generated texts, the calendar proposals AI read \
+    that you haven't accepted, and the pre-update database backup? A calendar you accepted keeps \
+    its AI label.";
+
+/// `ai use` and `ai estimate` for a feature this build doesn't run; `here`: the ones it runs.
+pub fn feature_not_here(feature: AiFeature, here: &str) -> String {
+    let name = match feature {
+        AiFeature::StudyPlan => "study plans",
+        AiFeature::WeeklyExplanation => "weekly explanations",
+        AiFeature::WeeklyNote => "weekly notes",
+        AiFeature::CourseCalendar => "syllabus reading",
+    };
+    // Not "doesn't have": study plans made by the student's own AI app are in every version.
+    format!(
+        "this version of {PRODUCT_NAME} doesn't use a model for {name} yet. AI features here: {here}."
+    )
+}
+
+/// Why a syllabus reading wouldn't start: it has no week, so "nothing to read" isn't about one.
+pub fn reading_block_reason(reason: BlockReason) -> String {
+    match reason {
+        BlockReason::NoReadableMaterials => format!(
+            "there is no readable outline or schedule (`{CLI_NAME} course calendar <course>` \
+             lists the materials a reading uses)."
+        ),
+        _ if reason.awaits_sharing_answer() => format!(
+            "{} `{CLI_NAME} course calendar <course>` lists what a reading would send.",
+            block_reason(reason)
+        ),
+        _ => block_reason(reason),
+    }
+}
+
+/// What the student removed from a course's syllabus readings can't be read, so a reading (the
+/// scan too) uses nothing.
+pub fn sources_unreadable() -> String {
+    format!(
+        "{PRODUCT_NAME} can't read which of this course's materials you left out, so a reading \
+         uses none of them."
+    )
+}
 
 /// Why a run wouldn't start (`BlockReason`), with the command that changes it.
 pub fn block_reason(reason: BlockReason) -> String {
@@ -170,17 +248,31 @@ pub fn block_reason(reason: BlockReason) -> String {
         BlockReason::NoReadableMaterials => {
             "there are no readable materials for that week.".to_string()
         }
+        BlockReason::MaterialSharingUnanswered => format!(
+            "you haven't said yet whether this course's materials may be shared with an AI \
+             service, and this model runs in the cloud, so nothing is sent. Check the syllabus or \
+             ask your instructor, then answer: `{CLI_NAME} course sharing <course> allowed` (or \
+             `not-allowed`). Or choose a model on this computer."
+        ),
+        BlockReason::MaterialSharingNotSure => format!(
+            "you weren't sure whether this course's materials may be shared with an AI service, \
+             and this model runs in the cloud, so nothing is sent. Once you know, answer: \
+             `{CLI_NAME} course sharing <course> allowed` (or `not-allowed`). Or choose a model \
+             on this computer."
+        ),
         BlockReason::MaterialSharingNotAllowed => format!(
             "you answered that this course's materials may not be shared with an AI service, and \
-             this model runs in the cloud (`{CLI_NAME} course sharing <course> …`, or choose a \
-             model on this computer)."
+             this model runs in the cloud, so nothing is sent (`{CLI_NAME} course sharing \
+             <course> allowed` if that has changed, or choose a model on this computer)."
         ),
+        BlockReason::SourceChoicesUnreadable => sources_unreadable(),
         BlockReason::CodingPlanKey => {
             "coding-plan keys may only be used in the vendor's own coding tools.".to_string()
         }
-        BlockReason::DisclosureNotAcknowledged => {
-            format!("you haven't accepted what this provider is sent yet (`{CLI_NAME} ai use …`).")
-        }
+        BlockReason::DisclosureNotAcknowledged => format!(
+            "you haven't accepted what this model is sent where it runs (`{CLI_NAME} ai use \
+             <feature> <provider> <model>`, without --no-check, shows it)."
+        ),
         BlockReason::NoModelChosen => format!(
             "no model is chosen for this feature (`{CLI_NAME} ai use <feature> <provider> <model>`)."
         ),
@@ -203,6 +295,10 @@ pub fn model_error(kind: ModelErrorKind) -> &'static str {
     match kind {
         ModelErrorKind::NotSignedIn => "not signed in",
         ModelErrorKind::AuthRejected => "the key was rejected",
+        ModelErrorKind::KeyNeedsWorkspace => {
+            "the key covers a whole organization; create one for a single workspace in the \
+             Claude Console"
+        }
         ModelErrorKind::BillingOrQuota => "out of credit or over a spending limit",
         ModelErrorKind::UsageLimit => "the plan's usage limit is reached",
         ModelErrorKind::RateLimited => "too many requests; try again shortly",
@@ -212,6 +308,7 @@ pub fn model_error(kind: ModelErrorKind) -> &'static str {
         ModelErrorKind::ContextTooLong => "too much text for the model",
         ModelErrorKind::Refused => "the model declined to answer",
         ModelErrorKind::ContentFiltered => "the provider's content filter stopped the answer",
+        ModelErrorKind::CutOff => "the answer was too long and was cut off",
         ModelErrorKind::Network => "couldn't reach the provider",
         ModelErrorKind::Timeout => "the provider took too long",
         ModelErrorKind::BadOutput => "the answer couldn't be used",
@@ -222,6 +319,11 @@ pub fn model_error(kind: ModelErrorKind) -> &'static str {
     }
 }
 
+/// `text` with the course its commands are about in place of `<course>`.
+pub fn for_course(text: &str, course: &str) -> String {
+    text.replace("<course>", &shell_arg(course))
+}
+
 /// After `course term --start/--end`: the dates the course has now, the one kept included.
 pub fn term_dates(first: Option<NaiveDate>, last: Option<NaiveDate>) -> String {
     let day = |date: Option<NaiveDate>| date.map_or("not set".to_string(), |d| d.to_string());
@@ -229,6 +331,16 @@ pub fn term_dates(first: Option<NaiveDate>, last: Option<NaiveDate>) -> String {
         "Your dates for the course: first day of classes {}, last day of classes {}.",
         day(first),
         day(last)
+    )
+}
+
+/// `course term` for a course with a calendar of its own, which counts instead of dates set here.
+pub fn own_calendar_counts(course: &str) -> String {
+    format!(
+        "A calendar of the course's own counts its weeks, so dates set here would change nothing. \
+         Nothing was saved. `{CLI_NAME} course calendar {}` shows that calendar, and any proposal \
+         to accept in its place.",
+        shell_arg(course)
     )
 }
 
@@ -242,13 +354,36 @@ pub fn unchecked_date_kept(option: &str, kept: NaiveDate) -> String {
     )
 }
 
-/// After `course sharing … not-allowed`.
-pub fn sharing_not_allowed_note() -> String {
-    format!(
-        "{PRODUCT_NAME} won't send this course's material text to cloud models it runs; models \
-         on this computer and your own AI app (over MCP) are not affected."
-    )
+/// The word `course sharing` takes for an answer ("unanswered" has none).
+pub fn sharing_word(answer: MaterialSharing) -> &'static str {
+    match answer {
+        MaterialSharing::Unanswered => "not answered yet",
+        MaterialSharing::Allowed => "allowed",
+        MaterialSharing::NotSure => "not-sure",
+        MaterialSharing::NotAllowed => "not-allowed",
+    }
 }
+
+/// What an answer to "may this course's materials be shared with an AI service?" does.
+pub fn sharing_meaning(answer: MaterialSharing) -> String {
+    match answer {
+        MaterialSharing::Allowed => format!(
+            "{PRODUCT_NAME} may send this course's material text to the cloud model you chose, \
+             when you ask it to read the course."
+        ),
+        MaterialSharing::Unanswered | MaterialSharing::NotSure => format!(
+            "{PRODUCT_NAME} holds this course's material text back from cloud models until you \
+             answer allowed."
+        ),
+        MaterialSharing::NotAllowed => format!(
+            "{PRODUCT_NAME} won't send this course's material text to cloud models it runs."
+        ),
+    }
+}
+
+/// What question (b) is not about.
+pub const SHARING_SCOPE: &str =
+    "Models on this computer and your own AI app (over MCP) are not affected.";
 
 /// The automatic sync setting in words (`status`, `sync --auto`).
 pub fn auto_sync(setting: pagelamp_core::auto_sync::AutoSync) -> &'static str {
@@ -284,11 +419,171 @@ pub fn coverage_line(course: &pagelamp_core::source::CourseSyncSummary) -> Optio
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
+/// `text` as one shell argument: bare when it is plain, in double quotes when nothing in it
+/// means anything there (bash, zsh, PowerShell and cmd read them alike), else in single quotes
+/// (POSIX shells).
+fn shell_arg(text: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:@+,=".contains(c);
+    if !text.is_empty() && text.chars().all(plain) {
+        text.to_string()
+    } else if !text.contains(['"', '$', '`', '\\', '!', '%']) {
+        format!("\"{text}\"")
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    }
+}
+
+/// `course copy-dates`: a course the dates weren't copied to (by its code), and why.
+pub fn copy_skipped(reason: ApplySkipReason, course: &str) -> String {
+    let why = match reason {
+        ApplySkipReason::NotSameSession => "not a course of the same session".to_string(),
+        ApplySkipReason::FromCourse => "it is the course to copy from".to_string(),
+        ApplySkipReason::NoDates => "the course to copy from has no dates you set".to_string(),
+        ApplySkipReason::StartsLate => {
+            "the dates of the course to copy from start later than the term".to_string()
+        }
+        ApplySkipReason::DatesNotConfirmed => format!(
+            "the dates of the course to copy from were set in {PRODUCT_NAME} 0.1 and never \
+             confirmed: save them with `{CLI_NAME} course term` first"
+        ),
+        ApplySkipReason::OwnCalendar => {
+            let arg = shell_arg(course);
+            format!(
+                "its dates come from a calendar of its own (`{CLI_NAME} course calendar \
+                 {arg}`), which a copy doesn't change."
+            )
+        }
+        ApplySkipReason::UnknownCourse => "no such course".to_string(),
+    };
+    format!("  Skipped {course}: {why}")
+}
+
 #[cfg(test)]
 mod tests {
+    use pagelamp_app::ApplySkipReason;
+    use pagelamp_app::ai::{
+        AdminVisibility, CostKind, DisclosureFacts, Recipient, RetentionFact, TrainingFact,
+    };
+    use pagelamp_core::ai::{BlockReason, MaterialSharing};
     use pagelamp_core::source::CourseSyncSummary;
 
-    use super::coverage_line;
+    use super::{
+        block_reason, copy_skipped, coverage_line, disclosure, for_course, reading_block_reason,
+        sharing_meaning,
+    };
+
+    /// Question (b)'s reasons say that nothing is sent, and the exact command that answers, with
+    /// the course as one argument; a reading that waits for it also where to see what it sends.
+    #[test]
+    fn what_waits_for_the_sharing_answer_names_the_commands() {
+        let course = "DEM240H7 F LEC0101 20289";
+        let mut waiting = Vec::new();
+        for reason in BlockReason::ALL {
+            let explained = for_course(&block_reason(reason), course);
+            let reading = for_course(&reading_block_reason(reason), course);
+            assert!(!explained.contains("<course>") && !reading.contains("<course>"));
+            let answers = format!("`pagelamp course sharing \"{course}\" allowed`");
+            let lists = format!("`pagelamp course calendar \"{course}\"` lists what");
+            let about_sharing = reason.as_str().starts_with("material_sharing_");
+            for text in [&explained, &reading] {
+                assert_eq!(text.contains(&answers), about_sharing, "{text}");
+                assert_eq!(text.contains("nothing is sent"), about_sharing, "{text}");
+            }
+            assert!(!explained.contains(&lists), "{explained}");
+            assert_eq!(reading.contains(&lists), reason.awaits_sharing_answer());
+            if reason.awaits_sharing_answer() {
+                waiting.push(reason.as_str());
+            }
+        }
+        assert_eq!(
+            waiting,
+            ["material_sharing_unanswered", "material_sharing_not_sure"]
+        );
+    }
+
+    /// Only "allowed" is said to send anything.
+    #[test]
+    fn each_sharing_answer_says_what_it_does_in_a_sentence() {
+        for answer in MaterialSharing::ALL {
+            let meaning = sharing_meaning(answer);
+            assert_eq!(meaning.matches(". ").count(), 0, "one sentence: {meaning}");
+            let sends = meaning.starts_with("PageLamp may send");
+            assert_eq!(sends, answer == MaterialSharing::Allowed, "{meaning}");
+        }
+    }
+
+    /// The note of each kind of model, by what a run costs and whether it runs here.
+    fn notes() -> Vec<(CostKind, bool, String)> {
+        [
+            (CostKind::FreeOnDevice, true),
+            (CostKind::ApiBilling, false),
+            (CostKind::PlanCredits, false),
+            (CostKind::SelfHosted, false),
+            (CostKind::CloudViaLocal, false),
+        ]
+        .into_iter()
+        .map(|(cost, on_device)| {
+            let facts = DisclosureFacts {
+                version: 1,
+                sends: Vec::new(),
+                recipient: Recipient {
+                    name: "Demo AI".into(),
+                    terms_url: None,
+                },
+                training: TrainingFact::Unknown,
+                retention: RetentionFact::ProviderTerms,
+                admin_visibility: AdminVisibility::No,
+                min_age: None,
+                guardian_permission: false,
+                cost,
+                on_device,
+                location: None,
+            };
+            (cost, on_device, disclosure(&facts, true))
+        })
+        .collect()
+    }
+
+    /// The note of a model in the cloud says the rule of question (b); one here needs none.
+    #[test]
+    fn only_a_cloud_model_s_note_speaks_of_the_sharing_answer() {
+        let rule = "is only sent once you answered allowed for the course";
+        for (_, on_device, note) in notes() {
+            assert_eq!(note.contains(rule), !on_device, "{note}");
+        }
+    }
+
+    /// The budget stops nothing of a model without a price, and the note that promises the budget
+    /// says so.
+    #[test]
+    fn the_note_that_promises_the_budget_says_what_it_can_t_stop() {
+        for (cost, _, note) in notes() {
+            let promises = note.contains("could go over your monthly budget");
+            assert_eq!(promises, matches!(cost, CostKind::ApiBilling), "{note}");
+            let excepts = note.contains(", except with a model it has no price for.");
+            assert_eq!(excepts, promises, "{note}");
+        }
+    }
+
+    #[test]
+    fn a_course_with_a_calendar_is_skipped_with_the_command_that_shows_it() {
+        assert_eq!(
+            copy_skipped(ApplySkipReason::OwnCalendar, "DEM240H7 F LEC0101 20289"),
+            "  Skipped DEM240H7 F LEC0101 20289: its dates come from a calendar of its own \
+             (`pagelamp course calendar \"DEM240H7 F LEC0101 20289\"`), which a copy doesn't \
+             change."
+        );
+        assert_eq!(
+            super::shell_arg("Demo & Co's $HOME"),
+            r#"'Demo & Co'\''s $HOME'"#
+        );
+        assert_eq!(super::shell_arg("Field (Lab)"), r#""Field (Lab)""#);
+        assert_eq!(
+            copy_skipped(ApplySkipReason::OwnCalendar, "DEMO101"),
+            "  Skipped DEMO101: its dates come from a calendar of its own (`pagelamp course \
+             calendar DEMO101`), which a copy doesn't change."
+        );
+    }
 
     #[test]
     fn the_coverage_line_says_only_what_there_is_to_say() {

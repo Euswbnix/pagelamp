@@ -2,8 +2,16 @@
 // readable. Same rules: screens read through these hooks, keys never hold a secret, and API keys
 // travel only as mutation variables with `gcTime: 0` (dropped as soon as the call settles).
 
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  matchQuery,
+  useIsMutating,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { useSharingAnswer } from "@/stores/sharingAnswer";
 import type { CodexSource } from "./ai";
 import {
   type AiFeature,
@@ -182,6 +190,16 @@ export function useAcknowledgeAiDisclosure() {
   });
 }
 
+export function useAcknowledgeModelDisclosure() {
+  const api = useApi();
+  const invalidate = useInvalidateAi();
+  return useMutation({
+    mutationFn: (v: { backend: BackendRef; runsHere: boolean; version: number }) =>
+      api.acknowledgeModelDisclosure(v.backend, v.runsHere, v.version),
+    onSuccess: invalidate,
+  });
+}
+
 export function useAcknowledgeUnpricedModel() {
   const api = useApi();
   const invalidate = useInvalidateAi();
@@ -201,8 +219,12 @@ export function useSetMonthlyBudget() {
   });
 }
 
-/** Question (b). Changes the course views too, so it refreshes everything. */
-/** Answers are saved one after the other, so the student's last one is the one that stays. */
+/**
+ * Question (b). Changes the course views too, so it refreshes everything, and is done once that
+ * is. Answers are saved one after the other, so the student's last one is the one that stays.
+ * Codex's status is left out: no answer changes it, and it waits for a reading through the plan
+ * to finish, so a "no" given next, which stops that reading, would wait for it too.
+ */
 export function useSetCourseMaterialSharing() {
   const api = useApi();
   const client = useQueryClient();
@@ -210,8 +232,22 @@ export function useSetCourseMaterialSharing() {
     scope: { id: "material-sharing" },
     mutationFn: (v: { courseId: string; answer: MaterialSharing }) =>
       api.setCourseMaterialSharing(v.courseId, v.answer),
-    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.all }),
+    onSuccess: () =>
+      client.invalidateQueries({
+        queryKey: queryKeys.all,
+        predicate: (query) => !matchQuery({ queryKey: aiKeys.codex() }, query),
+      }),
   });
+}
+
+/**
+ * Whether an answer to question (b) is still being saved, or chosen and about to be, here or on
+ * another screen: until it is stored, a run would go by the answer before it.
+ */
+export function useSavingMaterialSharing(): boolean {
+  const chosen = useSharingAnswer((s) => s.chosen);
+  const saving = useIsMutating({ predicate: (m) => m.options.scope?.id === "material-sharing" });
+  return chosen || saving > 0;
 }
 
 export function useRemoveAllAiData() {
@@ -219,7 +255,12 @@ export function useRemoveAllAiData() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => api.removeAllAiData(),
-    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.all }),
+    // Also when it fails: a key the keychain kept leaves its provider, the rest is gone. Not
+    // waited for, so its end is said at once: `codex_status` waits for a Codex reading to finish,
+    // and that reading is just why it can end as busy.
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.all });
+    },
   });
 }
 

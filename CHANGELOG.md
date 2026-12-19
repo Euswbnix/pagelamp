@@ -50,7 +50,8 @@ On the main branch for the next pre-release; in no release yet.
   a course with dates you set says they would be replaced. On the command line: `pagelamp course
   copy-dates <from> [<to>…]` (or `--same-session` for all of them, hidden ones too). It replaces
   dates you set in those courses without asking, and it has no undo. Without courses to copy to, it
-  only lists them, and says which have dates you set.
+  only lists them, and says which have dates you set. Dates that start later than the term, because
+  you joined the course late or it begins later, stay in that course.
 - The school calendar file has the 2026-27 Fall and Winter dates (first and last day of classes,
   reading week, exam period) of the school whose session codes PageLamp reads; its courses without
   usable dates of their own count their weeks from them. Dates of your own, of Canvas or of a folder
@@ -69,10 +70,28 @@ On the main branch for the next pre-release; in no release yet.
   whose first day you set later than the term's. Until enough of them agree, and where the same
   materials may just as well be a week early or late, the week shows at most medium confidence.
 - `pagelamp ai`: add model providers (with an API key, or a model server on this computer), list
-  their models, test one, choose the model each AI feature would use, and set a monthly budget.
+  their models, test one, choose the model a feature uses, and set a monthly budget.
+  The budget counts runs that failed, were stopped or were cut off too, for what the provider may
+  bill (with OpenRouter, what it says it charged if that is more than the listed price), and leaves
+  a margin for text that is longer than estimated. A run counts from its first request on, so one
+  that ends with the app or is still going isn't missed, and a failed call is tried again only if
+  the budget has room for it. Ctrl-C stops a run and counts what it used. An answer cut off at its
+  length limit says so,
+  and an Anthropic key that covers a whole organization says to create one for a single workspace
+  instead.
   `pagelamp course sharing` records whether a course's materials may be shared with AI
-  services. No feature uses a model yet, and the app's screens for it come later. Keys are kept
-  in the system keychain (see [PRIVACY.md](PRIVACY.md)).
+  services: a model in the cloud gets their text only once you answer `allowed` for the course.
+  One feature uses a model so far: syllabus reading (the next item). The app's screens for it are
+  still turned off. Keys are kept in the system keychain (see [PRIVACY.md](PRIVACY.md)).
+- `pagelamp course calendar <course>` takes a course's dates from its own materials; on the command
+  line only so far. `--scan` looks through the syllabus without a model. `--read` sends the
+  materials most likely to hold the dates to the model you chose for it (`pagelamp ai use
+  course-calendar …`; [PRIVACY.md](PRIVACY.md) says what goes with them), never those of a course
+  whose AI policy is "No AI" or whose AI access is off, and to a model in the cloud only those of a
+  course you answered `allowed` for with `pagelamp course sharing`. Without either option it lists
+  those materials and sends nothing. Either one makes a proposal: the dates, each with the words it
+  comes from in the materials. Nothing changes until you take it with `--accept`; `--dismiss` drops
+  it. Dates read by AI stay labelled as such.
 - `pagelamp doctor` and the diagnostic report also list the kinds of model provider you added,
   whether their keys are in the keychain (never the keys), and whether model servers on this
   computer answer; and, when there are any, how many courses have a Canvas term that looks like
@@ -225,7 +244,9 @@ On the main branch for the next pre-release; in no release yet.
   encryption, unless the proxy was set to leave this computer out. Feeds and Canvas sites on the
   internet aren't affected. A model server on this computer (`pagelamp ai`) is reached directly too.
 - `pagelamp course term <course> --end <date>` keeps the start date you set before, and `--start`
-  the end date; it prints both, and asks you to check a date from 0.1 that it kept.
+  the end date; it prints both, and asks you to check a date from 0.1 that it kept. For a course
+  whose weeks are counted by a calendar of its own it says so and saves nothing, since dates set
+  there would change nothing.
   `pagelamp course policy <course> <policy>` without `--note` keeps the note; `--note ""` clears it.
   Both used to clear what you left out.
 - If you stop a sync while it reads a file it has just downloaded, the next full sync reads that
@@ -238,6 +259,38 @@ On the main branch for the next pre-release; in no release yet.
   itself, although *Settings → Updates* said so (*Check now* worked). If that happened to you, this
   version shows all of *What's new* once more. Someone new who quits during the first steps no
   longer gets *What's new* at the next start.
+- Dates read from a syllabus by an AI model or your AI app: PageLamp no longer loses dates that
+  were read correctly. It now knows French dates, ranges that name the month once at the end ("the
+  26th to the 30th of October"), dates broken at the end of a line, weeks in Markdown tables, in
+  tables whose week column isn't the first one and in tables with two lectures a week, and uses a
+  break that only the schedule table names. The scan without AI gains from part of this (English
+  text with such dates, tables from web pages with empty cells, sentences wrapped over several
+  lines); it still doesn't read French outlines or Markdown tables with bars.
+- Outlines whose file names have underscores are found.
+- Proposed dates are there to compare with your outline, and nothing is accepted unseen. PageLamp
+  reads the outline a second time itself and lists what it doesn't show in plain words: the first or
+  last class, which week number follows a break, the year, or days off it can't place ("The outline
+  doesn't show which week number follows the break"). On the command line dates have their weekday,
+  and `pagelamp course calendar <course> --accept` shows that list first and then asks for `--yes`.
+- A calendar accepted with such open points counts weeks as an estimate until you save its dates
+  yourself or say that they are right (`pagelamp course calendar <course> --confirm`). Saving the
+  dates you accepted no longer brings the same proposal back at the next sync, and it keeps the first
+  day of the exam period.
+- A break can be up to five weeks long, and the end of exams up to twelve weeks after the last class.
+- PageLamp checks the dated schedule rows it can read against the weeks it proposes, and lists those
+  that don't fit. Dates beside "due", "quiz" or "exam" aren't taken for the start of a week, a break
+  or a first or last class. Week numbers that are worked out skip a reading week the schedule
+  doesn't number, also in the second half of a full-year course.
+- When an outline gives two dates for the same thing, the proposal asks you which one is right.
+  Choosing the dates of a break, or that there is none, now changes the calendar you accept.
+- More words are understood: days "cancelled" or "closed", breaks and recesses by their other names,
+  shortened dates ("8/9/26", "8-Sep"), times beside dates, and days listed together ("October 13 and
+  15"). A day off inside a week of classes ("no class on Monday") no longer takes the whole week off.
+- Dates beside other numbers are read more carefully: a row's number, a time, a page or a mark next to
+  a date no longer changes its day, its year or the order of day and month. Where nothing tells which
+  number is the day, the date isn't read and is listed with the proposal.
+- When a folder's `course.toml` has both `term_start` and `term_end`, they are used to tell whether
+  a date is far from the course's term, so a past course's syllabus can be read too.
 
 ### Security
 - Libraries with published security advisories are updated, among them the bundled SQLite, the

@@ -33,6 +33,8 @@
     "checkOrEdit": "接受之前请检查这些日期，或先修改。",
     "optionFrom": "{{date}}——来自 {{title}}",
     "optionOwn": "{{date}}——来自 {{product}} 推算的日期",
+    "optionNoBreak": "这几天没有假期",
+    "weekDates": "各周日期",
     "dropped_one": "有 {{count}} 个日期没能和资料核对上，所以没有采用：",
     "dropped_other": "有 {{count}} 个日期没能和资料核对上，所以没有采用：",
     "droppedReason": {
@@ -45,6 +47,9 @@
       "table_dropped": "一张大部分无法核对的课程安排表（{{count}}）"
     },
     "lowQuality": "能核对上的日期很少。接受之前请仔细检查。",
+    "found": "找到了日期，请和课程大纲核对。",
+    "compare": "使用这些日期之前，请先和课程大纲核对：",
+    "compareEstimate": "如果直接接受，周数会先按估计显示，直到你在“课程日期”里自己保存这些日期。",
     "afterTitle": "接受之后",
     "after": "今天将是：{{label}}",
     "changesTitle": "会有哪些变化",
@@ -94,6 +99,27 @@
     "disagrees_with_class_event": "这和你日历里的上课时间不一致。",
     "differs_from_institution_calendar": "这和学校校历不一致。"
   },
+  "notShown": {
+    "another_year": "课程大纲里有另一年的日期。",
+    "year": "课程大纲没有写明这些日期是哪一年的。",
+    "first_class": "课程大纲没有写明 {{when}} 是第一天上课。",
+    "last_class": "课程大纲没有写明最后一天上课是哪天。",
+    "last_class_first": "课程大纲没有写明第一部分的最后一天上课是哪天。",
+    "last_class_second": "课程大纲没有写明第二部分的最后一天上课是哪天。",
+    "last_class_date": "课程大纲没有写明 {{when}} 是最后一天上课。",
+    "final_exam": "课程大纲没有写明 {{when}} 是期末考试。",
+    "week_numbers": "课程大纲里同时写明周数和日期的地方太少，无法核对周数。",
+    "week_after_break": "课程大纲没有写明假期（{{when}}）之后是第几周。这里接着算作第 {{week}} 周。",
+    "after_break": "课程大纲没有写明假期（{{when}}）那一周算不算周数。",
+    "second_half_number": "课程大纲没有写明第二部分从第几周开始。这里从第 {{week}} 周算起。",
+    "break_not_stated": "课程大纲没有用文字写明 {{when}} 是假期。",
+    "days_off": "课程大纲提到了停课的日子，{{product}} 没能和这些日期对上。",
+    "week_does_not_fit": "课程大纲把 {{when}} 算在第 {{week}} 周，和这里的周数不一致。",
+    "unread_date": "课程大纲的这个地方有一个 {{product}} 读不出的日期。",
+    "date_doesnt_fit": "{{when}} 和其他日期对不上。",
+    "dates_dont_fit": "这些日期互相对不上。",
+    "notes_disagree": "这门课的其他资料里写的周数和这里不一样。"
+  },
   "stale": {
     "title": "教学大纲在 {{date}} 有改动",
     "body": "{{materials}} 里已经找不到部分引用的原文。在你重新读取或修改之前，这些日期仍然有效。",
@@ -114,12 +140,13 @@
       "start_module": "在“从这里开始”模块里",
       "announcement": "公告",
       "named_in_course_toml": "在 course.toml 中指定",
-      "student_added": "由你添加"
+      "student_added": "由你添加",
+      "dated_parts": "AI 只读取其中带日期的段落"
     },
     "leftOut": {
       "no_text": "暂时没有可读取的文本",
       "scanned": "扫描件：无法提取文本",
-      "over_budget": "太长，无法完整读取",
+      "over_budget": "不读取：已有其他资料优先。勾选后会读取",
       "excluded_by_student": "已被你排除"
     },
     "download": "下载（在 Canvas 中算作查看）",
@@ -129,13 +156,23 @@
     "included": "扫描和 AI 会读取",
     "excluded": "已排除 {{title}}",
     "readded": "会重新读取 {{title}}",
+    "question": {
+      "title": "会发送文字的资料",
+      "hint": "不想读取的可以取消勾选。更改会立即保存，对扫描同样有效。",
+      "none": "没有勾选任何资料，所以没有可以读取的内容。",
+      "nowRead": "现在也会读取：{{title}}",
+      "noLongerRead": "不再读取：{{title}}",
+      "open": "打开"
+    },
     "blocked": {
       "course_policy_prohibited": "这门课标记为“禁止 AI”，所以 AI 不会读取它的教学大纲。扫描和日期表单仍然可用。",
       "course_ai_turned_off": "这门课的资料已关闭 AI 访问，所以 AI 不会读取它的教学大纲。扫描和日期表单仍然可用。",
       "course_hidden": "这门课已隐藏，所以 AI 不会读取它的教学大纲。",
       "no_readable_materials": "还没有可读取的课程大纲或课程安排。请下载大纲文件，或在下面勾选一份资料。",
+      "material_sharing_unanswered": "你还没有回答这门课的资料可不可以分享给云端 AI，所以 {{product}} 不会把它们发给云端 AI。在它的“教学进度”标签页中点“用 AI 读取课程大纲”时，会先问你这个问题。本机上的模型、扫描和日期表单不需要这个回答。",
+      "material_sharing_not_sure": "你不确定这门课的资料可不可以分享给云端 AI，所以 {{product}} 不会把它们发给云端 AI。确认之后，请在它的“教学进度”标签页的“用 AI 读取”中回答。本机上的模型、扫描和日期表单仍然可用。",
       "material_sharing_not_allowed": "你说过这门课不允许把资料分享给云端 AI。本机上的模型、扫描和日期表单仍然可用。",
-      "disclosure_not_acknowledged": "请先在“设置 → AI 模型”中确认 AI 读取会发送什么、发给谁。",
+      "source_choices_unreadable": "{{product}} 读不出你排除了哪些资料，所以什么都不会读取。请重新勾选要读取的资料。",
       "no_model_chosen": "请在“设置 → AI 模型”中设置用于读取教学大纲的 AI。"
     }
   },
@@ -166,7 +203,13 @@
     "stopped": "已停止，没有做任何更改。",
     "failed": "没能读取课程大纲",
     "setUp": "设置 AI 来读取课程大纲",
-    "runningOnDevice": "正在本机用 {{backend}} · {{model}} 读取"
+    "runningOnDevice": "正在本机用 {{backend}} · {{model}} 读取",
+    "withoutCloud": {
+      "title": "你仍然可以：",
+      "scan": "不用 AI，用上面的按钮直接查找日期；",
+      "local": "让这台电脑上的模型来读取（在“设置 → AI 模型”中选择）；",
+      "form": "在下面的“课程日期”中自己填写日期。"
+    }
   },
   "batch": {
     "title": "用 AI 读取课程大纲",
@@ -174,24 +217,46 @@
     "description_other": "有 {{count}} 门课还没有确认过日期。AI 可以读取它们的课程大纲，提出日期建议供你核对。",
     "read_one": "读取 {{count}} 门课的课程大纲",
     "read_other": "读取 {{count}} 门课的课程大纲",
+    "waiting_one": "有 {{count}} 门课在等你回答",
+    "waiting_other": "有 {{count}} 门课在等你回答",
+    "waitingHint": "{{product}} 把一门课资料中的文字发给云端模型之前，会先问你可不可以分享，每门课分别回答。",
+    "leftOut_one": "有 {{count}} 门课不会读取",
+    "leftOut_other": "有 {{count}} 门课不会读取",
+    "held": {
+      "material_sharing_unanswered": "尚未回答",
+      "material_sharing_not_sure": "你回答了“不确定”"
+    },
+    "answer": "回答…",
     "started_one": "正在读取 {{count}} 门课的课程大纲…",
     "started_other": "正在读取 {{count}} 门课的课程大纲…",
     "progress": "正在读取第 {{done}}/{{total}} 门 · {{course}}",
     "stop": "停止剩下的",
     "finished_one": "完成：有 {{count}} 门课的日期需要核对。",
     "finished_other": "完成：有 {{count}} 门课的日期需要核对。",
-    "stopped_one": "已停止。有 {{count}} 门课的日期需要核对，其余的没有读取。",
-    "stopped_other": "已停止。有 {{count}} 门课的日期需要核对，其余的没有读取。",
+    "stopped_one": "已停止。有 {{count}} 门课的日期需要核对，其余的没有读完。",
+    "stopped_other": "已停止。有 {{count}} 门课的日期需要核对，其余的没有读完。",
     "outcome": {
-      "passing": "找到了日期，全部检查都通过了",
-      "choose": "找到了日期，有些需要你来选",
+      "compare": "找到了日期，请和课程大纲核对。",
+      "notShown": "找到了日期，但课程大纲没有全部写明。请打开这门课查看。",
       "accepted": "日期已确认",
-      "stopped": "没有读取（已停止）",
+      "stopped": "已停止，没有读完",
       "failed": "没能读取",
       "nothing": "没有找到日期"
     },
-    "acceptPassing_one": "确认全部检查都通过的 {{count}} 门",
-    "acceptPassing_other": "确认全部检查都通过的 {{count}} 门",
+    "dates": {
+      "first": "第一次课",
+      "last": "最后一次课",
+      "unknown": "没有找到",
+      "breaks": "假期",
+      "noBreaks": "没有找到",
+      "break": "{{kind}}：{{days}}",
+      "breakNumbered": "{{kind}}：{{days}}（那一周算周数）",
+      "today": "今天"
+    },
+    "question": "资料里的日期不一致：有一个问题要你回答。",
+    "tick": "{{course}}：这些日期和课程大纲一致",
+    "tickHint": "日期和课程大纲一致的课，请打勾。",
+    "acceptTicked": "接受打勾的课",
     "accepted_one": "已确认 {{count}} 门课的日期。",
     "accepted_other": "已确认 {{count}} 门课的日期。",
     "done": "完成",
