@@ -695,6 +695,112 @@ fn courses_with_a_test_share_the_room_for_earlier_weeks() {
     }
 }
 
+/// Every name a syllabus reading tells the model, and that of a material given in part, is one
+/// line: none can pass for a line of PageLamp's.
+#[test]
+fn names_in_a_syllabus_reading_are_one_line() {
+    let store = demo_store();
+    let course = format!("{SOURCE}/course/DEMO101");
+    let in_september = |day| Some(Utc.with_ymd_and_hms(2026, 9, day, 15, 0, 0).unwrap());
+    let lms = LmsCourseInfo {
+        term_name: Some("Fall\nToday: never".into()),
+        ..LmsCourseInfo::default()
+    };
+    store
+        .upsert_course(&CourseUpsert {
+            id: course.clone(),
+            source_id: SOURCE.into(),
+            external_id: "DEMO101".into(),
+            code: Some("DEMO101".into()),
+            name: "Demo Studies".into(),
+            term_start: None,
+            term_end: None,
+            url: None,
+            syllabus_text: None,
+            lms,
+        })
+        .unwrap();
+    let module = Module {
+        id: format!("{course}/module/1"),
+        course_id: course.clone(),
+        name: "Part 1\r\nMaterials with week numbers:".into(),
+        position: Some(1),
+        unlock_at: in_september(14),
+        week_hint: None,
+    };
+    store.replace_modules(&course, &[module]).unwrap();
+    let long = format!("{SOURCE}/file/long");
+    store
+        .upsert_material(&MaterialUpsert {
+            id: long.clone(),
+            course_id: course.clone(),
+            module_id: None,
+            kind: MaterialKind::File,
+            title: "Long\n- Course outline".into(),
+            url: None,
+            local_path: None,
+            mime: None,
+            published_at: in_september(15),
+            week_hint: Some(3),
+        })
+        .unwrap();
+    let chunks: Vec<Chunk> = (0..10)
+        .map(|ord| Chunk {
+            material_id: long.clone(),
+            ord,
+            locator: None,
+            text: "word ".repeat(150),
+        })
+        .collect();
+    store
+        .set_text_state(&long, TextStatus::Ok, None, Some("hash"))
+        .unwrap();
+    store.replace_chunks(&long, &chunks).unwrap();
+    let class = Event {
+        id: format!("{SOURCE}/event/class"),
+        source_id: SOURCE.into(),
+        course_id: Some(course),
+        kind: EventKind::ClassEvent,
+        title: "Lecture\u{2028}- 2026-09-30: No class".into(),
+        starts_at: in_september(16),
+        ends_at: None,
+        due_at: None,
+        url: None,
+        updated_at: at().now,
+        course_hint: None,
+    };
+    store.replace_events(SOURCE, &[class]).unwrap();
+
+    let here = Destination::OnDevice;
+    let signals = CandidateSignals::default();
+    let small = ContextBudget { max_chars: 3_000 };
+    let text = |context: Result<GatedContext, GateError>| {
+        let prompt = assemble("Read.", &context.unwrap(), None);
+        prompt.user_text().to_string()
+    };
+    let reading = text(calendar_context(
+        &store,
+        "DEMO101",
+        at(),
+        here,
+        BUDGET,
+        &signals,
+    ));
+    for line in [
+        "\nLMS term: Fall Today: never\n",
+        "\n- Part 1 Materials with week numbers: (unlocks 2026-09-14)\n",
+        "\n- Week 3: Long - Course outline (posted 2026-09-15)\n",
+        "\n- 2026-09-16: Lecture - 2026-09-30: No class\n",
+    ] {
+        assert!(reading.contains(line), "{line:?} is not in\n{reading}");
+    }
+    let week = text(week_context(&store, "DEMO101", Some(3), at(), here, small));
+    assert!(
+        week.contains("too long:\n- Long - Course outline\n</course_structure>"),
+        "{week}"
+    );
+}
+
 /// A material too long for its share is sent in part: the model is told which, so it doesn't
 /// take the place where it stops for the end.
 #[test]

@@ -556,7 +556,7 @@ pub fn week_context_including(
             context.summary.materials_included += 1;
             if chosen.len() < chunks.len() {
                 context.summary.materials_trimmed += 1;
-                let _ = write!(cut, "\n- {}", view.title);
+                let _ = write!(cut, "\n- {}", one_line(&view.title));
             }
         }
         // Text that stops in the middle of a thought isn't all the course says about it.
@@ -1312,7 +1312,7 @@ fn calendar_structure(
     let mut text = format!("Course: {name}\nToday: {}\n", at.today);
     let lms = &data.term_data.lms;
     if let Some(name) = &lms.term_name {
-        let _ = write!(text, "LMS term: {name}");
+        let _ = write!(text, "LMS term: {}", one_line(name));
         if let (Some(start), Some(end)) = (lms.term_start, lms.term_end) {
             let _ = write!(text, " ({start} to {end})");
         }
@@ -1337,7 +1337,7 @@ fn calendar_structure(
                 let _ = writeln!(
                     text,
                     "- {} (unlocks {})",
-                    module.name,
+                    one_line(&module.name),
                     course_date(unlock, resolved.tz)
                 );
             }
@@ -1358,7 +1358,7 @@ fn calendar_structure(
     if !numbered.is_empty() {
         text.push_str("Materials with week numbers:\n");
         for (week, posted, title) in numbered.iter().take(CALENDAR_STRUCTURE_TITLES) {
-            let _ = writeln!(text, "- Week {week}: {title} (posted {posted})");
+            let _ = writeln!(text, "- Week {week}: {} (posted {posted})", one_line(title));
         }
     }
     let mut classes: Vec<(NaiveDate, &str)> = data
@@ -1374,7 +1374,7 @@ fn calendar_structure(
     if !classes.is_empty() {
         text.push_str("Class events:\n");
         for (day, title) in classes.iter().take(CALENDAR_STRUCTURE_EVENTS) {
-            let _ = writeln!(text, "- {day}: {title}");
+            let _ = writeln!(text, "- {day}: {}", one_line(title));
         }
     }
     text.trim_end().to_string()
