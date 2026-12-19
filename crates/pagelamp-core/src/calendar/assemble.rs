@@ -892,10 +892,10 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         }
         if weekdays(span) >= LONG_BREAK_WEEKDAYS {
             long_breaks.push(field);
-            let classes = first_fields.iter().chain(last_fields.iter().flatten());
-            for class in classes.filter(|class| span.contains(class.date)) {
-                dont_fit(0, &[class, field]);
-            }
+        }
+        let classes = first_fields.iter().chain(last_fields.iter().flatten());
+        for class in classes.filter(|class| span.contains(class.date)) {
+            dont_fit(0, &[class, field]);
         }
     }
     if long_breaks.len() > MAX_LONG_BREAKS {
@@ -2464,7 +2464,7 @@ mod tests {
 
     /// A class in a week off: one of the two is read wrong.
     #[test]
-    fn a_first_class_in_a_week_off_doesnt_fit() {
+    fn a_first_class_on_a_day_off_doesnt_fit() {
         let off = |start, end| {
             let mut dates = no_break();
             let days = (date(2026, 9, start), Some(date(2026, 9, end)));
@@ -2474,6 +2474,8 @@ mod tests {
         };
         let misfit = (NotShownCode::DatesDontFit, 0);
         assert!(off(8, 11).contains(&misfit));
+        // Also when it is that day only.
+        assert!(off(8, 8).contains(&misfit));
         assert!(!off(9, 10).contains(&misfit));
         assert!(!off(14, 18).contains(&misfit));
     }
