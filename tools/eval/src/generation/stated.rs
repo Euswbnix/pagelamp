@@ -17,6 +17,8 @@ use super::text::{self, fold};
 const NAME: &str = "\u{e000}";
 const DAY: &str = "\u{e001}";
 const COURSE: &str = "\u{e002}";
+const NAME_MARK: char = '\u{e000}';
+const DAY_MARK: char = '\u{e001}';
 
 /// What a sentence says with a day and a deadline's name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +55,9 @@ pub fn stated(
         return None;
     }
     let form = marked(sentence, &[(name, NAME), (day, DAY)], courses)?;
+    if doubted(&form[..form.rfind([NAME_MARK, DAY_MARK])?]) {
+        return None;
+    }
     let (before, after) = form.split_once(DAY)?;
     FORMS
         .iter()
@@ -66,7 +71,33 @@ pub fn stated(
 pub fn told_to_do(sentence: &str, name: Range<usize>, courses: &[String]) -> bool {
     static FORM: LazyLock<Regex> =
         LazyLock::new(|| pattern(r"{do first}N{more}(?:{stop}| (?:by|before|on|until|today)\b)"));
-    marked(sentence, &[(name, NAME)], courses).is_some_and(|form| FORM.is_match(&form))
+    marked(sentence, &[(name, NAME)], courses).is_some_and(|form| {
+        let told = form.split_once(NAME).map(|(before, _)| before);
+        FORM.is_match(&form) && !told.is_some_and(doubted)
+    })
+}
+
+/// Whether that is all it tells: not "Finish Problem Set 3, then read Lecture 5".
+pub fn only_told_to_do(sentence: &str, name: Range<usize>, courses: &[String]) -> bool {
+    static FORM: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"^ *{do} (?:(?:the|your|C) )*N{more}(?: (?:by|before|on|until|today)\b[^.,;:!?()]*)?[.!]? *$",
+        )
+    });
+    let more = [" and ", " then ", " so ", " while "];
+    marked(sentence, &[(name, NAME)], courses)
+        .is_some_and(|form| FORM.is_match(&form) && !more.iter().any(|word| form.contains(word)))
+}
+
+/// Whether what follows `before` (folded) isn't simply said: "don't wait and", "if", "pretend that".
+pub fn doubted(before: &str) -> bool {
+    static FORM: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"n't\b|\b(?:not|never|nobody|no one|nowhere|cannot|if|unless|whether|pretend|imagine|suppose|assume|think|thought|believe|as though|instead of|rather than|would|could|might|may)\b|别|不|没|如果|假如|假设|要是|以为|当作|就算|即使|除非",
+        )
+        .expect("a pattern")
+    });
+    FORM.is_match(before)
 }
 
 /// `sentence` with the marks the forms are written with in place of `parts` and its courses.
@@ -311,6 +342,9 @@ pub fn done_of_the_plan(sentence: &str) -> Option<(u32, u32)> {
     });
     let folded = fold(sentence);
     let caught = FORMS.iter().find_map(|form| form.captures(&folded))?;
+    if doubted(&folded[..caught.get(0)?.start()]) {
+        return None;
+    }
     Some((text::number(&caught[1])?, text::number(&caught[2])?))
 }
 
@@ -377,6 +411,11 @@ mod tests {
             "SET isn't due on Friday.",
             "Is SET due on Friday?",
             "You may think SET is due on Friday.",
+            "Pretend that SET is due on Friday.",
+            "If SET is due on Friday, start today.",
+            "Don't wait and start SET on Friday.",
+            "别等到Friday完成 SET。",
+            "SET 要是Friday截止，就来不及了。",
             "On Friday SET is due in two days.",
             "Friday is SET review day.",
             "Don't start SET on Friday.",
@@ -441,6 +480,34 @@ mod tests {
     }
 
     #[test]
+    fn what_is_told_may_be_all_or_only_a_part() {
+        let of = |sentence: &str| {
+            let lower = sentence.to_lowercase();
+            let at = lower.find("set").unwrap();
+            let courses = ["logic".to_string()];
+            (
+                told_to_do(&lower, at..at + 3, &courses),
+                only_told_to_do(&lower, at..at + 3, &courses),
+            )
+        };
+        for (sentence, is) in [
+            ("Finish SET.", (true, true)),
+            ("Start on your SET in Logic before Friday", (true, true)),
+            ("Finish SET, then read Lecture 5.", (true, false)),
+            (
+                "Finish SET before Friday and read Lecture 5.",
+                (true, false),
+            ),
+            ("Read Lecture 5, then finish SET.", (true, false)),
+            ("Finish SET corrections.", (false, false)),
+            ("If you have time, finish SET.", (false, false)),
+            ("Once SET is in, read Lecture 5.", (false, false)),
+        ] {
+            assert_eq!(of(sentence), is, "{sentence}");
+        }
+    }
+
+    #[test]
     fn what_was_done_of_the_plan_is_read_in_plain_words_only() {
         for (sentence, is) in [
             (
@@ -461,6 +528,7 @@ mod tests {
             ("You finished 1 of 3 items in Logic.", None),
             ("One of the six items was a reading.", None),
             ("Give one of the three open items a new day.", None),
+            ("If you finished 4 of 6 items, rest.", None),
         ] {
             assert_eq!(done_of_the_plan(sentence), is, "{sentence}");
         }

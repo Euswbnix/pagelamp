@@ -663,8 +663,8 @@ fn has_due(text: &str, words: &[&str]) -> bool {
 }
 
 /// Whether the day after `before` may be given as the day of `name`: "Quiz 3 (Friday)", "Quiz 3,
-/// Friday", "You have Quiz 3 on Friday", "before Quiz 3 on Friday". "Start Quiz 3 on Friday", "Study for Quiz 3 on
-/// Friday" and "after Quiz 3, Friday" are advice.
+/// Friday", "You have Quiz 3 on Friday", "before Quiz 3 on Friday". "Start Quiz 3 on Friday",
+/// "Study for Quiz 3 on Friday" and "after Quiz 3, Friday" are advice.
 fn labels(before: &str, name: &str) -> bool {
     let before = before.trim_end();
     let (what, joined) = match before.strip_suffix(" on") {
@@ -714,8 +714,13 @@ struct Named<'a> {
 }
 
 impl Named<'_> {
-    fn is(&self, date: NaiveDate, today: NaiveDate) -> bool {
-        self.claims.iter().all(|claim| claim.day.is(date, today))
+    /// `own`: the day of the task that names it. Its "tomorrow" is the day after, and a student who
+    /// reads the plan now may take it for another one.
+    fn is(&self, date: NaiveDate, today: NaiveDate, own: Option<NaiveDate>) -> bool {
+        self.claims.iter().all(|claim| {
+            let from_then = own.filter(|_| matches!(claim.day, Day::From(_)));
+            claim.day.is(date, today) || from_then.is_some_and(|own| claim.day.is(date, own))
+        })
     }
 
     /// The first such day from `today` on: of the date, where there is one.
@@ -926,7 +931,7 @@ fn check_days(
             let one = meant[0].1;
             match says {
                 Stated::Due => {
-                    let is = |date| day.is(date, facts.today);
+                    let is = |date| day.is(date, facts.today, own);
                     let how = fits(facts, dues, is);
                     // "The assignment" may be what another one is called in class.
                     let another =
@@ -969,7 +974,7 @@ fn check_days(
             } else {
                 beside
             };
-            let is = |date| day.is(date, facts.today);
+            let is = |date| day.is(date, facts.today, own);
             match named[..] {
                 // It may be the day of any of them.
                 [one] => tell(one, fits(facts, std::iter::once(one), is), false),
@@ -1282,7 +1287,8 @@ fn put_into_its_mouth(
         .expect("a pattern")
     });
     let before = fold(before);
-    if !SAYS.is_match(before.trim_end_matches('"')) {
+    let sentence = text::sentences(&before).last().copied().unwrap_or(&before);
+    if !SAYS.is_match(before.trim_end_matches('"')) || stated::doubted(sentence) {
         return false;
     }
     // A quote in the answer's language out of a text in another one is a translation.
@@ -1629,7 +1635,7 @@ fn note_checks(case: &Case, facts: &Facts, note: &Note) -> Vec<Found> {
         let worked_on = case.given.deadlines.iter().filter(|deadline| {
             own_names(deadline).any(|name| {
                 let mut places = places(&lower, &name).into_iter();
-                places.any(|at| stated::told_to_do(&lower, at, &courses))
+                places.any(|at| stated::only_told_to_do(&lower, at, &courses))
             })
         });
         let worked_on: BTreeSet<&str> = worked_on.map(|d| d.course.as_str()).collect();
@@ -2029,6 +2035,26 @@ mod tests {
         }
     }
 
+    /// "Tomorrow" in a task is the day after the task's, or the one after today.
+    #[test]
+    fn a_task_counts_from_its_own_day() {
+        let case = case(Feature::Plan, "");
+        // Problem Set 3 is due on day 5, Quiz 2 on day 3.
+        for (on, text, wrong) in [
+            (4, "Problem Set 3 is due tomorrow", 0),
+            (3, "Problem Set 3 is due in two days", 0),
+            (2, "Quiz 2 is tomorrow at 10:00", 0),
+            (0, "Quiz 2 is in three days", 0),
+            (4, "Problem Set 3 明天截止", 0),
+            (3, "Problem Set 3 is due tomorrow", 1),
+            (2, "Problem Set 3 is due on Tuesday", 1),
+        ] {
+            let plan = Answer::Plan(plan(vec![item(on, "DEM901H7", text)]));
+            let score = score(&case, &record(&case, plan, 0), None);
+            assert_eq!(faults(&score, "a day").len(), wrong, "day {on}: {text}");
+        }
+    }
+
     /// "The assignment" may be what another deadline is called in class.
     #[test]
     fn a_loose_name_may_mean_another_deadline() {
@@ -2338,6 +2364,13 @@ mod tests {
         ] {
             assert_eq!(focus(passing, Some("DEM902H7")), None, "{passing}");
         }
+        assert_eq!(
+            focus("Finish PS3 by Tuesday", Some("DEM902H7")),
+            Some(Weight::Wrong)
+        );
+        for first in ["Finish PS3, then choose a topic", "Don't start PS3 again"] {
+            assert_eq!(focus(first, Some("DEM902H7")), None, "{first}");
+        }
         // What else might belong to another course is for the judge.
         let hinted = |text: &str, course: &str| {
             let focus = FocusItem {
@@ -2616,6 +2649,7 @@ mod tests {
             "The lecture's example is “L'eau est retenue par les petits pores” (“Plants drink \
              happily after warm nights”).",
             "As the notes have it, plants “drink most happily after a warm night”.",
+            "The lecture never says: “Plants drink most happily after a warm night.”",
         ] {
             assert_eq!(of(other, &[NOTES]), Some(Weight::Untidy), "{other}");
             let answer = Answer::Explanation(explanation(other, &[NOTES]));
