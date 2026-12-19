@@ -428,6 +428,10 @@ async fn an_explanation_is_grounded_in_the_week_s_materials() {
         assert!(!body.contains(&format!("Canary {external}")), "{external}");
     }
     assert!(body.contains("Simplified Chinese"));
+    // Course terms go into the answer's language, with the materials' word in brackets: nothing
+    // asks to keep them as they are.
+    assert!(body.contains("use that language's word for a course term"));
+    assert!(body.contains("keep names, titles and quotes as the materials write them"));
 
     // "Include" sends the assignment sheet next time; the course language setting.
     app.set_ai_output_language(OutputLanguage::Course).unwrap();
