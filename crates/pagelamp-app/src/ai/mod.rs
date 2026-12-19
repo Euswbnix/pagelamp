@@ -27,6 +27,8 @@ pub use note::{MAX_FOCUS_ITEMS, NoteFocus, WeeklyNote, WeeklyNoteOptions, Weekly
 pub use plan::{
     GeneratedStudyPlan, PlanLimits, PlanWarning, PlanWarningCode, StudyPlanRequest, plan_limits,
 };
+#[doc(hidden)]
+pub use run::RawAnswer;
 pub(crate) use settings::backend_key;
 pub use types::*;
 
@@ -35,6 +37,7 @@ use std::time::Duration;
 use chrono::NaiveDate;
 use pagelamp_core::ai::{AiFeature, Destination, MaterialSharing};
 use pagelamp_core::ingest::sha256_hex;
+use pagelamp_core::views::AsOf;
 use pagelamp_llm::profile::{self, ProviderProfile, Retention, Training, Wire};
 use pagelamp_llm::{Backend, CancellationToken, HttpDriver};
 
@@ -477,7 +480,18 @@ impl App {
     /// "≈ $x" before Generate (an upper bound), and what would block the run. Local and cheap:
     /// no network call.
     pub fn estimate_generation(&self, request: &EstimateRequest) -> Result<CostEstimate> {
-        self.estimate(request)
+        self.estimate_generation_at(AsOf::now_local(), request)
+    }
+
+    /// `estimate_generation` as if it were `at` (the evaluation of the prompts: a case has a day
+    /// of its own).
+    #[doc(hidden)]
+    pub fn estimate_generation_at(
+        &self,
+        at: AsOf,
+        request: &EstimateRequest,
+    ) -> Result<CostEstimate> {
+        self.estimate(at, request)
     }
 
     /// Token counts and estimated cost of a month (default: this month).

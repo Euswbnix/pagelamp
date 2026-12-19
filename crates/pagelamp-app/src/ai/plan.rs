@@ -13,7 +13,7 @@
 
 use std::collections::HashSet;
 
-use chrono::{SubsecRound, Utc};
+use chrono::SubsecRound;
 use pagelamp_core::ai::{AiFeature, BlockReason};
 use pagelamp_core::ai_gate::{
     ContextSummary, GateError, GatedContext, PlanScope, StudentNote, plan_context,
@@ -147,7 +147,23 @@ impl App {
         generation_id: &str,
         on_event: impl Fn(GenEvent) + Send + Sync,
     ) -> Result<GeneratedStudyPlan> {
-        let result = self.write_plan(&request, generation_id, &on_event).await;
+        self.generate_study_plan_at(AsOf::now_local(), request, generation_id, on_event)
+            .await
+    }
+
+    /// `generate_study_plan` as if it were `at` (the evaluation of the prompts: a case has a day
+    /// of its own).
+    #[doc(hidden)]
+    pub async fn generate_study_plan_at(
+        &self,
+        at: AsOf,
+        request: StudyPlanRequest,
+        generation_id: &str,
+        on_event: impl Fn(GenEvent) + Send + Sync,
+    ) -> Result<GeneratedStudyPlan> {
+        let result = self
+            .write_plan(at, &request, generation_id, &on_event)
+            .await;
         on_event(GenEvent::Finished { ok: result.is_ok() });
         result
     }
@@ -217,6 +233,7 @@ impl App {
 
     async fn write_plan(
         &self,
+        at: AsOf,
         request: &StudyPlanRequest,
         generation_id: &str,
         on_event: &(dyn Fn(GenEvent) + Send + Sync),
@@ -227,8 +244,7 @@ impl App {
         on_event(GenEvent::Stage {
             stage: GenStage::BuildingContext,
         });
-        let at = AsOf::now_local();
-        let started = Utc::now().trunc_subsecs(0);
+        let started = at.now.trunc_subsecs(0);
         let days_off: Vec<chrono::Weekday> =
             request.days_off.iter().map(|day| day.weekday()).collect();
         let scope = PlanScope {

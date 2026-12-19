@@ -18,6 +18,7 @@ use pagelamp_core::ai::{
 use pagelamp_core::model::*;
 use pagelamp_core::secrets::MemorySecrets;
 use pagelamp_core::store::{GenerationStatus, Store};
+use pagelamp_core::views::AsOf;
 use serde_json::json;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -647,6 +648,36 @@ async fn no_course_to_plan_for_is_known_before_the_click_and_sends_nothing() {
         assert!(store.generation(id).unwrap().is_none(), "{id}");
     }
     assert!(app.activity().items.is_empty());
+}
+
+/// For the evaluation of the prompts: a plan on a day of its own, and what the model said, kept
+/// even when the student gets nothing of it.
+#[tokio::test]
+async fn a_plan_can_be_written_on_another_day_and_its_raw_answer_kept() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let server = with_local_model(&app).await;
+    let bad = json!({"plan": "read everything"});
+    Mock::given(method("POST"))
+        .respond_with(answer(&bad))
+        .mount(&server)
+        .await;
+    let date = NaiveDate::from_ymd_opt(2027, 2, 8).unwrap();
+    let at = AsOf::at(date.and_hms_opt(9, 0, 0).unwrap().and_utc(), date);
+    let write =
+        |id: &'static str| app.generate_study_plan_at(at, StudyPlanRequest::default(), id, |_| {});
+    write("plan-1").await.unwrap_err();
+    let body = String::from_utf8(chat_requests(&server).await[0].body.clone()).unwrap();
+    assert!(body.contains("Today: Monday, 2027-02-08"), "{body}");
+    assert_eq!(app.raw_answer(), None);
+
+    app.keep_raw_answers();
+    write("plan-2").await.unwrap_err();
+    let raw = app.raw_answer().unwrap();
+    assert!(raw.text.starts_with(&bad.to_string()), "{raw:?}");
+    // The next run starts afresh.
+    write("plan-3").await.unwrap_err();
+    assert_eq!(app.raw_answer(), Some(raw));
 }
 
 #[tokio::test]

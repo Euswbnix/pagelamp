@@ -23,7 +23,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{DateTime, Utc};
 use pagelamp_core::ai::{AiFeature, BlockReason, Destination, UsageRecord};
@@ -32,13 +32,26 @@ use pagelamp_core::store::{GenerationRecord, GenerationStatus, Store, usage_cuto
 use pagelamp_llm::estimate::{cjk_tenths, count_tokens_upper, usage_cost};
 use pagelamp_llm::request::Notice;
 use pagelamp_llm::{
-    CancellationToken, GenerateRequest, LlmError, MaySend, OutputSpec, StreamEvent, Usage,
+    CancellationToken, GenerateRequest, LlmError, MaySend, OutputSpec, StopReason, StreamEvent,
+    Usage,
 };
 
 use super::settings::backend_key;
 use super::{BackendRef, GenEvent, GenNoticeCode, GenStage, ModelChoice, TokenUsage};
 use crate::activity::ActivityGuard;
 use crate::{App, AppError, AppErrorKind, Result};
+
+/// What a model said in the last run, word for word, and how its answer ended
+/// (`App::keep_raw_answers`).
+#[doc(hidden)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RawAnswer {
+    /// Every call's text, a repair's after the answer it repairs.
+    pub text: String,
+    /// "complete", "max_tokens", "refusal", "content_filter"; `None` for a call that failed, or
+    /// whose answer didn't fit the format.
+    pub stop: Option<&'static str>,
+}
 
 /// The runs in progress in this process, by generation id. A batch ("Read syllabi for N
 /// courses") is a run too: its token is the parent of each course's run, so stopping the batch
@@ -359,6 +372,24 @@ pub(crate) enum Billing<'a> {
 }
 
 impl App {
+    /// Keep what the model of the last run said, in memory, for `raw_answer`. For the evaluation
+    /// of the prompts alone, which shows why an answer was thrown away: no shell calls it.
+    #[doc(hidden)]
+    pub fn keep_raw_answers(&self) {
+        *self.raw() = Some(RawAnswer::default());
+    }
+
+    /// What the model of the last run said; `None` unless `keep_raw_answers` was called.
+    #[doc(hidden)]
+    pub fn raw_answer(&self) -> Option<RawAnswer> {
+        self.raw().clone()
+    }
+
+    fn raw(&self) -> MutexGuard<'_, Option<RawAnswer>> {
+        let raw = self.state.raw_answer.lock();
+        raw.unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Register run `id` (a generation, or a batch of them) until the returned guard drops:
     /// `busy` if `id` already runs. With `parent` (its batch), stopping the batch stops it too,
     /// and the batch's `activity()` item stands for it.
@@ -474,8 +505,18 @@ impl App {
             cjk_tenths(profile.wire),
         );
         let text_answer = request.output == OutputSpec::Text;
+        if let Some(raw) = &mut *self.raw() {
+            *raw = RawAnswer::default();
+        }
         let forward = |event: StreamEvent| match event {
-            StreamEvent::TextDelta(text) if text_answer => on_event(GenEvent::TextDelta { text }),
+            StreamEvent::TextDelta(text) => {
+                if let Some(raw) = &mut *self.raw() {
+                    raw.text.push_str(&text);
+                }
+                if text_answer {
+                    on_event(GenEvent::TextDelta { text });
+                }
+            }
             StreamEvent::Notice(Notice::JsonFallback) => on_event(GenEvent::Notice {
                 code: GenNoticeCode::JsonFallback,
             }),
@@ -506,6 +547,14 @@ impl App {
         };
         match result {
             Ok(outcome) => {
+                if let Some(raw) = &mut *self.raw() {
+                    raw.stop = Some(match outcome.stop {
+                        StopReason::Complete => "complete",
+                        StopReason::MaxTokens => "max_tokens",
+                        StopReason::Refusal(_) => "refusal",
+                        StopReason::ContentFilter => "content_filter",
+                    });
+                }
                 let cost = self.record_run_usage(
                     request.backend,
                     &model,

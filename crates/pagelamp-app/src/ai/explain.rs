@@ -17,7 +17,7 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
-use chrono::{SubsecRound, Utc};
+use chrono::SubsecRound;
 use pagelamp_core::ai::{AiFeature, BlockReason, Destination, ModelErrorKind};
 use pagelamp_core::ai_gate::{
     AnswerLanguage, ContextManifest, ContextSummary, GateError, GatedContext, LeftOutMaterial,
@@ -161,8 +161,31 @@ impl App {
         options: ExplainOptions,
         on_event: impl Fn(GenEvent) + Send + Sync,
     ) -> Result<WeeklyExplanation> {
+        self.explain_week_at(
+            AsOf::now_local(),
+            course,
+            week,
+            generation_id,
+            options,
+            on_event,
+        )
+        .await
+    }
+
+    /// `explain_week` as if it were `at` (the evaluation of the prompts: a case has a day of its
+    /// own).
+    #[doc(hidden)]
+    pub async fn explain_week_at(
+        &self,
+        at: AsOf,
+        course: &str,
+        week: Option<u32>,
+        generation_id: &str,
+        options: ExplainOptions,
+        on_event: impl Fn(GenEvent) + Send + Sync,
+    ) -> Result<WeeklyExplanation> {
         let result = self
-            .write_explanation(course, week, generation_id, &options, &on_event)
+            .write_explanation(at, course, week, generation_id, &options, &on_event)
             .await;
         on_event(GenEvent::Finished { ok: result.is_ok() });
         result
@@ -327,6 +350,7 @@ impl App {
 
     async fn write_explanation(
         &self,
+        at: AsOf,
         course: &str,
         week: Option<u32>,
         generation_id: &str,
@@ -338,8 +362,7 @@ impl App {
         on_event(GenEvent::Stage {
             stage: GenStage::BuildingContext,
         });
-        let at = AsOf::now_local();
-        let started = Utc::now().trunc_subsecs(0);
+        let started = at.now.trunc_subsecs(0);
         // Read before asking where the model runs: the course and its own state, the model, and
         // the answer's language (a broken setting fails before a model server is asked). The
         // store isn't held across the model calls.
