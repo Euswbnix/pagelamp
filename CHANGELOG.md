@@ -270,7 +270,9 @@ On the main branch for the next pre-release; in no release yet.
   course and hold its dates. Names that much else has too ("Learning guide", "Organisatorisches",
   "Essay 1 outline"), and those of a series ("Module Guide 1" to "10"), count only when the text has
   a dated schedule. Titles of graded work stay out, also beside such a name ("Assignment 2 - Teaching
-  plan"). As before, you see which materials would be read, and can remove any of them.
+  plan", "Devoir 2 - Plan de cours"), and so do lists of a class's people or marks. A name with all
+  its words joined is found only for some of them ("unitoutline.pdf" isn't). As before, you see which
+  materials would be read, and can remove any of them.
 - Proposed dates are there to compare with your outline, and nothing is accepted unseen. PageLamp
   reads the outline a second time itself and lists what it doesn't show in plain words: the first or
   last class, which week number follows a break, the year, or days off it can't place ("The outline

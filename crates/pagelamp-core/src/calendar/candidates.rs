@@ -228,8 +228,11 @@ fn regex(pattern: &str) -> Regex {
 
 /// The names that say it outright: they come first, they count in a series too ("Week 1 -
 /// Syllabus"), and no word for graded work beside them keeps them out.
-static TITLE_SYLLABUS: LazyLock<Regex> =
-    LazyLock::new(|| regex(r"(?i)syllab(?:us|i)(?:\d|(?-u:\b))|course\s*outline(?-u:\b)"));
+static TITLE_SYLLABUS: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)syllab(?:us|i)(?:\d|(?-u:\b))|course\s*outline(?-u:\b)|(?:课程|教学)大纲|(?:課程|教學)大綱",
+    )
+});
 
 /// Names of an outline. A title is matched as `plain_title` writes it.
 static TITLE_OUTLINE: LazyLock<Regex> = LazyLock::new(|| {
@@ -240,6 +243,8 @@ static TITLE_OUTLINE: LazyLock<Regex> = LazyLock::new(|| {
         r"|(?:lehrveranstaltungs|veranstaltungs|vorlesungs|(?:pro|haupt|ober|block)?seminar|kurs)\s?(?:plan|programm|beschreibung|[üu]e?bersicht|gliederung|konzept|ablauf)",
         r"|modul\s?beschreibung|semester\s?programm",
         r")(?-u:\b)",
+        // "demo101outline.pdf"; "essay2outline" is a piece of work's.
+        r"|\d{3}outline(?-u:\b)",
         // "Plan de cours", "Livret du cours"; "Plan du cours 3" is a lecture's.
         r"|(?-u:\b)(?:plan\s?de\s?cours|(?:plan|livret|guide|fiche|brochure|descripti(?:f|on)|fiche\s+descriptive|programme|pr[ée]sentation|organisation)",
         r"(?:\s+(?:d[ée]taill[ée]e?|g[ée]n[ée]rale?|d'accueil))?\s+(?:d[eu]\s+(?:cours|s[ée]minaire|module|trimestre)|(?:de\s+l'|d')(?:enseignement|ue)))(?:\s*$|\s*[^\s\d]|\s*\d{4})",
@@ -279,14 +284,52 @@ static TITLE_LIKELY: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
-/// The outline of a piece of work or of one lecture: "Essay 1 outline", "Lecture 3 outline",
-/// "Outline of the argument".
+/// The outline of a piece of work or of one lecture: "Essay 1 outline", "Essay 2 - draft outline",
+/// "Lecture 3 outline", "Outline of the argument", "Outline - Essay.docx". ("Outline Report
+/// Writing" is of a course with such a name.)
 static PART_OUTLINE: LazyLock<Regex> = LazyLock::new(|| {
-    regex(concat!(
-        r"(?i)(?-u:\b)(?:(?:essay|report|project|proposal|thesis|dissertation|presentation|speech|argument|chapter|ch|assignment|homework|hw|lab|quiz|test|exam|midterm|(?:final|term|research)\s+paper)\s*(?:#?\s*\d{1,2})?\s+outline",
-        r"|(?:lecture|lec|class|topic|unit|module|paper|part)\s*#?\s*\d{1,2}\s+outline",
-        r"|outline\s+(?:of|for)\s+(?:the|your|an?)\s+(?:essay|report|project|proposal|thesis|dissertation|presentation|speech|argument|chapter|paper|lecture|talk))(?-u:\b)",
+    regex(&format!(
+        concat!(
+            r"(?i)(?-u:\b)(?:(?:essay|report|project|proposal|thesis|dissertation|presentation|speech|argument|chapter|ch|assignment|homework|hw|lab|quiz|test|exam|midterm|case\s+study|literature\s+review|(?:final|term|research)\s+paper)\s*(?:#?\s*\d{{1,2}})?(?:\s+(?:draft|detailed|rough|final|annotated|first|second))*\s+outline",
+            r"|(?:lecture|lec|class|topic|unit|module|paper|part)\s*#?\s*\d{{1,2}}\s+outline",
+            r"|outline\s+(?:of|for)\s+(?:the|your|my|an?)\s+(?:essay|report|project|proposal|thesis|dissertation|presentation|speech|argument|chapter|paper|lecture|talk)",
+            r"|outline\s+(?:(?:of|for)\s+)?(?:essay|report|paper|thesis)\s*(?:\d{{1,2}})?(?:\s+{FILE_TYPE})?\s*$)(?:\W|$)",
+        ),
+        FILE_TYPE = FILE_TYPE
     ))
+});
+
+/// The type of a file at the end of its name.
+const FILE_TYPE: &str = "(?:pdf|docx?|html?|md|txt|rtf|odt)";
+
+/// Words for graded work in other languages than English, where they stand before an outline's
+/// name: "Devoir 2 - Plan de cours", "作业2 教学计划". After it they are about the course: "Plan de
+/// cours et examens", "课程介绍及考试安排".
+static GRADED_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?:^|\W)(?:devoirs?|travail\s*\d{1,2}|examen|corrig[ée]s?|hausarbeit(?:en)?|hausaufgaben?|aufgaben?\s*\d{1,2}|klausur)(?:\W|$)|作[业業]|[试試]卷|答案|期[中末]|考[试試]",
+    )
+});
+/// "教学计划作业.docx"
+static GRADED_AT_END: LazyLock<Regex> =
+    LazyLock::new(|| regex(&format!(r"(?i)作[业業]\s*\d{{0,2}}\s*{FILE_TYPE}?\s*$")));
+/// More than one piece of graded work: they count where a title names no outline ("Statistics
+/// assignments.pdf"; "Statistics outline and assignments.pdf" is the course's).
+static GRADED_PLURAL: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?-u:\b)(?:assignments|homeworks|problem\s+sets|psets|quizzes|exams|midterms|tests|lab\s+reports)(?-u:\b)",
+    )
+});
+/// "Course information and exam dates": these are dates of the course.
+static GRADED_DATES: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?i)(?-u:\b)(?:exam|mid-?\s?term|quiz|test|assignment|homework)\s+dates?(?-u:\b)")
+});
+/// Lists of the people in a course, or of their marks ("Statistics class list.docx"); a lecture
+/// list and a reading list are none.
+static PEOPLE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?-u:\b)(?:sign\s?-?ups?|groups|participants|students|roster|grades|marks|teilnehmerliste)(?-u:\b)|liste\s+des\s+[ée]tudiant|名[单單]",
+    )
 });
 
 /// What a title calls a pattern for an outline.
@@ -310,7 +353,7 @@ static PATTERN_AFTER: LazyLock<Regex> = LazyLock::new(|| {
 /// A week's or a session's number: "Module guide, week 3", "Seminarplan Sitzung 3", "教学计划 第3周".
 static PART_NUMBER: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)(?-u:\b)(?:(?P<session>sessions?)|weeks?|wk|semaines?|sitzung(?:en)?|wochen?)\s*#?\s*(?P<n>\d{1,2})(?-u:\b)|s[ée]ances?\s*(?P<seance>\d{1,2})(?-u:\b)|第\s*(?:\d{1,2}|[一二三四五六七八九十]{1,3})\s*(?:[周週讲講课課]|次[课課])",
+        r"(?i)(?-u:\b)(?:(?P<session>sessions?)|weeks?|wk|semaines?|sitzung(?:en)?|wochen?)\s*#?\s*(?P<n>\d{1,2})(?-u:\b)|s[ée]ances?\s*(?P<seance>\d{1,2})(?-u:\b)|第\s*(?P<zh>\d{1,2}|[一二三四五六七八九十]{1,3})\s*(?:[周週讲講课課]|次[课課])",
     )
 });
 
@@ -591,11 +634,21 @@ fn title_name(title: &str, own: &OwnName) -> Option<TitleName> {
     TITLE_LIKELY.is_match(title).then_some(TitleName::Likely)
 }
 
-/// The words beside a name that say something: no session, type of a document, version or copy.
+/// `title` without the marks of a copy, a version, a school year and a section ("(1)", "v2",
+/// "Copy of", "2026-27", "Section B", "2班").
+fn without_copies(title: &str) -> String {
+    static COPY: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)\(\d\)|(?-u:\b)(?:v\s*\d{1,2}|copy(?:\s+of)?|20\d{2}\s*[-/ ]\s*[2-4]\d|sec(?:tion)?[\s-]+[a-z])(?-u:\b)|\d{1,2}\s*班",
+        )
+    });
+    COPY.replace_all(&title.replace('_', " "), " ").into_owned()
+}
+
+/// The words of a title that say what it is about: no session, type of a document, version,
+/// section or copy.
 fn extra_words(text: &str) -> Vec<String> {
-    static COPY: LazyLock<Regex> =
-        LazyLock::new(|| regex(r"(?i)\(\d\)|(?-u:\b)v\s*\d{1,2}(?-u:\b)"));
-    let mut words = title_words(&COPY.replace_all(text, " "), |_| false);
+    let mut words = title_words(&without_copies(text), |_| false);
     words.retain(|word| !PLAIN_WORD.is_match(word));
     words
 }
@@ -611,27 +664,42 @@ fn is_pattern(title: &str, outline: Range<usize>) -> bool {
 }
 
 /// Whether a title is about one or a few weeks or sessions of the course. ("Weeks 1-12" are all
-/// of it, and "Summer Session 2" or "Session 1, 2026" is when it is taught.)
+/// of it; "Summer Session 2", "Session 1, 2026" and "Session 1 Unit Outline" say when it is
+/// taught.)
 fn names_one_week(title: &str) -> bool {
-    static TO: LazyLock<Regex> =
-        LazyLock::new(|| regex(r"(?i)^\s*(?:-|–|—|to|bis|[àa]|/)?\s*(\d{1,2})(?-u:\b)"));
-    static YEAR: LazyLock<Regex> = LazyLock::new(|| regex(r"^\W*20\d{2}(?-u:\b)"));
-    static SEASON: LazyLock<Regex> = LazyLock::new(|| {
+    static TO: LazyLock<Regex> = LazyLock::new(|| {
         regex(
-            r"(?i)(?:fall|autumn|winter|spring|summer|[ée]t[ée]|hiver|automne|printemps)\W*(?:20\d{2}\W*)?$",
+            r"(?i)^\s*(?:-|–|—|to|through|thru|bis|[àa至到]|/)?\s*(?:(?:weeks?|wk|semaines?|wochen?|sessions?|sitzung(?:en)?|s[ée]ances?)\s*#?\s*|第\s*)?(\d{1,2})(?-u:\b)",
         )
     });
+    static TERM: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?:^|\D)20\d{2}(?:\D|$)|(?-u:\b)(?:unit|subject|module)\s+outline(?-u:\b)|(?-u:\b)(?:fall|autumn|winter|spring|summer|[ée]t[ée]|hiver|automne|printemps)\W*session",
+        )
+    });
+    let number = |text: &str| text.parse::<u32>().unwrap_or(0);
+    let mut range_end = 0;
     PART_NUMBER.captures_iter(title).any(|found| {
         let whole = found.get(0).map_or(0..0, |m| m.range());
-        let (before, after) = (&title[..whole.start], &title[whole.end..]);
-        if found.name("session").is_some() && (SEASON.is_match(before) || YEAR.is_match(after)) {
+        // "Week 13" in "Week 1 to Week 13" ends a range.
+        if whole.start < range_end {
             return false;
         }
-        let number = |text: &str| text.parse::<u32>().unwrap_or(0);
-        let first = found.name("n").or(found.name("seance"));
-        let last = TO.captures(after).map(|to| number(&to[1]));
+        let first = ["n", "seance", "zh"]
+            .iter()
+            .find_map(|name| found.name(name))
+            .map(|first| number(first.as_str()));
+        let is_term = first.is_some_and(|first| (1..=3).contains(&first)) && TERM.is_match(title);
+        if found.name("session").is_some() && is_term {
+            return false;
+        }
+        let to = TO.captures(&title[whole.end..]);
+        let last = to.as_ref().and_then(|to| to.get(1));
+        if let Some(last) = &last {
+            range_end = whole.end + last.end();
+        }
         match (first, last) {
-            (Some(first), Some(last)) => last < number(first.as_str()) + MIN_DATED_WEEKS as u32,
+            (Some(first), Some(last)) => number(last.as_str()) < first + MIN_DATED_WEEKS as u32,
             _ => true,
         }
     })
@@ -643,10 +711,16 @@ fn is_document(material: &Material) -> bool {
 
 /// What the titles of a series have in common: "Module Guide 3" and "Module Guide 4", "1.0 Module
 /// Overview" and "2.0 Module Overview", "Unit overview: maps" and "Unit overview: rivers". One
-/// that says no more than the name ("Module guide.pdf", "Module guide (1).pdf"), or that has the
-/// course's own, is in no series with those.
+/// that says no more than the name ("Module guide.pdf", "DEMO101 Unit outline (1).pdf"), or that
+/// has the course's own, is in no series with those.
 fn title_key(title: &str, own: &OwnName) -> String {
-    let plain = plain_title(title).to_lowercase();
+    // A "Unit outline" isn't one of the essays' and lectures' outlines.
+    static KIND: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?-u:\b)(?:course|module|unit|subject|seminar|class|paper)\s+$"));
+    let mut plain = plain_title(title).to_lowercase();
+    if let Some(name) = own.name_in(&plain) {
+        plain.replace_range(name, " ");
+    }
     let in_series = [&TITLE_OUTLINE, &TITLE_INFO]
         .iter()
         .find_map(|names| names.find(&plain));
@@ -655,10 +729,40 @@ fn title_key(title: &str, own: &OwnName) -> String {
         let words = plain.split(|c: char| !c.is_alphanumeric());
         return words.filter(|word| !is_small(word)).collect();
     };
-    let (before, after) = (&plain[..name.start()], &plain[name.end()..]);
-    let alone = extra_words(before).is_empty() && extra_words(after).is_empty();
-    let name: Vec<&str> = name.as_str().split_whitespace().take(2).collect();
+    let start = KIND.find(&plain[..name.start()]);
+    let start = start.map_or(name.start(), |kind| kind.start());
+    let says_more = |text: &str| {
+        let words = own.title_words(&without_copies(text));
+        let mut others = words.iter().filter(|word| !own.is_code(word));
+        others.any(|word| !PLAIN_WORD.is_match(word))
+    };
+    let alone = !says_more(&plain[..start]) && !says_more(&plain[name.end()..]);
+    let name: Vec<&str> = plain[start..name.end()]
+        .split_whitespace()
+        .take(2)
+        .collect();
     format!("{} {alone} {}", name.join(" "), own.is_in(title))
+}
+
+/// How many documents there are of each `title_key`. Copies, versions, sections, years and file
+/// types of one document are one ("Outline.pdf", "Outline (1).pdf", "Outline.docx"), but pages
+/// with the very same title are as many as they are: every module has its "Module overview". What
+/// is a part's by its title counts for none.
+fn count_titles<'a>(
+    titles: impl Iterator<Item = &'a str>,
+    own: &OwnName,
+) -> HashMap<String, usize> {
+    let mut same: HashMap<(String, String), HashMap<String, usize>> = HashMap::new();
+    for title in titles.filter(|title| title_name(title, own) != Some(TitleName::Part)) {
+        let document = (title_key(title, own), extra_words(title).join(" "));
+        let titles = same.entry(document).or_default();
+        *titles.entry(title.to_lowercase()).or_default() += 1;
+    }
+    let mut counts = HashMap::new();
+    for ((key, _), titles) in same {
+        *counts.entry(key).or_default() += titles.into_values().max().unwrap_or(0);
+    }
+    counts
 }
 
 /// What the text of a document must have for its title to count.
@@ -689,9 +793,9 @@ fn title_says(title: &str, own: &OwnName, repeated: bool) -> TitleSays {
         Some(TitleName::Course(reason, score)) if !repeated => Some((reason, score)),
         _ => None,
     };
-    let own_title = own.title(title).map(|(own, _)| own);
-    let needs = match own_title {
-        Some(CourseTitle::Whole) if !repeated => Some(NeedsDates::Any),
+    let needs = match own.title(title) {
+        Some((CourseTitle::Whole, _)) if !repeated => Some(NeedsDates::Any),
+        Some((CourseTitle::Begins, rest)) if is_list_of_people(&rest) => None,
         Some(_) => Some(NeedsDates::Schedule),
         None => (names.is_none() && name.is_some()).then_some(NeedsDates::Schedule),
     };
@@ -704,19 +808,39 @@ fn title_says(title: &str, own: &OwnName, repeated: bool) -> TitleSays {
     }
 }
 
-/// Whether the title is that of graded work (D34), also after the course's own name ("Test
-/// Design homework" in "Test Design"), and doesn't name the calendar itself ("Exam schedule",
-/// "Syllabus"). A name that an outline shares with other things doesn't count there:
-/// "Assignment 2 - Teaching plan".
+/// Whether the words after the course's name call it a list of people (`PEOPLE`).
+fn is_list_of_people(rest: &[String]) -> bool {
+    let is_list = |at: usize| {
+        let before = at.checked_sub(1).map(|at| rest[at].as_str());
+        rest[at] == "list" && !matches!(before, Some("lecture" | "reading"))
+    };
+    (0..rest.len()).any(is_list) || PEOPLE.is_match(&rest.join(" "))
+}
+
+/// Whether the title is that of graded work (D34), the course's own name aside ("Test Design
+/// homework" in "Test Design"), and doesn't name the calendar itself ("Exam schedule",
+/// "Syllabus", "Unit outline with quiz dates"). A name that an outline shares with other things
+/// doesn't count there: "Assignment2_TeachingPlan".
 fn is_graded(title: &str, own: &OwnName) -> bool {
-    let plain = plain_title(title);
-    let names_calendar = matches!(title_name(title, own), Some(TitleName::Course(..)))
-        && (TITLE_SYLLABUS.is_match(&plain) || TITLE_SCHEDULE.is_match(&plain));
-    !names_calendar
-        && match own.title(title) {
-            Some((_, rest)) => looks_like_assessment(&rest.join(" ")),
-            None => looks_like_assessment(title),
+    let mut plain = plain_title(title);
+    if let Some(name) = own.name_in(&plain) {
+        plain.replace_range(name, " ");
+    }
+    let name = title_name(title, own);
+    if matches!(name, Some(TitleName::Course(..))) {
+        if TITLE_SYLLABUS.is_match(&plain) || TITLE_SCHEDULE.is_match(&plain) {
+            return false;
         }
+        plain = GRADED_DATES.replace_all(&plain, " ").into_owned();
+    }
+    let names = [&TITLE_OUTLINE, &TITLE_INFO, &TITLE_LIKELY];
+    let outline = names.iter().filter_map(|names| names.find(&plain));
+    let before = outline.map(|name| name.start()).min();
+    let begins = || matches!(own.title(title), Some((CourseTitle::Begins, _)));
+    looks_like_assessment(&plain)
+        || before.is_some_and(|end| GRADED_BEFORE.is_match(&plain[..end]))
+        || before.is_some() && GRADED_AT_END.is_match(&plain)
+        || name.is_none() && begins() && GRADED_PLURAL.is_match(&plain)
 }
 
 /// Whether a text has the course's schedule, in any language whose dates PageLamp reads: dated
@@ -727,10 +851,7 @@ fn has_schedule(parts: &[TextPart], start: Option<NaiveDate>) -> bool {
     // A date is read without a year that no course has ("Sept 15, 1925").
     static YEAR_AFTER: LazyLock<Regex> = LazyLock::new(|| regex(r"^,?\s*([12]\d{3})(?-u:\b)"));
     let is_near = |year: i32| start.is_none_or(|start| (0..=1).contains(&(year - start.year())));
-    if scan::dated_weeks(parts, is_near) >= MIN_DATED_WEEKS {
-        return true;
-    }
-    let mut days = BTreeSet::new();
+    let (mut days, mut months) = (BTreeSet::new(), BTreeSet::new());
     for part in parts {
         let order = numeric_order(&part.text);
         for line in part.text.lines() {
@@ -743,11 +864,14 @@ fn has_schedule(parts: &[TextPart], start: Option<NaiveDate>) -> bool {
             let near = date.start.year.or(written).is_none_or(is_near);
             if near && before.chars().count() <= LINE_START_CHARS {
                 days.insert((date.start.month, date.start.day));
+                months.insert(date.start.month);
+                if days.len() >= MIN_DATED_LINES && months.len() > 1 {
+                    return true;
+                }
             }
         }
     }
-    let months: BTreeSet<u32> = days.iter().map(|(month, _)| *month).collect();
-    days.len() >= MIN_DATED_LINES && months.len() > 1
+    scan::dated_weeks(parts, is_near) >= MIN_DATED_WEEKS
 }
 
 /// The reason and score of one material, if it is a candidate by itself.
@@ -938,7 +1062,7 @@ pub fn course_sources(
     let (resolved, _, lifecycle) = data.state(course, at, lend.as_ref(), false);
     let mut sources = candidates_in(store, course, &data, &resolved, &lifecycle, signals)?;
     if !course.hidden && course.ai_materials() == AiMaterialsState::Readable {
-        sources.extend(dated_parts(store, &data, &sources, signals)?.listed);
+        sources.extend(dated_parts(store, course, &data, &sources, signals)?.listed);
     }
     sources.sort_by_key(|entry| !entry.candidate.included);
     Ok(sources)
@@ -956,7 +1080,7 @@ pub fn dated_part_ids(
     let lend = data.session_lend(store, course, at, false)?;
     let (resolved, _, lifecycle) = data.state(course, at, lend.as_ref(), false);
     let candidates = candidates_in(store, course, &data, &resolved, &lifecycle, signals)?;
-    let parts = best_dated_parts(store, &data, &candidates, signals)?;
+    let parts = best_dated_parts(store, course, &data, &candidates, signals)?;
     Ok(parts
         .listed
         .into_iter()
@@ -1002,10 +1126,8 @@ pub(crate) fn candidates_in(
         .map(|m| (m.id.as_str(), m.name.as_str()))
         .collect();
     let own = OwnName::of(course);
-    let mut titles: HashMap<String, usize> = HashMap::new();
-    for material in data.materials.iter().filter(|m| is_document(m)) {
-        *titles.entry(title_key(&material.title, &own)).or_default() += 1;
-    }
+    let documents = data.materials.iter().filter(|m| is_document(m));
+    let titles = count_titles(documents.map(|m| m.title.as_str()), &own);
     let mut entries = Vec::with_capacity(data.materials.len());
     for material in &data.materials {
         let chunk_count = data.chunks_of(&material.id);
@@ -1034,9 +1156,15 @@ pub(crate) fn candidates_in(
         } else {
             TitleSays::default()
         };
+        let graded = is_graded(title, &own);
+        // Its text wouldn't change anything.
+        let is_named = says
+            .names
+            .is_some_and(|(_, score)| score > SCORE_DATED_TITLE);
         let dated_title = match says.needs {
             // Not downloaded, or a scan: the student sees what it's called.
             _ if chunk_count == 0 => says.lists_without_text,
+            _ if graded || is_named => false,
             Some(needs) => {
                 let chunks = store.get_chunks(&material.id, 0, None)?;
                 // Lecture notes and readers are named like the course too.
@@ -1056,7 +1184,7 @@ pub(crate) fn candidates_in(
             names_calendar,
             title_names: says.names,
             dated_title,
-            graded: is_graded(title, &own),
+            graded,
         });
     }
     let mut candidates = score_candidates(&entries, signals, teaching_start, resolved.tz);
@@ -1116,12 +1244,13 @@ pub(crate) struct DatedParts {
 /// None when no candidate is read: they only go along with a reading.
 pub(crate) fn dated_parts(
     store: &Store,
+    course: &Course,
     data: &CourseData,
     candidates: &[ScoredCandidate],
     signals: &CandidateSignals,
 ) -> crate::Result<DatedParts> {
     if candidates.iter().any(|c| c.candidate.included) {
-        best_dated_parts(store, data, candidates, signals)
+        best_dated_parts(store, course, data, candidates, signals)
     } else {
         Ok(DatedParts::default())
     }
@@ -1135,6 +1264,7 @@ pub(crate) fn dated_parts(
 /// what the student decided for that one would otherwise come back under another id.
 fn best_dated_parts(
     store: &Store,
+    course: &Course,
     data: &CourseData,
     candidates: &[ScoredCandidate],
     signals: &CandidateSignals,
@@ -1149,6 +1279,7 @@ fn best_dated_parts(
         wanted.filter_map(|m| m.content_hash.as_deref()).collect()
     };
     let removed_content = hashes(&removed);
+    let own = OwnName::of(course);
     let mut known = hashes(&|m| listed.contains(m.id.as_str()));
     let mut sources = Vec::new();
     let mut chunks = Vec::new();
@@ -1157,7 +1288,8 @@ fn best_dated_parts(
             && material.kind != MaterialKind::ExternalLink
             && material.text_status == TextStatus::Ok
             && data.chunks_of(&material.id) > 0
-            && !looks_like_assessment(&material.title);
+            && !looks_like_assessment(&material.title)
+            && !is_graded(&material.title, &own);
         if !usable {
             continue;
         }
@@ -1272,6 +1404,10 @@ mod tests {
 
     /// A course without materials: DEMO101, Writing Plainly.
     fn course_store() -> (Store, Course) {
+        store_of_course("Writing Plainly")
+    }
+
+    fn store_of_course(name: &str) -> (Store, Course) {
         let store = Store::open_in_memory().unwrap();
         store
             .upsert_source(&SourceRecord {
@@ -1290,7 +1426,7 @@ mod tests {
                 source_id: "s".into(),
                 external_id: "101".into(),
                 code: Some("DEMO101".into()),
-                name: "Writing Plainly".into(),
+                name: name.into(),
                 term_start: None,
                 term_end: None,
                 url: None,
@@ -1841,6 +1977,408 @@ mod tests {
         assert_eq!(candidates_of(&store).len(), 5);
     }
 
+    const SENTENCES: &str = "Classes begin on September 8, 2026. Reading week is October 26-30. \
+                             The last class is on December 4.";
+
+    /// The titles and scores that are found in a course called `name` with these documents, whose
+    /// texts give the dates in sentences; `with_text` false: not downloaded yet.
+    fn found_in(name: &str, titles: &[&str], with_text: bool) -> Vec<(String, u32)> {
+        let (store, _) = store_of_course(name);
+        let mut names = HashMap::new();
+        for (n, title) in titles.iter().enumerate() {
+            let id = format!("m{n}");
+            add_text(&store, &id, title, SENTENCES);
+            if !with_text {
+                store.replace_chunks(&id, &[]).unwrap();
+                let state = TextStatus::NotDownloaded;
+                store.set_text_state(&id, state, None, None).unwrap();
+            }
+            names.insert(id, title.to_string());
+        }
+        let found = candidates_of(&store).into_iter();
+        let mut found: Vec<_> = found
+            .filter_map(|(id, _, score)| Some((names.get(&id)?.clone(), score)))
+            .collect();
+        found.sort();
+        found
+    }
+
+    /// The outline is in no series with the outlines of essays and lectures, nor with guides that
+    /// have a number, also before it is downloaded.
+    #[test]
+    fn the_outline_stays_beside_outlines_of_other_things() {
+        let lectures = [
+            "DEMO101 Lecture 1 outline.pdf",
+            "DEMO101 Lecture 2 outline.pdf",
+            "DEMO101 Lecture 3 outline.pdf",
+        ];
+        let guides: Vec<String> = (1..=10)
+            .map(|n| format!("DEMO101 Module guide {n}.pdf"))
+            .collect();
+        let guides: Vec<&str> = guides.iter().map(String::as_str).collect();
+        let essays = [
+            "Essay outline.docx",
+            "Presentation outline.docx",
+            "Report outline.docx",
+        ];
+        let topics = [
+            "Rivers outline.pdf",
+            "Maps outline.pdf",
+            "Roads outline.pdf",
+        ];
+        let named = [
+            "Writing Plainly Rivers outline.pdf",
+            "Writing Plainly Maps outline.pdf",
+            "Writing Plainly Roads outline.pdf",
+        ];
+        for (real, others) in [
+            ("Unit outline.pdf", &essays[..]),
+            ("Unit_Outline.pdf", &topics),
+            ("Subject Outline 2026.pdf", &topics),
+            ("Module outline.pdf", &topics),
+            ("Paper outline.pdf", &topics),
+            ("Seminar Outline Fall 2026.pdf", &topics),
+            ("Class Outline.pdf", &topics),
+            ("Outline - The City.pdf", &essays),
+            ("Writing Plainly Outline.pdf", &named),
+            ("DEMO101 Outline.pdf", &lectures),
+            ("DEMO101 Writing Plainly Outline.pdf", &lectures),
+            ("DEMO101 Module guide.pdf", &guides),
+        ] {
+            let titles: Vec<&str> = others.iter().copied().chain([real]).collect();
+            for with_text in [true, false] {
+                let found = found_in("Writing Plainly", &titles, with_text);
+                let found: Vec<_> = found.iter().filter(|(title, _)| title == real).collect();
+                assert_eq!(found, [&(real.to_string(), 78)], "{real} {with_text}");
+            }
+            // What is another's outline needs a schedule.
+            let found = found_in("Writing Plainly", &titles, true);
+            assert_eq!(found.len(), 1, "{found:?}");
+        }
+        // The page that every module has.
+        let mut pages = vec!["Module Outline"; 10];
+        pages.push("Syllabus.pdf");
+        let syllabus = [("Syllabus.pdf".to_string(), 80)];
+        assert_eq!(found_in("Writing Plainly", &pages, true), syllabus);
+    }
+
+    /// Copies, versions, sections and years of one outline don't rule each other out.
+    #[test]
+    fn copies_of_one_outline_are_no_series() {
+        for (titles, score) in [
+            (
+                [
+                    "DEMO101 outline.pdf",
+                    "DEMO101 outline.docx",
+                    "DEMO101 outline (1).pdf",
+                ],
+                78,
+            ),
+            (["Outline", "Outline.pdf", "Outline.docx"], 78),
+            (["Outline v1.pdf", "Outline v2.pdf", "Outline_v3.pdf"], 78),
+            (
+                ["Outline.pdf", "Copy of Outline.pdf", "Outline copy.pdf"],
+                78,
+            ),
+            (
+                [
+                    "Module Guide 1.pdf",
+                    "Copy of Module Guide 1.pdf",
+                    "Module Guide 2.pdf",
+                ],
+                78,
+            ),
+            (
+                [
+                    "DEMO101 Outline Section 1.pdf",
+                    "DEMO101 Outline Section 2.pdf",
+                    "DEMO101 Outline Section 3.pdf",
+                ],
+                78,
+            ),
+            (
+                [
+                    "Outline Section A.pdf",
+                    "Outline Section B.pdf",
+                    "Outline-Section-C.pdf",
+                ],
+                78,
+            ),
+            (
+                [
+                    "Outline LEC0101.pdf",
+                    "Outline LEC0201.pdf",
+                    "Outline LEC5101.pdf",
+                ],
+                78,
+            ),
+            (
+                [
+                    "DEMO101 Outline 2024.pdf",
+                    "DEMO101 Outline 2025.pdf",
+                    "DEMO101 Outline 2026.pdf",
+                ],
+                78,
+            ),
+            (
+                [
+                    "Unit outline 2024-25.pdf",
+                    "Unit outline 2025-26.pdf",
+                    "Unit outline 2026-27.pdf",
+                ],
+                78,
+            ),
+            (
+                ["课程大纲 1班.pdf", "课程大纲 2班.pdf", "课程大纲 3班.pdf"],
+                80,
+            ),
+            (["教学大纲.pdf", "教学大纲(1).pdf", "教学大纲(2).pdf"], 80),
+            (
+                ["教学计划 1班.pdf", "教学计划 2班.pdf", "教学计划 3班.pdf"],
+                78,
+            ),
+            (
+                [
+                    "Course schedule.pdf",
+                    "Course schedule (1).pdf",
+                    "Course schedule (2).pdf",
+                ],
+                70,
+            ),
+            (
+                [
+                    "Course information.pdf",
+                    "Course information (1).pdf",
+                    "Course information.docx",
+                ],
+                50,
+            ),
+        ] {
+            for with_text in [true, false] {
+                let found = found_in("Writing Plainly", &titles, with_text);
+                let mut all = titles.map(|title| (title.to_string(), score));
+                all.sort();
+                assert_eq!(found, all, "{with_text}");
+            }
+        }
+        for titles in [
+            ["Module overview"; 3],
+            ["Schedule 1.pdf", "Schedule 2.pdf", "Schedule 3.pdf"],
+            ["Outline 1.pdf", "Outline 2.pdf", "Outline 3.pdf"],
+        ] {
+            assert_eq!(found_in("Writing Plainly", &titles, true), [], "{titles:?}");
+        }
+    }
+
+    /// 课程大纲 is a syllabus: the other names leave it its place.
+    #[test]
+    fn a_chinese_syllabus_comes_first() {
+        for outline in [
+            "课程大纲.pdf",
+            "課程大綱.pdf",
+            "教學大綱.pdf",
+            "教学大纲.pdf",
+        ] {
+            let titles = [
+                "开课说明.pdf",
+                "教学计划.docx",
+                "授课计划.docx",
+                "课程介绍.pdf",
+                outline,
+            ];
+            let (store, _) = course_store();
+            for title in titles {
+                add_text(&store, title, title, SENTENCES);
+            }
+            let first = candidates_of(&store).remove(0);
+            assert_eq!((first.0.as_str(), first.2), (outline, 80));
+        }
+    }
+
+    /// Titles of graded work as file names write them, and in other languages.
+    #[test]
+    fn graded_work_is_known_in_file_names_and_other_languages() {
+        let (_, mut course) = course_store();
+        for (name, title, graded) in [
+            ("Teaching", "Assignment2_TeachingPlan.docx", true),
+            ("Teaching", "Homework3 module guide.pdf", true),
+            ("Teaching", "Quiz1_UnitOverview.pdf", true),
+            ("Teaching", "Midterm1 course overview.pdf", true),
+            ("Teaching", "TeachingPlanAssignment.docx", true),
+            ("Statistics", "Statistics Assignment2.pdf", true),
+            ("Statistics", "Statistics_Homework2.pdf", true),
+            ("Statistics", "Statistics Assignments.pdf", true),
+            ("Statistics", "Statistics Quizzes.pdf", true),
+            ("Statistics", "DEMO101 Statistics Problem Sets.pdf", true),
+            (
+                "Statistics",
+                "Statistics outline and assignments.pdf",
+                false,
+            ),
+            ("Statistics", "Statistics topics.pdf", false),
+            // In French, German and Chinese, before the outline's name.
+            ("Teaching", "Devoir 2 - Plan de cours.docx", true),
+            ("Teaching", "Corrigé - Plan de cours.docx", true),
+            ("Teaching", "Travail 1 - plan de cours.docx", true),
+            ("Teaching", "Examen - description du cours.pdf", true),
+            ("Teaching", "Klausur Kursübersicht.pdf", true),
+            ("Teaching", "Hausarbeit Seminarplan.docx", true),
+            ("Teaching", "Aufgabe 3 Seminarplan.docx", true),
+            ("Teaching", "作业2 教学计划.docx", true),
+            ("Teaching", "作業2 教學計畫.docx", true),
+            ("Teaching", "期末作业 课程计划.docx", true),
+            ("Teaching", "教学计划作业.docx", true),
+            ("Teaching", "Plan de cours et examens.pdf", false),
+            ("Teaching", "Seminarplan und Klausur.pdf", false),
+            ("Teaching", "Plan du travail - plan de cours.pdf", false),
+            ("Teaching", "课程介绍及考试安排.pdf", false),
+            ("Teaching", "考试时间表.pdf", false),
+            // The course's name, wherever it stands.
+            (
+                "Test Design",
+                "DEMO101 Unit Outline - Test Design.pdf",
+                false,
+            ),
+            ("Test Design", "Outline - Test Design F26.pdf", false),
+            ("Test Design", "Outline Test Design.pdf", false),
+            ("Test Design", "Outline - Test Design test 2.pdf", true),
+            // Dates of the course.
+            ("Teaching", "Course information and exam dates", false),
+            ("Teaching", "DEMO101 Outline and quiz dates.pdf", false),
+            ("Teaching", "Unit Outline with test dates.pdf", false),
+            ("Teaching", "Outline (incl. midterm dates).pdf", false),
+            ("Teaching", "Midterm: course information", true),
+            ("Teaching", "Info sheet final exam.pdf", true),
+            ("Teaching", "Assignment 2 outline with exam dates.pdf", true),
+            ("Teaching", "Outline for quiz 2", true),
+            ("Teaching", "Quiz dates.pdf", true),
+        ] {
+            course.name = name.into();
+            assert_eq!(is_graded(title, &OwnName::of(&course)), graded, "{title}");
+        }
+    }
+
+    /// What is graded or removed gives no dated parts either.
+    #[test]
+    fn graded_work_gives_no_dated_parts() {
+        let (store, _) = course_store();
+        add_text(&store, "s", "Syllabus.pdf", SENTENCES);
+        let dated = "Week 3: the midterm is on October 20.";
+        for title in [
+            "Lecture 1.pdf",
+            "Assignment2.pdf",
+            "Writing Plainly Quizzes.pdf",
+            "Devoir 2 - Plan de cours.docx",
+        ] {
+            add_text(&store, title, title, dated);
+        }
+        let course = store.get_course("c").unwrap().unwrap();
+        let at = AsOf {
+            now: at("2026-09-08"),
+            today: date("2026-09-08"),
+            tz: None,
+        };
+        let parts = dated_part_ids(&store, &course, at, &CandidateSignals::default()).unwrap();
+        assert_eq!(parts, BTreeSet::from(["Lecture 1.pdf".to_string()]));
+    }
+
+    /// A list of the people in a course isn't its outline, whatever dates it has.
+    #[test]
+    fn lists_of_people_are_no_candidates() {
+        let (store, _) = store_of_course("Statistics");
+        let found = found_with_a_schedule(
+            &store,
+            &[
+                "Statistics class list.docx",
+                "DEMO101 Statistics class list.docx",
+                "Statistics presentation sign-up.docx",
+                "Statistics signup.docx",
+                "Statistics tutorial list.docx",
+                "Statistics groups.docx",
+                "Statistics participants.pdf",
+                "Statistics grades.pdf",
+                "Statistics Teilnehmerliste.pdf",
+                "Statistics - liste des étudiants.pdf",
+                "Statistics 名单.pdf",
+                "Statistics lecture list.pdf",
+                "Statistics reading list.pdf",
+                "Statistics weeks.pdf",
+            ],
+        );
+        assert_eq!(
+            found,
+            [
+                "Statistics lecture list.pdf",
+                "Statistics reading list.pdf",
+                "Statistics weeks.pdf",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_session_is_a_term_and_a_range_is_the_whole_course() {
+        for title in [
+            "DEMO101 Session 1 Unit Outline 2026.pdf",
+            "DEMO101 2026 Session 2 outline.pdf",
+            "2026 Session 1 outline.pdf",
+            "Session 1, 2026 unit guide.pdf",
+            "Summer Session 2 Outline.pdf",
+            "Session 2 Subject Outline DEMO101.pdf",
+            "DEMO101 Unit Outline Session 1.pdf",
+            "Outline Week 1 to Week 13.pdf",
+            "Outline Weeks 1 to 13.pdf",
+            "DEMO101 outline weeks 1 through 12.pdf",
+            "Module guide weeks 1-12.pdf",
+            "第1周-第16周教学计划.docx",
+            "第1周至第16周教学计划.docx",
+            // The code joined to the name.
+            "demo101outline.pdf",
+            "DEMO101OUTLINE.pdf",
+        ] {
+            let outline = Some((CandidateReason::TitleOutline, 78));
+            assert_eq!(title_signal(title), outline, "{title}");
+        }
+        for title in [
+            "Module guide session 3.pdf",
+            "Session 12 module guide 2026.pdf",
+            "Outline week 1 to week 2.pdf",
+            "第3周教学计划.docx",
+            "第1周-第2周教学计划.docx",
+            "essay2outline.docx",
+            "lecture3outline.pdf",
+        ] {
+            assert_eq!(title_signal(title), None, "{title}");
+        }
+    }
+
+    /// The outline of an essay, as people name their drafts.
+    #[test]
+    fn a_draft_outline_is_of_a_piece_of_work() {
+        for title in [
+            "Essay 2 - draft outline.docx",
+            "Essay 2 detailed outline.docx",
+            "Essay draft outline.docx",
+            "Essay rough first outline.docx",
+            "Case study 1 outline.docx",
+            "Literature review outline.docx",
+            "Outline essay 1.docx",
+            "Outline - Essay.docx",
+            "Outline_essay2.docx",
+            "Outline for essay 2.docx",
+            "Outline for my essay.docx",
+        ] {
+            assert_eq!(title_signal(title), None, "{title}");
+        }
+        for title in [
+            "DEMO101 Outline Report Writing F26.pdf",
+            "Outline Essay Writing.pdf",
+            "Outline of Speech Science.pdf",
+            "Draft outline.pdf",
+        ] {
+            assert!(title_signal(title).is_some(), "{title}");
+        }
+    }
+
     /// A course may be called after a piece of work; and a file that isn't downloaded yet is
     /// listed when its title has the course's code.
     #[test]
@@ -2013,6 +2551,12 @@ mod tests {
                 "Chapter 1. Short words, first said on 8 May 1950.".into(),
             ),
             ("d", "DEMO101 Lecture 2.pdf", rows(true)),
+            // (50 by its title alone.)
+            (
+                "h",
+                "DEMO101 Course information.pdf",
+                "Classes begin on September 8.".into(),
+            ),
         ] {
             add_text(&store, id, title, &text);
         }
@@ -2032,6 +2576,7 @@ mod tests {
             found,
             [
                 ("f", CandidateReason::TitleOutline, 78),
+                ("h", CandidateReason::TitleOutline, 60),
                 ("c", CandidateReason::TitleOutline, 60),
                 ("a", CandidateReason::TitleOutline, 60),
                 ("g", CandidateReason::TitleOutline, 60),
