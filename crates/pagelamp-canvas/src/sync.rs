@@ -2161,20 +2161,14 @@ impl<T: CanvasTransport> Syncer<'_, T> {
             .values()
             .filter(|m| m.kind == MaterialKind::File)
             .count();
-        // S5: files of this course the syllabus links to.
+        // S5: files of this course the syllabus links to. All of them: one that this sync didn't
+        // look at (a user-level sync asks about none) keeps its mark, and `set_calendar_links`
+        // marks only what the store has.
         let linked: std::collections::BTreeSet<String> = canvas
             .syllabus_body
             .as_deref()
             .map(|html| map::syllabus_file_links(ids, cid, html))
-            .unwrap_or_default()
-            .into_iter()
-            // (In this sync's materials, or a file a link led to earlier that this sync left
-            // as it was: asked about once a week, and kept by the record.)
-            .filter(|id| {
-                materials.contains_key(id)
-                    || (existing.contains_key(id) && record.followed.files.contains_key(id))
-            })
-            .collect();
+            .unwrap_or_default();
         // With the pages and files this sync left as they were (read lately, or kept by the
         // record).
         let kept_pages = record

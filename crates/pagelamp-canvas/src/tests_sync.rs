@@ -555,7 +555,8 @@ async fn the_syllabus_links_and_the_front_page_mark_calendar_candidates() {
 
 /// A file the syllabus links to, in a course that doesn't show its Files list, is found
 /// through that link. It stays a calendar candidate in a sync that doesn't ask about it again
-/// (it was asked about less than a week ago, and the coverage record keeps it).
+/// (it was asked about less than a week ago, and the coverage record keeps it), nor in a
+/// user-level one, which asks about no file.
 #[tokio::test]
 async fn a_file_the_syllabus_links_to_stays_marked_when_it_is_not_asked_about_again() {
     let f = Fixture::new().await;
@@ -598,6 +599,16 @@ async fn a_file_the_syllabus_links_to_stays_marked_when_it_is_not_asked_about_ag
             "sync {sync}"
         );
     }
+    let light = SyncOptions {
+        user_level_only: true,
+        ..f.options(false)
+    };
+    f.sync(&light).await.unwrap();
+    let signals = f.store().calendar_signals(&course).unwrap();
+    assert_eq!(
+        signals.linked_from_syllabus,
+        [format!("{}/file/701", f.source)].into()
+    );
 }
 
 #[tokio::test]
