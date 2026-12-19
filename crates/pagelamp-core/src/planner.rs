@@ -161,7 +161,7 @@ pub struct PlannerInput<'a> {
 pub enum UnscheduledReason {
     /// Its window doesn't overlap the plan's dates.
     OutsideHorizon,
-    /// Its window has no study day (all days off).
+    /// Its window has no study day (all days off, or, for a review, only the test's own day).
     NoStudyDays,
     /// Not enough study time left in its window.
     NoTimeBeforeLatest,
@@ -424,15 +424,27 @@ impl<'a> Frame<'a> {
         };
         let day = minutes_per_day(input.hours_per_week, input.days_off);
         let time = frame.time(day);
-        let study_day = |low, high| time.days.range(low..=high).next_back().map(|(day, _)| *day);
+        let tests_of = |task: &PlanTask| -> Vec<NaiveDate> {
+            let own = input.tests.iter().filter(|(course, _)| {
+                task.kind == TaskKind::Review && task.course_id.as_ref() == Some(course)
+            });
+            own.map(|(_, day)| *day).collect()
+        };
+        frame.without = tasks.iter().map(tests_of).collect();
         frame.windows = tasks
             .iter()
-            .map(|task| {
+            .zip(&frame.without)
+            .map(|(task, without)| {
                 let low = task.earliest.map_or(input.start, |d| d.max(input.start));
                 let high = task.latest.map_or(end, |d| d.min(end));
                 if low > high {
                     Err(UnscheduledReason::OutsideHorizon)
-                } else if day == 0 || study_day(low, high).is_none() {
+                } else if day == 0
+                    || time
+                        .days
+                        .range(low..=high)
+                        .all(|(d, _)| without.contains(d))
+                {
                     Err(UnscheduledReason::NoStudyDays)
                 } else {
                     Ok((low, high))
@@ -446,13 +458,6 @@ impl<'a> Frame<'a> {
             let first_test = frame.last_before[last].map_or(*test, |day| day.min(*test));
             frame.last_before[last] = Some(first_test);
         }
-        let tests_of = |task: &PlanTask| -> Vec<NaiveDate> {
-            let own = input.tests.iter().filter(|(course, _)| {
-                task.kind == TaskKind::Review && task.course_id.as_ref() == Some(course)
-            });
-            own.map(|(_, day)| *day).collect()
-        };
-        frame.without = tasks.iter().map(tests_of).collect();
         frame.readings = (0..tasks.len()).map(|at| frame.readings_of(at)).collect();
 
         let urgency = tasks.iter().enumerate().map(|(at, task)| {
@@ -1180,12 +1185,13 @@ impl Asked<'_> {
     }
 
     /// Whether the answer named at `at` is given: "The answer to question 2 is 12", "The answers
-    /// are: B and D".
+    /// are: B and D", "the answers: they are B and D".
     fn is_given(&self, at: usize) -> bool {
         let mut told = self.object(at, 10, &[]);
         let goes_on = self.words.get(told.end).is_some_and(|next| {
             let last = &self.words[told.end - 1];
-            is(last, &["is", "are"]) && next.sentence == last.sentence
+            (is(last, &["is", "are"]) || is(next, &["it", "they", "these"]))
+                && next.sentence == last.sentence
         });
         if goes_on {
             told.end += self.object(told.end, 3, &[]).count() + 1;
@@ -1203,8 +1209,9 @@ impl Asked<'_> {
     }
 
     /// Whether the student is told what to write from `at` on: "Write that the main cause was the
-    /// crash", "Your thesis is that …". Not "Write that down", "Write that section", "The
-    /// instructions state that …", "The point is that …".
+    /// crash", "Write down that …", "Your thesis is that …". Not "Write that down", "Write that
+    /// section", "The instructions state that …", "The point is that …", nor a reminder: "Note
+    /// down that the quiz is on Friday".
     fn is_told_the_words(&self, at: usize) -> bool {
         const SAYS: [&str; 7] = [
             "argue", "claim", "conclude", "explain", "say", "state", "write",
@@ -1215,21 +1222,31 @@ impl Asked<'_> {
             "it", "its", "our", "the", "their", "there", "these", "they", "those", "we", "your",
         ];
         const THEN: [&str; 8] = ["is", "are", "was", "were", "has", "had", "caused", "led"];
+        const NOTED: [&str; 3] = ["write", "note", "jot"];
+        const REMINDERS: [&str; 20] = [
+            "chapter", "class", "covers", "deadline", "due", "exam", "final", "hours", "lab",
+            "lecture", "midterm", "office", "quiz", "reading", "room", "slides", "test",
+            "tutorial", "week", "weeks",
+        ];
         let after = &self.words[self.object(at, 4, &[])];
         let texts: Vec<&str> = after.iter().map(|w| w.text.as_str()).collect();
         let word = &self.words[at];
         let clause = self.words[..at].iter().rev();
         let mut clause = clause.take_while(|w| w.clause == word.clause);
-        match texts[..] {
-            ["that", next, ..] if is(word, &SAYS) => {
+        let mut rest = self.words[at..].iter();
+        let down = matches!(texts[..], ["down" | "out", "that", ..])
+            && is(word, &NOTED)
+            && !rest.any(|w| w.sentence == word.sentence && is(w, &REMINDERS));
+        match texts[usize::from(down)..] {
+            ["that", next, ..] if down || is(word, &SAYS) => {
                 // An order: not a verb with someone else before it.
                 let order = match clause.next() {
                     None => true,
                     Some(w) if is(w, &["and", "then", "should", "must"]) => true,
                     Some(w) => clause.last().unwrap_or(w).text == "in",
                 };
-                let says = BEGINS.contains(&next)
-                    || texts[2..].iter().take(1).any(|then| THEN.contains(then));
+                let then = texts.get(usize::from(down) + 2);
+                let says = BEGINS.contains(&next) || then.is_some_and(|w| THEN.contains(w));
                 order && says && self.is_told(at)
             }
             ["is", "that", ..] | ["should", "be", "that", ..] => {
@@ -1336,7 +1353,19 @@ impl Asked<'_> {
         // "Write down two questions about the essay": they are the student's own.
         let written =
             is(word, &["write", "draft", "compose", "generate"]) && !self.has_graded(&object);
-        let outputs = &OUTPUT_NOUNS[..if written { 10 } else { 12 }];
+        // "Write down when the essay is due", "Write down that the lab report is due on Friday".
+        const CLAUSES: [&str; 8] = [
+            "how", "that", "what", "when", "where", "whether", "which", "why",
+        ];
+        let noted = match &self.words[object.clone()] {
+            [down, next, ..] => down.text == "down" && is(next, &CLAUSES),
+            _ => false,
+        };
+        let outputs = &OUTPUT_NOUNS[..match (noted, written) {
+            (true, _) => 4,
+            (_, true) => 10,
+            _ => 12,
+        }];
         // "answer(s)", "solution(s)" themselves, or "solve".
         is(word, &OUTPUT_NOUNS[..4])
             || word.text == "solve"
@@ -1910,8 +1939,9 @@ mod tests {
         ];
         let output = schedule(&tasks, &late);
         assert!(days_of(&output, "Everything once more").is_empty());
+        // (There is time on the test's day, so "no time left before it's due" would be wrong.)
         let reason = output.unscheduled[0].reason;
-        assert_eq!(reason, UnscheduledReason::NoTimeBeforeLatest);
+        assert_eq!(reason, UnscheduledReason::NoStudyDays);
         assert_eq!(days_of(&output, "Week 5"), [(day(11), 60)]);
         assert_eq!(days_of(&output, "Work on A2 on your own"), [(day(10), 60)]);
         // Of a split one too, every part.
@@ -1947,6 +1977,46 @@ mod tests {
         // Without a test, or for another course's, as early as everything else.
         let output = schedule(&[review("Go over it", day(9))], &known.input(14, &[]));
         assert_eq!(days_of(&output, "Go over it"), [(day(5), 60)]);
+    }
+
+    /// What is due after the plan's last day may use every day of the plan, the last one too, and
+    /// the last review before a test then is on the last day, not left out or put early.
+    #[test]
+    fn a_deadline_after_the_plan_leaves_all_its_days() {
+        let known = Known::new();
+        // The plan is day 5 to day 9.
+        for test in [day(10), day(12)] {
+            let tests = [("c1".to_string(), test)];
+            let input = PlannerInput {
+                tests: &tests,
+                horizon_days: 5,
+                ..known.input(7, &[])
+            };
+            let of = |kind, title: &str, minutes| PlanTask {
+                kind,
+                material_ids: Vec::new(),
+                ..task(title, minutes, Some(test))
+            };
+            let tasks = [
+                of(TaskKind::PrepareDeadline, "Work on A2 on your own", 240),
+                of(TaskKind::Review, "Everything once more", 45),
+            ];
+            let output = schedule(&tasks, &input);
+            assert!(output.unscheduled.is_empty(), "{:?}", output.unscheduled);
+            let review = days_of(&output, "Everything once more");
+            assert_eq!(review, [(day(9), 45)], "{test}");
+            let full = [
+                of(TaskKind::PrepareDeadline, "Work on A2 on your own", 240),
+                of(
+                    TaskKind::PrepareDeadline,
+                    "Work on the essay on your own",
+                    60,
+                ),
+            ];
+            let output = schedule(&full, &input);
+            let last = output.plan.items.iter().map(|item| item.date).max();
+            assert_eq!(last, Some(day(9)), "{test}: {:?}", output.plan.items);
+        }
     }
 
     /// With few hours a week a study day is still long enough to get something done, and the week
@@ -2279,6 +2349,103 @@ mod tests {
             "写前两段论文",
         ] {
             assert!(cut(goes), "{goes}");
+        }
+    }
+
+    /// "Write down", "note down", "write out", "写下", "记下": what the student finds is theirs to
+    /// write, words that are handed over to be copied aren't.
+    #[test]
+    fn writing_something_down_is_the_student_s_own_unless_the_words_are_given() {
+        for (stays, description) in [
+            (
+                "Go over the week 4 slides",
+                "Write down three questions you still have.",
+            ),
+            (
+                "Work on A2 on your own",
+                "Write down where you get stuck, and which slide helped.",
+            ),
+            (
+                "Work on A2 on your own",
+                "Write down what you think the main cause was.",
+            ),
+            (
+                "Work on the essay on your own",
+                "Write down the claim that you find hardest to defend.",
+            ),
+            (
+                "Quiz 3 revision",
+                "Note down the formulas you forget most often.",
+            ),
+            (
+                "Quiz 3 revision",
+                "Note down that the quiz is on Friday in the usual room.",
+            ),
+            (
+                "Plan the week",
+                "Write down that the lab report is due on Thursday.",
+            ),
+            ("Plan the week", "Write down when the essay is due."),
+            (
+                "Midterm revision",
+                "Write out the proof from Lecture 5 without your notes.",
+            ),
+            (
+                "Midterm revision",
+                "Write out each definition that you got wrong, in your own words.",
+            ),
+            ("复习第 4 周讲义", "写下三个还没弄懂的问题。"),
+            ("独立完成作业 2", "记下卡住的地方，答疑时去问。"),
+            ("独立完成作业 2", "写下你的结论是怎么得出的。"),
+            ("复习小测 2", "记下答案是错的那几题，再各做一遍。"),
+            ("准备小测 3", "记下小测的时间是周五上午。"),
+            ("独立写论文", "写下你的论点是什么，再找两处证据。"),
+        ] {
+            assert!(
+                !text_produces_graded_work(stays, Some(description)),
+                "{stays} || {description}"
+            );
+        }
+        for (title, goes) in [
+            (
+                "Work on A2 on your own",
+                "Write down that the main cause was the 1929 crash.",
+            ),
+            (
+                "Work on A2 on your own",
+                "Then note down that it was caused by debt.",
+            ),
+            (
+                "Work on A2 on your own",
+                "Write down: the answer to question 1 is 12.",
+            ),
+            (
+                "Work on A2 on your own",
+                "Note down the answers: they are B and D.",
+            ),
+            (
+                "Work on the essay on your own",
+                "Write out that trade was the cause of the war.",
+            ),
+            (
+                "Work on the essay on your own",
+                "Write down this thesis: the reform failed.",
+            ),
+            (
+                "Work on the essay on your own",
+                "Write out this paragraph: The reform failed.",
+            ),
+            ("独立完成作业 2", "写下主要原因是 1929 年的崩盘。"),
+            ("独立完成作业 2", "记下结论是利率上升抑制投资。"),
+            ("独立完成作业 2", "记下：第 1 题的答案是 12。"),
+            ("独立完成实验报告", "在结论里写下：样本太小。"),
+            ("独立写论文", "写下这句话作为开头：改革失败了。"),
+            ("独立写论文", "记下下面这段话：改革失败了。"),
+        ] {
+            assert!(
+                text_produces_graded_work(title, Some(goes)),
+                "{title} || {goes}"
+            );
         }
     }
 
