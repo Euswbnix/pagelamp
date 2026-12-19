@@ -168,10 +168,12 @@ describe("What's new (upgraders)", () => {
     const row = within(sheet)
       .getByText("Weeks can follow your school's term dates")
       .closest("li") as HTMLElement;
-    expect(row).toHaveTextContent("so a course's week can change");
-    // Also a course with only its first day set; and only where the school's dates are known.
-    expect(row).toHaveTextContent("takes its breaks and its end from them");
-    expect(row).toHaveTextContent("There you can also use the dates you set for one course");
+    expect(row).toHaveTextContent("So a course's week can change");
+    // Also a course with dates of its own, or with only its first day set; and only where the
+    // school's dates are known.
+    expect(row).toHaveTextContent("take the reading week from your school's dates");
+    expect(row).toHaveTextContent("also takes its end from them");
+    expect(row).toHaveTextContent("At such a school you can also use the dates you set for one");
     expect(acknowledge).not.toHaveBeenCalled();
     await user.click(within(row).getByRole("button", { name: "Open Courses" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Courses" })).toBeVisible();
