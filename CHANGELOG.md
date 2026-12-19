@@ -281,6 +281,11 @@ On the main branch for the next pre-release; in no release yet.
   this year), and the university's dates where the course gives its own. The day of a registration,
   a resit or a revision class is no exam, and the end of a unit, a novel or the homework help isn't
   the last class. Where it can't be sure it proposes nothing, or lists what to compare.
+- Announcements posted after the first class are read for a course's dates too, with or without AI.
+  "The last class is on December 4", posted in the second week, was never read. An announcement that
+  your dates or a waiting proposal quote now stays among those that are read, so newer ones no
+  longer bring up dates again that you have answered. Up to four announcements are read (it was
+  two). And an outline whose title names an earlier year comes after this year's.
 - More course outlines are found by their names: names with underscores or with their words joined,
   "Module guide", "Course handbook", "Unit profile", "Plan de cours", "Descriptif du cours",
   "Seminarplan", "Kursübersicht", "课程说明" and the like, and files that are named only after the
