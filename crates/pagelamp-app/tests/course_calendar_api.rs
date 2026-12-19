@@ -14,8 +14,8 @@ use pagelamp_app::ai::{
     GenStage, HeldCourse, ModelChoice, RetentionFact,
 };
 use pagelamp_app::{
-    ActivityItem, ActivityKind, App, AppErrorKind, CalendarBatchEvent, CourseDatesInput,
-    ReadCalendarOptions,
+    ActivityItem, ActivityKind, App, AppErrorKind, BreakInput, CalendarBatchEvent,
+    CourseDatesInput, ReadCalendarOptions,
 };
 use pagelamp_core::ai::{
     AiFeature, BlockReason, Effort, MaterialSharing, ModelErrorKind, ProviderRow, UsageRecord,
@@ -2066,6 +2066,81 @@ async fn a_batch_ends_at_a_failure_that_every_course_would_meet() {
     }
 }
 
+/// A keychain that can't be read.
+struct LockedKeychain(std::sync::atomic::AtomicUsize);
+
+impl SecretBackend for LockedKeychain {
+    fn get(&self, _: &str) -> pagelamp_core::Result<Option<String>> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Err(pagelamp_core::Error::Secret("locked".into()))
+    }
+    fn set(&self, _: &str, _: &str) -> pagelamp_core::Result<()> {
+        Err(pagelamp_core::Error::Secret("locked".into()))
+    }
+    fn delete(&self, _: &str) -> pagelamp_core::Result<()> {
+        Err(pagelamp_core::Error::Secret("locked".into()))
+    }
+}
+
+/// Where the computer is in the way (the keychain is locked), the batch doesn't ask it again for
+/// every course.
+#[tokio::test]
+async fn a_batch_ends_when_the_keychain_stays_locked() {
+    let temp = tempfile::tempdir().unwrap();
+    let before = app_with_four_outlines(temp.path());
+    let store = Store::open(&before.db_path()).unwrap();
+    store
+        .insert_model_provider(&ProviderRow {
+            id: "openai".into(),
+            preset: "openai".into(),
+            label: "OpenAI".into(),
+            wire: "openai_responses".into(),
+            // Never reached: the key comes first.
+            base_url: "https://api.openai.com/v1".into(),
+            created_at: Utc::now().trunc_subsecs(0),
+            last_probe_json: None,
+        })
+        .unwrap();
+    let backend = BackendRef::Provider {
+        provider_id: "openai".into(),
+    };
+    let choice = ModelChoice {
+        backend: backend.clone(),
+        model: "gpt-5.4-mini".into(),
+        effort: Effort::Lowest,
+    };
+    before
+        .set_feature_model(AiFeature::CourseCalendar, Some(choice))
+        .unwrap();
+    acknowledge_cloud_note(&before, &backend).await;
+    let courses = ["DEMO101", "DEMO202", "DEMO303", "DEMO404"];
+    for course in courses {
+        before
+            .set_course_material_sharing(course, MaterialSharing::Allowed)
+            .unwrap();
+    }
+    drop(before);
+    let keychain = Arc::new(LockedKeychain(0.into()));
+    let app = App::open_at_with_secrets(temp.path().join("data"), keychain.clone()).unwrap();
+    let outcomes = app
+        .read_course_calendars(
+            courses.map(String::from).to_vec(),
+            "batch",
+            ReadCalendarOptions::default(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+    let ended: Vec<_> = outcomes.iter().map(|o| (o.error, o.not_tried)).collect();
+    let failed = (Some(AppErrorKind::Internal), false);
+    assert_eq!(
+        ended,
+        [failed, failed, (None, true), (None, true)],
+        "{outcomes:?}"
+    );
+    assert_eq!(keychain.0.load(std::sync::atomic::Ordering::Relaxed), 2);
+}
+
 #[tokio::test]
 async fn a_sync_scans_changed_outlines_into_proposals_once() {
     let temp = tempfile::tempdir().unwrap();
@@ -2311,9 +2386,64 @@ async fn a_sync_doesnt_offer_again_what_the_student_settled() {
     edited(&words);
     sync().await.unwrap();
     assert!(proposals().is_empty());
-    edited(&words.replace(&spoken(day(70)), &spoken(day(69))));
+    let wrong = words.replace(&spoken(day(70)), &spoken(day(69)));
+    edited(&wrong);
     sync().await.unwrap();
     assert_eq!(proposals().len(), 1);
+    // The outline is corrected to the student's dates, or put back as it was when they accepted
+    // it: what it said in between isn't offered any more.
+    edited(&format!("{words}Corrected. "));
+    sync().await.unwrap();
+    assert!(proposals().is_empty(), "{:?}", proposals());
+    edited(&wrong);
+    sync().await.unwrap();
+    assert_eq!(proposals().len(), 1);
+    std::fs::write(&outline, format!("# DEMO707 Course Outline\n\n{words}")).unwrap();
+    sync().await.unwrap();
+    assert!(proposals().is_empty(), "{:?}", proposals());
+    // However often the student changes their own dates, the materials stay decided about.
+    for last in [71, 72, 73, 74] {
+        let last_class = Some(day(last));
+        let form = CourseDatesInput {
+            last_class,
+            ..plain_form()
+        };
+        app.set_course_dates("DEMO707", Some(form)).unwrap();
+    }
+    edited(&wrong);
+    sync().await.unwrap();
+    assert_eq!(proposals().len(), 1);
+    std::fs::write(&outline, format!("# DEMO707 Course Outline\n\n{words}")).unwrap();
+    sync().await.unwrap();
+    assert!(proposals().is_empty(), "{:?}", proposals());
+}
+
+/// A holiday in the reading week (Family Day) stays beside it, whatever the student answers.
+#[test]
+fn a_question_can_be_answered_where_a_holiday_lies_in_the_reading_week() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_a_bare_outline(temp.path());
+    let proposal = app.scan_course_calendar("DEMO202").unwrap().unwrap();
+    let monday = week_one_monday(day(-13)) + TimeDelta::days(35);
+    let a_break = |kind, days| BreakInput {
+        kind,
+        start: monday,
+        end: monday + TimeDelta::days(days),
+        numbered: false,
+        label: None,
+    };
+    let answer = CourseDatesInput {
+        breaks: vec![
+            a_break(BreakKind::Holiday, 0),
+            a_break(BreakKind::ReadingWeek, 4),
+        ],
+        ..plain_form()
+    };
+    let preview = app.preview_calendar_proposal(proposal.id, Some(answer.clone()));
+    assert_eq!(preview.unwrap().calendar.breaks.len(), 2);
+    let view = app.accept_calendar_proposal(proposal.id, Some(answer));
+    let accepted = view.unwrap().accepted.unwrap().calendar;
+    assert_eq!(accepted.breaks.len(), 2);
 }
 
 /// Choosing the proposal's own dates accepts it as it is, and a question can be answered although

@@ -24,8 +24,8 @@ use chrono::{Datelike, NaiveDate, Weekday};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::dates::{add_days, days_between};
-use crate::term::phase::teaching_week_on;
+use crate::dates::{add_days, days_between, monday_of};
+use crate::term::phase::{makes_break_week, teaching_week_on};
 use crate::term::{
     AiLabel, CalendarBreak, CalendarOrigin, DateSpan, MAX_YEAR_TERM_DAYS, MIN_TERM_DAYS,
     TeachingSegment, TermResolution,
@@ -368,10 +368,12 @@ fn from_dates(
         problems.push(DatesProblem::TooManyBreaks);
     }
     breaks.sort_by_key(|b| b.span.start);
-    if breaks
-        .windows(2)
-        .any(|pair| pair[1].span.start <= pair[0].span.end)
-    {
+    let clash = breaks.iter().enumerate().any(|(i, one)| {
+        breaks[i + 1..]
+            .iter()
+            .any(|other| take_the_same_week(one.span, other.span))
+    });
+    if clash {
         problems.push(DatesProblem::BreaksOverlap);
     }
     problems.dedup();
@@ -398,6 +400,18 @@ fn from_dates(
         final_exam_on: None,
         weeks: Vec::new(),
     })
+}
+
+/// Whether two breaks both decide about one week (one may say that it has a number, the other
+/// that it hasn't), or are the same days. A holiday in a reading week (Family Day) isn't: a day
+/// or two take no week out of the count.
+fn take_the_same_week(one: DateSpan, other: DateSpan) -> bool {
+    let (from, to) = (one.start.max(other.start), one.end.min(other.end));
+    let mut shared = (0..)
+        .map(|week| add_days(monday_of(from), 7 * week))
+        .take_while(|monday| *monday <= to);
+    one == other
+        || shared.any(|monday| makes_break_week(&one, monday) && makes_break_week(&other, monday))
 }
 
 /// The number a second half's first week gets when the numbers go on from `first_half`. Only

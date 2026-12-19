@@ -10,8 +10,9 @@
 //! - A calendar copied from another course of the session (§14) is the student's own (`user`)
 //!   and known by its fingerprint (`COPIED_FINGERPRINT`): it holds dates and no material text,
 //!   another copy may replace it, and undoing the copy puts back the calendar it replaced.
-//! - Retention: the latest 3 superseded rows per course (for undo) and dismissed rows for 30
-//!   days (their fingerprint stops the same materials from being proposed again).
+//! - Retention: the latest 3 superseded rows per course (for undo), the scan's last superseded
+//!   one, and dismissed rows for 30 days (their fingerprints stop the same materials from being
+//!   proposed again).
 //!
 //! Rows hold material text (labels, topics, quotes): local display only (§7.11).
 
@@ -45,6 +46,8 @@ const USER_FINGERPRINT: &str = "user";
 /// reading (those hash the course's materials), so a scan of the course's own syllabus still
 /// proposes what it says; and it tells a copy from a calendar the course has of its own.
 const COPIED_FINGERPRINT: &str = "copied";
+/// The fingerprint of a scan's proposal that was withdrawn: the student never decided about it.
+const WITHDRAWN_FINGERPRINT: &str = "withdrawn";
 
 /// Where a row is in its life.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -179,7 +182,8 @@ impl CalendarRow {
     /// Whether a proposal of `calendar` has nothing to ask while this one is in force: it has the
     /// same dates, and accepting it settles nothing (a quote that is gone from the materials, or
     /// a doubt that a `passing` one takes away). A copy isn't the course's own answer, and its
-    /// undo leaves the course's proposals as they were.
+    /// undo leaves the course's proposals as they were. Nor is the row made of 0.1's dates: the
+    /// student's dates may have changed since without it.
     pub fn leaves_nothing_to_ask(
         &self,
         staleness: &Staleness,
@@ -187,6 +191,7 @@ impl CalendarRow {
         passing: bool,
     ) -> bool {
         !self.is_copy()
+            && self.fingerprint != MIGRATED_FINGERPRINT
             && calendar.same_dates(&self.calendar)
             && !staleness.stale
             && !(passing && self.in_doubt(staleness))
@@ -552,6 +557,24 @@ impl Store {
         })
     }
 
+    /// The scan has nothing to ask: a proposal of it that still waits comes from words that are
+    /// gone, or from an earlier version of the scan, so it goes. Its number isn't given again
+    /// while its card may be on screen, and its materials don't count as accepted.
+    pub fn withdraw_scan_proposal(&self, course_id: &str, now: Timestamp) -> Result<()> {
+        self.atomic(|| {
+            let withdrawn = self.conn.execute(
+                "UPDATE course_calendars
+                 SET state = 'superseded', decided_at = ?2, fingerprint = ?3
+                 WHERE course_id = ?1 AND origin = 'scan' AND state = 'proposed'",
+                params![course_id, ts_text(now), WITHDRAWN_FINGERPRINT],
+            )?;
+            if withdrawn > 0 {
+                self.prune_superseded(course_id)?;
+            }
+            Ok(())
+        })
+    }
+
     /// What is known about row `id`'s dates now; the dates themselves stay.
     pub fn set_calendar_checks(&self, id: i64, checks: &CalendarChecks) -> Result<()> {
         let row = self
@@ -895,15 +918,22 @@ impl Store {
         expect_changed(changed, "course", course_id)
     }
 
-    /// Keep the latest 3 superseded rows of the course.
+    /// Keep the latest 3 superseded rows of the course, and the last one the scan made: it says
+    /// which materials the student has decided about (`calendar_fingerprint_accepted`), however
+    /// often they change their own dates afterwards.
     fn prune_superseded(&self, course_id: &str) -> Result<()> {
         self.conn.execute(
             "DELETE FROM course_calendars
              WHERE course_id = ?1 AND state = 'superseded' AND id NOT IN (
                  SELECT id FROM course_calendars
                  WHERE course_id = ?1 AND state = 'superseded'
-                 ORDER BY decided_at DESC, id DESC LIMIT ?2)",
-            params![course_id, KEEP_SUPERSEDED as i64],
+                 ORDER BY decided_at DESC, id DESC LIMIT ?2)
+               AND id NOT IN (
+                 SELECT id FROM course_calendars
+                 WHERE course_id = ?1 AND state = 'superseded' AND origin = 'scan'
+                   AND fingerprint <> ?3
+                 ORDER BY id DESC LIMIT 1)",
+            params![course_id, KEEP_SUPERSEDED as i64, WITHDRAWN_FINGERPRINT],
         )?;
         Ok(())
     }
@@ -1497,6 +1527,19 @@ mod tests {
             store.accept_calendar_proposal(id, None, now).unwrap();
             assert_eq!(waiting(&store).len(), left);
         }
+
+        // Nor against 0.1's dates, which the student may have changed since or never confirmed.
+        let store = demo_store();
+        let id = put(&store, &read);
+        store.accept_calendar_proposal(id, None, now).unwrap();
+        let of_0_1 = "UPDATE course_calendars SET fingerprint = ?2 WHERE id = ?1";
+        let changed = store
+            .conn
+            .execute(of_0_1, params![id, MIGRATED_FINGERPRINT]);
+        assert_eq!(changed.unwrap(), 1);
+        put(&store, &scanned);
+        store.settle_calendar_proposals(COURSE, now).unwrap();
+        assert_eq!(waiting(&store), [scan]);
     }
 
     #[test]
@@ -1518,6 +1561,45 @@ mod tests {
             .collect();
         // The one in force and the latest 3 before it.
         assert_eq!(kept, ids[2..]);
+    }
+
+    /// The scan's fingerprint says which materials the student has decided about, so it stays
+    /// however many dates of their own they save later; a withdrawn one says nothing.
+    #[test]
+    fn the_scans_last_decided_row_outlives_the_students_saves() {
+        let store = demo_store();
+        let save = |day: &str| {
+            let calendar = legacy_calendar(date(day), None);
+            store
+                .set_student_calendar(COURSE, Some(&calendar), at(day))
+                .unwrap();
+        };
+        let accepted = |fingerprint: &str| {
+            let scan = CalendarOrigin::Scan;
+            let accepted = store.calendar_fingerprint_accepted(COURSE, scan, fingerprint);
+            accepted.unwrap()
+        };
+        let scan = |fingerprint: &str| {
+            let row = proposal(CalendarOrigin::Scan, "2026-09-08", fingerprint);
+            store
+                .insert_calendar_proposal(&row, at("2026-09-09"))
+                .unwrap()
+        };
+        store
+            .accept_calendar_proposal(scan("f-1"), None, at("2026-09-09"))
+            .unwrap();
+        save("2026-09-10");
+        let other = scan("f-2");
+        store
+            .withdraw_scan_proposal(COURSE, at("2026-09-11"))
+            .unwrap();
+        assert!(store.calendar_proposals(COURSE).unwrap().is_empty());
+        // Its number isn't free while its card may still be on screen.
+        assert!(scan("f-3") > other);
+        for day in 12..18 {
+            save(&format!("2026-09-{day}"));
+        }
+        assert!(accepted("f-1") && !accepted("f-2"));
     }
 
     /// A dismissed proposal goes 30 days on, with the run that wrote it, when a proposal is

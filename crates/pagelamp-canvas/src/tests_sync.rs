@@ -2285,17 +2285,19 @@ async fn n_old_announcements_outside_the_window_are_kept() {
         .rev()
         .find(|request| request.url.path() == "/api/v1/announcements")
         .unwrap();
-    let start = asked
-        .url
-        .query_pairs()
-        .find(|(name, _)| name == "start_date")
-        .unwrap()
-        .1
-        .to_string();
-    assert_eq!(
-        start,
-        (Utc::now().date_naive() - TimeDelta::days(365)).to_string()
-    );
+    let start = |asked: &wiremock::Request| {
+        let mut asked = asked.url.query_pairs();
+        let (_, start) = asked.find(|(name, _)| name == "start_date").unwrap();
+        start.to_string()
+    };
+    let before = |days| (Utc::now().date_naive() - TimeDelta::days(days)).to_string();
+    assert_eq!(start(&asked), before(365));
+    // And class events a week back, also in an evening that is tomorrow already in UTC.
+    let requests = f.canvas.received_requests().await.unwrap();
+    let planner = requests
+        .iter()
+        .find(|request| request.url.path() == "/api/v1/planner/items");
+    assert_eq!(start(planner.unwrap()), before(8));
 }
 
 // ----- diagnostics never leak (pagelamp sync -v) -------------------------------------------

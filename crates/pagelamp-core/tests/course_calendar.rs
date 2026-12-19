@@ -1486,9 +1486,10 @@ fn the_dates_form_numbers_weeks_from_its_first_week() {
     assert_eq!(case.timeline("2026-09-09").current_week, Some(0));
 }
 
-/// Two breaks on one day would take its week out of the count twice.
+/// Two breaks that both take out one week could say different things about its number. A holiday
+/// takes none out, so a reading week may have one in it.
 #[test]
-fn breaks_that_share_a_day_are_refused() {
+fn breaks_that_take_out_the_same_week_are_refused() {
     let with = |second: (&str, &str)| {
         calendar_from_dates(&DatesDraft {
             first_class: date("2026-09-08"),
@@ -1505,16 +1506,33 @@ fn breaks_that_share_a_day_are_refused() {
     };
     for overlapping in [
         ("2026-10-26", "2026-10-30"),
-        ("2026-10-30", "2026-11-02"),
-        ("2026-10-28", "2026-10-28"),
+        ("2026-10-28", "2026-11-04"),
         ("2026-10-19", "2026-11-06"),
+        ("2026-10-12", "2026-10-28"),
     ] {
         let refused = Err(vec![DatesProblem::BreaksOverlap]);
         assert_eq!(with(overlapping), refused, "{overlapping:?}");
     }
-    for apart in [("2026-10-31", "2026-11-03"), ("2026-10-12", "2026-10-12")] {
-        assert_eq!(with(apart).unwrap().breaks.len(), 2);
+    for fine in [
+        ("2026-10-31", "2026-11-03"),
+        ("2026-10-12", "2026-10-12"),
+        // Holidays in the reading week, or over its edge.
+        ("2026-10-26", "2026-10-26"),
+        ("2026-10-28", "2026-10-29"),
+        ("2026-10-30", "2026-11-02"),
+    ] {
+        assert_eq!(with(fine).unwrap().breaks.len(), 2, "{fine:?}");
     }
+    // The same holiday twice is a slip, though it takes out no week.
+    let twice = calendar_from_dates(&DatesDraft {
+        first_class: date("2026-09-08"),
+        first_week_number: 1,
+        last_class: Some(date("2026-12-08")),
+        exams_end: None,
+        breaks: vec![a_break(BreakKind::Holiday, "2026-10-12", "2026-10-12", false); 2],
+        second_segment: None,
+    });
+    assert_eq!(twice, Err(vec![DatesProblem::BreaksOverlap]));
 }
 
 #[test]

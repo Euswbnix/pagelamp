@@ -74,8 +74,8 @@ const LMS_AFTER_DAYS: i64 = 21;
 const CLASS_EVENT_BEFORE_DAYS: i64 = 3;
 /// And so many after it: a weekly class first meets within the week.
 const CLASS_EVENT_AFTER_DAYS: i64 = 6;
-/// How far back every sync reads class events (Canvas's own calendar with a token: 7 days; a
-/// calendar feed: 30). What came before is gone from the database.
+/// How far back every sync reads class events at least (Canvas's own calendar with a token: 8
+/// days before the UTC date; a calendar feed: 30). What came before is gone from the database.
 const CLASS_EVENTS_KEPT_DAYS: i64 = 7;
 const MIN_NOTE_SAMPLES: usize = 3;
 

@@ -105,7 +105,9 @@ use crate::{SyncOptions, SyncReport};
 
 /// How far back announcements are synced, and the planner window.
 const ANNOUNCEMENT_DAYS: i64 = 365;
-const PLANNER_DAYS_BACK: i64 = 7;
+/// A week and a day: the window is counted from the UTC date, which an evening in America is
+/// ahead of, and the check of a first class (`calendar::assemble`, V8) counts on the week.
+const PLANNER_DAYS_BACK: i64 = 8;
 const PLANNER_DAYS_AHEAD: i64 = 120;
 /// Longest local file name we create (bytes; file systems allow 255).
 const MAX_FILE_NAME_BYTES: usize = 150;

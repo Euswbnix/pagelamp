@@ -593,7 +593,13 @@ impl App {
             on_event(CalendarBatchEvent::CourseFinished {
                 outcome: outcome.clone(),
             });
-            let failure = outcome.model_error.map(batch_failure);
+            let failure = match outcome.model_error {
+                Some(kind) => Some(batch_failure(kind)),
+                // The keychain, say: once may be this course, twice is the computer.
+                None => {
+                    (outcome.error == Some(AppErrorKind::Internal)).then_some(BatchFailure::Service)
+                }
+            };
             outcomes.push(outcome);
             match failure {
                 Some(BatchFailure::EveryCourse) => break,
@@ -1005,8 +1011,8 @@ enum BatchFailure {
     /// The key, the plan, the account, the model or the connection: the next course would meet
     /// it as well.
     EveryCourse,
-    /// The service stumbled, perhaps over this course's text (a long one, on a slow computer):
-    /// twice in a row it is the service.
+    /// The service stumbled, perhaps over this course's text (a long one, on a slow computer), or
+    /// something on this computer did: twice in a row it isn't the course.
     Service,
     ThisCourse,
 }
@@ -1112,8 +1118,13 @@ fn scan_course(
         return Ok(None);
     }
     let fingerprint = inputs.fingerprint();
+    // What an earlier scan proposed isn't in the materials any more.
+    let nothing_to_ask = || -> Result<Option<CalendarProposal>> {
+        store.withdraw_scan_proposal(&course.id, Utc::now())?;
+        Ok(None)
+    };
     if store.calendar_fingerprint_dismissed(&course.id, CalendarOrigin::Scan, &fingerprint)? {
-        return Ok(None);
+        return nothing_to_ask();
     }
     let waiting = store
         .calendar_proposals(&course.id)?
@@ -1125,7 +1136,7 @@ fn scan_course(
             .as_ref()
             .is_some_and(|row| row.fingerprint == fingerprint)
     {
-        return Ok(None);
+        return nothing_to_ask();
     }
     // Accepted once, and the student's own dates are in force since: not offered again by
     // itself (a scan the student asks for still says what it finds).
@@ -1134,7 +1145,7 @@ fn scan_course(
         && current.as_ref().is_some_and(CalendarRow::is_students_own)
         && store.calendar_fingerprint_accepted(&course.id, CalendarOrigin::Scan, &fingerprint)?
     {
-        return Ok(None);
+        return nothing_to_ask();
     }
     let found = inputs.scan(current.as_ref().map(|row| &row.calendar));
     if let Some(mut row) = waiting {
@@ -1155,16 +1166,17 @@ fn scan_course(
     let Some(assembled) = found else {
         return Ok(None);
     };
-    if let Some(row) = &current
-        && (row.calendar == assembled.calendar
-            || (automatic
-                && row.leaves_nothing_to_ask(
-                    &store.calendar_staleness(row)?,
-                    &assembled.calendar,
-                    assembled.passing,
-                )))
-    {
-        return Ok(None);
+    let in_force = match &current {
+        Some(row) if row.calendar == assembled.calendar => true,
+        Some(row) if automatic => row.leaves_nothing_to_ask(
+            &store.calendar_staleness(row)?,
+            &assembled.calendar,
+            assembled.passing,
+        ),
+        _ => false,
+    };
+    if in_force {
+        return nothing_to_ask();
     }
     let row = NewCalendarRow {
         course_id: course.id.clone(),
