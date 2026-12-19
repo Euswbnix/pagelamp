@@ -4211,7 +4211,7 @@ export interface WeeklyNote {
    */
   focus: NoteFocus[];
   /**
-   * Focus items left out because they would produce graded work.
+   * Sentences and focus items left out because they would produce graded work.
    */
   graded_work_left_out: number;
   meta: GenerationMeta;
