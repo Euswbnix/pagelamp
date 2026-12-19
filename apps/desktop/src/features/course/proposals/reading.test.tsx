@@ -306,7 +306,25 @@ describe("Read the syllabus with AI: setup and staleness", () => {
 });
 
 describe("Read syllabi for N courses", () => {
-  it("reads each offered course, lists the outcomes and accepts the passing ones", async () => {
+  /** The courses' rows (a row has lists of its own). */
+  function rowsOf(region: HTMLElement): HTMLElement[] {
+    const list = within(region).getAllByRole("list")[0] as HTMLElement;
+    return [...list.children] as HTMLElement[];
+  }
+
+  /** Reads every offered course and waits for the list. */
+  async function readAll(api: Awaited<ReturnType<typeof mockApi>>) {
+    const { user } = renderRoute("/courses", { api });
+    const region = await screen.findByRole("region", { name: "Read syllabi with AI" });
+    const read = await within(region).findByRole("button", { name: /^Read syllabi for/ });
+    await waitFor(() => expect(read).not.toHaveAttribute("aria-disabled"));
+    await user.click(read);
+    await within(region).findByText(/^Done:/);
+    const rows = () => rowsOf(region);
+    return { user, region, rows };
+  }
+
+  it("reads each offered course and shows its dates; none is ticked or accepted unseen", async () => {
     const api = await mockApi();
     const offers = await api.syllabusReadingOffers();
     expect(offers.length).toBeGreaterThan(1);
@@ -323,16 +341,83 @@ describe("Read syllabi for N courses", () => {
         new RegExp(`^Done: ${offers.length} courses have dates to check\\.$`),
       ),
     ).toBeInTheDocument();
-    const rows = within(region).getAllByRole("listitem");
-    expect(rows).toHaveLength(offers.length);
-    expect(within(rows[0] as HTMLElement).getByRole("link")).toHaveAttribute(
+    const boxes = await within(region).findAllByRole("checkbox");
+    await waitFor(() =>
+      expect(within(region).getAllByRole("checkbox")).toHaveLength(offers.length),
+    );
+    for (const box of boxes) expect(box).not.toBeChecked();
+    expect(within(region).queryByText(/every check/)).toBeNull();
+
+    const accepted = vi.spyOn(api, "acceptPassingProposals");
+    const accept = within(region).getByRole("button", { name: "Accept the ticked ones" });
+    expect(accept).toHaveAttribute("aria-disabled", "true");
+    expect(accept).toHaveAccessibleDescription(/^Tick the courses whose dates match/);
+    await user.click(accept);
+    expect(accepted).not.toHaveBeenCalled();
+  });
+
+  it("shows each course's first and last class with weekdays, its breaks and today's week", async () => {
+    const api = await mockApi();
+    const { rows } = await readAll(api);
+    const row = rows()[0] as HTMLElement;
+    expect(within(row).getByRole("link")).toHaveAttribute(
       "href",
       expect.stringContaining("tab=timeline"),
     );
+    const box = await within(row).findByRole("checkbox", {
+      name: /: these dates match the outline$/,
+    });
+    expect(within(row).getByText("Dates found. Compare them with your outline.")).toBeVisible();
+    const said = (name: string) => within(row).getByText(name).nextElementSibling?.textContent;
+    const day = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \w{3} \d+$/;
+    expect(said("First class")).toMatch(day);
+    expect(said("Last class")).toMatch(day);
+    expect(said("Breaks")).toMatch(/^Reading week: \w{3}, \w{3} \d+ – \w{3}, \w{3} \d+/);
+    expect(said("Today")).toBe("Week 4");
+    // The box is described by the dates it is about.
+    expect(box).toHaveAccessibleDescription(/First class/);
+  });
 
-    const accept = within(region).getByRole("button", { name: /^Accept the \d+ that passed/ });
-    await user.click(accept);
-    expect(await within(region).findByText(/^Dates accepted for \d+ course/)).toBeInTheDocument();
+  it("accepts only the ticked courses", async () => {
+    const api = await mockApi();
+    const accepted = vi.spyOn(api, "acceptPassingProposals");
+    const { user, region, rows } = await readAll(api);
+    const row = rows()[1] as HTMLElement;
+    await user.click(await within(row).findByRole("checkbox"));
+    // Ticked by mistake: taken back.
+    const first = await within(rows()[0] as HTMLElement).findByRole("checkbox");
+    await user.click(first);
+    await user.click(first);
+    await user.click(within(region).getByRole("button", { name: "Accept the ticked ones" }));
+    expect(await within(region).findByText("Dates accepted for 1 course.")).toBeInTheDocument();
+    expect(accepted).toHaveBeenCalledTimes(1);
+    expect(accepted.mock.calls[0]?.[0]).toHaveLength(1);
+    expect(within(row).getByText("Dates accepted")).toBeInTheDocument();
+    expect(within(row).queryByRole("checkbox")).toBeNull();
+    expect(within(rows()[0] as HTMLElement).getByRole("checkbox")).not.toBeChecked();
+  });
+
+  it("says what an outline doesn't show, and gives that course no box", async () => {
+    const api = await mockApi();
+    const real = api.courseCalendar;
+    const offers = await api.syllabusReadingOffers();
+    const open = offers[0]?.course_id as string;
+    api.courseCalendar = vi.fn(async (id) => {
+      const view = await real(id);
+      if (id !== open) return view;
+      const what = { code: "final_exam" as const, segment: 0, date: "2026-12-14", evidence: [] };
+      const proposals = view.proposals.map((p) => ({ ...p, passing: false, not_shown: [what] }));
+      return { ...view, proposals };
+    });
+    const { rows } = await readAll(api);
+    const row = rows()[0] as HTMLElement;
+    expect(
+      await within(row).findByText("The outline doesn't show that Dec 14, 2026 is the final exam."),
+    ).toBeInTheDocument();
+    expect(within(row).getByText(/^Dates found, but the outline doesn't show all/)).toBeVisible();
+    expect(within(row).getByText("First class")).toBeInTheDocument();
+    expect(within(row).queryByRole("checkbox")).toBeNull();
+    expect(await within(rows()[1] as HTMLElement).findByRole("checkbox")).toBeInTheDocument();
   });
 
   it("stops the rest when asked", async () => {
@@ -388,7 +473,7 @@ describe("Read syllabi for N courses", () => {
     expect(
       await within(region).findByText(new RegExp(`^Done: ${offers.length - 1} courses? ha`)),
     ).toBeInTheDocument();
-    const rows = within(region).getAllByRole("listitem");
+    const rows = rowsOf(region);
     expect(rows).toHaveLength(offers.length);
     expect(rows.map((row) => /Stopped before it was done$/.test(row.textContent ?? ""))).toEqual(
       offers.map((_, index) => index === 0),

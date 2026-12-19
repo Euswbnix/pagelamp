@@ -423,6 +423,7 @@ export type NotShownCode =
   | "year"
   | "first_class"
   | "last_class"
+  | "final_exam"
   | "week_numbers"
   | "week_after_break"
   | "second_half_number"
@@ -1580,7 +1581,8 @@ export interface CalendarRunOutcome {
   error?: AppErrorKind | null;
   /**
    * Its materials show every date, and nothing is left to choose
-   * (`CalendarProposal::passing`): `accept_passing_proposals` takes it.
+   * (`CalendarProposal::passing`): it can be ticked in the list, once the student has compared
+   * its dates with the outline.
    */
   passing: boolean;
   /**
@@ -1803,12 +1805,16 @@ export interface AlternativeDate {
   end?: string | null;
   evidence: DateEvidence[];
   /**
+   * Of a first class the student can choose: the number of its week, as the schedule counts
+   * it.
+   */
+  first_week_number?: number | null;
+  /**
    * Material text (rule 8); empty for dates from PageLamp's own evidence.
    */
   label: string;
   /**
-   * Of a break the calendar doesn't have yet (the school's reading week): whether the
-   * schedule gives its week a number.
+   * Of a break in a question: whether the schedule gives its week a number.
    */
   numbered?: boolean | null;
 }
@@ -2049,6 +2055,11 @@ export interface AcceptedCalendar {
    */
   dates: ProposedDate[];
   id: number;
+  /**
+   * PageLamp isn't sure about these dates (`CalendarInForce::in_doubt`): the weeks count as an
+   * estimate until the student saves or confirms the dates.
+   */
+  in_doubt?: boolean;
   origin: CalendarOrigin;
   /**
    * A quoted material changed and a quote is no longer in it (§7.8). Still in force.

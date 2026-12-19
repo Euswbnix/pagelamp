@@ -402,14 +402,13 @@ export function datesProblem(input: CourseDatesInput): string | null {
       "the end of exams is before the last day of classes",
     input.exams_end &&
       last &&
-      daysBetween(last, input.exams_end) > 56 &&
-      "exams end more than 8 weeks after the last class",
+      daysBetween(last, input.exams_end) > 87 &&
+      "exams end more than 12 weeks after the last class",
     input.breaks.some((b) => b.end < b.start) && "a break ends before it starts",
     input.breaks.some((b) => b.start < first || (end && b.end > end)) &&
       "a break lies outside the course's dates",
-    input.breaks.some(
-      (b) => daysBetween(b.start, b.end) + 1 > (b.kind === "winter_break" ? 35 : 21),
-    ) && "a break is longer than 3 weeks (5 weeks for a winter break)",
+    input.breaks.some((b) => daysBetween(b.start, b.end) + 1 > 35) &&
+      "a break is longer than 5 weeks",
   ].filter((problem): problem is string => !!problem);
   return problems.length > 0 ? problems.join("; ") : null;
 }

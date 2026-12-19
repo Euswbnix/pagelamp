@@ -2,7 +2,11 @@ import { TriangleAlert } from "lucide-react";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { useAcceptCalendarProposal, useDismissCalendarProposal } from "@/api/proposalQueries";
+import {
+  useAcceptCalendarProposal,
+  useDismissCalendarProposal,
+  useSaveProposalDates,
+} from "@/api/proposalQueries";
 import type {
   AlternativeDate,
   CalendarProposal,
@@ -25,6 +29,7 @@ import { CalendarStrip } from "./CalendarStrip";
 import { changeText } from "./changes";
 import { NotShownList } from "./NotShownList";
 import { QuoteCard } from "./QuoteCard";
+import { useWeekAfter } from "./weekAfter";
 
 /** A choice between dates for one field: the proposal's own date first, then the others. */
 interface Question {
@@ -68,6 +73,7 @@ export function ProposalCard({
   const today = useToday();
   const headingId = useId();
   const accept = useAcceptCalendarProposal();
+  const saveOwn = useSaveProposalDates();
   const dismiss = useDismissCalendarProposal();
   const [editing, setEditing] = useState(false);
   const [answers, setAnswers] = useState<Record<string, number>>({});
@@ -98,8 +104,9 @@ export function ProposalCard({
       })),
     ...proposal.conflicts
       .filter((c) => !isNotice(c))
-      .map((c, i) => ({
-        key: `conflict-${i}`,
+      .map((c) => ({
+        // By what it asks: another question may come before it while the card is open.
+        key: `${c.kind}-${c.segment}-${c.options.map((o) => `${o.date}/${o.end ?? ""}`).join("|")}`,
         kind: c.kind,
         segment: c.segment,
         legend: `${kindLabel(c)}: ${t(`conflict.${c.code}`)} ${t("card.chooseRight")}`,
@@ -127,15 +134,17 @@ export function ProposalCard({
     return input;
   }
 
-  async function acceptWith(dates: CourseDatesInput | null) {
-    await accept.mutateAsync({ proposalId: proposal.id, edits: dates });
+  /** The form's dates, changed or not, are the student's own. */
+  async function saveDates(dates: CourseDatesInput) {
+    await saveOwn.mutateAsync({ proposalId: proposal.id, dates });
     onGone();
   }
 
   async function onAccept() {
     if (busy || unanswered) return;
     try {
-      await acceptWith(edits());
+      await accept.mutateAsync({ proposalId: proposal.id, edits: edits() });
+      onGone();
       toast.success(t("card.accepted"));
     } catch (error) {
       toast.error(errorText(error));
@@ -158,10 +167,7 @@ export function ProposalCard({
       ? t(`card.title.${proposal.origin}`)
       : t("card.title.other");
   const label = proposal.ai_label;
-  const afterLabel =
-    proposal.resulting_phase === "teaching" && proposal.resulting_week_today
-      ? tcal("phase.teaching", { week: proposal.resulting_week_today })
-      : t(`card.phase.${proposal.resulting_phase}`);
+  const afterLabel = useWeekAfter(proposal);
   const dropped = proposal.dropped.reduce((n, d) => n + d.count, 0);
 
   return (
@@ -203,7 +209,7 @@ export function ProposalCard({
             title: t("card.editTitle"),
             saveLabel: t("card.editSave"),
             savedMessage: t("card.accepted"),
-            save: acceptWith,
+            save: saveDates,
             onCancel: () => setEditing(false),
           }}
         />
@@ -233,7 +239,7 @@ export function ProposalCard({
             </ul>
           </section>
 
-          <NotShownList proposal={proposal} when={when} />
+          <NotShownList proposal={proposal} />
 
           {proposal.conflicts.filter(isNotice).map((c) => (
             <Alert

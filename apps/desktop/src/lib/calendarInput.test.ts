@@ -132,6 +132,24 @@ describe("a student's choice on a full-year proposal", () => {
     expect(applyChoice(restarts, fall, null).second_segment).toEqual(restarts.second_segment);
   });
 
+  it("takes the week number the schedule gives the chosen first class", () => {
+    const input = { ...CONTINUES, first_week_number: 2 };
+    const counted = { ...on("2026-09-01"), first_week_number: 1 };
+    expect(applyChoice(input, about("first_class", 0), counted)).toMatchObject({
+      first_class: "2026-09-01",
+      first_week_number: 1,
+    });
+    // Nothing was counted for it: the number stays.
+    expect(applyChoice(input, about("first_class", 0), on("2026-09-01"))).toMatchObject({
+      first_week_number: 2,
+    });
+    const second = { ...on("2027-01-12"), first_week_number: 15 };
+    expect(applyChoice(CONTINUES, about("first_class", 1), second).second_segment).toMatchObject({
+      first_class: "2027-01-12",
+      first_week_number: 15,
+    });
+  });
+
   it("keeps the number when the choice is the date proposed", () => {
     expect(applyChoice(CONTINUES, about("last_class", 0), on("2026-12-01"))).toEqual(CONTINUES);
     expect(applyChoice(CONTINUES, about("first_class", 0), on("2026-09-08"))).toEqual(CONTINUES);

@@ -58,7 +58,7 @@ interface DatesState {
 }
 
 /** An end of exams further after the last class belongs to other dates (the facade's limit). */
-const MAX_EXAM_DAYS = 56;
+const MAX_EXAM_DAYS = 87;
 
 /**
  * The form's starting point: the dates the resolver uses now (never a Canvas window it set

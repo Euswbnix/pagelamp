@@ -79,8 +79,21 @@ export function applyChoice(
   switch (kind) {
     case "first_class":
       return segment === 1 && second
-        ? { ...input, second_segment: { ...second, first_class: choice.date } }
-        : { ...input, first_class: choice.date, second_segment: following(input.first_class) };
+        ? {
+            ...input,
+            second_segment: {
+              ...second,
+              first_class: choice.date,
+              first_week_number: choice.first_week_number ?? second.first_week_number,
+            },
+          }
+        : {
+            ...input,
+            first_class: choice.date,
+            // The weeks counted with that first class, where the schedule's rows show them.
+            first_week_number: choice.first_week_number ?? input.first_week_number,
+            second_segment: following(input.first_class),
+          };
     case "last_class":
       return segment === 1 && second
         ? { ...input, second_segment: { ...second, last_class: choice.date } }

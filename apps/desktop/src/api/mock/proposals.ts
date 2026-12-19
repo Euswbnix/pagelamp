@@ -39,6 +39,7 @@ type ProposalsApi = Pick<
   | "setCalendarSources"
   | "scanCourseCalendar"
   | "acceptCalendarProposal"
+  | "saveProposalDates"
   | "acceptPassingProposals"
   | "dismissCalendarProposal"
   | "syllabusReadingOffers"
@@ -252,14 +253,16 @@ export function createProposalsMock(deps: {
     throw new ApiError("not_found", `No calendar proposal ${id}`);
   }
 
-  function accept(id: number, edits: CourseDatesInput | null): CourseCalendarView {
+  /** `own`: the dates come from the form the student saved, so none of them is in doubt. */
+  function accept(id: number, edits: CourseDatesInput | null, own = false): CourseCalendarView {
     const { c, state, proposal } = findProposal(id);
+    const inDoubt = !own && (proposal.not_shown ?? []).length > 0;
     deps.applyCalendar(
       c,
       edits ?? calendarToInput(proposal.calendar),
       proposal.origin,
       proposal.ai_label ?? null,
-      (proposal.not_shown ?? []).length > 0,
+      inDoubt,
     );
     state.accepted = {
       id: proposal.id,
@@ -271,6 +274,7 @@ export function createProposalsMock(deps: {
       stale: false,
       stale_since: null,
       changed_materials: [],
+      in_doubt: inDoubt,
     };
     state.proposals = state.proposals.filter((p) => p.id !== id);
     sync(c);
@@ -799,6 +803,8 @@ export function createProposalsMock(deps: {
       }, 200),
 
     acceptCalendarProposal: (proposalId, edits) => respond(() => accept(proposalId, edits)),
+
+    saveProposalDates: (proposalId, dates) => respond(() => accept(proposalId, dates, true)),
 
     acceptPassingProposals: (proposalIds) =>
       respond(() =>

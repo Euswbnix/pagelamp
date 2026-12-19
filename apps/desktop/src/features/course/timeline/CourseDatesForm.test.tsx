@@ -687,7 +687,7 @@ describe("course dates form v2 — also use these dates in", () => {
     const group = await others();
     expect(edited).not.toContainElement(group);
     expect(within(group).getByRole("checkbox", { name: /DEM240H5/ })).toBeChecked();
-    const accept = vi.spyOn(api, "acceptCalendarProposal");
+    const accept = vi.spyOn(api, "saveProposalDates");
     const apply = vi.spyOn(api, "applyCourseDatesTo");
     await user.click(within(edited).getByRole("button", { name: "Accept these dates" }));
     expect(await screen.findByText("Dates accepted")).toBeInTheDocument();
@@ -878,7 +878,7 @@ describe("course dates form v2 — what goes wrong", () => {
     await i18n.changeLanguage("en");
   });
 
-  const TOO_LONG = "a break is longer than 3 weeks (5 weeks for a winter break)";
+  const TOO_LONG = "a break is longer than 5 weeks";
 
   it.each([
     [

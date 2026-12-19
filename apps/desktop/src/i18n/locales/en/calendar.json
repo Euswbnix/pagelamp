@@ -220,7 +220,7 @@
     "needsLast": "Set the last day of classes too: the end of exams comes after it.",
     "needsBreakDates": "Set the first and last day of this break (the same day for a one-day break), or remove it.",
     "invalid": "These dates are out of order. Each date must come after the one before it, and no break can end before it starts.",
-    "refused": "These dates can't be saved as they are. A course lasts at most 36 weeks. Every break lies inside it and lasts at most 3 weeks (5 for a winter break), and at most 4 breaks have 3 or more weekdays. The end of exams comes at most 8 weeks after the last day of classes."
+    "refused": "These dates can't be saved as they are. A course lasts at most 36 weeks. Every break lies inside it and lasts at most 5 weeks, and at most 4 breaks have 3 or more weekdays. The end of exams comes at most 12 weeks after the last day of classes."
   },
   "groups": {
     "current": "Current",

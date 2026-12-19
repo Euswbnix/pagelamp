@@ -77,6 +77,17 @@ export function useAcceptCalendarProposal() {
   });
 }
 
+/** Accept a proposal with the dates saved in its form (the student's own). */
+export function useSaveProposalDates() {
+  const api = useApi();
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: (v: { proposalId: number; dates: CourseDatesInput }) =>
+      api.saveProposalDates(v.proposalId, v.dates),
+    onSuccess: invalidate,
+  });
+}
+
 export function useAcceptPassingProposals() {
   const api = useApi();
   const invalidate = useInvalidateAll();

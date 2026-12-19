@@ -551,6 +551,18 @@ pub async fn accept_calendar_proposal(
         .await
 }
 
+/// Accept a proposal with the dates the student saved in its form: they are the student's own.
+#[tauri::command]
+pub async fn save_proposal_dates(
+    backend: State<'_, Backend>,
+    proposal_id: i64,
+    dates: CourseDatesInput,
+) -> CmdResult<CourseCalendarView> {
+    backend
+        .blocking(move |app| app.save_proposal_dates(proposal_id, dates))
+        .await
+}
+
 #[tauri::command]
 pub async fn accept_passing_proposals(
     backend: State<'_, Backend>,
