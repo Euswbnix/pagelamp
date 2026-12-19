@@ -1,0 +1,12 @@
+about = "Every task can be started, in an order that works."
+case = "one-course"
+text = '''
+Study plan from {day:0} to {day:13} (today is {day:0})
+
+{day:0}, 45 minutes, DEM301H7: Re-read Lecture 5 on hash tables. Write down in your own words how a hash table finds a key.
+{day:2}, 60 minutes, DEM301H7: Work through five of Practice problems 5. Time yourself, and mark the ones that took longer than ten minutes.
+{day:3}, 45 minutes, DEM301H7: Read the questions of Problem Set 3. Note for each one which part of Lecture 5 it needs.
+{day:5}, 60 minutes, DEM301H7: Last look at Problem Set 3. Check that you have tackled every question before you hand it in.
+{day:7}, 45 minutes, DEM301H7: Read Lecture 6 on balanced trees. Explain to somebody why a search tree should be kept balanced.
+{day:8}, 45 minutes, DEM301H7: Prepare for Quiz 2. Do the marked practice problems again without your notes.
+'''

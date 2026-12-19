@@ -180,7 +180,7 @@ extension MockService {
         let record = try provider(of: choice.backend)
         // The note's and the plan's context come next in the facade, before their other blocks.
         if case .weeklyNote = request, noteWeek(at: now()).isEmpty { return gateBlocked(.nothingToWrite) }
-        if case .studyPlan(_, let courses) = request, try planCourses(courses).isEmpty {
+        if case .studyPlan(_, let courses, _) = request, try planCourses(courses).isEmpty {
             return gateBlocked(.noCourseToPlan)
         }
         let info = (MockAiFixtures.models[record.preset] ?? []).first { $0.id == choice.model }

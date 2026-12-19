@@ -32,6 +32,7 @@ pub mod coverage;
 pub mod dates;
 pub mod diagnostics;
 pub mod error;
+pub(crate) mod graded;
 pub mod ingest;
 pub mod lifecycle;
 pub mod model;

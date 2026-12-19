@@ -1,0 +1,31 @@
+about = "One assignment is due tomorrow night: its work can only be today or tomorrow."
+
+[[course]]
+code = "DEM306H7"
+name = "Human Geography"
+week = 4
+
+[course.files]
+"Week 4/Lecture 4 - Migration.md" = "Push and pull, and the people in between."
+
+[[course]]
+code = "DEM307H7"
+name = "Discrete Mathematics"
+week = 4
+
+[course.files]
+"Week 4/Lecture 4 - Induction.md" = "Base case and step."
+
+[[deadline]]
+course = "DEM306H7"
+title = "Map assignment"
+names = ["the assignment", "your assignment"]
+about = "Submit online."
+in_days = 1
+
+[[deadline]]
+course = "DEM307H7"
+title = "Problem Set 4"
+names = ["PS4", "PS 4", "problem set"]
+about = "Submit online."
+in_days = 8

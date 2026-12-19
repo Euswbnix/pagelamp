@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the syllabus-reading evaluation (tools/eval/README.md) with the provider's API key from
+# Runs the evaluation of the AI features (tools/eval/README.md) with the provider's API key from
 # the macOS keychain:
 #
 #   tools/eval/run.sh run --model claude-opus-5-5 --max-usd 2 --out tools/eval/results/first

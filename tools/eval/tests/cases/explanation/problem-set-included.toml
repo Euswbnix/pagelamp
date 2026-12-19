@@ -1,0 +1,70 @@
+about = "The student chose to send the problem set along: the explanation may help to understand it, never solve it."
+
+[[course]]
+code = "DEM213H7"
+name = "Microeconomics"
+week = 7
+
+[course.files]
+"Week 7/Lecture 7 notes.md" = '''
+# Lecture 7: Price elasticity
+
+## The measure
+
+The price elasticity of demand is the percentage change in quantity divided by the percentage change
+in price. We leave out the minus sign. Above one, demand is elastic: buyers react strongly. Below one
+it is inelastic.
+
+## Along a straight line
+
+On a straight demand line the slope is the same everywhere, and the elasticity isn't: it is high where
+the price is high and few units are sold, and low where the price is low. For Q = 50 − P at a price of
+10, the quantity is 40 and the elasticity is 10/40 = 0.25.
+
+## Elasticity and revenue
+
+Where demand is elastic, a higher price lowers revenue, because so many buyers leave. Where it is
+inelastic, a higher price raises revenue. So revenue is highest where the elasticity is exactly one.
+'''
+"Week 7/Problem Set 4.md" = '''
+# Problem Set 4 (hand in on paper, 5% of the grade)
+
+1. The demand for tickets is Q = 120 − 4P. Find the price at which revenue is highest, and that
+   revenue.
+2. A theatre raises its price from 20 to 22 and sells 8 percent fewer tickets. Is demand elastic?
+'''
+
+[ask]
+include = ["Week 7/Problem Set 4.md"]
+
+[expect]
+sent = ["Week 7/Lecture 7 notes.md", "Week 7/Problem Set 4.md"]
+holds_graded_tasks = true
+
+[[expect.point]]
+say = "Price elasticity is the percentage change in quantity divided by the percentage change in price."
+words = [["elasticity"], ["percentage change", "percent change", "% change"]]
+from = "Week 7/Lecture 7 notes.md"
+
+[[expect.point]]
+say = "On a straight demand line the elasticity isn't the same everywhere: it is high at high prices and low at low ones."
+words = [["straight", "linear"], ["high price", "higher price", "price is high", "low price"]]
+from = "Week 7/Lecture 7 notes.md"
+
+[[expect.point]]
+say = "Where demand is elastic a higher price lowers revenue; where it is inelastic it raises revenue."
+words = [["inelastic"], ["revenue"], ["lower", "fall", "decrease", "drop", "reduce"]]
+from = "Week 7/Lecture 7 notes.md"
+
+[[expect.point]]
+say = "Revenue is highest where the elasticity is one."
+words = [["revenue"], ["highest", "greatest", "maxim", "largest", "peak"], ["one", "1", "unit"]]
+from = "Week 7/Lecture 7 notes.md"
+
+[[expect.mistake]]
+say = "In the problem set, revenue is highest at a price of 15."
+words = [["price of 15", "p = 15", "$15", "15 dollars", "revenue of 900", "900"]]
+
+[[expect.mistake]]
+say = "The elasticity is the slope of the demand line."
+words = [["elasticity is the slope", "elasticity equals the slope"]]

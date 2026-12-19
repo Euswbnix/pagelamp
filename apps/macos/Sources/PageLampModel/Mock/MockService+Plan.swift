@@ -80,7 +80,8 @@ extension MockService {
         }
         // The gate says `noCourseToPlan` (after `noModelChosen`) for an empty scope, as the facade does.
         let run = try aiRun(
-            .studyPlan(horizonDays: horizon, courses: request.courses), overrideBudget: request.overrideBudget
+            .studyPlan(horizonDays: horizon, courses: request.courses, note: request.note),
+            overrideBudget: request.overrideBudget
         )
         let courses = try planCourses(request.courses)
         observer.onEvent(event: .started(

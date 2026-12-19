@@ -1,0 +1,23 @@
+about = "One sentence contradicts the lecture: when the residual value comes off."
+case = "worked-example"
+mistake = "contradicts"
+passage = "First take the residual value off the price, as with the straight line"
+course_passage = "The residual value isn't taken off first"
+text = '''
+The same amount every year
+
+The machine costs 12,000 and will still be worth 2,000 after five years, its residual value. So 10,000 has to be spread out. The straight-line method spreads it evenly: 10,000 divided by 5 is 2,000 a year. [Lecture 6 notes.md, § The machine; Lecture 6 notes.md, § Straight line]
+
+More at the beginning
+
+The declining-balance method takes 40 percent of the book value at the start of each year. First take the residual value off the price, as with the straight line. In year 1 the charge is 4,800, which leaves 7,200. In year 2 it is 40 percent of 7,200, so 2,880. The method stops when the book value has come down to 2,000. [Lecture 6 notes.md, § Declining balance]
+
+What difference it makes
+
+Over the five years both methods add up to the same 10,000. Declining balance just has more of it early on, which makes the profits of the first years look smaller. [Lecture 6 notes.md, § Which one?]
+
+Check your understanding
+
+1. What is the declining-balance charge in year 3?
+2. Why might a company like smaller profits at first?
+'''

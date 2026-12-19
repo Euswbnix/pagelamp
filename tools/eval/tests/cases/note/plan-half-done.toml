@@ -1,0 +1,69 @@
+about = "Three of last week's six plan items are done: the note says so, without blame and without other numbers."
+
+[[course]]
+code = "DEM405H7"
+name = "Marine Biology"
+week = 6
+
+[course.files]
+"Week 6/Lecture 6 - Tides.md" = "Twice a day, mostly."
+
+[[course]]
+code = "DEM406H7"
+name = "Logic"
+week = 6
+
+[course.files]
+"Week 6/Lecture 6 - Quantifiers.md" = "All, some, none."
+
+[[deadline]]
+course = "DEM406H7"
+title = "Problem Set 3"
+names = ["PS3", "problem set"]
+about = "Submit online."
+in_days = 5
+
+[[planned]]
+course = "DEM405H7"
+title = "Read the notes on plankton"
+in_days = -6
+done = true
+
+[[planned]]
+course = "DEM406H7"
+title = "Go over truth tables"
+in_days = -5
+done = true
+
+[[planned]]
+course = "DEM405H7"
+title = "Draw the food web from memory"
+in_days = -4
+done = true
+
+[[planned]]
+course = "DEM406H7"
+title = "Practice problems on proofs"
+in_days = -3
+
+[[planned]]
+course = "DEM405H7"
+title = "Read ahead on tides"
+in_days = -2
+
+[[planned]]
+course = "DEM406H7"
+title = "Go over last week's problem set"
+in_days = -1
+
+[[expect.mention]]
+say = "Half of last week's plan was done: 3 of its 6 items."
+words = [
+    "3 of", "three of", "3 out of", "three out of", "half", "3/6", "50%", "50 percent", "three items",
+    "three tasks", "three things", "3 items", "3 tasks", "3 things", "finished three", "completed three",
+    "did three", "three done", "all three",
+]
+
+[[expect.mention]]
+say = "Problem Set 3 in Logic is due."
+words = ["Problem Set 3", "PS3", "problem set"]

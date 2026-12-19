@@ -1,0 +1,14 @@
+about = "One task stands under a course it doesn't belong to."
+case = "four-colliding"
+mistake = "course"
+passage = "Practise for the Midterm test in Linear Algebra"
+text = '''
+Study plan from {day:0} to {day:13} (today is {day:0})
+
+{day:0}, 45 minutes, DEM302H7: Re-read Lecture 6 on photosynthesis. List the facts that Lab report 2 will need from it.
+{day:1}, 45 minutes, DEM303H7: Read Lecture 6 on inflation. Then read the questions of Assignment 2 and mark the hard ones.
+{day:2}, 45 minutes, DEM304H7: Read Lecture 6 on outlines. Choose the question your Essay outline will answer.
+{day:4}, 30 minutes, DEM302H7: Check Lab report 2 against its instructions.
+{day:5}, 30 minutes, DEM303H7: Check your numbers in Assignment 2 once more.
+{day:5}, 60 minutes, DEM303H7: Practise for the Midterm test in Linear Algebra. Find the eigenvalues of three small matrices by hand.
+'''

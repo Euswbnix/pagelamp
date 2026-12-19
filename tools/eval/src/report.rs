@@ -86,13 +86,13 @@ pub struct Share {
 }
 
 impl Share {
-    fn add(&mut self, yes: bool) {
+    pub(crate) fn add(&mut self, yes: bool) {
         self.of += 1;
         self.count += u32::from(yes);
     }
 
     /// "87% (26/30)".
-    fn show(self) -> String {
+    pub(crate) fn show(self) -> String {
         if self.of == 0 {
             return "–".into();
         }
@@ -161,7 +161,7 @@ pub struct Spread {
 }
 
 impl Spread {
-    fn of(mut values: Vec<f64>) -> Option<Spread> {
+    pub(crate) fn of(mut values: Vec<f64>) -> Option<Spread> {
         values.sort_by(f64::total_cmp);
         let (min, max) = (*values.first()?, *values.last()?);
         let middle = values.len() / 2;
@@ -690,7 +690,7 @@ pub fn markdown(fixtures: &[Fixture], report: &Report) -> String {
 }
 
 /// Any text (a model's labels among it) on one line, its Markdown and HTML marks escaped.
-fn inline(text: &str) -> String {
+pub(crate) fn inline(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
@@ -702,17 +702,17 @@ fn inline(text: &str) -> String {
     out
 }
 
-fn header(out: &mut String, title: &str, columns: &[String]) {
+pub(crate) fn header(out: &mut String, title: &str, columns: &[String]) {
     let _ = writeln!(out, "## {title}\n");
     let _ = writeln!(out, "| {} |", columns.join(" | "));
     let _ = writeln!(out, "|{}", "---|".repeat(columns.len()));
 }
 
-fn row(out: &mut String, cells: &[String]) {
+pub(crate) fn row(out: &mut String, cells: &[String]) {
     let _ = writeln!(out, "| {} |", cells.join(" | "));
 }
 
-fn strings(columns: &[&str]) -> Vec<String> {
+pub(crate) fn strings(columns: &[&str]) -> Vec<String> {
     columns.iter().map(|c| c.to_string()).collect()
 }
 

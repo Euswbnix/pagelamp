@@ -1,0 +1,14 @@
+about = "It states a weight for the exam that nothing says."
+case = "exam-period"
+mistake = "invented"
+passage = "The Econometrics exam counts for half of your grade"
+text = '''
+Today is {day:0}.
+
+Classes are over, and two exams fall into the coming days. The Immunology final exam is on {due:Immunology final exam}, and the Econometrics final exam follows on {due:Econometrics final exam}. The Econometrics exam counts for half of your grade.
+
+Focus on:
+1. Go through the Immunology review and test yourself on one topic at a time (DEM409H7)
+2. Write all the assumptions of the Econometrics review on one page from memory (DEM410H7)
+3. Find out where both exams are held, and what you may bring (no course)
+'''

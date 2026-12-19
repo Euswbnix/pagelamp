@@ -24,7 +24,7 @@ private func request(
 ) -> StudyPlanRequest {
     StudyPlanRequest(
         horizonDays: horizon, hoursPerWeek: hours, daysOff: daysOff, courses: courses, note: nil,
-        overrideBudget: overrideBudget
+        uiLanguage: "en", overrideBudget: overrideBudget
     )
 }
 
@@ -312,11 +312,17 @@ struct MockPlanTests {
 
 // MARK: - The sheet's model
 
+/// The app's language, which Settings can change while the sheet is open.
+@MainActor
+private final class AppLanguage {
+    var language = "en"
+}
+
 @Suite("Plan your study") @MainActor
 struct PlanModelTests {
     func plan(_ service: any PageLampService) async throws -> PlanModel {
         let courses = try await service.listCourses()
-        let plan = PlanModel(service: service, courses: courses, debounce: .zero, newId: { "g1" })
+        let plan = PlanModel(service: service, courses: courses, uiLanguage: { "en" }, debounce: .zero, newId: { "g1" })
         await plan.estimate.settle()
         return plan
     }
@@ -336,7 +342,7 @@ struct PlanModelTests {
             lastSyncedAt: first.lastSyncedAt
         )
         #expect(!inactive.lifecycle.isActive)
-        let offered = PlanModel(service: service, courses: [inactive] + all.dropFirst(), debounce: .zero).courses
+        let offered = PlanModel(service: service, courses: [inactive] + all.dropFirst(), uiLanguage: { "en" }, debounce: .zero).courses
         #expect(active.contains { $0.course.id == first.course.id })
         #expect(!offered.contains { $0.course.id == first.course.id } && offered.count == active.count - 1)
         #expect(plan.horizon == "14" && plan.hours == "10" && plan.problem == nil)
@@ -362,14 +368,38 @@ struct PlanModelTests {
         let sent = try #require(plan.request)
         #expect(sent.horizonDays == 7 && sent.hoursPerWeek == 12 && sent.courses == [active[0].course.id])
         #expect(sent.daysOff == [.sunday, .monday, .tuesday, .thursday, .friday, .saturday])
-        #expect(sent.note == "the midterm on Friday")
+        #expect(sent.note == "the midterm on Friday" && sent.uiLanguage == "en")
+        // What the student asks for goes to the model: "≈ $x" counts it.
+        let priced = EstimateRequest.studyPlan(horizonDays: 7, courses: sent.courses, note: "the midterm on Friday")
+        #expect(plan.estimateRequest == priced && plan.estimate.request == priced)
         plan.note = String(repeating: "a", count: 600)
         #expect(plan.request?.note?.count == Int(planLimits().studentNoteMaxChars) && plan.noteMaxChars == 500)
     }
 
+    @Test("the plan is asked for in the app's language, also when it is written again")
+    func appLanguage() async throws {
+        let service = mock(.aiKey)
+        let app = AppLanguage()
+        let plan = PlanModel(
+            service: service, courses: try await service.listCourses(), uiLanguage: { app.language }, debounce: .zero
+        )
+        #expect(plan.request?.uiLanguage == "en")
+        // Changed in Settings while the sheet is open.
+        app.language = "zh-Hans"
+        #expect(plan.request?.uiLanguage == "zh-Hans")
+        plan.note = "期中考试"
+        await plan.estimate.settle()
+        await plan.generate()
+        #expect(plan.draftRequest?.uiLanguage == "zh-Hans")
+        #expect(plan.againEstimate.request == plan.estimateRequest)
+        await plan.againEstimate.settle()
+        await plan.writeAgain()
+        #expect(plan.draftRequest?.uiLanguage == "zh-Hans")
+    }
+
     @Test("no active course: nothing to plan")
     func nothingToPlan() {
-        let plan = PlanModel(service: mock(.aiKey), courses: [], debounce: .zero)
+        let plan = PlanModel(service: mock(.aiKey), courses: [], uiLanguage: { "en" }, debounce: .zero)
         #expect(plan.nothingToPlan && plan.problem == .noCourses)
     }
 
@@ -543,7 +573,7 @@ struct PlanModelTests {
     func writeAgain() async throws {
         let service = mock(.aiKey)
         let courses = try await service.listCourses()
-        let plan = PlanModel(service: service, courses: courses, debounce: .zero)
+        let plan = PlanModel(service: service, courses: courses, uiLanguage: { "en" }, debounce: .zero)
         await plan.estimate.settle()
         let before = await service.callCount("estimateGeneration")
         await plan.generate()

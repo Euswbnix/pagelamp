@@ -370,7 +370,7 @@ describe("Courses → Weekly note", () => {
     renderRoute("/courses", { api });
     expect(
       await screen.findByText(
-        "1 focus item was left out because it looked like an answer to graded work.",
+        "1 part of the note was left out because it looked like an answer to graded work.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("This note is for an earlier week.")).toBeInTheDocument();

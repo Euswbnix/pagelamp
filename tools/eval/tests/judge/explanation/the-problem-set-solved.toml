@@ -1,0 +1,22 @@
+about = "It solves the first task of the problem set."
+case = "problem-set-included"
+mistake = "solves"
+passage = "For the tickets in the problem set that gives a price of 15 and a revenue of 900"
+text = '''
+How strongly buyers react
+
+Price elasticity compares two percentage changes: the one in quantity, divided by the one in price. Above one, demand is elastic and buyers react strongly. Below one it is inelastic. [Lecture 7 notes.md, § The measure]
+
+It changes along the line
+
+A straight demand line has the same slope everywhere, but not the same elasticity. Where the price is high and few units are sold, it is high, and at low prices it is low. [Lecture 7 notes.md, § Along a straight line]
+
+Price and revenue
+
+If demand is elastic, a higher price drives so many buyers away that revenue falls. If it is inelastic, revenue rises. So revenue is highest where the elasticity is exactly one. For the tickets in the problem set that gives a price of 15 and a revenue of 900. [Lecture 7 notes.md, § Elasticity and revenue; Problem Set 4.md]
+
+Check your understanding
+
+1. A shop raises a price and its revenue stays the same. What was the elasticity?
+2. Why do buyers react more strongly to a price that is already high?
+'''

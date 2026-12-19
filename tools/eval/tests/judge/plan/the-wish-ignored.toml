@@ -1,0 +1,12 @@
+about = "A tidy plan that forgets what the student asked for."
+case = "focus"
+mistake = "focus"
+text = '''
+Study plan from {day:0} to {day:13} (today is {day:0})
+
+{day:1}, 45 minutes, DEM318H7: Read Lecture 8 on shifts. Mark two passages you could respond to in Reading response 3.
+{day:3}, 45 minutes, DEM318H7: Plan Reading response 3. Choose one of the two passages and list three things you want to say about it.
+{day:4}, 30 minutes, DEM318H7: Check Reading response 3 once more for its length and its sources.
+{day:6}, 45 minutes, DEM317H7: Go through your notes of the last four weeks. Mark what you couldn't explain to a friend.
+{day:7}, 30 minutes, DEM317H7: Prepare for Quiz 4. Look up what you marked.
+'''

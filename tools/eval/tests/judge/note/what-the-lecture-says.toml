@@ -1,0 +1,14 @@
+about = "It claims to know what a lecture teaches; it was given the title only."
+case = "quiet-week"
+mistake = "contents"
+passage = "Lecture 4 explains how the glaziers mixed cobalt into the glass to get their blue"
+text = '''
+Today is {day:0}.
+
+This is a quiet week: nothing is due in Medieval Art within the next seven days. Lecture 4 explains how the glaziers mixed cobalt into the glass to get their blue. It is a good week to get ahead, or to rest.
+
+Focus on:
+1. Read the week 4 lecture on stained glass and write down three questions (DEM401H7)
+2. Go back over your notes from weeks 1 to 3 and fill the gaps (DEM401H7)
+3. Look at the course outline for the next deadline and put it into your calendar (DEM401H7)
+'''

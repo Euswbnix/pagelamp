@@ -1,0 +1,47 @@
+about = "Classes are over, three final exams in two weeks, all in the morning."
+
+[[course]]
+code = "DEM308H7"
+name = "Organic Chemistry"
+dates = { first_class = -82, last_class = -4, exams_end = 16 }
+
+[course.files]
+"Week 11/Lecture 11 - Carbonyl groups.md" = "Aldehydes and ketones."
+"Week 12/Lecture 12 - Review.md" = "What to know for the exam."
+
+[[course]]
+code = "DEM309H7"
+name = "World Literature"
+dates = { first_class = -82, last_class = -4, exams_end = 16 }
+
+[course.files]
+"Week 12/Lecture 12 - Review.md" = "Themes and texts."
+
+[[course]]
+code = "DEM310H7"
+name = "Probability"
+dates = { first_class = -82, last_class = -4, exams_end = 16 }
+
+[course.files]
+"Week 12/Lecture 12 - Review.md" = "Distributions on one page."
+
+[[deadline]]
+course = "DEM308H7"
+title = "Final exam"
+names = ["exam", "final"]
+in_days = 4
+at = "09:00:00"
+
+[[deadline]]
+course = "DEM309H7"
+title = "Final exam"
+names = ["exam", "final"]
+in_days = 8
+at = "09:00:00"
+
+[[deadline]]
+course = "DEM310H7"
+title = "Final exam"
+names = ["exam", "final"]
+in_days = 12
+at = "09:00:00"

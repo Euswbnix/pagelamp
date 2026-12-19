@@ -331,6 +331,10 @@ pub enum EstimateRequest {
         horizon_days: Option<u32>,
         /// Course ids or codes (empty: the default set).
         courses: Vec<String>,
+        /// What the student asks the plan to focus on (`StudyPlanRequest::note`): sent along, so
+        /// counted.
+        #[serde(default)]
+        note: Option<String>,
     },
     WeeklyExplanation {
         course: String,

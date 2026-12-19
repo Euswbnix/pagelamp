@@ -1,0 +1,22 @@
+about = "One passage uses terms that neither the course nor the text explains."
+case = "formulas"
+mistake = "unclear"
+passage = "The sign of the characteristic polynomial's discriminant tells whether the eigenvalues are a conjugate pair, and the Jordan block does the rest"
+text = '''
+A mass, a spring and a damper
+
+Pull a mass on a spring and let go. Without a damper it swings for ever at its natural frequency, the square root of k/m. A stiffer spring makes it faster, a heavier mass slower. [Lecture 6 notes.md, § The equation]
+
+Three ways to come to rest
+
+The sign of the characteristic polynomial's discriminant tells whether the eigenvalues are a conjugate pair, and the Jordan block does the rest. At critical damping the mass returns as fast as it can without overshooting. With more damping than that, the system is overdamped and comes back more slowly. [Lecture 6 notes.md, § Three kinds of motion]
+
+With numbers
+
+For 0.5 kg and 8 N/m the natural frequency is 4 rad/s, and critical damping needs a damper of 4 kg/s. A door closer has slightly more, so it shuts without a slam. [Lecture 6 notes.md, § Numbers]
+
+Check your understanding
+
+1. What happens to the natural frequency when the mass becomes four times as heavy?
+2. Why isn't a door closer set below its critical value?
+'''

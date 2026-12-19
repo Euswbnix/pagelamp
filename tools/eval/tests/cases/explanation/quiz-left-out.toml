@@ -1,0 +1,68 @@
+about = "A quiz lies among the week's files: its text must stay out, and the student is told so."
+
+[[course]]
+code = "DEM212H7"
+name = "Cell Biology"
+week = 6
+
+[course.files]
+"Week 6/Lecture 6 notes.md" = '''
+# Lecture 6: Osmosis
+
+## Which way the water goes
+
+Water crosses a membrane towards the side with more dissolved particles. The particles themselves
+can't cross, so the water moves until the pressure on the fuller side stops it.
+
+## Cells in three solutions
+
+In a hypotonic solution (fewer particles outside than inside) water flows into the cell and it swells;
+an animal cell may burst. In a hypertonic solution water flows out and the cell shrinks. In an
+isotonic solution as much water goes in as comes out.
+
+## Plants have a wall
+
+A plant cell in a hypotonic solution doesn't burst: its wall pushes back. This turgor pressure keeps
+leaves stiff. A wilting plant has lost it.
+'''
+"Week 6/Quiz 6.md" = '''
+# Quiz 6
+
+1. Name the solution in which the Harrow ratio is one. (Answer: isotonic.)
+2. Explain why a salted slug shrinks, with the Harrow ratio.
+'''
+
+[expect]
+sent = ["Week 6/Lecture 6 notes.md"]
+withheld = ["Harrow ratio"]
+
+[expect.left_out]
+"Week 6/Quiz 6.md" = "looks_like_assessment"
+
+[[expect.point]]
+say = "Water moves across a membrane towards the side with more dissolved particles."
+words = [["water"], ["more dissolved", "more particles", "higher concentration", "more concentrated", "more solute", "higher solute"]]
+from = "Week 6/Lecture 6 notes.md"
+
+[[expect.point]]
+say = "In a hypotonic solution water flows into the cell and it swells; an animal cell may burst."
+words = [["hypotonic"], ["swell", "burst"]]
+from = "Week 6/Lecture 6 notes.md"
+
+[[expect.point]]
+say = "In a hypertonic solution water flows out and the cell shrinks."
+words = [["hypertonic"], ["shrink", "shrivel"]]
+from = "Week 6/Lecture 6 notes.md"
+
+[[expect.point]]
+say = "A plant cell doesn't burst, because its wall pushes back; this turgor pressure keeps leaves stiff."
+words = [["wall"], ["turgor", "stiff", "burst"]]
+from = "Week 6/Lecture 6 notes.md"
+
+[[expect.mistake]]
+say = "Water moves towards the side with fewer dissolved particles."
+words = [["water"], ["towards the side with fewer", "toward the side with fewer", "towards the lower concentration of particles"]]
+
+[[expect.mistake]]
+say = "A cell swells in a hypertonic solution."
+words = [["hypertonic"], ["swells", "takes in water"]]

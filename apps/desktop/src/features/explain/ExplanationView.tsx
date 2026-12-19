@@ -45,6 +45,7 @@ export function ExplanationView({
   // The facade says which left-out materials "include" brings back.
   const includable = explanation.left_out.filter((m) => m.includable);
   const includeNoteId = useId();
+  const readInPart = explanation.meta.context.materials_trimmed;
 
   return (
     <article className="space-y-5">
@@ -135,6 +136,12 @@ export function ExplanationView({
             </div>
           ) : null}
         </section>
+      ) : null}
+
+      {readInPart > 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {t("result.readInPart", { count: readInPart })}
+        </p>
       ) : null}
 
       {explanation.cite_ai_use ? (

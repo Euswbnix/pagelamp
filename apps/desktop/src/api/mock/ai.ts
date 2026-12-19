@@ -164,7 +164,10 @@ function last4(key: string): string {
 function workload(req: EstimateRequest, lifted: number): { input: number; output: number } {
   switch (req.feature) {
     case "study_plan":
-      return { input: 6_000 + 1_500 * req.courses.length, output: 8_000 };
+      return {
+        input: 6_000 + 1_500 * req.courses.length + Math.ceil((req.note ?? "").length / 3),
+        output: 8_000,
+      };
     case "weekly_explanation":
       return { input: 45_000 + 15_000 * lifted, output: 6_000 };
     case "weekly_note":

@@ -120,7 +120,17 @@ const LINES: Record<string, { en: RegExp; "zh-CN": RegExp }> = {
     "zh-CN": /每周笔记还会发送学习计划完成了多少/,
   },
   Today: { en: /what it has for today/, "zh-CN": /今天的计划项/ },
+  "The plan": { en: /the days it covers/, "zh-CN": /要计划的日期/ },
+  "Study time": { en: /your study hours/, "zh-CN": /学习时间/ },
+  "Days off": { en: /days off/, "zh-CN": /休息日/ },
 };
+
+/** Lines that tell the model about the calendar or about what is sent, nothing of the student's. */
+const NOTHING_NEW = [
+  "This week",
+  "The next days",
+  "Only the first part of these materials is given, the rest was too long",
+];
 
 describe("the features this build has", () => {
   it("are the facade's list, and those it runs a model for", () => {
@@ -238,7 +248,9 @@ describe("what the note says is sent", () => {
     const rust = readFileSync(buildersRs, "utf8");
     const built = new Set<string>();
     for (const name of [
+      "plan_facts",
       "plan_context",
+      "note_facts",
       "note_context",
       "week_context_including",
       "course_structure",
@@ -260,7 +272,7 @@ describe("what the note says is sent", () => {
         }
       }
     }
-    expect([...built].sort()).toEqual(Object.keys(LINES).sort());
+    expect([...built].sort()).toEqual([...Object.keys(LINES), ...NOTHING_NEW].sort());
 
     const { structure, material_text } = TEXTS[lang].disclosure.sent;
     const unnamed = Object.entries(LINES).filter(([, name]) => !name[lang].test(structure));
@@ -269,9 +281,9 @@ describe("what the note says is sent", () => {
     // the cloud; a plan's own words.
     expect(rust).toContain("[course_id: {}]");
     const plansAndNotes = {
-      en: /whatever you answered about sharing their materials and including those marked “No AI” or with AI access turned off, and sends {{product}}'s ids for courses and materials, which include your Canvas site's address or your folder and file names\. A study plan also sends what you ask it to focus on;/,
+      en: /whatever you answered about sharing their materials and including those marked “No AI” or with AI access turned off, and sends {{product}}'s ids for courses and materials, which include your Canvas site's address or your folder and file names\. A study plan also sends the days it covers, your study hours and days off, and what you ask it to focus on;/,
       "zh-CN":
-        /不论你怎样回答资料可不可以分享，也包括标为“禁止使用 AI”或已关闭 AI 读取资料的课程，并会发送 {{product}} 给课程和资料的编号，其中含有你的 Canvas 网站地址，或你的文件夹和文件的名称。学习计划还会发送你填写的想重点准备的内容；/,
+        /不论你怎样回答资料可不可以分享，也包括标为“禁止使用 AI”或已关闭 AI 读取资料的课程，并会发送 {{product}} 给课程和资料的编号，其中含有你的 Canvas 网站地址，或你的文件夹和文件的名称。学习计划还会发送要计划的日期、学习时间、休息日，以及你填写的想重点准备的内容；/,
     };
     expect(structure).toMatch(plansAndNotes[lang]);
     // An explanation: one week, or the last days when the weeks aren't known; graded work only
@@ -353,8 +365,7 @@ describe("what the other screens say is sent", () => {
     );
     expect(texts.some(([, text]) => text.includes("每周笔记"))).toBe(true);
     const other = texts.filter(([, text]) => /小结|周记|周报/.test(text)).map(([key]) => key);
-    // The feature's name in Settings still has the older one.
-    expect(other.filter((key) => key !== "ai.json.features.name.weekly_note")).toEqual([]);
+    expect(other).toEqual([]);
   });
 
   it("names the weekly note on the Explain tab as its card does", () => {
@@ -454,11 +465,11 @@ describe("the disclosure's wording", () => {
     const sha256 = createHash("sha256").update(JSON.stringify(paragraphs)).digest("hex");
     // Failing here: the paragraphs changed. Raise the version in Rust (so whoever accepted the
     // old ones is asked again), then both values here. One exception: no release has carried
-    // version 4 yet (v0.3.0-alpha.1 has 1), so nobody has accepted its paragraphs and they may
-    // still change under it. From the first release with 4 on, every change raises it.
+    // version 5 yet (v0.3.0-alpha.1 has 1), so nobody has accepted its paragraphs and they may
+    // still change under it. From the first release with 5 on, every change raises it.
     expect({ version, sha256 }).toEqual({
-      version: 4,
-      sha256: "a1c49bd60450f101b40210b0ec837f9f811350b60c30dfc66bf97bd4ee065b7c",
+      version: 5,
+      sha256: "df902439a2036274e506ad9d34282af0a91b7642c16a481d3061ceb67aaf2923",
     });
   });
 

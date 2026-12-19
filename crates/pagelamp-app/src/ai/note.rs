@@ -28,7 +28,7 @@ use pagelamp_core::ai_gate::{
     note_context,
 };
 use pagelamp_core::model::Timestamp;
-use pagelamp_core::planner::text_produces_graded_work;
+use pagelamp_core::planner::{text_produces_graded_work, without_graded_sentences};
 use pagelamp_core::store::{GenerationRecord, GenerationStatus, Store};
 use pagelamp_core::views::AsOf;
 use pagelamp_llm::OutputSpec;
@@ -46,6 +46,8 @@ use crate::{App, AppError, AppErrorKind, Result};
 pub const MAX_FOCUS_ITEMS: usize = 3;
 /// The longest note kept (characters); a longer one is cut at a sentence end when it can be.
 const MAX_NOTE_CHARS: usize = 1_200;
+/// The same for one thing to focus on: a sentence.
+const MAX_FOCUS_CHARS: usize = 240;
 /// What a run was doing when its provider went (`not_kept`).
 const WRITING: &str = "the weekly note was written";
 
@@ -75,7 +77,7 @@ pub struct WeeklyNote {
     pub focus: Vec<NoteFocus>,
     /// Prepared at launch on Monday (the opt-in), not by a click.
     pub automatic: bool,
-    /// Focus items left out because they would produce graded work.
+    /// Sentences and focus items left out because they would produce graded work.
     pub graded_work_left_out: u32,
 }
 
@@ -325,7 +327,7 @@ impl App {
         let (context, prompt, output) = {
             let store = self.read_store()?;
             let context = gated_note_context(&store, at)?;
-            let language = note_language(options.ui_language.as_deref());
+            let language = ui_answer_language(options.ui_language.as_deref());
             let prompt = assemble_in(WEEKLY_NOTE, &context, None, Some(language));
             let output = note_output();
             // An automatic run never goes over the budget.
@@ -474,22 +476,24 @@ fn allows_background_runs(choice: Option<&ModelChoice>) -> bool {
     )
 }
 
-/// The note text, the focus items and how many were left out as graded work; `None` when no
-/// note or no focus item is left.
+/// The note text, the focus items and how many sentences and items were left out as graded work
+/// (the note says what to do as well as the focus does); `None` when no note or no focus item is
+/// left.
 fn checked_answer(
     answer: NoteAnswer,
     context: &GatedContext,
 ) -> Option<(String, Vec<NoteFocus>, u32)> {
-    let text = cut(answer.note.trim(), MAX_NOTE_CHARS);
-    let mut graded = 0u32;
+    let (text, graded_sentences) = without_graded_sentences(answer.note.trim());
+    let text = cut(&text, MAX_NOTE_CHARS);
     let mut focus = Vec::new();
+    let mut graded_items = 0;
     for item in answer.focus {
         let item_text = item.text.trim();
         if item_text.is_empty() {
             continue;
         }
         if text_produces_graded_work(item_text, None) {
-            graded += 1;
+            graded_items += 1;
             continue;
         }
         let course_id = item.course_id.map(|id| id.trim().to_string()).filter(|id| {
@@ -500,31 +504,39 @@ fn checked_answer(
                 .any(|course| course.course_id == *id)
         });
         focus.push(NoteFocus {
-            text: item_text.to_string(),
+            text: cut(item_text, MAX_FOCUS_CHARS),
             course_id,
         });
     }
     focus.truncate(MAX_FOCUS_ITEMS);
-    if text.is_empty() || (focus.is_empty() && graded == 0) {
+    if text.is_empty() || (focus.is_empty() && graded_items == 0) {
         return None;
     }
-    Some((text, focus, graded))
+    Some((text, focus, graded_sentences + graded_items))
 }
 
-/// `text` cut to `max` characters, at the last sentence end inside them when there is one.
+/// `text` cut to `max` characters: at the last sentence end in the second half of them, else after
+/// the last whole word, with "…".
 fn cut(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_string();
     }
     let head: String = text.chars().take(max).collect();
-    match head.rfind(['.', '!', '?', '。', '！', '？']) {
-        Some(end) => head[..end + head[end..].chars().next().map_or(1, char::len_utf8)].to_string(),
-        None => head,
+    let half = head.char_indices().nth(max / 2).map_or(0, |(at, _)| at);
+    if let Some(end) = head.rfind(['.', '!', '?', '。', '！', '？'])
+        && end >= half
+    {
+        return head[..end + head[end..].chars().next().map_or(1, char::len_utf8)].to_string();
     }
+    // (Room for the "…"; Chinese has no spaces to cut at.)
+    let room = head.char_indices().nth(max.saturating_sub(1));
+    let room = &head[..room.map_or(0, |(at, _)| at)];
+    let words = room.rfind(char::is_whitespace).filter(|at| *at >= half);
+    format!("{}…", room[..words.unwrap_or(room.len())].trim_end())
 }
 
-/// The note's language: the UI's when PageLamp speaks it, else English.
-pub(crate) fn note_language(ui_language: Option<&str>) -> AnswerLanguage {
+/// The language of a note and a plan: the UI's when PageLamp speaks it, else English.
+pub(crate) fn ui_answer_language(ui_language: Option<&str>) -> AnswerLanguage {
     match ui_language.map(str::to_ascii_lowercase).as_deref() {
         Some("zh" | "zh-cn" | "zh-hans" | "zh-hans-cn") => AnswerLanguage::SimplifiedChinese,
         _ => AnswerLanguage::English,
@@ -602,8 +614,14 @@ mod tests {
     #[test]
     fn a_long_note_is_cut_at_a_sentence_end() {
         assert_eq!(cut("Short.", 10), "Short.");
-        assert_eq!(cut("One. Two three four.", 12), "One.");
-        assert_eq!(cut("第一句。第二句很长很长", 8), "第一句。");
-        assert_eq!(cut("no end at all here", 7), "no end ");
+        assert_eq!(cut("One two. Three four.", 12), "One two.");
+        assert_eq!(cut("第一句很长。第二句很长", 8), "第一句很长。");
+        // Not back to the first sentence of a long text.
+        assert_eq!(
+            cut("Hi. Read chapter four before class", 20),
+            "Hi. Read chapter…"
+        );
+        assert_eq!(cut("no end at all here", 8), "no end…");
+        assert_eq!(cut("很长很长很长很长的一句话", 6), "很长很长很…");
     }
 }

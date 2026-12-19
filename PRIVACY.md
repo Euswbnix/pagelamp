@@ -121,8 +121,9 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
     address or your folder and file names. Courses whose AI access is off, whose AI policy is "No
     AI" or that you haven't answered `allowed` for are planned from this structure too, also with
     a model in the cloud; hidden and removed courses are left out. If you hide or remove one while
-    a plan or a weekly note is being written, nothing is sent again and the result isn't kept. What
-    you type in *Anything to focus on?* (`--note`, up to 500 characters) is sent with a plan and not
+    a plan or a weekly note is being written, nothing is sent again and the result isn't kept. A
+    plan's request also holds today's date, the days the plan covers, your study hours, your days
+    off and what you type in *Anything to focus on?* (`--note`, up to 500 characters), which is not
     kept.
   - *Explain a week* (`pagelamp explain <course>`) sends the text of one week of a course's
     materials (or of its last 14 days' materials when the course's weeks aren't known), with the
@@ -135,8 +136,9 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
     titles look like graded work (assignments, quizzes, exams…) unless you include them
     (`--include`), and whatever goes over its length limit.
   - The *Weekly note* (`pagelamp note`) sends the same kind of structure, never material text,
-    whatever each course's AI settings or sharing answer: your visible, active courses (with where
-    each is in its term, such as a break), the calendar items (deadlines, exams, classes) in the
+    whatever each course's AI settings or sharing answer, with today's date and the dates of this
+    week and the next 7 days: your visible, active courses (with where each is in its term, such as
+    a break), the calendar items (deadlines, exams, classes) in the
     next 7 days of your other visible courses, and your study plan's progress (how many of the last
     7 days' items you ticked, and today's items' titles and whether they're ticked). You start it
     with `pagelamp note`, or *Write my weekly note* (*Write a new note* once you have one) in the
@@ -292,7 +294,7 @@ and respect each course's AI policy — but you are responsible for following yo
 university rules.
 
 **(next)** Study plans, explanations and weekly notes carry the same label, and PageLamp drops
-plan tasks and weekly-note focus items whose wording looks like doing graded work (such as "Write
+plan tasks and parts of weekly notes whose wording looks like doing graded work (such as "Write
 A2's answers").
 
 ## Logs and diagnostic reports

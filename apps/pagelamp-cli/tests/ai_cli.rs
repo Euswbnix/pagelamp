@@ -756,6 +756,47 @@ fn nothing_to_write_about_is_said_before_the_note_runs() {
     }
 }
 
+/// What PageLamp cut from a note is said under it, as it is for a plan; and nothing is said when
+/// nothing was cut.
+#[test]
+fn a_note_says_how_much_was_left_out_of_it() {
+    for (text, left_out) in [
+        (
+            "Write the answers to Problem Set 2 today. Week 1 is about photosynthesis.",
+            Some("Left out 1 part(s) that looked like doing graded work for you."),
+        ),
+        ("Week 1 is about photosynthesis.", None),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        synced_demo_course(&home, &temp.path().join("Courses"));
+        // Whatever day it is, this is week 1 or 2 of the course.
+        let start = Utc::now().date_naive() - chrono::TimeDelta::days(7);
+        ok(&pagelamp(
+            &home,
+            &["course", "term", "DEMO101", "--start", &start.to_string()],
+        ));
+        let focus = [serde_json::json!({ "text": "Read the week 1 notes", "course_id": null })];
+        let answer = serde_json::json!({ "note": text, "focus": focus }).to_string();
+        let (url, _) = local_model_server_answering(Some(&answer));
+        let add = ["--json", "ai", "add", "lm_studio", "--base-url", &url];
+        let added = json_out(&pagelamp(&home, &add));
+        let id = added["provider_id"].as_str().unwrap().to_string();
+        ok(&pagelamp(
+            &home,
+            &["ai", "use", "weekly-note", &id, "local-model", "--yes"],
+        ));
+        let note = ok(&pagelamp(&home, &["note"]));
+        assert!(note.contains("Week 1 is about photosynthesis."), "{note}");
+        assert!(!note.contains("answers to Problem Set 2"), "{note}");
+        assert_eq!(
+            note.lines().find(|line| line.starts_with("Left out")),
+            left_out,
+            "{note}"
+        );
+    }
+}
+
 /// No course to plan for: `ai estimate --feature study-plan` and `plan` both say so with the
 /// facade's code (exit 1), before anything is sent.
 #[test]
@@ -813,8 +854,9 @@ fn a_cloud_model_behind_a_local_server_is_disclosed_as_such() {
             "A study plan or a weekly note covers several courses, also those AI may not read \
              (which it says; their titles and dates go, never their text), and sends PageLamp's \
              ids, which include your Canvas site's address or your folder and file names. A study \
-             plan also sends what you type with --note; a weekly note, how much of your study \
-             plan you've done and what it has for today."
+             plan also sends the days it covers, your study hours and days off, and what you \
+             type with --note; a weekly note, how much of your study plan you've done and what \
+             it has for today."
         ),
         "{shown}"
     );
@@ -970,6 +1012,58 @@ fn only_an_allowed_course_is_explained_by_a_cloud_model() {
             .any(|body| body.contains("idea of a placeholder")),
         "{sent:?}"
     );
+}
+
+/// A reading too long to send whole: the explanation says that it was written from its first part.
+#[test]
+fn an_explanation_says_how_many_materials_were_read_in_part() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let root = temp.path().join("Courses");
+    let long = root.join("DEMO101 Intro to Demo Studies/Week 1/long.md");
+    std::fs::create_dir_all(long.parent().unwrap()).unwrap();
+    let pages = (0..60).map(|n| format!("# Page {n}\n\n{}\n\n", "stomata open ".repeat(60)));
+    std::fs::write(&long, pages.collect::<String>()).unwrap();
+    synced_demo_course(&home, &root);
+    let answer = serde_json::json!({
+        "sections": [{ "heading": "Basics", "paragraphs": [
+            { "text": "Leaves breathe through stomata.", "citations": ["c1"] }
+        ] }],
+        "check_questions": ["What do stomata do?"],
+    });
+    let (url, _) = local_model_server_answering(Some(&answer.to_string()));
+    let added = json_out(&pagelamp(
+        &home,
+        &["--json", "ai", "add", "lm_studio", "--base-url", &url],
+    ));
+    let id = added["provider_id"].as_str().unwrap().to_string();
+    ok(&pagelamp(
+        &home,
+        &[
+            "ai",
+            "use",
+            "weekly-explanation",
+            &id,
+            "local-model",
+            "--yes",
+        ],
+    ));
+    let explained = |week: &[&str]| {
+        let mut command = vec!["explain", "DEMO101"];
+        command.extend(week);
+        ok(&pagelamp(&home, &command))
+    };
+    let shown = explained(&["--week", "1"]);
+    assert!(
+        shown.contains(
+            "\n1 material(s) were too long to send whole: only the first part was read.\n"
+        ),
+        "{shown}"
+    );
+    std::fs::write(&long, "# Page 0\n\nStomata open.\n").unwrap();
+    ok(&pagelamp(&home, &["sync"]));
+    let shown = explained(&["--week", "1"]);
+    assert!(!shown.contains("too long"), "{shown}");
 }
 
 /// DEMO101 with a syllabus that states its dates, and DEMO202 with slides only.

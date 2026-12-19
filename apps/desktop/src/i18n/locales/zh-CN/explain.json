@@ -48,6 +48,8 @@
     "includeSeveral": "不是计分作业？纳入这 {{count}} 份并重新生成",
     "droppedCitations_one": "模型给出的 {{count}} 处引用与你的资料对不上，已去掉。",
     "droppedCitations_other": "模型给出的 {{count}} 处引用与你的资料对不上，已去掉。",
+    "readInPart_one": "有 {{count}} 份资料太长，没有读完：只读了开头部分。",
+    "readInPart_other": "有 {{count}} 份资料太长，没有读完：只读了开头部分。",
     "citeAiUse": "你的课程要求注明 AI 的使用：请说明你在哪里用到了这份讲解。",
     "copy": "复制",
     "sourcesLabel": "出处",

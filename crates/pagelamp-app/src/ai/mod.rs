@@ -18,9 +18,7 @@ mod types;
 mod usage;
 
 pub use codex::{CHATGPT_PLAN_OFFERED, DEFAULT_WEEKLY_CAP};
-pub(crate) use estimate::{
-    calendar_budget, feature_choice, request_shape, request_shape_with_note,
-};
+pub(crate) use estimate::{calendar_budget, feature_choice, request_shape, request_shape_in};
 pub use explain::{
     Citation, ExplainOptions, ExplanationMaterial, ExplanationParagraph, ExplanationSection,
     OutputLanguage, WeeklyExplanation,
@@ -60,7 +58,7 @@ pub const AI_FEATURES: &[AiFeature] = &[
 /// Bumped whenever the fixed disclosure paragraphs (what AI is used for, what is sent, limitations
 /// and risks, ownership) change in the UIs: part of every `DisclosureFacts::version`, so the
 /// student is asked again, for each note accepted before.
-const DISCLOSURE_WORDING_VERSION: u32 = 4;
+const DISCLOSURE_WORDING_VERSION: u32 = 5;
 
 /// How long `detect_local_servers` waits for a local server.
 const DETECT_TIMEOUT: Duration = Duration::from_secs(2);

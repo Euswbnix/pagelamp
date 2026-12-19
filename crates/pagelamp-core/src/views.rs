@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use chrono::{DateTime, Local, NaiveDate, TimeDelta, Utc};
+use chrono::{DateTime, FixedOffset, Local, NaiveDate, TimeDelta, Utc};
 use pagelamp_extract::FailureKind;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -80,6 +80,24 @@ impl AsOf {
             today,
             tz: None,
         }
+    }
+
+    /// `instant` as the student's clock shows it: the same moment, with the offset their time
+    /// zone has at that moment, so it is right on both sides of a change to summer time. A
+    /// deadline at 23:59 is already the next day in UTC for the Americas, and the day before
+    /// for much of Asia in the morning: whatever is read as a day or a time of day, by a
+    /// person or a model, goes through here. (Without a known zone: chrono's `Local`, as
+    /// `today` does.)
+    pub fn local(&self, instant: Timestamp) -> DateTime<FixedOffset> {
+        match self.tz {
+            Some(tz) => instant.with_timezone(&tz).fixed_offset(),
+            None => instant.with_timezone(&Local).fixed_offset(),
+        }
+    }
+
+    /// The student's calendar date at `instant` (see `local`).
+    pub fn local_date(&self, instant: Timestamp) -> NaiveDate {
+        self.local(instant).date_naive()
     }
 }
 

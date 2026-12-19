@@ -57,7 +57,12 @@ export function createPlanMock(deps: {
    * The AI gate for a study plan with the request's courses: who the run goes to, or ApiError
    * `blocked` (`no_course_to_plan` after `no_model_chosen`, as the facade).
    */
-  gate: (courses: string[], horizonDays: number, overrideBudget: boolean) => Promise<MockGatedRun>;
+  gate: (
+    courses: string[],
+    horizonDays: number,
+    note: string | null,
+    overrideBudget: boolean,
+  ) => Promise<MockGatedRun>;
   /** Whether the run's backend is still set up (its provider can go while it runs). */
   backendExists: (backend: BackendRef) => Promise<boolean>;
   /** The courses the plan covers (`planCourses` in the mock's index). */
@@ -90,7 +95,12 @@ export function createPlanMock(deps: {
     }
     if (daysOff.size >= 7) throw new ApiError("invalid", "Leave at least one study day.");
     const wanted = request.courses ?? [];
-    const run = await deps.gate(wanted, horizon, request.override_budget ?? false);
+    const run = await deps.gate(
+      wanted,
+      horizon,
+      request.note ?? null,
+      request.override_budget ?? false,
+    );
     running.set(generationId, run.backend.kind === "codex");
     const courses = deps.planCourses(wanted);
     const stop = () => {
