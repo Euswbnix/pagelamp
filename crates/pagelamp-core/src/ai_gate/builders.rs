@@ -471,7 +471,7 @@ pub fn calendar_context(
         let lend = data.session_lend(store, &course, at, false)?;
         let (resolved, _, lifecycle) = data.state(&course, at, lend.as_ref(), false);
         let candidates = candidates_in(store, &course, &data, &resolved, &lifecycle, signals)?;
-        let parts = dated_parts(store, &data, &candidates, signals)?;
+        let parts = dated_parts(store, &course, &data, &candidates, signals)?;
         // From here on the student's removed materials don't exist, nor do copies of them that
         // nothing lists: everything below that names or reads a material takes it from `data`.
         let listed: BTreeSet<&str> = candidates

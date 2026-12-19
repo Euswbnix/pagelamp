@@ -1136,7 +1136,10 @@ static DAYS_OFF: LazyLock<Regex> = LazyLock::new(|| {
             r"|(?:not|never|{class}\s+isn['’]t)\s+(?:be\s+)?(?:held|taking\s+place|take\s+place|meet(?:ing)?|have\s+(?:a\s+)?{class}|in\s+session)",
             r"|\w*n['’]t\s+(?:be\s+)?(?:held|taking\s+place|take\s+place|meet(?:ing)?|have\s+(?:a\s+)?{class}|(?:any\s+|a\s+)?{class}|in\s+session)|without\s+(?:a\s+)?{class}",
             r"|(?:teaching|lecture|class)[-\s]free|non[-\s](?:teaching|contact|instructional)|(?:consolidation|activity|enrichment|flex(?:ible)?|catch[-\s]?up|independent\s+(?:work|study)|self[-\s]study)\s+weeks?|well(?:ness|[-\s]?being)\s+(?:days?|weeks?)",
-            r"|pas\s+de\s+(?:s[ée]ance|s[ée]minaire|cours)|keine?\s+(?:vorlesung|sitzung|veranstaltung|seminar|lehre)|f[äa]llt\s+(?:\w+\s+){{0,4}}aus|entf[äa]llt|vorlesungsfrei\w*|\w*ferien|feiertage?)(?-u:\b)",
+            r"|pas\s+de\s+(?:s[ée]ance|s[ée]minaire|cours)",
+            r"|keine?\s+(?:vorlesung(?:en)?|sitzung(?:en)?|(?:lehr)?veranstaltung(?:en)?|seminare?|lehre|unterricht)|(?:f[äa]llt|fallen)\s+(?:[\w.,]+\s+){{0,6}}aus|entf[äa]ll(?:t|en)",
+            r"|find(?:et|en)\s+(?:[\w.,]+\s+){{0,8}}nicht\s+statt|find(?:et|en)\s+(?:[\w.,]+\s+){{0,6}}keine?\s+(?:\w+\s+){{1,3}}statt",
+            r"|(?:vorlesungs|unterrichts)frei\w*|(?:vorlesungs|semester|weihnachts)pausen?|lesewochen?|\w*ferien|feiertage?)(?-u:\b)",
             r"|(?-u:\b)(?:annul[ée]|ferm(?:é|ee))|[不没沒]上[课課]|[无無][课課]|[没沒]有?[课課]|暂停|暫停|取消|[长長]假|[国國][庆慶]",
         ),
         class = class

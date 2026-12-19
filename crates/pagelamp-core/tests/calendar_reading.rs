@@ -144,6 +144,34 @@ fn demo_store() -> (Store, Course) {
     (store, course)
 }
 
+/// Two dates side by side of which the second may look like a French weekday ("Mar 25"), in a
+/// file that is looked into because it is named like the course, or in the outline itself: the
+/// reading goes on.
+#[test]
+fn two_winter_dates_side_by_side_stop_no_reading() {
+    for words in [
+        "Censuses were taken on Feb 11 and Mar 25.",
+        "Quizzes: Mar 2, Mar 16 and Mar 30.",
+        "Mar 23, Mar 25",
+    ] {
+        let (store, course) = demo_store();
+        let notes = "canvas:lms.example.edu/file/notes";
+        let title = "Intro to Demo Studies.pdf";
+        add_material(&store, notes, MaterialKind::File, title, words, "h3");
+        let signals = CandidateSignals::default();
+        let inputs = reading_inputs(&store, &course, as_of(), &signals).unwrap();
+        let assembled = inputs.scan(None).expect("the syllabus states its dates");
+        let segment = &assembled.calendar.segments[0];
+        assert_eq!(segment.first_class, date("2026-09-08"), "{words}");
+
+        let outline = format!("{OUTLINE_TEXT}\n{words}");
+        let title = "Course outline.pdf";
+        add_material(&store, OUTLINE, MaterialKind::File, title, &outline, "h4");
+        let inputs = reading_inputs(&store, &course, as_of(), &signals).unwrap();
+        assert!(inputs.scan(None).is_some(), "{words}");
+    }
+}
+
 #[test]
 fn the_scan_reads_the_candidates_into_a_passing_proposal() {
     let (store, course) = demo_store();
