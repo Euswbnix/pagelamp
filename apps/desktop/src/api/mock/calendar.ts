@@ -244,7 +244,7 @@ export function withStudentDates(
         state: "ended",
         confidence: "high",
         since: addDays(end, 21),
-        evidence_items: [ev("exams_over", { date: addDays(end, 21) })],
+        evidence_items: [ev("classes_ended", { date: end })],
       }),
     };
   }
@@ -289,7 +289,10 @@ export function withoutStudentDates(
         phase_confidence: "low",
         term: resolution({ outer_frame: term.outer_frame, not_used: term.not_used }),
         evidence_items: synced.evidence_items.filter(
-          (item) => !["student_dates", "legacy_dates", "student_end_used"].includes(item.code),
+          (item) =>
+            !["student_dates", "legacy_dates", "student_end_used", "first_half_end"].includes(
+              item.code,
+            ),
         ),
       }),
     },

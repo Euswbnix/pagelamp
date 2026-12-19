@@ -40,14 +40,15 @@ use pagelamp_app::diagnostics::{
 use pagelamp_app::{
     Activity, ActivityItem, ActivityKind, AppErrorKind, AppStatus, ApplyDatesReport,
     ApplySkipReason, AutoSync, AutoSyncTrigger, BackupInfo, BreakInput, CalendarBatchEvent,
-    CalendarRunOutcome, CourseCalendarView, CourseDatesInput, CourseLifecycleEntry, GivenDates,
-    InstallKind, LifecycleSummary, LocalFileUse, LostAfterPurge, McpClient, McpClientConfig,
-    McpLaunch, McpNoteCode, PurgeReport, ReadCalendarOptions, RemovalPreview, RemovalPreviewItem,
-    RemovalReason, RemovalReport, RemoveOptions, RemovedCourse, ReplacedDates, RestoreFailure,
-    RestoreOutcome, SegmentInput, SessionCourse, SessionCourses, SkippedCourse, SourceSyncResult,
-    StartupTasks, SyllabusOffer, SyncDue, SyncEvent, SyncPrefs, SyncRequest, SyncSummary,
-    TemporaryLocation, TombstoneState, UpdateChannel, UpdateCheckOutcome, UpdateCheckRecord,
-    UpdatePrefs, WhatsNew, WhatsNewTopic,
+    CalendarRunOutcome, CourseCalendarView, CourseDatesInput, CourseLifecycleEntry, FolderOutcome,
+    GivenDates, InstallKind, LifecycleSummary, LocalFileUse, LostAfterPurge, McpClient,
+    McpClientConfig, McpLaunch, McpNoteCode, PurgeReport, ReadCalendarOptions, RemovalPreview,
+    RemovalPreviewItem, RemovalReason, RemovalReport, RemoveOptions, RemovedCourse, ReplacedDates,
+    RestoreFailure, RestoreOutcome, SegmentInput, SessionCourse, SessionCourses, SkippedCourse,
+    SourceFolder, SourceRemoval, SourceRemovalPreview, SourceSyncResult, StartupTasks,
+    SyllabusOffer, SyncDue, SyncEvent, SyncPrefs, SyncRequest, SyncSummary, TemporaryLocation,
+    TombstoneState, UpdateChannel, UpdateCheckOutcome, UpdateCheckRecord, UpdatePrefs, WhatsNew,
+    WhatsNewTopic,
 };
 use pagelamp_core::ai::{AiFeature, BlockReason, Effort, MaterialSharing, ModelErrorKind};
 use pagelamp_core::ai_gate::{ContextCourse, ContextSummary, LeftOutMaterial, LeftOutReason};
@@ -377,6 +378,7 @@ pub enum RejectReason {
     StartsLongBeforeActivity,
     StartsBeforeSessionWindow,
     EndOutsideSessionWindow,
+    EndsSoonAfterStart,
     StartsAfterEnd,
     ConflictsWithStrongerSource,
 }
@@ -487,10 +489,14 @@ pub enum EvidenceCode {
     StudentDates,
     LegacyDates,
     StudentEndUsed,
+    FirstHalfEnd,
+    LastClassFrom,
+    StartInBreak,
     LmsCourseDates,
     LmsTermDates,
     FolderDates,
     InstitutionCalendar,
+    InstitutionBreaks,
     SameSessionAnchor,
     SameSessionUnlocks,
     DatesCopiedFrom,
@@ -503,10 +509,12 @@ pub enum EvidenceCode {
     SameSessionDisagrees,
     SameSessionSplit,
     SameSessionUnlent,
+    PostedAfterEnd,
     DatesMayBeWrong,
     SessionWindow,
     InstitutionCalendarMissing,
     WeekFromDates,
+    WeekFromSecondHalf,
     WeekFromModuleUnlock,
     WeekFromRecentMaterials,
     WeekFromLatestMaterial,
@@ -519,6 +527,9 @@ pub enum EvidenceCode {
     NotesAhead,
     CalendarDisagreesWithNotes,
     NumberingOffset,
+    BreakNumbered,
+    SecondHalfNumbering,
+    FirstWeekNumbered,
     BreaksUnknown,
     NoWeekSignal,
     StartsOn,
@@ -532,9 +543,12 @@ pub enum EvidenceCode {
     LmsConcluded,
     LmsCompleted,
     NoLongerListed,
+    FolderNotFound,
     ExamsOver,
+    ClassesEnded,
     CourseEndPassed,
     DatesEnded,
+    StaysUntil,
     TermEndPassed,
     SessionEnded,
     QuietSince,
@@ -669,6 +683,8 @@ pub struct CourseSummary {
     pub deadlines_synced_at: Option<Timestamp>,
     #[uniffi(default)]
     pub structure_pending: bool,
+    #[uniffi(default)]
+    pub ai_access_off_for: Vec<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -726,6 +742,8 @@ pub struct CourseOverview {
     pub structure_pending: bool,
     #[uniffi(default = None)]
     pub coverage: Option<CoverageView>,
+    #[uniffi(default)]
+    pub ai_access_off_for: Vec<String>,
 }
 
 // ----- what a sync read of a Canvas course, and what it didn't --------------------------------
@@ -890,6 +908,8 @@ pub struct AppStatus {
     pub sync_in_progress: bool,
     pub auto_sync: AutoSync,
     pub deadlines_synced_at: SyncTimes,
+    #[uniffi(default)]
+    pub backup_deletion_failed: bool,
 }
 
 /// How often PageLamp syncs by itself while it runs.
@@ -1184,6 +1204,7 @@ pub enum WhatsNewTopic {
     AutoSync,
     CanvasCoverage,
     CourseRemoval,
+    TermDates,
     SyllabusReading,
 }
 
@@ -1758,6 +1779,10 @@ pub struct RemovalPreviewItem {
     pub materials: u32,
     pub downloaded_files: u32,
     pub downloaded_bytes: u64,
+    #[uniffi(default)]
+    pub uncounted_folders: Vec<String>,
+    #[uniffi(default)]
+    pub shared_folders: Vec<String>,
     pub deadlines: u32,
     pub generated_items: u32,
     pub custom_settings: bool,
@@ -1770,6 +1795,43 @@ pub struct RemovalPreviewItem {
 pub struct RemovalPreview {
     pub items: Vec<RemovalPreviewItem>,
     pub backup: Option<BackupInfo>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum FolderOutcome {
+    InTrash,
+    Kept,
+    NotMoved,
+    Unreadable,
+    Link,
+    Shared,
+    NotCopied,
+}
+
+#[uniffi::remote(Record)]
+pub struct SourceFolder {
+    pub name: String,
+    pub outcome: FolderOutcome,
+    pub path: Option<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct SourceRemoval {
+    pub folders: Vec<SourceFolder>,
+    #[uniffi(default)]
+    pub secret_left: bool,
+    #[uniffi(default)]
+    pub backup_left: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct SourceRemovalPreview {
+    pub downloaded_files: u32,
+    pub downloaded_bytes: u64,
+    #[uniffi(default)]
+    pub uncounted_folders: Vec<String>,
+    pub shared_folders: Vec<String>,
+    pub linked_folders: Vec<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -1810,6 +1872,10 @@ pub struct RemovedCourse {
 pub struct RemovalReport {
     pub removed: Vec<RemovedCourse>,
     pub purged_now: bool,
+    #[uniffi(default)]
+    pub not_set_aside: Vec<String>,
+    #[uniffi(default)]
+    pub failed: Vec<String>,
     pub backup_deleted: bool,
     #[uniffi(default)]
     pub backup_failed: bool,
@@ -1820,6 +1886,7 @@ pub enum RestoreFailure {
     NotListed,
     AccessRestricted,
     Offline,
+    FilesNotMoved,
     Other,
 }
 
@@ -1827,13 +1894,25 @@ pub enum RestoreFailure {
 pub struct RestoreOutcome {
     pub restored: bool,
     pub course_id: Option<String>,
+    #[uniffi(default)]
+    pub warnings: Vec<String>,
     pub failure: Option<RestoreFailure>,
+    #[uniffi(default)]
+    pub files_kept: bool,
 }
 
 #[uniffi::remote(Record)]
 pub struct PurgeReport {
     pub purged: Vec<String>,
     pub files_pending: Vec<String>,
+    #[uniffi(default)]
+    pub not_set_aside: Vec<String>,
+    #[uniffi(default)]
+    pub failed: Vec<String>,
+    #[uniffi(default)]
+    pub deleted_permanently: Vec<String>,
+    #[uniffi(default)]
+    pub moved_to_trash: Vec<String>,
     #[uniffi(default)]
     pub backup_deleted: bool,
     #[uniffi(default)]

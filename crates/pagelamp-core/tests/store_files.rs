@@ -87,6 +87,8 @@ fn open_creates_db_with_expected_settings() {
     assert_eq!(pragma_text(&store, "journal_mode"), "wal");
     assert_eq!(pragma_text(&store, "foreign_keys"), "1");
     assert_eq!(pragma_text(&store, "busy_timeout"), "5000");
+    store.wait_for_long_writes().unwrap();
+    assert_eq!(pragma_text(&store, "busy_timeout"), "120000");
     assert_eq!(pragma_text(&store, "synchronous"), "1"); // NORMAL
     assert_eq!(
         pragma_text(&store, "user_version"),
@@ -341,6 +343,21 @@ fn migrating_backs_up_the_database_first_and_keeps_only_the_newest_copy() {
     assert!(!dir.path().join("pagelamp.db.v1.bak.4242.tmp").exists());
 }
 
+/// A folder that can't be listed isn't one without backups.
+#[cfg(unix)]
+#[test]
+fn backups_in_a_folder_that_cant_be_listed_arent_called_deleted() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, path) = temp_db();
+    let mode = |mode| std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode));
+    mode(0o311).unwrap();
+    let deleted = pagelamp_core::store::delete_database_backups(&path);
+    let there =
+        pagelamp_core::store::has_database_backup_made_by(&path, std::time::SystemTime::now());
+    mode(0o755).unwrap();
+    assert!(deleted.is_err() && there.is_err());
+}
+
 #[test]
 fn the_backup_outcome_of_a_migration_is_recorded() {
     let (_dir, path) = temp_db();
@@ -553,6 +570,12 @@ fn reader_sees_raw_begin_immediate_isolation() {
 
 #[test]
 fn a_second_writer_waits_for_the_lock_instead_of_failing() {
+    a_save_waits(|mcp| mcp.save_study_plan(&demo_plan()));
+    // This one reads the previous plan first.
+    a_save_waits(|mcp| mcp.save_study_plan_keeping_unseen(&demo_plan()));
+}
+
+fn a_save_waits(save: impl FnOnce(&Store) -> pagelamp_core::Result<StoredStudyPlan>) {
     // No wall-clock thresholds (they are flaky on a loaded machine). Instead: the save must
     // succeed (without busy_timeout it would fail with "database is locked"), and it can only
     // have finished after the sync released its lock.
@@ -581,7 +604,7 @@ fn a_second_writer_waits_for_the_lock_instead_of_failing() {
     // Meanwhile an MCP process saves a study plan: busy_timeout makes it wait, then succeed.
     let mcp = Store::open(&path).unwrap();
     saving_tx.send(()).unwrap();
-    let saved = mcp.save_study_plan(&demo_plan()).unwrap();
+    let saved = save(&mcp).unwrap();
     let saved_at = Instant::now();
     let still_locked_at = sync.join().unwrap();
     assert!(
@@ -1481,6 +1504,69 @@ fn a_saved_plan_keeps_no_access_parameter() {
     let stored = store.latest_study_plan().unwrap().unwrap();
     assert_eq!(stored.plan.notes.as_deref(), Some(clean));
     assert_eq!(stored.plan.items.len(), plan.items.len());
+
+    // Nor does an edit that keeps the items of a course the AI app can't see.
+    let hidden = StudyPlanItem {
+        date: plan.horizon_start,
+        course_id: Some("DEMO202".into()),
+        title: "Hidden course item".into(),
+        description: None,
+        material_ids: Vec::new(),
+        minutes: None,
+        done: false,
+    };
+    let source = SourceRecord {
+        id: "folder:demo".into(),
+        kind: SourceKind::Folder,
+        label: "Demo".into(),
+        config: serde_json::json!({}),
+        last_synced_at: None,
+        last_error: None,
+        last_error_kind: None,
+    };
+    store.upsert_source(&source).unwrap();
+    let course = CourseUpsert {
+        id: "folder:demo/course/DEMO202".into(),
+        source_id: source.id,
+        external_id: "DEMO202".into(),
+        code: Some("DEMO202".into()),
+        name: "Hidden Demo Studies".into(),
+        term_start: None,
+        term_end: None,
+        url: None,
+        syllabus_text: None,
+        lms: Default::default(),
+    };
+    store.upsert_course(&course).unwrap();
+    store.set_course_hidden(&course.id, true).unwrap();
+    let with_hidden = StudyPlan {
+        items: vec![hidden],
+        notes: None,
+        ..plan.clone()
+    };
+    store.save_study_plan(&with_hidden).unwrap();
+    let saved = store.save_study_plan_keeping_unseen(&plan).unwrap();
+    assert_eq!(saved.plan.notes.as_deref(), Some(clean));
+    assert_eq!(saved.plan.items.len(), plan.items.len() + 1);
     drop(store);
     assert!(!file_holds(&path, "Ab12Cd34Zz"));
+}
+
+/// A saved plan that can't be read (a damaged row) is in nobody's way: the next one is saved, and
+/// a source can be removed.
+#[test]
+fn a_plan_that_cannot_be_read_blocks_neither_a_save_nor_a_removal() {
+    let (_dir, path) = temp_db();
+    populated_db(&path);
+    let store = Store::open(&path).unwrap();
+    store.save_study_plan(&demo_plan()).unwrap();
+    let damaged = rusqlite::Connection::open(&path).unwrap();
+    damaged
+        .execute("UPDATE study_plans SET plan_json = '{\"a\":1}'", [])
+        .unwrap();
+    assert!(store.latest_study_plan().is_err());
+    let source = store.list_sources().unwrap().remove(0).id;
+    store.remove_source(&source).unwrap();
+    let saved = store.save_study_plan_keeping_unseen(&demo_plan()).unwrap();
+    assert_eq!(store.latest_study_plan().unwrap().unwrap().id, saved.id);
 }

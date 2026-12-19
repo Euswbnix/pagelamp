@@ -19,7 +19,19 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn open(data: &Path) -> App {
-    App::open_at_with_secrets(data.to_path_buf(), Arc::new(MemorySecrets::new())).unwrap()
+    let app =
+        App::open_at_with_secrets(data.to_path_buf(), Arc::new(MemorySecrets::new())).unwrap();
+    app.set_trash(Arc::new(NoTrash));
+    app
+}
+
+/// Never this computer's Trash.
+struct NoTrash;
+
+impl pagelamp_app::trash::FileTrash for NoTrash {
+    fn trash(&self, _: &Path) -> Result<(), String> {
+        Err("no Trash in these tests".into())
+    }
 }
 
 fn data_dir(temp: &tempfile::TempDir) -> PathBuf {

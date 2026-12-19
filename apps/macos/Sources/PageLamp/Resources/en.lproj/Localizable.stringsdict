@@ -707,6 +707,22 @@
 			<string>%1$ld dates were left out because they couldn't be checked against the materials:</string>
 		</dict>
 	</dict>
+	<key>removal.banner.body</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Remove it from PageLamp to stop syncing it and free up space.</string>
+			<key>other</key>
+			<string>Remove them from PageLamp to stop syncing them and free up space.</string>
+		</dict>
+	</dict>
 	<key>removal.banner.title</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -721,6 +737,22 @@
 			<string>%1$ld course looks finished</string>
 			<key>other</key>
 			<string>%1$ld courses look finished</string>
+		</dict>
+	</dict>
+	<key>removal.dialog.backupRecent</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>It's only %1$ld day old: a copy of PageLamp's whole database from before that update, with these courses if they were in PageLamp then. It's your way back if an update goes wrong.</string>
+			<key>other</key>
+			<string>It's only %1$ld days old: a copy of PageLamp's whole database from before that update, with these courses if they were in PageLamp then. It's your way back if an update goes wrong.</string>
 		</dict>
 	</dict>
 	<key>removal.dialog.confirm</key>
@@ -750,9 +782,9 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>one</key>
-			<string>Your own settings for %1$ld course (AI policy, dates)</string>
+			<string>Your own settings for %1$ld course (AI policy, dates), so restoring brings them back.</string>
 			<key>other</key>
-			<string>Your own settings for %1$ld courses (AI policy, dates)</string>
+			<string>Your own settings for %1$ld courses (AI policy, dates), so restoring brings them back.</string>
 		</dict>
 	</dict>
 	<key>removal.dialog.deadlines</key>
@@ -782,9 +814,25 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>one</key>
-			<string>%1$ld downloaded file (%2$@)</string>
+			<string>%1$ld file in the download folder (%2$@), including any you put there yourself</string>
 			<key>other</key>
-			<string>%1$ld downloaded files (%2$@)</string>
+			<string>%1$ld files in the download folder (%2$@), including any you put there yourself</string>
+		</dict>
+	</dict>
+	<key>removal.dialog.filesAtLeast</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>At least %1$ld file in the download folder (%2$@), including any you put there yourself. Not everything in %3$@ could be read.</string>
+			<key>other</key>
+			<string>At least %1$ld files in the download folder (%2$@), including any you put there yourself. Not everything in %3$@ could be read.</string>
 		</dict>
 	</dict>
 	<key>removal.dialog.generated</key>
@@ -819,6 +867,22 @@
 			<string>%1$ld materials</string>
 		</dict>
 	</dict>
+	<key>removal.dialog.sharedFolders</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>The download folder %1$@, as long as a course of another source uses it. A removed course still counts until its data is deleted.</string>
+			<key>other</key>
+			<string>The download folders %1$@, as long as courses of another source use them. A removed course still counts until its data is deleted.</string>
+		</dict>
+	</dict>
 	<key>removal.removed.count</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -851,6 +915,22 @@
 			<string>Removed %1$@ · its data is deleted in %2$ld days</string>
 		</dict>
 	</dict>
+	<key>removal.removed.syncWarnings</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>The sync for this had %1$ld warning. Sources &amp; sync has the details.</string>
+			<key>other</key>
+			<string>The sync for this had %1$ld warnings. Sources &amp; sync has the details.</string>
+		</dict>
+	</dict>
 	<key>removal.toast.deleted</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -862,9 +942,9 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>one</key>
-			<string>%1$@ deleted. Restoring means syncing it again.</string>
+			<string>%1$@ deleted. Restoring means syncing it again, if its source still lists it.</string>
 			<key>other</key>
-			<string>%2$ld courses deleted. Restoring means syncing them again.</string>
+			<string>%2$ld courses deleted. Restoring means syncing them again, if their source still lists them.</string>
 		</dict>
 	</dict>
 	<key>removal.toast.removed</key>
@@ -961,6 +1041,70 @@
 			<string>%1$ld warning</string>
 			<key>other</key>
 			<string>%1$ld warnings</string>
+		</dict>
+	</dict>
+	<key>sources.remove.foldersAtLeast</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>The download folders of its courses go to the Trash with everything in them: at least %1$ld file (%2$@), including any you put there yourself.</string>
+			<key>other</key>
+			<string>The download folders of its courses go to the Trash with everything in them: at least %1$ld files (%2$@), including any you put there yourself.</string>
+		</dict>
+	</dict>
+	<key>sources.remove.foldersCounted</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>The download folders of its courses go to the Trash with everything in them: %1$ld file (%2$@), including any you put there yourself.</string>
+			<key>other</key>
+			<string>The download folders of its courses go to the Trash with everything in them: %1$ld files (%2$@), including any you put there yourself.</string>
+		</dict>
+	</dict>
+	<key>sources.remove.linked</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$@ is a link to a folder somewhere else. It stays as it is, with the files there.</string>
+			<key>other</key>
+			<string>%1$@ are links to folders somewhere else. They stay as they are, with the files there.</string>
+		</dict>
+	</dict>
+	<key>sources.remove.shared</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>The folder %1$@ stays where it is as long as a course of another source uses it. A removed course still counts until its data is deleted.</string>
+			<key>other</key>
+			<string>The folders %1$@ stay where they are as long as courses of another source use them. A removed course still counts until its data is deleted.</string>
 		</dict>
 	</dict>
 </dict>

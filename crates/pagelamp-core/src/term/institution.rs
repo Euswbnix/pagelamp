@@ -17,12 +17,18 @@ use std::sync::LazyLock;
 use chrono::NaiveDate;
 use serde::Deserialize;
 
+use super::phase::unnumbered_break;
+use super::resolve::MAX_YEAR_TERM_DAYS;
 use super::session::SessionHint;
-use super::{BreakKind, CalendarBreak, DateSpan, TeachingSegment};
+use super::{BreakKind, CalendarBreak, DateSpan, TeachingSegment, TermResolution};
 use crate::calendar::{DatesDraft, SecondSegment, calendar_from_dates};
+use crate::dates::{add_days, days_between, week_one_monday};
 
 /// The shipped file.
 const UOFT: &str = include_str!("../../data/institution/uoft.toml");
+
+/// A last class at most this long before the school's is the end of that term.
+const SCHOOL_END_DAYS: i64 = 14;
 
 /// The campuses a year covers: St. George, Scarborough, Mississauga.
 pub const CAMPUSES: [u8; 3] = [1, 3, 5];
@@ -101,19 +107,125 @@ pub struct InstitutionTerm {
     /// Kinds and dates only: no labels.
     pub breaks: Vec<CalendarBreak>,
     pub exams_end: Option<NaiveDate>,
-    /// What they were built from (`starting`).
+    /// What they were built from (`within`).
     draft: DatesDraft,
+    /// The end of the exams after the first half of a full-year course.
+    first_half_exams_end: Option<NaiveDate>,
+}
+
+/// A course's own dates in the school's term (`InstitutionTerm::within`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OwnDates {
+    pub first_class: Option<NaiveDate>,
+    pub last_class: Option<NaiveDate>,
+    /// The school's exam period follows `last_class`.
+    pub exams: bool,
+    /// `last_class` ends the course wherever it lies: the student gave both days. Otherwise one
+    /// around the end of a full-year course's first half ends that half only.
+    pub whole: bool,
 }
 
 impl InstitutionTerm {
-    /// The same term from the student's own first class (a start without an end, §6.4 row 1):
-    /// the school's end, breaks and exam period, and the numbering counted from that start.
-    /// `None` when that start doesn't fit the term (after its first segment ends).
-    pub fn starting(&self, first_class: NaiveDate) -> Option<InstitutionTerm> {
+    /// The same term with a course's own first or last day of classes (§6.4): the school's
+    /// breaks inside it, the numbering counted from its own start, and the second half of a
+    /// full-year course as far as it reaches. A start in a break moves to the next class. `None`
+    /// when the dates don't meet the term at all, or make no sensible one.
+    pub fn within(&self, own: OwnDates) -> Option<InstitutionTerm> {
         let mut draft = self.draft.clone();
-        draft.first_class = first_class;
-        draft.breaks.retain(|b| b.span.start >= first_class);
-        built(draft)
+        let mut first_half_end = None;
+        if let Some(first) = own
+            .first_class
+            .map(|first| self.start_in_break(first).map_or(first, |(_, next)| next))
+        {
+            // A start after the first half (a course joined in January) has the second only.
+            if draft.last_class.is_some_and(|last| last < first)
+                && let Some(second) = draft.second_segment.take()
+            {
+                draft.last_class = second.last_class;
+            }
+            draft.first_class = first;
+        }
+        if let Some(last) = own.last_class {
+            if last < week_one_monday(self.draft.first_class) {
+                return None;
+            }
+            match &mut draft.second_segment {
+                Some(second) if last >= second.first_class => {
+                    second.last_class = Some(last);
+                    draft.exams_end = self.exams_after(last).filter(|_| own.exams);
+                }
+                // (The second half still goes on after the number of the school's last week.)
+                Some(_) if !own.whole && draft.last_class.is_some_and(|s| ends_term(last, s)) => {
+                    first_half_end = Some(last);
+                }
+                _ => {
+                    draft.second_segment = None;
+                    draft.last_class = Some(last);
+                    draft.exams_end = self.exams_after(last).filter(|_| own.exams);
+                }
+            }
+        }
+        let first = draft.first_class;
+        let halves = [
+            draft.last_class,
+            draft.second_segment.as_ref().and_then(|s| s.last_class),
+        ];
+        let last = halves.into_iter().flatten().max();
+        draft
+            .breaks
+            .retain(|b| b.span.start >= first && last.is_none_or(|last| b.span.end <= last));
+        let mut term = InstitutionTerm {
+            first_half_exams_end: self.first_half_exams_end,
+            ..built(draft)?
+        };
+        // (A day in the winter break is no class of the first half: that one ends with the
+        // school's.)
+        if let Some(end) = first_half_end
+            && let Some(last) = &mut term.segments[0].last_class
+        {
+            *last = end.min(*last);
+        }
+        Some(term)
+    }
+
+    /// For a start in a break: the day of it that lies there (the Monday it counts for, when the
+    /// weekend before a reading week was given), and the next class: the Monday after a reading
+    /// week, or the second half's first class in the winter break.
+    pub fn start_in_break(&self, date: NaiveDate) -> Option<(NaiveDate, NaiveDate)> {
+        if let [first, second, ..] = &self.segments[..]
+            && first.last_class.is_some_and(|last| last < date)
+            && date < second.first_class
+        {
+            return Some((date, second.first_class));
+        }
+        let term = TermResolution {
+            breaks: self.breaks.clone(),
+            ..TermResolution::default()
+        };
+        let monday = week_one_monday(date);
+        let day = date.max(monday);
+        unnumbered_break(&term, monday)
+            .filter(|index| self.breaks[*index].span.contains(day))
+            .map(|_| (day, add_days(monday, 7)))
+    }
+
+    /// The end of the school's exams that follow `last`, the student's own last class, however
+    /// early in the term (or the half of a full-year course) it is.
+    pub fn exams_following(&self, last: NaiveDate) -> Option<NaiveDate> {
+        let exams = match &self.draft.second_segment {
+            Some(second) if last < second.first_class => self.first_half_exams_end,
+            _ => self.exams_end,
+        };
+        exams.filter(|exams| last <= *exams)
+    }
+
+    /// The school's end of exams, for a course whose last class is `last`: every class meets
+    /// once more in the last week or two of the term, so an earlier end is another kind of
+    /// course (half a term), and one after the exams isn't a last class.
+    pub fn exams_after(&self, last: NaiveDate) -> Option<NaiveDate> {
+        let school = self.last_class()?;
+        self.exams_end
+            .filter(|exams| last <= *exams && ends_term(last, school))
     }
 
     pub fn first_class(&self) -> NaiveDate {
@@ -184,9 +296,11 @@ impl InstitutionCalendar {
         let campus = hint.campus?;
         let (year, month) = session_parts(&hint.session)?;
         let section = hint.section.filter(|s| *s == 'F' || *s == 'S');
+        let mut first_half_exams_end = None;
         let draft = if hint.full_year {
             let fall = self.find(&hint.session, campus, None)?;
             let winter = self.find(&format!("{}1", year + 1), campus, None)?;
+            first_half_exams_end = fall.exams_end;
             DatesDraft {
                 first_class: fall.first_class,
                 first_week_number: 1,
@@ -215,7 +329,10 @@ impl InstitutionCalendar {
                 second_segment: None,
             }
         };
-        built(draft)
+        Some(InstitutionTerm {
+            first_half_exams_end,
+            ..built(draft)?
+        })
     }
 
     fn find(&self, session: &str, campus: u8, section: Option<char>) -> Option<&SessionDates> {
@@ -230,15 +347,39 @@ impl InstitutionCalendar {
     }
 }
 
+/// Whether a course whose last class is `last` ends with the term (or the half) whose last class
+/// is `school`, and not weeks before it.
+fn ends_term(last: NaiveDate, school: NaiveDate) -> bool {
+    days_between(last, school) <= SCHOOL_END_DAYS
+}
+
 /// The term a draft describes. The file was checked when parsed; a combination that still fails
-/// the calendar checks (§7.10) gives no dates.
+/// the calendar checks (§7.10) gives no dates, except for its length: a late last day still has
+/// the school's breaks before it.
 fn built(draft: DatesDraft) -> Option<InstitutionTerm> {
-    let calendar = calendar_from_dates(&draft).ok()?;
+    let longest = add_days(draft.first_class, MAX_YEAR_TERM_DAYS - 1);
+    let mut checked = draft.clone();
+    let end = match &mut checked.second_segment {
+        Some(second) => &mut second.last_class,
+        None => &mut checked.last_class,
+    };
+    let late = end.filter(|last| *last > longest);
+    if late.is_some() {
+        *end = Some(longest);
+        checked.exams_end = None;
+    }
+    let mut calendar = calendar_from_dates(&checked).ok()?;
+    let mut exams_end = calendar.exam_period.map(|period| period.end);
+    if late.is_some() {
+        calendar.segments.last_mut()?.last_class = late;
+        exams_end = draft.exams_end;
+    }
     Some(InstitutionTerm {
         segments: calendar.segments,
         breaks: calendar.breaks,
-        exams_end: calendar.exam_period.map(|period| period.end),
+        exams_end,
         draft,
+        first_half_exams_end: None,
     })
 }
 

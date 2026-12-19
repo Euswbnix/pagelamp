@@ -51,6 +51,11 @@
 //! (wording in `text`). Structure, deadlines and study plans stay available. Enforcement
 //! lives in `pagelamp_core::views`, so this crate cannot leak withheld text by accident.
 //!
+//! TIMES: every time a tool gives is on the student's own clock, with its UTC offset
+//! (`stamp`), and each result with dates says what today is (`now`). A time in UTC names the
+//! wrong day for work due late in the evening in the Americas or early in the morning in Asia
+//! and the Pacific, and an AI app has no other way to know the student's time zone.
+//!
 //! WORDING: every string sent to the model lives in `text.rs` (editable by non-Rust
 //! maintainers). Claude Desktop ignores server `instructions`, so the essential rules are
 //! repeated in tool descriptions and in a `guidance` field of course_overview /
@@ -77,7 +82,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use chrono::{Local, NaiveDate, TimeDelta};
+use chrono::{NaiveDate, SecondsFormat, TimeDelta};
 use pagelamp_core::auto_sync::{self, AutoSync};
 use pagelamp_core::brand;
 use pagelamp_core::coverage::{
@@ -154,6 +159,11 @@ pub async fn serve_stdio(db_path: PathBuf) -> anyhow::Result<()> {
     };
     let service = match serving {
         Ok(service) => service,
+        // It may only have asked what the server is (`server/discover`), which starts no session.
+        Err(rmcp::service::ServerInitializeError::ConnectionClosed(_)) => {
+            exit("client disconnected before a session");
+            return Ok(());
+        }
         Err(err) => {
             // rmcp's own message would include the whole first message, arguments too.
             let what = handshake_failure(&err);
@@ -346,7 +356,6 @@ fn handshake_failure(err: &rmcp::service::ServerInitializeError) -> String {
                 |method| format!("the first message was \"{method}\", not initialize"),
             ),
         E::ExpectedInitializeRequest(None) => "the client closed the connection first".into(),
-        E::ConnectionClosed(_) => "the connection closed".into(),
         E::UnexpectedInitializeResponse(_) => "unexpected initialize response".into(),
         E::InitializeFailed(_) => "initialize failed".into(),
         E::TransportError { .. } => "transport error".into(),
@@ -387,6 +396,8 @@ pub struct PageLampServer {
     prompt_router: PromptRouter<Self>,
     /// Tool calls served (shared by clones), for the exit log line.
     tool_calls: Arc<AtomicU64>,
+    /// What time and day it is for the student, asked once per call.
+    clock: Arc<dyn Fn() -> AsOf + Send + Sync>,
 }
 
 // ----- limits ---------------------------------------------------------------------------------
@@ -506,10 +517,11 @@ pub struct StudyPlanArgs {
 impl PageLampServer {
     #[tool(description = text::LIST_COURSES, annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false))]
     async fn list_courses(&self) -> CallToolResult {
+        let at = (self.clock)();
         let result = self
-            .read(|store| {
-                let courses = views::list_courses(store, false, AsOf::now_local())?;
-                let status = views::sync_status(store, AsOf::now_local())?;
+            .read(move |store| {
+                let courses = views::list_courses(store, false, at)?;
+                let status = views::sync_status(store, at)?;
                 Ok((courses, sync_hint(&status), status.sources.is_empty()))
             })
             .await;
@@ -517,7 +529,8 @@ impl PageLampServer {
             // Nothing to sync yet: "press Sync" would not help.
             Ok((_, _, true)) => error_result(text::not_initialised()),
             Ok((courses, hint, false)) => json_result(&CourseList {
-                courses: courses.iter().map(CourseLine::from).collect(),
+                now: text::now(at.local(at.now)),
+                courses: courses.iter().map(|c| CourseLine::new(c, at)).collect(),
                 hint,
             }),
             Err(error) => error,
@@ -526,11 +539,11 @@ impl PageLampServer {
 
     #[tool(description = text::course_overview_description(), annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false))]
     async fn course_overview(&self, Parameters(args): Parameters<CourseArgs>) -> CallToolResult {
+        let at = (self.clock)();
         let result = self
             .read(move |store| {
-                let overview =
-                    views::course_overview(store, &args.course, false, AsOf::now_local())?;
-                let synced = data_as_of(store, &overview.course)?;
+                let overview = views::course_overview(store, &args.course, false, at)?;
+                let synced = data_as_of(store, &overview.course, at)?;
                 Ok((overview, synced))
             })
             .await;
@@ -539,13 +552,15 @@ impl PageLampServer {
                 let (recent_materials, _) =
                     cap_list(overview.recent_materials, MAX_LISTED_MATERIALS);
                 json_result(&Overview {
+                    now: text::now(at.local(at.now)),
                     guidance: text::guidance(),
-                    data_as_of: text::data_as_of(synced),
+                    data_as_of: text::data_as_of(synced, at),
                     structure_pending: overview.structure_pending.then(text::structure_pending),
                     course: CourseInfo::new(&overview.course, &overview.timeline),
                     ai_materials: overview.ai_materials,
                     note: withheld_note(overview.ai_materials),
                     lifecycle: overview.lifecycle.state,
+                    folder_not_found: folder_not_found(&overview.course),
                     timeline: TimelineInfo::from(overview.timeline),
                     current_modules: overview
                         .current_modules
@@ -556,11 +571,14 @@ impl PageLampServer {
                             week: m.week_hint,
                         })
                         .collect(),
-                    recent_materials: recent_materials.iter().map(MaterialInfo::from).collect(),
+                    recent_materials: recent_materials
+                        .iter()
+                        .map(|m| MaterialInfo::new(m, at))
+                        .collect(),
                     upcoming_deadlines: overview
                         .upcoming_deadlines
                         .iter()
-                        .map(DeadlineInfo::from)
+                        .map(|d| DeadlineInfo::new(d, at))
                         .collect(),
                     recent_announcements: overview
                         .recent_announcements
@@ -568,11 +586,11 @@ impl PageLampServer {
                         .map(|a| AnnouncementInfo {
                             id: a.id.clone(),
                             title: a.title.clone(),
-                            posted_at: a.published_at,
+                            posted_at: a.published_at.map(|t| stamp(t, at)),
                         })
                         .collect(),
                     source: overview.source_label,
-                    last_synced_at: overview.last_synced_at,
+                    last_synced_at: overview.last_synced_at.map(|t| stamp(t, at)),
                     coverage: overview.coverage.map(CoverageInfo::from),
                 })
             }
@@ -585,12 +603,13 @@ impl PageLampServer {
         &self,
         Parameters(args): Parameters<ListMaterialsArgs>,
     ) -> CallToolResult {
+        let at = (self.clock)();
         let offset = args.offset.unwrap_or(0);
         let of_a_kind = args.kind.is_some();
         let result = self
             .read(move |store| {
                 let list = views::list_materials(store, &args.course, args.kind, offset)?;
-                let synced = data_as_of(store, &list.course)?;
+                let synced = data_as_of(store, &list.course, at)?;
                 Ok((list, synced))
             })
             .await;
@@ -611,18 +630,22 @@ impl PageLampServer {
                     })
                     .count();
                 let may_read = list.ai_materials.is_readable();
-                // A course whose materials haven't been read yet has none to count: its
-                // `structure_pending` text says they are missing, not that there are none.
-                let unread_yet = synced.structure_pending && list.total == 0;
+                // A course whose materials haven't been read yet, or whose folder is missing,
+                // has none to count: its `structure_pending` or `folder_not_found` text says
+                // they are missing, not that there are none.
+                let not_here =
+                    (synced.structure_pending || list.course.folder_not_found()) && list.total == 0;
                 json_result(&MaterialPage {
-                    data_as_of: text::data_as_of(synced),
+                    now: text::now(at.local(at.now)),
+                    data_as_of: text::data_as_of(synced, at),
                     structure_pending: synced.structure_pending.then(text::structure_pending),
+                    folder_not_found: folder_not_found(&list.course),
                     course: list.course.code.unwrap_or(list.course.name),
                     ai_materials: list.ai_materials,
                     note: withheld_note(list.ai_materials),
-                    shown: (!unread_yet)
+                    shown: (!not_here)
                         .then(|| text::materials_page(first, last, list.total as usize, of_a_kind)),
-                    total: (!unread_yet).then_some(list.total),
+                    total: (!not_here).then_some(list.total),
                     not_downloaded: (may_read && waiting > 0)
                         .then(|| text::some_not_downloaded(waiting)),
                     materials: list
@@ -630,7 +653,7 @@ impl PageLampServer {
                         .iter()
                         .map(|view| MaterialInfo {
                             not_read: list.not_read.get(&view.id).copied(),
-                            ..MaterialInfo::from(view)
+                            ..MaterialInfo::new(view, at)
                         })
                         .collect(),
                 })
@@ -641,16 +664,11 @@ impl PageLampServer {
 
     #[tool(description = text::WEEK_MATERIALS, annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false))]
     async fn week_materials(&self, Parameters(args): Parameters<WeekArgs>) -> CallToolResult {
+        let at = (self.clock)();
         let result = self
             .read(move |store| {
-                let week = views::week_materials(
-                    store,
-                    &args.course,
-                    args.week,
-                    false,
-                    AsOf::now_local(),
-                )?;
-                let synced = data_as_of(store, &week.course)?;
+                let week = views::week_materials(store, &args.course, args.week, false, at)?;
+                let synced = data_as_of(store, &week.course, at)?;
                 Ok((week, synced))
             })
             .await;
@@ -658,9 +676,11 @@ impl PageLampServer {
             Ok((week, synced)) => {
                 let (materials, omitted) = cap_list(week.materials, MAX_LISTED_MATERIALS);
                 json_result(&Week {
+                    now: text::now(at.local(at.now)),
                     guidance: text::guidance(),
-                    data_as_of: text::data_as_of(synced),
+                    data_as_of: text::data_as_of(synced, at),
                     structure_pending: synced.structure_pending.then(text::structure_pending),
+                    folder_not_found: folder_not_found(&week.course),
                     course: CourseInfo::new(&week.course, &week.timeline),
                     ai_materials: week.ai_materials,
                     phase: week.timeline.phase,
@@ -668,8 +688,11 @@ impl PageLampServer {
                     requested_week: week.requested_week,
                     available_weeks: week.available_weeks,
                     // (A waiting course's week isn't empty, it is unread: the note about an
-                    // empty week would contradict `structure_pending`.)
-                    note: week.note.filter(|_| !synced.structure_pending),
+                    // empty week would contradict `structure_pending`. One whose folder is
+                    // missing says so in `folder_not_found`.)
+                    note: week
+                        .note
+                        .filter(|_| !synced.structure_pending && !week.course.folder_not_found()),
                     modules: week
                         .modules
                         .iter()
@@ -679,7 +702,7 @@ impl PageLampServer {
                             week: m.week_hint,
                         })
                         .collect(),
-                    materials: materials.iter().map(MaterialInfo::from).collect(),
+                    materials: materials.iter().map(|m| MaterialInfo::new(m, at)).collect(),
                     more: (omitted > 0).then(|| text::output_capped(omitted)),
                 })
             }
@@ -689,6 +712,7 @@ impl PageLampServer {
 
     #[tool(description = text::READ_MATERIAL, annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false))]
     async fn read_material(&self, Parameters(args): Parameters<ReadArgs>) -> CallToolResult {
+        let at = (self.clock)();
         let max_chars = args
             .max_chars
             .unwrap_or(OUTPUT_CAP as u32)
@@ -696,9 +720,14 @@ impl PageLampServer {
         let from = args.from_chunk.unwrap_or(0);
         let result = self
             .read(move |store| {
-                let material = views::read_material(store, &args.material_id, from, max_chars)?;
-                let course = store.resolve_course_with(&material.material.course_id, true)?;
-                Ok((material, data_as_of(store, &course)?))
+                // One snapshot for whether the AI app may read the course, for its text, and for
+                // the course itself: gone meanwhile, the error would name every course there is.
+                store.in_read_transaction(|store| {
+                    let id = &args.material_id;
+                    let material = views::read_material(store, id, from, max_chars)?;
+                    let course = store.resolve_course_with(&material.material.course_id, true)?;
+                    Ok((material, data_as_of(store, &course, at)?))
+                })
             })
             .await;
         let (material, synced) = match result {
@@ -706,7 +735,11 @@ impl PageLampServer {
             Err(error) => return error,
         };
         let view = &material.material;
-        let mut out = vec![text::guidance(), text::data_as_of(synced)];
+        let mut out = vec![
+            text::guidance(),
+            text::now(at.local(at.now)),
+            text::data_as_of(synced, at),
+        ];
         out.push(format!(
             "Material: \"{}\" ({}), course {}, {} part(s){}",
             format::escape_attr(&view.title),
@@ -826,6 +859,7 @@ impl PageLampServer {
 
     #[tool(description = text::LIST_DEADLINES, annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false))]
     async fn list_deadlines(&self, Parameters(args): Parameters<DeadlineArgs>) -> CallToolResult {
+        let at = (self.clock)();
         let ahead = args
             .days_ahead
             .unwrap_or(views::UPCOMING_DAYS)
@@ -833,21 +867,15 @@ impl PageLampServer {
         let back = args.days_back.unwrap_or(0).min(MAX_DAYS);
         let result = self
             .read(move |store| {
-                views::deadlines(
-                    store,
-                    args.course.as_deref(),
-                    ahead,
-                    back,
-                    false,
-                    AsOf::now_local(),
-                )
+                views::deadlines(store, args.course.as_deref(), ahead, back, false, at)
             })
             .await;
         match result {
             Ok(deadlines) => {
                 let (deadlines, omitted) = cap_list(deadlines, MAX_LISTED_DEADLINES);
                 json_result(&DeadlineList {
-                    deadlines: deadlines.iter().map(DeadlineInfo::from).collect(),
+                    now: text::now(at.local(at.now)),
+                    deadlines: deadlines.iter().map(|d| DeadlineInfo::new(d, at)).collect(),
                     more: (omitted > 0).then(|| text::output_capped(omitted)),
                 })
             }
@@ -860,6 +888,7 @@ impl PageLampServer {
         &self,
         Parameters(args): Parameters<AnnouncementArgs>,
     ) -> CallToolResult {
+        let at = (self.clock)();
         let days = args.days.unwrap_or(views::RECENT_DAYS).clamp(1, MAX_DAYS);
         let offset = args.offset.unwrap_or(0);
         let result = self
@@ -871,7 +900,7 @@ impl PageLampServer {
                     offset,
                     MAX_ANNOUNCEMENTS_PER_CALL,
                     MAX_ANNOUNCEMENT_CHARS,
-                    AsOf::now_local(),
+                    at,
                 )
             })
             .await;
@@ -889,7 +918,7 @@ impl PageLampServer {
             return text_result(text::announcements_page(start, start - 1, total, days));
         }
         // The first line is put in once it is known how many fit.
-        let mut out = vec![String::new()];
+        let mut out = vec![String::new(), text::now(at.local(at.now))];
         if let Some(first) = items.first()
             && !first.ai_materials.is_readable()
         {
@@ -903,7 +932,7 @@ impl PageLampServer {
                     item.material.title,
                     item.material
                         .published_at
-                        .map(|p| p.to_rfc3339())
+                        .map(|p| stamp(p, at))
                         .unwrap_or_default()
                 ));
             }
@@ -913,7 +942,7 @@ impl PageLampServer {
         let mut used = 0;
         let mut given = 0;
         for (shown, item) in items.iter().enumerate() {
-            let posted = item.material.published_at.map(|p| p.to_rfc3339());
+            let posted = item.material.published_at.map(|p| stamp(p, at));
             let block = wrap(
                 &[
                     ("id", Some(&item.material.id)),
@@ -937,8 +966,17 @@ impl PageLampServer {
 
     #[tool(description = text::GET_STUDY_PLAN, annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false))]
     async fn get_study_plan(&self) -> CallToolResult {
-        match self.read(|store| store.latest_study_plan()).await {
-            Ok(Some(plan)) => plan_result(text::PLAN_PREFACE, &plan),
+        let at = (self.clock)();
+        // Hidden courses' items left out, like everything else about a hidden course.
+        match self.read(|store| store.latest_visible_study_plan()).await {
+            Ok(Some(stored)) => plan_result(
+                &format!("{}\n{}", text::PLAN_PREFACE, text::now(at.local(at.now))),
+                &PlanInfo {
+                    id: stored.id,
+                    created_at: stamp(stored.created_at, at),
+                    plan: stored.plan,
+                },
+            ),
             Ok(None) => text_result(text::NO_PLAN),
             Err(error) => error,
         }
@@ -946,23 +984,29 @@ impl PageLampServer {
 
     #[tool(description = text::SAVE_STUDY_PLAN, annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
     async fn save_study_plan(&self, Parameters(args): Parameters<SavePlanArgs>) -> CallToolResult {
+        let at = (self.clock)();
         let db = Arc::clone(&self.db_path);
+        // The items this app sent: the ones kept from courses it can't see aren't its to count.
+        let sent = args.plan.items.len();
         let saved = tokio::task::spawn_blocking(move || {
-            // The one MCP write: a short read-write transaction (busy_timeout applies).
+            // The one MCP write: a short read-write transaction, which waits for another one.
             if !db.is_file() {
                 return Err(pagelamp_core::Error::NotInitialised(
                     db.display().to_string(),
                 ));
             }
-            Store::open(&db)?.save_study_plan(&args.plan)
+            let store = Store::open(&db)?;
+            store.wait_for_long_writes()?;
+            // Items of courses it can't see (hidden, removed) are kept, not dropped by an edit.
+            store.save_study_plan_keeping_unseen(&args.plan)
         })
         .await;
         match saved {
             Ok(Ok(stored)) => json_result(&SavedPlan {
                 saved: true,
                 id: stored.id,
-                created_at: stored.created_at,
-                items: stored.plan.items.len(),
+                created_at: stamp(stored.created_at, at),
+                items: sent,
             }),
             Ok(Err(err)) => core_error(err),
             Err(join) => error_result(format!("internal error: {join}")),
@@ -971,12 +1015,11 @@ impl PageLampServer {
 
     #[tool(description = text::sync_status_description(), annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false))]
     async fn sync_status(&self) -> CallToolResult {
-        match self
-            .read(|store| views::sync_status(store, AsOf::now_local()))
-            .await
-        {
+        let at = (self.clock)();
+        match self.read(move |store| views::sync_status(store, at)).await {
             Ok(status) if status.sources.is_empty() => error_result(text::not_initialised()),
             Ok(status) => json_result(&SyncInfo {
+                now: text::now(at.local(at.now)),
                 hint: sync_hint(&status),
                 sources: status
                     .sources
@@ -985,21 +1028,22 @@ impl PageLampServer {
                         id: s.source.id.clone(),
                         label: s.source.label.clone(),
                         kind: s.source.kind,
-                        last_synced_at: s.source.last_synced_at,
+                        last_synced_at: s.source.last_synced_at.map(|t| stamp(t, at)),
                         // Error texts can quote paths or server answers: never pass on the
                         // home folder (user name) or anything secret-shaped.
                         last_error: s.source.last_error.as_deref().map(redact),
                         last_error_kind: s.source.last_error_kind,
                         stale: s.stale,
                         state: freshness(s),
-                        deadlines_synced_at: later(s.deadlines_synced_at, s.source.last_synced_at),
+                        deadlines_synced_at: later(s.deadlines_synced_at, s.source.last_synced_at)
+                            .map(|t| stamp(t, at)),
                     })
                     .collect(),
                 counts: status.counts,
-                last_synced_at: status.last_synced_at,
+                last_synced_at: status.last_synced_at.map(|t| stamp(t, at)),
                 stale: status.stale,
                 auto_sync: status.auto_sync,
-                last_automatic_sync_at: status.last_automatic_sync_at,
+                last_automatic_sync_at: status.last_automatic_sync_at.map(|t| stamp(t, at)),
             }),
             Err(error) => error,
         }
@@ -1027,6 +1071,7 @@ impl PageLampServer {
         &self,
         Parameters(args): Parameters<CatchUpArgs>,
     ) -> Result<Vec<PromptMessage>, ErrorData> {
+        let today = (self.clock)().today;
         let since = match args
             .since
             .as_deref()
@@ -1036,11 +1081,11 @@ impl PageLampServer {
             Some(text) => NaiveDate::parse_from_str(text, "%Y-%m-%d").map_err(|_| {
                 ErrorData::invalid_params("since must be a date like 2026-09-01", None)
             })?,
-            None => Local::now().date_naive() - TimeDelta::days(i64::from(views::RECENT_DAYS)),
+            None => today - TimeDelta::days(i64::from(views::RECENT_DAYS)),
         };
         let course = self.course_state(&args.course).await?;
         let since = since.format("%Y-%m-%d").to_string();
-        let mut message = text::catch_up(&course.label, &course.reference, &since);
+        let mut message = text::catch_up(&course.label, &course.reference, &since, today);
         append_withheld(&mut message, &course.label, course.state);
         Ok(vec![PromptMessage::new_text(Role::User, message)])
     }
@@ -1056,7 +1101,7 @@ impl PageLampServer {
         let hours = parse_number(args.hours_per_week.as_deref(), "hours_per_week")?;
         Ok(vec![PromptMessage::new_text(
             Role::User,
-            text::study_plan(days, hours),
+            text::study_plan(days, hours, (self.clock)().today),
         )])
     }
 }
@@ -1123,7 +1168,15 @@ impl PageLampServer {
             tool_router: Self::tool_router(),
             prompt_router: Self::prompt_router(),
             tool_calls: Arc::new(AtomicU64::new(0)),
+            clock: Arc::new(AsOf::now_local),
         }
+    }
+
+    /// The same server on another clock than this computer's (tests: a student in another time
+    /// zone, at a fixed moment).
+    pub fn with_clock(mut self, clock: impl Fn() -> AsOf + Send + Sync + 'static) -> Self {
+        self.clock = Arc::new(clock);
+        self
     }
 
     /// Run `f` on a fresh read-only connection on the blocking pool. Errors become a
@@ -1310,6 +1363,11 @@ fn withheld_note(state: AiMaterialsState) -> Option<String> {
     (!state.is_readable()).then(|| text::withheld(state == AiMaterialsState::TurnedOff))
 }
 
+/// For a course whose folder is missing: why it has no materials and no week.
+fn folder_not_found(course: &Course) -> Option<String> {
+    course.folder_not_found().then(text::folder_not_found)
+}
+
 /// URLs worth giving the AI app: LMS links yes, `file://` paths no (they reveal local paths,
 /// e.g. the student's user name, and the AI app can't open them anyway).
 fn public_url(url: Option<&str>) -> Option<&str> {
@@ -1322,10 +1380,19 @@ fn kind_name(kind: MaterialKind) -> &'static str {
 
 // ----- compact output shapes ------------------------------------------------------------------
 // Tool results use these instead of the full view types: fewer tokens, and nothing private
-// (source configs, local paths) reaches the AI provider.
+// (source configs, local paths) reaches the AI provider. Times are text from `stamp`, never a
+// `Timestamp`, which would be written in UTC.
+
+/// `instant` as the tools give it: on the student's clock, with its offset from UTC
+/// ("2026-09-29T23:59:00-04:00"). `now` in the same results says what today is (`text::now`).
+fn stamp(instant: Timestamp, at: AsOf) -> String {
+    at.local(instant)
+        .to_rfc3339_opts(SecondsFormat::Secs, false)
+}
 
 #[derive(Serialize)]
 struct CourseList {
+    now: String,
     courses: Vec<CourseLine>,
     #[serde(skip_serializing_if = "Option::is_none")]
     hint: Option<String>,
@@ -1343,6 +1410,9 @@ struct CourseLine {
     phase: CoursePhase,
     /// Ended courses stay listed (a finished course is useful for reviewing a prerequisite).
     lifecycle: LifecycleState,
+    /// Present for a course whose folder isn't there right now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder_not_found: Option<String>,
     outside_term: bool,
     ai_policy: AiPolicy,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1353,10 +1423,10 @@ struct CourseLine {
     next_deadline: Option<DeadlineInfo>,
     source: String,
     /// The last full sync of the course's source (modules, materials and their text).
-    last_synced_at: Option<Timestamp>,
+    last_synced_at: Option<String>,
     /// When its deadlines and announcements were last read, when that is later.
     #[serde(skip_serializing_if = "Option::is_none")]
-    deadlines_synced_at: Option<Timestamp>,
+    deadlines_synced_at: Option<String>,
     /// Present for a course whose modules and materials haven't been read yet.
     #[serde(skip_serializing_if = "Option::is_none")]
     structure_pending: Option<String>,
@@ -1367,8 +1437,8 @@ fn later(deadlines: Option<Timestamp>, materials: Option<Timestamp>) -> Option<T
     deadlines.filter(|at| materials.is_none_or(|full| *at > full))
 }
 
-impl From<&views::CourseSummary> for CourseLine {
-    fn from(summary: &views::CourseSummary) -> Self {
+impl CourseLine {
+    fn new(summary: &views::CourseSummary, at: AsOf) -> Self {
         CourseLine {
             id: summary.course.id.clone(),
             code: summary.course.code.clone(),
@@ -1377,16 +1447,21 @@ impl From<&views::CourseSummary> for CourseLine {
             week_confidence: summary.timeline.confidence,
             phase: summary.timeline.phase,
             lifecycle: summary.lifecycle.state,
+            folder_not_found: folder_not_found(&summary.course),
             outside_term: summary.timeline.outside_term,
             ai_policy: summary.course.ai_policy,
             ai_policy_note: summary.course.ai_policy_note.clone(),
             ai_materials: summary.ai_materials,
             materials: summary.counts.materials,
             readable_materials: summary.counts.indexed_materials,
-            next_deadline: summary.next_deadline.as_ref().map(DeadlineInfo::from),
+            next_deadline: summary
+                .next_deadline
+                .as_ref()
+                .map(|d| DeadlineInfo::new(d, at)),
             source: summary.source_label.clone(),
-            last_synced_at: summary.last_synced_at,
-            deadlines_synced_at: later(summary.deadlines_synced_at, summary.last_synced_at),
+            last_synced_at: summary.last_synced_at.map(|t| stamp(t, at)),
+            deadlines_synced_at: later(summary.deadlines_synced_at, summary.last_synced_at)
+                .map(|t| stamp(t, at)),
             structure_pending: summary.structure_pending.then(text::structure_pending),
         }
     }
@@ -1404,6 +1479,10 @@ struct CourseInfo {
     term_end: Option<NaiveDate>,
     /// Where those dates come from (`none` when no dates are known).
     term_dates_source: TermAnchorSource,
+    /// Where `term_end` comes from, when that is another source (the LMS gives no end of exams;
+    /// the school calendar does).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    term_end_source: Option<TermAnchorSource>,
     url: Option<String>,
     ai_policy: AiPolicy,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1414,16 +1493,21 @@ impl CourseInfo {
     fn new(course: &pagelamp_core::model::Course, timeline: &CourseTimeline) -> Self {
         let term = &timeline.term;
         let first = term.teaching.first();
-        let last = term.teaching.last();
+        let last_class = term.teaching.last().and_then(|segment| segment.last_class);
+        let term_end = term.exams_end.or(last_class);
+        let end_source = timeline
+            .exams_end_source()
+            .unwrap_or_else(|| timeline.last_class_source());
         CourseInfo {
             id: course.id.clone(),
             code: course.code.clone(),
             name: course.name.clone(),
             term_start: first.map(|segment| segment.first_class),
-            term_end: term
-                .exams_end
-                .or(last.and_then(|segment| segment.last_class)),
+            term_end,
             term_dates_source: term.anchor,
+            term_end_source: term_end
+                .map(|_| end_source)
+                .filter(|source| *source != term.anchor),
             url: public_url(course.url.as_deref()).map(str::to_string),
             ai_policy: course.ai_policy,
             ai_policy_note: course.ai_policy_note.clone(),
@@ -1533,7 +1617,7 @@ struct MaterialInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     module: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    published_at: Option<Timestamp>,
+    published_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     url: Option<String>,
     /// Parts of text available to read_material (0 = no text).
@@ -1547,15 +1631,15 @@ struct MaterialInfo {
     not_read: Option<CoverageReason>,
 }
 
-impl From<&MaterialView> for MaterialInfo {
-    fn from(view: &MaterialView) -> Self {
+impl MaterialInfo {
+    fn new(view: &MaterialView, at: AsOf) -> Self {
         MaterialInfo {
             id: view.id.clone(),
             title: view.title.clone(),
             kind: view.kind,
             week: view.week_hint,
             module: view.module_name.clone(),
-            published_at: view.published_at,
+            published_at: view.published_at.map(|t| stamp(t, at)),
             url: public_url(view.url.as_deref()).map(str::to_string),
             parts: view.chunk_count,
             text: view.text_status,
@@ -1570,26 +1654,26 @@ struct DeadlineInfo {
     title: String,
     kind: EventKind,
     #[serde(skip_serializing_if = "Option::is_none")]
-    due_at: Option<Timestamp>,
+    due_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    starts_at: Option<Timestamp>,
+    starts_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    ends_at: Option<Timestamp>,
+    ends_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     course: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     url: Option<String>,
 }
 
-impl From<&Deadline> for DeadlineInfo {
-    fn from(deadline: &Deadline) -> Self {
+impl DeadlineInfo {
+    fn new(deadline: &Deadline, at: AsOf) -> Self {
         let event = &deadline.event;
         DeadlineInfo {
             title: event.title.clone(),
             kind: event.kind,
-            due_at: event.due_at,
-            starts_at: event.starts_at,
-            ends_at: event.ends_at,
+            due_at: event.due_at.map(|t| stamp(t, at)),
+            starts_at: event.starts_at.map(|t| stamp(t, at)),
+            ends_at: event.ends_at.map(|t| stamp(t, at)),
             course: deadline
                 .course_code
                 .clone()
@@ -1603,11 +1687,12 @@ impl From<&Deadline> for DeadlineInfo {
 struct AnnouncementInfo {
     id: String,
     title: String,
-    posted_at: Option<Timestamp>,
+    posted_at: Option<String>,
 }
 
 #[derive(Serialize)]
 struct Overview {
+    now: String,
     guidance: String,
     data_as_of: String,
     /// Present for a course whose modules and materials haven't been read yet.
@@ -1618,13 +1703,15 @@ struct Overview {
     #[serde(skip_serializing_if = "Option::is_none")]
     note: Option<String>,
     lifecycle: LifecycleState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder_not_found: Option<String>,
     timeline: TimelineInfo,
     current_modules: Vec<ModuleInfo>,
     recent_materials: Vec<MaterialInfo>,
     upcoming_deadlines: Vec<DeadlineInfo>,
     recent_announcements: Vec<AnnouncementInfo>,
     source: String,
-    last_synced_at: Option<Timestamp>,
+    last_synced_at: Option<String>,
     /// For a Canvas course a full sync has read: its Home page, its syllabus and what PageLamp
     /// did not read. Structure only (given when the text is withheld too).
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
@@ -1695,15 +1782,18 @@ impl From<CoverageView> for CoverageInfo {
 /// `list_materials`: one page of a course's materials.
 #[derive(Serialize)]
 struct MaterialPage {
+    now: String,
     data_as_of: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     structure_pending: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder_not_found: Option<String>,
     course: String,
     ai_materials: AiMaterialsState,
     #[serde(skip_serializing_if = "Option::is_none")]
     note: Option<String>,
     /// Which materials these are, and how to get the next ones. (Absent, like `total`, for a
-    /// course whose materials haven't been read yet.)
+    /// course whose materials haven't been read yet, or whose folder is missing.)
     #[serde(skip_serializing_if = "Option::is_none")]
     shown: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1716,12 +1806,15 @@ struct MaterialPage {
 
 #[derive(Serialize)]
 struct Week {
+    now: String,
     guidance: String,
     data_as_of: String,
     /// Present for a course whose modules and materials haven't been read yet: an empty week
     /// then means "not read", not "nothing there".
     #[serde(skip_serializing_if = "Option::is_none")]
     structure_pending: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder_not_found: Option<String>,
     course: CourseInfo,
     ai_materials: AiMaterialsState,
     phase: CoursePhase,
@@ -1738,6 +1831,7 @@ struct Week {
 
 #[derive(Serialize)]
 struct DeadlineList {
+    now: String,
     deadlines: Vec<DeadlineInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     more: Option<String>,
@@ -1747,21 +1841,30 @@ struct DeadlineList {
 struct SavedPlan {
     saved: bool,
     id: i64,
-    created_at: Timestamp,
+    created_at: String,
     items: usize,
+}
+
+/// `get_study_plan`: a stored plan (`StoredStudyPlan`) with its time on the student's clock.
+#[derive(Serialize)]
+struct PlanInfo {
+    id: i64,
+    created_at: String,
+    plan: StudyPlan,
 }
 
 #[derive(Serialize)]
 struct SyncInfo {
+    now: String,
     sources: Vec<SourceInfo>,
     counts: StoreCounts,
-    last_synced_at: Option<Timestamp>,
+    last_synced_at: Option<String>,
     stale: bool,
     /// How often PageLamp syncs by itself while its app is open ("off": only when the student
     /// starts a sync). Read-only here: nothing an MCP client does changes it or starts a sync.
     auto_sync: AutoSync,
     /// When an automatic sync last ended with every source it could sync synced.
-    last_automatic_sync_at: Option<Timestamp>,
+    last_automatic_sync_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     hint: Option<String>,
 }
@@ -1797,7 +1900,7 @@ fn sync_hint(status: &views::SyncStatus) -> Option<String> {
 
 /// What the "data as of" line of the read tools says about `course`: the two clocks of its
 /// source, and whether the course still waits for its first full sync.
-fn data_as_of(store: &Store, course: &Course) -> pagelamp_core::Result<text::DataAsOf> {
+fn data_as_of(store: &Store, course: &Course, at: AsOf) -> pagelamp_core::Result<text::DataAsOf> {
     let light = auto_sync::light_sync(store)?;
     let structure_pending = light.structure_pending.contains(&course.id);
     let Some(source) = store.get_source(&course.source_id)? else {
@@ -1808,10 +1911,9 @@ fn data_as_of(store: &Store, course: &Course) -> pagelamp_core::Result<text::Dat
     };
     // (A time after now tells nothing: the clock was set forward when it was recorded. Each of
     // the two clocks is checked before the newer is taken.)
-    let now = chrono::Utc::now();
     Ok(text::DataAsOf {
-        materials: auto_sync::known(source.last_synced_at, now),
-        deadlines: light.deadlines_synced_at_by(&source, now),
+        materials: auto_sync::known(source.last_synced_at, at.now),
+        deadlines: light.deadlines_synced_at_by(&source, at.now),
         structure_pending,
     })
 }
@@ -1821,7 +1923,7 @@ struct SourceInfo {
     id: String,
     label: String,
     kind: SourceKind,
-    last_synced_at: Option<Timestamp>,
+    last_synced_at: Option<String>,
     last_error: Option<String>,
     last_error_kind: Option<SourceErrorKind>,
     stale: bool,
@@ -1830,5 +1932,5 @@ struct SourceInfo {
     /// When deadlines and announcements were last read, when that is later than the last
     /// full sync (`last_synced_at`).
     #[serde(skip_serializing_if = "Option::is_none")]
-    deadlines_synced_at: Option<Timestamp>,
+    deadlines_synced_at: Option<String>,
 }

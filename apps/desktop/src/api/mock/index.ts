@@ -72,7 +72,7 @@ import {
   plainCoverage,
 } from "./fixtures";
 import { createProposalsMock } from "./proposals";
-import { createLifecycleMock } from "./removal";
+import { createLifecycleMock, DOWNLOAD_BYTES, downloadedFiles } from "./removal";
 import { sessionKey } from "./sessions";
 import { whatsNewSince } from "./whatsNew";
 
@@ -417,6 +417,19 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     return found;
   }
 
+  /** The folders of downloads that a source's courses have. */
+  function downloadFolders(source: SourceRecord) {
+    if (source.kind !== "canvas") return [];
+    return db.courses
+      .filter((c) => c.course.source_id === source.id)
+      .concat(courseLifecycle.removedWithFiles(source.id))
+      .map((c) => ({
+        name: `${c.course.code ?? "course"}-${c.course.id.split("/").pop()}`,
+        files: downloadedFiles(c).length,
+      }))
+      .filter((folder) => folder.files > 0);
+  }
+
   function sourceLabel(sourceId: string) {
     return db.sources.find((s) => s.id === sourceId)?.label ?? sourceId;
   }
@@ -629,6 +642,8 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       last_synced_at: synced.at(-1) ?? null,
       sync_in_progress: syncing || db.externalSyncRunning,
       auto_sync: autoSync.mode,
+      // The mock's backup always goes when asked.
+      backup_deletion_failed: false,
     };
   }
 
@@ -1091,11 +1106,30 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       return clone(source);
     },
 
+    sourceRemovalPreview: async (sourceId) => {
+      await sleep(latency);
+      const folders = downloadFolders(findSource(sourceId));
+      const files = folders.reduce((n, folder) => n + folder.files, 0);
+      return {
+        downloaded_files: files,
+        downloaded_bytes: files * DOWNLOAD_BYTES,
+        uncounted_folders: [],
+        shared_folders: [],
+        linked_folders: [],
+      };
+    },
+
     removeSource: async (sourceId) => {
       await sleep(latency);
-      findSource(sourceId);
+      const folders = downloadFolders(findSource(sourceId));
       db.sources = db.sources.filter((s) => s.id !== sourceId);
       db.courses = db.courses.filter((c) => c.course.source_id !== sourceId);
+      courseLifecycle.forgetSource(sourceId);
+      return {
+        folders: folders.map(({ name }) => ({ name, outcome: "in_trash" as const, path: null })),
+        secret_left: false,
+        backup_left: false,
+      };
     },
 
     cancelSync: async () => {

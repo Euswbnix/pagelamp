@@ -11,7 +11,10 @@ export type PhaseLabel =
   | { kind: "break"; breakKind: BreakKind }
   | { kind: "examsAfter"; week: number }
   | { kind: "exams" }
+  | { kind: "finishing" }
+  | { kind: "current" }
   | { kind: "ended" }
+  | { kind: "folderNotFound" }
   | { kind: "inactive" }
   | { kind: "startsOn"; date: string }
   | { kind: "notStarted" }
@@ -33,9 +36,24 @@ export function outsideWeekViews(timeline: CourseTimeline, lifecycle: CourseLife
   );
 }
 
+/** The course is a folder that isn't there right now, so its materials aren't here. */
+export function hasNoFolder(lifecycle: CourseLifecycle): boolean {
+  return lifecycle.evidence_items.some((item) => item.code === "folder_not_found");
+}
+
+/**
+ * Such a course is kept with the ended ones, though nothing says that it is over: say that its
+ * folder is missing instead. (Kept current by the student it has its week, and the missing
+ * folder is said next to it.)
+ */
+export function folderNotFound(lifecycle: CourseLifecycle): boolean {
+  return lifecycle.state === "ended" && hasNoFolder(lifecycle);
+}
+
 export function describePhase(timeline: CourseTimeline, lifecycle?: CourseLifecycle): PhaseLabel {
   const week = timeline.current_week ?? null;
   if (lifecycle && outsideWeekViews(timeline, lifecycle)) {
+    if (folderNotFound(lifecycle)) return { kind: "folderNotFound" };
     if (lifecycle.state === "ended") return { kind: "ended" };
     if (lifecycle.state === "inactive") return { kind: "inactive" };
     const start = lifecycle.starts_on ?? timeline.starts_on ?? null;
@@ -61,7 +79,14 @@ export function describePhase(timeline: CourseTimeline, lifecycle?: CourseLifecy
       return last !== null ? { kind: "examsAfter", week: last } : { kind: "exams" };
     }
     case "ended":
-      return { kind: "ended" };
+      // Past its dates, but still with the current courses (grades to come, new posts, "I'm still
+      // taking this"): the lifecycle's word, never "Ended".
+      return {
+        kind:
+          lifecycle?.state === "finishing" || lifecycle?.state === "current"
+            ? lifecycle.state
+            : "ended",
+      };
     case "not_started": {
       // The facade's day teaching starts (a weekend first class gives the next Monday).
       const start = timeline.starts_on ?? null;
