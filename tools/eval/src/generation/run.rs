@@ -456,7 +456,10 @@ impl Round<'_> {
             let tokens = usage.input_uncached + usage.cache_read + usage.cache_write + usage.output;
             tokens > 0 && !usage.estimated
         });
-        let cost = usage.as_ref().and_then(|usage| pricing.cost(usage));
+        // (As for answers: what the provider says it charged comes before the price list.)
+        let cost = usage
+            .as_ref()
+            .and_then(|usage| usage.micro_usd.or_else(|| pricing.cost(usage)));
         let (outcome, message, replies) = match &result {
             Ok(outcome) => {
                 let replies = outcome
@@ -719,15 +722,11 @@ impl<'a> Writing<'a> {
         let said = app
             .raw_answer()
             .filter(|raw| !raw.text.is_empty() || raw.stop.is_some());
-        let outcome = match (
-            settled.outcome.into(),
-            said.as_ref().and_then(|raw| raw.stop),
-        ) {
-            (Outcome::BadFormat | Outcome::ThrownAway, Some("refusal" | "content_filter")) => {
-                Outcome::Refused
-            }
-            (Outcome::BadFormat | Outcome::ThrownAway, Some("max_tokens")) => Outcome::CutOff,
-            (outcome, _) => outcome,
+        // (A model that declined counts as one without dates where a syllabus is read.)
+        let declined = said.as_ref().and_then(|raw| raw.stop) == Some("refusal");
+        let outcome = match settled.outcome.into() {
+            Outcome::ThrownAway if declined => Outcome::Refused,
+            outcome => outcome,
         };
         let dropped = match (&answer, &said) {
             (Some(Answer::Plan(plan)), _) => {

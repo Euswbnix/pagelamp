@@ -76,8 +76,8 @@ pub struct AnswerRecord {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Said {
     pub text: String,
-    /// Why it ended: "complete", "max_tokens", "refusal", "content_filter". `None` when the call
-    /// failed, or the answer didn't fit the format.
+    /// Why it ended: "complete", "max_tokens", "refusal", "content_filter", "other". `None` when
+    /// the call failed, or the answer didn't fit the format.
     pub stop: Option<String>,
 }
 

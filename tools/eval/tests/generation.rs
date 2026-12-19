@@ -21,9 +21,10 @@ use pagelamp_eval::generation::run::{
 use pagelamp_eval::generation::score::{self, Verdict, Weight};
 use pagelamp_eval::generation::setup::Ready;
 use pagelamp_eval::mock::Manner;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
-use wiremock::MockServer;
+use wiremock::matchers::method;
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 const KEY: &str = "sk-ant-demo-not-a-real-key-7731-0123456789-0123456789";
 const WRITER: &str = "claude-opus-5-5";
@@ -808,6 +809,74 @@ async fn calls_without_token_counts_are_charged() {
         assert!(charged > 0);
         assert_eq!(unrecorded, 1);
     }
+}
+
+/// A service that says what a verdict cost is believed: the price given for the model can be too
+/// low. (An answer's cost comes from PageLamp, which has no price for a server on this computer.)
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_provider_charged_counts() {
+    const ITS_KEY: &str = "sk-or-demo-not-a-real-key-7731-0123456789-0123456789";
+    const MODELS: [&str; 2] = ["demo/writer", "demo/judge"];
+    let bench = Bench::new();
+    let (cases, known) = (cases(), known());
+    let server = MockServer::start().await;
+    let listed = MODELS.map(|id| json!({ "id": id, "object": "model" }));
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": listed })))
+        .mount(&server)
+        .await;
+    let answer = move |request: &Request| {
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        let said = |role: &str| {
+            let mut all = body["messages"].as_array().unwrap().iter();
+            all.find(|m| m["role"] == role).unwrap()["content"].clone()
+        };
+        let asked = json!({ "system": said("system"), "messages": [{ "content": said("user") }] });
+        let (_, answer) = rehearsal::answer(&cases, &known, &asked, Manner::Right).unwrap();
+        // A tenth of a dollar, and a hundred times what the price given would make.
+        let usage = json!({ "prompt_tokens": 800, "completion_tokens": 100, "cost": 0.1 });
+        let piece = json!({ "id": "demo", "model": body["model"], "usage": usage, "choices": [
+            { "index": 0, "delta": { "content": answer.to_string() }, "finish_reason": "stop" }] });
+        ResponseTemplate::new(200)
+            .insert_header("content-type", "text/event-stream")
+            .set_body_string(format!("data: {piece}\n\ndata: [DONE]\n\n"))
+    };
+    Mock::given(method("POST"))
+        .respond_with(answer)
+        .mount(&server)
+        .await;
+    let uri = server.uri();
+    let run = [
+        "run",
+        "--preset",
+        "openrouter",
+        "--base-url",
+        &uri,
+        "--max-usd",
+        "20",
+    ];
+    let who = [
+        "--model",
+        MODELS[0],
+        "--judge",
+        MODELS[1],
+        "--feature",
+        "note",
+    ];
+    let more = [
+        "--price",
+        "demo/writer=1/2",
+        "--price",
+        "demo/judge=1/2",
+        "--only",
+        "quiet-week",
+    ];
+    let output = bench.eval(Some(ITS_KEY), &[&run[..], &who, &more].concat());
+    assert!(output.status.success(), "{}", said(&output));
+    let verdicts = bench.verdicts();
+    assert!(verdicts.len() > 1 && verdicts.iter().all(|v| v.outcome == JUDGED));
+    assert!(verdicts.iter().all(|v| v.charged_micro_usd == 100_000));
+    assert!(verdicts.iter().all(|v| v.cost_micro_usd == Some(100_000)));
 }
 
 /// What is scored is what the model got: the records' prompts are the ones the server saw.
