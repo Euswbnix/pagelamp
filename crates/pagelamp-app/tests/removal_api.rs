@@ -14,6 +14,7 @@ use pagelamp_app::{
 };
 use pagelamp_core::model::*;
 use pagelamp_core::paths;
+use pagelamp_core::removal::REWRITE_DUE_KEY;
 use pagelamp_core::secrets::{MemorySecrets, SecretBackend};
 use pagelamp_core::store::{REMEMBERED_FILES_KEY, Store};
 use serde_json::json;
@@ -2623,6 +2624,182 @@ async fn a_backup_that_cant_be_deleted_is_tried_again() {
     made_at(&backup(3), std::time::SystemTime::now() - an_hour);
     sync().await.unwrap();
     assert!(backup(3).exists());
+}
+
+/// Deleted rows leave their text in the file, and its words in the search index. After a source is
+/// removed neither has anything of it: one of several, and the last one.
+#[tokio::test]
+async fn a_removed_source_leaves_none_of_its_text_in_the_database() {
+    let f = fixture().await;
+    // The WAL stays a file of its own while another program (an AI app's server) has the
+    // database open.
+    let other = Store::open_read_only(&f.app.db_path()).unwrap();
+    let store = Store::open(&f.app.db_path()).unwrap();
+    let mut canvas = store.get_source(CANVAS).unwrap().unwrap();
+    canvas.config["account_name"] = json!("Demo Student");
+    store.upsert_source(&canvas).unwrap();
+    drop(store);
+    let left = |words: &[&str]| -> Vec<String> {
+        let mut bytes = std::fs::read(f.app.db_path()).unwrap();
+        bytes.extend(std::fs::read(format!("{}-wal", f.app.db_path().display())).unwrap());
+        let text = String::from_utf8_lossy(&bytes).to_lowercase();
+        let left = words.iter().filter(|word| text.contains(**word));
+        left.map(|word| word.to_string()).collect()
+    };
+    let of_canvas = [
+        "chlorophyll",
+        "slides.txt",
+        "demo seminar",
+        "demo student",
+        "essay",
+    ];
+    // (The index has the stem of the word.)
+    let of_folder = ["photosynthesi", "field sampling", "methods", "notes.txt"];
+    assert_eq!(left(&of_canvas), of_canvas);
+    assert_eq!(left(&of_folder), of_folder);
+
+    f.app.remove_source(CANVAS).unwrap();
+    assert_eq!(left(&of_canvas), Vec::<String>::new());
+    assert_eq!(left(&of_folder), of_folder);
+    assert_eq!(other.search("sampling", None, 5).unwrap().len(), 1);
+
+    f.app.remove_source(&f.folder_source).unwrap();
+    assert_eq!(left(&of_folder), Vec::<String>::new());
+}
+
+/// While syncs add and change rows, SQLite moves others and leaves older copies of them inside the
+/// pages: overwriting what is deleted doesn't reach those. Neither a removed source nor a removed
+/// course leaves any, and what stays is found as before.
+#[tokio::test]
+async fn nothing_that_syncs_left_behind_outlives_a_removal() {
+    let temp = tempfile::tempdir().unwrap();
+    let secrets = Arc::new(MemorySecrets::new());
+    let app = App::open_at_with_secrets(temp.path().join("data"), secrets).unwrap();
+    // Each course has a word of its own in its texts and file names.
+    let folders = [
+        ("First", [("Stays", "marmoset"), ("Purged", "capybara")]),
+        ("Second", [("Gone", "axolotl"), ("Gone too", "pangolin")]),
+    ];
+    let mut sources = Vec::new();
+    for (folder, courses) in folders {
+        let folder = temp.path().join(folder);
+        for (course, _) in courses {
+            std::fs::create_dir_all(folder.join(course)).unwrap();
+        }
+        let source = app.add_folder_source(&folder, None, None).unwrap();
+        sources.push((source.id, folder, courses));
+    }
+    for round in 0..4 {
+        for (id, folder, courses) in &sources {
+            for (course, word) in courses {
+                for file in 0..15 {
+                    let text = format!("{word} {round} {file} ").repeat(20 + 7 * file);
+                    let name = format!("{word}-{round}-{file}.txt");
+                    std::fs::write(folder.join(course).join(name), text).unwrap();
+                }
+            }
+            app.sync_source(id, SyncRequest::default(), |_| {})
+                .await
+                .unwrap();
+        }
+    }
+    let left = |word: &str| {
+        let mut bytes = std::fs::read(app.db_path()).unwrap();
+        let wal = format!("{}-wal", app.db_path().display());
+        bytes.extend(std::fs::read(wal).unwrap_or_default());
+        let text = String::from_utf8_lossy(&bytes).to_lowercase();
+        text.matches(word).count()
+    };
+    for (_, _, courses) in &sources {
+        for (_, word) in courses {
+            assert!(left(word) > 100, "{word}");
+        }
+    }
+    let store = Store::open(&app.db_path()).unwrap();
+    // (Without the scores: what was deleted no longer counts in them.)
+    let found = |word: &str| {
+        let hits = store.search(word, None, 20).unwrap();
+        let hits = hits
+            .into_iter()
+            .map(|h| (h.material_id, h.chunk_ord, h.snippet));
+        hits.collect::<Vec<_>>()
+    };
+    let before = found("marmoset");
+    assert_eq!(before.len(), 20);
+
+    app.remove_source(&sources[1].0).unwrap();
+    assert_eq!((left("axolotl"), left("pangolin")), (0, 0));
+    assert_eq!(store.list_courses(true).unwrap().len(), 2);
+    assert_eq!(found("marmoset"), before);
+
+    assert!(left("capybara") > 100);
+    let courses = app.list_courses().unwrap();
+    let purged = courses.iter().find(|c| c.course.name == "Purged").unwrap();
+    let options = RemoveOptions {
+        purge_now: true,
+        ..options()
+    };
+    app.remove_courses(vec![purged.course.id.clone()], options)
+        .await
+        .unwrap();
+    assert_eq!(left("capybara"), 0);
+    assert_eq!(found("marmoset"), before);
+    assert!(left("marmoset") > 100);
+}
+
+/// A rewrite of the database file that a quit prevented is done by the next sync; without a source
+/// there is none, so then by the next launch.
+#[tokio::test]
+async fn a_rewrite_that_was_held_up_is_made_up_for() {
+    let f = fixture().await;
+    let store = Store::open(&f.app.db_path()).unwrap();
+    let due = || store.setting::<bool>(REWRITE_DUE_KEY).unwrap();
+    f.app.remove_source(CANVAS).unwrap();
+    assert_eq!(due(), None);
+    // As a quit between the two steps leaves it.
+    store.set_setting(REWRITE_DUE_KEY, &true).unwrap();
+    let launch = || {
+        let data = f.app.data_dir().to_path_buf();
+        App::open_at_with_secrets(data, f.secrets.clone()).unwrap()
+    };
+    launch();
+    assert_eq!(due(), Some(true), "the launch doesn't wait for it");
+    f.app
+        .sync_source(&f.folder_source, SyncRequest::default(), |_| {})
+        .await
+        .unwrap();
+    assert_eq!(due(), None);
+
+    f.app.remove_source(&f.folder_source).unwrap();
+    store.set_setting(REWRITE_DUE_KEY, &true).unwrap();
+    launch();
+    assert_eq!(due(), None);
+}
+
+/// Nor is one given up that failed: here another program is writing.
+#[tokio::test]
+async fn a_rewrite_that_failed_stays_due() {
+    let f = fixture().await;
+    let store = Store::open(&f.app.db_path()).unwrap();
+    store.set_setting(REWRITE_DUE_KEY, &true).unwrap();
+    let other = Store::open(&f.app.db_path()).unwrap();
+    other
+        .in_transaction(|_| {
+            store.checkpoint_after_purge();
+            Ok(())
+        })
+        .unwrap();
+    let due = || store.setting::<bool>(REWRITE_DUE_KEY).unwrap();
+    let intact = || {
+        assert_eq!(codes(&f.app), ["DEMO101", "DEMO202", "DEMO303"]);
+        assert_eq!(store.search("chlorophyll", None, 5).unwrap().len(), 1);
+        assert_eq!(store.search("sampling", None, 5).unwrap().len(), 1);
+    };
+    assert_eq!(due(), Some(true));
+    intact();
+    store.checkpoint_after_purge();
+    assert_eq!(due(), None);
+    intact();
 }
 
 /// A source that goes takes the data of its removed courses with it, and the backup one of them

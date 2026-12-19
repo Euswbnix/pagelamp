@@ -967,7 +967,8 @@ impl PageLampServer {
     #[tool(description = text::GET_STUDY_PLAN, annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false))]
     async fn get_study_plan(&self) -> CallToolResult {
         let at = (self.clock)();
-        match self.read(|store| store.latest_study_plan()).await {
+        // Hidden courses' items left out, like everything else about a hidden course.
+        match self.read(|store| store.latest_visible_study_plan()).await {
             Ok(Some(stored)) => plan_result(
                 &format!("{}\n{}", text::PLAN_PREFACE, text::now(at.local(at.now))),
                 &PlanInfo {
@@ -985,14 +986,19 @@ impl PageLampServer {
     async fn save_study_plan(&self, Parameters(args): Parameters<SavePlanArgs>) -> CallToolResult {
         let at = (self.clock)();
         let db = Arc::clone(&self.db_path);
+        // The items this app sent: the ones kept from courses it can't see aren't its to count.
+        let sent = args.plan.items.len();
         let saved = tokio::task::spawn_blocking(move || {
-            // The one MCP write: a short read-write transaction (busy_timeout applies).
+            // The one MCP write: a short read-write transaction, which waits for another one.
             if !db.is_file() {
                 return Err(pagelamp_core::Error::NotInitialised(
                     db.display().to_string(),
                 ));
             }
-            Store::open(&db)?.save_study_plan(&args.plan)
+            let store = Store::open(&db)?;
+            store.wait_for_long_writes()?;
+            // Items of courses it can't see (hidden, removed) are kept, not dropped by an edit.
+            store.save_study_plan_keeping_unseen(&args.plan)
         })
         .await;
         match saved {
@@ -1000,7 +1006,7 @@ impl PageLampServer {
                 saved: true,
                 id: stored.id,
                 created_at: stamp(stored.created_at, at),
-                items: stored.plan.items.len(),
+                items: sent,
             }),
             Ok(Err(err)) => core_error(err),
             Err(join) => error_result(format!("internal error: {join}")),

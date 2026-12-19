@@ -625,7 +625,9 @@ impl App {
     }
 
     fn write_store(&self) -> Result<Store> {
-        Ok(Store::open(&self.db_path())?)
+        let store = Store::open(&self.db_path())?;
+        store.wait_for_long_writes()?;
+        Ok(store)
     }
 
     // ----- status & sources ----------------------------------------------------------------
@@ -778,6 +780,7 @@ impl App {
         let Some(source) = store.get_source(source_id)? else {
             return Err(unknown_source(source_id));
         };
+        store.overwrite_what_is_deleted()?;
         // Its course names may be in the logs: keep them for the report's pseudonymisation.
         self.remember_course_names();
         // Files first: without the rows nothing would know them any more. If a step fails, the
@@ -845,6 +848,8 @@ impl App {
             tracing::warn!("could not delete the pre-update backup: {:?}", err.kind);
             removal.backup_left = true;
         }
+        // Last, so that no copy of anything deleted here stays in the database's files.
+        store.checkpoint_after_purge();
     }
 
     /// Record the current course names for the diagnostic report (`diagnostics`). Failing
