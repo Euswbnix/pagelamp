@@ -54,7 +54,7 @@
 "ai.blocked.material_sharing_unanswered" = "You haven't said yet whether this course's materials may be shared with AI services, so PageLamp sends nothing. Answer on the course's “AI policy” tab.";
 "ai.blocked.no_model_chosen" = "Choose a model for this in Settings → AI models.";
 "ai.blocked.no_readable_materials" = "This week has no materials PageLamp can read.";
-"ai.blocked.price_unknown_not_acknowledged" = "PageLamp has no price for this model. Confirm to use it without a budget.";
+"ai.blocked.price_unknown_not_acknowledged" = "PageLamp has no price for this model, so its cost doesn't count toward your monthly budget. Confirm to use it.";
 "ai.blocked.source_choices_unreadable" = "PageLamp can't read which of this course's materials you left out, so it sends nothing.";
 "ai.blocked.weekly_run_cap_reached" = "You've reached this week's run limit.";
 "ai.budget.amount" = "Budget in US dollars";
@@ -159,7 +159,7 @@
 "ai.disclosure.changed" = "This changed since you last read it.";
 "ai.disclosure.close" = "Close";
 "ai.disclosure.confirmFirst" = "Tick the confirmation above to turn it on.";
-"ai.disclosure.cost.api_billing" = "Each run is billed to your API account. PageLamp shows an estimate before each run and keeps to a monthly budget you set.";
+"ai.disclosure.cost.api_billing" = "Each run is billed to your API account. PageLamp shows an estimate before each run and keeps to a monthly budget you set, except with a model it has no price for.";
 "ai.disclosure.cost.cloudModels" = "A model may run in the cloud through %1$@, not on this computer. %1$@'s terms and limits apply.";
 "ai.disclosure.cost.cloud_via_local" = "This model may run in the cloud through %1$@, not on this computer. %1$@'s terms and limits apply.";
 "ai.disclosure.cost.free_on_device" = "Runs on this computer are free. They use its memory and battery.";
@@ -209,7 +209,7 @@
 "ai.estimate.readDisclosure" = "Read it now";
 "ai.estimate.upTo" = "≈ %1$@ at most";
 "ai.estimate.useUnpriced" = "Use it anyway";
-"ai.estimate.useUnpricedHint" = "Your budget isn't enforced for this model. Its runs are still counted in tokens.";
+"ai.estimate.useUnpricedHint" = "Its cost can't be estimated and doesn't count toward your monthly budget. Its runs are still counted in tokens.";
 "ai.features.badge.cloud" = "may run in the cloud";
 "ai.features.badge.noPrice" = "no price";
 "ai.features.badge.onDevice" = "on this computer";
@@ -227,7 +227,7 @@
 "ai.features.name.study_plan" = "Study plans";
 "ai.features.name.weekly_explanation" = "Weekly explanations";
 "ai.features.name.weekly_note" = "Weekly notes";
-"ai.features.noPriceNote" = "PageLamp has no price for %1$@, so your budget can't be enforced for it. You'll be asked to confirm before its first run.";
+"ai.features.noPriceNote" = "PageLamp has no price for %1$@, so its cost can't be estimated and doesn't count toward your monthly budget. You'll be asked to confirm before its first run.";
 "ai.features.notSet" = "Not set";
 "ai.features.saved" = "Saved";
 "ai.features.test" = "Test";

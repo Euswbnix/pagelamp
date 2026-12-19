@@ -54,7 +54,7 @@
 "ai.blocked.material_sharing_unanswered" = "你还没有回答这门课的资料可不可以分享给 AI 服务，所以 PageLamp 不会发送任何内容。请在这门课的“AI 使用规定”标签页中回答。";
 "ai.blocked.no_model_chosen" = "请在“设置 → AI 模型”中为这项功能选择模型。";
 "ai.blocked.no_readable_materials" = "这一周没有 PageLamp 能读取的资料。";
-"ai.blocked.price_unknown_not_acknowledged" = "PageLamp 没有这个模型的价格。确认后可在不执行预算的情况下使用。";
+"ai.blocked.price_unknown_not_acknowledged" = "PageLamp 没有这个模型的价格，它的费用不会计入你的每月预算。确认后才能使用。";
 "ai.blocked.source_choices_unreadable" = "PageLamp 读不出你排除了这门课的哪些资料，所以不会发送任何内容。";
 "ai.blocked.weekly_run_cap_reached" = "已达到本周的运行次数上限。";
 "ai.budget.amount" = "预算（美元）";
@@ -159,7 +159,7 @@
 "ai.disclosure.changed" = "自你上次查看以来，这里的内容有了变化。";
 "ai.disclosure.close" = "关闭";
 "ai.disclosure.confirmFirst" = "先勾选上面的确认项，才能启用。";
-"ai.disclosure.cost.api_billing" = "每次运行的费用都计入你的 API 账户。PageLamp 会在每次运行前显示预估费用，并遵守你设定的每月预算。";
+"ai.disclosure.cost.api_billing" = "每次运行的费用都计入你的 API 账户。PageLamp 会在每次运行前显示预估费用，并遵守你设定的每月预算，没有价格信息的模型除外。";
 "ai.disclosure.cost.cloudModels" = "模型可能通过 %1$@ 在云端运行，而不是在这台电脑上。适用 %1$@ 的条款和限额。";
 "ai.disclosure.cost.cloud_via_local" = "这个模型可能通过 %1$@ 在云端运行，而不是在这台电脑上。适用 %1$@ 的条款和限额。";
 "ai.disclosure.cost.free_on_device" = "在这台电脑上运行是免费的，但会占用它的内存和电量。";
@@ -209,7 +209,7 @@
 "ai.estimate.readDisclosure" = "现在查看";
 "ai.estimate.upTo" = "≈ 最多 %1$@";
 "ai.estimate.useUnpriced" = "仍然使用";
-"ai.estimate.useUnpricedHint" = "对这个模型不执行预算，但它的运行仍会按 token 计数。";
+"ai.estimate.useUnpricedHint" = "它的费用无法预估，也不会计入你的每月预算；运行仍会按 token 计数。";
 "ai.features.badge.cloud" = "可能在云端运行";
 "ai.features.badge.noPrice" = "无价格";
 "ai.features.badge.onDevice" = "在这台电脑上";
@@ -227,7 +227,7 @@
 "ai.features.name.study_plan" = "学习计划";
 "ai.features.name.weekly_explanation" = "每周讲解";
 "ai.features.name.weekly_note" = "每周小结";
-"ai.features.noPriceNote" = "PageLamp 没有 %1$@ 的价格，所以无法对它执行预算。第一次使用它之前会请你确认。";
+"ai.features.noPriceNote" = "PageLamp 没有 %1$@ 的价格，所以无法预估它的费用，也不会计入你的每月预算。第一次使用它之前会请你确认。";
 "ai.features.notSet" = "未设置";
 "ai.features.saved" = "已保存";
 "ai.features.test" = "测试";
