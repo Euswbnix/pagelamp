@@ -471,7 +471,11 @@ pub fn validate(
             None if claim.kind == ClaimKind::FirstClass => place_first(found.start, anchor),
             None => place_after(found.start, reference),
         };
-        let evidence = evidence(source, found.part, &claim.quote, found.whole_week.is_some());
+        let quote = match claim.kind {
+            ClaimKind::FinalExam | ClaimKind::ExamPeriod => with_line_ends(source, &claim.quote),
+            _ => claim.quote.clone(),
+        };
+        let evidence = evidence(source, found.part, &quote, found.whole_week.is_some());
         let date = match placed {
             Placement::Date(date) => date,
             Placement::WeekdayMismatch => {
@@ -967,6 +971,37 @@ fn original_text(source: &SourceMaterial, quote: &str) -> OriginalWords {
             text: normalise(quote),
             after: String::new(),
         },
+    }
+}
+
+/// A quote with the ends of its lines, where a long line of the material goes on in the next one:
+/// what stands beside an exam's name there may be about something else (`forms::exam_date`).
+fn with_line_ends(source: &SourceMaterial, quote: &str) -> String {
+    let words = original_text(source, quote);
+    let mut line = words.before.lines().next_back().unwrap_or_default().len();
+    if words.before.ends_with('\n') {
+        line = 0;
+    }
+    let all = [&words.before[..], &words.text].concat();
+    let mut line = words.before.len() - line;
+    let mut cut = String::new();
+    let mut runs_on = false;
+    for (at, c) in words.text.char_indices() {
+        let end = words.before.len() + at;
+        if c == '\n' {
+            let goes_on = wording::runs_on(&all[line..end]);
+            line = end + 1;
+            runs_on |= goes_on;
+            cut.push(if goes_on { '\n' } else { ' ' });
+        } else {
+            cut.push(c);
+        }
+    }
+    // (A date that the line's end cuts in two is one.)
+    let dates = |text: &str| dates_in(text, None).len();
+    match runs_on && dates(&cut) == dates(&cut.replace('\n', " ")) {
+        true => cut,
+        false => quote.to_string(),
     }
 }
 

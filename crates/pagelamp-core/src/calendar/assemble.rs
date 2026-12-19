@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use super::extraction::{ClaimKind, WeekKind};
 use super::numbering::{Numbering, Row, Said, Stated, Table};
 use super::proof::{
-    Claimed, DatedClass, Facts, NotShown, NotShownCode, WeekMark, last_before_exams,
+    Claimed, DatedClass, Facts, NotShown, NotShownCode, TO_EXAMS_DAYS, WeekMark, last_before_exams,
 };
 use super::validate::{
     DateEvidence, DropCount, DropReason, MAX_TOPIC_CHARS, ValidDate, ValidWeek, Validated,
@@ -934,6 +934,21 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         facts: &input.checks.facts,
     };
     not_shown.extend(claimed.not_shown());
+    // An exam weeks before the last class is another one, or another day about it. (One that is
+    // listed for its year is in none of these weeks.)
+    let exam = final_field.as_ref();
+    let last = last_fields.last().and_then(Option::as_ref);
+    if let Some((exam, last)) = exam.zip(last)
+        && days_between(exam.date, last.date) > TO_EXAMS_DAYS
+        && !not_shown.iter().any(|what| match what.code {
+            NotShownCode::FinalExam => true,
+            NotShownCode::Year | NotShownCode::AnotherYear => what.is_about(&exam.evidence),
+            _ => false,
+        })
+    {
+        let what = NotShown::new(NotShownCode::FinalExam, 0);
+        not_shown.push(what.on(exam.date).with(exam.evidence.clone()));
+    }
     let places = [NotShownCode::DaysOff, NotShownCode::WeekDoesNotFit];
     if !numbering.fits && !not_shown.iter().any(|what| places.contains(&what.code)) {
         not_shown.push(NotShown::new(NotShownCode::WeekNumbers, 0));
@@ -1473,9 +1488,12 @@ fn ask_about_rows(
     for (half, last) in lasts.iter().enumerate() {
         let Some(last) = last else { continue };
         let next_half = firsts.get(half + 1).map(|next| monday_of(next.date));
+        let is_exam =
+            |row: &ValidWeek| super::forms::holds_final_exam(&row.evidence.words(), row.starts_on);
         let later = dated.iter().rfind(|(stated, row)| {
             row.kind == WeekKind::Teaching
                 && !row.only_work
+                && !is_exam(row)
                 && stated.on > last.date
                 && next_half.is_none_or(|next| stated.monday < next)
         });

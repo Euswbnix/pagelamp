@@ -11,7 +11,7 @@ use crate::dates::parse::normalise;
 use crate::term::DateSpan;
 
 /// "09-08..12-03", and with what is listed "09-08..12-03 LastClass"; "nothing" without one.
-fn result(found: Option<Assembled>) -> String {
+pub(super) fn result(found: Option<Assembled>) -> String {
     let Some(found) = found else {
         return "nothing".into();
     };
@@ -45,16 +45,16 @@ fn result(found: Option<Assembled>) -> String {
     out
 }
 
-fn read(text: &str) -> String {
+pub(super) fn read(text: &str) -> String {
     let text = format!("DEMO101 Demo, Fall 2026\n{text}");
     result(inputs(&[("outline", &text)], FALL).scan(None))
 }
 
-const EXAMS: &str = "Final exam period: December 9 to 22, 2026.\n";
+pub(super) const EXAMS: &str = "Final exam period: December 9 to 22, 2026.\n";
 
 /// The days of class from `first` on, as "Week 3 (Sep 22)" and their topics, the first and the
 /// last one's given.
-fn rows(
+pub(super) fn rows(
     days: &[&str],
     weeks: i64,
     ends: (&str, &str),
@@ -79,16 +79,16 @@ fn rows(
         .collect()
 }
 
-fn in_words(week: i64, on: &str, topic: &str) -> String {
+pub(super) fn in_words(week: i64, on: &str, topic: &str) -> String {
     format!("Week {week} ({on}): {topic}")
 }
 
-fn in_cells(week: i64, on: &str, topic: &str) -> String {
+pub(super) fn in_cells(week: i64, on: &str, topic: &str) -> String {
     format!("{week} | {on} | {topic}")
 }
 
-const TWICE: [&str; 2] = ["2026-09-08", "2026-09-10"];
-const ONCE: [&str; 1] = ["2026-09-08"];
+pub(super) const TWICE: [&str; 2] = ["2026-09-08", "2026-09-10"];
+pub(super) const ONCE: [&str; 1] = ["2026-09-08"];
 
 /// The last topics of a course on Tuesdays and Thursdays to December 3.
 #[test]
@@ -459,13 +459,13 @@ fn a_deadline_after_the_last_class_fills_no_week() {
     assert_eq!(breaks, 0);
 }
 
-const GERMAN: &str = "Erste Vorlesung: 15.10.2026\nLetzte Vorlesung: 04.02.2027\nWeihnachtspause: 21.12.2026 bis 08.01.2027.\nWoche 10 (17.12.2026): Karten\nWoche 11 (14.01.2027): Karten\n\n";
-const FRENCH: &str = "Premier cours : 2 septembre 2026\nDernier cours : 9 décembre 2026\nSemaine de relâche : du 12 au 16 octobre 2026.\nSemaine 6 (7 octobre) : Cartes\nSemaine 7 (21 octobre) : Cartes\n\n";
-const CHINESE: &str = "第一次上課：2026年9月15日\n最後一次上課：2026年12月29日\n第1週（9月15日）：地圖\n第16週（12月29日）：地圖\n\n";
-const ENGLISH: &str = "First class: September 9, 2026.\nLast class: December 2, 2026.\nWeek 1 (Sep 9): Maps\nWeek 13 (Dec 2): Harbours\n\n";
+pub(super) const GERMAN: &str = "Erste Vorlesung: 15.10.2026\nLetzte Vorlesung: 04.02.2027\nWeihnachtspause: 21.12.2026 bis 08.01.2027.\nWoche 10 (17.12.2026): Karten\nWoche 11 (14.01.2027): Karten\n\n";
+pub(super) const FRENCH: &str = "Premier cours : 2 septembre 2026\nDernier cours : 9 décembre 2026\nSemaine de relâche : du 12 au 16 octobre 2026.\nSemaine 6 (7 octobre) : Cartes\nSemaine 7 (21 octobre) : Cartes\n\n";
+pub(super) const CHINESE: &str = "第一次上課：2026年9月15日\n最後一次上課：2026年12月29日\n第1週（9月15日）：地圖\n第16週（12月29日）：地圖\n\n";
+pub(super) const ENGLISH: &str = "First class: September 9, 2026.\nLast class: December 2, 2026.\nWeek 1 (Sep 9): Maps\nWeek 13 (Dec 2): Harbours\n\n";
 
 /// What an outline with both ends stated says with one more line, without those ends.
-fn with_line(outline: &str, line: &str) -> String {
+pub(super) fn with_line(outline: &str, line: &str) -> String {
     let found = read(&format!("{outline}{line}"));
     found
         .split_once(' ')

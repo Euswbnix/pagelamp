@@ -10,6 +10,8 @@ pub mod assemble;
 pub mod candidates;
 #[cfg(test)]
 mod close_texts;
+#[cfg(test)]
+mod exam_texts;
 pub mod extraction;
 mod forms;
 #[cfg(test)]

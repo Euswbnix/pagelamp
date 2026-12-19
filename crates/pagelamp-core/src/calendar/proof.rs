@@ -46,7 +46,7 @@ use crate::term::phase::makes_break_week;
 const START_WEEKS: usize = 2;
 const END_WEEKS: usize = 3;
 /// A schedule runs to the exam period when its last row is at most this long before it.
-const TO_EXAMS_DAYS: i64 = 14;
+pub(super) const TO_EXAMS_DAYS: i64 = 14;
 /// Two first classes (or two last ones) nearer than this are of one half.
 const SAME_HALF_DAYS: i64 = 84;
 /// Later than this is another year's course.
@@ -131,6 +131,12 @@ impl NotShown {
             week: None,
             evidence: Vec::new(),
         }
+    }
+
+    /// Whether it is about a material that this evidence is from.
+    pub(super) fn is_about(&self, evidence: &[DateEvidence]) -> bool {
+        let mut of = evidence.iter().map(|own| &own.material_id);
+        of.any(|id| self.evidence.iter().any(|other| other.material_id == *id))
     }
 
     pub(super) fn on(self, date: NaiveDate) -> Self {
@@ -1377,7 +1383,10 @@ pub(super) fn last_before_exams(
     weekdays: &[Weekday],
     (exams, words): (DateSpan, &[DateEvidence]),
 ) -> Option<NaiveDate> {
-    let days = rows.iter().filter(|row| row.own_date && has_class(row));
+    let is_exam = |row: &ValidWeek| forms::holds_final_exam(&row.evidence.words(), row.starts_on);
+    let days = rows
+        .iter()
+        .filter(|row| row.own_date && has_class(row) && !is_exam(row));
     let days = days.filter_map(|row| Some((row.starts_on?, row.week_of, *row)));
     let (last, stands_for_week, row) = days.max_by_key(|(day, week_of, _)| (*day, *week_of))?;
     let gap = days_between(last, exams.start);

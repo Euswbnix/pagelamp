@@ -414,10 +414,16 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
                         .iter()
                         .map(|l| l.trim())
                         .collect();
-                    let text = text.join(" ");
+                    let (cut, text) = (text.join("\n"), text.join(" "));
                     let mut began = false;
                     for sentence in wording::sentences(&text) {
-                        let claims = claims_after(began, sentence, order, key);
+                        let at = sentence.as_ptr() as usize - text.as_ptr() as usize;
+                        let claims = claims_after(
+                            began,
+                            (sentence, &cut[at..at + sentence.len()]),
+                            order,
+                            key,
+                        );
                         // (And no more: "… and our first field trip is on September 19.")
                         let first = |claim: &ExtractedClaim| claim.kind == ClaimKind::FirstClass;
                         began = matches!(&claims[..], [claim] if first(claim))
@@ -1034,17 +1040,18 @@ fn name_of_week_off<'a>(line: &'a str, mention: &DateMention) -> Option<&'a str>
 
 /// The claims of one line: each keyword with its date.
 fn line_claims(line: &str, order: Option<NumericOrder>, source: &str) -> Vec<ExtractedClaim> {
-    claims_after(false, line, order, source)
+    claims_after(false, (line, line), order, source)
 }
 
-/// `line_claims` of a sentence; `began` when the one before it says when the classes begin.
+/// `line_claims` of a sentence, as one line and with its line ends; `began` when the one before
+/// it says when the classes begin.
 fn claims_after(
     began: bool,
-    line: &str,
+    (line, cut): (&str, &str),
     order: Option<NumericOrder>,
     source: &str,
 ) -> Vec<ExtractedClaim> {
-    let line = line.trim();
+    let (line, cut) = (line.trim(), cut.trim());
     let mentions = dates_in(line, order);
     if mentions.is_empty() {
         return Vec::new();
@@ -1117,7 +1124,7 @@ fn claims_after(
             let mut classes = classes.iter();
             is_class(kind) && classes.any(|(other, at)| *other != kind && between.contains(at))
         };
-        let exam_date = |m: &DateMention| forms::exam_date(line, &range, &m.range);
+        let exam_date = |m: &DateMention| forms::exam_date(cut, &range, &m.range);
         let is_clear =
             kind == ClaimKind::FinalExam && mentions.iter().any(|m| exam_date(m) == ExamDate::Own);
         let is_exams = |m: &DateMention| match kind {
@@ -1164,7 +1171,10 @@ fn claims_after(
                     && own(m)
                     && m.range.end <= range.start
                     && range.start - m.range.end <= KEYWORD_REACH
-                    && (!is_exam || is_exams_before(&line[m.range.end..range.start]))
+                    && (!is_exam
+                        || is_exams_before(&line[m.range.end..range.start])
+                        || kind == ClaimKind::FinalExam
+                            && forms::is_exams_day(line, &range, &m.range))
             })
         };
         let beside = mentions.iter().enumerate().rev().find(|(_, m)| {
