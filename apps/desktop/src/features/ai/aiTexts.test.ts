@@ -281,7 +281,7 @@ describe("what the note says is sent", () => {
       "list_deadlines",
       "unlinked_deadlines",
       "list_phase",
-      "plan_progress",
+      "progress_line",
       "list_materials",
     ]) {
       const body = new RegExp(`^(?:pub )?fn ${name}\\(([\\s\\S]*?)^\\}`, "m")
