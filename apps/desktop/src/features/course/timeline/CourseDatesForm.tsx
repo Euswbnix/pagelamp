@@ -28,6 +28,8 @@ import {
 } from "@/components/ui/select";
 import { addDays } from "@/features/courses/lib/plan";
 import { TechnicalDetails } from "@/features/sources/TechnicalDetails";
+import { breaksClash } from "@/lib/calendarInput";
+import { firstWeekMonday, weeksBetween } from "@/lib/isoDate";
 import { useApiErrorText } from "@/lib/useApiErrorText";
 import { SameSessionCourses, useApplyToSession, useSameSession } from "./SameSessionCourses";
 
@@ -136,6 +138,18 @@ function isFilledIn(shown: DatesState, term: TermResolution): boolean {
   return others.some(Boolean);
 }
 
+/**
+ * The number of the first week. One above 1 that the form was filled with belongs to the first
+ * day it came with, and the form doesn't show it: it moves with that day by whole weeks, down to
+ * 1. "Week 0" and week 1 are the first week's own, whatever day it starts on.
+ */
+function firstWeekNumber(s: DatesState, initial: DatesState): number {
+  if (s.firstWeek <= 1 || s.firstWeek !== initial.firstWeek) return s.firstWeek;
+  if (!s.first || !initial.first) return s.firstWeek;
+  const moved = weeksBetween(firstWeekMonday(initial.first), firstWeekMonday(s.first));
+  return Math.max(1, s.firstWeek + moved);
+}
+
 /** What the number after the first part's last week follows from. */
 function firstPart(s: DatesState): string {
   const breaks = s.breaks
@@ -201,11 +215,15 @@ function inOrder(s: DatesState): boolean {
   return chainOk && secondOk && s.breaks.every((b) => b.start <= b.end);
 }
 
+function breaksOverlap({ breaks }: DatesState): boolean {
+  return breaks.some((one, i) => breaks.slice(i + 1).some((other) => breaksClash(one, other)));
+}
+
 /** `initial`: what the form was filled with, for the numbering the student left as it was. */
 function toInput(s: DatesState, initial: DatesState): CourseDatesInput {
   return {
     first_class: s.first || null,
-    first_week_number: s.firstWeek,
+    first_week_number: firstWeekNumber(s, initial),
     last_class: s.last || null,
     exams_end: s.examsEnd || null,
     breaks: s.breaks.map((b) => ({
@@ -253,6 +271,8 @@ export function CourseDatesForm({
    */
   edit?: {
     term: TermResolution;
+    /** The student's answers changed the first part: the second one's weeks are counted again. */
+    recountSecond?: boolean;
     title: string;
     saveLabel: string;
     savedMessage: string;
@@ -302,12 +322,13 @@ export function CourseDatesForm({
   const session = useSameSession(course.id, { ownCalendar: false });
   const applyToSession = useApplyToSession(course.id, { changedInApp: true });
 
-  const initial = initialState(term);
+  const filled = initialState(term);
+  const initial = edit?.recountSecond ? { ...filled, secondWeek: null } : filled;
   const initialDates = datesOf(initial);
   const [state, setState] = useState(initial);
   const [shown, setShown] = useState(initialDates);
-  /** What the form found wrong before sending anything: a missing date, or the order. */
-  const [problem, setProblem] = useState<Missing | "invalid" | null>(null);
+  /** What the form found wrong before sending anything: a missing date, the order, two breaks. */
+  const [problem, setProblem] = useState<Missing | "invalid" | "breaksOverlap" | null>(null);
   /** Why the save here failed; `applyError`: why the copy to the others did, after the save. */
   const [saveError, setSaveError] = useState<ApiError | null>(null);
   const [applyError, setApplyError] = useState<ApiError | null>(null);
@@ -426,6 +447,10 @@ export function CourseDatesForm({
       setProblem("invalid");
       return;
     }
+    if ((savesDates || unconfirmed) && breaksOverlap(state)) {
+      setProblem("breaksOverlap");
+      return;
+    }
     if (applying) void saveAndApply();
     else void save(toInput(state, initial), edit ? edit.savedMessage : t("form.saved"));
   }
@@ -439,7 +464,8 @@ export function CourseDatesForm({
     needsLast: state.hasSecond ? ids.secondLast : ids.last,
     needsBreakDates: half ? breakId(half.key, half.start ? "end" : "start") : null,
   };
-  const missingId = problem && problem !== "invalid" ? missingField[problem] : null;
+  const missingId =
+    problem && problem !== "invalid" && problem !== "breaksOverlap" ? missingField[problem] : null;
   const datesInvalid = invalid && !missingId;
   const isInvalid = (id: string) => datesInvalid || id === missingId || undefined;
   const describedBy = (...extra: (string | false)[]) =>

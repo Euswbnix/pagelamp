@@ -10,11 +10,13 @@
 //! - A calendar copied from another course of the session (§14) is the student's own (`user`)
 //!   and known by its fingerprint (`COPIED_FINGERPRINT`): it holds dates and no material text,
 //!   another copy may replace it, and undoing the copy puts back the calendar it replaced.
-//! - Retention: the latest 3 superseded rows per course (for undo) and dismissed rows for 30
-//!   days (their fingerprint stops the same materials from being proposed again).
+//! - Retention: the latest 3 superseded rows per course (for undo), the last superseded one of
+//!   the scan and of an AI, and dismissed rows for 30 days (what they told isn't proposed again
+//!   meanwhile, `calendar::answered`).
 //!
 //! Rows hold material text (labels, topics, quotes): local display only (§7.11).
 
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::Duration;
@@ -25,11 +27,13 @@ use super::migrate_v4::MIGRATED_FINGERPRINT;
 use super::{Store, TextValue, expect_changed, get_opt_value, get_value, opt_date_text, ts_text};
 use crate::Result;
 use crate::ai_gate::ManifestEntry;
-use crate::calendar::assemble::{CalendarChange, CalendarConflict, ProposedDate};
+use crate::calendar::answered::{counts_other_weeks, names_another_day, says_a_day_again};
+use crate::calendar::assemble::{CalendarChange, CalendarConflict, DateKind, ProposedDate};
 use crate::calendar::candidates::{CandidateSignals, content_key, is_content_key};
 use crate::calendar::proof::NotShown;
+use crate::calendar::schedule::Schedule;
 use crate::calendar::text::{find_quote, rebuild_parts};
-use crate::calendar::validate::DropCount;
+use crate::calendar::validate::{DateEvidence, DropCount};
 use crate::calendar::{CalendarInForce, CourseCalendar};
 use crate::model::Timestamp;
 use crate::removal::dates_only;
@@ -47,6 +51,8 @@ const USER_FINGERPRINT: &str = "user";
 /// reading (those hash the course's materials), so a scan of the course's own syllabus still
 /// proposes what it says; and it tells a copy from a calendar the course has of its own.
 const COPIED_FINGERPRINT: &str = "copied";
+/// The fingerprint of a scan's proposal that was withdrawn: the student never decided about it.
+const WITHDRAWN_FINGERPRINT: &str = "withdrawn";
 
 /// Where a row is in its life.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -182,6 +188,59 @@ impl CalendarRow {
     pub fn in_doubt(&self, staleness: &Staleness) -> bool {
         self.checks.disagrees_with_notes || !self.checks.not_shown.is_empty() || staleness.stale
     }
+
+    /// Its words went from the materials before the student decided
+    /// (`Store::withdraw_scan_proposal`).
+    pub fn is_withdrawn(&self) -> bool {
+        self.fingerprint == WITHDRAWN_FINGERPRINT
+    }
+
+    /// Whether accepting a proposal of the same dates settles something about this calendar in
+    /// force: a quote that is gone from the materials, or a doubt that a `passing` one takes away.
+    pub fn is_settled_by(&self, staleness: &Staleness, passing: bool) -> bool {
+        staleness.stale || passing && self.in_doubt(staleness)
+    }
+
+    /// Whether a proposal of `calendar` has nothing to ask while this one is in force: it has the
+    /// same dates, and accepting it settles nothing (`is_settled_by`). A copy isn't the course's
+    /// own answer, and its undo leaves the course's proposals as they were. Nor is the row made of
+    /// 0.1's dates: the student's dates may have changed since without it. `dates` are the
+    /// proposal's: one may put the final exam on another day.
+    pub fn leaves_nothing_to_ask(
+        &self,
+        staleness: &Staleness,
+        calendar: &CourseCalendar,
+        dates: &[ProposedDate],
+        passing: bool,
+    ) -> bool {
+        !self.is_copy()
+            && self.fingerprint != MIGRATED_FINGERPRINT
+            && calendar.same_dates(&self.calendar)
+            && !self.final_exam_moves(dates)
+            && !self.is_settled_by(staleness, passing)
+    }
+
+    /// Whether a proposal's `dates` have the first day of a final exam, or the two days that the
+    /// materials give: neither this calendar nor what it was made from has one.
+    pub fn has_no_exam_of(&self, dates: &[ProposedDate]) -> bool {
+        let has_exam = |dates: &[ProposedDate]| dates.iter().any(|d| d.kind == DateKind::FinalExam);
+        self.calendar.final_exam_on.is_none() && !has_exam(&self.dates) && has_exam(dates)
+    }
+
+    /// Whether a proposal's `dates` have a final exam on another day than this calendar. Also as
+    /// one of two readings: the proposal's own calendar has none then.
+    fn final_exam_moves(&self, dates: &[ProposedDate]) -> bool {
+        let Some(day) = self.calendar.final_exam_on else {
+            return false;
+        };
+        let exams = dates.iter().filter(|date| date.kind == DateKind::FinalExam);
+        exams
+            .flat_map(|exam| {
+                let others = exam.alternatives.iter().map(|other| other.date);
+                others.chain([exam.date])
+            })
+            .any(|other| other != day)
+    }
 }
 
 const CALENDAR_COLUMNS: &str = "id, course_id, origin, state, calendar_json, evidence_json, \
@@ -302,13 +361,19 @@ pub struct Staleness {
     pub stale: bool,
     /// The quoted materials whose text changed, whether or not their quotes are still there.
     pub changed_materials: Vec<String>,
+    /// Titles of those a quote is gone from; of a material that is gone, the title it was quoted
+    /// with.
+    pub lost_quotes_in: Vec<String>,
 }
 
 impl Store {
     /// §7.8 for `row`: a quoted material whose content hash changed is searched again for each
-    /// of its quotes. A calendar without quotes (the student's own, a legacy one) never goes
-    /// stale, nor does one while its course's folder is missing: the materials went with the
-    /// folder, which says nothing about the syllabus (§5.1).
+    /// of its quotes, and for a week's row by its number and its day. A calendar without quotes
+    /// (the student's own, a legacy one) never goes stale, nor does one while its course's folder
+    /// is missing: the materials went with the folder, which says nothing about the syllabus
+    /// (§5.1). A proposal that waits has also the words of a material that has another id now (a
+    /// file that was renamed, or uploaded again as it was). The calendar in force hasn't: a scan
+    /// offers it the new words.
     pub fn calendar_staleness(&self, row: &CalendarRow) -> Result<Staleness> {
         let mut staleness = Staleness::default();
         let course = self.get_course(&row.course_id)?;
@@ -317,36 +382,74 @@ impl Store {
         }
         for entry in &row.manifest {
             let current = self.get_material(&entry.material_id)?;
+            if current.is_none()
+                && row.state == CalendarState::Proposed
+                && self.has_same_text(&row.course_id, entry)?
+            {
+                continue;
+            }
             if current.as_ref().map(|m| &m.content_hash) == Some(&entry.content_hash) {
                 continue;
             }
             staleness.changed_materials.push(entry.material_id.clone());
-            let quotes: Vec<&str> = row
-                .dates
-                .iter()
-                .flat_map(|date| {
-                    date.evidence
-                        .iter()
-                        .chain(date.alternatives.iter().flat_map(|alt| &alt.evidence))
-                })
-                .filter(|evidence| evidence.material_id == entry.material_id)
-                .filter_map(|evidence| evidence.quote.as_deref())
+            let quoted = row.dates.iter().flat_map(|date| {
+                let others = date.alternatives.iter().flat_map(|alt| &alt.evidence);
+                let evidence = date.evidence.iter().chain(others);
+                evidence.map(move |words| (date, words))
+            });
+            let quoted: Vec<(&ProposedDate, &DateEvidence)> = quoted
+                .filter(|(_, words)| words.material_id == entry.material_id)
+                .filter(|(_, words)| words.quote.is_some())
                 .collect();
-            if quotes.is_empty() {
+            let Some((_, first)) = quoted.first() else {
                 continue;
-            }
-            let parts = match current {
+            };
+            let parts = match &current {
                 Some(_) => rebuild_parts(&self.get_chunks(&entry.material_id, 0, None)?),
                 None => Vec::new(),
             };
-            if quotes
-                .iter()
-                .any(|quote| find_quote(&parts, quote).is_none())
-            {
+            let schedule = LazyCell::new(|| Schedule::of(&parts));
+            // A week is there as long as a row gives it the same day, whatever its topic is now.
+            let has_week = |date: &ProposedDate, words: &DateEvidence| {
+                date.kind == DateKind::WeekStart
+                    && date
+                        .week
+                        .is_some_and(|week| schedule.has_week(week, date.date, words))
+            };
+            let is_there = |(date, words): &(&ProposedDate, &DateEvidence)| {
+                let quote = words.quote.as_deref().unwrap_or_default();
+                find_quote(&parts, quote).is_some() || has_week(date, words)
+            };
+            if !quoted.iter().all(is_there) {
                 staleness.stale = true;
+                let title = match &current {
+                    Some(material) => Some(material.title.clone()),
+                    None => Some(first.title.clone()),
+                };
+                staleness.lost_quotes_in.extend(title);
             }
         }
         Ok(staleness)
+    }
+
+    /// Whether a material of the course has this text, and the student hasn't taken it out of the
+    /// readings.
+    fn has_same_text(&self, course_id: &str, entry: &ManifestEntry) -> Result<bool> {
+        let Some(hash) = entry.content_hash.as_deref() else {
+            return Ok(false);
+        };
+        let ids: Vec<String> = self.query_list(
+            "SELECT id FROM materials
+             WHERE course_id = ?1 AND content_hash = ?2 AND text_status = 'ok'",
+            params![course_id, hash],
+            |row| row.get(0),
+        )?;
+        if ids.is_empty() {
+            return Ok(false);
+        }
+        let signals = self.calendar_signals(course_id)?;
+        let is_read = |id: &String| signals.choice(id, Some(hash)) != Some(false);
+        Ok(ids.iter().any(is_read))
     }
 
     /// The candidate signals schema 4 stores for a course: files the syllabus links to, the
@@ -503,6 +606,19 @@ impl Store {
             let id = self.insert_calendar_row(row, CalendarState::Proposed, now, None)?;
             self.conn
                 .execute("DELETE FROM course_calendars WHERE state = 'replaced'", [])?;
+            // An earlier one that went with its words (`withdraw_scan_proposal`) is answered with
+            // this one.
+            self.conn.execute(
+                "DELETE FROM course_calendars
+                 WHERE course_id = ?1 AND origin = ?2 AND state = 'superseded'
+                   AND fingerprint = ?3 AND id < ?4",
+                params![
+                    row.course_id,
+                    row.origin.as_str(),
+                    WITHDRAWN_FINGERPRINT,
+                    id
+                ],
+            )?;
             self.prune_dismissed_calendars(now)?;
             Ok(id)
         })
@@ -545,6 +661,105 @@ impl Store {
         Ok(self.conn.last_insert_rowid())
     }
 
+    /// Proposals of the course that have nothing to ask next to the calendar in force
+    /// (`CalendarRow::leaves_nothing_to_ask`) count as accepted with it: superseded, so a sync
+    /// doesn't propose the same again once the student changes the dates. This one runs before a
+    /// scan, for what was left waiting: one that names another day to choose from, says one again,
+    /// counts the weeks in another way, or has the first day of a final exam goes on waiting.
+    /// Returns how many.
+    pub fn settle_calendar_proposals(&self, course_id: &str, now: Timestamp) -> Result<usize> {
+        self.settle_proposals(course_id, false, now)
+    }
+
+    /// `settle_calendar_proposals`, also when the student has just put a calendar in force
+    /// (`by_student`): that answers what the proposals of the same dates asked.
+    fn settle_proposals(&self, course_id: &str, by_student: bool, now: Timestamp) -> Result<usize> {
+        self.atomic(|| {
+            let Some(in_force) = self.accepted_calendar(course_id)? else {
+                return Ok(0);
+            };
+            let staleness = self.calendar_staleness(&in_force)?;
+            // (The student's dates are saved also where an older row can't be read.)
+            let answered = match by_student {
+                true => Vec::new(),
+                false => self.answered_calendars(course_id)?,
+            };
+            let asks = |row: &CalendarRow| {
+                let (dates, conflicts) = (&row.dates, &row.checks.conflicts);
+                let (manifest, not_shown) = (&row.manifest, &row.checks.not_shown);
+                let own = &in_force.calendar;
+                in_force.has_no_exam_of(dates)
+                    || names_another_day(dates, conflicts, own, [&in_force], &answered)
+                    || says_a_day_again(dates, conflicts, manifest, Some(own), &answered)
+                    || counts_other_weeks(not_shown, manifest, &answered)
+            };
+            let mut settled = 0;
+            for row in self.calendar_proposals(course_id)? {
+                let (calendar, passing) = (&row.calendar, row.checks.passing);
+                if in_force.leaves_nothing_to_ask(&staleness, calendar, &row.dates, passing)
+                    && (by_student || !asks(&row))
+                {
+                    self.settle_calendar_proposal(row.id, now)?;
+                    settled += 1;
+                }
+            }
+            if settled > 0 {
+                self.prune_superseded(course_id)?;
+            }
+            Ok(settled)
+        })
+    }
+
+    /// A proposal counts as accepted with the calendar in force.
+    fn settle_calendar_proposal(&self, id: i64, now: Timestamp) -> Result<()> {
+        self.conn.execute(
+            "UPDATE course_calendars SET state = 'superseded', decided_at = ?2 WHERE id = ?1",
+            params![id, ts_text(now)],
+        )?;
+        Ok(())
+    }
+
+    /// The scan has nothing to ask: a proposal of it that still waits comes from words that are
+    /// gone, or from an earlier version of the scan, so it goes. Its number isn't given again
+    /// while its card may be on screen, and its materials don't count as accepted.
+    pub fn withdraw_scan_proposal(&self, course_id: &str, now: Timestamp) -> Result<()> {
+        self.atomic(|| {
+            let withdrawn = self.conn.execute(
+                "UPDATE course_calendars
+                 SET state = 'superseded', decided_at = ?2, fingerprint = ?3
+                 WHERE course_id = ?1 AND origin = 'scan' AND state = 'proposed'",
+                params![course_id, ts_text(now), WITHDRAWN_FINGERPRINT],
+            )?;
+            if withdrawn > 0 {
+                self.prune_superseded(course_id)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// What is known now about the dates of a proposal that waits: the words that give them, the
+    /// checks, and the materials read. The dates themselves and its number stay.
+    pub fn renew_calendar_proposal(&self, row: &CalendarRow) -> Result<()> {
+        let on_device = row.provenance.as_ref().is_some_and(|p| p.on_device);
+        let checks = StoredChecks {
+            checks: row.checks.clone(),
+            on_device,
+        };
+        self.conn.execute(
+            "UPDATE course_calendars
+             SET evidence_json = ?2, checks_json = ?3, manifest_json = ?4, fingerprint = ?5
+             WHERE id = ?1 AND state = 'proposed'",
+            params![
+                row.id,
+                clean_json(&row.dates),
+                json(&checks),
+                json(&row.manifest),
+                row.fingerprint
+            ],
+        )?;
+        Ok(())
+    }
+
     /// What is known about row `id`'s dates now; the dates themselves stay.
     pub fn set_calendar_checks(&self, id: i64, checks: &CalendarChecks) -> Result<()> {
         let row = self
@@ -583,6 +798,39 @@ impl Store {
         )
     }
 
+    /// The course's calendars that one reader made, in any state, newest first: what the student
+    /// has decided about, with the materials it came from. (Dismissed ones are kept for 30 days,
+    /// superseded ones as `prune_superseded` says.)
+    pub fn calendars_from(
+        &self,
+        course_id: &str,
+        origin: CalendarOrigin,
+    ) -> Result<Vec<CalendarRow>> {
+        self.query_list(
+            &format!(
+                "SELECT {CALENDAR_COLUMNS} FROM course_calendars
+                 WHERE course_id = ?1 AND origin = ?2 ORDER BY id DESC"
+            ),
+            params![course_id, origin.as_str()],
+            calendar_from_row,
+        )
+    }
+
+    /// The course's calendars that the student has answered, whoever made them, newest first: the
+    /// one in force, and those that were accepted, dismissed or closed with such an answer. Not a
+    /// proposal whose words went before they decided.
+    pub fn answered_calendars(&self, course_id: &str) -> Result<Vec<CalendarRow>> {
+        self.query_list(
+            &format!(
+                "SELECT {CALENDAR_COLUMNS} FROM course_calendars
+                 WHERE course_id = ?1 AND state <> 'proposed' AND fingerprint <> ?2
+                 ORDER BY id DESC"
+            ),
+            params![course_id, WITHDRAWN_FINGERPRINT],
+            calendar_from_row,
+        )
+    }
+
     /// The course's calendar in force.
     pub fn accepted_calendar(&self, course_id: &str) -> Result<Option<CalendarRow>> {
         self.query_opt(
@@ -597,7 +845,8 @@ impl Store {
 
     /// Accept proposal `id`, optionally with the student's edits (a new calendar and its
     /// dates): the calendar in force becomes superseded, and the span is mirrored into
-    /// `user_term_*`. `NotFound` unless `id` is a pending proposal.
+    /// `user_term_*`. Another reader's proposal of the dates the student changed is answered
+    /// with them. `NotFound` unless `id` is a pending proposal.
     pub fn accept_calendar_proposal(
         &self,
         id: i64,
@@ -611,6 +860,13 @@ impl Store {
                 .ok_or_else(|| crate::Error::NotFound(format!("calendar proposal '{id}'")))?;
             self.supersede_calendar(&row.course_id, now)?;
             let now_text = ts_text(now);
+            if edited.is_some() {
+                for other in self.calendar_proposals(&row.course_id)? {
+                    if other.id != id && other.calendar.same_dates(&row.calendar) {
+                        self.settle_calendar_proposal(other.id, now)?;
+                    }
+                }
+            }
             match edited {
                 Some((calendar, dates)) => self.conn.execute(
                     "UPDATE course_calendars
@@ -629,6 +885,7 @@ impl Store {
                 .ok_or_else(|| crate::Error::NotFound(format!("calendar proposal '{id}'")))?;
             self.mirror_calendar(&accepted.course_id, Some(&accepted.calendar))?;
             self.prune_superseded(&accepted.course_id)?;
+            self.settle_proposals(&accepted.course_id, true, now)?;
             Ok(accepted)
         })
     }
@@ -666,6 +923,7 @@ impl Store {
                 Some(now),
             )?;
             self.prune_superseded(course_id)?;
+            self.settle_proposals(course_id, true, now)?;
             self.calendar_row(id)
         })
     }
@@ -819,41 +1077,6 @@ impl Store {
         })
     }
 
-    /// Whether the student dismissed a proposal of `origin` made from these materials
-    /// (`fingerprint`) in the last 30 days.
-    pub fn calendar_fingerprint_dismissed(
-        &self,
-        course_id: &str,
-        origin: CalendarOrigin,
-        fingerprint: &str,
-    ) -> Result<bool> {
-        let n: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM course_calendars
-             WHERE course_id = ?1 AND origin = ?2 AND fingerprint = ?3 AND state = 'dismissed'",
-            params![course_id, origin.as_str(), fingerprint],
-            |row| row.get(0),
-        )?;
-        Ok(n > 0)
-    }
-
-    /// Whether the student accepted a proposal of these materials before: it is in force, or was
-    /// (among the calendars kept).
-    pub fn calendar_fingerprint_accepted(
-        &self,
-        course_id: &str,
-        origin: CalendarOrigin,
-        fingerprint: &str,
-    ) -> Result<bool> {
-        let n: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM course_calendars
-             WHERE course_id = ?1 AND origin = ?2 AND fingerprint = ?3
-               AND state IN ('accepted', 'superseded')",
-            params![course_id, origin.as_str(), fingerprint],
-            |row| row.get(0),
-        )?;
-        Ok(n > 0)
-    }
-
     /// Delete dismissed rows older than 30 days, and the runs that wrote them (unless another
     /// row still points to one). Runs when a proposal is made or dismissed, and at each sync.
     pub fn prune_dismissed_calendars(&self, now: Timestamp) -> Result<usize> {
@@ -895,15 +1118,26 @@ impl Store {
         expect_changed(changed, "course", course_id)
     }
 
-    /// Keep the latest 3 superseded rows of the course.
+    /// Keep the latest 3 superseded rows of the course, and the last one that the scan and an AI
+    /// made: they say what the student has decided about (`calendars_from`), however often they
+    /// change their own dates afterwards.
     fn prune_superseded(&self, course_id: &str) -> Result<()> {
         self.conn.execute(
             "DELETE FROM course_calendars
              WHERE course_id = ?1 AND state = 'superseded' AND id NOT IN (
                  SELECT id FROM course_calendars
                  WHERE course_id = ?1 AND state = 'superseded'
-                 ORDER BY decided_at DESC, id DESC LIMIT ?2)",
-            params![course_id, KEEP_SUPERSEDED as i64],
+                 ORDER BY decided_at DESC, id DESC LIMIT ?2)
+               AND id NOT IN (
+                 SELECT id FROM course_calendars
+                 WHERE course_id = ?1 AND state = 'superseded' AND origin = 'scan'
+                   AND fingerprint <> ?3
+                 ORDER BY id DESC LIMIT 1)
+               AND id NOT IN (
+                 SELECT id FROM course_calendars
+                 WHERE course_id = ?1 AND state = 'superseded' AND origin IN ('ai', 'ai_app')
+                 ORDER BY id DESC LIMIT 1)",
+            params![course_id, KEEP_SUPERSEDED as i64, WITHDRAWN_FINGERPRINT],
         )?;
         Ok(())
     }
@@ -929,6 +1163,18 @@ mod tests {
         DateTime::parse_from_rfc3339(&format!("{text}T12:00:00Z"))
             .unwrap()
             .with_timezone(&Utc)
+    }
+
+    /// Whether a calendar of `origin` from these materials is in force, or was.
+    fn was_accepted(store: &Store, origin: CalendarOrigin, fingerprint: &str) -> bool {
+        let rows = store.calendars_from(COURSE, origin).unwrap();
+        let mut decided = rows.iter().filter(|row| {
+            matches!(
+                row.state,
+                CalendarState::Accepted | CalendarState::Superseded
+            )
+        });
+        decided.any(|row| row.fingerprint == fingerprint)
     }
 
     fn demo_store() -> Store {
@@ -1377,11 +1623,7 @@ mod tests {
         let id = store
             .insert_calendar_proposal(&proposal(scan, "2026-09-08", "fp"), now)
             .unwrap();
-        let accepted = |origin, of| {
-            store
-                .calendar_fingerprint_accepted(COURSE, origin, of)
-                .unwrap()
-        };
+        let accepted = |origin, of| was_accepted(&store, origin, of);
         assert!(!accepted(scan, "fp"), "a proposal isn't accepted yet");
         let before = store.calendar_row(id).unwrap().unwrap();
         let checks = CalendarChecks {
@@ -1414,6 +1656,122 @@ mod tests {
         assert!(accepted(scan, "fp"), "still, after it was replaced");
     }
 
+    /// The AI's dates and the scan's are often the same: accepting one, or saving the same dates
+    /// by hand, leaves no second card that asks for them again.
+    #[test]
+    fn a_proposal_with_the_dates_in_force_has_nothing_left_to_ask() {
+        let now = at("2026-09-28");
+        let (scan, ai) = (CalendarOrigin::Scan, CalendarOrigin::Ai);
+        let waiting = |store: &Store| -> Vec<CalendarOrigin> {
+            let rows = store.calendar_proposals(COURSE).unwrap();
+            rows.into_iter().map(|row| row.origin).collect()
+        };
+        // Two readers: other words for a break, topics and a final exam from one only.
+        let mut read = proposal(ai, "2026-09-08", "fp");
+        read.calendar.breaks = vec![CalendarBreak {
+            kind: BreakKind::ReadingWeek,
+            span: DateSpan {
+                start: date("2026-10-26"),
+                end: date("2026-10-30"),
+            },
+            numbered: false,
+            label: "Reading week".into(),
+        }];
+        read.calendar.final_exam_on = Some(date("2026-12-15"));
+        let mut scanned = proposal(scan, "2026-09-08", "fp");
+        scanned.calendar.breaks = read.calendar.breaks.clone();
+        scanned.calendar.breaks[0].kind = BreakKind::Other;
+        scanned.calendar.breaks[0].label = "No classes".into();
+        let put =
+            |store: &Store, row: &NewCalendarRow| store.insert_calendar_proposal(row, now).unwrap();
+
+        let store = demo_store();
+        let (other, id) = (put(&store, &scanned), put(&store, &read));
+        store.accept_calendar_proposal(id, None, now).unwrap();
+        assert!(waiting(&store).is_empty());
+        let settled = store.calendar_row(other).unwrap().unwrap();
+        assert_eq!(settled.state, CalendarState::Superseded);
+        assert!(
+            was_accepted(&store, scan, "fp"),
+            "so a sync doesn't offer it again"
+        );
+
+        // The dates form doesn't know the first day of exams.
+        let mut typed = scanned.calendar.clone();
+        typed.exam_period = Some(DateSpan {
+            start: date("2026-12-09"),
+            end: date("2026-12-21"),
+        });
+        let store = demo_store();
+        put(&store, &scanned);
+        put(&store, &read);
+        store
+            .set_student_calendar(COURSE, Some(&typed), now)
+            .unwrap();
+        assert!(waiting(&store).is_empty());
+
+        // Anything else is a question still.
+        type Change = fn(&mut CourseCalendar);
+        let changes: [Change; 7] = [
+            |c| c.segments[0].first_class = date("2026-09-09"),
+            |c| c.segments[0].last_class = None,
+            |c| c.segments[0].first_week_number = 0,
+            |c| c.breaks.clear(),
+            |c| c.breaks[0].numbered = true,
+            |c| c.exam_period = None,
+            |c| c.final_exam_on = Some(date("2026-12-16")),
+        ];
+        for (n, change) in changes.into_iter().enumerate() {
+            let store = demo_store();
+            let mut different = scanned.clone();
+            change(&mut different.calendar);
+            let id = put(&store, &read);
+            put(&store, &different);
+            store.accept_calendar_proposal(id, None, now).unwrap();
+            assert_eq!(waiting(&store), [scan], "change {n}");
+        }
+
+        // Nor is one settled that takes a doubt away, or that stands on the materials as they
+        // are now.
+        let doubted = CalendarChecks {
+            disagrees_with_notes: true,
+            passing: false,
+            ..CalendarChecks::default()
+        };
+        for (checks, passing, left) in [
+            (doubted.clone(), true, 1),
+            (doubted, false, 0),
+            (CalendarChecks::default(), true, 0),
+        ] {
+            let store = demo_store();
+            let id = put(
+                &store,
+                &NewCalendarRow {
+                    checks,
+                    ..read.clone()
+                },
+            );
+            let mut again = scanned.clone();
+            again.checks.passing = passing;
+            put(&store, &again);
+            store.accept_calendar_proposal(id, None, now).unwrap();
+            assert_eq!(waiting(&store).len(), left);
+        }
+
+        // Nor against 0.1's dates, which the student may have changed since or never confirmed.
+        let store = demo_store();
+        let id = put(&store, &read);
+        store.accept_calendar_proposal(id, None, now).unwrap();
+        let of_0_1 = "UPDATE course_calendars SET fingerprint = ?2 WHERE id = ?1";
+        let changed = store
+            .conn
+            .execute(of_0_1, params![id, MIGRATED_FINGERPRINT]);
+        assert_eq!(changed.unwrap(), 1);
+        put(&store, &scanned);
+        store.settle_calendar_proposals(COURSE, now).unwrap();
+        assert_eq!(waiting(&store), [scan]);
+    }
+
     #[test]
     fn three_superseded_calendars_are_kept_for_undo() {
         let store = demo_store();
@@ -1433,6 +1791,41 @@ mod tests {
             .collect();
         // The one in force and the latest 3 before it.
         assert_eq!(kept, ids[2..]);
+    }
+
+    /// The scan's fingerprint says which materials the student has decided about, so it stays
+    /// however many dates of their own they save later; a withdrawn one says nothing.
+    #[test]
+    fn the_scans_last_decided_row_outlives_the_students_saves() {
+        let store = demo_store();
+        let save = |day: &str| {
+            let calendar = legacy_calendar(date(day), None);
+            store
+                .set_student_calendar(COURSE, Some(&calendar), at(day))
+                .unwrap();
+        };
+        let accepted = |fingerprint: &str| was_accepted(&store, CalendarOrigin::Scan, fingerprint);
+        let scan = |fingerprint: &str| {
+            let row = proposal(CalendarOrigin::Scan, "2026-09-08", fingerprint);
+            store
+                .insert_calendar_proposal(&row, at("2026-09-09"))
+                .unwrap()
+        };
+        store
+            .accept_calendar_proposal(scan("f-1"), None, at("2026-09-09"))
+            .unwrap();
+        save("2026-09-10");
+        let other = scan("f-2");
+        store
+            .withdraw_scan_proposal(COURSE, at("2026-09-11"))
+            .unwrap();
+        assert!(store.calendar_proposals(COURSE).unwrap().is_empty());
+        // Its number isn't free while its card may still be on screen.
+        assert!(scan("f-3") > other);
+        for day in 12..18 {
+            save(&format!("2026-09-{day}"));
+        }
+        assert!(accepted("f-1") && !accepted("f-2"));
     }
 
     /// A dismissed proposal goes 30 days on, with the run that wrote it, when a proposal is
@@ -1510,15 +1903,15 @@ mod tests {
             .dismiss_calendar_proposal(id, at("2026-09-21"))
             .unwrap();
         assert!(store.calendar_proposals(COURSE).unwrap().is_empty());
+        let dismissed = || store.calendars_from(COURSE, CalendarOrigin::Scan).unwrap();
+        assert_eq!(dismissed().len(), 1);
+        assert_eq!(dismissed()[0].state, CalendarState::Dismissed);
+        assert_eq!(dismissed()[0].fingerprint, "f1");
         assert!(
             store
-                .calendar_fingerprint_dismissed(COURSE, CalendarOrigin::Scan, "f1")
+                .calendars_from(COURSE, CalendarOrigin::Ai)
                 .unwrap()
-        );
-        assert!(
-            !store
-                .calendar_fingerprint_dismissed(COURSE, CalendarOrigin::Scan, "f2")
-                .unwrap()
+                .is_empty()
         );
         assert!(matches!(
             store.dismiss_calendar_proposal(id, at("2026-09-21")),
@@ -1532,11 +1925,7 @@ mod tests {
             store.prune_dismissed_calendars(at("2026-10-22")).unwrap(),
             1
         );
-        assert!(
-            !store
-                .calendar_fingerprint_dismissed(COURSE, CalendarOrigin::Scan, "f1")
-                .unwrap()
-        );
+        assert!(dismissed().is_empty());
     }
 
     fn add_material(store: &Store, id: &str, hash: &str, text: &str) {
@@ -1626,6 +2015,7 @@ mod tests {
             (staleness.stale, staleness.changed_materials),
             (false, vec!["m1".to_string()])
         );
+        assert!(staleness.lost_quotes_in.is_empty());
         // The words are gone: stale (the calendar stays in force).
         add_material(
             &store,
@@ -1633,7 +2023,10 @@ mod tests {
             "h3",
             "Welcome back! Classes begin September 9, 2026.",
         );
-        assert!(store.calendar_staleness(&accepted).unwrap().stale);
+        let staleness = store.calendar_staleness(&accepted).unwrap();
+        assert!(staleness.stale);
+        let title = store.get_material("m1").unwrap().unwrap().title;
+        assert_eq!(staleness.lost_quotes_in, [title]);
         assert!(store.calendar_in_doubt(COURSE).unwrap());
 
         // In a course folder that can't be found there are no materials at all, which says
@@ -1660,6 +2053,11 @@ mod tests {
             assert_eq!(store.calendar_staleness(&accepted).unwrap().stale, stale);
             assert_eq!(store.calendar_in_doubt(COURSE).unwrap(), stale);
         }
+        // So are they when the material is: it is named as it was quoted.
+        store.prune_materials(COURSE, &[]).unwrap();
+        let staleness = store.calendar_staleness(&accepted).unwrap();
+        assert!(staleness.stale);
+        assert_eq!(staleness.lost_quotes_in, ["Syllabus"]);
 
         // The student's own dates carry no quotes and never go stale.
         let user = store

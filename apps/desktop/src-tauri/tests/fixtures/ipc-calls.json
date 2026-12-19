@@ -422,6 +422,13 @@
     }
   },
   {
+    "cmd": "preview_calendar_proposal",
+    "args": {
+      "proposalId": 1,
+      "edits": null
+    }
+  },
+  {
     "cmd": "accept_passing_proposals",
     "args": {
       "proposalIds": [

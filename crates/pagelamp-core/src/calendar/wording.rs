@@ -379,7 +379,8 @@ pub(super) fn title_at<'a>(lines: &[&'a str], at: usize) -> Option<&'a str> {
     (title.chars().count() <= MAX_TITLE_CHARS && !title.ends_with(['.', '。'])).then_some(title)
 }
 
-fn headings_at(lines: &[&str], at: usize) -> Option<Vec<String>> {
+/// The headings that start at the line `at`, if any do.
+pub(super) fn headings_at(lines: &[&str], at: usize) -> Option<Vec<String>> {
     let line = lines[at];
     if line.chars().count() > MAX_HEADER_CHARS || line.chars().any(char::is_numeric) {
         return None;

@@ -713,6 +713,13 @@ fn print_proposal(proposal: &CalendarProposal) {
         println!("  {:<11} {}", "not shown", not_shown(what));
         print_quotes(&what.evidence);
     }
+    if !proposal.lost_quotes_in.is_empty() {
+        println!(
+            "  {:<11} some of these words can't be found in {} any more",
+            "changed",
+            proposal.lost_quotes_in.join(", ")
+        );
+    }
     let dropped: u32 = proposal.dropped.iter().map(|d| d.count).sum();
     if dropped > 0 {
         println!("  {dropped} item(s) left out: their words weren't in the materials");

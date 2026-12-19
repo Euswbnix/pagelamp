@@ -1040,11 +1040,15 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
         await sleep(latency);
         throw new ApiError("invalid", "Only Canvas courses have files to download.");
       }
-      const [result] = await runSync([source.id], onEvent, {
-        kind: "download",
-        source_id: source.id,
-      });
+      const [result] = await runSync(
+        [source.id],
+        onEvent,
+        { kind: "download", source_id: source.id },
+        c,
+      );
       if (!result) throw new ApiError("internal", "Sync produced no result");
+      // Like the facade: a source that fails isn't an error of the call.
+      if (!result.ok) return clone(result);
       let downloaded = 0;
       for (const m of c.materials) {
         if (!materialIds.includes(m.id) || m.text_status !== "not_downloaded") continue;
@@ -1557,6 +1561,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
         ownCalendars.delete(courseId);
         copiedCalendars.delete(courseId);
         clearStudentDates(c);
+        courseProposals.saveOwn(c, null);
         return courseProposals.api.courseCalendar(courseId);
       }
       const problem = datesProblem(dates);
@@ -1565,6 +1570,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       copiedCalendars.delete(courseId);
       ownCalendars.add(courseId);
       setCalendar(c, dates);
+      courseProposals.saveOwn(c, dates);
       return courseProposals.api.courseCalendar(courseId);
     },
 

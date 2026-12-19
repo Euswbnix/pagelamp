@@ -42,13 +42,13 @@ use pagelamp_app::{
     ApplySkipReason, AutoSync, AutoSyncTrigger, BackupInfo, BreakInput, CalendarBatchEvent,
     CalendarRunOutcome, CourseCalendarView, CourseDatesInput, CourseLifecycleEntry, FolderOutcome,
     GivenDates, InstallKind, LifecycleSummary, LocalFileUse, LostAfterPurge, McpClient,
-    McpClientConfig, McpLaunch, McpNoteCode, PurgeReport, ReadCalendarOptions, RemovalPreview,
-    RemovalPreviewItem, RemovalReason, RemovalReport, RemoveOptions, RemovedCourse, ReplacedDates,
-    RestoreFailure, RestoreOutcome, SegmentInput, SessionCourse, SessionCourses, SkippedCourse,
-    SourceFolder, SourceRemoval, SourceRemovalPreview, SourceSyncResult, StartupTasks,
-    SyllabusOffer, SyncDue, SyncEvent, SyncPrefs, SyncRequest, SyncSummary, TemporaryLocation,
-    TombstoneState, UpdateChannel, UpdateCheckOutcome, UpdateCheckRecord, UpdatePrefs, WhatsNew,
-    WhatsNewTopic,
+    McpClientConfig, McpLaunch, McpNoteCode, ProposalPreview, PurgeReport, ReadCalendarOptions,
+    RemovalPreview, RemovalPreviewItem, RemovalReason, RemovalReport, RemoveOptions, RemovedCourse,
+    ReplacedDates, RestoreFailure, RestoreOutcome, SegmentInput, SessionCourse, SessionCourses,
+    SkippedCourse, SourceFolder, SourceRemoval, SourceRemovalPreview, SourceSyncResult,
+    StartupTasks, SyllabusOffer, SyncDue, SyncEvent, SyncPrefs, SyncRequest, SyncSummary,
+    TemporaryLocation, TombstoneState, UpdateChannel, UpdateCheckOutcome, UpdateCheckRecord,
+    UpdatePrefs, WhatsNew, WhatsNewTopic,
 };
 use pagelamp_core::ai::{AiFeature, BlockReason, Effort, MaterialSharing, ModelErrorKind};
 use pagelamp_core::ai_gate::{ContextCourse, ContextSummary, LeftOutMaterial, LeftOutReason};
@@ -2323,6 +2323,8 @@ pub struct CalendarProposal {
     pub dropped: Vec<DropCount>,
     pub low_quality: bool,
     pub passing: bool,
+    #[uniffi(default)]
+    pub lost_quotes_in: Vec<String>,
     pub ai_label: Option<AiLabel>,
     pub resulting_week_today: Option<u32>,
     pub resulting_phase: CoursePhase,
@@ -2341,6 +2343,8 @@ pub struct AcceptedCalendar {
     pub stale: bool,
     pub stale_since: Option<IsoDate>,
     pub changed_materials: Vec<String>,
+    #[uniffi(default)]
+    pub lost_quotes_in: Vec<String>,
     #[uniffi(default)]
     pub in_doubt: bool,
 }
@@ -2415,6 +2419,20 @@ pub struct CalendarRunOutcome {
     pub passing: bool,
     pub blocked: Option<BlockReason>,
     pub error: Option<AppErrorKind>,
+    #[uniffi(default)]
+    pub model_error: Option<ModelErrorKind>,
+    #[uniffi(default)]
+    pub retry_after_secs: Option<u32>,
+    #[uniffi(default)]
+    pub not_tried: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct ProposalPreview {
+    pub calendar: CourseCalendar,
+    pub resulting_week_today: Option<u32>,
+    pub resulting_phase: CoursePhase,
+    pub changes: Vec<CalendarChange>,
 }
 
 #[uniffi::remote(Enum)]

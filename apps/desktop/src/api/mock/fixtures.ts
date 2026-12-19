@@ -98,7 +98,8 @@ export type MockScenario =
   | "all-past"
   // Removal (F2): some courses already removed, one waiting to be purged.
   | "removed"
-  // Calendar proposals (F3): an AI proposal with a conflict, a scan proposal, a stale calendar.
+  // Calendar proposals (F3): an AI proposal with a conflict, a scan proposal, a stale calendar,
+  // an AI proposal whose words are gone from the outline.
   | "proposals"
   // The sharing question before a cloud reading (D37).
   | SharingScenario;

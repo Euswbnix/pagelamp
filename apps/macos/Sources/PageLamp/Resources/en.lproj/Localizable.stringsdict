@@ -611,6 +611,22 @@
 			<string>%1$ld courses have no confirmed dates yet. AI can read their outlines and propose dates for you to check.</string>
 		</dict>
 	</dict>
+	<key>proposals.batch.endedEarly</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Ended early. %1$ld course has dates to check; not every course was tried.</string>
+			<key>other</key>
+			<string>Ended early. %1$ld courses have dates to check; not every course was tried.</string>
+		</dict>
+	</dict>
 	<key>proposals.batch.finished</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
