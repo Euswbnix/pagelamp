@@ -1,8 +1,8 @@
 import { FileWarning } from "lucide-react";
-import { useId, useRef } from "react";
+import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCourseCalendar } from "@/api/proposalQueries";
-import type { AcceptedCalendar, Course, CourseTimeline } from "@/api/types";
+import type { AcceptedCalendar, CalendarProposal, Course, CourseTimeline } from "@/api/types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { translateWithText } from "../timeline/evidence";
@@ -28,9 +28,14 @@ export function ProposalsSection({
   const headingId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const view = useCourseCalendar(course.id);
+  const [edited, setEdited] = useState<readonly CalendarProposal[]>([]);
   const data = view.data;
   if (!data) return null;
   const stale = data.accepted?.stale ? data.accepted : null;
+  // One decided elsewhere (the command line, a newer scan) stays while the student types in its
+  // form: the dates there are their own, and saving them works without it.
+  const decided = edited.filter((e) => !data.proposals.some((p) => p.id === e.id));
+  const proposals = [...decided, ...data.proposals];
   // A proposal accepted or dismissed goes away; continue from this section's heading.
   // …or from the card below when the section went too.
   const focusHeading = () =>
@@ -38,10 +43,16 @@ export function ProposalsSection({
       headingRef.current?.isConnected ? headingRef.current.focus() : onEmptied(),
     );
 
+  function setEditing(proposal: CalendarProposal, open: boolean) {
+    setEdited((all) => [...all.filter((e) => e.id !== proposal.id), ...(open ? [proposal] : [])]);
+    // Closed without saving, a decided one has no card to go back to.
+    if (!open && decided.some((e) => e.id === proposal.id)) focusHeading();
+  }
+
   return (
     <>
       {stale ? <StaleBanner accepted={stale} /> : null}
-      {data.proposals.length > 0 ? (
+      {proposals.length > 0 ? (
         <section aria-labelledby={headingId} className="space-y-4">
           <div className="space-y-1">
             <h2
@@ -54,12 +65,13 @@ export function ProposalsSection({
             </h2>
             <p className="text-sm text-muted-foreground">{t("section.description")}</p>
           </div>
-          {data.proposals.map((proposal) => (
+          {proposals.map((proposal) => (
             <ProposalCard
               key={proposal.id}
               proposal={proposal}
               course={course}
               timeline={timeline}
+              onEditing={(open) => setEditing(proposal, open)}
               onGone={focusHeading}
             />
           ))}

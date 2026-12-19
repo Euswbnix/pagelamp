@@ -72,6 +72,49 @@ describe("calendar proposal cards", () => {
     );
   });
 
+  /** The proposal's form with another first day typed in; then the proposal is dismissed. */
+  async function editDecided() {
+    const opened = await openProposals(UNLABELLED);
+    const { user, api, section } = opened;
+    await user.click(within(section).getByRole("button", { name: "Edit…" }));
+    const form = within(section).getByRole("form", { name: "Edit the proposed dates" });
+    const first = within(form).getByLabelText("First day of classes") as HTMLInputElement;
+    const typed = addDays(first.value, 1);
+    await user.clear(first);
+    await user.type(first, typed);
+    // As from the command line, while the student types.
+    for (const { id } of (await api.courseCalendar(UNLABELLED)).proposals) {
+      await api.dismissCalendarProposal(id);
+    }
+    return { ...opened, form, first, typed };
+  }
+
+  it("keeps the dates typed in a form whose proposal was decided elsewhere, and saves them", async () => {
+    const { user, api, form, first, typed } = await editDecided();
+    await user.click(within(form).getByRole("button", { name: "Accept these dates" }));
+    expect(await screen.findByText("Dates accepted")).toBeInTheDocument();
+    const { accepted } = await api.courseCalendar(UNLABELLED);
+    expect(accepted?.origin).toBe("user");
+    expect(accepted?.calendar.segments[0]?.first_class).toBe(typed);
+    await waitFor(() => expect(first).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Where this course is" })).toHaveFocus(),
+    );
+  });
+
+  it("keeps that form when the student comes back to the window, until it is closed", async () => {
+    const { user, queryClient, form, first, typed } = await editDecided();
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await act(() => queryClient.invalidateQueries());
+    expect(first).toHaveValue(typed);
+    expect(first).toHaveFocus();
+    await user.click(within(form).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("region", { name: "Proposed dates" })).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Where this course is" })).toHaveFocus(),
+    );
+  });
+
   it("asks the student to settle conflicts, then accepts with their choices", async () => {
     const { user, api, section } = await openProposals(FITTED);
     const accept = vi.spyOn(api, "acceptCalendarProposal");

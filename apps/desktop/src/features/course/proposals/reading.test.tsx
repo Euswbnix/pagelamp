@@ -863,6 +863,23 @@ describe("Read syllabi for N courses", () => {
     expect(accepted.mock.calls.map(([ids]) => ids.length)).toEqual([1]);
   });
 
+  it("says that a course without dates was removed, too", async () => {
+    const api = await batchApi();
+    const read = api.readCourseCalendars.bind(api);
+    api.readCourseCalendars = async (...args) =>
+      (await read(...args)).map((o) =>
+        o.course_id === FITTED ? { ...o, proposal_id: null, error: "cancelled" as const } : o,
+      );
+    const { queryClient, rows } = await readAll(api);
+    const first = within(rows()[0] as HTMLElement);
+    expect(first.getByRole("link", { name: /^DEM332/ })).toBeInTheDocument();
+    const courses = await api.listCourses();
+    api.listCourses = async () => courses.filter((c) => c.course.id !== FITTED);
+    await act(() => queryClient.invalidateQueries());
+    expect(await first.findByText("This course was removed.")).toBeInTheDocument();
+    expect(first.queryByRole("link")).toBeNull();
+  });
+
   it("doesn't take a course's dates from before the batch for what became of them", async () => {
     const api = await batchApi();
     const { user, router } = renderRoute(`${paths.course(FITTED)}?tab=timeline`, { api });

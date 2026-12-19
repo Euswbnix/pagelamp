@@ -9,6 +9,7 @@ import {
   useProposalPreview,
   useSaveProposalDates,
 } from "@/api/proposalQueries";
+import { useSetCourseDates } from "@/api/removalQueries";
 import type {
   AlternativeDate,
   CalendarProposal,
@@ -62,11 +63,14 @@ export function ProposalCard({
   proposal,
   course,
   timeline,
+  onEditing,
   onGone,
 }: {
   proposal: CalendarProposal;
   course: Course;
   timeline: CourseTimeline;
+  /** Its form opens or closes: the card stays while it is open, whatever became of the dates. */
+  onEditing: (open: boolean) => void;
   /** After accepting or dismissing (the card goes away): where focus continues. */
   onGone: () => void;
 }) {
@@ -77,6 +81,7 @@ export function ProposalCard({
   const headingId = useId();
   const accept = useAcceptCalendarProposal();
   const saveOwn = useSaveProposalDates();
+  const setDates = useSetCourseDates();
   const dismiss = useDismissCalendarProposal();
   const [editing, setEditing] = useState(false);
   const [answers, setAnswers] = useState<Record<string, number>>({});
@@ -148,9 +153,23 @@ export function ProposalCard({
   const checking = chosen !== null && (preview.isPending || preview.isPlaceholderData);
   const waits = busy || checking || held !== null;
 
-  /** The form's dates, changed or not, are the student's own. */
+  function edit(open: boolean) {
+    setEditing(open);
+    onEditing(open);
+  }
+
+  /**
+   * The form's dates, changed or not, are the student's own: also where the proposal was decided
+   * elsewhere while they typed.
+   */
   async function saveDates(dates: CourseDatesInput) {
-    await saveOwn.mutateAsync({ proposalId: proposal.id, dates });
+    try {
+      await saveOwn.mutateAsync({ proposalId: proposal.id, dates });
+    } catch (error) {
+      if (toApiError(error).kind !== "not_found") throw error;
+      await setDates.mutateAsync({ courseId: course.id, dates });
+    }
+    edit(false);
     onGone();
   }
 
@@ -232,7 +251,7 @@ export function ProposalCard({
             saveLabel: t("card.editSave"),
             savedMessage: t("card.accepted"),
             save: saveDates,
-            onCancel: () => setEditing(false),
+            onCancel: () => edit(false),
           }}
         />
       ) : (
@@ -340,7 +359,7 @@ export function ProposalCard({
               >
                 {chose ? t("card.acceptChoices") : t("card.accept")}
               </Button>
-              <Button variant="outline" onClick={() => setEditing(true)}>
+              <Button variant="outline" onClick={() => edit(true)}>
                 {t("card.edit")}
               </Button>
               <Button

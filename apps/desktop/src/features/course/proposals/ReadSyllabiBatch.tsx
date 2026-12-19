@@ -310,6 +310,7 @@ function BatchResults({
   onDone: () => void;
 }) {
   const { t } = useTranslation("proposals");
+  const courses = useCourses().data;
   const accept = useAcceptPassingProposals();
   const errorText = useApiErrorText();
   const aiErrorText = useAiErrorText("course_calendar");
@@ -320,8 +321,11 @@ function BatchResults({
   const rows = outcomes.map((outcome) => {
     const id = outcome.proposal_id ?? null;
     const calendar = queries.get(outcome.course_id);
-    // What was read of a course before it was removed is still in `data`.
-    if (isApiError(calendar?.error, "not_found")) return { outcome, decided: "removed" } as const;
+    // Whether dates were found in it or not; what was read of it before is still in `data`.
+    const listed = !courses || courses.some((c) => c.course.id === outcome.course_id);
+    if (!listed || isApiError(calendar?.error, "not_found")) {
+      return { outcome, decided: "removed" } as const;
+    }
     const view = calendar?.data;
     const proposal = view?.proposals.find((p) => p.id === id);
     const decided = !view || proposal ? null : view.accepted?.id === id ? "accepted" : "gone";
