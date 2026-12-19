@@ -39,7 +39,7 @@ fn regex(pattern: &str) -> Regex {
 /// Work that is due and tests, in the languages course materials are written in.
 static DEADLINE: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)(?-u:\b)(?:due|deadlines?|quiz(?:zes)?|tests?|mid-?\s?terms?|exams?|examinations?|drop|withdraw(?:al)?|submit(?:ted)?|submissions?|hand(?:ed)?[-\s]?in|last\s+day\s+to|remises?|remettre|rendre|date\s+limite|examens?|intra|abandon|soumettre|soumissions?)(?-u:\b)|[ée]ch[ée]ance|contr[ôo]les?(?-u:\b)|d[ée]p[ôo]ts?(?-u:\b)|截止|提交|上交|交作[业業]|测验|測驗|小测|小測|考试|考試|期中|退课|退課|退选|退選",
+        r"(?i)(?-u:\b)(?:due|deadlines?|quiz(?:zes)?|tests?|mid-?\s?terms?|exams?|examinations?|drop|withdraw(?:al)?|submit(?:ted)?|submissions?|hand(?:ed)?[-\s]?in|last\s+day\s+to|remises?|remettre|rendre|date\s+limite|examens?|intra|abandon|soumettre|soumissions?|abgabe(?:n|termin|frist)?|frist(?:en)?|einreich(?:en|ung)|klausur(?:en)?|pr[üu]fung(?:en)?|a[bn]meldung)(?-u:\b)|[ée]ch[ée]ance|contr[ôo]les?(?-u:\b)|d[ée]p[ôo]ts?(?-u:\b)|截止|提交|上交|交作[业業]|测验|測驗|小测|小測|考试|考試|期中|退课|退課|退选|退選",
     )
 });
 
@@ -60,14 +60,14 @@ static ONLY_LINKS: LazyLock<Regex> = LazyLock::new(|| {
 /// What a first class, a last class or a row of the schedule is called.
 static CLASS: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)(?-u:\b)(?:first|last|class(?:es)?|lectures?|tutorials?|seminars?|labs?|sessions?|meetings?|instruction|teaching|week\s+of|begins?|beginning|starts?|starting|ends?|cours|rentr[ée]e|d[ée]but|fin|premi[eè]re?|derni[eè]re?)(?-u:\b)|开课|開課|上课|上課|结课|結課|首次|第一次|最后|最後",
+        r"(?i)(?-u:\b)(?:first|last|class(?:es)?|lectures?|tutorials?|seminars?|labs?|sessions?|meetings?|instruction|teaching|week\s+of|begins?|beginning|starts?|starting|ends?|cours|rentr[ée]e|d[ée]but|fin|premi[eè]re?|derni[eè]re?|reprise|s[ée]ances?|vorlesung(?:en|sbeginn|sende)?|sitzung(?:en)?|veranstaltung(?:en)?|termin|beginn(?:t|en)?|ende[nt]?|erste[rns]?|letzte[rns]?)(?-u:\b)|开课|開課|上课|上課|结课|結課|首次|第一次|最后|最後",
     )
 });
 
 /// A break that takes a whole week. ("Midterm week" and "Spring Week 5" have classes.)
 static BREAK_WEEK: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)(?-u:\b)(?:(?:reading|study)\s+(?:weeks?|breaks?|recess)|(?:mid-?\s?)?(?:term|semester|session)\s+(?:breaks?|recess)|(?:fall|autumn|spring)\s+(?:breaks?|recess)|half[-\s]term|(?:break|recess)\s+week|weeks?\s+off|semaines?\s+de\s+(?:lecture|cong[ée]s?|rel[âa]che))(?-u:\b)|阅读周|閱讀週",
+        r"(?i)(?-u:\b)(?:(?:reading|study)\s+(?:weeks?|breaks?|recess)|(?:mid-?\s?)?(?:term|semester|session)\s+(?:breaks?|recess)|(?:fall|autumn|spring)\s+(?:breaks?|recess)|half[-\s]term|(?:break|recess)\s+week|weeks?\s+off|semaines?\s+de\s+(?:lecture|cong[ée]s?|rel[âa]che)|lesewoche|vorlesungsfreie\s+woche|(?:herbst|pfingst)(?:pause|ferien|woche))(?-u:\b)|阅读周|閱讀週",
     )
 });
 
@@ -91,7 +91,7 @@ static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
 /// go on.
 static BREAK_WORD: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)(?-u:\b)(?:breaks?|recess|vacations?|holidays?|closed|closure|no\s+(?:class(?:es)?|lectures?|teaching|instruction|meetings?|school|sessions?)|class(?:es)?\s+(?:is\s+|are\s+)?cancell?ed|(?:do|does|will)\s+not\s+meet|(?:do|does|wo)n['’]t\s+meet|study\s+(?:weeks?|days?)|reading\s+(?:weeks?|days?)|day\s+off|days\s+off|week\s+off|thanksgiving|easter|good\s+friday|labou?r\s+day|family\s+day|remembrance\s+day|christmas|new\s+year|vacances|pause|pas\s+de\s+cours|rel[âa]che|semaines?\s+de\s+lecture)(?-u:\b)|(?-u:\b)cong[ée]s?|(?-u:\b)f[ée]ri[ée]s?|阅读周|閱讀週|放假|停课|停課|假期|寒假|春假|休息|国庆|國慶|中秋",
+        r"(?i)(?-u:\b)(?:breaks?|recess|vacations?|holidays?|closed|closure|no\s+(?:class(?:es)?|lectures?|teaching|instruction|meetings?|school|sessions?)|class(?:es)?\s+(?:is\s+|are\s+)?cancell?ed|(?:do|does|will)\s+not\s+meet|(?:do|does|wo)n['’]t\s+meet|study\s+(?:weeks?|days?)|reading\s+(?:weeks?|days?)|day\s+off|days\s+off|week\s+off|thanksgiving|easter|good\s+friday|labou?r\s+day|family\s+day|remembrance\s+day|christmas|new\s+year|vacances|pause|pas\s+de\s+cours|rel[âa]che|semaines?\s+de\s+lecture|pas\s+d(?:e\s+|['’])(?:s[ée]ance|s[ée]minaire|atelier|classe|rencontre)|lesewoche|vorlesungsfrei(?:e[rnsm]?)?|keine?\s+(?:vorlesung|sitzung|veranstaltung|seminar|lehrveranstaltung|unterricht)(?:en)?|feiertag|ferien|(?:weihnachts|herbst|oster|pfingst)(?:pause|ferien|woche)|entf[äa]llt)(?-u:\b)|(?-u:\b)cong[ée]s?|(?-u:\b)f[ée]ri[ée]s?|阅读周|閱讀週|放假|停课|停課|假期|寒假|春假|休息|国庆|國慶|中秋",
     )
 });
 
@@ -106,39 +106,48 @@ static BREAK_FILLER: LazyLock<Regex> = LazyLock::new(|| {
 /// before the row's own date.
 static BEFORE_OWN_DATE: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)^[\s|#*_+•·–—-]*(?:(?:(?:week|wk|semaine|woche)\s*[-–—.:#]?\s*)?\d{1,2}(?-u:\b)|第\s*\d{1,2}\s*[周週])(?:\*\*|__)?(?:[\s|:：.,·()（）\-–—]|(?-u:\b)(?:week|of|the|starting|starts|beginning|begins|from|du|le)(?-u:\b))*$",
+        r"(?i)^[\s|#*_+•·–—-]*(?:(?:(?:week|wk|semaine|(?:semester|vorlesungs)?woche)\s*[-–—.:#]?\s*)?\d{1,2}(?-u:\b)|第\s*\d{1,2}\s*[周週])(?:\*\*|__)?(?:[\s|:：.,·()（）\-–—]|(?-u:\b)(?:week|of|the|starting|starts|beginning|begins|from|du|le)(?-u:\b))*$",
     )
 });
 
 /// The week's number a row starts with.
 static BEFORE_OWN_DATE_START: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)^[\s|#*_+•·–—-]*(?:(?:week|wk|semaine|woche)\s*[-–—.:#]?\s*\d{1,2}(?-u:\b)|第\s*\d{1,2}\s*[周週])",
+        r"(?i)^[\s|#*_+•·–—-]*(?:(?:week|wk|semaine|(?:semester|vorlesungs)?woche)\s*[-–—.:#]?\s*\d{1,2}(?-u:\b)|第\s*\d{1,2}\s*[周週])",
     )
 });
 
 /// A column that holds each week's own date.
 static DATE_HEADING: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)(?-u:\b)(?:dates?|days?|when|week\s+of|mon(?:day)?s?|tue(?:s(?:day)?)?s?|wed(?:nesday)?s?|thu(?:rs(?:day)?)?s?|fri(?:day)?s?|lectures?|class(?:es)?|jours?)(?-u:\b)|日期|时间|時間",
+        r"(?i)(?-u:\b)(?:dates?|days?|when|week\s+of|mon(?:day)?s?|tue(?:s(?:day)?)?s?|wed(?:nesday)?s?|thu(?:rs(?:day)?)?s?|fri(?:day)?s?|lectures?|class(?:es)?|jours?|datum|tage?|termine?)(?-u:\b)|日期|时间|時間",
     )
 });
 
 /// A heading cell that makes a line the heading of a schedule.
 static SCHEDULE_HEADING: LazyLock<Regex> = LazyLock::new(|| {
-    regex(r"(?i)^[\s*_]*(?:(?:week|wk|dates?|semaine|sem)(?-u:\b)|日期|周次|[周週][\s*_]*$)")
+    regex(
+        r"(?i)^[\s*_]*(?:(?:week|wk|dates?|semaine|sem|woche|datum)(?-u:\b)|日期|周次|[周週][\s*_]*$)",
+    )
 });
 
 /// The column of the weeks' numbers.
 static WEEK_COLUMN: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)^[\s*_#]*(?:(?:week|wk|semaine|sem)(?-u:\b)[\s.*_#]*(?:no\.?|number|num[ée]ro|n°)?|周次|[周週]数?|週數)[\s.*_#]*$",
+        r"(?i)^[\s*_#]*(?:(?:week|wk|semaine|sem|(?:semester|vorlesungs)?woche)(?-u:\b)[\s.*_#]*(?:no\.?|nr\.?|number|num[ée]ro|n°)?|周次|[周週]数?|週數)[\s.*_#]*$",
     )
+});
+
+/// A column of dates, as the heading before the weeks' numbers.
+static DAYS_COLUMN: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?i)^[\s*_]*(?:days?|dates?|week\s+of|jours?|datum|tage|日期)[\s*_]*$")
 });
 
 /// A cell that holds only a week's number.
 static NUMBER_CELL: LazyLock<Regex> = LazyLock::new(|| {
-    regex(r"(?i)^[\s*_]*(?:(?:week|wk|semaine|sem\.?)\s*)?(?P<n>\d{1,2})[\s.*_)]*$")
+    regex(
+        r"(?i)^[\s*_]*(?:(?:week|wk|semaine|sem\.?|woche)\s*)?(?P<n>\d{1,2})[\s.*_)]*$|^\s*第\s*(?P<zh>\d{1,2})\s*[周週]\s*$",
+    )
 });
 
 /// The first cell of a one-cell-per-line row: only a week's number, or a dash for none.
@@ -210,18 +219,44 @@ pub(super) fn week_cell(row: &str, headings: Option<&[String]>) -> Option<u32> {
     static AFTER_DATES: LazyLock<Regex> =
         LazyLock::new(|| regex(r"^[\s|]*(?P<n>\d{1,2})(?:[\s|]|$)"));
     let headings = headings?;
-    let column = headings.iter().position(|h| WEEK_COLUMN.is_match(h))?;
+    let column = week_column(headings)?;
     let cells = row_cells(row, Some(headings));
-    let number = |found: regex::Captures<'_>| found["n"].parse::<u32>().ok();
     if cells.len() > 1 {
-        return number(NUMBER_CELL.captures(&row[cells.get(column)?.clone()])?);
+        return cell_number(&row[cells.get(column)?.clone()]);
     }
     let first = find_dates(row, None).into_iter().next()?;
     let opens = !row[..first.range.start].chars().any(char::is_alphanumeric);
     if !(opens && column == 1 && DATE_HEADING.is_match(&headings[0])) {
         return None;
     }
-    number(AFTER_DATES.captures(&row[first.range.end..])?)
+    let number = AFTER_DATES.captures(&row[first.range.end..])?;
+    number["n"].parse().ok()
+}
+
+/// The column of the weeks' numbers.
+pub(super) fn week_column(headings: &[String]) -> Option<usize> {
+    headings.iter().position(|h| WEEK_COLUMN.is_match(h))
+}
+
+/// Whether a heading cell names the column of the weeks' numbers.
+pub(super) fn is_week_heading(cell: &str) -> bool {
+    WEEK_COLUMN.is_match(cell)
+}
+
+/// Whether a heading cell names a column of dates.
+pub(super) fn is_date_heading(cell: &str) -> bool {
+    DATE_HEADING.is_match(cell) && !DEADLINE.is_match(cell)
+}
+
+/// The cells of a line that heads a table of weeks: several, without a number, one of them for
+/// the weeks' numbers.
+pub(super) fn table_heading(line: &str) -> Option<Vec<String>> {
+    let cells = cells(line);
+    if cells.len() < 2 || line.chars().any(char::is_numeric) {
+        return None;
+    }
+    let headings: Vec<String> = cells.into_iter().map(|c| line[c].to_string()).collect();
+    week_column(&headings).is_some().then_some(headings)
 }
 
 /// Lines of running text at least this long may be cut by the page rather than by the writer.
@@ -394,6 +429,9 @@ fn headings_at(lines: &[&str], at: usize) -> Option<Vec<String>> {
     if in_line.len() > 1 {
         return Some(in_line);
     }
+    // "Days" / "Week" / "Topic": the weeks' days come first.
+    let days_first = at > 0 && WEEK_COLUMN.is_match(line) && DAYS_COLUMN.is_match(lines[at - 1]);
+    let at = at - usize::from(days_first);
     let alone: Vec<String> = lines[at..]
         .iter()
         .take(MAX_HEADER_CELLS)
@@ -1001,8 +1039,9 @@ pub(super) fn lists_both(text: &str, one: (u32, u32), other: (u32, u32)) -> bool
 
 /// The number in a cell that holds only a week's number ("3", "Week 3").
 pub(super) fn cell_number(cell: &str) -> Option<u32> {
-    let number = NUMBER_CELL.captures(cell)?;
-    number["n"].parse().ok()
+    let found = NUMBER_CELL.captures(cell)?;
+    let number = found.name("n").or_else(|| found.name("zh"))?;
+    number.as_str().parse().ok()
 }
 
 /// Whether nothing but marks stands before the first date of a line.
@@ -1476,6 +1515,12 @@ mod tests {
             );
         }
         assert_eq!(headings("Essay | Weight\nWeek 1 (Sept 8)\n"), None);
+        // A table that runs the other way: its first line is no heading of columns.
+        assert_eq!(table_heading("Week | 1 | 2 | 3"), None);
+        assert_eq!(
+            table_heading("Date | Week | Topic"),
+            Some(heading(&["Date", "Week", "Topic"]))
+        );
     }
 
     #[test]

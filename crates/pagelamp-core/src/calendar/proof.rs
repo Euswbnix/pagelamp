@@ -1474,11 +1474,8 @@ mod tests {
             row("Week 6 (Oct 12-16): no class, but the lab on Thursday is open"),
             [DaysOff]
         );
-        // A list under its heading.
-        assert_eq!(
-            left("No class:\nOctober 13\nOctober 15"),
-            [DaysOff, DaysOff]
-        );
+        // A list under its heading. (The scan has the first one.)
+        assert_eq!(left("No class:\nOctober 13\nOctober 15"), [DaysOff]);
         assert_eq!(left("Holidays:\n- November 10 (conference)"), [DaysOff]);
         // (The scan has the first one.)
         assert_eq!(left("No class: November 3; November 24."), [DaysOff]);

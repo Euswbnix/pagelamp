@@ -16,7 +16,7 @@ use super::assemble::{AssembleInput, Assembled, BadOutput, CrossChecks, assemble
 use super::candidates::{CandidateSignals, ScoredCandidate, candidates_in};
 use super::extraction::{CalendarExtraction, ClaimKind, StatedTerm};
 use super::proof;
-use super::scan::{plain_statements, scan};
+use super::scan::{plain_statements, scan, without_earlier_years};
 use super::text::rebuild_parts;
 use super::validate::{SourceMaterial, ValidDate, Validated, ValidationContext, validate};
 use crate::ai_gate::{GatedContext, ManifestEntry};
@@ -283,9 +283,12 @@ impl ReadingInputs {
     /// The deterministic scan of the candidates that are read (§7.2); `None` when it finds
     /// nothing usable (no first class).
     pub fn scan(&self, current: Option<&CourseCalendar>) -> Option<Assembled> {
-        let validated = validate(&scan(&self.sources), &self.sources, &self.validation);
-        let checks = self.second_look(&validated, &self.sources);
-        self.assemble(&validated, checks, current).ok()
+        let of = |sources: &HashMap<String, SourceMaterial>| {
+            let validated = validate(&scan(sources), sources, &self.validation);
+            let checks = self.second_look(&validated, sources);
+            self.assemble(&validated, checks, current).ok()
+        };
+        of(&without_earlier_years(&self.sources)).or_else(|| of(&self.sources))
     }
 }
 
@@ -888,6 +891,12 @@ pub(super) mod tests {
         let both = [("new", this_year), ("a old", old)];
         let proposal = inputs(&both, FALL).scan(None).unwrap();
         assert_eq!(breaks(&proposal), []);
+        // An outline whose heading still has last year's term is read when nothing else has dates.
+        let no_dates = "Fall 2026. The dates will be announced in class.";
+        let old = "Fall 2025\nThe first class is on Tuesday, September 8, 2026.\nThe last class is on Tuesday, December 8, 2026.\n";
+        let both = [("new", no_dates), ("a old", old)];
+        let proposal = inputs(&both, FALL).scan(None).unwrap();
+        assert_eq!(proposal.calendar.segments[0].first_class, day("2026-09-08"));
     }
 
     #[test]

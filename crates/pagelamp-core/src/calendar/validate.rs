@@ -1321,10 +1321,10 @@ fn material_text(source: &SourceMaterial) -> String {
 }
 
 /// A date as the reader gave it: year, month and day.
-type Claimed = (Option<i32>, u32, u32);
+pub(super) type Claimed = (Option<i32>, u32, u32);
 
 /// "2026-09-08", "09-08" or "--09-08" → (year, month, day).
-fn parse_claimed(text: &str) -> Option<Claimed> {
+pub(super) fn parse_claimed(text: &str) -> Option<Claimed> {
     static CLAIMED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^\s*(?:(?P<y>\d{4})-|--)?(?P<m>\d{1,2})-(?P<d>\d{1,2})\s*$")
             .expect("valid regex")
@@ -1589,8 +1589,34 @@ fn clean(text: &str, max: usize) -> String {
 }
 
 /// The first day of a stated term such as "Fall 2026", "Winter 2027", "Summer 2026",
-/// "2026 Fall", "2026秋季", "Fall/Winter 2026-27" (the fall's), "Winter 2026-27" (2027).
+/// "2026 Fall", "2026秋季", "Fall/Winter 2026-27" (the fall's), "Winter 2026-27" (2027),
+/// "Wintersemester 2026/27", "2026—2027学年第二学期" (February 2027).
 pub(super) fn stated_term_start(text: &str) -> Option<NaiveDate> {
+    static SCHOOL_YEAR: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?P<y>(?:19|20)\d{2})\s*[-–—/]\s*(?:19|20)\d{2}\s*[学學]年\s*第(?P<half>[一二12])[学學]期")
+            .expect("valid regex")
+    });
+    static GERMAN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)(?:(?P<winter>wintersemester|wise)|sommersemester|sose)\s+(?P<y>(?:19|20)\d{2})",
+        )
+        .expect("valid regex")
+    });
+    if let Some(found) = SCHOOL_YEAR.captures(text) {
+        let year: i32 = found["y"].parse().ok()?;
+        return match &found["half"] {
+            "一" | "1" => NaiveDate::from_ymd_opt(year, 9, 1),
+            _ => NaiveDate::from_ymd_opt(year + 1, 2, 1),
+        };
+    }
+    if let Some(found) = GERMAN.captures(text) {
+        let month = if found.name("winter").is_some() {
+            10
+        } else {
+            4
+        };
+        return NaiveDate::from_ymd_opt(found["y"].parse().ok()?, month, 1);
+    }
     static TERM: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)(?:(?P<fall>fall|autumn|automne)\s*(?:/|-|–|&|and|et)\s*)?(?P<s1>fall|autumn|winter|spring|summer|automne|hiver|printemps|été|秋|冬|春|夏)(?:\s+(?:term|semester|session|trimester|quarter))?\D{0,3}(?P<y1>(?:19|20)\d{2})(?:\s*[-–—/]\s*(?:20)?(?P<next>\d{2})(?-u:\b))?|(?P<y2>(?:19|20)\d{2})\D{0,3}(?P<s2>fall|autumn|winter|spring|summer|秋|冬|春|夏)")
             .expect("valid regex")
@@ -2452,5 +2478,14 @@ mod tests {
         assert_eq!(stated_term_start("2026 秋季"), Some(date(2026, 9, 1)));
         assert_eq!(stated_term_start("Summer 2026 (F)"), Some(date(2026, 5, 1)));
         assert_eq!(stated_term_start("the course"), None);
+        for (text, start) in [
+            ("Wintersemester 2026/27", date(2026, 10, 1)),
+            ("SoSe 2027", date(2027, 4, 1)),
+            ("2026—2027学年第一学期", date(2026, 9, 1)),
+            ("2026-2027學年第二學期", date(2027, 2, 1)),
+            ("2027年春季", date(2027, 1, 1)),
+        ] {
+            assert_eq!(stated_term_start(text), Some(start), "{text}");
+        }
     }
 }
