@@ -114,12 +114,9 @@ impl<'a> Told<'a> {
         by_day(self.each())
     }
 
-    /// Its days with the words that say them. Where a schedule has a class in a break, the question
-    /// about it has that break as its only option and quotes the class, which speaks against it.
-    /// (What gives the break stands with its date.)
+    /// Its days with the words that say them.
     fn said(&self) -> BTreeMap<Day, Vec<&'a DateEvidence>> {
-        let is_choice = |c: &CalendarConflict| c.kind != DateKind::BreakSpan || c.options.len() > 1;
-        by_day(self.each_with(is_choice))
+        by_day(self.each_with(CalendarConflict::is_choice))
     }
 
     fn days(&self) -> BTreeSet<Day> {
@@ -152,15 +149,30 @@ impl<'a> Told<'a> {
     /// How it counts the weeks. (A day off takes no week, whether or not a schedule has a row for
     /// it.)
     fn counts(&self) -> Counts {
-        let numbered = |d: &ProposedDate| {
-            let end = d.end.unwrap_or(d.date);
-            let takes_a_week = makes_some_break_week(&DateSpan { start: d.date, end });
-            d.numbered.filter(|_| takes_a_week)
-        };
         let dates = self.dates.iter();
         dates
             .filter(|d| matches!(d.kind, DateKind::FirstClass | DateKind::BreakSpan))
-            .map(|d| ((d.kind, d.date, d.end), (d.week, numbered(d))))
+            .map(|d| {
+                let numbered = numbered(d.date, d.end, d.numbered);
+                ((d.kind, d.date, d.end), (d.week, numbered))
+            })
+            .collect()
+    }
+
+    /// How it counted the weeks of the breaks that it gave to choose from: one of them can have been
+    /// told as an option only.
+    fn counts_of_options(&self) -> Counts {
+        let breaks = |c: &&CalendarConflict| c.kind == DateKind::BreakSpan;
+        let options = self
+            .conflicts
+            .iter()
+            .filter(breaks)
+            .flat_map(|c| &c.options);
+        options
+            .map(|o| {
+                let numbered = numbered(o.date, o.end, o.numbered);
+                ((DateKind::BreakSpan, o.date, o.end), (None, numbered))
+            })
             .collect()
     }
 
@@ -182,6 +194,12 @@ impl<'a> Told<'a> {
             new.iter().any(is_first),
         )
     }
+}
+
+/// Whether the weeks of a break have a number, if it takes a week.
+fn numbered(start: NaiveDate, end: Option<NaiveDate>, numbered: Option<bool>) -> Option<bool> {
+    let end = end.unwrap_or(start);
+    numbered.filter(|_| makes_some_break_week(&DateSpan { start, end }))
 }
 
 /// The materials whose words give one of these dates, or another reading of one.
@@ -271,6 +289,7 @@ impl ReadingInputs {
         known.extend(&not_read);
         // The school's week that the dates don't have, as a schedule had a class in it: without
         // that material it is back by itself, but a teacher who writes it now says something new.
+        // (Not to whom the row told it, also with its weekends.)
         let (by_school, still_by_school) =
             (without.weeks_of_the_school(), now.weeks_of_the_school());
         let is_written = |day: &Day| {
@@ -278,6 +297,7 @@ impl ReadingInputs {
                 && days.contains(day)
                 && !still_by_school.contains(day)
                 && !has_it(weeks, day)
+                && !has_it(Some(&row.calendar), day)
         };
         known.extend(without.days().iter().filter(|day| !is_written(day)));
         known.extend(decided.days());
@@ -300,12 +320,16 @@ impl ReadingInputs {
             gives.contains(id.as_str()) && !self.is_announcement(id) && !self.is_there(then)
         };
         let has_changed = since.outline || row.manifest.iter().any(has_changed);
-        let (told, days_without) = (then.counts(), without.days());
+        let (told, options) = (then.counts(), then.counts_of_options());
+        let days_without = without.days();
         let without = without.counts();
         let in_force = calendar.map(counts_of).unwrap_or_default();
         for (day, count) in now.counts() {
-            let told = told.get(&day);
-            let answers = [in_force.get(&day), told];
+            let (in_force, told) = (in_force.get(&day), told.get(&day));
+            // (The card doesn't say how an option counts its week: it answers nothing that the
+            // dates in force count in another way.)
+            let option = options.get(&day).filter(|_| in_force.is_none());
+            let answers = [in_force, told.or(option)];
             let mut answers = answers.into_iter().flatten();
             let is_known = answers.clone().any(|known| *known == count);
             let Some(known) = answers.next().filter(|_| !is_known) else {
@@ -327,15 +351,21 @@ impl ReadingInputs {
 
         // A new material has a class in the school's reading week: the weeks after it have other
         // numbers then than in force. (The scan has told that week only as there was none in what
-        // it read; an AI can have told it next to one.)
+        // it read; an AI can have told it next to one. A material that names the week with its
+        // weekends has no class in it.)
         let is_new = |day: &Day| by_scan || days_without.contains(day);
-        let mut taken_out = schools.difference(&days);
+        let calendar_now = found.map(|found| &found.calendar);
+        let mut taken_out = schools
+            .difference(&days)
+            .filter(|day| !has_it(calendar_now, day));
         since.news |= taken_out.any(|day| is_new(day) && has_it(calendar, day));
 
         since.less |= is_back;
-        since.unread |= !not_read.is_empty();
         // (An AI can read the same words in another way than the scan does.)
-        let is_part = by_scan || !now.adds_to(&then.days(), calendar).0;
+        let mut told = then.days();
+        told.extend(&not_read);
+        let is_part = by_scan || !now.adds_to(&told, calendar).0;
+        since.unread |= !not_read.is_empty() && is_part;
         for (day, words) in missing {
             let mut are_there = with_them.contains(&day);
             for evidence in words {
@@ -345,6 +375,36 @@ impl ReadingInputs {
             since.unread |= are_there && is_part;
         }
         Ok(since)
+    }
+
+    /// Whether an outline or a schedule has another text since `row` was made, and now says a day
+    /// that the row told by other words: the teacher has taken over the date of a note. Not a day
+    /// that the calendar `in_force` has, nor a final exam while none is in force. (An announcement
+    /// or a file that is new only repeats it.)
+    pub fn takes_over_a_day(
+        &self,
+        row: &CalendarRow,
+        found: &Assembled,
+        in_force: &CourseCalendar,
+    ) -> bool {
+        let told = Told::by_row(row).days();
+        let is_open = |day: &Day| {
+            told.contains(day)
+                && !has_day(in_force, day)
+                && !has_week(in_force, day)
+                && (day.0 != DateKind::FinalExam || in_force.final_exam_on.is_some())
+        };
+        let is_taken_over = |day: &Day, words: &DateEvidence| {
+            let id = &words.material_id;
+            let is_it = |entry: &&ManifestEntry| entry.material_id == *id;
+            let now = self.manifest.iter().find(is_it);
+            !self.is_announcement(id)
+                && row.manifest.iter().any(|then| is_it(&then))
+                && now.is_some_and(|now| !had_said(row, day, now))
+        };
+        let said = Told::by_scan(Some(found)).said();
+        let mut said = said.iter().filter(|(day, _)| is_open(day));
+        said.any(|(day, words)| words.iter().any(|words| is_taken_over(day, words)))
     }
 
     /// Whether what is read now is what was read for `row`.

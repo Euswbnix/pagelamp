@@ -407,6 +407,11 @@ pub(super) fn headings_at(lines: &[&str], at: usize) -> Option<Vec<String>> {
     (alone.len() > 1).then_some(alone)
 }
 
+/// Whether one of a table's columns is for the weeks' numbers.
+pub(super) fn heads_week(headings: &[String]) -> bool {
+    headings.iter().any(|heading| WEEK_COLUMN.is_match(heading))
+}
+
 /// The dates of a schedule row that may be its week's.
 pub(super) struct WeekDates {
     pub dates: Vec<DateMention>,
@@ -1215,6 +1220,110 @@ pub(super) fn names_days_off(text: &str) -> Option<NamedDaysOff> {
     names(&text).then(|| NamedDaysOff {
         own: false,
         whole_week: BREAK_WEEK.is_match(&text),
+    })
+}
+
+/// Whether a schedule row says that its week has no classes: "Reading week", "We do not meet",
+/// "CANCELLED: Glaze". Narrower than `names_days_off`, as a topic can have such a word too ("Open
+/// and closed sets", "Skip lists"), and a quiz, a tutorial or one day of the week can be off.
+pub(super) fn says_no_classes(row: &str, order: Option<NumericOrder>) -> bool {
+    let cells = row.split(['\n', '\t', '|']);
+    let mut statements = cells.flat_map(|cell| cell.split("  ")).flat_map(sentences);
+    statements.any(|statement| calls_off_the_week(statement, order))
+}
+
+fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
+    // With a word for the class that isn't held.
+    static NO_CLASSES: LazyLock<Regex> = LazyLock::new(|| {
+        let class = "(?:class(?:es)?|lectures?|seminars?|sessions?|meetings?|teaching|instruction|lessons?|school)";
+        let off = "(?:cancell?ed|called\\s+off|postponed|suspended|off)";
+        let german = "(?:vorlesung(?:en)?|sitzung(?:en)?|(?:lehr)?veranstaltung(?:en)?|seminare?|lehre|unterricht)";
+        regex(&format!(
+            concat!(
+                r"(?i)(?-u:\b)(?:no[-\s]+{class}|{class}\s+(?:(?:is|are|has|have|will|be|been)\s+)*{off}",
+                r"|(?:not|never|n['’]t)\s+have\s+(?:any\s+|a\s+)?{class}|n['’]t\s+any\s+{class}|without\s+(?:class(?:es)?|lectures?)",
+                r"|(?:teaching|lecture|class)[-\s]free|non[-\s](?:teaching|contact|instructional)\s+weeks?",
+                r"|(?:consolidation|activity|enrichment|flex(?:ible)?|catch[-\s]?up|independent\s+(?:work|study)|self[-\s]study|well(?:ness|[-\s]?being))\s+weeks?",
+                r"|pas\s+de\s+(?:cours|s[ée]ances?|s[ée]minaires?)",
+                r"|keine?\s+{german}|{german}\s+(?:f[äa]llt|fallen|entf[äa]ll(?:t|en)|find(?:et|en)\s+nicht)|(?:vorlesungs|unterrichts)frei\w*|lesewochen?)(?-u:\b)",
+                r"|(?-u:\b)(?:cours|s[ée]ances?)\s+(?:est\s+|sont\s+)?annul[ée]",
+                r"|停[课課]|放假|期中假|[不没沒]上[课課]|[无無][课課]|[没沒]有?[课課]|[课課]程?(?:取消|暂停|暫停)",
+            ),
+            class = class,
+            off = off,
+            german = german,
+        ))
+    });
+    static NOT_HELD: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?:(?-u:\b)not|n['’]t)\s+(?:be\s+)?(?:meet(?:ing)?|held|tak(?:e|ing)\s+place|in\s+session)(?:\s+(?:this|today|during|in|on|at|for|as)(?-u:\b)|\s*[.,!]|\s*$)",
+        )
+    });
+    // What isn't the class.
+    static BESIDE_CLASSES: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:tutorials?|labs?|laborator(?:y|ies)|recitations?|workshops?|office\s+hours?|sections?|td|tp|[üu]bung(?:en)?|tutori(?:um|en)|sprechstunden?)(?-u:\b)|实验|實驗|辅导|輔導|答疑",
+        )
+    });
+    static OTHER_WEEK: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:next|last|previous)\s+(?:weeks?|time|class|lecture)(?-u:\b)|semaine\s+(?:prochaine|derni[èe]re)|n[äa]chste[nr]?\s+woche|[上下][个個]?(?:[周週]|星期)",
+        )
+    });
+    static WEEKDAY: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs?(?:day)?)?|fri(?:day)?|lundi|mardi|mercredi|jeudi|vendredi|montag|dienstag|mittwoch|donnerstag|freitag)s?(?-u:\b)|(?:星期|[周週])[一二三四五]",
+        )
+    });
+    static REASON: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:due\s+to|because|owing\s+to|en\s+raison|wegen)(?-u:\b)[^:：;()（）–—]*",
+        )
+    });
+    static FILLER: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:fall|autumn|winter|spring|summer|reading|study|mid-?\s?(?:term|semester)|semester|term|the|an?|and|or|of|our|we|is|are|will|be|has|have|been|on|from|to|until|for|all|this|no|weeks?|wk|days?|today|university|campus|college|public|national|statutory|bank|class(?:es)?|lectures?|begins?|starts?|ends?|semaine|woche|la|le|les|die|der|das)(?-u:\b)|本[周週]|[这這][周週]|全校",
+        )
+    });
+    let blank = |found: &regex::Captures<'_>| " ".repeat(found[0].len());
+    let own = without_references(&without_other_breaks(statement));
+    let mut own = REASON.replace_all(&own, blank).into_owned();
+    for date in find_dates(&own, order) {
+        own.replace_range(date.range.clone(), &" ".repeat(date.range.len()));
+    }
+    if OTHER_WEEK.is_match(&own) {
+        return false;
+    }
+    if break_week(&own).is_some() {
+        return true;
+    }
+    let is_besides = BESIDE_CLASSES.is_match(&own) || heads_work(&own);
+    // Only a name of days off, and no topic that has the word.
+    let is_name = |part: &str| {
+        let names = names_of_days_off(part);
+        let mut rest = part.to_string();
+        for name in &names {
+            rest.replace_range(name.clone(), &" ".repeat(name.len()));
+        }
+        let rest = FILLER.replace_all(&rest, " ");
+        !names.is_empty() && !rest.contains(char::is_alphabetic)
+    };
+    let mut from = 0;
+    let parts = own.match_indices(&[':', '：', '(', ')', '（', '）', '–', '—'][..]);
+    let dashes = own.match_indices(" - ");
+    let mut ends: Vec<(usize, usize)> = parts
+        .chain(dashes)
+        .map(|(at, mark)| (at, at + mark.len()))
+        .collect();
+    ends.push((own.len(), own.len()));
+    ends.sort_unstable();
+    ends.into_iter().any(|(end, next)| {
+        let part = &own[from..end];
+        from = next;
+        // ("Monday: no class")
+        !WEEKDAY.is_match(&own[..end])
+            && (NO_CLASSES.is_match(part)
+                || !is_besides && (NOT_HELD.is_match(part) || is_name(part)))
     })
 }
 

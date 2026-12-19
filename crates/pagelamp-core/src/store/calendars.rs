@@ -395,12 +395,18 @@ impl Store {
                 continue;
             }
             staleness.changed_materials.push(entry.material_id.clone());
-            let quoted = row.dates.iter().flat_map(|date| {
+            let of_dates = row.dates.iter().flat_map(|date| {
                 let others = date.alternatives.iter().flat_map(|alt| &alt.evidence);
                 let evidence = date.evidence.iter().chain(others);
-                evidence.map(move |words| (date, words))
+                evidence.map(move |words| (Some(date), words))
             });
-            let quoted: Vec<(&ProposedDate, &DateEvidence)> = quoted
+            // Who dismissed a question has answered it as it was: with all its options.
+            let is_dismissed = row.state == CalendarState::Dismissed;
+            let questions = row.checks.conflicts.iter();
+            let questions = questions.filter(|c| is_dismissed && c.is_choice());
+            let options = questions.flat_map(|c| c.options.iter().flat_map(|o| &o.evidence));
+            let quoted: Vec<(Option<&ProposedDate>, &DateEvidence)> = of_dates
+                .chain(options.map(|words| (None, words)))
                 .filter(|(_, words)| words.material_id == entry.material_id)
                 .filter(|(_, words)| words.quote.is_some())
                 .collect();
@@ -413,15 +419,23 @@ impl Store {
             };
             let schedule = LazyCell::new(|| Schedule::of(&parts));
             // A week is there as long as a row gives it the same day, whatever its topic is now.
+            // One that these dates have off can say so now. (A dismissed proposal is answered as
+            // it was: the dates in force can have classes in that week.)
+            let is_off = |day: chrono::NaiveDate| {
+                let mut breaks = row.calendar.breaks.iter();
+                !is_dismissed && breaks.any(|b| b.span.start <= day && day <= b.span.end)
+            };
             let has_week = |date: &ProposedDate, words: &DateEvidence| {
+                let was_off = is_off(date.date);
                 date.kind == DateKind::WeekStart
                     && date
                         .week
-                        .is_some_and(|week| schedule.has_week(week, date.date, words))
+                        .is_some_and(|week| schedule.gives_week(week, date.date, words, was_off))
             };
-            let is_there = |(date, words): &(&ProposedDate, &DateEvidence)| {
+            let is_there = |(date, words): &(Option<&ProposedDate>, &DateEvidence)| {
                 let quote = words.quote.as_deref().unwrap_or_default();
-                find_quote(&parts, quote).is_some() || has_week(date, words)
+                find_quote(&parts, quote).is_some()
+                    || date.is_some_and(|date| has_week(date, words))
             };
             if !quoted.iter().all(is_there) {
                 staleness.stale = true;
