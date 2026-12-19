@@ -180,4 +180,33 @@ describe("mock: a provider removed while its run goes on", () => {
       await expect(api.acceptStudyPlan("plan-1")).rejects.toMatchObject({ kind: "not_found" });
     }
   });
+
+  it("says so too when a course was hidden meanwhile, as the facade's last step does", async () => {
+    const runs = {
+      note: (api: PageLampApi, on: (e: GenEvent) => void) => api.writeWeeklyNote("run-1", {}, on),
+      plan: (api: PageLampApi, on: (e: GenEvent) => void) => api.generateStudyPlan({}, "run-1", on),
+    };
+    for (const [kind, start] of Object.entries(runs)) {
+      const api = await allowedApi({ ...options, syncStepMs: 20 });
+      const choice = (await api.aiStatus()).features.find((f) => f.choice)?.choice;
+      if (choice?.backend.kind !== "provider") throw new Error("no provider");
+      let begun = () => {};
+      const started = new Promise<void>((resolve) => {
+        begun = resolve;
+      });
+      const run = expect(
+        start(api, (e) => {
+          if (e.type === "started") begun();
+        }),
+        kind,
+      ).rejects.toMatchObject({
+        kind: "cancelled",
+        message: expect.stringMatching(/wasn't kept\.$/),
+      });
+      await started;
+      await api.setCourseHidden(COURSE, true);
+      await api.removeModelProvider(choice.backend.provider_id);
+      await run;
+    }
+  });
 });
