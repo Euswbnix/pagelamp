@@ -716,7 +716,7 @@ describe("Settings → Weekly note", () => {
       const toggle = await prepareSwitch();
       await waitFor(() =>
         expect(toggle).toHaveAccessibleDescription(
-          "With OpenAI · gpt-6-preview-0929. PageLamp has no price for this model, so its cost can't be estimated and doesn't count toward your monthly budget.",
+          "With OpenAI · gpt-6-preview-0929. PageLamp has no price for this model, so its cost can't be estimated beforehand and your monthly budget holds back none of its runs. It counts toward the budget only with OpenRouter, which says what it charged.",
         ),
       );
     },

@@ -328,6 +328,8 @@ impl App {
         // Where the model runs, decided by this run now (a model server here is asked for its
         // list): its note, its price and its label follow it. A note sends no material text.
         let destination = self.run_destination(&choice, &cancel).await?;
+        // An automatic run never goes over the budget.
+        let override_budget = options.override_budget && !options.automatic;
         // The context again after that wait (up to Ollama's timeout): a course hidden or removed
         // meanwhile isn't sent.
         let (context, prompt, output) = {
@@ -336,8 +338,6 @@ impl App {
             let language = ui_answer_language(options.ui_language.as_deref());
             let prompt = assemble_in(WEEKLY_NOTE, &context, None, Some(language));
             let output = note_output();
-            // An automatic run never goes over the budget.
-            let override_budget = options.override_budget && !options.automatic;
             if let Some(reason) = self.run_blocks(
                 &store,
                 &choice,
@@ -380,10 +380,19 @@ impl App {
                     prompt,
                     output,
                     max_output_tokens: NOTE_MAX_OUTPUT,
+                    override_budget,
                 },
                 on_event,
             )
             .await;
+        // Blocked as by the check above: another run took what was left of the budget since.
+        if let Err(AppError {
+            blocked: Some(reason),
+            ..
+        }) = run
+        {
+            return Err(blocked(reason));
+        }
         let summary = serde_json::to_string(&Summary {
             context: context.summary(),
             manifest: context.manifest(),

@@ -187,8 +187,9 @@ pub fn either_place(name: &str) -> String {
 /// asked, so it may well have one).
 pub fn unpriced_model(unchecked: bool) -> String {
     format!(
-        "{} {PRODUCT_NAME} can't estimate its cost, so it doesn't count toward your monthly budget, \
-         and the budget can't stop its runs; check the usage on the provider's own site.",
+        "{} {PRODUCT_NAME} can't estimate its cost beforehand, so the monthly budget can't stop its \
+         runs. Its cost counts toward the budget only with OpenRouter, which says what it charged; \
+         with others, check the usage on the provider's own site.",
         if unchecked {
             format!("If {PRODUCT_NAME} doesn't know this model's price,")
         } else {
@@ -312,6 +313,10 @@ pub fn model_error(kind: ModelErrorKind) -> &'static str {
     match kind {
         ModelErrorKind::NotSignedIn => "not signed in",
         ModelErrorKind::AuthRejected => "the key was rejected",
+        ModelErrorKind::KeyNeedsWorkspace => {
+            "the key covers a whole organization; create one for a single workspace in the \
+             Claude Console"
+        }
         ModelErrorKind::BillingOrQuota => "out of credit or over a spending limit",
         ModelErrorKind::UsageLimit => "the plan's usage limit is reached",
         ModelErrorKind::RateLimited => "too many requests; try again shortly",
@@ -321,6 +326,7 @@ pub fn model_error(kind: ModelErrorKind) -> &'static str {
         ModelErrorKind::ContextTooLong => "too much text for the model",
         ModelErrorKind::Refused => "the model declined to answer",
         ModelErrorKind::ContentFiltered => "the provider's content filter stopped the answer",
+        ModelErrorKind::CutOff => "the answer was too long and was cut off",
         ModelErrorKind::Network => "couldn't reach the provider",
         ModelErrorKind::Timeout => "the provider took too long",
         ModelErrorKind::BadOutput => "the answer couldn't be used",

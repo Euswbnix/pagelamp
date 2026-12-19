@@ -92,6 +92,9 @@ pub struct Quirks {
     pub effort_param: EffortParam,
     /// Don't send `stream_options: {include_usage: true}` (Chat Completions).
     pub no_stream_usage: bool,
+    /// `usage.cost` is what the call cost in US dollars (OpenRouter). Other servers may mean
+    /// something else by it.
+    pub cost_in_usage: bool,
     /// Extra JSON merged into every request body (e.g. OpenRouter's privacy routing).
     pub extra_body: Option<toml::Table>,
     /// Extra headers, `{product}` replaced by the product name.
@@ -239,7 +242,30 @@ impl ProviderProfile {
         }
         quirks
     }
+
+    /// `wanted` output tokens, or fewer where the snapshot knows that the model writes less at
+    /// most, or that a prompt of `input_tokens` leaves less room in its window: a provider
+    /// refuses a higher limit. Never below `MIN_OUTPUT_TOKENS` for the window's sake: the count
+    /// of the input is an estimate on the high side.
+    pub fn output_limit(&self, model: &str, wanted: u32, input_tokens: u64) -> u32 {
+        let Some(entry) = crate::catalog::lookup(&self.id, model) else {
+            return wanted;
+        };
+        let room = entry.context.map(|window| {
+            let left = window.saturating_sub(input_tokens);
+            left.max(MIN_OUTPUT_TOKENS)
+        });
+        [entry.max_output, room]
+            .into_iter()
+            .flatten()
+            .fold(wanted, |limit, most| {
+                limit.min(u32::try_from(most).unwrap_or(u32::MAX))
+            })
+    }
 }
+
+/// The least output asked for when the prompt nearly fills the model's window.
+const MIN_OUTPUT_TOKENS: u64 = 1_000;
 
 fn optional_url<'de, D: serde::Deserializer<'de>>(
     deserializer: D,

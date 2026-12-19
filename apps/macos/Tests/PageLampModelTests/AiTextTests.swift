@@ -23,8 +23,9 @@ struct AiTextTests {
             .backendDisabledInThisBuild, .nothingToWrite, .noCourseToPlan,
         ]
         let modelErrors: [ModelErrorKind] = [
-            .notSignedIn, .authRejected, .billingOrQuota, .usageLimit, .rateLimited, .overloaded, .invalidRequest,
-            .modelNotFound, .contextTooLong, .refused, .contentFiltered, .network, .timeout, .badOutput,
+            .notSignedIn, .authRejected, .keyNeedsWorkspace, .billingOrQuota, .usageLimit, .rateLimited, .overloaded,
+            .invalidRequest, .modelNotFound, .contextTooLong, .refused, .contentFiltered, .cutOff, .network, .timeout,
+            .badOutput,
             .runtimeMissing, .runtimeVerifyFailed, .runtimeOutdated, .unsupported,
         ]
         let kinds: [BackendKind] = [.apiKey, .local, .codex, .claudeCode]
@@ -64,7 +65,7 @@ struct AiTextTests {
     @Test("a failure is worded by its code, with the wait the service asked for")
     func failureText() {
         let budget = PageLampFailure(kind: .blocked, message: "over budget", blocked: .budgetReached)
-        #expect(en.aiError(budget) == "This would go over this month's budget.")
+        #expect(en.aiError(budget) == "This could go over this month's budget.")
         let nothing = PageLampFailure(kind: .blocked, message: "nothing", blocked: .nothingToWrite)
         #expect(en.aiError(nothing).hasPrefix("There's nothing to write about yet"))
         #expect(zh.aiError(nothing).hasPrefix("还没有可写的内容"))
