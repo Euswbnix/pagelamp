@@ -221,6 +221,10 @@
     "modelsFailed": "Couldn't load the models from {{name}}.",
     "modelsLoading": "Loading the models…",
     "modelsAfterNote": "{{name}}'s models appear here once you accept its note above.",
+    "testAfterNote": "You can test this model once you have read and accepted {{name}}'s note above.",
+    "testAfterCloudNote": "You can test this model once you have read and accepted the note about {{name}}'s cloud models above.",
+    "testAfterOneNote": "You can test this model once you have read and accepted the note for it above: {{name}} has one for models on this computer and one for its cloud models.",
+    "testAfterSetup": "You can test this model once {{name}} is set up. See above what is missing.",
     "saved": "Saved"
   },
   "budget": {

@@ -113,7 +113,11 @@ export function AiModelsSection() {
           />
 
           {backends.length > 0 ? (
-            <FeatureModels backends={backends} features={status.data.features} />
+            <FeatureModels
+              backends={backends}
+              providers={status.data.providers}
+              features={status.data.features}
+            />
           ) : null}
           {hasApiKey(backends) ? <BudgetField budget={status.data.budget} /> : null}
           <RemoveAllAiData />

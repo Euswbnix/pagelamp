@@ -237,6 +237,10 @@
 "ai.features.notSet" = "未设置";
 "ai.features.saved" = "已保存";
 "ai.features.test" = "测试";
+"ai.features.testAfterCloudNote" = "先在上面阅读并接受关于 %1$@ 云端模型的说明，才能测试这个模型。";
+"ai.features.testAfterNote" = "先在上面阅读并接受 %1$@ 的说明，才能测试这个模型。";
+"ai.features.testAfterOneNote" = "先在上面阅读并接受适用于这个模型的说明，才能测试它：%1$@ 有两份说明，一份关于这台电脑上的模型，一份关于它的云端模型。";
+"ai.features.testAfterSetup" = "先设置好 %1$@，才能测试这个模型。还缺什么，请看上面。";
 "ai.features.testOk" = "可以使用，%1$@ 秒内作答";
 "ai.features.testing" = "正在测试…";
 "ai.features.thinkingNote" = "%1$@ 回答前可能会先思考，费用会更高。";

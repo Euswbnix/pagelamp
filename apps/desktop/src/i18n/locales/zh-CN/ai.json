@@ -221,6 +221,10 @@
     "modelsFailed": "无法从 {{name}} 获取模型列表。",
     "modelsLoading": "正在加载模型…",
     "modelsAfterNote": "在上面接受 {{name}} 的说明之后，这里才会列出它的模型。",
+    "testAfterNote": "先在上面阅读并接受 {{name}} 的说明，才能测试这个模型。",
+    "testAfterCloudNote": "先在上面阅读并接受关于 {{name}} 云端模型的说明，才能测试这个模型。",
+    "testAfterOneNote": "先在上面阅读并接受适用于这个模型的说明，才能测试它：{{name}} 有两份说明，一份关于这台电脑上的模型，一份关于它的云端模型。",
+    "testAfterSetup": "先设置好 {{name}}，才能测试这个模型。还缺什么，请看上面。",
     "saved": "已保存"
   },
   "budget": {

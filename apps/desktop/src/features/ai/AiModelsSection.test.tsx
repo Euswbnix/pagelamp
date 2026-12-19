@@ -658,6 +658,183 @@ describe("asking a provider for its models, which contacts it with the key", () 
     expect(list).not.toHaveBeenCalled();
   });
 
+  it("tests no model before its note is accepted, and says what to do first", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-disclosure-changed" });
+    const probe = vi.spyOn(api, "testModel");
+    const { user, queryClient } = renderRoute("/settings", { api });
+    const section = await aiSection();
+    const test = await within(section).findByRole("button", { name: "Test" });
+    // It can still be reached, so the reason is heard with it.
+    expect(test).toHaveAttribute("aria-disabled", "true");
+    expect(test).toBeEnabled();
+    expect(test).toHaveAccessibleDescription(
+      /^Reading course calendars You can test this model once you have read and accepted Anthropic's note above\.\s*$/,
+    );
+    await user.click(test);
+    expect(test).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(probe).not.toHaveBeenCalled();
+
+    await user.click(within(section).getByRole("button", { name: "Review and turn on" }));
+    const sheet = await screen.findByRole("dialog", { name: "Before PageLamp uses Anthropic" });
+    for (const box of within(sheet).queryAllByRole("checkbox")) await user.click(box);
+    await user.click(within(sheet).getByRole("button", { name: "Turn on Anthropic" }));
+    await waitFor(() => expect(test).not.toHaveAttribute("aria-disabled"));
+    expect(test).toHaveAccessibleDescription(/^Reading course calendars\s*$/);
+    await user.click(test);
+    expect(await within(section).findByText(/^Works, answered in/)).toBeInTheDocument();
+    expect(probe.mock.calls).toEqual([[anthropic, "claude-haiku-4-5"]]);
+  });
+
+  it("tests no cloud model through a server here before the note about those is accepted", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-local" });
+    await api.setFeatureModel("course_calendar", {
+      backend: { kind: "provider", provider_id: "ollama" },
+      model: "gpt-oss:120b-cloud",
+      effort: "lowest",
+    });
+    const probe = vi.spyOn(api, "testModel");
+    const { user, queryClient } = renderRoute("/settings", { api });
+    const section = await aiSection();
+    const test = await within(section).findByRole("button", { name: "Test" });
+    expect(test).toHaveAttribute("aria-disabled", "true");
+    // Ollama's own note is accepted: not that one.
+    expect(test).toHaveAccessibleDescription(
+      /You can test this model once you have read and accepted the note about Ollama's cloud models above\.\s*$/,
+    );
+    await user.click(test);
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(probe).not.toHaveBeenCalled();
+
+    // One on this computer needs no other note.
+    await user.click(within(section).getByRole("combobox", PICKER));
+    await user.click(await screen.findByRole("option", { name: /^qwen3\.5:9b/ }));
+    await waitFor(() => expect(test).not.toHaveAttribute("aria-disabled"));
+    expect(within(section).queryByText(/^You can test this model once/)).toBeNull();
+    await user.click(test);
+    expect(await within(section).findByText(/^Works, answered in/)).toBeInTheDocument();
+  });
+
+  it("names both notes of a server here while neither is accepted, and then the one left", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0 });
+    const { provider_id } = await api.addModelProvider("ollama", null, null);
+    await api.setFeatureModel("course_calendar", {
+      backend: { kind: "provider", provider_id },
+      model: "gpt-oss:120b-cloud",
+      effort: "lowest",
+    });
+    const probe = vi.spyOn(api, "testModel");
+    const { user } = renderRoute("/settings", { api });
+    const section = await aiSection();
+    const test = await within(section).findByRole("button", { name: "Test" });
+    // Nothing says yet where the model runs, so nothing says which of the two it needs.
+    expect(test).toHaveAttribute("aria-disabled", "true");
+    expect(test).toHaveAccessibleDescription(
+      /You can test this model once you have read and accepted the note for it above: Ollama has one for models on this computer and one for its cloud models\.\s*$/,
+    );
+
+    // The one that isn't its own: Test still waits, and names the other.
+    await user.click(within(section).getByRole("button", { name: "Review and turn on" }));
+    await user.click(await screen.findByRole("button", { name: "Turn on Ollama" }));
+    await waitFor(() =>
+      expect(test).toHaveAccessibleDescription(
+        /once you have read and accepted the note about Ollama's cloud models above\.\s*$/,
+      ),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.click(test);
+    expect(probe).not.toHaveBeenCalled();
+
+    await user.click(within(section).getByRole("button", { name: "Allow its cloud models" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Allow cloud models through Ollama" }),
+    );
+    await waitFor(() => expect(test).not.toHaveAttribute("aria-disabled"));
+  });
+
+  it("names the server's own note for a model here, with its cloud models allowed", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0 });
+    const { provider_id } = await api.addModelProvider("ollama", null, null);
+    const ollama: BackendRef = { kind: "provider", provider_id };
+    const [cloud] = await api.modelDisclosure(ollama, false);
+    await api.acknowledgeModelDisclosure(ollama, false, cloud.version);
+    await api.setFeatureModel("course_calendar", {
+      backend: ollama,
+      model: "qwen3.5:9b",
+      effort: "lowest",
+    });
+    renderRoute("/settings", { api });
+    const section = await aiSection();
+    expect(
+      await within(section).findByRole("button", { name: "Test" }),
+    ).toHaveAccessibleDescription(
+      /You can test this model once you have read and accepted Ollama's note above\.\s*$/,
+    );
+  });
+
+  it("names the one note that a custom server here has", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0 });
+    const { provider_id } = await api.addModelProvider("custom", "http://127.0.0.1:8080/v1", null);
+    const custom: BackendRef = { kind: "provider", provider_id };
+    const model = (await api.listModels(custom))[0]?.id ?? "";
+    await api.setFeatureModel("course_calendar", { backend: custom, model, effort: "lowest" });
+    renderRoute("/settings", { api });
+    const section = await aiSection();
+    const row = await rowOf(section, "Other (OpenAI-compatible)");
+    expect(within(row).getByRole("button", { name: "Allow its cloud models" })).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "Review and turn on" })).toBeNull();
+    expect(within(section).getByRole("button", { name: "Test" })).toHaveAccessibleDescription(
+      /accepted the note about Other \(OpenAI-compatible\)'s cloud models above\.\s*$/,
+    );
+  });
+
+  it("tests no model of a provider whose key is missing, with another one ready", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-keychain-locked" });
+    await api.setFeatureModel("course_calendar", {
+      backend: anthropic,
+      model: "claude-haiku-4-5",
+      effort: "lowest",
+    });
+    const status = api.aiStatus;
+    // As the facade says it: the missing key goes before the note, which isn't accepted either.
+    vi.spyOn(api, "aiStatus").mockImplementation(async () => {
+      const s = await status();
+      return {
+        ...s,
+        backends: s.backends.map((b) =>
+          b.label === "Anthropic"
+            ? {
+                ...b,
+                state: "needs_setup" as const,
+                problems: ["key_missing" as const, "disclosure_changed" as const],
+                disclosure_acknowledged: b.disclosure.version - 1,
+              }
+            : b,
+        ),
+      };
+    });
+    const probe = vi.spyOn(api, "testModel");
+    const { user, queryClient } = renderRoute("/settings", { api });
+    const section = await aiSection();
+    const test = await within(section).findByRole("button", { name: "Test" });
+    expect(test).toHaveAttribute("aria-disabled", "true");
+    expect(test).toHaveAccessibleDescription(
+      /You can test this model once Anthropic is set up\. See above what is missing\.\s*$/,
+    );
+    await user.click(test);
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(probe).not.toHaveBeenCalled();
+
+    // Another provider is ready: its models can be tested.
+    await user.click(within(section).getByRole("combobox", PICKER));
+    await user.click(await screen.findByRole("option", { name: /^gpt-6-luna/ }));
+    await waitFor(() => expect(test).not.toHaveAttribute("aria-disabled"));
+    await user.click(test);
+    expect(await within(section).findByText(/^Works, answered in/)).toBeInTheDocument();
+    expect(probe.mock.calls).toEqual([[openai, "gpt-6-luna"]]);
+  });
+
   it("says that the models are loading, and nothing to wait for once they are there", async () => {
     const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-key" });
     const models = await api.listModels(openai);
@@ -833,6 +1010,53 @@ describe("asking a provider for its models, which contacts it with the key", () 
     await accept(user, sheet);
     await waitFor(() => expect(list.mock.calls).toEqual([[openai], [openai]]));
   });
+
+  it.each(["read at once", "slow to read", "not readable at first"] as const)(
+    "asks none that was removed and added again outside the app while another page showed (status %s)",
+    async (how) => {
+      const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-key" });
+      const list = vi.spyOn(api, "listModels");
+      const { router, queryClient } = renderRoute("/settings", { api });
+      const section = await aiSection();
+      await waitFor(() => expect(queryClient.getQueryData(aiKeys.models(openai))).toBeDefined());
+      list.mockClear();
+      // A page that shows nothing of the AI setup.
+      await act(() => router.navigate("/connect"));
+      await waitFor(() => expect(section).not.toBeInTheDocument());
+
+      await api.removeModelProvider("openai");
+      await api.addModelProvider("openai", null, "sk-demo-typed-key-7Qx2");
+      await api.setFeatureModel("course_calendar", {
+        backend: openai,
+        model: "gpt-6-luna",
+        effort: "lowest",
+      });
+      // Late enough for the list to be asked for again, by the status Settings opens with.
+      vi.spyOn(Date, "now").mockReturnValue(Date.now() + 6 * 60_000);
+      const read = api.aiStatus;
+      const status = vi.spyOn(api, "aiStatus");
+      if (how === "slow to read") {
+        status.mockImplementation(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          return read();
+        });
+      } else if (how === "not readable at first") {
+        status.mockRejectedValue(new Error("Synthetic failure"));
+      }
+      act(() => void window.dispatchEvent(new Event("focus")));
+      // Settings opens at once, or after what the return to the window asks for.
+      if (how !== "slow to read") {
+        await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+        status.mockImplementation(read);
+      }
+
+      await act(() => router.navigate("/settings"));
+      const row = await rowOf(await aiSection(), "OpenAI");
+      expect(await within(row).findByText("Not turned on yet")).toBeInTheDocument();
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      expect(list).not.toHaveBeenCalled();
+    },
+  );
 
   it("asks no provider because the AI settings can't be read after a removal", async () => {
     const { api, user, section, list, queryClient } = await withTwoLists();

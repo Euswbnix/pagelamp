@@ -25,6 +25,10 @@ export function useRefreshOnWindowFocus() {
         for (const queryKey of [queryKeys.studyPlan(), queryKeys.courses(), queryKeys.status()]) {
           void client.invalidateQueries({ queryKey });
         }
+        // A status that no screen shows now is dropped, not kept as an old one: Settings would
+        // open with it and ask every provider ready in it for its models. One that was removed
+        // and added again on the command line isn't ready any more.
+        client.removeQueries({ queryKey: aiKeys.status(), type: "inactive" });
         void client.invalidateQueries({
           queryKey: aiKeys.all,
           predicate: (query) =>

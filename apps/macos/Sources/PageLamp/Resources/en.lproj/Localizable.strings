@@ -237,6 +237,10 @@
 "ai.features.notSet" = "Not set";
 "ai.features.saved" = "Saved";
 "ai.features.test" = "Test";
+"ai.features.testAfterCloudNote" = "You can test this model once you have read and accepted the note about %1$@'s cloud models above.";
+"ai.features.testAfterNote" = "You can test this model once you have read and accepted %1$@'s note above.";
+"ai.features.testAfterOneNote" = "You can test this model once you have read and accepted the note for it above: %1$@ has one for models on this computer and one for its cloud models.";
+"ai.features.testAfterSetup" = "You can test this model once %1$@ is set up. See above what is missing.";
 "ai.features.testOk" = "Works, answered in %1$@ s";
 "ai.features.testing" = "Testing…";
 "ai.features.thinkingNote" = "%1$@ may think before it answers, which costs more.";

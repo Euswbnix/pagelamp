@@ -1,4 +1,5 @@
 import { act, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { expect, it, vi } from "vitest";
 import { DEMO101 } from "@/features/course/testing";
 import { renderWithProviders } from "@/test/render";
@@ -51,9 +52,9 @@ function Screen() {
   );
 }
 
-async function show() {
+async function show(ui = <Screen />) {
   const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-key" });
-  const rendered = renderWithProviders(<Screen />, { api });
+  const rendered = renderWithProviders(ui, { api });
   await screen.findByText("All shown");
   return {
     ...rendered,
@@ -73,6 +74,34 @@ it("asks for the AI setup again when the window is back, but for Codex and the s
     for (const call of again) expect(call).toHaveBeenCalledTimes(1);
   });
   for (const call of not) expect(call).not.toHaveBeenCalled();
+});
+
+/** The same screen, and then one that shows nothing of it. */
+function ScreenLeft() {
+  useRefreshOnWindowFocus();
+  const [shown, setShown] = useState(true);
+  return shown ? (
+    <>
+      <Screen />
+      <button type="button" onClick={() => setShown(false)}>
+        Leave
+      </button>
+    </>
+  ) : (
+    <p>Another screen</p>
+  );
+}
+
+it("asks for nothing and forgets the status when no screen shows the AI setup", async () => {
+  // The next screen goes by the status it finds, also in what it asks a provider for.
+  const { user, again, not, queryClient } = await show(<ScreenLeft />);
+  await user.click(screen.getByRole("button", { name: "Leave" }));
+  expect(screen.getByText("Another screen")).toBeInTheDocument();
+  expect(queryClient.getQueryData(aiKeys.status())).toBeDefined();
+  act(() => void window.dispatchEvent(new Event("focus")));
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  expect(queryClient.getQueryData(aiKeys.status())).toBeUndefined();
+  for (const call of [...again, ...not]) expect(call).not.toHaveBeenCalled();
 });
 
 it("has saved a sharing answer without waiting for Codex's status", async () => {

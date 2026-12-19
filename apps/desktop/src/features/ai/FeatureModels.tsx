@@ -5,12 +5,16 @@ import {
   type AiBackendStatus,
   type AiFeature,
   backendKey,
+  cloudNoteRead,
   EFFORTS,
   type Effort,
   type FeatureRouting,
   type ModelChoice,
   type ModelInfo,
+  type ModelProviderRecord,
   mayListModels,
+  ownNoteRead,
+  providerOf,
 } from "@/api/ai";
 import { useBackendModels, useSetFeatureModel, useTestModel } from "@/api/ai-queries";
 import { Button } from "@/components/ui/button";
@@ -24,6 +28,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { hasOwnNote } from "./BackendRow";
 import { stateText } from "./lib/backend";
 import { useAiErrorText } from "./useAiErrorText";
 
@@ -45,13 +50,15 @@ function optionValue(backendKeyValue: string, model: string): string {
  * "Which model does what": a model and an effort per feature, and a Test button (a tiny real
  * call). Only backends that are set up are offered; each model shows where it runs and whether
  * it has a price. A list comes from the provider, so one whose note isn't accepted yet isn't
- * asked: its group says when its models appear.
+ * asked: its group says when its models appear. Test waits too, until the backend is ready.
  */
 export function FeatureModels({
   backends,
+  providers,
   features,
 }: {
   backends: AiBackendStatus[];
+  providers: ModelProviderRecord[];
   features: FeatureRouting[];
 }) {
   const { t } = useTranslation("ai");
@@ -95,6 +102,8 @@ export function FeatureModels({
                 feature={feature}
                 choice={features.find((f) => f.feature === feature)?.choice ?? null}
                 options={options}
+                backends={backends}
+                providers={providers}
                 describedBy={toCome.length > 0 ? toComeId : undefined}
               />
             ))}
@@ -122,11 +131,16 @@ function FeatureRow({
   feature,
   choice,
   options,
+  backends,
+  providers,
   describedBy,
 }: {
   feature: AiFeature;
   choice: ModelChoice | null;
   options: Option[];
+  /** All of them, also those that offer no model now. */
+  backends: AiBackendStatus[];
+  providers: ModelProviderRecord[];
   describedBy?: string;
 }) {
   const { t } = useTranslation("ai");
@@ -136,12 +150,21 @@ function FeatureRow({
   const name = t(`features.name.${feature}`);
   const resultId = useId();
   const nameId = useId();
+  const heldId = useId();
 
   const value = choice ? optionValue(backendKey(choice.backend), choice.model) : NONE;
   const chosen = choice
     ? options.find((o) => backendKey(o.status.backend) === backendKey(choice.backend))
     : undefined;
   const info = chosen?.models.find((m) => m.id === choice?.model) ?? null;
+  // A test contacts the provider, so it waits until the backend is ready: its note accepted, its
+  // key there. The state says it for this model as long as there is only one feature: with more,
+  // it can be another feature's model that waits. (One that isn't listed has no state: the facade
+  // refuses its test and contacts no one.)
+  const backend = choice
+    ? backends.find((b) => backendKey(b.backend) === backendKey(choice.backend))
+    : undefined;
+  const held = !!backend && backend.state !== "ready";
 
   function save(next: ModelChoice | null) {
     test.reset();
@@ -243,13 +266,25 @@ function FeatureRow({
           variant="outline"
           size="sm"
           disabled={!choice}
-          aria-describedby={`${nameId} ${resultId}`}
-          onClick={() => choice && test.mutate({ backend: choice.backend, model: choice.model })}
+          // aria-disabled (not disabled) keeps it focusable, so the reason can be read.
+          aria-disabled={held || undefined}
+          aria-describedby={held ? `${nameId} ${heldId} ${resultId}` : `${nameId} ${resultId}`}
+          className="aria-disabled:opacity-50"
+          onClick={() => {
+            if (choice && !held) test.mutate({ backend: choice.backend, model: choice.model });
+          }}
         >
           {test.isPending ? <Spinner aria-hidden /> : null}
           {test.isPending ? t("features.testing") : t("features.test")}
         </Button>
       </div>
+      {held ? (
+        <p id={heldId} className="text-sm text-muted-foreground">
+          {t(`features.${testWaitsFor(backend, providerOf({ providers }, backend))}`, {
+            name: backend.label,
+          })}
+        </p>
+      ) : null}
       {notes.map((note) => (
         <p key={note} className="text-sm text-muted-foreground">
           {note}
@@ -271,6 +306,18 @@ function FeatureRow({
       </p>
     </li>
   );
+}
+
+/**
+ * What to do before the chosen model can be tested. A server here may have two notes, and which
+ * of them the model needs is known only once one is accepted: it is the other. Until then, both
+ * are named. (A custom server here has only the one about its cloud models.)
+ */
+function testWaitsFor(status: AiBackendStatus, provider: ModelProviderRecord | null) {
+  if (status.state !== "needs_disclosure") return "testAfterSetup";
+  if (!status.cloud_disclosure) return "testAfterNote";
+  if (!hasOwnNote(provider) || ownNoteRead(status)) return "testAfterCloudNote";
+  return cloudNoteRead(status) ? "testAfterNote" : "testAfterOneNote";
 }
 
 /** The backend's models, plus the saved choice if the list doesn't have it (yet). */
