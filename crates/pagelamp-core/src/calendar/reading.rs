@@ -2308,6 +2308,11 @@ pub(super) mod tests {
             assert_eq!(listed(&p), place, "{words}");
             assert_eq!(week(&p, "2026-11-04"), Some(9), "{words}");
         }
+        // With the number of its week there is nothing to list.
+        let words = "In week 8 (October 28): midterm test, essay 1 due.";
+        let p = scanned_at_school(&format!("{WEDNESDAYS}{words}\n"));
+        assert_eq!((schools_week(&p), listed(&p)), (None, None));
+        assert_eq!(week(&p, "2026-11-04"), Some(9));
         // The Saturday of that week is in it too.
         let words = "Midterm test: October 31, in class.";
         let p = scanned_at_school(&format!("{WEDNESDAYS}{words}\n"));
@@ -2321,13 +2326,21 @@ pub(super) mod tests {
         for words in [
             "No class on October 12; that is two weeks ahead of reading week.",
             "No class on October 12; reading week comes later in the term.",
+            "No class on October 12, two weeks before reading week.",
         ] {
             let p = scanned_at_school(&format!("{WEDNESDAYS}{words}\n"));
             assert_eq!(p.calendar.breaks.len(), 2, "{words}");
-            assert_eq!(p.calendar.breaks[0].label, "No class", "{words}");
+            let label = p.calendar.breaks[0].label.to_lowercase();
+            assert_eq!(label, "no class", "{words}");
             assert!(p.conflicts.is_empty(), "{words} {:?}", p.conflicts);
             assert!(schools_week(&p).is_some(), "{words}");
         }
+        // A break of one day is asked about, and is called what the day is.
+        let words = "Term break: Friday, October 16, no class.";
+        let p = scanned_at_school(&format!("{WEDNESDAYS}{words}\n"));
+        assert_eq!(breaks(&p), [(span("2026-10-16", "2026-10-16"), false)]);
+        assert_eq!(p.calendar.breaks[0].label, "no class");
+        assert!(!p.conflicts.is_empty());
     }
 
     /// Tables may begin their weeks on a Sunday: a number beside one doesn't say which of two
@@ -2356,6 +2369,10 @@ pub(super) mod tests {
             "The seminar doesn't meet on October 28.",
             "We never meet in class on October 28.",
             "The class of October 28 is off.",
+            "The lab of October 28 will not take place.",
+            "The October 28 lecture isn't happening.",
+            "There is neither a lecture nor a lab on October 28, so no need to come.",
+            "Tutorials run every week, only not on October 28.",
             "October 28 is a holiday for this class.",
             "Essay 2 is due in class on October 28.",
             "Hand in your lab report in the lab on October 28.",

@@ -2329,6 +2329,39 @@ mod tests {
     }
 
     #[test]
+    fn a_week_off_keeps_its_name_and_one_day_of_it_has_none() {
+        for (line, week, day, label) in [
+            (
+                "Week 8 | Oct 26–30 | No classes (term break)",
+                8,
+                "10-26",
+                "term break",
+            ),
+            (
+                "Week 8 | Oct 26 | No classes October 26–30 (term break)",
+                8,
+                "10-26",
+                "term break",
+            ),
+            (
+                "Week 10 | Nov 9 | No class on November 11 (fall break)",
+                10,
+                "11-09",
+                "No class",
+            ),
+        ] {
+            let result = validate(
+                &extraction(no_break_claims(), vec![break_row(week, day, line, "")]),
+                &with_schedule(line),
+                &context(),
+            );
+            let breaks = result.row_breaks.iter();
+            let found: Vec<_> = breaks.map(|b| (b.label.as_str(), b.date, b.end)).collect();
+            assert_eq!(found.first().map(|b| b.0), Some(label), "{line}");
+        }
+    }
+
+    #[test]
     fn a_break_claim_comes_before_the_break_row() {
         let text = "Week 8 | Oct 26–30 | Reading week\nWeek 9 | Oct 28 | Reading week";
         // The claim has the same days, or the row only a day in them.

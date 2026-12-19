@@ -2995,6 +2995,30 @@ mod tests {
         assert!(question.options[1].evidence.is_empty());
         assert_eq!(schools(&a), []);
 
+        // Its words say so, whatever a reader calls it; two days beside it aren't the week.
+        for (words, last, is_asked) in [
+            ("No classes February 22–26 (reading week)", 26, true),
+            (
+                "No classes February 22–23 (reading week is next)",
+                23,
+                false,
+            ),
+        ] {
+            let mut both = year();
+            let mut own = claim(
+                ClaimKind::Break,
+                winter.start,
+                Some(date(2027, 2, last)),
+                "No classes",
+            );
+            own.evidence.quote = Some(words.into());
+            both.push(own);
+            let a = with_school(&validated(both, Vec::new()), &[fall, school]);
+            let asked = a.conflicts.iter().any(|c| c.code == code);
+            assert_eq!(asked, is_asked, "{words} {:?}", a.conflicts);
+            assert_eq!(schools(&a).len(), usize::from(!is_asked), "{words}");
+        }
+
         // A school with two in one half: the outline names one of them.
         let a = with_school(
             &validated(year(), Vec::new()),

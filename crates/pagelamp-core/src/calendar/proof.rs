@@ -398,11 +398,10 @@ impl Place<'_> {
             false => line.to_string(),
         };
         let words = row.get(date.range.end..)?;
-        Some(DatedClass {
+        forms::holds_class(words).then_some(DatedClass {
             on: self.day_of_class(date)?,
             evidence: self.quote(&row),
         })
-        .filter(|_| forms::holds_class(words))
     }
 
     /// The day a class is on, or the first of its week.
