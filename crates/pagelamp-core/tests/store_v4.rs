@@ -249,6 +249,40 @@ fn usage(at: chrono::DateTime<Utc>, micro_usd: Option<u64>) -> UsageRecord {
     }
 }
 
+/// A run's row is written with an estimate first. Once it is deleted, its id can go to another
+/// run's row, which the first run's end leaves alone.
+#[test]
+fn a_usage_row_changes_only_while_it_is_the_same_run_s() {
+    let store = demo_store();
+    let now = Utc.with_ymd_and_hms(2026, 10, 15, 12, 0, 0).unwrap();
+    let all = |store: &Store| {
+        let day = Duration::days(1);
+        store.ai_usage_between(now - day, now + day).unwrap()
+    };
+    let later = now + Duration::seconds(5);
+    let id = store.record_ai_usage(&usage(now, Some(900))).unwrap();
+    let other = store.record_ai_usage(&usage(later, Some(7))).unwrap();
+    assert_ne!(id, other);
+    let ended = UsageRecord {
+        model: "gpt-6-sol".into(),
+        input_uncached: 11,
+        cache_read: 12,
+        cache_write: 13,
+        output: 14,
+        reasoning: Some(15),
+        estimated: true,
+        outcome: "cut_off".into(),
+        ..usage(now, None)
+    };
+    store.update_ai_usage(id, &ended).unwrap();
+    assert_eq!(all(&store), [ended.clone(), usage(later, Some(7))]);
+    store.delete_ai_usage(id, later).unwrap();
+    store.update_ai_usage(other, &ended).unwrap();
+    assert_eq!(all(&store), [ended, usage(later, Some(7))], "another time");
+    store.delete_ai_usage(id, now).unwrap();
+    assert_eq!(all(&store), [usage(later, Some(7))]);
+}
+
 #[test]
 fn the_usage_ledger_keeps_counts_and_cost_and_prunes_old_rows() {
     let store = demo_store();

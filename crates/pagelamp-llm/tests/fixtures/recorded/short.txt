@@ -1,0 +1,9 @@
+<course_structure>
+Course: DEMO254 Puppets
+Today: 2026-12-18
+</course_structure>
+<course_material id="c1" title="Course outline.txt">
+DEMO254 Puppets
+
+The outline is on the department's site. Please read it before the first class.
+</course_material>

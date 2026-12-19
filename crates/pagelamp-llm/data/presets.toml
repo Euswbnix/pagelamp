@@ -97,6 +97,9 @@ data_policy = { training = "no_training", retention = "provider_terms", terms_ur
 
 [preset.quirks]
 effort_param = "reasoning_object"
+# A model's hosts have their own prices: the answer says what was charged
+# (https://openrouter.ai/docs/use-cases/usage-accounting, read 2026-12-18).
+cost_in_usage = true
 extra_headers = [["X-OpenRouter-Title", "{product}"]]
 
 [preset.quirks.extra_body.provider]

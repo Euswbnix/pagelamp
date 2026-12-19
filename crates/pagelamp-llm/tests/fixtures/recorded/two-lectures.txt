@@ -1,0 +1,37 @@
+<course_structure>
+Course: DEMO215 Weather
+Today: 2026-12-18
+</course_structure>
+<course_material id="c1" title="syllabus.txt">
+DEMO215 Weather, Fall 2026 (syllabus)
+
+Tuesdays and Thursdays at 11. First lecture Tue Sept 8, last lecture Thu Dec 3.
+Fall break Oct 26-30. Exams Dec 9-21.
+
+Week 1   Tue Sept 8   Words for weather
+         Thu Sept 10  Cloud types
+Week 2   Tue Sept 15  Rain
+         Thu Sept 17  Rain gauges
+Week 3   Tue Sept 22  Wind
+         Thu Sept 24  The Beaufort scale
+Week 4   Tue Sept 29  Snow
+         Thu Oct 1    Avalanches
+Week 5   Tue Oct 6    Fog
+         Thu Oct 8    Frost
+Week 6   Tue Oct 13   Thunder
+         Thu Oct 15   Lightning rods
+Week 7   Tue Oct 20   Forecasts before computers
+         Thu Oct 22   Forecasts now
+Week 8   Tue Nov 3    Heat
+         Thu Nov 5    Drought
+Week 9   Tue Nov 10   Hurricanes
+         Thu Nov 12   Tornadoes
+Week 10  Tue Nov 17   Climate
+         Thu Nov 19   Ice cores
+Week 11  Tue Nov 24   Weather and war
+         Thu Nov 26   Weather and crops
+Week 12  Tue Dec 1    Weather in songs
+         Thu Dec 3    Last questions
+
+Test 1 is on Sept 29, test 2 on Nov 17. The exam covers everything.
+</course_material>

@@ -15,28 +15,26 @@
 //! - Events: `started`, `stage waiting_for_model`, the JSON-fallback notice and the repair
 //!   stage, answer text (text answers only) and `usage`. The feature sends `finished` once it
 //!   has checked and stored the answer.
-//! - Every run that reached a backend is one `ai_usage` row: tokens and an estimated cost, or
-//!   "free" on this computer, or one run of the ChatGPT plan's weekly cap. A cancelled HTTP
-//!   run that never got its counts is recorded with estimated input tokens; a run cancelled
-//!   before its first request (`SentFlag`) reached none, and has no row.
-//! - The store is only opened before and after the model call, never across it.
+//! - Every run that reached a backend is one `ai_usage` row (`ledger`): tokens and an estimated
+//!   cost, or "free" on this computer, or one run of the ChatGPT plan's weekly cap. A run that
+//!   failed or was cancelled counts too, with what the provider may bill for it (estimated where
+//!   it never said); one stopped before its first request reached no backend, and has no row.
+//! - An answer the model didn't finish (cut off at the output limit, declined, filtered) is a
+//!   failed run that says which, never an answer.
+//! - The store is only opened before and after a model call, never across it.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
-use chrono::Utc;
-use pagelamp_core::ai::{AiFeature, BlockReason, Destination, UsageRecord};
+use pagelamp_core::ai::{AiFeature, BlockReason, Destination};
 use pagelamp_core::ai_gate::RenderedPrompt;
-use pagelamp_core::store::usage_cutoff;
-use pagelamp_llm::estimate::{cjk_tenths, count_tokens_upper, usage_cost};
 use pagelamp_llm::request::Notice;
 use pagelamp_llm::{
     CancellationToken, GenerateRequest, LlmError, MaySend, OutputSpec, StreamEvent, Usage,
 };
 
-use super::settings::backend_key;
-use super::{BackendRef, GenEvent, GenNoticeCode, GenStage, ModelChoice, TokenUsage};
+use super::ledger::{Billing, RunLedger};
+use super::{BackendRef, GenEvent, GenNoticeCode, GenStage, ModelChoice};
 use crate::activity::ActivityGuard;
 use crate::{App, AppError, AppErrorKind, Result};
 
@@ -191,6 +189,8 @@ pub(crate) struct RunRequest<'a> {
     pub prompt: RenderedPrompt,
     pub output: OutputSpec,
     pub max_output_tokens: u32,
+    /// The student chose to go past the monthly budget with this run.
+    pub override_budget: bool,
 }
 
 /// A finished run: the answer as it came (the feature validates it) and its provenance.
@@ -202,42 +202,6 @@ pub(crate) struct RunOutcome {
     /// The model that answered (Codex may fall back from a retired default).
     pub model: String,
     pub on_device: bool,
-}
-
-/// Whether a request of a run was let go.
-pub(crate) struct SentFlag(Arc<AtomicBool>);
-
-impl SentFlag {
-    /// `may_send` for the whole run (its retries and its repair too), noted in the flag when it
-    /// lets a request go. A run that was stopped meanwhile sends nothing more either.
-    pub(crate) fn noting(may_send: MaySend, cancel: &CancellationToken) -> (MaySend, SentFlag) {
-        let sent = Arc::new(AtomicBool::new(false));
-        let (flag, cancel) = (SentFlag(Arc::clone(&sent)), cancel.clone());
-        let noting = move || {
-            let may = !cancel.is_cancelled() && may_send();
-            sent.fetch_or(may, Ordering::Relaxed);
-            may
-        };
-        (Arc::new(noting), flag)
-    }
-
-    pub(crate) fn get(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
-    }
-}
-
-/// How a run's cost is known, for its usage row.
-#[derive(Clone, Copy)]
-pub(crate) enum Billing<'a> {
-    /// An API key: the price list's cost, if the model has one.
-    Priced(&'a pagelamp_llm::ProviderProfile),
-    /// A model on this computer.
-    OnDevice,
-    /// A model that a server on this computer runs in the cloud: the price list doesn't know it
-    /// (it would count the server as free).
-    Unpriced,
-    /// A run of the ChatGPT plan (its weekly cap counts it).
-    Plan,
 }
 
 impl App {
@@ -333,8 +297,17 @@ impl App {
         let backend_label = provider.row.label.clone();
         let profile = provider.profile.clone();
         let on_device = request.destination == Destination::OnDevice;
-        let (may_send, sent) = SentFlag::noting(request.may_send, cancel);
-        let backend = provider.backend()?.with_may_send(may_send);
+        let billing = if on_device {
+            Billing::OnDevice
+        } else if profile.on_device() {
+            Billing::Unpriced
+        } else {
+            Billing::Priced
+        };
+        let ledger = RunLedger::new(self, &request, billing)?;
+        let backend = provider
+            .backend()?
+            .with_before_call(ledger.before_call(&request));
         let model = request.choice.model.clone();
         on_event(GenEvent::Started {
             generation_id: request.generation_id.to_string(),
@@ -345,19 +318,12 @@ impl App {
         on_event(GenEvent::Stage {
             stage: GenStage::WaitingForModel,
         });
-        // Counted before the prompt moves into the request, for a run cancelled before the
-        // provider reported its counts.
-        let input_upper = count_tokens_upper(
-            &format!(
-                "{}{}",
-                request.prompt.instructions(),
-                request.prompt.user_text()
-            ),
-            cjk_tenths(profile.wire),
-        );
+        // What the run has used so far: all that is known of one that doesn't finish.
+        let used = Mutex::new(Usage::default());
         let text_answer = request.output == OutputSpec::Text;
         let forward = |event: StreamEvent| match event {
             StreamEvent::TextDelta(text) if text_answer => on_event(GenEvent::TextDelta { text }),
+            StreamEvent::Usage(usage) => *used.lock().unwrap_or_else(|e| e.into_inner()) = usage,
             StreamEvent::Notice(Notice::JsonFallback) => on_event(GenEvent::Notice {
                 code: GenNoticeCode::JsonFallback,
             }),
@@ -379,25 +345,15 @@ impl App {
                 cancel.clone(),
             )
             .await;
-        let billing = if on_device {
-            Billing::OnDevice
-        } else if profile.on_device() {
-            Billing::Unpriced
-        } else {
-            Billing::Priced(&profile)
-        };
-        let key = backend_key(&request.choice.backend);
         match result {
             Ok(outcome) => {
-                let usage = self.record_run_usage(
-                    &key,
-                    &model,
-                    request.feature,
-                    outcome.usage,
-                    billing,
-                    "ok",
-                )?;
+                let unfinished = outcome.stop.failure();
+                let ending = unfinished.as_ref().map_or("ok", |why| why.kind.as_str());
+                let usage = ledger.close(&model, &outcome.usage, ending);
                 on_event(GenEvent::Usage { usage });
+                if let Some(why) = unfinished {
+                    return Err(LlmError::Model(why).into());
+                }
                 Ok(RunOutcome {
                     json: outcome.json,
                     backend_label,
@@ -405,93 +361,22 @@ impl App {
                     on_device,
                 })
             }
-            Err(LlmError::Cancelled) if !sent.get() => Err(AppError::cancelled()),
-            Err(LlmError::Cancelled) => {
-                let estimated = Usage {
-                    input_uncached: input_upper,
-                    estimated: true,
-                    ..Usage::default()
-                };
-                self.record_run_usage(
-                    &key,
-                    &model,
-                    request.feature,
-                    estimated,
-                    billing,
-                    "cancelled",
-                )?;
-                Err(AppError::cancelled())
-            }
             Err(error) => {
-                self.record_run_usage(
-                    &key,
-                    &model,
-                    request.feature,
-                    Usage::default(),
-                    billing,
-                    "failed",
-                )?;
+                if let Some(why) = ledger.nothing_sent() {
+                    return Err(match error {
+                        LlmError::Cancelled => why,
+                        error => error.into(),
+                    });
+                }
+                let outcome = match error {
+                    LlmError::Cancelled => "cancelled",
+                    _ => "failed",
+                };
+                let used = used.into_inner().unwrap_or_else(|e| e.into_inner());
+                ledger.close(&model, &used, outcome);
                 Err(error.into())
             }
         }
-    }
-
-    /// Write a run's `ai_usage` row and return its counts as the facade shows them. A run of a
-    /// provider removed meanwhile (`ai remove`, from this or another process) writes nothing.
-    pub(crate) fn record_run_usage(
-        &self,
-        backend: &str,
-        model: &str,
-        feature: AiFeature,
-        usage: Usage,
-        billing: Billing<'_>,
-        outcome: &str,
-    ) -> Result<TokenUsage> {
-        let (micro_usd, cost_basis) = match billing {
-            Billing::Priced(profile) => match usage_cost(profile, model, &usage) {
-                Some(cost) => (Some(cost), "priced"),
-                None => (None, "unpriced"),
-            },
-            Billing::OnDevice => (Some(0), "free_on_device"),
-            Billing::Unpriced => (None, "unpriced"),
-            Billing::Plan => (None, "plan"),
-        };
-        let store = self.write_store()?;
-        let now = Utc::now();
-        let record = UsageRecord {
-            at: now,
-            backend: backend.to_string(),
-            model: model.to_string(),
-            feature,
-            input_uncached: usage.input_uncached,
-            cache_read: usage.cache_read,
-            cache_write: usage.cache_write,
-            output: usage.output,
-            reasoning: usage.reasoning,
-            micro_usd,
-            cost_basis: cost_basis.to_string(),
-            estimated: usage.estimated,
-            outcome: outcome.to_string(),
-        };
-        store.in_transaction(|store| {
-            if let Some(provider_id) = backend.strip_prefix("provider:")
-                && store.model_provider(provider_id)?.is_none()
-            {
-                return Ok(());
-            }
-            store.record_ai_usage(&record)
-        })?;
-        // The ledger's 13 months: older lines go with each new one (and at each sync). Never
-        // an error for a run that ended.
-        if let Err(err) = store.prune_ai_usage(usage_cutoff(now)) {
-            tracing::warn!(target: "pagelamp::ai", "pruning the usage ledger failed: {err}");
-        }
-        Ok(TokenUsage {
-            input_tokens: usage.input_uncached + usage.cache_read + usage.cache_write,
-            cached_input_tokens: usage.cache_read,
-            output_tokens: usage.output,
-            reasoning_tokens: usage.reasoning,
-        })
     }
 }
 
@@ -683,6 +568,7 @@ mod tests {
                 prompt: assemble("Explain.", &context, None),
                 output: OutputSpec::Text,
                 max_output_tokens: 10,
+                override_budget: false,
             };
             let err = app.run_model(request, &|_| {}).await.unwrap_err();
             assert_eq!(err.kind, kind, "{destination:?}");

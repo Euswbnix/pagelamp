@@ -3,12 +3,13 @@
 //! PageLamp may make several calls for a reading: a call that breaks off is tried again (three
 //! tries at most), a server that refuses the answer format is asked in a simpler one, and an
 //! answer that doesn't fit the format is sent back once for a repair. Its ledger has the tokens
-//! of calls that ended in a usable answer only. Every other call that a provider may bill counts
-//! here at the most it can cost:
+//! of all of them, but guesses them where the provider gave no count. A guess can be too low, and
+//! nobody can tell which call it was for, so in such a reading every call that a provider may bill
+//! counts here at the most it can cost:
 //!
 //! - a try that failed, unless the provider refused the request with an HTTP status: the same
 //!   error inside an answer that had begun isn't free (`may_be_billed`);
-//! - an answer PageLamp threw away: one in the wrong format, or one whose repair failed.
+//! - the answers, used or thrown away.
 //!
 //! Room for a call and a repair is kept before a reading starts. A failed try takes some of it;
 //! when another one doesn't fit any more, the reading is stopped while the driver waits before

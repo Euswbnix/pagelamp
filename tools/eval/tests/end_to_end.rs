@@ -354,7 +354,7 @@ async fn plausible_mistakes_are_found_and_the_request_is_pagelamp_s_own() {
         assert!(system.starts_with("You read a university course's syllabus"));
         assert_eq!(body["output_config"]["format"]["type"], "json_schema");
         assert_eq!(body["output_config"]["effort"], "low");
-        assert_eq!(body["max_tokens"], 4000);
+        assert_eq!(body["max_tokens"], 8000);
         let text = body.to_string();
         assert!(!text.contains(&*bench.temp.path().to_string_lossy()));
         assert!(!text.contains("pagelamp-eval-") && !text.contains(KEY));
@@ -446,19 +446,22 @@ fn unusable_answers_are_told_apart_and_their_calls_counted() {
         ]
     );
     let estimate = |record: &RunRecord| record.estimate.unwrap().micro_usd.unwrap();
-    // PageLamp records no tokens for an answer in the wrong format, though it was billed.
-    assert_eq!(records[0].usage.unwrap().output_tokens, 0);
-    assert_eq!(records[0].cost_micro_usd, None);
-    assert_eq!(records[0].unrecorded_calls, 1);
-    assert!(records[0].charged_micro_usd >= estimate(&records[0]));
-    assert_eq!(records[1].usage.unwrap().output_tokens, 4000);
+    // Every answer was billed, usable or not, and PageLamp has the provider's counts of it.
+    let written = |record: &RunRecord| record.usage.unwrap().output_tokens;
+    assert_eq!((written(&records[0]), written(&records[1])), (12, 8000));
+    assert_eq!(written(&records[2]), 9);
+    for answered in &records[..4] {
+        let cost = answered.cost_micro_usd.unwrap();
+        assert!(cost > 0 && answered.charged_micro_usd == cost);
+        assert_eq!(answered.unrecorded_calls, 0);
+    }
     // The busy service was asked three times.
     assert_eq!(records[4].unrecorded_calls, 3);
     assert!(records[4].charged_micro_usd >= 3 * estimate(&records[4]));
     let report = bench.report();
     let model = &report.models[0];
     let cost = model.cost.unwrap();
-    assert_eq!(cost.unrecorded_calls, 4);
+    assert_eq!(cost.unrecorded_calls, 3);
     let charged: u64 = records.iter().map(|r| r.charged_micro_usd).sum();
     assert_eq!(cost.charged_micro_usd, charged);
     // A call that failed isn't a wrong answer.
@@ -472,8 +475,8 @@ fn unusable_answers_are_told_apart_and_their_calls_counted() {
     assert!(said(&more).contains("1 reading(s) made"), "{}", said(&more));
 }
 
-/// A call that breaks off while the model thinks is tried again, and may be billed: PageLamp's
-/// ledger has the last try only. Every call the server got is counted.
+/// A call that breaks off while the model thinks is tried again, and may be billed: PageLamp can
+/// only guess what it used. Every call the server got counts at the most it can cost.
 #[tokio::test(flavor = "multi_thread")]
 async fn tries_that_broke_off_are_charged_too() {
     let bench = Bench::new();
@@ -495,13 +498,10 @@ async fn tries_that_broke_off_are_charged_too() {
     assert_eq!(bodies(&server).await.len(), 6);
     for record in &records {
         assert_eq!(record.outcome, Outcome::Proposal);
-        assert_eq!(record.unrecorded_calls, 2);
+        assert_eq!(record.unrecorded_calls, 3);
+        assert_eq!((record.cost_micro_usd, record.usage), (None, None));
         let estimate = record.estimate.unwrap().micro_usd.unwrap();
-        let cost = record.cost_micro_usd.unwrap();
-        assert!(
-            record.charged_micro_usd >= cost + 2 * estimate,
-            "{record:?}"
-        );
+        assert!(record.charged_micro_usd >= 3 * estimate, "{record:?}");
     }
 }
 
@@ -537,8 +537,10 @@ async fn an_answer_whose_repair_fails_is_charged() {
     let record = bench.records().remove(0);
     assert_eq!(record.outcome.code(), "error:rate_limited");
     assert_eq!(record.notices, ["json_fallback", "repairing"]);
-    assert_eq!(record.unrecorded_calls, 1);
-    assert!(record.charged_micro_usd >= record.estimate.unwrap().micro_usd.unwrap());
+    assert!(record.usage.unwrap().output_tokens > 0);
+    let cost = record.cost_micro_usd.unwrap();
+    assert!(cost > 0 && record.charged_micro_usd == cost);
+    assert_eq!(record.unrecorded_calls, 0);
 }
 
 /// When a call fails and another one might not fit under the ceiling, it isn't sent.
@@ -546,14 +548,14 @@ async fn an_answer_whose_repair_fails_is_charged() {
 async fn a_reading_whose_calls_keep_failing_stops_at_the_ceiling() {
     let bench = Bench::new();
     let server = answering(|_, _| mock::broken_off()).await;
-    // Room for a call and its repair (about 21 cents), not for another call besides (9 more).
-    let output = run_at(&bench, &server, "0.25", &[]);
+    // Room for a call and its repair (about 42 cents), not for another call besides (18 more).
+    let output = run_at(&bench, &server, "0.45", &[]);
     assert!(output.status.success(), "{}", said(&output));
     assert_eq!(bodies(&server).await.len(), 1);
     let record = bench.records().remove(0);
     assert_eq!(record.outcome.code(), "error:ceiling");
     assert_eq!(record.unrecorded_calls, 1);
-    assert!(record.charged_micro_usd <= 250_000);
+    assert!(record.charged_micro_usd <= 450_000);
     assert!(
         said(&output).contains("Stopped early: a call for a-prose"),
         "{}",
@@ -561,12 +563,12 @@ async fn a_reading_whose_calls_keep_failing_stops_at_the_ceiling() {
     );
 
     // Nothing more fits now; with a higher ceiling the reading is made again, all three tries.
-    run_at(&bench, &server, "0.25", &["--resume"]);
+    run_at(&bench, &server, "0.45", &["--resume"]);
     assert_eq!(bodies(&server).await.len(), 1);
-    run_at(&bench, &server, "0.6", &["--resume", "--only", "a-prose"]);
+    run_at(&bench, &server, "1", &["--resume", "--only", "a-prose"]);
     assert_eq!(bodies(&server).await.len(), 4);
     let charged: u64 = bench.records().iter().map(|r| r.charged_micro_usd).sum();
-    assert!(charged <= 600_000, "{charged}");
+    assert!(charged <= 1_000_000, "{charged}");
 }
 
 /// A provider that repeats the key in its refusal: nothing printed or written holds it
@@ -628,19 +630,19 @@ async fn the_ceiling_stops_before_the_reading_that_could_pass_it() {
             &[&args[..], &["--max-usd", ceiling], more].concat(),
         )
     };
-    // A reading needs room for a call and a repair, about 21 cents (4,000 output tokens each,
+    // A reading needs room for a call and a repair, about 42 cents (8,000 output tokens each,
     // mostly), and costs far less.
-    let output = run("0.25", &[]);
+    let output = run("0.45", &[]);
     assert!(output.status.success(), "{}", said(&output));
     assert!(said(&output).contains("Stopped early"), "{}", said(&output));
     let made = bench.records();
     assert!(!made.is_empty() && made.len() < 10, "{}", made.len());
     let charged = |records: &[RunRecord]| records.iter().map(|r| r.charged_micro_usd).sum::<u64>();
-    assert!(charged(&made) <= 250_000);
+    assert!(charged(&made) <= 450_000);
     assert_eq!(bodies(&server).await.len(), made.len());
 
     // The same ceiling again: what was spent counts, so nothing more is sent.
-    run("0.25", &["--resume"]);
+    run("0.45", &["--resume"]);
     assert_eq!(bodies(&server).await.len(), made.len());
 
     // A higher one: the rest, and nothing twice.
@@ -790,7 +792,7 @@ fn the_plan_is_pagelamp_s_estimate_times_the_readings() {
     let three = ["estimate", "--model", MODEL, "--repeats", "3"];
     let three = bench.eval(None, &three);
     assert!(said(&three).contains("15 readings"), "{}", said(&three));
-    assert!(said(&one).contains("Give --max-usd $0.2"), "{}", said(&one));
+    assert!(said(&one).contains("Give --max-usd $0.4"), "{}", said(&one));
     // For a mock's address the facade has no price: the table's, applied here, says the same.
     let here = [
         "estimate",
