@@ -268,8 +268,9 @@ pub fn plan_context(store: &Store, scope: &PlanScope, at: AsOf) -> Result<GatedC
 /// lifecycle and phase, its materials' titles and its deadlines on those days; every other visible
 /// course with deadlines on them, with those deadlines only (a course wrongly judged finished
 /// still counts); the deadlines no course is linked to; the plan's progress in the last 7 days and
-/// today's plan items, where there are any. Hidden and removed courses are left out. A break appears as its kind and days, never its
-/// label. Empty (`is_empty`) when there is nothing to write about.
+/// today's plan items, where there are any. Hidden and removed courses are left out. A break
+/// appears as its kind and days, never its label. Empty (`is_empty`) when there is nothing to
+/// write about.
 pub fn note_context(store: &Store, at: AsOf) -> Result<GatedContext, GateError> {
     store
         .in_read_transaction(|store| {
