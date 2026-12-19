@@ -1431,6 +1431,12 @@ mod tests {
             "Die Mittagspause ist von 12 bis 13 Uhr.",
             "Die Klausur findet am 17.11.2026 statt.",
             "Erste Sitzung: 08.09.2026. Letzte Sitzung: 08.12.2026.",
+            // What the marks are made of.
+            "Auf die Klausur entfallen 60 Prozent der Note, auf die Hausarbeit 40 Prozent.",
+            "60 % der Note entfallen auf die Klausur, 40 % auf die Hausarbeit.",
+            "Auf die Klausur entfällt die Hälfte der Note.",
+            "Auf jede Aufgabe entfallen 5 Punkte.",
+            "Auf die Klausur entfallen 60 %.",
         ] {
             assert_eq!(left(line), [], "{line}");
         }
@@ -1451,8 +1457,29 @@ mod tests {
             "Vorlesungspause 16.11.–20.11.2026",
             "Semesterpause 16.11.–20.11.2026",
             "Weihnachtspause ab 17.11.2026",
+            "Die Sitzungen am 10.11. entfallen (10 Prozent der Note gehen auf die Hausarbeit).",
+            "Die Sitzung 10.11. entfällt, auf die Hausarbeit gibt es 10 Punkte.",
+            "Eine Sitzung entfällt, die Hausarbeit zählt 40 Prozent.",
+            "Eine Sitzung entfällt. Auf die Klausur kommen 60 Prozent der Note.",
+            "Auf die Klausur entfallen 60 Prozent der Note. Eine Sitzung entfällt.",
+            "Auf Wunsch der Gruppe entfällt eine Sitzung.",
+            "Die Sitzung am 10. November entfällt, auf die Hausarbeit gibt es 10 Punkte.",
         ] {
             assert_eq!(left(line), [DaysOff], "{line}");
+        }
+        // Each sentence for itself, also where a text is looked at whole.
+        let marks = "Auf die Klausur entfallen 60 Prozent der Note.";
+        assert!(wording::names_days_off(marks).is_none());
+        let both = format!("{marks} Eine Sitzung entfällt.");
+        assert!(wording::names_days_off(&both).is_some());
+        // A room, hours or a section beside another last session hide no contradiction.
+        for line in [
+            "Letzte Sitzung: Raum 2.12, 01.12.2026",
+            "Letzte Sitzung im Hörsaal 1.01, 1. Dezember 2026",
+            "Letzte Sitzung (Kap. 8.1, 01.12.2026)",
+            "Letzte Sitzung, Karten: 01.12.2026 – 8.1.2 Ausblick",
+        ] {
+            assert_eq!(left(line), [LastClass], "{line}");
         }
         for line in [
             "Letzte Sitzung: 1.12.",

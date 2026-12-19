@@ -1146,18 +1146,43 @@ static DAYS_OFF: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
-/// `text` without "closed book", "a ten-minute break" and the like (positions stay).
+/// `text` without "closed book", "a ten-minute break", what the marks are made of ("Auf die
+/// Klausur entfallen 60 Prozent der Note") and the like (positions stay).
 fn without_other_breaks(text: &str) -> String {
     static OTHER: LazyLock<Regex> = LazyLock::new(|| {
         regex(
             r"(?i)(?-u:\b)(?:closed[-\s]books?|break\s+(?:statements?|points?|down|up|out|even)|(?:(?:\d+|five|ten|fifteen)[-\s]?min(?:ute)?s?\.?|short|coffee|lunch|bathroom)\s+breaks?)(?-u:\b)",
         )
     });
-    OTHER
-        .replace_all(text, |found: &regex::Captures<'_>| {
-            " ".repeat(found[0].len())
-        })
-        .into_owned()
+    static SHARE: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?i)(?-u:\b)entf[äa]ll(?:t|en)(?-u:\b)"));
+    static ON: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)(?-u:\b)auf(?-u:\b)"));
+    static OF_THE_MARK: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?i)%|(?-u:\b)prozent(?-u:\b)|(?:punkten?|noten?)(?-u:\b)"));
+    // ("Die Sitzung 10.11. entfällt": no sign of a date, but it may be one.)
+    static DAY: LazyLock<Regex> = LazyLock::new(|| regex(r"\d{1,2}\.\s?\d{1,2}\."));
+    let blank = |found: &regex::Captures<'_>| " ".repeat(found[0].len());
+    let mut own = OTHER.replace_all(text, blank).into_owned();
+    if !SHARE.is_match(&own) {
+        return own;
+    }
+    let is_share = |sentence: &&str| {
+        SHARE.is_match(sentence)
+            && ON.is_match(sentence)
+            && OF_THE_MARK.is_match(sentence)
+            && !DAY.is_match(sentence)
+            && find_dates(sentence, Some(NumericOrder::German)).is_empty()
+    };
+    for sentence in sentences(text).into_iter().filter(is_share) {
+        let at = sentence.as_ptr() as usize - text.as_ptr() as usize;
+        for found in SHARE.find_iter(sentence) {
+            own.replace_range(
+                at + found.start()..at + found.end(),
+                &" ".repeat(found.len()),
+            );
+        }
+    }
+    own
 }
 
 /// Where the words are that name days off (`names_days_off`).
