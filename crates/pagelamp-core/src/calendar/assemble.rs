@@ -1497,7 +1497,7 @@ fn ask_about_rows(
             conflicts.push(conflict(DateKind::BreakSpan, half, vec![doubted]));
         }
     }
-    let start = first_day(rows.iter().copied().filter(|row| !row.beside));
+    let start = dated.first().map(|(stated, _)| stated.on);
     let first = dated
         .iter()
         .find(|(_, row)| row.week <= 1 && is_of_first_half(row, start));

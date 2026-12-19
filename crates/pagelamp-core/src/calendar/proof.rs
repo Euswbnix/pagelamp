@@ -1378,9 +1378,9 @@ fn meets_on(on: NaiveDate, rows: &[&ValidWeek], weekdays: &[Weekday], near: Naiv
 }
 
 /// Whether a row on `on` may be something beside the classes, on a day without one: "Week 13 (Dec
-/// 4): Case study 2 due", or a second row of its week on a day of the week that no other row is
-/// on, which is a numbered thing or says that something is due ("Week 13 (Dec 4): Quiz 1",
-/// "Wrap-up; Essay 3 due" in a course on Wednesdays).
+/// 4): Case study 2 due", or a row on a day of the week that no other row is on, which is a
+/// numbered thing or says that something is due ("Week 13 (Dec 4): Quiz 1", "Wrap-up; Essay 3 due"
+/// in a course on Wednesdays).
 fn may_be_beside(
     row: &ValidWeek,
     on: NaiveDate,
@@ -1405,8 +1405,7 @@ fn may_be_beside(
         .filter(|other| other.own_date && !other.week_of && has_class(other));
     let others = others.filter_map(|other| other.starts_on);
     let others: HashSet<NaiveDate> = others.filter(|day| *day != on && is_near(*day)).collect();
-    others.len() > SCHEDULE_ROWS
-        && others.iter().any(|day| monday_of(*day) == monday_of(on))
+    !others.is_empty()
         && !others.iter().any(|day| day.weekday() == on.weekday())
         && !weekdays.contains(&on.weekday())
 }

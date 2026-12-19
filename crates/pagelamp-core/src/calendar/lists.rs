@@ -359,7 +359,7 @@ pub(super) fn beside(
     });
     // The longest list is the schedule: first among those with classes.
     dated.sort_by_key(|list| {
-        let rank = (list.has_classes(), list.weeks(), !list.is_side_form());
+        let rank = (list.has_classes(), list.weeks());
         (std::cmp::Reverse(rank), list.at[0])
     });
     if dated.first().is_none_or(|list| list.weeks() < MIN_WEEKS) {

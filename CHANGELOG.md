@@ -282,7 +282,8 @@ On the main branch for the next pre-release; in no release yet.
   a resit or a revision class is no exam, and the end of a unit, a novel or the homework help isn't
   the last class. The first and last class come from the schedule alone: a list of deadlines, labs or
   quizzes beside it with weeks and dates of its own no longer moves them, whatever it names. Where
-  two lists may be the schedule, or work is due on a day of class after the last topic, it asks.
+  two lists may be the schedule, work is due on a day of class after the last topic, or a class on
+  two days a week has a date for only one of them, it asks. "Cells; no seminar" is no day off.
   Where it can't be sure it proposes nothing, or lists what to compare. "Dec 14, 2 pm: Final exam"
   gives the exam's day, and an exam weeks before the last class is listed.
 - More course outlines are found by their names: names with underscores or with their words joined,

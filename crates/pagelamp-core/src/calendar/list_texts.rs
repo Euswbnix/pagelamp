@@ -2,7 +2,8 @@
 //! decided by the shape of the lists. Many of these lists are about words that no program knows.
 
 use super::close_texts::{EXAMS, ONCE, TWICE, in_cells, in_words, read, result, rows};
-use super::reading::tests::{FALL, inputs};
+use super::extraction::ClaimKind;
+use super::reading::tests::{FALL, claim, inputs};
 use super::scan;
 use crate::dates::add_days;
 
@@ -157,6 +158,11 @@ fn a_list_of_every_week_is_not_the_schedule() {
         let list = list("2026-09-11", &weeks, "Grelbin {n}", side);
         assert_eq!(read(&format!("{EXAMS}{table}\n{list}")), WEDNESDAYS);
     }
+    // Also where each point begins with another word.
+    for side in [FORMS[2], FORMS[3], FORMS[4]] {
+        let points = schedule("2026-09-11", side);
+        assert_eq!(read(&format!("{EXAMS}{table}\n{points}")), WEDNESDAYS);
+    }
 }
 
 /// Two lists of the same weeks that look the same: the text's words about the classes decide, or
@@ -177,11 +183,162 @@ fn two_lists_of_the_same_weeks_are_not_both_the_schedule() {
         ] {
             assert_eq!(read(&format!("{said}{EXAMS}{text}")), WEDNESDAYS, "{said}");
         }
+        // A model that calls the later of the two last rows the last class settles nothing.
+        let outline = format!("DEMO101 Demo, Fall 2026\n{EXAMS}{text}");
+        let inputs = inputs(&[("outline", &outline)], FALL);
+        let mut answer = scan::scan(&inputs.sources);
+        let (first, last) = ("1 | Sep 9 | Maps and globes", "13 | Dec 4 | Harbours");
+        answer.claims.extend([
+            claim(ClaimKind::FirstClass, "2026-09-09", None, first),
+            claim(ClaimKind::LastClass, "2026-12-04", None, last),
+        ]);
+        let found = result(inputs.propose(&answer, &inputs.sources, None).ok());
+        assert!(found.contains("LastClass"), "{text}{found}");
         // One table for each day of class.
         let both = read(&format!(
             "Lectures: Wednesdays and Fridays, 10:00-12:00\n{EXAMS}{text}"
         ));
         assert_eq!(both, "09-09..12-04 exams 12-09..12-22");
+    }
+}
+
+/// A schedule may say the same word in some of its weeks.
+#[test]
+fn a_schedule_may_name_a_topic_for_several_weeks() {
+    let weeks: Vec<i64> = (1..14).collect();
+    let mut table = schedule("2026-09-09", FORMS[1]);
+    for topic in &TOPICS[3..7] {
+        table = table.replace(topic, "Rivers, continued");
+    }
+    assert_eq!(table.matches("Rivers").count(), 5);
+    let list = list("2026-09-11", &weeks, "Grelbin {n}", FORMS[1]);
+    for text in [format!("{table}\n{list}"), format!("{list}\n{table}")] {
+        assert_eq!(read(&format!("{EXAMS}{text}")), WEDNESDAYS, "{text}");
+    }
+}
+
+/// A schedule with a few weeks less than the points beside it still looks more like one.
+#[test]
+fn a_schedule_may_be_a_little_shorter_than_the_points_beside_it() {
+    let weeks: Vec<i64> = (1..14).collect();
+    let full = schedule("2026-09-09", FORMS[1]);
+    let is_left_out = |row: &&str| {
+        ["4 |", "8 |", "11 |"]
+            .iter()
+            .any(|week| row.starts_with(week))
+    };
+    let table: String = full
+        .lines()
+        .filter(|row| !is_left_out(row))
+        .map(|row| format!("{row}\n"))
+        .collect();
+    assert_eq!(table.lines().count(), 11);
+    let points = list("2026-09-11", &weeks, "Grelbin {n}", FORMS[2]);
+    for text in [format!("{table}\n{points}"), format!("{points}\n{table}")] {
+        assert_eq!(read(&format!("{EXAMS}{text}")), WEDNESDAYS, "{text}");
+    }
+}
+
+/// A table of five guests beside a schedule of points: too short to be the schedule, whatever it
+/// looks like.
+#[test]
+fn a_short_table_beside_points_is_not_the_schedule() {
+    let guests = ["Okafor", "Lindqvist", "Marsh", "Tanaka", "Duval"];
+    let rows = guests.iter().zip([2, 4, 6, 8, 10]);
+    let rows = rows.map(|(guest, week)| list("2026-09-11", &[week], guest, ("", &in_cells)));
+    let table = format!("Week | Date | Guest\n{}", rows.collect::<String>());
+    for form in [FORMS[2], FORMS[3]] {
+        let points = schedule("2026-09-09", form);
+        for text in [format!("{points}\n{table}"), format!("{table}\n{points}")] {
+            assert_eq!(read(&format!("{EXAMS}{text}")), WEDNESDAYS, "{text}");
+        }
+    }
+}
+
+/// Deadlines in the winter break join no halves: the year's one table still has two.
+#[test]
+fn deadlines_in_the_break_leave_a_year_its_halves() {
+    let row = |start: &str, from: i64, at: i64| {
+        let on = add_days(start.parse().unwrap(), 7 * at).format("%b %-d");
+        let topic = TOPICS[usize::try_from(at).unwrap()];
+        in_cells(from + at, &on.to_string(), topic) + "\n"
+    };
+    let fall: String = (0..12).map(|at| row("2026-09-09", 1, at)).collect();
+    let winter: String = (0..12).map(|at| row("2027-01-13", 13, at)).collect();
+    let table = format!("Week | Date | Topic\n{fall}{winter}");
+    let due = "- Week 3 (Sep 25): Essay 1 due\n- Week 5 (Oct 9): Essay 2 due\n\
+               - Week 9 (Nov 6): Essay 3 due\n- Week 14 (Dec 20): Essay 4 due\n";
+    let halves = |text: &str| {
+        let text = format!("DEMO101 Demo, Fall 2026 and Winter 2027\n{text}");
+        let mut inputs = inputs(&[("outline", &text)], FALL);
+        inputs.full_year = true;
+        let found = inputs.scan(None).unwrap();
+        let halves = found.calendar.segments.iter();
+        let halves = halves.map(|half| half.first_class.to_string());
+        halves.collect::<Vec<_>>()
+    };
+    let expected = ["2026-09-09", "2027-01-13"];
+    assert_eq!(halves(&table), expected);
+    assert_eq!(halves(&format!("{table}\n{due}")), expected);
+}
+
+/// A class that is moved to another weekday once leaves its list the one on the stated weekday.
+#[test]
+fn a_moved_class_leaves_its_list_the_schedule() {
+    let moved = schedule("2026-09-09", FORMS[1]).replace("Oct 14", "Oct 16");
+    let other = schedule("2026-09-11", FORMS[1]).replace("and", "or");
+    for text in [format!("{moved}\n{other}"), format!("{other}\n{moved}")] {
+        let text = format!("Lectures: Wednesdays, 10:00-12:00\n{EXAMS}{text}");
+        assert_eq!(read(&text), WEDNESDAYS, "{text}");
+    }
+}
+
+/// Where no list has rows for four weeks, none is taken for the schedule, so no row is left out.
+#[test]
+fn without_a_list_of_some_length_every_row_counts() {
+    let few = list("2026-09-11", &[3, 6, 9], "Grelbin {n}", FORMS[1]);
+    let ends = "Week 1 (Sep 9): Maps\nWeek 13 (Dec 2): Harbours\n";
+    for text in [format!("{ends}\n{few}"), format!("{few}\n{ends}")] {
+        assert_eq!(read(&format!("{EXAMS}{text}")), WEDNESDAYS, "{text}");
+    }
+}
+
+/// A deadline on a Sunday may be in the week before it or after it: it numbers none.
+#[test]
+fn a_deadline_on_a_weekend_numbers_no_week() {
+    let schedule = schedule("2026-09-09", FORMS[0]);
+    for first in ["2026-09-12", "2026-09-13", "2026-09-06"] {
+        for side in [FORMS[1], FORMS[2], FORMS[4]] {
+            let list = list(first, &[1, 5, 9, 13], "Essay {n} due", side);
+            let text = format!("{EXAMS}{schedule}\n{list}");
+            assert_eq!(read(&text), WEDNESDAYS, "{text}");
+        }
+    }
+}
+
+/// Something to hand in every week is no schedule, also beside one that has dates for only half of
+/// the weeks.
+#[test]
+fn a_longer_list_of_work_is_not_the_schedule() {
+    let weeks: Vec<i64> = (1..14).collect();
+    for form in [FORMS[0], FORMS[1]] {
+        let full = schedule("2026-09-09", form);
+        let rows = full.lines().enumerate();
+        // (The table has a heading.)
+        let from = usize::from(form.0.is_empty());
+        let half = rows.filter(|(at, _)| *at == 0 || (at + from) % 2 == 1);
+        let half: String = half.map(|(_, row)| format!("{row}\n")).collect();
+        assert!(half.contains("Dec 2") && !half.contains("Nov 25"));
+        for side in [FORMS[0], FORMS[1], FORMS[2]] {
+            let work = list("2026-09-11", &weeks, "Essay {n} due", side);
+            for text in [format!("{half}\nEssays\n{work}"), format!("{work}\n{half}")] {
+                let found = read(&format!("{EXAMS}{text}"));
+                assert!(
+                    found == WEDNESDAYS || found.contains("LastClass"),
+                    "{text}{found}"
+                );
+            }
+        }
     }
 }
 
@@ -461,6 +618,11 @@ fn a_schedule_with_one_of_two_weekdays_leaves_the_end_open() {
         let expected = format!("09-08..{last} exams 12-09..12-22 {code}");
         assert_eq!(found, expected.trim(), "{days}\n{schedule}");
     }
+    // The Thursday after the last row is an exam day already.
+    let text = format!(
+        "Final exam period: December 3 to 16, 2026.\nLectures: Tuesdays and Thursdays, 10-12\n\n{once}"
+    );
+    assert_eq!(read(&text), "09-08..12-01 exams 12-03..12-16");
 }
 
 /// A row that calls off only the seminar or the tutorial gives the course no day off.

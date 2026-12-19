@@ -2,8 +2,12 @@
 //! another one about it.
 
 use super::close_texts::{
-    CHINESE, ENGLISH, EXAMS, FRENCH, GERMAN, in_words, read, rows, with_line,
+    CHINESE, ENGLISH, EXAMS, FRENCH, GERMAN, in_words, read, result, rows, with_line,
 };
+use super::extraction::{ClaimKind, WeekKind};
+use super::proof::NotShownCode;
+use super::reading::tests::{FALL, claim, inputs};
+use super::scan;
 
 /// The day stands before the exam's name, with a time, a room or a week's number at most.
 #[test]
@@ -110,6 +114,20 @@ fn an_exam_weeks_before_the_last_class_is_listed() {
     ] {
         assert_eq!(with_line(outline, line), format!("exam {day}"), "{line}");
     }
+    // One that is listed for its own words is listed once.
+    let line = "Register for the final exam on October 14, 2026";
+    let outline = format!("DEMO101 Demo, Fall 2026\n{ENGLISH}{line}\n");
+    let inputs = inputs(&[("outline", &outline)], FALL);
+    let mut answer = scan::scan(&inputs.sources);
+    let exam = claim(ClaimKind::FinalExam, "2026-10-14", None, line);
+    answer.claims.push(exam);
+    let found = inputs.propose(&answer, &inputs.sources, None);
+    let found = found.unwrap_or_else(|_| panic!("no proposal"));
+    let exams = found
+        .not_shown
+        .iter()
+        .filter(|what| what.code == NotShownCode::FinalExam);
+    assert_eq!(exams.count(), 1, "{:?}", found.not_shown);
 }
 
 /// A long line that goes on in the next one: the words of another line say nothing of a date that
@@ -273,4 +291,20 @@ fn a_row_that_names_the_last_class_is_one() {
             "{what} {found}"
         );
     }
+}
+
+/// A row that holds the final exam is no last class, also where a model calls it a week of classes.
+#[test]
+fn a_row_with_the_final_exam_is_no_last_class() {
+    let once = rows(&["2026-09-08"], 13, ("Maps", "Harbours"), &in_words);
+    let exam = "Week 14 (Dec 8): Final exam, 2 pm";
+    let text = format!("DEMO101 Demo, Fall 2026\n{EXAMS}{once}{exam}\n");
+    let inputs = inputs(&[("outline", &text)], FALL);
+    let mut answer = scan::scan(&inputs.sources);
+    for row in &mut answer.weeks {
+        row.kind = WeekKind::Teaching;
+    }
+    let found = result(inputs.propose(&answer, &inputs.sources, None).ok());
+    assert!(found.starts_with("09-08..12-01 exam 12-08 "), "{found}");
+    assert!(!found.contains("LastClass"), "{found}");
 }
