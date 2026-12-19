@@ -101,7 +101,7 @@ move.
 - **What's new matches what ships.** Every feature this release turns on for students has its
   `WhatsNewTopic` row in `crates/pagelamp-app/src/updates.rs` (`WHATS_NEW`, introduced in this
   version) and its desktop copy, and no row names a feature that is still behind a switch
-  (`DATES_V2_UI`, `CALENDAR_UI`, `AI_SETUP_ENABLED`, and any later one) in this build. A row lands in
+  (`AI_WRITING_ENABLED`, `CHATGPT_PLAN_OFFERED`…) in this build. A row lands in
   the same branch as its feature. A row that first ships in a later release than its
   `introduced_in` version is never shown to people upgrading from that version, so fix the
   version before tagging.

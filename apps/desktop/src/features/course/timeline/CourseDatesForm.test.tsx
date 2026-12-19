@@ -9,8 +9,7 @@ import i18n from "@/i18n";
 import { keepLegacyDates } from "@/test/legacyDates";
 import { openCourse } from "../testing";
 
-// The dates form v2 (behind DATES_V2_UI, which is on in tests). Courses of the uoft-fall and
-// phases mock scenarios.
+// The course dates form. Courses of the uoft-fall and phases mock scenarios.
 const UNLABELLED = "canvas:canvas.demo.test/course/240";
 const FITTED = "canvas:canvas.demo.test/course/332"; // week from the professor's posts
 const LEGACY = "canvas:canvas.demo.test/course/205"; // a v0.1 start date to check
@@ -722,6 +721,58 @@ describe("course dates form v2 — also use these dates in", () => {
     await user.click(screen.getByRole("button", { name: "Clear my dates" }));
     await screen.findByText("Your dates were cleared");
     expect(screen.queryByText(failed)).toBeNull();
+  });
+
+  it.each([
+    ["cleared", null],
+    ["replaced", CALENDAR],
+  ])("stops saying so once the dates here are %s elsewhere", async (_, elsewhere) => {
+    const api = fallTerm();
+    const { user, form, queryClient } = await openOver(api, FITTED);
+    const group = await others();
+    vi.spyOn(api, "applyCourseDatesTo").mockRejectedValueOnce(new Error("Synthetic failure"));
+    const first = within(form).getByLabelText("First day of classes");
+    await user.clear(first);
+    await user.type(first, "2026-09-16");
+    await user.click(saveButton());
+    const failed = "Your dates are saved for this course. The other courses weren't changed.";
+    expect(await within(form).findByText(failed)).toBeInTheDocument();
+    // Read again with nothing changed (a sync, say): still said, and the ticks stay.
+    await act(() => queryClient.invalidateQueries());
+    expect(within(form).getByText(failed)).toBeInTheDocument();
+    expect(within(group).getByRole("checkbox", { name: /DEM240H5/ })).toBeChecked();
+    // On the command line, then the course is read again.
+    await api.setCourseDates(FITTED, elsewhere);
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() => expect(first).not.toHaveValue("2026-09-16"));
+    expect(within(form).queryByText(failed)).toBeNull();
+  });
+
+  it("stops saying so once the dates here are cleared, though the ones shown stay", async () => {
+    const api = fallTerm();
+    const { user, form, queryClient } = await openOver(api, FITTED);
+    await others();
+    vi.spyOn(api, "applyCourseDatesTo").mockRejectedValueOnce(new Error("Synthetic failure"));
+    const first = within(form).getByLabelText("First day of classes");
+    await user.clear(first);
+    await user.type(first, "2026-09-16");
+    await user.click(saveButton());
+    const failed = "Your dates are saved for this course. The other courses weren't changed.";
+    expect(await within(form).findByText(failed)).toBeInTheDocument();
+    // The school's calendar has the same day, so it stays filled in without the student's.
+    resolvedAs(api, FITTED, {
+      anchor: "institution_calendar",
+      teaching: [{ first_class: "2026-09-16", last_class: null, first_week_number: 1 }],
+      breaks: [],
+      exams_end: null,
+    });
+    await api.setCourseDates(FITTED, null);
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() =>
+      expect(within(form).queryByRole("button", { name: "Clear my dates" })).toBeNull(),
+    );
+    expect(first).toHaveValue("2026-09-16");
+    expect(within(form).queryByText(failed)).toBeNull();
   });
 
   it("takes one Save at a time, and keeps the list as it is meanwhile", async () => {

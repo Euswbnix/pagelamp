@@ -65,7 +65,6 @@ const SCREENS = {
   "policy-access": {
     hash: `#/courses/${encodeURIComponent("folder:demo-courses/course/DEMO101")}?tab=policy`,
     scenario: "demo",
-    unreleased: true,
     act: `document.querySelector("main").scrollTop = 1e6; await wait(400);`,
   },
   "course-settings": {
@@ -86,7 +85,6 @@ const SCREENS = {
   proposals: {
     hash: `#/courses/${encodeURIComponent("canvas:canvas.demo.test/course/332")}?tab=timeline`,
     scenario: "proposals",
-    unreleased: true,
   },
   // The toolbar row once content scrolls under it (glass, and the title echo).
   scrolled: {
@@ -94,30 +92,25 @@ const SCREENS = {
     scenario: "demo",
     act: `document.querySelector("main").scrollTop = 320; await wait(400);`,
   },
-  // AI settings (M1/M2, behind AI_SETUP_ENABLED; mock mode only, so `unreleased`): the
-  // ChatGPT-plan card, API-key and local rows, feature routing, budget, usage, and the
-  // disclosure sheet.
+  // AI settings (M1): the local and API-key rows, feature routing, budget, usage, and the
+  // disclosure sheet. The ChatGPT-plan card (M2) is `unreleased`: no release offers the plan.
   "ai-models": {
     hash: "#/settings",
-    unreleased: true,
-    scenario: "codex-plus",
+    scenario: "ai-local",
     act: scrollToHeading("AI models", "AI 模型"),
   },
   "ai-keys": {
     hash: "#/settings",
-    unreleased: true,
     scenario: "ai-key",
     act: scrollToHeading("AI models", "AI 模型"),
   },
   "ai-features": {
     hash: "#/settings",
-    unreleased: true,
     scenario: "ai-key",
     act: scrollToHeading("Which model does what", "各项功能用哪个模型"),
   },
   "ai-usage": {
     hash: "#/settings",
-    unreleased: true,
     scenario: "ai-key",
     act: scrollToHeading("AI usage", "AI 用量"),
   },
@@ -129,7 +122,6 @@ const SCREENS = {
   },
   "ai-disclosure": {
     hash: "#/settings",
-    unreleased: true,
     scenario: "ai-disclosure-changed",
     act: `${scrollToHeading("AI models", "AI 模型")}
   [...document.querySelectorAll("button")].find((b) => /Review and turn on|查看并启用/.test(b.textContent)).click();

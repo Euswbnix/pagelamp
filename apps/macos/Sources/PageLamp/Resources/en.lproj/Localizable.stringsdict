@@ -35,22 +35,6 @@
 			<string>kept up to %1$ld days</string>
 		</dict>
 	</dict>
-	<key>calendar.sameSession.ownCalendarThere</key>
-	<dict>
-		<key>NSStringLocalizedFormatKey</key>
-		<string>%2$#@count@</string>
-		<key>count</key>
-		<dict>
-			<key>NSStringFormatSpecTypeKey</key>
-			<string>NSStringPluralRuleType</string>
-			<key>NSStringFormatValueTypeKey</key>
-			<string>ld</string>
-			<key>one</key>
-			<string>Not used in %1$@: it counts its weeks from a calendar of its own. Change that calendar under Course dates, on that course's Timeline tab.</string>
-			<key>other</key>
-			<string>Not used in %1$@: they count their weeks from calendars of their own. Change those calendars under Course dates, on each course's Timeline tab.</string>
-		</dict>
-	</dict>
 	<key>calendar.sameSession.saved</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -134,7 +118,7 @@
 	<key>calendar.sameSession.skipped.own_calendar</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
-		<string>%3$#@count@</string>
+		<string>%2$#@count@</string>
 		<key>count</key>
 		<dict>
 			<key>NSStringFormatSpecTypeKey</key>
@@ -142,9 +126,9 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>one</key>
-			<string>Not used in %1$@: it counts its weeks from a calendar of its own. Change that calendar with the %2$@ command.</string>
+			<string>Not used in %1$@: it counts its weeks from a calendar of its own. Change that calendar under Course dates, on that course's Timeline tab.</string>
 			<key>other</key>
-			<string>Not used in %1$@: they count their weeks from calendars of their own. Change those calendars with the %2$@ command.</string>
+			<string>Not used in %1$@: they count their weeks from calendars of their own. Change those calendars under Course dates, on each course's Timeline tab.</string>
 		</dict>
 	</dict>
 	<key>calendar.sameSession.skipped.starts_late</key>

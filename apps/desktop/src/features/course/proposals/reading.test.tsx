@@ -386,11 +386,23 @@ describe("Read the syllabus with AI: setup and staleness", () => {
     expect(within(section).queryByRole("button", { name: /Read the syllabus/ })).toBeNull();
     unmount();
 
-    renderRoute("/courses", { api });
+    // Nor for a moment, while PageLamp doesn't know yet that there is no model.
+    const real = api.estimateGeneration;
+    let answer: () => void = () => {};
+    api.estimateGeneration = vi.fn(async (request) => {
+      await new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      return real(request);
+    });
+    const { queryClient } = renderRoute("/courses", { api });
     await screen.findByRole("heading", { level: 2, name: "This week" });
-    await waitFor(() =>
-      expect(screen.queryByRole("region", { name: "Read syllabi with AI" })).toBeNull(),
-    );
+    const batch = () => screen.queryByRole("region", { name: "Read syllabi with AI" });
+    await waitFor(() => expect(api.estimateGeneration).toHaveBeenCalledTimes(1));
+    expect(batch()).toBeNull();
+    await act(async () => answer());
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(batch()).toBeNull();
   });
 
   it("says when the reading stays on this computer", async () => {
@@ -442,6 +454,30 @@ describe("Read syllabi for N courses", () => {
     const rows = () => rowsOf(region);
     return { user, queryClient, region, rows };
   }
+
+  it("is there when the estimate fails, and stays while it is asked again", async () => {
+    const api = await batchApi();
+    const real = api.estimateGeneration;
+    let answer: () => void = () => {};
+    api.estimateGeneration = vi
+      .fn<typeof real>()
+      .mockRejectedValueOnce(new ApiError("internal", "Synthetic failure"))
+      .mockImplementation(async (request) => {
+        await new Promise<void>((resolve) => {
+          answer = resolve;
+        });
+        return real(request);
+      });
+    renderRoute("/courses", { api });
+    const region = await screen.findByRole("region", { name: "Read syllabi with AI" });
+    const read = within(region).getByRole("button", { name: /^Read syllabi for/ });
+    expect(read).toHaveAttribute("aria-disabled", "true");
+    // The button in it asks once more as it comes.
+    await waitFor(() => expect(api.estimateGeneration).toHaveBeenCalledTimes(2));
+    expect(region).toBeInTheDocument();
+    await act(async () => answer());
+    await waitFor(() => expect(read).not.toHaveAttribute("aria-disabled"));
+  });
 
   it("reads each offered course and shows its dates; none is ticked or accepted unseen", async () => {
     const api = await batchApi();

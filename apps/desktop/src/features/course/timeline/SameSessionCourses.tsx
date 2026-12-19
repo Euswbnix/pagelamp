@@ -1,11 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useId, useState } from "react";
+import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { useApi } from "@/api/context";
 import { queryKeys, useApplyCourseDatesTo, useSessionCourses } from "@/api/queries";
 import type { ApplySkipReason, ReplacedDates, SessionCourse } from "@/api/types";
-import { CODE, SentenceWithCode } from "@/components/common/SentenceWithCode";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -20,33 +19,20 @@ import { Label } from "@/components/ui/label";
  * copied from another course isn't its own (the facade's `own_calendar` is false for it): it is
  * offered like any dates, and replaced when ticked.
  *
- * Both dates forms use it. From a course with a calendar in force a copy gives that calendar,
- * whole: form v2 edits the calendar and offers the list; v1 can't, and names the command.
+ * From a course with a calendar in force a copy gives that calendar, whole.
  */
 export interface SameSessionChoice {
   courses: SessionCourse[];
   /**
-   * Form v1 on a course that counts its weeks from a calendar in force (its timeline says so):
-   * what the facade would copy is that calendar, not the dates in the form, so the form offers
-   * no list. Always false in form v2, whose dates are that calendar.
-   */
-  ownCalendar: boolean;
-  /**
-   * That calendar can't be copied (the facade's `copy_refused`: it has no first day of
-   * classes), so v1 offers no command for it either, and v2 gives nothing until a first day is
-   * saved.
+   * This course's calendar in force can't be copied (the facade's `copy_refused`: it has no first
+   * day of classes), so the form gives nothing until a first day is saved.
    */
   copyRefused: boolean;
   /**
    * The dates here start later than the term (the facade's `starts_late`): the others began when
-   * the term did, so these stay in this course, in both forms.
+   * the term did, so these stay in this course.
    */
   startsLate: boolean;
-  /**
-   * PageLamp isn't sure about that calendar (the facade's `copy_in_doubt`), and a copy of it is
-   * an estimate too: said before copying, with the list in v2 and the command in v1.
-   */
-  copyInDoubt: boolean;
   /** The listing couldn't be had: the form says so instead of listing nothing. */
   failed: boolean;
   chosen: ReadonlySet<string>;
@@ -66,10 +52,7 @@ export interface SameSessionChoice {
   offerAgain: (courseIds: string[]) => void;
 }
 
-export function useSameSession(
-  courseId: string,
-  { ownCalendar }: { ownCalendar: boolean },
-): SameSessionChoice {
+export function useSameSession(courseId: string): SameSessionChoice {
   const listing = useSessionCourses(courseId);
   const courses = listing.data?.courses ?? [];
   // What the student chose stays when the listing is read again (after a save, a sync); a
@@ -94,14 +77,12 @@ export function useSameSession(
   const startsLate = listing.data?.starts_late ?? false;
   return {
     courses,
-    ownCalendar,
     copyRefused: listing.data?.copy_refused ?? false,
     startsLate,
-    copyInDoubt: listing.data?.copy_in_doubt ?? false,
     failed: listing.isError,
     chosen,
     ticked:
-      listing.isError || ownCalendar || startsLate
+      listing.isError || startsLate
         ? []
         : courses.filter((c) => chosen.has(c.course_id) && !c.own_calendar),
     setChosen: (id, on) =>
@@ -128,42 +109,21 @@ export function useSameSession(
  */
 export function SameSessionCourses({
   choice,
-  disabled = false,
-  hint = "hint",
+  disabled,
+  hint,
 }: {
   choice: SameSessionChoice;
-  disabled?: boolean;
-  /** What goes along: form v2 says it (a whole calendar, or only two dates). */
-  hint?: "hint" | "hintCalendar" | "hintDates";
+  disabled: boolean;
+  /** What goes along: a whole calendar, or only two dates. */
+  hint: "hintCalendar" | "hintDates";
 }) {
   const { t } = useTranslation("calendar");
   if (choice.failed) {
-    // A course with a calendar of its own gives nothing to the others from here, listed or not;
-    // and unlisted, there may be no other course to speak of.
-    if (choice.ownCalendar) return null;
     return <p className="text-sm text-muted-foreground">{t("sameSession.listFailed")}</p>;
   }
   if (choice.courses.length === 0) return null;
   if (choice.startsLate) {
     return <p className="text-sm text-muted-foreground">{t("sameSession.startsLate")}</p>;
-  }
-  if (choice.ownCalendar) {
-    if (choice.copyRefused) {
-      return (
-        <p className="text-sm text-muted-foreground">{t("sameSession.sourceCalendarRefused")}</p>
-      );
-    }
-    return (
-      <div className="space-y-1 text-sm text-muted-foreground">
-        <p>
-          <SentenceWithCode
-            text={t("sameSession.sourceCalendar", { command: CODE })}
-            code="pagelamp course copy-dates"
-          />
-        </p>
-        {choice.copyInDoubt ? <p>{t("sameSession.inDoubt")}</p> : null}
-      </div>
-    );
   }
   // Every one with a calendar of its own: nothing can be ticked, and the form says why.
   const noneTickable = choice.courses.every((c) => c.own_calendar);
@@ -243,36 +203,13 @@ function CourseRow({
  * put back, once they are read again. A course the dates couldn't be used in is named with the
  * reason, one sentence per reason.
  * Resolves to the courses that got them, or null when the apply failed (this course's dates
- * are saved all the same; `failed` is told why). `changedInApp`: form v2 is the one shown, so a
- * course's own calendar is changed in the app, with that form, not with the CLI.
+ * are saved all the same; `failed` is told why).
  */
-export function useApplyToSession(
-  courseId: string,
-  { changedInApp = false }: { changedInApp?: boolean } = {},
-) {
+export function useApplyToSession(courseId: string) {
   const { t } = useTranslation("calendar");
   const api = useApi();
   const client = useQueryClient();
   const apply = useApplyCourseDatesTo();
-
-  /**
-   * Why `courses` didn't get the dates. A course with a calendar of its own is told where that
-   * calendar is changed: in its dates form (v2), or with the CLI, the one place there is while
-   * form v1 is the one shown.
-   */
-  function skippedLine(reason: ApplySkipReason, courses: string[]): ReactNode {
-    const values = { count: courses.length, courses: courses.join(", ") };
-    if (reason !== "own_calendar") return t(`sameSession.skipped.${reason}`, values);
-    if (changedInApp) return t("sameSession.ownCalendarThere", values);
-    // The command in code style: the sentence stays text, so nothing in a course's name or
-    // code is ever read as markup.
-    return (
-      <SentenceWithCode
-        text={t("sameSession.skipped.own_calendar", { ...values, command: CODE })}
-        code="pagelamp course calendar"
-      />
-    );
-  }
 
   async function undo(
     replaced: ReplacedDates[],
@@ -304,7 +241,7 @@ export function useApplyToSession(
     options: {
       saved: boolean;
       afterUndo: (courseIds: string[]) => void;
-      failed?: (error: unknown) => void;
+      failed: (error: unknown) => void;
     },
   ) => {
     // The listing read again with the save failed: the form says the dates stay in this course,
@@ -317,7 +254,7 @@ export function useApplyToSession(
     try {
       report = await apply.mutateAsync({ from: courseId, to: targets.map((c) => c.course_id) });
     } catch (error) {
-      options.failed?.(error);
+      options.failed(error);
       return null;
     }
     const applied = targets.filter((c) => report.applied.includes(c.course_id));
@@ -338,7 +275,10 @@ export function useApplyToSession(
     }
     const lines = [...skipped].map(([reason, courses]) => ({
       reason,
-      line: skippedLine(reason, courses),
+      line: t(`sameSession.skipped.${reason}`, {
+        count: courses.length,
+        courses: courses.join(", "),
+      }),
     }));
     if (lines.length === 1) toast.warning(lines[0]?.line);
     else if (lines.length > 1) {

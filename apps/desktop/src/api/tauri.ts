@@ -155,8 +155,7 @@ export function createTauriApi(): PageLampApi {
     setCourseMaterialSharing: (courseId, answer) =>
       call("set_course_material_sharing", { course: courseId, answer }),
 
-    // AI setup (M1). The commands are real; AI_SETUP_ENABLED (lib/features.ts) keeps the screens
-    // that call them out of release builds until the release that ships them.
+    // AI setup (M1).
     aiStatus: () => call("ai_status"),
     modelProviderPresets: () => call("model_provider_presets"),
     addModelProvider: (preset, baseUrl, apiKey) =>

@@ -3,7 +3,6 @@ import { PageHeader } from "@/components/common/PageHeader";
 import { AiModelsSection } from "@/features/ai/AiModelsSection";
 import { UsageSection } from "@/features/ai/UsageSection";
 import { RemovedCoursesSection } from "@/features/course/removal/RemovedCoursesSection";
-import { AI_SETUP_ENABLED } from "@/lib/features";
 import { AboutSection } from "./AboutSection";
 import { AppearanceSection } from "./AppearanceSection";
 import { DataSection } from "./DataSection";
@@ -25,12 +24,8 @@ export function SettingsPage() {
         <DataSection />
         <RemovedCoursesSection />
         <PrivacySection />
-        {AI_SETUP_ENABLED ? (
-          <>
-            <AiModelsSection />
-            <UsageSection />
-          </>
-        ) : null}
+        <AiModelsSection />
+        <UsageSection />
         <UpdatesSection />
         <HelpSection />
         <AboutSection />

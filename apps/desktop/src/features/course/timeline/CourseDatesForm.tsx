@@ -1,14 +1,16 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Plus, Trash2 } from "lucide-react";
 import { type FormEvent, type ReactNode, type Ref, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { type ApiError, toApiError } from "@/api/errors";
-import { useConfirmCourseDates } from "@/api/queries";
+import { queryKeys, useConfirmCourseDates } from "@/api/queries";
 import { useSetCourseDates } from "@/api/removalQueries";
 import type {
   BreakKind,
   Course,
   CourseDatesInput,
+  CourseOverview,
   CourseTimeline,
   TermResolution,
 } from "@/api/types";
@@ -246,7 +248,7 @@ function toInput(s: DatesState, initial: DatesState): CourseDatesInput {
 }
 
 /**
- * The course dates form v2 (calendar design §7.10; F2): first and last day of classes, end of
+ * "Course dates" (calendar design §7.10, form v2): first and last day of classes, end of
  * exams, breaks, and a second part for full-year courses. Prefilled from the resolver; saving
  * writes the student's calendar (the top authority), "Clear my dates" removes it.
  *
@@ -319,8 +321,9 @@ export function CourseDatesForm({
   // Or one without a break where the school has a reading week: saved as it is, it has none.
   const breaksUnknown =
     inForce && timeline.evidence_items.some(({ code }) => code === "breaks_unknown");
-  const session = useSameSession(course.id, { ownCalendar: false });
-  const applyToSession = useApplyToSession(course.id, { changedInApp: true });
+  const client = useQueryClient();
+  const session = useSameSession(course.id);
+  const applyToSession = useApplyToSession(course.id);
 
   const filled = initialState(term);
   const initial = edit?.recountSecond ? { ...filled, secondWeek: null } : filled;
@@ -329,9 +332,10 @@ export function CourseDatesForm({
   const [shown, setShown] = useState(initialDates);
   /** What the form found wrong before sending anything: a missing date, the order, two breaks. */
   const [problem, setProblem] = useState<Missing | "invalid" | "breaksOverlap" | null>(null);
-  /** Why the save here failed; `applyError`: why the copy to the others did, after the save. */
+  /** Why the save here failed. */
   const [saveError, setSaveError] = useState<ApiError | null>(null);
-  const [applyError, setApplyError] = useState<ApiError | null>(null);
+  /** Why the copy to the others failed after the save, and the dates in force here by then. */
+  const [copyFailed, setCopyFailed] = useState<{ error: ApiError; dates: string } | null>(null);
   const [pending, setPending] = useState(false);
   // When the dates in force change (saved, cleared, synced), start again from them. A break that
   // is still there keeps its row, so focus stays in it after Enter.
@@ -347,11 +351,14 @@ export function CourseDatesForm({
         return { ...row, key: kept?.key ?? firstFree + i };
       }),
     });
-    // What was wrong with the dates typed before goes with them. (A copy that failed is said
-    // until the next change here: it comes right after the save that changed these dates.)
+    // What was wrong with the dates typed before goes with them. A copy that failed is said on
+    // after the save that came before it, until these dates change again, here or elsewhere.
     setProblem(null);
     setSaveError(null);
+    if (copyFailed?.dates !== initialDates) setCopyFailed(null);
   }
+  // It says that the student's dates are saved here: not any more once they are cleared.
+  const applyError = own ? copyFailed?.error : undefined;
 
   // A proposal can be accepted as shown; the student's own dates only once changed.
   const changed = !!edit || datesOf(state) !== initialDates;
@@ -366,7 +373,7 @@ export function CourseDatesForm({
   function clearErrors() {
     setProblem(null);
     setSaveError(null);
-    setApplyError(null);
+    setCopyFailed(null);
   }
 
   function update(patch: Partial<DatesState>) {
@@ -410,6 +417,12 @@ export function CourseDatesForm({
     }
   }
 
+  /** Read from what the save left behind: this form may not have been told of it yet. */
+  function datesInForce(): string {
+    const read = client.getQueryData<CourseOverview>(queryKeys.course(course.id));
+    return read ? datesOf(initialState(read.timeline.term)) : initialDates;
+  }
+
   // Saved here, then given to the courses ticked; one toast says what happened to both.
   async function saveAndApply() {
     const saving = savesDates || unconfirmed;
@@ -422,7 +435,7 @@ export function CourseDatesForm({
       const applied = await applyToSession(session.ticked, {
         saved: saving,
         afterUndo: session.offerAgain,
-        failed: (error) => setApplyError(toApiError(error)),
+        failed: (error) => setCopyFailed({ error: toApiError(error), dates: datesInForce() }),
       });
       if (applied) session.untick(applied);
     } catch (error) {
