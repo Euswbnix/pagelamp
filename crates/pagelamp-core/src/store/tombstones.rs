@@ -382,8 +382,8 @@ impl Store {
         })
     }
 
-    /// After a purge or a source's removal, outside any transaction, so that nothing of what was
-    /// deleted stays in the files. First the database file is rewritten with what it still holds
+    /// After a purge, a source's removal or that of all AI data, outside any transaction, so that
+    /// nothing of what was deleted stays in the files. First the database file is rewritten with what it still holds
     /// (`VACUUM`, if `REWRITE_DUE_KEY` says so): zeroed or not, SQLite leaves copies of rows
     /// where it moved them within or between pages, and of text that a sync replaced. Then the
     /// WAL is emptied. Best effort: a rewrite that fails (another program is writing, or there

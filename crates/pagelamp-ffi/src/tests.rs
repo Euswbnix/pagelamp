@@ -328,6 +328,7 @@ const MIRRORED: &[&str] = &[
     "SyllabusOffer",
     "ReadCalendarOptions",
     "CalendarRunOutcome",
+    "ProposalPreview",
     "CalendarBatchEvent",
     // Carried as `PageLampError` (error.rs).
     "AppError",

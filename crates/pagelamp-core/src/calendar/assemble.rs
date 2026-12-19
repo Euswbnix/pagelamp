@@ -28,7 +28,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::extraction::{ClaimKind, WeekKind};
-use super::numbering::{Numbering, Row, Stated, Table};
+use super::numbering::{Numbering, Row, Said, Stated, Table};
 use super::proof::{
     Claimed, DatedClass, Facts, NotShown, NotShownCode, WeekMark, is_only_work, last_before_exams,
 };
@@ -73,7 +73,13 @@ const FIT_DISAGREE_DAYS: i64 = 7;
 const MIN_FIT_WEEKS: usize = 3;
 const LMS_BEFORE_DAYS: i64 = 7;
 const LMS_AFTER_DAYS: i64 = 21;
-const CLASS_EVENT_DAYS: i64 = 3;
+/// So many days a class event may come before the first class.
+const CLASS_EVENT_BEFORE_DAYS: i64 = 3;
+/// And so many after it: a weekly class first meets within the week.
+const CLASS_EVENT_AFTER_DAYS: i64 = 6;
+/// How far back every sync reads class events at least (Canvas's own calendar with a token: 8
+/// days before the UTC date; a calendar feed: 30). What came before is gone from the database.
+const CLASS_EVENTS_KEPT_DAYS: i64 = 7;
 const MIN_NOTE_SAMPLES: usize = 3;
 
 /// What a proposed date is.
@@ -120,7 +126,7 @@ pub struct ProposedDate {
     pub label: String,
     pub evidence: Vec<DateEvidence>,
     pub alternatives: Vec<AlternativeDate>,
-    /// For `week_start`.
+    /// For `week_start`. Of a `first_class`: the number of its week, as the schedule counts it.
     pub week: Option<u32>,
     /// For `break_span`.
     pub break_kind: Option<BreakKind>,
@@ -232,7 +238,8 @@ pub struct CrossChecks {
     pub fit: Option<(NaiveDate, usize)>,
     /// The LMS course's start, when plausible.
     pub lms_course_start: Option<NaiveDate>,
-    /// The earliest class event linked to the course.
+    /// The earliest class event linked to the course that the last sync read: the first one of
+    /// the term only near its start (`class_event_disagrees`).
     pub first_class_event: Option<NaiveDate>,
     /// Week-numbered material observations: (posting day, week).
     pub observations: Vec<(NaiveDate, u32)>,
@@ -287,6 +294,8 @@ pub struct Assembled {
     pub resulting_week_today: Option<u32>,
     pub resulting_phase: CoursePhase,
     pub changes: Vec<CalendarChange>,
+    /// What the calendar's numbers of the weeks come from.
+    pub(super) said: Said,
 }
 
 /// The run as a whole failed (V10): the reader's output is not usable.
@@ -1014,7 +1023,11 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
             start: e.date,
             end: e.end.unwrap_or(e.date),
         }),
-        final_exam_on: final_field.as_ref().map(|f| f.date),
+        // Not while the materials disagree: no form has a place to choose its day in.
+        final_exam_on: final_field
+            .as_ref()
+            .filter(|f| f.alternatives.is_empty())
+            .map(|f| f.date),
         weeks: weeks
             .iter()
             .filter_map(|w| {
@@ -1077,7 +1090,7 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         }
     }
     if let Some(event) = input.checks.first_class_event
-        && days_between(event, calendar.segments[0].first_class).abs() > CLASS_EVENT_DAYS
+        && class_event_disagrees(event, calendar.segments[0].first_class, input.today)
     {
         conflicts.push(CalendarConflict {
             code: ConflictCode::DisagreesWithClassEvent,
@@ -1138,7 +1151,10 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
 
     // The proposal's dates, as the student reviews them.
     for (index, field) in first_fields.iter().enumerate() {
-        dates_out.push(field.proposed(DateKind::FirstClass, u32::try_from(index).unwrap_or(0)));
+        let mut date = field.proposed(DateKind::FirstClass, u32::try_from(index).unwrap_or(0));
+        let half = calendar.segments.get(index);
+        date.week = half.map(|half| half.first_week_number);
+        dates_out.push(date);
     }
     for (index, field) in last_fields.iter().enumerate() {
         if let Some(field) = field {
@@ -1225,6 +1241,11 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         resulting_week_today,
         resulting_phase,
         changes,
+        said: Said {
+            rows,
+            noted: validated.noted_breaks.clone(),
+            restarts: input.checks.facts.restarts,
+        },
     })
 }
 
@@ -1853,6 +1874,15 @@ pub struct ProposalOutcome {
     pub changes: Vec<CalendarChange>,
 }
 
+/// V8: whether the earliest class event disagrees with the proposed first class. One before it
+/// always does. One after it only while the sync still holds the first classes: later in the term
+/// the earliest event is simply last week's, and that the first ones are missing says nothing.
+fn class_event_disagrees(event: NaiveDate, first_class: NaiveDate, today: NaiveDate) -> bool {
+    let after = days_between(first_class, event);
+    let holds_the_start = days_between(first_class, today) <= CLASS_EVENTS_KEPT_DAYS;
+    after < -CLASS_EVENT_BEFORE_DAYS || (after > CLASS_EVENT_AFTER_DAYS && holds_the_start)
+}
+
 /// §7.6: today's week and phase under `calendar`, and what changes compared with `current`.
 /// Recomputed whenever a proposal is shown, so it follows a calendar accepted meanwhile.
 pub fn outcome_of(
@@ -2188,6 +2218,33 @@ mod tests {
         let a = assemble(&input(&v, date(2026, 9, 28))).unwrap();
         assert_eq!(misfits(&a), [(Some(date(2026, 10, 1)), 2)]);
         assert!(!a.passing);
+    }
+
+    /// Two materials give the final exam another day: no form asks which, so neither is kept as
+    /// the day of the exam. The proposal shows both.
+    #[test]
+    fn a_final_exam_the_materials_disagree_about_has_no_day() {
+        let exam = |day, material: &str| {
+            let mut said = claim(
+                ClaimKind::FinalExam,
+                date(2026, 12, day),
+                None,
+                "Final exam",
+            );
+            said.evidence = evidence(material);
+            said
+        };
+        for (other, kept) in [(16, None), (15, Some(date(2026, 12, 15)))] {
+            let mut dates = fall();
+            dates.extend([exam(15, "outline"), exam(other, "announcement")]);
+            let v = validated(dates, Vec::new());
+            let a = assemble(&input(&v, date(2026, 9, 28))).unwrap();
+            assert_eq!(a.calendar.final_exam_on, kept);
+            let shown = a.dates.iter().find(|d| d.kind == DateKind::FinalExam);
+            let others = shown.unwrap().alternatives.len();
+            assert_eq!(others, usize::from(kept.is_none()));
+            assert!(!a.passing || kept.is_some());
+        }
     }
 
     /// V9: the syllabus and a later schedule page disagree about the reading week.
@@ -3138,7 +3195,7 @@ mod tests {
             fit: Some((date(2026, 9, 14), 3)),
             // 29 days before the first class: outside −7/+21.
             lms_course_start: Some(date(2026, 8, 10)),
-            first_class_event: Some(date(2026, 9, 15)),
+            first_class_event: Some(date(2026, 9, 4)),
             observations: Vec::new(),
             school_reading_weeks: Vec::new(),
             stated: Vec::new(),
@@ -3178,6 +3235,37 @@ mod tests {
         let a = assemble(&i).unwrap();
         assert!(a.disagrees_with_notes && !a.passing);
         assert!(open(&a).contains(&disagree));
+    }
+
+    /// A sync reads class events only so far back. Later in the term the earliest one it has is
+    /// no first class, and it isn't offered as one.
+    #[test]
+    fn class_events_disagree_only_while_they_can_show_the_first_class() {
+        let v = validated(fall(), Vec::new());
+        let options = |event: NaiveDate, today: NaiveDate| {
+            let mut i = input(&v, today);
+            i.checks.first_class_event = Some(event);
+            let a = assemble(&i).unwrap();
+            let class = ConflictCode::DisagreesWithClassEvent;
+            let conflict = a.conflicts.into_iter().find(|c| c.code == class);
+            conflict.map(|c| c.options.iter().map(|o| o.date).collect::<Vec<_>>())
+        };
+        let first = date(2026, 9, 8);
+        // At the start of the term: a weekly class first meets within the week.
+        let start = date(2026, 9, 15);
+        assert_eq!(options(date(2026, 9, 14), start), None);
+        let later = date(2026, 9, 15);
+        assert_eq!(options(later, start), Some(vec![first, later]));
+        assert_eq!(options(later, date(2026, 8, 20)), Some(vec![first, later]));
+        // A day more, and the sync may have left the first classes out.
+        assert_eq!(options(later, date(2026, 9, 16)), None);
+        assert_eq!(options(date(2026, 10, 14), date(2026, 10, 20)), None);
+        // One before the first class disagrees whenever it is seen.
+        for today in [date(2026, 8, 20), start, date(2026, 11, 2)] {
+            assert_eq!(options(date(2026, 9, 5), today), None);
+            let before = date(2026, 9, 4);
+            assert_eq!(options(before, today), Some(vec![first, before]));
+        }
     }
 
     #[test]

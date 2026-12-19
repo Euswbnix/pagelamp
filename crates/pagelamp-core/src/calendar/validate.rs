@@ -1287,13 +1287,18 @@ fn check_row<'a>(
     })
 }
 
-/// The nearest line before `row` that heads a week column: it starts with the word for week
-/// and has no number ("Week | Topic | Date", "Week  Date", "周次").
-fn week_header_before(source: &SourceMaterial, row: &str) -> Option<String> {
+/// Whether a line heads a week column: it starts with the word for week and has no number ("Week |
+/// Topic | Date", "Week  Date", "周次").
+pub(super) fn heads_week_column(line: &str) -> bool {
     static HEADER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)^[\s|*#_]*(?:(?:week|wk|semaine|sem)(?-u:\b)|[周週])[^\d]*$")
             .expect("valid regex")
     });
+    line.chars().count() <= MAX_HEADER_CHARS && HEADER.is_match(line)
+}
+
+/// The nearest line before `row` that heads a week column.
+fn week_header_before(source: &SourceMaterial, row: &str) -> Option<String> {
     let row_at = quote_position(&source.parts, row)?;
     let mut before = 0;
     let mut header = None;
@@ -1301,7 +1306,7 @@ fn week_header_before(source: &SourceMaterial, row: &str) -> Option<String> {
         if before >= row_at {
             break;
         }
-        if line.chars().count() <= MAX_HEADER_CHARS && HEADER.is_match(line) {
+        if heads_week_column(line) {
             header = Some(line.trim().to_string());
         }
         before += match_form(line)

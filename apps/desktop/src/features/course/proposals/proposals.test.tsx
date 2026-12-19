@@ -2,20 +2,42 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PageLampApi } from "@/api/client";
+import { ApiError } from "@/api/errors";
 import { createMockApi } from "@/api/mock";
-import type { CalendarCandidate, NotShown } from "@/api/types";
+import type {
+  CalendarCandidate,
+  CalendarProposal,
+  NotShown,
+  ProposedDate,
+  SourceSyncResult,
+} from "@/api/types";
+import { createQueryClient } from "@/app/Providers";
 import { brand } from "@/brand";
+import { addDays } from "@/features/courses/lib/plan";
 import { calendarToInput } from "@/lib/calendarInput";
+import { formatIsoDate } from "@/lib/format";
 import { DEMO310, openCourse } from "../testing";
 
 // Courses of the "proposals" mock scenario (src/api/mock/proposals.ts).
 const FITTED = "canvas:canvas.demo.test/course/332"; // AI proposal: alternatives + a conflict
 const UNLABELLED = "canvas:canvas.demo.test/course/240"; // scan proposal
 const LEGACY = "canvas:canvas.demo.test/course/205"; // stale accepted calendar
+const OUTDATED = "folder:demo-courses/course/PHS170"; // AI proposal, words gone from the outline
 
 beforeEach(() => {
   toast.dismiss();
 });
+
+/** The scenario's api, with what `change` makes of every proposal. */
+function apiWith(change: (proposal: CalendarProposal) => CalendarProposal | CalendarProposal[]) {
+  const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
+  const real = api.courseCalendar.bind(api);
+  vi.spyOn(api, "courseCalendar").mockImplementation(async (id) => {
+    const view = await real(id);
+    return { ...view, proposals: view.proposals.flatMap(change) };
+  });
+  return api;
+}
 
 async function openProposals(courseId: string, api?: PageLampApi) {
   const result = await openCourse(courseId, { query: "tab=timeline", scenario: "proposals", api });
@@ -52,6 +74,371 @@ describe("calendar proposal cards", () => {
     expect(
       screen.getByText("Found in the syllabus by PageLamp, confirmed by you"),
     ).toBeInTheDocument();
+  });
+
+  it("takes away a card that was decided elsewhere, and says so", async () => {
+    const { user, api, section } = await openProposals(UNLABELLED);
+    const view = await api.courseCalendar(UNLABELLED);
+    // As from the command line, while the page shows the card.
+    for (const { id } of view.proposals) await api.dismissCalendarProposal(id);
+    await user.click(within(section).getByRole("button", { name: "Accept" }));
+    expect(await screen.findByText("We couldn't find that.")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Proposed dates" })).toBeNull(),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Where this course is" })).toHaveFocus(),
+    );
+  });
+
+  /** The proposal's form with another first day typed in; then the proposal is dismissed. */
+  async function editDecided() {
+    const opened = await openProposals(UNLABELLED);
+    const { user, api, section } = opened;
+    await user.click(within(section).getByRole("button", { name: "Edit…" }));
+    const form = within(section).getByRole("form", { name: "Edit the proposed dates" });
+    const first = within(form).getByLabelText("First day of classes") as HTMLInputElement;
+    const typed = addDays(first.value, 1);
+    await user.clear(first);
+    await user.type(first, typed);
+    // As from the command line, while the student types.
+    for (const { id } of (await api.courseCalendar(UNLABELLED)).proposals) {
+      await api.dismissCalendarProposal(id);
+    }
+    return { ...opened, form, first, typed };
+  }
+
+  it("keeps the dates typed in a form whose proposal was decided elsewhere, and saves them", async () => {
+    const { user, api, form, first, typed } = await editDecided();
+    await user.click(within(form).getByRole("button", { name: "Accept these dates" }));
+    expect(await screen.findByText("Dates accepted")).toBeInTheDocument();
+    const { accepted } = await api.courseCalendar(UNLABELLED);
+    expect(accepted?.origin).toBe("user");
+    expect(accepted?.calendar.segments[0]?.first_class).toBe(typed);
+    await waitFor(() => expect(first).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Where this course is" })).toHaveFocus(),
+    );
+  });
+
+  it("keeps that form when the student comes back to the window, until it is closed", async () => {
+    const { user, queryClient, form, first, typed } = await editDecided();
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await act(() => queryClient.invalidateQueries());
+    expect(first).toHaveValue(typed);
+    expect(first).toHaveFocus();
+    await user.click(within(form).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("region", { name: "Proposed dates" })).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Where this course is" })).toHaveFocus(),
+    );
+  });
+
+  it("keeps chosen and typed dates in the form when a sync takes their question away", async () => {
+    let synced = false;
+    const api = apiWith((p) => {
+      if (!synced) return p;
+      const now = { ...p, conflicts: [] };
+      return [now, { ...now, id: 9001, origin: "scan", ai_label: null }];
+    });
+    const { user, queryClient, section } = await openProposals(FITTED, api);
+    const exams = () => within(section).queryByRole("radiogroup", { name: /^Exam period: / });
+    const chosen = within(exams() as HTMLElement).getAllByRole("radio")[1] as HTMLElement;
+    await user.click(chosen);
+    const [proposal] = (await api.courseCalendar(FITTED)).proposals;
+    const ends = proposal?.conflicts[0]?.options[1]?.end as string;
+    expect(ends).not.toBe(proposal?.calendar.exam_period?.end);
+
+    await user.click(within(section).getByRole("button", { name: "Edit…" }));
+    const form = within(within(section).getByRole("form", { name: "Edit the proposed dates" }));
+    const first = form.getByLabelText("First day of classes") as HTMLInputElement;
+    const typed = addDays(first.value, 1);
+    await user.clear(first);
+    await user.type(first, typed);
+
+    synced = true;
+    await act(() => queryClient.invalidateQueries());
+    // Its scan found dates too: the page shows what is stored now.
+    await within(section).findByRole("article", { name: "Dates found in the course's materials" });
+    expect(first).toHaveValue(typed);
+    expect(form.getByLabelText("End of exams (optional)")).toHaveValue(ends);
+    // Once the form is closed, the card is what is stored now.
+    await user.click(form.getByRole("button", { name: "Cancel" }));
+    expect(exams()).toBeNull();
+  });
+
+  it("asks once about a date that the materials and Canvas disagree about", async () => {
+    let settled = false;
+    let days: string[] = [];
+    const api = apiWith((p) => {
+      const [first] = p.dates;
+      if (first?.kind !== "first_class") return p;
+      const own = { date: first.date, label: first.label, evidence: first.evidence };
+      const later = { ...own, date: addDays(first.date, 7), first_week_number: 2 };
+      const canvas = { date: addDays(first.date, -7), label: "", evidence: [] };
+      days = [own.date, later.date, canvas.date];
+      const at = { kind: "first_class" as const, segment: 0 };
+      return {
+        ...p,
+        dates: [{ ...first, alternatives: [later] }, ...p.dates.slice(1)],
+        conflicts: settled
+          ? []
+          : [
+              { ...at, code: "disagrees_with_lms_dates", options: [own, canvas] },
+              { ...at, code: "disagrees_with_class_event", options: [own, later] },
+            ],
+      };
+    });
+    const accept = vi.spyOn(api, "acceptCalendarProposal");
+    const { user, queryClient, section } = await openProposals(FITTED, api);
+    const question = () => within(section).getByRole("radiogroup");
+    expect(question()).toHaveAccessibleName(
+      "First day of classes: This disagrees with the Canvas course dates. This disagrees with the class times in your calendar. The materials give different dates for this. Which is right?",
+    );
+    const radios = () => within(question()).getAllByRole("radio");
+    expect(radios()).toHaveLength(days.length);
+    // One of the reasons has no default, so the question has none.
+    for (const radio of radios()) expect(radio).not.toBeChecked();
+    expect(within(section).getByRole("button", { name: "Accept" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+
+    await user.click(radios()[1] as HTMLElement);
+    // The answer is about the date: it stays when the materials are all that still disagree.
+    settled = true;
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() =>
+      expect(question()).toHaveAccessibleName(
+        /^First day of classes: The materials give different/,
+      ),
+    );
+    expect(radios()).toHaveLength(2);
+    expect(radios()[1]).toBeChecked();
+    await user.click(within(section).getByRole("button", { name: "Accept with my choices" }));
+    expect(await screen.findByText("Dates accepted")).toBeInTheDocument();
+    expect(accept.mock.calls[0]?.[1]).toMatchObject({ first_class: days[1], first_week_number: 2 });
+  });
+
+  it("says beside each date what gives it", async () => {
+    const day = (iso: string) => formatIsoDate(iso, "en");
+    let names: string[][] = [];
+    const api = apiWith((p) => {
+      const [first] = p.dates;
+      const reading = p.dates.find((d) => d.kind === "break_span");
+      const read = first?.alternatives[0];
+      if (!first || !reading?.end || !read) return p;
+      const own = { date: first.date, label: first.label, evidence: first.evidence };
+      const bare = (date: string, end?: string) => ({ date, end, label: "", evidence: [] });
+      const notes = bare(addDays(first.date, 14));
+      const canvas = bare(addDays(first.date, -14));
+      const at = { kind: "first_class" as const, segment: 0 };
+      const [start, end] = [reading.date, reading.end];
+      const school = [addDays(start, 7), addDays(end, 7)] as const;
+      names = [
+        [
+          `${day(own.date)} — from Course outline`,
+          `${day(read.date)} — from Lecture schedule and the class times in your calendar`,
+          `${day(notes.date)} — from the week numbers in the professor's materials`,
+          `${day(canvas.date)} — from the Canvas course dates`,
+        ],
+        [
+          `${day(start)} – ${day(end)} — from the dates PageLamp worked out`,
+          `${day(school[0])} – ${day(school[1])} — from the university's calendar`,
+          "No break then",
+        ],
+      ];
+      return {
+        ...p,
+        dates: [{ ...first, alternatives: [read] }, ...p.dates.slice(1)],
+        conflicts: [
+          { ...at, code: "disagrees_with_notes", options: [own, notes] },
+          { ...at, code: "disagrees_with_lms_dates", options: [own, canvas] },
+          { ...at, code: "disagrees_with_class_event", options: [own, bare(read.date)] },
+          {
+            code: "differs_from_institution_calendar",
+            kind: "break_span",
+            segment: 0,
+            options: [bare(start, end), bare(...school)],
+          },
+        ],
+      };
+    });
+    const { section } = await openProposals(FITTED, api);
+    const questions = within(section).getAllByRole("radiogroup");
+    expect(questions).toHaveLength(names.length);
+    for (const [i, question] of questions.entries()) {
+      const radios = within(question).getAllByRole("radio");
+      expect(radios).toHaveLength(names[i]?.length ?? 0);
+      for (const [j, radio] of radios.entries()) {
+        expect(radio).toHaveAccessibleName(names[i]?.[j]);
+      }
+    }
+  });
+
+  it("asks again when a conflict brings a date the student hasn't seen", async () => {
+    let synced = false;
+    const api = apiWith((p) => {
+      const [first] = p.dates;
+      const [exams] = p.conflicts;
+      const [own] = exams?.options ?? [];
+      if (!synced || !first || !exams || !own?.end) return p;
+      const later = { ...own, end: addDays(own.end, 3) };
+      const other = { date: addDays(first.date, 1), label: "", evidence: [] };
+      return {
+        ...p,
+        dates: [{ ...first, alternatives: [...first.alternatives, other] }, ...p.dates.slice(1)],
+        conflicts: [{ ...exams, options: [own, later] }],
+      };
+    });
+    const { user, queryClient, section } = await openProposals(FITTED, api);
+    const radios = (name: RegExp) =>
+      within(within(section).getByRole("radiogroup", { name })).getAllByRole("radio");
+    const [EXAMS, FIRST] = [/^Exam period: /, /^First day of classes: /];
+    await user.click(radios(EXAMS)[0] as HTMLElement);
+    await user.click(radios(FIRST)[1] as HTMLElement);
+    const accept = within(section).getByRole("button", { name: "Accept with my choices" });
+    await waitFor(() => expect(accept).not.toHaveAttribute("aria-disabled"));
+
+    synced = true;
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() => expect(radios(FIRST)).toHaveLength(4));
+    for (const radio of radios(EXAMS)) expect(radio).not.toBeChecked();
+    expect(accept).toHaveAttribute("aria-disabled", "true");
+    expect(accept).toHaveAccessibleDescription("Choose a date for each question above first.");
+    // Another reading of a date that has a default takes no choice away.
+    expect(radios(FIRST)[1]).toBeChecked();
+    await user.click(radios(EXAMS)[0] as HTMLElement);
+    await waitFor(() => expect(accept).not.toHaveAttribute("aria-disabled"));
+  });
+
+  // A note that moves a date names both days, and which of them is the new one is easily misread.
+  it("chooses nothing beforehand when the day in force is one of the others", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
+    const real = api.courseCalendar.bind(api);
+    /** The day in force: the proposal's own, the other one, or a third. */
+    let inForce = 1;
+    vi.spyOn(api, "courseCalendar").mockImplementation(async (id) => {
+      const view = await real(id);
+      const { accepted } = await real(LEGACY);
+      const [proposal] = view.proposals;
+      const first = proposal?.dates.find((d) => d.kind === "first_class");
+      if (!accepted || !proposal || !first) return view;
+      const days = [first.date, first.alternatives[0]?.date, addDays(first.date, 21)];
+      const [segment, ...rest] = proposal.calendar.segments;
+      const segments = [{ ...segment, first_class: days[inForce] }, ...rest];
+      return {
+        ...view,
+        accepted: { ...accepted, calendar: { ...proposal.calendar, segments } },
+        proposals: [{ ...proposal, conflicts: [] }],
+      } as typeof view;
+    });
+    const { user, queryClient, section } = await openProposals(FITTED, api);
+    const radios = () =>
+      within(
+        within(section).getByRole("radiogroup", { name: /^First day of classes: / }),
+      ).getAllByRole("radio");
+    const button = () => within(section).getByRole("button", { name: /^Accept/ });
+    for (const radio of radios()) expect(radio).not.toBeChecked();
+    expect(button()).toHaveAttribute("aria-disabled", "true");
+    expect(button()).toHaveAccessibleDescription("Choose a date for each question above first.");
+
+    // The proposal's own day, or one that is neither: nothing to mix up.
+    for (const other of [0, 2]) {
+      inForce = other;
+      await act(() => queryClient.invalidateQueries());
+      await waitFor(() => expect(radios()[0]).toBeChecked());
+      expect(button()).not.toHaveAttribute("aria-disabled");
+    }
+
+    inForce = 1;
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() => expect(radios()[0]).not.toBeChecked());
+    // The proposal's day can be the right one: choosing it is what accepts it.
+    await user.click(radios()[0] as HTMLElement);
+    await waitFor(() => expect(button()).not.toHaveAttribute("aria-disabled"));
+    const accept = vi.spyOn(api, "acceptCalendarProposal");
+    const own = (await api.courseCalendar(FITTED)).proposals[0]?.calendar.segments[0]?.first_class;
+    await user.click(button());
+    expect(accept.mock.calls[0]?.[1]?.first_class).toBe(own);
+    expect(await screen.findByText("Dates accepted")).toBeInTheDocument();
+  });
+
+  it("shows that only the first day of the exams differs, and asks nothing about it", async () => {
+    let own = "";
+    const api = apiWith((p) => {
+      const exams = p.dates.find((d) => d.kind === "exam_period");
+      if (!exams) return p;
+      own = exams.date;
+      const quote = { material_id: "page", title: "Exam page", quote: "Exams", derived: false };
+      const later = { ...exams, date: addDays(own, 2), evidence: [quote] };
+      const dates = p.dates.map((d) => (d === exams ? { ...d, alternatives: [later] } : d));
+      return { ...p, passing: false, dates };
+    });
+    const accept = vi.spyOn(api, "acceptCalendarProposal");
+    const { user, section } = await openProposals(UNLABELLED, api);
+    const c = within(section);
+    const day = (iso: string) => formatIsoDate(iso, "en");
+    const notice = c.getByText(/^Exam period: The materials give different first days for this/);
+    expect(notice).toHaveTextContent(`and PageLamp saves ${day(own)}. Compare them`);
+    expect(notice).toHaveTextContent(new RegExp(`${day(own)} – .* — from Course information`));
+    expect(notice).toHaveTextContent(new RegExp(`${day(addDays(own, 2))} – .* — from Exam page`));
+    // The period is saved, so it stays in the list of dates.
+    const dates = within(c.getByRole("region", { name: "Dates and where they come from" }));
+    expect(dates.getByText("Exam period")).toBeInTheDocument();
+    expect(c.queryByRole("radiogroup")).toBeNull();
+    await user.click(c.getByRole("button", { name: "Accept" }));
+    expect(accept).toHaveBeenCalledWith(expect.any(Number), null);
+    expect((await api.courseCalendar(UNLABELLED)).accepted?.calendar.exam_period?.start).toBe(own);
+  });
+
+  it("shows the days the materials give for the final exam, and asks nothing about it", async () => {
+    const api = apiWith((p) => {
+      const quoted = (date: string, title: string, quote: string) => ({
+        date,
+        label: "Final exam",
+        evidence: [{ material_id: title, title, quote, derived: false }],
+      });
+      const exam: ProposedDate = {
+        ...quoted("2026-12-14", "Course outline", "The final exam is on December 14."),
+        kind: "final_exam",
+        segment: 0,
+        alternatives: [quoted("2026-12-16", "Exam page", "Final exam: December 16")],
+      };
+      return { ...p, passing: false, dates: [...p.dates, exam] };
+    });
+    const accept = vi.spyOn(api, "acceptCalendarProposal");
+    const { user, section } = await openProposals(UNLABELLED, api);
+    const c = within(section);
+    const notice = c.getByText(/^Final exam: The materials give different dates for this, so /);
+    expect(notice).toHaveTextContent(/PageLamp saves none of them/);
+    expect(notice).toHaveTextContent(/Dec 14, 2026 — from Course outline/);
+    expect(notice).toHaveTextContent(/“The final exam is on December 14\.”/);
+    expect(notice).toHaveTextContent(/Dec 16, 2026 — from Exam page/);
+    expect(notice).toHaveTextContent(/“Final exam: December 16”/);
+    // Neither is listed as a date that accepting saves.
+    const dates = within(c.getByRole("region", { name: "Dates and where they come from" }));
+    expect(dates.getByText("Exam period")).toBeInTheDocument();
+    expect(dates.queryByText("Final exam")).toBeNull();
+    expect(c.queryByRole("radiogroup")).toBeNull();
+    await user.click(c.getByRole("button", { name: "Accept" }));
+    expect(accept).toHaveBeenCalledWith(expect.any(Number), null);
+  });
+
+  it("says which materials lost the words of a proposal, which can be accepted all the same", async () => {
+    const { user, api, section } = await openProposals(OUTDATED);
+    const accept = vi.spyOn(api, "acceptCalendarProposal");
+    const c = within(section);
+    const compare = c.getByText("Compare these dates with your outline before you use them:");
+    expect(within(compare.parentElement as HTMLElement).getByRole("listitem")).toHaveTextContent(
+      /^Some quoted words can't be found in Course outline \(revised\) any more, so these dates may be out of date\.$/,
+    );
+    // Nothing says that all is shown.
+    expect(c.queryByText("Dates found. Compare them with your outline.")).toBeNull();
+    await user.click(c.getByRole("button", { name: "Accept" }));
+    expect(accept).toHaveBeenCalledWith(expect.any(Number), null);
+    expect(await screen.findByText("Dates accepted")).toBeInTheDocument();
+    expect(await screen.findByText("The syllabus has changed")).toBeInTheDocument();
   });
 
   it("asks the student to settle conflicts, then accepts with their choices", async () => {
@@ -183,6 +570,61 @@ describe("calendar proposal cards", () => {
     expect(accept.mock.calls[0]?.[1]?.breaks).toEqual([]);
   });
 
+  it("asks once about a break, whatever the reasons, and by itself about another one", async () => {
+    let days: string[] = [];
+    const api = apiWith((p) => {
+      const reading = p.dates.find((d) => d.kind === "break_span");
+      if (!reading?.end) return p;
+      const { date, label, evidence } = reading;
+      const own = { date, end: reading.end, label, evidence };
+      const moved = (by: number) => ({
+        ...own,
+        date: addDays(own.date, by),
+        end: addDays(own.end, by),
+      });
+      const [second, another] = [moved(7), moved(-28)];
+      days = [second.date, second.end];
+      const at = { kind: "break_span" as const, segment: 0 };
+      return {
+        ...p,
+        passing: false,
+        dates: p.dates.map((d) => (d === reading ? { ...d, alternatives: [second] } : d)),
+        conflicts: [
+          { ...at, code: "inconsistent", options: [own] },
+          {
+            ...at,
+            code: "differs_from_institution_calendar",
+            options: [own, { ...second, numbered: true }],
+          },
+          { ...at, code: "differs_from_institution_calendar", options: [another] },
+        ],
+      };
+    });
+    const { user, section } = await openProposals(UNLABELLED, api);
+    const accept = vi.spyOn(api, "acceptCalendarProposal");
+    const [first, second] = within(section).getAllByRole("radiogroup") as [
+      HTMLElement,
+      HTMLElement,
+    ];
+    expect(within(section).getAllByRole("radiogroup")).toHaveLength(2);
+    expect(first).toHaveAccessibleName(
+      "Break: These dates don't fit together. This differs from the university's calendar. The materials give different dates for this. Which is right?",
+    );
+    // Each reading once, and "No break then".
+    expect(within(first).getAllByRole("radio")).toHaveLength(3);
+    await user.click(within(first).getAllByRole("radio")[1] as HTMLElement);
+    const button = within(section).getByRole("button", { name: "Accept with my choices" });
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    await user.click(within(second).getByRole("radio", { name: "No break then" }));
+    await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled"));
+    await user.click(button);
+    expect(await screen.findByText("Dates accepted")).toBeInTheDocument();
+    // With the number that its week has in the schedule.
+    expect(accept.mock.calls[0]?.[1]?.breaks).toEqual([
+      expect.objectContaining({ start: days[0], end: days[1], numbered: true }),
+    ]);
+  });
+
   it("takes the dates saved in its form as the student's own, changed or not", async () => {
     const { user, api, section } = await openProposals(UNLABELLED);
     const accept = vi.spyOn(api, "acceptCalendarProposal");
@@ -286,6 +728,114 @@ describe("calendar proposal cards", () => {
     expect(within(exams()).getAllByRole("radio")[1]).toBeChecked();
   });
 
+  it("goes on from the student's choices: what accepting changes, and the form", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
+    const real = api.courseCalendar.bind(api);
+    const [proposal] = (await real(FITTED)).proposals;
+    // The schedule page puts the first class a week later: week 4 is week 3 then.
+    const first = addDays(proposal?.calendar.segments[0]?.first_class as string, 7);
+    const ends = proposal?.conflicts[0]?.options[1]?.end as string;
+    expect(ends).not.toBe(proposal?.calendar.exam_period?.end);
+    vi.spyOn(api, "courseCalendar").mockImplementation(async (id) => {
+      const view = await real(id);
+      const later = (d: ProposedDate) => ({
+        ...d,
+        alternatives: d.alternatives.map((a, i) => (i === 0 ? { ...a, date: first } : a)),
+      });
+      const proposals = view.proposals.map((p) => ({ ...p, dates: p.dates.map(later) }));
+      return { ...view, proposals };
+    });
+    const { user, section } = await openProposals(FITTED, api);
+    const c = within(section);
+    const accepting = within(c.getByRole("region", { name: "After accepting" }));
+    expect(accepting.getByText("Today will be: Week 4")).toBeInTheDocument();
+
+    const pick = async (name: RegExp) =>
+      user.click(
+        within(c.getByRole("radiogroup", { name })).getAllByRole("radio")[1] as HTMLElement,
+      );
+    await pick(/^First day of classes: /);
+    expect(await accepting.findByText("Today will be: Week 3")).toBeInTheDocument();
+    await pick(/^Exam period: /);
+
+    const save = vi.spyOn(api, "saveProposalDates");
+    await user.click(c.getByRole("button", { name: "Edit…" }));
+    const form = within(c.getByRole("form", { name: "Edit the proposed dates" }));
+    expect(form.getByLabelText("First day of classes")).toHaveValue(first);
+    expect(form.getByLabelText("End of exams (optional)")).toHaveValue(ends);
+    // Back in the card the answers are still there.
+    await user.click(form.getByRole("button", { name: "Cancel" }));
+    expect(
+      within(c.getByRole("radiogroup", { name: /^Exam period: / })).getAllByRole("radio")[1],
+    ).toBeChecked();
+    await user.click(c.getByRole("button", { name: "Edit…" }));
+    await user.click(c.getByRole("button", { name: "Accept these dates" }));
+    expect(await screen.findByText("Dates accepted")).toBeInTheDocument();
+    expect(save).toHaveBeenCalledWith(
+      proposal?.id,
+      expect.objectContaining({ first_class: first, exams_end: ends }),
+    );
+  });
+
+  it("says when the chosen dates can't stand together, and leaves the form to settle it", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
+    vi.spyOn(api, "previewCalendarProposal").mockRejectedValue(
+      new ApiError("invalid", "the end of exams is before the last day of classes"),
+    );
+    const accept = vi.spyOn(api, "acceptCalendarProposal");
+    const { user, section } = await openProposals(FITTED, api);
+    const c = within(section);
+    const exams = c.getByRole("radiogroup", { name: /^Exam period: / });
+    await user.click(within(exams).getAllByRole("radio")[1] as HTMLElement);
+    const why = "The dates you chose don't fit together. Choose others, or edit them.";
+    expect(await c.findByText(why)).toBeInTheDocument();
+    const button = c.getByRole("button", { name: "Accept with my choices" });
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveAccessibleDescription(why);
+    await user.click(button);
+    expect(accept).not.toHaveBeenCalled();
+    expect(c.getByRole("button", { name: "Edit…" })).toBeEnabled();
+  });
+
+  it("doesn't accept answers that are refused, also while the app would ask again", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
+    const queryClient = createQueryClient();
+    const real = api.previewCalendarProposal.bind(api);
+    let refuse = () => {};
+    const preview = vi
+      .spyOn(api, "previewCalendarProposal")
+      .mockImplementationOnce(async (id, edits) => ({
+        ...(await real(id, edits)),
+        resulting_week_today: 0,
+      }))
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            refuse = () => reject(new ApiError("invalid", "the dates are out of order"));
+          }),
+      );
+    const accept = vi.spyOn(api, "acceptCalendarProposal");
+    const { user } = await openCourse(FITTED, { query: "tab=timeline", api, queryClient });
+    const c = within(await screen.findByRole("region", { name: "Proposed dates" }));
+    const choose = async (index: number) => {
+      const exams = c.getByRole("radiogroup", { name: /^Exam period: / });
+      await user.click(within(exams).getAllByRole("radio")[index] as HTMLElement);
+    };
+    await choose(0);
+    expect(await c.findByText("Today will be: Week 0")).toBeInTheDocument();
+    const button = c.getByRole("button", { name: "Accept with my choices" });
+    expect(button).not.toHaveAttribute("aria-disabled");
+
+    // Not known yet, then refused: at once, not after another try.
+    await choose(1);
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    await act(async () => refuse());
+    expect(await c.findByText(/^The dates you chose don't fit together\./)).toBeInTheDocument();
+    await user.click(button);
+    expect(accept).not.toHaveBeenCalled();
+    expect(preview).toHaveBeenCalledTimes(2);
+  });
+
   it("dismisses a proposal", async () => {
     const { user, api, section } = await openProposals(FITTED);
     const dismiss = vi.spyOn(api, "dismissCalendarProposal");
@@ -294,14 +844,33 @@ describe("calendar proposal cards", () => {
     expect(await screen.findByText("Proposal dismissed")).toBeInTheDocument();
   });
 
-  it("says when the syllabus behind the calendar in force changed", async () => {
-    const { section } = await openProposals(LEGACY);
-    expect(within(section).getByText(/^The syllabus changed on /)).toBeInTheDocument();
-    expect(
-      within(section).getByText(
-        /^Some quoted words aren't in Course outline \(updated\) any more\./,
-      ),
-    ).toBeInTheDocument();
+  it("says when the syllabus behind the calendar in force changed, apart from proposals", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
+    const { queryClient } = await openCourse(LEGACY, {
+      query: "tab=timeline",
+      scenario: "proposals",
+      api,
+    });
+    const banner = () => screen.getByText("The syllabus has changed").closest('[role="status"]');
+    await screen.findByText("The syllabus has changed");
+    expect(banner()).toHaveTextContent(
+      /Some quoted words aren't in Course outline \(updated\) any more\. The dates stay in force/,
+    );
+    // These dates are in force: nothing says that they wait to be accepted.
+    expect(screen.queryByText(/They count only after you accept them/)).toBeNull();
+    expect(screen.queryByRole("region", { name: "Proposed dates" })).toBeNull();
+
+    // With a proposal too, only that one waits.
+    const real = api.courseCalendar.bind(api);
+    const { proposals } = await real(UNLABELLED);
+    vi.spyOn(api, "courseCalendar").mockImplementation(async (id) => ({
+      ...(await real(id)),
+      proposals,
+    }));
+    await act(() => queryClient.invalidateQueries());
+    const section = await screen.findByRole("region", { name: "Proposed dates" });
+    expect(within(section).getByText(/They count only after you accept them/)).toBeVisible();
+    expect(section).not.toContainElement(banner() as HTMLElement);
   });
 });
 
@@ -380,6 +949,70 @@ describe("materials to read dates from", () => {
     );
   });
 
+  describe("a download that brings nothing", () => {
+    const TOO_LARGE = "Skipped 'Syllabus.pdf': it is larger than 200 MB.";
+
+    /** Downloads the outline; the run ends with `end`, after saying `warnings` on its way. */
+    async function downloadEndsWith(end: Partial<SourceSyncResult>, warnings: string[] = []) {
+      const { user, api, section } = await openSources(UNLABELLED);
+      const run = api.downloadMaterialFiles.bind(api);
+      vi.spyOn(api, "downloadMaterialFiles").mockImplementation(async (course, _ids, onEvent) => {
+        const result = await run(course, ["no-such-file"], onEvent);
+        for (const message of warnings) {
+          onEvent({ type: "warning", source_id: result.source_id, message });
+        }
+        return { ...result, ...end };
+      });
+      const row = within(section).getByRole("list", { name: "Candidate materials" });
+      const name = "Download Syllabus.pdf (counts as viewing in Canvas)";
+      await user.click(within(row).getByRole("button", { name }));
+      return { again: () => within(row).findByRole("button", { name }) };
+    }
+    const toastOf = async (text: string) => {
+      const toast = (await screen.findByText(text)).closest("[data-sonner-toast]");
+      expect(screen.queryByText("Syllabus.pdf downloaded")).toBeNull();
+      return { type: toast?.getAttribute("data-type"), text: toast?.textContent };
+    };
+
+    it("says why when the source failed, with what it warned of on its way", async () => {
+      const { again } = await downloadEndsWith(
+        { ok: false, error: "401", error_kind: "auth_expired_or_revoked", warnings: [] },
+        [TOO_LARGE],
+      );
+      const { type, text } = await toastOf("Access expired");
+      expect(type).toBe("error");
+      expect(text).toContain(TOO_LARGE);
+      expect(await again()).not.toHaveAttribute("aria-disabled");
+    });
+
+    it("says that a skipped file wasn't downloaded, and why", async () => {
+      await downloadEndsWith({ files_downloaded: 0, warnings: [TOO_LARGE] }, [TOO_LARGE]);
+      const { type, text } = await toastOf("Syllabus.pdf wasn't downloaded");
+      expect(type).toBe("warning");
+      expect(text).toContain(TOO_LARGE);
+    });
+
+    it("says that there was nothing new when the run gives no reason", async () => {
+      await downloadEndsWith({ files_downloaded: 0, warnings: [] });
+      expect((await toastOf("No new files to download")).type).toBe("warning");
+    });
+  });
+
+  it("shows what a download that worked warned of", async () => {
+    const { user, api, section } = await openSources(UNLABELLED);
+    const run = api.downloadMaterialFiles.bind(api);
+    const kept = "Your earlier copy of 'Syllabus.pdf' was kept beside the new one.";
+    vi.spyOn(api, "downloadMaterialFiles").mockImplementation(async (...args) => ({
+      ...(await run(...args)),
+      warnings: [kept],
+    }));
+    await user.click(within(section).getByRole("button", { name: /^Download Syllabus\.pdf/ }));
+    const toast = (await screen.findByText("Syllabus.pdf downloaded")).closest(
+      "[data-sonner-toast]",
+    );
+    expect(toast).toHaveTextContent(kept);
+  });
+
   it("leaves a candidate out at the student's request", async () => {
     const { user, api, section } = await openSources(UNLABELLED);
     const setSources = vi.spyOn(api, "setCalendarSources");
@@ -423,11 +1056,11 @@ describe("materials to read dates from", () => {
   });
 
   it.each([
-    ["source_choices_unreadable", 2],
-    ["course_policy_prohibited", 1],
-    ["no_model_chosen", 1],
-    [null, 1],
-  ] as const)("says that what was left out can't be read (AI: %s)", async (blocked, times) => {
+    "source_choices_unreadable",
+    "course_policy_prohibited",
+    "no_model_chosen",
+    null,
+  ] as const)("says that what was left out can't be read (AI: %s)", async (blocked) => {
     const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
     const real = api.courseCalendar.bind(api);
     api.courseCalendar = async (courseId) => {
@@ -447,8 +1080,11 @@ describe("materials to read dates from", () => {
     const text =
       "PageLamp can't read which materials you left out, so nothing is read. Tick the ones to read.";
     expect(within(sources).getByText(text)).toBeInTheDocument();
-    // Where AI reading would start too, when that is what stops it.
-    expect(screen.getAllByText(text)).toHaveLength(times);
+    // Where AI reading would start too, when that is what stops it, with the place to tick them.
+    const there = /^PageLamp can't read which .* On its Timeline tab, under “Materials to read/;
+    expect(screen.queryAllByText(there)).toHaveLength(
+      blocked === "source_choices_unreadable" ? 1 : 0,
+    );
     // The scan has nothing to read either.
     const button = screen.getByRole("button", { name: "Find dates without AI" });
     expect(button).toHaveAttribute("aria-disabled", "true");

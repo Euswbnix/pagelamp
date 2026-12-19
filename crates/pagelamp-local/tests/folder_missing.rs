@@ -321,6 +321,71 @@ fn the_week_of_a_missing_course_says_that_its_folder_is_missing() {
     }
 }
 
+/// The student paid for what an AI read, and it can't be made again for nothing: a proposal of
+/// one that waits keeps the course, through the folder's return until the student decides. What
+/// the scan proposes is found again, and one that was settled asks nothing any more.
+#[test]
+fn a_waiting_proposal_of_an_ai_keeps_a_course_whose_folder_is_gone() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path().join("Courses"), store());
+    let kept = ["DEMO101 By a model", "DEMO102 By the AI app"];
+    let pruned = ["DEMO103 By the scan", "DEMO104 Settled"];
+    for dir in kept.into_iter().chain(pruned).chain(["DEM212 Methods"]) {
+        write(&root, &format!("{dir}/notes.txt"), dir);
+    }
+    sync(&store, &root);
+    add_calendar(&store, &id(kept[0]), "ai", "proposed");
+    add_calendar(&store, &id(kept[1]), "ai_app", "proposed");
+    add_calendar(&store, &id(pruned[0]), "scan", "proposed");
+    add_calendar(&store, &id(pruned[1]), "ai", "superseded");
+    let waiting = |dir: &str| {
+        let proposals = store.calendar_proposals(&id(dir)).unwrap();
+        proposals.iter().map(|row| row.id).collect::<Vec<_>>()
+    };
+    let before = kept.map(waiting);
+    assert!(before.iter().all(|ids| ids.len() == 1));
+    let moves = |from: &str, to: &str, dirs: &[&str]| {
+        for dir in dirs {
+            move_dir(
+                temp.path(),
+                &format!("{from}/{dir}"),
+                &format!("{to}/{dir}"),
+            );
+        }
+    };
+
+    moves("Courses", "away", &[kept, pruned].concat());
+    for _ in 0..2 {
+        sync(&store, &root);
+        for dir in kept {
+            assert!(course(&store, dir).folder_not_found(), "{dir}");
+        }
+        assert_eq!(kept.map(waiting), before);
+    }
+    for dir in pruned {
+        assert!(!exists(&store, dir), "{dir}");
+    }
+
+    moves("away", "Courses", &kept);
+    sync(&store, &root);
+    for dir in kept {
+        assert!(course(&store, dir).enrollment_active, "{dir}");
+        assert_eq!(store.list_materials(&id(dir)).unwrap().len(), 1, "{dir}");
+    }
+    assert_eq!(kept.map(waiting), before);
+
+    // Either answer is the student's, which keeps the course as it always did.
+    let now = Utc::now();
+    store
+        .accept_calendar_proposal(before[0][0], None, now)
+        .unwrap();
+    store.dismiss_calendar_proposal(before[1][0], now).unwrap();
+    moves("Courses", "away", &kept);
+    sync(&store, &root);
+    assert_eq!(calendar_states(&store, &id(kept[0])), ["accepted"]);
+    assert_eq!(calendar_states(&store, &id(kept[1])), ["dismissed"]);
+}
+
 /// A kept course isn't a dead end: with its settings back at their defaults the next sync
 /// deletes it.
 #[test]

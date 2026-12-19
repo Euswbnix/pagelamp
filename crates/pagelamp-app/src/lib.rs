@@ -39,7 +39,7 @@ mod updates;
 
 pub use activity::{Activity, ActivityItem, ActivityKind};
 pub use course::calendar::{
-    CalendarBatchEvent, CalendarRunOutcome, CourseCalendarView, OFFER_NO_CALENDAR,
+    CalendarBatchEvent, CalendarRunOutcome, CourseCalendarView, OFFER_NO_CALENDAR, ProposalPreview,
     ReadCalendarOptions, SyllabusOffer,
 };
 pub use course::dates::{BreakInput, CourseDatesInput, SegmentInput};
@@ -1387,6 +1387,7 @@ struct AppTypes {
     calendar_run_outcome: CalendarRunOutcome,
     calendar_batch_event: CalendarBatchEvent,
     calendar_proposal: pagelamp_core::calendar::proposal::CalendarProposal,
+    proposal_preview: ProposalPreview,
 }
 
 /// JSON Schema (draft 2020-12) of every type crossing the facade, as one document.

@@ -39,6 +39,9 @@ pub struct ReadingInputs {
     pub sources: HashMap<String, SourceMaterial>,
     /// The candidates that are read: their content hash and every chunk.
     pub manifest: Vec<ManifestEntry>,
+    /// The texts of all the course's materials (without chunks), and whether the student took
+    /// the material out of the readings.
+    pub texts: Vec<(ManifestEntry, bool)>,
     pub validation: ValidationContext,
     pub checks: CrossChecks,
     /// Today's week and phase as the course shows them now (for "what accepting changes").
@@ -85,6 +88,17 @@ pub fn reading_inputs(
             },
         );
     }
+    let materials = data.materials.iter();
+    let texts = materials
+        .map(|material| {
+            let entry = ManifestEntry {
+                material_id: material.id.clone(),
+                content_hash: material.content_hash.clone(),
+                chunk_ords: Vec::new(),
+            };
+            (entry, signals.choice_of(material) == Some(false))
+        })
+        .collect();
     let resolution = &resolved.resolution;
     let lms = &data.term_data.lms;
     let school = resolved.institution.as_ref();
@@ -100,6 +114,7 @@ pub fn reading_inputs(
         candidates,
         sources,
         manifest,
+        texts,
         validation: ValidationContext {
             today: Some(at.today),
             first_class: None,
@@ -144,9 +159,10 @@ pub(crate) fn class_day(instant: Timestamp, resolved: &ResolvedTerm, at: AsOf) -
 }
 
 impl ReadingInputs {
-    /// The candidate set's fingerprint: the same materials with the same text give the same
-    /// one, so a dismissed proposal isn't made again from them. Without the name of a course's
-    /// own folder, which starts the ids of its files: a new name is no new material.
+    /// The candidate set's fingerprint: the same materials with the same text give the same one.
+    /// Without the name of a course's own folder, which starts the ids of its files: a new name
+    /// is no new material. (Whether the student has decided about what a scan finds in them:
+    /// `since`.)
     pub fn fingerprint(&self) -> String {
         let folder = self
             .course_id
@@ -184,8 +200,14 @@ impl ReadingInputs {
         if validated.bad_output {
             return Err(BadOutput);
         }
+        // Only materials the course's reading includes: an extra dated chunk of another one was
+        // sent for its dates, not as an outline.
+        let outlines = sources
+            .values()
+            .filter(|source| self.sources.contains_key(&source.material_id))
+            .map(|source| (source.material_id.clone(), source.clone()));
         self.assemble_after(&validated, current, || {
-            self.second_look(&validated, sources)
+            self.second_look(&validated, outlines.collect())
         })
     }
 
@@ -210,20 +232,14 @@ impl ReadingInputs {
         }
     }
 
-    /// What the materials the reader had state in plain words (`scan::plain_statements`) and
-    /// what they show (`proof::facts`), with years near the reading's own first class. Only
-    /// materials the course's reading includes: an extra dated chunk of another one was sent
-    /// for its dates, not as an outline.
+    /// What the materials the reader had (`read`, by their ids) state in plain words
+    /// (`scan::plain_statements`) and what they show (`proof::facts`), with years near the
+    /// reading's own first class.
     fn second_look(
         &self,
         reading: &Validated,
-        sources: &HashMap<String, SourceMaterial>,
+        read: HashMap<String, SourceMaterial>,
     ) -> CrossChecks {
-        let read: HashMap<String, SourceMaterial> = sources
-            .values()
-            .filter(|source| self.sources.contains_key(&source.material_id))
-            .map(|source| (source.material_id.clone(), source.clone()))
-            .collect();
         let of_kind = |d: &&ValidDate| d.kind == ClaimKind::FirstClass;
         let first_row = reading.weeks.iter().filter(|w| w.week <= 1 && w.run == 0);
         let first_class = reading
@@ -307,12 +323,22 @@ impl ReadingInputs {
     /// The deterministic scan of the candidates that are read (§7.2); `None` when it finds
     /// nothing usable (no first class).
     pub fn scan(&self, current: Option<&CourseCalendar>) -> Option<Assembled> {
+        self.scan_of(&self.sources, current)
+    }
+
+    /// `scan`, of these materials only. An outline of an earlier year among them is left out as
+    /// long as the others give a proposal.
+    pub(super) fn scan_of(
+        &self,
+        sources: &HashMap<String, SourceMaterial>,
+        current: Option<&CourseCalendar>,
+    ) -> Option<Assembled> {
         let of = |sources: &HashMap<String, SourceMaterial>| {
             let validated = validate(&scan(sources), sources, &self.validation);
-            let checks = self.second_look(&validated, sources);
+            let checks = self.second_look(&validated, sources.clone());
             self.assemble(&validated, checks, current).ok()
         };
-        of(&without_earlier_years(&self.sources, &self.validation)).or_else(|| of(&self.sources))
+        of(&without_earlier_years(sources, &self.validation)).or_else(|| of(sources))
     }
 }
 
@@ -358,6 +384,7 @@ pub(super) mod tests {
                 .map(|(id, text)| material(id, text))
                 .collect(),
             manifest: Vec::new(),
+            texts: Vec::new(),
             validation: ValidationContext {
                 today: Some(day(today)),
                 ..ValidationContext::default()
@@ -2492,7 +2519,7 @@ pub(super) mod tests {
         let inputs = inputs(&[("outline", text)], FALL);
         let validated = validate(&scan(&inputs.sources), &inputs.sources, &inputs.validation);
         let good = inputs.assemble_after(&validated, None, || {
-            inputs.second_look(&validated, &inputs.sources)
+            inputs.second_look(&validated, inputs.sources.clone())
         });
         let good = good.unwrap();
         assert!(good.passing, "{:?}", good.not_shown);

@@ -40,6 +40,11 @@ pub struct CalendarProposal {
     /// and no other readings to choose from, and it isn't low quality: "accept all that pass"
     /// may take it.
     pub passing: bool,
+    /// Titles of the materials that some of its words can't be found in any more (they changed,
+    /// are gone, or can't be read now). Not passing then; the student may still accept it, or
+    /// read the materials again.
+    #[serde(default)]
+    pub lost_quotes_in: Vec<String>,
     /// Set for origins `ai` and `ai_app`.
     pub ai_label: Option<AiLabel>,
     /// Today's week once accepted.
@@ -62,10 +67,14 @@ pub struct AcceptedCalendar {
     pub accepted_at: Timestamp,
     /// A quoted material changed and a quote is no longer in it (§7.8). Still in force.
     pub stale: bool,
-    /// When the first such change was seen.
+    /// When the first such change was seen, if that is known.
     pub stale_since: Option<NaiveDate>,
     /// Ids of the quoted materials that changed.
     pub changed_materials: Vec<String>,
+    /// Titles of the ones a quote is gone from (also a material that is gone itself): what a
+    /// `stale` calendar is about.
+    #[serde(default)]
+    pub lost_quotes_in: Vec<String>,
     /// PageLamp isn't sure about these dates (`CalendarInForce::in_doubt`): the weeks count as an
     /// estimate until the student saves or confirms the dates.
     #[serde(default)]
@@ -102,6 +111,7 @@ impl NewProposal {
             dropped: assembled.dropped,
             low_quality: assembled.low_quality,
             passing: assembled.passing,
+            lost_quotes_in: Vec::new(),
             ai_label: self.ai_label,
             resulting_week_today: assembled.resulting_week_today,
             resulting_phase: assembled.resulting_phase,

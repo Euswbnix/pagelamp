@@ -1,9 +1,11 @@
 import { CircleAlert, CircleCheck, CircleMinus, FileSearch } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useId, useRef } from "react";
+import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { awaitsSharingAnswer, type EstimateRequest, type HeldCourse } from "@/api/ai";
 import { useCostEstimate } from "@/api/ai-queries";
+import { ApiError, isApiError } from "@/api/errors";
 import {
   useAcceptPassingProposals,
   useCourseCalendars,
@@ -18,17 +20,19 @@ import { AskSharingButton, GenerateButton, GenerateSteps } from "@/features/ai/G
 import { useAiErrorText } from "@/features/ai/useAiErrorText";
 import { paths } from "@/lib/routes";
 import { useApiErrorText } from "@/lib/useApiErrorText";
+import { type BatchState, type CourseNames, useCalendarReadings } from "@/stores/calendarReadings";
 import { translateWithText } from "../timeline/evidence";
 import { useBlockText } from "./blockText";
 import { FoundDates } from "./FoundDates";
 import { NotShownTexts } from "./NotShownList";
 import { ReadingMaterials } from "./ReadingMaterials";
-import { type BatchState, useCalendarBatch } from "./useCalendarBatch";
+import { useCalendarBatch } from "./useCalendarBatch";
 
 /**
  * "Read syllabi for N courses" on the Courses page (calendar design §7.3): the courses the facade
  * offers (Current, Upcoming or Unknown, without an accepted calendar), the total "≈ $x" first,
  * then one course after another with Stop, and each course's outcome with a link to check it.
+ * All of it is still here when the student comes back from another page (stores/calendarReadings).
  * Only the courses a run would read are counted and read: one that waits for its sharing question
  * (D37) is listed with the question, each course on its own, and one held for another reason says
  * why. Nothing is accepted unseen: every course's dates are in the list, and the student ticks the
@@ -49,7 +53,11 @@ export function ReadSyllabiBatch({
   const byId = new Map((courses.data ?? []).map((c) => [c.course.id, c]));
   const { state } = batch;
 
-  const ids = offers.data?.map((o) => o.course_id) ?? [];
+  // One read on its own page now isn't read here as well.
+  const single = useCalendarReadings((s) => s.single);
+  const ids = (offers.data ?? [])
+    .map((o) => o.course_id)
+    .filter((id) => single[id]?.phase !== "running");
   const request: EstimateRequest | null =
     ids.length > 0 ? { feature: "course_calendar", courses: ids } : null;
   const estimate = useCostEstimate(request);
@@ -67,6 +75,16 @@ export function ReadSyllabiBatch({
     (estimate.data?.would_block === "no_model_chosen" ||
       // Nor with nothing to read and nothing to ask (e.g. every course "not allowed").
       (reads.length === 0 && waiting.length === 0));
+
+  /** The list, or the failure, was seen: its button goes, so focus stays on the card, or near. */
+  function startOver() {
+    flushSync(batch.reset);
+    (heading.current ?? focusWhenGone())?.focus();
+  }
+
+  /** What the list calls the courses read, whatever becomes of them meanwhile. */
+  const names = (): CourseNames =>
+    Object.fromEntries(reads.map((id) => [id, courseLabel(byId, id)]));
 
   // Around the card: the question stays open when what is picked in it leaves no card behind it.
   return (
@@ -92,7 +110,9 @@ export function ReadSyllabiBatch({
                   <GenerateButton
                     request={request}
                     label={t("batch.read", { count: reads.length })}
-                    onGenerate={({ overrideBudget }) => void batch.start(reads, overrideBudget)}
+                    onGenerate={({ overrideBudget }) =>
+                      void batch.start(reads, names(), overrideBudget)
+                    }
                   />
                 ) : null}
                 {waiting.length > 0 ? (
@@ -115,14 +135,9 @@ export function ReadSyllabiBatch({
               </div>
             ) : null}
             {state.phase === "finished" ? (
-              <BatchResults
-                outcomes={state.outcomes}
-                stopped={state.stopped}
-                byId={byId}
-                onDone={batch.reset}
-              />
+              <BatchResults batch={state} byId={byId} onTick={batch.tick} onDone={startOver} />
             ) : null}
-            <BatchFailure state={state} />
+            <BatchFailure state={state} onStartOver={startOver} />
           </CardContent>
         </Card>
       )}
@@ -131,10 +146,9 @@ export function ReadSyllabiBatch({
 }
 
 /** The course's code, with its name when another course has the same code. */
-function courseLabel(byId: Map<string, CourseSummary>, id: string | null): string {
-  if (!id) return "";
+function courseLabel(byId: Map<string, CourseSummary>, id: string, names?: CourseNames): string {
   const c = byId.get(id)?.course;
-  if (!c) return id;
+  if (!c) return names?.[id] ?? id;
   if (!c.code) return c.name;
   const shared = [...byId.values()].some((o) => o.course.id !== id && o.course.code === c.code);
   return shared ? `${c.code} — ${c.name}` : c.code;
@@ -256,7 +270,7 @@ function BatchProgress({
                   t,
                   "batch.progress",
                   { done: running.index + 1, total: running.total },
-                  { course: courseLabel(byId, running.courseId) },
+                  { course: courseLabel(byId, running.courseId, running.names) },
                 )
               : t("reading.starting")}
           </p>
@@ -279,49 +293,56 @@ function BatchProgress({
   );
 }
 
-/** Each course's outcome with its dates, and "Accept the ticked ones": none is ticked at first. */
+/**
+ * Each course's outcome with its dates, and "Accept the ticked ones": none is ticked at first.
+ * What became of a course's dates is read from the course: they can be accepted, dismissed or
+ * read again on its own page while this list is open, and the course can be removed.
+ */
 function BatchResults({
-  outcomes,
-  stopped,
+  batch: { outcomes, names, stopped, ticked },
   byId,
+  onTick,
   onDone,
 }: {
-  outcomes: CalendarRunOutcome[];
-  stopped: boolean;
+  batch: Extract<BatchState, { phase: "finished" }>;
   byId: Map<string, CourseSummary>;
+  onTick: (proposalId: number, on: boolean) => void;
   onDone: () => void;
 }) {
   const { t } = useTranslation("proposals");
+  const courses = useCourses().data;
   const accept = useAcceptPassingProposals();
   const errorText = useApiErrorText();
+  const aiErrorText = useAiErrorText("course_calendar");
   const hintId = useId();
-  const [accepted, setAccepted] = useState<Set<number>>(new Set());
-  const [ticked, setTicked] = useState<Set<number>>(new Set());
-  const made = outcomes.filter((o) => o.proposal_id != null).length;
-  // The proposals as they are stored now: one may be replaced, or stop passing, while the list is
-  // open. Its box goes then, and a tick it had doesn't count.
-  const undecided = outcomes.filter((o) => o.proposal_id != null && !accepted.has(o.proposal_id));
-  const calendars = useCourseCalendars(undecided.map((o) => o.course_id));
-  const proposals = new Map(
-    calendars.flatMap((c) => c.data?.proposals ?? []).map((p) => [p.id, p] as const),
-  );
-  const boxes = undecided.flatMap((o) => {
-    const proposal = proposals.get(o.proposal_id as number);
-    return proposal?.passing ? [proposal.id] : [];
+  const withDates = outcomes.filter((o) => o.proposal_id != null);
+  const calendars = useCourseCalendars(withDates.map((o) => o.course_id));
+  const queries = new Map(withDates.map((o, i) => [o.course_id, calendars[i]] as const));
+  const rows = outcomes.map((outcome) => {
+    const id = outcome.proposal_id ?? null;
+    const calendar = queries.get(outcome.course_id);
+    // Whether dates were found in it or not; what was read of it before is still in `data`.
+    const listed = !courses || courses.some((c) => c.course.id === outcome.course_id);
+    if (!listed || isApiError(calendar?.error, "not_found")) {
+      return { outcome, decided: "removed" } as const;
+    }
+    const view = calendar?.data;
+    const proposal = view?.proposals.find((p) => p.id === id);
+    const decided = !view || proposal ? null : view.accepted?.id === id ? "accepted" : "gone";
+    return { outcome, proposal, decided } as const;
   });
-  const chosen = boxes.filter((id) => ticked.has(id));
-
-  function tick(id: number, on: boolean) {
-    setTicked((s) => new Set(on ? [...s, id] : [...s].filter((other) => other !== id)));
-  }
+  const boxes = rows.flatMap(({ proposal }) => (proposal?.passing ? [proposal.id] : []));
+  // A tick of a proposal that isn't to be ticked any more doesn't count.
+  const chosen = boxes.filter((id) => ticked.includes(id));
+  const accepted = rows.filter((r) => r.decided === "accepted").length;
+  // The batch ended at a failure that the other courses would have met too: said once, here.
+  const endedEarly = outcomes.some((o) => o.not_tried);
+  const cause = endedEarly ? outcomes.filter((o) => !o.not_tried).at(-1) : undefined;
 
   async function acceptTicked() {
     if (accept.isPending || chosen.length === 0) return;
-    const ids = chosen;
     try {
-      await accept.mutateAsync({ proposalIds: ids });
-      setAccepted((s) => new Set([...s, ...ids]));
-      setTicked(new Set());
+      await accept.mutateAsync({ proposalIds: chosen });
     } catch {
       // Shown below (accept.error).
     }
@@ -329,19 +350,23 @@ function BatchResults({
 
   return (
     <div className="space-y-3 text-sm">
-      <p role="status">
-        {stopped ? t("batch.stopped", { count: made }) : t("batch.finished", { count: made })}
-      </p>
+      <div className="space-y-1">
+        <p role="status">
+          {t(stopped ? "batch.stopped" : endedEarly ? "batch.endedEarly" : "batch.finished", {
+            count: withDates.length,
+          })}
+        </p>
+        {cause ? <p>{aiErrorText(errorOf(cause))}</p> : null}
+      </div>
       <ul className="divide-y border-t">
-        {outcomes.map((o) => (
+        {rows.map((row) => (
           <OutcomeRow
-            key={o.course_id}
-            outcome={o}
-            name={courseLabel(byId, o.course_id)}
-            accepted={o.proposal_id != null && accepted.has(o.proposal_id)}
-            proposal={o.proposal_id == null ? undefined : proposals.get(o.proposal_id)}
-            ticked={o.proposal_id != null && ticked.has(o.proposal_id)}
-            onTick={tick}
+            key={row.outcome.course_id}
+            {...row}
+            name={courseLabel(byId, row.outcome.course_id, names)}
+            whySaid={row.outcome === cause}
+            ticked={!!row.proposal && ticked.includes(row.proposal.id)}
+            onTick={onTick}
           />
         ))}
       </ul>
@@ -366,12 +391,19 @@ function BatchResults({
           {t("batch.done")}
         </Button>
       </div>
-      {accepted.size > 0 ? (
-        <p role="status">{t("batch.accepted", { count: accepted.size })}</p>
-      ) : null}
+      {accepted > 0 ? <p role="status">{t("batch.accepted", { count: accepted })}</p> : null}
       {accept.error ? <p role="alert">{errorText(accept.error)}</p> : null}
     </div>
   );
+}
+
+/** Why a course's reading failed, as the error the same reading on its own page ends with. */
+function errorOf(o: CalendarRunOutcome): ApiError {
+  return new ApiError(o.error ?? "internal", "", {
+    blocked: o.blocked,
+    model_error: o.model_error,
+    retry_after_secs: o.retry_after_secs,
+  });
 }
 
 /**
@@ -381,40 +413,55 @@ function BatchResults({
 function OutcomeRow({
   outcome: o,
   name,
-  accepted,
-  proposal: stored,
+  proposal,
+  decided,
+  whySaid,
   ticked,
   onTick,
 }: {
   outcome: CalendarRunOutcome;
   name: string;
-  accepted: boolean;
   /** Its proposal as it is stored now, if it still waits. */
-  proposal: CalendarProposal | undefined;
+  proposal?: CalendarProposal | undefined;
+  /**
+   * Accepted, gone another way (dismissed, replaced by another reading), or gone with its course;
+   * null: waits.
+   */
+  decided: "accepted" | "gone" | "removed" | null;
+  /** The reason it failed is said above the list. */
+  whySaid: boolean;
   ticked: boolean;
   onTick: (proposalId: number, on: boolean) => void;
 }) {
   const { t } = useTranslation("proposals");
   const blockText = useBlockText();
+  const errorText = useAiErrorText("course_calendar");
   const ids = { tick: useId(), dates: useId() };
-  const id = accepted ? null : (o.proposal_id ?? null);
-  const proposal = accepted ? undefined : stored;
 
   let icon = <CircleMinus className="size-4 text-muted-foreground" aria-hidden />;
   let text: string;
-  if (accepted) {
+  if (decided === "accepted") {
     icon = <CircleCheck className="size-4 text-success" aria-hidden />;
     text = t("batch.outcome.accepted");
-  } else if (id != null) {
+  } else if (decided === "gone" || decided === "removed") {
+    text = t(`batch.outcome.${decided}`);
+  } else if (o.proposal_id != null) {
     icon = <CircleAlert className="size-4 text-warning" aria-hidden />;
     text = t((proposal ?? o).passing ? "batch.outcome.compare" : "batch.outcome.notShown");
+  } else if (o.not_tried) {
+    text = t("batch.outcome.notTried");
   } else if (o.blocked) {
     text = blockText(o.blocked);
   } else if (o.error === "cancelled") {
     text = t("batch.outcome.stopped");
+  } else if (o.error === "busy" || o.model_error === "bad_output") {
+    // Read by another run, or read and no dates found: neither failed.
+    text = errorText(errorOf(o));
   } else if (o.error) {
     icon = <CircleAlert className="size-4 text-warning" aria-hidden />;
-    text = t("batch.outcome.failed");
+    text = whySaid
+      ? t("batch.outcome.failed")
+      : t("batch.outcome.failedWhy", { reason: errorText(errorOf(o)) });
   } else {
     text = t("batch.outcome.nothing");
   }
@@ -434,12 +481,16 @@ function OutcomeRow({
         )}
       </span>
       <div className="min-w-0 flex-1 space-y-1">
-        <Link
-          to={`${paths.course(o.course_id)}?tab=timeline`}
-          className="font-medium underline-offset-4 hover:underline"
-        >
-          {name}
-        </Link>
+        {decided === "removed" ? (
+          <p className="font-medium">{name}</p>
+        ) : (
+          <Link
+            to={`${paths.course(o.course_id)}?tab=timeline`}
+            className="font-medium underline-offset-4 hover:underline"
+          >
+            {name}
+          </Link>
+        )}
         <p className="text-muted-foreground">{text}</p>
         {proposal ? <FoundDates id={ids.dates} proposal={proposal} /> : null}
         {proposal && !proposal.passing ? <NotShownTexts proposal={proposal} /> : null}
@@ -448,14 +499,20 @@ function OutcomeRow({
   );
 }
 
-function BatchFailure({ state }: { state: BatchState }) {
+/** The batch couldn't run at all; back to the courses it offers, to try again. */
+function BatchFailure({ state, onStartOver }: { state: BatchState; onStartOver: () => void }) {
   const { t } = useTranslation("proposals");
   const errorText = useAiErrorText();
   if (state.phase !== "failed") return null;
   return (
-    <div role="alert" className="text-sm">
-      <p className="font-medium">{t("batch.failed")}</p>
-      <p className="text-muted-foreground">{errorText(state.error)}</p>
+    <div className="space-y-3 text-sm">
+      <div role="alert">
+        <p className="font-medium">{t("batch.failed")}</p>
+        <p className="text-muted-foreground">{errorText(state.error)}</p>
+      </div>
+      <Button type="button" size="sm" variant="outline" onClick={onStartOver}>
+        {t("batch.startOver")}
+      </Button>
     </div>
   );
 }

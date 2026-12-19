@@ -42,6 +42,7 @@ import type {
   IsoDate,
   LifecycleSummary,
   McpClientConfig,
+  ProposalPreview,
   PurgeReport,
   ReadCalendarOptions,
   RemovalPreview,
@@ -290,6 +291,14 @@ export interface PageLampApi {
   ): Promise<CourseCalendarView>;
   /** Accept a proposal with the dates the student saved in its form: they are the student's own. */
   saveProposalDates(proposalId: number, dates: CourseDatesInput): Promise<CourseCalendarView>;
+  /**
+   * What accepting a proposal with these answers would put in force: its calendar, today's week and
+   * what changes. Stores nothing; `invalid` where accepting them would be.
+   */
+  previewCalendarProposal(
+    proposalId: number,
+    edits: CourseDatesInput | null,
+  ): Promise<ProposalPreview>;
   /** Accept the proposals the student ticked; only `CalendarProposal.passing` ones can be. */
   acceptPassingProposals(proposalIds: number[]): Promise<CourseCalendarView[]>;
   dismissCalendarProposal(proposalId: number): Promise<void>;

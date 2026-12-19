@@ -62,6 +62,35 @@ describe("course dates form v2", () => {
     expect(f.getByRole("button", { name: "Clear my dates" })).toBeInTheDocument();
   });
 
+  it("refuses two breaks in one week, and says which rule that is", async () => {
+    const { user, api, form } = await openForm(UNLABELLED, "uoft-fall");
+    const setDates = vi.spyOn(api, "setCourseDates");
+    const f = within(form);
+    await user.type(f.getByLabelText("First day of classes"), "2026-09-08");
+    await user.type(f.getByLabelText("Last day of classes (optional)"), "2026-12-08");
+    const addBreak = async (index: number, start: string, end: string) => {
+      await user.click(f.getByRole("button", { name: "Add a break" }));
+      const row = within(f.getByRole("group", { name: `Break ${index}` }));
+      await user.type(row.getByLabelText("First day"), start);
+      await user.type(row.getByLabelText("Last day"), end);
+      return row;
+    };
+    const first = await addBreak(1, "2026-10-14", "2026-10-16");
+    await addBreak(2, "2026-10-12", "2026-10-16");
+    await user.click(f.getByRole("button", { name: "Save dates" }));
+    expect(
+      f.getByText("Two of these breaks share a day. Change one of them, or make them one break."),
+    ).toBeInTheDocument();
+    expect(setDates).not.toHaveBeenCalled();
+
+    // A holiday in the reading week is one of its own.
+    await user.clear(first.getByLabelText("First day"));
+    await user.type(first.getByLabelText("First day"), "2026-10-16");
+    await user.click(f.getByRole("button", { name: "Save dates" }));
+    expect(await screen.findByText(/^Saved/)).toBeInTheDocument();
+    expect(setDates).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses dates out of order before saving", async () => {
     const { user, api, form } = await openForm(UNLABELLED, "uoft-fall");
     const setDates = vi.spyOn(api, "setCourseDates");
@@ -813,6 +842,64 @@ describe("course dates form v2 — Week 0", () => {
       ...CALENDAR,
       first_week_number: 3,
       exams_end: null,
+    });
+  });
+
+  it("moves that number with the first day, down to week 1", async () => {
+    const api = fallTerm();
+    // Joined late: the posts call the first week week 3.
+    const late = { ...CALENDAR, first_class: "2026-09-21", first_week_number: 3 };
+    await api.setCourseDates(FITTED, late);
+    const { user, form } = await openOver(api, FITTED);
+    const setDates = vi.spyOn(api, "setCourseDates").mockRejectedValue(new ApiError("busy", ""));
+    const first = within(form).getByLabelText("First day of classes");
+    const numbers: Record<string, number> = {
+      "2026-09-08": 1, // the week of the 7th is two weeks earlier
+      "2026-08-31": 1, // never below it
+      "2026-09-18": 2,
+      "2026-09-19": 3, // a Saturday counts for the next Monday
+      "2026-09-25": 3,
+      "2026-09-28": 4,
+      "2026-09-21": 3, // back as it came
+    };
+    for (const [day, number] of Object.entries(numbers)) {
+      await user.clear(first);
+      await user.type(first, day);
+      await user.type(within(form).getByLabelText("End of exams (optional)"), "2026-12-21");
+      await user.click(saveButton());
+      expect(setDates, day).toHaveBeenLastCalledWith(
+        FITTED,
+        expect.objectContaining({ first_class: day, first_week_number: number }),
+      );
+      await waitFor(() => expect(saveButton()).toHaveAttribute("aria-disabled", "false"));
+    }
+  });
+
+  it("moves it for a proposal's dates too", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
+    const real = api.courseCalendar;
+    const [proposal] = (await real(FITTED)).proposals;
+    const [part] = proposal?.calendar.segments ?? [];
+    if (!proposal || !part) throw new Error("no proposal");
+    const calendar = {
+      ...proposal.calendar,
+      segments: [{ ...part, first_class: "2026-09-15", first_week_number: 2 }],
+    };
+    vi.spyOn(api, "courseCalendar").mockImplementation(async (id) => {
+      const view = await real(id);
+      return id === FITTED ? { ...view, proposals: [{ ...proposal, calendar }] } : view;
+    });
+    const { user } = await openCourse(FITTED, { query: "tab=timeline", api });
+    await user.click(await screen.findByRole("button", { name: "Edit…" }));
+    const edited = within(screen.getByRole("form", { name: "Edit the proposed dates" }));
+    const first = edited.getByLabelText("First day of classes");
+    await user.clear(first);
+    await user.type(first, "2026-09-08");
+    const save = vi.spyOn(api, "saveProposalDates");
+    await user.click(edited.getByRole("button", { name: "Accept these dates" }));
+    expect(save.mock.calls[0]?.[1]).toMatchObject({
+      first_class: "2026-09-08",
+      first_week_number: 1,
     });
   });
 
