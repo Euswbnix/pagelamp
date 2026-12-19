@@ -2,7 +2,13 @@ import { CircleCheck, CircleDashed, TriangleAlert } from "lucide-react";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { type AiBackendStatus, backendKey, type ModelProviderRecord } from "@/api/ai";
+import {
+  type AiBackendStatus,
+  backendKey,
+  cloudNoteRead,
+  type ModelProviderRecord,
+  ownNoteRead,
+} from "@/api/ai";
 import { useModelProviderPresets, useRemoveModelProvider } from "@/api/ai-queries";
 import { toApiError } from "@/api/errors";
 import {
@@ -19,7 +25,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { TechnicalDetails } from "@/features/sources/TechnicalDetails";
 import { firstKey } from "./ApiKeyDialog";
-import { DataPolicyLine } from "./DataPolicyLine";
+import { DataPolicyLine, HereAndCloudPolicyLine } from "./DataPolicyLine";
+import { stateText } from "./lib/backend";
 import { useAiErrorText } from "./useAiErrorText";
 
 /**
@@ -29,12 +36,15 @@ import { useAiErrorText } from "./useAiErrorText";
 export function BackendRow({
   status,
   provider,
+  chosen,
   onShowDisclosure,
   onReplaceKey,
 }: {
   status: AiBackendStatus;
   /** The record behind an API-key or local backend (ai_status lists them apart). */
   provider: ModelProviderRecord | null;
+  /** A feature uses one of its models. */
+  chosen: boolean;
   /** Open a note: the backend's own, or (a server here) the one of its cloud models. */
   onShowDisclosure: (note: BackendNote) => void;
   onReplaceKey: (provider: ModelProviderRecord) => void;
@@ -47,9 +57,13 @@ export function BackendRow({
   const takesKey = !!provider && !!presets.data?.find((p) => p.id === provider.preset)?.needs_key;
   const own = hasOwnNote(provider);
   const cloud = status.cloud_disclosure ?? null;
-  const ownRead = status.disclosure_acknowledged === status.disclosure.version;
-  const cloudRead = !!cloud && status.cloud_disclosure_acknowledged === cloud.version;
+  const ownRead = ownNoteRead(status);
+  const cloudRead = cloudNoteRead(status);
   const needs = status.state === "needs_disclosure";
+  // Its cloud models count too once their note was accepted (also an earlier version of it), or
+  // while the model chosen waits for a note: with its own accepted, it is the cloud models' one.
+  const cloudToo =
+    own && !!cloud && (status.cloud_disclosure_acknowledged != null || (needs && chosen));
   const StateIcon =
     status.state === "ready"
       ? CircleCheck
@@ -70,7 +84,7 @@ export function BackendRow({
         <Badge variant="outline">{t(`backend.kind.${status.kind}`)}</Badge>
         <span className="inline-flex items-center gap-1 text-sm text-muted-foreground">
           <StateIcon className="size-4" aria-hidden />
-          {t(`backend.state.${status.state}`)}
+          {stateText(status, t)}
         </span>
       </div>
       {provider?.key_last4 ? (
@@ -78,10 +92,14 @@ export function BackendRow({
           {t("backend.keyEnds", { last4: provider.key_last4 })}
         </p>
       ) : null}
-      <DataPolicyLine
-        facts={own ? status.disclosure : (cloud ?? status.disclosure)}
-        name={status.label}
-      />
+      {cloudToo ? (
+        <HereAndCloudPolicyLine name={status.label} />
+      ) : (
+        <DataPolicyLine
+          facts={own ? status.disclosure : (cloud ?? status.disclosure)}
+          name={status.label}
+        />
+      )}
       {status.problems.length > 0 ? (
         <ul className="space-y-1 text-sm">
           {status.problems.map((problem) => (

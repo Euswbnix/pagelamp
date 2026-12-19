@@ -128,7 +128,11 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   one, before it saves anything. (The app has no screens for model providers yet.) `pagelamp ai
   models` asks for that list again, and so does `pagelamp ai use` unless you add `--no-check`;
   before a syllabus reading with a model of Ollama on this computer, PageLamp asks Ollama for it
-  too (on this computer).
+  too (on this computer). The app asks each provider whose note you accepted for its list, with its
+  key and no course data, when you open Settings (again after 5 minutes at the earliest, unless it
+  got no list or the app was restarted), and once you accept the note or replace the key there.
+  Each time Settings opens, and while it is open, the app looks for Ollama and LM Studio on this
+  computer.
   `pagelamp ai test` sends the model a tiny test request with no course data; PageLamp may send it
   again if the call fails, with a simpler answer format, or once to ask for a corrected answer. A
   provider on this computer (such as Ollama) is reached on this computer, unless you gave it the
