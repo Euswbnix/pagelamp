@@ -5,6 +5,7 @@
 //! RRULE recurrences are not expanded (v0.1): a recurring event contributes its first
 //! occurrence only, which is enough for deadlines (Canvas emits one VEVENT per due date).
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -13,8 +14,7 @@ use chrono::{DateTime, Local, NaiveTime, TimeDelta, TimeZone, Utc};
 use icalendar::{CalendarDateTime, Component, DatePerhapsTime};
 use pagelamp_core::Store;
 use pagelamp_core::calendar_entry::{
-    assignment_kind, canvas_feed_kind, described_kind, kind_behind_a_code, meeting_kind,
-    named_kind, names_a_class,
+    assignment_kind, canvas_feed_kind, described_kind, kind_behind_a_code, meeting_kind, named_kind,
 };
 use pagelamp_core::dates::{end_of_day, local_to_utc, time_zone};
 use pagelamp_core::ingest::sha256_hex;
@@ -322,6 +322,16 @@ pub(crate) fn parse_with<Tz: TimeZone>(
         events: Vec::new(),
         skipped_without_date: 0,
     };
+    // How many entries have the same title and the same description; one that recurs has many.
+    let words = |event: &icalendar::Event| {
+        let title = event.get_summary().unwrap_or("").trim().to_string();
+        (title, event.get_description().unwrap_or("").to_string())
+    };
+    let mut same_words: HashMap<_, usize> = HashMap::new();
+    for event in calendar.events() {
+        let recurs = event.property_value("RRULE").is_some();
+        *same_words.entry(words(event)).or_default() += if recurs { REPEATED } else { 1 };
+    }
     for event in calendar.events() {
         let raw_summary = event.get_summary().unwrap_or("").trim().to_string();
         let (title, bracket) = split_bracket(&raw_summary);
@@ -367,6 +377,7 @@ pub(crate) fn parse_with<Tz: TimeZone>(
                 .zip(course.and_then(|c| c.code.as_deref()))
                 .map(|(bracket, code)| behind_code(bracket, code)),
             description,
+            is_repeated: same_words[&words(event)] >= REPEATED,
             lasts: starts_at.zip(ends_at).is_some_and(|(from, to)| from < to),
         });
         let id_part = match uid {
@@ -428,6 +439,10 @@ fn behind_code<'a>(bracket: &'a str, code: &str) -> &'a str {
     &bracket[end.unwrap_or(bracket.len())..]
 }
 
+/// From how many entries on a description is about the course and not about each of them. One exam
+/// can be in two or three rooms.
+const REPEATED: usize = 4;
+
 /// What a feed says of an entry.
 struct Entry<'a> {
     uid: &'a str,
@@ -438,6 +453,8 @@ struct Entry<'a> {
     /// What it says behind the code of a course that it names.
     behind_code: Option<&'a str>,
     description: &'a str,
+    /// `REPEATED` entries or more have this title and this description.
+    is_repeated: bool,
     /// It has an end after its start.
     lasts: bool,
 }
@@ -449,9 +466,10 @@ struct Entry<'a> {
 ///
 /// The description says what an entry is only where that is a moment in another calendar. That of
 /// a class says when homework is due as often as not, and Canvas's are an assignment's
-/// instructions ("test your code"), so of these it counts only where it begins with the quiz or the
-/// exam that this is (`described_kind`), and the title says nothing. It is only used here: it is
-/// never stored (docs/ARCHITECTURE.md §3 rule 4).
+/// instructions ("test your code"), so of these it counts only where the title says nothing and it
+/// names the quiz, the exam or the due time that this is (`described_kind`), and not where many
+/// entries have the same one ("Midterm 1: Oct 14" in each week's lecture). It is only used here: it
+/// is never stored (docs/ARCHITECTURE.md §3 rule 4).
 fn classify(entry: &Entry<'_>) -> EventKind {
     let canvas = canvas_feed_kind(entry.uid);
     if canvas == Some(EventKind::AssignmentDue) {
@@ -471,14 +489,14 @@ fn classify(entry: &Entry<'_>) -> EventKind {
             return named_kind(entry.description).unwrap_or(EventKind::ClassEvent);
         }
     }
-    if names_a_class(entry.title) {
+    if entry.is_repeated {
         return EventKind::ClassEvent;
     }
-    described_kind(entry.description).unwrap_or(EventKind::ClassEvent)
+    described_kind(entry.title, entry.description).unwrap_or(EventKind::ClassEvent)
 }
 
 /// How long an entry lasts ("PT1H30M", "P1W", RFC 5545 §3.3.6), which a calendar may say in place
-/// of when it ends. `None` for no time at all: work that is due is written like that, too.
+/// of when it ends.
 fn duration(value: &str) -> Option<TimeDelta> {
     static DURATION: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
@@ -491,7 +509,7 @@ fn duration(value: &str) -> Option<TimeDelta> {
     let seconds: i64 = seconds
         .filter_map(|(part, unit)| Some(parts.get(part)?.as_str().parse::<i64>().ok()? * unit))
         .sum();
-    (seconds > 0).then(|| TimeDelta::seconds(seconds))
+    Some(TimeDelta::seconds(seconds))
 }
 
 /// UTC instant of a DTSTART/DTEND value. Floating times and unknown TZIDs are read as `tz`. A
@@ -798,6 +816,7 @@ mod tests {
             bracket: None,
             behind_code: None,
             description,
+            is_repeated: false,
             lasts,
         })
     }
@@ -948,6 +967,263 @@ mod tests {
         }
     }
 
+    /// An entry that lasts, or one of Canvas's calendar, whose title says nothing is what its
+    /// description begins with or has on a line of its own. What else a description says is about
+    /// another entry.
+    #[test]
+    fn a_description_can_say_what_an_entry_is() {
+        use EventKind::{AssignmentDue, ClassEvent, Exam, QuizDue};
+        for (title, description, kind) in [
+            ("DEMO101", "Event type: Exam", Exam),
+            ("DEMO101", "Type: Exam", Exam),
+            ("DEMO101", "Activity: Exam", Exam),
+            ("DEMO101", "Category: Exam", Exam),
+            ("DEMO101", "Component: Exam", Exam),
+            ("DEMO101", "Course: DEMO101\nType: Exam", Exam),
+            (
+                "DEMO101",
+                "Introduction to Demo Studies\nFinal Exam\nRoom B12",
+                Exam,
+            ),
+            ("DEMO101", "Intro<br>Final Exam<br>Gym A", Exam),
+            ("DEMO101", "<p>Intro to Demo</p><p>Final Exam</p>", Exam),
+            ("DEMO101", "Intro to Demo Studies\nFinal Exam\nGym A", Exam),
+            ("DEMO101", "In-class midterm", Exam),
+            ("DEMO101", "First midterm", Exam),
+            ("DEMO101", "1st midterm", Exam),
+            ("DEMO101", "Online exam", Exam),
+            ("DEMO101", "Lab exam", Exam),
+            ("DEMO101", "Cumulative final exam", Exam),
+            ("DEMO101", "Deferred exam", Exam),
+            ("DEMO101", "Final (cumulative)", Exam),
+            ("DEMO101", "Final", Exam),
+            ("DEMO101", "&nbsp;Midterm 1", Exam),
+            ("DEMO101", "DEMO101H1 F\nFinal exam", Exam),
+            ("DEMO101", "Examination", Exam),
+            ("DEMO101", "Instructor: A. Demo\nFinal exam", Exam),
+            ("DEMO101", "Midterm in two weeks", Exam),
+            ("DEMO101", "Final exam, seat 43", Exam),
+            ("DEMO101", "DEMO101 - Final exam", Exam),
+            ("DEMO101", "Quiz", QuizDue),
+            ("DEMO101", "In-class quiz", QuizDue),
+            ("DEMO101", "Term test", QuizDue),
+            ("DEMO101", "Unit test 2", QuizDue),
+            ("DEMO101", "Term test 1", QuizDue),
+            ("DEMO101", "Quiz 1", QuizDue),
+            ("DEMO101", "Intro to Demo Studies\nUnit test", QuizDue),
+            (
+                "DEMO101",
+                "Intro to Demo Studies\r\nFinal Exam\r\nGym A",
+                Exam,
+            ),
+            ("DEMO101", "Closed-book exam", Exam),
+            (
+                "DEMO101",
+                "Intro to Demo Studies\nOpen-book final exam",
+                Exam,
+            ),
+            ("DEMO101", "Practical exam", Exam),
+            ("DEMO101", "In-person midterm", Exam),
+            ("DEMO101", "Mid-semester exam", Exam),
+            ("DEMO101", "Pop quiz", QuizDue),
+            ("DEMO101", "Weekly quiz", QuizDue),
+            ("DEMO101", "Mid-semester test", QuizDue),
+            // An outline of the course, or another entry.
+            ("DEMO101", "Final remarks", ClassEvent),
+            ("DEMO101", "Quiz yourself before class", ClassEvent),
+            ("DEMO101", "Test your code before class", ClassEvent),
+            ("DEMO101", "Exam review, bring questions", ClassEvent),
+            ("DEMO101", "For the final exam", ClassEvent),
+            (
+                "DEMO101",
+                "Intro to Demo\nMidterm: Oct 14\nFinal exam: Dec 10",
+                ClassEvent,
+            ),
+            ("DEMO101", "Grading: midterm 30%, final 40%", ClassEvent),
+            ("DEMO101", "Assessment: Exam", ClassEvent),
+            ("DEMO101", "Recursion\nMidterm 1 on Friday", ClassEvent),
+            (
+                "DEMO101",
+                "Homework 30%\nMidterm 30%\nFinal 40%",
+                ClassEvent,
+            ),
+            (
+                "DEMO101",
+                "Intro to Demo\nAssessment:\n- Homework\n- Midterm\n- Final exam",
+                ClassEvent,
+            ),
+            (
+                "DEMO101",
+                "Intro to Demo\n• Midterm\n• Final exam",
+                ClassEvent,
+            ),
+            (
+                "DEMO101",
+                "Intro to Demo<ul>\n<li>Midterm</li>\n<li>Final exam</li>\n</ul>",
+                ClassEvent,
+            ),
+            (
+                "DEMO101",
+                "Intro to Demo\nFinal exam:\nDecember",
+                ClassEvent,
+            ),
+            ("DEMO101", "Assignment 2 is due on Friday", ClassEvent),
+            ("DEMO101", "Homework 2 is due tomorrow", ClassEvent),
+            ("DEMO101", "Submit it online", ClassEvent),
+            ("DEMO101", "Due next week: Homework 3", ClassEvent),
+            ("DEMO101", "Due Friday: Homework 3", ClassEvent),
+            ("DEMO101", "Due to the holiday, no class", ClassEvent),
+            ("DEMO101", "Homework 30\nMidterm 30\nFinal 40", ClassEvent),
+            // In a class a quiz can be held, unless it is on another day.
+            ("Lecture 12", "Midterm 1 (covers lectures 1-11)", Exam),
+            ("DEMO101 Lecture", "Midterm 1 in class, chapters 1-5", Exam),
+            (
+                "Tutorial 4",
+                "Quiz 2 (first 20 minutes), then problems",
+                QuizDue,
+            ),
+            ("DEMO101 (Lecture Hall 3)", "Final exam", Exam),
+            ("Lecture 12", "Recursion\nMidterm 1", Exam),
+            ("Lecture 12", "Midterm 1 is today, Oct 14", Exam),
+            ("Lecture 12", "Midterm 1 will be held in class", Exam),
+            ("Lecture 9", "Midterm in two weeks", ClassEvent),
+            ("Lecture 9", "Midterm 1 is next week", ClassEvent),
+            ("Lecture 9", "Midterm 1 on Friday! Recursion", ClassEvent),
+            ("Lecture 9", "Quiz 12 tomorrow", ClassEvent),
+            ("Lecture 9", "Midterm 1 will be held on Monday", ClassEvent),
+            ("Lecture 9", "Midterm is Oct 14", ClassEvent),
+            ("Tutorial 4", "Quiz 2 next class", ClassEvent),
+            ("Lecture 9", "Quiz 2 solutions, then recursion", ClassEvent),
+            ("Lecture 9", "Quiz 3 prep", ClassEvent),
+            ("Lecture 9", "Midterm 1 review", ClassEvent),
+            // A review is about the exam, and what is due in a class is homework.
+            ("Midterm review", "Midterm 1, chapters 1-5", ClassEvent),
+            ("Review session", "For the final exam", ClassEvent),
+            ("Review session", "Final exam\nRoom 5", ClassEvent),
+            ("Lecture 5", "Assignment 2 is due next week", ClassEvent),
+            ("Lecture 5", "Due 11:59 pm: homework 2", ClassEvent),
+            ("Tutorial 5", "Submit homework 2 by 5 pm", ClassEvent),
+            // Due then.
+            ("Essay 1", "Due 11:59 pm on the course site", AssignmentDue),
+            ("Project proposal", "Submit the PDF by 5 pm", AssignmentDue),
+            ("Lab report 2", "Due today", AssignmentDue),
+            ("Reading response 3", "due before class", AssignmentDue),
+            ("Case study write-up", "Due at noon", AssignmentDue),
+            ("Pset 3", "Due at 5pm", AssignmentDue),
+            ("Poster", "Assignment due: upload the PDF", AssignmentDue),
+            ("Poster", "Deadline 5 pm", AssignmentDue),
+            ("Poster", "<p>Due at noon</p>", AssignmentDue),
+            ("Poster", "Submit by noon", AssignmentDue),
+            ("Poster", "Please submit by noon", AssignmentDue),
+            // Nothing is handed in there.
+            ("Registration", "Deadline to drop courses", ClassEvent),
+            ("Registration", "Deadline to enrol", ClassEvent),
+            ("Registration", "Deadline to enroll", ClassEvent),
+            ("Registration", "Deadline to register", ClassEvent),
+            (
+                "Registration",
+                "Deadline to withdraw from a course",
+                ClassEvent,
+            ),
+            ("Registration", "Deadline to add a course", ClassEvent),
+            ("Lab 3", "Submit it online", ClassEvent),
+        ] {
+            for (uid, lasts) in [
+                ("1@example.edu", true),
+                ("event-calendar-event-1", true),
+                ("event-calendar-event-1", false),
+            ] {
+                assert_eq!(
+                    kind_of(uid, title, description, lasts),
+                    kind,
+                    "{uid} {lasts}: {title} / {description}"
+                );
+            }
+        }
+    }
+
+    /// What many entries have in their description is about the course: each week's lecture isn't the
+    /// midterm because it says when that is.
+    #[test]
+    fn a_description_that_repeats_is_about_the_course() {
+        use EventKind::{AssignmentDue, ClassEvent, Exam};
+        let entry = |uid: &str, day: usize, end: usize, title: &str, description: &str| {
+            format!(
+                "BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTART:202610{day:02}T140000Z\r\n\
+                 DTEND:202610{day:02}T{end}0000Z\r\nSUMMARY:{title}\r\n\
+                 DESCRIPTION:{description}\r\nEND:VEVENT\r\n"
+            )
+        };
+        let kinds = |feed: &str| -> Vec<EventKind> {
+            let events = parse(feed, &[course("DEMO101")]).events;
+            events.into_iter().map(|event| event.kind).collect()
+        };
+        let class = "DEMO101 LEC0101";
+        for (description, kind) in [
+            ("Midterm 1: Oct 14", Exam),
+            ("Homework\\nMidterm\\nFinal exam", Exam),
+            ("Due every Friday", AssignmentDue),
+        ] {
+            for canvas in [false, true] {
+                let uid = |n: usize| match canvas {
+                    true => format!("event-calendar-event-{n}"),
+                    false => format!("{n}@example.edu"),
+                };
+                let times = |number: usize| -> String {
+                    let entry = |n| entry(&uid(n), n, 15, class, description);
+                    (1..=number).map(entry).collect()
+                };
+                // One exam can be in three rooms.
+                assert_eq!(kinds(&times(3)), [kind; 3], "{description}");
+                assert_eq!(kinds(&times(4)), [ClassEvent; 4], "{description}");
+                assert_eq!(kinds(&times(12)), [ClassEvent; 12], "{description}");
+                // One more with its own words, beside them.
+                let own = entry("own@example.edu", 20, 15, class, "Midterm 1 in class");
+                let all = kinds(&(times(12) + &own));
+                assert_eq!((all[0], all[12]), (ClassEvent, Exam), "{description}");
+            }
+            // One that recurs, and a date of it that was moved.
+            let recurs = entry("1@example.edu", 1, 15, class, description)
+                .replace("SUMMARY", "RRULE:FREQ=WEEKLY;COUNT=12\r\nSUMMARY");
+            assert_eq!(kinds(&recurs), [ClassEvent], "{description}");
+            let moved = |n: usize| {
+                entry("1@example.edu", n, 15, class, description).replace(
+                    "SUMMARY",
+                    &format!("RECURRENCE-ID:202610{n:02}T140000Z\r\nSUMMARY"),
+                )
+            };
+            assert_eq!(
+                kinds(&(recurs + &moved(8))),
+                [ClassEvent; 2],
+                "{description}"
+            );
+            let each: String = (1..=12).map(moved).collect();
+            assert_eq!(kinds(&each), [ClassEvent; 12], "{description}");
+        }
+        // The exams of four courses have the same words, but not the same title.
+        let exam = |n: usize| {
+            let title = format!("DEMO{n}01");
+            entry(&format!("{n}@example.edu"), n, 15, &title, "Final exam")
+        };
+        let exams: String = (1..=4).map(exam).collect();
+        assert_eq!(kinds(&exams), [Exam; 4]);
+        // What is due each week is, and so is an exam that its title names.
+        let due = |n: usize| {
+            entry(
+                &format!("{n}@example.edu"),
+                n,
+                14,
+                "DEMO101",
+                "Homework due",
+            )
+        };
+        let due: String = (1..=12).map(due).collect();
+        assert_eq!(kinds(&due), [AssignmentDue; 12]);
+        let exam = |n: usize| entry(&format!("{n}@example.edu"), n, 15, "Midterm 1", "Bring ID");
+        let exam: String = (1..=12).map(exam).collect();
+        assert_eq!(kinds(&exam), [Exam; 12]);
+    }
+
     /// The bracket at the end of a title is the course in Canvas's feed, and in another calendar
     /// where it names one of the student's: what the course is called says nothing about the entry.
     /// Else it can be the kind itself.
@@ -1010,6 +1286,47 @@ mod tests {
                 ClassEvent,
             ),
             ("11@example.edu", "Homework 2 [Quiz]", AssignmentDue),
+            ("18@example.edu", "Room B12 [DEMO101 Final]", Exam),
+            ("19@example.edu", "Room B12 [DEMO101 Mid-term 1]", Exam),
+            ("20@example.edu", "Room B12 [DEMO101 Term test]", QuizDue),
+            ("21@example.edu", "Room B12 [DEMO101 Unit test]", QuizDue),
+            ("22@example.edu", "Room B12 [DEMO101 Test II]", QuizDue),
+            (
+                "23@example.edu",
+                "Chapter 3 problems [DEMO101 Homework 2]",
+                AssignmentDue,
+            ),
+            (
+                "24@example.edu",
+                "Chapter 3 problems [DEMO101 Assignment 2 due]",
+                AssignmentDue,
+            ),
+            ("25@example.edu", "Essay 1 [DEMO101 due]", AssignmentDue),
+            (
+                "26@example.edu",
+                "Room B12 [DEMO101 Due Process]",
+                ClassEvent,
+            ),
+            (
+                "27@example.edu",
+                "Room B12 [DEMO101 Homework Help]",
+                ClassEvent,
+            ),
+            (
+                "28@example.edu",
+                "Room B12 [DEMO101 Software Test]",
+                ClassEvent,
+            ),
+            (
+                "29@example.edu",
+                "Room B12 [DEMO101 Unit Test Design]",
+                ClassEvent,
+            ),
+            (
+                "30@example.edu",
+                "Room B12 [DEMO101 Final Year Project II]",
+                ClassEvent,
+            ),
         ] {
             let entry = |end: &str| {
                 format!(
