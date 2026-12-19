@@ -628,7 +628,7 @@ mod tests {
         ))));
     }
 
-    /// One answer of the first evaluation ended with "</br>", which the student would have read.
+    /// The student would read it: a note is shown as plain text.
     #[test]
     fn a_stray_line_break_tag_is_taken_out() {
         for (text, shown) in [
