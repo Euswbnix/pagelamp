@@ -2077,6 +2077,8 @@ pub struct SessionCourses {
     #[uniffi(default = false)]
     pub copy_refused: bool,
     #[uniffi(default = false)]
+    pub starts_late: bool,
+    #[uniffi(default = false)]
     pub copy_in_doubt: bool,
 }
 
@@ -2100,6 +2102,7 @@ pub enum ApplySkipReason {
     NotSameSession,
     FromCourse,
     NoDates,
+    StartsLate,
     DatesNotConfirmed,
     OwnCalendar,
     UnknownCourse,

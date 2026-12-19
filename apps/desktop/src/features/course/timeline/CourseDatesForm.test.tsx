@@ -560,6 +560,28 @@ describe("course dates form v2 — also use these dates in", () => {
     expect((await termOf(api, UNLABELLED)).teaching[0]?.first_class).toBe("2026-09-08");
   });
 
+  it("offers no other course where these dates start later than the term, and says so", async () => {
+    const api = fallTerm();
+    await api.setCourseDates(FITTED, {
+      ...CALENDAR,
+      first_class: "2026-09-21",
+      first_week_number: 3,
+    });
+    const apply = vi.spyOn(api, "applyCourseDatesTo");
+    const { user, form } = await openOver(api, FITTED);
+    expect(
+      await within(form).findByText(
+        "These dates start later than the term, so they stay in this course.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Also use these dates in" })).toBeNull();
+    // They are saved here as any others.
+    await user.clear(within(form).getByLabelText("End of exams (optional)"));
+    await user.click(saveButton());
+    expect(await screen.findByText("Course dates saved")).toBeInTheDocument();
+    expect(apply).not.toHaveBeenCalled();
+  });
+
   it("replaces a copied calendar when ticked, and Undo puts it back by what the copy said", async () => {
     const api = fallTerm();
     await api.setCourseDates(LEGACY, CALENDAR);
@@ -786,7 +808,7 @@ describe("course dates form v2 — Week 0", () => {
     const setDates = vi.spyOn(api, "setCourseDates");
     await user.clear(within(form).getByLabelText("End of exams (optional)"));
     await user.click(saveButton());
-    await screen.findByText(/^Saved, and used in/);
+    await screen.findByText("Course dates saved");
     expect(setDates).toHaveBeenCalledWith(FITTED, {
       ...CALENDAR,
       first_week_number: 3,
@@ -798,9 +820,6 @@ describe("course dates form v2 — Week 0", () => {
     const api = fallTerm();
     await api.setCourseDates(FITTED, { ...CALENDAR, first_week_number: 3 });
     const { user } = await openOver(api, FITTED);
-    for (const box of within(await others()).getAllByRole("checkbox", { checked: true })) {
-      await user.click(box);
-    }
     await user.click(screen.getByRole("button", { name: "More options" }));
     await user.click(weekZero() as HTMLElement);
     expect(saveButton()).toHaveAttribute("aria-disabled", "false");

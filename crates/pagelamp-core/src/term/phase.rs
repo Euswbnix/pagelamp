@@ -71,6 +71,8 @@ impl PhaseState {
 }
 
 /// The phase of a course on `today`. `confidence` is the anchor's (after cross-checks);
+/// `full_year` is evidence that the course runs from September to spring, which counts only while
+/// its calendar has one segment;
 /// `end_clipped` (an end replaced by the session window) makes the phase Low. `end_only` is a
 /// last day of classes known without any start (the student's): Unknown up to it, then the
 /// exam period (Low) for 21 days, then Ended.
@@ -113,6 +115,9 @@ pub(crate) fn phase_on(
         return state;
     }
     let segments = &term.teaching;
+    // A course known by its start in September alone may go on until spring. Where the second half
+    // has a start of its own, each half is as long as any other course.
+    let full_year = full_year && segments.len() == 1;
     for (index, segment) in segments.iter().enumerate() {
         let next = segments.get(index + 1);
         let in_segment = match (segment.last_class, next) {

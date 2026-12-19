@@ -609,6 +609,14 @@ pub fn course_timeline_and_length(
     Ok((timeline, resolved.full_year))
 }
 
+/// Whether the dates the course counts its weeks from start later than its term
+/// (`ResolvedTerm::joined_late`): they say nothing about when another course started.
+pub fn starts_late(store: &Store, course: &Course, at: AsOf) -> Result<bool> {
+    let data = CourseData::load(store, course)?;
+    let lend = data.session_lend(store, course, at, true)?;
+    Ok(data.timeline(course, at, lend.as_ref(), true).0.joined_late)
+}
+
 /// "What's going on in this course right now". `course` is resolved with
 /// `Store::resolve_course_with(course, include_hidden)`: the desktop app passes `true` (a
 /// hidden course's page still works), the MCP server `false`.

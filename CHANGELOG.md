@@ -50,7 +50,8 @@ On the main branch for the next pre-release; in no release yet.
   a course with dates you set says they would be replaced. On the command line: `pagelamp course
   copy-dates <from> [<to>…]` (or `--same-session` for all of them, hidden ones too). It replaces
   dates you set in those courses without asking, and it has no undo. Without courses to copy to, it
-  only lists them, and says which have dates you set.
+  only lists them, and says which have dates you set. Dates that start later than the term, because
+  you joined the course late or it begins later, stay in that course.
 - The school calendar file has the 2026-27 Fall and Winter dates (first and last day of classes,
   reading week, exam period) of the school whose session codes PageLamp reads; its courses without
   usable dates of their own count their weeks from them. Dates of your own, of Canvas or of a folder
@@ -270,8 +271,8 @@ On the main branch for the next pre-release; in no release yet.
   "Module guide", "Course handbook", "Unit profile", "Plan de cours", "Descriptif du cours",
   "Seminarplan", "Kursübersicht", "课程说明" and the like, and files that are named only after the
   course and hold its dates. Names that much else has too ("Learning guide", "Organisatorisches",
-  "Essay 1 outline"), and those of a series ("Module Guide 1" to "10"), count only when the text has
-  a dated schedule. Titles of graded work stay out, also beside such a name ("Assignment 2 - Teaching
+  "Essay 1 outline"), and those of a series ("Module Guide 1" to "10", "DEMO101 Session 1" to "12"),
+  count only when the text has a dated schedule. Titles of graded work stay out, also beside such a name ("Assignment 2 - Teaching
   plan", "Devoir 2 - Plan de cours"), and so do lists of a class's people or marks. A name with all
   its words joined is found only for some of them ("unitoutline.pdf" isn't). As before, you see which
   materials would be read, and can remove any of them.

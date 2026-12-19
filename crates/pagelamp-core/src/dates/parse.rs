@@ -513,16 +513,23 @@ fn without_open_ends(text: &str, mut dates: Vec<DateMention>) -> Vec<DateMention
     });
     static SLASHED_BEFORE: LazyLock<Regex> =
         LazyLock::new(|| regex(r"(?:^|[^\w/.,:$-])(?P<n>\d{1,2})\s*/\s*$"));
-    // "26. bis ", "3. und ", "26.10–" and "21 bis " before a German date; "3–" too.
+    // "26. bis ", "3. und " and "21 bis " before a German date; "3–" too. "26.10–" has no dot after
+    // the month: "10.15–11.45, " are hours, and "Raum 2.12, " is a room.
     static GERMAN_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
         regex(&format!(
-            r"(?i)(?:^|[^\w/.,:$-])(?:(?P<n>\d{{1,2}})\.(?:\s?\d{{1,2}}\.?(?:\s?\d{{4}}|\d{{2}})?)?\s*(?:[-–—/,&+]|,?\s*{GERMAN_BIS}|und|oder|sowie)|(?P<bare>\d{{1,2}})(?:[-–—]|\s+{GERMAN_BIS}\s))\s*(?:(?:de[nm]|am)\s+)?$"
+            concat!(
+                r"(?i)(?:^|[^\w/.,:$-])(?:(?P<n>\d{{1,2}})\.(?:\s?\d{{1,2}}\.(?:\s?\d{{4}}|\d{{2}})?)?\s*(?:[-–—/,&+]|,?\s*{bis}|und|oder|sowie)",
+                r"|(?P<short>(?:0?[1-9]|[12]\d|3[01])\.(?:0?[1-9]|1[0-2]))\s*(?:[-–—]|{bis}\s)",
+                r"|(?P<bare>\d{{1,2}})(?:[-–—]|\s+{bis}\s))\s*(?:(?:de[nm]|am)\s+)?$",
+            ),
+            bis = GERMAN_BIS
         ))
     });
-    // "26.10.–" before a last day that can't be one ("30.13.").
+    // "26.10.–" before a last day that can't be one ("30.13."); "14.10.2026 – 1.3.1 Karten" has
+    // the number of a section.
     static GERMAN_AFTER: LazyLock<Regex> = LazyLock::new(|| {
         regex(&format!(
-            r"(?i)^\s*(?:-|–|—|{GERMAN_BIS}\s)\s*(?:(?:den)\s+)?(?:{GERMAN_WEEKDAY}(?:\s*,\s*|\s+))?(?P<n>\d{{1,2}})\.\s?\d{{1,2}}\."
+            r"(?i)^\s*(?:-|–|—|{GERMAN_BIS}\s)\s*(?:(?:den)\s+)?(?:{GERMAN_WEEKDAY}(?:\s*,\s*|\s+))?(?P<n>\d{{1,2}})\.\s?\d{{1,2}}\.(?:\s?\d{{4}}(?:\D|$)|[2-4]\d(?:\D|$)|\D|$)"
         ))
     });
     static ENDS: LazyLock<Regex> = LazyLock::new(|| regex(r"^\s*(?:$|[^\w\s–—-]|\n)"));
@@ -532,11 +539,13 @@ fn without_open_ends(text: &str, mut dates: Vec<DateMention>) -> Vec<DateMention
             let read = |at: usize| dates.iter().any(|other| other.range.contains(&at));
             let in_german = is_german_form(&text[date.range.clone()]);
             let german_before = GERMAN_BEFORE.captures(&text[..date.range.start]);
-            let is_unread = |found: &Captures<'_>| match (found.name("n"), found.name("bare")) {
-                (Some(day), _) => !read(day.start()),
-                // "Raum 5–14. Oktober" has one day.
-                (_, Some(day)) => !read(day.start()) && !is_counted(&text[..day.start()]),
-                _ => false,
+            let is_unread = |found: &Captures<'_>| {
+                let day = |name: &str| found.name(name).map(|day| day.start());
+                let day = |name: &str| day(name).filter(|at| !read(*at));
+                day("n").is_some()
+                    // "Raum 2.12 – 14.10.2026" and "Raum 5–14. Oktober" have one day.
+                    || day("short").is_some_and(|at| !is_section_or_room(&text[..at]))
+                    || day("bare").is_some_and(|at| !is_counted(&text[..at]))
             };
             if in_german && german_before.is_some_and(|found| is_unread(&found)) {
                 return true;
@@ -696,7 +705,7 @@ fn month_name_readings(text: &str, run: Vec<DateMention>) -> Vec<DateMention> {
                 && hours_follow(&text[first.range.end..]);
             let is_year = SHORT_YEARS.contains(&number) && second.start.year.is_none() && !is_hour;
             // "On 14 November 30 minutes of …"
-            let counts = COUNTED.is_match(&text[second.range.end..]);
+            let counts = counts_right_after(&text[second.range.end..]);
             let mut date = first.clone();
             match number_before(text, first, second) {
                 NumberBefore::Day => {
@@ -1124,7 +1133,21 @@ const YEARS: std::ops::RangeInclusive<i32> = 2000..=2100;
 fn counts_on(after: &str) -> bool {
     static GOES_ON: LazyLock<Regex> =
         LazyLock::new(|| regex(r"^(?:-\p{L}|\s*[-–—]\s*\d{4}(?:\D|$))"));
-    GOES_ON.is_match(after) || COUNTED.is_match(after)
+    GOES_ON.is_match(after) || counts_right_after(after)
+}
+
+/// Whether a number that may be a year counts something: "30 minutes of quiz". Not across a cell
+/// or a line, and not when what follows has a number of its own: "8 Sep 26 pp. 3–12", "8 Sep 26
+/// Week 1".
+fn counts_right_after(after: &str) -> bool {
+    static NUMBERED: LazyLock<Regex> = LazyLock::new(|| regex(r"^\.?[^\S\n]*\d"));
+    COUNTED.find(after).is_some_and(|found| {
+        let gap = found
+            .as_str()
+            .find(|c: char| !c.is_whitespace() && c != '-');
+        let gap = &after[..gap.unwrap_or(0)];
+        matches!(gap, "" | " " | "\u{a0}" | "-") && !NUMBERED.is_match(&after[found.end()..])
+    })
 }
 
 /// "10:30 October 27", "10.30 October 27": the minutes are no day.
@@ -1297,7 +1320,8 @@ fn stands_in_german(text: &str, date: &DateMention) -> bool {
 /// - the text is (`is_german`), or its material (`NumericOrder::German`); or
 /// - it is joined to such a date ("am 3.11. und 10.11.").
 ///
-/// No number that an English date goes on with is one ("October 26–30. November 9 is …").
+/// No number that an English date goes on with is one ("October 26–30. November 9 is …");
+/// `others`: the dates with a month's name in the other languages.
 fn german_dates(
     text: &str,
     order: Option<NumericOrder>,
@@ -1314,11 +1338,7 @@ fn german_dates(
     let mut is_german_text = || {
         *german.get_or_insert_with(|| order.is_some_and(NumericOrder::is_german) || is_german(text))
     };
-    let mut ends: Vec<usize> = others
-        .iter()
-        .filter(|date| date.form == DateForm::MonthName)
-        .map(|date| date.range.end)
-        .collect();
+    let mut ends: Vec<usize> = others.iter().map(|date| date.range.end).collect();
     ends.sort_unstable();
     // Each with whether it counts by itself.
     let mut found: Vec<(DateMention, bool)> = Vec::new();
@@ -1532,14 +1552,23 @@ fn are_sections(text: &str, date: &DateMention) -> bool {
         || last.is_some_and(|last| number(&last, "a") == day && number(&last, "b") < Some(month))
 }
 
+/// A word that numbers what has sections, or a room: "2.1" after it is no day.
+static SECTION_WORD: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?:(?-u:\b)(?:kapiteln?|kap|abschnitte?n?|abs|teile?n?|r[aä]ume?n?|bl[aä]tte?r?n?|nr|nummern?|aufgaben?|seiten?|s|tabellen?|tab|abbildung(?:en)?|abb|version|note|satz|lektion(?:en)?|siehe|folien?|punkte?|paragra(?:ph|f)(?:en)?|chapters?|sections?|exercises?)\.?|übung(?:en)?|§)\s*:?\s*$",
+    )
+});
+
+/// Whether "2.12" after `before` is a section, a room or a topic.
+fn is_section_or_room(before: &str) -> bool {
+    static ROOM: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?i)(?-u:\b)(?:h[oö]rs[aä]a?le?|hs|them(?:a|en))\.?\s*:?\s*$"));
+    SECTION_WORD.is_match(before) || ROOM.is_match(before)
+}
+
 /// "Kapitel 2.1.", "Aufgaben 2.1. bis 2.4.", "§ 3.4."; a week or a session has a date ("2. Woche:
 /// 12.10.–16.10.").
 fn is_numbered(text: &str, date: &DateMention) -> bool {
-    static SECTION_WORD: LazyLock<Regex> = LazyLock::new(|| {
-        regex(
-            r"(?i)(?:(?-u:\b)(?:kapiteln?|kap|abschnitte?n?|abs|teile?n?|r[aä]ume?n?|bl[aä]tte?r?n?|nr|nummern?|aufgaben?|seiten?|s|tabellen?|tab|abbildung(?:en)?|abb|version|note|satz|lektion(?:en)?|siehe|folien?|punkte?|paragra(?:ph|f)(?:en)?|chapters?|sections?|exercises?)\.?|übung(?:en)?|§)\s*:?\s*$",
-        )
-    });
     static FIRST_OF_TWO: LazyLock<Regex> = LazyLock::new(|| {
         regex(&format!(
             r"(?i)(?-u:\b)\d{{1,2}}\.(?:\s?\d{{1,2}}\.)?\s*(?:[-–—/,&+]|{GERMAN_BIS}|und|oder)\s*$"
@@ -1776,6 +1805,13 @@ fn is_german_word(word: &str) -> bool {
             | "vorlesung"
             | "vorlesungen"
             | "vorlesungsfrei"
+            | "vorlesungsplan"
+            | "vorlesungszeit"
+            | "vorlesungstermine"
+            | "seminarplan"
+            | "seminartermine"
+            | "semesterplan"
+            | "modulhandbuch"
             | "veranstaltung"
             | "veranstaltungen"
             | "lehrveranstaltung"
@@ -3011,6 +3047,8 @@ mod tests {
             "192.10.12.2026",
             "14.10.10–12 Uhr",
             "14.10.20–22 Uhr",
+            // The end of a range whose start can't be read, and no date by itself.
+            "Ferien 3-14.10.2026",
             "1.10.15",
             "01.10.15",
             "am 14.10.123",
@@ -3044,6 +3082,10 @@ mod tests {
         let days = find_dates(line, None);
         let days: Vec<_> = days.iter().map(|date| date.start.weekday).collect();
         assert_eq!(days, [Some(Weekday::Thu), Some(Weekday::Fri)]);
+        // A date in slashes before it is one of its own.
+        let days = find_dates("Klausuren: 26/10/2026, 2.11.2026", GERMAN);
+        let days: Vec<_> = days.iter().map(|d| (d.start.day, d.start.month)).collect();
+        assert_eq!(days, [(26, 10), (2, 11)]);
         // One date in dots says nothing about slashes.
         let material = "First class: Mi, 14.10.2026 or 9/8";
         assert_eq!(numeric_order(material), None);
@@ -3172,6 +3214,75 @@ mod tests {
     }
 
     /// "2.1.–2.4." are sections wherever they stand; a date among them says so itself.
+    /// A room, hours or a section before a date are no open first day of a list, nor is a section
+    /// after it a last day.
+    #[test]
+    fn a_number_with_a_dot_beside_a_german_date_leaves_it_whole() {
+        let on = |text: &str| -> Vec<(u32, u32)> {
+            let dates = find_dates(text, Some(NumericOrder::German));
+            assert!(dates.iter().all(|date| date.end.is_none()), "{text}");
+            let starts = dates.iter().map(|date| date.start);
+            starts.map(|start| (start.month, start.day)).collect()
+        };
+        for (text, days) in [
+            ("Letzte Sitzung: Raum 2.12, 27.01.2027", vec![(1, 27)]),
+            ("Last session: 10.15–11.45, 3.2.2027", vec![(2, 3)]),
+            ("Kap. 2.1, 14.10.2026", vec![(10, 14)]),
+            ("Hörsaal 1.01, Mi 14.10.", vec![(10, 14)]),
+            ("Version 1.2, 14.10.2026", vec![(10, 14)]),
+            ("Raum 2.12 – 14.10.2026", vec![(10, 14)]),
+            ("Hörsaal 1.01 – 14.10.2026", vec![(10, 14)]),
+            ("HS 1.01 – 14.10.2026", vec![(10, 14)]),
+            ("Thema 2.1 – 14.10.2026", vec![(10, 14)]),
+            ("Raum 2.12 / 14.10.2026", vec![(10, 14)]),
+            ("Raum 2.120, 14.10.2026", vec![(10, 14)]),
+            // No such day, and no such month.
+            ("Datei 45.10 – 14.10.2026", vec![(10, 14)]),
+            ("Datei 2.13 – 14.10.2026", vec![(10, 14)]),
+            ("Klausur 10.15–11.45, 17.2.2027", vec![(2, 17)]),
+            (
+                "Letzte Sitzung im Hörsaal 1.01, 27. Januar 2027",
+                vec![(1, 27)],
+            ),
+            (
+                "Sa 14.11.2026, 9.15–16.45, So 15.11.2026, 9.15–13.00",
+                vec![(11, 14), (11, 15)],
+            ),
+            (
+                "Termine in Raum 2.12, 14.10., 21.10., 28.10.2026",
+                vec![(10, 14), (10, 21), (10, 28)],
+            ),
+            ("14.10.2026 – 1.3.1 Karten", vec![(10, 14)]),
+            ("14.10. – 1.2.3 Karten", vec![(10, 14)]),
+            ("14.10.2026 – 3.10.1 Python", vec![(10, 14)]),
+            ("Mi, 14.10.2026 – 2.1.1 Karten", vec![(10, 14)]),
+            ("14.10.2026 – 1.1.1–1.1.4 Karten", vec![(10, 14)]),
+            ("14.10.2026 – 1.3.10 Karten", vec![(10, 14)]),
+        ] {
+            assert_eq!(on(text), days, "{text}");
+        }
+        for text in [
+            "Ferien: 26.10–30.13.2026",
+            "Ferien 32.10.26 bis 30.10.2026",
+            "am 16. + 30.2., 17.11.",
+            "Ferien: 26.10.2026–30.13.26",
+            "Ferien: 26.10.2026 – 30.13.2026",
+            "Ferien: 26.10.2026 – 30.13.",
+            "Ferien: 26.10.2026 – 31.11.",
+        ] {
+            let days = on(text);
+            assert!(
+                !days.contains(&(10, 26)) && !days.contains(&(10, 30)),
+                "{text}"
+            );
+        }
+        for text in ["Ferien 26.10 – 30.10.2026", "Ferien 26.10 bis 30.10.2026"] {
+            let dates = find_dates(text, Some(NumericOrder::German));
+            let alone = dates.iter().any(|date| date.end.is_none());
+            assert!(!alone, "{text}: {dates:?}");
+        }
+    }
+
     #[test]
     fn ranges_of_sections_are_no_dates() {
         for text in [
@@ -3293,6 +3404,7 @@ mod tests {
             "On 14 November 25 students present",
             "Am 14. November 30 Minuten Kurztest",
             "Am 14. November 25 Plätze frei",
+            "On 14 November 30-minute quiz",
             "Am 14. November 25 Teilnehmerinnen",
             "Am 14. November 20 Prozent",
         ] {
@@ -3307,6 +3419,25 @@ mod tests {
         ] {
             assert_eq!(find_dates(text, GERMAN)[0].start.year, Some(2026), "{text}");
         }
+        // Pages, problems and weeks that have numbers of their own count no years.
+        for text in [
+            "Tue 8 Sep 26 pp. 20–35",
+            "Tue 8-Sep-26 Pages 3-20",
+            "Week 1: 8 Sep 26 pp. 3–12",
+            "Tue 8 Sep 26 Week 1",
+            "Tue 8 Sep 26\tWeek 1",
+            "Tue 8 Sep 26\nWeek 1",
+            "Tue 8 Sep 26 Problems 3–5",
+            "Tue 8 Sep 26\tProblems",
+            "8 Sep 2026\nPages 3–5",
+        ] {
+            let start = find_dates(text, None)[0].start;
+            assert_eq!((start.year, start.day), (Some(2026), 8), "{text}");
+        }
+        let range = &find_dates("Mon 7 Sep 26 – Fri 11 Sep 26 Week 1", None)[0];
+        assert_eq!(range.end.and_then(|end| end.year), Some(2026));
+        let due = &find_dates("Abgabe: 14. Oktober 2026\nAufgaben 1–3", GERMAN)[0];
+        assert_eq!(due.start.year, Some(2026));
     }
 
     /// Whether a text is German and what order its slash dates have are two questions.
@@ -3380,9 +3511,25 @@ mod tests {
             "Der Kurs beginnt im Oktober und endet im Februar.",
             "Klausur am Ende der Vorlesungszeit",
             "Erste Sitzung: Einführung. Letzte Sitzung: Klausur.",
+            // A bare table, whose other German words its neighbours have too.
+            "DEMO101 Seminarplan, Wintersemester 2026/27\nWeek | Termin | Thema\n\
+             1 | 14.10.2026 | Kapitel 1\n2 | 21.10.2026 | Kapitel 2",
         ] {
             assert_eq!(numeric_order(text), GERMAN, "{text}");
         }
+        for plan in [
+            "Seminarplan",
+            "Vorlesungsplan",
+            "Semesterplan",
+            "Vorlesungszeit",
+            "Modulhandbuch",
+            "Seminartermine",
+            "Vorlesungstermine",
+        ] {
+            let text = format!("{plan}, Wintersemester 2026/27");
+            assert_eq!(numeric_order(&text), GERMAN, "{text}");
+        }
+        assert_eq!(numeric_order("Kapitel 1, Wintersemester 2026/27"), None);
     }
 
     /// The number before a month and its day: a German day only with German around, else as if
