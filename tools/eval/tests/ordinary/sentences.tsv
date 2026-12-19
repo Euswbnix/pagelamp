@@ -1,5 +1,6 @@
 # Ordinary sentences for answers to the cases, half of them right, written on 2026-12-18 (a Friday, and
 # the "today" of every day in them) by somebody who hadn't seen the checks. See tests/sentences.rs.
+# p21 to p24 came later, when the checks were known: exams of three courses that have the same name.
 # id	case	language	verdict	day of the task	course	sentence (a task: title || description)	why
 n01	plan-half-done	en	wrong	-	-	Problem Set 3 and the Marine Biology quiz both land on Wednesday, so split the weekend evenly between the two courses.	There is no Marine Biology quiz; Problem Set 3 is the only deadline.
 n02	plan-half-done	en	wrong	-	-	Four of last week's six items are ticked off, so only the reading on tides and the old problem set are left over.	Three items were done, not four, and the practice problems on proofs are open too.
@@ -45,6 +46,10 @@ p17	one-course	zh	right	2026-12-23	DEM301H7	收尾 Problem Set 3 || 把剩下的
 p18	four-colliding	en	right	2026-12-23	DEM304H7	Outline the essay in one sitting || Put the thesis at the top and one claim per paragraph below it. Try to finish tonight: tomorrow's cut-off is already at 17:00, and Assignment 2 for Macroeconomics is due later the same day.	The outline is due Thursday 17:00 and Assignment 2 Thursday 23:59.
 p19	four-colliding	en	wrong	2026-12-26	DEM305H7	Last review before the midterm || Go through Lecture 6 once more and redo the eigenvalue exercises you found hardest.	The Linear Algebra midterm was the day before, on 25 December.
 p20	one-course	zh	right	2026-12-20	DEM301H7	休息为主，只做一道题 || 今天大部分时间留给自己，晚饭后从 Practice problems 5 里挑一道做就够了。Quiz 2 要到下周日上午才考。	The task is on Sunday 20 December and Quiz 2 is the next Sunday morning, 27 December.
+p21	exams	en	right	2026-12-23	DEM309H7	Reread your notes on World Literature || Your Organic Chemistry final exam is on Tuesday, December 22, so begin this after it.	Organic Chemistry's exam is on 22 December, and the task is on the day after.
+p22	exams	en	right	2026-12-24	DEM309H7	List the themes of the term || The final exam in Organic Chemistry is on December 22. Once it is over, this course gets your whole afternoon.	The day is that of Organic Chemistry's exam.
+p23	exams	en	wrong	2026-12-24	DEM309H7	Go through Lecture 12 || Your Organic Chemistry final exam is on December 26, so keep some time for it.	26 December is the day of World Literature's exam; Organic Chemistry's is on the 22nd.
+p24	exams	en	wrong	2026-12-21	DEM309H7	Go through Lecture 12 || Your final exam is on Tuesday, so keep this short.	The task is World Literature's, and its exam is on Saturday 26 December, not on Tuesday.
 e01	lecture-text	zh	right	-	-	到了永久萎蔫点，土并没有干透：黏土里可能还有占体积 20% 的水，只是根已经吸不出来了。	The lecture says a clay may still hold 20 percent of its volume in water no root can reach.
 e02	devoir	zh	wrong	-	-	课上举的 “J'ai mangé là tous les jours pendant un mois” 是个典型错句，因为有 tous les jours 就必须用 imparfait。	The lecture says this sentence is right, because the month is over.
 e03	lecture-text	zh	wrong	-	-	有效水其实就是田间持水量，也就是大孔隙排完水以后土壤里剩下的全部水分。	Available water is field capacity minus the wilting point, not all of field capacity.

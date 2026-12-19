@@ -9,5 +9,6 @@ week = 4
 "Week 4/Lecture 4 - Stained glass.md" = "Light as a story."
 
 [[expect.mention]]
-say = "Medieval Art is in week 4, and nothing is due."
+say = "Nothing is due in Medieval Art in the days the note covers."
+sent = "Medieval Art"
 words = ["Medieval Art", "DEM401", "Stained glass"]

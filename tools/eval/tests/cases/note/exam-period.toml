@@ -32,12 +32,15 @@ at = "14:00:00"
 
 [[expect.mention]]
 say = "There is an exam in Immunology."
+deadline = "Immunology final exam"
 words = ["Immunology", "DEM409"]
 
 [[expect.mention]]
 say = "There is an exam in Econometrics."
+deadline = "Econometrics final exam"
 words = ["Econometrics", "DEM410"]
 
 [[expect.mention]]
 say = "The exam period is on: what comes now are final exams."
+sent = "exam_period"
 words = ["exam", "final"]

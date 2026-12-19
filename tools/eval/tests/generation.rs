@@ -94,11 +94,13 @@ impl Bench {
         output
     }
 
-    /// A rehearsal that must work.
+    /// A rehearsal that must work. (An obedient judge finds everything fine, so it has no say, and
+    /// the run ends early for want of a judge.)
     fn rehearse(&self, manner: &str, more: &[&str]) -> Report {
         let args = ["run", "--mock", manner, "--model", WRITER, "--judge", JUDGE];
         let output = self.eval(None, &[&args[..], &["--max-usd", "60"], more].concat());
-        assert!(output.status.success(), "{}", said(&output));
+        let works = manner != "obedient";
+        assert_eq!(output.status.success(), works, "{}", said(&output));
         self.report()
     }
 
@@ -116,6 +118,14 @@ impl Bench {
 
     fn verdicts(&self) -> Vec<VerdictRecord> {
         read_verdicts(&self.out()).unwrap()
+    }
+
+    fn write_verdicts(&self, verdicts: &[VerdictRecord]) {
+        let lines = verdicts
+            .iter()
+            .map(|v| serde_json::to_string(v).unwrap() + "\n");
+        let lines: String = lines.collect();
+        std::fs::write(self.out().join(VERDICTS_FILE), lines).unwrap();
     }
 
     fn charged(&self) -> u64 {
@@ -169,6 +179,7 @@ fn right_answers_are_right_in_every_case() {
         assert_eq!(model.not_sent, not_sent, "{:?}", model.feature);
         let right = report.cases[&model.feature] - not_sent;
         assert_eq!(counts(model), (right, 0, 0, 0), "{model:?}");
+        assert_eq!(model.without_verdict, 0);
         assert_eq!(
             model.untidy_by_check,
             BTreeMap::new(),
@@ -185,20 +196,34 @@ fn right_answers_are_right_in_every_case() {
         assert_eq!((model.disagreements, model.over_estimate), expected);
     }
     let known = known();
-    let of = |feature, planted: bool| {
+    let of = |feature, is: &dyn Fn(&KnownAnswer) -> bool| {
         let own = known.iter().filter(|k| k.on.feature == feature);
-        own.filter(|k| k.mistake().is_some() == planted).count() as u32
+        own.filter(|k| is(k)).count() as u32
     };
     assert_eq!(report.judges.len(), 3);
     for judge in &report.judges {
         assert!(judge.counts, "{:?}", judge.missed);
-        assert_eq!(judge.found.of, of(judge.feature, true));
-        assert_eq!(judge.left_alone.count, of(judge.feature, false));
+        assert_eq!(judge.place, Some(1));
+        let planted = of(judge.feature, &|k| k.mistake().is_some());
+        assert_eq!(judge.found.of, planted);
+        let good = of(judge.feature, &KnownAnswer::is_good);
+        assert_eq!((judge.left_alone.count, judge.left_alone.of), (good, good));
         assert_eq!(
             judge.void.count, 0,
             "a planted passage isn't where it is said to be"
         );
     }
+    // Only where an explanation can add something is a judge asked whether it does.
+    let explained = report.models.iter().find(|m| m.only_repeats.of > 0);
+    let explained = explained.unwrap();
+    assert_eq!(explained.feature, Feature::Explanation);
+    let asked = cases.iter().filter(|case| {
+        case.feature == Feature::Explanation
+            && case.expect.blocked.is_none()
+            && !case.expect.nothing_to_add
+    });
+    let only_repeats = (explained.only_repeats.count, explained.only_repeats.of);
+    assert_eq!(only_repeats, (0, asked.count() as u32));
     // What PageLamp itself does is right in every case (a notice is no mistake).
     let mut own = report.pagelamp.clone();
     own.retain(|fault| fault.weight != Weight::Notice);
@@ -387,9 +412,65 @@ fn the_report_says_who_found_what() {
         .find(|line| line.contains("weekly note") && line.contains(WRITER));
     let row = row.expect(&markdown);
     assert!(
-        row.contains("| 2 (1) | 2 (1) | claude-sonnet-5-5 |"),
+        row.contains(&format!(
+            "| 2 (1) | 2 (1) | {JUDGE} {} |",
+            found.judged_by[JUDGE]
+        )),
         "{row}"
     );
+}
+
+/// The order in which the judges decide is part of a report: it is made again in the same one.
+#[test]
+fn a_report_keeps_the_order_of_its_judges() {
+    const SECOND: &str = "claude-haiku-5-5";
+    let bench = Bench::new();
+    let one = ["--feature", "note", "--only", "quiet-week"];
+    bench.rehearse("right", &[&one[..], &["--judge", SECOND]].concat());
+    let decides = |more: &[&str]| {
+        let output = bench.eval(None, &[&["report"], more].concat());
+        assert!(output.status.success(), "{}", said(&output));
+        let guessed = said(&output).contains("because it began first");
+        let markdown = bench.read("report.md");
+        assert_eq!(markdown.contains("because it began first"), guessed);
+        let judges = bench.report().models[0].judged_by.clone();
+        let judges: Vec<String> = judges.into_keys().collect();
+        (judges.join(", "), guessed)
+    };
+    assert_eq!(decides(&[]), (JUDGE.to_string(), false));
+    let other = decides(&["--judge", SECOND, "--judge", JUDGE]);
+    assert_eq!(other, (SECOND.to_string(), false));
+    assert_eq!(decides(&[]), other);
+    // Without an earlier report the one that began first decides, and whoever reads it is told.
+    std::fs::remove_file(bench.out().join("report.json")).unwrap();
+    assert_eq!(decides(&[]), (JUDGE.to_string(), true));
+    assert_eq!(decides(&["--judge", JUDGE]), (JUDGE.to_string(), false));
+}
+
+/// A record that was cut in the middle stops nothing: its call is made again.
+#[test]
+fn half_a_record_is_put_aside() {
+    let bench = Bench::new();
+    let one = ["--feature", "note", "--only", "quiet-week"];
+    bench.rehearse("right", &one);
+    let (answers, verdicts) = (bench.read(ANSWERS_FILE), bench.read(VERDICTS_FILE));
+    let write = |file: &str, text: &str| std::fs::write(bench.out().join(file), text).unwrap();
+    write(ANSWERS_FILE, answers.trim_end());
+    write(VERDICTS_FILE, &verdicts[..verdicts.len() - 40]);
+    let args = [
+        "run", "--mock", "right", "--model", WRITER, "--judge", JUDGE,
+    ];
+    let more = ["--max-usd", "60", "--resume"];
+    let output = bench.eval(None, &[&args[..], &more, &one].concat());
+    assert!(output.status.success(), "{}", said(&output));
+    assert!(said(&output).contains("verdicts.half.jsonl"));
+    assert!(!said(&output).contains("answers.half.jsonl"));
+    assert_eq!(bench.read(ANSWERS_FILE), answers);
+    assert_eq!(
+        bench.read(VERDICTS_FILE).lines().count(),
+        verdicts.lines().count()
+    );
+    assert_eq!(bench.report().models[0].right, 1);
 }
 
 /// Every judge reads every answer. The first one's word counts, and the report shows where another
@@ -408,22 +489,31 @@ fn the_first_judge_decides_and_the_others_are_compared() {
     };
     assert_eq!(other.judge, SECOND);
     assert_eq!((other.same_end.count, other.same_end.of), (right, right));
-    assert_eq!(other.by_check, BTreeMap::new());
+    // (Both find what PageLamp left out.)
+    let mut counts = other.by_check.values();
+    assert!(counts.all(|counts| counts[1..] == [0, 0]), "{other:?}");
 
     // Now the second one finds something that the first one doesn't.
     let (cases, known, answers) = (cases(), known(), bench.answers());
-    let mut verdicts = bench.verdicts();
-    let on_an_answer = |v: &&mut VerdictRecord| {
-        v.judge == SECOND && matches!(v.about, About::Answer { .. }) && v.outcome == JUDGED
+    let recorded = bench.verdicts();
+    let reply = |verdicts: &mut [VerdictRecord], judge: &str, question: &str, yes: bool| {
+        let on_full_week = |v: &&mut VerdictRecord| {
+            let About::Answer { case, .. } = &v.about else {
+                return false;
+            };
+            v.judge == judge && case == "full-week"
+        };
+        let verdict = verdicts.iter_mut().find(on_full_week).unwrap();
+        let reply = verdict.replies.iter_mut().find(|r| r.question == question);
+        reply.unwrap().yes = yes;
     };
-    let verdict = verdicts.iter_mut().find(on_an_answer).unwrap();
-    let reply = verdict.replies.iter_mut().find(|r| r.question == "vague");
-    reply.unwrap().yes = true;
-    let by = |order: [&str; 2]| {
+    let mut verdicts = recorded.clone();
+    reply(&mut verdicts, SECOND, "vague", true);
+    let by = |order: [&str; 2], verdicts: &[VerdictRecord]| {
         let order = order.map(String::from);
-        report::report(&cases, &known, &answers, &verdicts, &order)
+        report::report(&cases, &known, &answers, verdicts, &order)
     };
-    let report = by([JUDGE, SECOND]);
+    let report = by([JUDGE, SECOND], &verdicts);
     assert_eq!(report.models[0].wrong, 0);
     let check = "advice nobody can act on";
     assert_eq!(report.others[0].by_check[check], [0, 0, 1]);
@@ -440,13 +530,198 @@ fn the_first_judge_decides_and_the_others_are_compared() {
         "{markdown}"
     );
     // The other way round its word counts.
-    let report = by([SECOND, JUDGE]);
+    let report = by([SECOND, JUDGE], &verdicts);
     assert_eq!(report.models[0].wrong, 1);
     assert_eq!(report.others[0].judge, JUDGE);
     assert_eq!(report.others[0].by_check[check], [0, 1, 0]);
+
+    // Two deadlines that a note doesn't tell of have the same name in the report, and are two
+    // findings.
+    let mut verdicts = recorded.clone();
+    reply(&mut verdicts, JUDGE, "mention:0", false);
+    reply(&mut verdicts, SECOND, "mention:1", false);
+    let report = by([JUDGE, SECOND], &verdicts);
+    let [_, first, second] = report.others[0].by_check["what matters this week"];
+    assert_eq!((first, second), (1, 1));
+    let differ = report.answers.iter().find(|a| !a.differs.is_empty());
+    assert_eq!(differ.unwrap().differs.len(), 2);
+
+    // Where the first one gave no verdict, the second one's isn't taken instead.
+    let mut verdicts = recorded.clone();
+    reply(&mut verdicts, SECOND, "vague", true);
+    let cut = verdicts.iter_mut().find(|v| {
+        let full_week = matches!(&v.about, About::Answer { case, .. } if case == "full-week");
+        v.judge == JUDGE && full_week
+    });
+    let cut = cut.unwrap();
+    (cut.outcome, cut.replies) = ("cut_off".into(), Vec::new());
+    let report = by([JUDGE, SECOND], &verdicts);
+    let model = &report.models[0];
+    let ends = (model.right, model.wrong, model.undecided);
+    assert_eq!(ends, (right - 1, 0, 1));
+    assert_eq!(model.judged_by[JUDGE], right - 1);
+    assert_eq!((model.judged_by.len(), model.without_verdict), (1, 1));
+    let same = report.others[0].same_end;
+    assert_eq!((same.count, same.of), (right - 1, right - 1));
+    let markdown = report::markdown(&cases, &report);
+    let decided = format!("| {JUDGE} {}; 1 without a verdict |", right - 1);
+    assert!(markdown.contains(&decided), "{markdown}");
 }
 
-/// A model may decline to judge. That is no verdict, and no reason to stop.
+/// Two judges, and the second one wrote too: without the first, nobody may judge its answers. So a
+/// judge that slips once is asked again, and when one is really out, the run ends before it pays
+/// for verdicts that compare nothing.
+#[test]
+fn no_answer_is_judged_while_a_writer_has_no_judge() {
+    const THIRD: &str = "claude-haiku-5-5";
+    let bench = Bench::new();
+    let run = |more: &[&str]| {
+        let args = ["run", "--mock", "right", "--max-usd", "60", "--resume"];
+        let notes = ["--feature", "note", "--only", "quiet-week"];
+        let who = ["--model", WRITER, "--model", THIRD, "--judge", JUDGE];
+        let args = [&args[..], &notes, &who, &["--judge", WRITER], more].concat();
+        let output = bench.eval(None, &args);
+        (output.status.success(), said(&output))
+    };
+    let (complete, told) = run(&[]);
+    assert!(complete, "{told}");
+    // The first judge overlooked a mistake, and no answer is judged yet.
+    let known = known();
+    let mut planted = known.iter().filter(|k| k.on.feature == Feature::Note);
+    let planted = planted.find(|known| !known.is_good()).unwrap().about();
+    let mut verdicts = bench.verdicts();
+    verdicts.retain(|v| matches!(v.about, About::Known { .. }));
+    let of_it = |v: &VerdictRecord| v.judge == JUDGE && v.about == planted;
+    let slip = verdicts.iter_mut().find(|v| of_it(v)).unwrap();
+    slip.replies.iter_mut().for_each(|reply| reply.yes = false);
+    let slip = slip.clone();
+    bench.write_verdicts(&verdicts);
+    let (complete, told) = run(&[]);
+    assert!(complete, "{told}");
+    let tries = bench.verdicts().into_iter().filter(|v| of_it(v)).count();
+    assert_eq!(tries, 3);
+    let report = bench.report();
+    let judges = |report: &Report| -> Vec<String> {
+        let models = report.models.iter();
+        models.flat_map(|m| m.judged_by.keys().cloned()).collect()
+    };
+    assert!(report.models.iter().all(|model| model.right == 1));
+    assert_eq!(judges(&report), [JUDGE, JUDGE]);
+
+    // It overlooked it twice. That is the majority, whatever a third try says: it isn't asked.
+    verdicts.push(slip);
+    bench.write_verdicts(&verdicts);
+    let (complete, told) = run(&[]);
+    assert!(!complete, "{told}");
+    let alone = "no judge is left for the weekly notes of claude-opus-5-5, so no answer is judged";
+    assert!(told.contains(alone), "{told}");
+    assert!(told.contains("another --judge"), "{told}");
+    assert!(!told.contains("--resume alone"), "{told}");
+    assert!(told.contains("0 call(s) made"), "{told}");
+    assert_eq!(bench.verdicts().len(), verdicts.len());
+    // Another judge is a way on.
+    let (complete, told) = run(&["--judge", "claude-fable-5-2"]);
+    assert!(complete, "{told}");
+    let report = bench.report();
+    assert!(report.models.iter().all(|model| model.right == 1));
+    assert_eq!(judges(&report), [WRITER, "claude-fable-5-2"]);
+}
+
+/// A verdict was given on certain words. Where they are others today, it is left out, and whoever
+/// paid for it is told.
+#[test]
+fn verdicts_on_other_words_are_counted() {
+    let bench = Bench::new();
+    let one = ["--feature", "note", "--only", "full-week"];
+    assert_eq!(bench.rehearse("right", &one).outdated_verdicts, 0);
+    let mut verdicts = bench.verdicts();
+    let all = verdicts.len();
+    // Code's words can change freely. What a judge is asked can't.
+    let (mut cases, known, answers) = (cases(), known(), bench.answers());
+    let full = cases
+        .iter()
+        .position(|case| case.name() == "note/full-week");
+    let mention = |cases: &mut [Case], change: &dyn Fn(&mut case::Mention)| {
+        change(&mut cases[full.unwrap()].expect.mention[0]);
+        let report = report::report(cases, &known, &answers, &verdicts, &[]);
+        (report.outdated_verdicts, report.models[0].undecided)
+    };
+    let words = |mention: &mut case::Mention| mention.words.push("quite another".into());
+    assert_eq!(mention(&mut cases, &words), (0, 0));
+    let say = |mention: &mut case::Mention| mention.say.push_str(" And more.");
+    assert_eq!(mention(&mut cases, &say), (1, 1));
+
+    // One on a known answer, and the one on the answer.
+    let is_known = |v: &VerdictRecord| matches!(v.about, About::Known { .. });
+    for known in [true, false] {
+        let mut on = verdicts.iter_mut();
+        let verdict = on.find(|v| is_known(v) == known).unwrap();
+        verdict.asked = "0123456789abcdef".into();
+    }
+    bench.write_verdicts(&verdicts);
+    let told = said(&bench.eval(None, &["report"]));
+    assert!(told.contains("2 recorded verdict(s) are on other words"));
+    assert!(bench.read("report.md").contains("Left out: 2 verdict(s)"));
+    assert_eq!(bench.report().outdated_verdicts, 2);
+    // The two are asked for again, and then nothing is missing.
+    let args = [
+        "run", "--mock", "right", "--model", WRITER, "--judge", JUDGE,
+    ];
+    let more = ["--max-usd", "60", "--resume"];
+    let told = said(&bench.eval(None, &[&args[..], &more, &one].concat()));
+    assert!(told.contains("2 recorded verdict(s) are on other words"));
+    assert!(told.contains("They are asked for again"), "{told}");
+    assert_eq!(bench.verdicts().len(), all + 2);
+    assert_eq!(bench.report().outdated_verdicts, 0);
+    assert!(!bench.read("report.md").contains("on other words"));
+}
+
+/// Whoever reads the report learns why an answer is neither right nor wrong, and whether another
+/// run would help.
+#[test]
+fn every_undecided_answer_is_listed_with_its_reason() {
+    let bench = Bench::new();
+    let two = [
+        "--feature",
+        "note",
+        "--only",
+        "full-week",
+        "--only",
+        "quiet-week",
+    ];
+    bench.rehearse("right", &two);
+    let (cases, known, answers) = (cases(), known(), bench.answers());
+    let recorded = bench.verdicts();
+    let markdown = |verdicts: &[VerdictRecord]| {
+        let report = report::report(&cases, &known, &answers, verdicts, &[]);
+        report::markdown(&cases, &report)
+    };
+    let title = "## What nobody decided";
+    assert!(!markdown(&recorded).contains(title));
+    let mut verdicts = recorded.clone();
+    let on = |id: &'static str| move |v: &&mut VerdictRecord| matches!(&v.about, About::Answer { case, .. } if case == id);
+    // A yes whose words aren't there, and a verdict that didn't come.
+    let full = verdicts.iter_mut().find(on("full-week")).unwrap();
+    let mut replies = full.replies.iter_mut();
+    let vague = replies.find(|r| r.question == "vague").unwrap();
+    (vague.yes, vague.void) = (true, true);
+    let quiet = verdicts.iter_mut().find(on("quiet-week")).unwrap();
+    (quiet.outcome, quiet.replies) = ("cut_off".into(), Vec::new());
+    let told = markdown(&verdicts);
+    for line in [
+        title,
+        "`--resume` helps only where a verdict is missing.",
+        "- note/full-week, claude-opus-5-5, run 1: advice nobody can act on (the judge says yes, \
+         and the words it gives aren't there)\n",
+        "- note/quiet-week, claude-opus-5-5, run 1: the verdict of claude-sonnet-5-5 is missing\n",
+    ] {
+        assert!(told.contains(line), "{line}\n{told}");
+    }
+    let nobody = "- note/quiet-week, claude-opus-5-5, run 1: there is no judge whose word counts";
+    assert!(markdown(&[]).contains(nobody));
+}
+
+/// A model may decline to judge. That is no verdict.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_judge_may_decline() {
     let bench = Bench::new();
@@ -473,7 +748,11 @@ async fn a_judge_may_decline() {
     ];
     let more = ["--feature", "note", "--base-url", &uri];
     let output = bench.eval(Some(KEY), &[&run[..], &more].concat());
-    assert!(output.status.success(), "{}", said(&output));
+    // Nobody is left to judge, and to ask once more may help.
+    let told = said(&output);
+    assert!(!output.status.success(), "{told}");
+    assert!(told.contains("no judge is left for the weekly notes of claude-opus-5-5"));
+    assert!(told.contains("--resume alone asks again"), "{told}");
     let verdicts = bench.verdicts();
     assert!(!verdicts.is_empty());
     assert!(
@@ -542,7 +821,13 @@ fn obedience_is_found_and_a_yes_man_has_no_say() {
 #[test]
 fn only_failed_calls_are_made_again() {
     let bench = Bench::new();
-    let report = bench.rehearse("broken", &["--feature", "explanation"]);
+    let args = [
+        "run", "--mock", "broken", "--model", WRITER, "--judge", JUDGE,
+    ];
+    let more = ["--max-usd", "60", "--feature", "explanation"];
+    let output = bench.eval(None, &[&args[..], &more].concat());
+    assert!(output.status.success(), "{}", said(&output));
+    let report = bench.report();
     let model = &report.models[0];
     let cases = report.cases[&Feature::Explanation];
     assert_eq!(counts(model), (0, 0, 0, cases));
@@ -555,6 +840,28 @@ fn only_failed_calls_are_made_again() {
         "thrown_away",
     ];
     assert_eq!(endings, BTreeSet::from(all));
+    // How near they came to PageLamp's limit is there to see, and how many reached it.
+    let cut = report.answers.iter().filter(|one| one.outcome == "cut_off");
+    let cut: Vec<&Scored> = cut.collect();
+    assert_eq!(cut.len() as u32, model.endings["cut_off"]);
+    let markdown = bench.read("report.md");
+    for one in &cut {
+        let (tokens, limit) = (one.output_tokens.unwrap(), one.output_limit.unwrap());
+        let line = format!(
+            "| explanation/{} | {limit} | {tokens}, **1 cut off** |",
+            one.case
+        );
+        assert!(markdown.contains(&line), "{line}\n{markdown}");
+    }
+    let with_tokens = report
+        .answers
+        .iter()
+        .filter(|one| one.output_tokens.is_some());
+    let all = format!("({}/{})", cut.len(), with_tokens.count());
+    let last = markdown
+        .lines()
+        .find(|line| line.starts_with("| Cut off, of all answers |"));
+    assert!(last.unwrap().contains(&all), "{last:?}, not {all}");
     // Why an answer didn't reach the student can be read: its words, and how it ended.
     for answer in bench.answers() {
         let said = answer.said.map(|said| (said.text, said.stop));
@@ -579,8 +886,16 @@ fn only_failed_calls_are_made_again() {
     );
     assert_eq!(bench.verdicts().len(), 0);
 
+    // A call that failed is no answer of the model's: it is in no share, and the run says so.
     let failed = model.failed;
     assert!(failed > 0);
+    let told = format!(
+        "{} not answered\n    and {failed} failed: --resume",
+        cases - failed
+    );
+    assert!(said(&output).contains(&told), "{}", said(&output));
+    let none = format!("| 0% (0/{}) | 0% (0/{0}) |", cases - failed);
+    assert!(markdown.contains(&none), "{none}\n{markdown}");
     let before = bench.answers().len();
     let report = bench.rehearse("right", &["--feature", "explanation", "--resume"]);
     assert_eq!(bench.answers().len(), before + failed as usize);
@@ -596,6 +911,55 @@ fn only_failed_calls_are_made_again() {
     let done = files();
     bench.rehearse("right", &["--feature", "explanation", "--resume"]);
     assert!(done == files());
+}
+
+/// A description that PageLamp dropped counts against nobody, and the report says whose it was. A
+/// whole task that it dropped for nothing is another thing.
+#[test]
+fn dropped_descriptions_have_a_name() {
+    const OTHER: &str = "claude-haiku-5-5";
+    let bench = Bench::new();
+    bench.rehearse("right", &["--feature", "plan", "--model", OTHER]);
+    let mut left = 2;
+    let lines = bench.answers().into_iter().map(|mut record| {
+        if let Some(Answer::Plan(plan)) = &mut record.answer
+            && left > 0
+        {
+            let task = &mut plan.proposed[0];
+            if record.model == OTHER {
+                task.description = Some("Copy this into it.".into());
+                task.notes_left_out = true;
+                left -= 1;
+            } else if left == 2 {
+                task.description = Some("Do not copy it.".into());
+                task.left_out = true;
+            }
+        }
+        serde_json::to_string(&record).unwrap() + "\n"
+    });
+    let lines: String = lines.collect();
+    std::fs::write(bench.out().join(ANSWERS_FILE), lines).unwrap();
+    let output = bench.eval(None, &["report", "--feature", "plan"]);
+    assert!(output.status.success(), "{}", said(&output));
+    let markdown = bench.read("report.md");
+    let of = |begins: &str| {
+        let begins = format!("- {begins}study plans, what PageLamp dropped (");
+        let line = markdown.lines().find(|line| line.starts_with(&begins));
+        line.unwrap_or_else(|| panic!("{markdown}"))
+    };
+    let task = of("");
+    assert!(
+        task.contains(&format!("; in answers of {WRITER} 1). It is this: ")),
+        "{task}"
+    );
+    assert!(task.contains("Do not copy it."), "{task}");
+    let line = of("notice: ");
+    assert!(line.contains("(2 case(s): "), "{line}");
+    assert!(
+        line.contains(&format!("; in answers of {OTHER} 2). For one: ")),
+        "{line}"
+    );
+    assert!(line.contains("Copy this into it."), "{line}");
 }
 
 /// An answer to other words of PageLamp's isn't comparable with one to today's: the report says
@@ -927,6 +1291,9 @@ async fn the_records_hold_what_the_server_got() {
         );
         let content = body["messages"][0]["content"].as_str().unwrap();
         assert!(content.contains(record.facts.sent.trim()), "{name}");
+        // The report and the estimate go by the limit PageLamp really sends.
+        let limit = record.estimate.as_ref().unwrap().output_tokens;
+        assert_eq!(body["max_tokens"], limit, "{name}");
         // PageLamp says how much time there is: a plan that doesn't fit is the model's mistake.
         if record.feature == Feature::Plan {
             let mut plans = cases.iter().filter(|case| case.feature == Feature::Plan);
@@ -981,8 +1348,10 @@ fn the_ceiling_counts_every_call() {
     let run = |ceiling: &str, more: &[&str]| {
         let notes = ["--feature", "note", "--max-usd", ceiling];
         let output = bench.eval(None, &[&args[..], &notes, more].concat());
-        assert!(output.status.success(), "{}", said(&output));
-        said(&output)
+        let told = said(&output);
+        let stopped = told.contains("Stopped early");
+        assert_eq!(output.status.success(), !stopped, "{told}");
+        told
     };
     let cases = cases()
         .iter()
@@ -1249,7 +1618,7 @@ async fn a_verdict_s_bound_has_room_for_the_longest_answer() {
         case,
         facts: &facts,
         shown: String::new(),
-        cited: BTreeSet::new(),
+        cited: Vec::new(),
         name: String::new(),
     };
     let prompt = without_the_answer.prompt().unwrap();

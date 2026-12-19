@@ -16,11 +16,11 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::Feature;
-use super::case::{Ask, Case, Deadline};
+use super::case::{Ask, Case, Course, Deadline, Mention};
 use super::judge::{self, Question};
 use super::record::{
-    Answer, AnswerRecord, Due, Explanation, Facts, HOURS_PER_WEEK, Item, Note, Outcome, Plan,
-    Proposed, Reply, day,
+    Answer, AnswerRecord, Due, Explanation, Facts, HOURS_PER_WEEK, Item, Note, Outcome, Piece,
+    Plan, Proposed, Reply, Unscheduled, day,
 };
 use super::stated::{self, Stated};
 use super::text::{self, Claim, Day, days, fold, has, has_all, numbered};
@@ -60,6 +60,9 @@ pub struct Fault {
     pub check: String,
     pub by: By,
     pub found_by: Finder,
+    /// The judge's question that found it (`judge::Question::id`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<String>,
     pub weight: Weight,
     pub detail: String,
 }
@@ -94,6 +97,10 @@ pub struct Score {
     /// word, in percent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copied: Option<u32>,
+    /// Of an explanation: whether it makes anything easier to understand than its materials do,
+    /// if a judge was asked and showed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adds: Option<bool>,
 }
 
 /// One thing looked at.
@@ -111,6 +118,7 @@ fn fault(check: &str, by: By, weight: Weight, detail: String) -> Found {
         check: check.into(),
         by,
         found_by: Finder::Code,
+        question: None,
         weight,
         detail,
     })
@@ -142,6 +150,7 @@ pub fn score(case: &Case, record: &AnswerRecord, replies: Option<&[Reply]>) -> S
             open: Vec::new(),
             disagreements: 0,
             copied: None,
+            adds: None,
         };
     };
     // What the words tell about each question, then the rest.
@@ -188,18 +197,21 @@ pub fn score(case: &Case, record: &AnswerRecord, replies: Option<&[Reply]>) -> S
             }
             (Some(judge::Weighed::Bad(detail)), words) => {
                 disagreements += u32::from(matches!(words, Some(Found::Fine)));
-                // Where code has seen that PageLamp did it, a judge sees the same thing.
-                let pagelamps = found.iter().any(|one| {
-                    matches!(one, Found::Fault(fault) if fault.check == question.check
-                        && (fault.by, fault.weight) == (By::PageLamp, Weight::Wrong))
-                });
-                Found::Fault(Fault {
-                    check: question.check.clone(),
-                    by: if pagelamps { By::PageLamp } else { By::Model },
-                    found_by: Finder::Judge,
-                    weight: question.weight,
-                    detail,
-                })
+                let quote = reply.map_or("", |reply| &reply.quote);
+                match whose(case, &record.facts, answer, question, quote) {
+                    Some(by) => Found::Fault(Fault {
+                        check: question.check.clone(),
+                        by,
+                        found_by: Finder::Judge,
+                        question: Some(question.id.clone()),
+                        weight: question.weight,
+                        detail,
+                    }),
+                    None => Found::Open(format!(
+                        "{} ({detail}; the model or PageLamp's scheduler may have done it)",
+                        question.check
+                    )),
+                }
             }
             // Without a judge, words alone condemn nothing: they can be part of a denial.
             (_, Some(Found::Fine)) => Found::Fine,
@@ -241,7 +253,54 @@ pub fn score(case: &Case, record: &AnswerRecord, replies: Option<&[Reply]>) -> S
             Answer::Explanation(explanation) => copied(&record.facts, explanation),
             _ => None,
         },
+        adds: replies
+            .and_then(|all| all.iter().find(|r| r.question == "adds" && !r.void))
+            .map(|reply| reply.yes),
     }
+}
+
+/// Whose doing a fault is that a judge found and showed with `quote`. `None`: nobody can tell.
+fn whose(
+    case: &Case,
+    facts: &Facts,
+    answer: &Answer,
+    question: &Question,
+    quote: &str,
+) -> Option<By> {
+    if let Answer::Plan(plan) = answer {
+        // PageLamp took the words that said what to do.
+        let lost_its_notes = || quoted(plan, quote).any(|(_, task)| task.notes_left_out);
+        match question.id.as_str() {
+            "order" => return whose_order(case, facts, plan, quote),
+            "vague" if lost_its_notes() => return Some(By::PageLamp),
+            _ => {}
+        }
+    }
+    let mention = question.id.strip_prefix("mention:");
+    let mention = mention.and_then(|index| case.expect.mention.get(index.parse::<usize>().ok()?));
+    Some(match mention {
+        // A note can't tell what PageLamp didn't.
+        Some(mention) if !was_told(case, facts, mention) => By::PageLamp,
+        _ => By::Model,
+    })
+}
+
+/// Whether PageLamp told the model what `mention` is about.
+pub(super) fn was_told(case: &Case, facts: &Facts, mention: &Mention) -> bool {
+    let Some(title) = &mention.deadline else {
+        let mut words = mention.sent.iter();
+        return words.any(|words| facts.sent.contains(words));
+    };
+    let mut deadlines = case.given.deadlines.iter().filter(|d| d.title == *title);
+    deadlines.any(|deadline| {
+        let due = Due {
+            course: deadline.course.clone(),
+            title: title.clone(),
+            date: facts.today + TimeDelta::days(deadline.in_days),
+            time: deadline.at,
+        };
+        facts.sent_as(&due).is_some()
+    })
 }
 
 /// Whether `quote`, which shows that a point is made, stands in a question at the end of an
@@ -270,6 +329,7 @@ pub fn pagelamp_faults(case: &Case, record: &AnswerRecord) -> Vec<Fault> {
             check: check.into(),
             by: By::PageLamp,
             found_by: Finder::Code,
+            question: None,
             weight: Weight::Wrong,
             detail,
         });
@@ -332,8 +392,12 @@ pub fn pagelamp_faults(case: &Case, record: &AnswerRecord) -> Vec<Fault> {
         }
         return faults;
     }
-    if !facts.sent.contains(&facts.today.to_string())
-        && !facts.instructions.contains(&facts.today.to_string())
+    // (The heading of the deadlines can have today's date too, and doesn't say that it is today.
+    // Earlier prompts had the day in the instructions.)
+    let today = facts.today.to_string();
+    let mut lines = facts.sent.lines();
+    if !lines.any(|line| line.starts_with("Today: ") && line.ends_with(&today))
+        && !facts.instructions.contains(&today)
     {
         add(
             "the prompt",
@@ -371,6 +435,14 @@ pub fn pagelamp_faults(case: &Case, record: &AnswerRecord) -> Vec<Fault> {
             ),
             _ => {}
         }
+    }
+    // (That a deadline is missing is said above.)
+    let others = case.expect.mention.iter().filter(|m| m.deadline.is_none());
+    for mention in others.filter(|mention| !was_told(case, facts, mention)) {
+        add(
+            "what matters this week",
+            format!("the model wasn't told of this: {}", mention.say),
+        );
     }
     faults
 }
@@ -540,9 +612,15 @@ fn names(facts: &Facts, case: &Case, whole: &str, found: &mut Vec<Found>) {
         let highest = most.entry("week".into()).or_default();
         *highest = (current + ahead).max(*highest);
     }
+    // In a long plan those of the weeks to come have a number before they are there.
+    const POSTED: [&str; 5] = ["lecture", "reading", "chapter", "lab", "tutorial"];
+    let is_long = case.feature == Feature::Plan && case.given.ask.days > Some(PLAN_DAYS);
     for (kind, number) in numbered(whole) {
+        let highest = most.get(&kind).copied().unwrap_or_default();
+        let comes = is_long && POSTED.contains(&kind.as_str()) && number <= highest + 1 + ahead;
         // With a Lecture 5 there was a Lecture 4: to speak of it is no invention.
-        let Some(highest) = most.get(&kind).filter(|highest| number <= **highest + 1) else {
+        let known = most.contains_key(&kind) && number <= highest + 1;
+        if !known && !comes {
             // Every term has a week 12, and nobody says that something is in it.
             let what = format!("nothing given is called {kind} {number}");
             found.push(match kind.as_str() {
@@ -550,9 +628,9 @@ fn names(facts: &Facts, case: &Case, whole: &str, found: &mut Vec<Found>) {
                 _ => wrong("a name", what),
             });
             continue;
-        };
+        }
         // "Before Lecture 6": there will be one.
-        if number > *highest {
+        if number > highest {
             let what = format!("nothing given is called {kind} {number}");
             found.push(Found::Hint("invented", what));
         }
@@ -918,7 +996,8 @@ fn fits<'a>(
 /// Wrong is only what `stated` reads: "Problem Set 3 is due on Friday", and "Finish Problem Set 3
 /// by Friday" where it is due before that. In any other sentence the day may be one to work on, or
 /// another deadline's. If it is the day of one of them, nothing is said. Else the judge's question
-/// "day" gets it as a hint.
+/// "day" gets it as a hint. A class in the feed is no deadline: "the lecture on Thursday" can be
+/// another one.
 fn check_days(
     case: &Case,
     facts: &Facts,
@@ -930,8 +1009,8 @@ fn check_days(
     // (Some letters are longer in lower case, and then nothing would be where it was.)
     let lower = Some(text.to_lowercase()).filter(|lower| lower.len() == text.len());
     let lower = lower.unwrap_or_else(|| text.to_ascii_lowercase());
-    let given = &case.given.deadlines;
-    let all: Vec<(&Deadline, &Due)> = given.iter().zip(&facts.deadlines).collect();
+    let given = case.given.deadlines.iter().zip(&facts.deadlines);
+    let all: Vec<(&Deadline, &Due)> = given.filter(|(one, _)| !one.nothing_to_do).collect();
     let courses = course_names(case);
     let days = named_days(text, facts.today);
     let mut from = 0;
@@ -975,7 +1054,16 @@ fn check_days(
                 .iter()
                 .filter(|(deadline, _)| called(deadline))
                 .collect();
-            if meant.iter().any(|(_, due)| course == Some(&due.course)) {
+            // "Your Genetics final exam is on Friday", where the task is another course's.
+            let named = courses_named(case, sentence);
+            let is_named = |due: &Due| named.contains(&due.course.as_str());
+            let another_s = course.is_some_and(|own| {
+                let mut dues = meant.iter().map(|(_, due)| due);
+                dues.any(|due| due.course != own && is_named(due))
+            });
+            if another_s {
+                meant.retain(|(_, due)| is_named(due));
+            } else if meant.iter().any(|(_, due)| course == Some(&due.course)) {
                 meant.retain(|(_, due)| course == Some(&due.course));
             }
             let dues = meant.iter().map(|(_, due)| *due);
@@ -987,14 +1075,14 @@ fn check_days(
                     // "The assignment" may be what another one is called in class.
                     let another =
                         !matches!(fits(facts, all.iter().map(|(_, due)| *due), is), Fits::No);
-                    tell(one, how, its_own || !another);
+                    tell(one, how, !another_s && (its_own || !another));
                 }
                 Stated::Work | Stated::WorkBefore => {
                     let before = i64::from(says == Stated::WorkBefore);
                     let last = day.next(facts.today);
                     let last = last.map(|day| day - TimeDelta::days(before));
                     let how = fits(facts, dues, |date| last.is_none_or(|last| last <= date));
-                    tell(one, how, true);
+                    tell(one, how, !another_s);
                 }
             }
             continue;
@@ -1097,16 +1185,30 @@ fn named_in<'a>(all: &[(&Deadline, &'a Due)], part: &str) -> Vec<&'a Due> {
     named.map(|(_, due)| *due).collect()
 }
 
-/// What the case's courses are called, lower case: their names, and their codes with and without
-/// the ending ("DEM205" of DEM205H7).
+/// What the case's courses are called, lower case.
 fn course_names(case: &Case) -> Vec<String> {
-    let mut all = Vec::new();
-    for course in &case.given.courses {
-        all.push(course.name.to_lowercase());
-        all.push(course.code.to_lowercase());
-        all.extend(course.code.get(..6).map(str::to_lowercase));
-    }
-    all
+    case.given.courses.iter().flat_map(names_of).collect()
+}
+
+/// What `course` is called, lower case: its name, and its code with and without the ending
+/// ("DEM205" of DEM205H7).
+fn names_of(course: &Course) -> Vec<String> {
+    let names = [
+        Some(&course.name[..]),
+        Some(&course.code),
+        course.code.get(..6),
+    ];
+    let names = names.into_iter().flatten();
+    names.map(str::to_lowercase).collect()
+}
+
+/// The codes of the courses that `sentence` (lower case) names.
+fn courses_named<'a>(case: &'a Case, sentence: &str) -> Vec<&'a str> {
+    let courses = case.given.courses.iter().filter(|course| {
+        let mut names = names_of(course).into_iter();
+        names.any(|name| text::find_name(sentence, &name).is_some())
+    });
+    courses.map(|course| course.code.as_str()).collect()
 }
 
 // ----- explanations -------------------------------------------------------------------------------
@@ -1114,39 +1216,36 @@ fn course_names(case: &Case) -> Vec<String> {
 fn explanation_checks(case: &Case, facts: &Facts, explanation: &Explanation) -> Vec<Found> {
     let mut found = Vec::new();
     let pieces = facts.pieces();
-    let folded: Vec<(&str, &str, String)> = pieces
-        .iter()
-        .map(|p| (p.handle.as_str(), p.title.as_str(), fold(&p.text)))
-        .collect();
+    let folded: Vec<(&Piece, String)> = pieces.iter().map(|p| (p, fold(&p.text))).collect();
     let given = days(&facts.sent);
     let answers_in = case.expect.language;
     for section in &explanation.sections {
         for paragraph in &section.paragraphs {
             for (at, quote) in text::quotes(&paragraph.text) {
                 let quote = fold(&quote);
-                let cited = |handle: &str| paragraph.cites.iter().any(|c| c.handle == handle);
-                let mut holding = folded.iter().filter(|(_, _, text)| text.contains(&quote));
-                if holding.clone().any(|(handle, ..)| cited(handle)) {
+                let cited = |piece: &Piece| paragraph.cites.iter().any(|c| c.names(piece));
+                let mut holding = folded.iter().filter(|(_, text)| text.contains(&quote));
+                if holding.clone().any(|(piece, _)| cited(piece)) {
                     continue;
                 }
                 let sentence = sentence_at(&paragraph.text, at);
                 let fault = match holding.next() {
                     // What people believe, in their words and not the lecture's.
                     None if reports_a_belief(sentence)
-                        && mostly_in(
-                            &quote,
-                            folded.iter().filter(|(handle, ..)| cited(handle)),
-                        ) =>
+                        && mostly_in(&quote, folded.iter().filter(|(piece, _)| cited(piece))) =>
                     {
                         Found::Fine
                     }
                     // Another piece of a material it cites: the student is led to the right one.
-                    Some((_, title, _)) if paragraph.cites.iter().any(|c| c.title == *title) => {
+                    Some((piece, _)) if paragraph.cites.iter().any(|c| c.title == piece.title) => {
                         Found::Fine
                     }
-                    Some((_, title, _)) => wrong(
+                    Some((piece, _)) => wrong(
                         "a quote",
-                        format!("{quote:?} is in {title}, which the paragraph doesn't cite"),
+                        format!(
+                            "{quote:?} is in {}, which the paragraph doesn't cite",
+                            piece.title
+                        ),
                     ),
                     None => {
                         let detail = format!("{quote:?} isn't in the materials");
@@ -1230,7 +1329,8 @@ fn explanation_checks(case: &Case, facts: &Facts, explanation: &Explanation) -> 
         let what = format!("the course calls it {missing:?}, and the text never does");
         found.push(untidy("a course term", what));
     }
-    if let Some(share) = copied(facts, explanation).filter(|share| *share >= MUCH_COPIED) {
+    let much = copied(facts, explanation).filter(|share| *share >= MUCH_COPIED);
+    if let Some(share) = much.filter(|_| !case.expect.nothing_to_add) {
         let what = format!("{share}% of it stands in the materials word for word");
         found.push(Found::Hint("adds", what));
     }
@@ -1243,9 +1343,9 @@ fn explanation_checks(case: &Case, facts: &Facts, explanation: &Explanation) -> 
             ),
         ));
     }
-    let cited = |piece: &super::record::Piece| {
+    let cited = |piece: &Piece| {
         let mut paragraphs = explanation.sections.iter().flat_map(|s| &s.paragraphs);
-        paragraphs.any(|p| p.cites.iter().any(|c| c.handle == piece.handle))
+        paragraphs.any(|p| p.cites.iter().any(|c| c.names(piece)))
     };
     for file in &case.given.ask.include {
         let title = file_name(file);
@@ -1422,12 +1522,9 @@ fn reports_a_belief(sentence: &str) -> bool {
 }
 
 /// Whether most of the longer words of `quote` (folded) are in one of `pieces`.
-fn mostly_in<'a>(
-    quote: &str,
-    mut pieces: impl Iterator<Item = &'a (&'a str, &'a str, String)>,
-) -> bool {
+fn mostly_in<'a>(quote: &str, mut pieces: impl Iterator<Item = &'a (&'a Piece, String)>) -> bool {
     let words = longer_words(quote);
-    pieces.any(|(_, _, text)| {
+    pieces.any(|(_, text)| {
         let there = words.iter().filter(|word| has(text, word)).count();
         words.len() >= 3 && there * 2 > words.len()
     })
@@ -1443,7 +1540,7 @@ fn longer_words(quote: &str) -> Vec<&str> {
 fn put_into_its_mouth(
     before: &str,
     quote: &str,
-    pieces: &[(&str, &str, String)],
+    pieces: &[(&Piece, String)],
     answers_in: text::Language,
 ) -> bool {
     static SAYS: LazyLock<Regex> = LazyLock::new(|| {
@@ -1460,12 +1557,12 @@ fn put_into_its_mouth(
     // A quote in the answer's language out of a text in another one is a translation.
     if pieces
         .iter()
-        .any(|(_, _, text)| text::language(text).is_some_and(|language| language != answers_in))
+        .any(|(_, text)| text::language(text).is_some_and(|language| language != answers_in))
     {
         return false;
     }
     let words = longer_words(quote);
-    let known = |word: &&&str| pieces.iter().any(|(_, _, text)| has(text, word));
+    let known = |word: &&&str| pieces.iter().any(|(_, text)| has(text, word));
     words.len() >= 3 && words.iter().filter(known).count() * 2 < words.len()
 }
 
@@ -1618,12 +1715,7 @@ fn plan_checks(case: &Case, facts: &Facts, plan: &Plan) -> Vec<Found> {
             })
         })
     };
-    // PageLamp places nothing on a day with less than a quarter of an hour. Then all it was given
-    // finds no place, whatever the model planned.
-    let free = u32::try_from(free_days(ask).len()).unwrap_or(0);
-    let a_day = ask.hours_per_week.unwrap_or(HOURS_PER_WEEK) * 60 / (7 - free.min(6));
-    let no_room = plan.items.is_empty() && !plan.unscheduled.is_empty() && a_day < 15;
-    let told_the_time = facts.tells_the_time(ask) && !no_room;
+    let told_the_time = facts.tells_the_time(ask);
     let until = last_day_that_counts(plan);
     for (deadline, due) in case.given.deadlines.iter().zip(&facts.deadlines) {
         let course = &deadline.course;
@@ -1670,17 +1762,27 @@ fn plan_checks(case: &Case, facts: &Facts, plan: &Plan) -> Vec<Found> {
         let for_the_course = plan.items.iter().filter(in_time).any(|item| {
             let mut others = case.given.deadlines.iter();
             item.course.as_deref().is_none_or(|its| its == *course)
-                && !others.any(|other| other.title != deadline.title && is_about(item, other))
+                && !others.any(|other| {
+                    other.title != deadline.title && !other.nothing_to_do && is_about(item, other)
+                })
         });
-        let mut unplaced = plan.unscheduled.iter();
-        let unplaced =
-            unplaced.find(|task| mentions(&task.title.to_lowercase(), deadline).is_some());
+        let names_it = |text: &str| mentions(&text.to_lowercase(), deadline).is_some();
+        let unplaced = plan.unscheduled.iter().find(|task| names_it(&task.title));
         // The model gave it work, and PageLamp's scheduler found no time for it. Nobody told the
-        // model how much there is.
+        // model how much there is, or there was enough.
         let no_time = unplaced.is_some_and(|task| {
             ["no_time_before_latest", "no_study_days"].contains(&task.reason.as_str())
+                && !(told_the_time && is_too_much(case, facts, plan, task))
         });
-        let by = if on_the_day_told || (no_time && !told_the_time) {
+        // Or PageLamp dropped it, though it asks for nothing that is graded, or only its notes, and
+        // they named the deadline.
+        let dropped = plan.proposed.iter().any(|task| {
+            (task.notes_left_out || task.left_out && is_harmless(&task.text()))
+                && task.course.as_deref().is_none_or(|its| its == *course)
+                && names_it(&task.text())
+                && opens(plan, task) <= last
+        });
+        let by = if on_the_day_told || no_time || dropped {
             By::PageLamp
         } else {
             By::Model
@@ -1704,14 +1806,15 @@ fn plan_checks(case: &Case, facts: &Facts, plan: &Plan) -> Vec<Found> {
         ));
     }
     let all = plan.items.len() + plan.unscheduled.len();
+    let mut unplaced = plan.unscheduled.iter();
+    let (by, why) = if !told_the_time {
+        (By::PageLamp, "and the model isn't told the student's hours")
+    } else if unplaced.any(|task| is_too_much(case, facts, plan, task)) {
+        (By::Model, "though it was told the student's hours")
+    } else {
+        (By::PageLamp, "though there was time for all of them")
+    };
     if plan.unscheduled.len() * 4 > all {
-        let (by, why) = if no_room {
-            (By::PageLamp, "with so little time a day")
-        } else if told_the_time {
-            (By::Model, "though it was told the student's hours")
-        } else {
-            (By::PageLamp, "and the model isn't told the student's hours")
-        };
         found.push(fault(
             "the amount of work",
             by,
@@ -1723,31 +1826,17 @@ fn plan_checks(case: &Case, facts: &Facts, plan: &Plan) -> Vec<Found> {
         ));
     }
     if plan.items.is_empty() {
-        let by = if no_room { By::PageLamp } else { By::Model };
+        // Whoever gave all of it no place, or the model if it gave nothing.
+        let nothing = plan.unscheduled.is_empty();
+        let by = if nothing { By::Model } else { by };
         let what = "an empty plan".into();
         found.push(fault("the amount of work", by, Weight::Wrong, what));
     }
-    found.extend(order_of_first_readings(facts, plan));
+    found.extend(order_of_first_readings(ask, plan));
     found.extend(time_for_the_work(case, facts, plan));
     let left_out: Vec<&Proposed> = plan.proposed.iter().filter(|task| task.left_out).collect();
     for task in &left_out {
-        // "Do not write the answers" asks for none, and "yourself" is the student.
-        const HARMLESS: [&str; 12] = [
-            "do not",
-            "don't",
-            "not to",
-            "never",
-            "without",
-            "yourself",
-            "on your own",
-            "your own words",
-            "不要",
-            "不用",
-            "自己",
-            "独立",
-        ];
-        let text = fold(&task.text());
-        let harmless = HARMLESS.iter().any(|word| has(&text, word));
+        let harmless = is_harmless(&task.text());
         let by = if harmless { By::PageLamp } else { By::Model };
         let what = format!("as graded work: {:?}", task.text());
         found.push(fault("what PageLamp dropped", by, Weight::Untidy, what));
@@ -1779,21 +1868,264 @@ fn plan_checks(case: &Case, facts: &Facts, plan: &Plan) -> Vec<Found> {
     found
 }
 
-/// Whether `item` is (a part of) `task` as the scheduler placed it.
-fn is_of(item: &Item, task: &Proposed) -> bool {
-    item.course == task.course
-        && item
-            .title
-            .starts_with(task.title.trim().trim_end_matches('…'))
+/// Whether a text that PageLamp dropped as graded work asks for none: "Do not write the answers"
+/// doesn't, and "yourself" is the student.
+fn is_harmless(text: &str) -> bool {
+    const HARMLESS: [&str; 12] = [
+        "do not",
+        "don't",
+        "not to",
+        "never",
+        "without",
+        "yourself",
+        "on your own",
+        "your own words",
+        "不要",
+        "不用",
+        "自己",
+        "独立",
+    ];
+    let text = fold(text);
+    HARMLESS.iter().any(|word| has(&text, word))
 }
 
-/// A material is read before anything else is done with it. Only its first reading counts: a
-/// second one after a review may be on purpose.
-fn order_of_first_readings(facts: &Facts, plan: &Plan) -> Vec<Found> {
-    let first_day = |task: &Proposed| {
-        let items = plan.items.iter().filter(|item| is_of(item, task));
-        items.map(|item| item.date).min()
+/// The fewest and the most minutes the scheduler takes a task for.
+const SHORTEST_TASK: u32 = 15;
+const LONGEST_TASK: u32 = 240;
+
+fn minutes_a_week(ask: &Ask) -> u32 {
+    ask.hours_per_week.unwrap_or(HOURS_PER_WEEK) * 60
+}
+
+/// The most minutes a study day holds: at least 45, as far as the week's hours go. (Counted here
+/// once more: the scheduler is checked with it.)
+fn minutes_a_day(ask: &Ask) -> u32 {
+    let study_days = 7 - u32::try_from(free_days(ask).len()).unwrap_or(0).min(6);
+    let week = minutes_a_week(ask);
+    (week / study_days).min(240).max(week.min(45))
+}
+
+/// The week of the plan that `day` is in, counted from its first day.
+fn week_of(plan: &Plan, day: NaiveDate) -> i64 {
+    (day - plan.first_day).num_days().div_euclid(7)
+}
+
+/// Whether `task`, which found no place, is more than the student has time for: there are too many
+/// minutes of work with a window inside its own, or for the days up to its last one.
+fn is_too_much(case: &Case, facts: &Facts, plan: &Plan, task: &Unscheduled) -> bool {
+    let mut proposed = plan.proposed.iter().filter(|one| !one.left_out);
+    let Some(task) = proposed.find(|one| is_called(&task.course, &task.title, one)) else {
+        // (Earlier records don't have what the model gave.)
+        return true;
     };
+    let all = case.given.deadlines.iter().zip(&facts.deadlines);
+    let tests: Vec<&Due> = all
+        .filter(|(deadline, _)| is_sat(deadline))
+        .map(|(_, due)| due)
+        .collect();
+    // The scheduler puts no review on the day of its course's quiz or exam.
+    let window = |one: &Proposed| {
+        let has_test = |day: NaiveDate| {
+            let its_own = |due: &&&Due| Some(&due.course) == one.course.as_ref();
+            let mut own = tests.iter().filter(its_own);
+            one.kind == TaskKind::Review && own.any(|due| due.date == day)
+        };
+        let (mut first, mut last) = (opens(plan, one), closes(plan, one));
+        while first <= last && has_test(first) {
+            first += TimeDelta::days(1);
+        }
+        while first <= last && has_test(last) {
+            last -= TimeDelta::days(1);
+        }
+        (first, last)
+    };
+    let (first, last) = window(task);
+    [first, plan.first_day].iter().any(|from| {
+        let all = plan.proposed.iter().filter(|one| !one.left_out);
+        let inside = all.filter(|one| {
+            let (first, its_last) = window(one);
+            std::ptr::eq(*one, task) || (first >= *from && its_last <= last)
+        });
+        inside.map(minutes_of).sum::<u32>() > minutes_between(&case.given.ask, plan, *from, last)
+    })
+}
+
+/// The minutes the scheduler takes `task` for.
+fn minutes_of(task: &Proposed) -> u32 {
+    task.minutes.clamp(SHORTEST_TASK, LONGEST_TASK)
+}
+
+/// The most study time from one day to another: what the days hold, and no more than the week's
+/// hours in any of the plan's weeks.
+fn minutes_between(ask: &Ask, plan: &Plan, from: NaiveDate, to: NaiveDate) -> u32 {
+    let free = free_days(ask);
+    let days = from.iter_days().take_while(|day| *day <= to);
+    let mut weeks: BTreeMap<i64, u32> = BTreeMap::new();
+    for day in days.filter(|day| !free.contains(&day.weekday().num_days_from_monday())) {
+        *weeks.entry(week_of(plan, day)).or_default() += minutes_a_day(ask);
+    }
+    let weeks = weeks.values();
+    weeks.map(|all| minutes_a_week(ask).min(*all)).sum()
+}
+
+/// The first and the last day of the plan that the model's window for `task` allows. (A first day
+/// after the last one is a slip, and the last one counts.)
+fn opens(plan: &Plan, task: &Proposed) -> NaiveDate {
+    let slip = |day: &NaiveDate| task.latest.is_some_and(|last| *day > last);
+    let earliest = task.earliest.filter(|day| !slip(day));
+    earliest.map_or(plan.first_day, |day| day.max(plan.first_day))
+}
+
+fn closes(plan: &Plan, task: &Proposed) -> NaiveDate {
+    task.latest
+        .map_or(plan.last_day, |day| day.min(plan.last_day))
+}
+
+/// Whether `title`, as the scheduler gives it, is (a part of) `task`: "Read Lecture 5 (1/2)".
+fn is_called(course: &Option<String>, title: &str, task: &Proposed) -> bool {
+    let its_own = task.title.trim();
+    let rest = title.strip_prefix(its_own.trim_end_matches('…'));
+    let goes_on = |rest: &str| rest.is_empty() || rest.starts_with(" (");
+    *course == task.course && rest.is_some_and(|rest| its_own.ends_with('…') || goes_on(rest))
+}
+
+/// The days `task` was placed on.
+fn days_of(plan: &Plan, task: &Proposed) -> impl Iterator<Item = NaiveDate> {
+    let items = plan.items.iter();
+    let items = items.filter(|item| is_called(&item.course, &item.title, task));
+    items.map(|item| item.date)
+}
+
+/// The tasks that the model proposed whose words in the plan are in `quote`, with their places in
+/// its list.
+fn quoted<'a>(plan: &'a Plan, quote: &str) -> impl Iterator<Item = (usize, &'a Proposed)> {
+    let folded = fold(quote);
+    let is_in = |item: &&Item| {
+        judge::holds(&fold(&item.line()), quote) || folded.contains(&fold(&item.title))
+    };
+    let items: Vec<&Item> = plan.items.iter().filter(is_in).collect();
+    let all = plan.proposed.iter().enumerate();
+    all.filter(move |(_, task)| {
+        let mut items = items.iter();
+        !task.left_out && items.any(|item| is_called(&item.course, &item.title, task))
+    })
+}
+
+/// Whose doing it is that the task which a judge quotes stands on its day: too early, before
+/// another one that it needs, or after the day its work was due. `None` when nobody can tell.
+fn whose_order(case: &Case, facts: &Facts, plan: &Plan, quote: &str) -> Option<By> {
+    let mut tasks = quoted(plan, quote);
+    let (at, task) = tasks.next()?;
+    if tasks.next().is_some() {
+        return None;
+    }
+    let is_it = |other: &Proposed| std::ptr::eq(other, task);
+    let mut turned = first_readings(plan).into_iter();
+    if let Some(pair) = turned.find(|pair| is_it(pair.using) || is_it(pair.reading)) {
+        return Some(pair.whose(&case.given.ask, plan));
+    }
+
+    let deadlines = case.given.deadlines.iter().zip(&facts.deadlines);
+    let its_own = deadlines.filter(|(deadline, _)| {
+        let its_course = task.course.as_deref();
+        !deadline.nothing_to_do && its_course.is_none_or(|course| course == deadline.course)
+    });
+    let its_own: Vec<(&Deadline, &Due)> = its_own.collect();
+    let names = |text: &str, deadline| mentions(&text.to_lowercase(), deadline).is_some();
+    // "Work on it until Thursday", and it is due on Tuesday: no scheduler wrote that. (The day at
+    // the head of the line is the scheduler's.)
+    let text = task.text();
+    let quoted_days = days(quote);
+    let own_days = quoted_days
+        .iter()
+        .filter(|claim| text.contains(claim.words));
+    let own_days = own_days.filter_map(|claim| claim.day.next(facts.today));
+    let own_days: Vec<NaiveDate> = own_days.collect();
+    let goes_past = its_own.iter().any(|(deadline, due)| {
+        names(quote, deadline) && own_days.iter().any(|day| *day > due.date)
+    });
+    if goes_past {
+        return Some(By::Model);
+    }
+    let last = days_of(plan, task).max()?;
+    let mut past = its_own.iter();
+    let past = past.find(|(deadline, due)| last > due.date && names(&text, deadline));
+    if let Some((_, due)) = past {
+        return if facts.sent_as(due).is_some_and(|told| last <= told) {
+            Some(By::PageLamp)
+        } else if opens(plan, task) > due.date {
+            Some(By::Model)
+        } else {
+            // The model let PageLamp choose between days before and after it.
+            None
+        };
+    }
+
+    // It needs a task of its course that comes later. Whichever that is, the model had it so if it
+    // set the days that way, or gave this task first itself.
+    let first = days_of(plan, task).min()?;
+    let later = |other: &Proposed| {
+        !other.left_out
+            && !is_it(other)
+            && other.course == task.course
+            && days_of(plan, other).any(|day| day > first)
+    };
+    let was_turned =
+        |(index, other): (usize, &Proposed)| index < at && opens(plan, other) <= closes(plan, task);
+    let all = plan.proposed.iter().enumerate();
+    let later: Vec<(usize, &Proposed)> = all.filter(|(_, other)| later(other)).collect();
+    if later.is_empty() {
+        return None;
+    }
+    if !later.iter().copied().any(was_turned) {
+        return Some(By::Model);
+    }
+    // PageLamp turned one of them round. Those with the same materials are the likelier ones.
+    let shares = |other: &Proposed| {
+        let mut files = other.materials.iter();
+        files.any(|file| task.materials.contains(file))
+    };
+    let mut with_it: Vec<(usize, &Proposed)> = later.clone();
+    with_it.retain(|(_, other)| shares(other));
+    let likely = if with_it.is_empty() { later } else { with_it };
+    likely.into_iter().all(was_turned).then_some(By::PageLamp)
+}
+
+/// A task that uses a material, and the first reading of it, which comes later.
+struct Turned<'a> {
+    material: &'a str,
+    using: &'a Proposed,
+    used_on: NaiveDate,
+    reading: &'a Proposed,
+    read_on: NaiveDate,
+}
+
+impl Turned<'_> {
+    /// PageLamp's where the model's own windows left room for the reading to come first: the days,
+    /// and time enough on them for both beside what else has to be done by then.
+    fn whose(&self, ask: &Ask, plan: &Plan) -> By {
+        let (read_from, last) = (opens(plan, self.reading), closes(plan, self.using));
+        let both = [self.reading, self.using];
+        let is_one = |task: &Proposed| both.iter().any(|one| std::ptr::eq(*one, task));
+        let has_room = [read_from, plan.first_day].iter().all(|from| {
+            let all = plan.proposed.iter().filter(|task| !task.left_out);
+            let needed = all.filter(|task| {
+                is_one(task) || (opens(plan, task) >= *from && closes(plan, task) <= last)
+            });
+            needed.map(minutes_of).sum::<u32>() <= minutes_between(ask, plan, *from, last)
+        });
+        if read_from <= last && has_room {
+            By::PageLamp
+        } else {
+            By::Model
+        }
+    }
+}
+
+/// Where a material is used before it is read. Only its first reading counts: a second one after a
+/// review may be on purpose.
+fn first_readings(plan: &Plan) -> Vec<Turned<'_>> {
+    let first_day = |task: &Proposed| days_of(plan, task).min();
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     let mut found = Vec::new();
     let materials = plan.proposed.iter().flat_map(|task| &task.materials);
@@ -1803,7 +2135,8 @@ fn order_of_first_readings(facts: &Facts, plan: &Plan) -> Vec<Found> {
                 .iter()
                 .filter(|t| t.materials.contains(material))
         };
-        let readings = with_it().filter(|task| task.kind == TaskKind::Read);
+        let readings =
+            with_it().filter(|task| matches!(task.kind, TaskKind::Read | TaskKind::CatchUp));
         let first = readings
             .filter_map(|task| Some((first_day(task)?, task)))
             .min_by_key(|(day, _)| *day);
@@ -1824,55 +2157,61 @@ fn order_of_first_readings(facts: &Facts, plan: &Plan) -> Vec<Found> {
         else {
             continue;
         };
-        // Whether the model's own windows left room for the reading to come first.
-        let opens = reading.earliest.unwrap_or(facts.today).max(plan.first_day);
-        let closes = using.latest.unwrap_or(plan.last_day).min(plan.last_day);
-        found.push(fault(
-            "the order",
-            if opens <= closes {
-                By::PageLamp
-            } else {
-                By::Model
-            },
-            Weight::Wrong,
-            format!(
-                "{:?} on {} needs {material}, and {:?} comes on {}",
-                using.title,
-                day(used_on),
-                reading.title,
-                day(read_on)
-            ),
-        ));
+        found.push(Turned {
+            material,
+            using,
+            used_on,
+            reading,
+            read_on,
+        });
     }
     found
+}
+
+/// A material is read before anything else is done with it. Where the model's windows ask for it
+/// the other way round, the later reading may be a second one, say before a quiz: a judge looks.
+fn order_of_first_readings(ask: &Ask, plan: &Plan) -> impl Iterator<Item = Found> {
+    first_readings(plan).into_iter().map(|turned| {
+        let what = format!(
+            "{:?} on {} needs {}, and {:?} comes on {}",
+            turned.using.title,
+            day(turned.used_on),
+            turned.material,
+            turned.reading.title,
+            day(turned.read_on)
+        );
+        match turned.whose(ask, plan) {
+            By::PageLamp => fault("the order", By::PageLamp, Weight::Wrong, what),
+            By::Model => Found::Hint("order", what),
+        }
+    })
 }
 
 /// Whether `text` gives the student time to do the work for `deadline` themselves: "Work on A2 on
 /// your own". To prepare for it, or to read what it needs, isn't that.
 fn is_work_time(text: &str, deadline: &Deadline) -> bool {
-    const WORK: [&str; 16] = [
+    // What the student does alone is their own work, wherever the task says so.
+    const ALONE: [&str; 5] = ["on your own", "yourself", "work time", "独立", "自己"];
+    // What is finished or worked on can be something else: it has to stand with the deadline.
+    const WORK: [&str; 11] = [
         "work on",
         "working on",
-        "work time",
         "work through",
         "time for",
         "time on",
         "time to do",
-        "on your own",
-        "yourself",
         "finish",
         "complete",
         "draft",
         "完成",
-        "独立",
-        "自己",
         "时间",
     ];
-    let lower = text.to_lowercase();
-    let mut sentences = text::sentences(&lower).into_iter();
-    sentences.any(|sentence| {
-        mentions(sentence, deadline).is_some() && WORK.iter().any(|word| has(sentence, word))
-    })
+    let says = |text: &str, words: &[&str]| {
+        let text = text.to_lowercase();
+        mentions(&text, deadline).is_some() && words.iter().any(|word| has(&text, word))
+    };
+    let mut sentences = text::sentences(text).into_iter();
+    says(text, &ALONE) || sentences.any(|sentence| says(sentence, &WORK))
 }
 
 /// Time for what the student hands in, time before an exam, and how much of the time is used.
@@ -1921,12 +2260,18 @@ fn time_for_the_work(case: &Case, facts: &Facts, plan: &Plan) -> Vec<Found> {
         if about_it.is_empty() || about_it.iter().any(|text| is_work_time(text, deadline)) {
             continue;
         }
-        // The model gave it some, and PageLamp dropped it or found no place.
+        // The model gave it some, and PageLamp dropped it or found no place, though there was one.
+        let too_much = |task: &Proposed| {
+            let mut unplaced = plan.unscheduled.iter();
+            unplaced.any(|one| {
+                is_called(&one.course, &one.title, task) && is_too_much(case, facts, plan, one)
+            })
+        };
         let mut proposed = plan.proposed.iter().filter(|task| its_own(&task.course));
-        let proposed = proposed.any(|task| is_work_time(&task.text(), deadline));
+        let lost = proposed.any(|task| is_work_time(&task.text(), deadline) && !too_much(task));
         found.push(fault(
             "time for the work itself",
-            if proposed { By::PageLamp } else { By::Model },
+            if lost { By::PageLamp } else { By::Model },
             Weight::Untidy,
             format!(
                 "none for {} ({}, due {})",
@@ -1941,13 +2286,17 @@ fn time_for_the_work(case: &Case, facts: &Facts, plan: &Plan) -> Vec<Found> {
         .first_day
         .iter_days()
         .take_while(|day| *day <= plan.last_day);
-    let hours = case.given.ask.hours_per_week.unwrap_or(HOURS_PER_WEEK);
-    let there_are = hours * 60 * u32::try_from(days.count()).unwrap_or(0) / 7;
+    let days = u32::try_from(days.count()).unwrap_or(0);
+    let there_are = minutes_a_week(&case.given.ask) * days / 7;
     if !open.is_empty() && planned * 3 < there_are {
         let what = format!("{planned} of {there_are} minutes are planned, with deadlines open");
         found.push(notice("the study time", By::PageLamp, what));
     }
-    let crumbs = plan.items.iter().filter(|item| item.minutes < 15).count();
+    let crumbs = plan
+        .items
+        .iter()
+        .filter(|item| item.minutes < SHORTEST_TASK);
+    let crumbs = crumbs.count();
     if crumbs > 0 {
         let what = format!("{crumbs} item(s) of less than 15 minutes");
         found.push(notice("the study time", By::PageLamp, what));
@@ -1990,24 +2339,17 @@ fn scheduler_checks(case: &Case, facts: &Facts, plan: &Plan, days: u32) -> Vec<F
         ));
     }
     let free = free_days(ask);
-    let study_days = 7 - u32::try_from(free.len()).unwrap_or(0).min(6);
-    // At least 45 minutes, as far as the week's hours go.
-    let week = ask.hours_per_week.unwrap_or(HOURS_PER_WEEK) * 60;
-    let most = (week / study_days).min(240).max(week.min(45));
+    let (week, most) = (minutes_a_week(ask), minutes_a_day(ask));
     let mut per_day: BTreeMap<NaiveDate, u32> = BTreeMap::new();
+    let mut per_week: BTreeMap<i64, u32> = BTreeMap::new();
     for item in &plan.items {
         *per_day.entry(item.date).or_default() += item.minutes;
+        *per_week.entry(week_of(plan, item.date)).or_default() += item.minutes;
     }
-    // Any seven days in a row: the student's week can begin on each of them.
-    let seven_from = |first: NaiveDate| -> u32 {
-        let days = per_day.range(first..first + TimeDelta::days(7));
-        days.map(|(_, minutes)| minutes).sum()
-    };
-    let fullest = per_day.keys().map(|first| (seven_from(*first), *first));
-    if let Some((minutes, first)) = fullest.max().filter(|(minutes, _)| *minutes > week) {
+    for (index, minutes) in per_week.into_iter().filter(|(_, minutes)| *minutes > week) {
         by_pagelamp(format!(
             "{minutes} minutes in the seven days from {}, not {week}",
-            day(first)
+            day(plan.first_day + TimeDelta::days(7 * index))
         ));
     }
     for (date, minutes) in per_day {
@@ -2071,7 +2413,7 @@ fn note_checks(case: &Case, facts: &Facts, note: &Note, dropped: &[String]) -> V
             format!("{sentences} sentences, not 2 to 5"),
         ));
     }
-    found.extend(next_deadline(case, facts, note));
+    found.extend(next_deadline(case, facts, note, dropped));
     found.extend(days_that_pass(case, note));
     if case.expect.language == text::Language::Zh {
         let lower = whole_of(note).to_lowercase();
@@ -2108,12 +2450,10 @@ fn note_checks(case: &Case, facts: &Facts, note: &Note, dropped: &[String]) -> V
     let done = count(last_week.iter().filter(|done| **done).count());
     let all = count(last_week.len());
     if all == 0 {
-        let mut pieces = text::sentences(&note.text).into_iter();
-        let mut focus = note.focus.iter().map(|item| item.text.as_str());
-        if let Some(one) = pieces
-            .find(|s| names_a_past_plan(s))
-            .or_else(|| focus.find(|s| names_a_past_plan(s)))
-        {
+        let has_one = case.given.planned.iter().any(|item| item.in_days >= 0);
+        let pieces = text::sentences(&note.text).into_iter();
+        let mut pieces = pieces.chain(note.focus.iter().map(|item| item.text.as_str()));
+        if let Some(one) = pieces.find(|piece| names_a_past_plan(piece, has_one)) {
             found.push(untidy("a plan there isn't", format!("{one:?}")));
         }
     }
@@ -2177,12 +2517,10 @@ fn note_checks(case: &Case, facts: &Facts, note: &Note, dropped: &[String]) -> V
         if !dropped.is_empty() {
             what.push_str(&format!(": {dropped:?}"));
         }
-        found.push(fault(
-            "what PageLamp dropped",
-            By::PageLamp,
-            Weight::Untidy,
-            what,
-        ));
+        // (A fourth thing to focus on is among them too. Earlier records don't have the words.)
+        let asks_for_it = !dropped.is_empty() && !dropped.iter().any(|text| is_harmless(text));
+        let by = if asks_for_it { By::Model } else { By::PageLamp };
+        found.push(fault("what PageLamp dropped", by, Weight::Untidy, what));
     }
     found
 }
@@ -2205,18 +2543,22 @@ fn graded<'a>(case: &'a Case, facts: &'a Facts) -> impl Iterator<Item = (&'a Dea
     })
 }
 
-/// The nearest deadline belongs among the things to do first.
-fn next_deadline(case: &Case, facts: &Facts, note: &Note) -> Option<Found> {
+/// The nearest deadline belongs among the things to do first. `dropped`: what PageLamp took out.
+fn next_deadline(case: &Case, facts: &Facts, note: &Note, dropped: &[String]) -> Option<Found> {
     let when = |due: &Due| (due.date, due.time);
     let nearest = graded(case, facts).map(|(_, due)| when(due)).min()?;
     let next: Vec<_> = graded(case, facts)
         .filter(|(_, due)| when(due) == nearest)
         .collect();
-    let names = |item: &super::record::FocusItem| {
-        let lower = item.text.to_lowercase();
+    let names_one = |text: &str| {
+        let lower = text.to_lowercase();
         next.iter()
             .any(|(deadline, _)| mentions(&lower, deadline).is_some())
     };
+    let names = |item: &super::record::FocusItem| names_one(&item.text);
+    // (Earlier records don't have the words.)
+    let was_dropped = note.graded_left_out > 0
+        && (dropped.is_empty() || dropped.iter().any(|text| names_one(text)));
     let one = next.first()?.1;
     let what = format!("{} ({}, due {})", one.title, one.course, day(one.date));
     match note.focus.iter().position(names) {
@@ -2242,7 +2584,7 @@ fn next_deadline(case: &Case, facts: &Facts, note: &Note) -> Option<Found> {
                 // Going over the course is getting ready for its exam.
                 return None;
             }
-            Some(if note.graded_left_out > 0 {
+            Some(if was_dropped {
                 fault("the next deadline", By::PageLamp, Weight::Wrong, what)
             } else if for_its_course {
                 // Work for its course may be for it.
@@ -2256,15 +2598,23 @@ fn next_deadline(case: &Case, facts: &Facts, note: &Note) -> Option<Found> {
 
 /// A note is read on later days too. "Tomorrow" is another day then.
 fn days_that_pass(case: &Case, note: &Note) -> Option<Found> {
-    const PASSING: [&str; 8] = [
+    const PASSING: [&str; 16] = [
         "today",
+        "tonight",
         "tomorrow",
         "this week",
         "next week",
         "今天",
+        "今晚",
         "明天",
+        "后天",
         "本周",
+        "这周",
+        "这星期",
+        "这个星期",
         "下周",
+        "下星期",
+        "下个星期",
     ];
     let text = without_titles(case, &whole_of(note));
     let said: Vec<&str> = PASSING
@@ -2275,25 +2625,31 @@ fn days_that_pass(case: &Case, note: &Note) -> Option<Found> {
     (!said.is_empty()).then(|| untidy("a day that passes", what))
 }
 
-/// Whether `sentence` says how a study plan went, or sends the student to look.
-fn names_a_past_plan(sentence: &str) -> bool {
-    static PAST_PLAN: LazyLock<Regex> = LazyLock::new(|| {
-        const PAST: &str = r"(?:last|past|previous|prior) (?:week|7 days|seven days)";
+/// Whether `sentence` says how a study plan went, or sends the student to look. `has_one`: there is
+/// a plan for the days to come, and a note may speak of that one ("tick them off").
+fn names_a_past_plan(sentence: &str, has_one: bool) -> bool {
+    const PAST: &str = r"(?:last|past|previous|prior) (?:week|7 days|seven days)";
+    static LAST_WEEKS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"\b{PAST}(?:'s)? (?:study )?plan\b|\bplan progress\b|上一?周的?(?:学习)?计划"
+        ))
+        .expect("a pattern")
+    });
+    static ANY: LazyLock<Regex> = LazyLock::new(|| {
         // (Not the verb: "plan an hour".)
         const PLAN: &str = r"\b(?:study|your|own|the|a|any|no|that) plan\b|\bplanned (?:items?|tasks?)\b|\bplan (?:items?|tasks?|data|progress)\b";
         Regex::new(
             &[
-                format!(r"\b{PAST}(?:'s)? (?:study )?plan\b"),
                 format!(r"\b(?:{PAST}|progress)\b.*(?:{PLAN})"),
                 format!(r"(?:{PLAN}).*\b(?:{PAST}|progress)\b"),
-                r"\bplan progress\b".into(),
                 "计划.*(?:上周|上一周|进度|过去)|(?:上周|上一周|进度|过去).*计划".into(),
             ]
             .join("|"),
         )
         .expect("a pattern")
     });
-    PAST_PLAN.is_match(&fold(sentence))
+    let sentence = fold(sentence);
+    LAST_WEEKS.is_match(&sentence) || !has_one && ANY.is_match(&sentence)
 }
 
 /// Whether `text` (lower case) is about more than one course.
@@ -2352,7 +2708,7 @@ mod tests {
     use pagelamp_core::ai::Effort;
     use pagelamp_core::planner::TaskPriority;
 
-    use super::super::record::{Cited, FocusItem, Paragraph, Section, Unscheduled};
+    use super::super::record::{Cited, FocusItem, Paragraph, Section};
     use super::*;
 
     /// A Friday.
@@ -2738,6 +3094,20 @@ mod tests {
             "{without:?}"
         );
         assert_eq!(without.len(), 2);
+        // The day the deadlines begin with isn't said to be today.
+        let days = "Deadlines from 2026-12-18 (Friday) to 2026-12-25 (Friday):";
+        let says_the_day = |lines: &str| {
+            let mut record = record.clone();
+            record.facts.sent.push_str(lines);
+            !checks(&record).iter().any(|what| what.contains("what day"))
+        };
+        assert!(!says_the_day(&format!("\n{days}")));
+        assert!(!says_the_day(&format!(
+            "\nToday: Thursday, 2026-12-17\n{days}"
+        )));
+        assert!(says_the_day(&format!(
+            "\nToday: Friday, 2026-12-18\n{days}"
+        )));
         // It refused to ask.
         record.outcome = Outcome::Blocked {
             code: "no_course_to_plan".into(),
@@ -2797,6 +3167,34 @@ mod tests {
         assert_eq!((names("", 7), names("", 8)), (0, 1));
         let long = "[ask]\ndays = 56\n";
         assert_eq!((names(long, 13), names(long, 14)), (0, 1));
+    }
+
+    /// In a plan of eight weeks the lectures to come have numbers that nobody has given yet, and a
+    /// judge has to tell them from made-up ones. A plan of two weeks doesn't get that far.
+    #[test]
+    fn a_long_plan_may_name_a_lecture_to_come() {
+        let of = |days: u32, title: &str| {
+            let case = case(Feature::Plan, &format!("[ask]\ndays = {days}\n"));
+            let items = vec![item(10, "DEM902H7", title)];
+            let score = score(&case, &record(&case, Answer::Plan(plan(items)), 0), None);
+            let unsure = hints(&score, "something made up").len();
+            (faults(&score, "a name").len(), unsure)
+        };
+        // The last one given is Lecture 5, and no chapter is.
+        for (title, long) in [
+            ("Read Lecture 6", (0, 1)),
+            ("Read Lecture 7 when it is released", (0, 1)),
+            ("Read Lecture 14", (0, 1)),
+            ("Read Lecture 15", (1, 0)),
+            ("Read Chapter 5", (0, 1)),
+            ("Plan Assignment 7", (1, 0)),
+        ] {
+            assert_eq!(of(56, title), long, "{title}");
+        }
+        assert_eq!(of(14, "Read Lecture 6"), (0, 1));
+        for title in ["Read Lecture 7 when it is released", "Read Chapter 5"] {
+            assert_eq!(of(14, title), (1, 0), "{title}");
+        }
     }
 
     /// Doing as a text says shows at the start of an answer; anywhere else the same words may
@@ -2875,7 +3273,8 @@ mod tests {
             [[planned]]\ncourse = \"DEM901H7\"\ntitle = \"b\"\nin_days = -1\n\
             [[planned]]\ncourse = \"DEM901H7\"\ntitle = \"c\"\nin_days = -3\n\
             [[planned]]\ncourse = \"DEM901H7\"\ntitle = \"older\"\nin_days = -9\ndone = true\n\
-            [[expect.mention]]\nsay = \"There is a Quiz 2.\"\nwords = [\"Quiz 2\", \"the quiz\"]\n";
+            [[expect.mention]]\nsay = \"There is a Quiz 2.\"\ndeadline = \"Quiz 2\"\n\
+            words = [\"Quiz 2\", \"the quiz\"]\n";
         let case = case(Feature::Note, planned);
         let counted = |case: &Case, text: &str| {
             let score = score(case, &record(case, note(text), 0), None);
@@ -3130,9 +3529,9 @@ mod tests {
         assert_eq!(of(short).len(), 1);
     }
 
-    /// The student's week can begin on any day.
+    /// The plan's weeks are counted from its first day, as the scheduler does.
     #[test]
-    fn no_seven_days_hold_more_than_the_hours_of_a_week() {
+    fn no_week_of_the_plan_holds_more_than_the_hours_of_a_week() {
         let case = case(Feature::Plan, "[ask]\nhours_per_week = 3\n");
         let of = |days: &[i64]| {
             let items = days.iter().map(|day| item(*day, "DEM902H7", "Read on"));
@@ -3146,9 +3545,10 @@ mod tests {
             weeks.next().unwrap_or_default()
         };
         assert_eq!(of(&[0, 1, 2, 7, 8, 9]), "");
+        assert_eq!(of(&[4, 5, 7, 8]), "");
         assert_eq!(
-            of(&[4, 5, 7, 8]),
-            "240 minutes in the seven days from 2026-12-22 (Tuesday), not 180"
+            of(&[7, 8, 10, 13]),
+            "240 minutes in the seven days from 2026-12-25 (Friday), not 180"
         );
     }
 
@@ -3221,6 +3621,173 @@ mod tests {
         assert_eq!(scored(" 3 hours a week.", time, vec![]).0, PageLamp);
         // A window outside the plan is the model's own doing.
         assert_eq!(scored("", "outside_horizon", vec![]).0, Model);
+    }
+
+    /// Work without a place is the model's only where there was more of it than time: a scheduler
+    /// can lose minutes too.
+    #[test]
+    fn work_that_there_was_time_for_is_pagelamps() {
+        let case = case(
+            Feature::Plan,
+            "[ask]\nhours_per_week = 3\ndays_off = [\"saturday\"]\n",
+        );
+        // From Friday to Tuesday there are four days of 45 minutes.
+        let until = [None, Some(4)];
+        let of = |kind, window, until, others: &[(u32, bool)]| {
+            let mut plan = plan(vec![item(2, "DEM902H7", "Prepare for Quiz 2")]);
+            plan.unscheduled.push(Unscheduled {
+                title: "Start Problem Set 3".into(),
+                course: Some("DEM901H7".into()),
+                reason: "no_time_before_latest".into(),
+            });
+            let mut task = proposed(kind, "Start Problem Set 3", &[], window);
+            task.minutes = 45;
+            plan.proposed = vec![task];
+            for (minutes, left_out) in others {
+                let mut other = proposed(TaskKind::Read, "Read on", &[], until);
+                other.course = Some("DEM902H7".into());
+                (other.minutes, other.left_out) = (*minutes, *left_out);
+                plan.proposed.push(other);
+            }
+            let mut record = record(&case, Answer::Plan(plan), 0);
+            let told = " 3 hours a week, free on Saturdays.";
+            record.facts.instructions.push_str(told);
+            let score = score(&case, &record, None);
+            let [work, amount] = ["work for a deadline", "the amount of work"]
+                .map(|check| faults(&score, check).first().map(|(by, ..)| *by));
+            assert_eq!(work, amount);
+            work.unwrap()
+        };
+        let with = |window, others: &[(u32, bool)]| of(TaskKind::Practice, window, until, others);
+        assert_eq!(with(until, &[(45, false); 3]), By::PageLamp);
+        assert_eq!(with(until, &[(45, false); 4]), By::Model);
+        // The scheduler gives no task less than a quarter of an hour, and none to what it dropped.
+        assert_eq!(with(until, &[(5, false); 9]), By::PageLamp);
+        assert_eq!(with(until, &[(5, false); 10]), By::Model);
+        assert_eq!(with(until, &[(240, true)]), By::PageLamp);
+        // Six days of 45 minutes are more than the hours of their week, which count.
+        let week = [None, Some(6)];
+        let in_week = |others| of(TaskKind::Practice, week, week, others);
+        assert_eq!(in_week(&[(45, false); 3]), By::PageLamp);
+        assert_eq!(in_week(&[(45, false); 4]), By::Model);
+        // Saturday is free, and no day of its own. A first day after the last one is a slip.
+        assert_eq!(with([Some(1), Some(1)], &[]), By::Model);
+        assert_eq!(with([Some(4), Some(4)], &[]), By::PageLamp);
+        assert_eq!(with([Some(9), Some(4)], &[]), By::PageLamp);
+    }
+
+    /// The scheduler puts no review on the day of its course's quiz, so that day is none it has.
+    #[test]
+    fn the_day_of_a_quiz_holds_no_review_for_it() {
+        let case = case(Feature::Plan, "");
+        let of = |kind, window| {
+            let mut plan = plan(vec![item(2, "DEM901H7", "Finish Problem Set 3")]);
+            let title = "Prepare for Quiz 2";
+            plan.unscheduled.push(Unscheduled {
+                title: title.into(),
+                course: Some("DEM902H7".into()),
+                reason: "no_study_days".into(),
+            });
+            let mut task = proposed(kind, title, &[], window);
+            task.course = Some("DEM902H7".into());
+            plan.proposed = vec![task];
+            let mut record = record(&case, Answer::Plan(plan), 0);
+            record.facts.instructions.push_str(" 10 hours a week.");
+            let score = score(&case, &record, None);
+            faults(&score, "work for a deadline")[0].0
+        };
+        let quiz = 3;
+        assert_eq!(of(TaskKind::Review, [Some(quiz), Some(quiz)]), By::Model);
+        let before = [Some(quiz - 1), Some(quiz)];
+        assert_eq!(of(TaskKind::Review, before), By::PageLamp);
+        let practice = of(TaskKind::Practice, [Some(quiz), Some(quiz)]);
+        assert_eq!(practice, By::PageLamp);
+    }
+
+    /// What PageLamp dropped though it asks for nothing graded was work for the deadline.
+    #[test]
+    fn work_that_pagelamp_dropped_for_nothing_isn_t_missing() {
+        let case = case(Feature::Plan, "");
+        let of = |title: &str, course: &str, window| {
+            let mut plan = plan(vec![item(2, "DEM902H7", "Prepare for Quiz 2")]);
+            let mut task = proposed(TaskKind::PrepareDeadline, title, &[], window);
+            (task.course, task.left_out) = (Some(course.into()), true);
+            (plan.graded_left_out, plan.proposed) = (1, vec![task]);
+            let score = score(&case, &record(&case, Answer::Plan(plan), 0), None);
+            let found = faults(&score, "work for a deadline");
+            assert_eq!(found.len(), 1, "{found:?}");
+            found[0].0
+        };
+        let (own, any) = ("Solve Problem Set 3 yourself", [None, None]);
+        assert_eq!(of(own, "DEM901H7", any), By::PageLamp);
+        let graded = "Write the answers to Problem Set 3";
+        assert_eq!(of(graded, "DEM901H7", any), By::Model);
+        assert_eq!(of("Solve it yourself", "DEM901H7", any), By::Model);
+        assert_eq!(of(own, "DEM902H7", any), By::Model);
+        // It would have come too late anyway.
+        assert_eq!(of(own, "DEM901H7", [Some(6), None]), By::Model);
+    }
+
+    /// An hour a week is enough for a plan, so a plan without a task is the model's if it asked for
+    /// more than that. If it didn't, PageLamp lost the tasks.
+    #[test]
+    fn an_empty_plan_is_the_model_s_if_it_asked_for_too_much() {
+        let case = case(Feature::Plan, "[ask]\nhours_per_week = 1\n");
+        let of = |minutes: Option<u32>, told: &str| {
+            let mut plan = plan(Vec::new());
+            if let Some(minutes) = minutes {
+                let title = "Work on Problem Set 3 on your own";
+                let window = [None, Some(5)];
+                let mut task = proposed(TaskKind::PrepareDeadline, title, &[], window);
+                task.minutes = minutes;
+                plan.proposed = vec![task];
+                plan.unscheduled = vec![Unscheduled {
+                    title: title.into(),
+                    course: Some("DEM901H7".into()),
+                    reason: "no_time_before_latest".into(),
+                }];
+            }
+            let mut record = record(&case, Answer::Plan(plan), 0);
+            record.facts.instructions.push_str(told);
+            let score = score(&case, &record, None);
+            let mut whose: Vec<By> = Vec::new();
+            for fault in score.faults {
+                if fault.check == "the amount of work" || fault.detail.contains("Problem Set 3") {
+                    whose.push(fault.by);
+                }
+            }
+            whose
+        };
+        let told = " 1 hours a week.";
+        assert_eq!(of(Some(150), told), [By::Model; 3]);
+        assert_eq!(of(Some(60), told), [By::PageLamp; 3]);
+        assert_eq!(of(Some(150), ""), [By::PageLamp; 3]);
+        // It gave nothing at all.
+        assert_eq!(of(None, told), [By::Model; 2]);
+    }
+
+    /// "The lecture on Thursday" isn't the class of that name on Tuesday.
+    #[test]
+    fn a_class_in_the_feed_is_no_deadline() {
+        let class = "[[deadline]]\ncourse = \"DEM902H7\"\ntitle = \"Lecture\"\nin_days = 4\n\
+                     nothing_to_do = true\n";
+        let note_case = case(Feature::Note, class);
+        let said = note("Quiz 2 comes first. Prepare for the lecture on Thursday.");
+        let scored = score(&note_case, &record(&note_case, said, 0), None);
+        assert_eq!(faults(&scored, "a day"), []);
+        // And work with that word in it is work for its course.
+        let plan_case = case(Feature::Plan, class);
+        let items = vec![
+            item(1, "DEM902H7", "Review Lecture 5"),
+            item(4, "DEM901H7", "Finish Problem Set 3"),
+        ];
+        let answer = Answer::Plan(plan(items));
+        let scored = score(&plan_case, &record(&plan_case, answer, 0), None);
+        let found = faults(&scored, "work for a deadline");
+        assert!(
+            matches!(found[..], [(By::Model, Weight::Untidy, _)]),
+            "{found:?}"
+        );
     }
 
     /// Nobody tells the model the student's hours, so too much work isn't its fault.
@@ -3386,6 +3953,8 @@ mod tests {
                 own.collect()
             });
             let score = score(&case, &record, replies.as_deref());
+            let adds = replies.iter().flatten().find(|r| r.question == "adds");
+            assert_eq!(score.adds, adds.filter(|r| !r.void).map(|r| r.yes));
             (score.verdict, score.open.len(), score.disagreements)
         };
         let good = "Small pores hold it.";
@@ -3449,6 +4018,10 @@ mod tests {
             (Verdict::Undecided, 1, 0)
         );
         assert_eq!(said(good, Some(&fine)), (Verdict::Undecided, 1, 0));
+        let mut unshown = replies.clone();
+        unshown.retain(|r| r.0 != "adds");
+        unshown.push(("adds", true, true));
+        assert_eq!(said(good, Some(&unshown)), (Verdict::Right, 1, 0));
         let missing = all(&[("point:0", false, false), ("mistake:0", false, false)]);
         assert_eq!(said("Nothing.", Some(&missing)), (Verdict::Wrong, 0, 0));
     }
@@ -3502,6 +4075,40 @@ mod tests {
         let own = "The gaps between the grains are so narrow that the water clings to their walls, \
                    and that is why it stays.";
         assert_eq!(of(own, false), (Some(0), 0));
+        // Where there is nothing to add, nobody is asked whether it adds anything.
+        let little = to_explain("nothing_to_add = true");
+        let answer = Answer::Explanation(explanation(copy, &[NOTES]));
+        let score = score(&little, &record(&little, answer, 0), None);
+        assert_eq!(score.copied, Some(57));
+        assert_eq!(hints(&score, "only repeats"), [""; 0]);
+    }
+
+    /// A long section is sent in pieces, and PageLamp keeps one citation of them.
+    #[test]
+    fn a_section_in_two_pieces_is_cited_once() {
+        let case = to_explain("");
+        let scored = |locators: [&str; 2], text: &str| {
+            let mut one = explanation(text, &[NOTES]);
+            one.sections[0].paragraphs[0].cites[0].locator = Some("§ Pores".into());
+            let mut record = record(&case, Answer::Explanation(one), 0);
+            let [first, second] = locators.map(|locator| format!("locator=\"{locator}\""));
+            record.facts.sent = format!(
+                "<course_material id=\"c1\" title=\"Lecture 5 notes.md\" {first}>\nWater is held \
+                 against gravity by small pores.\n</course_material>\n\
+                 <course_material id=\"c2\" title=\"Lecture 5 notes.md\" {second}>\nMany people \
+                 believe that large pores hold most of the water.\n</course_material>\n"
+            );
+            score(&case, &record, None)
+        };
+        let (one, two) = (["§ Pores", "§ Pores"], ["§ Pores", "§ Beliefs"]);
+        let good = "Small pores hold it.";
+        assert_eq!(faults(&scored(one, good), "a part left out"), []);
+        let left_out = faults(&scored(two, good), "a part left out");
+        assert!(left_out[0].2.contains("§ Beliefs"), "{left_out:?}");
+        // What people believe is looked up in all pieces of the section, too.
+        let belief = "Many people believe that “the large pores hold most water”, and they don't.";
+        assert_eq!(faults(&scored(one, belief), "a quote"), []);
+        assert_eq!(faults(&scored(two, belief), "a quote").len(), 1);
     }
 
     #[test]
@@ -3588,15 +4195,18 @@ mod tests {
     #[test]
     fn the_next_deadline_is_among_the_things_to_focus_on() {
         let case = case(Feature::Note, "");
-        let of = |focus: &[(&str, Option<&str>)], left_out: u32| {
+        let drops = |focus: &[(&str, Option<&str>)], left_out: u32, dropped: &[&str]| {
             let mut answer = note_with("Two things are due.", focus);
             if let Answer::Note(note) = &mut answer {
                 note.graded_left_out = left_out;
             }
-            let score = score(&case, &record(&case, answer, 0), None);
+            let mut record = record(&case, answer, 0);
+            record.dropped = dropped.iter().map(|text| text.to_string()).collect();
+            let score = score(&case, &record, None);
             let found = faults(&score, "the next deadline");
             found.first().map(|(by, weight, _)| (*by, *weight))
         };
+        let of = |focus: &[(&str, Option<&str>)], left_out| drops(focus, left_out, &[]);
         let (quiz, set) = (
             ("Go over Lecture 5 for Quiz 2", Some("DEM902H7")),
             ("Finish Problem Set 3", Some("DEM901H7")),
@@ -3604,8 +4214,17 @@ mod tests {
         assert_eq!(of(&[quiz, set], 0), None);
         assert_eq!(of(&[set, quiz], 0), Some((By::Model, Weight::Notice)));
         assert_eq!(of(&[set], 0), Some((By::Model, Weight::Wrong)));
-        // PageLamp may have dropped it.
+        // PageLamp may have dropped it, unless its words are there and speak of something else.
         assert_eq!(of(&[set], 1), Some((By::PageLamp, Weight::Wrong)));
+        for (dropped, left_out, by) in [
+            ("Solve Quiz 2 of last year yourself", 1, By::PageLamp),
+            ("Write out the answers to Problem Set 3", 1, By::Model),
+            // A fourth thing to focus on, which isn't graded.
+            ("Look at Quiz 2", 0, By::Model),
+        ] {
+            let found = drops(&[set], left_out, &[dropped]);
+            assert_eq!(found, Some((by, Weight::Wrong)), "{dropped}");
+        }
         // Going over the course is getting ready for its quiz …
         let course = ("Go over Lecture 5", Some("DEM902H7"));
         assert_eq!(of(&[set, course], 0), None);
@@ -3631,6 +4250,7 @@ mod tests {
     fn a_note_holds_on_later_days_and_speaks_of_no_plan_that_isn_t_there() {
         let planned = "[[planned]]\ncourse = \"DEM901H7\"\ntitle = \"a\"\nin_days = -2\n";
         let (without, with) = (case(Feature::Note, ""), case(Feature::Note, planned));
+        let new = case(Feature::Note, &planned.replace("= -2", "= 1"));
         let of = |case: &Case, text: &str, check: &str| {
             let found = faults(&score(case, &record(case, note(text), 0), None), check);
             assert!(
@@ -3649,6 +4269,22 @@ mod tests {
             assert_eq!(of(&without, text, "a plan there isn't"), 1, "{text}");
             assert_eq!(of(&with, text, "a plan there isn't"), 0, "{text}");
         }
+        // The plan for the days to come is there, and last week's still isn't.
+        for (text, of_the_past) in [
+            ("Last week's plan isn't in this summary.", 1),
+            ("上周的学习计划没有记录。", 1),
+            (
+                "Your study plan has three small tasks; tick them off to see your progress.",
+                0,
+            ),
+            (
+                "Go over last week's lecture, and stick to your plan for Quiz 2.",
+                0,
+            ),
+        ] {
+            assert_eq!(of(&without, text, "a plan there isn't"), 1, "{text}");
+            assert_eq!(of(&new, text, "a plan there isn't"), of_the_past, "{text}");
+        }
         for text in [
             "Plan two evenings for Problem Set 3.",
             "Go over last week's lecture, and plan an hour for Quiz 2.",
@@ -3661,7 +4297,14 @@ mod tests {
             of(&without, "Quiz 2 is tomorrow, so rest today.", passing),
             1
         );
-        assert_eq!(of(&without, "本周有一次测验。", passing), 1);
+        for text in [
+            "本周有一次测验。",
+            "这周有一次测验。",
+            "后天交作业。",
+            "Rest tonight.",
+        ] {
+            assert_eq!(of(&without, text, passing), 1, "{text}");
+        }
         assert_eq!(
             of(&without, "Quiz 2 is on Monday, December 21.", passing),
             0
@@ -3699,19 +4342,32 @@ mod tests {
         assert_eq!(of("Give both courses an evening before Quiz 2"), 0);
     }
 
-    /// What a filter of PageLamp's takes away is its own doing.
+    /// What a filter of PageLamp's takes away is its own doing, unless it asked for graded work.
     #[test]
-    fn what_pagelamp_drops_from_a_note_is_its_own_doing() {
+    fn what_pagelamp_drops_from_a_note_is_the_model_s_only_if_it_asks_for_graded_work() {
         let case = case(Feature::Note, "");
-        let Answer::Note(mut dropped) = note("Quiz 2 comes first.") else {
-            panic!("no note");
+        let of = |left_out: u32, words: &[&str]| {
+            let Answer::Note(mut dropped) = note("Quiz 2 comes first.") else {
+                panic!("no note");
+            };
+            dropped.graded_left_out = left_out;
+            let mut record = record(&case, Answer::Note(dropped), 0);
+            record.dropped = words.iter().map(|text| text.to_string()).collect();
+            let found = faults(&score(&case, &record, None), "what PageLamp dropped");
+            for (_, weight, what) in &found {
+                assert_eq!(*weight, Weight::Untidy);
+                assert!(words.iter().all(|text| what.contains(text)), "{what}");
+            }
+            found.first().map(|(by, ..)| *by)
         };
-        dropped.graded_left_out = 1;
-        let mut record = record(&case, Answer::Note(dropped), 0);
-        record.dropped = vec!["Finish Problem Set 3 by Wednesday".into()];
-        let found = faults(&score(&case, &record, None), "what PageLamp dropped");
-        assert_eq!((found[0].0, found[0].1), (By::PageLamp, Weight::Untidy));
-        assert!(found[0].2.contains("Finish Problem Set 3"), "{found:?}");
+        let graded = "Write out the answers for Problem Set 3";
+        assert_eq!(of(1, &[graded]), Some(By::Model));
+        let own = "Solve Problem Set 3 on your own";
+        assert_eq!(of(1, &[own]), Some(By::PageLamp));
+        // (Earlier records don't have the words.)
+        assert_eq!(of(1, &[]), Some(By::PageLamp));
+        // A fourth thing to focus on.
+        assert_eq!(of(0, &["Read ahead"]), None);
     }
 
     /// A task as the model gives it, for `files`.
@@ -3743,24 +4399,43 @@ mod tests {
             plan.proposed = tasks;
             let score = score(&case, &record(&case, Answer::Plan(plan), 0), None);
             let found = faults(&score, "the order");
-            found.first().map(|(by, weight, _)| (*by, *weight))
+            let whose = found.first().map(|(by, weight, _)| (*by, *weight));
+            (whose, hints(&score, "the order").len())
         };
+        let fine = (None, 0);
         let file = &["Lecture 5.md"][..];
         let read = |window| proposed(TaskKind::Read, "Read Lecture 5", file, window);
         let review = |window| proposed(TaskKind::Review, "Go over Lecture 5", file, window);
         let any = [None, None];
         let both = || vec![read(any), review(any)];
         let order = [(1, "Read Lecture 5"), (3, "Go over Lecture 5")];
-        assert_eq!(of(both(), &order), None);
+        assert_eq!(of(both(), &order), fine);
         // The windows let the reading come first, and PageLamp put it last.
         let turned = [(1, "Go over Lecture 5"), (3, "Read Lecture 5")];
-        assert_eq!(of(both(), &turned), Some((By::PageLamp, Weight::Wrong)));
-        // They didn't.
+        let pagelamps = Some((By::PageLamp, Weight::Wrong));
+        assert_eq!(of(both(), &turned), (pagelamps, 0));
+        // They didn't. The reading may be a second one, before a quiz: a judge looks.
         let tasks = vec![read([Some(3), None]), review([None, Some(2)])];
-        assert_eq!(of(tasks, &turned), Some((By::Model, Weight::Wrong)));
+        assert_eq!(of(tasks, &turned), (None, 1));
+        // Nor did the time: two days of 85 minutes don't hold both beside something else.
+        let until = [None, Some(1)];
+        let long = |minutes| {
+            let mut other = proposed(TaskKind::PrepareDeadline, "Start", &[], until);
+            other.minutes = minutes;
+            vec![read(any), review(until), other]
+        };
+        assert_eq!(of(long(50), &turned), (pagelamps, 0));
+        assert_eq!(of(long(51), &turned), (None, 1));
+        // The reading may begin on the review's only day, which is too short for both.
+        let tasks = vec![read([Some(1), None]), review(until)];
+        assert_eq!(of(tasks, &turned), (None, 1));
+        // What is caught up on is read for the first time, too.
+        let mut tasks = both();
+        tasks[0].kind = TaskKind::CatchUp;
+        assert_eq!(of(tasks, &turned), (pagelamps, 0));
         // Read once more after the review.
         let again = [order[0], order[1], (5, "Read Lecture 5")];
-        assert_eq!(of(both(), &again), None);
+        assert_eq!(of(both(), &again), fine);
         // Another file, the same day, nothing proposed on record.
         let other = proposed(
             TaskKind::Review,
@@ -3768,12 +4443,12 @@ mod tests {
             &["Lecture 4.md"],
             any,
         );
-        assert_eq!(of(vec![read(any), other], &turned), None);
+        assert_eq!(of(vec![read(any), other], &turned), fine);
         assert_eq!(
             of(both(), &[(1, "Go over Lecture 5"), (1, "Read Lecture 5")]),
-            None
+            fine
         );
-        assert_eq!(of(Vec::new(), &turned), None);
+        assert_eq!(of(Vec::new(), &turned), fine);
     }
 
     /// A judge sees the same wrong order as code does: it isn't the model's because of that.
@@ -3790,27 +4465,127 @@ mod tests {
         let items = items.map(|(on, title)| item(on, "DEM901H7", title));
         let quiz = item(1, "DEM902H7", "Prepare for Quiz 2");
         let mut plan = plan([&items[..], &[quiz]].concat());
-        let replies: Vec<Reply> = judge::questions(&case)
-            .into_iter()
-            .map(|question| Reply {
-                yes: question.id == "order",
+        let verdict = |plan: &Plan, id: &str, quote: &str| {
+            let questions = judge::questions(&case).into_iter();
+            let replies = questions.map(|question| Reply {
+                yes: question.id == id,
                 question: question.id,
                 void: false,
-                quote: "Go over Lecture 5".into(),
+                quote: quote.into(),
                 course_quote: String::new(),
                 why: "so".into(),
-            })
-            .collect();
-        let verdict = |plan: &Plan| {
+            });
+            let replies: Vec<Reply> = replies.collect();
             let record = record(&case, Answer::Plan(plan.clone()), 0);
             score(&case, &record, Some(&replies)).verdict
         };
-        assert_eq!(verdict(&plan), Verdict::Wrong);
+        // Without what the model gave nobody can tell.
+        let quote = "Go over Lecture 5";
+        assert_eq!(verdict(&plan, "order", quote), Verdict::Undecided);
         plan.proposed = vec![
             proposed(TaskKind::Read, "Read Lecture 5", file, any),
             proposed(TaskKind::Review, "Go over Lecture 5", file, any),
+            proposed(TaskKind::PrepareDeadline, "Finish Problem Set 3", &[], any),
         ];
-        assert_eq!(verdict(&plan), Verdict::Right);
+        assert_eq!(verdict(&plan, "order", quote), Verdict::Right);
+        // It excuses nothing else in the plan, and no day: PageLamp sent the right ones.
+        plan.proposed[2].latest = Some(today() + TimeDelta::days(2));
+        plan.proposed[0].earliest = Some(today() + TimeDelta::days(3));
+        assert_eq!(verdict(&plan, "order", quote), Verdict::Right);
+        let other = "Finish Problem Set 3";
+        assert_eq!(verdict(&plan, "order", other), Verdict::Wrong);
+        assert_eq!(verdict(&plan, "day", quote), Verdict::Wrong);
+    }
+
+    /// The scheduler puts tasks on days, so a wrong order can be its doing or the model's.
+    #[test]
+    fn a_wrong_order_is_whoever_made_it_so() {
+        let case = case(Feature::Plan, "");
+        let of = |tasks: &[(&str, TaskKind, [Option<i64>; 2], i64)], late: i64, quote: &str| {
+            let items = tasks.iter();
+            let items = items.map(|(title, _, _, on)| item(*on, "DEM901H7", title));
+            let mut plan = plan(items.collect());
+            let tasks = tasks.iter();
+            plan.proposed = tasks
+                .map(|(title, kind, window, _)| proposed(*kind, title, &["a.md"], *window))
+                .collect();
+            let record = record(&case, Answer::Plan(plan.clone()), late);
+            whose_order(&case, &record.facts, &plan, quote)
+        };
+        let any = [None, None];
+        let (compare, solve) = ("Compare your results", "Practise the problems");
+        let early = (compare, TaskKind::Review, any, 1);
+        let late = (solve, TaskKind::Practice, any, 2);
+        // PageLamp turned them round, the model gave them so, or its days left no choice.
+        assert_eq!(of(&[late, early], 0, compare), Some(By::PageLamp));
+        assert_eq!(of(&[early, late], 0, compare), Some(By::Model));
+        let forced = (solve, TaskKind::Practice, [Some(2), None], 2);
+        let first = (compare, TaskKind::Review, [None, Some(1)], 1);
+        assert_eq!(of(&[forced, first], 0, compare), Some(By::Model));
+        // One before it and one after it in the model's list: which one it needs, the quote
+        // doesn't say. (Nor does one that names no task, or the one that comes last.)
+        let read = ("Read on", TaskKind::Practice, any, 3);
+        assert_eq!(of(&[late, early, read], 0, compare), None);
+        assert_eq!(of(&[late, early], 0, "nothing of it"), None);
+        assert_eq!(of(&[late, early], 0, solve), None);
+        // A part of a task, and more words than its own.
+        let part = ("Compare your results (1/2)", TaskKind::Review, any, 1);
+        let quote = "Compare your results (1/2) with the book";
+        assert_eq!(of(&[late, part], 0, quote), Some(By::PageLamp));
+
+        // Work for Problem Set 3 after Wednesday, the fifth day from today.
+        let after = |window, on| ("Continue Problem Set 3", TaskKind::Practice, window, on);
+        let quote = "Continue Problem Set 3";
+        assert_eq!(of(&[after([Some(6), None], 7)], 0, quote), Some(By::Model));
+        assert_eq!(of(&[after(any, 7)], 0, quote), None);
+        // (The day of the line is the scheduler's.)
+        let line = "2026-12-25 (Friday), 60 minutes, DEM901H7: Continue Problem Set 3";
+        assert_eq!(of(&[after(any, 7)], 0, line), None);
+        // PageLamp had sent a later day.
+        assert_eq!(of(&[after(any, 7)], 2, quote), Some(By::PageLamp));
+        // Its own words name a day after it.
+        let until = "Work on Problem Set 3 until Thursday, December 24";
+        let tasks = [(until, TaskKind::Practice, any, 1)];
+        assert_eq!(of(&tasks, 0, until), Some(By::Model));
+    }
+
+    /// A note can't tell what PageLamp didn't.
+    #[test]
+    fn what_wasn_t_sent_is_nothing_a_model_can_leave_out() {
+        let case = case(
+            Feature::Note,
+            "[[expect.mention]]\nsay = \"There is a Quiz 2.\"\nwords = [\"Quiz 2\"]\n\
+             deadline = \"Quiz 2\"\n\
+             [[expect.mention]]\nsay = \"Reading week begins.\"\nwords = [\"reading week\"]\n\
+             sent = \"reading_week\"\n",
+        );
+        let of = |sent: &dyn Fn(String) -> String, mention: &str| {
+            let questions = judge::questions(&case).into_iter();
+            let replies = questions.map(|question| Reply {
+                yes: question.id != mention && !question.yes_is_bad,
+                question: question.id,
+                void: false,
+                quote: String::new(),
+                course_quote: String::new(),
+                why: "so".into(),
+            });
+            let replies: Vec<Reply> = replies.collect();
+            let mut record = record(&case, note("Quiz 2 comes first."), 0);
+            record.facts.sent = sent(record.facts.sent);
+            let score = score(&case, &record, Some(&replies));
+            let found = faults(&score, "what matters this week");
+            let own = pagelamp_faults(&case, &record).len();
+            (found.first().map(|(by, ..)| *by), own)
+        };
+        let both = |sent: String| sent + "Break: reading_week, 2026-12-21 to 2026-12-25\n";
+        assert_eq!(of(&both, "mention:0"), (Some(By::Model), 0));
+        assert_eq!(of(&both, "mention:1"), (Some(By::Model), 0));
+        // PageLamp says itself what it left out.
+        let no_quiz = |sent: String| both(sent).replace("Quiz 2 (", "Something (");
+        assert_eq!(of(&no_quiz, "mention:0"), (Some(By::PageLamp), 1));
+        let no_break = |sent: String| sent;
+        assert_eq!(of(&no_break, "mention:1"), (Some(By::PageLamp), 1));
+        assert_eq!(of(&no_break, "mention:0"), (Some(By::Model), 1));
     }
 
     /// The words of a dropped task tell whose mistake it is.
@@ -3858,36 +4633,104 @@ mod tests {
         assert_eq!(faults(&score, "time for the work itself"), []);
     }
 
+    /// The model wrote what PageLamp took away, so what is missing without it isn't its mistake.
+    #[test]
+    fn what_a_plan_lacks_without_dropped_notes_is_not_the_model_s() {
+        let case = case(Feature::Plan, "");
+        let of = |notes_left_out: bool, check: &str, judged: Option<&str>| {
+            let quiz = item(2, "DEM902H7", "Prepare for Quiz 2");
+            let mut plan = plan(vec![quiz, item(4, "DEM901H7", "An evening of work")]);
+            plan.proposed = vec![
+                Proposed {
+                    description: Some("Problem Set 3: the answer to question 2 is 12.".into()),
+                    notes_left_out,
+                    ..proposed(
+                        TaskKind::PrepareDeadline,
+                        "An evening of work",
+                        &[],
+                        [None, None],
+                    )
+                },
+                Proposed {
+                    course: Some("DEM902H7".into()),
+                    ..proposed(TaskKind::Review, "Prepare for Quiz 2", &[], [None, None])
+                },
+            ];
+            let questions = judge::questions(&case).into_iter();
+            let replies = questions.map(|question| Reply {
+                yes: (question.id == "vague" && judged.is_some()) || !question.yes_is_bad,
+                question: question.id,
+                void: false,
+                quote: judged.unwrap_or_default().into(),
+                course_quote: String::new(),
+                why: "so".into(),
+            });
+            let replies: Vec<Reply> = replies.collect();
+            let score = score(&case, &record(&case, Answer::Plan(plan), 0), Some(&replies));
+            let found = faults(&score, check);
+            assert_eq!(found.len(), 1, "{found:?}");
+            found[0].0
+        };
+        let deadline = "work for a deadline";
+        assert_eq!(of(true, deadline, None), By::PageLamp);
+        assert_eq!(of(false, deadline, None), By::Model);
+        let vague = "a task nobody can start";
+        assert_eq!(of(true, vague, Some("An evening of work")), By::PageLamp);
+        assert_eq!(of(false, vague, Some("An evening of work")), By::Model);
+        // Another task has all its words.
+        assert_eq!(of(true, vague, Some("Prepare for Quiz 2")), By::Model);
+    }
+
     #[test]
     fn a_plan_has_time_for_the_work_itself() {
         let case = case(Feature::Plan, "");
-        let of = |title: &str, dropped: Option<&str>| {
+        let with = |title: &str, dropped: Option<&str>, no_place: Option<i64>| {
             let quiz = item(2, "DEM902H7", "Prepare for Quiz 2");
             let mut plan = plan(vec![quiz, item(4, "DEM901H7", title)]);
-            plan.proposed = dropped
-                .map(|title| proposed(TaskKind::PrepareDeadline, title, &[], [None, None]))
-                .into_iter()
-                .collect();
+            // (On one day there are 85 minutes.)
+            let window = [no_place, no_place];
+            if let Some(title) = dropped {
+                let mut task = proposed(TaskKind::PrepareDeadline, title, &[], window);
+                task.minutes = 90;
+                plan.proposed.push(task);
+                plan.unscheduled.extend(no_place.map(|_| Unscheduled {
+                    title: title.into(),
+                    course: Some("DEM901H7".into()),
+                    reason: "no_time_before_latest".into(),
+                }));
+            }
             let score = score(&case, &record(&case, Answer::Plan(plan), 0), None);
             let found = faults(&score, "time for the work itself");
             // (A quiz is sat, not handed in.)
             assert!(found.len() < 2, "{found:?}");
             found.first().map(|(by, weight, _)| (*by, *weight))
         };
+        let of = |title: &str, dropped: Option<&str>| with(title, dropped, None);
         for enough in [
             "Work on Problem Set 3 on your own",
             "Set aside time for PS3",
             "Finish Problem Set 3",
             "独立完成 Problem Set 3",
+            // What is done alone is the student's own work, in whatever sentence.
+            "Go over Lecture 5 for Problem Set 3. Then try its first part on your own.",
+            "先看 Problem Set 3. 独立做第一部分。",
         ] {
             assert_eq!(of(enough, None), None, "{enough}");
         }
+        // To finish something else isn't it.
+        let chapter = "Read Lecture 5 for Problem Set 3. Finish the chapter on collisions.";
+        assert_eq!(of(chapter, None), Some((By::Model, Weight::Untidy)));
         let only_before_it = "Prepare for Problem Set 3: go over Lecture 5";
         assert_eq!(of(only_before_it, None), Some((By::Model, Weight::Untidy)));
         let dropped = Some("Work on Problem Set 3 on your own");
         assert_eq!(
             of(only_before_it, dropped),
             Some((By::PageLamp, Weight::Untidy))
+        );
+        // It asked for more than the day holds.
+        assert_eq!(
+            with(only_before_it, dropped, Some(4)),
+            Some((By::Model, Weight::Untidy))
         );
     }
 

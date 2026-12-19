@@ -26,3 +26,7 @@ tracing.workspace = true
 wiremock = "0.6"
 # The cases' slides (.pptx) are written here.
 zip = { version = "9.2", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+# Its clock can be stopped: a test of minutes takes none.
+tokio = { workspace = true, features = ["test-util"] }

@@ -25,8 +25,5 @@ in_days = 3
 
 [[expect.mention]]
 say = "The Exhibition report in Museum Studies is due."
+deadline = "Exhibition report"
 words = ["Exhibition report", "report"]
-
-[[expect.mention]]
-say = "The week also holds work for Number Theory."
-words = ["Number Theory", "DEM415", "Primes"]

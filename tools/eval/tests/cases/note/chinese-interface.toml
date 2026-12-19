@@ -31,4 +31,5 @@ language = "zh"
 
 [[expect.mention]]
 say = "Problem Set 2 in Game Theory is due."
+deadline = "Problem Set 2"
 words = ["Problem Set 2", "PS2", "习题", "作业"]

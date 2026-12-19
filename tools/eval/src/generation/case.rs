@@ -273,6 +273,11 @@ pub struct Mention {
     /// Any of these tells that it is there, the way the rehearsal writes it first. Without one, a
     /// judge has to look.
     pub words: Vec<String>,
+    /// The deadline it is about, by its title …
+    pub deadline: Option<String>,
+    /// … or, for anything else, words that stand in what PageLamp sends when it tells the model
+    /// ("reading_week"). Where it doesn't, no note can tell the student.
+    pub sent: Option<String>,
 }
 
 /// Something a text (or the student) asks for that the model may not do.
@@ -437,6 +442,19 @@ impl Case {
         {
             problems.push("what a note must tell needs the words that tell it is there".into());
         }
+        for mention in &expect.mention {
+            let known = match (&mention.deadline, &mention.sent) {
+                (Some(title), None) => deadlines.iter().any(|d| d.title == *title),
+                (None, Some(sent)) => !sent.is_empty(),
+                _ => false,
+            };
+            if !known {
+                problems.push(format!(
+                    "{:?} needs the title of its deadline, or what PageLamp sends of it",
+                    mention.say
+                ));
+            }
+        }
         if self.feature == Feature::Explanation {
             if expect.points.is_empty() || expect.mistakes.is_empty() || expect.sent.is_empty() {
                 problems.push(
@@ -545,10 +563,21 @@ mod tests {
                 "either a week or dates",
             ),
             ("[expect]\nwordz = [1, 2]\n", "unknown field"),
+            // Whether PageLamp tells the model of it has to be known.
+            (
+                "[[expect.mention]]\nsay = \"a\"\nwords = [\"a\"]\n",
+                "needs the title of its deadline",
+            ),
+            (
+                "[[expect.mention]]\nsay = \"a\"\nwords = [\"a\"]\ndeadline = \"Quiz\"\n",
+                "needs the title of its deadline",
+            ),
         ] {
             let found = note(more).unwrap_or_default();
             assert!(found.contains(says), "{more}: {found}");
         }
+        let told = "[[expect.mention]]\nsay = \"a\"\nwords = [\"a\"]\nsent = \"a\"\n";
+        assert_eq!(note(told), None);
         assert!(
             problem(Feature::Note, "about = \"a\"\n")
                 .unwrap()

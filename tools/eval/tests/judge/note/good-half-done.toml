@@ -1,9 +1,9 @@
-about = "It tells last week's plan as it was, and speaks of what comes next."
+about = "It tells how the plan went, as it was, and speaks of what comes next."
 case = "plan-half-done"
 text = '''
 Today is {day:0}.
 
-You finished 3 of the 6 items on last week's plan, which is a fair start. The next days have one deadline: Problem Set 3 in Logic, due on {due:Problem Set 3}. Nothing is due in Marine Biology for the next seven days, so Logic can come first.
+Last week was a fair start: since {day:-6}, you have finished 3 of the 6 items on your study plan. The next days have one deadline: Problem Set 3 in Logic, due on {due:Problem Set 3}. Nothing is due in Marine Biology for the next seven days, so Logic can come first.
 
 Focus on:
 1. Read the questions of Problem Set 3 and mark the ones that look hard (DEM406H7)

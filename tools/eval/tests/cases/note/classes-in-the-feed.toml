@@ -38,6 +38,7 @@ in_days = 4
 
 [[expect.mention]]
 say = "The Field report in Plant Ecology is due."
+deadline = "Field report"
 words = ["Field report"]
 
 [[expect.mistake]]

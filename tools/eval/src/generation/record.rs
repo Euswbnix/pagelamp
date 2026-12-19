@@ -355,6 +355,14 @@ pub struct Cited {
     pub locator: Option<String>,
 }
 
+impl Cited {
+    /// Whether it names `piece`: the same place in the same material. A long section is sent in
+    /// several pieces, and PageLamp keeps one citation of them.
+    pub fn names(&self, piece: &Piece) -> bool {
+        (&self.title, &self.locator) == (&piece.title, &piece.locator)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Plan {
     pub first_day: NaiveDate,
@@ -411,6 +419,13 @@ impl Item {
     /// Its words.
     pub fn text(&self) -> String {
         in_words(&self.title, self.description.as_deref())
+    }
+
+    /// Its line in the plan that a student and a judge read.
+    pub fn line(&self) -> String {
+        let course = self.course.as_deref().unwrap_or("no course");
+        let (day, text) = (day(self.date), self.text());
+        format!("{day}, {} minutes, {course}: {text}", self.minutes)
     }
 }
 
@@ -492,14 +507,7 @@ impl Answer {
                     day(today)
                 );
                 for item in &plan.items {
-                    let _ = writeln!(
-                        out,
-                        "{}, {} minutes, {}: {}",
-                        day(item.date),
-                        item.minutes,
-                        item.course.as_deref().unwrap_or("no course"),
-                        item.text()
-                    );
+                    let _ = writeln!(out, "{}", item.line());
                 }
                 if !plan.unscheduled.is_empty() {
                     out.push_str("\nNot placed:\n");

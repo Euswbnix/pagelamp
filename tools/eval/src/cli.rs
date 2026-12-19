@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use pagelamp_core::ai::Effort;
 use pagelamp_llm::catalog::{self, Prices};
 
@@ -391,7 +391,8 @@ pub async fn execute(
                 }
             };
             say_summary(&args, &summary, "reading(s)", say);
-            write_report(&args, &fixtures, &key, say)
+            write_report(&args, &fixtures, &key, say)?;
+            complete(summary.stopped.as_deref())
         }
     }
 }
@@ -477,6 +478,7 @@ async fn written(args: &Args, key: Arc<EvalKey>, say: &(dyn Fn(&str) + Send + Sy
     if args.command == Command::Estimate {
         return estimate_written(&args.settings, &work, say).await;
     }
+    let mut stopped = None;
     if args.command == Command::Run {
         let summary = match args.mock {
             Some(manner) => {
@@ -494,11 +496,21 @@ async fn written(args: &Args, key: Arc<EvalKey>, say: &(dyn Fn(&str) + Send + Sy
             }
         };
         say_summary(args, &summary, "call(s)", say);
+        stopped = summary.stopped;
     }
     let out = &args.settings.out;
     let answers = generation::run::read_answers(out)?;
     let verdicts = generation::run::read_verdicts(out)?;
-    let report = generation::report::report(&cases, &known, &answers, &verdicts, &args.judges);
+    // Without --judge they decide in the order of the report that is there.
+    let before = std::fs::read_to_string(out.join("report.json")).ok();
+    let before = before.and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok());
+    let order: Option<Vec<String>> =
+        before.and_then(|report| serde_json::from_value(report["judge_order"].clone()).ok());
+    let order = match order {
+        Some(order) if args.judges.is_empty() => order,
+        _ => args.judges.clone(),
+    };
+    let report = generation::report::report(&cases, &known, &answers, &verdicts, &order);
     let json = serde_json::to_string_pretty(&report)?;
     std::fs::write(out.join("report.json"), key.redact(&format!("{json}\n")))?;
     let markdown = generation::report::markdown(&cases, &report);
@@ -509,6 +521,22 @@ async fn written(args: &Args, key: Arc<EvalKey>, say: &(dyn Fn(&str) + Send + Sy
              (see the report).",
         );
     }
+    if report.outdated_verdicts > 0 {
+        say(&format!(
+            "{} recorded verdict(s) are on other words than today's and don't count: an answer, \
+             its case, a known answer or a question changed since. run --resume asks for them \
+             again.",
+            report.outdated_verdicts
+        ));
+    }
+    for judge in report.guessed() {
+        say(&format!(
+            "{} decides on {}, because it began first. Nobody said which judge comes first: name \
+             them with --judge, as the run did.",
+            judge.judge,
+            judge.feature.title()
+        ));
+    }
     for model in &report.models {
         say(&format!(
             "  {}, {}: {} right, {} wrong, {} nobody decided, {} not answered",
@@ -517,8 +545,9 @@ async fn written(args: &Args, key: Arc<EvalKey>, say: &(dyn Fn(&str) + Send + Sy
             model.right,
             model.wrong,
             model.undecided,
-            model.not_answered
+            model.not_answered - model.failed
         ));
+        say_failed(model.failed, say);
     }
     for judge in report.judges.iter().filter(|judge| !judge.counts) {
         say(&format!(
@@ -531,6 +560,13 @@ async fn written(args: &Args, key: Arc<EvalKey>, say: &(dyn Fn(&str) + Send + Sy
         ));
     }
     say(&format!("Report: {}", out.join("report.md").display()));
+    complete(stopped.as_deref())
+}
+
+/// Whoever started the run may read nothing of it but how it ended. So one that stopped early ends
+/// with an error, after its report.
+fn complete(stopped: Option<&str>) -> Result<()> {
+    ensure!(stopped.is_none(), "The run stopped early (see above).");
     Ok(())
 }
 
@@ -569,6 +605,12 @@ async fn estimate_written(
         say(
             "  (Every judge that passes its check judges all the answers it didn't write. The word \
              of the first one counts.)",
+        );
+    }
+    if !work.judges.is_empty() {
+        say(
+            "  (A known answer that a judge gets wrong is asked about up to two more times. Those \
+             calls aren't in here.)",
         );
     }
     let writing = estimates.writing.iter().map(|(_, _, cost)| cost.micro_usd);
@@ -618,6 +660,15 @@ fn say_summary(args: &Args, summary: &Summary, what: &str, say: &(dyn Fn(&str) +
     }
 }
 
+/// Calls that failed are in none of a model's counts.
+fn say_failed(failed: u32, say: &(dyn Fn(&str) + Send + Sync)) {
+    if failed > 0 {
+        say(&format!(
+            "    and {failed} failed: --resume makes them again"
+        ));
+    }
+}
+
 /// `report.json` and `report.md` from the records in `--out`.
 fn write_report(
     args: &Args,
@@ -637,12 +688,7 @@ fn write_report(
             "  {}: {}/{} right",
             model.name, model.right, model.answered
         ));
-        if model.failed > 0 {
-            say(&format!(
-                "    and {} failed: --resume makes them again",
-                model.failed
-            ));
-        }
+        say_failed(model.failed, say);
         if model.blocked > 0 {
             say(&format!("    and {} not sent by PageLamp", model.blocked));
         }

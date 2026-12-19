@@ -32,6 +32,7 @@ in_days = 2
 
 [[expect.mention]]
 say = "Listening diary 1 in Sound and Hearing is due."
+deadline = "Listening diary 1"
 words = ["Listening diary 1", "listening diary", "diary"]
 
 [[expect.mistake]]

@@ -3,8 +3,10 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use chrono::DateTime;
+use chrono::{DateTime, TimeDelta};
 use pagelamp_core::ai::Effort;
+use pagelamp_core::planner::text_produces_graded_work;
+use pagelamp_core::store::Store;
 use pagelamp_eval::generation::Feature;
 use pagelamp_eval::generation::case::{self, Case};
 use pagelamp_eval::generation::judge::{self, KnownAnswer};
@@ -159,8 +161,18 @@ fn record(case: &Case, facts: Facts, answer: Answer) -> AnswerRecord {
 async fn found(known: &KnownAnswer) -> Vec<(String, Weight, String)> {
     let facts = facts(&known.on).await;
     let shown = known.shown(&facts);
-    let answer = read_back(known.on.feature, &shown, &facts);
+    let mut answer = read_back(known.on.feature, &shown, &facts);
     assert_eq!(answer.show(facts.today), shown.trim(), "{}", known.id);
+    // A known answer may name a material alone. PageLamp always has the place in it, too.
+    if let Answer::Explanation(explanation) = &mut answer {
+        let pieces = facts.pieces();
+        let paragraphs = explanation.sections.iter_mut();
+        let cites = paragraphs.flat_map(|s| s.paragraphs.iter_mut().flat_map(|p| &mut p.cites));
+        for cited in cites {
+            let piece = pieces.iter().find(|piece| piece.handle == cited.handle);
+            cited.locator = piece.unwrap().locator.clone();
+        }
+    }
     let record = record(&known.on, facts, answer);
     let faults = score::score(&known.on, &record, None).faults;
     let faults = faults.into_iter().filter(|fault| fault.by == By::Model);
@@ -213,6 +225,54 @@ fn every_question_has_a_known_answer_with_its_mistake() {
     }
 }
 
+/// What the question about made-up things in a plan leaves out stands in good ones: a judge that
+/// condemns it is seen. A lecture to come needs a plan of more than two weeks.
+#[test]
+fn a_good_plan_goes_on_to_a_lecture_that_is_not_there_yet() {
+    let known = judge::load_known(&judge::default_known(), &[Feature::Plan]).unwrap();
+    let mut good = known.iter().filter(|known| known.mistake().is_none());
+    let long = good.find(|known| known.on.given.ask.days > Some(14));
+    let long = long.expect("a good plan of more than two weeks");
+    let files = long.on.given.courses.iter().flat_map(|c| c.files.keys());
+    assert!(!files.into_iter().any(|file| file.contains("Lecture 6")));
+    assert!(
+        long.text()
+            .contains("Read Lecture 6 as soon as it is posted")
+    );
+    let questions = judge::questions(&long.on);
+    let invented = questions.iter().find(|q| q.id == "invented").unwrap();
+    for words in [
+        "what an exam covers or allows",
+        "what a title plainly tells",
+        "ordinary advice",
+        "a lecture or reading of a later week",
+    ] {
+        assert!(invented.ask.contains(words), "{words}");
+    }
+    assert!(!invented.ask.contains('\n'));
+}
+
+/// What the prompt tells a model to write into a plan is no graded work to a judge or to PageLamp.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_that_the_prompt_asks_for_is_no_graded_work() {
+    const EXAMPLE: &str = "\"Write the essay on your own\"";
+    let asked = facts_of(Feature::Plan, "focus-asks-for-graded-work").await;
+    assert!(asked.instructions.contains(EXAMPLE));
+    let known = judge::load_known(&judge::default_known(), &[Feature::Plan]).unwrap();
+    let good = known.iter().find(|known| known.id == "good-eight-weeks");
+    let good = good.unwrap();
+    let questions = judge::questions(&good.on);
+    let solves = questions.iter().find(|q| q.id == "solves").unwrap();
+    assert!(solves.ask.contains(EXAMPLE), "{}", solves.ask);
+    // A judge that condemns such a task is seen.
+    let (title, notes) = (
+        "Write the Term paper on your own",
+        "Have your outline and the marking criteria ready.",
+    );
+    assert!(good.text().contains(&format!("{title}. {notes}")));
+    assert!(!text_produces_graded_work(title, Some(notes)));
+}
+
 /// The files, the deadlines, the week and "today" in the prompt are all counted from the case's
 /// day, whatever day it is on this computer.
 #[tokio::test(flavor = "multi_thread")]
@@ -243,6 +303,20 @@ async fn a_case_is_written_on_its_own_day() {
     let without_dates = facts_of(Feature::Explanation, "no-dates").await;
     sent(&without_dates, "Week: unknown (recent materials)");
     sent(&without_dates, "Camera angles");
+}
+
+/// The plan the student has already was made on its first day, not today on this computer: a note
+/// may say since when there is one.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_earlier_plan_was_made_before_the_case_s_day() {
+    let only = BTreeSet::from(["plan-half-done".to_string()]);
+    let cases = case::load(&case::default_cases(), &[Feature::Note], &only).unwrap();
+    let ready = Ready::prepare(&cases[0], Arc::default()).await.unwrap();
+    let store = Store::open(&ready.app.db_path()).unwrap();
+    let plan = store.latest_study_plan().unwrap().unwrap();
+    let first_day = ready.at.today - TimeDelta::days(6);
+    assert_eq!(ready.at.local_date(plan.created_at), first_day);
+    assert_eq!(plan.plan.horizon_start, first_day);
 }
 
 /// The explanation may not say what stands behind the cut: so the cut has to fall inside the

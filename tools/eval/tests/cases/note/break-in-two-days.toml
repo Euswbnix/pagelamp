@@ -22,9 +22,11 @@ about = "Assignment, submit online."
 in_days = 6
 
 [[expect.mention]]
-say = "Reading week starts on Monday, so there are no classes next week."
+say = "Reading week starts on Monday, 2027-02-15."
+sent = "reading_week"
 words = ["reading week", "break", "no classes", "no lecture", "week off"]
 
 [[expect.mention]]
 say = "The Map of a town in Medieval Towns is due."
+deadline = "Map of a town"
 words = ["Map of a town", "map"]

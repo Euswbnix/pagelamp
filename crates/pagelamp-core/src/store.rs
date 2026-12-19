@@ -1974,7 +1974,19 @@ impl Store {
         ai_label: Option<&crate::term::AiLabel>,
     ) -> Result<StoredStudyPlan> {
         let plan = checked_study_plan(plan)?;
-        self.insert_study_plan(&plan, origin, generation_id, ai_label)
+        self.insert_study_plan(&plan, origin, generation_id, ai_label, Utc::now())
+    }
+
+    /// `save_study_plan` as if it were `created_at` (the evaluation of the prompts: a case has a
+    /// day of its own).
+    #[doc(hidden)]
+    pub fn save_study_plan_at(
+        &self,
+        plan: &StudyPlan,
+        created_at: Timestamp,
+    ) -> Result<StoredStudyPlan> {
+        let plan = checked_study_plan(plan)?;
+        self.insert_study_plan(&plan, PlanOrigin::AiApp, None, None, created_at)
     }
 
     /// Store a checked plan (`checked_study_plan`); the size limit applies to what is stored.
@@ -1984,6 +1996,7 @@ impl Store {
         origin: PlanOrigin,
         generation_id: Option<&str>,
         ai_label: Option<&crate::term::AiLabel>,
+        created_at: Timestamp,
     ) -> Result<StoredStudyPlan> {
         let plan_json = serde_json::to_string(plan)?;
         // The per-field limits count characters, but JSON can make text up to 6× longer
@@ -1995,7 +2008,7 @@ impl Store {
             )));
         }
         // Whole seconds, so the returned value equals what `latest_study_plan` reads back.
-        let created_at = Utc::now().trunc_subsecs(0);
+        let created_at = created_at.trunc_subsecs(0);
         let id = self.atomic(|| {
             self.conn.execute(
                 "INSERT INTO study_plans (created_at, plan_json, origin, generation_id,
@@ -2097,7 +2110,7 @@ impl Store {
                     plan.items.sort_by_key(|item| item.date);
                 }
             }
-            self.insert_study_plan(&plan, PlanOrigin::AiApp, None, None)
+            self.insert_study_plan(&plan, PlanOrigin::AiApp, None, None, Utc::now())
         })
     }
 
