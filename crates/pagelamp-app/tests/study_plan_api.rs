@@ -378,6 +378,19 @@ async fn a_draft_is_scheduled_filtered_accepted_and_ticked() {
             (PlanWarningCode::UnknownMaterialsDropped, 1)
         ]
     );
+    // What the model said is there for the evaluation as it was given, what was left out too...
+    let given = tasks();
+    assert_eq!(
+        serde_json::to_value(&draft.proposed).unwrap(),
+        given["tasks"]
+    );
+    let graded: Vec<&str> = draft.graded_left_out.iter().map(|t| &*t.title).collect();
+    assert_eq!(graded, ["Write A2's answers"]);
+    // ...and goes nowhere else: not to the shells, not into the stored draft.
+    let shown = serde_json::to_string(&draft).unwrap();
+    for hidden in ["proposed", "graded_left_out", "Write A2's answers"] {
+        assert!(!shown.contains(hidden), "{hidden}");
+    }
     assert_eq!(draft.meta.backend_label, "Ollama");
     assert_eq!(draft.meta.usage.output_tokens, 90);
     assert_eq!(
@@ -417,10 +430,9 @@ async fn a_draft_is_scheduled_filtered_accepted_and_ticked() {
 
     // A draft, until the student keeps it.
     let store = Store::open(&app.db_path()).unwrap();
-    assert_eq!(
-        store.generation("plan-1").unwrap().unwrap().status,
-        GenerationStatus::Draft
-    );
+    let row = store.generation("plan-1").unwrap().unwrap();
+    assert_eq!(row.status, GenerationStatus::Draft);
+    assert!(!row.output_json.unwrap().contains("Write A2's answers"));
     assert!(app.latest_study_plan().unwrap().is_none());
     assert!(draft.meta.on_device);
     let stored = app.accept_study_plan("plan-1").unwrap();
