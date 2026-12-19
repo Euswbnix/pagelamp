@@ -15,6 +15,7 @@ import type { WeeklyNote, WeeklyNoteSettings } from "../weeklyNote";
 import type { MockActivity } from "./activity";
 import type { MockGatedRun } from "./ai";
 import { addDays, isoOf } from "./calendar";
+import { looksLikeAssessment } from "./explain";
 import type { MockCourse, MockScenario } from "./fixtures";
 import { notKept } from "./notKept";
 
@@ -44,6 +45,35 @@ function namedDay(iso: string): string {
 /** The local day a deadline is on. */
 export function dayOf(deadline: Deadline): string {
   return isoOf(new Date(deadline.due_at ?? deadline.starts_at ?? 0));
+}
+
+/** The UID an event of a calendar feed has in its id (`<source>/event/<UID>`). */
+function feedUid(event: Deadline): string | null {
+  const prefix = `${event.source_id}/event/`;
+  return event.source_id.startsWith("ical:") && event.id.startsWith(prefix)
+    ? event.id.slice(prefix.length)
+    : null;
+}
+
+/**
+ * Whether a note and a plan list an event among the deadlines (pagelamp-core's deadline_kind). A
+ * class event can be one: Canvas's feed says in its UID that it is an assignment, its title looks
+ * like graded work, or it is one moment of a day in another calendar (an all-day entry is stored at
+ * the last second of its day). Of what no course is linked to, only what says it is graded work.
+ */
+export function isDeadline(event: Deadline): boolean {
+  const ofACourse = !!event.course_id;
+  if (event.kind === "planner_item") return ofACourse;
+  if (event.kind !== "class_event") return event.kind !== "other";
+  const uid = feedUid(event);
+  if (uid !== null && /^event-(sub-)?assignment-/.test(uid)) return true;
+  if (looksLikeAssessment(event.title)) return true;
+  const isMoment =
+    uid !== null &&
+    !uid.startsWith("event-calendar-event-") &&
+    !!event.due_at &&
+    new Date(event.due_at).getUTCSeconds() !== 59;
+  return ofACourse && isMoment;
 }
 
 export function createWeeklyNoteMock(deps: {

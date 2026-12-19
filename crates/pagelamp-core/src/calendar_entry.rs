@@ -4,9 +4,11 @@
 
 use std::sync::LazyLock;
 
+use chrono::{NaiveTime, Timelike};
 use regex::Regex;
 
-use crate::model::EventKind;
+use crate::ai_gate::looks_like_assessment;
+use crate::model::{Event, EventKind};
 
 fn words(words: &str) -> Regex {
     Regex::new(&format!(r"(?i)\b(?:{words})\b")).expect("valid regex")
@@ -52,6 +54,60 @@ pub fn canvas_feed_kind(uid: &str) -> Option<EventKind> {
         Some(EventKind::ClassEvent)
     } else {
         None
+    }
+}
+
+/// The UID an event of a calendar feed has in it (`<source>/event/<UID>`).
+fn feed_uid(event: &Event) -> Option<&str> {
+    let uid = event.id.strip_prefix(event.source_id.as_str())?;
+    uid.strip_prefix("/event/")
+        .filter(|_| event.source_id.starts_with("ical:"))
+}
+
+/// Whether an event is for a whole day, so that its time (`local`, the student's) says nothing: an
+/// all-day entry of a calendar feed is stored at the last second of its day, and one of Canvas's
+/// calendar comes from its planner at midnight.
+pub fn is_all_day(event: &Event, local: NaiveTime) -> bool {
+    is_all_day_in_a_feed(event)
+        || local == NaiveTime::MIN && event.id.contains("/planner/calendar_event/")
+}
+
+fn is_all_day_in_a_feed(event: &Event) -> bool {
+    feed_uid(event).is_some() && event.due_at.is_some_and(|due| due.second() == 59)
+}
+
+/// One moment of a day in a feed, without a length: how calendars write work to hand in. (A class
+/// has a length there; Canvas's planner gives lectures without one, so it says nothing there.)
+fn is_moment_in_a_feed(event: &Event) -> bool {
+    let canvas = feed_uid(event).map(canvas_feed_kind);
+    canvas == Some(None) && event.due_at.is_some() && !is_all_day_in_a_feed(event)
+}
+
+/// What a study plan and a weekly note list `event` as, among the deadlines; `None` for one that
+/// is no deadline.
+///
+/// What PageLamp knows to be due, and an exam, is its kind. A class event can be one too: an
+/// earlier version stored it, or its words are in none of the lists of `named_kind`. Canvas says
+/// in its UID that it is an assignment, its title looks like graded work in some language, or it
+/// is one moment of a day in another calendar. Of the last two PageLamp doesn't know the kind:
+/// "calendar_entry".
+///
+/// An event no course is linked to can be the student's own ("Buy a lab coat"): only what says by
+/// its kind, its UID or its title that it is graded work is listed.
+pub fn deadline_kind(event: &Event) -> Option<&'static str> {
+    let of_a_course = event.course_id.is_some();
+    match event.kind {
+        EventKind::PlannerItem if !of_a_course => None,
+        kind if kind.is_deadline() => Some(kind.as_str()),
+        EventKind::ClassEvent => {
+            if feed_uid(event).and_then(canvas_feed_kind) == Some(EventKind::AssignmentDue) {
+                return Some(EventKind::AssignmentDue.as_str());
+            }
+            let may_be_due =
+                looks_like_assessment(&event.title) || of_a_course && is_moment_in_a_feed(event);
+            may_be_due.then_some("calendar_entry")
+        }
+        _ => None,
     }
 }
 

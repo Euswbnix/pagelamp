@@ -123,7 +123,7 @@ public protocol PageLampService: Sendable {
     /// Explanations in the app's language or the course's.
     func aiOutputLanguage() async throws(PageLampFailure) -> OutputLanguage
     func setAiOutputLanguage(language: OutputLanguage) async throws(PageLampFailure)
-    /// Writes this week's note from the courses' structure and the plan's progress (never
+    /// Writes a weekly note from the courses' structure and the plan's progress (never
     /// material text); `cancelGeneration(generationId:)` stops it. `options.automatic` only
     /// when `startupTasks(now:).prepareWeeklyNote` said so.
     func writeWeeklyNote(generationId: String, options: WeeklyNoteOptions, observer: any GenObserver) async throws(PageLampFailure) -> WeeklyNote

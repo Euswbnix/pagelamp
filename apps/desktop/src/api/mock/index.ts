@@ -81,7 +81,7 @@ import { createProposalsMock } from "./proposals";
 import { createRemindersMock } from "./reminders";
 import { createLifecycleMock } from "./removal";
 import { sessionKey } from "./sessions";
-import { createWeeklyNoteMock, dayOf, noteDays } from "./weeklyNote";
+import { createWeeklyNoteMock, dayOf, isDeadline, noteDays } from "./weeklyNote";
 import { whatsNewSince } from "./whatsNew";
 
 export { MOCK_SCENARIOS, type MockScenario } from "./fixtures";
@@ -466,13 +466,12 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
   }
 
   /**
-   * The deadlines a weekly note is about: from now to the end of the 7th day after today, without
-   * classes and other calendar entries (the facade's note_context).
+   * The deadlines a weekly note is about: from now to the end of the 7th day after today (the
+   * facade's note_context).
    */
   function noteDeadlines(courses: MockCourse[]) {
     const { to } = noteDays(now());
-    const kinds = ["assignment_due", "quiz_due", "exam", "planner_item"];
-    return deadlinesWithin(courses, 9, 0).filter((d) => kinds.includes(d.kind) && dayOf(d) <= to);
+    return deadlinesWithin(courses, 9, 0).filter((d) => isDeadline(d) && dayOf(d) <= to);
   }
 
   /** Every week with a module or material, plus the current week, ascending (like Rust). */

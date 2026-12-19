@@ -474,6 +474,30 @@ struct WeeklyNoteModelTests {
         #expect(key(TestClock.at(0, 23, 59)).first != key(TestClock.at(1, 0, 1)).first)
     }
 
+    @Test("the week's key counts what the facade lists: work in a calendar feed, no lecture and no note of one's own")
+    func weekKeyOfCalendarEntries() throws {
+        func entry(_ uid: String, _ title: String, _ kind: EventKind = .classEvent, course: String? = "demo") -> Deadline {
+            let event = Event(
+                id: "ical:demo/event/\(uid)", sourceId: "ical:demo", courseId: course, kind: kind, title: title,
+                startsAt: nil, endsAt: nil, dueAt: TestClock.at(1, 12), url: nil, updatedAt: TestClock.now, courseHint: nil
+            )
+            return Deadline(event: event, courseCode: nil, courseName: nil)
+        }
+        let listed = [
+            entry("event-assignment-1", "Essai 1"), entry("2", "Field report"),
+            entry("event-assignment-3", "Lab 3", course: nil), entry("4", "Midterm 1", course: nil),
+        ]
+        let left = [
+            entry("event-calendar-event-5", "Guest talk"), entry("6", "Pick up the parcel", course: nil),
+            entry("7", "Buy a lab coat", .plannerItem, course: nil),
+        ]
+        let key = WeeklyNoteModel.weekKey(
+            courses: [], deadlines: listed + left, plan: nil, now: TestClock.now, calendar: TestClock.calendar
+        )
+        for deadline in listed { #expect(key.contains(deadline.event.id), "\(deadline.event.title)") }
+        for deadline in left { #expect(!key.contains(deadline.event.id), "\(deadline.event.title)") }
+    }
+
     @Test("Monday's note: a read that says it's due prepares it once, marked automatic")
     func mondayNote() async throws {
         let time = TestTime()

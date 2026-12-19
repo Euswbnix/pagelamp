@@ -29,7 +29,7 @@
     "withModel": "正在用 {{backend}} · {{model}} 写",
     "automatic": "正在准备周一的笔记",
     "stage": {
-      "building_context": "正在整理你这一周",
+      "building_context": "正在整理课程和截止日期",
       "waiting_for_model": "正在等待模型",
       "validating": "正在检查笔记",
       "repairing": "正在修正回答格式",

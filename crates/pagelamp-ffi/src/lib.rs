@@ -42,9 +42,10 @@ use pagelamp_app::{
     McpLaunch, ReplacedDates, SessionCourses, Shell, SourceSyncResult, StartupTasks, SyncEvent,
     SyncPrefs, SyncRequest, SyncSummary, UpdateChannel, UpdateCheckRecord, UpdatePrefs,
 };
+use pagelamp_core::calendar_entry::deadline_kind;
 use pagelamp_core::lifecycle::SnoozeKind;
 use pagelamp_core::model::{
-    AiPolicy, Course, CourseTimeline, SearchHit, SourceRecord, StoredStudyPlan,
+    AiPolicy, Course, CourseTimeline, Event, SearchHit, SourceRecord, StoredStudyPlan,
 };
 use pagelamp_core::secrets::MemorySecrets;
 use pagelamp_core::views::{CourseOverview, CourseSummary, Deadline, WeekMaterials};
@@ -603,6 +604,13 @@ pub fn keep_current_days() -> i64 {
 #[uniffi::export]
 pub fn plan_limits() -> pagelamp_app::ai::PlanLimits {
     pagelamp_app::ai::plan_limits()
+}
+
+/// Whether a study plan and a weekly note list `event` among the deadlines: what is due, and what
+/// may be (the facade's own rule, so that the app never counts otherwise).
+#[uniffi::export]
+pub fn is_listed_deadline(event: Event) -> bool {
+    deadline_kind(&event).is_some()
 }
 
 /// The date "Keep" stores as `removal_snoozed_until` (9999-12-31): never suggested again.

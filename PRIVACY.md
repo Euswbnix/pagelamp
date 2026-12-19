@@ -113,21 +113,26 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
     taken back). `pagelamp course calendar <course>` lists the materials a reading would send,
     before you answer, and sends nothing.
   - *Plan your study* (`pagelamp plan`) sends the structure of your courses, never material text:
-    for each visible, active course (or each one you pick), its name, whether its AI settings let AI
-    read its materials, its current week, where it is in its term (such as in classes or in a
-    break), with the dates of the breaks, the last class and the end of exams in the days you plan
-    and of a break that ended in the 7 days before, the titles and kinds of this and next week's
-    materials (or of the last 14 days' materials when its weeks aren't known), and the titles,
-    kinds, dates and times of its deadlines (assignments, quizzes, exams and planner items; not its
-    classes) in the days you plan and on the day after them, with PageLamp's ids for the course and
-    those materials, which include your Canvas site's address or your folder and file names. Of a
-    break only its kind is sent, not the name your course gives it. Courses whose AI access is off,
-    whose AI policy is "No AI" or that you haven't answered `allowed` for are planned from this
-    structure too, also with a model in the cloud; hidden and removed courses are left out. If you
-    hide or remove one while a plan or a weekly note is being written, nothing is sent again and the
-    result isn't kept. A plan's request also holds today's date, the days the plan covers, your
-    study hours, your days off and what you type in *Anything to focus on?* (`--note`, up to 500
-    characters), which is not kept.
+    for each visible, active course (or each one you pick), its name, whether AI may read its
+    materials (by its AI settings and by your answer, or that you gave none, about sharing them with
+    AI services), its current week, where it is in its term (such as in classes or in a break), with
+    the dates of the breaks, the last class and the end of exams in the days you plan and of a break
+    that ended in the 7 days before, the titles and kinds of this and next week's materials (or of
+    the last 14 days' materials when its weeks aren't known), and the titles, kinds, dates and times
+    of its deadlines (assignments, quizzes, exams and planner items, and entries of its calendar
+    that may be work to hand in: those whose title looks like graded work, and those a calendar feed
+    has at one time of a day without a length; not its other classes) in the days you plan and on
+    the day after them, with PageLamp's ids for the course and those materials, which include your
+    Canvas site's address or your folder and file names. The titles, kinds, dates and times of the
+    deadlines in your calendar that no course is linked to are sent too, for the same days; your own
+    planner notes and entries that don't look like graded work aren't. Of a break only its kind is
+    sent, not the name your course gives it. Courses whose AI access is off, whose AI policy is "No
+    AI" or that you haven't answered `allowed` for are planned from this structure too, also with a
+    model in the cloud; hidden and removed courses are left out. If you hide or remove one while a
+    plan or a weekly note is being written, nothing is sent again and the result isn't kept. A
+    plan's request also holds today's date, the days the plan covers, your study hours, your days
+    off and what you type in *Anything to focus on?* (`--note`, up to 500 characters), which is not
+    kept.
   - *Explain a week* (`pagelamp explain <course>`) sends the text of one week of a course's
     materials (or of its last 14 days' materials when the course's weeks aren't known), with the
     course's name, the week number and the materials' titles. It never runs for a hidden course or
@@ -142,16 +147,16 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
     whatever each course's AI settings or sharing answer, for the days the note covers (today and
     the next 7 days) and with their dates: your visible, active courses (also with the number of the
     week that begins next Monday), the deadlines (not the classes) on those days of your other
-    visible courses, and your study plan's progress (how many of the last 7 days' items you ticked,
-    with the day they are counted from when your plan is newer than that, and today's items' titles
-    and whether they're ticked). You start it with `pagelamp note`, or *Write my weekly note*
-    (*Write a new note* once you have one) in the app. If you turn on *Prepare my weekly note when I
-    open PageLamp on Monday* in the app (its screens are still turned off), which works only with a
-    model you added yourself (an API key or a model on this computer), PageLamp also starts it
-    itself on Mondays while it runs (at launch, or within the hour if it's already running), unless
-    you already wrote one that day: one try a Monday whatever the result, and never when its
-    estimated cost would take you over your monthly budget (a model without a known price isn't
-    limited by the budget).
+    visible courses, the deadlines that no course is linked to (as for a plan), and your study
+    plan's progress (how many of the last 7 days' items you ticked, with the day they are counted
+    from when your plan is newer than that, and today's items' titles and whether they're ticked).
+    You start it with `pagelamp note`, or *Write my weekly note* (*Write a new note* once you have
+    one) in the app. If you turn on *Prepare my weekly note when I open PageLamp on Monday* in the
+    app (its screens are still turned off), which works only with a model you added yourself (an API
+    key or a model on this computer), PageLamp also starts it itself on Mondays while it runs (at
+    launch, or within the hour if it's already running), unless you already wrote one that day: one
+    try a Monday whatever the result, and never when its estimated cost would take you over your
+    monthly budget (a model without a known price isn't limited by the budget).
 - **(next) Reminders** stay on your computer: PageLamp works them out from what it already has, with
   no model and no network request, and shows them as notifications only if you turned them on (see
   below; the app's screens for them are still turned off). `pagelamp remind` prints the reminders

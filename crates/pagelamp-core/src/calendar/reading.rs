@@ -19,6 +19,7 @@ use super::scan::scan;
 use super::text::rebuild_parts;
 use super::validate::{SourceMaterial, ValidationContext, validate};
 use crate::ai_gate::{GatedContext, ManifestEntry};
+use crate::calendar_entry::deadline_kind;
 use crate::dates::course_date;
 use crate::ingest::sha256_hex;
 use crate::model::{Course, EventKind};
@@ -86,7 +87,9 @@ pub fn reading_inputs(
     let first_class_event = data
         .events
         .iter()
-        .filter(|event| event.kind == EventKind::ClassEvent)
+        // Work to hand in is no class: with only that in the calendar, the first due date would
+        // pass for the first class.
+        .filter(|event| event.kind == EventKind::ClassEvent && deadline_kind(event).is_none())
         .filter_map(|event| event.starts_at.or(event.due_at))
         .map(|instant| course_date(instant, resolved.tz))
         .min();

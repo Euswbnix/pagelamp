@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ApiError } from "../errors";
 import { createMockApi } from ".";
+import { isDeadline } from "./weeklyNote";
 
 const MONDAY = new Date(2026, 8, 28, 10, 0); // Monday 2026-09-28
 const TUESDAY = new Date(2026, 8, 29, 10, 0);
@@ -75,6 +76,57 @@ describe("mock weekly note", () => {
       );
       expect(note.text).toContain(`${due.length} deadlines`);
     }
+  });
+
+  it("counts as a deadline what the facade does (deadline_kind)", async () => {
+    const api = createMockApi({ ...fast, now: () => MONDAY });
+    const listed = await api.listDeadlines(null, 21, 0);
+    const lecture = listed.find((d) => d.kind === "class_event");
+    const due = listed.find((d) => d.kind === "assignment_due");
+    if (!lecture || !due) throw new Error("no lecture or assignment");
+    expect([lecture, due].map(isDeadline)).toEqual([false, true]);
+
+    const entry = (uid: string, title: string, dueAt: string | null = "2026-09-29T23:59:00Z") => ({
+      ...lecture,
+      id: `ical:demo/event/${uid}`,
+      source_id: "ical:demo",
+      title,
+      starts_at: null,
+      due_at: dueAt,
+    });
+    const allDay = "2026-09-30T03:59:59Z";
+    for (const [event, counts] of [
+      [entry("event-assignment-1", "Essai 1", allDay), true],
+      [entry("event-assignment-override-1", "Lab 3"), true],
+      [entry("event-sub-assignment-1", "Lab 3"), true],
+      [entry("1", "Field report"), true],
+      [entry("1", "Midterm 1", allDay), true],
+      [{ ...entry("1", "Midterm 1", null), starts_at: allDay }, true],
+      [{ ...lecture, title: "Midterm 1" }, true],
+      // An all-day entry, one that only begins then, a class, and entries of Canvas's calendar.
+      [entry("1", "Open house", allDay), false],
+      [{ ...entry("1", "Seminar 7", null), starts_at: allDay }, false],
+      [entry("event-calendar-event-1", "Guest talk"), false],
+      [
+        {
+          ...entry("1", "Lecture 8"),
+          id: "canvas:lms.example.edu/planner/calendar_event/1",
+          source_id: "canvas:lms.example.edu",
+        },
+        false,
+      ],
+      [{ ...entry("1", "Field report"), kind: "other" as const }, false],
+    ] as const) {
+      expect({ event, counts: isDeadline(event) }).toEqual({ event, counts });
+    }
+
+    // Without a course, what may be the student's own stays out.
+    const own = { course_id: null, course_code: null, course_name: null };
+    expect(isDeadline({ ...entry("event-assignment-1", "Lab 3"), ...own })).toBe(true);
+    expect(isDeadline({ ...entry("1", "Midterm 1"), ...own })).toBe(true);
+    expect(isDeadline({ ...entry("1", "Pick up the parcel"), ...own })).toBe(false);
+    const note = { ...due, kind: "planner_item" as const };
+    expect([note, { ...note, ...own }].map(isDeadline)).toEqual([true, false]);
   });
 
   it("blocks days with nothing to write about before the click, after no model chosen", async () => {

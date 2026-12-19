@@ -518,12 +518,12 @@ public struct NoteDays: Sendable {
         end = calendar.date(byAdding: .day, value: 1, to: last) ?? last
     }
 
-    /// What is still due on them: assignments, quizzes, exams and planner items, no classes.
+    /// What is still due on them, as the facade lists it (`isListedDeadline`): no classes.
     func deadlines(_ deadlines: [Deadline], from now: Date) -> [Deadline] {
         deadlines.filter { deadline in
             let event = deadline.event
             guard let when = event.dueAt ?? event.startsAt else { return false }
-            return [.assignmentDue, .quizDue, .exam, .plannerItem].contains(event.kind) && when >= now && when < end
+            return isListedDeadline(event: event) && when >= now && when < end
         }
     }
 }

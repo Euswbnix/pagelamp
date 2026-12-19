@@ -12,7 +12,8 @@
 /// 5: today's date and the student's time, materials given in part, the formatting the app
 ///    shows, and how long a note is.
 /// 6: the weekly note covers the day it is written and the 7 after it, names days so that they
-///    stay true, mentions a plan only when there is one, and gives one to three things to do.
+///    stay true, mentions a plan only when there is one, gives one to three things to do, and
+///    doesn't call a calendar entry of unknown kind an assignment or guess its course.
 pub const PROMPT_VERSION: u32 = 6;
 
 /// Study plan (structure only): propose tasks; PageLamp's scheduler dates them. The facts name
@@ -63,15 +64,17 @@ pub const WEEKLY_NOTE: &str = "You write a short weekly note for a university st
     exams (\"Start A2: re-read the week 4 slides\" and \"Finish A2 by its deadline\" are fine, \
     \"Write A2's answers\" is not), neither in note nor in focus.\n\
     Task: in note, write 2-5 sentences, 120 words at most, on the days the note covers: \
-    deadlines, exams and breaks, the nearest first; when nothing is due, say so. Give each day \
-    as weekday and date, as the data do, never as today, tomorrow or this week: the note is read \
-    on later days too. Only when the data have a line \"Study plan progress\", add one sentence \
-    on it, with the days it counts; otherwise don't mention a plan. Then give one to three \
-    things to do in focus, the nearest deadline first, one short sentence each: something to \
-    sit down to, such as a lecture to go over or an assignment to start, not only planning time \
-    or resting. Add the course_id it is about (null when it is about no one course). Use only \
-    course_id values given here. The app shows both as plain text: no Markdown. Answer with the \
-    JSON format only.";
+    deadlines, exams and breaks, the nearest first; when nothing is due, say so. Of a \
+    calendar_entry only its title and time are known: say that it is in the calendar then, not \
+    that it is an assignment. Entries no course is linked to count too: name them, and don't \
+    guess their course. Give each day as weekday and date, as the data do, never as today, \
+    tomorrow or this week: the note is read on later days too. Only when the data have a line \
+    \"Study plan progress\", add one sentence on it, with the days it counts; otherwise don't \
+    mention a plan. Then give one to three things to do in focus, the nearest deadline first, \
+    one short sentence each: something to sit down to, such as a lecture to go over or an \
+    assignment to start, not only planning time or resting. Add the course_id it is about (null \
+    when it is about no one course). Use only course_id values given here. The app shows both as \
+    plain text: no Markdown. Answer with the JSON format only.";
 
 /// Course calendar (calendar design §7.3, §7.4): only the dates the materials state, each with
 /// its exact words and handle. PageLamp checks every quote against the text and does all the

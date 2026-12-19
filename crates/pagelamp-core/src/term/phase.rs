@@ -281,6 +281,17 @@ pub fn teaching_week_on(term: &TermResolution, date: NaiveDate) -> Option<u32> {
     teaching_week_in(term, segment, date)
 }
 
+/// Whether a course without a last class may be over on `day`: its weeks are counted for
+/// `MAX_OPEN_TEACHING_WEEKS`, or `MAX_OPEN_TEACHING_WEEKS_FULL_YEAR` (`inside_segment`). One that is
+/// counted past the first limit is a full-year course; in the week after it this can't be told.
+pub(crate) fn open_term_may_end(term: &TermResolution, day: NaiveDate) -> bool {
+    let open = term.teaching.last().filter(|s| s.last_class.is_none());
+    open.is_some_and(|segment| {
+        let weeks = weeks_since(segment.first_class, day);
+        weeks == MAX_OPEN_TEACHING_WEEKS + 1 || weeks > MAX_OPEN_TEACHING_WEEKS_FULL_YEAR
+    })
+}
+
 /// The Monday week `week` starts on, by the resolution's segments and breaks (the inverse of
 /// `teaching_week_on`); None when no Monday of the term falls in that week. Saved explanations
 /// keep it (`generations.week_starts_on`): a calendar that moves the week makes them stale.

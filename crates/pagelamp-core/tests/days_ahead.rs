@@ -331,6 +331,238 @@ fn classes_are_no_deadlines() {
     }
 }
 
+const FEED: &str = "ical:demo";
+const CANVAS: &str = "canvas:lms.example.edu";
+
+/// `store_with` and two more sources: a calendar feed and a Canvas.
+fn store_with_calendars(codes: &[&str]) -> Store {
+    let store = store_with(codes);
+    for (id, kind) in [(FEED, SourceKind::Ical), (CANVAS, SourceKind::Canvas)] {
+        store
+            .upsert_source(&SourceRecord {
+                id: id.into(),
+                kind,
+                label: id.into(),
+                config: serde_json::json!({}),
+                last_synced_at: None,
+                last_error: None,
+                last_error_kind: None,
+            })
+            .unwrap();
+    }
+    store
+}
+
+/// An entry of the feed, as stored: at one moment, its kind not known.
+fn entry(uid: &str, title: &str, when: DateTime<Utc>) -> Event {
+    Event {
+        id: format!("{FEED}/event/{uid}"),
+        source_id: FEED.into(),
+        ..event("DEMO101", EventKind::ClassEvent, title, when)
+    }
+}
+
+/// An entry of a Canvas course's calendar, which comes without an end.
+fn canvas_entry(id: &str, kind: EventKind, title: &str, when: DateTime<Utc>) -> Event {
+    Event {
+        id: format!("{CANVAS}/planner/calendar_event/{id}"),
+        source_id: CANVAS.into(),
+        ..event("DEMO101", kind, title, when)
+    }
+}
+
+fn lasting(entry: Event) -> Event {
+    Event {
+        starts_at: entry.due_at,
+        ends_at: entry.due_at.map(|when| when + Duration::hours(1)),
+        due_at: None,
+        ..entry
+    }
+}
+
+/// A class event that may be work to hand in, or an exam, stays in the list: Canvas says so in the
+/// UID, its title looks like graded work, or it is one moment in another calendar. Only of the
+/// first is the kind known. An all-day entry, one with a length and a lecture are none.
+#[test]
+fn an_entry_that_may_be_due_is_listed_as_what_it_is() {
+    let store = store_with_calendars(&["DEMO101"]);
+    for day in DAYS.map(date) {
+        let next = day + Duration::days(1);
+        let after = day + Duration::days(7);
+        let at_time = |time: &str| local(next, time);
+        let whole_day = at_time("23:59") + Duration::seconds(59);
+        let feed = [
+            entry("event-assignment-1", "Essai 1", at_time("09:00")),
+            entry("event-assignment-override-2", "Lab 3", whole_day),
+            lasting(entry("3", "Devoir surveillé", at_time("10:30"))),
+            entry("4", "期中考试", whole_day),
+            entry("5", "Field log", at_time("11:00")),
+            entry("6", "Field report", at_time("23:59")),
+            entry("7", "Project plan", local(after, "09:00")),
+            // None of these.
+            entry("8", "Open house", whole_day),
+            lasting(entry("9", "Seminar 7", at_time("12:00"))),
+            entry("event-calendar-event-10", "Guest talk", at_time("12:00")),
+        ];
+        store.replace_events(FEED, &feed).unwrap();
+        let canvas = [
+            canvas_entry("1", EventKind::ClassEvent, "Midterm 1", at_time("10:00")),
+            canvas_entry("2", EventKind::ClassEvent, "Lecture 8", at_time("12:00")),
+            canvas_entry(
+                "3",
+                EventKind::ClassEvent,
+                "Midterm review",
+                at_time("13:00"),
+            ),
+        ];
+        store.replace_events(CANVAS, &canvas).unwrap();
+        let at = at(day, "10:00");
+        let (note, plan) = (note(&store, at), plan(&store, 7, at));
+        let [next, after] = [next, after].map(named);
+        let list = format!(
+            "- {next}, 09:00: Essai 1 (assignment_due)\n\
+             - {next}, 10:00: Midterm 1 (calendar_entry)\n\
+             - {next}, 10:30: Devoir surveillé (calendar_entry)\n\
+             - {next}, 11:00: Field log (calendar_entry)\n\
+             - {next}, 23:59: Field report (calendar_entry)\n\
+             - {next}: Lab 3 (assignment_due)\n\
+             - {next}: 期中考试 (calendar_entry)\n\
+             - {after}, 09:00: Project plan (calendar_entry)"
+        );
+        assert!(note.contains(&format!(":\n{list}\n")), "{note}");
+        let marked = format!(":\n{list}, after the plan's last day\n");
+        assert!(plan.contains(&marked), "{plan}");
+    }
+}
+
+/// Only the day of an all-day entry is known: of a feed's, whatever the student's zone, and of one
+/// of Canvas's calendar, which comes at midnight. A due date at midnight is a time.
+#[test]
+fn an_all_day_entry_is_told_without_a_time() {
+    let store = store_with_calendars(&["DEMO101"]);
+    for day in DAYS.map(date) {
+        let next = day + Duration::days(1);
+        let midnight = local(next, "00:00");
+        let due = |title: &str, when| Event {
+            kind: EventKind::AssignmentDue,
+            ..entry(title, title, when)
+        };
+        // The last second of the day in a zone three hours west of Toronto: the zone of the
+        // computer when the feed was read.
+        let elsewhere = local(next, "20:59") + Duration::seconds(59);
+        let feed = [
+            due("Essay", elsewhere),
+            due("Log", midnight),
+            due("Notes due", local(next, "23:59")),
+        ];
+        store.replace_events(FEED, &feed).unwrap();
+        let canvas = [canvas_entry("1", EventKind::Exam, "Midterm 1", midnight)];
+        store.replace_events(CANVAS, &canvas).unwrap();
+        let at = at(day, "10:00");
+        let next = named(next);
+        let list = format!(
+            ":\n- {next}, 00:00: Log (assignment_due)\n\
+             - {next}: Midterm 1 (exam)\n\
+             - {next}: Essay (assignment_due)\n\
+             - {next}, 23:59: Notes due (assignment_due)\n"
+        );
+        for text in [note(&store, at), plan(&store, 14, at)] {
+            assert!(text.contains(&list), "{text}");
+        }
+    }
+}
+
+/// Deadlines no course is linked to are told in a block of their own, on the same days: the
+/// courses say "none". What may be the student's own stays out, and so does what belongs to a
+/// course they hid or removed.
+#[test]
+fn deadlines_of_no_course_are_told_apart() {
+    let store = store_with_calendars(&["DEMO101", "DEMO202"]);
+    let unlinked = |event: Event| Event {
+        course_id: None,
+        ..event
+    };
+    let heading = "No course is linked to these entries of the student's calendar:\n";
+    for day in DAYS.map(date) {
+        let next = day + Duration::days(1);
+        let time = |time: &str| local(next, time);
+        let of_kind = |kind, uid: &str, title: &str, when| Event {
+            kind,
+            ..unlinked(entry(uid, title, when))
+        };
+        let last = local(day + Duration::days(7), "09:00");
+        let hidden = Event {
+            course_id: Some(course_id("DEMO202")),
+            ..entry("event-assignment-9", "Hidden lab", time("10:00"))
+        };
+        let feed = [
+            of_kind(
+                EventKind::AssignmentDue,
+                "1",
+                "Assignment 1 is due",
+                time("09:00"),
+            ),
+            unlinked(entry("event-assignment-2", "Lab 3", time("10:00"))),
+            unlinked(entry("3", "作业三", time("11:00"))),
+            of_kind(EventKind::Exam, "4", "Midterm", last),
+            // The student's own, or nothing to hand in.
+            unlinked(entry("5", "Pick up the parcel", time("12:00"))),
+            unlinked(lasting(entry("6", "Dentist", time("12:00")))),
+            hidden,
+        ];
+        store.replace_events(FEED, &feed).unwrap();
+        let own = Event {
+            id: format!("{CANVAS}/planner/planner_note/1"),
+            kind: EventKind::PlannerItem,
+            ..unlinked(canvas_entry(
+                "1",
+                EventKind::PlannerItem,
+                "Buy a lab coat",
+                time("12:00"),
+            ))
+        };
+        store.replace_events(CANVAS, &[own]).unwrap();
+        store
+            .set_course_hidden(&course_id("DEMO202"), true)
+            .unwrap();
+        let at = at(day, "10:00");
+        let [from, next, last] = [day, next, day + Duration::days(7)].map(named);
+        let list = format!(
+            "{heading}Deadlines from {from} to {last}:\n\
+             - {next}, 09:00: Assignment 1 is due (assignment_due)\n\
+             - {next}, 10:00: Lab 3 (assignment_due)\n\
+             - {next}, 11:00: 作业三 (calendar_entry)\n\
+             - {last}, 09:00: Midterm (exam)"
+        );
+        let (in_note, in_plan) = (note(&store, at), plan(&store, 7, at));
+        assert!(in_note.contains(&format!("{list}\n")), "{in_note}");
+        let marked = format!("{list}, after the plan's last day\n");
+        assert!(in_plan.contains(&marked), "{in_plan}");
+        for text in [&in_note, &in_plan] {
+            assert!(
+                text.contains(&format!("to {last}:\n- none\n")),
+                "DEMO101's: {text}"
+            );
+            for absent in ["parcel", "Dentist", "Hidden lab", "lab coat"] {
+                assert!(!text.contains(absent), "{absent}: {text}");
+            }
+        }
+        // With nothing else, they are something to write about, but nothing to plan for.
+        store
+            .set_course_hidden(&course_id("DEMO101"), true)
+            .unwrap();
+        let alone = note_context(&store, at).unwrap();
+        assert!(text(&alone).contains(heading));
+        assert!(alone.summary().courses.is_empty());
+        store.replace_events(FEED, &[]).unwrap();
+        assert!(note_context(&store, at).unwrap().is_empty());
+        store
+            .set_course_hidden(&course_id("DEMO101"), false)
+            .unwrap();
+        assert!(!note(&store, at).contains(heading));
+    }
+}
+
 fn a_break(kind: BreakKind, start: &str, end: &str) -> CalendarBreak {
     CalendarBreak {
         kind,
@@ -591,6 +823,168 @@ fn the_weeks_between_two_terms_are_a_break() {
     }
 }
 
+/// A Canvas course in `store_with_calendars`, with the dates of `lms`.
+fn canvas_course(store: &Store, lms: LmsCourseInfo) -> String {
+    let id = format!("{CANVAS}/course/101");
+    store
+        .upsert_course(&CourseUpsert {
+            id: id.clone(),
+            source_id: CANVAS.into(),
+            external_id: "101".into(),
+            code: Some("DEMO101".into()),
+            name: "DEMO101 Demo Studies".into(),
+            term_start: lms.course_start.or(lms.term_start),
+            term_end: lms.course_end.or(lms.term_end),
+            url: None,
+            syllabus_text: None,
+            lms: LmsCourseInfo {
+                time_zone: Some("America/Toronto".into()),
+                ..lms
+            },
+        })
+        .unwrap();
+    id
+}
+
+/// The last day of classes is told when somebody stated it. A term ends with its exams: a course
+/// that has only its dates isn't in classes to that day, also when the student set its start.
+#[test]
+fn the_end_of_a_term_is_not_the_last_class() {
+    let term = || LmsCourseInfo {
+        term_name: Some("Fall 2026".into()),
+        term_start: Some(date("2026-09-08")),
+        term_end: Some(date("2026-12-22")),
+        ..LmsCourseInfo::default()
+    };
+    let last_class = |store: &Store, day: &str| {
+        let told = dated(store, day);
+        told.into_iter().find(|line| line.starts_with("Last class"))
+    };
+    let store = store_with_calendars(&[]);
+    let id = canvas_course(&store, term());
+    // A Monday, a Thursday, a Saturday and a Sunday in the last days of the term.
+    let in_exams = ["2026-12-21", "2026-12-17", "2026-12-19", "2026-12-20"];
+    let before = ["2026-12-07", "2026-12-03", "2026-12-05", "2026-12-06"];
+    for start in [None, Some(date("2026-09-10"))] {
+        store.set_course_term(&id, start, None).unwrap();
+        for day in in_exams {
+            assert_eq!(last_class(&store, day), None, "{day}, {start:?}");
+        }
+    }
+    // The student's own last day, with their start or without one.
+    let last = Some("Last class: Tuesday, 2026-12-08".to_string());
+    for start in [None, Some(date("2026-09-10"))] {
+        let end = Some(date("2026-12-08"));
+        store.set_course_term(&id, start, end).unwrap();
+        for day in before {
+            assert_eq!(last_class(&store, day), last, "{day}, {start:?}");
+        }
+    }
+    // The course's own.
+    let store = store_with_calendars(&[]);
+    let dates = LmsCourseInfo {
+        course_start: Some(date("2026-09-08")),
+        course_end: Some(date("2026-12-08")),
+        ..term()
+    };
+    canvas_course(&store, dates);
+    for day in before {
+        assert_eq!(last_class(&store, day), last, "{day}");
+    }
+}
+
+/// The number of the week that begins next, as a note of `day` tells it.
+fn next_week(store: &Store, day: NaiveDate) -> Option<String> {
+    let told = dated(store, &day.to_string());
+    told.into_iter().find(|line| line.starts_with("Week "))
+}
+
+/// A course that starts next Monday is in no week yet; the note covers its first days.
+#[test]
+fn the_first_week_is_told_before_it_begins() {
+    let store = store_with(&[]);
+    add_course(&store, "DEMO101", "2027-01-11", "2027-04-09");
+    let first = Some("Week 1: from Monday, 2027-01-11".to_string());
+    for day in ["2027-01-04", "2027-01-07", "2027-01-09", "2027-01-10"] {
+        assert_eq!(next_week(&store, date(day)), first, "{day}");
+        assert!(dated(&store, day).contains(&"Phase: not_started".to_string()));
+    }
+    // The Monday after this one is a week too early.
+    assert_eq!(next_week(&store, date("2027-01-03")), None);
+    let second = Some("Week 2: from Monday, 2027-01-18".to_string());
+    assert_eq!(next_week(&store, date("2027-01-11")), second);
+}
+
+/// Where the course's modules count otherwise than its dates, the dates don't tell the next week:
+/// here PageLamp doesn't know of the reading week, and week 8 opens a week late.
+#[test]
+fn a_next_week_never_contradicts_the_current_one() {
+    let store = store_with_calendars(&[]);
+    let id = canvas_course(
+        &store,
+        LmsCourseInfo {
+            course_start: Some(date("2026-09-08")),
+            course_end: Some(date("2026-12-08")),
+            ..LmsCourseInfo::default()
+        },
+    );
+    let mondays = (1..=7)
+        .map(|week| (week, date("2026-08-31") + Duration::weeks(week)))
+        .chain([(8, date("2026-11-02"))]);
+    let modules: Vec<Module> = mondays
+        .map(|(week, monday)| Module {
+            id: format!("{id}/module/{week}"),
+            course_id: id.clone(),
+            name: format!("Week {week}"),
+            position: Some(week),
+            unlock_at: Some(local(monday, "08:00")),
+            week_hint: u32::try_from(week).ok(),
+        })
+        .collect();
+    store.replace_modules(&id, &modules).unwrap();
+    let eighth = Some("Week 8: from Monday, 2026-10-26".to_string());
+    for day in ["2026-10-19", "2026-10-22", "2026-10-24", "2026-10-25"] {
+        assert_eq!(next_week(&store, date(day)), eighth, "{day}");
+    }
+    for day in ["2026-11-02", "2026-11-05", "2026-11-07", "2026-11-08"] {
+        let told = note(&store, at(date(day), "09:00"));
+        assert!(told.contains("\nCurrent week: 8\n"), "{told}");
+        assert_eq!(next_week(&store, date(day)), None, "{day}");
+    }
+}
+
+/// With a start alone a course's weeks are counted for a while (16, or 30 in a full-year course);
+/// a week after that isn't announced.
+#[test]
+fn a_week_after_an_open_course_may_be_over_is_not_told() {
+    let open = |name: &str| {
+        let store = store_with_calendars(&[]);
+        let lms = LmsCourseInfo {
+            term_name: Some(name.into()),
+            course_start: Some(date("2026-09-07")),
+            ..LmsCourseInfo::default()
+        };
+        canvas_course(&store, lms);
+        store
+    };
+    // The Monday of week `n`, and the line that announces the one after it.
+    let monday = |n: i64| date("2026-08-31") + Duration::weeks(n);
+    let after = |n: i64| Some(format!("Week {}: from {}", n + 1, named(monday(n + 1))));
+    let (one_term, full_year) = (open("Fall 2026"), open("Full Year 2026-27"));
+    for weekday in [0, 3, 5, 6].map(Duration::days) {
+        for week in [14, 15] {
+            let day = monday(week) + weekday;
+            assert_eq!(next_week(&one_term, day), after(week), "{day}");
+        }
+        assert_eq!(next_week(&one_term, monday(16) + weekday), None);
+        for week in [15, 17, 29] {
+            let day = monday(week) + weekday;
+            assert_eq!(next_week(&full_year, day), after(week), "{day}");
+        }
+        assert_eq!(next_week(&full_year, monday(30) + weekday), None);
+    }
+}
+
 /// Items on every day from `first` on, the first one done.
 fn items(first: NaiveDate, count: i64) -> Vec<StudyPlanItem> {
     (0..count)
@@ -635,7 +1029,8 @@ fn the_plan_s_progress_names_the_days_it_counts() {
     // Made today: nothing of it can have been done yet, so there is no progress to report.
     let told = note(&store, at(saved));
     assert!(!told.contains("progress"), "{told}");
-    assert!(told.contains("\nToday:\n- Task 0 (done)\n"), "{told}");
+    let for_today = "<course_structure>\nStudy plan for today:\n- Task 0 (done)\n";
+    assert!(told.contains(for_today), "{told}");
     for days in 1..=10 {
         let day = saved + Duration::days(days);
         let told = note(&store, at(day));
@@ -648,9 +1043,8 @@ fn the_plan_s_progress_names_the_days_it_counts() {
             _ => "Study plan progress: last 7 days 0 of 7 items done.".into(),
         };
         assert_eq!(lines(&told, "Study plan progress"), [progress], "{told}");
-        // "Today" of the facts, and of the plan while it has something for the day.
-        let of_the_plan = told.contains(&format!("\nToday:\n- Task {days}\n"));
-        assert_eq!(of_the_plan, days < 10, "{told}");
+        let for_today = format!("\nStudy plan for today:\n- Task {days}\n");
+        assert_eq!(told.contains(&for_today), days < 10, "{told}");
         assert!(!told.contains("nothing planned"), "{told}");
     }
     // Long over, or not begun: nothing to write about.

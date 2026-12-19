@@ -122,7 +122,11 @@ const LINES: Record<string, { en: RegExp; "zh-CN": RegExp }> = {
     en: /a weekly note also sends how much of your study plan you've done/,
     "zh-CN": /每周笔记还会发送学习计划完成了多少/,
   },
-  Today: { en: /what it has for today/, "zh-CN": /今天的计划项/ },
+  "Study plan for today": { en: /what it has for today/, "zh-CN": /今天的计划项/ },
+  "No course is linked to these entries of the student's calendar": {
+    en: /the deadlines in your calendar that no course is linked to/,
+    "zh-CN": /日历中没有对应课程的截止日期/,
+  },
   "The plan": { en: /the days it covers/, "zh-CN": /要计划的日期/ },
   "Study time": { en: /your study hours/, "zh-CN": /学习时间/ },
   "Days off": { en: /days off/, "zh-CN": /休息日/ },
@@ -132,6 +136,7 @@ const LINES: Record<string, { en: RegExp; "zh-CN": RegExp }> = {
 const NOTHING_NEW = [
   "The note covers",
   "The next days",
+  "Today",
   "Only the first part of these materials is given, the rest was too long",
 ];
 
@@ -258,6 +263,7 @@ describe("what the note says is sent", () => {
       "week_context_including",
       "course_structure",
       "list_deadlines",
+      "unlinked_deadlines",
       "list_phase",
       "plan_progress",
       "list_materials",
@@ -286,9 +292,9 @@ describe("what the note says is sent", () => {
     // the cloud; a plan's own words.
     expect(rust).toContain("[course_id: {}]");
     const plansAndNotes = {
-      en: /whatever you answered about sharing their materials and including those marked “No AI” or with AI access turned off, and sends {{product}}'s ids for courses and materials, which include your Canvas site's address or your folder and file names\. A study plan also sends the days it covers, your study hours and days off, and what you ask it to focus on;/,
+      en: /whatever you answered about sharing their materials and including those marked “No AI” or with AI access turned off, and sends {{product}}'s ids for courses and materials, which include your Canvas site's address or your folder and file names\. They also send the deadlines in your calendar that no course is linked to\. A study plan also sends the days it covers, your study hours and days off, and what you ask it to focus on;/,
       "zh-CN":
-        /不论你怎样回答资料可不可以分享，也包括标为“禁止使用 AI”或已关闭 AI 读取资料的课程，并会发送 {{product}} 给课程和资料的编号，其中含有你的 Canvas 网站地址，或你的文件夹和文件的名称。学习计划还会发送要计划的日期、学习时间、休息日，以及你填写的想重点准备的内容；/,
+        /不论你怎样回答资料可不可以分享，也包括标为“禁止使用 AI”或已关闭 AI 读取资料的课程，并会发送 {{product}} 给课程和资料的编号，其中含有你的 Canvas 网站地址，或你的文件夹和文件的名称。两者还会发送日历中没有对应课程的截止日期。学习计划还会发送要计划的日期、学习时间、休息日，以及你填写的想重点准备的内容；/,
     };
     expect(structure).toMatch(plansAndNotes[lang]);
     // An explanation: one week, or the last days when the weeks aren't known; graded work only
@@ -474,7 +480,7 @@ describe("the disclosure's wording", () => {
     // still change under it. From the first release with 5 on, every change raises it.
     expect({ version, sha256 }).toEqual({
       version: 5,
-      sha256: "df902439a2036274e506ad9d34282af0a91b7642c16a481d3061ceb67aaf2923",
+      sha256: "19e2cc99adf31d4e157fd24dd10286a6a2209880a4d198b10f4e1f28629bcc08",
     });
   });
 

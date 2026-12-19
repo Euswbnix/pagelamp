@@ -280,7 +280,7 @@ impl PageLamp {
 
     // ----- the weekly note (beta.2) ----------------------------------------------------------------
 
-    /// Writes this week's note from the courses' structure and the plan's progress (never
+    /// Writes a weekly note from the courses' structure and the plan's progress (never
     /// material text); `cancel_generation(generation_id)` stops it. `options.automatic` only
     /// when `startup_tasks().prepare_weekly_note` said so.
     pub async fn write_weekly_note(
