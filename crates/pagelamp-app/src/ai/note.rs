@@ -483,16 +483,17 @@ fn checked_answer(
     answer: NoteAnswer,
     context: &GatedContext,
 ) -> Option<(String, Vec<NoteFocus>, u32)> {
-    let (text, mut graded) = without_graded_sentences(answer.note.trim());
+    let (text, graded_sentences) = without_graded_sentences(answer.note.trim());
     let text = cut(&text, MAX_NOTE_CHARS);
     let mut focus = Vec::new();
+    let mut graded_items = 0;
     for item in answer.focus {
         let item_text = item.text.trim();
         if item_text.is_empty() {
             continue;
         }
         if text_produces_graded_work(item_text, None) {
-            graded += 1;
+            graded_items += 1;
             continue;
         }
         let course_id = item.course_id.map(|id| id.trim().to_string()).filter(|id| {
@@ -508,10 +509,10 @@ fn checked_answer(
         });
     }
     focus.truncate(MAX_FOCUS_ITEMS);
-    if text.is_empty() || (focus.is_empty() && graded == 0) {
+    if text.is_empty() || (focus.is_empty() && graded_items == 0) {
         return None;
     }
-    Some((text, focus, graded))
+    Some((text, focus, graded_sentences + graded_items))
 }
 
 /// `text` cut to `max` characters, at the last sentence end inside them when there is one.

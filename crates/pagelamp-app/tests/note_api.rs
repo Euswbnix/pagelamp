@@ -509,20 +509,25 @@ async fn the_note_s_text_is_checked_like_its_focus() {
         assert!(body.contains(&told), "{told:?} is not in {body}");
     }
 
-    // Nothing left of it is no note.
-    reset_listing(&server).await;
-    Mock::given(method("POST"))
-        .respond_with(answer(&json!({
-            "note": "Write Problem Set 2's answers.",
-            "focus": [{ "text": "Rest", "course_id": null }],
-        })))
-        .mount(&server)
-        .await;
-    let err = app
-        .write_weekly_note("note-none", click(), |_| {})
-        .await
-        .unwrap_err();
-    assert_eq!(err.model_error, Some(ModelErrorKind::BadOutput));
+    // Nothing left of it is no note, and neither is one that had nothing to focus on.
+    for (note, focus) in [
+        (
+            "Write Problem Set 2's answers.",
+            json!([{ "text": "Rest", "course_id": null }]),
+        ),
+        ("A calm week. Write Problem Set 2's answers.", json!([])),
+    ] {
+        reset_listing(&server).await;
+        Mock::given(method("POST"))
+            .respond_with(answer(&json!({ "note": note, "focus": focus })))
+            .mount(&server)
+            .await;
+        let err = app
+            .write_weekly_note("note-none", click(), |_| {})
+            .await
+            .unwrap_err();
+        assert_eq!(err.model_error, Some(ModelErrorKind::BadOutput), "{note}");
+    }
 }
 
 #[tokio::test]
