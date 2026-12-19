@@ -1622,8 +1622,15 @@ fn lists_class_in(
     let Some(first) = numbers.keys().next().copied().filter(|first| *first <= 1) else {
         return false;
     };
-    // The outline's own weeks off have a row too, or no number.
+    // The outline's own weeks off have a row too, or no number: one that has both is counted.
+    let has_row = |monday: &NaiveDate| {
+        let mut of_run = rows.iter().filter(|row| row.run == run);
+        of_run.any(|row| row.monday == Some(*monday))
+    };
     let is_own = |monday: &NaiveDate| {
+        if has_row(monday) {
+            return false;
+        }
         let mut own = breaks.iter().map(Field::span);
         own.any(|span| makes_break_week(&span, *monday))
     };

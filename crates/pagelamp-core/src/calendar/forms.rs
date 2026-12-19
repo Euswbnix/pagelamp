@@ -897,6 +897,32 @@ pub(super) fn is_only_work(words: &str) -> bool {
     said.contains(&OnDay::Work) && !said.contains(&OnDay::Class)
 }
 
+/// Whether a row's words say only that there is nothing on its day: "OFF", "n/a", "Receso". Not
+/// "No tutorials" (the lecture may be held), nor "TBA".
+pub(super) fn is_off(words: &str) -> bool {
+    static OFF: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)^\W*(?:off(?:\s+week)?|week\s+off|n/a|none|no\s+hay\s+clases?|semana\s+de\s+lectura|receso|feriado|semaine\s+d['’]étude|秋假|期中假|[复復][习習][周週])\W*$",
+        )
+    });
+    let dates = find_dates(words, None);
+    let mut parts = parts(words, &dates).into_iter().map(|part| &words[part]);
+    parts.any(|part| OFF.is_match(part)) && !holds_class(words)
+}
+
+/// Whether a sentence names the weekday or the holiday of its day off, so that it isn't the week
+/// that begins on that day: "No class on Monday, October 12", "October 12 is Thanksgiving".
+pub(super) fn names_its_day(sentence: &str) -> bool {
+    static HOLIDAY: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)\b(?:thanksgiving|good\s+friday|easter\s+monday|(?:labou?r|family|victoria|canada|remembrance|memorial|veterans|independence)\s+day|action\s+de\s+gr[âa]ce|vendredi\s+saint|lundi\s+de\s+p[âa]ques|karfreitag|ostermontag|pfingstmontag)\b|国庆节|國慶節",
+        )
+    });
+    let mut dates = find_dates(sentence, None).into_iter();
+    !wording::opens_with_date(sentence, None)
+        && (dates.any(|date| date.start.weekday.is_some()) || HOLIDAY.is_match(sentence))
+}
+
 /// What a part of a row's words says of its day.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OnDay {
@@ -970,10 +996,12 @@ pub(super) fn class_date(text: &str, mention: &DateMention) -> Option<DateMentio
             r"(?i)(?-u:\b)(?:by|before|after|since|until|till?|up\s+to|to|through|as\s+of|no\s+later\s+than|avant|apr[eè]s|depuis|jusqu['’]au|vor|nach|bis|seit)\s*(?:(?:the|le|dem|zum|week\s+of)\s*)*$",
         )
     });
-    // "Postponed to October 28": that is its new day. "From October 12 to 28" is one range.
+    // "Postponed to October 28": that is its new day. "From October 12 to 28" is one range. The
+    // day after "from" is the old one only right behind the verb: "moved online from October 28",
+    // "moved to 11:00 from October 28" say how the class is held on that day.
     static MOVED: LazyLock<Regex> = LazyLock::new(|| {
         regex(
-            r"(?i)(?-u:\b)(?:(?:moved|rescheduled|postponed|shifted)(?-u:\b)|(?:d[ée]plac|report)ée?s?\s).*(?-u:\b)(?:(to|until|till)|from|du)\s+(?:the\s+)?$",
+            r"(?i)(?-u:\b)(?:(?:moved|rescheduled|postponed|shifted)(?-u:\b)|(?:d[ée]plac|report)ée?s?\s)(?:.*(?-u:\b)(to|until|till)|(?:[\s,]|(?-u:\b)(?:again|temporarily|exceptionally|now|once|forwards?|backwards?|back|ahead|by|an?|one|two|weeks?|days?|encore|exceptionnellement)(?-u:\b))*(?-u:\b)(?:from|du))\s+(?:the\s+)?$",
         )
     });
     let clause = wording::clause(text, &mention.range);
@@ -981,8 +1009,12 @@ pub(super) fn class_date(text: &str, mention: &DateMention) -> Option<DateMentio
     if !MEETS.is_match(words) || CALLED_OFF.is_match(words) || HANDED_IN.is_match(words) {
         return None;
     }
+    static GOES_ON: LazyLock<Regex> = LazyLock::new(|| {
+        regex(r"(?i)^\s*(?:on(?:wards?)?|to\s+(?:room|online|zoom)|en\s+salle)(?-u:\b)")
+    });
     let before = &text[clause.start..mention.range.start];
-    match MOVED.captures(before) {
+    let after = &text[mention.range.end..clause.end.max(mention.range.end)];
+    match MOVED.captures(before).filter(|_| !GOES_ON.is_match(after)) {
         Some(moved) if moved.get(1).is_some() => Some(mention.clone()),
         Some(_) => mention.end.map(|end| DateMention {
             start: end,

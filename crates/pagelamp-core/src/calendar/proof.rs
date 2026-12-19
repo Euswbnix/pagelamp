@@ -244,6 +244,8 @@ pub struct Facts {
     /// statements about one.
     pub dated_classes: Vec<DatedClass>,
     pub days_off: Vec<DaysOff>,
+    /// The days of rows that say only that there is nothing ("Oct 12: OFF").
+    pub off: Vec<NaiveDate>,
     /// Rows whose dates can't be read.
     pub unread: Vec<DateEvidence>,
     /// Terms and dates of another year.
@@ -294,6 +296,7 @@ pub(super) fn facts(sources: &HashMap<String, SourceMaterial>, first_class: Naiv
         facts.marks.append(&mut own.marks);
         facts.dated_classes.append(&mut own.dated_classes);
         facts.days_off.append(&mut own.days_off);
+        facts.off.append(&mut own.off);
         facts.unread.append(&mut own.unread);
         facts.other_years.append(&mut own.other_years);
         facts.weekdays.extend(weekdays);
@@ -362,7 +365,13 @@ impl Place<'_> {
                 self.read_list_of_days_off(&rest[..listed.min(rest.len())], facts);
             }
             let next = lines.get(at + count).copied().unwrap_or_default();
-            schedule.extend(self.dated_row(&text, next));
+            if let Some((on, row, words)) = self.dated_row(&text, next) {
+                facts.off.extend(forms::is_off(&words).then_some(on));
+                schedule.extend(forms::holds_class(&words).then(|| DatedClass {
+                    on,
+                    evidence: self.quote(&row),
+                }));
+            }
             let heading = at + count - 1;
             let is_date = |line: &&&str| wording::is_date_cell(line, self.order);
             // "Last class" on one line and its day on the next; or on the one before, in a list
@@ -396,9 +405,9 @@ impl Place<'_> {
         days
     }
 
-    /// A line that opens with a date and says what the class is about, in its other words or on
-    /// the next line.
-    fn dated_row(&self, line: &str, next: &str) -> Option<DatedClass> {
+    /// The day of a line that opens with a date, the line, and its other words, which may stand
+    /// on the next line.
+    fn dated_row(&self, line: &str, next: &str) -> Option<(NaiveDate, String, String)> {
         let dates = find_dates(line, self.order);
         let date = dates.first()?;
         if !wording::opens_with_date(line, self.order) {
@@ -410,11 +419,8 @@ impl Place<'_> {
             true => format!("{line}: {}", next.trim()),
             false => line.to_string(),
         };
-        let words = row.get(date.range.end..)?;
-        forms::holds_class(words).then_some(DatedClass {
-            on: self.day_of_class(date)?,
-            evidence: self.quote(&row),
-        })
+        let words = row.get(date.range.end..)?.to_string();
+        Some((self.day_of_class(date)?, row, words))
     }
 
     /// The day a class is on, or the first of its week.
@@ -769,7 +775,7 @@ impl Claimed<'_> {
 
     /// Whether words that may give the term's dates fit the dated rows of the half: the class
     /// meets on that day of the week, and a course that "runs to" a day still has rows in its
-    /// week.
+    /// week. A first row in a later week fits by its number.
     fn rows_agree(&self, half: usize, last: bool, date: NaiveDate, terms: TermWords) -> bool {
         let in_half = |(_, monday, _): &(NaiveDate, NaiveDate, &ValidWeek)| {
             self.table.half_of(*monday) == Some(half)
@@ -790,7 +796,11 @@ impl Claimed<'_> {
             || days.any(|(on, ..)| on.weekday() == date.weekday());
         let goes_on =
             |row: &&ValidWeek| !row.own_date && row.run == outer.run && row.week > outer.week;
-        let runs_to = || *monday == monday_of(date) || last && self.rows.iter().any(goes_on);
+        let fits = || match last {
+            true => self.rows.iter().any(goes_on),
+            false => self.number(*monday) == Some(outer.week),
+        };
+        let runs_to = || *monday == monday_of(date) || fits();
         is_class_day && (terms == TermWords::EveryCourse || runs_to())
     }
 
@@ -958,23 +968,18 @@ impl Claimed<'_> {
             let mut breaks = self.breaks.iter();
             breaks.any(|(span, _)| makes_break_week(span, week))
         };
-        // In the order of their dates, each with whether its week counts.
-        let places = self.breaks.iter().filter_map(|(span, words)| {
-            let takes_week = half.iter().any(|week| makes_break_week(span, *week));
-            let week = monday_of(span.start);
-            match (words.is_empty(), takes_week) {
-                (true, true) => Some((*span, self.is_numbered(span))),
-                // It counts, unless it is what the outline leaves out. (One in a week off is in
-                // the same place.)
-                (false, false)
-                    if half.contains(&week) && !shown.contains(&week) && !is_off(week) =>
-                {
-                    Some((*span, true))
-                }
-                _ => None,
-            }
+        let schools = self.breaks.iter().filter(|(span, words)| {
+            words.is_empty() && half.iter().any(|week| makes_break_week(span, *week))
         });
-        let places: Vec<(DateSpan, bool)> = places.collect();
+        let schools = schools.map(|(span, _)| (*span, self.is_numbered(span)));
+        // A week of the outline's own days off counts, unless it is what the outline leaves out.
+        // (One in a week off is in the same place.)
+        let own = half.iter().copied();
+        let own = own.filter(|week| !shown.contains(week) && !is_off(*week));
+        let own = own.filter_map(|week| Some((self.days_off_in(week)?, true)));
+        // In the order of their dates, each with whether its week counts.
+        let mut places: Vec<(DateSpan, bool)> = schools.chain(own).collect();
+        places.sort_by_key(|(span, _)| span.start);
         let is_open = |pair: &&[(DateSpan, bool)]| {
             let ((first, counts), (second, other)) = (pair[0], pair[1]);
             let between = |week: &NaiveDate| first.end < *week && *week < monday_of(second.start);
@@ -982,6 +987,52 @@ impl Claimed<'_> {
         };
         let open = places.windows(2).filter(is_open).flatten();
         open.map(|(span, _)| *span).collect()
+    }
+
+    /// The outline's own days off in a week that isn't off as a whole, when no class may be left
+    /// in it. One date may stand for its week ("Nov 2: Recess"), unless its words name the day.
+    fn days_off_in(&self, week: NaiveDate) -> Option<DateSpan> {
+        let stated = self.breaks.iter().filter(|(_, words)| !words.is_empty());
+        let stated = stated.map(|(span, words)| {
+            let quotes = words.iter().filter_map(|words| words.quote.as_deref());
+            let is_day = span.start < span.end || quotes.into_iter().any(forms::names_its_day);
+            (*span, is_day)
+        });
+        let rows = self.facts.off.iter();
+        let rows = rows.map(|on| {
+            (
+                DateSpan {
+                    start: *on,
+                    end: *on,
+                },
+                false,
+            )
+        });
+        let in_week = |(span, is_day): (DateSpan, bool)| {
+            let start = span.start.max(week);
+            let end = span.end.min(add_days(week, 6));
+            (start <= end).then_some((DateSpan { start, end }, is_day))
+        };
+        let off: Vec<(DateSpan, bool)> = stated.chain(rows).filter_map(in_week).collect();
+        let is_off = |day: Weekday| {
+            let on = add_days(week, i64::from(day.num_days_from_monday()));
+            off.iter().any(|(span, _)| span.contains(on))
+        };
+        let mut weekdays = [
+            Weekday::Mon,
+            Weekday::Tue,
+            Weekday::Wed,
+            Weekday::Thu,
+            Weekday::Fri,
+        ]
+        .into_iter();
+        let takes_all = match self.facts.weekdays.is_empty() {
+            true => weekdays.any(is_off),
+            false => self.facts.weekdays.iter().copied().all(is_off),
+        };
+        let start = off.iter().map(|(span, _)| span.start).min()?;
+        let end = off.iter().map(|(span, _)| span.end).max()?;
+        (takes_all || off.iter().any(|(_, is_day)| !is_day)).then_some(DateSpan { start, end })
     }
 
     fn is_numbered(&self, span: &DateSpan) -> bool {
