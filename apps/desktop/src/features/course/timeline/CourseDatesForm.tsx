@@ -29,6 +29,7 @@ import {
 import { addDays } from "@/features/courses/lib/plan";
 import { TechnicalDetails } from "@/features/sources/TechnicalDetails";
 import { breaksClash } from "@/lib/calendarInput";
+import { firstWeekMonday, weeksBetween } from "@/lib/isoDate";
 import { useApiErrorText } from "@/lib/useApiErrorText";
 import { SameSessionCourses, useApplyToSession, useSameSession } from "./SameSessionCourses";
 
@@ -137,6 +138,18 @@ function isFilledIn(shown: DatesState, term: TermResolution): boolean {
   return others.some(Boolean);
 }
 
+/**
+ * The number of the first week. One above 1 that the form was filled with belongs to the first
+ * day it came with, and the form doesn't show it: it moves with that day by whole weeks, down to
+ * 1. "Week 0" and week 1 are the first week's own, whatever day it starts on.
+ */
+function firstWeekNumber(s: DatesState, initial: DatesState): number {
+  if (s.firstWeek <= 1 || s.firstWeek !== initial.firstWeek) return s.firstWeek;
+  if (!s.first || !initial.first) return s.firstWeek;
+  const moved = weeksBetween(firstWeekMonday(initial.first), firstWeekMonday(s.first));
+  return Math.max(1, s.firstWeek + moved);
+}
+
 /** What the number after the first part's last week follows from. */
 function firstPart(s: DatesState): string {
   const breaks = s.breaks
@@ -210,7 +223,7 @@ function breaksOverlap({ breaks }: DatesState): boolean {
 function toInput(s: DatesState, initial: DatesState): CourseDatesInput {
   return {
     first_class: s.first || null,
-    first_week_number: s.firstWeek,
+    first_week_number: firstWeekNumber(s, initial),
     last_class: s.last || null,
     exams_end: s.examsEnd || null,
     breaks: s.breaks.map((b) => ({

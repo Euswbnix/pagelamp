@@ -788,6 +788,64 @@ describe("course dates form v2 — Week 0", () => {
     });
   });
 
+  it("moves that number with the first day, down to week 1", async () => {
+    const api = fallTerm();
+    // Joined late: the posts call the first week week 3.
+    const late = { ...CALENDAR, first_class: "2026-09-21", first_week_number: 3 };
+    await api.setCourseDates(FITTED, late);
+    const { user, form } = await openOver(api, FITTED);
+    const setDates = vi.spyOn(api, "setCourseDates").mockRejectedValue(new ApiError("busy", ""));
+    const first = within(form).getByLabelText("First day of classes");
+    const numbers: Record<string, number> = {
+      "2026-09-08": 1, // the week of the 7th is two weeks earlier
+      "2026-08-31": 1, // never below it
+      "2026-09-18": 2,
+      "2026-09-19": 3, // a Saturday counts for the next Monday
+      "2026-09-25": 3,
+      "2026-09-28": 4,
+      "2026-09-21": 3, // back as it came
+    };
+    for (const [day, number] of Object.entries(numbers)) {
+      await user.clear(first);
+      await user.type(first, day);
+      await user.type(within(form).getByLabelText("End of exams (optional)"), "2026-12-21");
+      await user.click(saveButton());
+      expect(setDates, day).toHaveBeenLastCalledWith(
+        FITTED,
+        expect.objectContaining({ first_class: day, first_week_number: number }),
+      );
+      await waitFor(() => expect(saveButton()).toHaveAttribute("aria-disabled", "false"));
+    }
+  });
+
+  it("moves it for a proposal's dates too", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
+    const real = api.courseCalendar;
+    const [proposal] = (await real(FITTED)).proposals;
+    const [part] = proposal?.calendar.segments ?? [];
+    if (!proposal || !part) throw new Error("no proposal");
+    const calendar = {
+      ...proposal.calendar,
+      segments: [{ ...part, first_class: "2026-09-15", first_week_number: 2 }],
+    };
+    vi.spyOn(api, "courseCalendar").mockImplementation(async (id) => {
+      const view = await real(id);
+      return id === FITTED ? { ...view, proposals: [{ ...proposal, calendar }] } : view;
+    });
+    const { user } = await openCourse(FITTED, { query: "tab=timeline", api });
+    await user.click(await screen.findByRole("button", { name: "Edit…" }));
+    const edited = within(screen.getByRole("form", { name: "Edit the proposed dates" }));
+    const first = edited.getByLabelText("First day of classes");
+    await user.clear(first);
+    await user.type(first, "2026-09-08");
+    const save = vi.spyOn(api, "saveProposalDates");
+    await user.click(edited.getByRole("button", { name: "Accept these dates" }));
+    expect(save.mock.calls[0]?.[1]).toMatchObject({
+      first_class: "2026-09-08",
+      first_week_number: 1,
+    });
+  });
+
   it("goes back to that number when Week 0 is ticked and unticked", async () => {
     const api = fallTerm();
     await api.setCourseDates(FITTED, { ...CALENDAR, first_week_number: 3 });
