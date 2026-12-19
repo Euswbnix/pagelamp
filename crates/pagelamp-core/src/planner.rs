@@ -2414,8 +2414,6 @@ mod tests {
         assert_eq!(days_of(&output, "Go over it"), [(day(14), 60)]);
     }
 
-    /// A course's last review stands right before its test, never on its day while there is room
-    /// before it. What comes before it, and work for an assignment, stays early.
     /// Blocks of work due close together and a reading that one of them uses: each try for an order
     /// loses one block more, so there are as many tries as the list needs.
     #[test]
@@ -2575,14 +2573,40 @@ mod tests {
         for lecture in &mut tasks[..3] {
             lecture.latest = Some(day(7));
         }
-        tasks.push(PlanTask {
-            priority: TaskPriority::High,
-            ..of(TaskKind::PrepareDeadline, "Work on A2", 60, &[])
-        });
-        tasks[6].latest = Some(day(8));
-        tasks[6].earliest = Some(day(8));
         let output = schedule(&tasks, &input);
-        assert!(!days_of(&output, "Read Chapter 4").is_empty(), "{output:?}");
+        assert_eq!(
+            days_of(&output, "Read Chapter 4"),
+            [(day(5), 25), (day(6), 25), (day(7), 25), (day(8), 15)]
+        );
+        assert_eq!(days_of(&output, "Problems of chapter 4"), [(day(8), 60)]);
+    }
+
+    /// Without an empty day in its window, a long reading takes what the first days have left.
+    #[test]
+    fn a_long_reading_takes_what_is_left_when_no_day_is_empty() {
+        let days = [day(5), day(6), day(7), day(8)];
+        let mut time = Time {
+            start: day(5),
+            per_day: 85,
+            days: days.iter().map(|day| (*day, 85)).collect(),
+            weeks: vec![600],
+        };
+        for taken in days {
+            time.take(taken, 60);
+        }
+        let window = Window {
+            low: day(5),
+            high: day(8),
+            without: &[],
+        };
+        let parts = time.fit(window, 90, Prefer::First);
+        let expected = vec![(day(5), 25), (day(6), 25), (day(7), 25), (day(8), 15)];
+        assert_eq!(parts, Some(expected));
+        // More than the window has left: nothing is taken.
+        time.give_back(day(8), 15);
+        let before = time.days.clone();
+        assert_eq!(time.fit(window, 60, Prefer::First), None);
+        assert_eq!(time.days, before);
     }
 
     /// A first day after the last one is a slip of the model's: the last day counts.
@@ -2621,6 +2645,8 @@ mod tests {
         );
     }
 
+    /// A course's last review stands right before its test, never on its day while there is room
+    /// before it. What comes before it, and work for an assignment, stays early.
     #[test]
     fn the_last_review_is_right_before_the_test() {
         let known = Known::new();
