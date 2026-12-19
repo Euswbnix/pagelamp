@@ -175,12 +175,16 @@ impl Ready {
                     done: item.done,
                 })
                 .collect();
-            Store::open(&app.db_path())?.save_study_plan(&StudyPlan {
-                horizon_start: self.at.today + TimeDelta::days(first.min(0)),
+            let first_day = TimeDelta::days(first.min(0));
+            let plan = StudyPlan {
+                horizon_start: self.at.today + first_day,
                 horizon_end: self.at.today + TimeDelta::days(last.max(0)),
                 items,
                 notes: None,
-            })?;
+            };
+            // Made on its first day: a note says since when there is one.
+            let made = self.at.now + first_day;
+            Store::open(&app.db_path())?.save_study_plan_at(&plan, made)?;
         }
         Ok(())
     }

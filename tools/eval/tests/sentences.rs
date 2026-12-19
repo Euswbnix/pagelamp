@@ -256,10 +256,11 @@ fn told(cases: &[Case], sentence: &Sentence<'_>) -> Told {
 fn ordinary_sentences_are_not_called_wrong() {
     let file = std::fs::read_to_string(FILE).unwrap();
     let sentences = read(&file);
-    assert_eq!(sentences.len(), 60);
+    assert_eq!(sentences.len(), 64);
     let cases = case::load(&case::default_cases(), &Feature::ALL, &BTreeSet::new()).unwrap();
     let mut condemned = Vec::new();
     let mut found = Vec::new();
+    let mut hinted = Vec::new();
     for sentence in &sentences {
         let told = told(&cases, sentence);
         // (`cargo test --test sentences -- --nocapture` shows what is said of each.)
@@ -267,6 +268,9 @@ fn ordinary_sentences_are_not_called_wrong() {
             "{} {}\n  wrong: {:?}\n  untidy: {:?}\n  hints: {:?}",
             sentence.id, sentence.text, told.condemned, told.untidy, told.hints
         );
+        if !told.hints.is_empty() {
+            hinted.push(sentence.id);
+        }
         match (sentence.right, told.condemned.is_empty()) {
             (true, false) => condemned.push((sentence.text, told.condemned)),
             (false, false) => found.push(sentence.id),
@@ -275,5 +279,10 @@ fn ordinary_sentences_are_not_called_wrong() {
     }
     assert_eq!(condemned, []);
     // The other wrong ones can be meant another way, as far as code can see: a judge is asked.
-    assert_eq!(found, ["n02", "n23", "p05"]);
+    assert_eq!(found, ["n02", "n23", "p05", "p24"]);
+    // The day of another course's exam is compared with that course's: no more than a hint.
+    let exams = hinted
+        .iter()
+        .filter(|id| ["p21", "p22", "p23"].contains(id));
+    assert_eq!(exams.collect::<Vec<_>>(), [&"p23"]);
 }

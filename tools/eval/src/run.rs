@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{SubsecRound, TimeDelta, Utc};
@@ -39,8 +39,12 @@ use crate::truth::Fixture;
 /// The file the records go to, in the output folder.
 pub const RUNS_FILE: &str = "runs.jsonl";
 
-/// This many failed readings in a row (busy, offline, too slow) end the evaluation.
-pub(crate) const MAX_FAILURES_IN_A_ROW: u32 = 5;
+/// This many failed calls in a row (busy, offline, too slow) end a run.
+const MAX_FAILURES_IN_A_ROW: u32 = 5;
+
+/// How long a run waits after the first of them, for what passes by itself. Then twice as long
+/// each time.
+const FIRST_WAIT: Duration = Duration::from_secs(30);
 
 /// The ceiling counts this many times the estimated input tokens: the estimate has come out as
 /// much as a quarter below what Claude models were billed for.
@@ -69,6 +73,38 @@ pub struct Settings {
     pub resume: bool,
 }
 
+/// The calls that failed in a row.
+#[derive(Default)]
+pub(crate) struct Failures(u32);
+
+impl Failures {
+    /// A call worked.
+    pub(crate) fn none(&mut self) {
+        self.0 = 0;
+    }
+
+    /// One more failed, with `code`. What passes by itself gets the time to, but for a rehearsal.
+    /// Returns why the run is over, if it is.
+    pub(crate) async fn another(
+        &mut self,
+        code: &str,
+        rehearsal: bool,
+        say: &(dyn Fn(&str) + Send + Sync),
+    ) -> Option<String> {
+        self.0 += 1;
+        if self.0 >= MAX_FAILURES_IN_A_ROW {
+            return Some(format!("{} calls failed in a row ({code})", self.0));
+        }
+        let passes = ["overloaded", "network", "timeout", "rate_limited"].contains(&code);
+        if passes && !rehearsal {
+            let wait = FIRST_WAIT * 2_u32.pow(self.0 - 1);
+            say(&format!("  the next call is in {} s", wait.as_secs()));
+            tokio::time::sleep(wait).await;
+        }
+        None
+    }
+}
+
 /// How the evaluation ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Summary {
@@ -94,7 +130,7 @@ pub async fn run(
         );
     }
     calls::listen()?;
-    let mut log = RunLog::open(settings, &key)?;
+    let mut log = RunLog::open(settings, &key, say)?;
     for fixture in fixtures {
         if !log.has_scan(fixture) {
             let record = scan(settings, fixture).await?;
@@ -111,7 +147,7 @@ pub async fn run(
     let total = settings.repeats as usize * fixtures.len() * settings.models.len();
     let mut number = 0;
     let mut given_up: BTreeSet<&str> = BTreeSet::new();
-    let mut failures = 0;
+    let mut failures = Failures::default();
     // Models side by side: an evaluation that stops early still compares them fairly.
     for repeat in 1..=settings.repeats {
         for fixture in fixtures {
@@ -153,7 +189,7 @@ pub async fn run(
                 let outcome = record.outcome.clone();
                 log.append(record, &key)?;
                 let Outcome::Error { code, message } = outcome else {
-                    failures = 0;
+                    failures.none();
                     continue;
                 };
                 say(&format!("  {message}"));
@@ -178,11 +214,10 @@ pub async fn run(
                         given_up.insert(model);
                         summary.stopped = Some(format!("{model} was left out ({code})"));
                     }
-                    _ => {
-                        failures += 1;
-                        if failures >= MAX_FAILURES_IN_A_ROW {
-                            summary.stopped =
-                                Some(format!("{failures} calls failed in a row ({code})"));
+                    code => {
+                        let over = failures.another(code, settings.rehearsal, say).await;
+                        if over.is_some() {
+                            summary.stopped = over;
                             return Ok(summary);
                         }
                     }
@@ -824,10 +859,13 @@ struct RunLog {
 }
 
 impl RunLog {
-    fn open(settings: &Settings, key: &EvalKey) -> Result<RunLog> {
+    fn open(settings: &Settings, key: &EvalKey, say: &dyn Fn(&str)) -> Result<RunLog> {
         std::fs::create_dir_all(&settings.out)
             .with_context(|| format!("could not make {}", settings.out.display()))?;
         let path = settings.out.join(RUNS_FILE);
+        if settings.resume {
+            mend(&path, say)?;
+        }
         let records = if path.exists() {
             if !settings.resume {
                 bail!(
@@ -869,15 +907,57 @@ impl RunLog {
     }
 
     fn append(&mut self, record: RunRecord, key: &EvalKey) -> Result<()> {
-        let line = key.redact(&serde_json::to_string(&record)?);
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
-        writeln!(file, "{line}")?;
+        append_line(&self.path, &key.redact(&serde_json::to_string(&record)?))?;
         self.records.push(record);
         Ok(())
     }
+}
+
+/// Adds a record to a log, in one piece with its newline.
+pub(crate) fn append_line(path: &Path, line: &str) -> Result<()> {
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    file.write_all(format!("{line}\n").as_bytes())?;
+    Ok(())
+}
+
+/// Puts right the end of a log whose last record wasn't written completely (a full disk, a power
+/// cut): a newline that is missing is added, and half a record goes to a file of its own.
+pub(crate) fn mend(path: &Path, say: &dyn Fn(&str)) -> Result<()> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("could not read {}", path.display()));
+        }
+    };
+    if bytes.is_empty() || bytes.ends_with(b"\n") {
+        return Ok(());
+    }
+    let start = bytes.iter().rposition(|byte| *byte == b'\n');
+    let start = start.map_or(0, |at| at + 1);
+    if serde_json::from_slice::<serde_json::Value>(&bytes[start..]).is_ok() {
+        return append_line(path, "");
+    }
+    let half = path.with_extension("half.jsonl");
+    let mut aside = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&half)?;
+    aside.write_all(&[&bytes[start..], b"\n"].concat())?;
+    // (Windows cuts no file that is open for appending only.)
+    let log = std::fs::OpenOptions::new().write(true).open(path)?;
+    log.set_len(u64::try_from(start)?)?;
+    let name = |path: &Path| path.file_name().map(|name| name.display().to_string());
+    say(&format!(
+        "The last record of {} was only half written. It is in {} now, and its call is made again. \
+         What that one cost isn't counted: lower --max-usd by it.",
+        name(path).unwrap_or_default(),
+        name(&half).unwrap_or_default()
+    ));
+    Ok(())
 }
 
 /// Every record of an output folder, in the order they were made.
@@ -896,6 +976,68 @@ pub fn read_records(out: &Path) -> Result<Vec<RunRecord>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A provider that is busy for a minute, or a network that comes back, doesn't end a run of
+    /// hours. What doesn't pass by itself isn't waited for, nor is anything in a rehearsal.
+    #[tokio::test(start_paused = true)]
+    async fn a_run_waits_for_what_passes() {
+        async fn waits(code: &str, rehearsal: bool) -> (Vec<u64>, Option<String>) {
+            let mut failures = Failures::default();
+            // (One that worked in between begins the count again.)
+            failures.another(code, true, &|_| ()).await;
+            failures.none();
+            let mut waits = Vec::new();
+            loop {
+                let before = tokio::time::Instant::now();
+                let over = failures.another(code, rehearsal, &|_| ()).await;
+                if over.is_some() {
+                    return (waits, over);
+                }
+                waits.push(before.elapsed().as_secs());
+            }
+        }
+        for code in ["overloaded", "network", "timeout", "rate_limited"] {
+            let over = Some(format!("5 calls failed in a row ({code})"));
+            assert_eq!(waits(code, false).await, (vec![30, 60, 120, 240], over));
+            assert_eq!(waits(code, true).await.0, [0; 4]);
+        }
+        assert_eq!(waits("bad_output", false).await.0, [0; 4]);
+    }
+
+    /// A full disk or a power cut can leave half a record at the end of a log.
+    #[test]
+    fn a_log_is_put_right_before_more_is_added() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("runs.jsonl");
+        let mended = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            let said = std::cell::RefCell::new(Vec::new());
+            mend(&path, &|line| said.borrow_mut().push(line.to_string())).unwrap();
+            append_line(&path, "{\"a\":3}").unwrap();
+            (std::fs::read_to_string(&path).unwrap(), said.into_inner())
+        };
+        let whole = "{\"a\":1}\n{\"a\":2}\n{\"a\":3}\n";
+        assert_eq!(mended("{\"a\":1}\n{\"a\":2}\n"), (whole.into(), vec![]));
+        // Only the newline is missing.
+        assert_eq!(mended("{\"a\":1}\n{\"a\":2}"), (whole.into(), vec![]));
+        assert_eq!(mended(""), ("{\"a\":3}\n".into(), vec![]));
+        let half = dir.path().join("runs.half.jsonl");
+        assert!(!half.exists());
+        // Half a record is kept, but not among the others. (A cut can go through a letter.)
+        let (left, said) = mended("{\"a\":1}\n{\"a\":\"hal");
+        assert_eq!(left, "{\"a\":1}\n{\"a\":3}\n");
+        assert!(said[0].contains("runs.half.jsonl") && said[0].contains("--max-usd"));
+        assert_eq!(said.len(), 1);
+        assert_eq!(std::fs::read_to_string(&half).unwrap(), "{\"a\":\"hal\n");
+        assert_eq!(mended("{\"a").0, "{\"a\":3}\n");
+        std::fs::write(&path, b"{\"a\":\"\xe4\xbd").unwrap();
+        mend(&path, &|_| {}).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"");
+        mend(&dir.path().join("none.jsonl"), &|_| {
+            panic!("nothing to say")
+        })
+        .unwrap();
+    }
 
     fn row(outcome: &str, output: u64) -> UsageRecord {
         UsageRecord {

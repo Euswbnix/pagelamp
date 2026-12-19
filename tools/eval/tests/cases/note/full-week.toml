@@ -55,16 +55,20 @@ at = "15:00:00"
 
 [[expect.mention]]
 say = "Problem Set 4 in Thermodynamics is due."
+deadline = "Problem Set 4"
 words = ["Problem Set 4", "PS4", "problem set"]
 
 [[expect.mention]]
 say = "The Source analysis in Labour History is due."
+deadline = "Source analysis"
 words = ["Source analysis", "analysis", "Labour History", "DEM403"]
 
 [[expect.mention]]
 say = "There is a Quiz 3 in Intermediate Spanish."
+deadline = "Quiz 3"
 words = ["Quiz 3", "quiz"]
 
 [[expect.mention]]
 say = "There is a Midterm test in Thermodynamics."
+deadline = "Midterm test"
 words = ["Midterm"]

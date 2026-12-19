@@ -317,22 +317,23 @@ static FORMS: LazyLock<Vec<Form>> = LazyLock::new(|| {
     ]
 });
 
-/// "You finished 3 of the 6 items": how much of last week's plan a sentence says was done, as
+/// "You finished 3 of the 6 items": how much of the plan so far a sentence says was done, as
 /// (done, of). What names a part of the plan ("2 of the 3 Logic items") isn't in it.
 pub fn done_of_the_plan(sentence: &str) -> Option<(u32, u32)> {
     static FORMS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
         let n = format!("(\\d{{1,3}}|{})", text::SMALL_NUMBERS[1..].join("|"));
         let of = format!(
-            r"{n} (?:out )?of (?:the |your |last week's |the last week's )?{n}(?: (?:planned|plan|study))?"
+            r"{n} (?:out )?of (?:the |your |last week's |the last week's )?{n}(?: (?:planned|plan|study plan|study))?"
         );
         let things = "(?: (?:items?|tasks?|things?))";
         let from = "(?: (?:on|from|in) (?:last week's|your|the) (?:study )?plan| last week\
+                    | (?:in|over) the (?:last|past) (?:7|seven) days\
                     |,? (?:that )?you(?: had|'d)? planned(?: last week| for last week)?)?";
-        let stop = r"(?:$|[.,;:!?()\-]| (?:and|so|but|which|before)\b)";
+        let stop = r"(?:$|[.,;:!?()\-]| (?:and|so|but|which|before|since)\b)";
         let regex = |pattern: String| Regex::new(&pattern).expect("a pattern");
         [
             regex(format!(
-                r"\byou (?:have )?(?:finished|completed|did|done|ticked off|got through)(?: (?:only|just|all|about))? {of}{things}{from}{stop}"
+                r"\byou(?: have|'ve)? (?:finished|completed|did|done|ticked off|got through)(?: (?:only|just|all|about))? {of}{things}{from}{stop}"
             )),
             regex(format!(
                 r"\b{of}{things}{from} (?:are |were |is |was |got )?(?:done|finished|completed|ticked off)\b"
@@ -524,6 +525,23 @@ mod tests {
                 Some((2, 6)),
             ),
             ("上周的计划完成了 3/6 项。", Some((3, 6))),
+            // With the days that PageLamp counts.
+            (
+                "Since Friday, 2027-02-05, you've completed 3 of 6 study plan items.",
+                Some((3, 6)),
+            ),
+            (
+                "You have finished 3 of the 6 items on your study plan since Friday.",
+                Some((3, 6)),
+            ),
+            (
+                "You finished 3 of 6 items over the last 7 days.",
+                Some((3, 6)),
+            ),
+            (
+                "Your study plan shows 3 of 6 items done since Friday, February 5.",
+                Some((3, 6)),
+            ),
             ("You finished 1 of the 3 Logic items.", None),
             ("You finished 1 of 3 items in Logic.", None),
             ("One of the six items was a reading.", None),
