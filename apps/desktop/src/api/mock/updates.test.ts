@@ -35,6 +35,7 @@ describe("mock updates", () => {
       "auto_sync",
       "canvas_coverage",
       "course_removal",
+      "term_dates",
       "syllabus_reading",
       "ai_writing",
       "reminders",

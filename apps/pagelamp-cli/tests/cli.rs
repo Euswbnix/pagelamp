@@ -6,6 +6,10 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+use pagelamp_core::model::{CourseUpsert, LmsCourseInfo, SourceKind, SourceRecord};
+use pagelamp_core::paths::db_path_in;
+use pagelamp_core::store::Store;
+use pagelamp_core::term::CONFIRMED_DATES_KEY;
 use serde_json::{Value, json};
 
 fn pagelamp(home: &Path, args: &[&str]) -> Output {
@@ -537,6 +541,32 @@ fn mcp_sessions_are_logged_without_arguments_or_output() {
     }
 }
 
+/// An AI app may only ask what the server is and close the pipe again: nothing failed.
+#[test]
+fn mcp_probe_without_a_session_is_no_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let mut mcp = McpSession::start(&home, &["mcp"]);
+    let answer = mcp.request(
+        "server/discover",
+        json!({"_meta": {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": {"name": "demo-client", "version": "9.9"},
+            "io.modelcontextprotocol/clientCapabilities": {},
+        }}),
+    );
+    assert!(answer.get("result").is_some(), "{answer}");
+    let (status, stderr) = mcp.finish();
+    assert!(status.success(), "{stderr}");
+    assert_eq!(stderr, "");
+    let log = log_text(&home, "mcp-");
+    assert!(
+        log.contains("MCP server stopped (client disconnected before a session)"),
+        "{log}"
+    );
+    assert!(!log.contains("failed"), "{log}");
+}
+
 #[cfg(unix)]
 #[test]
 fn mcp_logs_being_terminated() {
@@ -604,6 +634,294 @@ fn course_term_needs_dates_or_clear_and_report_speaks_json() {
     );
 }
 
+/// The dates line says what each source gave: the LMS names no exams, and sometimes no end.
+#[test]
+fn the_dates_line_names_the_source_of_each_date() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    ok(&pagelamp(&home, &["courses"]));
+    let store = Store::open(&db_path_in(&home)).unwrap();
+    let source = "canvas:q.utoronto.ca";
+    store
+        .upsert_source(&SourceRecord {
+            id: source.into(),
+            kind: SourceKind::Canvas,
+            label: "Demo LMS".into(),
+            config: json!({}),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+    let date = |day: &str| Some(day.parse().unwrap());
+    let courses = [
+        ("1", "DEM332H5 F LEC0101 20269", date("2026-12-08")),
+        ("2", "DEM240H5 F LEC0101 20269", None),
+    ];
+    for (id, code, end) in courses {
+        store
+            .upsert_course(&CourseUpsert {
+                id: format!("{source}/course/{id}"),
+                source_id: source.into(),
+                external_id: id.into(),
+                code: Some(code.into()),
+                name: "Demo".into(),
+                term_start: date("2026-09-08"),
+                term_end: end,
+                url: None,
+                syllabus_text: None,
+                lms: LmsCourseInfo {
+                    course_start: date("2026-09-08"),
+                    course_end: end,
+                    ..LmsCourseInfo::default()
+                },
+            })
+            .unwrap();
+    }
+    let dates = |code: &str| {
+        let said = ok(&pagelamp(&home, &["course", "timeline", code]));
+        let line = said.lines().find(|line| line.contains("Dates:")).unwrap();
+        line.trim().to_string()
+    };
+    assert_eq!(
+        dates("DEM332H5 F LEC0101 20269"),
+        "Dates:     2026-09-08 → 2026-12-08 from the LMS course dates (medium); exams until \
+         2026-12-22 (school calendar)"
+    );
+    assert_eq!(
+        dates("DEM240H5 F LEC0101 20269"),
+        "Dates:     2026-09-08 → 2026-12-08 from the LMS course dates (medium); last class from \
+         the school calendar; exams until 2026-12-22 (school calendar)"
+    );
+    // The student's own last day, next to the LMS's first.
+    let own_end = [
+        "course",
+        "term",
+        "DEM332H5 F LEC0101 20269",
+        "--end",
+        "2026-12-04",
+    ];
+    ok(&pagelamp(&home, &own_end));
+    assert_eq!(
+        dates("DEM332H5 F LEC0101 20269"),
+        "Dates:     2026-09-08 → 2026-12-04 from the LMS course dates (medium); last class from \
+         your dates"
+    );
+}
+
+/// Setting one thing doesn't take back another: the other end of the term, the policy's note.
+#[test]
+fn one_date_keeps_the_other_and_a_policy_keeps_its_note() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let courses = temp.path().join("Courses");
+    demo_courses(&courses);
+    ok(&pagelamp(
+        &home,
+        &["folder", "add", courses.to_str().unwrap()],
+    ));
+    ok(&pagelamp(&home, &["sync"]));
+    let dates = || {
+        let out = json_out(&pagelamp(
+            &home,
+            &["--json", "course", "timeline", "DEMO101"],
+        ));
+        let term = &out["timeline"]["term"];
+        (term["student_start"].clone(), term["student_end"].clone())
+    };
+    let term = |args: &[&str]| pagelamp(&home, &[&["course", "term", "DEMO101"], args].concat());
+    let said = ok(&term(&["--start", "2026-09-08"]));
+    assert!(said.contains("2026-09-08, last day of classes not set"));
+    let both = term(&["--end", "2026-12-18"]);
+    assert!(
+        ok(&both).contains("2026-09-08, last day of classes 2026-12-18"),
+        "the date kept is said too"
+    );
+    assert!(
+        both.stderr.is_empty(),
+        "nothing to check: the student set both"
+    );
+    assert_eq!(dates(), ("2026-09-08".into(), "2026-12-18".into()));
+    ok(&term(&["--start", "2026-09-09"]));
+    assert_eq!(dates(), ("2026-09-09".into(), "2026-12-18".into()));
+    // The date kept is checked against the new one.
+    let wrong = term(&["--end", "2026-08-01"]);
+    assert!(!wrong.status.success());
+    assert!(String::from_utf8_lossy(&wrong.stderr).contains("2026-09-09"));
+    assert_eq!(dates(), ("2026-09-09".into(), "2026-12-18".into()));
+    ok(&term(&["--clear"]));
+    assert_eq!(dates(), (Value::Null, Value::Null));
+    ok(&term(&["--end", "2026-12-18"]));
+    assert_eq!(dates(), (Value::Null, "2026-12-18".into()));
+
+    // A date from 0.1 that the student never checked is confirmed with the other one: the
+    // command says so.
+    ok(&term(&["--start", "2026-01-05"]));
+    let store = Store::open(&db_path_in(&home)).unwrap();
+    let confirmed = || -> Option<Value> { store.setting(CONFIRMED_DATES_KEY).unwrap() };
+    assert!(confirmed().is_some());
+    store.remove_setting(CONFIRMED_DATES_KEY).unwrap();
+    let kept = term(&["--end", "2026-12-18"]);
+    let said = String::from_utf8_lossy(&kept.stderr).into_owned();
+    assert!(
+        said.contains("check the date that was kept, 2026-01-05") && said.contains("--start"),
+        "{said}"
+    );
+    assert_eq!(dates(), ("2026-01-05".into(), "2026-12-18".into()));
+    assert!(confirmed().is_some());
+    assert!(
+        term(&["--end", "2026-12-17"]).stderr.is_empty(),
+        "said once"
+    );
+
+    let policy = |args: &[&str]| {
+        ok(&pagelamp(
+            &home,
+            &[&["course", "policy", "DEMO101"], args].concat(),
+        ))
+    };
+    let saved = || {
+        // (From mid-January 2027 its dates make it a past course.)
+        let courses = json_out(&pagelamp(&home, &["--json", "courses", "--all"]));
+        let course = (courses.as_array().unwrap().iter())
+            .map(|summary| &summary["course"])
+            .find(|course| course["code"] == "DEMO101")
+            .unwrap();
+        (
+            course["ai_policy"].clone(),
+            course["ai_policy_note"].clone(),
+        )
+    };
+    policy(&["prohibited", "--note", "syllabus p. 2"]);
+    policy(&["learning-aid"]);
+    assert_eq!(saved(), ("learning_aid".into(), "syllabus p. 2".into()));
+    policy(&["learning-aid", "--note", "said in class"]);
+    assert_eq!(saved(), ("learning_aid".into(), "said in class".into()));
+    policy(&["learning-aid", "--note", ""]);
+    assert_eq!(saved(), ("learning_aid".into(), Value::Null));
+
+    let help = ok(&pagelamp(&home, &["course", "term", "--help"]));
+    assert!(help.contains("keeps the other as you set it"), "{help}");
+    let help = ok(&pagelamp(&home, &["course", "policy", "--help"]));
+    assert!(help.contains("keeps the note it has"), "{help}");
+    assert!(help.contains("--note \"\""), "{help}");
+}
+
+/// A course whose folder is gone is still listed, as not found, with its settings; the student
+/// removes it like any other course.
+#[test]
+fn a_course_whose_folder_is_gone_is_listed_as_not_found() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let courses = temp.path().join("Courses");
+    demo_courses(&courses);
+    ok(&pagelamp(
+        &home,
+        &["folder", "add", courses.to_str().unwrap()],
+    ));
+    ok(&pagelamp(&home, &["sync"]));
+    ok(&pagelamp(
+        &home,
+        &["course", "policy", "DEMO101", "prohibited"],
+    ));
+    std::fs::remove_dir_all(courses.join("DEMO101 Intro to Demo Studies")).unwrap();
+    let synced = pagelamp(&home, &["sync"]);
+    let said = ok(&synced) + &String::from_utf8_lossy(&synced.stderr);
+    assert!(
+        said.contains("Not in the course folder any more: DEMO101 Intro"),
+        "{said}"
+    );
+    let past = ok(&pagelamp(&home, &["courses", "--past", "-v"]));
+    assert!(past.contains("folder not found"), "{past}");
+    assert!(past.contains("ai_policy=prohibited"), "{past}");
+    assert!(!past.contains("Canvas"), "{past}");
+    let timeline = ok(&pagelamp(&home, &["course", "timeline", "DEMO101"]));
+    assert!(
+        timeline.contains("Lifecycle: folder not found"),
+        "{timeline}"
+    );
+    assert!(!timeline.contains("suggested for removal"), "{timeline}");
+
+    // Kept current by the student, it is listed with its week, and still says it.
+    ok(&pagelamp(&home, &["course", "keep", "DEMO101"]));
+    let current = ok(&pagelamp(&home, &["courses"]));
+    let line = |code: &str| current.lines().find(|l| l.contains(code)).unwrap();
+    assert!(line("DEMO101").contains("[folder not found]"), "{current}");
+    assert!(!line("DEMO202").contains("folder not found"), "{current}");
+
+    ok(&pagelamp(
+        &home,
+        &["course", "remove", "DEMO101", "--now", "--yes"],
+    ));
+    ok(&pagelamp(&home, &["sync"]));
+    let list = json_out(&pagelamp(&home, &["--json", "courses", "--all"]));
+    assert_eq!(list.as_array().unwrap().len(), 1);
+}
+
+/// A sync can turn AI access off for a course. The course lists say so for as long as it is off
+/// for that reason, and so does a restore whose sync did it.
+#[test]
+fn a_course_a_sync_closed_says_why_and_how_to_open_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let courses = temp.path().join("Courses");
+    demo_courses(&courses);
+    ok(&pagelamp(
+        &home,
+        &["folder", "add", courses.to_str().unwrap()],
+    ));
+    ok(&pagelamp(&home, &["sync"]));
+    ok(&pagelamp(&home, &["course", "ai-access", "DEMO202", "off"]));
+    write(&courses, "Archive/kinetics.md", "enzyme kinetics");
+    ok(&pagelamp(&home, &["sync"]));
+    let why = "files of DEMO202 Advanced Demo Studies, which your AI app wasn't allowed to read";
+    let open = "`pagelamp course ai-access \"Archive\" on`";
+    let said = |args: &[&str]| {
+        let out = ok(&pagelamp(&home, args));
+        (out.matches(why).count(), out.matches(open).count())
+    };
+    assert_eq!(said(&["courses"]), (1, 1));
+    assert_eq!(said(&["course", "timeline", "Archive"]), (1, 1));
+    assert_eq!(said(&["course", "timeline", "DEMO202"]), (0, 0));
+    // With "No AI" turning it on would change nothing.
+    ok(&pagelamp(
+        &home,
+        &["course", "policy", "Archive", "prohibited"],
+    ));
+    assert_eq!(said(&["courses"]), (0, 0));
+    ok(&pagelamp(
+        &home,
+        &["course", "policy", "Archive", "unknown"],
+    ));
+    assert_eq!(said(&["courses"]), (1, 1));
+    ok(&pagelamp(&home, &["course", "ai-access", "Archive", "on"]));
+    assert_eq!(said(&["courses"]), (0, 0));
+
+    // A restore: the sync it runs finds another such folder.
+    ok(&pagelamp(
+        &home,
+        &["course", "remove", "DEMO101", "--now", "--yes"],
+    ));
+    let removed = json_out(&pagelamp(&home, &["--json", "course", "removed"]));
+    let id = removed[0]["removed_id"].as_str().unwrap();
+    write(&courses, "Copies/kinetics.md", "enzyme kinetics");
+    let restored = ok(&pagelamp(&home, &["course", "restore", id]));
+    assert!(restored.contains("Restored."), "{restored}");
+    assert!(
+        restored.contains("- Copies: AI access is off for this course now"),
+        "{restored}"
+    );
+    // Its folder is gone: nothing about Canvas.
+    ok(&pagelamp(
+        &home,
+        &["course", "remove", "DEMO101", "--now", "--yes"],
+    ));
+    std::fs::remove_dir_all(courses.join("DEMO101 Intro to Demo Studies")).unwrap();
+    let not_there = ok(&pagelamp(&home, &["course", "restore", id]));
+    assert!(not_there.contains("Not restored"), "{not_there}");
+    assert!(!not_there.contains("Canvas"), "{not_there}");
+}
+
 #[test]
 fn help_explains_arguments_and_removal_prints_json() {
     let temp = tempfile::tempdir().unwrap();
@@ -631,6 +949,7 @@ fn help_explains_arguments_and_removal_prints_json() {
     let id = added["id"].as_str().unwrap();
     let removed = json_out(&pagelamp(&home, &["--json", "sources", "remove", id]));
     assert_eq!(removed["removed"], id);
+    assert_eq!(removed["folders"], serde_json::json!([]));
 }
 
 #[test]
@@ -660,7 +979,8 @@ fn canvas_urls_with_a_path_are_rejected_before_any_network_use() {
 fn a_finished_course_shows_its_lifecycle_not_a_week() {
     use chrono::{Datelike, Local, TimeDelta, Utc};
     use pagelamp_core::model::{
-        CourseUpsert, LmsCourseInfo, MaterialKind, MaterialUpsert, SourceKind, SourceRecord,
+        CourseUpsert, Event, EventKind, LmsCourseInfo, MaterialKind, MaterialUpsert, SourceKind,
+        SourceRecord,
     };
     use pagelamp_core::store::Store;
 
@@ -713,6 +1033,19 @@ fn a_finished_course_shows_its_lifecycle_not_a_week() {
             "Week 3 notes",
             3,
         ),
+        // Its dates are over, but it has an event ahead (below).
+        (
+            SOURCE,
+            "555",
+            "LATE555",
+            LmsCourseInfo {
+                course_start: Some(today - TimeDelta::days(150)),
+                course_end: Some(today - TimeDelta::days(60)),
+                ..LmsCourseInfo::default()
+            },
+            "Week 1 notes",
+            148,
+        ),
         // Named for a later session, with a file left from an earlier year.
         (
             UOFT,
@@ -754,6 +1087,24 @@ fn a_finished_course_shows_its_lifecycle_not_a_week() {
             })
             .unwrap();
     }
+    store
+        .replace_events(
+            SOURCE,
+            &[Event {
+                id: format!("{SOURCE}/assignment/late"),
+                source_id: SOURCE.into(),
+                course_id: Some(format!("{SOURCE}/course/555")),
+                kind: EventKind::AssignmentDue,
+                title: "Deferred report".into(),
+                starts_at: None,
+                ends_at: None,
+                due_at: Some(Utc::now() + TimeDelta::days(5)),
+                url: None,
+                updated_at: Utc::now(),
+                course_hint: None,
+            }],
+        )
+        .unwrap();
     drop(store);
 
     let all = ok(&pagelamp(&home, &["courses", "--all"]));
@@ -765,6 +1116,7 @@ fn a_finished_course_shows_its_lifecycle_not_a_week() {
     for (code, label) in [
         ("OLD909", "inactive"),
         ("DONE777", "ended"),
+        ("LATE555", "finishing"),
         ("DEM210H7", "starts "),
     ] {
         assert!(line(code).contains(label), "{}", line(code));
@@ -788,6 +1140,7 @@ fn a_finished_course_shows_its_lifecycle_not_a_week() {
         [
             ("210", "upcoming", &Value::Null),
             ("777", "ended", &Value::Null),
+            ("555", "finishing", &Value::Null),
             ("909", "inactive", &Value::Null),
         ]
     );
@@ -854,6 +1207,70 @@ fn sync_auto_sets_the_setting_and_status_shows_it() {
         &["sync", "--if-due"],
     ] {
         assert!(!pagelamp(&home, args).status.success(), "{args:?}");
+    }
+}
+
+/// The next deadline in `pagelamp courses` is named by the student's own day: the one on the
+/// clock PageLamp stores dates by (`AsOf`), also in a shell whose `TZ` gives other rules.
+#[test]
+fn the_next_deadline_is_on_the_students_own_day() {
+    use chrono::{TimeDelta, Utc};
+    use pagelamp_core::dates::local_to_utc;
+    use pagelamp_core::model::{Event, EventKind};
+    use pagelamp_core::views::AsOf;
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let courses = temp.path().join("Courses");
+    demo_courses(&courses);
+    ok(&pagelamp(
+        &home,
+        &["folder", "add", courses.to_str().unwrap()],
+    ));
+    ok(&pagelamp(&home, &["sync"]));
+    let store = pagelamp_core::Store::open(&home.join("pagelamp.db")).unwrap();
+    let course = store
+        .list_courses(true)
+        .unwrap()
+        .into_iter()
+        .find(|c| c.code.as_deref() == Some("DEMO101"))
+        .unwrap();
+    let at = AsOf::now_local();
+    let day = at.today + TimeDelta::days(5);
+    for shell in [None, Some("EST5"), Some("<+14>-14"), Some("<-11>11")] {
+        // Where the computer doesn't say which zone it is in, the clock is chrono's `Local`, and
+        // that one follows TZ.
+        if shell.is_some() && at.tz.is_none() {
+            continue;
+        }
+        for (hour, minute) in [(0, 5), (23, 59)] {
+            let time = day.and_hms_opt(hour, minute, 0).unwrap();
+            let due = match at.tz {
+                Some(tz) => local_to_utc(time, &tz),
+                None => local_to_utc(time, &chrono::Local),
+            };
+            let event = Event {
+                id: format!("{}/event/1", course.source_id),
+                source_id: course.source_id.clone(),
+                course_id: Some(course.id.clone()),
+                kind: EventKind::AssignmentDue,
+                title: "Essay plan".into(),
+                starts_at: None,
+                ends_at: None,
+                due_at: due,
+                url: None,
+                updated_at: Utc::now(),
+                course_hint: None,
+            };
+            store.replace_events(&course.source_id, &[event]).unwrap();
+            let mut command = base_command(&home);
+            if let Some(shell) = shell {
+                command.env("TZ", shell);
+            }
+            let listed = ok(&command.args(["courses", "--all"]).output().unwrap());
+            let next = format!("next: Essay plan {}", day.format("%b %-d"));
+            assert!(listed.contains(&next), "{shell:?} {time}: {next}\n{listed}");
+        }
     }
 }
 
@@ -938,7 +1355,13 @@ fn courses_are_grouped_by_lifecycle_with_timeline_and_keep() {
         kept.contains("counts as current until 2099-01-01"),
         "{kept}"
     );
-    assert!(ok(&pagelamp(&home, &["courses"])).contains("DEMO202"));
+    let listed = ok(&pagelamp(&home, &["courses"]));
+    let line = listed.lines().find(|line| line.contains("DEMO202"));
+    // Not "ended", whatever its dates say.
+    assert!(
+        line.is_some_and(|line| line.contains("current") && !line.contains("ended")),
+        "{listed}"
+    );
     let cleared = json_out(&pagelamp(
         &home,
         &["--json", "course", "keep", "DEMO202", "--clear"],

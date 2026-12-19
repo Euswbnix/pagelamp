@@ -73,6 +73,9 @@
     "title": "还没有课程",
     "description": "添加一个数据来源，{{product}} 就能找到你的课程。",
     "descriptionHasSources": "还没有从你的数据来源同步到任何课程。可以现在同步，或者再添加一个数据来源。",
+    "titleRemoved": "这里没有课程",
+    "descriptionRemoved": "你移除的课程在“设置 → 已移除的课程”里。可以现在同步，看看有没有新课程，或者再添加一个数据来源。",
+    "removedCourses": "已移除的课程",
     "addSource": "添加数据来源",
     "syncingTitle": "正在同步你的课程",
     "syncingDescription": "同步完成后，你的课程会显示在这里。"

@@ -77,6 +77,16 @@ describe("translations", () => {
     }
   });
 
+  it("doesn't say who turned a course's AI access off: a folder sync can do it too", () => {
+    for (const [locale, you] of [
+      [en, /\byou\b/i],
+      [zh, /你/],
+    ] as const) {
+      const ai = locale.ai as { blocked: Record<string, string> };
+      expect(ai.blocked.course_ai_turned_off).not.toMatch(you);
+    }
+  });
+
   it("keeps the required policy wording verbatim", () => {
     const common = en.common as Record<string, unknown>;
     expect(common.canvasNotice).toBe(

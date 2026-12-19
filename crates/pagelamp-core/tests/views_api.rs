@@ -428,6 +428,40 @@ fn hidden_courses_are_reachable_only_with_include_hidden() {
 
 // ----- week_materials -------------------------------------------------------------------------
 
+/// A course whose AI access a folder sync turned off says for which courses, as they are called
+/// now. Only where the student looks: those courses can be hidden from the AI app.
+#[test]
+fn a_course_a_sync_closed_says_for_which_courses() {
+    let store = demo_store();
+    let (open, closed, gone) = (cid("101"), cid("202"), cid("gone"));
+    let closers = [
+        (closed.as_str(), "Old name"),
+        (gone.as_str(), "Gone course"),
+    ]
+    .into();
+    let said = |include_hidden: bool| {
+        let list = views::list_courses(&store, include_hidden, at()).unwrap();
+        let listed = list.into_iter().find(|c| c.course.id == open).unwrap();
+        let overview = views::course_overview(&store, &open, include_hidden, at()).unwrap();
+        assert_eq!(listed.ai_access_off_for, overview.ai_access_off_for);
+        listed.ai_access_off_for
+    };
+    assert!(said(true).is_empty());
+    assert_eq!(store.close_for_text_of(&open, &closers).unwrap().len(), 2);
+    let name_now = store.get_course(&closed).unwrap().unwrap().name;
+    let mut names = said(true);
+    names.sort();
+    let mut expected = vec!["Gone course".to_string(), name_now];
+    expected.sort();
+    assert_eq!(names, expected);
+    assert!(said(false).is_empty());
+
+    store.set_course_ai_access(&open, true).unwrap();
+    assert!(said(true).is_empty());
+    store.set_course_ai_access(&open, false).unwrap();
+    assert!(said(true).is_empty(), "the student's own choice");
+}
+
 #[test]
 fn week_materials_uses_hint_then_module_then_publish_date() {
     let store = demo_store();
@@ -451,6 +485,80 @@ fn week_materials_uses_hint_then_module_then_publish_date() {
     assert_eq!(shown, ["practice", "video"]);
     assert_eq!(current.available_weeks, [1, 2, 3]);
     assert_eq!(current.ai_materials, AiMaterialsState::Readable);
+}
+
+/// A file without a week number, posted in a break without one, is in the week before the break:
+/// the one the tab shows during it. The winter break of a full-year course is one too.
+#[test]
+fn a_file_posted_in_a_break_is_in_the_week_before_it() {
+    let store = Store::open_in_memory().unwrap();
+    let source = "canvas:q.utoronto.ca";
+    let course = format!("{source}/course/1");
+    store
+        .upsert_source(&SourceRecord {
+            id: source.into(),
+            kind: SourceKind::Canvas,
+            label: "Demo LMS".into(),
+            config: json!({}),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+    store
+        .upsert_course(&CourseUpsert {
+            id: course.clone(),
+            source_id: source.into(),
+            external_id: "1".into(),
+            code: Some("DEM137Y5 Y LEC0101 20269".into()),
+            name: "Demo Year".into(),
+            term_start: None,
+            term_end: None,
+            url: None,
+            syllabus_text: None,
+            lms: Default::default(),
+        })
+        .unwrap();
+    for (title, published) in [
+        ("Before", "2026-10-21T15:00:00Z"),
+        ("Break reading", "2026-10-28T15:00:00Z"),
+        ("Winter reading", "2026-12-16T15:00:00Z"),
+        ("After", "2027-01-13T15:00:00Z"),
+    ] {
+        store
+            .upsert_material(&MaterialUpsert {
+                id: format!("{source}/file/{title}"),
+                course_id: course.clone(),
+                module_id: None,
+                kind: MaterialKind::File,
+                title: title.into(),
+                url: None,
+                local_path: None,
+                mime: None,
+                published_at: Some(ts(published)),
+                week_hint: None,
+            })
+            .unwrap();
+    }
+    for (day, week, shown) in [
+        ("2026-10-29", 7, vec!["Before", "Break reading"]),
+        ("2026-12-17", 13, vec!["Winter reading"]),
+    ] {
+        let at = AsOf {
+            now: ts(&format!("{day}T15:00:00Z")),
+            today: date(day),
+            tz: None,
+        };
+        let tab = views::week_materials(&store, &course, None, false, at).unwrap();
+        assert_eq!(
+            (tab.week, tab.note_kind),
+            (Some(week), Some(WeekNoteKind::Break))
+        );
+        let mut titles = titles(&tab.materials);
+        titles.sort();
+        assert_eq!(titles, shown, "{day}");
+        assert_eq!(tab.available_weeks, [7, 13, 14], "{day}");
+    }
 }
 
 #[test]
@@ -1598,6 +1706,79 @@ fn a_calendar_in_force_lends_its_own_ends_of_classes_and_exams() {
         .unwrap();
     let nine = views::course_overview(&store, &cid("9"), true, session_at()).unwrap();
     assert!(nine.timeline.term.own_calendar);
+}
+
+/// "The next 7 days" end with that day on the student's clock: an all-day event and work due at
+/// 23:59 on its last day are in it, in every list. 0 days are the rest of today, and days back
+/// start with that day's morning.
+#[test]
+fn deadline_windows_go_by_the_students_days() {
+    use pagelamp_core::dates::{local_to_utc, time_zone};
+
+    for zone in [
+        "America/Toronto",
+        "Pacific/Kiritimati",
+        "Pacific/Pago_Pago",
+        "UTC",
+    ] {
+        let tz = time_zone(zone).unwrap();
+        let moment = |text: &str| local_to_utc(text.parse().unwrap(), &tz).unwrap();
+        // A Saturday morning, ten days before the clocks change in Toronto.
+        let at = AsOf {
+            now: moment("2026-10-24T10:00:00"),
+            today: date("2026-10-24"),
+            tz: Some(tz),
+        };
+        let store = demo_store();
+        let rows: Vec<Event> = [
+            ("22 morning", "2026-10-22T00:00:00"),
+            ("23 morning", "2026-10-23T08:00:00"),
+            ("24 morning", "2026-10-24T09:00:00"),
+            ("24 evening", "2026-10-24T23:59:00"),
+            ("25 all day", "2026-10-25T23:59:59"),
+            ("26 midnight", "2026-10-26T00:00:00"),
+            ("14 all day", "2026-11-14T23:59:59"),
+            ("15 midnight", "2026-11-15T00:00:00"),
+        ]
+        .iter()
+        .map(|(title, due)| {
+            let mut row = event(title, Some("101"), title, "2026-10-24T00:00:00Z");
+            row.due_at = Some(moment(due));
+            row
+        })
+        .collect();
+        store.replace_events(SOURCE, &rows).unwrap();
+        let listed = |ahead: u32, back: u32| {
+            let course = Some("DEMO101");
+            deadline_titles(&views::deadlines(&store, course, ahead, back, false, at).unwrap())
+                .iter()
+                .map(|title| title.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(listed(0, 0), ["24 evening"], "{zone}");
+        assert_eq!(listed(1, 0), ["24 evening", "25 all day"], "{zone}");
+        assert_eq!(
+            listed(0, 1),
+            ["23 morning", "24 morning", "24 evening"],
+            "{zone}"
+        );
+        let coming = ["24 evening", "25 all day", "26 midnight", "14 all day"];
+        assert_eq!(listed(views::UPCOMING_DAYS, 0), coming, "{zone}");
+        // The other two lists of what is coming have the same end.
+        let overview = views::course_overview(&store, "DEMO101", false, at).unwrap();
+        assert_eq!(
+            deadline_titles(&overview.upcoming_deadlines),
+            coming,
+            "{zone}"
+        );
+        let courses = views::list_courses(&store, false, at).unwrap();
+        let demo = courses
+            .iter()
+            .find(|c| c.course.name == "Intro to Demo Studies");
+        assert_eq!(demo.unwrap().counts.upcoming_deadlines, 4, "{zone}");
+        // No end at all.
+        assert_eq!(listed(u32::MAX, u32::MAX).len(), 8, "{zone}");
+    }
 }
 
 /// The student's clock: the same moment with the offset of their zone at that moment, on both

@@ -524,7 +524,7 @@ fn course_structure(
                  AI service)"
             }
             (AiMaterialsState::Readable, MaterialSharing::Allowed) => "yes",
-            (AiMaterialsState::TurnedOff, _) => "no (turned off by the student)",
+            (AiMaterialsState::TurnedOff, _) => "no (turned off in PageLamp)",
             (AiMaterialsState::WithheldByPolicy, _) => "no (the course does not allow AI use)",
         }
     );

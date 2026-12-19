@@ -19,8 +19,10 @@ regex.workspace = true
 url.workspace = true
 walkdir = "2.5"
 mime_guess = "2.0"
-icalendar = { version = "0.17", features = ["parser", "chrono-tz"] }
+# (Without `chrono-tz`: a feed's time zones go through `pagelamp_core::dates::time_zone`.)
+icalendar = { version = "0.17", default-features = false, features = ["parser"] }
 toml = "0.9"
+unicode-normalization = "0.1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 tokio.workspace = true
 

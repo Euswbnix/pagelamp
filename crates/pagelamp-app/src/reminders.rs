@@ -16,7 +16,7 @@
 use std::collections::HashSet;
 
 use chrono::Duration;
-use pagelamp_core::dates::Tz;
+use pagelamp_core::dates::{Tz, time_zone};
 use pagelamp_core::model::Timestamp;
 use pagelamp_core::reminders::{self, CATCH_UP_DAYS, REMINDER_ID_PREFIXES, ReminderInputs};
 pub use pagelamp_core::reminders::{DayOfWeek, Reminder, ReminderKind, ReminderSettings};
@@ -162,7 +162,10 @@ impl App {
             .zone
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        chosen.or_else(|| AsOf::now_local().tz).unwrap_or(Tz::UTC)
+        chosen
+            .or_else(|| AsOf::now_local().tz)
+            .or_else(|| time_zone("UTC"))
+            .expect("UTC is in the bundled table")
     }
 
     /// `now` with the student's date in the reminder zone.

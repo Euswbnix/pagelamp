@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useLocation, useNavigate } from "react-router";
 import {
   useAcknowledgeWhatsNew,
   useSetSyncPrefs,
@@ -20,6 +21,8 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { focusPageHeading } from "@/lib/focus";
+import { paths } from "@/lib/routes";
 import { useSyncStore } from "@/stores/sync";
 import { shownTopics, TOPIC_ICON } from "./whatsNewTopics";
 
@@ -38,11 +41,28 @@ import { shownTopics, TOPIC_ICON } from "./whatsNewTopics";
 export function WhatsNewSheet() {
   const tasks = useStartupTasks();
   const { i18n } = useTranslation("updates");
+  const { key } = useLocation();
+  // "Open Courses" leaves focus on that page's heading: once the sheet is closed (until then it
+  // hides the page from screen readers) and the page has rendered, whichever comes last. The
+  // sheet itself may be gone by then, so this waits here.
+  const [leaving, setLeaving] = useState<{ from: string; closed: boolean } | null>(null);
+  useEffect(() => {
+    if (!leaving?.closed || leaving.from === key) return;
+    setLeaving(null);
+    focusPageHeading();
+  }, [leaving, key]);
   const whatsNew = tasks.data?.whats_new;
   if (!whatsNew) return null;
   const topics = shownTopics(whatsNew.topics, (key) => i18n.exists(key, { ns: "updates" }));
   if (topics.length === 0) return <AcknowledgeUnshown />;
-  return <Sheet since={whatsNew.since ?? null} topics={topics} />;
+  return (
+    <Sheet
+      since={whatsNew.since ?? null}
+      topics={topics}
+      onLeave={() => setLeaving({ from: key, closed: false })}
+      onClosed={() => setLeaving((state) => state && { ...state, closed: true })}
+    />
+  );
 }
 
 /** Nothing to show: still count What's new as read, once, so the update check isn't held. */
@@ -57,8 +77,21 @@ function AcknowledgeUnshown() {
   return null;
 }
 
-function Sheet({ since, topics }: { since: string | null; topics: WhatsNewTopic[] }) {
+function Sheet({
+  since,
+  topics,
+  onLeave,
+  onClosed,
+}: {
+  since: string | null;
+  topics: WhatsNewTopic[];
+  /** A button is about to open another page. */
+  onLeave: () => void;
+  /** The sheet is off the screen. */
+  onClosed: () => void;
+}) {
   const { t } = useTranslation("updates");
+  const navigate = useNavigate();
   const prefs = useUpdatePrefs();
   const setPrefs = useSetUpdatePrefs();
   const acknowledge = useAcknowledgeWhatsNew();
@@ -109,6 +142,7 @@ function Sheet({ since, topics }: { since: string | null; topics: WhatsNewTopic[
           event.preventDefault();
           titleRef.current?.focus();
         }}
+        onCloseAutoFocus={onClosed}
       >
         <DialogHeader>
           <DialogTitle ref={titleRef} tabIndex={-1} className="outline-none">
@@ -146,6 +180,22 @@ function Sheet({ since, topics }: { since: string | null; topics: WhatsNewTopic[
                       />
                       <Label htmlFor={syncSwitchId}>{t("whatsNew.autoSync")}</Label>
                     </div>
+                  ) : null}
+                  {topic === "term_dates" ? (
+                    <Button
+                      type="button"
+                      variant="link"
+                      size="sm"
+                      className="h-auto px-0"
+                      onClick={() => {
+                        // Going there closes the sheet, which counts as read.
+                        void done();
+                        onLeave();
+                        navigate(paths.courses);
+                      }}
+                    >
+                      {t("whatsNew.openCourses")}
+                    </Button>
                   ) : null}
                 </div>
               </li>

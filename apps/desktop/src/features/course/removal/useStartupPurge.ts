@@ -2,7 +2,6 @@ import { useEffect, useRef } from "react";
 import { useStartupTasks } from "@/api/queries";
 import { usePurgeRemovedCourses } from "@/api/removalQueries";
 import { useAfterAutoSync } from "@/features/sources/useAutoSync";
-import { REMOVAL_UI } from "./availability";
 
 /**
  * The app-start purge (calendar design §8.3): when the facade says removed courses wait for it
@@ -15,7 +14,7 @@ import { REMOVAL_UI } from "./availability";
  * after all, doesn't: then the answer after it still says the purge is due, and this hook runs
  * it.
  */
-export function useStartupPurge(enabled: boolean = REMOVAL_UI) {
+export function useStartupPurge() {
   const tasks = useStartupTasks();
   const purge = usePurgeRemovedCourses();
   const turn = useAfterAutoSync();
@@ -23,8 +22,8 @@ export function useStartupPurge(enabled: boolean = REMOVAL_UI) {
   const due = tasks.data?.purge_due === true;
   const { mutate } = purge;
   useEffect(() => {
-    if (!enabled || !due || started.current || turn === null) return;
+    if (!due || started.current || turn === null) return;
     started.current = true;
     mutate({ removedIds: null, permanentIfNoTrash: false });
-  }, [enabled, due, turn, mutate]);
+  }, [due, turn, mutate]);
 }

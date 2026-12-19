@@ -72,6 +72,7 @@ export function createTauriApi(): PageLampApi {
       call("add_folder_source", { path, termStart: termStart ?? null, label: label ?? null }),
     addIcalSource: (feedUrl, label) => call("add_ical_source", { feedUrl, label: label ?? null }),
     updateSourceSecret: (sourceId, secret) => call("update_source_secret", { sourceId, secret }),
+    sourceRemovalPreview: (sourceId) => call("source_removal_preview", { sourceId }),
     removeSource: (sourceId) => call("remove_source", { sourceId }),
 
     syncAll: (req, onEvent) => call("sync_all", { req, onEvent: eventChannel(onEvent) }),

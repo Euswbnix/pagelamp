@@ -1,8 +1,12 @@
-//! Moving downloaded course files to the system Trash (calendar design §8.3, D44).
+//! Moving downloaded course files to the system Trash (calendar design §8.3, D44): those of a
+//! removed course, and a copy nobody changed when a Canvas sync downloaded its newer version.
 //!
 //! - macOS: `NSFileManager.trashItem` only (the `trash` crate's `NsFileManager` method), never
 //!   the Finder/AppleScript method, which asks for the Automation permission and plays a sound.
 //! - Windows: the Recycle Bin; Linux: the freedesktop trash.
+//! - Windows asks the student before it deletes for good what the Recycle Bin can't hold
+//!   (`FOF_WANTNUKEWARNING`). After a No the folder is still there and that is a failure; after a
+//!   Yes it is gone, and the crate reports success. Nothing tells the two successes apart.
 //! - A failure (no Trash on that volume, a network drive, a permission error) leaves the file
 //!   where it is and is reported. Nothing here ever deletes permanently: that only happens on
 //!   the student's explicit "Delete permanently" (`purge_removed_courses`).

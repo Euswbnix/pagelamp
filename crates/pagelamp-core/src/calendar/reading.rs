@@ -21,9 +21,9 @@ use super::validate::{SourceMaterial, ValidationContext, validate};
 use crate::ai_gate::{GatedContext, ManifestEntry};
 use crate::dates::course_date;
 use crate::ingest::sha256_hex;
-use crate::model::{Course, EventKind};
+use crate::model::{Course, EventKind, Timestamp};
 use crate::store::Store;
-use crate::term::{BreakKind, CoursePhase};
+use crate::term::{BreakKind, CoursePhase, ResolvedTerm};
 use crate::views::{AsOf, CourseData};
 
 /// What every reader of one course's calendar shares.
@@ -88,7 +88,7 @@ pub fn reading_inputs(
         .iter()
         .filter(|event| event.kind == EventKind::ClassEvent)
         .filter_map(|event| event.starts_at.or(event.due_at))
-        .map(|instant| course_date(instant, resolved.tz))
+        .map(|instant| class_day(instant, &resolved, at))
         .min();
     Ok(ReadingInputs {
         course_id: course.id.clone(),
@@ -124,6 +124,18 @@ pub fn reading_inputs(
         today: at.today,
         full_year: resolved.full_year,
     })
+}
+
+/// The day of a class event. One with a time is on the school's clock, like the first class of a
+/// syllabus. An all-day one is stored as the end of its day on the student's clock
+/// (`AsOf::end_of_day`), which may be another day at the school.
+fn class_day(instant: Timestamp, resolved: &ResolvedTerm, at: AsOf) -> NaiveDate {
+    let own = course_date(instant, resolved.event_tz);
+    if at.end_of_day(own) == instant {
+        own
+    } else {
+        course_date(instant, resolved.tz)
+    }
 }
 
 impl ReadingInputs {

@@ -264,6 +264,21 @@ describe("AccessoryBar", () => {
       expect(announced()).toContain("Sync finished with problems");
     });
 
+    it("says the problem also when another source of the run had something to say", async () => {
+      await renderIdle();
+      automaticRun("auth_expired_or_revoked");
+      act(() => {
+        const store = useSyncStore.getState();
+        store.apply({ type: "source_started", source_id: "folder", label: "Course folder" });
+        store.apply({ type: "warning", source_id: "folder", message: "Synthetic warning" });
+        store.apply({ type: "source_finished", source_id: "folder", ok: true });
+        store.finish(canvasSummary("auth_expired_or_revoked"), null, true);
+      });
+      expect(announced()).toContain("Sync finished with problems");
+      // Not as a sync that went well, with its green tick.
+      expect(screen.queryByRole("button", { name: /sync/i })).toBeNull();
+    });
+
     it("names the source without a count: only the facade knows how many are due", async () => {
       await renderIdle();
       act(() => {
