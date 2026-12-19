@@ -1,5 +1,6 @@
 : SYNTHETIC fixture (no real API call): shaped after Anthropic's Messages streaming events,
-: https://platform.claude.com/docs/en/build-with-claude/streaming (2026-09-29).
+: https://platform.claude.com/docs/en/build-with-claude/streaming (2026-09-29); the thinking tokens
+: after https://platform.claude.com/docs/en/api/messages/create (2026-12-19).
 
 event: message_start
 data: {"type": "message_start", "message": {"id": "msg_demo1", "type": "message", "role": "assistant", "content": [], "model": "claude-sonnet-5-20260801", "stop_reason": null, "stop_sequence": null, "usage": {"input_tokens": 200, "cache_creation_input_tokens": 1000, "cache_read_input_tokens": 0, "output_tokens": 1}}}
@@ -32,7 +33,7 @@ event: content_block_stop
 data: {"type": "content_block_stop", "index": 1}
 
 event: message_delta
-data: {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": null}, "usage": {"output_tokens": 95}}
+data: {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": null}, "usage": {"output_tokens": 95, "output_tokens_details": {"thinking_tokens": 72}}}
 
 event: message_stop
 data: {"type": "message_stop"}

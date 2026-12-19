@@ -8,6 +8,7 @@
 pub(crate) mod codex;
 mod estimate;
 mod explain;
+mod ledger;
 mod note;
 mod plan;
 pub mod prompts;

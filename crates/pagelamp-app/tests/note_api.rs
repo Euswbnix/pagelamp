@@ -1306,9 +1306,8 @@ async fn changed_after(
         Ok(_) => String::new(),
         Err(err) => err.message.clone(),
     };
-    // The request went out, so it is in the usage ledger, unless its provider is gone.
-    let unused = app.usage_summary(None).unwrap().rows.is_empty();
-    assert_eq!(unused, message.contains("wasn't kept"), "{message}");
+    // The request went out, so it is in the usage ledger, also when its provider is gone.
+    assert_eq!(app.usage_summary(None).unwrap().rows.len(), 1, "{message}");
     (
         (
             result.as_ref().err().map(|err| err.kind),

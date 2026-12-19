@@ -18,6 +18,7 @@ use pagelamp_core::planner::UnscheduledReason;
 use pagelamp_core::views::WeeklyDigest;
 use serde::Serialize;
 
+use crate::course::stop_on_ctrl_c;
 use crate::print_json;
 
 /// A weekday on the command line.
@@ -169,6 +170,7 @@ pub async fn plan(app: &App, args: PlanArgs, json: bool) -> anyhow::Result<()> {
         ui_language: None,
         override_budget: args.over_budget,
     };
+    stop_on_ctrl_c(app, &id);
     let draft = app
         .generate_study_plan(request, &id, progress)
         .await
@@ -308,6 +310,7 @@ pub async fn explain(app: &App, args: ExplainArgs, json: bool) -> anyhow::Result
         ui_language: Some("en".to_string()),
         override_budget: args.over_budget,
     };
+    stop_on_ctrl_c(app, &id);
     let explanation = app
         .explain_week(&args.course, args.week, &id, options, progress)
         .await
@@ -431,6 +434,7 @@ pub async fn note(app: &App, over_budget: bool, saved: bool, json: bool) -> anyh
         override_budget: over_budget,
         automatic: false,
     };
+    stop_on_ctrl_c(app, &id);
     let note = app
         .write_weekly_note(&id, options, progress)
         .await

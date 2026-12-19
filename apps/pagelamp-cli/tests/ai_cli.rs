@@ -122,10 +122,15 @@ fn local_model_server() -> String {
     local_model_server_answering(Some(r#"{"ok":true}"#)).0
 }
 
+/// The answer of a stand-in that never gives one.
+const NO_REPLY: &str = "(no reply)";
+
 /// `local_model_server` with another answer, or none: then it refuses every chat request with an
 /// error that repeats it. Also the bodies of the chat requests it got.
 fn local_model_server_answering(answer: Option<&str>) -> (String, Arc<Mutex<Vec<String>>>) {
     let refuses = answer.is_none();
+    let hangs = answer == Some(NO_REPLY);
+    let mut held = Vec::new();
     let delta = serde_json::json!({
         "choices": [{ "delta": { "content": answer }, "finish_reason": "stop" }]
     });
@@ -173,6 +178,10 @@ fn local_model_server_answering(answer: Option<&str>) -> (String, Arc<Mutex<Vec<
             } else {
                 let body = String::from_utf8_lossy(&body).into_owned();
                 seen.lock().unwrap().push(body.clone());
+                if hangs {
+                    held.push(stream);
+                    continue;
+                }
                 if refuses {
                     status = "401 Unauthorized";
                     let error = serde_json::json!({ "error": { "message": body } });
@@ -366,6 +375,76 @@ fn a_reading_on_this_computer_goes_past_an_http_proxy() {
     assert_eq!(*through_proxy.lock().unwrap(), [""; 0]);
 }
 
+/// Ctrl-C while a model reads or writes: the run is stopped, and what it used is counted. Pressed
+/// twice, or if it never gets to its end, the estimate it began with is.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_stops_a_run_and_counts_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    synced_demo_course_with_syllabus(&home, &temp.path().join("Courses"));
+    // Whatever day it is, this is week 1 or 2 of the course.
+    let start = (Utc::now().date_naive() - chrono::TimeDelta::days(7)).to_string();
+    let term = ["course", "term", "DEMO101", "--start", &start];
+    ok(&pagelamp(&home, &term));
+    let (url, chats) = local_model_server_answering(Some(NO_REPLY));
+    let add = ["--json", "ai", "add", "lm_studio", "--base-url", &url];
+    let added = json_out(&pagelamp(&home, &add));
+    let id = added["provider_id"].as_str().unwrap();
+    let last_run = || -> (usize, String, bool) {
+        let store = Store::open(&home.join("pagelamp.db")).unwrap();
+        let day = chrono::Duration::days(1);
+        let rows = store.ai_usage_between(Utc::now() - day, Utc::now() + day);
+        let rows = rows.unwrap();
+        let last = rows.last().unwrap();
+        (rows.len(), last.outcome.clone(), last.input_uncached > 0)
+    };
+    let runs: [(&str, &[&str]); 4] = [
+        (
+            "course-calendar",
+            &["course", "calendar", "DEMO101", "--read"],
+        ),
+        ("weekly-explanation", &["explain", "DEMO101", "--week", "1"]),
+        ("study-plan", &["plan"]),
+        ("weekly-note", &["note"]),
+    ];
+    for (n, (feature, args)) in (1..).zip(runs) {
+        ok(&pagelamp(
+            &home,
+            &["ai", "use", feature, id, "local-model", "--yes"],
+        ));
+        chats.lock().unwrap().clear();
+        let running = Command::new(env!("CARGO_BIN_EXE_pagelamp"))
+            .env("PAGELAMP_HOME", &home)
+            .env("HOME", &home)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while chats.lock().unwrap().is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{feature}: nothing was sent"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(last_run(), (n, "unfinished".to_string(), true), "{feature}");
+        let interrupted = Command::new("kill")
+            .args(["-INT", &running.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(interrupted.success());
+        let output = running.wait_with_output().unwrap();
+        // Not ended by the signal: it ended itself, with the run's own error.
+        assert_eq!(output.status.code(), Some(1), "{feature}: {output:?}");
+        assert!(stderr(&output).contains("Stopping…"), "{output:?}");
+        assert_eq!(last_run(), (n, "cancelled".to_string(), true), "{feature}");
+    }
+}
+
 #[test]
 fn only_an_allowed_course_is_read_by_a_cloud_model_from_the_cli() {
     let temp = tempfile::tempdir().unwrap();
@@ -401,7 +480,8 @@ fn only_an_allowed_course_is_read_by_a_cloud_model_from_the_cli() {
     assert!(stderr(&chosen).contains("It goes to LM Studio under your account"));
     assert!(stderr(&chosen).contains("Costs, if any, are set by whoever runs this server"));
     assert!(stderr(&chosen).contains("If PageLamp doesn't know this model's price"));
-    assert!(stderr(&chosen).contains("it doesn't count toward your monthly budget"));
+    assert!(stderr(&chosen).contains("the monthly budget can't stop its runs"));
+    assert!(stderr(&chosen).contains("counts toward the budget only with OpenRouter"));
 
     let estimate = [
         "ai",

@@ -350,7 +350,10 @@ pub enum EstimateRequest {
     },
 }
 
-/// "≈ $x" before Generate: an upper bound.
+/// "≈ $x" before Generate: what the run can cost at most, unless a call of it breaks off and is
+/// made again (which the monthly budget is checked for then). The check against the budget adds a
+/// margin to it, in case the count is too low: `would_block` may say `budget_reached` for an
+/// amount that just fits.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CostEstimate {
     /// `None` when the model's price is unknown.
