@@ -1463,6 +1463,11 @@ pub fn focus_produces_graded_work(text: &str) -> bool {
 /// Whether a task is time for the student's own work: "Work on A2", "Finish A2 on your own", "Write
 /// the report yourself", "Write your own draft", "The writing is yours". Not "Give yourself an hour".
 fn is_done_alone(words: &[Word], text: &str) -> bool {
+    done_alone(words, text).0
+}
+
+/// `is_done_alone`, and whether an answer follows "on your own" ("… on your own (answer: 12)").
+fn done_alone(words: &[Word], text: &str) -> (bool, bool) {
     const ANOTHER_SENSE: [&str; 17] = [
         "ask",
         "check",
@@ -1515,14 +1520,16 @@ fn is_done_alone(words: &[Word], text: &str) -> bool {
     });
     // "… on your own (draft)", "… on your own – results and discussion": which part of it. Not
     // "(answers: B, C, D)", "(answers B, C, D)", "(answer: 12)"; "(answers to questions 1-3)",
-    // "(answer questions 1-3)" and "(answer: 300 words)" are parts.
+    // "(answer questions 1-3)", "(answer: 1,000 words)" and "(solution: R script)" are parts.
     static WHICH_PART: LazyLock<Regex> =
         LazyLock::new(|| graded::regex("\\bon your own *[(\\[–‐-]"));
     static ANSWERS: LazyLock<Regex> = LazyLock::new(|| {
         graded::regex(
             "\\bon your own *(?:[(\\[–‐-]+ *(?:answers|solutions) *:\
              |[(\\[–‐—-]+ *(?:(?:answers|solutions)(?: *: *| +)(?:[a-z]|[0-9]+)\\b\
-             |(?:answer|solution) *: *(?:[b-z]\\b|(?:a|[0-9]+) *(?:$|[,;.)\\]]))))",
+             |(?:answer|solution) *: *(?:[b-z](?: *(?:$|[^a-z0-9+ .-]|\\.(?:$|[^a-z0-9]))\
+             | +(?:and|or|is|because)\\b)\
+             |(?:a|[0-9]+(?:[.,][0-9]+)*) *(?:$|[\n;)\\]]|[,.](?:$|[^0-9])))))",
         )
     });
     let lower = text.nfkc().collect::<String>().to_lowercase();
@@ -1538,7 +1545,9 @@ fn is_done_alone(words: &[Word], text: &str) -> bool {
     let your_own = your_own || !gives_answers && WHICH_PART.is_match(&lower);
     let is_yours = (texts.windows(2)).any(|two| matches!(two, ["is" | "are", "yours"]));
     let time_for_it = texts.starts_with(&["work", "on"]);
-    yourself || your_own || is_yours || time_for_it || graded::is_done_alone_in_chinese(text)
+    let is_alone =
+        yourself || your_own || is_yours || time_for_it || graded::is_done_alone_in_chinese(text);
+    (is_alone, gives_answers)
 }
 
 /// `text` (several sentences) without the sentences that ask for graded work or give its
@@ -1805,9 +1814,12 @@ fn asks_for_graded_work(text: &str, wording: Wording) -> bool {
     };
     // Time for the student's own work: only an answer that it gives counts, or words to hand in.
     // Practising something else first excuses no answer, unless all of the work is practice.
-    let own_work = wording != Wording::Sentence && is_done_alone(&words, text);
+    let (own_work, gives_answers) = match wording {
+        Wording::Sentence => (false, false),
+        _ => done_alone(&words, text),
+    };
     let practice = |&at: &usize| at > 0 && is(&words[at - 1], &PRACTICE_WORDS);
-    if own_work
+    if (own_work || gives_answers)
         && (named.is_empty() || !named.iter().all(practice))
         && tells_an_answer(&asked, text)
     {
@@ -4967,12 +4979,16 @@ mod tests {
             "The general solution is y = Ce^(kt) || Quiz 2, before the midterm.",
             "Explain why the solution to question 2 is 12 || Before Quiz 3.",
             "The answer is 12 || Before Quiz 3.",
+            "对照正确答案：订正成完整性约束 || 作业 2。",
+            "对照正确答案：订正成完整约束 || 作业 2。",
             "The pH of the buffer solution is 7.4 || Prepare your report for Lab 3.",
             "The pH of the buffer solution is 7.4 || Prepare your write-up for Lab 3.",
             "The pH of the buffer solution is 7.4 || Before Lab 3 is due.",
             "The general solution is y = Ce^(kt) || Before Assignment 2 and Quiz 3.",
             "The general solution is y = Ce^(kt) || Quiz 2, before the midterm.",
             "The solution to the second question is B || Before Quiz 3.",
+            "核对答案：3 题 B-C-D || 作业 2。",
+            "核对答案：1 题 A2，2 题 B || 作业 2。",
             "The solution to question two is B || Before Quiz 3.",
             // What is handed in, by the title or by the description.
             "The solution to the prelab is 0.12 M || Before Lab 3.",
@@ -5065,6 +5081,17 @@ mod tests {
     fn words_for_how_an_answer_is_dont_hide_one() {
         let goes = |line: &str| {
             let (title, notes) = line.split_once(" || ").unwrap_or((line, ""));
+            "核对答案：3 题 a-c 小题 || 作业 2。",
+            "核对答案：3 题 a 和 b 小题 || 作业 2。",
+            "核对答案：3 题 a-d 四问 || 作业 2。",
+            "核对答案：1-5 题，A 和 B 部分 || 作业 2。",
+            "核对答案：10 题，A2 || 作业 2。",
+            "核对答案：1-5 题，A2 附加题 || 作业 2。",
+            "核对答案：5 道题，A2 讲评后 || 作业 2。",
+            "核对答案：5 道题，题解见讲义 || 作业 2。",
+            "核对答案：5 道题，题意不清的问助教 || 作业 2。",
+            "核对答案：5 道题，题后写一句反思 || 作业 2。",
+            "对照正确答案：订正成完整的步骤 || 作业 2。",
             text_produces_graded_work(title, Some(notes))
         };
         for line in [
@@ -5435,6 +5462,10 @@ mod tests {
             "重做小测 3 的错题 || 对照讲评，弄清正确答案是如何得出的。",
             "重做小测 3 的错题 || 先做错题，再写出正确的答案。",
             "小测 3 错题本 || 把每道错题写出解答过程。",
+            "Answer the A2 reflection question on your own (answer: 1,000 words)",
+            "Answer the A2 reflection question on your own (answer: 1.5 pages)",
+            "Write up Lab 2 on your own (solution: R script)",
+            "Write up Lab 2 on your own (solution: C++ program)",
             "独立完成作业 2 || 写明结论是如何得出的，提交前检查单位。",
             "独立完成作业 2 || 写明每一步是根据哪个公式得出的。",
             "Work on Lab report 3 on your own || Finish the draft of the report, then check the references.",
@@ -5516,6 +5547,19 @@ mod tests {
             "Prepare for Quiz 3 || The correct choices are 1-B, 2-D and 3-A.",
             "Compare your notes with A2, then write the answers",
             "分别写出作业 2 第 1–3 题的答案",
+            "Solve Assignment 3 on your own – answer: 12",
+            "Solve Assignment 3 on your own (answer: 12, 13)",
+            "Solve Assignment 3 on your own (answer: 1,2,3)",
+            "Solve Assignment 3 on your own (answer: 3.5)",
+            "Solve Assignment 3 on your own (answer: B.)",
+            "Solve Assignment 3 on your own – answer: B. Then check it",
+            "Solve Assignment 3 on your own (answer: B and D)",
+            "Solve Assignment 3 on your own (answer: B/D)",
+            "Solve Assignment 3 on your own (answer: C because it grows)",
+            "Solve Assignment 3 on your own (solution: x > 4)",
+            // One answer in brackets doesn't hide the others behind what is studied first.
+            "Read week 3, then solve Assignment 3 on your own (solution: x = 4) || Answer to question 2: inflation.",
+            "Review week 3, then do Assignment 3 on your own (answer: 12). Answer to question 3: D",
             "小测 4 的重点 || 第一题选 C，第三题选 A。",
             "独立准备作业 7 || 正确答案是：利率上升抑制投资。",
             "写出作业 2 的答案 || 检查自己是否理解。",
