@@ -70,7 +70,13 @@ const FIT_DISAGREE_DAYS: i64 = 7;
 const MIN_FIT_WEEKS: usize = 3;
 const LMS_BEFORE_DAYS: i64 = 7;
 const LMS_AFTER_DAYS: i64 = 21;
-const CLASS_EVENT_DAYS: i64 = 3;
+/// So many days a class event may come before the first class.
+const CLASS_EVENT_BEFORE_DAYS: i64 = 3;
+/// And so many after it: a weekly class first meets within the week.
+const CLASS_EVENT_AFTER_DAYS: i64 = 6;
+/// How far back every sync reads class events (Canvas's own calendar with a token: 7 days; a
+/// calendar feed: 30). What came before is gone from the database.
+const CLASS_EVENTS_KEPT_DAYS: i64 = 7;
 const MIN_NOTE_SAMPLES: usize = 3;
 
 /// What a proposed date is.
@@ -225,7 +231,8 @@ pub struct CrossChecks {
     pub fit: Option<(NaiveDate, usize)>,
     /// The LMS course's start, when plausible.
     pub lms_course_start: Option<NaiveDate>,
-    /// The earliest class event linked to the course.
+    /// The earliest class event linked to the course that the last sync read: the first one of
+    /// the term only near its start (`class_event_disagrees`).
     pub first_class_event: Option<NaiveDate>,
     /// Week-numbered material observations: (posting day, week).
     pub observations: Vec<(NaiveDate, u32)>,
@@ -982,7 +989,7 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         }
     }
     if let Some(event) = input.checks.first_class_event
-        && days_between(event, calendar.segments[0].first_class).abs() > CLASS_EVENT_DAYS
+        && class_event_disagrees(event, calendar.segments[0].first_class, input.today)
     {
         conflicts.push(CalendarConflict {
             code: ConflictCode::DisagreesWithClassEvent,
@@ -1647,6 +1654,15 @@ pub struct ProposalOutcome {
     pub resulting_week_today: Option<u32>,
     pub resulting_phase: CoursePhase,
     pub changes: Vec<CalendarChange>,
+}
+
+/// V8: whether the earliest class event disagrees with the proposed first class. One before it
+/// always does. One after it only while the sync still holds the first classes: later in the term
+/// the earliest event is simply last week's, and that the first ones are missing says nothing.
+fn class_event_disagrees(event: NaiveDate, first_class: NaiveDate, today: NaiveDate) -> bool {
+    let after = days_between(first_class, event);
+    let holds_the_start = days_between(first_class, today) <= CLASS_EVENTS_KEPT_DAYS;
+    after < -CLASS_EVENT_BEFORE_DAYS || (after > CLASS_EVENT_AFTER_DAYS && holds_the_start)
 }
 
 /// §7.6: today's week and phase under `calendar`, and what changes compared with `current`.
@@ -2596,7 +2612,7 @@ mod tests {
             fit: Some((date(2026, 9, 14), 3)),
             // 29 days before the first class: outside −7/+21.
             lms_course_start: Some(date(2026, 8, 10)),
-            first_class_event: Some(date(2026, 9, 15)),
+            first_class_event: Some(date(2026, 9, 4)),
             observations: Vec::new(),
             school_reading_weeks: Vec::new(),
             stated: Vec::new(),
@@ -2636,6 +2652,37 @@ mod tests {
         let a = assemble(&i).unwrap();
         assert!(a.disagrees_with_notes && !a.passing);
         assert!(open(&a).contains(&disagree));
+    }
+
+    /// A sync reads class events only so far back. Later in the term the earliest one it has is
+    /// no first class, and it isn't offered as one.
+    #[test]
+    fn class_events_disagree_only_while_they_can_show_the_first_class() {
+        let v = validated(fall(), Vec::new());
+        let options = |event: NaiveDate, today: NaiveDate| {
+            let mut i = input(&v, today);
+            i.checks.first_class_event = Some(event);
+            let a = assemble(&i).unwrap();
+            let class = ConflictCode::DisagreesWithClassEvent;
+            let conflict = a.conflicts.into_iter().find(|c| c.code == class);
+            conflict.map(|c| c.options.iter().map(|o| o.date).collect::<Vec<_>>())
+        };
+        let first = date(2026, 9, 8);
+        // At the start of the term: a weekly class first meets within the week.
+        let start = date(2026, 9, 15);
+        assert_eq!(options(date(2026, 9, 14), start), None);
+        let later = date(2026, 9, 15);
+        assert_eq!(options(later, start), Some(vec![first, later]));
+        assert_eq!(options(later, date(2026, 8, 20)), Some(vec![first, later]));
+        // A day more, and the sync may have left the first classes out.
+        assert_eq!(options(later, date(2026, 9, 16)), None);
+        assert_eq!(options(date(2026, 10, 14), date(2026, 10, 20)), None);
+        // One before the first class disagrees whenever it is seen.
+        for today in [date(2026, 8, 20), start, date(2026, 11, 2)] {
+            assert_eq!(options(date(2026, 9, 5), today), None);
+            let before = date(2026, 9, 4);
+            assert_eq!(options(before, today), Some(vec![first, before]));
+        }
     }
 
     #[test]
