@@ -23,7 +23,7 @@ use pagelamp_core::ai::{
 use pagelamp_core::calendar::candidates::{CandidateLeftOut, CandidateReason};
 use pagelamp_core::calendar::proof::NotShownCode;
 use pagelamp_core::calendar::proposal::CalendarProposal;
-use pagelamp_core::dates::{days_between, week_one_monday};
+use pagelamp_core::dates::{days_between, monday_of, week_one_monday};
 use pagelamp_core::model::*;
 use pagelamp_core::secrets::{MemorySecrets, SecretBackend};
 use pagelamp_core::store::{GenerationStatus, Store};
@@ -2041,6 +2041,46 @@ fn app_with_a_bare_outline(dir: &Path) -> App {
     app
 }
 
+/// A full-year course whose outline gives only the first class of the first half: the card says the
+/// week that accepting gives, also past the length of a half.
+#[test]
+fn a_proposal_for_a_full_year_course_says_the_week_accepting_gives() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let store = Store::open(&app.db_path()).unwrap();
+    // The Tuesday 20 weeks before this week's, whatever day it is today.
+    let first = monday_of(day(0)) - TimeDelta::days(20 * 7 - 1);
+    store
+        .upsert_course(&CourseUpsert {
+            id: course_id("137"),
+            source_id: SOURCE.into(),
+            external_id: "137".into(),
+            code: Some("DEMO137".into()),
+            name: "Demo course 137".into(),
+            term_start: None,
+            term_end: None,
+            url: None,
+            syllabus_text: None,
+            lms: LmsCourseInfo {
+                term_name: Some("Full Year".into()),
+                ..LmsCourseInfo::default()
+            },
+        })
+        .unwrap();
+    let dates = format!("Classes begin {}.", spoken(first));
+    let kind = MaterialKind::File;
+    add_material(&store, "137", "file/y", kind, "Course outline", &dates);
+    app.scan_course_calendar("DEMO137").unwrap().unwrap();
+
+    let shown = app.course_calendar("DEMO137").unwrap().proposals.remove(0);
+    assert_eq!(shown.resulting_week_today, Some(21), "{shown:?}");
+    assert_eq!(shown.resulting_phase, CoursePhase::Teaching);
+    app.accept_calendar_proposal(shown.id, None).unwrap();
+    let timeline = app.course_timeline("DEMO137").unwrap();
+    assert_eq!(timeline.current_week, shown.resulting_week_today);
+    assert_eq!(timeline.phase, shown.resulting_phase);
+}
+
 /// "These dates are right" ends the estimate without a change of the dates, once.
 #[test]
 fn the_dates_in_force_can_be_confirmed_as_they_are() {
@@ -2163,6 +2203,49 @@ async fn a_renamed_folder_brings_no_dismissed_proposal_back() {
     std::fs::write(renamed.join("Course outline.md"), more).unwrap();
     sync().await.unwrap();
     assert_eq!(proposals().len(), 1);
+}
+
+/// A proposal that waits stays the one it is when the course's folder gets a new name, so a card
+/// that is open can still be accepted: what it quotes names the file where it is now.
+#[tokio::test]
+async fn a_waiting_proposal_stays_when_its_folder_is_renamed() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = App::open_at_with_secrets(temp.path().join("data"), Arc::new(MemorySecrets::new()))
+        .unwrap();
+    let root = temp.path().join("Courses");
+    let outline = root.join("DEMO707 Field Methods/Course outline.md");
+    std::fs::create_dir_all(outline.parent().unwrap()).unwrap();
+    let dates = format!("{}\n{}", first_class_words(), last_class_words());
+    let words = format!("# DEMO707 Course Outline\n\n{dates}\n\n{}", week_rows());
+    std::fs::write(&outline, words).unwrap();
+    let source = app.add_folder_source(&root, None, None).unwrap();
+    let sync = || app.sync_source(&source.id, pagelamp_app::SyncRequest::default(), |_| {});
+    let proposals = || app.course_calendar("DEMO707").unwrap().proposals;
+    sync().await.unwrap();
+    let open = proposals().remove(0);
+    let addresses = |proposal: &CalendarProposal| {
+        let json = serde_json::to_string(proposal).unwrap();
+        (
+            json.matches("DEMO707%20Field%20Methods").count(),
+            json.matches("DEMO707%20Fall").count(),
+        )
+    };
+    let (quoted, none) = addresses(&open);
+    assert!(quoted > 0 && none == 0, "{open:?}");
+
+    std::fs::rename(outline.parent().unwrap(), root.join("DEMO707 Fall")).unwrap();
+    // The sync that finds the new name, the one after it, and a scan the student asks for.
+    for _ in 0..2 {
+        sync().await.unwrap();
+        let now = proposals();
+        assert_eq!(now.len(), 1);
+        assert_eq!(now[0].id, open.id);
+        assert_eq!(addresses(&now[0]), (0, quoted));
+    }
+    let scanned = app.scan_course_calendar("DEMO707").unwrap().unwrap();
+    assert_eq!(scanned.id, open.id);
+    let view = app.accept_calendar_proposal(open.id, None).unwrap();
+    assert_eq!(view.accepted.unwrap().calendar, open.calendar);
 }
 
 /// Choosing the proposal's own dates accepts it as it is, and a question can be answered although

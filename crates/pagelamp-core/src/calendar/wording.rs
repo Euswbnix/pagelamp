@@ -1136,25 +1136,53 @@ static DAYS_OFF: LazyLock<Regex> = LazyLock::new(|| {
             r"|(?:not|never|{class}\s+isn['’]t)\s+(?:be\s+)?(?:held|taking\s+place|take\s+place|meet(?:ing)?|have\s+(?:a\s+)?{class}|in\s+session)",
             r"|\w*n['’]t\s+(?:be\s+)?(?:held|taking\s+place|take\s+place|meet(?:ing)?|have\s+(?:a\s+)?{class}|(?:any\s+|a\s+)?{class}|in\s+session)|without\s+(?:a\s+)?{class}",
             r"|(?:teaching|lecture|class)[-\s]free|non[-\s](?:teaching|contact|instructional)|(?:consolidation|activity|enrichment|flex(?:ible)?|catch[-\s]?up|independent\s+(?:work|study)|self[-\s]study)\s+weeks?|well(?:ness|[-\s]?being)\s+(?:days?|weeks?)",
-            r"|pas\s+de\s+(?:s[ée]ance|s[ée]minaire|cours)|keine?\s+(?:vorlesung|sitzung|veranstaltung|seminar|lehre)|f[äa]llt\s+(?:\w+\s+){{0,4}}aus|entf[äa]llt|vorlesungsfrei\w*|\w*ferien|feiertage?)(?-u:\b)",
+            r"|pas\s+de\s+(?:s[ée]ance|s[ée]minaire|cours)",
+            r"|keine?\s+(?:vorlesung(?:en)?|sitzung(?:en)?|(?:lehr)?veranstaltung(?:en)?|seminare?|lehre|unterricht)|(?:f[äa]llt|fallen)\s+(?:[\w.,]+\s+){{0,6}}aus|entf[äa]ll(?:t|en)",
+            r"|find(?:et|en)\s+(?:[\w.,]+\s+){{0,8}}nicht\s+statt|find(?:et|en)\s+(?:[\w.,]+\s+){{0,6}}keine?\s+(?:\w+\s+){{1,3}}statt",
+            r"|(?:vorlesungs|unterrichts)frei\w*|(?:vorlesungs|semester|weihnachts)pausen?|lesewochen?|\w*ferien|feiertage?)(?-u:\b)",
             r"|(?-u:\b)(?:annul[ée]|ferm(?:é|ee))|[不没沒]上[课課]|[无無][课課]|[没沒]有?[课課]|暂停|暫停|取消|[长長]假|[国國][庆慶]",
         ),
         class = class
     ))
 });
 
-/// `text` without "closed book", "a ten-minute break" and the like (positions stay).
+/// `text` without "closed book", "a ten-minute break", what the marks are made of ("Auf die
+/// Klausur entfallen 60 Prozent der Note") and the like (positions stay).
 fn without_other_breaks(text: &str) -> String {
     static OTHER: LazyLock<Regex> = LazyLock::new(|| {
         regex(
             r"(?i)(?-u:\b)(?:closed[-\s]books?|break\s+(?:statements?|points?|down|up|out|even)|(?:(?:\d+|five|ten|fifteen)[-\s]?min(?:ute)?s?\.?|short|coffee|lunch|bathroom)\s+breaks?)(?-u:\b)",
         )
     });
-    OTHER
-        .replace_all(text, |found: &regex::Captures<'_>| {
-            " ".repeat(found[0].len())
-        })
-        .into_owned()
+    static SHARE: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?i)(?-u:\b)entf[äa]ll(?:t|en)(?-u:\b)"));
+    static ON: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)(?-u:\b)auf(?-u:\b)"));
+    static OF_THE_MARK: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?i)%|(?-u:\b)prozent(?-u:\b)|(?:punkten?|noten?)(?-u:\b)"));
+    // ("Die Sitzung 10.11. entfällt": no sign of a date, but it may be one.)
+    static DAY: LazyLock<Regex> = LazyLock::new(|| regex(r"\d{1,2}\.\s?\d{1,2}\."));
+    let blank = |found: &regex::Captures<'_>| " ".repeat(found[0].len());
+    let mut own = OTHER.replace_all(text, blank).into_owned();
+    if !SHARE.is_match(&own) {
+        return own;
+    }
+    let is_share = |sentence: &&str| {
+        SHARE.is_match(sentence)
+            && ON.is_match(sentence)
+            && OF_THE_MARK.is_match(sentence)
+            && !DAY.is_match(sentence)
+            && find_dates(sentence, Some(NumericOrder::German)).is_empty()
+    };
+    for sentence in sentences(text).into_iter().filter(is_share) {
+        let at = sentence.as_ptr() as usize - text.as_ptr() as usize;
+        for found in SHARE.find_iter(sentence) {
+            own.replace_range(
+                at + found.start()..at + found.end(),
+                &" ".repeat(found.len()),
+            );
+        }
+    }
+    own
 }
 
 /// Where the words are that name days off (`names_days_off`).

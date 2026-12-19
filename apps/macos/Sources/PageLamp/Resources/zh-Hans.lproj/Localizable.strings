@@ -592,6 +592,7 @@
 "calendar.sameSession.ownDates" = "已有自己的日期，勾选后会被替换。";
 "calendar.sameSession.sourceCalendar" = "这门课按自己的日历计算周数，不能在这里把它用于其他课。请用 %1$@ 命令复制整份日历，包括假期和考试日期。";
 "calendar.sameSession.sourceCalendarRefused" = "这门课的日历里没有第一天上课的日期，所以不能用于其他课。";
+"calendar.sameSession.startsLate" = "这些日期比学期开始得晚，只用于这门课。";
 "calendar.sameSession.undo" = "撤销";
 "calendar.sameSession.undoFailed" = "其他课没能恢复，它们仍是这门课的日期。";
 "calendar.signal.dates" = "课程日期";

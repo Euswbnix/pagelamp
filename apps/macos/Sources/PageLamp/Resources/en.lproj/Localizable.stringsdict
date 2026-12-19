@@ -147,6 +147,22 @@
 			<string>Not used in %1$@: they count their weeks from calendars of their own. Change those calendars with the %2$@ command.</string>
 		</dict>
 	</dict>
+	<key>calendar.sameSession.skipped.starts_late</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%2$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>Not used in %1$@: the dates here start later than the term.</string>
+			<key>other</key>
+			<string>Not used in %1$@: the dates here start later than the term.</string>
+		</dict>
+	</dict>
 	<key>calendar.sameSession.skipped.unknown_course</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>

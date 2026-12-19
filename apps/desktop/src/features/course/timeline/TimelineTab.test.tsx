@@ -721,6 +721,10 @@ describe("Timeline tab — also use these dates in", () => {
       one: "it's the course these dates are from.",
       other: "it's the course these dates are from.",
     },
+    starts_late: {
+      one: "the dates here start later than the term.",
+      other: "the dates here start later than the term.",
+    },
     dates_not_confirmed: {
       one: "the dates here aren't confirmed yet. Save them, then try again.",
       other: "the dates here aren't confirmed yet. Save them, then try again.",
@@ -1249,6 +1253,7 @@ describe("Timeline tab — also use these dates in", () => {
       campus: null,
       courses: [],
       copy_refused: false,
+      starts_late: false,
       copy_in_doubt: false,
     });
     await screen.findByLabelText("First day of classes");

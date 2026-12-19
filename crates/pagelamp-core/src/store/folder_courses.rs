@@ -38,8 +38,9 @@ const EMPTY_FILE: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca49599
 const FOLLOWING_TABLES: [&str; 3] = ["events", "generations", "course_calendars"];
 
 /// The JSON columns that name courses, modules or materials by id.
-const JSON_WITH_IDS: [(&str, &str); 8] = [
+const JSON_WITH_IDS: [(&str, &str); 9] = [
     ("courses", "calendar_sources"),
+    ("course_calendars", "checks_json"),
     ("course_calendars", "evidence_json"),
     ("course_calendars", "manifest_json"),
     ("course_tombstones", "settings_json"),
@@ -139,7 +140,8 @@ impl Store {
     /// Give a course a new id, for a folder with a new name: everything the student set stays
     /// with it, and what refers to it (events, calendars, generated items, the study plan,
     /// records in settings) follows. `prefixes` are the old and new start of the ids of its
-    /// modules and materials; their rows go, and the sync reads them again under the new ids.
+    /// modules and materials, and of the addresses of its files; their rows go, and the sync reads
+    /// them again under the new ids.
     /// `NotFound` for an unknown course; the new id must be free.
     pub fn change_course_id(
         &self,
@@ -280,10 +282,9 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .unwrap();
-        // These hold no ids: dates and labels, counts, a source's config, a probe, AI labels.
+        // These hold no ids: dates and labels, a source's config, a probe, AI labels.
         let without_ids = [
             ("course_calendars", "calendar_json"),
-            ("course_calendars", "checks_json"),
             ("model_providers", "last_probe_json"),
             ("sources", "config_json"),
             ("study_plans", "ai_label_json"),

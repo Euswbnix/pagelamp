@@ -1673,7 +1673,7 @@ pub fn outcome_of(
         &resolution_of(calendar),
         Confidence::High,
         today,
-        full_year || calendar.segments.len() == 2,
+        full_year,
         false,
         None,
     );

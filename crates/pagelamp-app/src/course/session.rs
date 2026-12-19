@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{NaiveDate, Utc};
 use pagelamp_core::calendar::CalendarInForce;
-use pagelamp_core::model::TermAnchorSource;
+use pagelamp_core::model::{Course, TermAnchorSource};
 use pagelamp_core::store::Store;
 use pagelamp_core::term::{CONFIRMED_DATES_KEY, COPIED_DATES_KEY};
 use pagelamp_core::views::{self, AsOf};
@@ -38,6 +38,11 @@ pub struct SessionCourses {
     /// written by something else can be. Any other calendar is copied whole.
     #[serde(default)]
     pub copy_refused: bool,
+    /// The student's dates here start later than the term: the student joined late, or the course
+    /// begins in a later week or in the second half of the year. The other courses began when the
+    /// term did, so nothing is copied (`ApplySkipReason::StartsLate`).
+    #[serde(default)]
+    pub starts_late: bool,
     /// PageLamp doubts the course's calendar in force: when it was proposed, the course's
     /// materials put its weeks elsewhere or didn't show all of it, or a date it was read from is
     /// gone from the syllabus since. It counts weeks at Medium, and a copy made now does too,
@@ -80,6 +85,9 @@ pub enum ApplySkipReason {
     FromCourse,
     /// The course to copy from has no dates of the student's.
     NoDates,
+    /// The dates of the course to copy from start later than the term
+    /// (`SessionCourses::starts_late`).
+    StartsLate,
     /// The course to copy from has dates from PageLamp 0.1 the student never confirmed: saving
     /// them confirms them first.
     DatesNotConfirmed,
@@ -149,6 +157,16 @@ fn can_copy(in_force: &CalendarInForce) -> bool {
     !in_force.calendar.segments.is_empty()
 }
 
+/// `SessionCourses::starts_late`: the same dates lend the session no start either
+/// (`pagelamp_core::term::same_session::donor`).
+fn starts_late(store: &Store, course: &Course, has_calendar: bool) -> pagelamp_core::Result<bool> {
+    let dates = store.course_term_data(&course.id)?.unwrap_or_default();
+    if !has_calendar && dates.user_term_start.is_none() {
+        return Ok(false);
+    }
+    views::starts_late(store, course, AsOf::now_local())
+}
+
 impl App {
     /// The other courses of `course`'s session (code, name or id), each with the dates it
     /// counts its weeks from now, for "apply these dates to my other courses this term".
@@ -173,12 +191,14 @@ impl App {
         }
         let in_force = views::calendar_of(&store, &course.id)?;
         let copy_refused = in_force.as_ref().is_some_and(|c| !can_copy(c));
+        let starts_late = !copy_refused && starts_late(&store, &course, in_force.is_some())?;
         let copy_in_doubt = !copy_refused && in_force.is_some_and(|c| c.in_doubt());
         Ok(SessionCourses {
             session: view.session,
             campus: view.campus,
             courses,
             copy_refused,
+            starts_late,
             copy_in_doubt,
         })
     }
@@ -189,7 +209,8 @@ impl App {
     /// its exam period, without quotes, labels or a model's name (`Store::copy_calendar`), and
     /// at Medium when PageLamp doubts it (`SessionCourses::copy_in_doubt`). With plain
     /// dates it gives its first and last day of classes; only confirmed ones are copied (0.1
-    /// dates the student never confirmed are refused: saving them first confirms them). A course
+    /// dates the student never confirmed are refused: saving them first confirms them). Dates that
+    /// start later than the term stay in their course (`SessionCourses::starts_late`). A course
     /// with a calendar of its own is skipped; a copied calendar isn't one, and is replaced. A
     /// course named twice gets the dates once. Each copy remembers where it came from until the
     /// course's own dates are saved again. One transaction; the report says what was skipped and
@@ -212,6 +233,7 @@ impl App {
         }
         let dates = store.course_term_data(&from.id)?.unwrap_or_default();
         let (start, end) = (dates.user_term_start, dates.user_term_end);
+        let late = starts_late(&store, &from, source_calendar.is_some())?;
         let now = Utc::now();
         Ok(store.in_transaction(|store| {
             let confirmed = confirmed_courses(store)?;
@@ -239,6 +261,8 @@ impl App {
                     Some(ApplySkipReason::NotSameSession)
                 } else if source_calendar.is_none() && start.is_none() && end.is_none() {
                     Some(ApplySkipReason::NoDates)
+                } else if late {
+                    Some(ApplySkipReason::StartsLate)
                 } else if source_calendar.is_none() && !confirmed.contains(&from.id) {
                     // An accepted or saved calendar is the student's own.
                     Some(ApplySkipReason::DatesNotConfirmed)

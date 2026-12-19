@@ -439,6 +439,9 @@ pub fn copy_skipped(reason: ApplySkipReason, course: &str) -> String {
         ApplySkipReason::NotSameSession => "not a course of the same session".to_string(),
         ApplySkipReason::FromCourse => "it is the course to copy from".to_string(),
         ApplySkipReason::NoDates => "the course to copy from has no dates you set".to_string(),
+        ApplySkipReason::StartsLate => {
+            "the dates of the course to copy from start later than the term".to_string()
+        }
         ApplySkipReason::DatesNotConfirmed => format!(
             "the dates of the course to copy from were set in {PRODUCT_NAME} 0.1 and never \
              confirmed: save them with `{CLI_NAME} course term` first"
