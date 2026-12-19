@@ -8,6 +8,7 @@
 //! Everything after that is pure.
 
 use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use chrono::NaiveDate;
 
@@ -21,6 +22,7 @@ use super::text::rebuild_parts;
 use super::validate::{SourceMaterial, ValidDate, Validated, ValidationContext, validate};
 use crate::ai_gate::{GatedContext, ManifestEntry};
 use crate::dates::course_date;
+use crate::diagnostics::expect_panics;
 use crate::ingest::sha256_hex;
 use crate::model::{Course, EventKind, Timestamp};
 use crate::store::Store;
@@ -182,8 +184,30 @@ impl ReadingInputs {
         if validated.bad_output {
             return Err(BadOutput);
         }
-        let checks = self.second_look(&validated, sources);
-        self.assemble(&validated, checks, current)
+        self.assemble_after(&validated, current, || {
+            self.second_look(&validated, sources)
+        })
+    }
+
+    /// The answer may have been paid for: a second look that panics takes nothing from it. Then
+    /// nothing shows its dates either, so it doesn't pass.
+    fn assemble_after(
+        &self,
+        validated: &Validated,
+        current: Option<&CourseCalendar>,
+        second_look: impl FnOnce() -> CrossChecks,
+    ) -> Result<Assembled, BadOutput> {
+        match catch_unwind(AssertUnwindSafe(|| expect_panics(second_look))) {
+            Ok(checks) => self.assemble(validated, checks, current),
+            Err(_) => {
+                let assembled = self.assemble(validated, self.checks.clone(), current)?;
+                Ok(Assembled {
+                    low_quality: true,
+                    passing: false,
+                    ..assembled
+                })
+            }
+        }
     }
 
     /// What the materials the reader had state in plain words (`scan::plain_statements`) and
@@ -1869,6 +1893,26 @@ pub(super) mod tests {
         assert_eq!(asks(&proposal, DateKind::BreakSpan), [["2026-10-26"]]);
         let quotes = &proposal.conflicts[0].options[0].evidence;
         assert_eq!(quotes.len(), 3, "the break's, and one for each class");
+    }
+
+    /// What the reader answered stays a proposal, but not one that passes.
+    #[test]
+    fn a_second_look_that_panics_takes_nothing_from_the_answer() {
+        let text = "Fall 2026\n\
+            The first class is on September 10. The last class is on December 3.\n\
+            Week 1 (September 10): Soap\nWeek 2 (September 17): Glass\n\
+            Week 12 (November 26): Tiles\nWeek 13 (December 3): Review\n";
+        let inputs = inputs(&[("outline", text)], FALL);
+        let validated = validate(&scan(&inputs.sources), &inputs.sources, &inputs.validation);
+        let good = inputs.assemble_after(&validated, None, || {
+            inputs.second_look(&validated, &inputs.sources)
+        });
+        let good = good.unwrap();
+        assert!(good.passing, "{:?}", good.not_shown);
+        let after = inputs.assemble_after(&validated, None, || panic!("demo"));
+        let after = after.unwrap();
+        assert_eq!(after.calendar, good.calendar);
+        assert!(after.low_quality && !after.passing);
     }
 
     #[test]

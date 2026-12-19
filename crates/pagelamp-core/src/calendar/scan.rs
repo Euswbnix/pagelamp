@@ -521,7 +521,10 @@ fn leave_out_the_schools(claims: &mut Vec<ExtractedClaim>) {
         )
     });
     let schools = |claim: &ExtractedClaim| {
-        let at = claim.quote.find(&claim.label).unwrap_or(0);
+        // (The quote of a long line may be cut to the part without the words.)
+        let Some(at) = claim.quote.find(&claim.label) else {
+            return false;
+        };
         // The words themselves, with the season right before them.
         let from = claim.quote[..at].char_indices().rev().nth(7);
         let named = &claim.quote[from.map_or(0, |(from, _)| from)..at + claim.label.len()];
@@ -1765,6 +1768,34 @@ mod tests {
         )]));
         let kinds: Vec<ClaimKind> = extraction.claims.iter().map(|c| c.kind).collect();
         assert_eq!(kinds, [ClaimKind::FinalExam]);
+    }
+
+    /// The quote of a long line may hold the date of a break and not the words that name it.
+    #[test]
+    fn a_long_line_of_dates_is_read() {
+        let english = "Key dates for the fall: first class Wednesday, September 9 | reading week \
+            October 26–30 | essay proposal due in the week of November 2–6, office hours by \
+            appointment | last class Wednesday, December 2 | final exam period December 9–21, room \
+            to be announced, winter break December 23 – January 4, marks by January 15, questions \
+            to the course address, and please read the whole page before you write to us";
+        let claims = claims_in(english);
+        for expected in [
+            claim(ClaimKind::FirstClass, "09-09"),
+            claim(ClaimKind::LastClass, "12-02"),
+        ] {
+            assert!(claims.contains(&expected), "{expected:?} in {claims:?}");
+        }
+        // The same with each kind of mark where the quote is cut.
+        let filler = "我们阅读关于城市、河流和茶馆的文章，讨论作者的观点，并写出自己的看法，".repeat(9);
+        for mark in ["–", "·", "é", "至"] {
+            for pad in 0..40 {
+                let pad = "x".repeat(pad);
+                claims_in(&english.replace("winter break", &format!("{pad}{mark} winter break")));
+                claims_in(&format!(
+                    "本学期的阅读周为10月26日至30日，{filler}{pad}{mark}，国庆假期停课10月1日至7日，期间不上课"
+                ));
+            }
+        }
     }
 
     #[test]
