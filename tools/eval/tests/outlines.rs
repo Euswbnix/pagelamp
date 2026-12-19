@@ -223,8 +223,8 @@ fn only_the_known_limit(fixture: &Fixture, record: &RunRecord, score: &Score) {
     }
 }
 
-/// The set is readable from November 8, 2026 to the end of May 2027, and reads the same on any
-/// day of it.
+/// The set is readable from November 8, 2026 to May 28, 2027, and reads the same on any day of
+/// it.
 #[tokio::test]
 async fn the_day_of_the_reading_changes_nothing() {
     const DAYS: [&str; 4] = ["2026-11-09", "2026-12-18", "2027-02-10", "2027-05-28"];

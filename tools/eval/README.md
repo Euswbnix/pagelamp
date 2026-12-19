@@ -142,8 +142,8 @@ again.
 ## When to run it
 
 The outlines are for the school year 2026-27. PageLamp drops dates that are too far from today, so the
-whole set can be read from November 8, 2026 to the end of May 2027. Outside of that the tool says so
-and doesn't start. With `--only` you can still read the outlines that fit.
+whole set can be read from November 8, 2026 to May 28, 2027. Outside of that the tool says so and
+doesn't start. With `--only` you can still read the outlines that fit.
 
 ## What it can't tell
 
