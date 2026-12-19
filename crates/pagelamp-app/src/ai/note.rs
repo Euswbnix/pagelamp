@@ -28,7 +28,7 @@ use pagelamp_core::ai_gate::{
     note_context,
 };
 use pagelamp_core::model::Timestamp;
-use pagelamp_core::planner::{text_produces_graded_work, without_graded_sentences};
+use pagelamp_core::planner::{focus_produces_graded_work, without_graded_sentences};
 use pagelamp_core::store::{GenerationRecord, GenerationStatus, Store};
 use pagelamp_core::views::AsOf;
 use pagelamp_llm::OutputSpec;
@@ -492,7 +492,7 @@ fn checked_answer(
         if item_text.is_empty() {
             continue;
         }
-        if text_produces_graded_work(item_text, None) {
+        if focus_produces_graded_work(item_text) {
             graded_items += 1;
             continue;
         }

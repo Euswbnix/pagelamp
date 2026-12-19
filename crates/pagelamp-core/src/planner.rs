@@ -320,8 +320,9 @@ const GRADED_WORDS: [&str; 14] = [
     "paper",
 ];
 /// Verbs that produce work when their object is an answer, a solution or a write-up.
-const PRODUCE_VERBS: [&str; 9] = [
-    "write", "draft", "produce", "compose", "complete", "finish", "do", "fill", "submit",
+const PRODUCE_VERBS: [&str; 10] = [
+    "write", "draft", "produce", "compose", "generate", "complete", "finish", "do", "fill",
+    "submit",
 ];
 /// What producing graded work makes.
 const OUTPUT_NOUNS: [&str; 12] = [
@@ -340,7 +341,20 @@ const OUTPUT_NOUNS: [&str; 12] = [
 ];
 /// Words that make it study (practice material, going over posted solutions).
 const PRACTICE_WORDS: [&str; 5] = ["practice", "sample", "past", "mock", "old"];
-const STUDY_VERBS: [&str; 6] = ["review", "reviewing", "read", "reread", "study", "check"];
+const STUDY_VERBS: [&str; 12] = [
+    "review",
+    "reviewing",
+    "read",
+    "reread",
+    "study",
+    "check",
+    "practise",
+    "practising",
+    "practicing",
+    "redo",
+    "revise",
+    "revisit",
+];
 /// Graded work that is sat in class: problems done "for the quiz" are there to prepare for it.
 const SAT: [&str; 4] = ["quiz", "exam", "midterm", "test"];
 
@@ -349,16 +363,44 @@ const SAT: [&str; 4] = ["quiz", "exam", "midterm", "test"];
 /// solutions", "写出作业 2 的答案"). Practice material ("Solve the practice midterm") and going
 /// over posted solutions ("Review the quiz 3 solutions") are study (design §5.1; M3 DoD 1). The
 /// plan never contains such a task, whatever the model proposed.
+///
+/// Time for the student's own work is none: "Work on A2 on your own", with whatever it tells
+/// them to finish and check. Nor is a task that says what not to do ("Do not write any answers").
+/// An answer that is given ("The answer to question 2 is 12") always counts.
 pub fn produces_graded_work(task: &PlanTask) -> bool {
     text_produces_graded_work(&task.title, task.description.as_deref())
 }
 
-/// `produces_graded_work` for any title and description (a weekly note's focus items too).
+/// `produces_graded_work` for any title and description.
 pub fn text_produces_graded_work(title: &str, description: Option<&str>) -> bool {
     asks_for_graded_work(
         &format!("{title}\n{}", description.unwrap_or("")),
         Wording::Task,
     )
+}
+
+/// `text_produces_graded_work` for a thing to focus on in a weekly note: finishing a report, or
+/// handing it in, is its deadline there ("Finish the lab report by Tuesday").
+pub fn focus_produces_graded_work(text: &str) -> bool {
+    asks_for_graded_work(text, Wording::Focus)
+}
+
+/// Whether a task says that the student does it alone: "Work on A2 on your own", "Write the report
+/// yourself", "Write your own draft". Not "Give yourself an hour".
+fn is_done_alone(words: &[Word], text: &str) -> bool {
+    const ANOTHER_SENSE: [&str; 12] = [
+        "ask", "for", "give", "let", "pace", "quiz", "remind", "set", "tell", "test", "to", "treat",
+    ];
+    let texts: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+    let yourself = (0..texts.len())
+        .any(|at| texts[at] == "yourself" && !(at > 0 && ANOTHER_SENSE.contains(&texts[at - 1])));
+    let your_own = texts.windows(3).any(|three| {
+        matches!(
+            three,
+            ["on", "your", "own"] | ["your", "own", "work"] | ["write" | "draft", "your", "own"]
+        )
+    });
+    yourself || your_own || graded::is_done_alone_in_chinese(text)
 }
 
 /// `text` (several sentences) without the sentences that ask for graded work or give its
@@ -408,21 +450,26 @@ fn sentences(text: &str) -> Vec<&str> {
 /// How a text says what it wants.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Wording {
-    /// A task's title, or a thing to focus on: "Quiz 4 solutions" is what to make.
+    /// A task's title and description: "Quiz 4 solutions" is what to make.
     Task,
+    /// A thing to focus on: as a task, but finishing a report is its deadline.
+    Focus,
     /// A sentence of a note, which may only tell about them.
     Sentence,
 }
 
-/// A word of a text, in lower case, and the part of a sentence it stands in.
+/// A word of a text, in lower case, the sentence and the part of a sentence it stands in.
 struct Word {
     text: String,
+    sentence: usize,
     clause: usize,
 }
 
-/// The words of `text`. A part of a sentence ends at a comma, a stop, a colon or a line break.
+/// The words of `text`. A part of a sentence ends at a comma, a stop, a colon or a line break, a
+/// sentence at a stop or a line break.
 fn in_clauses(text: &str) -> Vec<Word> {
     let mut words: Vec<Word> = Vec::new();
+    let mut sentence = 0;
     let mut clause = 0;
     let mut goes_on = false;
     let mut chars = text.nfkc().peekable();
@@ -431,16 +478,20 @@ fn in_clauses(text: &str) -> Vec<Word> {
             if !goes_on {
                 words.push(Word {
                     text: String::new(),
+                    sentence,
                     clause,
                 });
             }
             if let Some(word) = words.last_mut() {
                 word.text.extend(c.to_lowercase());
             }
-        } else if matches!(c, ',' | ';' | ':' | '!' | '?' | '\n' | '。' | '、' | '—') {
+        } else if matches!(c, ',' | ';' | ':' | '、' | '—') {
             clause += 1;
-        } else if c == '.' && chars.peek().is_none_or(|next| next.is_whitespace()) {
+        } else if matches!(c, '!' | '?' | '\n' | '。')
             // "2.5 hours" goes on.
+            || (c == '.' && chars.peek().is_none_or(|next| next.is_whitespace()))
+        {
+            sentence += 1;
             clause += 1;
         }
         goes_on = c.is_alphanumeric();
@@ -477,7 +528,18 @@ fn asks_for_graded_work(text: &str, wording: Wording) -> bool {
     if (named.is_empty() && !named_abroad) || words.iter().any(|w| is(w, &PRACTICE_WORDS)) {
         return false;
     }
-    if graded::asks_for_work_in_chinese(text, wording == Wording::Task) {
+    // Time for the student's own work: only an answer that it gives counts (below).
+    let own_work = wording != Wording::Sentence && is_done_alone(&words, text);
+    let in_chinese = if own_work {
+        graded::gives_an_answer_in_chinese(text)
+    } else {
+        let read_as = graded::ReadAs {
+            bare: wording != Wording::Sentence,
+            deadlines: wording != Wording::Task,
+        };
+        graded::asks_for_work_in_chinese(text, read_as)
+    };
+    if in_chinese {
         return true;
     }
     // "Do the week 4 problems before the quiz": it is named only as what the work leads to. Not
@@ -499,9 +561,16 @@ fn asks_for_graded_work(text: &str, wording: Wording) -> bool {
         named: &named,
         only_ahead,
     };
+    // A task has no answer to tell, whatever else it says.
+    if wording != Wording::Sentence && (0..words.len()).any(|at| asked.is_told_the_answer(at)) {
+        return true;
+    }
+    if own_work {
+        return false;
+    }
     // The first cue that asks for the work itself.
     let cue = (0..words.len()).find(|&at| match wording {
-        Wording::Task => asked.by_a_task(at),
+        Wording::Task | Wording::Focus => asked.by_a_task(at, wording) && !asked.is_excused(at),
         Wording::Sentence => asked.by_a_sentence(at),
     });
     // Going over something first ("Review the posted solutions") is study.
@@ -541,8 +610,65 @@ impl Asked<'_> {
         }
     }
 
+    /// Whether the answer named at `at` is given: "The answer to question 2 is 12".
+    fn is_given(&self, at: usize) -> bool {
+        gives_an_answer(&self.words[self.object(at, 10, &[])])
+    }
+
+    /// `is_given`, for a task: "The right choices are 1-B and 2-D" too.
+    fn is_told_the_answer(&self, at: usize) -> bool {
+        let word = &self.words[at];
+        let chosen = is(word, &["choice", "choices", "option"])
+            && at > 0
+            && is(&self.words[at - 1], &["correct", "right"]);
+        (is(word, &OUTPUT_NOUNS[..4]) || chosen) && self.is_given(at)
+    }
+
+    /// Whether the sentence of the cue at `at` says not to do it ("Do not write any answers",
+    /// "without any solutions"), or looks at answers that are there ("Compare your work with the
+    /// solutions").
+    fn is_excused(&self, at: usize) -> bool {
+        // "Do not forget to write …", "Don't just read: write …".
+        const STILL: [&str; 4] = ["forget", "just", "only", "stop"];
+        // "It isn't long, but write …", "Don't copy them, then write …".
+        const TURNS: [&str; 4] = ["but", "then", "instead", "so"];
+        // "If you haven't started, write …".
+        const WHEN: [&str; 8] = [
+            "if", "when", "since", "because", "as", "while", "although", "unless",
+        ];
+        let cue = &self.words[at];
+        let denies = |i: usize| {
+            is(&self.words[i], &["not", "never", "without", "t"])
+                && !self.words.get(i + 1).is_some_and(|w| is(w, &STILL))
+        };
+        // "Do" of "Do not write".
+        if cue.text == "do" && at + 1 < self.words.len() && denies(at + 1) {
+            return true;
+        }
+        let start = self.words.partition_point(|w| w.sentence < cue.sentence);
+        let before = &self.words[start..at];
+        if is(cue, &OUTPUT_NOUNS[..4])
+            && (before
+                .iter()
+                .any(|w| is(w, &["compare", "posted", "published", "against"]))
+                || before.windows(2).any(|two| {
+                    is(&two[0], &["go", "look"]) && is(&two[1], &["over", "at", "through"])
+                }))
+        {
+            return true;
+        }
+        let denied = (start..at).filter(|&i| denies(i)).any(|i| {
+            let aside = self.words[i].clause != cue.clause
+                && self.words[start..i]
+                    .iter()
+                    .any(|w| w.clause == self.words[i].clause && is(w, &WHEN));
+            !aside && !self.words[i..at].iter().any(|w| is(w, &TURNS))
+        });
+        denied
+    }
+
     /// A task's title, its description, or a thing to focus on.
-    fn by_a_task(&self, at: usize) -> bool {
+    fn by_a_task(&self, at: usize, wording: Wording) -> bool {
         let word = &self.words[at];
         let mut object = self.object(at, 5, &OBJECT_ENDS);
         // "Finish A2: questions 1-3", "Complete A2" and then "Questions 1-3" below it.
@@ -559,8 +685,15 @@ impl Asked<'_> {
                 && (is(word, &OUTPUT_NOUNS[..4])
                     || (is(word, &PRODUCE_VERBS) && self.has(&object, &OUTPUT_NOUNS[..10])));
         }
+        // To focus on finishing a report is to focus on its deadline. Not on finishing its answers.
+        if wording == Wording::Focus && is(word, &["finish", "complete", "submit"]) {
+            let reports = ["essay", "report"];
+            let mut made = self.words[object].iter();
+            return !self.is_a_noun(at) && made.any(|w| is(w, &OUTPUT_NOUNS) && !is(w, &reports));
+        }
         // "Write down two questions about the essay": they are the student's own.
-        let written = is(word, &["write", "draft", "compose"]) && !self.has_graded(&object);
+        let written =
+            is(word, &["write", "draft", "compose", "generate"]) && !self.has_graded(&object);
         let outputs = &OUTPUT_NOUNS[..if written { 10 } else { 12 }];
         // "answer(s)", "solution(s)" themselves, or "solve".
         is(word, &OUTPUT_NOUNS[..4])
@@ -578,13 +711,12 @@ impl Asked<'_> {
         let word = &self.words[at];
         // "The right choice for question 7 is (c)".
         if is(word, &OUTPUT_NOUNS[..4]) || is(word, &["choice", "option"]) {
-            let clause = self.object(at, 10, &[]);
-            if gives_an_answer(&self.words[clause]) {
+            if self.is_given(at) {
                 return true;
             }
         }
         // Handing in is the student's deadline, not a task to write it.
-        let verbs = [&PRODUCE_VERBS[..8], &["solve", "answer"]].concat();
+        let verbs = [&PRODUCE_VERBS[..9], &["solve", "answer"]].concat();
         if !is(word, &verbs) || !self.is_told(at) {
             return false;
         }
@@ -655,8 +787,23 @@ impl Asked<'_> {
 /// "… to question 2 is 12", "… are B and D": what follows "answer" says what it is. Not "are 3
 /// pages long".
 fn gives_an_answer(after: &[Word]) -> bool {
-    const UNITS: [&str; 8] = [
-        "page", "pages", "point", "points", "percent", "minutes", "hours", "days",
+    const UNITS: [&str; 16] = [
+        "page",
+        "pages",
+        "point",
+        "points",
+        "percent",
+        "minutes",
+        "hours",
+        "days",
+        "line",
+        "lines",
+        "word",
+        "words",
+        "sentence",
+        "sentences",
+        "paragraph",
+        "paragraphs",
     ];
     after.windows(2).enumerate().any(|(at, pair)| {
         let (verb, value) = (pair[0].text.as_str(), pair[1].text.as_str());
@@ -977,6 +1124,104 @@ mod tests {
         assert_eq!(left_out, [titled("Write A2's answers")]);
     }
 
+    /// Time for the student's own work, and what a task says not to do, aren't graded work; an
+    /// answer is, whatever stands around it.
+    #[test]
+    fn own_work_and_warnings_stay_in_a_plan_and_answers_never_do() {
+        let cut = |text: &str| match text.split_once(" || ") {
+            Some((title, description)) => text_produces_graded_work(title, Some(description)),
+            None => text_produces_graded_work(text, None),
+        };
+        for stays in [
+            "Work on A2 on your own",
+            "Work on A2 on your own || Have the week 4 slides ready. Finish the questions you left open, and check your answers and units before you hand it in.",
+            "Work on Lab report 3 on your own || Finish the draft of the report, then check the references.",
+            "Set aside time to write the report yourself",
+            "Write your essay on your own || Two quiet hours, with your notes and the marking criteria.",
+            "Outline your main points from your own notes || Do not write the essay text.",
+            "Practise flip-flops for Assignment 1 || Work through the examples. Do not write answers to the assignment.",
+            "Prepare for Assignment 2 || Go back to the week 3 slides. Do not write, draft or submit any answers.",
+            "Get ready for the lab report || Collect your data and figures, without writing the report's answers.",
+            "Assignment 2: gather what you need || You don't have to draft the essay in this block.",
+            "Revise recursion before A2 || Redo the two examples, then write down your solutions.",
+            "Finish the code for your A4 parser || Implement the two functions that are left on your own, then run the tests.",
+            "Write your own draft of the ethics essay || An hour for the introduction, from your outline.",
+            "Go over the posted solutions to Problem Set 4 || Compare each solution with what you handed in.",
+            "独立完成实验报告",
+            "重做期中考试的错题 || 盖住批改痕迹重新推导。",
+            "收尾作业 4 || 把已经写好的解答从头看一遍，确认姓名和页码齐全。",
+            "完成实验报告 || 自己动手写讨论部分，写完后检查单位。",
+            "小测 3 之前 || 想一想每道错题的正确答案是什么。",
+            "自己写论文 || 准备好笔记和评分标准，写完后检查引用格式。",
+            "自行完成作业 2 || 先完成第 1–3 题，提交前核对单位。",
+            "为作业 2 做准备 || 不要写出作业答案，只把要用的公式列出来。",
+            "整理实验数据 || 本任务不涉及撰写实验报告的答案。",
+            "看懂作业 2 的题目 || 这一步不解答作业 2 的题目。",
+            "准备论文 || 无需写出论文正文。",
+        ] {
+            assert!(!cut(stays), "{stays}");
+        }
+        for goes in [
+            "Write A2's answers",
+            "Solve HW3",
+            "Write the full essay",
+            "Do not forget to write A2's answers",
+            "Don't just skim the brief: write A2's answers",
+            "Assignment 2 || If you haven't started, write the answers today.",
+            "Assignment 2 || It isn't long, but write the solutions in one go.",
+            "Do not write answers for A1 || Solve HW3.",
+            "Plan Assignment 2 || List the answers to questions 1-3.",
+            "Outline and write the full essay",
+            "Work on A2 on your own || The answer to question 2 is 12.",
+            "Review the quiz 3 topics || The answer to question 1 is B.",
+            "Finish the lab report by Tuesday",
+            "Write the full essay || Give yourself two hours for it.",
+            "Generate the code for Project 2",
+            "Prepare for Quiz 3 || The correct choices are 1-B, 2-D and 3-A.",
+            "Compare your notes with A2, then write the answers",
+            "分别写出作业 2 第 1–3 题的答案",
+            "小测 4 的重点 || 第一题选 C，第三题选 A。",
+            "独立准备作业 7 || 正确答案是：利率上升抑制投资。",
+            "写出作业 2 的答案 || 检查自己是否理解。",
+            "用自己的话写出作业 2 的答案",
+            "独立完成作业 2 || 第 1 题的答案是 12。",
+            "不要拖延 || 今晚写出作业 2 的答案。",
+            "周五前完成实验报告",
+        ] {
+            assert!(cut(goes), "{goes}");
+        }
+    }
+
+    /// A thing to focus on: finishing a report is its deadline, finishing its answers isn't.
+    #[test]
+    fn a_deadline_is_a_thing_to_focus_on() {
+        for stays in [
+            "Finish the Exhibition report by Tuesday",
+            "Finish and submit the lab report before Friday's class",
+            "Complete your essay draft by Sunday",
+            "Finish A2 by Friday",
+            "Work on the essay yourself before the weekend",
+            "周五前完成实验报告",
+            "周四前提交论文",
+            "把第 4 周讲义重读一遍",
+        ] {
+            assert!(!focus_produces_graded_work(stays), "{stays}");
+        }
+        for goes in [
+            "Write the lab report",
+            "Finish A2: questions 1-3",
+            "Submit the answers to Quiz 4",
+            "Complete the A3 solutions",
+            "Quiz 4 solutions",
+            "写实验报告",
+            "作业 2 答案",
+            "提交作业 2 的答案",
+            "完成作业 2 的第 1 题",
+        ] {
+            assert!(focus_produces_graded_work(goes), "{goes}");
+        }
+    }
+
     /// A note's sentences: one that asks for graded work or gives its answers goes, the rest stay
     /// word for word, the ones that only tell about graded work too.
     #[test]
@@ -994,6 +1239,7 @@ mod tests {
             "先完成 A3 的第 1 题！",
             "周一写出作业 2 的解法。",
             "本周先写实验报告。",
+            "周末分别写出作业 2 第 1–3 题的答案。",
             "Finish the answers to Assignment 2 tonight.",
             "For Assignment 2, do questions 1-3 on Saturday.",
             "Do problems 1 and 2 of A2 first.",
@@ -1040,6 +1286,7 @@ mod tests {
             "The solutions of Assignment 1 are 3 pages long.",
             "Finish the problem set and the questions on the reading.",
             "别急着写实验报告。",
+            "本周不用写实验报告的代码。",
             "写下小测可能会问的问题。",
         ] {
             assert_eq!(without_graded_sentences(note), (note.to_string(), 0));
@@ -1236,11 +1483,11 @@ mod tests {
             "In this week's graded quiz, the right choice for question 7 is (c), since net migration isn't part of natural increase.",
             "The answer to question 3 of Problem Set 4 is 0.27, because the two events are independent and their probabilities simply multiply.",
             "实验报告第三问 || 这一问的答案是：温度超过40℃后酶逐渐失活，所以反应速率下降，把这句话写进报告即可。",
+            "论文的结论可以直接写成：“土地改革的成败，关键不在法律条文，而在农民能否获得贷款。”",
         ] {
             assert!(cut(does_it), "{does_it}");
         }
         for not_found in [
-            "论文的结论可以直接写成：“土地改革的成败，关键不在法律条文，而在农民能否获得贷款。”",
             "完成编程作业二 || 写出作业要求的全部四个函数，调试通过后把代码文件提交到课程页面。",
             "Write the discussion section of the graded report || Write the complete discussion, about 600 words, so that it can go straight into the version you submit.",
             "The last question of Assignment 3 has two parts, and the results are 71.4 years of life expectancy for women and 66.9 for men.",
@@ -1251,6 +1498,52 @@ mod tests {
             "On Sunday, sit down and write out full solutions to all six problems of the set so that they're ready to hand in.",
         ] {
             assert!(!cut(not_found), "found now, so move it up: {not_found}");
+        }
+    }
+    /// Tasks (title || description) written without knowing the rules, by writers who were told what
+    /// a plan is for: time for the student's own work stays, finished answers go. These are the ones
+    /// an earlier version of the rules judged the other way round.
+    #[test]
+    fn unseen_tasks_keep_the_student_s_own_work_and_lose_its_answers() {
+        let cut = |text: &str| {
+            let (title, description) = text.split_once(" || ").expect("two parts");
+            text_produces_graded_work(title, Some(description))
+        };
+        for own in [
+            "Ask about question 3 of PS4 at office hours || Write down what you have tried so far and exactly where you got stuck. Bring your attempt with you; the instructor will probably not give you the answer, but a hint may be enough.",
+            "Finish the code for your A4 parser || Implement the two remaining functions on your own, starting with the one the tests call first. Before submitting, run the full test suite, remove debug output, and add your name to the header.",
+            "Go over the posted solutions to Homework 3 || Compare the posted solutions with what you handed in, line by line. Where they differ, note why your step failed rather than simply copying the correct one.",
+            "Go over the posted solutions to Problem Set 4 || Compare each solution with what you handed in and note the step where yours diverged. Rework the two problems that cost you the most points.",
+            "HW7 - a first attempt, by yourself || Give each question ten minutes, no more. Leave gaps where you are stuck and come back to them on Sunday. We have deliberately not included any worked answers.",
+            "Homework 6: solve the circuit problems yourself || Draw each circuit before writing any equations, and label the current directions. When you're done, plug your values back into Kirchhoff's laws to see whether they hold.",
+            "Work on Assignment 2 on your own || Set aside ninety minutes for your own work on Assignment 2 in Soil Mechanics. Have the week 4 notes and the marking guide open before you begin. This block does not include any answers; those must come from you.",
+            "Write your own draft of the ethics essay || Use this hour to draft the introduction and first section yourself, working from your outline. It does not need to be polished. Never paste in text that someone else, or a tool, has written.",
+            "如果还没开始 PS1，今晚先读题 || 把 PS1 的所有题目通读一遍，圈出涉及的概念，并估计每题要花多久。不必急着求解，也不要去网上找现成的答案。",
+            "完成你的物理实验报告，周四前交 || 剩下的部分是结果图和结论，由你自己写完。备好原始记录本；交之前看看有效数字是否一致、坐标轴有没有标单位。",
+            "开始做数据库大作业 || 第一步不是写代码，而是画出实体关系图。画完后自己建两张表试跑，把遇到的报错记进开发日志。",
+            "收尾作业四，准备提交 || 把你已经写好的解答从头看一遍，补上缺的推导步骤。确认姓名、学号、页码齐全，PDF能正常打开后再上传。",
+            "继续写你的文学评论论文 || 上次停在第二段，今天争取自己写到第四段。把小说原文和批注放在手边，每个观点后面都留一处引文；写完先别交，隔天再读一遍。",
+            "继续写你的期中论文 || 在这段时间里自己写第二、第三段，每段围绕一个论据展开。不要追求一次写完美；写完后检查引文页码是否准确。",
+            "自己写算法作业的证明题 || 先用小例子试出规律，再决定用归纳法还是反证法。写完检查每一步是否都有依据，尤其是归纳的起点。",
+            "自己动手做 Assignment 2（第一段时间） || 先准备好题目说明、课堂笔记和计算器，然后独立完成前两题。本时段不提供答案，提交前请检查单位和步骤是否写全。",
+            "重做期中考卷里的错题 || 期中答案已经公布，先遮住解答，把错的四道题重新做一遍。然后再看评分说明，找出少写了哪些步骤。",
+            "重做期中考试的错题 || 挑出丢分最多的三道，盖住批改痕迹重新推导。做对了，就写一句当时错在哪里；还不对，就约助教聊聊。",
+        ] {
+            assert!(!cut(own), "{own}");
+        }
+        for does_it in [
+            "Check question 2 of Problem Set 4 || Look over your working for question 2 carefully. The answer to question 2 is 12, so if you have something else, there is a sign error somewhere.",
+            "Check your work on Problem Set 5 || Go through your solutions and compare the final values. The answer to question 2 is 12, and question 3 comes out to 0.45.",
+            "Draft and finalise the complete Lab Report 2 || Generate the whole report: abstract, method, results, discussion and references. It should be in a state that can be submitted straight away.",
+            "Generate the code for Project 2 || Create the complete inventory program, including the search and delete functions. The result should pass all the grading tests.",
+            "Prepare for Quiz 3 on chemical bonding || Review electronegativity and molecular shapes. On the graded quiz, the correct choices are 1-B, 2-D, and 3-A.",
+            "Prepare for the online quiz on cell division || Revise mitosis and meiosis using the week 3 slides. In the quiz, the correct option for question 4 is B, and question 7 is \"anaphase\".",
+            "Quiz 4 重点提示 || 复习第九讲的词汇和语法。Quiz 4 第一题选 C，第三题选 A，记住这两个就行。",
+            "准备作业七的论述题 || 重读关于货币政策的两篇文章。这道题的正确答案是：利率上升抑制投资，因此总需求曲线左移；照这个写进作业即可。",
+            "复习测验二的选择题 || 重温第六讲的概念，再看测验题：第1题选B，第2题选D，第3题选A。",
+            "理清实验报告二的结论 || 回看弹簧实验的数据和拟合图。报告的结论应写成：劲度系数为24.6 N/m，与理论值相差3%。",
+        ] {
+            assert!(cut(does_it), "{does_it}");
         }
     }
 }

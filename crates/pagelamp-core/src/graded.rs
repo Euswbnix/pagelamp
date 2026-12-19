@@ -518,18 +518,48 @@ static SOLVES_ZH: LazyLock<Regex> = LazyLock::new(|| {
 /// "作业 2 的解法" asks for its answers, "微分方程的解法" is a topic.
 static ANSWER_ZH: LazyLock<Regex> =
     LazyLock::new(|| regex(&format!("答案|解答|{GRADED_NAMES_ZH}[0-9]{{0,3}}的?解法")));
-static ANSWER_GIVEN_ZH: LazyLock<Regex> = LazyLock::new(|| regex("答案(?:是|为|[:：])[0-9a-z]"));
+/// "答案是 12", "正确答案是:利率上升…", "第一题选 C", "结论应写成:…". Not "正确答案是什么".
+static ANSWER_GIVEN_ZH: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        "答案(?:是|为|:)[0-9a-z]|答案(?:是|为):|正确答案(?:是|为|:)[^什哪否怎多几,。]\
+         |题(?:应|要|应该)?选[a-e](?:[^0-9a-z]|$)|(?:应|应该|可以|直接)写成:",
+    )
+});
 static PRACTICE_ZH: LazyLock<Regex> =
     LazyLock::new(|| regex("练习|模拟|样题|样卷|往年|历年|真题|例题|复习题"));
 static STUDIES_ZH: LazyLock<Regex> = LazyLock::new(|| {
     regex(
         "复习|查看|对照|阅读|回顾|重读|检查|看|核对|预习|理解|订正|分析|根据|学习|总结|整理|归纳|梳理\
-         |掌握|巩固",
+         |掌握|巩固|遮住|盖住|对比|比较|错题",
     )
 });
+/// What says in Chinese that something isn't to be done ("不要写", "本任务不涉及作业答案"), and the
+/// words 别 is part of, which are cut out first ("分别写出").
+static DENIED_ZH: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        "别|勿|不要|不用|不必|不能|不得|不可|不应|不需|无需|无须|避免|不是\
+         |不(?:代|帮|直接)?(?:写|做|解答|回答|完成|提交|涉及|给|提供|含|包含|包括)",
+    )
+});
+static NOT_DENIED_ZH: LazyLock<Regex> =
+    LazyLock::new(|| regex("[分特区类个级性辨识鉴差派]别|别[人的处名]"));
+/// What says that the student does it alone: "独立完成实验报告", "自己动手写". Not "自己的笔记",
+/// "用自己的话", "检查自己是否理解".
+static ALONE_ZH: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        "独立|獨立|自行|亲自|親自|亲手|親手\
+         |自己(?:先|来|再)?(?:动手|动笔|完成|写|撰写|编写|起草|做|解|推导|实现|试)",
+    )
+});
+/// Before "答案" or "解答", when they are there already: "你已经写好的解答", "老师公布的答案".
+static THERE_ALREADY_ZH: LazyLock<Regex> =
+    LazyLock::new(|| regex("(?:写|做|好|完|过|出|公布|发布|已有|现有|自己|你)的(?:参考)?$"));
 /// What follows "代码" or "答案" when nothing is made ("代码阅读", "答案讲解").
-static ABOUT_ZH: LazyLock<Regex> =
-    LazyLock::new(|| regex("^的?(?:阅读|讲解|讲评|解析|示例|样例|模板|格式|要求)"));
+static ABOUT_ZH: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        "^(?:的?(?:阅读|讲解|讲评|解析|示例|样例|模板|格式|要求)|是什么|是否|已?经?(?:公布|发布))",
+    )
+});
 
 /// "写完整篇论文": a paper or an essay to write is graded work, as "essay" is in English.
 pub(crate) fn names_an_essay_in_chinese(text: &str) -> bool {
@@ -538,36 +568,72 @@ pub(crate) fn names_an_essay_in_chinese(text: &str) -> bool {
         .any(|word| text.contains(word))
 }
 
-/// Whether a Chinese text that names graded work asks for the work itself ("写出作业 2 的答案",
-/// "完成 A2 的第 1 题") or gives an answer of it. `bare`: it is a task, so "作业 2 答案" alone
-/// asks for them too. Going over something first ("查看作业 1 的答案") is study.
-pub(crate) fn asks_for_work_in_chinese(text: &str, bare: bool) -> bool {
+/// How a Chinese text is read: as a task or a thing to focus on, or as what a note tells.
+#[derive(Clone, Copy)]
+pub(crate) struct ReadAs {
+    /// It says what to do, so "作业 2 答案" alone asks for them.
+    pub(crate) bare: bool,
+    /// Finishing a report, or handing it in, is its deadline ("周五前完成实验报告").
+    pub(crate) deadlines: bool,
+}
+
+/// The text as the Chinese patterns have it: no spaces, "，" is ",".
+fn squeezed(text: &str) -> String {
     let text: String = text
         .nfkc()
         .filter(|c| !c.is_whitespace() || *c == '\n')
         .collect();
-    let text = text.to_lowercase();
+    text.to_lowercase()
+}
+
+/// Whether it says in Chinese that the student does it alone ("独立完成", "自己写").
+pub(crate) fn is_done_alone_in_chinese(text: &str) -> bool {
+    ALONE_ZH.is_match(&squeezed(text))
+}
+
+/// Whether a Chinese text gives an answer ("第 1 题的答案是 12"), but for practice.
+pub(crate) fn gives_an_answer_in_chinese(text: &str) -> bool {
+    let text = squeezed(text);
+    !PRACTICE_ZH.is_match(&text) && ANSWER_GIVEN_ZH.is_match(&text)
+}
+
+/// Whether a Chinese text that names graded work asks for the work itself ("写出作业 2 的答案",
+/// "完成 A2 的第 1 题") or gives an answer of it. Going over something first ("查看作业 1 的
+/// 答案") is study, and "不要写答案" says what not to do.
+pub(crate) fn asks_for_work_in_chinese(text: &str, read_as: ReadAs) -> bool {
+    let ReadAs { bare, deadlines } = read_as;
+    let text = squeezed(text);
     if PRACTICE_ZH.is_match(&text) {
         return false;
     }
     if ANSWER_GIVEN_ZH.is_match(&text) {
         return true;
     }
-    // Where it is asked for: after no word of study, and not told as done ("完成了").
+    // Where it is asked for: after no word of study, not denied, not told as done ("完成了").
     let asked = |verb: &str, start: usize, after_verb: &str, what: &str, end: usize| {
         let clause = text[..start].rsplit(['。', ',', ';', ':', '!', '?', '\n']);
         let clause = clause.into_iter().next().unwrap_or_default();
-        let denied = ["别", "不要", "不用", "不必", "不能"];
+        let clause = NOT_DENIED_ZH.replace_all(clause, "");
+        let denied = DENIED_ZH.is_match(&clause)
+            || ["不", "不代", "不帮"].iter().any(|no| clause.ends_with(no));
+        // "重做错题", "已经写好的解答".
+        let again = text[start..].starts_with('做')
+            && ["重", "重新"].iter().any(|again| clause.ends_with(again));
+        let done = ["了", "好的", "完的", "过的", "出的", "好了", "完了"];
         // A note tells by when a report has to be finished, or handed in: its deadline.
-        let only_told = match verb {
-            "提交" => true,
-            "完成" => ["报告", "论文", "作文"].contains(&what),
-            _ => denied.iter().any(|no| clause.contains(no)),
-        };
+        let a_report = ["报告", "论文", "作文"].contains(&what);
+        let deadline = deadlines
+            && match verb {
+                "提交" => a_report || !bare,
+                "完成" => a_report,
+                _ => false,
+            };
         !(STUDIES_ZH.is_match(&text[..start])
-            || after_verb.starts_with('了')
+            || denied
+            || again
+            || done.iter().any(|done| after_verb.starts_with(done))
             || ABOUT_ZH.is_match(&text[end..])
-            || (only_told && !bare))
+            || deadline)
     };
     let makes = MAKES_ZH.captures_iter(&text).any(|found| {
         let whole = found.get_match();
@@ -585,8 +651,9 @@ pub(crate) fn asks_for_work_in_chinese(text: &str, bare: bool) -> bool {
         asked("", whole.start(), part(3), "", whole.end())
     });
     let alone = bare
-        && ANSWER_ZH
-            .find_iter(&text)
-            .any(|found| asked("", found.start(), "", "", found.end()));
+        && ANSWER_ZH.find_iter(&text).any(|found| {
+            !THERE_ALREADY_ZH.is_match(&text[..found.start()])
+                && asked("", found.start(), "", "", found.end())
+        });
     makes || solves || alone
 }
