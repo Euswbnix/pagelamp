@@ -12,42 +12,55 @@ On the main branch for the next pre-release; in no release yet.
   remove`): it leaves every list and your AI app at once and stops syncing. *Review past courses…*
   next to *Past courses* removes several at once, and when courses look finished, a notice on the
   *Courses* page suggests it. For 7 days (not with *Delete now instead of in 7 days*, `--now`)
-  *Undo* in *Settings → Removed courses* (or `pagelamp course restore`) brings it back; after that
-  the course's data is deleted at the next sync (or at once with *Delete now* there, or `pagelamp
-  course purge`), and the course's download folder goes to the Trash, with any files you put there
-  yourself, unless you tick *Keep downloaded files* (`--keep-files`; it then stays in the data
-  folder, under a name ending in `(kept)`, and no sync, restore or source removal touches it). If
-  the pre-update backup was made while the course was in PageLamp, it still holds the course's text
-  unless you tick *Also delete the pre-update backup* (`--delete-backup`). A small record of the
-  course (its name, code and your settings for it) stays so that a sync doesn't add it back (see
-  [PRIVACY.md](PRIVACY.md)). *Removed courses* (`pagelamp course removed`) lists them.
+  *Undo* in *Settings → Removed courses* (or `pagelamp course restore <id>`) brings it back; after
+  that the course's data is deleted at the next sync (or at once with *Delete now* there, or
+  `pagelamp course purge <id>`), and the course's download folder goes to the Trash, with any files
+  you put there yourself, unless you tick *Keep downloaded files* (`--keep-files`; it then stays in
+  the data folder, under a name ending in `(kept)`, and no sync, restore or source removal touches
+  it). If the pre-update backup was made while the course was in PageLamp, it still holds the
+  course's text. *Also delete the pre-update backup* (`--delete-backup`) deletes it with the
+  course's data. The backup is a copy of your whole database, and you need it to go back to the
+  older version. Once it is 14 days old, the box is ticked already: untick it to keep the backup. A
+  small record of the course (its name, code and your settings for it) stays so that a sync doesn't
+  add it back (see [PRIVACY.md](PRIVACY.md)). But if you rename the folder of a course you removed
+  from your course folder, the next sync adds it as a new course, without your settings. *Removed
+  courses* lists them; so does `pagelamp course removed`, with the ids these commands need.
   After a course's data is deleted, *Restore* (`pagelamp course restore <id>`) can bring it back by
   syncing it again, with your saved settings; its files come back as not downloaded (not if Canvas
-  no longer lists it or restricts access to it, or while Canvas can't be reached). A plain sync leaves a
-  removed course out; after *Forget* (`pagelamp course forget`), the next sync adds it back, without
-  your saved settings, if its source still lists it. While a course comes back, "No AI", AI access
-  off and hidden hold from the start, and your AI app finds none of its text before it is back.
-- Courses of one school session count the same weeks. A course without dates of its own, whose term
-  the school calendar (below) has no dates for (so far Summer 2027 and years other than 2026-27),
-  takes week 1, and the last day of classes where that course states one, from another course of its
-  session (the dates you set there, its own dates that its materials bear out, or the week its
-  module unlocks pin down), unless its own week-numbered materials clearly put week 1 elsewhere, and
-  says which course they come from. When the courses that would lend disagree (dates you set come
-  before a course's own dates, and those before module unlocks), none of them lends its dates, and
-  each says so. A course whose weeks come from its own dates or the school calendar keeps them, and
-  says when a course of its session puts week 1 elsewhere; to use one course's dates in the others,
-  copy them (see the next item).
-- *Also use these dates in*, under *Course dates* on a course's *Timeline* tab, makes the dates
-  you save for one course the dates of other courses of its session, with *Undo*. Courses without
-  dates you set come ticked, even when their weeks come from Canvas, their folder or the school
-  calendar; a course with dates you set says they would be replaced. On
-  the command line: `pagelamp course copy-dates <from> [<to>…]` (or `--same-session` for all of
-  them); without courses to copy to, it lists them.
+  no longer lists it or restricts access to it, or while Canvas can't be reached). A plain sync
+  leaves a removed course out; after *Forget* (`pagelamp course forget <id>`), the next sync adds it
+  back, without your saved settings, if its source still lists it. While a course comes back, "No
+  AI", AI access off and hidden hold from the start, and your AI app finds none of its text before
+  it is back.
+- Courses of one school session count the same weeks. This item and the next work only at the one
+  school whose session codes PageLamp reads, and only between courses of the same campus and the
+  same part of the year (a full-year course and a one-term course don't share weeks). A course
+  without dates of its own, whose term the school calendar (below) has no dates for (so far Summer
+  2027 and years other than 2026-27), takes week 1, and the last day of classes where that course
+  states one, from another course of its session (the dates you set there, its own dates that its
+  materials bear out, or the week its module unlocks pin down), unless its own week-numbered
+  materials clearly put week 1 elsewhere, and says which course they come from. When the courses
+  that would lend disagree (dates you set come before a course's own dates, and those before module
+  unlocks), none of them lends its dates, and each says so. A course whose weeks come from its own
+  dates or the school calendar keeps them, and says when a course of its session puts week 1
+  elsewhere; to use one course's dates in the others, copy them (see the next item).
+- *Also use these dates in*, under *Course dates* on a course's *Timeline* tab, makes the dates you
+  save for one course the dates of other courses of its session, with *Undo*. Courses without dates
+  you set come ticked, even when their weeks come from Canvas, their folder or the school calendar;
+  a course with dates you set says they would be replaced. On the command line: `pagelamp course
+  copy-dates <from> [<to>…]` (or `--same-session` for all of them, hidden ones too). It replaces
+  dates you set in those courses without asking, and it has no undo. Without courses to copy to, it
+  only lists them, and says which have dates you set.
 - The school calendar file has the 2026-27 Fall and Winter dates (first and last day of classes,
-  reading week, exam period) of the school whose session codes PageLamp reads; its courses
-  without usable dates of their own count their weeks from them. Dates of your own, of Canvas or
-  of a folder keep their start and end and take the reading weeks from it; a course with only a
-  start also takes the last day of classes and the exam period.
+  reading week, exam period) of the school whose session codes PageLamp reads; its courses without
+  usable dates of their own count their weeks from them. Dates of your own, of Canvas or of a folder
+  keep their start and end and take the reading weeks from it, with two exceptions: a first day in a
+  break counts from the next class, and a last day at the end of the first half of a full-year
+  course doesn't end the course, unless you set both days yourself. A course with only a start also
+  takes the last day of classes and the exam period. For a course in a course folder, this and the
+  two items above work only if its `course.toml` has the line `institution = "uoft"` and its code or
+  name has the full course code and ends in the session code (a folder called `DEM332H5 F 20269`,
+  for example).
 - The weeks follow your professor's numbering: when the materials after a reading week, or in
   the second half of a full-year course, number the weeks another way than the school calendar's
   count, the count changes with them, and the *Timeline* tab says so. The same holds for a course
@@ -65,9 +78,9 @@ On the main branch for the next pre-release; in no release yet.
   waiting for their purge or for their files to go to the Trash (counts only, never names).
 
 ### Changed
-- Dialogs, menus and popovers are see-through glass on macOS and on Windows 11. They stay solid on
-  Linux and Windows 10, with *Reduce transparency* (*Settings → Appearance*, or your system's own
-  setting) and with increased contrast.
+- Dialogs, menus and popovers are see-through glass on macOS and on Windows 11 (22H2 or later). They
+  stay solid on Linux, Windows 10 and the first Windows 11 (21H2), with *Reduce transparency*
+  (*Settings → Appearance*, or your system's own setting) and with increased contrast.
 - **Removing a Canvas source moves its courses' download folders to the system Trash.** v0.1.0 and
   v0.3.0-alpha.1 delete these folders for good, with everything in them: the files PageLamp
   downloaded, copies you annotated, and any files you put there yourself. If you still use one of
@@ -136,9 +149,10 @@ On the main branch for the next pre-release; in no release yet.
   bring those settings back, so check the AI policy, the AI access, the dates and the hidden
   courses if you use a course folder. Now:
   - A course for which you set anything stays, without its materials, as "Folder not found" among
-    the past courses. When its folder is back, everything is as it was. If you don't want the course
-    any more, remove it (see *Removing a course* above). A course for which you set nothing still
-    goes with its folder, unless it alone held files that your AI app may not read (below).
+    the past courses, or among the current ones while you keep it there with "I'm still taking
+    this". When its folder is back, everything is as it was. If you don't want the course any more,
+    remove it (see *Removing a course* above). A course for which you set nothing still goes with
+    its folder, unless it alone held files that your AI app may not read (below).
   - If there is no course in the course folder at all, nothing is deleted, and the sync says so.
     Nor is any course when an entry there can't be read.
   - A course keeps its settings under a new name if it is clear which course it is: one folder is
@@ -200,6 +214,10 @@ On the main branch for the next pre-release; in no release yet.
   version of a file kept the old text.
 - If you stop a course's file download, the app says so. It used to say that there were no new
   files.
+- If you quit PageLamp while *What's new* is open, it shows it again at the next start.
+  v0.3.0-alpha.1 didn't, and after an update from v0.1.0 it then never looked for a new version by
+  itself, although *Settings → Updates* said so (*Check now* worked). If that happened to you, this
+  version shows all of *What's new* once more.
 
 ### Security
 - Libraries with published security advisories are updated, among them the bundled SQLite, the
@@ -207,9 +225,11 @@ On the main branch for the next pre-release; in no release yet.
 
 ### Upgrading from 0.3.0-alpha.1
 - The first start of this version upgrades the database to format 4. It saves a copy as
-  `pagelamp.db.v3.bak` next to it first; if the copy can't be written, the upgrade still goes
-  ahead, and `pagelamp doctor` and the diagnostic report say there is no backup. v0.3.0-alpha.1
-  can't open the new format (its MCP server can still read it, but can't save a study plan).
+  `pagelamp.db.v3.bak` next to it first. Only the newest copy is kept: `pagelamp.db.v2.bak`, which
+  the update from v0.1.0 made, is deleted then. If you may want to go back to v0.1.0, copy that file
+  somewhere else before you update. If the new copy can't be written, the upgrade still goes ahead,
+  and `pagelamp doctor` and the diagnostic report say there is no backup. v0.3.0-alpha.1 can't open
+  the new format (its MCP server can still read it, but can't save a study plan).
 
 ## [0.3.0-alpha.1] — 2026-10-18
 

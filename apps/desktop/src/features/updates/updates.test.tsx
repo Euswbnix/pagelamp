@@ -82,7 +82,7 @@ describe("What's new (upgraders)", () => {
 
     const sheet = await screen.findByRole("dialog", { name: "What's new in PageLamp" });
     expect(within(sheet).getByText("Since version 0.3.0-alpha.0")).toBeInTheDocument();
-    expect(within(sheet).getByText("PageLamp now updates itself")).toBeInTheDocument();
+    expect(within(sheet).getByText("PageLamp now looks for new versions")).toBeInTheDocument();
     expect(within(sheet).getByText("Weeks and phases for every course")).toBeInTheDocument();
     expect(within(sheet).getByText("PageLamp now syncs by itself")).toBeInTheDocument();
     expect(
@@ -297,7 +297,7 @@ describe("What's new (upgraders)", () => {
   it("works for upgraders from 0.1, whose previous version is unknown", async () => {
     const { user } = renderRoute("/courses", { scenario: "upgrader-from-01" });
     const sheet = await screen.findByRole("dialog", { name: "What's new in PageLamp" });
-    expect(within(sheet).getByText("PageLamp now updates itself")).toBeInTheDocument();
+    expect(within(sheet).getByText("PageLamp now looks for new versions")).toBeInTheDocument();
     expect(within(sheet).queryByText(/^Since version/)).toBeNull();
     await user.click(within(sheet).getByRole("button", { name: "Got it" }));
     // They reinstalled: their AI app still runs the old PageLamp. No "from" version is shown.
@@ -314,7 +314,7 @@ describe("What's new (upgraders)", () => {
       within(sheet)
         .getAllByRole("heading", { level: 3 })
         .map((h) => h.textContent),
-    ).toContain("PageLamp now updates itself");
+    ).toContain("PageLamp now looks for new versions");
   });
 
   it("never holds the update check on a topic this build can't show", async () => {

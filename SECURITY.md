@@ -41,7 +41,9 @@ workflow built it. v0.1.0 has checksums
 and code signatures, but no attestations. If a check below fails for a file from our releases
 page, don't run it, and tell us privately (see above).
 
-**Checksums** (any file). Put `SHA256SUMS` next to the download, then:
+**Checksums** (any file). Put the download and the `SHA256SUMS` of the same release in a new, empty
+folder, and keep the names they have on the release page. (The installers of all v0.3.0 pre-releases
+have the same names, so a file or a list of another release gives a wrong answer.) Then:
 
 - macOS and Linux: `shasum -a 256 -c SHA256SUMS --ignore-missing` (or
   `sha256sum -c SHA256SUMS --ignore-missing`); it prints `OK` for each file you have.
