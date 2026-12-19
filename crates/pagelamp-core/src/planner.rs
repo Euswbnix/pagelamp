@@ -12,18 +12,19 @@
 //!   there is room in their windows.
 //! - Placement: on the study day in the task's window with the most time left (ties: the
 //!   earliest), which spreads the work. A reading that others wait for goes on the first day with
-//!   room for it (one longer than a day on the first from which it takes no more parts than on
-//!   empty days), and the last review before a quiz or an exam on the latest of the emptiest days
-//!   before it. No review is put on the day of its course's quiz or exam. A task too long for any
-//!   single day is split across days, no part shorter than 15 minutes (up to 14 minutes of an
-//!   estimate are dropped for that); a task that doesn't fit at all is unscheduled.
+//!   room for it (one longer than a day on the first that is empty or from which it takes no more
+//!   parts than on empty days), and the last review before a quiz or an exam on the latest of the
+//!   emptiest days before it. No review is put on the day of its course's quiz or exam. A task too
+//!   long for any single day is split across days, no part shorter than 15 minutes (up to 14
+//!   minutes of an estimate are dropped for that); a task that doesn't fit at all is unscheduled.
 //! - Whatever finds a place by urgency alone, the hours spread evenly over the study days, finds
 //!   one here: a task that would be lost is placed before the others, more urgent ones included.
 //!   Where that doesn't help (mostly where too much is due within a few days), the whole plan goes
 //!   by urgency alone, and a reading comes first only where there is room left for that. With few
 //!   hours a week, what needs a whole study day finds its place too, if it costs no other task one.
 //!   And if something is left over, the plan is made once more with readings longer than a day on
-//!   empty days only: the one with more tasks placed counts.
+//!   empty days only and last reviews that don't wait for a late reading anywhere before the test:
+//!   the one with more tasks placed counts.
 //! - Limits of a saved plan (`store::MAX_PLAN_*`) are enforced; material and course ids the
 //!   context didn't contain are dropped.
 
@@ -223,9 +224,9 @@ pub fn schedule(tasks: &[PlanTask], input: &PlannerInput<'_>) -> PlannerOutput {
     let mut frame = Frame::new(tasks, input);
     let mut placed = frame.place_all();
     if placed.iter().any(Vec::is_empty) {
-        // A long reading on what its first day has left can take the only place of another task:
-        // once more with empty days for it, if that places more of them.
-        frame.long_on_empty_days = true;
+        // A long reading on what its first day has left, or a late last review, can take the only
+        // place of another task: once more without either, if that places more of them.
+        frame.room_first = true;
         let other = frame.place_all();
         let placed_of = |places: &Places| places.iter().filter(|parts| !parts.is_empty()).count();
         if placed_of(&other) > placed_of(&placed) {
@@ -250,8 +251,8 @@ enum Prefer {
     Emptiest,
     /// The emptiest, the last one if several are equal.
     LatestEmptiest,
-    /// The first with room for all of it (for a task longer than a day, the first from which it
-    /// takes no more parts than on empty days), else the first ones.
+    /// The first with room for all of it (for a task longer than a day, the first that is empty or
+    /// from which it takes no more parts than on empty days), else the first ones.
     First,
     /// The first ones, however little room they have.
     Earliest,
@@ -271,7 +272,7 @@ struct Time {
     /// What an empty study day holds.
     per_day: u32,
     /// As in `Frame`.
-    long_on_empty_days: bool,
+    room_first: bool,
     days: BTreeMap<NaiveDate, u32>,
     weeks: Vec<u32>,
 }
@@ -342,9 +343,13 @@ impl Time {
             let most = minutes.min(self.per_day);
             // No day holds a longer task: it isn't put together from what is left on the first ones
             // if empty ones would take it in fewer parts.
-            let fewest = (minutes - (MIN_TASK_MINUTES - 1)).div_ceil(self.per_day.max(1)) as usize;
+            let per_day = self.per_day.max(1);
+            let rest = minutes % per_day;
+            let no_part =
+                rest == 0 || rest < MIN_TASK_MINUTES && minutes - rest >= TRIMMED_FROM_MINUTES;
+            let fewest = (minutes / per_day + u32::from(!no_part)) as usize;
             let days: Vec<NaiveDate> = self.days_in(window).collect();
-            let whole_days = self.long_on_empty_days || minutes <= self.per_day;
+            let whole_days = self.room_first || minutes <= self.per_day;
             for day in days {
                 let left = self.left(day);
                 if left < most && (whole_days || left < MIN_TASK_MINUTES) {
@@ -352,7 +357,7 @@ impl Time {
                 }
                 let from = Window { low: day, ..window };
                 let Some(parts) = self.fit(from, minutes, Prefer::Earliest) else {
-                    // (Later days have no more room than these.)
+                    // (From a later day there is no more room, or a scrap at a week's end.)
                     break;
                 };
                 if left >= most || parts.len() <= fewest {
@@ -430,8 +435,9 @@ struct Frame<'a> {
     /// How urgent a task is: the latest day, the priority and the kind of it and of what uses it,
     /// then its place in the model's list. A reading comes before what uses it.
     urgency: Vec<(NaiveDate, u8, u8, usize)>,
-    /// A reading longer than a day begins on an empty one only.
-    long_on_empty_days: bool,
+    /// Rather room for all than the best days: a reading longer than a day begins on an empty one
+    /// only, and a last review that can't wait for a late reading goes where there is most time.
+    room_first: bool,
 }
 
 impl<'a> Frame<'a> {
@@ -449,7 +455,7 @@ impl<'a> Frame<'a> {
             without: Vec::new(),
             last_before: vec![None; tasks.len()],
             urgency: Vec::new(),
-            long_on_empty_days: false,
+            room_first: false,
         };
         let day = minutes_per_day(input.hours_per_week, input.days_off);
         let time = frame.time(day);
@@ -520,7 +526,7 @@ impl<'a> Frame<'a> {
         Time {
             start,
             per_day,
-            long_on_empty_days: self.long_on_empty_days,
+            room_first: self.room_first,
             days: (0..self.horizon)
                 .map(|offset| start + Duration::days(i64::from(offset)))
                 .filter(|day| !self.input.days_off.contains(&day.weekday()))
@@ -602,32 +608,48 @@ impl<'a> Frame<'a> {
     fn place_all(&self) -> Places {
         let even = even_share(self.input.hours_per_week, self.input.days_off);
         let plain = self.place_plainly(even);
-        let placed = self.place_in_order(&have_a_place(&plain));
-        let placed = placed.unwrap_or_else(|| self.filled(plain));
+        let placed = self.place_in_order(&have_a_place(&plain), MAX_TRIES);
+        let mut placed = placed.unwrap_or_else(|| self.filled(plain));
         // With few hours a week, an even share of them is less than the study day that the prompt
         // names: a task of a whole one with a single possible day finds no place there. So the same
         // with whole days, if that loses none of the others.
         let day = minutes_per_day(self.input.hours_per_week, self.input.days_off);
         if even < day && placed.iter().any(Vec::is_empty) {
-            let so_far = have_a_place(&placed);
-            let whole = have_a_place(&self.place_plainly(day));
-            let both: Vec<bool> = so_far.iter().zip(&whole).map(|(a, b)| *a || *b).collect();
-            if both != so_far
-                && let Some(more) = self.place_in_order(&both)
-            {
-                return more;
+            let whole = self.place_plainly(day);
+            let found = |&at: &usize| placed[at].is_empty() && !whole[at].is_empty();
+            let mut more: Vec<usize> = (0..self.tasks.len()).filter(found).collect();
+            more.sort_by_key(|&at| self.urgency[at]);
+            if let Some(all) = self.place_also(&more, &placed, MAX_TRIES) {
+                return all;
+            }
+            // One that can't be kept doesn't decide about the others. (They share the tries: one
+            // or two are mostly enough.)
+            let tries = (MAX_TRIES / more.len().max(1)).max(2);
+            for at in more {
+                if placed[at].is_empty()
+                    && let Some(with_it) = self.place_also(&[at], &placed, tries)
+                {
+                    placed = with_it;
+                }
             }
         }
         placed
     }
 
+    /// The plan in order with a place for the tasks `more` too, if none of `placed` loses its own.
+    fn place_also(&self, more: &[usize], placed: &Places, tries: usize) -> Option<Places> {
+        let mut needed = have_a_place(placed);
+        more.iter().for_each(|&at| needed[at] = true);
+        self.place_in_order(&needed, tries)
+    }
+
     /// Each task where it is best, so that every one of the `needed` has a place. `None` if no
-    /// order of them does it.
-    fn place_in_order(&self, needed: &[bool]) -> Option<Places> {
+    /// order of them does it in `tries`.
+    fn place_in_order(&self, needed: &[bool], tries: usize) -> Option<Places> {
         let tasks = self.tasks.len();
         let mut first = vec![0; tasks];
         // (A try can lose as little as one task, and each may have to go before its reading too.)
-        for _ in 0..(2 * tasks + 1).min(MAX_TRIES) {
+        for _ in 0..(2 * tasks + 1).min(tries) {
             let places = self.place(&first);
             let mut lost = (0..tasks)
                 .filter(|&at| places[at].is_empty() && needed[at])
@@ -680,8 +702,14 @@ impl<'a> Frame<'a> {
         } else {
             self.after_reading(at, read, time)
         };
-        // (The last review stays near its test also where it can't wait for a late reading.)
-        best.or_else(|| self.after_reading(at, low, time))
+        best.or_else(|| {
+            if self.room_first {
+                let window = self.window(at, low, high);
+                return time.fit(window, self.minutes(at), Prefer::Emptiest);
+            }
+            // (The last review stays near its test also where it can't wait for a late reading.)
+            self.after_reading(at, low, time)
+        })
     }
 
     /// Put the tasks without a place where there is room for them after all: readings that moved
@@ -2729,7 +2757,7 @@ mod tests {
             plans += 1;
             let frame = Frame::new(&tasks, &input);
             let plain = frame.place_plainly(even_share(hours, &[]));
-            let placed = frame.place_in_order(&have_a_place(&plain));
+            let placed = frame.place_in_order(&have_a_place(&plain), MAX_TRIES);
             assert!(placed.is_some(), "round {round}");
         }
         assert!(plans > 500, "{plans}");
@@ -2780,6 +2808,35 @@ mod tests {
         assert_eq!(days_of(&output, "Go over chapter 4"), [(day(17), 45)]);
         // An empty day takes this one whole, as it does one of 85 minutes.
         assert_eq!(days_of(&plan(90), "Read Chapter 4"), [(day(15), 85)]);
+    }
+
+    /// Also one that is only a little longer than a short study day.
+    #[test]
+    fn a_reading_just_longer_than_a_day_doesn_t_wait_for_an_empty_one() {
+        let known = Known::new();
+        let input = PlannerInput {
+            horizon_days: 14,
+            ..known.input(3, &[])
+        };
+        let of = |kind, title: &str, minutes, latest| PlanTask {
+            kind,
+            material_ids: vec!["m1".into()],
+            ..task(title, minutes, latest)
+        };
+        for (minutes, second) in [(50, 20), (55, 25), (59, 29), (60, 30)] {
+            let tasks = [
+                PlanTask {
+                    priority: TaskPriority::High,
+                    material_ids: Vec::new(),
+                    ..of(TaskKind::PrepareDeadline, "Start A1", 15, Some(day(5)))
+                },
+                of(TaskKind::Read, "Read chapter 4", minutes, None),
+                of(TaskKind::Practice, "Problems", 45, None),
+            ];
+            let output = schedule(&tasks, &input);
+            let read = days_of(&output, "Read chapter 4");
+            assert_eq!(read, [(day(5), 30), (day(6), second)], "{minutes} minutes");
+        }
     }
 
     /// A long reading on what the first days have left can take the only place of a short task: it
@@ -2894,6 +2951,88 @@ mod tests {
         }
     }
 
+    /// One task of a whole study day that can't be kept doesn't cost the others their places.
+    #[test]
+    fn whole_study_days_are_kept_one_by_one() {
+        let known = Known::new();
+        let tests = ["a", "b"].map(|course| (course.to_string(), day(12)));
+        let of = |kind, title: &str, course: &str, minutes, window: [Option<u32>; 2]| PlanTask {
+            kind,
+            course_id: Some(course.into()),
+            material_ids: Vec::new(),
+            priority: TaskPriority::High,
+            earliest: window[0].map(day),
+            ..task(title, minutes, window[1].map(day))
+        };
+        let own = "Work on C1 on your own";
+        let tasks = [
+            of(TaskKind::Review, "Last review A", "a", 45, [None, Some(11)]),
+            of(TaskKind::Review, "Last review B", "b", 45, [Some(11); 2]),
+            PlanTask {
+                priority: TaskPriority::Normal,
+                ..of(TaskKind::Read, "Read X", "d", 20, [Some(7); 2])
+            },
+            of(TaskKind::PrepareDeadline, own, "c", 45, [Some(7); 2]),
+        ];
+        for hours in [3, 4, 5] {
+            let input = PlannerInput {
+                horizon_days: 14,
+                tests: &tests,
+                ..known.input(hours, &[])
+            };
+            let output = schedule(&tasks, &input);
+            let left: Vec<&str> = output.unscheduled.iter().map(|u| &u.title[..]).collect();
+            assert_eq!(left, [own], "{hours} hours");
+            assert_eq!(days_of(&output, "Last review A"), [(day(10), 45)]);
+            assert_eq!(days_of(&output, "Last review B"), [(day(11), 45)]);
+        }
+    }
+
+    /// The last review before a test takes no other task's only place by waiting for the last days.
+    #[test]
+    fn a_late_last_review_takes_no_other_task_s_place() {
+        use TaskKind::{Practice, PrepareDeadline, Read, Review};
+        use TaskPriority::{High, Low, Normal};
+        let known = Known::new();
+        let after = |days: i64| day(5) + Duration::days(days);
+        let tests = [("c2".to_string(), after(9))];
+        let input = PlannerInput {
+            horizon_days: 14,
+            tests: &tests,
+            ..known.input(3, &[])
+        };
+        let tasks = [
+            ("c5", Read, "w2", 30, Normal, [None, None]),
+            ("c5", Review, "w1", 30, Normal, [None, Some(3)]),
+            ("c5", Practice, "w2", 60, Low, [None, None]),
+            ("c2", PrepareDeadline, "", 80, High, [None, None]),
+            ("c3", Read, "", 30, Normal, [None, None]),
+            ("c4", Review, "", 80, Normal, [None, None]),
+            ("c0", Read, "", 45, Normal, [None, None]),
+            ("c2", Review, "w3", 30, Normal, [None, Some(8)]),
+            ("c2", Read, "w3", 80, Normal, [Some(8), None]),
+            ("c5", Read, "w1", 45, Normal, [None, None]),
+        ];
+        let tasks = tasks.map(
+            |(course, kind, material, minutes, priority, window)| PlanTask {
+                kind,
+                priority,
+                course_id: Some(course.into()),
+                material_ids: if material.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![material.into()]
+                },
+                earliest: window[0].map(after),
+                ..task("A task", minutes, window[1].map(after))
+            },
+        );
+        let frame = Frame::new(&tasks, &input);
+        let without_a_place = |places: &Places| places.iter().filter(|p| p.is_empty()).count();
+        assert_eq!(without_a_place(&frame.place_all()), 3, "shows nothing");
+        assert_eq!(schedule(&tasks, &input).unscheduled.len(), 2);
+    }
+
     /// A last review that can't wait for a late reading stays near its test all the same.
     #[test]
     fn the_last_review_is_late_also_without_its_reading() {
@@ -2979,7 +3118,7 @@ mod tests {
         let mut time = Time {
             start: day(5),
             per_day: 85,
-            long_on_empty_days: false,
+            room_first: false,
             days: days.iter().map(|day| (*day, 85)).collect(),
             weeks: vec![600],
         };
