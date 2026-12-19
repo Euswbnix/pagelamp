@@ -2565,7 +2565,8 @@ impl NamedCourse {
 /// digits are the course's: "DEMO101 Lab: week 3" names "DEMO101 Lab" better than "DEMO101".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum CourseMatch {
-    /// It is a part of the course's name or code, or has its name among other words.
+    /// It is a part of the course's name or code, or has its name among other words, or a code
+    /// that is only in its name.
     Part(usize),
     /// It has the course's code, or its name with a code in it, or is its name.
     Named(usize),
@@ -2580,6 +2581,9 @@ struct CourseKey<'a> {
     /// Its codes, each as one word. Without the term or section they have around them, DEMO101H1
     /// in "DEMO101H1 F LEC0101"; from the name if the code has none.
     codes: Vec<String>,
+    /// Those of its name if the code has its own. They can be another course's ("after DEMO100"),
+    /// or the real one: Canvas makes the code "Intro 101" of "Intro to Demos - DEMO 101".
+    other_codes: Vec<String>,
     /// Its name, also without the code it begins with or the term at its end, and a code that is
     /// like a title. Each as one word, and whether it has a code in it: "Core French 11".
     names: Vec<(String, bool)>,
@@ -2592,9 +2596,10 @@ impl<'a> CourseKey<'a> {
         let words = [words(code.unwrap_or_default()), words(name)];
         let [code, name] = &words;
         let mut codes = subject_codes(code, false);
+        let mut other_codes = subject_codes(name, true);
         let is_known = !codes.is_empty();
         if !is_known {
-            codes = subject_codes(name, true);
+            codes = std::mem::take(&mut other_codes);
         }
         let titles = (1..name.len())
             .filter(|&title| codes.contains(&name[..title].concat()))
@@ -2624,6 +2629,7 @@ impl<'a> CourseKey<'a> {
             id,
             composed_id: composed(id),
             codes,
+            other_codes,
             names,
             words,
         }
@@ -2638,7 +2644,7 @@ impl<'a> CourseKey<'a> {
         if whole.is_empty() {
             return None;
         }
-        if self.is_exactly(&whole) {
+        if self.codes.contains(&whole) || self.names.iter().any(|(name, _)| *name == whole) {
             return Some(CourseMatch::Named(length(&whole)));
         }
         let with_name = self
@@ -2650,26 +2656,23 @@ impl<'a> CourseKey<'a> {
                 false => CourseMatch::Part(length(name)),
             })
             .max();
-        let with_code = self.letters_with_code(words).map(CourseMatch::Named);
-        if let Some(named @ CourseMatch::Named(_)) = with_name.max(with_code) {
+        let with_code = self.letters_with_code(&self.codes, words);
+        if let Some(named @ CourseMatch::Named(_)) =
+            with_name.max(with_code.map(CourseMatch::Named))
+        {
             return Some(named);
         }
         if self.words.iter().any(|own| has_run_with_start(own, &whole)) {
             return Some(CourseMatch::Part(length(&whole)));
         }
-        with_name
-    }
-
-    /// Whether the words together are its code or name.
-    fn is_exactly(&self, whole: &str) -> bool {
-        self.codes.iter().any(|code| code == whole)
-            || self.names.iter().any(|(name, _)| name == whole)
+        let with_other = self.letters_with_code(&self.other_codes, words);
+        with_name.max(with_other.map(CourseMatch::Part))
     }
 
     /// If one of the codes is among the words: how many letters are the code's, or of another
     /// word that is in the course's code or name.
-    fn letters_with_code(&self, words: &[String]) -> Option<usize> {
-        let longest = self.codes.iter().map(String::len).max()? + 3;
+    fn letters_with_code(&self, codes: &[String], words: &[String]) -> Option<usize> {
+        let longest = codes.iter().map(String::len).max()? + 3;
         let mut letters = vec![0; words.len()];
         for start in 0..words.len() {
             // "DEMO 101" and "DEMO-101" are DEMO101; "DEMO1011" isn't.
@@ -2679,7 +2682,7 @@ impl<'a> CourseKey<'a> {
                 if text.len() > longest {
                     break;
                 }
-                let same = self.codes.iter().filter_map(|code| same_code(code, &text));
+                let same = codes.iter().filter_map(|code| same_code(code, &text));
                 let Some(mut rest) = same.max() else {
                     continue;
                 };
@@ -2829,7 +2832,9 @@ fn subject_codes(words: &[String], in_name: bool) -> Vec<String> {
         let is_first = is_term_or_section(&words[..at.start]);
         let is_subject = match subject {
             _ if NO_SUBJECT.contains(&subject) => false,
-            _ if TERMS.contains(&subject) => digits == 3 && at.start == 0,
+            _ if TERMS.contains(&subject) => {
+                digits == 3 && (at.start == 0 || is_term(&words[..at.start]))
+            }
             _ => letters >= 2,
         };
         let fits = match digits {
@@ -2885,9 +2890,9 @@ fn same_code(a: &str, b: &str) -> Option<usize> {
 /// since that is all an AI app knows; but where it is only a part of a name or code, a hidden one
 /// counts first, so that nothing of it is given out.
 ///
-/// It is surely a hidden or removed one by its id, or if it names no visible one at all, or if it
-/// is that one's code or name and only like a part of a visible one's. Otherwise it stays unsure:
-/// then the AI app doesn't get the item, but the student sees it and nothing deletes it.
+/// It is surely a hidden or removed one only by its id, or if it is like no visible one at all.
+/// Otherwise it stays unsure: then the AI app doesn't get the item, but the student sees it and
+/// nothing deletes it. So a wrong guess costs no visible course its items.
 fn named_course(reference: &str, known: &[CourseKey]) -> NamedCourse {
     let words = words(reference);
     let reference = composed(reference);
@@ -2912,18 +2917,11 @@ fn named_course(reference: &str, known: &[CourseKey]) -> NamedCourse {
             }
         }
         (Some(found), Some(first)) => {
-            let visible = matches
+            let is_like_visible = matches
                 .iter()
-                .filter(|(_, key)| key.course == ItemCourse::Visible)
-                .map(|(found, _)| *found)
-                .max();
-            let is_sure = match visible {
-                _ if first.course == ItemCourse::Visible || found == CourseMatch::Id => true,
-                None => true,
-                Some(CourseMatch::Part(_)) => first.is_exactly(&words.concat()),
-                Some(_) => false,
-            };
-            match is_sure {
+                .any(|(_, key)| key.course == ItemCourse::Visible);
+            let is_visible = first.course == ItemCourse::Visible;
+            match is_visible || found == CourseMatch::Id || !is_like_visible {
                 true => (first.course, Some(first.id.to_string())),
                 false => (ItemCourse::Unsure, None),
             }

@@ -1850,11 +1850,11 @@ fn a_plan_item_s_course_is_the_one_it_names_best() {
         "Statistics",
         // A removed course's code, but a visible one's as well.
         "DEMO108H1 F: Intro",
+        "Calculus",
     ] {
         assert_eq!(given(&store, reference), (false, true), "{reference}");
     }
-    // Though a visible course's name begins with it.
-    assert_eq!(given(&store, "Calculus"), (false, false));
+    assert_eq!(given(&store, &course_id("203")), (false, false));
 }
 
 /// Codes and names as schools' Canvas sites and course folders have them.
@@ -2093,6 +2093,8 @@ fn a_hidden_course_is_known_by_the_code_inside_its_own() {
                 (Is::Hidden, None, "DEMO 1B03 notes"),
                 (Is::Hidden, Some("FA 101"), "Introduction to Visual Arts"),
                 (Is::Hidden, Some("SP 102-002"), "Beginners"),
+                (Is::Hidden, Some("FA26-SS-201-001"), "Cities"),
+                (Is::Hidden, Some("Intro 101"), "Intro to Optics - DEMB 101"),
                 (Is::Hidden, None, "Cell Studies (Fall 2026)"),
             ],
             &[
@@ -2119,6 +2121,8 @@ fn a_hidden_course_is_known_by_the_code_inside_its_own() {
                 "DEMO 1B03 homework",
                 "FA 101 homework",
                 "SP 102 (Fall 2026)",
+                "SS 201 homework",
+                "DEMB 101 homework",
                 "Cell Studies homework",
             ],
         ),
@@ -2185,44 +2189,50 @@ fn a_hidden_course_is_known_by_the_code_inside_its_own() {
 /// code and name, also beside other words.
 #[test]
 fn a_visible_course_loses_no_tasks_to_a_removed_one() {
+    // Code, name, and a short way to write it.
+    #[rustfmt::skip]
     let courses = [
-        (
-            Some("DEMO131H1 F LEC0101 20269"),
-            "DEMO131H1 F LEC0101 20269:Waves",
-        ),
-        (None, "DEMO131 Fall 2026"),
-        (Some("DEMO-131-003"), "Waves (Fall 2026)"),
-        (Some("DEMA08H3 F LEC01 20269"), "Intro to Demos"),
-        (None, "DEMA08 Intro to Demos"),
-        (Some("DEMO 1A03 C02"), "Heat"),
-        (None, "DEMO 1A03 Heat"),
-        (None, "DEMO 51 Linear Algebra"),
-        (Some("FA 101"), "Visual Arts"),
-        (Some("DEMO-103-003"), "Elementary Spanish 2"),
-        (Some("Spanish 2"), "Spanish 2 Placement Test"),
-        (Some("DEMO-11-02"), "Core French 11"),
-        (Some("French 11"), "French 11"),
-        (Some("DEMO 2132"), "American Literature since 1865"),
-        (Some("American 1865"), "American History since 1865"),
-        (Some("DEMO 102"), "Physics"),
-        (None, "Physics 1"),
-        (None, "高等数学 (Fall 2026)"),
-        (Some("DEMO1002"), "高等数学"),
-        (Some("Fall 2026"), "Fall 2026 New Student Orientation"),
-        (Some("May 2027"), "May 2027 Town Hall"),
+        (Some("DEMO131H1 F LEC0101 20269"), "DEMO131H1 F LEC0101 20269:Waves", "DEMO131"),
+        (None, "DEMO131 Fall 2026", "DEMO131"),
+        (Some("DEMO-131-003"), "Waves (Fall 2026)", "Waves"),
+        (Some("DEMA08H3 F LEC01 20269"), "Intro to Demos", "DEMA08"),
+        (None, "DEMA08 Intro to Demos", "Intro to Demos"),
+        (Some("DEMO 1A03 C02"), "Heat", "DEMO 1A03"),
+        (None, "DEMO 1A03 Heat", "DEMO 1A03"),
+        (None, "DEMO 51 Linear Algebra", "DEMO 51"),
+        (Some("FA 101"), "Visual Arts", "FA 101"),
+        (Some("Fall 2026 FA 101"), "Painting", "FA 101"),
+        (Some("DEMO-103-003"), "Elementary Spanish 2", "DEMO 103"),
+        (Some("Spanish 2"), "Spanish 2 Placement Test", "Spanish 2"),
+        (Some("DEMO-11-02"), "Core French 11", "DEMO 11"),
+        (Some("French 11"), "French 11", "French 11"),
+        (Some("DEMO 2132"), "American Literature since 1865", "DEMO 2132"),
+        (Some("American 1865"), "American History since 1865", "American 1865"),
+        (Some("DEMO 102"), "Physics", "Physics"),
+        (None, "Physics 1", "Physics 1"),
+        (None, "高等数学 (Fall 2026)", "高等数学"),
+        (Some("DEMO1002"), "高等数学", "DEMO 1002"),
+        (Some("DEMO-202-001"), "Fall 2026 - DEMO-202-001 - Foundations of Demos", "DEMO 202"),
+        (None, "Foundations of Demos (Fall 2025)", "Foundations of Demos"),
+        (Some("Intro 101"), "Intro to Demo Science - DEMS 101", "DEMS 101"),
+        (Some("DEMS 101-001"), "Demo Science", "DEMS 101"),
+        (None, "DEMS 101", "DEMS 101"),
+        (Some("Fall 2026"), "Fall 2026 New Student Orientation", "Fall 2026 New Student Orientation"),
+        (Some("May 2027"), "May 2027 Town Hall", "May 2027 Town Hall"),
     ];
-    let written = |(code, name): (Option<&str>, &str)| {
-        let mut all = vec![name.to_string()];
-        all.extend(
-            code.filter(|code| !code.contains("202"))
-                .map(str::to_string),
-        );
-        all.extend(code.map(|code| format!("{code}: {name}")));
-        all.extend(code.map(|code| format!("{name} ({code})")));
-        let plain = all[..all.len().min(2)].to_vec();
+    type Names<'a> = (Option<&'a str>, &'a str, &'a str);
+    let written = |(code, name, short): Names| {
+        let code = code.filter(|code| !["Fall 2026", "May 2027"].contains(code));
+        let mut plain = vec![name.to_string(), short.to_string()];
+        plain.extend(code.map(str::to_string));
+        let mut all = plain.clone();
         for more in ["homework", "(Fall 2026)", "(May 2027)", "- Problem set 3"] {
             all.extend(plain.iter().map(|text| format!("{text} {more}")));
         }
+        all.extend(code.map(|code| format!("{code}: {name}")));
+        all.extend(code.map(|code| format!("{name} ({code})")));
+        // The title alone, when there is more before it.
+        all.extend(name.rsplit_once(" - ").map(|(_, title)| title.to_string()));
         all
     };
     let items = |references: &[String]| -> Vec<StudyPlanItem> {
@@ -2240,23 +2250,20 @@ fn a_visible_course_loses_no_tasks_to_a_removed_one() {
         let references = written(visible);
         for removed in courses.into_iter().filter(|other| *other != visible) {
             let what = format!("{visible:?} beside {removed:?}");
-            // What is exactly the removed one's isn't asked here.
-            let own: Vec<String> = references
-                .iter()
-                .filter(|reference| !written(removed).contains(reference))
-                .cloned()
-                .collect();
             let store = store_with(&[
                 (Is::Visible, visible.0, visible.1),
                 (Is::Removed, removed.0, removed.1),
             ]);
-            store.save_study_plan(&plan(items(&own))).unwrap();
-            assert_eq!(titles(store.latest_study_plan().unwrap()), own, "{what}");
+            store.save_study_plan(&plan(items(&references))).unwrap();
+            let shown = || titles(store.latest_study_plan().unwrap());
+            assert_eq!(shown(), references, "{what}");
             store.remove_source(SOURCE).unwrap();
-            assert_eq!(titles(store.latest_study_plan().unwrap()), own, "{what}");
+            assert_eq!(shown(), references, "{what}, both gone");
         }
         let store = store_with(&[(Is::Hidden, visible.0, visible.1)]);
-        store.save_study_plan(&plan(items(&references))).unwrap();
+        store
+            .save_study_plan(&plan(items(&written(visible))))
+            .unwrap();
         let given = titles(store.latest_visible_study_plan().unwrap());
         assert!(given.is_empty(), "{visible:?}: {given:?}");
     }
