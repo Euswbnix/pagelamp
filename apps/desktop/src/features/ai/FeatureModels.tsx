@@ -10,6 +10,7 @@ import {
   type FeatureRouting,
   type ModelChoice,
   type ModelInfo,
+  mayListModels,
 } from "@/api/ai";
 import { useBackendModels, useSetFeatureModel, useTestModel } from "@/api/ai-queries";
 import { Button } from "@/components/ui/button";
@@ -23,12 +24,15 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { stateText } from "./lib/backend";
 import { useAiErrorText } from "./useAiErrorText";
 
 const NONE = "none";
 
 interface Option {
   status: AiBackendStatus;
+  /** `waiting`: not asked for its models until its note is accepted. */
+  list: "waiting" | "loading" | "done";
   models: ModelInfo[];
 }
 
@@ -40,7 +44,8 @@ function optionValue(backendKeyValue: string, model: string): string {
 /**
  * "Which model does what": a model and an effort per feature, and a Test button (a tiny real
  * call). Only backends that are set up are offered; each model shows where it runs and whether
- * it has a price.
+ * it has a price. A list comes from the provider, so one whose note isn't accepted yet isn't
+ * asked: its group says when its models appear.
  */
 export function FeatureModels({
   backends,
@@ -53,11 +58,23 @@ export function FeatureModels({
   const errorText = useAiErrorText();
   const headingId = useId();
   const usable = backends.filter((b) => b.state === "ready" || b.state === "needs_disclosure");
-  const lists = useBackendModels(usable.map((b) => b.backend));
-  const options: Option[] = usable.map((status, i) => ({
-    status,
-    models: lists[i]?.data ?? [],
-  }));
+  const asked = usable.filter(mayListModels);
+  const lists = useBackendModels(asked.map((b) => b.backend));
+  const options: Option[] = usable.map((status) => {
+    const list = lists[asked.indexOf(status)];
+    return {
+      status,
+      list: !list ? "waiting" : list.isPending ? "loading" : "done",
+      models: list?.data ?? [],
+    };
+  });
+  // For screen readers: the lists say it too, but in an option that can't be reached with the
+  // arrow keys, so the models there would pass for all of them.
+  const toCome = options
+    .filter((o) => o.list === "waiting")
+    .map((o) => t("features.modelsAfterNote", { name: o.status.label }));
+  if (options.some((o) => o.list === "loading")) toCome.push(t("features.modelsLoading"));
+  const toComeId = useId();
 
   return (
     <section aria-labelledby={headingId} className="space-y-3">
@@ -78,10 +95,16 @@ export function FeatureModels({
                 feature={feature}
                 choice={features.find((f) => f.feature === feature)?.choice ?? null}
                 options={options}
+                describedBy={toCome.length > 0 ? toComeId : undefined}
               />
             ))}
           </ul>
-          {usable.map((status, i) => {
+          {toCome.length > 0 ? (
+            <p id={toComeId} className="sr-only">
+              {toCome.join(" ")}
+            </p>
+          ) : null}
+          {asked.map((status, i) => {
             const list = lists[i];
             return list?.isError ? (
               <p key={backendKey(status.backend)} role="alert" className="text-sm text-destructive">
@@ -99,10 +122,12 @@ function FeatureRow({
   feature,
   choice,
   options,
+  describedBy,
 }: {
   feature: AiFeature;
   choice: ModelChoice | null;
   options: Option[];
+  describedBy?: string;
 }) {
   const { t } = useTranslation("ai");
   const setModel = useSetFeatureModel();
@@ -155,7 +180,11 @@ function FeatureRow({
           {name}
         </span>
         <Select value={value} onValueChange={onModelChange}>
-          <SelectTrigger className="w-64" aria-label={t("features.model", { feature: name })}>
+          <SelectTrigger
+            className="w-64"
+            aria-label={t("features.model", { feature: name })}
+            aria-describedby={describedBy}
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -165,7 +194,7 @@ function FeatureRow({
                 <SelectLabel>
                   {option.status.state === "ready"
                     ? option.status.label
-                    : `${option.status.label} · ${t("backend.state.needs_disclosure")}`}
+                    : `${option.status.label} · ${stateText(option.status, t)}`}
                 </SelectLabel>
                 {/* Keep the saved choice selectable while its model list loads. */}
                 {withChosen(option, choice).map((model) => (
@@ -177,6 +206,18 @@ function FeatureRow({
                     <ModelBadges model={model} status={option.status} feature={feature} />
                   </SelectItem>
                 ))}
+                {option.list === "done" ? null : (
+                  // What to wait for, not a choice: readable, though it can't be picked.
+                  <SelectItem
+                    value={optionValue(option.list, backendKey(option.status.backend))}
+                    disabled
+                    className="max-w-80 text-muted-foreground data-disabled:opacity-100"
+                  >
+                    {option.list === "waiting"
+                      ? t("features.modelsAfterNote", { name: option.status.label })
+                      : t("features.modelsLoading")}
+                  </SelectItem>
+                )}
               </SelectGroup>
             ))}
           </SelectContent>

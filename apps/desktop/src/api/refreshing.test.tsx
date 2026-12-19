@@ -4,18 +4,25 @@ import { DEMO101 } from "@/features/course/testing";
 import { renderWithProviders } from "@/test/render";
 import type { BackendRef } from "./ai";
 import {
+  aiKeys,
   useAiStatus,
   useCodexStatus,
   useCostEstimate,
   useLocalServers,
   useModels,
   useSetCourseMaterialSharing,
+  useSetFeatureModel,
+  useSetMonthlyBudget,
 } from "./ai-queries";
 import { createMockApi } from "./mock";
+import { useSetCalendarSources } from "./proposalQueries";
+import { queryKeys, useSetCoursePolicy } from "./queries";
+import { useForgetRemovedCourse } from "./removalQueries";
 import { useRefreshOnWindowFocus } from "./windowFocus";
 
 // What a change or the student's return to the window asks again, and what it doesn't: Codex's
-// status, which waits for a reading through the plan, and the calls to the model servers.
+// status, which waits for a reading through the plan, and the calls to the model servers. A
+// provider's model list (asked for with its key) has a key outside all the others.
 
 const OPENAI: BackendRef = { kind: "provider", provider_id: "openai" };
 
@@ -75,4 +82,59 @@ it("has saved a sharing answer without waiting for Codex's status", async () => 
   await user.click(screen.getByRole("button", { name: "No" }));
   expect(await screen.findByText("Saved")).toBeInTheDocument();
   for (const call of again) expect(call).toHaveBeenCalled();
+});
+
+/** A change of each file of hooks, and one of the AI setup's own that says nothing of a key. */
+function Changes() {
+  const list = useModels(OPENAI);
+  const status = useAiStatus();
+  const changes = {
+    model: useSetFeatureModel(),
+    budget: useSetMonthlyBudget(),
+    sharing: useSetCourseMaterialSharing(),
+    policy: useSetCoursePolicy(),
+    materials: useSetCalendarSources(),
+    forget: useForgetRemovedCourse(),
+  };
+  const { model, budget, sharing, policy, materials, forget } = changes;
+  const buttons = {
+    model: () => model.mutate({ feature: "course_calendar", choice: null }),
+    budget: () => budget.mutate(1_000_000),
+    sharing: () => sharing.mutate({ courseId: DEMO101, answer: "not_sure" }),
+    policy: () => policy.mutate({ courseId: DEMO101, policy: "learning_aid", note: null }),
+    materials: () => materials.mutate({ courseId: DEMO101, include: [], exclude: [] }),
+    forget: () => forget.mutate({ removedId: "removed-1" }),
+  };
+  return (
+    <>
+      {Object.entries(buttons).map(([name, change]) => (
+        <button key={name} type="button" onClick={change}>
+          {name} {changes[name as keyof typeof changes].isSuccess ? "saved" : ""}
+        </button>
+      ))}
+      <p>{list.isSuccess && status.isSuccess ? "All shown" : "Loading"}</p>
+    </>
+  );
+}
+
+it("asks a provider for its models again for no change, and for no sync", async () => {
+  const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-key" });
+  vi.spyOn(api, "forgetRemovedCourse").mockResolvedValue(undefined);
+  const list = vi.spyOn(api, "listModels");
+  const status = vi.spyOn(api, "aiStatus");
+  const { user, queryClient } = renderWithProviders(<Changes />, { api });
+  await screen.findByText("All shown");
+  expect(list).toHaveBeenCalledTimes(1);
+
+  for (const name of ["model", "budget", "sharing", "policy", "materials", "forget"]) {
+    const before = status.mock.calls.length;
+    await user.click(screen.getByRole("button", { name }));
+    expect(await screen.findByRole("button", { name: `${name} saved` })).toBeInTheDocument();
+    // It did refresh what is stored here.
+    expect(status.mock.calls.length, name).toBeGreaterThan(before);
+  }
+  // The end of a sync, and "check again".
+  await act(() => queryClient.invalidateQueries({ queryKey: queryKeys.all }));
+  await act(() => queryClient.invalidateQueries({ queryKey: aiKeys.all }));
+  expect(list).toHaveBeenCalledTimes(1);
 });

@@ -4,12 +4,11 @@ import { aiKeys } from "./ai-queries";
 import { useApi } from "./context";
 import { queryKeys } from "./queries";
 
-/** Of the AI setup, what isn't asked again by itself: Codex, and the calls to the model servers. */
-const ASKED_ON_PURPOSE: readonly QueryKey[] = [
-  aiKeys.codex(),
-  [...aiKeys.all, "models"],
-  aiKeys.localServers(),
-];
+/**
+ * Of the AI setup, what isn't asked again by itself: Codex, and the model servers on this
+ * computer. (The providers' model lists aren't under `aiKeys.all` at all.)
+ */
+const ASKED_ON_PURPOSE: readonly QueryKey[] = [aiKeys.codex(), aiKeys.localServers()];
 
 /**
  * The AI app saves study plans (and the CLI may sync, choose another model or answer for a

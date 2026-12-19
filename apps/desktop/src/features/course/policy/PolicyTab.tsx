@@ -35,7 +35,9 @@ export function PolicyTab({
     <div className="space-y-8">
       <PolicyForm course={course} />
       <AiAccessSection course={course} state={aiMaterials} />
-      {AI_SETUP_ENABLED ? <MaterialSharingSection course={course} /> : null}
+      {AI_SETUP_ENABLED ? (
+        <MaterialSharingSection course={course} aiMaterials={aiMaterials} />
+      ) : null}
     </div>
   );
 }

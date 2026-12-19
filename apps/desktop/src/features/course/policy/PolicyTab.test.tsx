@@ -122,7 +122,7 @@ describe("AI policy tab", () => {
       ).toBeInTheDocument();
       await waitFor(() =>
         expect(toggle).toHaveAccessibleDescription(
-          "Your AI app can still see deadlines and course structure, but not the materials.",
+          "Your AI app can still see deadlines and course structure, but not the materials. PageLamp doesn't read this course's syllabus with AI either.",
         ),
       );
       expect(toggle).not.toBeChecked();

@@ -5,12 +5,14 @@ import { describe, expect, it } from "vitest";
 import { AI_FEATURES, type AiFeature } from "@/api/ai";
 import type { CandidateReason } from "@/api/generated";
 import en from "@/i18n/locales/en/ai.json";
+import enCommon from "@/i18n/locales/en/common.json";
 import enConnect from "@/i18n/locales/en/connect.json";
 import enCourse from "@/i18n/locales/en/course.json";
 import enProposals from "@/i18n/locales/en/proposals.json";
 import enSettings from "@/i18n/locales/en/settings.json";
 import enUpdates from "@/i18n/locales/en/updates.json";
 import zh from "@/i18n/locales/zh-CN/ai.json";
+import zhCommon from "@/i18n/locales/zh-CN/common.json";
 import zhConnect from "@/i18n/locales/zh-CN/connect.json";
 import zhCourse from "@/i18n/locales/zh-CN/course.json";
 import zhProposals from "@/i18n/locales/zh-CN/proposals.json";
@@ -28,6 +30,7 @@ const buildersRs = join(process.cwd(), "../../crates/pagelamp-core/src/ai_gate/b
 const cliTexts = join(process.cwd(), "../pagelamp-cli/src/text.rs");
 const TEXTS = { en, "zh-CN": zh };
 const PROPOSALS = { en: enProposals, "zh-CN": zhProposals };
+const COMMON = { en: enCommon, "zh-CN": zhCommon };
 const COURSE = { en: enCourse, "zh-CN": zhCourse };
 const CONNECT = { en: enConnect, "zh-CN": zhConnect };
 const SETTINGS = { en: enSettings, "zh-CN": zhSettings };
@@ -254,6 +257,24 @@ describe("the sharing question", () => {
     }
   });
 
+  it.each(["en", "zh-CN"] as const)(
+    "promises no local model where the course's own rules stop every model (%s)",
+    (l) => {
+      const { optionHint, optionHintOff, off } = TEXTS[l].sharing;
+      // The same words but for what doesn't hold then.
+      for (const answer of ["not_sure", "not_allowed"] as const) {
+        expect(optionHint[answer].startsWith(optionHintOff[answer])).toBe(true);
+        expect(optionHint[answer]).toMatch(/on this computer|这台电脑上/);
+        expect(optionHintOff[answer]).not.toMatch(/on this computer|这台电脑上/);
+      }
+      // Why, by the name that has on the tab.
+      for (const why of [off, off.reason]) {
+        expect(why.withheld_by_policy).toContain(`“${COMMON[l].policy.prohibited}”`);
+        expect(why.turned_off).toContain(`“${COURSE[l].aiAccess.label}”`);
+      }
+    },
+  );
+
   it.each(["en", "zh-CN"] as const)("comes first in every text: none says it follows (%s)", (l) => {
     const all = JSON.stringify([TEXTS[l], SETTINGS[l], CONNECT[l], PROPOSALS[l]]);
     expect(all).not.toMatch(/remind|still sends|提醒|仍会发送/i);
@@ -300,6 +321,32 @@ describe("the sharing question", () => {
       /recommend|usually|most (courses|students)|建议|通常|一般/,
     );
   });
+});
+
+describe("what the AI settings promise", () => {
+  it.each(["en", "zh-CN"] as const)(
+    "is about course data: a key is checked with its provider before the note is read (%s)",
+    (l) => {
+      const { settings, addKey } = TEXTS[l];
+      expect(addKey.keyHint).toMatch(/free call to the provider|向服务商发一个免费请求/);
+      expect(settings.description).toMatch(
+        /sends no course data to an AI service until|不会把任何课程内容发给 AI 服务/,
+      );
+    },
+  );
+
+  it.each(["en", "zh-CN"] as const)(
+    "names the copy from before the last update among what “Remove all” deletes (%s)",
+    (l) => {
+      const { hint, body, bodyCodex } = TEXTS[l].removeAll;
+      for (const text of [hint, body, bodyCodex]) {
+        expect(text).toMatch(/copy of your data .*if there is one|如果有.*备份|备份（如果有）/);
+      }
+      for (const text of [body, bodyCodex]) {
+        expect(text).toMatch(/can't go back to the earlier version|不能再用它退回更新前的版本/);
+      }
+    },
+  );
 });
 
 describe("the disclosure's wording", () => {

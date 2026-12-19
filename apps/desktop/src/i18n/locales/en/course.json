@@ -131,7 +131,7 @@
     "label": "Let my AI app read this course's materials",
     "note": {
       "readable": "When you ask about this course, your AI app can read its materials.",
-      "turned_off": "Your AI app can still see deadlines and course structure, but not the materials.",
+      "turned_off": "Your AI app can still see deadlines and course structure, but not the materials. {{product}} doesn't read this course's syllabus with AI either.",
       "withheld_by_policy": "You marked this course “No AI”, so its materials aren't shared with your AI app. Change the AI policy to share them."
     },
     "nowOn": "Your AI app can now read this course's materials",

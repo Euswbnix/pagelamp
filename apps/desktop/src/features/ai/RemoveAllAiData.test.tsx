@@ -21,6 +21,23 @@ async function openDialog(scenario: MockScenario) {
 }
 
 describe("Remove all AI data", () => {
+  // Deleted for good, and the only way back to the version before: said wherever it is asked.
+  it.each(["ai-key", "codex-plus"] as const)(
+    "says that the copy from before the last update goes too (%s)",
+    async (scenario) => {
+      const { dialog } = await openDialog(scenario);
+      expect(dialog).toHaveTextContent(
+        "The copy of your data that PageLamp made before its last update goes too, if there is one: it can hold AI text, and you can't go back to the earlier version with it then.",
+      );
+      // The line beside the button, behind the dialog.
+      expect(
+        screen.getByText(
+          /The copy of your data from before the last update goes too, if there is one\.$/,
+        ),
+      ).toBeInTheDocument();
+    },
+  );
+
   it("names the ChatGPT sign-out when there is one to undo", async () => {
     const { dialog } = await openDialog("codex-plus");
     expect(within(dialog).getByText(/signs PageLamp's Codex out of ChatGPT/)).toBeInTheDocument();
