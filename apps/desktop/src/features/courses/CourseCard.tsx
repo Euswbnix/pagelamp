@@ -46,6 +46,8 @@ export function CourseCard({ summary, sourceError, headingLevel = "h3" }: Course
   // give an inactive or upcoming course a week; its Week tab offers that.)
   const weekUnknown =
     lifecycle.group === "current" && timeline.phase === "unknown" && timeline.current_week == null;
+  const materialsMissing =
+    hasNoFolder(lifecycle) && summary.ai_materials === "readable" && counts.materials === 0;
   const linkRef = useRef<HTMLAnchorElement>(null);
 
   return (
@@ -120,8 +122,9 @@ export function CourseCard({ summary, sourceError, headingLevel = "h3" }: Course
         </span>
         <PolicyBadge plain policy={course.ai_policy} />
         {course.ai_policy === "unknown" ? <span>{t("card.setPolicy")}</span> : null}
-        {/* Not read yet isn't "0 of 0 readable": the line below says what is missing. */}
-        {summary.structure_pending ? null : (
+        {/* Not read yet isn't "0 of 0 readable": the line below says what is missing. Nor has a
+            course whose folder is missing "no materials yet": they are gone with it. */}
+        {summary.structure_pending || materialsMissing ? null : (
           <AiMaterialsStatus
             state={summary.ai_materials}
             indexed={counts.indexed_materials}

@@ -75,6 +75,41 @@ describe("course list groups and phases", () => {
     expect(within(group(list, "Current")).getAllByText("Folder not found")).toHaveLength(1);
   });
 
+  it("doesn't say that a course without its folder has no materials yet", async () => {
+    useUiStore.setState({ showPastCourses: true });
+    const api = createMockApi({ latencyMs: 0, scenario: "phases" });
+    const courses = await api.listCourses();
+    const counts = { materials: 0, indexed_materials: 0 };
+    vi.spyOn(api, "listCourses").mockResolvedValue(
+      courses.map((c) => {
+        const code = c.course.code ?? "";
+        const empty = {
+          ...c,
+          counts: { ...c.counts, ...counts },
+          ai_materials: "readable" as const,
+        };
+        // PHS110 is kept current by the student, PHS150 isn't.
+        if (["PHS110", "PHS150", "PHS190"].includes(code)) {
+          const lifecycle = { ...c.lifecycle, evidence_items: [ev("folder_not_found")] };
+          const ai_materials = code === "PHS190" ? "turned_off" : "readable";
+          return { ...empty, lifecycle, ai_materials };
+        }
+        return code === "PHS120" ? empty : c;
+      }),
+    );
+    renderRoute("/courses", { api });
+    const list = await coursesRegion();
+    const past = group(list, /^Past courses/);
+    const current = group(list, "Current");
+    expect(within(card(past, "PHS150")).queryByText("No materials yet")).toBeNull();
+    expect(within(card(current, "PHS110")).queryByText("No materials yet")).toBeNull();
+    // That the student turned AI access off is still said, and so is an empty folder.
+    expect(
+      within(card(past, "PHS190")).getByText("AI access to materials is off"),
+    ).toBeInTheDocument();
+    expect(within(card(current, "PHS120")).getByText("No materials yet")).toBeInTheDocument();
+  });
+
   it("never shows the wide Canvas term's week (the owner's case)", async () => {
     const api = createMockApi({ latencyMs: 0, scenario: "uoft-fall" });
     renderRoute("/courses", { api });
