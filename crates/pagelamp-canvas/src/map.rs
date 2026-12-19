@@ -6,6 +6,7 @@
 //! `<source>/planner/<type>/<id>`.
 
 use chrono::{DateTime, NaiveDate, Utc};
+use pagelamp_core::calendar_entry::meeting_kind;
 use pagelamp_core::dates::{self, Tz};
 use pagelamp_core::model::{
     CourseUpsert, Event, EventKind, LmsCourseInfo, MaterialKind, MaterialUpsert, Module,
@@ -362,8 +363,10 @@ pub(crate) fn planner_item(
         id: format!("{}/planner/{kind}/{id}", ids.source),
         source_id: ids.source.to_string(),
         course_id: course,
+        // An exam with nothing to hand in is only in the course calendar: its title says what it
+        // is, as in the calendar feed.
         kind: if kind == "calendar_event" {
-            EventKind::ClassEvent
+            meeting_kind(&title)
         } else {
             EventKind::PlannerItem
         },
@@ -675,6 +678,27 @@ mod tests {
         let event = planner_item(ids(), &base(), &lecture, map, now).unwrap();
         assert_eq!(event.kind, EventKind::ClassEvent);
         assert_eq!(event.course_id.as_deref(), Some("ours/101"));
+        // An exam is one, and keeps the id it had as a class; a lecture about one isn't.
+        for (title, kind) in [
+            ("Midterm 1", EventKind::Exam),
+            ("Term test 2", EventKind::QuizDue),
+            ("Assignment 2 due", EventKind::AssignmentDue),
+            ("Lecture 7: Hypothesis test", EventKind::ClassEvent),
+            ("Midterm review", EventKind::ClassEvent),
+        ] {
+            let entry = item(
+                json!({"plannable_id": 2, "plannable_type": "calendar_event", "course_id": 101,
+                "plannable_date": "2026-10-01T12:00:00Z", "plannable": {"title": title}}),
+            );
+            let found = planner_item(ids(), &base(), &entry, map, now).unwrap();
+            assert_eq!(found.kind, kind, "{title}");
+            assert_eq!((found.id, found.due_at), (event.id.clone(), event.due_at));
+        }
+        // A personal note is none of them, whatever its title.
+        let note = item(json!({"plannable_id": 1, "plannable_type": "planner_note",
+            "plannable_date": "2026-10-01T12:00:00Z", "plannable": {"title": "Exam snacks"}}));
+        let note = planner_item(ids(), &base(), &note, map, now).unwrap();
+        assert_eq!(note.kind, EventKind::PlannerItem);
         let assignment = item(json!({"plannable_id": 3, "plannable_type": "assignment",
             "plannable_date": "2026-10-01T12:00:00Z"}));
         assert!(planner_item(ids(), &base(), &assignment, map, now).is_none());

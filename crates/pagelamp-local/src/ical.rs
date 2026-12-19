@@ -12,6 +12,7 @@ use std::time::Duration;
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
 use icalendar::{CalendarDateTime, Component, DatePerhapsTime};
 use pagelamp_core::Store;
+use pagelamp_core::calendar_entry::{canvas_feed_kind, meeting_kind, named_kind};
 use pagelamp_core::ingest::sha256_hex;
 use pagelamp_core::model::{Course, Event, EventKind, course_for_hint};
 use pagelamp_core::source::{ProgressFn, SourceError, SyncProgress, SyncStage};
@@ -26,14 +27,6 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 /// Canvas appends the course in brackets: "Assignment 1 [DEMO101 F LEC0101]".
 static BRACKET_SUFFIX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\s*\[([^\[\]]+)\]\s*$").expect("valid regex"));
-static QUIZ: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\b(quiz|quizzes|test)\b").expect("valid regex"));
-static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(assignments?|due|homework|hw\d*|problem sets?|submissions?|submit)\b")
-        .expect("valid regex")
-});
-static EXAM: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\b(exams?|midterms?|finals?)\b").expect("valid regex"));
 
 /// `webcal://` → `https://`; https required except http for localhost (tests). Errors are
 /// `Other` with a message that never repeats the URL.
@@ -335,19 +328,19 @@ pub(crate) fn parse_with<Tz: TimeZone>(
                 }
             }
         };
-        let kind = classify(&raw_summary, event.get_description().unwrap_or(""));
-        let id_part = match event.get_uid() {
-            Some(uid) if !uid.trim().is_empty() => {
-                // Overrides of a recurring event share the UID; keep them apart.
-                match event.property_value("RECURRENCE-ID") {
-                    Some(rid) => format!("{}#{rid}", uid.trim()),
-                    None => uid.trim().to_string(),
-                }
-            }
-            _ => {
+        let uid = event.get_uid().unwrap_or("").trim();
+        let description = event.get_description().unwrap_or("");
+        let kind = classify(uid, &raw_summary, description, starts_at.is_some());
+        let id_part = match uid {
+            "" => {
                 let dtstart = event.property_value("DTSTART").unwrap_or("");
                 sha256_hex(format!("{raw_summary}\n{dtstart}").as_bytes())[..16].to_string()
             }
+            // Overrides of a recurring event share the UID; keep them apart.
+            uid => match event.property_value("RECURRENCE-ID") {
+                Some(rid) => format!("{uid}#{rid}"),
+                None => uid.to_string(),
+            },
         };
         parsed.events.push(Event {
             id: format!("{source_id}/event/{id_part}"),
@@ -384,24 +377,20 @@ fn split_bracket(summary: &str) -> (String, Option<&str>) {
     }
 }
 
-/// Quiz → QuizDue; assignment/due/homework/submission → AssignmentDue; exam/midterm/final →
-/// Exam; else ClassEvent. The description is only used for this classification — it is
-/// never stored (docs/ARCHITECTURE.md §3 rule 4).
-fn classify(summary: &str, description: &str) -> EventKind {
-    if QUIZ.is_match(summary) {
-        EventKind::QuizDue
-    } else if ASSIGNMENT.is_match(summary) {
-        EventKind::AssignmentDue
-    } else if EXAM.is_match(summary) {
-        EventKind::Exam
-    } else if QUIZ.is_match(description) {
-        EventKind::QuizDue
-    } else if ASSIGNMENT.is_match(description) {
-        EventKind::AssignmentDue
-    } else if EXAM.is_match(description) {
-        EventKind::Exam
-    } else {
-        EventKind::ClassEvent
+/// What an entry is. Canvas's feed says it (`canvas_feed_kind`), and the title can say more: that
+/// an assignment is a quiz or an exam, or that an ordinary entry is one. In another calendar only
+/// the words tell: the title's and, for an entry that doesn't last (`lasts`), the description's.
+/// A description that says when homework is due belongs to a class as often as not, and Canvas's
+/// descriptions are an assignment's instructions ("test your code"), so neither is asked. The
+/// description is only used here: it is never stored (docs/ARCHITECTURE.md §3 rule 4).
+fn classify(uid: &str, summary: &str, description: &str, lasts: bool) -> EventKind {
+    match canvas_feed_kind(uid) {
+        Some(EventKind::ClassEvent) => meeting_kind(summary),
+        Some(due) => named_kind(summary).unwrap_or(due),
+        None if lasts => meeting_kind(summary),
+        None => named_kind(summary)
+            .or_else(|| named_kind(description))
+            .unwrap_or(EventKind::ClassEvent),
     }
 }
 
@@ -591,8 +580,30 @@ mod tests {
         assert_eq!(first.events[0].kind, EventKind::QuizDue);
     }
 
+    /// A moved meeting of a series has the series' UID: both stay, each with its own id.
+    #[test]
+    fn a_moved_meeting_of_a_series_keeps_its_own_id() {
+        let events = "BEGIN:VEVENT\r\nUID:lecture\r\nDTSTART:20261001T140000Z\r\n\
+                      DTEND:20261001T150000Z\r\nSUMMARY:Lecture\r\nEND:VEVENT\r\n\
+                      BEGIN:VEVENT\r\nUID:lecture\r\nRECURRENCE-ID:20261008T140000Z\r\n\
+                      DTSTART:20261009T140000Z\r\nDTEND:20261009T150000Z\r\n\
+                      SUMMARY:Lecture\r\nEND:VEVENT\r\n";
+        let parsed = parse(events, &[]);
+        let ids: Vec<&str> = parsed.events.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "ical:demo/event/lecture",
+                "ical:demo/event/lecture#20261008T140000Z"
+            ]
+        );
+    }
+
     #[test]
     fn classification_prefers_the_summary() {
+        // An entry of another calendar at one moment.
+        let classify =
+            |summary, description| classify("1@example.edu", summary, description, false);
         assert_eq!(classify("Final project due", ""), EventKind::AssignmentDue);
         assert_eq!(classify("Final exam", ""), EventKind::Exam);
         assert_eq!(classify("Quiz 3", ""), EventKind::QuizDue);
@@ -605,6 +616,151 @@ mod tests {
             classify("Lab 2", "latest submission"),
             EventKind::AssignmentDue
         );
+    }
+
+    /// Canvas names each entry's kind in its UID: an assignment is due whatever its title is and
+    /// in whichever language, and a lecture isn't due because its description speaks of work.
+    #[test]
+    fn canvas_entries_are_what_canvas_says() {
+        use EventKind::{AssignmentDue, ClassEvent, Exam, QuizDue};
+        for (uid, summary, description, kind) in [
+            ("event-assignment-1", "Lab 3", "", AssignmentDue),
+            ("event-assignment-2", "Essay 1", "", AssignmentDue),
+            (
+                "event-assignment-3",
+                "Rapport de laboratoire",
+                "",
+                AssignmentDue,
+            ),
+            ("event-assignment-4", "实验报告三", "", AssignmentDue),
+            (
+                "event-assignment-override-5",
+                "Lab 3 (Section 2)",
+                "",
+                AssignmentDue,
+            ),
+            (
+                "event-sub-assignment-6",
+                "Seminar reply (2)",
+                "",
+                AssignmentDue,
+            ),
+            // Its instructions don't make it a quiz or an exam, and a review can be due.
+            (
+                "event-assignment-7",
+                "Lab 4",
+                "Test your code first.",
+                AssignmentDue,
+            ),
+            (
+                "event-assignment-8",
+                "Essay 2",
+                "10% of the final grade",
+                AssignmentDue,
+            ),
+            ("event-assignment-9", "Literature review", "", AssignmentDue),
+            // Its title does.
+            ("event-assignment-10", "Quiz 3", "", QuizDue),
+            ("event-assignment-11", "Midterm", "", Exam),
+            (
+                "event-calendar-event-1",
+                "Lecture 5",
+                "Assignment 2 is due next week",
+                ClassEvent,
+            ),
+            (
+                "event-calendar-event-2",
+                "Review session",
+                "For the final exam",
+                ClassEvent,
+            ),
+            ("event-calendar-event-3", "Midterm review", "", ClassEvent),
+            ("event-calendar-event-4", "Midterm 1", "", Exam),
+            (
+                "event-calendar-event-5",
+                "Assignment 2 due",
+                "",
+                AssignmentDue,
+            ),
+        ] {
+            for lasts in [false, true] {
+                assert_eq!(
+                    classify(uid, summary, description, lasts),
+                    kind,
+                    "{uid}: {summary} / {description} / {lasts}"
+                );
+            }
+        }
+    }
+
+    /// Another calendar has only its words. An entry that lasts is a class, whatever its
+    /// description says, unless its title says otherwise.
+    #[test]
+    fn a_class_of_another_calendar_is_not_what_it_is_about() {
+        use EventKind::{AssignmentDue, ClassEvent, Exam, QuizDue};
+        let due = "Assignment 2 is due on Friday";
+        for (summary, description, moment, lasting) in [
+            ("Lab 3", "", ClassEvent, ClassEvent),
+            ("Lab 3", "Submit it online", AssignmentDue, ClassEvent),
+            ("Lecture 8", due, AssignmentDue, ClassEvent),
+            ("Lecture 7: Hypothesis test", "", QuizDue, ClassEvent),
+            ("Midterm review session", "", Exam, ClassEvent),
+            ("Midterm 1", "", Exam, Exam),
+            ("Quiz 3", due, QuizDue, QuizDue),
+        ] {
+            let kind = |lasts| classify("lab-3@example.edu", summary, description, lasts);
+            assert_eq!((kind(false), kind(true)), (moment, lasting), "{summary}");
+        }
+    }
+
+    /// Canvas writes work due at the end of a day as an all-day entry without an end.
+    #[test]
+    fn canvas_entries_keep_their_kind_and_time() {
+        let parsed = parse(
+            "BEGIN:VEVENT\r\nUID:event-assignment-21\r\nDTSTART;VALUE=DATE:20261015\r\n\
+             SUMMARY:Lab 3 [DEMO101]\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:event-assignment-override-7\r\nDTSTART:20261016T190000Z\r\n\
+             DTEND:20261016T190000Z\r\nSUMMARY:Lab 4 (Section 2) [DEMO101]\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:event-calendar-event-3\r\nDTSTART;VALUE=DATE:20261012\r\n\
+             SUMMARY:Thanksgiving [DEMO101]\r\nDESCRIPTION:Homework 2 is due tomorrow\r\n\
+             END:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:lecture@example.edu\r\nDTSTART:20261014T140000Z\r\n\
+             DTEND:20261014T150000Z\r\nSUMMARY:Seminar 5 [DEMO101]\r\n\
+             DESCRIPTION:Homework 2 is due tomorrow\r\nEND:VEVENT\r\n",
+            &[course("DEMO101")],
+        );
+        let found: Vec<_> = parsed
+            .events
+            .iter()
+            .map(|e| (e.title.as_str(), e.kind, e.when().unwrap()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                // 23:59:59 at UTC-4.
+                (
+                    "Lab 3",
+                    EventKind::AssignmentDue,
+                    at("2026-10-16T03:59:59Z")
+                ),
+                (
+                    "Lab 4 (Section 2)",
+                    EventKind::AssignmentDue,
+                    at("2026-10-16T19:00:00Z")
+                ),
+                (
+                    "Thanksgiving",
+                    EventKind::ClassEvent,
+                    at("2026-10-13T03:59:59Z")
+                ),
+                (
+                    "Seminar 5",
+                    EventKind::ClassEvent,
+                    at("2026-10-14T14:00:00Z")
+                ),
+            ]
+        );
+        assert!(parsed.events.iter().all(|e| e.course_id.is_some()));
     }
 
     #[test]
