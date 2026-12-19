@@ -538,6 +538,7 @@ fn main() -> ExitCode {
                 "error: {}",
                 pagelamp_core::diagnostics::redact(&err.to_string())
             );
+            course::end_if_interrupted();
             ExitCode::FAILURE
         }
     }

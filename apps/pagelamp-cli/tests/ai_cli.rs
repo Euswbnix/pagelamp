@@ -6,6 +6,8 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
+#[cfg(unix)]
+use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
@@ -438,9 +440,19 @@ fn ctrl_c_stops_a_run_and_counts_it() {
             .unwrap();
         assert!(interrupted.success());
         let output = running.wait_with_output().unwrap();
-        // Not ended by the signal: it ended itself, with the run's own error.
-        assert_eq!(output.status.code(), Some(1), "{feature}: {output:?}");
-        assert!(stderr(&output).contains("Stopping…"), "{output:?}");
+        // It waited for the run's end and said how it ended. Then it ended by the signal, so a
+        // shell's loop over several courses ends as well.
+        assert_eq!(
+            output.status.signal(),
+            Some(libc::SIGINT),
+            "{feature}: {output:?}"
+        );
+        let said = stderr(&output);
+        let error = said.find("\nerror: ").expect("the run's own error");
+        assert!(
+            said.find("Stopping…").is_some_and(|at| at < error),
+            "{said}"
+        );
         assert_eq!(last_run(), (n, "cancelled".to_string(), true), "{feature}");
     }
 }

@@ -3,6 +3,8 @@
 //! the Past group and removal (docs/design/v0.3-course-calendar.md §7.13). Every default and
 //! grouping comes from the facade; this module only renders.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use chrono::NaiveDate;
 use pagelamp_app::ai::GenEvent;
 use pagelamp_app::{
@@ -441,6 +443,9 @@ pub async fn calendar(
     Ok(())
 }
 
+/// Whether the student pressed Ctrl-C while a run went on (`stop_on_ctrl_c`).
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
 /// Ctrl-C stops run `id` and waits for its end, so what it used is counted. A second one ends the
 /// process at once (then the run's estimate is counted).
 pub(crate) fn stop_on_ctrl_c(app: &App, id: &str) {
@@ -449,12 +454,34 @@ pub(crate) fn stop_on_ctrl_c(app: &App, id: &str) {
         if tokio::signal::ctrl_c().await.is_err() {
             return;
         }
-        let _ = app.cancel_generation(&id); // (a run that ended is fine)
+        INTERRUPTED.store(true, Ordering::SeqCst);
+        // Said first: the process may end as soon as the run has.
         eprintln!("Stopping… Press Ctrl-C again to quit at once.");
+        let _ = app.cancel_generation(&id); // (a run that ended is fine)
         if tokio::signal::ctrl_c().await.is_ok() {
+            end_by_interrupt();
             std::process::exit(130);
         }
     });
+}
+
+/// For the end of `main`, when a command failed: after Ctrl-C the process ends by the signal, as
+/// it would have without `stop_on_ctrl_c`. A shell then leaves its loop too, and doesn't start
+/// the next course's run.
+pub(crate) fn end_if_interrupted() {
+    if INTERRUPTED.load(Ordering::SeqCst) {
+        end_by_interrupt();
+    }
+}
+
+/// Ends the process by SIGINT. Windows has no such end: the exit code stays.
+fn end_by_interrupt() {
+    #[cfg(unix)]
+    // SAFETY: the default action of SIGINT ends the process; nothing runs after it.
+    unsafe {
+        libc::signal(libc::SIGINT, libc::SIG_DFL);
+        libc::raise(libc::SIGINT);
+    }
 }
 
 /// `pagelamp course sharing <course>` without an answer: the one given so far, and what each
