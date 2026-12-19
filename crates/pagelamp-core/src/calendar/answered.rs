@@ -115,6 +115,13 @@ impl<'a> Told<'a> {
         self.evidence().into_keys().collect()
     }
 
+    /// The reading weeks that the school's calendar gives it. No material says them, and a class in
+    /// one takes it out.
+    fn weeks_of_the_school(&self) -> BTreeSet<Day> {
+        let dates = self.dates.iter().filter(|d| d.from_institution);
+        dates.map(|d| (d.kind, d.date, d.end)).collect()
+    }
+
     /// The days that stand next to another one for the same date: the other readings of it, and
     /// the options of a conflict.
     fn choices(&self) -> BTreeSet<Day> {
@@ -244,7 +251,8 @@ impl ReadingInputs {
             gives.contains(id.as_str()) && !self.is_announcement(id) && !self.is_there(then)
         };
         let has_changed = since.outline || row.manifest.iter().any(has_changed);
-        let (told, without) = (then.counts(), without.counts());
+        let (told, days_without) = (then.counts(), without.days());
+        let without = without.counts();
         let in_force = calendar.map(counts_of).unwrap_or_default();
         for (day, count) in now.counts() {
             let told = told.get(&day);
@@ -268,18 +276,32 @@ impl ReadingInputs {
         // (The usual number, which no material says, is no news.)
         since.news |= speaks_against(found, &new, calendar);
 
+        // A new material has a class in the school's reading week: the weeks after it have other
+        // numbers then than in force.
+        let (schools, days) = (then.weeks_of_the_school(), now.days());
+        let is_in_force = |day: &Day| calendar.is_some_and(|calendar| has_day(calendar, day));
+        let mut taken_out = schools.difference(&days);
+        since.news |= taken_out.any(|day| days_without.contains(day) && is_in_force(day));
+
         // (An AI can read the same words in another way than the scan does.)
         let is_part = by_scan || !now.adds_to(&then.days(), calendar).0;
-        let days = now.days();
+        let is_told = |day: &Day, words: &[&DateEvidence]| {
+            !words.is_empty() || by_scan && schools.contains(day)
+        };
         let missing = then.evidence().into_iter();
         let missing: Vec<_> = missing
-            .filter(|(day, words)| !days.contains(day) && !words.is_empty())
+            .filter(|(day, words)| !days.contains(day) && is_told(day, words))
             .collect();
-        let with_them = match missing.is_empty() {
+        // The school's week is back: the class in it is gone, or only not read now.
+        let mut back = now.weeks_of_the_school();
+        back.retain(|day| by_scan && !then.days().contains(day));
+        let with_them = match missing.is_empty() && back.is_empty() {
             true => None,
             false => self.scan_with_materials_of(store, row)?,
         };
+        let is_read = with_them.is_none();
         let with_them = Told::by_scan(with_them.as_ref()).days();
+        since.less |= back.iter().any(|day| is_read || with_them.contains(day));
         for (day, words) in missing {
             let mut are_there = with_them.contains(&day);
             for evidence in words {

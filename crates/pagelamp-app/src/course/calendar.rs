@@ -1802,6 +1802,40 @@ mod tests {
         (store, course)
     }
 
+    /// The same course at a school whose reading week, October 26-30, PageLamp knows.
+    fn demo_at_school() -> (Store, Course) {
+        let (store, _) = demo();
+        store
+            .upsert_source(&SourceRecord {
+                id: "folder:demo".into(),
+                kind: SourceKind::Folder,
+                label: "Demo folder".into(),
+                config: json!({}),
+                last_synced_at: None,
+                last_error: None,
+                last_error_kind: None,
+            })
+            .unwrap();
+        store
+            .upsert_course(&CourseUpsert {
+                id: COURSE.into(),
+                source_id: "folder:demo".into(),
+                external_id: "101".into(),
+                code: Some("DEM101H5 F LEC0101 20269".into()),
+                name: "Intro to Demo Studies".into(),
+                term_start: Some(date("2026-09-07")),
+                term_end: Some(date("2026-12-22")),
+                url: None,
+                syllabus_text: None,
+                lms: Default::default(),
+            })
+            .unwrap();
+        store.set_course_institution(COURSE, Some("uoft")).unwrap();
+        outline(&store, BARE);
+        let course = store.get_course(COURSE).unwrap().unwrap();
+        (store, course)
+    }
+
     /// The proposals that wait after a sync's scan.
     fn after_a_sync(store: &Store, course: &Course) -> Vec<CalendarRow> {
         scan_course(store, course, at(), true).unwrap();
@@ -3556,6 +3590,69 @@ mod tests {
         };
         assert!(!is_stale("Cells", "Plants"));
         assert!(is_stale("Basics", "Plants"));
+    }
+
+    fn has_the_schools_week(calendar: &CourseCalendar) -> bool {
+        let mut breaks = calendar.breaks.iter();
+        breaks.any(|b| b.span.start == date("2026-10-26"))
+    }
+
+    /// The school's reading week is in a proposal without words of the materials. A new schedule
+    /// with a class in it takes it out, and every later week has another number then.
+    #[test]
+    fn a_class_in_the_schools_reading_week_is_news() {
+        let table = "Week 8 (October 27, 2026): Stones\nWeek 9 (November 3, 2026): Climate\n";
+        for (automatic, by_ai) in [(true, false), (false, false), (true, true), (false, true)] {
+            let (store, course) = demo_at_school();
+            let row = after_a_sync(&store, &course).remove(0);
+            assert!(has_the_schools_week(&row.calendar));
+            let id = match by_ai {
+                true => read_by_ai(&store, &row, row.calendar.clone()),
+                false => row.id,
+            };
+            accept(&store, id);
+            assert!(after_a_sync(&store, &course).is_empty());
+            let (kind, title) = (MaterialKind::File, "Course schedule.pdf");
+            put(&store, "file/schedule", kind, title, table, "2026-09-18");
+            if !automatic {
+                assert!(own_scan(&store, &course).is_some(), "{by_ai}");
+            } else {
+                assert_eq!(after_a_sync(&store, &course).len(), 1, "{by_ai}");
+            }
+            let asked = store.calendar_proposals(COURSE).unwrap().remove(0);
+            assert!(!has_the_schools_week(&asked.calendar));
+            assert_eq!(first_class(&asked), date("2026-09-08"));
+            // Once.
+            dismiss(&store, asked.id);
+            assert!(after_a_sync(&store, &course).is_empty(), "{by_ai}");
+            // Without the schedule the week is there again, as in the dates in force.
+            remove(&store, "file/schedule");
+            assert!(after_a_sync(&store, &course).is_empty(), "{by_ai}");
+        }
+    }
+
+    /// An announcement took the school's week out, and the student accepted that. The week is back
+    /// in what the scan finds when the announcement is gone, or when it only isn't read any more:
+    /// a sync asks about neither, and the student's own scan says the first.
+    #[test]
+    fn the_schools_reading_week_is_back_only_if_its_class_is_gone() {
+        let note = "About the schedule: Week 8 (October 27, 2026) is about stones.";
+        for is_gone in [true, false] {
+            let (store, course) = demo_at_school();
+            announce(&store, "1", note, "2026-08-25");
+            let row = after_a_sync(&store, &course).remove(0);
+            assert!(!has_the_schools_week(&row.calendar));
+            accept(&store, row.id);
+            if is_gone {
+                remove(&store, "announcement/1");
+            } else {
+                two_take_its_place(&store, &course);
+            }
+            assert!(after_a_sync(&store, &course).is_empty(), "{is_gone}");
+            let found = own_scan(&store, &course);
+            let has_it = found.map(|found| has_the_schools_week(&found.calendar));
+            assert_eq!(has_it, is_gone.then_some(true));
+        }
     }
 
     /// Something new gives another day for one of the dates in force, and the day in force stays

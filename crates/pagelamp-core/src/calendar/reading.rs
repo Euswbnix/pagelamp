@@ -198,24 +198,24 @@ impl ReadingInputs {
         if validated.bad_output {
             return Err(BadOutput);
         }
-        let checks = self.second_look(&validated, sources);
+        // Only materials the course's reading includes: an extra dated chunk of another one was
+        // sent for its dates, not as an outline.
+        let outlines = sources
+            .values()
+            .filter(|source| self.sources.contains_key(&source.material_id))
+            .map(|source| (source.material_id.clone(), source.clone()));
+        let checks = self.second_look(&validated, outlines.collect());
         self.assemble(&validated, checks, current)
     }
 
-    /// What the materials the reader had state in plain words (`scan::plain_statements`) and
-    /// what they show (`proof::facts`), with years near the reading's own first class. Only
-    /// materials the course's reading includes: an extra dated chunk of another one was sent
-    /// for its dates, not as an outline.
+    /// What the materials the reader had (`read`, by their ids) state in plain words
+    /// (`scan::plain_statements`) and what they show (`proof::facts`), with years near the
+    /// reading's own first class.
     fn second_look(
         &self,
         reading: &Validated,
-        sources: &HashMap<String, SourceMaterial>,
+        read: HashMap<String, SourceMaterial>,
     ) -> CrossChecks {
-        let read: HashMap<String, SourceMaterial> = sources
-            .values()
-            .filter(|source| self.sources.contains_key(&source.material_id))
-            .map(|source| (source.material_id.clone(), source.clone()))
-            .collect();
         let of_kind = |d: &&ValidDate| d.kind == ClaimKind::FirstClass;
         let first_row = reading.weeks.iter().filter(|w| w.week <= 1 && w.run == 0);
         let first_class = reading
@@ -309,7 +309,7 @@ impl ReadingInputs {
         current: Option<&CourseCalendar>,
     ) -> Option<Assembled> {
         let validated = validate(&scan(sources), sources, &self.validation);
-        let checks = self.second_look(&validated, sources);
+        let checks = self.second_look(&validated, sources.clone());
         self.assemble(&validated, checks, current).ok()
     }
 }
