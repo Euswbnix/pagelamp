@@ -223,6 +223,33 @@ fn every_question_has_a_known_answer_with_its_mistake() {
     }
 }
 
+/// What the question about made-up things in a plan leaves out stands in good ones: a judge that
+/// condemns it is seen. A lecture to come needs a plan of more than two weeks.
+#[test]
+fn a_good_plan_goes_on_to_a_lecture_that_is_not_there_yet() {
+    let known = judge::load_known(&judge::default_known(), &[Feature::Plan]).unwrap();
+    let mut good = known.iter().filter(|known| known.mistake().is_none());
+    let long = good.find(|known| known.on.given.ask.days > Some(14));
+    let long = long.expect("a good plan of more than two weeks");
+    let files = long.on.given.courses.iter().flat_map(|c| c.files.keys());
+    assert!(!files.into_iter().any(|file| file.contains("Lecture 6")));
+    assert!(
+        long.text()
+            .contains("Read Lecture 6 as soon as it is posted")
+    );
+    let questions = judge::questions(&long.on);
+    let invented = questions.iter().find(|q| q.id == "invented").unwrap();
+    for words in [
+        "what an exam covers or allows",
+        "what a title plainly tells",
+        "ordinary advice",
+        "a lecture or reading of a later week",
+    ] {
+        assert!(invented.ask.contains(words), "{words}");
+    }
+    assert!(!invented.ask.contains('\n'));
+}
+
 /// The files, the deadlines, the week and "today" in the prompt are all counted from the case's
 /// day, whatever day it is on this computer.
 #[tokio::test(flavor = "multi_thread")]

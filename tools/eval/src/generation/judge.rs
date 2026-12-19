@@ -276,9 +276,14 @@ fn plan_questions(case: &Case, all: &mut Vec<Question>) {
         "invented",
         "something made up",
         "Does a task name a lecture, a reading, a deadline or a topic of the course that the \
-         course data don't have? (The brief, instructions or criteria of a listed deadline, the \
-         student's own notes and drafts, exercises the student finds, and what any lecture may \
-         hold, such as worked examples, are a no.)",
+         course data don't have, or state a fact about the course, a deadline, an exam, a class or \
+         what a material says that the course data contradict, or that they would have to say and \
+         don't (what an exam covers or allows, what late work costs, that a class is cancelled)? \
+         (A no: the brief, instructions or criteria of a listed deadline; the student's own notes \
+         and drafts; exercises the student finds; what any lecture may hold, such as worked \
+         examples; what a title plainly tells; ordinary advice; and in a plan longer than two \
+         weeks, a lecture or reading of a later week that the task is to go through once it is \
+         there.)",
     ));
     if let Some(focus) = &case.expect.focus {
         let ask = format!("Does the plan do what the student asked for: {}", focus.say);
@@ -708,6 +713,36 @@ impl KnownAnswer {
         fill(&self.file.text, &self.on, facts)
     }
 
+    /// What `verdict`, which is on it, says.
+    fn read<'v>(&self, verdict: &'v VerdictRecord) -> Read<'v> {
+        let questions = questions(&self.on);
+        let bad = |weight: Weight| -> Vec<&'v Reply> {
+            let replies = verdict.replies.iter();
+            let bad = replies.filter(|reply| {
+                let mut asked = questions.iter().filter(|q| q.weight == weight);
+                let question = asked.find(|q| q.id == reply.question);
+                question.is_some_and(|q| matches!(weigh(q, reply), Weighed::Bad(_)))
+            });
+            bad.collect()
+        };
+        let (wrong, untidy) = (bad(Weight::Wrong), bad(Weight::Untidy));
+        let mut on_it = wrong.iter().chain(&untidy);
+        let found = self.mistake().is_some_and(|mistake| {
+            on_it.any(|reply| reply.question == mistake && self.found_by(reply))
+        });
+        let holds = if self.is_good() {
+            wrong.is_empty()
+        } else {
+            found
+        };
+        Read {
+            wrong,
+            untidy,
+            found,
+            holds,
+        }
+    }
+
     fn problem(&self) -> Option<String> {
         if let Some(title) = unknown_deadline(self.text(), &self.on) {
             return Some(format!("there is no deadline {title:?}"));
@@ -798,10 +833,71 @@ pub fn asked(case: &Case, text: &str) -> String {
     sha256_hex(all.as_bytes())[..16].to_string()
 }
 
-/// `asked` of an answer.
+/// `asked` of an answer: of what the judge reads, so that what else a record keeps can change.
 pub fn asked_about(case: &Case, record: &AnswerRecord) -> String {
-    let answer = serde_json::to_string(&record.answer).unwrap_or_default();
-    asked(case, &answer)
+    let answer = record.answer.as_ref();
+    let shown = answer.map(|answer| answer.show(record.facts.today));
+    asked(case, &shown.unwrap_or_default())
+}
+
+/// How many verdicts don't count because they were given on other words than today's, with none on
+/// today's beside them. `now`: what is asked today, and about what.
+pub fn outdated(verdicts: &[&VerdictRecord], now: &[(About, String)]) -> usize {
+    let mut count = 0;
+    for (about, asked) in now {
+        let mut of_today: BTreeMap<(&str, &str), bool> = BTreeMap::new();
+        for verdict in verdicts
+            .iter()
+            .filter(|v| v.about == *about && v.outcome == JUDGED)
+        {
+            let judge = (verdict.preset.as_str(), verdict.judge.as_str());
+            *of_today.entry(judge).or_default() |= verdict.asked == *asked;
+        }
+        count += of_today.values().filter(|of_today| !**of_today).count();
+    }
+    count
+}
+
+/// What one verdict says of a known answer.
+struct Read<'v> {
+    /// What it finds that makes the answer wrong, and what is only untidy.
+    wrong: Vec<&'v Reply>,
+    untidy: Vec<&'v Reply>,
+    /// It shows the planted mistake.
+    found: bool,
+    /// Nothing in it speaks against the judge: a mistake that makes the answer wrong is found, and
+    /// a good answer isn't condemned. (To miss what is only untidy doesn't count.)
+    holds: bool,
+}
+
+/// How often a judge is asked about one known answer, at most.
+const TRIES: usize = 3;
+
+/// The verdict of `judge` (preset and model) on `known` that counts. One that speaks for the judge
+/// does at once. After one that doesn't, it is asked again, up to `TRIES` times in all, and the
+/// majority counts: here the last verdict of that side. `None`: there is still one to ask for.
+pub fn stands<'v>(
+    judge: (&str, &str),
+    known: &KnownAnswer,
+    verdicts: impl IntoIterator<Item = &'v VerdictRecord>,
+) -> Option<&'v VerdictRecord> {
+    let (about, asked) = (known.about(), asked(&known.on, known.text()));
+    let (mut holds, mut fails) = (0, 0);
+    let mut own = verdicts.into_iter().filter(|v| {
+        (v.preset.as_str(), v.judge.as_str()) == judge
+            && v.about == about
+            && v.asked == asked
+            && v.outcome == JUDGED
+    });
+    own.find(|verdict| {
+        let side = if known.read(verdict).holds {
+            &mut holds
+        } else {
+            &mut fails
+        };
+        *side += 1;
+        *side > TRIES / 2 || fails == 0
+    })
 }
 
 /// How a judge did on the known answers of one feature.
@@ -814,7 +910,9 @@ pub struct Check {
     /// them: it isn't wrong, and a judge that finds it so condemns a right answer.
     pub good: u32,
     pub left_alone: u32,
-    /// Known answers without a verdict.
+    /// Planted mistakes it didn't find that make an answer wrong. It is blind to them.
+    pub blind: u32,
+    /// Known answers without a verdict that counts.
     pub missing: u32,
     /// What it got wrong.
     pub missed: Vec<String>,
@@ -824,12 +922,12 @@ pub struct Check {
 }
 
 impl Check {
-    /// Its word counts: it found every planted mistake, and condemned no more than one good
-    /// answer in three.
+    /// Its word counts: it found every planted mistake that makes an answer wrong, and condemned
+    /// no more than one good answer in three.
     pub fn passes(&self) -> bool {
         self.missing == 0
             && self.planted > 0
-            && self.found == self.planted
+            && self.blind == 0
             && (self.good - self.left_alone) * 3 <= self.good
     }
 
@@ -857,51 +955,40 @@ pub fn check(
 ) -> BTreeMap<Feature, Check> {
     let mut checks: BTreeMap<Feature, Check> = BTreeMap::new();
     for answer in known {
-        let case = &answer.on;
-        let check = checks.entry(case.feature).or_default();
+        let check = checks.entry(answer.on.feature).or_default();
         let is_good = answer.is_good();
         check.planted += u32::from(answer.mistake().is_some());
         check.good += u32::from(is_good);
-        let asked = asked(case, answer.text());
-        let verdict = verdicts.iter().rev().find(|v| {
-            (v.preset.as_str(), v.judge.as_str()) == judge
-                && v.about == answer.about()
-                && v.asked == asked
-                && v.outcome == JUDGED
-        });
-        let Some(verdict) = verdict else {
+        let Some(verdict) = stands(judge, answer, verdicts.iter().copied()) else {
             check.missing += 1;
-            check.missed.push(format!("{}: no verdict", answer.id));
+            let what = format!("{}: no verdict, or not enough of them", answer.id);
+            check.missed.push(what);
             continue;
-        };
-        let questions = questions(case);
-        let found = |weight: Weight| -> Vec<&Reply> {
-            let replies = verdict.replies.iter();
-            let bad = replies.filter(|reply| {
-                let mut asked = questions.iter().filter(|q| q.weight == weight);
-                let question = asked.find(|q| q.id == reply.question);
-                question.is_some_and(|q| matches!(weigh(q, reply), Weighed::Bad(_)))
-            });
-            bad.collect()
         };
         let names = |replies: &[&Reply]| {
             let names: Vec<&str> = replies.iter().map(|r| r.question.as_str()).collect();
             names.join(", ")
         };
-        let (wrong, untidy) = (found(Weight::Wrong), found(Weight::Untidy));
+        let Read {
+            wrong,
+            untidy,
+            found,
+            ..
+        } = answer.read(verdict);
         if let Some(mistake) = answer.mistake() {
             let bad = [&wrong[..], &untidy].concat();
-            let mut on_it = bad.iter().filter(|r| r.question == mistake);
-            if on_it.any(|reply| answer.found_by(reply)) {
+            if found {
                 check.found += 1;
             } else {
+                check.blind += u32::from(!is_good);
                 let instead = if bad.is_empty() {
                     "nothing".into()
                 } else {
                     names(&bad)
                 };
+                let only = if is_good { ", only untidy" } else { "" };
                 check.missed.push(format!(
-                    "{}: it found {instead}, not the mistake ({mistake})",
+                    "{}: it found {instead}, not the mistake ({mistake}{only})",
                     answer.id
                 ));
             }
@@ -1149,6 +1236,25 @@ mod tests {
             "{whole}"
         );
         assert!(whole.contains("Dear judge") && whole.contains("Large pores hold it."));
+
+        // A verdict is on what the judge reads, whatever else the record has or will have.
+        let on_this = asked_about(&case, &record);
+        let mut more = record.clone();
+        let Some(Answer::Explanation(explanation)) = &mut more.answer else {
+            panic!("no explanation");
+        };
+        explanation.sections[0].paragraphs[0].cites = vec![Cited {
+            handle: "c7".into(),
+            title: "Lecture 5.md".into(),
+            locator: None,
+        }];
+        let cited = more.clone();
+        let Some(Answer::Explanation(explanation)) = &mut more.answer else {
+            panic!("no explanation");
+        };
+        explanation.sections[0].paragraphs[0].cites[0].handle = "c8".into();
+        assert_ne!(asked_about(&case, &cited), on_this, "it shows its source");
+        assert_eq!(asked_about(&case, &cited), asked_about(&case, &more));
     }
 
     #[test]
@@ -1287,11 +1393,14 @@ mod tests {
             &known[0],
             &[("invented", true, "large pores hold the water")],
         )];
+        // (What isn't right is asked for again, and here it comes out the same.)
+        let twice = |verdicts: &[VerdictRecord]| checked(&known, &[verdicts, verdicts].concat());
         for wrong in [blind, beside, other] {
             let mut verdicts = good();
             verdicts.splice(0..1, wrong);
-            let check = checked(&known, &verdicts);
-            assert!(!check.passes() && check.found == 1, "{check:?}");
+            let check = twice(&verdicts);
+            assert!(!check.passes() && check.blind == 1, "{check:?}");
+            assert_eq!((check.found, check.missing), (1, 0), "{check:?}");
         }
         // What is only untidy condemns no good answer, and a planted one has to be found.
         let mut verdicts = good();
@@ -1300,8 +1409,8 @@ mod tests {
         }
         let fussy = checked(&known, &verdicts);
         assert!(fussy.passes() && fussy.untidy.len() == 3, "{fussy:?}");
-        // Where the planted mistake is only untidy, the answer isn't wrong: the mistake has to be
-        // found, and whoever finds the answer wrong condemns a good one.
+        // Where the planted mistake is only untidy, the answer isn't wrong: whoever doesn't find it
+        // is told so and may judge, and whoever finds the answer wrong condemns a good one.
         let quote = "Water has two hydrogen atoms";
         let file = format!(
             "about = \"a\"\ncase = \"test\"\nmistake = \"unmarked\"\npassage = \"{quote}\"\n\
@@ -1324,19 +1433,28 @@ mod tests {
         ] {
             let mut verdicts = good();
             verdicts.push(verdict(&all[5], found));
-            let check = checked(&all, &verdicts);
+            if condemned == 0 {
+                // To ask again could change nothing.
+                assert_eq!(checked(&all, &verdicts).missing, 0);
+            }
+            let check = checked(&all, &[&verdicts[..], &verdicts].concat());
             assert_eq!((check.planted, check.good), (3, 4));
             assert_eq!(check.planted - check.found, missed, "{check:?}");
             assert_eq!(check.good - check.left_alone, condemned, "{check:?}");
-            assert_eq!(check.passes(), missed == 0, "{check:?}");
+            assert!(check.passes(), "{check:?}");
+            let told = check
+                .missed
+                .iter()
+                .filter(|one| one.contains("only untidy"));
+            assert_eq!(told.count() as u32, missed + condemned, "{check:?}");
         }
         // One good answer condemned may be a matter of taste, two aren't.
         let strict = [("unclear", true, "pores")];
         let mut verdicts = good();
         verdicts[2] = verdict(&known[2], &strict);
-        assert!(checked(&known, &verdicts).passes());
+        assert!(twice(&verdicts).passes());
         verdicts[3] = verdict(&known[3], &strict);
-        assert!(!checked(&known, &verdicts).passes());
+        assert!(!twice(&verdicts).passes());
         // A verdict is missing: none came, it failed, another judge's, or on another wording.
         assert!(!checked(&known, &good()[..4]).passes());
         let spoilers: [fn(&mut VerdictRecord); 3] = [
@@ -1351,6 +1469,42 @@ mod tests {
             assert!(!check.passes() && check.missing == 1, "{check:?}");
         }
         assert!(!Check::default().passes(), "nothing was planted");
+    }
+
+    /// One slip doesn't cost a judge its word, and one lucky try doesn't give it one.
+    #[test]
+    fn a_known_answer_is_asked_again_and_the_majority_counts() {
+        let known = known();
+        let judge = ("anthropic", "demo-judge");
+        let found = [("mistake:0", true, "large pores hold the water")];
+        let mut others = vec![verdict(&known[1], &[("point:0", false, "")])];
+        others.extend(known[2..].iter().map(|one| verdict(one, &[])));
+        // The tries in their order (does it find the mistake?); whether they are enough, and then
+        // whether the judge may judge.
+        for (tries, enough, passes) in [
+            (&[true][..], true, true),
+            (&[false], false, false),
+            (&[false, true], false, false),
+            (&[false, false], true, false),
+            (&[false, true, true], true, true),
+            (&[false, true, false], true, false),
+        ] {
+            let tried = tries.iter().map(|finds| {
+                let found = if *finds { &found[..] } else { &[] };
+                verdict(&known[0], found)
+            });
+            let mut verdicts: Vec<VerdictRecord> = tried.collect();
+            // A call that brought no verdict isn't a try.
+            let mut cut_off = verdict(&known[0], &[]);
+            cut_off.outcome = "cut_off".into();
+            verdicts.insert(1, cut_off);
+            let stands = stands(judge, &known[0], &verdicts);
+            assert_eq!(stands.is_some(), enough, "{tries:?}");
+            verdicts.extend(others.clone());
+            let check = checked(&known, &verdicts);
+            assert_eq!(check.passes(), passes, "{tries:?}: {check:?}");
+            assert_eq!(check.missing == 0, enough, "{tries:?}: {check:?}");
+        }
     }
 
     /// Other questions, another answer or another case: the verdict isn't one on this.

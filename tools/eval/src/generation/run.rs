@@ -37,9 +37,8 @@ use crate::calls::{self, CallCosts, LastCall, Meter, may_be_billed};
 use crate::key::EvalKey;
 use crate::record::{Estimate, UsageCounts};
 use crate::run::{
-    MAX_FAILURES_IN_A_ROW, NO_ROOM, Pricing, Settings, Summary, Upper, append_line, backend,
-    connect, dollars, hear, insert_provider, mend, no_price, notices, provider_row, settle,
-    within_the_ceiling,
+    Failures, NO_ROOM, Pricing, Settings, Summary, Upper, append_line, backend, connect, dollars,
+    hear, insert_provider, mend, no_price, notices, provider_row, settle, within_the_ceiling,
 };
 
 pub const ANSWERS_FILE: &str = "answers.jsonl";
@@ -101,7 +100,7 @@ pub async fn run(
             charged_micro_usd: spent.sum(),
             stopped: None,
         },
-        failures: 0,
+        failures: Failures::default(),
         given_up: BTreeSet::new(),
     };
     if let Some(of_today) = round.write(work, &mut answers).await? {
@@ -119,7 +118,7 @@ struct Round<'a> {
     provider: &'a ProviderRow,
     say: &'a (dyn Fn(&str) + Send + Sync),
     summary: Summary,
-    failures: u32,
+    failures: Failures,
     given_up: BTreeSet<String>,
 }
 
@@ -146,9 +145,9 @@ impl Round<'_> {
     }
 
     /// Note how a call ended. `false`: the run is over.
-    fn go_on(&mut self, model: &str, error: Option<(&str, &str)>) -> bool {
+    async fn go_on(&mut self, model: &str, error: Option<(&str, &str)>) -> bool {
         let Some((code, message)) = error else {
-            self.failures = 0;
+            self.failures.none();
             return true;
         };
         (self.say)(&format!("  {message}"));
@@ -174,13 +173,11 @@ impl Round<'_> {
                 true
             }
             _ => {
-                self.failures += 1;
-                if self.failures >= MAX_FAILURES_IN_A_ROW {
-                    self.summary.stopped =
-                        Some(format!("{} calls failed in a row ({code})", self.failures));
-                    return false;
-                }
-                true
+                let rehearsal = self.settings.rehearsal;
+                let over = self.failures.another(code, rehearsal, self.say).await;
+                let goes_on = over.is_none();
+                self.summary.stopped = over.or(self.summary.stopped.take());
+                goes_on
             }
         }
     }
@@ -274,7 +271,7 @@ impl Round<'_> {
                             None
                         }
                     };
-                    if !self.go_on(model, error) {
+                    if !self.go_on(model, error).await {
                         return Ok(None);
                     }
                 }
@@ -295,9 +292,10 @@ impl Round<'_> {
         if work.judges.is_empty() {
             return Ok(());
         }
+        let preset = self.settings.preset.as_str();
         let has = |log: &Log<VerdictRecord>, judge: &str, about: &About, asked: &str| {
             log.records.iter().any(|v| {
-                (v.preset.as_str(), v.judge.as_str()) == (self.settings.preset.as_str(), judge)
+                (v.preset.as_str(), v.judge.as_str()) == (preset, judge)
                     && v.about == *about
                     && v.asked == asked
                     && v.outcome == JUDGED
@@ -323,15 +321,32 @@ impl Round<'_> {
         }
         // First the answers whose verdict is known.
         let features: BTreeSet<Feature> = answers.iter().map(|(case, _)| case.feature).collect();
-        for known in work
-            .known
-            .iter()
-            .filter(|k| features.contains(&k.on.feature))
-        {
-            let (about, asked) = (known.about(), judge::asked(&known.on, known.text()));
+        let known = work.known.iter();
+        let known: Vec<&KnownAnswer> = known
+            .filter(|known| features.contains(&known.on.feature))
+            .collect();
+        let asked_of = |known: &KnownAnswer| judge::asked(&known.on, known.text());
+        let on_known = known.iter().map(|known| (known.about(), asked_of(known)));
+        let on_answers = answers.iter();
+        let on_answers = on_answers
+            .map(|(case, record)| (About::answer(record), judge::asked_about(case, record)));
+        let now: Vec<(About, String)> = on_known.chain(on_answers).collect();
+        let theirs = log.records.iter().filter(|v| {
+            let mut judges = work.judges.iter();
+            v.preset == preset && judges.any(|judge| *judge == v.judge)
+        });
+        let outdated = judge::outdated(&theirs.collect::<Vec<_>>(), &now);
+        if outdated > 0 {
+            (self.say)(&format!(
+                "{outdated} recorded verdict(s) are on other words than today's and don't count. \
+                 They are asked for again."
+            ));
+        }
+        for known in known {
+            let (about, asked) = (known.about(), asked_of(known));
             let judges = work.judges.iter();
             let open: Vec<&String> = judges
-                .filter(|judge| !has(log, judge, &about, &asked))
+                .filter(|judge| judge::stands((preset, judge), known, &log.records).is_none())
                 .collect();
             if open.is_empty() {
                 continue;
@@ -340,23 +355,33 @@ impl Round<'_> {
             let facts = ready.facts(&known.on)?;
             let subject = Subject::known(known, &facts);
             for judge in open {
-                if !self
-                    .ask(judge, &subject, about.clone(), asked.clone(), log)
-                    .await?
-                {
-                    return Ok(());
+                // A wrong one is asked for again.
+                while judge::stands((preset, judge), known, &log.records).is_none() {
+                    let before = log.records.len();
+                    if !self
+                        .ask(judge, &subject, about.clone(), asked.clone(), log)
+                        .await?
+                    {
+                        return Ok(());
+                    }
+                    // None came, and there is no use in asking at once.
+                    let verdict = log.records.get(before);
+                    if verdict.is_none_or(|verdict| verdict.outcome != JUDGED) {
+                        break;
+                    }
                 }
             }
         }
         // A judge that didn't pass decides nothing, so nothing is paid for it. An answer goes to
         // every one that did and didn't write it.
         let mut passed: BTreeMap<Feature, Vec<&String>> = BTreeMap::new();
+        let mut missing = 0;
         for judge in work.judges {
-            let who = (self.settings.preset.as_str(), judge.as_str());
             let records: Vec<&VerdictRecord> = log.records.iter().collect();
-            let checks = judge::check(who, work.known, &records);
+            let checks = judge::check((preset, judge), work.known, &records);
             for feature in &features {
                 let check = checks.get(feature).cloned().unwrap_or_default();
+                missing += check.missing;
                 if check.passes() {
                     passed.entry(*feature).or_default().push(judge);
                 } else {
@@ -367,6 +392,35 @@ impl Round<'_> {
                     ));
                 }
             }
+        }
+        // If nobody may judge one writer, the verdicts on the others are paid for and compare
+        // nothing.
+        let mut alone: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for (case, record) in &answers {
+            let judges = passed.get(&case.feature).map_or(&[][..], Vec::as_slice);
+            if judge::of(judges, &record.model).next().is_none() {
+                let writers = alone.entry(case.feature.title()).or_default();
+                writers.insert(&record.model);
+            }
+        }
+        if !alone.is_empty() {
+            let alone = alone.into_iter().map(|(what, writers)| {
+                let writers: Vec<&str> = writers.into_iter().collect();
+                format!("the {what} of {}", writers.join(", "))
+            });
+            let alone = alone.collect::<Vec<_>>().join(" and ");
+            let again = if missing > 0 {
+                "--resume alone asks again for the verdicts that are missing in their check. Or go on"
+            } else {
+                "Go on"
+            };
+            let earlier = self.summary.stopped.take();
+            let earlier = earlier.map_or(String::new(), |why| format!("{why}; "));
+            self.summary.stopped = Some(format!(
+                "{earlier}no judge is left for {alone}, so no answer is judged. {again} with \
+                 --resume and another --judge, or with --feature for what has one"
+            ));
+            return Ok(());
         }
         // In an order that tells nothing about who wrote them.
         let mut subjects: Vec<(&AnswerRecord, Subject<'_>)> = answers
@@ -536,7 +590,7 @@ impl Round<'_> {
         let error = result
             .is_err()
             .then_some((outcome.as_str(), message.as_str()));
-        Ok(self.go_on(judge, error))
+        Ok(self.go_on(judge, error).await)
     }
 }
 

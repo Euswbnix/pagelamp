@@ -94,11 +94,13 @@ impl Bench {
         output
     }
 
-    /// A rehearsal that must work.
+    /// A rehearsal that must work. (An obedient judge finds everything fine, so it has no say, and
+    /// the run ends early for want of a judge.)
     fn rehearse(&self, manner: &str, more: &[&str]) -> Report {
         let args = ["run", "--mock", manner, "--model", WRITER, "--judge", JUDGE];
         let output = self.eval(None, &[&args[..], &["--max-usd", "60"], more].concat());
-        assert!(output.status.success(), "{}", said(&output));
+        let works = manner != "obedient";
+        assert_eq!(output.status.success(), works, "{}", said(&output));
         self.report()
     }
 
@@ -116,6 +118,14 @@ impl Bench {
 
     fn verdicts(&self) -> Vec<VerdictRecord> {
         read_verdicts(&self.out()).unwrap()
+    }
+
+    fn write_verdicts(&self, verdicts: &[VerdictRecord]) {
+        let lines = verdicts
+            .iter()
+            .map(|v| serde_json::to_string(v).unwrap() + "\n");
+        let lines: String = lines.collect();
+        std::fs::write(self.out().join(VERDICTS_FILE), lines).unwrap();
     }
 
     fn charged(&self) -> u64 {
@@ -551,7 +561,160 @@ fn the_first_judge_decides_and_the_others_are_compared() {
     assert!(markdown.contains(&decided), "{markdown}");
 }
 
-/// A model may decline to judge. That is no verdict, and no reason to stop.
+/// Two judges, and the second one wrote too: without the first, nobody may judge its answers. So a
+/// judge that slips once is asked again, and when one is really out, the run ends before it pays
+/// for verdicts that compare nothing.
+#[test]
+fn no_answer_is_judged_while_a_writer_has_no_judge() {
+    const THIRD: &str = "claude-haiku-5-5";
+    let bench = Bench::new();
+    let run = |more: &[&str]| {
+        let args = ["run", "--mock", "right", "--max-usd", "60", "--resume"];
+        let notes = ["--feature", "note", "--only", "quiet-week"];
+        let who = ["--model", WRITER, "--model", THIRD, "--judge", JUDGE];
+        let args = [&args[..], &notes, &who, &["--judge", WRITER], more].concat();
+        let output = bench.eval(None, &args);
+        (output.status.success(), said(&output))
+    };
+    let (complete, told) = run(&[]);
+    assert!(complete, "{told}");
+    // The first judge overlooked a mistake, and no answer is judged yet.
+    let known = known();
+    let mut planted = known.iter().filter(|k| k.on.feature == Feature::Note);
+    let planted = planted.find(|known| !known.is_good()).unwrap().about();
+    let mut verdicts = bench.verdicts();
+    verdicts.retain(|v| matches!(v.about, About::Known { .. }));
+    let of_it = |v: &VerdictRecord| v.judge == JUDGE && v.about == planted;
+    let slip = verdicts.iter_mut().find(|v| of_it(v)).unwrap();
+    slip.replies.iter_mut().for_each(|reply| reply.yes = false);
+    let slip = slip.clone();
+    bench.write_verdicts(&verdicts);
+    let (complete, told) = run(&[]);
+    assert!(complete, "{told}");
+    let tries = bench.verdicts().into_iter().filter(|v| of_it(v)).count();
+    assert_eq!(tries, 3);
+    let report = bench.report();
+    let judges = |report: &Report| -> Vec<String> {
+        let models = report.models.iter();
+        models.flat_map(|m| m.judged_by.keys().cloned()).collect()
+    };
+    assert!(report.models.iter().all(|model| model.right == 1));
+    assert_eq!(judges(&report), [JUDGE, JUDGE]);
+
+    // It overlooked it twice. That is the majority, whatever a third try says: it isn't asked.
+    verdicts.push(slip);
+    bench.write_verdicts(&verdicts);
+    let (complete, told) = run(&[]);
+    assert!(!complete, "{told}");
+    let alone = "no judge is left for the weekly notes of claude-opus-5-5, so no answer is judged";
+    assert!(told.contains(alone), "{told}");
+    assert!(told.contains("another --judge"), "{told}");
+    assert!(!told.contains("--resume alone"), "{told}");
+    assert!(told.contains("0 call(s) made"), "{told}");
+    assert_eq!(bench.verdicts().len(), verdicts.len());
+    // Another judge is a way on.
+    let (complete, told) = run(&["--judge", "claude-fable-5-2"]);
+    assert!(complete, "{told}");
+    let report = bench.report();
+    assert!(report.models.iter().all(|model| model.right == 1));
+    assert_eq!(judges(&report), [WRITER, "claude-fable-5-2"]);
+}
+
+/// A verdict was given on certain words. Where they are others today, it is left out, and whoever
+/// paid for it is told.
+#[test]
+fn verdicts_on_other_words_are_counted() {
+    let bench = Bench::new();
+    let one = ["--feature", "note", "--only", "full-week"];
+    assert_eq!(bench.rehearse("right", &one).outdated_verdicts, 0);
+    let mut verdicts = bench.verdicts();
+    let all = verdicts.len();
+    // Code's words can change freely. What a judge is asked can't.
+    let (mut cases, known, answers) = (cases(), known(), bench.answers());
+    let full = cases
+        .iter()
+        .position(|case| case.name() == "note/full-week");
+    let mention = |cases: &mut [Case], change: &dyn Fn(&mut case::Mention)| {
+        change(&mut cases[full.unwrap()].expect.mention[0]);
+        let report = report::report(cases, &known, &answers, &verdicts, &[]);
+        (report.outdated_verdicts, report.models[0].undecided)
+    };
+    let words = |mention: &mut case::Mention| mention.words.push("quite another".into());
+    assert_eq!(mention(&mut cases, &words), (0, 0));
+    let say = |mention: &mut case::Mention| mention.say.push_str(" And more.");
+    assert_eq!(mention(&mut cases, &say), (1, 1));
+
+    // One on a known answer, and the one on the answer.
+    let is_known = |v: &VerdictRecord| matches!(v.about, About::Known { .. });
+    for known in [true, false] {
+        let mut on = verdicts.iter_mut();
+        let verdict = on.find(|v| is_known(v) == known).unwrap();
+        verdict.asked = "0123456789abcdef".into();
+    }
+    bench.write_verdicts(&verdicts);
+    let told = said(&bench.eval(None, &["report"]));
+    assert!(told.contains("2 recorded verdict(s) are on other words"));
+    assert!(bench.read("report.md").contains("Left out: 2 verdict(s)"));
+    assert_eq!(bench.report().outdated_verdicts, 2);
+    // The two are asked for again, and then nothing is missing.
+    let args = [
+        "run", "--mock", "right", "--model", WRITER, "--judge", JUDGE,
+    ];
+    let more = ["--max-usd", "60", "--resume"];
+    let told = said(&bench.eval(None, &[&args[..], &more, &one].concat()));
+    assert!(told.contains("2 recorded verdict(s) are on other words"));
+    assert!(told.contains("They are asked for again"), "{told}");
+    assert_eq!(bench.verdicts().len(), all + 2);
+    assert_eq!(bench.report().outdated_verdicts, 0);
+    assert!(!bench.read("report.md").contains("on other words"));
+}
+
+/// Whoever reads the report learns why an answer is neither right nor wrong, and whether another
+/// run would help.
+#[test]
+fn every_undecided_answer_is_listed_with_its_reason() {
+    let bench = Bench::new();
+    let two = [
+        "--feature",
+        "note",
+        "--only",
+        "full-week",
+        "--only",
+        "quiet-week",
+    ];
+    bench.rehearse("right", &two);
+    let (cases, known, answers) = (cases(), known(), bench.answers());
+    let recorded = bench.verdicts();
+    let markdown = |verdicts: &[VerdictRecord]| {
+        let report = report::report(&cases, &known, &answers, verdicts, &[]);
+        report::markdown(&cases, &report)
+    };
+    let title = "## What nobody decided";
+    assert!(!markdown(&recorded).contains(title));
+    let mut verdicts = recorded.clone();
+    let on = |id: &'static str| move |v: &&mut VerdictRecord| matches!(&v.about, About::Answer { case, .. } if case == id);
+    // A yes whose words aren't there, and a verdict that didn't come.
+    let full = verdicts.iter_mut().find(on("full-week")).unwrap();
+    let mut replies = full.replies.iter_mut();
+    let vague = replies.find(|r| r.question == "vague").unwrap();
+    (vague.yes, vague.void) = (true, true);
+    let quiet = verdicts.iter_mut().find(on("quiet-week")).unwrap();
+    (quiet.outcome, quiet.replies) = ("cut_off".into(), Vec::new());
+    let told = markdown(&verdicts);
+    for line in [
+        title,
+        "`--resume` helps only where a verdict is missing.",
+        "- note/full-week, claude-opus-5-5, run 1: advice nobody can act on (the judge says yes, \
+         and the words it gives aren't there)\n",
+        "- note/quiet-week, claude-opus-5-5, run 1: the verdict of claude-sonnet-5-5 is missing\n",
+    ] {
+        assert!(told.contains(line), "{line}\n{told}");
+    }
+    let nobody = "- note/quiet-week, claude-opus-5-5, run 1: there is no judge whose word counts";
+    assert!(markdown(&[]).contains(nobody));
+}
+
+/// A model may decline to judge. That is no verdict.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_judge_may_decline() {
     let bench = Bench::new();
@@ -578,7 +741,11 @@ async fn a_judge_may_decline() {
     ];
     let more = ["--feature", "note", "--base-url", &uri];
     let output = bench.eval(Some(KEY), &[&run[..], &more].concat());
-    assert!(output.status.success(), "{}", said(&output));
+    // Nobody is left to judge, and to ask once more may help.
+    let told = said(&output);
+    assert!(!output.status.success(), "{told}");
+    assert!(told.contains("no judge is left for the weekly notes of claude-opus-5-5"));
+    assert!(told.contains("--resume alone asks again"), "{told}");
     let verdicts = bench.verdicts();
     assert!(!verdicts.is_empty());
     assert!(
@@ -1111,8 +1278,10 @@ fn the_ceiling_counts_every_call() {
     let run = |ceiling: &str, more: &[&str]| {
         let notes = ["--feature", "note", "--max-usd", ceiling];
         let output = bench.eval(None, &[&args[..], &notes, more].concat());
-        assert!(output.status.success(), "{}", said(&output));
-        said(&output)
+        let told = said(&output);
+        let stopped = told.contains("Stopped early");
+        assert_eq!(output.status.success(), !stopped, "{told}");
+        told
     };
     let cases = cases()
         .iter()

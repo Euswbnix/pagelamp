@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use pagelamp_core::ai::Effort;
 use pagelamp_llm::catalog::{self, Prices};
 
@@ -391,7 +391,8 @@ pub async fn execute(
                 }
             };
             say_summary(&args, &summary, "reading(s)", say);
-            write_report(&args, &fixtures, &key, say)
+            write_report(&args, &fixtures, &key, say)?;
+            complete(summary.stopped.as_deref())
         }
     }
 }
@@ -477,6 +478,7 @@ async fn written(args: &Args, key: Arc<EvalKey>, say: &(dyn Fn(&str) + Send + Sy
     if args.command == Command::Estimate {
         return estimate_written(&args.settings, &work, say).await;
     }
+    let mut stopped = None;
     if args.command == Command::Run {
         let summary = match args.mock {
             Some(manner) => {
@@ -494,6 +496,7 @@ async fn written(args: &Args, key: Arc<EvalKey>, say: &(dyn Fn(&str) + Send + Sy
             }
         };
         say_summary(args, &summary, "call(s)", say);
+        stopped = summary.stopped;
     }
     let out = &args.settings.out;
     let answers = generation::run::read_answers(out)?;
@@ -517,6 +520,14 @@ async fn written(args: &Args, key: Arc<EvalKey>, say: &(dyn Fn(&str) + Send + Sy
             "These answers are to different prompts, so the rows can't be compared as they stand \
              (see the report).",
         );
+    }
+    if report.outdated_verdicts > 0 {
+        say(&format!(
+            "{} recorded verdict(s) are on other words than today's and don't count: an answer, \
+             its case, a known answer or a question changed since. run --resume asks for them \
+             again.",
+            report.outdated_verdicts
+        ));
     }
     for judge in report.guessed() {
         say(&format!(
@@ -548,6 +559,13 @@ async fn written(args: &Args, key: Arc<EvalKey>, say: &(dyn Fn(&str) + Send + Sy
         ));
     }
     say(&format!("Report: {}", out.join("report.md").display()));
+    complete(stopped.as_deref())
+}
+
+/// Whoever started the run may read nothing of it but how it ended. So one that stopped early ends
+/// with an error, after its report.
+fn complete(stopped: Option<&str>) -> Result<()> {
+    ensure!(stopped.is_none(), "The run stopped early (see above).");
     Ok(())
 }
 
@@ -586,6 +604,12 @@ async fn estimate_written(
         say(
             "  (Every judge that passes its check judges all the answers it didn't write. The word \
              of the first one counts.)",
+        );
+    }
+    if !work.judges.is_empty() {
+        say(
+            "  (A known answer that a judge gets wrong is asked about up to two more times. Those \
+             calls aren't in here.)",
         );
     }
     let writing = estimates.writing.iter().map(|(_, _, cost)| cost.micro_usd);

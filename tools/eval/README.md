@@ -87,11 +87,17 @@ nobody can use. The costs in a rehearsal are pretend.
 
    ```sh
    tools/eval/run.sh run --model claude-opus-5-5 --model claude-sonnet-5-5 --repeats 3 \
-     --max-usd 10 --out tools/eval/results/first
+     --max-usd 10 --out ~/pagelamp-eval-results/first
    ```
+
+   Keep paid results outside of every working tree. `tools/eval/results` is for rehearsals: git ignores
+   it, so it goes without a warning when a worktree is removed or cleaned up.
 
 `report.md` and `report.json` are in the output folder, made from `runs.jsonl` (one line per
 reading). `run.sh help` lists every option.
+
+A run that stopped before everything was made says why ("Stopped early") and ends with an exit code
+other than 0, after its report. The same command with `--resume` goes on with it.
 
 On other systems, build first, without the key: cargo and everything it starts would inherit it.
 Then type it where the shell doesn't show or remember it (bash and zsh), and give it to the
@@ -111,7 +117,7 @@ results without spoiling them.
 ## Score the results again
 
 ```sh
-tools/eval/run.sh report --out tools/eval/results/first
+tools/eval/run.sh report --out ~/pagelamp-eval-results/first
 ```
 
 This reads `runs.jsonl` and writes `report.md` and `report.json` again with the scoring and the truth
@@ -142,8 +148,13 @@ without `--judge` the one that began first decides, and the console and the repo
   inside `max_tokens`: one that bills it on top can take a run past the ceiling.
 - PageLamp can only guess the tokens of a call that broke off, or of a server that reports none. In a
   reading with such a call, every call counts at the most it can cost. Only a request that the
-  provider refused with an HTTP error counts as free, not an answer that began and then failed for
-  the same reason.
+  provider surely refused counts as free: a wrong key, no credit left, too many requests, an unknown
+  model, or a prompt it can't take. An overloaded provider, a broken connection, a timeout and an
+  answer that began and then failed all count at the most they can cost, though some of them are never
+  billed. So an hour of trouble can use up a part of the ceiling, and a higher `--max-usd` goes on.
+- After a call that failed because the provider was busy or the network was gone, the run waits before
+  the next one: 30 seconds, then 1, 2 and 4 minutes. The fifth failure in a row ends it. A rehearsal
+  doesn't wait.
 - The ceiling covers everything in the output folder, so going on with `--resume` counts what was
   already spent.
 - A reading that you interrupt isn't recorded, but the provider may bill it. If the computer stops in
@@ -202,11 +213,13 @@ tools/eval/run.sh estimate --feature explanation --feature plan --feature note \
 
 # With a key: one case of each first, to see whether the judges pass their check, then the rest
 tools/eval/run.sh run … --only lecture-text --only one-course --only quiet-week \
-  --max-usd 60 --out tools/eval/results/written
-tools/eval/run.sh run … --resume --max-usd 60 --out tools/eval/results/written
+  --max-usd 60 --out ~/pagelamp-eval-results/written
+tools/eval/run.sh run … --resume --max-usd 60 --out ~/pagelamp-eval-results/written
 ```
 
-The output folder then has `answers.jsonl` and `verdicts.jsonl` instead of `runs.jsonl`. `--resume`,
+The output folder then has `answers.jsonl` and `verdicts.jsonl` instead of `runs.jsonl`. These two
+files are the paid result: the report is made from them at any time, and nothing makes them again
+without paying. So keep the folder outside of every working tree, and a copy of it. `--resume`,
 `--only`, `--repeats`, `--price` and `report` work as above, and a folder holds one kind of results
 only. One run at a time works in a folder; a second one stops at once.
 
@@ -322,12 +335,23 @@ ten. Each question says whether its fault makes an answer wrong or only untidy.
 - The judge isn't told who wrote an answer. Answers and questions come in a shuffled order.
 - Before it sees any answer, a judge gets the known answers in `tests/judge`: good ones, and ones with
   one mistake, at least one for every question. Its word counts for a feature only if it finds every
-  one of these mistakes and condemns no more than one good answer in three. A good answer that it calls
-  untidy isn't condemned. One whose planted mistake is only untidy is a good one too: the judge has to
-  find the mistake, and may not call the answer wrong. A judge that fails is asked nothing more.
+  one of these mistakes that makes an answer wrong and condemns no more than one good answer in three.
+  A good answer that it calls untidy isn't condemned. One whose planted mistake is only untidy is a
+  good one too: the judge may not call it wrong, and the report says when it missed the mistake.
+- A known answer that a judge got wrong is asked about up to two more times, and the majority counts:
+  one slip doesn't cost it its word. `--resume` goes on with the tries that are left. `estimate`
+  leaves these calls out.
+- A judge that fails is asked nothing more. If that leaves the answers of one model without a judge, as
+  when the other judge wrote them itself, the run stops before any answer is judged: the verdicts on
+  the other models alone would compare nothing. Go on with `--resume` and another `--judge`, or with
+  `--feature` for the features where every model has one.
 - A judge may think before it replies, and some models always do. That counts as output. A judge that
   declines gives no verdict on that answer.
 - Its calls count under the same ceiling.
+
+The report lists every answer that nobody decided, and why. `--resume` helps only where a verdict is
+missing. One that is there isn't asked for again, also when it has a yes whose words aren't in the
+answer: read that answer.
 
 Without a judge that counts, no answer is shown as right: code can only find what is wrong. Words
 alone ("the explanation never says *pore*") never make an answer wrong either. They leave the question
@@ -350,6 +374,12 @@ A new question for the judge needs a known answer with its mistake in `tests/jud
 so. Keep several good ones for each feature: with only one or two, one strict reading would disqualify
 a judge.
 
-When only what is right changes (`[expect]`), the recorded answers are scored again with `report`.
+When only what code looks for changes (`words` in `[expect]`), the recorded answers are scored again
+with `report`, for nothing. A verdict belongs to the words the judge got. So another `say`, known answer
+or question needs new verdicts, which are paid for: on the answers to that case, and where the case
+has a known answer, on that too. Until a known answer has its verdict, the judge decides nothing on the
+whole feature. The console and the report say how many verdicts are left out for this reason, and
+`run --resume` asks for them again.
+
 When the courses or the request change, older answers to the case are left out, and the report says
 how many.

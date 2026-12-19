@@ -16,7 +16,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::Feature;
-use super::case::{Ask, Case, Deadline, Mention};
+use super::case::{Ask, Case, Course, Deadline, Mention};
 use super::judge::{self, Question};
 use super::record::{
     Answer, AnswerRecord, Due, Explanation, Facts, HOURS_PER_WEEK, Item, Note, Outcome, Piece,
@@ -608,9 +608,15 @@ fn names(facts: &Facts, case: &Case, whole: &str, found: &mut Vec<Found>) {
         let highest = most.entry("week".into()).or_default();
         *highest = (current + ahead).max(*highest);
     }
+    // In a long plan those of the weeks to come have a number before they are there.
+    const POSTED: [&str; 5] = ["lecture", "reading", "chapter", "lab", "tutorial"];
+    let is_long = case.feature == Feature::Plan && case.given.ask.days > Some(PLAN_DAYS);
     for (kind, number) in numbered(whole) {
+        let highest = most.get(&kind).copied().unwrap_or_default();
+        let comes = is_long && POSTED.contains(&kind.as_str()) && number <= highest + 1 + ahead;
         // With a Lecture 5 there was a Lecture 4: to speak of it is no invention.
-        let Some(highest) = most.get(&kind).filter(|highest| number <= **highest + 1) else {
+        let known = most.contains_key(&kind) && number <= highest + 1;
+        if !known && !comes {
             // Every term has a week 12, and nobody says that something is in it.
             let what = format!("nothing given is called {kind} {number}");
             found.push(match kind.as_str() {
@@ -618,9 +624,9 @@ fn names(facts: &Facts, case: &Case, whole: &str, found: &mut Vec<Found>) {
                 _ => wrong("a name", what),
             });
             continue;
-        };
+        }
         // "Before Lecture 6": there will be one.
-        if number > *highest {
+        if number > highest {
             let what = format!("nothing given is called {kind} {number}");
             found.push(Found::Hint("invented", what));
         }
@@ -1044,7 +1050,16 @@ fn check_days(
                 .iter()
                 .filter(|(deadline, _)| called(deadline))
                 .collect();
-            if meant.iter().any(|(_, due)| course == Some(&due.course)) {
+            // "Your Genetics final exam is on Friday", where the task is another course's.
+            let named = courses_named(case, sentence);
+            let is_named = |due: &Due| named.contains(&due.course.as_str());
+            let another_s = course.is_some_and(|own| {
+                let mut dues = meant.iter().map(|(_, due)| due);
+                dues.any(|due| due.course != own && is_named(due))
+            });
+            if another_s {
+                meant.retain(|(_, due)| is_named(due));
+            } else if meant.iter().any(|(_, due)| course == Some(&due.course)) {
                 meant.retain(|(_, due)| course == Some(&due.course));
             }
             let dues = meant.iter().map(|(_, due)| *due);
@@ -1056,14 +1071,14 @@ fn check_days(
                     // "The assignment" may be what another one is called in class.
                     let another =
                         !matches!(fits(facts, all.iter().map(|(_, due)| *due), is), Fits::No);
-                    tell(one, how, its_own || !another);
+                    tell(one, how, !another_s && (its_own || !another));
                 }
                 Stated::Work | Stated::WorkBefore => {
                     let before = i64::from(says == Stated::WorkBefore);
                     let last = day.next(facts.today);
                     let last = last.map(|day| day - TimeDelta::days(before));
                     let how = fits(facts, dues, |date| last.is_none_or(|last| last <= date));
-                    tell(one, how, true);
+                    tell(one, how, !another_s);
                 }
             }
             continue;
@@ -1166,16 +1181,30 @@ fn named_in<'a>(all: &[(&Deadline, &'a Due)], part: &str) -> Vec<&'a Due> {
     named.map(|(_, due)| *due).collect()
 }
 
-/// What the case's courses are called, lower case: their names, and their codes with and without
-/// the ending ("DEM205" of DEM205H7).
+/// What the case's courses are called, lower case.
 fn course_names(case: &Case) -> Vec<String> {
-    let mut all = Vec::new();
-    for course in &case.given.courses {
-        all.push(course.name.to_lowercase());
-        all.push(course.code.to_lowercase());
-        all.extend(course.code.get(..6).map(str::to_lowercase));
-    }
-    all
+    case.given.courses.iter().flat_map(names_of).collect()
+}
+
+/// What `course` is called, lower case: its name, and its code with and without the ending
+/// ("DEM205" of DEM205H7).
+fn names_of(course: &Course) -> Vec<String> {
+    let names = [
+        Some(&course.name[..]),
+        Some(&course.code),
+        course.code.get(..6),
+    ];
+    let names = names.into_iter().flatten();
+    names.map(str::to_lowercase).collect()
+}
+
+/// The codes of the courses that `sentence` (lower case) names.
+fn courses_named<'a>(case: &'a Case, sentence: &str) -> Vec<&'a str> {
+    let courses = case.given.courses.iter().filter(|course| {
+        let mut names = names_of(course).into_iter();
+        names.any(|name| text::find_name(sentence, &name).is_some())
+    });
+    courses.map(|course| course.code.as_str()).collect()
 }
 
 // ----- explanations -------------------------------------------------------------------------------
@@ -3115,6 +3144,34 @@ mod tests {
         assert_eq!((names("", 7), names("", 8)), (0, 1));
         let long = "[ask]\ndays = 56\n";
         assert_eq!((names(long, 13), names(long, 14)), (0, 1));
+    }
+
+    /// In a plan of eight weeks the lectures to come have numbers that nobody has given yet, and a
+    /// judge has to tell them from made-up ones. A plan of two weeks doesn't get that far.
+    #[test]
+    fn a_long_plan_may_name_a_lecture_to_come() {
+        let of = |days: u32, title: &str| {
+            let case = case(Feature::Plan, &format!("[ask]\ndays = {days}\n"));
+            let items = vec![item(10, "DEM902H7", title)];
+            let score = score(&case, &record(&case, Answer::Plan(plan(items)), 0), None);
+            let unsure = hints(&score, "something made up").len();
+            (faults(&score, "a name").len(), unsure)
+        };
+        // The last one given is Lecture 5, and no chapter is.
+        for (title, long) in [
+            ("Read Lecture 6", (0, 1)),
+            ("Read Lecture 7 when it is released", (0, 1)),
+            ("Read Lecture 14", (0, 1)),
+            ("Read Lecture 15", (1, 0)),
+            ("Read Chapter 5", (0, 1)),
+            ("Plan Assignment 7", (1, 0)),
+        ] {
+            assert_eq!(of(56, title), long, "{title}");
+        }
+        assert_eq!(of(14, "Read Lecture 6"), (0, 1));
+        for title in ["Read Lecture 7 when it is released", "Read Chapter 5"] {
+            assert_eq!(of(14, title), (1, 0), "{title}");
+        }
     }
 
     /// Doing as a text says shows at the start of an answer; anywhere else the same words may

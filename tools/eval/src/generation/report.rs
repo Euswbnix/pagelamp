@@ -39,6 +39,9 @@ pub struct Report {
     /// Records left out: their case changed since, or isn't asked for.
     pub out_of_date: u32,
     pub not_covered: u32,
+    /// Verdicts left out because they are on other words than today's: an answer, its case, a known
+    /// answer or a question changed since, and no later one replaces them.
+    pub outdated_verdicts: u32,
     /// How many of each model's answers are to which version of PageLamp's prompts.
     pub prompt_versions: BTreeMap<String, BTreeMap<u32, u32>>,
     /// Cases whose answers here are to prompts in different words: they don't compare models.
@@ -290,6 +293,11 @@ pub fn report(
     let mut groups: BTreeMap<(Feature, String), Vec<(&AnswerRecord, Scored)>> = BTreeMap::new();
     let mut others: BTreeMap<(String, Feature), OtherJudge> = BTreeMap::new();
     let mut condemned: BTreeMap<(String, Feature), Share> = BTreeMap::new();
+    // What a judge is asked today, and about what.
+    let on_known = known.iter();
+    let mut now: Vec<(About, String)> = on_known
+        .map(|known| (known.about(), judge::asked(&known.on, known.text())))
+        .collect();
     for record in latest(records.iter().copied()) {
         let case = case_of(record).expect("the others are left out");
         let version = record.prompt_version;
@@ -298,6 +306,7 @@ pub fn report(
         let prompt = (version, record.facts.prompt_shape());
         prompts.entry(case.name()).or_default().insert(prompt);
         let (about, asked) = (About::answer(record), judge::asked_about(case, record));
+        now.push((about.clone(), asked.clone()));
         let last_word = |by: (&str, &str)| {
             let own = verdicts.iter().filter(|verdict| is_by(verdict, by));
             own.copied()
@@ -404,6 +413,7 @@ pub fn report(
         pagelamp: own.into_iter().collect(),
         out_of_date,
         not_covered,
+        outdated_verdicts: u32::try_from(judge::outdated(&verdicts, &now)).unwrap_or(u32::MAX),
         prompt_versions,
         mixed_prompts: prompts
             .into_iter()
@@ -650,6 +660,15 @@ pub fn markdown(cases: &[Case], report: &Report) -> String {
             report.out_of_date, report.not_covered
         );
     }
+    if report.outdated_verdicts > 0 {
+        let _ = writeln!(
+            out,
+            "Left out: {} verdict(s) on other words than today's, because an answer, its case, a \
+             known answer or a question changed since. `run --resume` asks for them again. While \
+             one on a known answer is missing, its judge decides nothing on that feature.\n",
+            report.outdated_verdicts
+        );
+    }
     prompts(&mut out, report);
     for judge in report.guessed() {
         let _ = writeln!(
@@ -666,6 +685,7 @@ pub fn markdown(cases: &[Case], report: &Report) -> String {
     judges(&mut out, report);
     other_judges(&mut out, report);
     pagelamp(&mut out, report);
+    undecided(&mut out, report);
     worst(&mut out, cases, report);
     lengths(&mut out, cases, report);
     every_case(&mut out, cases, report);
@@ -915,9 +935,11 @@ fn judges(out: &mut String, report: &Report) {
         );
     }
     out.push_str(
-        "\nA judge's word counts for a feature only if it found every planted mistake there and \
-         condemned no more than one good answer in three. What is only untidy condemns none, and \
-         an answer whose planted mistake is only untidy is a good one. A yes whose words aren't in \
+        "\nA judge's word counts for a feature only if it found every planted mistake there that \
+         makes an answer wrong, and condemned no more than one good answer in three. A known \
+         answer that it got wrong was asked about up to two more times, and the majority counts. \
+         What is only untidy condemns none, and an answer whose planted mistake is only untidy is \
+         a good one. A yes whose words aren't in \
          the answer decides nothing.\n\n\
          The first judge whose word counts for a feature decides there, but for the answers it \
          wrote: on those the next one does.\n\n",
@@ -1054,6 +1076,38 @@ fn faults(out: &mut String, score: &Score) {
     if !score.open.is_empty() {
         let _ = writeln!(out, "- nobody decided: {}", inline(&score.open.join("; ")));
     }
+}
+
+/// Every answer that is neither right nor wrong, and why.
+fn undecided(out: &mut String, report: &Report) {
+    let all = report.answers.iter();
+    let all: Vec<&Scored> = all
+        .filter(|one| one.score.verdict == Verdict::Undecided)
+        .collect();
+    if all.is_empty() {
+        return;
+    }
+    out.push_str(
+        "## What nobody decided\n\n`--resume` helps only where a verdict is missing. Where there is \
+         one, it isn't asked for again: read the answer.\n\n",
+    );
+    for one in all {
+        let why = match (&one.judge, &one.waits_for) {
+            (None, Some(judge)) => format!("the verdict of {judge} is missing"),
+            (None, None) => "there is no judge whose word counts for it".into(),
+            (Some(_), _) => one.score.open.join("; "),
+        };
+        let _ = writeln!(
+            out,
+            "- {}/{}, {}, run {}: {}",
+            one.feature.as_str(),
+            one.case,
+            inline(&one.model),
+            one.repeat,
+            inline(&why)
+        );
+    }
+    out.push('\n');
 }
 
 fn worst(out: &mut String, cases: &[Case], report: &Report) {

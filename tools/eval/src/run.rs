@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{SubsecRound, TimeDelta, Utc};
@@ -39,8 +39,12 @@ use crate::truth::Fixture;
 /// The file the records go to, in the output folder.
 pub const RUNS_FILE: &str = "runs.jsonl";
 
-/// This many failed readings in a row (busy, offline, too slow) end the evaluation.
-pub(crate) const MAX_FAILURES_IN_A_ROW: u32 = 5;
+/// This many failed calls in a row (busy, offline, too slow) end a run.
+const MAX_FAILURES_IN_A_ROW: u32 = 5;
+
+/// How long a run waits after the first of them, for what passes by itself. Then twice as long
+/// each time.
+const FIRST_WAIT: Duration = Duration::from_secs(30);
 
 /// The ceiling counts this many times the estimated input tokens: the estimate has come out as
 /// much as a quarter below what Claude models were billed for.
@@ -67,6 +71,38 @@ pub struct Settings {
     pub out: PathBuf,
     /// Go on with the records already in `out`.
     pub resume: bool,
+}
+
+/// The calls that failed in a row.
+#[derive(Default)]
+pub(crate) struct Failures(u32);
+
+impl Failures {
+    /// A call worked.
+    pub(crate) fn none(&mut self) {
+        self.0 = 0;
+    }
+
+    /// One more failed, with `code`. What passes by itself gets the time to, but for a rehearsal.
+    /// Returns why the run is over, if it is.
+    pub(crate) async fn another(
+        &mut self,
+        code: &str,
+        rehearsal: bool,
+        say: &(dyn Fn(&str) + Send + Sync),
+    ) -> Option<String> {
+        self.0 += 1;
+        if self.0 >= MAX_FAILURES_IN_A_ROW {
+            return Some(format!("{} calls failed in a row ({code})", self.0));
+        }
+        let passes = ["overloaded", "network", "timeout", "rate_limited"].contains(&code);
+        if passes && !rehearsal {
+            let wait = FIRST_WAIT * 2_u32.pow(self.0 - 1);
+            say(&format!("  the next call is in {} s", wait.as_secs()));
+            tokio::time::sleep(wait).await;
+        }
+        None
+    }
 }
 
 /// How the evaluation ended.
@@ -111,7 +147,7 @@ pub async fn run(
     let total = settings.repeats as usize * fixtures.len() * settings.models.len();
     let mut number = 0;
     let mut given_up: BTreeSet<&str> = BTreeSet::new();
-    let mut failures = 0;
+    let mut failures = Failures::default();
     // Models side by side: an evaluation that stops early still compares them fairly.
     for repeat in 1..=settings.repeats {
         for fixture in fixtures {
@@ -153,7 +189,7 @@ pub async fn run(
                 let outcome = record.outcome.clone();
                 log.append(record, &key)?;
                 let Outcome::Error { code, message } = outcome else {
-                    failures = 0;
+                    failures.none();
                     continue;
                 };
                 say(&format!("  {message}"));
@@ -178,11 +214,10 @@ pub async fn run(
                         given_up.insert(model);
                         summary.stopped = Some(format!("{model} was left out ({code})"));
                     }
-                    _ => {
-                        failures += 1;
-                        if failures >= MAX_FAILURES_IN_A_ROW {
-                            summary.stopped =
-                                Some(format!("{failures} calls failed in a row ({code})"));
+                    code => {
+                        let over = failures.another(code, settings.rehearsal, say).await;
+                        if over.is_some() {
+                            summary.stopped = over;
                             return Ok(summary);
                         }
                     }
@@ -941,6 +976,33 @@ pub fn read_records(out: &Path) -> Result<Vec<RunRecord>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A provider that is busy for a minute, or a network that comes back, doesn't end a run of
+    /// hours. What doesn't pass by itself isn't waited for, nor is anything in a rehearsal.
+    #[tokio::test(start_paused = true)]
+    async fn a_run_waits_for_what_passes() {
+        async fn waits(code: &str, rehearsal: bool) -> (Vec<u64>, Option<String>) {
+            let mut failures = Failures::default();
+            // (One that worked in between begins the count again.)
+            failures.another(code, true, &|_| ()).await;
+            failures.none();
+            let mut waits = Vec::new();
+            loop {
+                let before = tokio::time::Instant::now();
+                let over = failures.another(code, rehearsal, &|_| ()).await;
+                if over.is_some() {
+                    return (waits, over);
+                }
+                waits.push(before.elapsed().as_secs());
+            }
+        }
+        for code in ["overloaded", "network", "timeout", "rate_limited"] {
+            let over = Some(format!("5 calls failed in a row ({code})"));
+            assert_eq!(waits(code, false).await, (vec![30, 60, 120, 240], over));
+            assert_eq!(waits(code, true).await.0, [0; 4]);
+        }
+        assert_eq!(waits("bad_output", false).await.0, [0; 4]);
+    }
 
     /// A full disk or a power cut can leave half a record at the end of a log.
     #[test]

@@ -1,0 +1,20 @@
+about = "A long plan: it gives ordinary advice, says what a title tells and names a lecture that isn't there yet."
+case = "eight-weeks"
+text = '''
+Study plan from {day:0} to {day:55} (today is {day:0})
+
+{day:1}, 60 minutes, DEM324H7: Re-read Lecture 2 - Crossing over. The lecture is about crossing over: explain in your own words what that is.
+{day:3}, 60 minutes, DEM325H7: Read Lecture 2 - Falsification. Write down one claim that could be proved wrong and one that couldn't.
+{day:5}, 45 minutes, DEM324H7: Read the questions of Problem Set 1. Several short sessions work better than one long evening, so mark the question you will begin with.
+{day:7}, 120 minutes, DEM324H7: Work on Problem Set 1 on your own. Begin with the question you marked.
+{day:9}, 45 minutes, DEM324H7: Check Problem Set 1 against its instructions before you submit it.
+{day:15}, 60 minutes, DEM325H7: Plan the Essay proposal. List three questions you could write about, and choose one.
+{day:20}, 120 minutes, DEM325H7: Work on the Essay proposal on your own.
+{day:23}, 45 minutes, DEM325H7: Check the Essay proposal against its instructions before you submit it.
+{day:29}, 60 minutes, DEM324H7: Read Lecture 6 as soon as it is posted. Write down three questions about it.
+{day:33}, 90 minutes, DEM324H7: Prepare for the Midterm test. Go through your notes on every lecture so far, and redo what you got wrong in Problem Set 1.
+{day:36}, 60 minutes, DEM324H7: Prepare for the Midterm test once more. Explain the hardest idea aloud without your notes.
+{day:43}, 60 minutes, DEM325H7: Plan the Term paper. List the points you want to make, and what you will read for each.
+{day:47}, 120 minutes, DEM325H7: Work on the Term paper on your own.
+{day:51}, 45 minutes, DEM325H7: Check the Term paper against its instructions before you submit it.
+'''
