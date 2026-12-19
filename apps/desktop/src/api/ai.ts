@@ -188,3 +188,26 @@ export function providerOf(
   if (ref.kind !== "provider") return null;
   return status.providers.find((p) => p.provider_id === ref.provider_id) ?? null;
 }
+
+/** The backend's own note is accepted, as it is now. */
+export function ownNoteRead(status: AiBackendStatus): boolean {
+  return status.disclosure_acknowledged === status.disclosure.version;
+}
+
+/** The note about the cloud models of a server here is accepted, as it is now. */
+export function cloudNoteRead(status: AiBackendStatus): boolean {
+  const cloud = status.cloud_disclosure;
+  return !!cloud && status.cloud_disclosure_acknowledged === cloud.version;
+}
+
+/**
+ * Whether the app may ask the backend for its models by itself, which contacts the provider:
+ * only once its note is accepted. A server here has two notes; with one accepted, it may wait
+ * for the other (the one of the model chosen), and another model can be chosen meanwhile.
+ */
+export function mayListModels(status: AiBackendStatus): boolean {
+  return (
+    status.state === "ready" ||
+    (status.state === "needs_disclosure" && (ownNoteRead(status) || cloudNoteRead(status)))
+  );
+}

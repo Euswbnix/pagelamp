@@ -14,7 +14,8 @@ import { translateWithText } from "../timeline/evidence";
  * "Let my AI app read this course's materials" (docs/ARCHITECTURE.md §3 rule 8). The switch
  * stores `course.ai_access`; `state` is the backend's effective verdict, where a "No AI" policy
  * wins: the switch then shows off and can't be changed, but its stored value is kept and applies
- * again once the policy changes.
+ * again once the policy changes. `state` leaves out that the course is hidden: the AI app doesn't
+ * see a hidden course at all, whatever the switch says, so the texts say that instead.
  *
  * A folder sync can turn it off too, for files of other courses (`offFor`) the AI app may not
  * read: said here for as long as it is off for that reason.
@@ -35,13 +36,19 @@ export function AiAccessSection({
   const withheld = state === "withheld_by_policy";
   const courses = formatList(offFor, i18n.language);
   const reason = state === "turned_off" && offFor.length > 0;
+  const { hidden } = course;
+  const note = !hidden ? state : withheld ? "hiddenNoAi" : "hidden";
 
   async function toggle(allowed: boolean) {
     // aria-disabled (not disabled) keeps the switch focusable so its note can be read.
     if (withheld || mutation.isPending) return;
     try {
       await mutation.mutateAsync({ courseId: course.id, allowed });
-      toast.success(allowed ? t("aiAccess.nowOn") : t("aiAccess.nowOff"));
+      if (hidden) {
+        toast.success(allowed ? t("aiAccess.nowOnHidden") : t("aiAccess.nowOffHidden"));
+      } else {
+        toast.success(allowed ? t("aiAccess.nowOn") : t("aiAccess.nowOff"));
+      }
     } catch {
       // Shown inline below (mutation.error).
     }
@@ -71,7 +78,7 @@ export function AiAccessSection({
         </p>
       ) : null}
       <p id={ids.note} className="text-sm text-muted-foreground">
-        {t(`aiAccess.note.${state}`)}
+        {t(`aiAccess.note.${note}`)}
       </p>
       {mutation.error ? (
         <p role="alert" className="text-sm text-destructive">

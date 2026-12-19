@@ -12,7 +12,8 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { SettingsSection } from "@/features/settings/SettingsSection";
 import { useToday } from "@/lib/useToday";
-import { formatTokens, formatUsd } from "./lib/money";
+import { hasApiKey } from "./lib/backend";
+import { formatTokens, formatUsd, overBudgetBy, spentText } from "./lib/money";
 import { useAiErrorText } from "./useAiErrorText";
 
 /** The ledger keeps 13 months (design §3.5). */
@@ -45,8 +46,9 @@ export function UsageSection() {
   const [chosen, setChosen] = useState<string | null>(null);
   const month = chosen && months.includes(chosen) ? chosen : (months[0] ?? null);
   const usage = useUsageSummary(month);
+  const status = useAiStatus().data;
   // Without the ChatGPT plan in this build, nothing here names it (no plan rows, no weekly runs).
-  const offered = useAiStatus().data?.chatgpt_plan_offered ?? false;
+  const offered = status?.chatgpt_plan_offered ?? false;
   const errorText = useAiErrorText();
   const monthId = useId();
 
@@ -79,7 +81,10 @@ export function UsageSection() {
         <>
           <UsageTable summary={offered ? usage.data : withoutPlan(usage.data)} />
           {month === months[0] ? (
-            <BudgetLine summary={offered ? usage.data : withoutPlan(usage.data)} />
+            <BudgetLine
+              summary={offered ? usage.data : withoutPlan(usage.data)}
+              settable={hasApiKey(status?.backends ?? [])}
+            />
           ) : null}
         </>
       )}
@@ -155,7 +160,7 @@ function UsageTable({ summary }: { summary: UsageSummary }) {
               </th>
               <td className="pt-2 text-right font-medium tabular-nums">
                 {estimated ? "≈ " : ""}
-                {formatUsd(summary.total_micro_usd, locale)}
+                {spentText(summary.total_micro_usd, locale, t)}
               </td>
             </tr>
           </tfoot>
@@ -181,27 +186,37 @@ function Cost({ row }: { row: UsageRow }) {
       return (
         <>
           {row.estimated ? "≈ " : ""}
-          {formatUsd(row.micro_usd ?? 0, i18n.language)}
+          {spentText(row.micro_usd ?? 0, i18n.language, t)}
         </>
       );
   }
 }
 
-/** This month only: how much of the API-key budget is used. */
-function BudgetLine({ summary }: { summary: UsageSummary }) {
+/**
+ * This month only: how much of the API-key budget is used. Without an API key there is no budget
+ * to see or set (BudgetField), so it shows only if something was spent.
+ */
+function BudgetLine({ summary, settable }: { summary: UsageSummary; settable: boolean }) {
   const { t, i18n } = useTranslation("ai");
   const { monthly_micro_usd: budget, spent_micro_usd: spent } = summary.budget;
+  const over = overBudgetBy(summary.budget);
   const modeA = summary.mode_a ?? null;
   return (
     <>
-      {budget === null || budget === undefined ? null : (
-        <p className="text-sm">
+      {budget === null || budget === undefined || !(settable || spent > 0) ? null : (
+        // "Less than $0.01 of …" starts the sentence.
+        <p className="text-sm first-letter:uppercase">
           {t("budget.used", {
-            spent: formatUsd(spent, i18n.language),
+            spent: spentText(spent, i18n.language, t),
             budget: formatUsd(budget, i18n.language),
           })}
         </p>
       )}
+      {over > 0 ? (
+        <p className="text-sm font-medium">
+          {t("budget.over", { amount: spentText(over, i18n.language, t) })}
+        </p>
+      ) : null}
       {/* Mode A has no money budget; its runs per week are capped instead (M2). */}
       {modeA ? (
         <p className="text-sm">

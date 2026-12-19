@@ -185,7 +185,8 @@
     "readable_other": "{{indexed}} of {{count}} materials readable by your AI app",
     "readableNone": "No materials yet",
     "turned_off": "AI access to materials is off",
-    "withheld_by_policy": "Materials not shared (No AI course)"
+    "withheld_by_policy": "Materials not shared (No AI course)",
+    "hidden": "Hidden from your AI app"
   },
   "punctuation": {
     "colon": ": "

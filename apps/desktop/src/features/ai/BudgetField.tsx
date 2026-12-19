@@ -8,7 +8,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
-import { formatUsd, parseUsd, usdInputValue } from "./lib/money";
+import { formatUsd, overBudgetBy, parseUsd, spentText, usdInputValue } from "./lib/money";
 import { useAiErrorText } from "./useAiErrorText";
 
 /**
@@ -27,6 +27,7 @@ function BudgetForm({ budget }: { budget: BudgetStatus }) {
   const saved = budget.monthly_micro_usd ?? null;
   const [text, setText] = useState(saved === null ? "" : usdInputValue(saved));
   const [noLimit, setNoLimit] = useState(saved === null);
+  // About the amount as it was when saving: gone once that is changed, or doesn't count.
   const [invalid, setInvalid] = useState(false);
   const ids = {
     heading: useId(),
@@ -36,9 +37,9 @@ function BudgetForm({ budget }: { budget: BudgetStatus }) {
     error: useId(),
   };
   const locale = i18n.language;
-  const spent = formatUsd(budget.spent_micro_usd, locale);
-  const percent =
-    saved && saved > 0 ? Math.min(100, Math.round((budget.spent_micro_usd / saved) * 100)) : null;
+  const spent = spentText(budget.spent_micro_usd, locale, t);
+  const percent = saved ? Math.round((budget.spent_micro_usd / saved) * 100) : null;
+  const over = overBudgetBy(budget);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -75,7 +76,10 @@ function BudgetForm({ budget }: { budget: BudgetStatus }) {
             className="w-32"
             value={text}
             disabled={noLimit}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              setInvalid(false);
+            }}
             aria-invalid={invalid || undefined}
             aria-describedby={invalid ? ids.error : ids.hint}
           />
@@ -84,7 +88,10 @@ function BudgetForm({ budget }: { budget: BudgetStatus }) {
           <Checkbox
             id={ids.noLimit}
             checked={noLimit}
-            onCheckedChange={(v) => setNoLimit(v === true)}
+            onCheckedChange={(v) => {
+              setNoLimit(v === true);
+              setInvalid(false);
+            }}
           />
           <Label htmlFor={ids.noLimit} className="font-normal">
             {t("budget.noLimit")}
@@ -105,15 +112,26 @@ function BudgetForm({ budget }: { budget: BudgetStatus }) {
         </p>
       ) : null}
       <div className="space-y-1.5">
-        <p className="text-sm">
+        {/* "Less than $0.01 of …" starts the sentence. */}
+        <p className="text-sm first-letter:uppercase">
           {saved === null
             ? t("budget.usedNoBudget", { spent })
             : t("budget.used", { spent, budget: formatUsd(saved, locale) })}
         </p>
         {percent !== null ? (
-          <Progress value={percent} aria-label={t("budget.progress")} className="max-w-sm" />
+          <Progress
+            value={Math.min(100, percent)}
+            aria-label={t("budget.progress")}
+            className="max-w-sm"
+          />
         ) : null}
-        {percent !== null && percent >= budget.warn_at_percent ? (
+        {over > 0 ? (
+          <p className="text-sm font-medium">
+            {t("budget.over", { amount: spentText(over, locale, t) })}
+          </p>
+        ) : saved === 0 ? (
+          <p className="text-sm">{t("budget.zero", { budget: formatUsd(saved, locale) })}</p>
+        ) : percent !== null && percent >= budget.warn_at_percent ? (
           <p className="text-sm font-medium">{t("budget.warn", { percent })}</p>
         ) : null}
       </div>

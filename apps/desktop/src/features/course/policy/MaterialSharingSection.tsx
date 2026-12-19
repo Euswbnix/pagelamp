@@ -3,10 +3,11 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { type MaterialSharing, materialSharing } from "@/api/ai";
 import { useSetCourseMaterialSharing } from "@/api/ai-queries";
-import type { Course } from "@/api/types";
+import type { AiMaterialsState, Course } from "@/api/types";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useAiErrorText } from "@/features/ai/useAiErrorText";
+import { describedBy } from "@/features/sources/add/AddErrorMessage";
 import { useCloudReading, useCloudReadings } from "@/stores/cloudReadings";
 import { useSharingAnswer } from "@/stores/sharingAnswer";
 
@@ -23,6 +24,21 @@ function isAnswer(value: string): value is Answer {
   return (SHARING_ANSWERS as readonly string[]).includes(value);
 }
 
+type OffReason = "hidden" | Exclude<AiMaterialsState, "readable">;
+
+/**
+ * Why no model may read the course's materials, whatever the answer: every reason, since the
+ * answer counts only once none is left. `aiMaterials` alone doesn't say so: "No AI" goes before
+ * a switch that is off too, and it leaves out that the course is hidden.
+ */
+function offReasons(course: Course, aiMaterials: AiMaterialsState): OffReason[] {
+  const reasons: OffReason[] = [];
+  if (course.hidden) reasons.push("hidden");
+  if (aiMaterials === "withheld_by_policy") reasons.push("withheld_by_policy");
+  if (!course.ai_access) reasons.push("turned_off");
+  return reasons;
+}
+
 /**
  * Arrow keys move through a radio group and select as they go, so the answer is saved once the
  * student settles on one, not on every option passed on the way.
@@ -35,13 +51,29 @@ const SAVE_AFTER_MS = 600;
  * not answered and "not sure" hold it back like "not allowed", and leaving "allowed" stops a
  * reading that is sending it. The facade enforces it; this records the answer, and says what it
  * stops. Neutral styling throughout: an answer is never an error.
+ *
+ * While the course's own state keeps AI from its materials (`offReasons`), no model reads them,
+ * one on this computer neither. That is said first, and no answer promises otherwise.
  */
-export function MaterialSharingSection({ course }: { course: Course }) {
+export function MaterialSharingSection({
+  course,
+  aiMaterials,
+}: {
+  course: Course;
+  aiMaterials: AiMaterialsState;
+}) {
   const { t } = useTranslation("ai");
   const errorText = useAiErrorText();
   const save = useSetCourseMaterialSharing();
   const saved = materialSharing(course);
-  const ids = { heading: useId(), question: useId(), options: useId(), note: useId() };
+  const ids = {
+    heading: useId(),
+    question: useId(),
+    options: useId(),
+    note: useId(),
+    off: useId(),
+  };
+  const [off, ...alsoOff] = offReasons(course, aiMaterials);
 
   const reading = useCloudReading(course.id);
   const readingText =
@@ -128,6 +160,22 @@ export function MaterialSharingSection({ course }: { course: Course }) {
       <h2 id={ids.heading} className="font-heading text-base font-semibold tracking-tight">
         {t("sharing.title")}
       </h2>
+      {off ? (
+        <div id={ids.off} className="space-y-1 text-sm">
+          {alsoOff.length === 0 ? (
+            <p>{t(`sharing.off.${off}`)}</p>
+          ) : (
+            <>
+              <p>{t("sharing.off.several")}</p>
+              <ul className="list-disc space-y-1 pl-5">
+                {[off, ...alsoOff].map((reason) => (
+                  <li key={reason}>{t(`sharing.off.reason.${reason}`)}</li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      ) : null}
       <div className="space-y-1">
         <p id={ids.question} className="text-sm font-medium">
           {t("sharing.question")}
@@ -141,7 +189,7 @@ export function MaterialSharingSection({ course }: { course: Course }) {
       <RadioGroup
         aria-labelledby={ids.question}
         className="gap-0 divide-y"
-        aria-describedby={answer === "unanswered" ? ids.note : undefined}
+        aria-describedby={describedBy(off && ids.off, answer === "unanswered" && ids.note)}
         value={answer === "unanswered" ? "" : answer}
         onValueChange={choose}
       >
@@ -163,7 +211,9 @@ export function MaterialSharingSection({ course }: { course: Course }) {
                   {t(`sharing.option.${option}`)}
                 </Label>
                 <p id={`${id}-hint`} className="text-sm text-muted-foreground">
-                  {t(`sharing.optionHint.${option}`)}
+                  {off && option !== "allowed"
+                    ? t(`sharing.optionHintOff.${option}`)
+                    : t(`sharing.optionHint.${option}`)}
                 </p>
               </div>
             </div>

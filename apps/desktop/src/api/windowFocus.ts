@@ -4,12 +4,11 @@ import { aiKeys } from "./ai-queries";
 import { useApi } from "./context";
 import { queryKeys, removingCourses } from "./queries";
 
-/** Of the AI setup, what isn't asked again by itself: Codex, and the calls to the model servers. */
-const ASKED_ON_PURPOSE: readonly QueryKey[] = [
-  aiKeys.codex(),
-  [...aiKeys.all, "models"],
-  aiKeys.localServers(),
-];
+/**
+ * Of the AI setup, what isn't asked again by itself: Codex, and the model servers on this
+ * computer. (The providers' model lists aren't under `aiKeys.all` at all.)
+ */
+const ASKED_ON_PURPOSE: readonly QueryKey[] = [aiKeys.codex(), aiKeys.localServers()];
 
 /**
  * The AI app saves study plans (and the CLI may sync, remove or restore courses, choose another
@@ -49,6 +48,10 @@ export function useRefreshOnWindowFocus() {
         ]) {
           void client.invalidateQueries({ queryKey });
         }
+        // A status that no screen shows now is dropped, not kept as an old one: Settings would
+        // open with it and ask every provider ready in it for its models. One that was removed
+        // and added again on the command line isn't ready any more.
+        client.removeQueries({ queryKey: aiKeys.status(), type: "inactive" });
         void client.invalidateQueries({
           queryKey: aiKeys.all,
           predicate: (query) =>
