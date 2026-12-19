@@ -1906,6 +1906,7 @@ mod tests {
             "Lecture and discussion session cancelled",
             "CANCELLED - quiz 2 moved to next class",
             "CANCELLED - watch the lecture recording",
+            "We do not meet (I am in my office until 3 pm)",
             "Cancelled (lecture slides on Canvas)",
             "Cancelled: both lab and lecture",
             "Cancelled: lab + lecture",
@@ -2046,6 +2047,8 @@ mod tests {
             "Problem session cancelled",
             "实验课已取消",
             "辅导课和实验课取消",
+            "辅导课程和实验课取消",
+            "Cancelled (quiz 2)",
             "课程照常，实验课取消",
             "No class, Monday, labs as usual",
         ] {
