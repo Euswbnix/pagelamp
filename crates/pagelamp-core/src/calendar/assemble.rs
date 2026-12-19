@@ -164,6 +164,15 @@ pub struct CalendarConflict {
     pub options: Vec<AlternativeDate>,
 }
 
+impl CalendarConflict {
+    /// Whether its options say the days. Where a schedule has a class in a break, the question
+    /// about it has that break as its only option and quotes the class, which speaks against it.
+    /// (What gives the break stands with its date.)
+    pub fn is_choice(&self) -> bool {
+        self.kind != DateKind::BreakSpan || self.options.len() > 1
+    }
+}
+
 /// What accepting would change (UIs translate the code; params follow the evidence-param
 /// conventions, plus `from_phase` / `to_phase` holding `CoursePhase` values).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]

@@ -311,13 +311,18 @@ pub fn normalise(text: &str) -> String {
             other => other,
         })
         .collect();
-    let mut text: String = if text.contains(['\u{0300}', '\u{0301}', '\u{0302}', '\u{0308}']) {
+    let has_marks = text.contains(['\u{0300}', '\u{0301}', '\u{0302}', '\u{0308}']);
+    let mut text: String = if has_marks {
         text.nfc().collect()
     } else {
         text
     };
     if text.contains('_') {
         text = without_emphasis(&text);
+        // (A mark can stand next to its letter only now.)
+        if has_marks {
+            text = text.nfc().collect();
+        }
     }
     // Until nothing changes: a word put together can free the next one's first piece.
     while text.contains('-') {
@@ -2508,6 +2513,8 @@ mod tests {
             ("No class on __October 13__", "No class on October 13"),
             ("week_3_slides_v2.pdf", "week_3_slides_v2.pdf"),
             ("a_ _b __c__", "a b c"),
+            // An accent is next to its letter once the underscore is away.
+            ("e_\u{0301}Sep-1", "\u{e9}Sep-1"),
         ] {
             assert_eq!(normalise(text), plain);
             assert_eq!(normalise(plain), plain);

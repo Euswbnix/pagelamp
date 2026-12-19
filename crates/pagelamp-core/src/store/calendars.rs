@@ -359,6 +359,8 @@ pub struct Staleness {
     /// A quoted material changed and some quote is no longer in it (or it is gone). The
     /// calendar stays in force: it is still the best evidence.
     pub stale: bool,
+    /// Some quote is gone, and not only called off by what its row says behind it.
+    pub lost_words: bool,
     /// The quoted materials whose text changed, whether or not their quotes are still there.
     pub changed_materials: Vec<String>,
     /// Titles of those a quote is gone from; of a material that is gone, the title it was quoted
@@ -371,9 +373,9 @@ impl Store {
     /// of its quotes, and for a week's row by its number and its day. A calendar without quotes
     /// (the student's own, a legacy one) never goes stale, nor does one while its course's folder
     /// is missing: the materials went with the folder, which says nothing about the syllabus
-    /// (§5.1). A proposal that waits has also the words of a material that has another id now (a
-    /// file that was renamed, or uploaded again as it was). The calendar in force hasn't: a scan
-    /// offers it the new words.
+    /// (§5.1). A proposal that waits, or that was dismissed, has also the words of a material that
+    /// has another id now (a file that was renamed, or uploaded again as it was). The calendar in
+    /// force hasn't: a scan offers it the new words.
     pub fn calendar_staleness(&self, row: &CalendarRow) -> Result<Staleness> {
         let mut staleness = Staleness::default();
         let course = self.get_course(&row.course_id)?;
@@ -383,7 +385,10 @@ impl Store {
         for entry in &row.manifest {
             let current = self.get_material(&entry.material_id)?;
             if current.is_none()
-                && row.state == CalendarState::Proposed
+                && matches!(
+                    row.state,
+                    CalendarState::Proposed | CalendarState::Dismissed
+                )
                 && self.has_same_text(&row.course_id, entry)?
             {
                 continue;
@@ -392,12 +397,26 @@ impl Store {
                 continue;
             }
             staleness.changed_materials.push(entry.material_id.clone());
-            let quoted = row.dates.iter().flat_map(|date| {
+            let of_dates = row.dates.iter().flat_map(|date| {
                 let others = date.alternatives.iter().flat_map(|alt| &alt.evidence);
                 let evidence = date.evidence.iter().chain(others);
-                evidence.map(move |words| (date, words))
+                evidence.map(move |words| (Some(date), words))
             });
-            let quoted: Vec<(&ProposedDate, &DateEvidence)> = quoted
+            // Who dismissed a question has answered it as it was: with all its options. (One that is
+            // the row of a week is looked for as that week. Not where the question was about a
+            // break: "Reading week" is the topic of such a row.)
+            let is_dismissed = row.state == CalendarState::Dismissed;
+            let questions = row.checks.conflicts.iter();
+            let questions = questions.filter(|c| is_dismissed && c.is_choice());
+            let weeks = row.dates.iter().filter(|d| d.kind == DateKind::WeekStart);
+            let of_weeks: Vec<&DateEvidence> = weeks.flat_map(|week| &week.evidence).collect();
+            let options = questions.flat_map(|c| {
+                let (is_break, of_weeks) = (c.kind == DateKind::BreakSpan, &of_weeks);
+                let words = c.options.iter().flat_map(|o| &o.evidence);
+                words.filter(move |words| is_break || !of_weeks.contains(words))
+            });
+            let quoted: Vec<(Option<&ProposedDate>, &DateEvidence)> = of_dates
+                .chain(options.map(|words| (None, words)))
                 .filter(|(_, words)| words.material_id == entry.material_id)
                 .filter(|(_, words)| words.quote.is_some())
                 .collect();
@@ -410,18 +429,32 @@ impl Store {
             };
             let schedule = LazyCell::new(|| Schedule::of(&parts));
             // A week is there as long as a row gives it the same day, whatever its topic is now.
-            let has_week = |date: &ProposedDate, words: &DateEvidence| {
-                date.kind == DateKind::WeekStart
-                    && date
-                        .week
-                        .is_some_and(|week| schedule.has_week(week, date.date, words))
+            // One that these dates have off can say so now. (A dismissed proposal is answered as
+            // it was: the dates in force can have classes in that week.)
+            let is_off = |day: chrono::NaiveDate| {
+                let mut breaks = row.calendar.breaks.iter();
+                !is_dismissed && breaks.any(|b| b.span.start <= day && day <= b.span.end)
             };
-            let is_there = |(date, words): &(&ProposedDate, &DateEvidence)| {
+            // Whether a quote still counts, and whether its words are still there.
+            let stands = |(date, words): &(Option<&ProposedDate>, &DateEvidence)| {
                 let quote = words.quote.as_deref().unwrap_or_default();
-                find_quote(&parts, quote).is_some() || has_week(date, words)
+                let is_quoted = find_quote(&parts, quote).is_some();
+                let of_week = date.filter(|date| date.kind == DateKind::WeekStart);
+                let Some((week, day)) = of_week.and_then(|date| Some((date.week?, date.date)))
+                else {
+                    return (is_quoted, is_quoted);
+                };
+                let was_off = is_off(day);
+                let counts = match is_quoted {
+                    true => !schedule.calls_off(week, day, words, was_off),
+                    false => schedule.gives_week(week, day, words, was_off),
+                };
+                (counts, is_quoted)
             };
-            if !quoted.iter().all(is_there) {
+            let mut lost = quoted.iter().map(stands).filter(|(counts, _)| !counts);
+            if let Some((_, is_quoted)) = lost.next() {
                 staleness.stale = true;
+                staleness.lost_words |= !is_quoted || lost.any(|(_, is_quoted)| !is_quoted);
                 let title = match &current {
                     Some(material) => Some(material.title.clone()),
                     None => Some(first.title.clone()),
