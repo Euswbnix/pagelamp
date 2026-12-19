@@ -26,7 +26,7 @@
 //!   "automatic sync", so a school's administrator can tell the two apart.
 
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -36,6 +36,8 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::Semaphore;
 use url::Url;
 
+use crate::Trash;
+use crate::copies::{self, Known, Saved};
 use crate::endpoint::{Next, next_link, same_origin};
 
 /// Why a request failed. Mapped to `SourceError` (or a per-course warning) by the sync.
@@ -99,14 +101,17 @@ pub(crate) trait CanvasTransport: Send + Sync {
     /// GET one JSON document from the Canvas API (Canvas origin only).
     fn get_json(&self, url: Url) -> impl Future<Output = Result<JsonPage, CanvasError>> + Send;
 
-    /// GET a file into `dest` (following redirects safely), at most `max_bytes`.
-    /// Returns the number of bytes written. `dest` is replaced atomically.
+    /// GET a file into `dest` (following redirects safely), at most `max_bytes`. A file that
+    /// is already there goes to `trash` if it is what was downloaded last time (`known`), and
+    /// stays otherwise, as a rule beside the new one (`copies::place`).
     fn download(
         &self,
         url: Url,
         dest: PathBuf,
         max_bytes: u64,
-    ) -> impl Future<Output = Result<u64, CanvasError>> + Send;
+        known: Option<Known>,
+        trash: Option<Trash>,
+    ) -> impl Future<Output = Result<Saved, CanvasError>> + Send;
 
     /// Number of HTTP requests made so far (for the sync summary).
     fn requests_made(&self) -> u64 {
@@ -309,7 +314,14 @@ impl CanvasTransport for TokenTransport {
         Err(classify_failure(fetched.status, &fetched.body))
     }
 
-    async fn download(&self, url: Url, dest: PathBuf, max_bytes: u64) -> Result<u64, CanvasError> {
+    async fn download(
+        &self,
+        url: Url,
+        dest: PathBuf,
+        max_bytes: u64,
+        known: Option<Known>,
+        trash: Option<Trash>,
+    ) -> Result<Saved, CanvasError> {
         if !same_origin(&url, &self.base) || !is_file_link(&url) {
             return Err(CanvasError::BadResponse("not a Canvas file link".into()));
         }
@@ -355,7 +367,7 @@ impl CanvasTransport for TokenTransport {
                     other => CanvasError::Http(other.as_u16()),
                 });
             }
-            return save_body(response, &dest, max_bytes).await;
+            return save_body(response, dest, max_bytes, known, trash).await;
         }
         Err(CanvasError::BadResponse("too many redirects".into()))
     }
@@ -434,27 +446,24 @@ async fn read_capped(mut response: reqwest::Response, max: usize) -> Vec<u8> {
     body
 }
 
-/// Removes an unfinished download on every exit path, including a cancelled sync.
-struct PartialFile {
-    path: PathBuf,
-    done: bool,
-}
+/// Removes what is left of a download on every exit path, including a cancelled sync.
+struct PartialFile(PathBuf);
 
 impl Drop for PartialFile {
     fn drop(&mut self) {
-        if !self.done {
-            let _ = std::fs::remove_file(&self.path);
-        }
+        let _ = std::fs::remove_file(&self.0);
     }
 }
 
-/// Stream a download to `<dest>.part` (appended, so `x.part` can't collide with itself),
-/// enforcing `max_bytes`, then rename over `dest`.
+/// Stream a download to `copies::PARTIAL_NAME` beside `dest`, enforcing `max_bytes`, then give
+/// it its name without losing what the student has there (`copies::place`).
 async fn save_body(
     mut response: reqwest::Response,
-    dest: &Path,
+    dest: PathBuf,
     max_bytes: u64,
-) -> Result<u64, CanvasError> {
+    known: Option<Known>,
+    trash: Option<Trash>,
+) -> Result<Saved, CanvasError> {
     if response.content_length().is_some_and(|len| len > max_bytes) {
         return Err(CanvasError::TooLarge);
     }
@@ -462,13 +471,10 @@ async fn save_body(
     if let Some(parent) = dest.parent() {
         tokio::fs::create_dir_all(parent).await.map_err(io)?;
     }
-    let mut partial_path = dest.as_os_str().to_owned();
-    partial_path.push(".part");
-    let mut partial = PartialFile {
-        path: PathBuf::from(partial_path),
-        done: false,
-    };
-    let mut file = tokio::fs::File::create(&partial.path).await.map_err(io)?;
+    let partial = PartialFile(dest.with_file_name(copies::PARTIAL_NAME));
+    // One that a killed sync left (never written through: the name could be a link).
+    let _ = tokio::fs::remove_file(&partial.0).await;
+    let mut file = tokio::fs::File::create_new(&partial.0).await.map_err(io)?;
     let mut written: u64 = 0;
     while let Some(chunk) = response.chunk().await.map_err(network_error)? {
         written += chunk.len() as u64;
@@ -479,9 +485,14 @@ async fn save_body(
     }
     file.flush().await.map_err(io)?;
     drop(file);
-    tokio::fs::rename(&partial.path, dest).await.map_err(io)?;
-    partial.done = true;
-    Ok(written)
+    tokio::task::spawn_blocking(move || {
+        let sha256 = pagelamp_core::ingest::sha256_file(&partial.0)?;
+        let placed = copies::place(&partial.0, &dest, &sha256, known.as_ref(), trash.as_ref())?;
+        Ok(Saved { sha256, placed })
+    })
+    .await
+    .map_err(|err| CanvasError::Io(format!("saving it crashed: {err}")))?
+    .map_err(io)
 }
 
 // ----- diagnostics (never headers, tokens, signed URLs or bodies) ----------------------------

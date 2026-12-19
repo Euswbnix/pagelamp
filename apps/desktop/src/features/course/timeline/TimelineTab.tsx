@@ -51,6 +51,7 @@ export function TimelineTab({
 
       <WhereCourseIsCard
         courseId={course.id}
+        hidden={course.hidden}
         timeline={timeline}
         lifecycle={lifecycle}
         headingRef={headingRef}

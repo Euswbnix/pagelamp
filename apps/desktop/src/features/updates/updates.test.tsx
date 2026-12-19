@@ -1,13 +1,17 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { AvailableUpdate } from "@/api/client";
 import { ApiError } from "@/api/errors";
 import { createMockApi } from "@/api/mock";
 import { MOCK_APP_VERSION, MOCK_UPDATE_VERSION } from "@/api/mock/fixtures";
 import { queryKeys } from "@/api/queries";
 import type { ActivityItem, WhatsNewTopic } from "@/api/types";
+import enCalendar from "@/i18n/locales/en/calendar.json";
+import enCommon from "@/i18n/locales/en/common.json";
 import enCourse from "@/i18n/locales/en/course.json";
 import enUpdates from "@/i18n/locales/en/updates.json";
+import zhCalendar from "@/i18n/locales/zh-CN/calendar.json";
+import zhCommon from "@/i18n/locales/zh-CN/common.json";
 import zhCourse from "@/i18n/locales/zh-CN/course.json";
 import zhUpdates from "@/i18n/locales/zh-CN/updates.json";
 import { useSyncStore } from "@/stores/sync";
@@ -78,7 +82,7 @@ describe("What's new (upgraders)", () => {
 
     const sheet = await screen.findByRole("dialog", { name: "What's new in PageLamp" });
     expect(within(sheet).getByText("Since version 0.3.0-alpha.0")).toBeInTheDocument();
-    expect(within(sheet).getByText("PageLamp now updates itself")).toBeInTheDocument();
+    expect(within(sheet).getByText("PageLamp now looks for new versions")).toBeInTheDocument();
     expect(within(sheet).getByText("Weeks and phases for every course")).toBeInTheDocument();
     expect(within(sheet).getByText("PageLamp now syncs by itself")).toBeInTheDocument();
     expect(
@@ -130,7 +134,7 @@ describe("What's new (upgraders)", () => {
     renderRoute("/courses", { scenario: "upgrader" });
     const sheet = await screen.findByRole("dialog", { name: "What's new in PageLamp" });
     const rows = within(sheet).getAllByRole("listitem");
-    expect(rows).toHaveLength(6);
+    expect(rows).toHaveLength(7);
     // After the rows that each ask for a decision; the rows of the later versions come last.
     const row = rows[3] as HTMLElement;
     expect(row).toHaveTextContent("PageLamp reads more of each Canvas course");
@@ -153,6 +157,68 @@ describe("What's new (upgraders)", () => {
     (_language, updates, course) => {
       // The row sends the student to that card: the two must not drift apart.
       expect(updates.whatsNew.topics.canvas_coverage.body).toContain(`“${course.notRead.title}”`);
+    },
+  );
+
+  it("says why weeks can change and opens Courses, which counts as read", async () => {
+    const api = mockApi({ scenario: "upgrader" });
+    const acknowledge = vi.spyOn(api, "acknowledgeWhatsNew");
+    const { user } = renderRoute("/settings", { api });
+    const sheet = await screen.findByRole("dialog", { name: "What's new in PageLamp" });
+    const row = within(sheet)
+      .getByText("Weeks can follow your school's term dates")
+      .closest("li") as HTMLElement;
+    expect(row).toHaveTextContent("So a course's week can change");
+    // Also a course with dates of its own, or with only its first day set; and only where the
+    // school's dates are known.
+    expect(row).toHaveTextContent("take the reading week from your school's dates");
+    expect(row).toHaveTextContent("also takes its end from them");
+    expect(row).toHaveTextContent("At such a school you can also use the dates you set for one");
+    expect(acknowledge).not.toHaveBeenCalled();
+    await user.click(within(row).getByRole("button", { name: "Open Courses" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Courses" })).toBeVisible();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(acknowledge).toHaveBeenCalledTimes(1));
+  });
+
+  it.each([
+    ["from another page", "/settings", false],
+    ["from Courses itself", "/courses", false],
+    ["when the page takes longer than a frame to render", "/settings", true],
+  ])(
+    "leaves the focus on the Courses heading after Open Courses (%s)",
+    async (_case, path, slow) => {
+      if (slow) {
+        // The next frame comes before the router has rendered anything.
+        const frames = vi.spyOn(window, "requestAnimationFrame").mockImplementation((frame) => {
+          frame(0);
+          return 0;
+        });
+        onTestFinished(() => frames.mockRestore());
+      }
+      const { user, router } = renderRoute(path, { scenario: "upgrader" });
+      const sheet = await screen.findByRole("dialog", { name: "What's new in PageLamp" });
+      await user.click(within(sheet).getByRole("button", { name: "Open Courses" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(router.state.location.pathname).toBe("/courses");
+      const heading = () => screen.getByRole("heading", { level: 1, name: "Courses" });
+      await waitFor(() => expect(heading()).toHaveFocus());
+      // And it stays there: nothing that still settles takes it away.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(heading()).toHaveFocus();
+    },
+  );
+
+  it.each([
+    ["en", enUpdates, enCourse, enCalendar, enCommon],
+    ["zh-CN", zhUpdates, zhCourse, zhCalendar, zhCommon],
+  ] as const)(
+    "names the tab, the section and the page as they are named there (%s)",
+    (_language, updates, course, calendar, common) => {
+      const { body } = updates.whatsNew.topics.term_dates;
+      expect(body).toContain(course.tabs.timeline);
+      expect(body).toContain(calendar.form.title);
+      expect(updates.whatsNew.openCourses).toContain(common.nav.courses);
     },
   );
 
@@ -233,7 +299,7 @@ describe("What's new (upgraders)", () => {
   it("works for upgraders from 0.1, whose previous version is unknown", async () => {
     const { user } = renderRoute("/courses", { scenario: "upgrader-from-01" });
     const sheet = await screen.findByRole("dialog", { name: "What's new in PageLamp" });
-    expect(within(sheet).getByText("PageLamp now updates itself")).toBeInTheDocument();
+    expect(within(sheet).getByText("PageLamp now looks for new versions")).toBeInTheDocument();
     expect(within(sheet).queryByText(/^Since version/)).toBeNull();
     await user.click(within(sheet).getByRole("button", { name: "Got it" }));
     // They reinstalled: their AI app still runs the old PageLamp. No "from" version is shown.
@@ -250,7 +316,7 @@ describe("What's new (upgraders)", () => {
       within(sheet)
         .getAllByRole("heading", { level: 3 })
         .map((h) => h.textContent),
-    ).toContain("PageLamp now updates itself");
+    ).toContain("PageLamp now looks for new versions");
   });
 
   it("never holds the update check on a topic this build can't show", async () => {

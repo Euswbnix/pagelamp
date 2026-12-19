@@ -96,3 +96,6 @@ export function systemNativeTheme(platform: string | undefined): "light" | "dark
   if (platform !== "linux") return null;
   return startupDark ? "dark" : "light";
 }
+
+/** Whether this is Windows, which can ask by itself about files its Recycle Bin doesn't take. */
+export const isWindows = () => document.documentElement.dataset.platform === "windows";

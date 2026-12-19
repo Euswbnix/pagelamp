@@ -32,6 +32,7 @@ pub fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Bu
         commands::add_folder_source,
         commands::add_ical_source,
         commands::update_source_secret,
+        commands::source_removal_preview,
         commands::remove_source,
         commands::sync_all,
         commands::sync_source,

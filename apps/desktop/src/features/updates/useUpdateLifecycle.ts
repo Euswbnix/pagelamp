@@ -20,8 +20,9 @@ export function useUpdateLifecycle() {
     // Query results keep their identity when nothing changed, so each answer is handled once.
     if (!data || handled.current === data) return;
     handled.current = data;
-    // updated_from is null for upgraders from 0.1 (it never recorded its version); "What's new"
-    // being due says this launch is an upgrade too.
+    // updated_from is null for upgraders from 0.1 (it never recorded its version). "What's new"
+    // waiting says so too: it waits until it is closed, also over later launches, and the banner
+    // lay under it until then.
     if ((data.updated_from || data.whats_new) && !useUpdateStore.getState().updated) {
       useUpdateStore.setState({ updated: true });
     }
