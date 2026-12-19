@@ -106,6 +106,7 @@
       "finishing": "Classes are over, but exams or other events are still coming up.",
       "ended": "This course looks finished. It's listed under Past courses; its deadlines are still listed.",
       "folder_not_found": "This course's folder isn't in your course folder right now, so its materials aren't here. Your settings for it are kept.",
+      "endedHidden": "This course looks finished. It's listed under Past courses when you show hidden courses.",
       "inactive": "Nothing has happened in this course for a long time, and it has no dates. It's listed under Past courses.",
       "unknown": "We can't tell yet whether this course is running."
     },
@@ -199,7 +200,7 @@
     "current": "Current",
     "upcoming": "Upcoming",
     "past": "Past courses ({{count}})",
-    "pastHint": "Courses that look finished, and ones whose folder can't be found right now. Their deadlines are still listed; \"I'm still taking this\" moves one back.",
+    "pastHint": "Courses that look finished, and ones whose folder can't be found right now. Their deadlines are still listed, unless the course is hidden; \"I'm still taking this\" moves one back.",
     "noCurrent": "No current courses. Those that look finished, or whose folder can't be found right now, are under Past courses."
   },
   "card": {

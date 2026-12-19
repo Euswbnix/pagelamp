@@ -12,9 +12,12 @@ import { KeepCurrentControl } from "./KeepCurrentControl";
  */
 export function CourseStatus({
   courseId,
+  hidden,
   lifecycle,
 }: {
   courseId: string;
+  /** The student hid the course: its deadlines aren't listed with the other courses'. */
+  hidden: boolean;
   lifecycle: CourseLifecycle;
 }) {
   const { t, i18n } = useTranslation("calendar");
@@ -22,6 +25,9 @@ export function CourseStatus({
   const date = (iso: string) => formatIsoDate(iso, i18n.language);
   const kept = !!lifecycle.kept_current_until;
   const missing = folderNotFound(lifecycle);
+  const endedHint = hidden ? "endedHidden" : "ended";
+  const stateHint = lifecycle.state === "ended" ? endedHint : lifecycle.state;
+  const hint = missing ? "folder_not_found" : stateHint;
   const evidence = kept
     ? lifecycle.evidence_items.filter((item) => item.code !== "kept_current")
     : lifecycle.evidence_items;
@@ -48,11 +54,7 @@ export function CourseStatus({
           ) : null}
         </p>
         {/* When the student kept the course current, the control below says so instead. */}
-        {kept ? null : (
-          <p className="text-sm text-muted-foreground">
-            {t(`status.hint.${missing ? "folder_not_found" : lifecycle.state}`)}
-          </p>
-        )}
+        {kept ? null : <p className="text-sm text-muted-foreground">{t(`status.hint.${hint}`)}</p>}
       </div>
       {evidence.length > 0 ? (
         <EvidenceList items={evidence} fallback={[]} title={t("where.evidence")} />
