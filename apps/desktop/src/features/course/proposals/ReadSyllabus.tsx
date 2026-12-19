@@ -2,19 +2,13 @@ import { ScanSearch } from "lucide-react";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import {
-  type AwaitsSharingAnswer,
-  awaitsSharingAnswer,
-  type EstimateRequest,
-  type MaterialSharing,
-  materialSharing,
-} from "@/api/ai";
+import type { EstimateRequest } from "@/api/ai";
 import { useCostEstimate } from "@/api/ai-queries";
-import { toApiError } from "@/api/errors";
 import { useCourseCalendar, useScanCourseCalendar } from "@/api/proposalQueries";
 import type { Course } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { GenerateButton, GenerateSteps } from "@/features/ai/GenerateButton";
+import { answeredSince } from "@/features/ai/lib/answeredSince";
 import { SharingNotAllowedNotice } from "@/features/ai/MaterialSharingNotices";
 import { useAiErrorText } from "@/features/ai/useAiErrorText";
 import { paths } from "@/lib/routes";
@@ -49,6 +43,8 @@ export function ReadSyllabus({ course }: { course: Course }) {
   // §7.12: without a model the button says so and leads to Settings, nothing more.
   const noModel = estimate.data?.would_block === "no_model_chosen";
   const { state } = reading;
+  // A start held for an answer that was given since: the next step is above.
+  const settled = state.phase === "failed" && answeredSince(state.error, course);
 
   return (
     <div className="space-y-6">
@@ -91,24 +87,10 @@ export function ReadSyllabus({ course }: { course: Course }) {
             />
           )}
         </GenerateSteps>
-        {/* A start held for an answer that was given since: the next step is above. */}
-        <ReadingOutcome state={answeredSince(state, course) ? { phase: "idle" } : state} />
+        <ReadingOutcome state={settled ? { phase: "idle" } : state} />
       </section>
     </div>
   );
-}
-
-/** The answer each held start waited on. */
-const HELD_FOR: Record<AwaitsSharingAnswer, MaterialSharing> = {
-  material_sharing_unanswered: "unanswered",
-  material_sharing_not_sure: "not_sure",
-};
-
-/** Whether a start failed only for want of a "yes" and the course has another answer by now. */
-function answeredSince(state: ReadingState, course: Course): boolean {
-  if (state.phase !== "failed") return false;
-  const { blocked } = toApiError(state.error);
-  return awaitsSharingAnswer(blocked) && materialSharing(course) !== HELD_FOR[blocked];
 }
 
 /** What finds the dates of a course whose materials may not go to a cloud service. */
