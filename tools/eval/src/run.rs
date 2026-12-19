@@ -367,6 +367,29 @@ fn plain(err: &AppError) -> anyhow::Error {
 
 // ----- what calls cost -------------------------------------------------------------------------
 
+/// The most one request can take: what the facade's estimate and a judge's have in common.
+#[derive(Clone, Copy)]
+pub(crate) struct Upper {
+    pub(crate) input_tokens: u64,
+    pub(crate) max_output_tokens: u64,
+    pub(crate) reasoning_allowance: u64,
+    pub(crate) repair_possible: bool,
+    /// `None`: the estimate knew no price.
+    pub(crate) micro_usd: Option<u64>,
+}
+
+impl From<CostEstimate> for Upper {
+    fn from(facade: CostEstimate) -> Upper {
+        Upper {
+            input_tokens: facade.input_tokens,
+            max_output_tokens: facade.max_output_tokens,
+            reasoning_allowance: facade.reasoning_allowance,
+            repair_possible: facade.repair_possible,
+            micro_usd: facade.micro_usd_upper,
+        }
+    }
+}
+
 /// A model's prices: PageLamp's table, else `--price`.
 #[derive(Clone, Copy)]
 pub(crate) struct Pricing<'a> {
@@ -383,10 +406,10 @@ impl<'a> Pricing<'a> {
         self.prices(0).is_some()
     }
 
-    /// PageLamp's estimate (its tokens are priced here where the facade has no price), and the
-    /// most each call can cost. `None`: no price is known.
-    pub(crate) fn estimate(&self, facade: &CostEstimate) -> (Estimate, Option<CallCosts>) {
-        let output_tokens = facade.max_output_tokens + facade.reasoning_allowance;
+    /// PageLamp's estimate (its tokens are priced here where it has no price), and the most each
+    /// call can cost. `None`: no price is known.
+    pub(crate) fn estimate(&self, upper: &Upper) -> (Estimate, Option<CallCosts>) {
+        let output_tokens = upper.max_output_tokens + upper.reasoning_allowance;
         // One call with `input` tokens and the longest answer.
         let cost = |input: u64| {
             self.cost(&Usage {
@@ -395,33 +418,33 @@ impl<'a> Pricing<'a> {
                 ..Usage::default()
             })
         };
-        let repair_input = facade.input_tokens + facade.max_output_tokens;
-        let costs = if facade.micro_usd_upper == Some(0) {
+        let repair_input = upper.input_tokens + upper.max_output_tokens;
+        let costs = if upper.micro_usd == Some(0) {
             // A model on this computer, or an outline that won't be sent.
             Some(CallCosts::default())
         } else {
-            cost(facade.input_tokens * INPUT_MARGIN)
+            cost(upper.input_tokens * INPUT_MARGIN)
                 .zip(cost(repair_input * INPUT_MARGIN))
                 .map(|(first, repair)| CallCosts { first, repair })
         };
-        let (micro_usd, priced_by) = match (facade.micro_usd_upper, self.prices(0)) {
-            (Some(upper), _) => (Some(upper), PricedBy::Pagelamp),
+        let (micro_usd, priced_by) = match (upper.micro_usd, self.prices(0)) {
+            (Some(known), _) => (Some(known), PricedBy::Pagelamp),
             (None, Some((_, priced_by))) => {
                 // As `pagelamp_llm::estimate` counts a possible repair call.
-                let repair = if facade.repair_possible {
+                let repair = if upper.repair_possible {
                     cost(repair_input).unwrap_or(0)
                 } else {
                     0
                 };
                 (
-                    cost(facade.input_tokens).map(|first| first + repair),
+                    cost(upper.input_tokens).map(|first| first + repair),
                     priced_by,
                 )
             }
             (None, None) => (None, PricedBy::Nothing),
         };
         let estimate = Estimate {
-            input_tokens: facade.input_tokens,
+            input_tokens: upper.input_tokens,
             output_tokens,
             micro_usd,
             priced_by,
@@ -601,7 +624,7 @@ impl<'a> Reading<'a> {
 
     /// PageLamp's estimate, and the most each call can cost (`Pricing::estimate`).
     fn estimate(&self) -> Result<(Estimate, Option<CallCosts>)> {
-        Ok(self.pricing().estimate(&self.facade_estimate()?))
+        Ok(self.pricing().estimate(&self.facade_estimate()?.into()))
     }
 
     fn pricing(&self) -> Pricing<'a> {

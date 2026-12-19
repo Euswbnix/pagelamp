@@ -76,8 +76,9 @@ pub struct Course {
     pub ai_turned_off: bool,
     #[serde(default)]
     pub hidden: bool,
-    /// The answer to "may its materials be shared with an AI service?".
-    #[serde(default)]
+    /// The answer to "may its materials be shared with an AI service?". Yes, unless the case says
+    /// otherwise: without it a cloud model may get nothing to explain.
+    #[serde(default = "allowed")]
     pub sharing: MaterialSharing,
     /// Path in the course folder and text. A name ending in .pptx becomes slides: a line of
     /// three dashes starts the next one.
@@ -93,6 +94,10 @@ pub struct Course {
 
 fn twelve() -> u32 {
     12
+}
+
+fn allowed() -> MaterialSharing {
+    MaterialSharing::Allowed
 }
 
 impl Course {

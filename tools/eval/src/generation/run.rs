@@ -38,8 +38,8 @@ use crate::calls::{self, CallCosts, LastCall, Meter, may_be_billed};
 use crate::key::EvalKey;
 use crate::record::{Estimate, UsageCounts};
 use crate::run::{
-    MAX_FAILURES_IN_A_ROW, NO_ROOM, Pricing, Settings, Summary, backend, connect, dollars, hear,
-    insert_provider, no_price, notices, provider_row, settle, within_the_ceiling,
+    MAX_FAILURES_IN_A_ROW, NO_ROOM, Pricing, Settings, Summary, Upper, backend, connect, dollars,
+    hear, insert_provider, no_price, notices, provider_row, settle, within_the_ceiling,
 };
 
 pub const ANSWERS_FILE: &str = "answers.jsonl";
@@ -538,7 +538,7 @@ fn costs_nothing(profile: &ProviderProfile) -> bool {
 }
 
 /// A judge call estimated as the facade estimates its own.
-fn judge_estimate(profile: &ProviderProfile, judge: &str, prompt: &RenderedPrompt) -> CostEstimate {
+fn judge_estimate(profile: &ProviderProfile, judge: &str, prompt: &RenderedPrompt) -> Upper {
     let estimate = pagelamp_llm::estimate::estimate(
         profile,
         judge,
@@ -548,14 +548,12 @@ fn judge_estimate(profile: &ProviderProfile, judge: &str, prompt: &RenderedPromp
         judge::MAX_OUTPUT,
     );
     let unsure = profile.on_device() && !costs_nothing(profile);
-    CostEstimate {
-        micro_usd_upper: estimate.micro_usd_upper.filter(|_| !unsure),
+    Upper {
         input_tokens: estimate.input_tokens,
         max_output_tokens: estimate.max_output_tokens,
         reasoning_allowance: estimate.reasoning_allowance,
         repair_possible: estimate.repair_possible,
-        price_known: estimate.price_known,
-        would_block: None,
+        micro_usd: estimate.micro_usd_upper.filter(|_| !unsure),
     }
 }
 
@@ -632,20 +630,16 @@ impl<'a> Writing<'a> {
     /// PageLamp's estimate, and the most each call can cost. Nothing, where it sends nothing.
     fn estimate(&self) -> Result<(Estimate, Option<CallCosts>)> {
         let facade = self.facade_estimate()?;
-        if sends_nothing(&facade) {
-            let free = CostEstimate {
-                micro_usd_upper: Some(0),
-                ..facade
-            };
-            return Ok(self.pricing().estimate(&free));
+        let nothing = sends_nothing(&facade);
+        let mut upper = Upper::from(facade);
+        if nothing {
+            upper.micro_usd = Some(0);
+            return Ok(self.pricing().estimate(&upper));
         }
         // PageLamp's estimate doesn't count a plan's focus text.
         let focus = self.case.given.ask.focus.as_deref().unwrap_or_default();
-        let focus = u64::try_from(focus.len()).unwrap_or(u64::MAX);
-        Ok(self.pricing().estimate(&CostEstimate {
-            input_tokens: facade.input_tokens + focus,
-            ..facade
-        }))
+        upper.input_tokens += u64::try_from(focus.len()).unwrap_or(u64::MAX);
+        Ok(self.pricing().estimate(&upper))
     }
 
     /// Ask the facade as the app does, and note what the student got. `meter` counts the calls,
@@ -857,7 +851,7 @@ pub struct Estimates {
 }
 
 impl Estimates {
-    fn add_verdicts(&mut self, settings: &Settings, judge: &str, times: u64, upper: &CostEstimate) {
+    fn add_verdicts(&mut self, settings: &Settings, judge: &str, times: u64, upper: &Upper) {
         let (estimate, costs) = Pricing::of(settings, judge).estimate(upper);
         let own = self.judging.iter_mut().filter(|(name, _)| name == judge);
         own.for_each(|(_, cost)| cost.add(times, &estimate));
@@ -928,10 +922,10 @@ pub async fn estimate(settings: &Settings, work: &Work<'_>) -> Result<Estimates>
             let uppers = judges.map(|judge| {
                 let mut upper = judge_estimate(&profile, judge, &prompt);
                 upper.input_tokens += answer_tokens;
-                upper.micro_usd_upper = None;
+                upper.micro_usd = None;
                 (judge, upper)
             });
-            let cost = |(judge, upper): &(&String, CostEstimate)| {
+            let cost = |(judge, upper): &(&String, Upper)| {
                 let micro_usd = Pricing::of(settings, judge).estimate(upper).0.micro_usd;
                 micro_usd.unwrap_or(u64::MAX)
             };
