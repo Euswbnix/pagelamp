@@ -613,19 +613,19 @@ pub fn says_a_day_again(
     })
 }
 
-/// Days that the student had been told before a row was made, and that nothing says now but
-/// announcements that had no place in it.
+/// Days that the student has answered on another card than a row's, and that nothing says now but
+/// announcements that had no place in that row.
 #[derive(Clone, Debug, Default)]
 pub struct SaidBefore(BTreeSet<Day>);
 
 /// What of these dates was `SaidBefore` for `row`: the places of a reading go round, so an
-/// announcement that was read for an `earlier` answer can be read again after this one.
+/// announcement that was read for one of the `others` can be read again after this one.
 pub fn said_before(
     dates: &[ProposedDate],
     conflicts: &[CalendarConflict],
     manifest: &[ManifestEntry],
     row: &CalendarRow,
-    earlier: &[&CalendarRow],
+    others: &[&CalendarRow],
 ) -> SaidBefore {
     let had_all = |then: &CalendarRow, day: &Day, words: &[&DateEvidence]| {
         Told::by_row(then).days().contains(day)
@@ -639,7 +639,7 @@ pub fn said_before(
     };
     let said = Told { dates, conflicts }.said().into_iter();
     let said = said.filter(|(day, words)| {
-        !words.is_empty() && earlier.iter().any(|then| had_all(then, day, words))
+        !words.is_empty() && others.iter().any(|then| had_all(then, day, words))
     });
     SaidBefore(said.map(|(day, _)| day).collect())
 }
@@ -731,6 +731,7 @@ pub fn is_the_same_proposal(row: &CalendarRow, found: &Assembled) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::reading::tests::inputs;
     use super::*;
     use crate::model::Timestamp;
     use crate::store::CalendarState;
@@ -792,6 +793,30 @@ mod tests {
             created_at: Timestamp::UNIX_EPOCH,
             decided_at: Some(Timestamp::UNIX_EPOCH),
         }
+    }
+
+    /// A card keeps the announcements that had a text and no place. Not a document, nor one that
+    /// the student has taken out: what that one says is news once they put it back.
+    #[test]
+    fn a_card_keeps_the_announcements_without_a_place() {
+        let note = |n: &str| format!("canvas:demo.edu/announcement/{n}");
+        let ids = ["read", "waits", "empty", "taken_out"].map(note);
+        let of = |id: &str, text: Option<&str>| ManifestEntry {
+            material_id: id.to_string(),
+            content_hash: text.map(Into::into),
+            chunk_ords: Vec::new(),
+        };
+        let mut inputs = inputs(&[], "2026-10-01");
+        inputs.course_id = "canvas:demo.edu/course/101".into();
+        inputs.manifest = vec![of(&ids[0], Some("a"))];
+        inputs.texts = vec![
+            (of(&ids[0], Some("a")), false),
+            (of(&ids[1], Some("b")), false),
+            (of(&ids[2], None), false),
+            (of(&ids[3], Some("c")), true),
+            (of("canvas:demo.edu/file/1", Some("d")), false),
+        ];
+        assert_eq!(inputs.passed_over(), [of(&ids[1], Some("b"))]);
     }
 
     /// What an answered card knew of each announcement: read, or there without a place.

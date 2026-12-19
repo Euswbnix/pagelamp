@@ -1229,28 +1229,23 @@ fn scan_course(
         }),
         _ => false,
     };
-    // What the student had answered before they were asked about `row`: what they dismissed, and
-    // what they accepted, unless nothing of it is left in force. Their own scan says it all.
+    // What the student has answered on another card than `row`: what they dismissed, and what they
+    // accepted, unless nothing of it is left in force. Their own scan says it all.
     let said_before = |row: &CalendarRow| {
         let Some(found) = found.as_ref().filter(|_| automatic) else {
             return SaidBefore::default();
         };
-        let is_earlier = |then: &&CalendarRow| {
-            let counts = then.state == CalendarState::Dismissed || own_answer.is_some();
-            then.id < row.id && counts
-        };
-        let earlier: Vec<&CalendarRow> = answered.iter().filter(is_earlier).collect();
+        let counts =
+            |then: &&CalendarRow| then.state == CalendarState::Dismissed || own_answer.is_some();
+        let others: Vec<&CalendarRow> = answered.iter().filter(counts).collect();
         let (dates, conflicts) = (&found.dates, &found.conflicts);
-        said_before(dates, conflicts, &inputs.manifest, row, &earlier)
+        said_before(dates, conflicts, &inputs.manifest, row, &others)
     };
     let since = |row: &CalendarRow| -> Result<Since> {
         let waits = row.state == CalendarState::Proposed;
         let in_force = in_force.filter(|_| !waits);
         let weeks = own_answer.filter(|_| !waits).map(|row| &row.calendar);
-        let before = match waits {
-            true => SaidBefore::default(),
-            false => said_before(row),
-        };
+        let before = said_before(row);
         let mut since = inputs.since(store, row, found.as_ref(), in_force, weeks, &before)?;
         since.news |= !waits && (since.exam && says_exams || again || counts_other_weeks);
         Ok(since)
@@ -1306,8 +1301,7 @@ fn scan_course(
         // Accepting what the materials show now would end the estimate.
         let ends_estimate = current.in_doubt(&staleness)
             && same.is_some_and(|found| found.passing)
-            && !inputs.reads_the_same_as(current)
-            && !doubt_stays;
+            && !inputs.reads_the_same_as(current);
         if !settles && !ends_estimate {
             // A proposal of the scan that the student hasn't decided about, or one that went with
             // its words, which are back: the calendar that the AI read in these doesn't answer it.
@@ -6028,9 +6022,10 @@ mod tests {
         assert!(own_scan(&store, &course).is_some());
     }
 
-    /// The same for a day that an earlier card told, and not the one in force.
-    #[test]
-    fn a_note_of_an_earlier_answer_that_is_read_again_is_no_news() {
+    /// Two cards: the first told December 10, which note 1 says. That one had no place in the
+    /// second, and has one again after the answer. `undone`: so is the calendar of the first, and
+    /// the second is dismissed.
+    fn with_a_note_that_is_read_again(undone: bool) -> (Store, Course) {
         let (store, course) = demo();
         let (tuesday, friday) = (
             "The last day of classes is Tuesday, December 8, 2026.",
@@ -6047,25 +6042,45 @@ mod tests {
             after_a_sync(&store, &course);
         }
         accept(&store, after_a_sync(&store, &course).remove(0).id);
-        announce(
-            &store,
-            "5",
-            "The last class is on December 4.",
-            "2026-10-19",
-        );
+        let again = "The last class is on December 4.";
+        announce(&store, "5", again, "2026-10-19");
         let row = after_a_sync(&store, &course).remove(0);
         let first_note = material("announcement/1");
         assert!(row.manifest.iter().all(|e| e.material_id != first_note));
         let (last, other) = (date("2026-12-04"), date("2026-12-10"));
         assert_eq!(row.calendar.segments[0].last_class, Some(last));
         assert!(!days_told(&row).contains(&other), "{:?}", row.dates);
-        accept(&store, row.id);
-        assert!(after_a_sync(&store, &course).is_empty());
+        if undone {
+            store.set_student_calendar(COURSE, None, later()).unwrap();
+            dismiss(&store, row.id);
+        } else {
+            accept(&store, row.id);
+            assert!(after_a_sync(&store, &course).is_empty());
+        }
         assert!(reads_note(&store, &course, "1"));
+        (store, course)
+    }
+
+    /// The same for a day that an earlier card told, and not the one in force.
+    #[test]
+    fn a_note_of_an_earlier_answer_that_is_read_again_is_no_news() {
+        let (store, course) = with_a_note_that_is_read_again(false);
         assert!(after_a_sync(&store, &course).is_empty());
         // A new note that says it is news, also in the same words.
         announce(&store, "6", "Our last class is December 10.", "2026-10-20");
         assert_eq!(after_a_sync(&store, &course).len(), 1);
+    }
+
+    /// The student's own scan says it, and so does a sync once the calendar they accepted is
+    /// undone: then nothing of that answer is left.
+    #[test]
+    fn a_day_told_before_is_told_where_the_answer_is_gone_or_the_student_asks() {
+        let says_it = |row: &CalendarRow| days_told(row).contains(&date("2026-12-10"));
+        let (store, course) = with_a_note_that_is_read_again(false);
+        assert!(own_scan(&store, &course).is_some());
+        assert!(says_it(&after_a_sync(&store, &course)[0]));
+        let (store, course) = with_a_note_that_is_read_again(true);
+        assert!(says_it(&after_a_sync(&store, &course)[0]));
     }
 
     /// "There is no class in Week 8" puts the dates in doubt, also when it has lost its place.
