@@ -1160,6 +1160,85 @@ fn a_copy_carries_the_doubt_about_its_calendar() {
     assert!(!app.session_courses(&target).unwrap().copy_in_doubt);
 }
 
+/// Adds two courses of a campus whose calendar has a reading week (October 26-30) to the session.
+fn add_courses_of_a_known_campus(app: &App) -> (String, String) {
+    let store = Store::open(&app.db_path()).unwrap();
+    for (external, code) in [
+        ("61", "DEM361H5 F LEC0101 20269"),
+        ("62", "DEM362H5 F LEC0101 20269"),
+    ] {
+        store
+            .upsert_course(&CourseUpsert {
+                id: session_id(external),
+                source_id: SESSION_HOST.into(),
+                external_id: external.into(),
+                code: Some(code.into()),
+                name: format!("Demo course {external}"),
+                term_start: None,
+                term_end: None,
+                url: None,
+                syllabus_text: None,
+                lms: Default::default(),
+            })
+            .unwrap();
+    }
+    (session_id("61"), session_id("62"))
+}
+
+/// A course that has classes in the school's reading week, by its own schedule: the calendar read
+/// from it misses no break. One accepted before the school's weeks were known may: a copy of it
+/// is in doubt, and the student can say in either course that the dates are right.
+#[test]
+fn a_calendar_that_may_miss_a_break_is_copied_in_doubt_and_can_be_confirmed() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_session(temp.path());
+    let (source, target) = add_courses_of_a_known_campus(&app);
+    let mut outline = String::from(
+        "The first class is on September 9, 2026.\nThe last class is on December 2, 2026.\n",
+    );
+    for week in 0..13 {
+        let on = date("2026-09-09") + TimeDelta::weeks(week);
+        let line = format!("{} - Week {}: Topic\n", on.format("%b %-d"), week + 1);
+        outline.push_str(&line);
+    }
+    add_syllabus(&app, "61", &outline);
+    let proposal = app.scan_course_calendar(&source).unwrap().unwrap();
+    assert!(proposal.calendar.breaks.is_empty() && proposal.passing);
+    app.accept_calendar_proposal(proposal.id, None).unwrap();
+    let copy_in_doubt = |id: &str| app.session_courses(id).unwrap().copy_in_doubt;
+    assert!(!copy_in_doubt(&source));
+    // Nothing to confirm.
+    let accepted = || {
+        Store::open(&app.db_path())
+            .unwrap()
+            .accepted_calendar(&source)
+    };
+    app.confirm_course_calendar(&source).unwrap();
+    let row = accepted().unwrap().unwrap();
+    assert_eq!(row.id, proposal.id);
+
+    // As it was stored before.
+    let mut checks = row.checks.clone();
+    assert!(checks.school_weeks_known);
+    checks.school_weeks_known = false;
+    let store = Store::open(&app.db_path()).unwrap();
+    store.set_calendar_checks(row.id, &checks).unwrap();
+    assert!(copy_in_doubt(&source));
+    app.apply_course_dates_to(&source, vec![target.clone()])
+        .unwrap();
+    let term = |id: &str| app.course_timeline(id).unwrap().term;
+    assert_eq!(term(&target).teaching, term(&source).teaching);
+    assert_eq!(term(&target).anchor_confidence, Confidence::Medium);
+    assert!(copy_in_doubt(&target));
+
+    for id in [&source, &target] {
+        app.confirm_course_calendar(id).unwrap();
+        assert!(!copy_in_doubt(id));
+        assert_eq!(term(id).anchor_confidence, Confidence::High);
+    }
+    assert_ne!(accepted().unwrap().unwrap().id, proposal.id);
+}
+
 /// A copied calendar takes a course out of the syllabi offered for reading, like one of its own;
 /// the undo brings the offer back.
 #[test]

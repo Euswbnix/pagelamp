@@ -560,6 +560,87 @@ pub(super) fn days_off(
     })
 }
 
+/// Tests that are held, not work that is handed in.
+const TEST: &str = r"(?:quiz(?:zes)?|tests?|mid-?\s?terms?|exams?|examinations?|examens?|intra|partiels?|contr[ôo]les?|klausur|pr[üu]fung)";
+const TEST_ZH: &str = "测验|測驗|小测|小測|考试|考試|期中";
+
+/// Work that is due, and what else isn't a class on its day.
+static HANDED_IN: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?-u:\b)(?:due|deadlines?|drop|withdraw(?:al)?|submit(?:ted)?|submissions?|hand(?:ed)?[-\s]?in|take-?\s?home|last\s+day|opens?|closes?|posted|released|returned|available|grades?|marks|register|registration|enrol(?:l?ment)?|sign[-\s]?up|feedback|office\s+hours?|remises?|remettre|rendre|date\s+limite|abandon|soumettre|abgabe|abzugeben)(?-u:\b)|[ée]ch[ée]ance|d[ée]p[ôo]ts?(?-u:\b)|截止|提交|上交|交作[业業]|退课|退課|退选|退選|成绩|成績",
+    )
+});
+
+/// Whether the words of a schedule row say that there is a class on its day: a test held then,
+/// or a topic. Not days off, and not only work ("Essay 2", "Essay 2 due") or nothing at all.
+pub(super) fn holds_class(words: &str) -> bool {
+    static HELD: LazyLock<Regex> =
+        LazyLock::new(|| regex(&format!(r"(?i)(?-u:\b){TEST}(?-u:\b)|{TEST_ZH}")));
+    static WORK: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)^\W*(?:(?:the|your|group|final|first|second|research|term|short|reading)\s+)*(?:essays?|papers?|reports?|projects?|proposals?|drafts?|homework|hw|assignments?|problem\s+sets?|psets?|reflections?|journals?|exercises?|devoirs?|travaux|travail|hausarbeit|作业|作業)\s*(?:#|no\.?)?\s*\d{0,2}\W*$",
+        )
+    });
+    // "Remembrance Day" may be any holiday.
+    static A_DAY: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?i)(?-u:\b)(?:mon|tues|wednes|thurs|fri|satur|sun)?day\W*$"));
+    static SAYS_NOTHING: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:week|wk|semaine|woche|in|on|at|the|of|from|to|and|is|class|room|pm|am|tba|tbd|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)(?-u:\b)\.?",
+        )
+    });
+    if wording::names_days_off(words).is_some_and(|named| named.own) {
+        return false;
+    }
+    let dates = find_dates(words, None);
+    let is_about = |part: Range<usize>| {
+        let inside = dates
+            .iter()
+            .filter(|date| part.contains(&date.range.start))
+            .map(|date| date.range.start - part.start..date.range.end.min(part.end) - part.start);
+        let inside: Vec<Range<usize>> = inside.collect();
+        let part = without(&words[part], inside.iter());
+        if HANDED_IN.is_match(&part) || WORK.is_match(&part) {
+            return false;
+        }
+        HELD.is_match(&part)
+            || !A_DAY.is_match(&part)
+                && SAYS_NOTHING
+                    .replace_all(&part, "")
+                    .chars()
+                    .any(char::is_alphabetic)
+    };
+    parts(words, &dates).into_iter().any(is_about)
+}
+
+/// Whether a statement says that there is a class on a date of it, or a test held then: "Midterm
+/// test: October 28, in class", "Guest lecture on October 28". Not one that names the day only as
+/// the end of something, calls the class off, or says that work is due.
+pub(super) fn says_class_on(text: &str, mention: &DateMention) -> bool {
+    static MEETS: LazyLock<Regex> = LazyLock::new(|| {
+        regex(&format!(
+            r"(?i)(?-u:\b)(?:class(?:es)?|lectures?|seminars?|sessions?|tutorials?|labs?|presentations?|meets?|meeting|cours|s[ée]ances?|s[ée]minaires?|vorlesung(?:en)?|sitzung(?:en)?|{TEST})(?-u:\b)|[课課]|讲座|講座|{TEST_ZH}"
+        ))
+    });
+    static CALLED_OFF: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:no|not|never|cancell?ed|off|without|pas|aucune?|kein[ens]?|nicht|entf[äa]ll(?:t|en)|f[äa]ll(?:t|en))(?-u:\b)|n['’]t(?-u:\b)|停|不上|没有|沒有|取消",
+        )
+    });
+    static UP_TO: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:by|before|after|since|until|till?|up\s+to|to|through|as\s+of|no\s+later\s+than|avant|apr[eè]s|depuis|jusqu['’]au|vor|nach|bis|seit)\s*(?:(?:the|le|dem|zum|week\s+of)\s*)*$",
+        )
+    });
+    let clause = wording::clause(text, &mention.range);
+    let words = &text[clause.clone()];
+    MEETS.is_match(words)
+        && !CALLED_OFF.is_match(words)
+        && !HANDED_IN.is_match(words)
+        && !UP_TO.is_match(&text[clause.start..mention.range.start])
+        && wording::names_days_off(words).is_none_or(|named| !named.own)
+}
+
 /// The parts of a row between its punctuation marks, not those inside a date.
 fn parts(text: &str, dates: &[DateMention]) -> Vec<Range<usize>> {
     let in_date = |at: usize| dates.iter().any(|date| date.range.contains(&at));

@@ -41,7 +41,7 @@ export function CalendarStrip({ calendar, today }: { calendar: CourseCalendar; t
       ))}
       {calendar.breaks.map((b) => (
         <div
-          key={b.span.start}
+          key={`${b.span.start}-${b.span.end}`}
           className="absolute inset-y-0.5 rounded-sm bg-background ring-1 ring-foreground/20"
           style={span(b.span.start, b.span.end)}
         />

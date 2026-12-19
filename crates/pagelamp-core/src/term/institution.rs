@@ -232,6 +232,14 @@ impl InstitutionTerm {
         self.segments[0].first_class
     }
 
+    /// Its reading weeks, without the holidays.
+    pub fn reading_weeks(&self) -> impl Iterator<Item = DateSpan> {
+        let weeks = self.breaks.iter();
+        weeks
+            .filter(|b| b.kind == BreakKind::ReadingWeek)
+            .map(|b| b.span)
+    }
+
     pub fn last_class(&self) -> Option<NaiveDate> {
         self.segments.last().and_then(|segment| segment.last_class)
     }

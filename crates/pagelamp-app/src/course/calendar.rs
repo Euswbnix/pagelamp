@@ -286,8 +286,9 @@ impl App {
     }
 
     /// "These dates are right": the calendar in force, as it is, becomes the student's own, so
-    /// its weeks no longer count as an estimate (`AcceptedCalendar::in_doubt`). One that isn't
-    /// in doubt stays as it is; `NotFound` without one.
+    /// its weeks no longer count as an estimate (`AcceptedCalendar::in_doubt`), and the timeline
+    /// no longer says that its breaks aren't known. Any other stays as it is; `NotFound` without
+    /// one.
     pub fn confirm_course_calendar(&self, course: &str) -> Result<CourseCalendarView> {
         let store = self.write_store()?;
         let course = store.resolve_course_with(course, true)?;
@@ -297,7 +298,8 @@ impl App {
                 format!("{} has no calendar to confirm.", course.display_name()),
             ));
         };
-        if row.in_doubt(&store.calendar_staleness(&row)?) {
+        let in_doubt = row.in_doubt(&store.calendar_staleness(&row)?);
+        if in_doubt || views::calendar_may_miss_a_break(&store, &course, AsOf::now_local())? {
             store.in_transaction(|store| {
                 store.set_student_calendar(&course.id, Some(&row.calendar), Utc::now())?;
                 super::session::forget_copied(store, &course.id)?;
@@ -343,13 +345,16 @@ impl App {
             .transpose()?
             .map(|calendar| (calendar, row.dates.clone()));
         let accepted = store.in_transaction(|store| {
-            if own {
-                let settled = CalendarChecks {
-                    not_shown: Vec::new(),
-                    disagrees_with_notes: false,
+            if own || edited.is_some() {
+                let mut checks = CalendarChecks {
+                    saved: true,
                     ..row.checks.clone()
                 };
-                store.set_calendar_checks(proposal_id, &settled)?;
+                if own {
+                    checks.not_shown.clear();
+                    checks.disagrees_with_notes = false;
+                }
+                store.set_calendar_checks(proposal_id, &checks)?;
             }
             let accepted = store.accept_calendar_proposal(proposal_id, edited, Utc::now())?;
             super::session::forget_copied(store, &accepted.course_id)?;
@@ -1071,6 +1076,8 @@ fn checks_of(assembled: &Assembled) -> CalendarChecks {
         low_quality: assembled.low_quality,
         passing: assembled.passing,
         disagrees_with_notes: assembled.disagrees_with_notes,
+        saved: false,
+        school_weeks_known: assembled.school_weeks_known,
         resulting_week_today: assembled.resulting_week_today,
         resulting_phase: Some(assembled.resulting_phase),
         changes: assembled.changes.clone(),

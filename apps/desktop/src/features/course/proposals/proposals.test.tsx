@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PageLampApi } from "@/api/client";
 import { createMockApi } from "@/api/mock";
-import type { CalendarCandidate } from "@/api/types";
+import type { CalendarCandidate, NotShown } from "@/api/types";
 import { brand } from "@/brand";
 import { calendarToInput } from "@/lib/calendarInput";
 import { DEMO310, openCourse } from "../testing";
@@ -123,6 +123,31 @@ describe("calendar proposal cards", () => {
     expect(await screen.findByText("Dates accepted")).toBeInTheDocument();
   });
 
+  it("says what speaks against the university's reading week, and which week comes too late", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
+    const real = api.courseCalendar.bind(api);
+    vi.spyOn(api, "courseCalendar").mockImplementation(async (id) => {
+      const view = await real(id);
+      const place = { segment: 0, evidence: [] };
+      const not_shown: NotShown[] = [
+        { ...place, code: "class_in_reading_week", date: "2026-10-28" },
+        { ...place, code: "week_does_not_fit", week: 13 },
+        { ...place, code: "week_does_not_fit", week: 9, date: "2026-11-04" },
+      ];
+      const proposals = view.proposals.map((p) => ({ ...p, passing: false, not_shown }));
+      return { ...view, proposals };
+    });
+    const { section } = await openProposals(UNLABELLED, api);
+    const c = within(within(section).getByRole("article"));
+    const compare = c.getByText("Compare these dates with your outline before you use them:");
+    const lines = within(compare.parentElement as HTMLElement).getAllByRole("listitem");
+    expect(lines.map((line) => line.textContent)).toEqual([
+      "The university's calendar has a reading week here, and the outline has a class on Oct 28, 2026. These dates have no break that week.",
+      "The outline has a week 13, and these dates end before it.",
+      expect.stringMatching(/Nov 4, 2026.*week 9/),
+    ]);
+  });
+
   it("asks about a break, and shows a week that doesn't fit without asking", async () => {
     const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
     const real = api.courseCalendar.bind(api);
@@ -194,6 +219,43 @@ describe("calendar proposal cards", () => {
     expect(own.accepted?.in_doubt).toBe(false);
     const { timeline } = await saved.api.courseOverview(FITTED);
     expect(timeline.term.anchor_confidence).toBe("high");
+  });
+
+  it("says which reading week is the school calendar's, in the dates and in a question", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
+    const real = api.courseCalendar.bind(api);
+    vi.spyOn(api, "courseCalendar").mockImplementation(async (id) => {
+      const view = await real(id);
+      const proposals = view.proposals.map((p) => {
+        const own = p.dates.find((d) => d.kind === "break_span");
+        if (!own) return p;
+        // The same first day as a day off of the outline's: two lines all the same.
+        const school = { ...own, label: "", evidence: [], from_institution: true };
+        const dates = [...p.dates, { ...own, end: null, break_kind: "holiday" as const }];
+        const options = [own, { date: "2026-11-09", end: "2026-11-13", label: "", evidence: [] }];
+        const code = "differs_from_institution_calendar" as const;
+        const asked = { code, kind: "break_span" as const, segment: 0, options };
+        return {
+          ...p,
+          dates: dates.map((d) => (d === own ? school : d)),
+          conflicts: [asked],
+        };
+      });
+      return { ...view, proposals };
+    });
+    const { section } = await openProposals(UNLABELLED, api);
+    const c = within(within(section).getByRole("article"));
+    const said = c.getByText(
+      "From the university's calendar. PageLamp found no dates for it in your materials.",
+    );
+    expect(said.closest("li")).toHaveTextContent(/Reading week/);
+    expect(c.getAllByText(/From the university's calendar\./)).toHaveLength(1);
+    const question = within(c.getByRole("radiogroup", { name: /differs from the university's/ }));
+    const names = question.getAllByRole("radio").map((radio) => radio.getAttribute("id") ?? "");
+    const labels = names.map((id) => document.querySelector(`label[for="${id}"]`)?.textContent);
+    expect(labels[0]).toMatch(/ — from Course information$/);
+    expect(labels[1]).toMatch(/ — from the university's calendar$/);
+    expect(labels[2]).toBe("No break then");
   });
 
   it("keeps an answer with its question when another one comes before it", async () => {

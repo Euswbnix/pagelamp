@@ -668,7 +668,7 @@ pub(super) fn without_asides(text: &str) -> String {
 }
 
 /// The part of `text` around `at` that one statement may fill: its cell, line and sentence.
-fn clause(text: &str, at: &Range<usize>) -> Range<usize> {
+pub(super) fn clause(text: &str, at: &Range<usize>) -> Range<usize> {
     let cell = cells(text)
         .into_iter()
         .find(|cell| cell.start <= at.start && at.start < cell.end)

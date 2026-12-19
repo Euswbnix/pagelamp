@@ -3213,7 +3213,6 @@ mod tests {
         assert_eq!(found("KW 2 – 8.1.2027", GERMAN), [((1, 8), None)]);
     }
 
-    /// "2.1.–2.4." are sections wherever they stand; a date among them says so itself.
     /// A room, hours or a section before a date are no open first day of a list, nor is a section
     /// after it a last day.
     #[test]
@@ -3283,6 +3282,7 @@ mod tests {
         }
     }
 
+    /// "2.1.–2.4." are sections wherever they stand; a date among them says so itself.
     #[test]
     fn ranges_of_sections_are_no_dates() {
         for text in [

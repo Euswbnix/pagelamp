@@ -167,6 +167,19 @@ fn starts_late(store: &Store, course: &Course, has_calendar: bool) -> pagelamp_c
     views::starts_late(store, course, AsOf::now_local())
 }
 
+/// Whether a copy of the course's calendar in force is one to check: PageLamp doubts it, or it
+/// may miss a reading week of the school's.
+fn copies_doubt(
+    store: &Store,
+    course: &Course,
+    in_force: Option<&CalendarInForce>,
+) -> pagelamp_core::Result<bool> {
+    let Some(in_force) = in_force else {
+        return Ok(false);
+    };
+    Ok(in_force.in_doubt() || views::calendar_may_miss_a_break(store, course, AsOf::now_local())?)
+}
+
 impl App {
     /// The other courses of `course`'s session (code, name or id), each with the dates it
     /// counts its weeks from now, for "apply these dates to my other courses this term".
@@ -192,7 +205,7 @@ impl App {
         let in_force = views::calendar_of(&store, &course.id)?;
         let copy_refused = in_force.as_ref().is_some_and(|c| !can_copy(c));
         let starts_late = !copy_refused && starts_late(&store, &course, in_force.is_some())?;
-        let copy_in_doubt = !copy_refused && in_force.is_some_and(|c| c.in_doubt());
+        let copy_in_doubt = !copy_refused && copies_doubt(&store, &course, in_force.as_ref())?;
         Ok(SessionCourses {
             session: view.session,
             campus: view.campus,
@@ -231,6 +244,7 @@ impl App {
         {
             return Err(AppError::new(AppErrorKind::Invalid, COPY_REFUSED));
         }
+        let in_doubt = copies_doubt(&store, &from, source_calendar.as_ref())?;
         let dates = store.course_term_data(&from.id)?.unwrap_or_default();
         let (start, end) = (dates.user_term_start, dates.user_term_end);
         let late = starts_late(&store, &from, source_calendar.is_some())?;
@@ -288,7 +302,7 @@ impl App {
                 };
                 let calendar_id = match &source_calendar {
                     Some(in_force) => {
-                        let copy = store.copy_calendar(&target.id, in_force, now)?;
+                        let copy = store.copy_calendar(&target.id, in_force, in_doubt, now)?;
                         given.calendar_id = Some(copy.id);
                         copy.replaced
                     }

@@ -4,7 +4,7 @@ import type { PageLampApi } from "@/api/client";
 import { ApiError } from "@/api/errors";
 import { createMockApi } from "@/api/mock";
 import { addDays } from "@/api/mock/calendar";
-import type { CourseDatesInput, TermResolution } from "@/api/types";
+import type { CourseDatesInput, EvidenceItem, TermResolution } from "@/api/types";
 import i18n from "@/i18n";
 import { keepLegacyDates } from "@/test/legacyDates";
 import { openCourse } from "../testing";
@@ -360,6 +360,41 @@ describe("course dates form v2 — a calendar PageLamp isn't sure about", () => 
     });
     expect(within(form).queryByText(COPY_IN_DOUBT)).toBeNull();
     // Nothing left to say about them.
+    await waitFor(() => expect(saveButton()).toHaveAttribute("aria-disabled", "true"));
+  });
+
+  it("lets a calendar without a break be saved as it is, where the school has one", async () => {
+    const api = fallTerm();
+    await api.setCourseDates(FITTED, { ...CALENDAR, breaks: [] });
+    const BREAKS_UNKNOWN = /^PageLamp found no break in your materials/;
+    const overview = api.courseOverview;
+    const save = api.setCourseDates;
+    let saved = false;
+    api.setCourseDates = vi.fn(async (id, dates) => {
+      saved = true;
+      return save(id, dates);
+    });
+    api.courseOverview = vi.fn(async (id) => {
+      const real = await overview(id);
+      if (id !== FITTED || saved) return real;
+      const unknown: EvidenceItem = { code: "breaks_unknown", params: [] };
+      const evidence_items = [...real.timeline.evidence_items, unknown];
+      return { ...real, timeline: { ...real.timeline, evidence_items } };
+    });
+    const { user, form } = await openOver(api, FITTED);
+    expect(within(form).getByText(BREAKS_UNKNOWN)).toBeInTheDocument();
+    expect(within(form).queryByText(IN_DOUBT)).toBeNull();
+    for (const box of within(await others()).getAllByRole("checkbox", { checked: true })) {
+      await user.click(box);
+    }
+    expect(saveButton()).toHaveAttribute("aria-disabled", "false");
+    await user.click(saveButton());
+    await screen.findByText("Course dates saved");
+    expect(api.setCourseDates).toHaveBeenCalledWith(
+      FITTED,
+      expect.objectContaining({ breaks: [] }),
+    );
+    await waitFor(() => expect(screen.queryByText(BREAKS_UNKNOWN)).toBeNull());
     await waitFor(() => expect(saveButton()).toHaveAttribute("aria-disabled", "true"));
   });
 

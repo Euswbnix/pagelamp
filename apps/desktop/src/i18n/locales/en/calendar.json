@@ -193,6 +193,7 @@
     "ownCalendar": "These dates come from this course's own calendar, which counts its weeks: they can't be changed here. Change that calendar with the {{command}} command.",
     "copiedCalendar": "These dates come from a calendar copied from another course. Saving here replaces that copy, its breaks, week numbers and end of exams included, with the two dates below.",
     "inDoubt": "{{product}} isn't sure about all of these dates. If they match your outline, save them.",
+    "breaksUnknown": "{{product}} found no break in your materials, and the university's calendar has a reading week. If this course has none, save the dates as they are.",
     "copyInDoubt": "{{product}} isn't sure about these dates, which were copied from another course. If they're right for this one, save them.",
     "copiedCalendarInDoubt": "{{product}} isn't sure about this calendar, which was copied from another course. Check that the week shown is right.",
     "start": "First day of classes",

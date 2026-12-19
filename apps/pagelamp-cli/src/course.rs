@@ -701,6 +701,9 @@ fn print_proposal(proposal: &CalendarProposal) {
             None => day(date.date),
         };
         println!("  {:<11} {when}", kind_word(date.kind));
+        if date.from_institution {
+            println!("      from the university's calendar; no dates for it in your materials");
+        }
         print_quotes(&date.evidence);
     }
     for question in questions {
@@ -811,9 +814,15 @@ fn not_shown(what: &NotShown) -> String {
         NotShownCode::BreakNotStated => format!("in words, that {days} is a break"),
         NotShownCode::DaysOff => "when these days off are".to_string(),
         NotShownCode::WeekDoesNotFit => match what.week {
+            Some(week) if what.date.is_none() => {
+                format!("the same count: it has a week {week}, after these dates end")
+            }
             Some(week) => format!("the same count: it has {days} in week {week}"),
             None => format!("the same count for {days}"),
         },
+        NotShownCode::ClassInReadingWeek => {
+            format!("the university's reading week: it has a class on {days}")
+        }
         NotShownCode::UnreadDate => "a date PageLamp can read here".to_string(),
         NotShownCode::DatesDontFit => format!("dates that fit each other: {days}"),
         NotShownCode::NotesDisagree => {

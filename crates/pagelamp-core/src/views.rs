@@ -1211,6 +1211,18 @@ pub fn calendar_of(store: &Store, course_id: &str) -> Result<Option<CalendarInFo
     Ok(calendar_in_force(store, course_id)?.0)
 }
 
+/// Whether the course's calendar in force may miss a reading week that the school has
+/// (`CalendarInForce::may_miss_a_break`): the timeline says then that breaks aren't known.
+pub fn calendar_may_miss_a_break(store: &Store, course: &Course, at: AsOf) -> Result<bool> {
+    let data = CourseData::load(store, course)?;
+    let Some(in_force) = data.calendar.as_ref() else {
+        return Ok(false);
+    };
+    let lend = data.session_lend(store, course, at, true)?;
+    let resolved = resolve_term(&data.input(course, at, lend.as_ref(), true));
+    Ok(in_force.may_miss_a_break(resolved.institution.as_ref()))
+}
+
 /// The course's calendar in force and its status (§7.8: stale when a quote is gone from a
 /// changed material; proposed when only proposals wait).
 fn calendar_in_force(
@@ -1252,6 +1264,8 @@ fn calendar_in_force(
             not_shown: !row.checks.not_shown.is_empty(),
             stale,
             copied,
+            saved: row.checks.saved,
+            school_weeks_known: row.checks.school_weeks_known,
         }),
         status,
     ))

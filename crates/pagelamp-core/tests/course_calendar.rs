@@ -1422,6 +1422,8 @@ fn user_calendar(draft: &DatesDraft) -> CalendarInForce {
         not_shown: false,
         stale: false,
         copied: false,
+        saved: false,
+        school_weeks_known: false,
     }
 }
 
@@ -2295,6 +2297,65 @@ fn institution_calendar_dates() {
     let empty = Case::new(dem332(), uoft_window_term()).timeline("2026-10-01");
     assert_ne!(empty.term.anchor, TermAnchorSource::InstitutionCalendar);
     assert!(!codes(&empty).contains(&"institution_calendar_missing"));
+}
+
+/// A calendar read from materials that name no break leaves a reading week out where the school
+/// has one: the weeks may run ahead, and the course says so. Not one the student saved.
+#[test]
+fn a_calendar_read_without_a_break_says_where_the_school_has_one() {
+    let read = || CalendarInForce {
+        origin: CalendarOrigin::Ai,
+        ..user_calendar(&DatesDraft {
+            first_class: date("2026-09-08"),
+            first_week_number: 1,
+            last_class: Some(date("2026-12-04")),
+            exams_end: None,
+            breaks: Vec::new(),
+            second_segment: None,
+        })
+    };
+    let says = |change: &dyn Fn(&mut CalendarInForce)| {
+        let mut calendar = read();
+        change(&mut calendar);
+        let mut case = with_school(dem332(), uoft_window_term());
+        case.calendar = Some(calendar);
+        codes(&case.timeline("2026-10-01")).contains(&"breaks_unknown")
+    };
+    let row = |number, starts_on| CalendarWeek {
+        number,
+        starts_on: date(starts_on),
+        topic: None,
+    };
+    use CalendarOrigin::{AiApp, Legacy, Restored, Scan, User};
+    assert!(says(&|_| ()));
+    for (origin, expected) in [
+        (Scan, true),
+        (AiApp, true),
+        (User, false),
+        (Legacy, false),
+        (Restored, false),
+    ] {
+        assert_eq!(says(&|c| c.origin = origin), expected, "{origin:?}");
+    }
+    assert!(!says(&|c| c.saved = true));
+    // Read when the school's weeks were known: it has them, or classes then.
+    assert!(!says(&|c| c.school_weeks_known = true));
+    // A break it has, a class in that week, or an end before it: nothing is missing.
+    let own = a_break(BreakKind::Other, "2026-11-09", "2026-11-13", false);
+    assert!(!says(&|c| c.calendar.breaks = vec![own.clone()]));
+    assert!(!says(&|c| c.calendar.weeks = vec![row(8, "2026-10-27")]));
+    assert!(says(&|c| c.calendar.weeks = vec![row(7, "2026-10-20")]));
+    let ends = |on| move |c: &mut CalendarInForce| c.calendar.segments[0].last_class = on;
+    assert!(!says(&ends(Some(date("2026-10-23")))));
+    assert!(says(&ends(None)));
+    assert!(!says(&|c| {
+        c.calendar.segments[0].last_class = None;
+        c.calendar.exam_period = Some(span("2026-10-26", "2026-10-30"));
+    }));
+    // A school without dates says nothing.
+    let mut case = Case::new(dem332(), uoft_window_term());
+    case.calendar = Some(read());
+    assert!(!codes(&case.timeline("2026-10-01")).contains(&"breaks_unknown"));
 }
 
 /// Materials numbered by teaching week agree with the school's dates after the reading week too

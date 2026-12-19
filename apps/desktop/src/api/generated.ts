@@ -441,6 +441,7 @@ export type NotShownCode =
   | "break_not_stated"
   | "days_off"
   | "week_does_not_fit"
+  | "class_in_reading_week"
   | "unread_date"
   | "dates_dont_fit"
   | "notes_disagree";
@@ -1904,6 +1905,11 @@ export interface ProposedDate {
   date: string;
   end?: string | null;
   evidence: DateEvidence[];
+  /**
+   * For `break_span`: a reading week of the school's calendar that no material dates. It has
+   * no quote.
+   */
+  from_institution?: boolean;
   kind: DateKind;
   label: string;
   numbered?: boolean | null;

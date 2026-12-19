@@ -12,7 +12,7 @@ use pagelamp_core::ai_gate::{
     note_context, plan_context,
 };
 use pagelamp_core::calendar::CalendarWeek;
-use pagelamp_core::calendar::assemble::{ConflictCode, DateKind};
+use pagelamp_core::calendar::assemble::{ConflictCode, DateKind, resolution_of};
 use pagelamp_core::calendar::candidates::{
     CandidateLeftOut, CandidateReason, CandidateSignals, course_candidates, course_sources,
 };
@@ -24,6 +24,7 @@ use pagelamp_core::calendar::reading::reading_inputs;
 use pagelamp_core::calendar::validate::DropReason;
 use pagelamp_core::model::*;
 use pagelamp_core::store::{CalendarChecks, NewCalendarRow, Store};
+use pagelamp_core::term::phase::teaching_week_on;
 use pagelamp_core::views::{self, AsOf, weekly_digest};
 use serde_json::json;
 
@@ -1383,5 +1384,77 @@ fn a_past_folder_course_is_checked_against_its_own_term() {
             .dropped
             .iter()
             .any(|d| d.reason == DropReason::OutsideFrame)
+    );
+}
+
+/// The school's calendar reaches a proposal: its reading week where the outline names none, and its
+/// first day of classes. After accepting, the weeks stay as the school's calendar counted them.
+#[test]
+fn a_course_of_a_known_session_takes_the_schools_reading_week() {
+    const SCHOOL: &str = "canvas:q.utoronto.ca";
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_source(&SourceRecord {
+            id: SCHOOL.into(),
+            kind: SourceKind::Canvas,
+            label: "Demo LMS".into(),
+            config: json!({}),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+    let id = format!("{SCHOOL}/course/332");
+    store
+        .upsert_course(&CourseUpsert {
+            id: id.clone(),
+            source_id: SCHOOL.into(),
+            external_id: "332".into(),
+            code: Some("DEM332H5 F LEC0101 20269".into()),
+            name: "DEM332H5 F LEC0101 20269 Demo Methods".into(),
+            term_start: None,
+            term_end: None,
+            url: None,
+            syllabus_text: None,
+            lms: Default::default(),
+        })
+        .unwrap();
+    let outline = format!("{SCHOOL}/file/outline");
+    let words = "Classes begin Tuesday, September 8, 2026. Last day of classes: December 8, 2026.";
+    store
+        .upsert_material(&MaterialUpsert {
+            id: outline.clone(),
+            course_id: id.clone(),
+            module_id: None,
+            kind: MaterialKind::File,
+            title: "Course outline.pdf".into(),
+            url: None,
+            local_path: None,
+            mime: None,
+            published_at: None,
+            week_hint: None,
+        })
+        .unwrap();
+    store
+        .set_text_state(&outline, TextStatus::Ok, None, Some("h1"))
+        .unwrap();
+    let chunk = Chunk {
+        material_id: outline.clone(),
+        ord: 0,
+        locator: None,
+        text: words.into(),
+    };
+    store.replace_chunks(&outline, &[chunk]).unwrap();
+    let course = store.get_course(&id).unwrap().unwrap();
+    let inputs = reading_inputs(&store, &course, as_of(), &CandidateSignals::default()).unwrap();
+    assert_eq!(inputs.checks.school_first_class, Some(date("2026-09-08")));
+    let proposal = inputs.scan(None).unwrap();
+    let term = resolution_of(&proposal.calendar);
+    assert_eq!(teaching_week_on(&term, date("2026-10-28")), None);
+    assert_eq!(teaching_week_on(&term, date("2026-11-02")), Some(8));
+    let school = proposal.dates.iter().filter(|date| date.from_institution);
+    assert_eq!(
+        school.map(|week| (week.date, week.end)).collect::<Vec<_>>(),
+        [(date("2026-10-26"), Some(date("2026-10-30")))]
     );
 }

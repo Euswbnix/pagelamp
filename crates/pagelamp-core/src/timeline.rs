@@ -306,13 +306,18 @@ pub fn infer_timeline(input: &TermInput<'_>, resolved: &ResolvedTerm) -> CourseT
     };
 
     // Breaks unknown: dates count every 7 days. (A fit re-anchors on the latest weeks, so it
-    // follows a break by itself within two weeks.)
-    if calendar.is_some()
-        && term.breaks.is_empty()
-        && !resolved.breaks_known
-        && resolved.calendar == CalendarStatus::NoCalendar
-        && term.anchor != TermAnchorSource::PublishedWeekLabels
-    {
+    // follows a break by itself within two weeks.) Nor are they known of a calendar read from
+    // materials that name none, where the school has a reading week.
+    let breaks_unknown = match input.calendar {
+        Some(in_force) => in_force.may_miss_a_break(resolved.institution.as_ref()),
+        None => {
+            term.breaks.is_empty()
+                && !resolved.breaks_known
+                && resolved.calendar == CalendarStatus::NoCalendar
+                && term.anchor != TermAnchorSource::PublishedWeekLabels
+        }
+    };
+    if calendar.is_some() && breaks_unknown {
         lines.push(
             READING_WEEK_NOTE.to_string(),
             EvidenceItem::new(EvidenceCode::BreaksUnknown),
