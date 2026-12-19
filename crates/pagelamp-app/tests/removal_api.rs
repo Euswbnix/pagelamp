@@ -1130,7 +1130,8 @@ async fn a_restore_is_listed_as_a_sync_of_its_source_while_it_runs() {
 
 /// The dates records kept in settings go with a course's data and with its source: a purged
 /// course leaves the confirmed list and every copy it was part of (from or to), and removing a
-/// source does the same for all its courses. Other courses' entries stay.
+/// source does the same for all its courses. Other courses' entries stay. So it is with the
+/// courses of both "Not now" and with the count of calendar proposals.
 #[tokio::test]
 async fn a_purge_and_a_removed_source_take_their_courses_dates_records() {
     use std::collections::{BTreeMap, BTreeSet};
@@ -1171,16 +1172,67 @@ async fn a_purge_and_a_removed_source_take_their_courses_dates_records() {
             .unwrap_or_default()
     };
 
+    set_course_id_settings(&store, &[&canvas, &folder, &other]);
+    let value = |key: &str| store.setting::<serde_json::Value>(key).unwrap();
+    let expect_left = |ids: &[&str]| {
+        for key in NOT_NOW_KEYS {
+            let expected = json!({ "until": "2027-01-15", "courses": ids });
+            assert_eq!(value(key), Some(expected), "{key}");
+        }
+        let counts: BTreeMap<&str, u32> = ids.iter().map(|id| (*id, 2)).collect();
+        let expected = json!({ "date": "2027-01-01", "counts": counts });
+        assert_eq!(value(PROPOSAL_COUNTS_KEY), Some(expected));
+    };
+    expect_left(&[&canvas, &folder, &other]);
+
     f.app
         .remove_courses(vec!["DEMO303".into()], purge_now())
         .await
         .unwrap();
     assert_eq!(confirmed(), BTreeSet::from([folder.clone(), other.clone()]));
     assert_eq!(copied(), BTreeMap::from([(folder.clone(), other.clone())]));
+    expect_left(&[&folder, &other]);
 
     f.app.remove_source(&f.folder_source).unwrap();
     assert_eq!(confirmed(), BTreeSet::from([other.clone()]));
     assert!(copied().is_empty());
+    expect_left(&[&other]);
+}
+
+const NOT_NOW_KEYS: [&str; 2] = ["lifecycle.banner_snoozed", "calendar.offers_snoozed"];
+const PROPOSAL_COUNTS_KEY: &str = "calendar.app_proposals";
+
+/// "Not now" on the finished courses and on the reading offers, and an AI app's proposals, for
+/// the courses with these ids.
+fn set_course_id_settings(store: &Store, ids: &[&str]) {
+    for key in NOT_NOW_KEYS {
+        let snooze = json!({ "until": "2027-01-15", "courses": ids });
+        store.set_setting(key, &snooze).unwrap();
+    }
+    let counts: std::collections::BTreeMap<&str, u32> = ids.iter().map(|id| (*id, 2)).collect();
+    let day = json!({ "date": "2027-01-01", "counts": counts });
+    store.set_setting(PROPOSAL_COUNTS_KEY, &day).unwrap();
+}
+
+/// A course its source no longer lists goes from those records too, and a record that names no
+/// other course goes as a whole.
+#[tokio::test]
+async fn pruned_courses_leave_not_now_and_the_count_of_proposals() {
+    let f = fixture().await;
+    let store = Store::open(&f.app.db_path()).unwrap();
+    let canvas = store.resolve_course_with("DEMO303", true).unwrap().id;
+    set_course_id_settings(&store, &[&canvas]);
+    let there = || {
+        let keys = NOT_NOW_KEYS.iter().chain([&PROPOSAL_COUNTS_KEY]);
+        keys.filter(|key| store.setting::<serde_json::Value>(key).unwrap().is_some())
+            .count()
+    };
+    store
+        .prune_courses(CANVAS, std::slice::from_ref(&canvas))
+        .unwrap();
+    assert_eq!(there(), 3);
+    store.prune_courses(CANVAS, &[]).unwrap();
+    assert_eq!(there(), 0);
 }
 
 /// Dates the student confirmed come back confirmed when a purged course is restored: the purge
@@ -2638,6 +2690,10 @@ async fn a_removed_source_leaves_none_of_its_text_in_the_database() {
     let mut canvas = store.get_source(CANVAS).unwrap().unwrap();
     canvas.config["account_name"] = json!("Demo Student");
     store.upsert_source(&canvas).unwrap();
+    // The id of a folder's course holds the folder's name.
+    let courses = store.list_courses(true).unwrap();
+    let ids: Vec<&str> = courses.iter().map(|course| course.id.as_str()).collect();
+    set_course_id_settings(&store, &ids);
     drop(store);
     let left = |words: &[&str]| -> Vec<String> {
         let mut bytes = std::fs::read(f.app.db_path()).unwrap();
@@ -2654,7 +2710,13 @@ async fn a_removed_source_leaves_none_of_its_text_in_the_database() {
         "essay",
     ];
     // (The index has the stem of the word.)
-    let of_folder = ["photosynthesi", "field sampling", "methods", "notes.txt"];
+    let of_folder = [
+        "photosynthesi",
+        "field sampling",
+        "methods",
+        "notes.txt",
+        &f.folder_source,
+    ];
     assert_eq!(left(&of_canvas), of_canvas);
     assert_eq!(left(&of_folder), of_folder);
 
