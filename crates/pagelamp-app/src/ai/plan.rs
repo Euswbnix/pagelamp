@@ -272,11 +272,14 @@ impl App {
         let (context, prompt, output, max_output) = {
             let store = self.read_store()?;
             let context = gated_plan_context(&store, &scope, at)?;
+            let (profile, _) = self.estimate_profile(&choice)?;
             let note = request.note.as_deref().and_then(StudentNote::new);
             let language = ui_answer_language(request.ui_language.as_deref());
             let (prompt, output, max_output) = request_shape_in(
                 AiFeature::StudyPlan,
                 &context,
+                &profile,
+                destination,
                 note.as_ref(),
                 Some(language),
             );
@@ -291,7 +294,6 @@ impl App {
             )? {
                 return Err(blocked(reason));
             }
-            let (profile, _) = self.estimate_profile(&choice)?;
             let estimate = pagelamp_llm::estimate::estimate(
                 &profile,
                 &choice.model,
@@ -322,10 +324,19 @@ impl App {
                     prompt,
                     output,
                     max_output_tokens: max_output,
+                    override_budget: request.override_budget,
                 },
                 on_event,
             )
             .await;
+        // Blocked as by the check above: another run took what was left of the budget since.
+        if let Err(AppError {
+            blocked: Some(reason),
+            ..
+        }) = run
+        {
+            return Err(blocked(reason));
+        }
         let summary = serde_json::to_string(&Summary {
             context: context.summary(),
             manifest: context.manifest(),

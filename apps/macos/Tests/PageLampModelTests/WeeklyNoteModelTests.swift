@@ -944,7 +944,7 @@ struct NoteTextTests {
         #expect(text.mondayCost(Cost(backend: "Ollama", model: "gpt-oss:120b-cloud", onDevice: false, priceKnown: true, upper: 0))
             == "With Ollama · gpt-oss:120b-cloud: ≈ less than $0.01 each Monday, counted toward your monthly budget.")
         #expect(text.mondayCost(Cost(backend: "OpenAI", model: "x", onDevice: false, priceKnown: false, upper: nil))
-            == "With OpenAI · x. PageLamp has no price for this model, so its cost can't be estimated and doesn't count toward your monthly budget.")
+            == "With OpenAI · x. PageLamp has no price for this model, so its cost can't be estimated beforehand and your monthly budget holds back none of its runs. It counts toward the budget only with OpenRouter, which says what it charged.")
         #expect(text.mondayCost(Cost(backend: "OpenAI", model: "gpt-6-luna", onDevice: false, priceKnown: true, upper: 900))
             == "With OpenAI · gpt-6-luna: ≈ less than $0.01 each Monday, counted toward your monthly budget.")
         #expect(text.mondayCost(Cost(backend: "OpenAI", model: "gpt-6-luna", onDevice: false, priceKnown: true, upper: nil)) == nil)
@@ -995,7 +995,7 @@ struct WeeklyNoteSettingsTests {
         await key.setModel(.weeklyNote, backend: .provider(providerId: "openai"), model: "gpt-6-preview-0929")
         #expect(key.noteCost?.priceKnown == false)
         let words = NoteText(l10n: en, calendar: TestClock.calendar)
-        #expect(key.noteCost.flatMap(words.mondayCost) == "With OpenAI · gpt-6-preview-0929. PageLamp has no price for this model, so its cost can't be estimated and doesn't count toward your monthly budget.")
+        #expect(key.noteCost.flatMap(words.mondayCost) == "With OpenAI · gpt-6-preview-0929. PageLamp has no price for this model, so its cost can't be estimated beforehand and your monthly budget holds back none of its runs. It counts toward the budget only with OpenRouter, which says what it charged.")
         // A week with nothing to write about: no amount, and no "no price" for a priced model.
         let (empty, service) = await loaded(.empty)
         _ = try await service.addModelProvider(preset: "openai", baseUrl: nil, apiKey: "sk-demo-key-7731")
@@ -1006,7 +1006,7 @@ struct WeeklyNoteSettingsTests {
         #expect(words.mondayCost(cost) == "With OpenAI · gpt-5.4-mini, counted toward your monthly budget (what it costs depends on the week).")
         // An unpriced model still says so first.
         await empty.setModel(.weeklyNote, backend: .provider(providerId: "openai"), model: "gpt-6-preview-0929")
-        #expect(empty.noteCost.flatMap(words.mondayCost) == "With OpenAI · gpt-6-preview-0929. PageLamp has no price for this model, so its cost can't be estimated and doesn't count toward your monthly budget.")
+        #expect(empty.noteCost.flatMap(words.mondayCost) == "With OpenAI · gpt-6-preview-0929. PageLamp has no price for this model, so its cost can't be estimated beforehand and your monthly budget holds back none of its runs. It counts toward the budget only with OpenRouter, which says what it charged.")
     }
 
     func cost(_ service: any PageLampService) async -> AiSettingsModel.NoteCost? {

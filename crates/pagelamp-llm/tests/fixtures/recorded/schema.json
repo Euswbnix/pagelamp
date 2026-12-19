@@ -1,0 +1,165 @@
+{
+ "additionalProperties": false,
+ "properties": {
+  "claims": {
+   "items": {
+    "additionalProperties": false,
+    "description": "One dated statement: \"Classes begin Tuesday, September 8\".",
+    "properties": {
+     "date": {
+      "description": "\"YYYY-MM-DD\" or \"MM-DD\" as the reader copied it; core decides the year.",
+      "type": "string"
+     },
+     "end_date": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "kind": {
+      "enum": [
+       "first_class",
+       "last_class",
+       "break",
+       "exam_period",
+       "final_exam",
+       "term_start",
+       "term_end"
+      ],
+      "type": "string"
+     },
+     "label": {
+      "description": "A short label in the material's language (material text, rule 8).",
+      "type": "string"
+     },
+     "quote": {
+      "description": "The exact words the date comes from.",
+      "type": "string"
+     },
+     "source": {
+      "description": "The material: a context handle (model) or a material id (MCP, scan).",
+      "type": "string"
+     }
+    },
+    "required": [
+     "date",
+     "end_date",
+     "kind",
+     "label",
+     "quote",
+     "source"
+    ],
+    "type": "object"
+   },
+   "type": "array"
+  },
+  "not_found": {
+   "description": "What the materials don't state.",
+   "items": {
+    "enum": [
+     "first_class",
+     "last_class",
+     "breaks",
+     "exam_period",
+     "final_exam",
+     "weeks"
+    ],
+    "type": "string"
+   },
+   "type": "array"
+  },
+  "stated_term": {
+   "additionalProperties": false,
+   "description": "The term the materials say they are for (\"Fall 2026\").",
+   "properties": {
+    "quote": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "source": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "text": {
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   },
+   "required": [
+    "quote",
+    "source",
+    "text"
+   ],
+   "type": "object"
+  },
+  "weeks": {
+   "description": "Rows of a schedule table.",
+   "items": {
+    "additionalProperties": false,
+    "description": "One row of a schedule table.",
+    "properties": {
+     "header_quote": {
+      "description": "The table's header line when the row itself has only a bare number (\"1  Basics\").",
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "kind": {
+      "enum": [
+       "teaching",
+       "break",
+       "exam"
+      ],
+      "type": "string"
+     },
+     "quote": {
+      "type": "string"
+     },
+     "source": {
+      "type": "string"
+     },
+     "starts_on": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "topic": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "week": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "header_quote",
+     "kind",
+     "quote",
+     "source",
+     "starts_on",
+     "topic",
+     "week"
+    ],
+    "type": "object"
+   },
+   "type": "array"
+  }
+ },
+ "required": [
+  "claims",
+  "not_found",
+  "stated_term",
+  "weeks"
+ ],
+ "type": "object"
+}

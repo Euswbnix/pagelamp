@@ -1,7 +1,9 @@
 //! What a model call takes and gives back.
 
-use pagelamp_core::ai::Effort;
+use pagelamp_core::ai::{Effort, ModelErrorKind};
 use pagelamp_core::ai_gate::RenderedPrompt;
+
+use crate::error::ModelError;
 
 /// One model call. The prompt is the ONLY text sent (the policy gate's `RenderedPrompt`).
 #[derive(Debug)]
@@ -70,15 +72,17 @@ pub enum Notice {
 pub enum StreamEvent {
     /// More answer text.
     TextDelta(String),
-    /// Token counts so far (the last one is final).
+    /// A call ended: what the run has used so far, all its calls together (a repair, a retry
+    /// after a call that broke off). The last one stands, also for a run that fails or is
+    /// cancelled.
     Usage(Usage),
     Notice(Notice),
 }
 
-/// Token counts of one call.
+/// Token counts of one call, or of all calls of a run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Usage {
-    /// Input tokens not read from a cache.
+    /// Input tokens neither read from a cache nor written to one.
     pub input_uncached: u64,
     pub cache_read: u64,
     pub cache_write: u64,
@@ -86,8 +90,12 @@ pub struct Usage {
     pub output: u64,
     /// Of `output`, the tokens spent thinking, if the provider says.
     pub reasoning: Option<u64>,
-    /// Estimated by us (the call was cancelled before the provider reported usage).
+    /// Estimated by us, at least in part (a call was cancelled or broke off before the
+    /// provider reported all it used).
     pub estimated: bool,
+    /// What the calls cost, in micro-dollars, each priced by itself as it ended
+    /// (`estimate::call_cost`); `None` if no call had a price.
+    pub micro_usd: Option<u64>,
 }
 
 /// Why the model stopped.
@@ -99,21 +107,60 @@ pub enum StopReason {
     /// The model declined; the text is its explanation, if any.
     Refusal(String),
     ContentFilter,
+    /// Ended for a reason PageLamp doesn't know (the service's own word for it). Such an answer
+    /// isn't taken as complete, but for a JSON answer that is valid (it isn't cut).
+    Other(String),
+}
+
+impl StopReason {
+    /// Why the answer can't be used, if the model stopped before it was complete.
+    pub fn failure(&self) -> Option<ModelError> {
+        let (kind, message) = match self {
+            StopReason::Complete => return None,
+            StopReason::MaxTokens => (
+                ModelErrorKind::CutOff,
+                "the answer was cut off: it was longer than the limit for one answer",
+            ),
+            // Not the model's own words: they may quote what a material told it.
+            StopReason::Refusal(_) => (ModelErrorKind::Refused, "the model declined to answer"),
+            StopReason::ContentFilter => (
+                ModelErrorKind::ContentFiltered,
+                "the provider's content filter stopped the answer",
+            ),
+            StopReason::Other(reason) => {
+                return Some(
+                    ModelError::new(
+                        ModelErrorKind::BadOutput,
+                        "the service ended the answer for a reason PageLamp doesn't know",
+                    )
+                    .with_code(Some(reason.clone())),
+                );
+            }
+        };
+        Some(ModelError::new(kind, message))
+    }
 }
 
 impl Usage {
-    /// Both calls' counts (a repair).
+    /// All input tokens, cached ones included.
+    pub fn input(&self) -> u64 {
+        self.input_uncached + self.cache_read + self.cache_write
+    }
+
+    /// Both calls' counts.
     pub(crate) fn plus(self, other: Usage) -> Usage {
+        let sum = |a: Option<u64>, b: Option<u64>| match (a, b) {
+            (None, None) => None,
+            (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
+        };
         Usage {
             input_uncached: self.input_uncached + other.input_uncached,
             cache_read: self.cache_read + other.cache_read,
             cache_write: self.cache_write + other.cache_write,
             output: self.output + other.output,
-            reasoning: match (self.reasoning, other.reasoning) {
-                (None, None) => None,
-                (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
-            },
+            reasoning: sum(self.reasoning, other.reasoning),
             estimated: self.estimated || other.estimated,
+            micro_usd: sum(self.micro_usd, other.micro_usd),
         }
     }
 }
@@ -125,13 +172,14 @@ pub struct Outcome {
     /// The parsed answer for `OutputSpec::Json`.
     pub json: Option<serde_json::Value>,
     pub stop: StopReason,
+    /// What the whole run used: a repair, and retried calls that broke off, included.
     pub usage: Usage,
     pub request_id: Option<String>,
     /// The model id the provider reports (may differ from the requested alias).
     pub model_reported: Option<String>,
     /// How the JSON answer was asked for (`None` for text).
     pub json_tier: Option<JsonTier>,
-    /// A repair call was made (its usage is included).
+    /// A repair call was made.
     pub repaired: bool,
 }
 

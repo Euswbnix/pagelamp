@@ -173,7 +173,7 @@ function workload(req: EstimateRequest, lifted: number): { input: number; output
     case "weekly_note":
       return { input: 3_000, output: 1_500 };
     case "course_calendar":
-      return { input: 15_000 * Math.max(1, req.courses.length), output: 4_000 };
+      return { input: 15_000 * Math.max(1, req.courses.length), output: 8_000 };
   }
 }
 

@@ -458,10 +458,19 @@ impl App {
                     prompt,
                     output,
                     max_output_tokens: EXPLANATION_MAX_OUTPUT,
+                    override_budget: options.override_budget,
                 },
                 on_event,
             )
             .await;
+        // Blocked as by the check above: another run took what was left of the budget since.
+        if let Err(AppError {
+            blocked: Some(reason),
+            ..
+        }) = run
+        {
+            return Err(blocked(reason));
+        }
         let summary = serde_json::to_string(&Summary {
             context: context.summary().clone(),
             manifest: context.manifest().clone(),

@@ -1191,9 +1191,8 @@ async fn changed_while_the_model_is_asked(
         sent: chat_requests(&server).await.len(),
     };
     let message = result.err().map(|err| err.message).unwrap_or_default();
-    // The request went out, so it is in the usage ledger, unless its provider is gone.
-    let unused = app.usage_summary(None).unwrap().rows.is_empty();
-    assert_eq!(unused, message.contains("wasn't kept"), "{message}");
+    // The request went out, so it is in the usage ledger, also when its provider is gone.
+    assert_eq!(app.usage_summary(None).unwrap().rows.len(), 1, "{message}");
     (ended, message)
 }
 

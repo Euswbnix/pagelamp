@@ -68,9 +68,10 @@ impl CatalogModel {
         Prices {
             input,
             output,
-            // Unlisted cache prices: charged like input (an upper bound for reads).
+            // Unlisted cache prices: charged like input (an upper bound for reads). A write below
+            // the input price is what the storage adds (OpenRouter lists Gemini's so).
             cache_read: cache_read.unwrap_or(input),
-            cache_write: cache_write.unwrap_or(input),
+            cache_write: cache_write.unwrap_or(input).max(input),
         }
     }
 }
@@ -208,6 +209,18 @@ mod tests {
         assert_eq!(without_date("gpt-5.4-nano"), None);
         assert_eq!(lookup("anthropic", "claude-unknown-9"), None);
         assert_eq!(lookup("ollama", "qwen3.5:9b"), None);
+    }
+
+    /// What is written to a cache was read as input too. (Some models' listed write price is the
+    /// storage alone, which comes on top.)
+    #[test]
+    fn writing_to_a_cache_never_costs_less_than_the_input() {
+        let gemini = lookup("openrouter", "google/gemini-4-hydrogen").unwrap();
+        assert!(gemini.cache_write.unwrap() < gemini.input);
+        let prices = gemini.prices(1_000);
+        assert_eq!(prices.cache_write, prices.input);
+        let openai = lookup("openai", "gpt-5.6-luna").unwrap().prices(1_000);
+        assert_eq!(openai.cache_write, openai.input * 5 / 4);
     }
 
     #[test]

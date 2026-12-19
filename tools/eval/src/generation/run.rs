@@ -449,10 +449,12 @@ impl Round<'_> {
         };
         drop(watching);
         let latency_ms = u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX);
-        // A server that reports no tokens hasn't said that the call was free.
+        // A server that reports no tokens hasn't said that the call was free, and what the driver
+        // guesses then can be too little.
         let usage = result.as_ref().ok().map(|outcome| outcome.usage);
         let usage = usage.filter(|usage| {
-            usage.input_uncached + usage.cache_read + usage.cache_write + usage.output > 0
+            let tokens = usage.input_uncached + usage.cache_read + usage.cache_write + usage.output;
+            tokens > 0 && !usage.estimated
         });
         let cost = usage.as_ref().and_then(|usage| pricing.cost(usage));
         let (outcome, message, replies) = match &result {
@@ -678,7 +680,6 @@ impl<'a> Writing<'a> {
         app.keep_raw_answers();
         let generation_id = format!("eval-{}-{}-{repeat}", case.feature.as_str(), case.id);
         let facts = ready.facts(case)?;
-        let max_output = self.facade_estimate()?.max_output_tokens;
         let events: Mutex<Vec<GenEvent>> = Mutex::new(Vec::new());
         let listen = |event: GenEvent| {
             hear(meter, &event);
@@ -713,7 +714,7 @@ impl<'a> Writing<'a> {
         drop(watching);
         let latency_ms = u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX);
         let err = result.as_ref().err();
-        let settled = settle(app, started_at, err, max_output, meter, self.pricing())?;
+        let settled = settle(app, started_at, err, meter, self.pricing())?;
         let (answer, model_reported) = result.ok().unzip();
         let said = app
             .raw_answer()
