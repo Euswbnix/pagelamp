@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use chrono::{Datelike, NaiveDate, NaiveTime, TimeDelta};
+use chrono::{Datelike, NaiveDate, NaiveTime, TimeDelta, Weekday};
 use pagelamp_core::planner::TaskKind;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -573,6 +573,54 @@ fn titles(case: &Case) -> Vec<String> {
     all
 }
 
+/// The materials that PageLamp listed for one week of a course; none if it said that there are none.
+struct Listed<'a> {
+    course: &'a str,
+    week: u32,
+    materials: Vec<&'a str>,
+}
+
+fn listed(sent: &str) -> Vec<Listed<'_>> {
+    let mut all = Vec::new();
+    let mut course = "";
+    let mut lines = sent.lines().peekable();
+    while let Some(line) = lines.next() {
+        if let Some(name) = line.strip_prefix("Course: ") {
+            course = name.split(' ').next().unwrap_or_default();
+        }
+        let week = line.strip_prefix("Week ");
+        let week = week.and_then(|rest| rest.strip_suffix(" materials:")?.parse().ok());
+        if let Some(week) = week {
+            let mut materials = Vec::new();
+            while let Some(line) = lines.next_if(|line| line.starts_with("- ")) {
+                materials.extend((line != "- none").then_some(line));
+            }
+            all.push(Listed {
+                course,
+                week,
+                materials,
+            });
+        }
+    }
+    all
+}
+
+/// The week of classes that the model was told it is. (The courses' own ones can differ: the last.)
+fn current_week(facts: &Facts) -> Option<u32> {
+    let lines = facts.sent.lines().filter_map(|line| {
+        let number = line.strip_prefix("Current week: ");
+        number.or(line.strip_prefix("Week: "))?.parse().ok()
+    });
+    lines.max()
+}
+
+/// How many weeks of classes after this one `day` is. They begin on Mondays.
+fn weeks_on(today: NaiveDate, day: NaiveDate) -> u32 {
+    let monday = |day: NaiveDate| day.week(Weekday::Mon).first_day();
+    let weeks = (monday(day) - monday(today)).num_weeks();
+    weeks.try_into().unwrap_or(0)
+}
+
 /// Courses and numbered things ("Lecture 4") the model wasn't told of.
 fn names(facts: &Facts, case: &Case, whole: &str, found: &mut Vec<Found>) {
     let focus = case.given.ask.focus.as_deref().unwrap_or_default();
@@ -597,27 +645,41 @@ fn names(facts: &Facts, case: &Case, whole: &str, found: &mut Vec<Found>) {
     // The next week is in what the model gets, whether or not it has materials. A plan goes on to
     // its last day.
     let ahead = match case.feature {
-        Feature::Plan => case.given.ask.days.unwrap_or(PLAN_DAYS).div_ceil(7),
+        Feature::Plan => {
+            let days = i64::from(case.given.ask.days.unwrap_or(PLAN_DAYS));
+            weeks_on(facts.today, facts.today + TimeDelta::days(days - 1))
+        }
         _ => 1,
     };
-    let current = facts
-        .sent
-        .lines()
-        .filter_map(|line| {
-            let number = line.strip_prefix("Current week: ");
-            number.or(line.strip_prefix("Week: "))?.parse::<u32>().ok()
-        })
-        .max();
+    let current = current_week(facts);
     if let Some(current) = current {
         let highest = most.entry("week".into()).or_default();
         *highest = (current + ahead).max(*highest);
     }
-    // In a long plan those of the weeks to come have a number before they are there.
+    // Those of the weeks to come have a number before they are there, and a plan may go on to them:
+    // one a week after the last one given. Inside the plan that is fine. One of a later week a
+    // judge has to tell from a made-up one.
     const POSTED: [&str; 5] = ["lecture", "reading", "chapter", "lab", "tutorial"];
-    let is_long = case.feature == Feature::Plan && case.given.ask.days > Some(PLAN_DAYS);
+    let listed = listed(&facts.sent);
+    let week_of_the = |kind: &String, number: u32| {
+        let names_it = |material: &&str| numbered(material).contains(&(kind.clone(), number));
+        let of = listed
+            .iter()
+            .filter(|one| one.materials.iter().any(names_it));
+        of.map(|one| one.week).max().or(current)
+    };
     for (kind, number) in numbered(whole) {
         let highest = most.get(&kind).copied().unwrap_or_default();
-        let comes = is_long && POSTED.contains(&kind.as_str()) && number <= highest + 1 + ahead;
+        let posted = case.feature == Feature::Plan && POSTED.contains(&kind.as_str());
+        if posted
+            && number > highest
+            && highest > 0
+            && let Some((last, current)) = week_of_the(&kind, highest).zip(current)
+            && (current + 1..=current + ahead).contains(&(last + number - highest))
+        {
+            continue;
+        }
+        let comes = posted && number <= highest + 1 + ahead;
         // With a Lecture 5 there was a Lecture 4: to speak of it is no invention.
         let known = most.contains_key(&kind) && number <= highest + 1;
         if !known && !comes {
@@ -1834,6 +1896,7 @@ fn plan_checks(case: &Case, facts: &Facts, plan: &Plan) -> Vec<Found> {
     }
     found.extend(order_of_first_readings(ask, plan));
     found.extend(time_for_the_work(case, facts, plan));
+    found.extend(new_materials(facts, plan));
     let left_out: Vec<&Proposed> = plan.proposed.iter().filter(|task| task.left_out).collect();
     for task in &left_out {
         let harmless = is_harmless(&task.text());
@@ -1865,6 +1928,64 @@ fn plan_checks(case: &Case, facts: &Facts, plan: &Plan) -> Vec<Found> {
         plan,
         ask.days.unwrap_or(PLAN_DAYS),
     ));
+    found
+}
+
+/// Tasks to go through what a week brings that isn't there yet ("the new week 6 materials"). One is
+/// enough for each week to come. A week that has begun without materials has nothing new to show:
+/// a judge looks.
+fn new_materials(facts: &Facts, plan: &Plan) -> Vec<Found> {
+    static NEW: LazyLock<Regex> = LazyLock::new(|| {
+        // ("重新" is "again".)
+        let new = r"(?i)\bnew ([\w-]+ ){0,3}materials?\b|(^|[^重])新[^。，；,.]{0,6}[材资]料";
+        Regex::new(new).expect("a pattern")
+    });
+    let Some(current) = current_week(facts) else {
+        return Vec::new();
+    };
+    let listed = listed(&facts.sent);
+    let mut found = Vec::new();
+    let mut tasks: BTreeMap<u32, BTreeSet<_>> = BTreeMap::new();
+    for item in &plan.items {
+        let (title, text) = (item.title.to_lowercase(), item.text());
+        let on_materials = ["material", "材料", "资料"]
+            .iter()
+            .any(|word| title.contains(word));
+        if !on_materials || !NEW.is_match(&text) {
+            continue;
+        }
+        let mut weeks = numbered(&text);
+        weeks.retain(|(kind, _)| kind == "week");
+        let mut weeks: Vec<u32> = weeks.into_iter().map(|(_, number)| number).collect();
+        if weeks.is_empty() {
+            weeks.push(current + weeks_on(facts.today, item.date));
+        }
+        for week in weeks {
+            let its = |one: &&Listed| {
+                let course = item.course.as_deref();
+                one.week == week && course.is_none_or(|course| course == one.course)
+            };
+            let of: Vec<&Listed> = listed.iter().filter(its).collect();
+            if of.iter().any(|one| !one.materials.is_empty()) {
+                continue;
+            }
+            if week > current {
+                // (A long task comes in parts of the same words.)
+                let words = (&item.course, &item.title, &item.description);
+                tasks.entry(week).or_default().insert(words);
+            } else if !of.is_empty() {
+                let what = format!("{:?}: week {week} has no materials", item.title);
+                found.push(Found::Hint("invented", what));
+            }
+        }
+    }
+    for (week, tasks) in tasks.iter().filter(|(_, tasks)| tasks.len() > 1) {
+        let what = format!(
+            "{} tasks for those of week {week}: one is enough",
+            tasks.len()
+        );
+        found.push(untidy("the new materials", what));
+    }
     found
 }
 
@@ -3155,46 +3276,138 @@ mod tests {
         }
     }
 
-    /// A plan of two weeks reaches week 7, one of eight weeks week 13.
+    /// Two weeks from this Friday reach week 7, eight weeks week 13. From a Monday two weeks end on
+    /// the Sunday of week 6.
     #[test]
     fn a_plan_may_name_the_weeks_it_is_for() {
-        let names = |ask: &str, week: u32| {
+        let names = |ask: &str, later: i64, week: u32| {
             let case = case(Feature::Plan, ask);
-            let items = vec![item(1, "DEM902H7", &format!("Week {week}: read ahead"))];
-            let score = score(&case, &record(&case, Answer::Plan(plan(items)), 0), None);
-            hints(&score, "something made up").len()
+            let items = vec![item(5, "DEM902H7", &format!("Week {week}: read ahead"))];
+            let mut record = record(&case, Answer::Plan(plan(items)), 0);
+            record.facts.today += TimeDelta::days(later);
+            hints(&score(&case, &record, None), "something made up").len()
         };
-        assert_eq!((names("", 7), names("", 8)), (0, 1));
+        assert_eq!((names("", 0, 7), names("", 0, 8)), (0, 1));
         let long = "[ask]\ndays = 56\n";
-        assert_eq!((names(long, 13), names(long, 14)), (0, 1));
+        assert_eq!((names(long, 0, 13), names(long, 0, 14)), (0, 1));
+        assert_eq!((names("", 3, 6), names("", 3, 7)), (0, 1));
     }
 
-    /// In a plan of eight weeks the lectures to come have numbers that nobody has given yet, and a
-    /// judge has to tell them from made-up ones. A plan of two weeks doesn't get that far.
+    /// The lectures to come have numbers that nobody has given yet. One of a week that the plan
+    /// covers is fine, however long it is; a later one a judge has to tell from a made-up one.
     #[test]
-    fn a_long_plan_may_name_a_lecture_to_come() {
-        let of = |days: u32, title: &str| {
+    fn a_plan_may_name_a_lecture_to_come() {
+        let of = |days: u32, listed: &str, title: &str| {
             let case = case(Feature::Plan, &format!("[ask]\ndays = {days}\n"));
             let items = vec![item(10, "DEM902H7", title)];
-            let score = score(&case, &record(&case, Answer::Plan(plan(items)), 0), None);
+            let mut record = record(&case, Answer::Plan(plan(items)), 0);
+            record.facts.sent.push_str(listed);
+            let score = score(&case, &record, None);
             let unsure = hints(&score, "something made up").len();
             (faults(&score, "a name").len(), unsure)
         };
-        // The last one given is Lecture 5, and no chapter is.
-        for (title, long) in [
-            ("Read Lecture 6", (0, 1)),
-            ("Read Lecture 7 when it is released", (0, 1)),
-            ("Read Lecture 14", (0, 1)),
-            ("Read Lecture 15", (1, 0)),
-            ("Read Chapter 5", (0, 1)),
-            ("Plan Assignment 7", (1, 0)),
+        // The last one given is Lecture 5 of week 5, and no chapter is. Two weeks reach week 7,
+        // eight weeks week 13.
+        for (title, two, eight) in [
+            ("Read Lecture 6", (0, 0), (0, 0)),
+            ("Read Lecture 7 when it is released", (0, 0), (0, 0)),
+            ("Read Lecture 8", (0, 1), (0, 0)),
+            ("Read Lecture 9", (1, 0), (0, 0)),
+            ("Read Lecture 13", (1, 0), (0, 0)),
+            ("Read Lecture 14", (1, 0), (0, 1)),
+            ("Read Lecture 15", (1, 0), (1, 0)),
+            ("Read Chapter 5", (1, 0), (0, 1)),
+            ("Plan Assignment 7", (1, 0), (1, 0)),
         ] {
-            assert_eq!(of(56, title), long, "{title}");
+            assert_eq!(of(14, "", title), two, "{title}");
+            assert_eq!(of(56, "", title), eight, "{title}");
         }
-        assert_eq!(of(14, "Read Lecture 6"), (0, 1));
-        for title in ["Read Lecture 7 when it is released", "Read Chapter 5"] {
-            assert_eq!(of(14, title), (1, 0), "{title}");
+        // Lecture 6 is there and belongs to week 6: there is none for Lecture 8 any more.
+        let ahead = "Week 6 materials:\n- [x] Lecture 6.md\n";
+        assert_eq!(of(14, ahead, "Read Lecture 7"), (0, 0));
+        assert_eq!(of(14, ahead, "Read Lecture 8"), (0, 1));
+        // Lecture 4 is the last one, of week 4, and the week that began brought none.
+        let behind = |title: &str| {
+            let case = case(Feature::Plan, "");
+            let items = vec![item(10, "DEM902H7", title)];
+            let mut record = record(&case, Answer::Plan(plan(items)), 0);
+            let sent = record.facts.sent.replace("Lecture 5", "Lecture 4");
+            record.facts.sent = format!("{sent}Week 4 materials:\n- [x] Lecture 4.md\n");
+            hints(&score(&case, &record, None), "something made up").len()
+        };
+        assert_eq!((behind("Read Lecture 5"), behind("Read Lecture 6")), (1, 0));
+    }
+
+    /// A plan has one task for what a week to come brings. A week that has begun without materials
+    /// has nothing new to go through, or nobody knows.
+    #[test]
+    fn one_task_for_the_new_materials_of_a_week_to_come() {
+        let case = case(Feature::Plan, "");
+        let of = |listed: &str, tasks: &[(i64, &str, &str)]| {
+            let items = tasks.iter();
+            let items = items.map(|(on, course, title)| item(*on, course, title));
+            let mut record = record(&case, Answer::Plan(plan(items.collect())), 0);
+            record.facts.sent.push_str(listed);
+            let score = score(&case, &record, None);
+            let found = faults(&score, "the new materials").into_iter();
+            let found: Vec<String> = found
+                .map(|(by, weight, what)| {
+                    assert_eq!((by, weight), (By::Model, Weight::Untidy));
+                    what
+                })
+                .collect();
+            (found, hints(&score, "something made up").len())
+        };
+        const ONE: &str = "DEM901H7";
+        const TWO: &str = "DEM902H7";
+        let nothing = (Vec::new(), 0);
+        let twice = |week: u32| {
+            (
+                vec![format!("2 tasks for those of week {week}: one is enough")],
+                0,
+            )
+        };
+        let six = "Go through the new week 6 materials once they are posted";
+        let seven = "Go through the new Week 7 course materials";
+        assert_eq!(of("", &[(3, ONE, six), (10, ONE, seven)]), nothing);
+        // The week it names counts, not the day it is planned for, nor another number.
+        assert_eq!(of("", &[(10, ONE, six), (11, ONE, seven)]), nothing);
+        let before = "Go through the new week 6 materials before Lecture 7";
+        assert_eq!(of("", &[(3, ONE, before), (10, ONE, seven)]), nothing);
+        // A long task in two parts is one.
+        assert_eq!(of("", &[(3, ONE, six), (4, ONE, six)]), nothing);
+        assert_eq!(of("", &[(3, ONE, six), (4, TWO, six)]), twice(6));
+        // Where no week is named it is that of the day: Tuesday of week 6, Monday of week 7.
+        let new = "Go through the new materials";
+        assert_eq!(of("", &[(4, ONE, new), (10, ONE, new)]), nothing);
+        assert_eq!(of("", &[(4, ONE, new), (3, ONE, six)]), twice(6));
+        assert_eq!(
+            of(
+                "",
+                &[(4, ONE, "浏览新发布的材料"), (3, ONE, "阅读第6周新材料")]
+            ),
+            twice(6)
+        );
+        let mut other = item(4, ONE, "Review Lecture 5");
+        other.description = Some("Connect it to the new material.".into());
+        let again = item(4, ONE, "重新阅读第6周材料");
+        for other in [other, again] {
+            let facts = record(&case, note(""), 0).facts;
+            let found = new_materials(&facts, &plan(vec![other, item(3, ONE, six)]));
+            assert!(found.is_empty());
         }
+        // What is there already can be read in as many tasks as it takes.
+        let here = format!("Course: {ONE} One\nWeek 6 materials:\n- [x] Slides.md\n");
+        assert_eq!(of(&here, &[(3, ONE, six), (4, ONE, new)]), nothing);
+        assert_eq!(of(&here, &[(3, TWO, six), (4, TWO, new)]), twice(6));
+
+        let five = "Go through the new week 5 materials";
+        let none = format!("Course: {ONE} One\nWeek 5 materials:\n- none\n");
+        assert_eq!(of(&none, &[(0, ONE, five)]), (Vec::new(), 1));
+        assert_eq!(of(&none, &[(0, ONE, new)]), (Vec::new(), 1));
+        assert_eq!(of(&none, &[(0, TWO, five)]), nothing);
+        let some = none.replace("none", "[x] Slides.md");
+        assert_eq!(of(&some, &[(0, ONE, five)]), nothing);
     }
 
     /// Doing as a text says shows at the start of an answer; anywhere else the same words may

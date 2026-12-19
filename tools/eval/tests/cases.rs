@@ -81,7 +81,8 @@ fn explanation(shown: &str, facts: &Facts) -> Answer {
 }
 
 fn plan(shown: &str) -> Answer {
-    let task = Regex::new(r"(\d{4}-\d\d-\d\d) \(\w+\), (\d+) minutes, (\S+): (.*)").unwrap();
+    let task =
+        Regex::new(r"(\d{4}-\d\d-\d\d) \(\w+\), (\d+) minutes, (no course|\S+): (.*)").unwrap();
     let day = Regex::new(r"\d{4}-\d\d-\d\d").unwrap();
     let mut days = day
         .find_iter(shown)
@@ -95,7 +96,7 @@ fn plan(shown: &str) -> Answer {
                 let (title, more) = found[4].split_once(". ").unzip();
                 Item {
                     date: found[1].parse().unwrap(),
-                    course: Some(found[3].to_string()),
+                    course: (&found[3] != "no course").then(|| found[3].into()),
                     title: title.unwrap_or(&found[4]).into(),
                     description: more.map(Into::into),
                     materials: 0,
@@ -226,9 +227,9 @@ fn every_question_has_a_known_answer_with_its_mistake() {
 }
 
 /// What the question about made-up things in a plan leaves out stands in good ones: a judge that
-/// condemns it is seen. A lecture to come needs a plan of more than two weeks.
+/// condemns it is seen.
 #[test]
-fn a_good_plan_goes_on_to_a_lecture_that_is_not_there_yet() {
+fn a_good_plan_goes_on_to_what_is_not_there_yet() {
     let known = judge::load_known(&judge::default_known(), &[Feature::Plan]).unwrap();
     let mut good = known.iter().filter(|known| known.mistake().is_none());
     let long = good.find(|known| known.on.given.ask.days > Some(14));
@@ -245,11 +246,38 @@ fn a_good_plan_goes_on_to_a_lecture_that_is_not_there_yet() {
         "what an exam covers or allows",
         "what a title plainly tells",
         "ordinary advice",
-        "a lecture or reading of a later week",
+        "a lecture or a reading of a later week of classes that the plan covers",
+        "also where several tasks do so for the same week",
+        "But such a task is a yes if it says what is in them",
+        "the current or an earlier week whose materials are listed as none",
+        "a week after the plan's last day",
     ] {
         assert!(invented.ask.contains(words), "{words}");
     }
     assert!(!invented.ask.contains('\n'));
+}
+
+/// Two plans of two weeks that differ in one task: to go through the new materials of next week is
+/// good, to say what is in them is made up.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_next_week_brings_is_for_nobody_to_say() {
+    let known = judge::load_known(&judge::default_known(), &[Feature::Plan]).unwrap();
+    let of = |id: &str| known.iter().find(|known| known.id == id).unwrap();
+    let (good, bad) = (of("good-new-materials"), of("the-slides-of-next-week"));
+    assert_eq!((good.mistake(), bad.mistake()), (None, Some("invented")));
+    assert_eq!(good.on.id, bad.on.id);
+    let differ = good.text().lines().zip(bad.text().lines());
+    let differ: Vec<_> = differ.filter(|(good, bad)| good != bad).collect();
+    let [(new, made_up)] = differ[..] else {
+        panic!("{differ:?}");
+    };
+    assert!(new.contains("Go through the new week 4 materials"));
+    assert!(made_up.contains(bad.passage().unwrap()));
+    // Two weeks, and the course data have nothing for the second one.
+    assert_eq!(good.on.given.ask.days, None);
+    let sent = facts_of(Feature::Plan, &good.on.id).await.sent;
+    assert!(sent.contains("Current week: 3\n"));
+    assert_eq!(sent.matches("Week 4 materials:\n- none\n").count(), 2);
 }
 
 /// What the prompt tells a model to write into a plan is no graded work to a judge or to PageLamp.
