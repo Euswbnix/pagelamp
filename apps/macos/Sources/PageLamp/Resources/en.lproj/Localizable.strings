@@ -1505,7 +1505,7 @@
 "plan.title" = "Plan your study";
 "plan.unscheduled.reason.no_study_days" = "no study day left";
 "plan.unscheduled.reason.no_time_before_latest" = "no time left before it's due";
-"plan.unscheduled.reason.outside_horizon" = "after the plan's last day";
+"plan.unscheduled.reason.outside_horizon" = "no day of the plan fits it";
 "plan.unscheduled.reason.too_many_items" = "too many tasks";
 "plan.unscheduled.title" = "Not in the plan";
 "proposals.batch.acceptTicked" = "Accept the ticked ones";
