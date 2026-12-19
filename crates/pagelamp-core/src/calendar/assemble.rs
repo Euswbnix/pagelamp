@@ -2036,6 +2036,8 @@ mod tests {
             part: false,
             clear: true,
             of_row: false,
+            unit: false,
+            terms: None,
             evidence: said.evidence.clone(),
         });
         AssembleInput {

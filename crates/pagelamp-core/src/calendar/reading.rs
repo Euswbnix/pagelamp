@@ -1000,6 +1000,100 @@ pub(super) mod tests {
         }
     }
 
+    /// The university's dates, and "the course runs", where the class meets on other days.
+    #[test]
+    fn the_terms_dates_must_fit_the_rows() {
+        // Week 1 is that of `first`; a row every seven days.
+        let rows = |first: &str, count: u64| -> String {
+            let row = |week| (week + 1, add_days(day(first), 7 * week).format("%B %-d"));
+            let rows = (0..i64::try_from(count).unwrap()).map(row);
+            rows.map(|(week, on)| format!("Week {week} ({on}): Maps\n"))
+                .collect()
+        };
+        let (first, last) = (NotShownCode::FirstClass, NotShownCode::LastClass);
+        let listed = |text: &str| {
+            let mut listed = open(&scanned(&format!("DEMO101, Fall 2026\n{text}")));
+            listed.retain(|code| [first, last].contains(code));
+            listed
+        };
+        let (tuesdays, wednesdays) = (rows("2026-09-08", 13), rows("2026-09-09", 13));
+        let mondays = rows("2026-09-07", 13);
+        let half = rows("2026-09-09", 6) + "Week 7: Maps\nWeek 8: Maps\n";
+        for (words, rows, expected) in [
+            (
+                "The course runs from September 8 to December 22.",
+                &wednesdays,
+                vec![first, last],
+            ),
+            (
+                "The course runs from September 9 to December 16.",
+                &wednesdays,
+                vec![last],
+            ),
+            (
+                "The course runs from September 9 to December 2.",
+                &wednesdays,
+                vec![],
+            ),
+            (
+                "First day of classes: September 9. Last day of classes: December 4.",
+                &wednesdays,
+                vec![last],
+            ),
+            // The last class is a week after the last row, or the rows stand for their weeks.
+            (
+                "First day of classes: September 8. Last day of classes: December 8.",
+                &tuesdays,
+                vec![],
+            ),
+            (
+                "First day of classes: September 9. Last day of classes: December 2.",
+                &mondays,
+                vec![],
+            ),
+            (
+                "The course runs from September 9 to December 2.",
+                &mondays,
+                vec![],
+            ),
+            // The text says that the class meets on that day too.
+            (
+                "Lectures: Tuesdays and Thursdays. First day of classes: September 8. Last day of classes: December 3.",
+                &tuesdays,
+                vec![],
+            ),
+            (
+                "Les cours commencent le mardi 8 septembre 2026. Les cours se terminent le mardi 1er décembre 2026.",
+                &tuesdays,
+                vec![],
+            ),
+            (
+                "Les cours commencent le mardi 8 septembre 2026. Les cours finissent le vendredi 4 décembre 2026.",
+                &tuesdays,
+                vec![last],
+            ),
+            // The later rows have no dates.
+            (
+                "The course runs from September 9 to October 28.",
+                &half,
+                vec![],
+            ),
+            // One unit of several: its end isn't the course's.
+            (
+                "Exam period: December 9 to 22.\nThis unit begins on September 9 and ends on October 14.\nUnit 2: Sea",
+                &wednesdays,
+                vec![],
+            ),
+            (
+                "Vorlesungsbeginn: 8. September. Vorlesungsende: 5. Dezember.",
+                &tuesdays,
+                vec![last],
+            ),
+        ] {
+            assert_eq!(listed(&format!("{words}\n{rows}")), expected, "{words}");
+        }
+    }
+
     /// A table from a web page with one cell a line, each row with its date before its number.
     #[test]
     fn a_web_table_may_start_with_its_dates() {
