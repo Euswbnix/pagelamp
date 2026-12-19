@@ -176,7 +176,14 @@ impl CandidateSignals {
 /// The key of a removal by content in `CandidateSignals::choices` (no material id starts like
 /// this: they start with their source's).
 pub fn content_key(content_hash: &str) -> String {
-    format!("content:{content_hash}")
+    format!("{CONTENT_KEY}{content_hash}")
+}
+
+const CONTENT_KEY: &str = "content:";
+
+/// Whether `key` is one of `content_key`.
+pub(crate) fn is_content_key(key: &str) -> bool {
+    key.starts_with(CONTENT_KEY)
 }
 
 /// One material as scoring sees it.

@@ -15,6 +15,8 @@
 //!
 //! Rows hold material text (labels, topics, quotes): local display only (§7.11).
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use chrono::Duration;
 use rusqlite::{Row, params};
 use serde::{Deserialize, Serialize};
@@ -24,7 +26,7 @@ use super::{Store, TextValue, expect_changed, get_opt_value, get_value, opt_date
 use crate::Result;
 use crate::ai_gate::ManifestEntry;
 use crate::calendar::assemble::{CalendarChange, CalendarConflict, ProposedDate};
-use crate::calendar::candidates::{CandidateSignals, content_key};
+use crate::calendar::candidates::{CandidateSignals, content_key, is_content_key};
 use crate::calendar::proof::NotShown;
 use crate::calendar::text::{find_quote, rebuild_parts};
 use crate::calendar::validate::DropCount;
@@ -379,7 +381,38 @@ impl Store {
                 Err(_) => signals.choices_unreadable = true,
             }
         }
+        self.forget_removals_of_present_files(course_id, &mut signals.choices)?;
         Ok(signals)
+    }
+
+    /// A removal by content is for a material that is gone (`keep_removals_by_content`). While all
+    /// that the student removed are there, under their ids, their own entries say it, and another
+    /// file with the same content keeps its own tick: after a rename of the course folder, or when
+    /// a missing folder is back. Once one is gone, every removal by content counts: they don't say
+    /// whose they are, and rather a tick is lost than a removed file read.
+    fn forget_removals_of_present_files(
+        &self,
+        course_id: &str,
+        choices: &mut BTreeMap<String, bool>,
+    ) -> Result<()> {
+        if !choices.keys().any(|key| is_content_key(key)) {
+            return Ok(());
+        }
+        let present: BTreeSet<String> = self
+            .query_list(
+                "SELECT id FROM materials WHERE course_id = ?1",
+                [course_id],
+                |row| row.get(0),
+            )?
+            .into_iter()
+            .collect();
+        let gone = |(key, included): (&String, &bool)| {
+            !included && !is_content_key(key) && !present.contains(key)
+        };
+        if !choices.iter().any(gone) {
+            choices.retain(|key, _| !is_content_key(key));
+        }
+        Ok(())
     }
 
     /// The sync's calendar signals for a course's materials (S4, S5): the files its syllabus

@@ -2391,3 +2391,88 @@ fn a_removed_source_stays_out_when_its_folder_is_renamed_and_the_file_moves() {
         assert_eq!(choice, expected, "{title}");
     }
 }
+
+/// Of two files with the same content the student took out one. The other one keeps its tick when
+/// the folder gets a new name, or is missing for a sync and comes back.
+#[test]
+fn an_identical_copy_keeps_its_tick_when_its_folder_is_renamed_or_comes_back() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO120/outline.txt", "Classes begin soon.");
+    write(root, "DEMO120/Week 1/outline.txt", "Classes begin soon.");
+    write(root, "DEMO101 Intro/notes.txt", "cells");
+    sync(&store, root);
+    let removed = format!("{SOURCE}/file/DEMO120/Week 1/outline.txt");
+    store
+        .set_calendar_sources(&id("DEMO120"), &BTreeMap::from([(removed, false)]))
+        .unwrap();
+    let choices = |dir: &str| {
+        let signals = store.calendar_signals(&id(dir)).unwrap();
+        let materials = store.list_materials(&id(dir)).unwrap();
+        let choices = materials
+            .iter()
+            .map(|m| (m.id.contains("/Week 1/"), signals.choice_of(m)));
+        choices.collect::<BTreeMap<_, _>>()
+    };
+    let expected = BTreeMap::from([(false, None), (true, Some(false))]);
+    assert_eq!(choices("DEMO120"), expected);
+
+    move_dir(root, "DEMO120", "DEMO120 Fall");
+    sync(&store, root);
+    assert_eq!(choices("DEMO120 Fall"), expected, "renamed");
+
+    let away = tempfile::tempdir().unwrap();
+    let kept = away.path().join("kept");
+    fs::rename(root.join("DEMO120 Fall"), &kept).unwrap();
+    sync(&store, root);
+    assert!(course(&store, "DEMO120 Fall").folder_not_found());
+    fs::rename(&kept, root.join("DEMO120 Fall")).unwrap();
+    sync(&store, root);
+    assert!(!course(&store, "DEMO120 Fall").folder_not_found());
+    assert_eq!(choices("DEMO120 Fall"), expected, "back again");
+
+    // Nor does it lose it when the one taken out gets other words.
+    write(root, "DEMO120 Fall/Week 1/outline.txt", "Another outline.");
+    sync(&store, root);
+    assert_eq!(choices("DEMO120 Fall"), expected, "edited");
+}
+
+/// Of two files with the same content the student took out both. The one that moves stays out,
+/// though the other one is still there, also when the course folder is renamed as well.
+#[test]
+fn a_removed_copy_that_moves_stays_out_though_another_one_is_there() {
+    for renamed in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let (root, store) = (temp.path(), store());
+        write(root, "DEMO120/outline.txt", "Classes begin soon.");
+        write(root, "DEMO120/Week 1/outline.txt", "Classes begin soon.");
+        write(root, "DEMO120/notes.txt", "cells");
+        sync(&store, root);
+        let removed = ["outline.txt", "Week 1/outline.txt"]
+            .map(|file| (format!("{SOURCE}/file/DEMO120/{file}"), false));
+        store
+            .set_calendar_sources(&id("DEMO120"), &BTreeMap::from(removed))
+            .unwrap();
+
+        let dir = if renamed { "DEMO120 Fall" } else { "DEMO120" };
+        if renamed {
+            move_dir(root, "DEMO120", dir);
+        }
+        fs::rename(
+            root.join(dir).join("Week 1"),
+            root.join(dir).join("Archive"),
+        )
+        .unwrap();
+        // (Twice: what the first sync stored holds at the next one.)
+        for _ in 0..2 {
+            sync(&store, root);
+            let signals = store.calendar_signals(&id(dir)).unwrap();
+            let materials = store.list_materials(&id(dir)).unwrap();
+            assert_eq!(materials.len(), 3);
+            for m in materials {
+                let expected = m.title.contains("outline").then_some(false);
+                assert_eq!(signals.choice_of(&m), expected, "{}", m.id);
+            }
+        }
+    }
+}
