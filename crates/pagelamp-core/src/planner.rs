@@ -667,12 +667,31 @@ impl<'a> Frame<'a> {
                 for (late, before) in frame.late.iter_mut().zip(&self.late) {
                     *late |= before;
                 }
-                if let Some(places) = frame.place_also(&[at], places, TONIGHT_TRIES) {
-                    return Some((frame, places));
+                if let Some(better) = frame.place_also(&[at], places, TONIGHT_TRIES)
+                    && !self.reads_after_a_test(at, places, &better)
+                {
+                    return Some((frame, better));
                 }
             }
         }
         None
+    }
+
+    /// Whether the place for task `at` in `after` costs another course a reading that is done
+    /// before that course's test in `before`.
+    fn reads_after_a_test(&self, at: usize, before: &Places, after: &Places) -> bool {
+        let own = self.tasks[at].course_id.as_ref();
+        let mut tests = self.input.tests.iter();
+        tests.any(|(course, test)| {
+            let in_time = |parts: &[(NaiveDate, u32)]| parts.iter().all(|(day, _)| day < test);
+            let mut tasks = self.tasks.iter().zip(before.iter().zip(after));
+            own != Some(course)
+                && tasks.any(|(task, (before, after))| {
+                    let is_its_reading =
+                        task.kind.is_reading() && task.course_id.as_ref() == Some(course);
+                    is_its_reading && !before.is_empty() && in_time(before) && !in_time(after)
+                })
+        })
     }
 
     /// Which tasks have the plan's first day alone: no later study day in their window, or none
@@ -5158,8 +5177,8 @@ mod tests {
         );
     }
 
-    /// Work that is due tomorrow isn't lost while there is time tonight. What has a place tomorrow
-    /// stays there, and what has no last day never takes the evening.
+    /// Work that is due tomorrow isn't lost while tonight has time for all of it. What has a place
+    /// tomorrow stays there, and what has no last day never takes the evening.
     #[test]
     fn work_due_tomorrow_may_take_the_evening() {
         let known = Known::new();
@@ -5239,6 +5258,27 @@ mod tests {
             placed(clock(22, 0), &[work("Draft A2", 45), work("Finish A2", 30)]),
             [[(tuesday, 45)], [(tuesday, 30)]]
         );
+        // It costs no other course the reading for its quiz: the second block stays listed.
+        let on_m4 = |kind, title: &str, latest| PlanTask {
+            material_ids: vec!["m4".into()],
+            ..of("a", kind, title, 45, latest)
+        };
+        let quiz = [
+            on_m4(TaskKind::Read, "Read week 4", None),
+            on_m4(TaskKind::Review, "Last review", Some(monday)),
+            work("Draft A2", 60),
+            work("Finish A2", 45),
+        ];
+        let tests = [("a".to_string(), tuesday)];
+        let input = PlannerInput {
+            now: clock(21, 40),
+            tests: &tests,
+            ..known.input(10, &[])
+        };
+        let output = schedule(&quiz, &input);
+        assert_eq!(days_of(&output, "Read week 4"), [(monday, 45)]);
+        assert_eq!(days_of(&output, "Draft A2"), [(tuesday, 60)]);
+        assert_eq!(days_of(&output, "Finish A2"), []);
         let undated: Vec<PlanTask> = (0..8)
             .map(|n| {
                 of(
