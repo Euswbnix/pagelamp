@@ -26,6 +26,7 @@ use crate::calendar::candidates::{
     CandidateLeftOut, CandidateSignals, candidates_in, dated_parts, select_chunks,
 };
 use crate::dates::course_date;
+use crate::graded;
 use crate::lifecycle::is_active;
 use crate::model::{
     AiMaterialsState, Chunk, Course, EventKind, Material, MaterialKind, Module, TextStatus,
@@ -34,7 +35,8 @@ use crate::store::Store;
 use crate::term::ResolvedTerm;
 use crate::views::{self, AsOf, CourseData, MaterialView, SessionLends};
 
-/// Words that mark a title as an assessment (whole words, any case) [tunable; open item].
+/// English words that mark a title as an assessment (whole words, any case) [tunable; open item];
+/// `graded` has the ones of other languages.
 const ASSESSMENT_WORDS: [&str; 10] = [
     "assignment",
     "homework",
@@ -524,26 +526,13 @@ fn left_out(store: &Store, view: &MaterialView) -> crate::Result<Option<LeftOutR
     Ok(None)
 }
 
-/// A title with an assessment word and no study word (whole words, any case).
+/// A title with an assessment word and no study word (whole words, any case; a number may follow
+/// without a space, "hw3"), in English or in one of the languages of `graded`.
 pub(crate) fn looks_like_assessment(title: &str) -> bool {
-    let words: Vec<String> = title
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .map(str::to_lowercase)
-        .collect();
-    let joined = format!(" {} ", words.join(" "));
-    let has = |phrase: &str| {
-        let phrase = format!(" {phrase} ");
-        // "hw3", "hw 3": a word that starts with "hw" followed by digits counts as "hw".
-        joined.contains(&phrase)
-            || (phrase == " hw "
-                && words.iter().any(|w| {
-                    w.strip_prefix("hw").is_some_and(|rest| {
-                        !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit())
-                    })
-                }))
-    };
-    ASSESSMENT_WORDS.iter().any(|w| has(w)) && !STUDY_WORDS.iter().any(|w| has(w))
+    let text = graded::Text::new(title);
+    let has = |phrase: &&str| text.has(phrase);
+    (ASSESSMENT_WORDS.iter().any(has) || text.names_graded_work())
+        && !(STUDY_WORDS.iter().any(has) || text.is_for_study())
 }
 
 /// Most week-numbered material titles in a calendar reading's structure block.
@@ -881,6 +870,8 @@ mod tests {
             "Final Exam",
             "Midterm",
             "Lab report template",
+            "Quiz2.pdf",
+            "Test 1 of 3",
         ] {
             assert!(looks_like_assessment(title), "{title}");
         }
@@ -892,6 +883,139 @@ mod tests {
             "Lecture 5: testing hypotheses",
             "Homeworking tips",
             "Shows",
+            "The t-test",
+            "Chi-square test of independence",
+            "Unit testing and test-driven development",
+        ] {
+            assert!(!looks_like_assessment(title), "{title}");
+        }
+    }
+
+    /// The same in French, Spanish, German and Chinese, with accents written as letters, as marks
+    /// after them, or not at all.
+    #[test]
+    fn assessments_are_recognised_in_other_languages() {
+        for title in [
+            "Devoir 3",
+            "Devoir_3.pdf",
+            "devoir2",
+            "Examen final",
+            "Examen de mi-session",
+            "Interrogation écrite",
+            "Contrôle n° 2",
+            "Contro\u{302}le nº2",
+            "Contrôle continu",
+            "Partiel.pdf",
+            "Sujet du partiel",
+            "Partiel 1",
+            "Travail 2 (à remettre)",
+            "TD 4 à rendre",
+            "Rapport de laboratoire",
+            "Évaluation 1",
+            "PS3",
+            "Partiel de mi-semestre",
+            "Quiz noté 3",
+            "Travail pratique 1 (15 %)",
+            "intra_H26.pdf",
+            "DM3_analyse.pdf",
+            "Exercice note\u{301}",
+            "Tarea 3",
+            "Ensayo a entregar el 10/11",
+            "Examen parcial",
+            "Primer parcial",
+            "Parcial II",
+            "Prueba 2",
+            "Control nº 1",
+            "Trabajo práctico 3",
+            "Ejercicios para entregar",
+            "Informe de laboratorio 4",
+            "Klausur WS 2026",
+            "Teilklausur 1",
+            "Mündliche Prüfung",
+            "Pruefung",
+            "Modulprüfung",
+            "Hausaufgabe 5",
+            "Übungsblatt 3",
+            "U\u{308}bungsblatt 3",
+            "Abgabe 2",
+            "Hausarbeit bis 31.03.",
+            "Semesterendprüfung",
+            "Klausur 1. Termin",
+            "作业 3",
+            "第三次作业",
+            "作業三",
+            "作業系統 作業二",
+            "期中考试",
+            "期末",
+            "期中 (10 月 14 日)",
+            "课堂小测",
+            "第二次测验",
+            "实验报告模板",
+            "試卷",
+            "测试 2",
+            "隨堂考",
+            "读书报告（占总成绩 20%）",
+        ] {
+            assert!(looks_like_assessment(title), "{title}");
+        }
+        for title in [
+            "Corrigé du devoir 3",
+            "Examen blanc",
+            "Révision avant l'examen",
+            "Calendrier de l'examen final",
+            "Date de l'examen final et salle",
+            "Feuille d'exercices 2",
+            "TD 4",
+            "Notes 3",
+            "Feuille d'exercices 5 (non notée)",
+            "Résultats du partiel",
+            "Examen des comptes annuels",
+            "Contrôle de gestion",
+            "Contrôle 2026",
+            "Équations aux dérivées partielles",
+            "L'équilibre partiel",
+            "Le travail et l'énergie",
+            "Les verbes devoir et pouvoir",
+            "Droits et devoirs",
+            "Examen clinique de l'épaule",
+            "Repaso para el examen",
+            "Soluciones de la tarea 3",
+            "Derivada parcial",
+            "Control de calidad",
+            "Prueba de hipótesis",
+            "Trabajo y energía",
+            "Gestión de tareas",
+            "Simulacro de examen",
+            "Guía de estudio segundo parcial",
+            "Ejercicios 3",
+            "Probeklausur",
+            "Musterlösung Übungsblatt 3",
+            "Klausurvorbereitung",
+            "Termine der Klausuren",
+            "Vorlesungsfolien zur Klausur",
+            "Abgabe von Arzneimitteln",
+            "Hausarbeit und Geschlecht",
+            "Übungsblatt 2 (ohne Abgabe)",
+            "Vorbereitung auf die Klausur",
+            "Wirtschaftsprüfung",
+            "Prüfung der Voraussetzungen",
+            "Übung 4",
+            "Arbeit und Energie",
+            "作业系统",
+            "作業系統概論",
+            "作业调度算法",
+            "作业 3 答案",
+            "期末复习",
+            "期末存货的计价",
+            "期末余额",
+            "模拟考试",
+            "考试安排",
+            "心理测验",
+            "软件测试",
+            "小考成績",
+            "科举考试制度的演变",
+            "课后练习",
+            "第 3 周讲义",
         ] {
             assert!(!looks_like_assessment(title), "{title}");
         }

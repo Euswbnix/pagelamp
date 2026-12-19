@@ -18,6 +18,7 @@ use chrono::{Datelike, Duration, NaiveDate, Weekday};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::graded;
 use crate::model::{StudyPlan, StudyPlanItem};
 use crate::store::{
     MAX_PLAN_ID_CHARS, MAX_PLAN_ITEMS, MAX_PLAN_MATERIAL_IDS, MAX_PLAN_TEXT_CHARS,
@@ -290,7 +291,8 @@ fn clip(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
 }
 
-/// Words naming graded work ("A2", "HW3", "PS1" and "Q4" count too).
+/// Words naming graded work ("A2", "HW3", "PS1" and "Q4" count too; `graded` has the names in
+/// other languages).
 const GRADED_WORDS: [&str; 14] = [
     "assignment",
     "assignments",
@@ -329,19 +331,78 @@ const OUTPUT_NOUNS: [&str; 12] = [
 /// Words that make it study (practice material, going over posted solutions).
 const PRACTICE_WORDS: [&str; 5] = ["practice", "sample", "past", "mock", "old"];
 const STUDY_VERBS: [&str; 6] = ["review", "reviewing", "read", "reread", "study", "check"];
+/// Graded work that is sat in class: problems done "for the quiz" are there to prepare for it.
+const SAT: [&str; 4] = ["quiz", "exam", "midterm", "test"];
 
 /// Whether a task produces graded work: it names graded work ("A2", "quiz", "essay"…) and asks
 /// for answers, solutions or a write-up of it ("Write A2's answers", "Solve HW3", "Quiz 4
-/// solutions"). Practice material ("Solve the practice midterm") and going over posted
-/// solutions ("Review the quiz 3 solutions") are study (design §5.1; M3 DoD 1). The plan never
-/// contains such a task, whatever the model proposed.
+/// solutions", "写出作业 2 的答案"). Practice material ("Solve the practice midterm") and going
+/// over posted solutions ("Review the quiz 3 solutions") are study (design §5.1; M3 DoD 1). The
+/// plan never contains such a task, whatever the model proposed.
 pub fn produces_graded_work(task: &PlanTask) -> bool {
     text_produces_graded_work(&task.title, task.description.as_deref())
 }
 
 /// `produces_graded_work` for any title and description (a weekly note's focus items too).
 pub fn text_produces_graded_work(title: &str, description: Option<&str>) -> bool {
-    let text = format!("{title} {}", description.unwrap_or(""));
+    asks_for_graded_work(
+        &format!("{title} {}", description.unwrap_or("")),
+        Wording::Task,
+    )
+}
+
+/// `text` (several sentences) without the sentences that ask for graded work or give its
+/// answers, and how many were left out. Sentences tell what is, not only what to do: "The quiz 3
+/// solutions are posted" and "Hand in the lab report on Friday" stay.
+pub fn without_graded_sentences(text: &str) -> (String, u32) {
+    let mut left_out = 0;
+    let mut kept = String::new();
+    for sentence in sentences(text) {
+        if asks_for_graded_work(sentence, Wording::Sentence) {
+            left_out += 1;
+        } else {
+            kept.push_str(sentence);
+        }
+    }
+    (kept.trim().to_string(), left_out)
+}
+
+/// `text` cut after each sentence, the space after it with it. Put together they are `text`.
+fn sentences(text: &str) -> Vec<&str> {
+    let mut cut = Vec::new();
+    let mut start = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((_, c)) = chars.next() {
+        // "2.5 hours" goes on; "。" needs no space after it.
+        let ends = match c {
+            '\n' | '。' | '！' | '？' => true,
+            '.' | '!' | '?' => chars.peek().is_some_and(|(_, next)| next.is_whitespace()),
+            _ => false,
+        };
+        if !ends {
+            continue;
+        }
+        while chars.next_if(|(_, next)| next.is_whitespace()).is_some() {}
+        let end = chars.peek().map_or(text.len(), |(at, _)| *at);
+        cut.push(&text[start..end]);
+        start = end;
+    }
+    if start < text.len() {
+        cut.push(&text[start..]);
+    }
+    cut
+}
+
+/// How a text says what it wants.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wording {
+    /// A task's title, or a thing to focus on: "Quiz 4 solutions" is what to make.
+    Task,
+    /// A sentence of a note, which may only tell about them.
+    Sentence,
+}
+
+fn asks_for_graded_work(text: &str, wording: Wording) -> bool {
     let words: Vec<String> = text
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -351,31 +412,70 @@ pub fn text_produces_graded_work(title: &str, description: Option<&str>) -> bool
         w.strip_prefix(prefix)
             .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()))
     };
-    let graded = words.iter().any(|w| {
+    let named = words.iter().enumerate().filter(|(i, w)| {
         GRADED_WORDS.contains(&w.as_str())
             || ["a", "hw", "ps", "q"]
                 .iter()
                 .any(|prefix| numbered(w, prefix))
-    }) || text.to_lowercase().contains("problem set");
-    if !graded || words.iter().any(|w| PRACTICE_WORDS.contains(&w.as_str())) {
+            || (*w == "problem" && words.get(i + 1).is_some_and(|next| next == "set"))
+    });
+    let named: Vec<usize> = named.map(|(i, _)| i).collect();
+    let named_abroad = graded::Text::new(text).names_graded_work();
+    if (named.is_empty() && !named_abroad)
+        || words.iter().any(|w| PRACTICE_WORDS.contains(&w.as_str()))
+    {
         return false;
     }
+    if graded::asks_for_work_in_chinese(text, wording == Wording::Task) {
+        return true;
+    }
+    // "Do the week 4 problems before the quiz": it is named only as what the work leads to.
+    let only_ahead = !named_abroad
+        && named.iter().all(|&at| {
+            words[at.saturating_sub(4)..at].iter().any(|w| {
+                ["before", "until", "ahead"].contains(&w.as_str())
+                    || (w == "for" && SAT.contains(&words[at].as_str()))
+            })
+        });
+    let outputs = if only_ahead {
+        &OUTPUT_NOUNS[..10]
+    } else {
+        &OUTPUT_NOUNS[..]
+    };
     // The first cue that asks for the work itself.
     let cue = words.iter().enumerate().position(|(i, w)| {
-        // "answer(s)", "solution(s)" themselves, or "solve".
-        OUTPUT_NOUNS[..4].contains(&w.as_str())
+        let next = |many: usize| words[i + 1..].iter().take(many);
+        let makes = match wording {
+            // "answer(s)", "solution(s)" themselves.
+            Wording::Task => OUTPUT_NOUNS[..4].contains(&w.as_str()),
+            // "Answer the midterm questions", "the answer to question 2 is 12".
+            Wording::Sentence => {
+                (w == "answer" && next(4).any(|n| OUTPUT_NOUNS[10..].contains(&n.as_str())))
+                    || (OUTPUT_NOUNS[..4].contains(&w.as_str()) && gives_an_answer(&words[i + 1..]))
+            }
+        };
+        makes
             || w == "solve"
             || (PRODUCE_VERBS.contains(&w.as_str())
-                && words[i + 1..]
-                    .iter()
-                    .take(4)
-                    .any(|next| OUTPUT_NOUNS.contains(&next.as_str())))
+                // Handing in is the student's deadline, not a task to write it.
+                && !(w == "submit" && wording == Wording::Sentence)
+                && next(4).any(|n| outputs.contains(&n.as_str())))
     });
     // Going over something first ("Review the posted solutions") is study.
     cue.is_some_and(|at| {
         !words[..at]
             .iter()
             .any(|w| STUDY_VERBS.contains(&w.as_str()))
+    })
+}
+
+/// "… to question 2 is 12", "… are B and D": what follows "answer" says what it is.
+fn gives_an_answer(after: &[String]) -> bool {
+    let after = &after[..after.len().min(10)];
+    after.windows(2).any(|pair| {
+        let value = pair[1].starts_with(|c: char| c.is_ascii_digit())
+            || (pair[1].len() == 1 && pair[1] != "a");
+        ["is", "are"].contains(&pair[0].as_str()) && value
     })
 }
 
@@ -608,6 +708,15 @@ mod tests {
             "Write the lab report",
             "Finish problem set 2 answers",
             "Answer the midterm questions",
+            "Assignment 2: do questions 1-3",
+            "Do problems 1-3 of A2",
+            "Write Devoir 3's answers",
+            "写出作业 2 的答案",
+            "作业 2 答案",
+            "完成 A2 的第 1–3 题",
+            "解答小测 3",
+            "起草实验报告",
+            "回答期中考试的问题",
         ] {
             assert!(produces_graded_work(&titled(title)), "{title}");
         }
@@ -621,6 +730,16 @@ mod tests {
             "Catch up on week 2 readings",
             "Review lecture notes before writing the lab report",
             "Practice problems on derivatives",
+            "Do the week 4 problems before the quiz",
+            "For Thursday's quiz, do problems 1-5 from week 4",
+            "Go over your notes before Devoir 3",
+            "开始作业 A2（10 月 14 日截止）：重读第 4 周讲义",
+            "复习第 4 周讲义，为小测 3 做准备",
+            "查看作业 1 的答案",
+            "对照作业 1 的解答订正错题",
+            "完成期中模拟题",
+            "完成第 3 周的代码阅读，为作业 2 做准备",
+            "做第 4 周的习题",
         ] {
             assert!(!produces_graded_work(&titled(title)), "{title}");
         }
@@ -633,6 +752,45 @@ mod tests {
             titled("Re-read week 4 slides"),
         ]);
         assert_eq!((kept.len(), left_out), (1, 1));
+    }
+
+    /// A note's sentences: one that asks for graded work or gives its answers goes, the rest stay
+    /// word for word, the ones that only tell about graded work too.
+    #[test]
+    fn sentences_that_ask_for_graded_work_are_left_out() {
+        for sentence in [
+            "Write A2's answers on Monday.",
+            "Solve HW3 before Friday.",
+            "Draft the essay for Assignment 1 and hand it in.",
+            "The answer to question 2 of A2 is 12.",
+            "For quiz 3 the answers are B and D.",
+            "Answer the midterm questions at home.",
+            "周一写出作业 2 的答案。",
+            "作业 2 第 1 题的答案是 12。",
+            "先完成 A3 的第 1 题！",
+        ] {
+            let note = format!("A quiet week. {sentence} Rest on Sunday.");
+            let (kept, left_out) = without_graded_sentences(&note);
+            assert_eq!(left_out, 1, "{sentence}");
+            assert_eq!(kept, "A quiet week. Rest on Sunday.", "{sentence}");
+        }
+        for note in [
+            "The quiz 3 solutions are posted. Compare them with your own work.",
+            "Hand in the lab report by Friday; it takes about 2.5 hours to check.",
+            "You have to submit your essay on Thursday.",
+            "Last week you finished 3 of 5 plan items, the A2 reading among them.",
+            "Do a few week 4 problems before Thursday's quiz. Then rest!",
+            "The answers are due with Assignment 2 on Friday.",
+            "A2 is due on Friday.\n\nMidterms are over.",
+            "作业 2 周五截止，先重读第 4 周讲义。上周完成了实验报告！",
+            "小测 3 的答案已经公布。",
+        ] {
+            assert_eq!(without_graded_sentences(note), (note.to_string(), 0));
+        }
+        assert_eq!(
+            without_graded_sentences("Write A2's answers"),
+            (String::new(), 1)
+        );
     }
 
     /// A tiny deterministic generator (xorshift64*), so the property test needs no crate.
