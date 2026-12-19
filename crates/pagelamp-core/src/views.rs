@@ -594,9 +594,19 @@ pub fn session_courses(store: &Store, course: &Course, at: AsOf) -> Result<Sessi
 /// Timeline of one course: its resolved dates, phase and week (see `timeline`), without a
 /// week when the course's lifecycle leaves the week-based views (`CourseData::state`).
 pub fn course_timeline(store: &Store, course: &Course, at: AsOf) -> Result<CourseTimeline> {
+    Ok(course_timeline_and_length(store, course, at)?.0)
+}
+
+/// `course_timeline`, and whether the course runs the full year (`ResolvedTerm::full_year`).
+pub fn course_timeline_and_length(
+    store: &Store,
+    course: &Course,
+    at: AsOf,
+) -> Result<(CourseTimeline, bool)> {
     let data = CourseData::load(store, course)?;
     let lend = data.session_lend(store, course, at, true)?;
-    Ok(data.state(course, at, lend.as_ref(), true).1)
+    let (resolved, timeline, _) = data.state(course, at, lend.as_ref(), true);
+    Ok((timeline, resolved.full_year))
 }
 
 /// "What's going on in this course right now". `course` is resolved with

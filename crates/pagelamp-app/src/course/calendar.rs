@@ -806,7 +806,7 @@ impl App {
         course: &Course,
         at: AsOf,
     ) -> Result<CourseCalendarView> {
-        let timeline = views::course_timeline(store, course, at)?;
+        let (timeline, full_year) = views::course_timeline_and_length(store, course, at)?;
         let accepted_row = store.accepted_calendar(&course.id)?;
         // What accepting each proposal would change, against the calendar in force now (another
         // proposal may have been accepted since it was made).
@@ -819,7 +819,7 @@ impl App {
             .calendar_proposals(&course.id)?
             .into_iter()
             .map(|row| {
-                let outcome = outcome_of(&row.calendar, &current, at.today, false);
+                let outcome = outcome_of(&row.calendar, &current, at.today, full_year);
                 CalendarProposal {
                     resulting_week_today: outcome.resulting_week_today,
                     resulting_phase: outcome.resulting_phase,
