@@ -1,8 +1,10 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { aiKeys } from "@/api/ai-queries";
 import { ApiError } from "@/api/errors";
 import { createMockApi } from "@/api/mock";
 import { queryKeys } from "@/api/queries";
+import { createQueryClient } from "@/app/Providers";
 import { formatIsoDate, todayIso } from "@/lib/format";
 import { paths } from "@/lib/routes";
 import { renderRoute } from "@/test/render";
@@ -331,6 +333,45 @@ describe("Courses → Weekly note", () => {
     const write = within(await card()).getByRole("button", { name: "Write my weekly note" });
     await waitFor(() => expect(document.activeElement).toContainElement(write));
     expect(document.activeElement).not.toBe(document.body);
+  });
+
+  // With the app's own query client: there an estimate stays as it is for 30 seconds, so nothing
+  // but the run's end reads it again.
+  it("offers to go over the budget at once when the budget held the run back", async () => {
+    const api = mockApi({ now: () => TUESDAY });
+    const before = await api.estimateGeneration({ feature: "weekly_note" });
+    const estimate = vi.spyOn(api, "estimateGeneration").mockResolvedValue(before);
+    vi.spyOn(api, "writeWeeklyNote").mockImplementation(() => {
+      // Another run took what was left of the budget since the estimate.
+      estimate.mockResolvedValue({ ...before, would_block: "budget_reached" });
+      return Promise.reject(
+        new ApiError("blocked", "The AI gate stopped this run.", { blocked: "budget_reached" }),
+      );
+    });
+    const { user } = renderRoute("/courses", { api, queryClient: createQueryClient() });
+    const tick = { name: "Go over the budget this time" };
+    const button = await writeButton();
+    expect(within(await card()).queryByRole("checkbox", tick)).toBeNull();
+    await user.click(button);
+    expect(await within(await card()).findByRole("checkbox", tick)).toBeInTheDocument();
+  });
+
+  it("reads what a run changed again when it ends, and asks no model server", async () => {
+    const api = mockApi({ now: () => TUESDAY });
+    const client = createQueryClient();
+    const month = [...aiKeys.all, "usage", null];
+    const asked = [aiKeys.localServers(), aiKeys.codex(), [...aiKeys.all, "models", "x"]];
+    for (const queryKey of [month, aiKeys.status(), ...asked]) client.setQueryData(queryKey, {});
+    const { user } = renderRoute("/courses", { api, queryClient: client });
+    const estimate = vi.spyOn(api, "estimateGeneration");
+    const button = await writeButton();
+    const before = estimate.mock.calls.length;
+    await user.click(button);
+    await screen.findByRole("article", { name: /^Weekly note for .+ to / });
+    await waitFor(() => expect(estimate.mock.calls.length).toBeGreaterThan(before));
+    const stale = (queryKey: readonly unknown[]) => client.getQueryState(queryKey)?.isInvalidated;
+    expect(stale(month)).toBe(true);
+    expect(asked.map(stale)).toEqual([false, false, false]);
   });
 
   it("copies the note with its focus list and the AI-generated label", async () => {
