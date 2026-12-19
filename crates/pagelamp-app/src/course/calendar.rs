@@ -1252,22 +1252,18 @@ fn scan_course(
             }
             // The same for what was accepted before, and for the dates an AI read that the student
             // has made their own since.
+            let mut by_ai = Vec::new();
+            if current.is_students_own() && !undecided {
+                by_ai = store.calendars_from(&course.id, CalendarOrigin::Ai)?;
+                by_ai.extend(store.calendars_from(&course.id, CalendarOrigin::AiApp)?);
+            }
             let is_accepted = |row: &&CalendarRow| {
                 automatic && row.state == CalendarState::Superseded && is_decided(row)
             };
-            for row in rows.iter().filter(is_accepted) {
+            for row in rows.iter().chain(&by_ai).filter(is_accepted) {
                 let since = since(row)?;
                 if since.is_answered(false) || since.is_only_unread() {
                     return nothing_to_ask();
-                }
-            }
-            if current.is_students_own() && !undecided {
-                let mut by_ai = store.calendars_from(&course.id, CalendarOrigin::Ai)?;
-                by_ai.extend(store.calendars_from(&course.id, CalendarOrigin::AiApp)?);
-                for row in by_ai.iter().filter(is_accepted) {
-                    if since(row)?.is_only_unread() {
-                        return nothing_to_ask();
-                    }
                 }
             }
         }
@@ -2641,6 +2637,33 @@ mod tests {
         assert!(after_a_sync(&store, &course).is_empty());
         let asked = own_scan(&store, &course).unwrap();
         assert_eq!(asked.calendar.final_exam_on, Some(date("2026-12-15")));
+    }
+
+    const WEEK: &str = "Reading week: October 26-30, 2026 (no classes).";
+
+    /// The student accepted a reading week that only the AI found, and saved another one since.
+    /// An announcement that names the AI's is no news then, and one that names a third is.
+    #[test]
+    fn a_week_of_an_ai_that_the_student_changed_isnt_asked_again() {
+        let more = "We don't meet in the last full week of October.\n";
+        let third = "Reading week: October 19-23, 2026 (no classes).";
+        for (text, news) in [(WEEK, false), (third, true)] {
+            let (store, course) = demo();
+            outline(&store, &format!("{BARE}{more}"));
+            let found = after_a_sync(&store, &course).remove(0);
+            dismiss(&store, found.id);
+            let read = read_by_ai_with_a_week(&store, &found, more.trim());
+            let mut calendar = accept(&store, read).calendar;
+            calendar.breaks[0].span = DateSpan {
+                start: date("2026-11-09"),
+                end: date("2026-11-13"),
+            };
+            let saved = store.set_student_calendar(COURSE, Some(&calendar), later());
+            assert!(saved.unwrap().is_some());
+            announce(&store, "1", text, "2026-09-04");
+            assert_eq!(!after_a_sync(&store, &course).is_empty(), news, "{text}");
+            assert!(own_scan(&store, &course).is_some(), "{text}");
+        }
     }
 
     /// A second reading week in the outline is asked about, and gone before the student answers:
