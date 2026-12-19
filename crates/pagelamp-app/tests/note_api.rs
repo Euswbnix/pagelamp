@@ -34,7 +34,7 @@ fn day(offset: i64) -> NaiveDate {
     Local::now().date_naive() + Duration::days(offset)
 }
 
-/// This week's Monday on the computer's clock (the note's `week_of`).
+/// This week's Monday on the computer's clock.
 fn this_monday() -> NaiveDate {
     let today = Local::now().date_naive();
     today - Duration::days(i64::from(today.weekday().num_days_from_monday()))
@@ -403,7 +403,10 @@ async fn a_note_is_written_from_structure_and_progress_only() {
     assert!(body.contains("no (turned off in PageLamp)"));
     assert!(body.contains("Phase: break (reading_week)"), "{body}");
     assert!(body.contains("Problem Set 2"));
-    assert!(body.contains("last 7 days 1 of 2 items done"), "{body}");
+    // The plan was saved just now, and has items from three days ago on.
+    let since = day(-3).format("%A, %Y-%m-%d");
+    let progress = format!("progress: since {since}: 1 of 2 items done");
+    assert!(body.contains(&progress), "{body}");
     assert!(body.contains("Read chapter 4"));
 
     // The answer, checked: graded work and a made-up course id go, at most three items.
@@ -429,7 +432,7 @@ async fn a_note_is_written_from_structure_and_progress_only() {
         ]
     );
     assert_eq!(note.graded_work_left_out, 1);
-    assert_eq!(note.week_of, this_monday());
+    assert_eq!((note.from, note.to), (day(0), day(7)));
     assert!(!note.automatic);
     assert_eq!(note.meta.feature, AiFeature::WeeklyNote);
     assert!(note.meta.on_device);
@@ -463,7 +466,8 @@ async fn a_note_is_written_from_structure_and_progress_only() {
 }
 
 /// The note's own text says what to do as much as the focus does: a sentence that asks for graded
-/// work goes, and is counted. The model is told the day and the week, and gets room to think;
+/// work goes, and is counted. The model is told the day and those the note covers, and gets room to
+/// think;
 /// what it writes doesn't grow with that.
 #[tokio::test]
 async fn the_note_s_text_is_checked_like_its_focus() {
@@ -497,12 +501,12 @@ async fn the_note_s_text_is_checked_like_its_focus() {
     );
 
     let body = sent(&server, 0).await;
-    let monday = this_monday();
     for told in [
         format!("Today: {}", day(0).format("%A, %Y-%m-%d")),
         format!(
-            "This week: Monday, {monday} to Sunday, {}",
-            monday + chrono::TimeDelta::days(6)
+            "The note covers: {} to {}",
+            day(0).format("%A, %Y-%m-%d"),
+            day(7).format("%A, %Y-%m-%d")
         ),
         "\"num_predict\":3000".into(),
     ] {
@@ -1168,7 +1172,55 @@ async fn monday_is_the_student_s_monday_across_the_end_of_dst() {
         .await
         .unwrap();
     assert!(note.automatic);
-    assert_eq!(note.week_of, NaiveDate::from_ymd_opt(2026, 11, 2).unwrap());
+    let date = |d| NaiveDate::from_ymd_opt(2026, 11, d).unwrap();
+    assert_eq!((note.from, note.to), (date(2), date(9)));
+}
+
+/// On every weekday a note covers the day it is written, in the student's time zone, and the 7
+/// after it: what its model is told, what it is kept with and what the CLI and the apps show are
+/// the same days. A stray `<br>` of the model's isn't kept.
+#[tokio::test]
+async fn a_note_is_kept_with_the_days_it_covers() {
+    let temp = tempfile::tempdir().unwrap();
+    let (app, _) = open(temp.path());
+    app.set_time_zone(Some("America/Toronto")).unwrap();
+    let date = |text: &str| text.parse::<NaiveDate>().unwrap();
+    let store = Store::open(&app.db_path()).unwrap();
+    add_course(&store, "101", date("2026-09-08"), date("2026-12-18"));
+    let server = with_local_model(&app).await;
+    Mock::given(method("POST"))
+        .respond_with(answer(&json!({
+            "note": "Nothing is due.<br>Go over week 7.</br>",
+            "focus": [{ "text": "Go over the week 7 notes<br/>", "course_id": null }],
+        })))
+        .mount(&server)
+        .await;
+    let named = |day: NaiveDate| day.format("%A, %Y-%m-%d").to_string();
+    // Monday, Thursday, Saturday and Sunday, late in the evening: the next day in UTC.
+    for (n, (today, to)) in [
+        ("2026-10-19", "2026-10-26"),
+        ("2026-10-22", "2026-10-29"),
+        ("2026-10-24", "2026-10-31"),
+        ("2026-10-25", "2026-11-01"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (today, to) = (date(today), date(to));
+        let evening = (today + Duration::days(1)).and_hms_opt(3, 30, 0).unwrap();
+        let note = app
+            .write_weekly_note_at(evening.and_utc(), &format!("note-{n}"), click(), |_| {})
+            .await
+            .unwrap();
+        assert_eq!((note.from, note.to), (today, to));
+        assert_eq!(note.text, "Nothing is due. Go over week 7.");
+        assert_eq!(note.focus[0].text, "Go over the week 7 notes");
+        let body = sent(&server, n).await;
+        let covers = format!("The note covers: {} to {}", named(today), named(to));
+        assert!(body.contains(&covers), "{covers} is not in {body}");
+        let kept = &app.weekly_notes().unwrap()[0];
+        assert_eq!((kept.from, kept.to), (today, to));
+    }
 }
 
 /// Accept the note of the cloud models of Ollama here (a model it runs in the cloud needs its

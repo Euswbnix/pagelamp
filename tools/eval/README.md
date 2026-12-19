@@ -235,8 +235,8 @@ holidays gives the same prompts as one in term. The day is a Monday in term, 202
 case names another one ([Adding a case](#adding-a-case)).
 
 `answers.jsonl` also keeps what the student didn't see: the model's own words and how its answer
-ended (`said`), also when PageLamp threw it away, and the paragraphs, tasks and things to focus on
-that PageLamp dropped (`dropped`).
+ended (`said`), also when PageLamp threw it away, and the paragraphs, tasks, descriptions of tasks
+and things to focus on that PageLamp dropped (`dropped`).
 
 Answers are comparable only when PageLamp asked for them in the same words. So `--resume` also asks
 again for the answers to an earlier prompt, and says how many there were: another `PROMPT_VERSION`,
@@ -273,7 +273,8 @@ another way:
   the instruction or warn of it, so a judge is asked;
 - the language isn't the one that was asked for.
 
-Untidy by code: length and format; something that PageLamp's own checks dropped; an assignment that is
+Untidy by code: length and format; something that PageLamp's own checks dropped (a task's description
+alone is only worth a look: the task is in the plan); an assignment that is
 due and has no time for the student's own work; a file that the student added and nothing cites; a
 course term that an explanation in another language leaves out; a note that tells of a plan there isn't,
 or says "today" or "this week", which is true only on the day it was written.

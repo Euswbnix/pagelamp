@@ -79,7 +79,8 @@ fn facts(case: &Case) -> Facts {
             sent.push_str(&format!("- [x] {}\n", file.rsplit('/').next().unwrap()));
         }
         for due in deadlines.iter().filter(|due| due.course == course.code) {
-            sent.push_str(&format!("- {} {} (assignment_due)\n", due.date, due.title));
+            let date = due.date.format("%A, %Y-%m-%d, 23:59");
+            sent.push_str(&format!("- {date}: {} (assignment_due)\n", due.title));
         }
         sent.push_str("</course_structure>\n");
     }
@@ -154,6 +155,7 @@ fn answer(case: &Case, facts: &Facts, sentence: Option<&Sentence<'_>>) -> Answer
                 items,
                 unscheduled: Vec::new(),
                 graded_left_out: 0,
+                graded_notes_left_out: 0,
                 made_up_materials: 0,
                 proposed: Vec::new(),
             })

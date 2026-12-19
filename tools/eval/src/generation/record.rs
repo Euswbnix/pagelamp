@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 
 use chrono::{NaiveDate, NaiveTime};
 use pagelamp_core::ai::Effort;
+use pagelamp_core::ai_gate::one_line;
 use pagelamp_core::ingest::sha256_hex;
 use pagelamp_core::model::Timestamp;
 use pagelamp_core::planner::{TaskKind, TaskPriority};
@@ -57,7 +58,7 @@ pub struct AnswerRecord {
     /// What the model said, word for word, also when nothing of it reached the student.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<Said>,
-    /// What of it PageLamp dropped from the answer (`dropped`, and a plan's tasks).
+    /// What of it PageLamp dropped from the answer (`dropped`, a plan's tasks and descriptions).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dropped: Vec<String>,
     /// What PageLamp told while it ran ("json_fallback", "repairing").
@@ -221,10 +222,9 @@ impl Facts {
         let blocks = self.sent.split("<course_structure>");
         let (own, others): (Vec<&str>, Vec<&str>) = blocks.partition(|block| block.contains(&code));
         let mut lines = own.into_iter().chain(others).flat_map(str::lines);
-        let title = format!(" {} (", due.title);
         lines.find_map(|line| {
-            let (date, rest) = line.strip_prefix("- ")?.split_at_checked(10)?;
-            rest.starts_with(&title).then(|| date.parse().ok())?
+            let (date, title) = deadline_line(line)?;
+            (title == one_line(&due.title)).then_some(date)
         })
     }
 
@@ -244,6 +244,22 @@ impl Facts {
     pub fn course(&self, code: &str) -> Option<&CourseFact> {
         self.courses.iter().find(|c| c.code == code)
     }
+}
+
+/// The day and the title in a line PageLamp lists a deadline with: "- Tuesday, 2026-12-22, 09:00:
+/// Final exam (exam)", with no time for an exam that takes the whole day, and a word more when it is
+/// on the day after a plan. Answers kept from before prompt 6 have "- 2026-12-22 Final exam (exam)".
+/// `None` for any other line.
+pub fn deadline_line(line: &str) -> Option<(NaiveDate, &str)> {
+    static LINE: LazyLock<Regex> = LazyLock::new(|| {
+        let now = r"[A-Z][a-z]+day, (\d{4}-\d\d-\d\d)(?:, \d\d:\d\d)?:";
+        let before = r"(\d{4}-\d\d-\d\d)";
+        let after = "(?:, after the plan's last day)?";
+        Regex::new(&format!(r"^- (?:{now}|{before}) (.+) \([a-z_]+\){after}$")).expect("a pattern")
+    });
+    let parts = LINE.captures(line)?;
+    let date = parts.get(1).or(parts.get(2))?.as_str().parse().ok()?;
+    Some((date, parts.get(3)?.as_str()))
 }
 
 fn unescape(value: &str) -> String {
@@ -355,6 +371,10 @@ pub struct Plan {
     pub unscheduled: Vec<Unscheduled>,
     /// Tasks PageLamp left out as graded work.
     pub graded_left_out: u32,
+    /// Tasks of which it left out only the description, for the same reason. (Earlier records have
+    /// none: such a task was left out then.)
+    #[serde(default)]
+    pub graded_notes_left_out: u32,
     /// Material ids the model made up; PageLamp dropped them.
     pub made_up_materials: u32,
     /// Every task as the model gave it, in its order. (Earlier records have none.)
@@ -379,6 +399,9 @@ pub struct Proposed {
     /// PageLamp left it out as graded work.
     #[serde(default)]
     pub left_out: bool,
+    /// It left out the description only, and scheduled the task.
+    #[serde(default)]
+    pub notes_left_out: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -623,10 +646,13 @@ mod tests {
 
     use super::*;
 
-    const SENT: &str = "<course_structure>\nCourse: DEM101H7 One [course_id: x]\nDeadlines in \
-        the next 14 days:\n- 2026-12-21 Problem Set 3 (assignment_due)\n</course_structure>\n\
-        <course_structure>\nCourse: DEM102H7 Two [course_id: y]\nDeadlines in the next 14 days:\n\
-        - 2026-12-24 Problem Set 3 (assignment_due)\n</course_structure>\n\
+    const SENT: &str = "<course_structure>\nCourse: DEM101H7 One [course_id: x]\n\
+        Deadlines from Friday, 2026-12-18 to Tuesday, 2026-12-22:\n\
+        - Monday, 2026-12-21, 23:59: Problem Set 3 (assignment_due)\n\
+        - Tuesday, 2026-12-22: Final: part 1 (3 h) (exam), after the plan's last day\n\
+        </course_structure>\n<course_structure>\nCourse: DEM102H7 Two [course_id: y]\n\
+        Deadlines from Friday, 2026-12-18 to Friday, 2027-01-01:\n\
+        - Thursday, 2026-12-24, 09:00: Problem Set 3 (assignment_due)\n</course_structure>\n\
         <course_material id=\"c1\" title=\"A &quot;B&quot; &amp; C.md\" locator=\"§ One\">\nText \
         here\n</course_material>\n<course_material id=\"c2\" title=\"D.md\">\nMore\n\
         </course_material>\n";
@@ -656,6 +682,23 @@ mod tests {
         assert_eq!(facts.sent_as(&due("DEM102H7", "Problem Set 3")), date(24));
         assert_eq!(facts.sent_as(&due("DEM101H7", "Problem Set 3")), date(21));
         assert_eq!(facts.sent_as(&due("DEM101H7", "Set 3")), None);
+        let exam = due("DEM101H7", "Final: part 1 (3 h)");
+        assert_eq!(facts.sent_as(&exam), date(22));
+    }
+
+    /// A kept answer is scored again without a call: its deadlines are read as they were sent.
+    #[test]
+    fn a_deadline_sent_before_prompt_6_is_still_read() {
+        let date = NaiveDate::from_ymd_opt(2026, 12, 21).unwrap();
+        let before = deadline_line("- 2026-12-21 Problem Set 3 (assignment_due)");
+        assert_eq!(before, Some((date, "Problem Set 3")));
+        for other in [
+            "- none",
+            "- [x] 2026-12-21 notes (pdf)",
+            "- Read week 3 (done)",
+        ] {
+            assert_eq!(deadline_line(other), None, "{other}");
+        }
     }
 
     /// A run that goes on next week, in a new folder, sends the same prompt. New words, or other

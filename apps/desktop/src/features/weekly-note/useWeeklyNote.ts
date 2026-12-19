@@ -1,4 +1,10 @@
-import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  type QueryKey,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { create } from "zustand";
@@ -69,6 +75,19 @@ export const useNoteRunStore = create<NoteRunStore>((set) => ({
 export function noteRunInFlight(): boolean {
   return useNoteRunStore.getState().run.phase === "running";
 }
+
+/**
+ * What a run changes, however it ends (a stopped or failed one can cost something too): the notes,
+ * and of the AI setup what is spent and what that does to the estimates ("Go over the budget this
+ * time" comes from there). Not `queryKeys.all`, as a plan or an explanation does: a note run goes on
+ * when the student leaves the page, and with the AI settings open that would ask the model servers.
+ */
+const CHANGED_BY_A_RUN: readonly QueryKey[] = [
+  weeklyNoteKeys.notes(),
+  aiKeys.status(),
+  [...aiKeys.all, "estimate"],
+  [...aiKeys.all, "usage"],
+];
 
 /** Starts and stops the app's weekly note run. */
 export function useWeeklyNoteRun() {
@@ -147,7 +166,9 @@ export function useWeeklyNoteRun() {
           end({ phase: "failed", error, server });
         }
       } finally {
-        await client.invalidateQueries({ queryKey: weeklyNoteKeys.notes() });
+        await Promise.all(
+          CHANGED_BY_A_RUN.map((queryKey) => client.invalidateQueries({ queryKey })),
+        );
       }
     },
     [api, client],

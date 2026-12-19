@@ -294,8 +294,8 @@ pub enum EventKind {
     Other,
 }
 
-/// `course_hint` is internal to syncing (never serialised by the facade); it is always nil in
-/// values the facade returns.
+/// `course_hint` is what a calendar feed calls the course: never shown, only given back
+/// (`is_listed_deadline`).
 #[uniffi::remote(Record)]
 pub struct Event {
     pub id: String,
@@ -1387,6 +1387,7 @@ pub struct UnscheduledTask {
 #[uniffi::remote(Enum)]
 pub enum PlanWarningCode {
     GradedWorkLeftOut,
+    GradedNotesLeftOut,
     UnknownMaterialsDropped,
 }
 
@@ -1396,7 +1397,7 @@ pub struct PlanWarning {
     pub count: u32,
 }
 
-/// The facade's draft without the two lists only the evaluation of the prompts reads: a remote
+/// The facade's draft without the three lists only the evaluation of the prompts reads: a remote
 /// mirror has to carry every field. The conversion names them all, so a new one is a compile
 /// error here too.
 #[derive(Clone, Debug, uniffi::Record)]
@@ -1416,6 +1417,7 @@ impl From<pagelamp_app::ai::GeneratedStudyPlan> for GeneratedStudyPlan {
             warnings,
             proposed: _,
             graded_left_out: _,
+            graded_notes_left_out: _,
         } = draft;
         GeneratedStudyPlan {
             meta,
@@ -1509,7 +1511,8 @@ pub struct NoteFocus {
 #[uniffi::remote(Record)]
 pub struct WeeklyNote {
     pub meta: GenerationMeta,
-    pub week_of: IsoDate,
+    pub from: IsoDate,
+    pub to: IsoDate,
     pub text: String,
     pub focus: Vec<NoteFocus>,
     pub automatic: bool,

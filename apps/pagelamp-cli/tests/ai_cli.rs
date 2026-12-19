@@ -967,7 +967,7 @@ fn nothing_to_write_about_is_said_before_the_note_runs() {
         let output = pagelamp(&home, args);
         let err = failed(&output);
         assert!(
-            err.contains("blocked: nothing_to_write — there is nothing to write about this week"),
+            err.contains("blocked: nothing_to_write — there is nothing to write about: no active"),
             "{args:?}: {err}"
         );
         assert!(stdout(&output).is_empty(), "{args:?}: no estimate line");
@@ -1071,8 +1071,10 @@ fn a_cloud_model_behind_a_local_server_is_disclosed_as_such() {
         shown.contains(
             "A study plan or a weekly note covers several courses, also those AI may not read \
              (which it says; their titles and dates go, never their text), and sends PageLamp's \
-             ids, which include your Canvas site's address or your folder and file names. A study \
-             plan also sends the days it covers, your study hours and days off, and what you \
+             ids, which include your Canvas site's address or your folder and file names. They also \
+             send the deadlines in your calendar that no course is linked to. An entry whose title \
+             has a word such as quiz, test, exam, due or submit counts as one, even if it is your \
+             own (\"Eye exam\"). A study plan also sends the days it covers, your study hours and days off, and what you \
              type with --note; a weekly note, how much of your study plan you've done and what \
              it has for today."
         ),

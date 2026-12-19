@@ -93,7 +93,7 @@
     },
     "sent": {
       "heading": "What is sent, and to whom",
-      "structure": "Course structure: the course's name, term dates and current week, and whether it is in classes, a break or exams; the titles, dates and week numbers of its modules, materials, class events and deadlines; and whether AI may read its materials. A study plan or a weekly note covers several courses at once, whatever you answered about sharing their materials and including those marked “No AI” or with AI access turned off, and sends {{product}}'s ids for courses and materials, which include your Canvas site's address or your folder and file names. A study plan also sends the days it covers, your study hours and days off, and what you ask it to focus on; a weekly note also sends how much of your study plan you've done and what it has for today.",
+      "structure": "Course structure: the course's name, term dates and current week, and whether it is in classes, a break or exams; the titles, dates and week numbers of its modules, materials, class events and deadlines; and whether AI may read its materials. A study plan or a weekly note covers several courses at once, whatever you answered about sharing their materials and including those marked “No AI” or with AI access turned off, and sends {{product}}'s ids for courses and materials, which include your Canvas site's address or your folder and file names. They also send the deadlines in your calendar that no course is linked to. An entry whose title has a word such as quiz, test, exam, due or submit counts as one, even if it is your own (“Eye exam”). A study plan also sends the days it covers, your study hours and days off, and what you ask it to focus on; a weekly note also sends how much of your study plan you've done and what it has for today.",
       "material_text": "Text from your course materials, for explanations and to read course calendars. For an explanation: the week's materials (those of the last 14 days, if {{product}} doesn't know the course's weeks), as far as they fit; those whose titles look like graded work only if you include them. For a course calendar: the materials most likely to hold the dates (such as the syllabus, files it links to, the schedule, course information, the course home page, “Start here” modules and up to two announcements) and any you add, in full as far as they fit, plus passages with dates from other materials. Never from a course marked “No AI” or with AI access turned off.",
       "materialTextCloud": "The text of a course's materials is sent only if you answered “Yes, it's allowed” for the course. Before you answer, or if you aren't sure, none of it is sent.",
       "cloud": "It goes to {{name}} and is handled under {{name}}'s terms.",
@@ -294,7 +294,7 @@
     "price_unknown_not_acknowledged": "{{product}} has no price for this model, so your monthly budget holds back none of its runs. Its cost counts toward the budget only with OpenRouter, which says what it charged. Confirm to use it.",
     "weekly_run_cap_reached": "You've reached this week's run limit.",
     "backend_disabled_in_this_build": "This service isn't available in this version of {{product}}.",
-    "nothing_to_write": "There's nothing to write about this week yet: no active course, no deadline in the next 7 days and no study plan item.",
+    "nothing_to_write": "There's nothing to write about yet: no active course, no deadline in the next 7 days and no study plan item.",
     "no_course_to_plan": "There's no active course to plan for."
   },
   "modelError": {

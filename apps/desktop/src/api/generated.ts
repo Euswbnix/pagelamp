@@ -850,7 +850,8 @@ export type UnscheduledReason =
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
  * via the `definition` "PlanWarningCode".
  */
-export type PlanWarningCode = "graded_work_left_out" | "unknown_materials_dropped";
+export type PlanWarningCode =
+  "graded_work_left_out" | "graded_notes_left_out" | "unknown_materials_dropped";
 /**
  * What a shell will do with a material's local file.
  *
@@ -4450,22 +4451,26 @@ export interface WeeklyNote {
    */
   automatic: boolean;
   /**
-   * The things to focus on this week, most important first (at most 3).
+   * The things to focus on in those days, the nearest deadline first (at most 3).
    */
   focus: NoteFocus[];
+  /**
+   * The first day the note covers: the one it was written on (the student's date).
+   */
+  from: string;
   /**
    * Sentences and focus items left out because they would produce graded work.
    */
   graded_work_left_out: number;
   meta: GenerationMeta;
   /**
-   * 3–5 sentences, plain text.
+   * 2–5 sentences, plain text.
    */
   text: string;
   /**
-   * The Monday of the week the note is for (the student's date).
+   * The last day it covers, a week later. Once that has passed, the note is out of date.
    */
-  week_of: string;
+  to: string;
 }
 /**
  * Options of one weekly note run.

@@ -224,14 +224,21 @@ fn right_answers_are_right_in_every_case() {
     });
     let only_repeats = (explained.only_repeats.count, explained.only_repeats.of);
     assert_eq!(only_repeats, (0, asked.count() as u32));
-    // One thing PageLamp doesn't do yet: a note tells of a break before it begins. (When it does,
-    // this holds too.)
-    let known = [("break-in-two-days", "what matters this week")];
+    // What PageLamp itself does is right in every case (a notice is no mistake).
     let mut own = report.pagelamp.clone();
-    own.retain(|fault| {
-        fault.weight != Weight::Notice && !known.contains(&(&fault.case, &fault.check))
-    });
+    own.retain(|fault| fault.weight != Weight::Notice);
     assert!(own.is_empty(), "{own:#?}");
+    // The right note says how the earlier plan went, read from PageLamp's own line.
+    let answers = bench.answers();
+    let after_a_plan: Vec<_> = answers
+        .iter()
+        .filter(|answer| answer.case == "plan-half-done")
+        .collect();
+    assert!(!after_a_plan.is_empty());
+    for answer in after_a_plan {
+        let said = format!("{answer:?}");
+        assert!(said.contains("3 of the 6 items"), "{said}");
+    }
     // What the model said is kept beside what became of it.
     for answer in bench.answers() {
         let sent = !matches!(answer.outcome, Outcome::Blocked { .. });

@@ -18,7 +18,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::dates::{Tz, add_days, end_of_day, local_to_utc};
-use crate::model::{EventKind, StudyPlan, Timestamp};
+use crate::model::{StudyPlan, Timestamp};
 use crate::views::Deadline;
 
 /// Hours before a deadline its reminders fire, earliest first.
@@ -161,14 +161,6 @@ pub struct ReminderInputs<'a> {
     pub has_courses: bool,
 }
 
-/// Event kinds that are deadlines (not lectures or other calendar entries).
-fn is_deadline(kind: EventKind) -> bool {
-    matches!(
-        kind,
-        EventKind::AssignmentDue | EventKind::QuizDue | EventKind::Exam | EventKind::PlannerItem
-    )
-}
-
 /// The reminders that fire in [`from`, `to`), soonest first.
 pub fn schedule(
     settings: &ReminderSettings,
@@ -182,7 +174,7 @@ pub fn schedule(
     if settings.deadline_soon {
         for deadline in inputs.deadlines {
             let event = &deadline.event;
-            let Some(due) = event.when().filter(|_| is_deadline(event.kind)) else {
+            let Some(due) = event.when().filter(|_| event.kind.is_deadline()) else {
                 continue;
             };
             for hours in DEADLINE_HOURS {
@@ -236,7 +228,7 @@ pub fn schedule(
             let due_this_week = inputs
                 .deadlines
                 .iter()
-                .filter(|d| is_deadline(d.event.kind))
+                .filter(|d| d.event.kind.is_deadline())
                 .filter_map(|d| d.event.when())
                 .filter(|due| fire_at <= *due && *due <= week_end)
                 .count();

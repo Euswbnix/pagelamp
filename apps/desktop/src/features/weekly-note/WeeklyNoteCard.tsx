@@ -23,7 +23,7 @@ import { GenerateButton, GenerateSteps } from "@/features/ai/GenerateButton";
 import { useAiErrorText } from "@/features/ai/useAiErrorText";
 import { Section } from "@/features/courses/parts/Section";
 import { AI_SETUP_ENABLED } from "@/lib/features";
-import { formatDateTime, formatIsoDate } from "@/lib/format";
+import { formatDateTime, formatIsoDate, todayIso } from "@/lib/format";
 import { paths } from "@/lib/routes";
 import { useFocusOnMount } from "@/lib/useFocusOnMount";
 import {
@@ -35,18 +35,14 @@ import {
   useWeeklyNotes,
 } from "./useWeeklyNote";
 
-/** The Monday of the week `date` is in, as YYYY-MM-DD (local time). */
-function thisMonday(date: Date): string {
-  const back = (date.getDay() + 6) % 7;
-  const monday = new Date(date.getFullYear(), date.getMonth(), date.getDate() - back);
-  const m = String(monday.getMonth() + 1).padStart(2, "0");
-  const d = String(monday.getDate()).padStart(2, "0");
-  return `${monday.getFullYear()}-${m}-${d}`;
+/** The days `note` covers, as its texts name them. */
+function daysOf(note: WeeklyNote, language: string): { from: string; to: string } {
+  return { from: formatIsoDate(note.from, language), to: formatIsoDate(note.to, language) };
 }
 
 /**
  * Courses → Weekly note (design §5.3): between the week's facts and the study plan, the AI's few
- * sentences on the week and what to focus on, from structure only. "≈ $x" before Write; the run's
+ * sentences on the next days and what to focus on, from structure only. "≈ $x" before Write; the run's
  * stages and Stop (the app's one note run, a click's or Monday's); the note with its focus list,
  * the AI-generated line, Copy and Delete; the earlier notes. Only where the AI screens are built.
  */
@@ -93,7 +89,7 @@ function NoteCard() {
       description={
         shown ? (
           <>
-            {t("weekOf", { date: formatIsoDate(shown.week_of, i18n.language) })}
+            {t("covers", daysOf(shown, i18n.language))}
             {shown.automatic ? <> · {t("automatic")}</> : null}
           </>
         ) : null
@@ -214,7 +210,6 @@ function NoteView({
     const c = id ? courses.data?.find((s) => s.course.id === id) : undefined;
     return c ? (c.course.code ?? c.course.name) : null;
   };
-  const date = formatIsoDate(note.week_of, i18n.language);
   const label = aiGeneratedLabelText(note.meta, tai, i18n.language);
   const copy = [
     note.text,
@@ -234,7 +229,7 @@ function NoteView({
     <article
       ref={regionRef}
       tabIndex={-1}
-      aria-label={t("regionLabel", { date })}
+      aria-label={t("regionLabel", daysOf(note, i18n.language))}
       className="space-y-3 outline-none"
     >
       <p className="pl-prose text-sm">{note.text}</p>
@@ -274,9 +269,7 @@ function NoteView({
           {t("gradedLeftOut", { count: note.graded_work_left_out })}
         </p>
       ) : null}
-      {note.week_of !== thisMonday(new Date()) ? (
-        <p className="text-sm text-muted-foreground">{t("earlierWeek")}</p>
-      ) : null}
+      {note.to < todayIso() ? <p className="text-sm text-muted-foreground">{t("over")}</p> : null}
       <div className="flex flex-wrap items-start justify-between gap-2">
         <AiGeneratedLabel meta={note.meta} />
         <div className="flex items-center gap-1">

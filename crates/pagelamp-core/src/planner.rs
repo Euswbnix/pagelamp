@@ -12,14 +12,19 @@
 //!   there is room in their windows.
 //! - Placement: on the study day in the task's window with the most time left (ties: the
 //!   earliest), which spreads the work. A reading that others wait for goes on the first day with
-//!   room for it (one longer than a day begins on the first empty day), and the last review before a quiz or an exam on the latest of the emptiest days
-//!   before it. No review is put on the day of its course's quiz or exam. A task too long for any
-//!   single day is split across days, no part shorter than 15 minutes (up to 14 minutes of an
-//!   estimate are dropped for that); a task that doesn't fit at all is unscheduled.
+//!   room for it (one longer than a day on the first that is empty or from which it takes no more
+//!   parts than on empty days), and the last review before a quiz or an exam on the latest of the
+//!   emptiest days before it. No review is put on the day of its course's quiz or exam. A task too
+//!   long for any single day is split across days, no part shorter than 15 minutes (up to 14
+//!   minutes of an estimate are dropped for that); a task that doesn't fit at all is unscheduled.
 //! - Whatever finds a place by urgency alone, the hours spread evenly over the study days, finds
 //!   one here: a task that would be lost is placed before the others, more urgent ones included.
 //!   Where that doesn't help (mostly where too much is due within a few days), the whole plan goes
-//!   by urgency alone, and a reading comes first only where there is room left for that.
+//!   by urgency alone, and a reading comes first only where there is room left for that. With few
+//!   hours a week, what needs a whole study day finds its place too, if it costs no other task one.
+//!   And if something is left over, the plan is made once more with readings longer than a day
+//!   beginning on an empty day where there is one, and last reviews that don't wait for a late
+//!   reading anywhere before the test: the one with more tasks placed counts.
 //! - Limits of a saved plan (`store::MAX_PLAN_*`) are enforced; material and course ids the
 //!   context didn't contain are dropped.
 
@@ -216,11 +221,24 @@ fn even_share(hours_per_week: u32, days_off: &[Weekday]) -> u32 {
 
 /// Put `tasks` on days (see the module docs).
 pub fn schedule(tasks: &[PlanTask], input: &PlannerInput<'_>) -> PlannerOutput {
-    let frame = Frame::new(tasks, input);
-    // What finds a place by urgency alone: none of it may be lost to the order.
-    let plain = frame.place_plainly();
-    let places = frame.place_in_order(&plain);
-    frame.output(places.unwrap_or_else(|| frame.filled(plain)))
+    let mut frame = Frame::new(tasks, input);
+    let mut placed = frame.place_all();
+    if placed.iter().any(Vec::is_empty) {
+        // A long reading on what its first day has left, or a late last review, can take the only
+        // place of another task: once more without either, if that places more of them.
+        frame.room_first = true;
+        let other = frame.place_all();
+        let placed_of = |places: &Places| places.iter().filter(|parts| !parts.is_empty()).count();
+        if placed_of(&other) > placed_of(&placed) {
+            placed = other;
+        }
+    }
+    frame.output(placed)
+}
+
+/// Which tasks are on a day.
+fn have_a_place(places: &Places) -> Vec<bool> {
+    places.iter().map(|parts| !parts.is_empty()).collect()
 }
 
 /// The days each task is on, with its minutes there (none: it found no place).
@@ -233,8 +251,8 @@ enum Prefer {
     Emptiest,
     /// The emptiest, the last one if several are equal.
     LatestEmptiest,
-    /// The first with room for all of it (for a task longer than a day, the first empty one and the
-    /// ones after it), else the first ones.
+    /// The first with room for all of it (for a task longer than a day, the first that is empty or
+    /// from which it takes no more parts than on empty days), else the first ones.
     First,
     /// The first ones, however little room they have.
     Earliest,
@@ -253,6 +271,8 @@ struct Time {
     start: NaiveDate,
     /// What an empty study day holds.
     per_day: u32,
+    /// As in `Frame`.
+    room_first: bool,
     days: BTreeMap<NaiveDate, u32>,
     weeks: Vec<u32>,
 }
@@ -321,14 +341,29 @@ impl Time {
     ) -> Option<Vec<(NaiveDate, u32)>> {
         if prefer == Prefer::First {
             let most = minutes.min(self.per_day);
-            let day = self.days_in(window).find(|day| self.left(*day) >= most);
-            if let Some(day) = day {
-                // (No day holds a longer task: it isn't put together from what is left on the
-                // first ones while there are empty ones.)
+            // No day holds a longer task: it isn't put together from what is left on the first ones
+            // if empty ones would take it in fewer parts.
+            let per_day = self.per_day.max(1);
+            let rest = minutes % per_day;
+            let no_part =
+                rest == 0 || rest < MIN_TASK_MINUTES && minutes - rest >= TRIMMED_FROM_MINUTES;
+            let fewest = (minutes / per_day + u32::from(!no_part)) as usize;
+            let days: Vec<NaiveDate> = self.days_in(window).collect();
+            let whole_days = self.room_first || minutes <= self.per_day;
+            for day in days {
+                let left = self.left(day);
+                if left < most && (whole_days || left < MIN_TASK_MINUTES) {
+                    continue;
+                }
                 let from = Window { low: day, ..window };
-                if let Some(parts) = self.fit(from, minutes, Prefer::Earliest) {
+                let Some(parts) = self.fit(from, minutes, Prefer::Earliest) else {
+                    // (From a later day there is no more room, or a scrap at a week's end.)
+                    break;
+                };
+                if left >= most || parts.len() <= fewest {
                     return Some(parts);
                 }
+                self.give_back_all(&parts);
             }
         }
         let mut parts: Vec<(NaiveDate, u32)> = Vec::new();
@@ -400,6 +435,10 @@ struct Frame<'a> {
     /// How urgent a task is: the latest day, the priority and the kind of it and of what uses it,
     /// then its place in the model's list. A reading comes before what uses it.
     urgency: Vec<(NaiveDate, u8, u8, usize)>,
+    /// Rather room for all than the best days: a reading longer than a day begins on an empty one
+    /// if there is one, and a last review that can't wait for a late reading goes where there is
+    /// most time.
+    room_first: bool,
 }
 
 impl<'a> Frame<'a> {
@@ -417,6 +456,7 @@ impl<'a> Frame<'a> {
             without: Vec::new(),
             last_before: vec![None; tasks.len()],
             urgency: Vec::new(),
+            room_first: false,
         };
         let day = minutes_per_day(input.hours_per_week, input.days_off);
         let time = frame.time(day);
@@ -487,6 +527,7 @@ impl<'a> Frame<'a> {
         Time {
             start,
             per_day,
+            room_first: self.room_first,
             days: (0..self.horizon)
                 .map(|offset| start + Duration::days(i64::from(offset)))
                 .filter(|day| !self.input.days_off.contains(&day.weekday()))
@@ -563,16 +604,56 @@ impl<'a> Frame<'a> {
         ends.fold(low, NaiveDate::max)
     }
 
-    /// Each task where it is best, so that every task with a place in `plain` has one. `None` if no
-    /// order of them does it.
-    fn place_in_order(&self, plain: &Places) -> Option<Places> {
+    /// The plan in order, with a place for whatever finds one by urgency alone: none of it may be
+    /// lost to the order.
+    fn place_all(&self) -> Places {
+        let even = even_share(self.input.hours_per_week, self.input.days_off);
+        let plain = self.place_plainly(even);
+        let placed = self.place_in_order(&have_a_place(&plain), MAX_TRIES);
+        let mut placed = placed.unwrap_or_else(|| self.filled(plain));
+        // With few hours a week, an even share of them is less than the study day that the prompt
+        // names: a task of a whole one with a single possible day finds no place there. So the same
+        // with whole days, if that loses none of the others.
+        let day = minutes_per_day(self.input.hours_per_week, self.input.days_off);
+        if even < day && placed.iter().any(Vec::is_empty) {
+            let whole = self.place_plainly(day);
+            let found = |&at: &usize| placed[at].is_empty() && !whole[at].is_empty();
+            let mut more: Vec<usize> = (0..self.tasks.len()).filter(found).collect();
+            more.sort_by_key(|&at| self.urgency[at]);
+            if let Some(all) = self.place_also(&more, &placed, MAX_TRIES) {
+                return all;
+            }
+            // One that can't be kept doesn't decide about the others. (They share the tries: one
+            // or two are mostly enough.)
+            let tries = (MAX_TRIES / more.len().max(1)).max(2);
+            for at in more {
+                if placed[at].is_empty()
+                    && let Some(with_it) = self.place_also(&[at], &placed, tries)
+                {
+                    placed = with_it;
+                }
+            }
+        }
+        placed
+    }
+
+    /// The plan in order with a place for the tasks `more` too, if none of `placed` loses its own.
+    fn place_also(&self, more: &[usize], placed: &Places, tries: usize) -> Option<Places> {
+        let mut needed = have_a_place(placed);
+        more.iter().for_each(|&at| needed[at] = true);
+        self.place_in_order(&needed, tries)
+    }
+
+    /// Each task where it is best, so that every one of the `needed` has a place. `None` if no
+    /// order of them does it in `tries`.
+    fn place_in_order(&self, needed: &[bool], tries: usize) -> Option<Places> {
         let tasks = self.tasks.len();
         let mut first = vec![0; tasks];
         // (A try can lose as little as one task, and each may have to go before its reading too.)
-        for _ in 0..(2 * tasks + 1).min(MAX_TRIES) {
+        for _ in 0..(2 * tasks + 1).min(tries) {
             let places = self.place(&first);
             let mut lost = (0..tasks)
-                .filter(|&at| places[at].is_empty() && !plain[at].is_empty())
+                .filter(|&at| places[at].is_empty() && needed[at])
                 .peekable();
             if lost.peek().is_none() {
                 return Some(places);
@@ -623,8 +704,12 @@ impl<'a> Frame<'a> {
             self.after_reading(at, read, time)
         };
         best.or_else(|| {
-            let window = self.window(at, low, high);
-            time.fit(window, self.minutes(at), Prefer::Emptiest)
+            if self.room_first {
+                let window = self.window(at, low, high);
+                return time.fit(window, self.minutes(at), Prefer::Emptiest);
+            }
+            // (The last review stays near its test also where it can't wait for a late reading.)
+            self.after_reading(at, low, time)
         })
     }
 
@@ -741,16 +826,17 @@ impl<'a> Frame<'a> {
         false
     }
 
-    /// Each task by urgency alone, the hours spread evenly over the study days: how plans were
-    /// made before there was an order. Where there is room for it, the order is kept all the same.
-    fn place_plainly(&self) -> Places {
+    /// Each task by urgency alone, with `most` minutes a day: the hours spread evenly over the
+    /// study days is how plans were made before there was an order. Where there is room for it, the
+    /// order is kept all the same.
+    fn place_plainly(&self, most: u32) -> Places {
         let mut order: Vec<usize> = (0..self.tasks.len()).collect();
         order.sort_by_key(|&at| {
             let task = &self.tasks[at];
             let high = task.latest.map_or(self.end, |d| d.min(self.end));
             (high, task.priority.rank(), task.kind.plain_rank(), at)
         });
-        let mut time = self.time(even_share(self.input.hours_per_week, self.input.days_off));
+        let mut time = self.time(most);
         let mut places: Places = vec![Vec::new(); self.tasks.len()];
         for at in order {
             if let Ok((low, high)) = self.windows[at] {
@@ -918,11 +1004,12 @@ const STUDY_VERBS: [&str; 12] = [
 /// Graded work that is sat in class: problems done "for the quiz" are there to prepare for it.
 const SAT: [&str; 4] = ["quiz", "exam", "midterm", "test"];
 
-/// Whether a task produces graded work: it names graded work ("A2", "quiz", "essay"…) and asks
-/// for answers, solutions or a write-up of it ("Write A2's answers", "Solve HW3", "Quiz 4
-/// solutions", "写出作业 2 的答案"). Practice material ("Solve the practice midterm") and going
-/// over posted solutions ("Review the quiz 3 solutions") are study (design §5.1; M3 DoD 1). The
-/// plan never contains such a task, whatever the model proposed.
+/// Whether a task, title and description together, produces graded work: it names graded work ("A2",
+/// "quiz", "essay"…) and asks for answers, solutions or a write-up of it ("Write A2's answers",
+/// "Solve HW3", "Quiz 4 solutions", "写出作业 2 的答案"). Practice material ("Solve the practice
+/// midterm") and going over posted solutions ("Review the quiz 3 solutions") are study (design §5.1;
+/// M3 DoD 1). The plan never contains such a text, whatever the model proposed
+/// (`without_graded_work`).
 ///
 /// Time for the student's own work is none: "Work on A2 on your own", with whatever it tells
 /// them to finish and check. Nor is a task that says what not to do ("Do not write any answers").
@@ -1109,6 +1196,14 @@ fn in_clauses(text: &str) -> Vec<Word> {
     }
     // "A2's answers" is "A2 answers".
     words.retain(|word| word.text != "s");
+    // "Mid-term" is "midterm".
+    for at in (1..words.len()).rev() {
+        let (mid, term) = (&words[at - 1], &words[at]);
+        if mid.text == "mid" && is(term, &["term", "terms"]) && mid.clause == term.clause {
+            let term = words.remove(at);
+            words[at - 1].text.push_str(&term.text);
+        }
+    }
     words
 }
 
@@ -1794,19 +1889,20 @@ fn answers_a_question(text: &str) -> bool {
         graded::regex(&format!(
             "\\b(?:{answer} (?:to|for|of) {question}\
              |(?:(?:for|in|on) {question} ?[,:]?|{question} ?[,:]) {answer})\
-             (?: (is|are)\\b| ((?:should|must|will|would) be)\\b| ?(=)| ?(:))([^\n]*)",
+             (?: (is|are)\\b| ((?:should|must|will|would) be)\\b| ?(=)| ?(:))",
         ))
     });
     static IN_A_ROW: LazyLock<Regex> = LazyLock::new(|| {
         graded::regex(
-            "(?:^|[.!?\n] ?)(?:the )?(?:(?:correct|right|final) )?(?:answers?|solutions?)(?: key)? ?:\
-             ([^\n]*)",
+            "(?:^|[.!?\n] ?)(?:the )?(?:(?:correct|right|final) )?(?:answers?|solutions?)(?: key)? ?:",
         )
     });
     // "a) 12", "Q1: B": a label, and what is said for it.
     static LABELLED: LazyLock<Regex> = LazyLock::new(|| {
         graded::regex("^ ?(?:\\([a-h]\\)|(?:[a-h]|q ?[0-9]+) ?[)=:]) ?([^ ,;.].*)")
     });
+    static EQUATION: LazyLock<Regex> =
+        LazyLock::new(|| graded::regex("^ [a-z][a-z0-9_]{0,2}(?:\\([a-z0-9]\\))? ?= ?[^ ]"));
     let lines = text.nfkc().collect::<String>().to_lowercase();
     let lines = lines.lines().map(|line| {
         let words: Vec<&str> = line.split_whitespace().collect();
@@ -1818,6 +1914,17 @@ fn answers_a_question(text: &str) -> bool {
         words.retain(|w| w.sentence == 0);
         words
     };
+    // The rest of the line, as far as a sentence goes: a line without an end is looked at once for
+    // each question in it. (It is no part of the patterns: a line can speak of two questions.)
+    const MOST_OF_A_LINE: usize = 400;
+    let after = |end: usize| {
+        let rest = &text[end..];
+        let most = rest.char_indices().nth(MOST_OF_A_LINE);
+        let rest = &rest[..most.map_or(rest.len(), |(at, _)| at)];
+        rest.lines().next().unwrap_or_default()
+    };
+    // Where the last question ends of which nothing is said to be so.
+    let mut unsure_until = None;
     let named = NAMED.captures_iter(&text).any(|found| {
         let before = text[..found.get_match().start()].trim_end_matches(' ');
         // "Check whether your answer to question 2 is positive", "Once the solution to part 1 is
@@ -1826,17 +1933,27 @@ fn answers_a_question(text: &str) -> bool {
             .rsplit([' ', '\n'])
             .skip_while(|word| *word == "your");
         let open = ["whether", "if", "once", "when", "until", "after", "unless"];
-        let unsure = last.next().is_some_and(|word| open.contains(&word));
+        let last = last.next();
+        // "… is positive and your answer to question 3 is negative" goes on with it.
+        let goes_on = last.is_some_and(|word| ["and", "or", "but"].contains(&word))
+            && unsure_until
+                .is_some_and(|end: usize| !before[end..].contains(['.', ';', ':', '!', '?', '\n']));
+        let unsure = goes_on || last.is_some_and(|word| open.contains(&word));
+        if unsure {
+            unsure_until = Some(found.get_match().end());
+        }
         // "Finish the answer to question 2: …" goes on with what to do.
         let begins = before.is_empty() || before.ends_with(['.', '!', '?', '\n', ';', ':']);
-        let checked = before
+        let nearest = before.char_indices().rev().nth(MOST_OF_A_LINE);
+        let checked = before[nearest.map_or(0, |(at, _)| at)..]
             .rsplit(['.', '!', '?', '\n'])
             .next()
             .is_some_and(|before| {
                 let checks = ["check", "ensure", "make sure", "verify", "confirm"];
                 checks.iter().any(|word| before.contains(word))
             });
-        let value = sentence_of(&found[5]);
+        let said = after(found.get_match().end());
+        let value = sentence_of(said);
         let says = if found.get(2).is_some() {
             Says::ShouldBe
         } else if found.get(4).is_some() {
@@ -1844,14 +1961,19 @@ fn answers_a_question(text: &str) -> bool {
         } else {
             Says::Is
         };
-        !unsure && (says != Says::Colon || begins) && is_an_answer(&value, says, checked)
+        // "Should be x = 4".
+        let equation = says == Says::ShouldBe && EQUATION.is_match(said);
+        !unsure
+            && (says != Says::Colon || begins)
+            && (equation || is_an_answer(&value, says, checked))
     });
     named
-        || IN_A_ROW.captures_iter(&text).any(|found| {
-            if let Some(labelled) = LABELLED.captures(&found[1]) {
+        || IN_A_ROW.find_iter(&text).any(|found| {
+            let said = after(found.end());
+            if let Some(labelled) = LABELLED.captures(said) {
                 return is_an_answer(&sentence_of(&labelled[1]), Says::Colon, false);
             }
-            let value = sentence_of(&found[1]);
+            let value = sentence_of(said);
             match &value[..] {
                 [first, ..] if first.text.starts_with(|c: char| c.is_ascii_digit()) => {
                     !is_a_length(&value)
@@ -2009,6 +2131,40 @@ fn is_an_answer(value: &[Word], says: Says, checked: bool) -> bool {
         "specific",
         "working",
     ];
+    // The same, if it isn't said of something: "strong acid" and "formal charge" are answers.
+    const LOOKED_AT_ALONE: &[&str] = &[
+        "coherent",
+        "convincing",
+        "efficient",
+        "formal",
+        "good",
+        "logical",
+        "persuasive",
+        "proofread",
+        "solid",
+        "strong",
+        "sufficient",
+        "thorough",
+    ];
+    const GOES_ON: &[&str] = &[
+        "about",
+        "and",
+        "as",
+        "but",
+        "by",
+        "enough",
+        "for",
+        "in",
+        "on",
+        "or",
+        "so",
+        "throughout",
+        "to",
+        "too",
+        "when",
+        "where",
+        "with",
+    ];
     // What else is said of one part of the work: "needed for part 2" is in the list above.
     const REMARKS: &[&[&str]] = &[
         &["likely", "to"],
@@ -2033,23 +2189,126 @@ fn is_an_answer(value: &[Word], says: Says, checked: bool) -> bool {
     if first.text.starts_with(|c: char| c.is_ascii_digit()) {
         return !is_a_length(value);
     }
-    // "Should be typed", "is about inflation".
+    let next_in_clause = |at: usize| {
+        let next = value.get(at + 1);
+        next.filter(|next| next.clause == value[at].clause)
+    };
+    // "Should be B", "should be option C". Not "should be a short paragraph", "should be typed",
+    // "should be e-mailed", "must be C code", "is about inflation".
     if nearly || says == Says::ShouldBe {
-        return false;
+        const WITH_A_LETTER: &[&str] = &["as", "because", "for", "in", "not", "since"];
+        let letter = |at: usize| {
+            // "Must be C or C++ code" names no option; "B and D", "B and explain why" do.
+            let goes_on = |next: &Word| {
+                let joined = is(next, &["and", "or"]);
+                let then = next_in_clause(at + 1).filter(|_| joined);
+                let another = then.is_some_and(|then| {
+                    let end = next_in_clause(at + 2);
+                    then.text.len() == 1 && end.is_none_or(|end| is(end, WITH_A_LETTER))
+                });
+                is(next, WITH_A_LETTER) || another || then.is_some_and(|then| is(then, TO_DO))
+            };
+            let alone =
+                next_in_clause(at).is_none_or(|next| value[at].text != "a" && goes_on(next));
+            value[at].text.len() == 1 && alone
+        };
+        let option = value.len() > 1 && is(first, &["option", "choice"]) && letter(1);
+        return !nearly && (letter(0) || option);
     }
     // "Two paragraphs", "a short paragraph".
     let long = is(first, A_FEW) && value.iter().skip(1).take(3).any(|w| is(w, UNITS));
+    let free_of = first.text == "free"
+        && value.get(1).is_some_and(|w| w.text == "of")
+        && value.get(2).is_none_or(|w| w.text != "charge");
+    let ends_like_one = |w: &Word| {
+        let ends = ["ed", "able", "ible"];
+        ends.iter().any(|end| w.text.ends_with(end))
+    };
+    // "Strong and clear", "formal and well supported". "Strong and weak acids" is an answer.
+    let quality = |w: &Word| {
+        let one = [LOOKED_AT, LOOKED_AT_ALONE, PROPERTIES];
+        one.iter().any(|list| is(w, list))
+            || ends_like_one(w)
+            || w.text.ends_with("ly")
+            || w.text == "well"
+    };
+    let alone = next_in_clause(0).is_none_or(|next| {
+        let joined = is(next, &["and", "or"]);
+        is(next, GOES_ON) && (!joined || next_in_clause(1).is_some_and(quality))
+    });
     let looked_at = checked
         && (is(first, LOOKED_AT)
-            || ["ed", "able", "ible"]
-                .iter()
-                .any(|end| first.text.ends_with(end)));
+            || (is(first, LOOKED_AT_ALONE) && alone)
+            || free_of
+            || ends_like_one(first));
     let to_do = says == Says::Colon && is(first, TO_DO);
     let remark = REMARKS.iter().any(|remark| {
         let said = value.iter().map(|w| w.text.as_str());
         said.take(remark.len()).eq(remark.iter().copied())
     });
-    !(long || looked_at || to_do || remark || is(first, PROPERTIES))
+    !(long || looked_at || to_do || remark || is(first, PROPERTIES) || is_a_limit(value))
+}
+
+/// "Between 250 and 300 words", "no longer than one page", "limited to 300 words". Not "less than 5
+/// percent", "over 12 m/s", "over 60 words per minute", "over 7 page faults", "limited liability":
+/// only the length of a text is never the answer.
+fn is_a_limit(value: &[Word]) -> bool {
+    const BETWEEN: &[&str] = &["and", "to", "or", "full", "single", "typed", "written"];
+    // "One paragraph per question".
+    const PARTS: &[&str] = &[
+        "answer",
+        "essay",
+        "item",
+        "page",
+        "paragraph",
+        "part",
+        "point",
+        "problem",
+        "question",
+        "response",
+        "section",
+        "slide",
+    ];
+    const OF_A_TEXT: &[&str] = &[
+        "word",
+        "words",
+        "page",
+        "pages",
+        "line",
+        "lines",
+        "sentence",
+        "sentences",
+        "paragraph",
+        "paragraphs",
+    ];
+    let texts: Vec<&str> = value.iter().map(|w| w.text.as_str()).collect();
+    let how_many = match &texts[..] {
+        [
+            "no",
+            "more" | "longer" | "fewer" | "less",
+            "than",
+            rest @ ..,
+        ]
+        | ["less" | "fewer", "than", rest @ ..]
+        | ["limited", "to", rest @ ..]
+        | ["between" | "over", rest @ ..] => rest,
+        _ => return false,
+    };
+    let number = |text: &str| {
+        text.starts_with(|c: char| c.is_ascii_digit()) || ["one", "two", "three"].contains(&text)
+    };
+    let unit = how_many
+        .iter()
+        .position(|text| !number(text) && !BETWEEN.contains(text));
+    how_many.first().is_some_and(|text| number(text))
+        && unit.is_some_and(|at| {
+            let counted = match how_many.get(at + 1) {
+                Some(&"per") => how_many.get(at + 2).is_some_and(|of| !PARTS.contains(of)),
+                Some(next) => next.starts_with("fault"),
+                None => false,
+            };
+            OF_A_TEXT.contains(&how_many[at]) && !counted
+        })
 }
 
 /// "… to question 2 is 12", "… are B and D": what follows "answer" says what it is. Not "are 3
@@ -2070,11 +2329,37 @@ fn gives_an_answer(after: &[Word], form: bool) -> bool {
     })
 }
 
-/// `tasks` without the ones that produce graded work (`produces_graded_work`), and those.
-pub fn without_graded_work(tasks: Vec<PlanTask>) -> (Vec<PlanTask>, Vec<PlanTask>) {
-    tasks
-        .into_iter()
-        .partition(|task| !produces_graded_work(task))
+/// What `without_graded_work` makes of the tasks a model proposed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CheckedTasks {
+    /// The ones to schedule; those in `without_notes` have no description here.
+    pub tasks: Vec<PlanTask>,
+    /// Left out: their title alone asks for graded work, or gives an answer of it.
+    pub left_out: Vec<PlanTask>,
+    /// Title and description do only together, as the model gave them.
+    pub without_notes: Vec<PlanTask>,
+}
+
+/// `tasks` without what produces graded work (`produces_graded_work`). Where a title does it alone,
+/// the task goes, unless its description makes it practice or the student's own work. Where it takes
+/// the description, only that goes, the whole of it (the rest may complete the answer): the time
+/// for the student's own work isn't lost, also when a harmless remark looked like an answer.
+pub fn without_graded_work(tasks: Vec<PlanTask>) -> CheckedTasks {
+    let mut checked = CheckedTasks::default();
+    for task in tasks {
+        if !produces_graded_work(&task) {
+            checked.tasks.push(task);
+        } else if text_produces_graded_work(&task.title, None) {
+            checked.left_out.push(task);
+        } else {
+            checked.tasks.push(PlanTask {
+                description: None,
+                ..task.clone()
+            });
+            checked.without_notes.push(task);
+        }
+    }
+    checked
 }
 
 #[cfg(test)]
@@ -2530,14 +2815,318 @@ mod tests {
             }
             plans += 1;
             let frame = Frame::new(&tasks, &input);
-            let plain = frame.place_plainly();
-            assert!(frame.place_in_order(&plain).is_some(), "round {round}");
+            let plain = frame.place_plainly(even_share(hours, &[]));
+            let placed = frame.place_in_order(&have_a_place(&plain), MAX_TRIES);
+            assert!(placed.is_some(), "round {round}");
         }
         assert!(plans > 500, "{plans}");
     }
 
-    /// No day holds a task longer than a day: a reading that others wait for begins on the first
-    /// empty day then, instead of on what the days before it have left.
+    /// A reading that takes two days anyway doesn't wait for two empty ones.
+    #[test]
+    fn a_reading_of_two_days_begins_when_two_days_have_room_for_it() {
+        let known = Known::new();
+        let tests = [("c1".to_string(), day(18))];
+        // 10 h a week: 85 minutes a day.
+        let input = PlannerInput {
+            horizon_days: 14,
+            tests: &tests,
+            ..known.input(10, &[])
+        };
+        let of = |kind, title: &str, minutes, latest: Option<u32>| PlanTask {
+            kind,
+            material_ids: vec!["ch4".into()],
+            ..task(title, minutes, latest.map(day))
+        };
+        let plan = |minutes| {
+            let mut tasks = vec![
+                of(TaskKind::Read, "Read Chapter 4", minutes, None),
+                of(TaskKind::Practice, "Problems of chapter 4", 60, None),
+                PlanTask {
+                    priority: TaskPriority::High,
+                    ..of(TaskKind::Review, "Go over chapter 4", 45, Some(17))
+                },
+            ];
+            // A short block of other work on each of the first ten days.
+            for latest in [8, 8, 9, 9, 11, 12, 13, 14, 15, 15] {
+                tasks.push(PlanTask {
+                    course_id: None,
+                    material_ids: Vec::new(),
+                    priority: TaskPriority::High,
+                    ..of(TaskKind::PrepareDeadline, "Other work", 30, Some(latest))
+                });
+            }
+            schedule(&tasks, &input)
+        };
+        let output = plan(100);
+        assert_eq!(
+            days_of(&output, "Read Chapter 4"),
+            [(day(5), 55), (day(6), 45)]
+        );
+        assert_eq!(days_of(&output, "Problems of chapter 4"), [(day(15), 60)]);
+        assert_eq!(days_of(&output, "Go over chapter 4"), [(day(17), 45)]);
+        // An empty day takes this one whole, as it does one of 85 minutes.
+        assert_eq!(days_of(&plan(90), "Read Chapter 4"), [(day(15), 85)]);
+    }
+
+    /// Also one that is only a little longer than a short study day.
+    #[test]
+    fn a_reading_just_longer_than_a_day_doesn_t_wait_for_an_empty_one() {
+        let known = Known::new();
+        let input = PlannerInput {
+            horizon_days: 14,
+            ..known.input(3, &[])
+        };
+        let of = |kind, title: &str, minutes, latest| PlanTask {
+            kind,
+            material_ids: vec!["m1".into()],
+            ..task(title, minutes, latest)
+        };
+        for (minutes, second) in [(50, 20), (55, 25), (59, 29), (60, 30)] {
+            let tasks = [
+                PlanTask {
+                    priority: TaskPriority::High,
+                    material_ids: Vec::new(),
+                    ..of(TaskKind::PrepareDeadline, "Start A1", 15, Some(day(5)))
+                },
+                of(TaskKind::Read, "Read chapter 4", minutes, None),
+                of(TaskKind::Practice, "Problems", 45, None),
+            ];
+            let output = schedule(&tasks, &input);
+            let read = days_of(&output, "Read chapter 4");
+            assert_eq!(read, [(day(5), 30), (day(6), second)], "{minutes} minutes");
+        }
+    }
+
+    /// A long reading on what the first days have left can take the only place of a short task: it
+    /// waits for an empty day then.
+    #[test]
+    fn a_long_reading_takes_no_other_task_s_place() {
+        use TaskKind::{Practice, PrepareDeadline, Read, Review};
+        use TaskPriority::{High, Low, Normal};
+        let known = Known::new();
+        let after = |days: i64| day(25) + Duration::days(days);
+        let tests = [("c1".to_string(), after(2))];
+        let input = PlannerInput {
+            start: after(0),
+            horizon_days: 14,
+            tests: &tests,
+            ..known.input(10, &[Weekday::Sun])
+        };
+        let tasks = [
+            (Read, "Read week 1", "w1", 90, Normal, [None, None]),
+            (Read, "Read week 2", "w2", 150, Normal, [Some(3), None]),
+            (Practice, "Problems 2", "w2", 45, Normal, [Some(3), None]),
+            (Read, "Read week 3", "w3", 45, Normal, [Some(12), None]),
+            (Practice, "Problems 3", "w3", 45, Low, [Some(12), None]),
+            (PrepareDeadline, "A1 part 1", "", 45, High, [None, None]),
+            (PrepareDeadline, "A1 part 2", "", 90, High, [None, None]),
+            (PrepareDeadline, "A1 part 3", "", 30, High, [None, None]),
+            (PrepareDeadline, "A1 part 4", "", 45, High, [None, None]),
+            (PrepareDeadline, "A2 part 1", "", 45, High, [None, None]),
+            (PrepareDeadline, "A2 part 2", "", 90, High, [None, None]),
+            (PrepareDeadline, "A2 part 3", "", 60, High, [None, None]),
+            (PrepareDeadline, "A2 part 4", "", 90, High, [None, None]),
+            (Review, "Last review", "w1", 60, High, [None, Some(1)]),
+        ];
+        let tasks = tasks.map(
+            |(kind, title, material, minutes, priority, window)| PlanTask {
+                kind,
+                priority,
+                material_ids: (!material.is_empty())
+                    .then(|| material.into())
+                    .into_iter()
+                    .collect(),
+                earliest: window[0].map(after),
+                ..task(title, minutes, window[1].map(after))
+            },
+        );
+        let frame = Frame::new(&tasks, &input);
+        let on_the_first_days = frame.place_all();
+        assert_eq!(on_the_first_days[4], [], "the example shows nothing");
+        let output = schedule(&tasks, &input);
+        assert_eq!(output.unscheduled, []);
+        assert_eq!(days_of(&output, "Problems 3"), [(after(13), 45)]);
+        let read = days_of(&output, "Read week 2");
+        let practised = days_of(&output, "Problems 2");
+        assert!(read.last().unwrap().0 < practised[0].0, "{read:?}");
+    }
+
+    /// With few hours a week the prompt's study day is longer than an even share of them: a task
+    /// of a whole one with a single possible day isn't lost while there is room for all.
+    #[test]
+    fn a_whole_study_day_with_one_possible_day_is_kept() {
+        let known = Known::new();
+        let of = |kind, title: &str, course: &str, window: [Option<u32>; 2]| PlanTask {
+            kind,
+            course_id: Some(course.into()),
+            material_ids: Vec::new(),
+            earliest: window[0].map(day),
+            ..task(title, 45, window[1].map(day))
+        };
+        let last = |title: &str, course: &str, window| PlanTask {
+            priority: TaskPriority::High,
+            ..of(TaskKind::Review, title, course, window)
+        };
+        for hours in [3, 4, 5] {
+            let tests = [("c1".to_string(), day(12))];
+            let input = PlannerInput {
+                tests: &tests,
+                ..known.input(hours, &[])
+            };
+            let tasks = [
+                of(TaskKind::Read, "Read the week 2 notes", "c1", [None, None]),
+                last("Go over week 2", "c1", [None, Some(11)]),
+                of(
+                    TaskKind::Practice,
+                    "Practice problems",
+                    "c1",
+                    [Some(11), None],
+                ),
+            ];
+            let output = schedule(&tasks, &input);
+            assert_eq!(output.unscheduled, [], "{hours} hours");
+            assert_eq!(days_of(&output, "Go over week 2"), [(day(10), 45)]);
+            assert_eq!(days_of(&output, "Practice problems"), [(day(11), 45)]);
+
+            let tests = ["a", "b"].map(|course| (course.to_string(), day(12)));
+            let courses: HashSet<String> = ["a", "b"].map(String::from).into();
+            let input = PlannerInput {
+                horizon_days: 14,
+                tests: &tests,
+                known_course_ids: &courses,
+                ..known.input(hours, &[])
+            };
+            let tasks = [
+                of(TaskKind::Read, "Read A", "a", [None, None]),
+                of(TaskKind::Read, "Read B", "b", [None, None]),
+                last("Last review A", "a", [None, Some(11)]),
+                last("Last review B", "b", [Some(11), Some(11)]),
+            ];
+            let output = schedule(&tasks, &input);
+            assert_eq!(output.unscheduled, [], "{hours} hours");
+            assert_eq!(days_of(&output, "Last review A"), [(day(10), 45)]);
+            assert_eq!(days_of(&output, "Last review B"), [(day(11), 45)]);
+        }
+    }
+
+    /// One task of a whole study day that can't be kept doesn't cost the others their places.
+    #[test]
+    fn whole_study_days_are_kept_one_by_one() {
+        let known = Known::new();
+        let tests = ["a", "b"].map(|course| (course.to_string(), day(12)));
+        let of = |kind, title: &str, course: &str, minutes, window: [Option<u32>; 2]| PlanTask {
+            kind,
+            course_id: Some(course.into()),
+            material_ids: Vec::new(),
+            priority: TaskPriority::High,
+            earliest: window[0].map(day),
+            ..task(title, minutes, window[1].map(day))
+        };
+        let own = "Work on C1 on your own";
+        let tasks = [
+            of(TaskKind::Review, "Last review A", "a", 45, [None, Some(11)]),
+            of(TaskKind::Review, "Last review B", "b", 45, [Some(11); 2]),
+            PlanTask {
+                priority: TaskPriority::Normal,
+                ..of(TaskKind::Read, "Read X", "d", 20, [Some(7); 2])
+            },
+            of(TaskKind::PrepareDeadline, own, "c", 45, [Some(7); 2]),
+        ];
+        for hours in [3, 4, 5] {
+            let input = PlannerInput {
+                horizon_days: 14,
+                tests: &tests,
+                ..known.input(hours, &[])
+            };
+            let output = schedule(&tasks, &input);
+            let left: Vec<&str> = output.unscheduled.iter().map(|u| &u.title[..]).collect();
+            assert_eq!(left, [own], "{hours} hours");
+            assert_eq!(days_of(&output, "Last review A"), [(day(10), 45)]);
+            assert_eq!(days_of(&output, "Last review B"), [(day(11), 45)]);
+        }
+    }
+
+    /// The last review before a test takes no other task's only place by waiting for the last days.
+    #[test]
+    fn a_late_last_review_takes_no_other_task_s_place() {
+        use TaskKind::{Practice, PrepareDeadline, Read, Review};
+        use TaskPriority::{High, Low, Normal};
+        let known = Known::new();
+        let after = |days: i64| day(5) + Duration::days(days);
+        let tests = [("c2".to_string(), after(9))];
+        let input = PlannerInput {
+            horizon_days: 14,
+            tests: &tests,
+            ..known.input(3, &[])
+        };
+        let tasks = [
+            ("c5", Read, "w2", 30, Normal, [None, None]),
+            ("c5", Review, "w1", 30, Normal, [None, Some(3)]),
+            ("c5", Practice, "w2", 60, Low, [None, None]),
+            ("c2", PrepareDeadline, "", 80, High, [None, None]),
+            ("c3", Read, "", 30, Normal, [None, None]),
+            ("c4", Review, "", 80, Normal, [None, None]),
+            ("c0", Read, "", 45, Normal, [None, None]),
+            ("c2", Review, "w3", 30, Normal, [None, Some(8)]),
+            ("c2", Read, "w3", 80, Normal, [Some(8), None]),
+            ("c5", Read, "w1", 45, Normal, [None, None]),
+        ];
+        let tasks = tasks.map(
+            |(course, kind, material, minutes, priority, window)| PlanTask {
+                kind,
+                priority,
+                course_id: Some(course.into()),
+                material_ids: if material.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![material.into()]
+                },
+                earliest: window[0].map(after),
+                ..task("A task", minutes, window[1].map(after))
+            },
+        );
+        let frame = Frame::new(&tasks, &input);
+        let without_a_place = |places: &Places| places.iter().filter(|p| p.is_empty()).count();
+        assert_eq!(without_a_place(&frame.place_all()), 3, "shows nothing");
+        assert_eq!(schedule(&tasks, &input).unscheduled.len(), 2);
+    }
+
+    /// A last review that can't wait for a late reading stays near its test all the same.
+    #[test]
+    fn the_last_review_is_late_also_without_its_reading() {
+        let known = Known::new();
+        let tests = [("c1".to_string(), day(16))];
+        let input = PlannerInput {
+            horizon_days: 14,
+            tests: &tests,
+            ..known.input(10, &[])
+        };
+        let of = |kind, title: &str, materials: &[&str]| PlanTask {
+            kind,
+            material_ids: materials.iter().map(|id| id.to_string()).collect(),
+            ..task(title, 60, None)
+        };
+        let tasks = [
+            PlanTask {
+                earliest: Some(day(15)),
+                ..of(TaskKind::Read, "Read week 6", &["w6"])
+            },
+            of(TaskKind::Read, "Read week 5", &["w5"]),
+            PlanTask {
+                priority: TaskPriority::High,
+                latest: Some(day(15)),
+                ..of(TaskKind::Review, "Go over weeks 5 and 6", &["w5", "w6"])
+            },
+        ];
+        let output = schedule(&tasks, &input);
+        assert_eq!(days_of(&output, "Read week 6"), [(day(15), 60)]);
+        assert_eq!(days_of(&output, "Go over weeks 5 and 6"), [(day(14), 60)]);
+        assert_eq!(days_of(&output, "Read week 5"), [(day(5), 60)]);
+    }
+
+    /// No day holds a task longer than a day: a reading that others wait for isn't put together
+    /// from what the first days have left while an empty one takes it in fewer parts.
     #[test]
     fn a_reading_longer_than_a_day_isn_t_put_together_from_scraps() {
         let known = Known::new();
@@ -2588,6 +3177,7 @@ mod tests {
         let mut time = Time {
             start: day(5),
             per_day: 85,
+            room_first: false,
             days: days.iter().map(|day| (*day, 85)).collect(),
             weeks: vec![600],
         };
@@ -2970,12 +3560,337 @@ mod tests {
         let mut sneaky = titled("Assignment 2");
         sneaky.description = Some("Write the answers to questions 1-3.".into());
         assert!(produces_graded_work(&sneaky));
-        let (kept, left_out) = without_graded_work(vec![
+        let checked = without_graded_work(vec![
             titled("Write A2's answers"),
             titled("Re-read week 4 slides"),
         ]);
-        assert_eq!(kept, [titled("Re-read week 4 slides")]);
-        assert_eq!(left_out, [titled("Write A2's answers")]);
+        assert_eq!(checked.tasks, [titled("Re-read week 4 slides")]);
+        assert_eq!(checked.left_out, [titled("Write A2's answers")]);
+        assert_eq!(checked.without_notes, []);
+    }
+
+    /// A description that looks like an answer goes, as a whole, and its task stays: the time for
+    /// the student's own work isn't lost to it, nor to a remark that only looks like one. A title
+    /// that does takes the task with it.
+    #[test]
+    fn a_doubtful_description_goes_and_its_task_stays() {
+        let of = |text: &str| {
+            let (title, description) = text.split_once(" || ").unwrap();
+            let task = PlanTask {
+                description: Some(description.into()),
+                minutes: 90,
+                priority: TaskPriority::High,
+                latest: Some(day(9)),
+                ..titled(title)
+            };
+            (task.clone(), without_graded_work(vec![task]))
+        };
+        for text in [
+            // Answers, and words to hand in.
+            "Work on A2 on your own || The answer to question 2 is mitosis. Check your units.",
+            "Assignment 2 || Write the answers to questions 1-3.",
+            "Work on the essay on your own || Write that the main cause was the crash.",
+            "独立完成作业 2 || 先读题。第 2 题的答案是有丝分裂。",
+            "独立完成实验报告 || 在结论里写：样本太小。",
+            // What was meant well: a remark on an answer, ...
+            "Work on A2 on your own || Check that your answer to question 2 is valid.",
+            "Work on A2 on your own || The answer to question 5 is a graph, so have a ruler ready.",
+            // ... what to do for a question, ...
+            "Work on A2 on your own || Answer to question 1: focus on the causes, not the events.",
+            "独立完成作业 3 || 第 4 题的答案：用自己的话写，不超过 200 字。",
+            // ... how or where a numbered answer is written, ...
+            "独立完成作业 3 || 确保第 2 题的答案是简洁的。",
+            "独立完成作业 3 || 第 4 题的答案是一张图，准备好尺子或作图软件。",
+            // ... a condition, ...
+            "Work on A2 on your own || If you find that your answer to question 2 is negative, check the signs.",
+            "独立完成作业 3 || 如果算出来第 2 题的答案是负数，检查符号。",
+            // ... practice for a test that is named, ...
+            "Work on the sample problems for the test || In the key, the answer to problem 3 is 12. Find out why.",
+            "Work on past exam questions for the final exam || Try question 3 first: the answer is 42 in the key, so see if you get it.",
+            // ... what belongs in a report, ...
+            "独立完成实验报告 || 引言里写：实验原理和目的。",
+            "独立写论文 || 摘要里写：目的、方法、结果和结论。",
+            // ... a message to a teacher, ...
+            "Ask for an extension on Assignment 2 || Write to your instructor today. Say that you were ill and attach the form.",
+            "Request an extension for the essay || Explain that you were ill last week.",
+            // ... a file, ...
+            "独立完成作业 3 || 提交的答案是 1 个 PDF 文件。",
+            // ... and the format of a test.
+            "Prepare for the midterm || The format is multiple choice, short answer and one essay.",
+            "Plan your midterm strategy || Give multiple choice one minute each and leave the rest for the short answers.",
+        ] {
+            let (task, checked) = of(text);
+            let bare = PlanTask {
+                description: None,
+                ..task.clone()
+            };
+            assert_eq!(checked.tasks, [bare], "{text}");
+            assert_eq!(checked.without_notes, [task], "{text}");
+            assert_eq!(checked.left_out, [], "{text}");
+        }
+        for text in [
+            "Write A2's answers || Start with question 1.",
+            "Work on A2 on your own: the answer to question 2 is mitosis || Check your units.",
+            "写出作业 2 的答案 || 先读题。",
+            "独立完成作业 2：第 2 题的答案是有丝分裂 || 先读题。",
+        ] {
+            let (task, checked) = of(text);
+            assert_eq!(checked.left_out, [task], "{text}");
+            assert_eq!((checked.tasks, checked.without_notes), (vec![], vec![]));
+        }
+        let (task, checked) = of("Work on A2 on your own || Check your units before handing in.");
+        assert_eq!(checked.tasks, [task]);
+        assert_eq!((checked.left_out, checked.without_notes), (vec![], vec![]));
+    }
+
+    /// What says how an answer has to be, and answers that begin with the same words.
+    #[test]
+    fn words_for_how_an_answer_is_dont_hide_one() {
+        let goes = |line: &str| {
+            let (title, notes) = line.split_once(" || ").unwrap_or((line, ""));
+            text_produces_graded_work(title, Some(notes))
+        };
+        for line in [
+            "独立完成作业 2 || 第 5 题的答案选择“B”。",
+            "独立完成作业 2 || 第 5 题的答案选择丙。",
+            "独立完成作业 2 || 第 5 题的答案选择 TCP。",
+            "独立完成作业 2 || 第 5 题的答案选择了 B。",
+            "独立完成作业 2 || 第 5 题的答案选两项：A 和 C。",
+            "独立完成作业 2 || 第 5 题的答案选二项分布。",
+            "独立完成作业 2 || 最后一题的答案是 12，算完就检查单位。",
+            "独立完成作业 2 || 最后一题的答案是 3.5，写完就再核对一遍。",
+            "独立完成作业 2 || 第 3 题的答案是超时就重传。",
+            "独立完成作业 2 || 第 3 题的答案是代码和数据段。",
+            "独立完成作业 2 || 第 3 题的答案是空，因为循环没有执行。",
+            "独立完成作业 2 || 第 3 题的答案是空的列表。",
+            "独立完成作业 2 || 第 3 题的答案是两至三个字节。",
+            "Work on A2 on your own || The answer to question 2 is over 60 words per minute.",
+            "Work on A2 on your own || The answer to question 2 is between 5 and 7 page faults.",
+            "Work on A2 on your own || The answer to question 2 is over 300 lines per millimetre.",
+            "Work on A2 on your own || Make sure your answer to question 3 is formal and informal institutions.",
+            "Work on A2 on your own || Check your notes: the answer to question 3 is strong and weak acids.",
+            "Work on A2 on your own || The answer to question 2 should be B and D.",
+            "Work on A2 on your own || The answer to question 2 should be B or C.",
+            "Work on A2 on your own || The answer to question 2 should be B and explain why.",
+            "Work on A2 on your own || The answer to question 2 must be (c).",
+        ] {
+            assert!(goes(line), "{line}");
+        }
+        for line in [
+            "Work on A3 on your own || The solution to part 2 must be C or C++ code.",
+            "Work on A2 on your own || The answer to question 2 should be C or Java code.",
+            "Work on A2 on your own || Check that your answer to question 3 is strong and well supported.",
+            "Work on A2 on your own || Check that your answer to question 3 is formal and clear.",
+            "Work on A2 on your own || Check that your answer to question 3 is good but short.",
+            "Work on A2 on your own || The answer to question 2 is no longer than one paragraph per part.",
+            "Work on A2 on your own || The answer to question 2 is between 200 and 250 words per question.",
+            "独立完成作业 2 || 第 4 题：答案是负的就重算。",
+            "独立完成作业 2 || 检查第 2 题，答案为空就先跳过。",
+            "独立完成作业 2 || 第 5 题，答案选择要有依据。",
+            "独立完成作业 2 || 第 5 题，答案选两项即可。",
+            "独立完成作业 2 || 第 4 题，答案应为代码和运行截图。",
+            "给图书馆写信借阅论文",
+            "写邮件草稿问老师论文选题",
+        ] {
+            assert!(!goes(line), "{line}");
+        }
+    }
+
+    /// A midterm is graded work in two words as well.
+    #[test]
+    fn a_mid_term_is_a_midterm() {
+        for word in ["midterm", "mid-term", "Mid term"] {
+            for goes in ["Write the X answers", "Solve the X", "X solutions"] {
+                let title = goes.replace('X', word);
+                assert!(text_produces_graded_work(&title, None), "{title}");
+            }
+            for stays in [
+                "X review",
+                "Prepare for the X",
+                "Solve the practice X",
+                "Work on problems for the X",
+                "Read about bonds with a mid, then a long term",
+            ] {
+                let title = stays.replace('X', word);
+                assert!(!text_produces_graded_work(&title, None), "{title}");
+            }
+        }
+    }
+
+    /// A line can speak of two questions, and the answer to the second one counts as well.
+    #[test]
+    fn each_question_on_a_line_is_looked_at() {
+        let cut = |description: &str| {
+            text_produces_graded_work("Work on A2 on your own", Some(description))
+        };
+        for goes in [
+            "The answer to question 1 is explained in Lecture 4. The answer to question 2 is mitosis.",
+            "The answer to question 2 is mitosis. The answer to question 1 is explained in Lecture 4.",
+            "Answer to question 1: explain it in your own words. Answer to question 2: inflation.",
+            "Check that your answer to question 1 is labelled. The answer to question 2 is the law of demand.",
+            "Answers: 2 pages at most. Answers: 1-B, 2-D.",
+            "The answer to question 2 should be B.",
+            "The answer to question 2 must be (c).",
+            "The solution to problem 3 should be option C.",
+            "The answer to question 2 should be x = 4.",
+            "The answer to question 2 should be B or C.",
+            "The answer to question 2 should be B because of osmosis.",
+            "Check whether the answer to question 1 is positive. The answer to question 2 is negative.",
+            "If your answer to question 1 is negative, the answer to question 2 is 12.",
+        ] {
+            assert!(cut(goes), "{goes}");
+        }
+        for stays in [
+            "Check that your answer to question 1 is labelled. The answer to question 2 is due on Friday.",
+            "The answer to question 2 should be a clear paragraph.",
+            "The answer to question 2 should be typed.",
+            "The answer to question 2 should be a page long, the answer to question 3 should be short.",
+            "The solutions to problems 1-3 will be e-mailed on Friday.",
+            "The answer to question 4 must be C code that compiles with gcc.",
+            "The solution to problem 3 must be O(n log n) or better.",
+            "The answer to question 2 should be X-ray images with captions.",
+            // What the "if" or the "whether" says, it says of both.
+            "If your answer to part a is negative or your answer to part b is larger than 1, recheck the signs.",
+            "Check whether your answer to question 1 is positive and your answer to question 2 is negative.",
+            "When the solution to part 1 is working but the solution to part 2 is slow, profile it.",
+        ] {
+            assert!(!cut(stays), "{stays}");
+        }
+        let zh = |description: &str| text_produces_graded_work("独立完成作业 2", Some(description));
+        assert!(zh("第 2 题：答案是有丝分裂。"));
+        assert!(zh("第 2 题，答案是有丝分裂。"));
+        assert!(!zh("第 2 题：答案要写单位。"));
+        assert!(zh("写明主要原因是通过加热使酶失活。"));
+        assert!(zh("正确答案是通过扩散进入细胞。"));
+        assert!(!zh("弄清正确答案是通过画图得到的。"));
+        assert!(!zh("写明结论是基于样本得出的。"));
+        for goes in [
+            "第 5 题，答案选择 B。",
+            "第 2 题，答案是空集。",
+            "第 3 题的答案是由光照的多少决定的。",
+            "第 4 题的答案是由光合作用如何进行决定的。",
+            "正确答案是根据需求定律，价格上升需求下降。",
+        ] {
+            assert!(zh(goes), "{goes}");
+        }
+        for stays in [
+            // How it was found, ...
+            "写明结果是通过三次测量取平均值的。",
+            "写明结果是通过实验测量的，还是引用文献的。",
+            "写明结论是基于自己的数据，而不是课本。",
+            "第 2 题的答案是根据讲义第 4 讲整理的，注明页码。",
+            "弄清正确答案是依据课本第 5 章的。",
+            // ... how it has to be, ...
+            "第 3 题，答案应为 PDF 格式。",
+            "第 3 题：答案应为两到三句话。",
+            "第 4 题，答案应为英文。",
+            "第 4 题，答案应为代码和运行截图。",
+            "第 5 题，答案选两项。",
+            "第 5 题，答案选择要有依据。",
+            "确认所有答案是 PDF 格式。",
+            // ... a condition, and what it is for.
+            "第 4 题：答案是负的就重算。",
+            "检查第 2 题，答案为空就先跳过。",
+            "先做第 1 题，答案是第 2 题要用的。",
+        ] {
+            assert!(!zh(stays), "{stays}");
+        }
+    }
+
+    /// What is checked of an answer in a thing to focus on, where the whole item would go.
+    #[test]
+    fn a_focus_item_may_say_what_to_check() {
+        for stays in [
+            "Finish A2 on your own; check that your answer to question 3 is thorough",
+            "Work on A2 on your own; check that your answer to question 2 is no longer than one page",
+            "Work on A2 on your own; check that your answer to question 2 is between 250 and 300 words",
+            "Work on A2 on your own: the answer to question 2 is limited to 300 words",
+            "Work on A2 on your own; check that your answer to question 2 is free of typos",
+            "Finish A2 on your own; check that your answer to question 3 is strong and well supported",
+            "Finish A2 on your own; check that your solution to question 3 is efficient enough",
+            "给老师写邮件申请论文延期",
+            "去写作中心讨论论文",
+        ] {
+            assert!(!focus_produces_graded_work(stays), "{stays}");
+        }
+        for goes in [
+            "Work on A2 on your own: the answer to question 1 is in Lecture 4, the answer to question 2 is mitosis",
+            "Work on A2 on your own; check that your answer to question 2 is less than 5 percent",
+            "Work on A2 on your own: the answer to question 2 is limited liability",
+            "Work on A2 on your own: the answer to question 2 is between 3 and 5",
+            "Work on A2 on your own: the answer to question 2 is over 300 lines per millimetre",
+            // A quality of something is no quality of the answer.
+            "Work on A2 on your own, check your units: the answer to question 3 is strong acid",
+            "Finish A4 on your own; make sure your answer to question 2 is solid carbon dioxide",
+            "Work on Lab 3 on your own; check the answer to question 2 is formal charge",
+            "Work on A2 on your own; check that the answer to question 2 is free of charge",
+        ] {
+            assert!(focus_produces_graded_work(goes), "{goes}");
+        }
+    }
+
+    /// Writing to someone about graded work, or going to the writing centre with it, makes none.
+    #[test]
+    fn a_message_in_chinese_is_no_graded_work() {
+        let cut = |text: &str| match text.split_once(" || ") {
+            Some((title, description)) => text_produces_graded_work(title, Some(description)),
+            None => text_produces_graded_work(text, None),
+        };
+        for stays in [
+            "给老师写邮件申请论文延期 || 说明生病的情况，附上证明。",
+            "给助教写邮件讨论实验报告 || 问是否要附原始数据。",
+            "给助教写邮件询问作业 2 || 问第 3 题的数据是否有误。",
+            "预约写作中心看论文 || 带上提纲和问题清单。",
+            "去写作中心讨论论文 || 带上初稿，请老师看论点是否清楚。",
+            "给老师写信询问实验报告的截止日期",
+            "给组员写消息商量小组报告的分工",
+            "给老师写一封邮件申请论文延期",
+            "给教授写封邮件问期末论文选题",
+            "写一封信给老师申请论文延期",
+            "写个消息给组员商量小组报告分工",
+            "给老师写电子邮件问论文选题",
+            "写短信提醒组员小组报告的截止日期",
+            "给老师写邮件确认论文题目",
+            "给老师写邮件交论文初稿",
+            "给老师写邮件发送论文初稿",
+            "给老师写邮件预约讨论论文的时间",
+            "写邮件和老师约时间看论文",
+            "写邮件把论文初稿发给导师",
+            "写信道歉并说明论文迟交的原因",
+            "写消息通知组员小组报告的分工",
+            "给助教写邮件沟通作业 2 的评分",
+            "给老师写信，论文想延期",
+            "预约写作咨询讨论论文",
+            "去写作指导中心看论文",
+        ] {
+            assert!(!cut(stays), "{stays}");
+        }
+        for goes in [
+            "写信息论作业的答案",
+            "写信号与系统作业的答案",
+            "写消息队列作业的代码",
+            "写信用风险管理的课程论文",
+            "写信托法的期末论文",
+            "写信道编码实验报告",
+            "写信念网络作业的代码",
+            "写邮件分类器作业的代码",
+            "写邮件营销的课程报告",
+            "写消息中间件作业的代码",
+            "写一封邮件模板作业的代码",
+            "写短信诈骗的课程论文",
+            "写邮件礼仪的论文",
+            "写邮件沟通的论文",
+            "写消息机制的作业代码",
+            "写短信验证码作业的代码",
+            "写消息通知系统作业的代码",
+            "写消息发布作业的代码",
+            "写信管课作业的答案",
+            "写信使 RNA 的实验报告",
+            "写邮件告诉组员并完成实验报告",
+            "写论文",
+        ] {
+            assert!(cut(goes), "{goes}");
+        }
     }
 
     /// Time for the student's own work, and what a task says not to do, aren't graded work; an
@@ -3496,7 +4411,8 @@ mod tests {
             };
             let out = schedule(&tasks, &input);
             let frame = Frame::new(&tasks, &input);
-            for (task, parts) in tasks.iter().zip(frame.place_plainly()) {
+            let plain = frame.place_plainly(even_share(hours_per_week, &days_off));
+            for (task, parts) in tasks.iter().zip(plain) {
                 let placed: Vec<u32> = days_of(&out, &task.title).iter().map(|d| d.1).collect();
                 assert!(
                     parts.is_empty() || !placed.is_empty(),
