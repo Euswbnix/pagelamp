@@ -1,7 +1,7 @@
 {
   "settings": {
     "title": "AI models",
-    "description": "Let {{product}} read course dates from your syllabi with a model you choose. Nothing is sent to an AI service until you set one up and read what it receives.",
+    "description": "Let {{product}} read course dates from your syllabi with a model you choose. {{product}} sends nothing to an AI service until you set one up and read what it receives.",
     "empty": "No model set up yet. Add an API key, or use a model on this computer.",
     "loadFailed": "Couldn't load the AI settings.",
     "addKey": "Add an API key",
@@ -95,13 +95,13 @@
       "heading": "What is sent, and to whom",
       "structure": "Course structure: the course's name and term dates, and the titles, dates and week numbers of its modules, materials and class events (which can include some deadlines).",
       "material_text": "Text from your course materials, to read course calendars: the materials most likely to hold the dates (such as the syllabus, files it links to, the schedule, course information, the course home page, “Start here” modules and up to two announcements) and any you add, in full as far as they fit, plus passages with dates from other materials. Never from a course marked “No AI” or with AI access turned off.",
-      "materialTextCloud": "The text of a course's materials isn't sent if you answered “No, it's not allowed” for the course. If you haven't answered, or aren't sure, it is sent, and {{product}} then reminds you, once per course, to check.",
+      "materialTextCloud": "The text of a course's materials is sent only if you answered “Yes, it's allowed” for the course. Before you answer, or if you aren't sure, none of it is sent.",
       "cloud": "It goes to {{name}} and is handled under {{name}}'s terms.",
       "onDevice": "It goes to {{name}} on this computer and doesn't leave it.",
       "terms": "Read {{name}}'s terms",
       "codex": "It goes to {{name}} through Codex, signed in with your ChatGPT account, and is handled under {{name}}'s terms and your ChatGPT settings.",
-      "cloudViaLocal": "{{name}} runs on this computer, but {{product}} can't confirm that this model does: {{name}} may pass what {{product}} sends it on to a cloud service (Ollama does this for its cloud models). The text of the materials of courses you answered “No, it's not allowed” for is never sent to it.",
-      "cloudModels": "{{name}} runs on this computer, but {{product}} can't confirm that each of its models does: {{name}} may pass what {{product}} sends it on to a cloud service (Ollama does this for its cloud models). The text of the materials of courses you answered “No, it's not allowed” for is never sent to it."
+      "cloudViaLocal": "{{name}} runs on this computer, but {{product}} can't confirm that this model does: {{name}} may pass what {{product}} sends it on to a cloud service (Ollama does this for its cloud models). It gets the text of a course's materials only if you answered “Yes, it's allowed” for the course.",
+      "cloudModels": "{{name}} runs on this computer, but {{product}} can't confirm that each of its models does: {{name}} may pass what {{product}} sends it on to a cloud service (Ollama does this for its cloud models). It gets the text of a course's materials only if you answered “Yes, it's allowed” for the course."
     },
     "training": {
       "heading": "Training and storage",
@@ -125,7 +125,7 @@
     },
     "cost": {
       "heading": "Cost",
-      "api_billing": "Each run is billed to your API account. {{product}} shows an estimate before each run and keeps to a monthly budget you set.",
+      "api_billing": "Each run is billed to your API account. {{product}} shows an estimate before each run and keeps to a monthly budget you set, except with a model it has no price for.",
       "plan_credits": "Runs count toward your ChatGPT plan's usage limits. Past your plan limit, runs may use your ChatGPT credits.",
       "free_on_device": "Runs on this computer are free. They use its memory and battery.",
       "cloud_via_local": "This model may run in the cloud through {{name}}, not on this computer. {{name}}'s terms and limits apply.",
@@ -206,7 +206,7 @@
       "noPrice": "no price",
       "suggested": "suggested"
     },
-    "noPriceNote": "{{product}} has no price for {{model}}, so your budget can't be enforced for it. You'll be asked to confirm before its first run.",
+    "noPriceNote": "{{product}} has no price for {{model}}, so its cost can't be estimated and doesn't count toward your monthly budget. You'll be asked to confirm before its first run.",
     "thinkingNote": "{{model}} may think before it answers, which costs more.",
     "cloudNote": "{{model}} may run in the cloud, not on this computer.",
     "turnOnFirst": "Turn on a model above to choose it here.",
@@ -271,7 +271,7 @@
     "cloudNoPrice": "May run in the cloud; no cost estimate",
     "details": "Up to {{input}} tokens in and {{output}} out",
     "useUnpriced": "Use it anyway",
-    "useUnpricedHint": "Your budget isn't enforced for this model. Its runs are still counted in tokens.",
+    "useUnpricedHint": "Its cost can't be estimated and doesn't count toward your monthly budget. Its runs are still counted in tokens.",
     "overBudget": "This would go over this month's budget.",
     "overrideBudget": "Go over the budget this time",
     "generate": "Generate",
@@ -283,13 +283,15 @@
     "course_ai_turned_off": "You turned AI off for this course's materials.",
     "course_hidden": "This course is hidden.",
     "no_readable_materials": "This week has no materials {{product}} can read.",
-    "material_sharing_not_allowed": "You said this course's materials may not be shared with AI services, so nothing was sent.",
-    "source_choices_unreadable": "{{product}} can't read which of this course's materials you left out, so nothing was sent.",
+    "material_sharing_unanswered": "You haven't said yet whether this course's materials may be shared with AI services, so {{product}} sends nothing. Answer on the course's “AI policy” tab.",
+    "material_sharing_not_sure": "You weren't sure whether this course's materials may be shared with AI services, so {{product}} sends nothing. Once you know, answer on the course's “AI policy” tab.",
+    "material_sharing_not_allowed": "You said this course's materials may not be shared with AI services, so {{product}} doesn't send them to a cloud service.",
+    "source_choices_unreadable": "{{product}} can't read which of this course's materials you left out, so it sends nothing.",
     "coding_plan_key": "This key is from a coding plan, which {{product}} can't use.",
     "disclosure_not_acknowledged": "Read what this service receives, then turn it on.",
     "no_model_chosen": "Choose a model for this in Settings → AI models.",
     "budget_reached": "This would go over this month's budget.",
-    "price_unknown_not_acknowledged": "{{product}} has no price for this model. Confirm to use it without a budget.",
+    "price_unknown_not_acknowledged": "{{product}} has no price for this model, so its cost doesn't count toward your monthly budget. Confirm to use it.",
     "weekly_run_cap_reached": "You've reached this week's run limit.",
     "backend_disabled_in_this_build": "This service isn't available in this version of {{product}}."
   },
@@ -317,7 +319,7 @@
   "sharing": {
     "title": "Sharing materials with AI services",
     "question": "Can this course's materials (slides, notes) be shared with an AI service?",
-    "hint": "Check your syllabus or ask your instructor. This is separate from whether AI use is allowed in the course.",
+    "hint": "Check your syllabus or ask your instructor. This is separate from whether AI use is allowed in the course. Your answer is for the cloud models {{product}} runs itself; your own AI app has its own switch, “Let my AI app read this course's materials”.",
     "option": {
       "allowed": "Yes, it's allowed",
       "not_sure": "Not sure",
@@ -325,21 +327,42 @@
     },
     "optionHint": {
       "allowed": "{{product}} may send text from this course's materials to the AI service you chose.",
-      "not_sure": "{{product}} still sends material text; each result notes where it went.",
+      "not_sure": "{{product}} sends none of their text to a cloud service until you answer “Yes, it's allowed”. A model on this computer still works.",
       "not_allowed": "{{product}} never sends the text of this course's materials to a cloud service. A model on this computer still works."
     },
-    "unanswered": "Not answered yet. The first time {{product}} sends this course's materials to an AI service, it reminds you to check.",
+    "unanswered": "Not answered yet. Until you answer “Yes, it's allowed”, {{product}} sends none of the text of this course's materials to a cloud service.",
     "saved": "Answer saved",
-    "reminder": {
-      "title": "Check whether your instructor allows sharing course materials with AI services",
-      "body": "{{product}} sent text from {{course}}'s materials to {{service}}. If you're not sure it's allowed, check the syllabus or ask your instructor.",
-      "answer": "Is sharing this course's materials allowed?",
-      "answerCourse": "Is sharing {{course}}'s materials allowed?",
-      "dismiss": "Dismiss"
+    "notSaved": "Your answer wasn't saved; “{{answer}}” still holds.",
+    "notSavedUnanswered": "Your answer wasn't saved; the question is still not answered.",
+    "reading": "A cloud model is reading this course's materials for {{product}} now. Any other answer stops it.",
+    "readingStopped": "The AI reading was stopped, and nothing was changed. What was already sent can't be taken back.",
+    "ask": {
+      "first": {
+        "material_sharing_unanswered": "{{product}} first asks you whether this course's materials may be shared with an AI service. It sends nothing until you have said yes and then started it yourself.",
+        "material_sharing_not_sure": "You answered “Not sure”, so {{product}} sends nothing. Check the syllabus or ask your instructor, and answer here once you know."
+      },
+      "title": "Can {{course}}'s materials be shared with an AI service?",
+      "send": "{{product}} sends the text of the materials below to {{service}} (model: {{model}}) only if you say yes here and then start it yourself.",
+      "sendCodex": "{{product}} sends the text of the materials below to {{service}}, through your ChatGPT plan (model: {{model}}), only if you say yes here and then start it yourself.",
+      "sendUnnamed": "{{product}} sends the text of the materials below to the AI service you chose in Settings only if you say yes here and then start it yourself.",
+      "viaLocal": "{{service}} runs on this computer, but {{product}} can't confirm that this model does too, so it counts as a cloud service.",
+      "rules": "What may be shared depends on your instructor and your university. {{product}} doesn't know this course's rules and can't give legal advice. If you don't know either, check the syllabus or ask your instructor.",
+      "answer": "Your answer",
+      "answerSoFar": "Your answer (so far: {{answer}})",
+      "scope": "For this course, and for every cloud model {{product}} runs itself. Your own AI app isn't affected: it has its own switch under “AI policy”, where you can also change this answer.",
+      "hint": {
+        "allowed": "{{product}} sends nothing yet. You can then start it.",
+        "not_sure": "{{product}} sends nothing. Answer again once you know.",
+        "not_allowed": "{{product}} sends nothing to a cloud service. A model on this computer still works."
+      },
+      "savedAllowed": "Answer saved. {{product}} sends nothing until you start it.",
+      "later": "Close without answering",
+      "saving": "Saving your answer…",
+      "notSaved": "Your answer for {{course}} wasn't saved"
     },
     "notAllowed": {
-      "title": "Not sent to an AI service",
-      "body": "You said {{course}}'s materials may not be shared with AI services, so {{product}} sent nothing.",
+      "title": "{{product}} doesn't read this course's materials with a cloud model",
+      "body": "You said {{course}}'s materials may not be shared with AI services, so {{product}} sends none of their text to a cloud service.",
       "useLocal": "Use a model on this computer",
       "structureOnly": "Get an overview from the course structure only",
       "change": "Change the answer"

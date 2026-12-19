@@ -138,7 +138,7 @@ export const MOCK_PRESETS: ProviderPreset[] = [
   },
   {
     id: "custom",
-    label: "Custom (OpenAI-compatible)",
+    label: "Other (OpenAI-compatible)",
     local: false,
     wire: "openai_chat",
     default_base_url: null,

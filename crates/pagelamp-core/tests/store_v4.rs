@@ -191,74 +191,6 @@ fn the_material_sharing_answer_survives_sync() {
     );
 }
 
-fn add_course(store: &Store, source_id: &str, code: &str) -> String {
-    let id = format!("{source_id}/course/{code}");
-    store
-        .upsert_course(&CourseUpsert {
-            id: id.clone(),
-            source_id: source_id.into(),
-            external_id: code.into(),
-            code: Some(code.into()),
-            name: "Demo".into(),
-            term_start: None,
-            term_end: None,
-            url: None,
-            syllabus_text: None,
-            lms: Default::default(),
-        })
-        .unwrap();
-    id
-}
-
-#[test]
-fn a_course_s_sharing_reminder_record_goes_with_the_course() {
-    use pagelamp_core::removal::RemovalReason;
-
-    let store = demo_store();
-    store
-        .upsert_source(&SourceRecord {
-            id: "folder:other".into(),
-            kind: SourceKind::Folder,
-            label: "Other".into(),
-            config: serde_json::json!({ "path": "/demo/other" }),
-            last_synced_at: None,
-            last_error: None,
-            last_error_kind: None,
-        })
-        .unwrap();
-    let removed = "folder:demo/course/DEMO101".to_string();
-    let dropped = add_course(&store, "folder:demo", "DEMO202");
-    let kept = add_course(&store, "folder:demo", "DEMO303");
-    let other = add_course(&store, "folder:other", "DEMO404");
-    let now = Utc.with_ymd_and_hms(2026, 10, 21, 12, 0, 0).unwrap();
-    for id in [&removed, &dropped, &kept, &other] {
-        assert!(store.claim_sharing_reminder(id, now).unwrap());
-    }
-    // A claim that finds the record says false; one that doesn't records it again.
-    let shown = |id: &str| !store.claim_sharing_reminder(id, now).unwrap();
-
-    // A removal that can still be undone keeps it; deleting the course's data deletes it.
-    store
-        .remove_course(&removed, RemovalReason::Other, false, false, now)
-        .unwrap();
-    assert!(shown(&removed));
-    store.purge_course(&removed, now, false).unwrap();
-    assert!(!shown(&removed));
-    assert!(shown(&dropped) && shown(&kept) && shown(&other));
-
-    // A course gone from its folder.
-    store
-        .prune_courses("folder:demo", std::slice::from_ref(&kept))
-        .unwrap();
-    assert!(!shown(&dropped));
-    assert!(shown(&kept) && shown(&other));
-
-    // A removed source.
-    store.remove_source("folder:other").unwrap();
-    assert!(!shown(&other));
-    assert!(shown(&kept));
-}
-
 fn provider(id: &str) -> ProviderRow {
     ProviderRow {
         id: id.into(),
@@ -599,6 +531,63 @@ fn a_restored_course_keeps_its_source_choices() {
     // Choosing again makes them readable.
     store.set_calendar_sources(id, &choices).unwrap();
     assert!(!store.calendar_signals(id).unwrap().choices_unreadable);
+}
+
+/// A restored course keeps its answer about sharing: "allowed" lets a cloud model read it again.
+/// An answer that can't be read comes back as none, so the course waits to be asked, also once
+/// its AI access is turned on again.
+#[test]
+fn a_restored_course_keeps_its_sharing_answer_or_is_asked_again() {
+    use pagelamp_core::ai::{BlockReason, Destination};
+    use pagelamp_core::ai_gate::text_block;
+    use pagelamp_core::removal::RemovalReason;
+
+    let now = Utc.with_ymd_and_hms(2026, 10, 19, 12, 0, 0).unwrap();
+    let id = "folder:demo/course/CONFIRMED";
+    for (record, expected) in [
+        ("settings_json", None),
+        (
+            "json_set(settings_json, '$.material_sharing', 'later')",
+            Some(BlockReason::MaterialSharingUnanswered),
+        ),
+        (
+            "json_remove(settings_json, '$.material_sharing')",
+            Some(BlockReason::MaterialSharingUnanswered),
+        ),
+    ] {
+        let (_dir, path) = temp_db();
+        version_3_db(&path);
+        let store = Store::open(&path).unwrap();
+        store
+            .set_course_material_sharing(id, MaterialSharing::Allowed)
+            .unwrap();
+        store
+            .remove_course(id, RemovalReason::Other, false, false, now)
+            .unwrap();
+        store.purge_course(id, now, false).unwrap();
+        let set = format!("UPDATE course_tombstones SET settings_json = {record}");
+        store.conn().execute(&set, []).unwrap();
+        store
+            .upsert_course(&CourseUpsert {
+                id: id.into(),
+                source_id: "folder:demo".into(),
+                external_id: id.into(),
+                code: Some(id.into()),
+                name: "Demo".into(),
+                term_start: None,
+                term_end: None,
+                url: None,
+                syllabus_text: None,
+                lms: Default::default(),
+            })
+            .unwrap();
+        // The row the sync made, before the record is applied: not answered either.
+        let cloud = || text_block(&store.get_course(id).unwrap().unwrap(), Destination::Cloud);
+        assert_eq!(cloud(), Some(BlockReason::MaterialSharingUnanswered));
+        store.apply_restored_settings(id, now).unwrap();
+        store.set_course_ai_access(id, true).unwrap();
+        assert_eq!(cloud(), expected, "{record}");
+    }
 }
 
 /// What a removal record no longer tells never opens a course to AI: without a readable policy,

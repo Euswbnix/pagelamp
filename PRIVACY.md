@@ -25,7 +25,6 @@ who build PageLamp never receive your data.
 | **(next)** API keys for model providers | your operating system's keychain, like your Canvas token — never in the database, logs or AI output | to reach the provider on your behalf |
 | **(next)** What PageLamp's AI features wrote for you, with its label (provider, model, date) and which materials were sent (their ids, never their text) | the same database; only the latest few of each kind are kept, and a calendar proposal you dismissed for 30 days (it goes at the next calendar proposal, dismissal or sync after that) | so you can read it again and see where it came from |
 | **(next)** One line per AI run: when, provider, model, feature, tokens and estimated cost | the same database, deleted once 13 months old (at the next AI run or sync) | to show your usage (`pagelamp ai usage`) and keep runs within your budget |
-| **(next)** For each course, whether PageLamp showed the one-time reminder about sharing its materials with AI services, and when | the same database, until the course's data is deleted (after you remove the course, when it's gone from its course folder, or with its source) or you run `pagelamp ai remove --all` | so the reminder is shown only once |
 
 PageLamp does **not** store assignment instructions or submissions — only assignment titles, due
 dates and links; **(v0.3)** an assignment or a quiz can also appear, by title and link, in the
@@ -80,11 +79,11 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   - With a model on this computer (for example Ollama or LM Studio), it stays on your computer —
     unless you set the model's address to another computer, which then receives it, or the model
     server (such as Ollama) runs that model in the cloud (`pagelamp ai models` marks it "cloud")
-    and passes it on there. The material text of a course you answered `not-allowed` for never
-    goes to such a model. Before each reading, PageLamp asks Ollama for its list of models: a model
-    it marks as in the cloud or doesn't list, or an answer that isn't a usable list, counts as in
-    the cloud. If Ollama doesn't answer (not running, too slow), the reading stops and nothing is
-    sent.
+    and passes it on there. Such a model gets the material text of a course only once you have
+    answered `allowed` for the course (see below). Before each reading, PageLamp asks Ollama for its
+    list of models: a model it marks as in the cloud or doesn't list, or an answer that isn't a
+    usable list, counts as in the cloud. If Ollama doesn't answer (not running, too slow), the
+    reading stops and nothing is sent.
     PageLamp trusts that the LM Studio preset's address is LM Studio on this computer, which runs
     its models here. Any other server on this computer (`custom`) can't tell PageLamp where it
     runs a model, so its models count as in the cloud.
@@ -95,11 +94,13 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
     of its modules, the titles and posting dates of its week-numbered materials (also ones whose
     text it doesn't read), and the titles and dates of its class events (these can include a
     deadline that PageLamp doesn't recognize as an assignment, a quiz or an exam). No model gets the
-    material text of a course whose AI access you turned off or whose AI policy is "No AI", and a
-    model in the cloud doesn't get it if you answered `not-allowed` with `pagelamp course sharing`.
-    If you haven't answered, or answered `not-sure`, PageLamp reminds you once per course (again
-    after `pagelamp ai remove --all`), after the first reading that sent that course's material text
-    to a model in the cloud, or was sending it when it stopped or failed.
+    material text of a course whose AI access you turned off or whose AI policy is "No AI". A model
+    in the cloud gets it only once you have answered `allowed` for the course with `pagelamp course
+    sharing`: as long as you haven't answered, or answered `not-sure` or `not-allowed`, nothing of a
+    syllabus reading is sent to it. Changing the answer from `allowed` stops a reading under way
+    there: nothing more is sent, and no dates are kept from it (what was already sent can't be
+    taken back). `pagelamp course calendar <course>` lists the materials a reading would send,
+    before you answer, and sends nothing.
 - **(v0.3) Update check:** once a day PageLamp downloads a small file from GitHub to see whether
   there's a new version. GitHub sees your IP address and your PageLamp version, as with any
   download; nothing about your courses is sent. The request carries only `User-Agent:
@@ -142,9 +143,10 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   lends are described as another course's of the same session, and copied dates as your own).
 - **(next) Sharing a course's materials with AI services:** `pagelamp course sharing <course>
   allowed|not-sure|not-allowed` (the app's screens for it are still turned off) records your
-  answer, for example from the syllabus. With
-  *not-allowed*, models in the cloud that PageLamp itself runs never get that course's material
-  text; your own AI app isn't affected.
+  answer, for example from the syllabus. Only with *allowed* do models in the cloud that PageLamp
+  itself runs get that course's material text; with any other answer, or none, they don't. Models on
+  this computer and your own AI app aren't affected. Without an answer, the command shows the one
+  you gave and what each answer does.
 - **(v0.3) Automatic sync:** *Sources & sync → Automatic sync* (Off, Once a day, Twice a day).
   With it off, PageLamp syncs only when you press Sync. CLI: `pagelamp sync --auto off`.
 - **(v0.3) Update checks:** *Settings → Updates → Check for updates automatically*. With it off,

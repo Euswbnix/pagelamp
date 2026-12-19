@@ -7,6 +7,8 @@ const CALENDAR_BLOCKS = [
   "course_ai_turned_off",
   "course_hidden",
   "no_readable_materials",
+  "material_sharing_unanswered",
+  "material_sharing_not_sure",
   "material_sharing_not_allowed",
   "source_choices_unreadable",
   "no_model_chosen",

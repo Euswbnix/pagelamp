@@ -42,8 +42,6 @@ pub struct CalendarProposal {
     pub passing: bool,
     /// Set for origins `ai` and `ai_app`.
     pub ai_label: Option<AiLabel>,
-    /// Show the one-time question (b) reminder with this proposal (D37 option 2, D49).
-    pub sharing_reminder: bool,
     /// Today's week once accepted.
     pub resulting_week_today: Option<u32>,
     pub resulting_phase: CoursePhase,
@@ -79,7 +77,6 @@ pub struct NewProposal {
     pub assembled: Assembled,
     /// Set for origins `ai` and `ai_app`.
     pub ai_label: Option<AiLabel>,
-    pub sharing_reminder: bool,
     /// The materials read: content hash and chunks (`manifest_json`).
     pub manifest: Vec<ManifestEntry>,
     /// The candidate set's fingerprint (`ReadingInputs::fingerprint`).
@@ -102,7 +99,6 @@ impl NewProposal {
             low_quality: assembled.low_quality,
             passing: assembled.passing,
             ai_label: self.ai_label,
-            sharing_reminder: self.sharing_reminder,
             resulting_week_today: assembled.resulting_week_today,
             resulting_phase: assembled.resulting_phase,
             changes: assembled.changes,

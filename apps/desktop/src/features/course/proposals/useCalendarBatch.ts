@@ -5,8 +5,7 @@ import { useApi } from "@/api/context";
 import { toApiError } from "@/api/errors";
 import { queryKeys } from "@/api/queries";
 import type { CalendarRunOutcome } from "@/api/types";
-import { useSharingReminders } from "@/stores/sharingReminders";
-import { useAddSharingReminder } from "./useCalendarReading";
+import { useCloudReadings } from "@/stores/cloudReadings";
 
 export type BatchState =
   | { phase: "idle" }
@@ -22,30 +21,14 @@ export type BatchState =
   | { phase: "finished"; outcomes: CalendarRunOutcome[]; stopped: boolean }
   | { phase: "failed"; error: unknown };
 
-/** A course's one-time question (b) reminder (D37 option 2), said during a batch. */
-export interface CourseReminder {
-  courseId: string;
-  /** Where the course's text went. */
-  service: string;
-}
-
 /**
  * "Read syllabi for N courses" (calendar design §7.3): one course after another, each gated on
- * its own; progress per course, Stop for the rest, and every course's outcome at the end. The
- * reminders the courses said are kept apart from the batch (also after it failed, was stopped
- * or was put away), each until it is answered or dismissed.
+ * its own; progress per course, Stop for the rest, and every course's outcome at the end.
  */
 export function useCalendarBatch() {
   const api = useApi();
   const client = useQueryClient();
   const [state, setState] = useState<BatchState>({ phase: "idle" });
-  const pending = useSharingReminders((s) => s.pending);
-  const addReminder = useAddSharingReminder();
-  const settleReminder = useSharingReminders((s) => s.settle);
-  // The batches' reminders still to answer, in the order said (on the course's page too).
-  const reminders: CourseReminder[] = Object.entries(pending)
-    .filter(([, r]) => r.batch)
-    .map(([courseId, r]) => ({ courseId, service: r.service }));
   const batchId = useRef<string | null>(null);
   /** The student pressed Stop in the running batch. */
   const stopAsked = useRef(false);
@@ -57,8 +40,6 @@ export function useCalendarBatch() {
       batchId.current = id;
       stopAsked.current = false;
       const outcomes: CalendarRunOutcome[] = [];
-      // Where each course's run went, for its reminder.
-      const services = new Map<string, string>();
       setState({
         phase: "running",
         courseId: null,
@@ -82,19 +63,15 @@ export function useCalendarBatch() {
                   : s,
               );
             } else if (event.type === "gen" && event.event.type === "started") {
-              services.set(event.course_id, event.event.backend_label);
+              // One course at a time: the batch's run is the course being read now.
+              if (!event.event.on_device) {
+                useCloudReadings.getState().started(id, event.course_id);
+              }
             } else if (event.type === "gen" && event.event.type === "stage") {
               const { stage } = event.event;
               setState((s) => (s.phase === "running" ? { ...s, stage } : s));
-            } else if (
-              event.type === "gen" &&
-              event.event.type === "notice" &&
-              event.event.code === "material_sharing_reminder"
-            ) {
-              // Said before the course's end, however its run ends.
-              const service = services.get(event.course_id) ?? "";
-              addReminder(event.course_id, { service, batch: true });
             } else if (event.type === "course_finished") {
+              useCloudReadings.getState().ended(id, event.outcome.error === "cancelled");
               outcomes.push(event.outcome);
               setState((s) => (s.phase === "running" ? { ...s, outcomes: [...outcomes] } : s));
             }
@@ -114,10 +91,11 @@ export function useCalendarBatch() {
         );
       } finally {
         batchId.current = null;
+        useCloudReadings.getState().ended(id);
         await client.invalidateQueries({ queryKey: queryKeys.all });
       }
     },
-    [api, client, addReminder],
+    [api, client],
   );
 
   const stop = useCallback(async () => {
@@ -130,8 +108,5 @@ export function useCalendarBatch() {
 
   const reset = useCallback(() => setState({ phase: "idle" }), []);
 
-  /** Close a course's reminder (answered or dismissed), here and on its page. */
-  const settle = settleReminder;
-
-  return { state, reminders, start, stop, reset, settle };
+  return { state, start, stop, reset };
 }
