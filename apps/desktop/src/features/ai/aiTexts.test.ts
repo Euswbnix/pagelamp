@@ -113,6 +113,10 @@ const LINES: Record<string, { en: RegExp; "zh-CN": RegExp }> = {
     en: /titles, dates .* materials/,
     "zh-CN": /资料.*标题、日期/,
   },
+  "Materials by week, the last first (which weeks were taught isn't known)": {
+    en: /titles, dates .* materials/,
+    "zh-CN": /资料.*标题、日期/,
+  },
   "Materials of no week": { en: /titles, dates .* materials/, "zh-CN": /资料.*标题、日期/ },
   "Recent materials": { en: /titles, dates .* materials/, "zh-CN": /资料.*标题、日期/ },
   "Deadlines in the next days": {
@@ -136,6 +140,7 @@ const NOTHING_NEW = [
   "This week",
   "The next days",
   "Only the first part of these materials is given, the rest was too long",
+  "The list isn't complete",
 ];
 
 describe("the features this build has", () => {
@@ -260,7 +265,7 @@ describe("what the note says is sent", () => {
       "note_context",
       "week_context_including",
       "course_structure",
-      "earlier_weeks",
+      "list_earlier_weeks",
       "list_deadlines",
       "list_materials",
     ]) {

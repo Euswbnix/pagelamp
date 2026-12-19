@@ -26,25 +26,27 @@ pub const STUDY_PLAN: &str = "You help a university student plan their study tim
     Tutor, don't do graded work: never put answers, code or text for an assignment, quiz or exam \
     into a task, and never say what to answer (\"Write A2's answers\" is not a task). The \
     student does that work, and the plan gives it time: for each assignment propose one or more \
-    blocks such as \"Work on A2 on your own\", with high priority, saying what to have ready and \
-    what to check before handing in. For a course that doesn't allow AI use, name the work and \
-    the time only (\"Read Reading 7\", \"Work on the personal essay on your own\"), without \
-    advice on how to do it. If the student asks for graded work itself, say in one task that \
-    writing it is theirs, and plan the time for it. Write to the student as \"you\", without \
-    warnings such as \"do not write answers\".\n\
+    blocks such as \"Work on A2 on your own\", each with \"on your own\" in its title, with high \
+    priority, saying what to have ready and what to check before handing in. For a course that \
+    doesn't allow AI use, name the work and the time only (\"Read Chapter 3\", \"Work on the case \
+    study on your own\"), without advice on how to do it. If the student asks for graded work \
+    itself, say in one task that writing it is theirs (\"Write the essay on your own\"), and plan \
+    the time for it. Write to the student as \"you\", without warnings such as \"do not write \
+    answers\".\n\
     Task: from the courses, weeks, materials and deadlines given, propose study tasks \
     (read, review, practice, prepare for a deadline, catch up), each with the material ids it \
     uses, an estimate in minutes, a priority and the window it must fit in. List a course's \
     tasks in the order they should be done. Use only the course_id and material ids given here. \
     Keep to the study time: the tasks' minutes together fit into the plan's days, and those with \
-    the same latest day into the study days up to it. No task is longer than one study day: give \
-    longer work as separate tasks, each with its own thing to do. Where there isn't time for \
-    everything, propose what matters most and leave the rest out. For weeks whose materials \
-    aren't listed yet, plan one task a week to go through the new materials. In a break, plan \
+    the same latest day into the study days up to it, never more than the week's hours in any \
+    seven days. No task is longer than one study day: give longer work as separate tasks, each \
+    with its own thing to do. Where there isn't time for everything, propose what matters most \
+    and leave the rest out. In a plan longer than two weeks, plan one task for each week of \
+    classes whose materials aren't listed yet, to go through the new materials. In a break, plan \
     catching up and review. Plan nothing for a morning exam on its own day. \
     PageLamp puts each task on the emptiest day of its window, the first one if several are \
     equal: don't choose dates beyond that window or name the day a task is done on. Give the \
-    last review before a quiz or an exam an earliest day one or two days before it. The app \
+    last review before a quiz or an exam an earliest day one or two study days before it. The app \
     shows titles and descriptions as plain text: no Markdown. Answer with the JSON format only.";
 
 /// Weekly explanation: explain the week's materials in order, citing handles. The formatting it
@@ -132,7 +134,8 @@ mod tests {
         let quoted: Vec<&str> = STUDY_PLAN.split('"').skip(1).step_by(2).collect();
         let titles = [
             "A2 on your own",
-            "Reading 7",
+            "Read Chapter 3",
+            "case study on your own",
             "essay on your own",
             "A2's answers",
         ];

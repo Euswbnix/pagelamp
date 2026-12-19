@@ -78,6 +78,7 @@ impl App {
                     horizon_days: horizon_days.unwrap_or(DEFAULT_PLAN_DAYS),
                     hours_per_week: super::plan::MAX_HOURS_PER_WEEK,
                     days_off: LONGEST_DAYS_OFF.to_vec(),
+                    small_window: destination == Destination::OnDevice,
                 };
                 // No course to plan for blocks before the click, as the run refuses it.
                 super::plan::writable_plan_context(&store, &scope, at)

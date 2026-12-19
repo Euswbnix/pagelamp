@@ -243,8 +243,8 @@ impl GatedContext {
         described.chain(&self.planned).map(String::as_str)
     }
 
-    /// The days of the quizzes and exams in (or the day after) the days a study plan covers, by
-    /// course id: the last review before one goes right before it.
+    /// The days of the quizzes and exams among the deadlines a study plan's prompt lists, by course
+    /// id: the last review before one goes right before it.
     pub fn tests(&self) -> &[(String, NaiveDate)] {
         &self.tests
     }

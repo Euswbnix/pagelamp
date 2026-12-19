@@ -485,7 +485,11 @@ fn a_plan_with_a_test_to_review_for_lists_the_earlier_weeks() {
         };
         plan_context(&store, &scope, at).unwrap()
     };
-    let plan = |horizon_days| plan_at(horizon_days, at());
+    let today = AsOf {
+        tz: time_zone("UTC"),
+        ..at()
+    };
+    let plan = |horizon_days| plan_at(horizon_days, today);
     let text = |context: &GatedContext| assemble("Plan.", context, None).user_text().to_string();
     let earlier = |text: &str| -> Vec<String> {
         let after = text.split("Earlier weeks, the newest first:\n").nth(1);
@@ -508,8 +512,8 @@ fn a_plan_with_a_test_to_review_for_lists_the_earlier_weeks() {
         "Old handbook (file)",
     ];
 
-    // An assignment is no test, and a quiz after the plan's days none to review for yet.
-    for (kind, horizon) in [(EventKind::AssignmentDue, 7), (EventKind::QuizDue, 3)] {
+    // An assignment is no test, and a quiz the prompt doesn't name none to review for.
+    for (kind, horizon) in [(EventKind::AssignmentDue, 7), (EventKind::QuizDue, 5)] {
         store.replace_events(SOURCE, &[quiz(kind, 29)]).unwrap();
         let context = plan(horizon);
         assert!(earlier(&text(&context)).is_empty(), "{kind:?}");
@@ -517,8 +521,7 @@ fn a_plan_with_a_test_to_review_for_lists_the_earlier_weeks() {
     }
     for kind in [EventKind::QuizDue, EventKind::Exam] {
         store.replace_events(SOURCE, &[quiz(kind, 29)]).unwrap();
-        // The plan's last day is the 28th: the quiz is the day after it.
-        for horizon in [5, 10] {
+        for horizon in [6, 10] {
             let context = plan(horizon);
             let day = NaiveDate::from_ymd_opt(2026, 9, 29).unwrap();
             assert_eq!(context.tests(), [(course.clone(), day)]);
@@ -550,20 +553,123 @@ fn a_plan_with_a_test_to_review_for_lists_the_earlier_weeks() {
     assert_eq!(own[..4], weeks, "{of_the_course}");
     assert_eq!(own[own.len() - listed.len()..], listed);
 
-    // 80 titles at most: the oldest are left out.
+    // A course that hasn't begun has no earlier weeks. Where nothing says which week it is, its
+    // weeks are listed, not as ones that were taught.
+    store
+        .replace_events(SOURCE, &[quiz(EventKind::QuizDue, 29)])
+        .unwrap();
+    let term = |start: Option<&str>, end: Option<&str>| {
+        let date = |text: &str| text.parse::<NaiveDate>().unwrap();
+        store
+            .upsert_course(&CourseUpsert {
+                id: course.clone(),
+                source_id: SOURCE.into(),
+                external_id: "DEMO101".into(),
+                code: Some("DEMO101".into()),
+                name: "DEMO101 Demo Studies".into(),
+                term_start: start.map(date),
+                term_end: end.map(date),
+                url: None,
+                syllabus_text: None,
+                lms: Default::default(),
+            })
+            .unwrap();
+    };
+    term(Some("2026-09-28"), Some("2026-12-18"));
+    let context = plan(10);
+    assert_eq!(context.tests().len(), 1);
+    assert!(!text(&context).contains("Week 2 materials"));
+    term(None, None);
+    let unknown = text(&plan(10));
+    let heading = "Materials by week, the last first (which weeks were taught isn't known):";
+    assert!(unknown.contains("Current week: unknown"), "{unknown}");
+    assert!(unknown.contains(heading), "{unknown}");
+    assert!(unknown.contains("Later slides") && !unknown.contains("Earlier weeks"));
+    term(Some("2026-09-07"), Some("2026-12-18"));
+
+    // 40 titles at most: every week keeps its first ones, and the model is told. Half for a model
+    // on this computer.
     for n in 0..90 {
         add(&format!("Sheet {n}"), file, Some(2), None);
     }
     store
         .replace_events(SOURCE, &[quiz(EventKind::Exam, 29)])
         .unwrap();
-    let titles = earlier(&text(&plan(10)));
-    assert_eq!(titles.iter().filter(|t| t.ends_with("(file)")).count(), 80);
-    assert!(
-        !titles
-            .iter()
-            .any(|t| t.starts_with("Week 1") || t.starts_with("Leaves"))
-    );
+    for (small_window, most) in [(false, 40), (true, 20)] {
+        let scope = PlanScope {
+            horizon_days: 10,
+            small_window,
+            ..PlanScope::default()
+        };
+        let titles = earlier(&text(&plan_context(&store, &scope, at()).unwrap()));
+        let told =
+            format!("The list isn't complete: {most} of 94 titles, the first ones of each week.");
+        assert_eq!(titles[0], told);
+        let files = titles.iter().filter(|title| title.ends_with("(file)"));
+        assert_eq!(files.count(), most);
+        for kept in &listed[2..] {
+            assert!(titles.iter().any(|title| title == kept), "{kept}");
+        }
+    }
+}
+
+/// The titles of earlier weeks a plan has room for are shared evenly among the courses with a
+/// test.
+#[test]
+fn courses_with_a_test_share_the_room_for_earlier_weeks() {
+    let store = demo_store();
+    let mut events = Vec::new();
+    for n in 1..=8 {
+        let code = format!("TEST{n}");
+        let course = add_course(&store, &code, "canary");
+        for title in 0..if n == 1 { 3 } else { 50 } {
+            store
+                .upsert_material(&MaterialUpsert {
+                    id: format!("{course}/more/{title}"),
+                    course_id: course.clone(),
+                    module_id: None,
+                    kind: MaterialKind::File,
+                    title: format!("{code} sheet {title}"),
+                    url: None,
+                    local_path: None,
+                    mime: None,
+                    published_at: None,
+                    week_hint: Some(1 + title % 2),
+                })
+                .unwrap();
+        }
+        events.push(Event {
+            id: format!("{SOURCE}/event/{n}"),
+            source_id: SOURCE.into(),
+            course_id: Some(course),
+            kind: EventKind::QuizDue,
+            title: "Quiz".into(),
+            starts_at: None,
+            ends_at: None,
+            due_at: Some(Utc.with_ymd_and_hms(2026, 9, 29, 15, 0, 0).unwrap()),
+            url: None,
+            updated_at: at().now,
+            course_hint: None,
+        });
+    }
+    store.replace_events(SOURCE, &events).unwrap();
+    for (small_window, most) in [(false, 160), (true, 80)] {
+        let scope = PlanScope {
+            horizon_days: 7,
+            small_window,
+            ..PlanScope::default()
+        };
+        let context = plan_context(&store, &scope, at()).unwrap();
+        let text = assemble("Plan.", &context, None).user_text().to_string();
+        let titles: Vec<usize> = (1..=8)
+            .map(|n| text.matches(&format!("TEST{n} sheet")).count())
+            .collect();
+        assert_eq!(titles[0], 3);
+        assert_eq!(titles.iter().sum::<usize>(), most);
+        let others = &titles[1..];
+        let even = others.iter().all(|n| n.abs_diff((most - 3) / 7) <= 1);
+        assert!(even, "{titles:?}");
+    }
 }
 
 /// A material too long for its share is sent in part: the model is told which, so it doesn't

@@ -14,7 +14,7 @@
 use std::collections::HashSet;
 
 use chrono::{SubsecRound, Utc};
-use pagelamp_core::ai::{AiFeature, BlockReason};
+use pagelamp_core::ai::{AiFeature, BlockReason, Destination};
 use pagelamp_core::ai_gate::{
     ContextSummary, GateError, GatedContext, PlanScope, StudentNote, plan_context,
 };
@@ -236,6 +236,8 @@ impl App {
             horizon_days: horizon,
             hours_per_week: hours,
             days_off: days_off.clone(),
+            // Once it is known where the model runs (below).
+            small_window: false,
         };
         // The gate first, so a plan with nothing to plan for asks no model server anything; the
         // store isn't held across the model calls.
@@ -251,6 +253,10 @@ impl App {
         // Where the model runs, decided by this run now (a model server here is asked for its
         // list): its note, its price and its label follow it. A plan sends no material text.
         let destination = self.run_destination(&choice, &cancel).await?;
+        let scope = PlanScope {
+            small_window: destination == Destination::OnDevice,
+            ..scope
+        };
         // The context again after that wait (up to Ollama's timeout): a course hidden or removed
         // meanwhile isn't sent.
         let (context, prompt, output, max_output) = {
