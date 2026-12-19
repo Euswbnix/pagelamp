@@ -1114,6 +1114,11 @@ fn the_next_deadline_is_on_the_students_own_day() {
     let at = AsOf::now_local();
     let day = at.today + TimeDelta::days(5);
     for shell in [None, Some("EST5"), Some("<+14>-14"), Some("<-11>11")] {
+        // Where the computer doesn't say which zone it is in, the clock is chrono's `Local`, and
+        // that one follows TZ.
+        if shell.is_some() && at.tz.is_none() {
+            continue;
+        }
         for (hour, minute) in [(0, 5), (23, 59)] {
             let time = day.and_hms_opt(hour, minute, 0).unwrap();
             let due = match at.tz {

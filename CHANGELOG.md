@@ -151,8 +151,9 @@ On the main branch for the next pre-release; in no release yet.
   Since that day an entry of a calendar feed that names one of their time zones (such as
   `America/Vancouver`) shows an hour late; and in v0.3.0-alpha.1, between midnight and 1:00, the
   day before counts as today, and a post from that hour as posted the day before. The same goes
-  for the Northwest Territories, and for other places that changed their clock rules in 2026, such
-  as Morocco. PageLamp now goes by your computer's own time zone rules on macOS and Linux, and by
+  for the Northwest Territories and Cuba. In Morocco it is the other way round since 20 September
+  2026: such an entry shows an hour early, and between 23:00 and midnight the next day counts as
+  today. PageLamp now goes by your computer's own time zone rules on macOS and Linux, and by
   current ones on Windows. Entries it already has are corrected by the next sync.
 - A list of coming deadlines goes to the end of its last day. In v0.1.0 and v0.3.0-alpha.1 it
   stopped at the current time on that day, so your AI app, asked in the morning what is due

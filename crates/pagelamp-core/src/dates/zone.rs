@@ -6,7 +6,9 @@
 //! student's clock and the app's own screens, which follow the operating system. So the rules
 //! are the operating system's own files where it has them (macOS, Linux), and otherwise the
 //! table that comes with `jiff-tzdb` (Windows, a Linux without the files, a name the system
-//! leaves out). That crate is all there is to update before a release.
+//! leaves out). That crate is all there is to update before a release. The order is the same for a
+//! zone that a feed or Canvas names: on a system with old files it has the old rules too, so that
+//! one name never has two sets of rules.
 //!
 //! `Tz` is the only named time zone in the workspace: don't add another crate's.
 

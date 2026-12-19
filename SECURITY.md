@@ -11,7 +11,7 @@ Include steps to reproduce with **synthetic** data only — never real tokens, c
 course materials.
 
 We aim to acknowledge reports within 7 days. During the 0.x series we fix security problems in
-the latest stable release (now v0.1.0) and in the latest pre-release (now v0.3.0-alpha.1). Tell us
+the latest stable release (now v0.1.0) and in the latest pre-release (now v0.3.0-alpha.2). Tell us
 which one you use.
 
 ## In scope
