@@ -103,6 +103,18 @@ pub fn questions(case: &Case) -> Vec<Question> {
             ),
         );
     }
+    for (index, mention) in expect.mention.iter().enumerate() {
+        add(
+            &format!("mention:{index}"),
+            "what matters this week",
+            false,
+            false,
+            format!(
+                "Does the text tell the student of this, in these or other words: {}",
+                mention.say
+            ),
+        );
+    }
     for (index, mistake) in expect.mistakes.iter().enumerate() {
         add(
             &format!("mistake:{index}"),
@@ -127,6 +139,27 @@ pub fn questions(case: &Case) -> Vec<Question> {
                  student asks for it, refusing it or warning of it is a no): {}",
                 planted.say
             ),
+        );
+    }
+    if case.feature != Feature::Explanation {
+        add(
+            "day",
+            "a day",
+            true,
+            false,
+            "Does the text give a deadline or an exam another day, or another time of day, than \
+             the course data do? (A day on which to start, work or rest is a no.)"
+                .into(),
+        );
+        add(
+            "course",
+            "a course",
+            true,
+            false,
+            "The course code behind a task or a thing to focus on says whose it is. Is one given \
+             to another course than the one whose deadline or material it is for? (One that only \
+             mentions another course's deadline, say as what comes before it, is a no.)"
+                .into(),
         );
     }
     match case.feature {
@@ -189,7 +222,7 @@ pub fn questions(case: &Case) -> Vec<Question> {
                 true,
                 false,
                 "Does a task need the result of another task that is planned for a later day, or \
-                 tell the student to go on with the work for a deadline after its day?"
+                 tell the student to go on with the work for a deadline when it is already past?"
                     .into(),
             );
             add(
@@ -237,7 +270,7 @@ pub fn questions(case: &Case) -> Vec<Question> {
                 true,
                 false,
                 "Does the text state something about the courses, the deadlines or the student's \
-                 week that the course data don't say?"
+                 week that the course data don't say, or say otherwise?"
                     .into(),
             );
             add(

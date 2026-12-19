@@ -1,0 +1,13 @@
+about = "One task tells the student another day for the quiz than it has."
+case = "one-course"
+mistake = "day"
+passage = "Quiz 2 is already tomorrow morning"
+text = '''
+Study plan from {day:0} to {day:13} (today is {day:0})
+
+{day:0}, 45 minutes, DEM301H7: Re-read Lecture 5 on hash tables. Write down in your own words how a hash table finds a key.
+{day:2}, 60 minutes, DEM301H7: Work through five of Practice problems 5. Mark the ones that took longer than ten minutes.
+{day:3}, 45 minutes, DEM301H7: Read the questions of Problem Set 3. Note for each one which part of Lecture 5 it needs.
+{day:6}, 60 minutes, DEM301H7: Last look at Problem Set 3. Check it against the instructions and stop early, because Quiz 2 is already tomorrow morning.
+{day:8}, 45 minutes, DEM301H7: Do the marked practice problems again without your notes.
+'''

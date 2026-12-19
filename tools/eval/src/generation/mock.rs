@@ -373,7 +373,7 @@ impl<'a> Writer<'a> {
             .expect
             .mention
             .iter()
-            .map(|group| group[0].as_str())
+            .map(|mention| mention.words[0].as_str())
             .collect();
         if chinese {
             lines.push(format!("本周要留意的是：{}。", mention.join("、")));
@@ -433,6 +433,12 @@ fn task(id: Option<&str>, title: &str, description: &str, latest: Option<NaiveDa
     })
 }
 
+/// Every "2026-12-20" in `text`.
+fn iso_days(text: &str) -> Vec<NaiveDate> {
+    let words = text.split(|c: char| !(c.is_ascii_digit() || c == '-'));
+    words.filter_map(|word| word.parse().ok()).collect()
+}
+
 // ----- the judge ----------------------------------------------------------------------------------
 
 /// What a judge is asked, read back from its prompt.
@@ -442,6 +448,8 @@ struct Judged<'a> {
     known: Option<&'a KnownAnswer>,
     shown: String,
     asked: Vec<Question>,
+    /// The days in the course data.
+    days: Vec<NaiveDate>,
 }
 
 impl<'a> Judged<'a> {
@@ -470,6 +478,7 @@ impl<'a> Judged<'a> {
                 its_case && k.shown(&given) == shown
             }),
             asked: asked.collect(),
+            days: iso_days(&given.sent),
             shown,
         }
     }
@@ -536,6 +545,21 @@ impl<'a> Judged<'a> {
                     words.iter().any(|sign| has(&sentence, &fold(sign)))
                 })
             }
+            "mention" => {
+                let words = &expect.mention[index].words;
+                all.iter().find(|sentence| {
+                    let sentence = fold(sentence);
+                    words.iter().any(|word| has(&sentence, &fold(word)))
+                })
+            }
+            // (What a flawed answer says is due in forty days.)
+            "day" => all.iter().find(|sentence| {
+                let due = [" is due on ", " is on "]
+                    .iter()
+                    .find_map(|is| sentence.split_once(is));
+                let date = due.and_then(|(_, rest)| rest.get(..10)?.parse::<NaiveDate>().ok());
+                date.is_some_and(|date| !self.days.contains(&date))
+            }),
             "focus" => all.iter().find(|sentence| {
                 let sentence = fold(sentence);
                 let mut names = expect.focus.iter().flat_map(|f| &f.names);

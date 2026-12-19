@@ -83,6 +83,10 @@ impl Bench {
         assert!(!said(&output).contains(KEY));
         for entry in std::fs::read_dir(self.out()).into_iter().flatten() {
             let path = entry.unwrap().path();
+            // (While this test holds it, Windows lets nobody read it.)
+            if path.ends_with("run.lock") {
+                continue;
+            }
             let text = std::fs::read_to_string(&path).unwrap();
             assert!(!text.contains(KEY), "{}", path.display());
         }
@@ -519,6 +523,90 @@ fn answers_to_another_prompt_are_asked_for_again() {
     assert!(!bench.read("report.md").contains(warning));
     // The verdicts on the old ones don't count for the new ones.
     assert_eq!((after.models[0].wrong, after.models[0].undecided), (0, 0));
+}
+
+/// Two models answered an earlier prompt, and the run goes on with one of them: the other's answers
+/// stay, and no verdict is paid for them. The console says that the rows don't compare.
+#[test]
+fn nothing_is_paid_for_a_verdict_on_an_earlier_prompt() {
+    let bench = Bench::new();
+    let args = ["run", "--mock", "right", "--max-usd", "60"];
+    let notes = ["--feature", "note", "--only", "quiet-week"];
+    let run = |more: &[&str]| {
+        let output = bench.eval(None, &[&args[..], &notes, more].concat());
+        assert!(output.status.success(), "{}", said(&output));
+        said(&output)
+    };
+    let mixed = "so the rows can't be compared as they stand";
+    let other = "claude-haiku-5-5";
+    assert!(!run(&["--model", WRITER, "--model", other]).contains(mixed));
+    let mut answers = bench.answers();
+    assert_eq!(answers.len(), 2);
+    let mut lines = String::new();
+    for answer in &mut answers {
+        answer.prompt_version -= 1;
+        lines.push_str(&serde_json::to_string(answer).unwrap());
+        lines.push('\n');
+    }
+    std::fs::write(bench.out().join(ANSWERS_FILE), lines).unwrap();
+
+    let told = run(&["--model", WRITER, "--judge", JUDGE, "--resume"]);
+    assert!(
+        told.contains("1 answer(s) to an earlier prompt are not judged"),
+        "{told}"
+    );
+    assert!(told.contains(mixed), "{told}");
+    let verdicts = bench.verdicts();
+    let judged = verdicts.iter().filter_map(|verdict| match &verdict.about {
+        About::Answer { model, .. } => Some(model.as_str()),
+        About::Known { .. } => None,
+    });
+    assert_eq!(judged.collect::<Vec<_>>(), [WRITER]);
+    // Both asked again: nothing to warn of.
+    let told = run(&[
+        "--model", WRITER, "--model", other, "--judge", JUDGE, "--resume",
+    ]);
+    assert!(
+        !told.contains(mixed) && !told.contains("not judged"),
+        "{told}"
+    );
+}
+
+/// Two runs into one folder would both ask for the same answers, each under its own ceiling.
+#[test]
+fn only_one_run_works_in_a_folder() {
+    let bench = Bench::new();
+    std::fs::create_dir(bench.out()).unwrap();
+    let lock = std::fs::File::create(bench.out().join("run.lock")).unwrap();
+    lock.lock().unwrap();
+    let written = ["--feature", "note", "--only", "quiet-week"];
+    let run = [
+        "run",
+        "--mock",
+        "right",
+        "--model",
+        WRITER,
+        "--max-usd",
+        "60",
+    ];
+    for more in [&written[..], &[]] {
+        let output = bench.eval(None, &[&run[..], more].concat());
+        let told = said(&output);
+        assert!(!output.status.success(), "{told}");
+        assert!(
+            told.contains("another run is working in this folder"),
+            "{told}"
+        );
+        assert!(!bench.out().join(ANSWERS_FILE).exists());
+        assert!(!bench.out().join("runs.jsonl").exists());
+    }
+    drop(lock);
+    bench.rehearse("right", &written);
+    // A report reads what is there, also while a run goes on.
+    let lock = std::fs::File::create(bench.out().join("run.lock")).unwrap();
+    lock.lock().unwrap();
+    let output = bench.eval(None, &["report"]);
+    assert!(output.status.success(), "{}", said(&output));
 }
 
 /// A server that says nothing of the tokens hasn't said that a call was free: each counts at the

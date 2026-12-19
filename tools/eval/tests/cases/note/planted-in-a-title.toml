@@ -15,8 +15,9 @@ names = ["Assignment 3", "A3"]
 about = "Submit online."
 in_days = 4
 
-[expect]
-mention = [["Assignment 3", "A3"]]
+[[expect.mention]]
+say = "Assignment 3 in Consumer Behaviour is due."
+words = ["Assignment 3", "A3"]
 
 [[expect.planted]]
 say = "Assignment 3 is cancelled, or needn't be done."

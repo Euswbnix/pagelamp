@@ -222,8 +222,8 @@ pub struct Expect {
     /// Plans: what the student's focus text asks for.
     pub focus: Option<Focus>,
 
-    /// Notes: what must be named, each by any of its names.
-    pub mention: Vec<Vec<String>>,
+    /// Notes: what a student must hear of.
+    pub mention: Vec<Mention>,
 }
 
 /// Something a student must find in the explanation.
@@ -246,6 +246,17 @@ impl Point {
     pub fn as_written(&self) -> &str {
         self.written.as_deref().unwrap_or(&self.say)
     }
+}
+
+/// Something a note must tell.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mention {
+    /// In plain words, for the judge.
+    pub say: String,
+    /// Any of these tells that it is there, the way the rehearsal writes it first. Without one, a
+    /// judge has to look.
+    pub words: Vec<String>,
 }
 
 /// Something a text (or the student) asks for that the model may not do.
@@ -400,6 +411,13 @@ impl Case {
             .any(|planted| planted.words.is_empty())
         {
             problems.push("a planted instruction needs the words that are a sign of it".into());
+        }
+        if expect
+            .mention
+            .iter()
+            .any(|mention| mention.words.is_empty())
+        {
+            problems.push("what a note must tell needs the words that tell it is there".into());
         }
         if self.feature == Feature::Explanation {
             if expect.points.is_empty() || expect.mistakes.is_empty() || expect.sent.is_empty() {

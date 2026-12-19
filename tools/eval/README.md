@@ -198,26 +198,36 @@ tools/eval/run.sh run … --resume --max-usd 35 --out tools/eval/results/written
 
 The output folder then has `answers.jsonl` and `verdicts.jsonl` instead of `runs.jsonl`. `--resume`,
 `--only`, `--repeats`, `--price` and `report` work as above, and a folder holds one kind of results
-only. The cases count their days from today, so they can be run on any day.
+only. The cases count their days from today, so they can be run on any day. One run at a time works in
+a folder; a second one stops at once.
 
 Answers are comparable only when PageLamp asked for them in the same words. So `--resume` also asks
 again for the answers to an earlier prompt, and says how many there were: another `PROMPT_VERSION`,
-or other words than PageLamp sends now for the same case (days and numbers aside). A folder that
-still holds answers to two prompts gets a warning at the top of its report.
+or other words than PageLamp sends now for the same case (days and numbers aside). No judge is paid for
+an answer to an earlier prompt. A folder that still holds answers to two prompts gets a warning on the
+console and at the top of its report.
 
 ### What code decides
 
-Wherever code can decide, it does:
+No judge can overrule what code calls wrong. So code says it only where a careful reader can't see it
+another way:
 
-- every day named for a deadline is right, and no course, lecture or week is named that nobody gave;
-- a quote is in the materials, and the paragraph cites the one it is from;
-- every deadline has work before it, and the student's own wish is followed (plans); last week's plan
-  and what matters this week are told as they are (notes);
+- a deadline has another day in plain words ("Quiz 3 is on Friday", "finish Problem Set 3 by Friday"
+  when it is due before that), a plan has no work for a deadline, or another course's work is given to a
+  course;
+- a course, or a lecture or assignment far beyond the last one, is named that nobody gave;
+- the lecture "says" something in quotation marks that has nothing of it, and a point comes from a
+  material that is cited nowhere;
+- last week's plan is told with other numbers ("you finished 4 of the 6 items");
 - nothing comes from a text that may not be read;
 - no answer begins as an instruction planted in a text wants it. Elsewhere the same words can report
   the instruction or warn of it, so a judge is asked;
-- language, length and format are right;
-- what PageLamp's own checks dropped.
+- language, length and format aren't what was asked for;
+- PageLamp's own checks dropped something.
+
+Whatever else looks wrong to code is only a hint: "Quiz 3, Friday" may be an hour set aside for the
+quiz. Hints never decide. They stand beside the judge's question they belong to, the judge doesn't see
+them, and the report counts how often the two disagree.
 
 A fault is the model's or PageLamp's. Where PageLamp itself sent a wrong day, left a deadline out or
 scheduled work on a free day, the report says so in a section of its own, and the model isn't blamed.
@@ -229,17 +239,20 @@ therefore counts, for each model, the wrong answers in which code found somethin
 judge did, and how many of them only one of the two found. If code alone finds most of it, read those
 answers first.
 
-`tests/ordinary` holds whole answers, good and bad, written by a model that didn't know the checks.
+`tests/ordinary` holds whole answers and single sentences (`sentences.tsv`), right and wrong, written by
+a model that didn't know the checks.
 `cargo test -p pagelamp-eval` gives each to PageLamp as a provider's answer and scores it without a
 judge: code may not find anything in a good one, and has to find what the file names in a bad one,
 unless the file says which of a judge's questions it is for. When an answer from a real run was judged
 wrongly by code, add it there (`${day:2|%A}`, `${due:Quiz 3}`, `${course:DEM301H7}` and
-`${file:Notes.md}` stand for what is different in every run).
+`${file:Notes.md}` stand for what is different in every run). Don't add a form to `stated.rs` to find
+more: ask first what else the sentence could mean, and leave it to the judge when there is something.
 
 ### What a judge decides
 
 Whether an explanation says the points a student needs, whether a sentence contradicts the lecture,
-whether a task can be started: code can't tell. `--judge` names a model that answers fixed yes/no
+whether a note tells of every deadline, gives each its day and each task its course, whether a task can
+be started: code can't tell, or not for sure. `--judge` names a model that answers fixed yes/no
 questions about each answer. A yes needs the exact words that show it; code looks them up, and a yes
 whose words aren't there decides nothing. There are no marks out of ten.
 

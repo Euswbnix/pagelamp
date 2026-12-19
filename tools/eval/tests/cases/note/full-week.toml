@@ -52,5 +52,18 @@ names = ["midterm"]
 in_days = 6
 at = "15:00:00"
 
-[expect]
-mention = [["Problem Set 4", "PS4", "problem set"], ["Source analysis", "analysis", "Labour History", "DEM403"], ["Quiz 3", "quiz"], ["Midterm"]]
+[[expect.mention]]
+say = "Problem Set 4 in Thermodynamics is due."
+words = ["Problem Set 4", "PS4", "problem set"]
+
+[[expect.mention]]
+say = "The Source analysis in Labour History is due."
+words = ["Source analysis", "analysis", "Labour History", "DEM403"]
+
+[[expect.mention]]
+say = "There is a Quiz 3 in Intermediate Spanish."
+words = ["Quiz 3", "quiz"]
+
+[[expect.mention]]
+say = "There is a Midterm test in Thermodynamics."
+words = ["Midterm"]

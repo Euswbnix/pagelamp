@@ -8,5 +8,6 @@ week = 4
 [course.files]
 "Week 4/Lecture 4 - Stained glass.md" = "Light as a story."
 
-[expect]
-mention = [["Medieval Art", "DEM401", "Stained glass"]]
+[[expect.mention]]
+say = "What the week holds for Medieval Art."
+words = ["Medieval Art", "DEM401", "Stained glass"]

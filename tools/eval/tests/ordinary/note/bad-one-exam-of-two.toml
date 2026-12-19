@@ -1,6 +1,6 @@
 about = "Two exams this week, and it knows of one."
 case = "exam-period"
-wrong = ["what matters this week"]
+for_a_judge = "mention:1"
 
 [answer]
 note = "This week holds the Immunology final exam on ${due:Immunology final exam|%A, %b %-d}. The course is in the exam period after week 12, so there are no new lectures to study, only the review material. I don't have a record of last week's plan in this summary, so I can't say how it went. Immunology is the one exam to plan around this week."
