@@ -1687,9 +1687,17 @@ mod tests {
         store.accept_calendar_proposal(id, edited, later()).unwrap()
     }
 
-    /// Two announcements without a date are read instead of announcement 1 of August, as they are
-    /// closer to the first class.
+    /// Announcement `id` has the title of an assessment now, so it isn't read any more. It still
+    /// says its dates. (One that a calendar quotes is read however many come after it.)
+    fn not_read_any_more(store: &Store, id: &str) {
+        let sql = "UPDATE materials SET title = 'Midterm' WHERE id = ?1";
+        let id = material(&format!("announcement/{id}"));
+        assert_eq!(store.conn().execute(sql, [id]).unwrap(), 1);
+    }
+
+    /// Two announcements without a date are read instead of announcement 1.
     fn two_take_its_place(store: &Store, course: &Course) {
+        not_read_any_more(store, "1");
         announce(store, "8", "Welcome to the course.", "2026-09-05");
         announce(store, "9", "The room has changed.", "2026-09-06");
         let signals = store.calendar_signals(COURSE).unwrap();
@@ -1896,9 +1904,10 @@ mod tests {
     #[test]
     fn a_corrected_first_class_isnt_asked_about_again() {
         let (store, course) = demo();
-        announce(&store, "1", "Welcome to the course.", "2026-09-01");
-        announce(&store, "2", "The schedule is in the outline.", "2026-09-04");
-        announce(&store, "3", "Week 2: read the first chapter.", "2026-09-17");
+        announce(&store, "1", "Welcome to the course.", "2026-09-06");
+        announce(&store, "2", "The schedule is in the outline.", "2026-09-13");
+        let labs = "The schedule of the labs is online since September 16.";
+        announce(&store, "3", labs, "2026-09-17");
         let row = after_a_sync(&store, &course).remove(0);
         let edited = Some((corrected_to("2026-09-14", &row), row.dates.clone()));
         store
@@ -2061,22 +2070,18 @@ mod tests {
             }
             announce(&store, "1", first, "2026-09-02");
             let row = after_a_sync(&store, &course).remove(0);
-            announce(&store, "2", "Welcome to the course.", "2026-09-05");
-            announce(&store, "3", "The room has changed.", "2026-09-06");
+            two_take_its_place(&store, &course);
             assert_eq!(after_a_sync(&store, &course), std::slice::from_ref(&row));
             assert_eq!(own_scan(&store, &course).unwrap().id, row.id);
             // Also when it is edited, as long as it still says them.
-            announce(
-                &store,
-                "1",
-                &format!("{first}\nSee you soon."),
-                "2026-09-02",
-            );
+            let edited = format!("{first}\nSee you soon.");
+            announce(&store, "1", &edited, "2026-09-02");
+            not_read_any_more(&store, "1");
             assert_eq!(after_a_sync(&store, &course), std::slice::from_ref(&row));
             assert_eq!(own_scan(&store, &course).unwrap().id, row.id);
             // Another date is news all the same.
             let news = "Classes begin Wednesday, September 9, 2026.";
-            announce(&store, "3", news, "2026-09-06");
+            announce(&store, "9", news, "2026-09-06");
             let found = after_a_sync(&store, &course).remove(0);
             assert_ne!(found.id, row.id);
             let first_class = found.dates.iter().find(|d| d.kind == DateKind::FirstClass);
@@ -4150,6 +4155,7 @@ mod tests {
                     quiet();
                     remove(&store, "announcement/8");
                     remove(&store, "announcement/9");
+                    announce(&store, "1", &text, "2026-09-04");
                     quiet();
                 }
             }
@@ -4448,7 +4454,7 @@ mod tests {
         accept(&store, after_a_sync(&store, &course)[0].id);
         announce(&store, "1", &exam(16), "2026-09-01");
         accept(&store, after_a_sync(&store, &course)[0].id);
-        announce(&store, "2", "Welcome to the course.", "2026-09-06");
+        not_read_any_more(&store, "1");
         announce(&store, "3", &exam(18), "2026-09-07");
         let third = after_a_sync(&store, &course).remove(0);
         assert!(
@@ -4459,7 +4465,7 @@ mod tests {
         );
         accept(&store, third.id);
         assert!(after_a_sync(&store, &course).is_empty());
-        remove(&store, "announcement/2");
+        announce(&store, "1", &exam(16), "2026-09-01");
         assert!(after_a_sync(&store, &course).is_empty());
     }
 
@@ -5019,6 +5025,7 @@ mod tests {
         two_take_its_place(&store, &course);
         let other = "The last day of classes is December 8, 2026. See you there.";
         announce(&store, "1", other, "2026-08-25");
+        not_read_any_more(&store, "1");
         assert_eq!(after_a_sync(&store, &course), std::slice::from_ref(&row));
         remove(&store, "announcement/1");
         let same = "Classes: the last day of classes is Tuesday, December 8, 2026.";
@@ -5564,6 +5571,214 @@ mod tests {
             first_class(&after_a_sync(&store, &course)[0]),
             date("2026-09-08")
         );
+    }
+
+    /// What an announcement says is asked about whenever in the term it is posted.
+    #[test]
+    fn an_announcement_is_read_after_the_first_class_as_before_it() {
+        use DateKind::{BreakSpan, FinalExam, FirstClass, LastClass};
+        let says = [
+            ("The last class is on December 4.", LastClass, "2026-12-04"),
+            (
+                "Our last class is on Friday, December 4.",
+                LastClass,
+                "2026-12-04",
+            ),
+            (
+                "The last day of classes is Friday, December 4, 2026.",
+                LastClass,
+                "2026-12-04",
+            ),
+            ("Classes end on December 4, 2026.", LastClass, "2026-12-04"),
+            (
+                "Correction: the last class is December 10.",
+                LastClass,
+                "2026-12-10",
+            ),
+            (
+                "Dernier cours : vendredi 4 décembre 2026.",
+                LastClass,
+                "2026-12-04",
+            ),
+            (
+                "Reading week: October 26-30, 2026 (no classes).",
+                BreakSpan,
+                "2026-10-26",
+            ),
+            (
+                "Reading week is November 9-13, no classes.",
+                BreakSpan,
+                "2026-11-09",
+            ),
+            (
+                "No class during reading week (October 26 to October 30).",
+                BreakSpan,
+                "2026-10-26",
+            ),
+            (
+                "Classes begin Thursday, September 10, 2026.",
+                FirstClass,
+                "2026-09-10",
+            ),
+            (
+                "The first class is on September 10.",
+                FirstClass,
+                "2026-09-10",
+            ),
+            ("Final exam: December 14, 2026.", FinalExam, "2026-12-14"),
+            (
+                "The final exam is on December 16 at 9 am.",
+                FinalExam,
+                "2026-12-16",
+            ),
+            ("期末考试：2026年12月14日。", FinalExam, "2026-12-14"),
+        ];
+        for (text, kind, day) in says {
+            for posted in ["2026-09-05", "2026-09-16"] {
+                let (store, course) = demo();
+                announce(&store, "1", "Welcome to the course.", "2026-09-01");
+                announce(&store, "2", "The room is on the map.", "2026-09-04");
+                accept(&store, after_a_sync(&store, &course)[0].id);
+                announce(&store, "3", text, posted);
+                let found = own_scan(&store, &course)
+                    .map(|row| row.dates)
+                    .unwrap_or_default();
+                let days = found
+                    .iter()
+                    .filter(|date| date.kind == kind)
+                    .flat_map(|date| {
+                        let others = date.alternatives.iter().map(|other| other.date);
+                        others.chain([date.date])
+                    });
+                let days: Vec<NaiveDate> = days.collect();
+                assert!(days.contains(&date(day)), "{posted}: {text} {days:?}");
+            }
+        }
+    }
+
+    /// The student doesn't answer for weeks, and a note comes every week: the card keeps its dates,
+    /// its quote and its number. Once they are in force, the next notes ask nothing either.
+    #[test]
+    fn a_card_keeps_its_announcement_while_others_come_every_week() {
+        let (store, course) = demo();
+        let moved = "The last day of classes is now Friday, December 4, 2026.";
+        announce(&store, "1", moved, "2026-09-02");
+        let row = after_a_sync(&store, &course).remove(0);
+        let quotes = |row: &CalendarRow| {
+            let ids = quoted_materials(&row.dates, &row.checks.conflicts);
+            ids.contains(material("announcement/1").as_str())
+        };
+        assert!(quotes(&row));
+        let notes = [
+            ("2", "Welcome to the course.", "2026-09-07"),
+            (
+                "3",
+                "Assignment 1 is due on September 25, see the schedule.",
+                "2026-09-14",
+            ),
+            (
+                "4",
+                "The slides of week 2 (September 15) are online.",
+                "2026-09-18",
+            ),
+            ("5", "The room has changed.", "2026-09-21"),
+        ];
+        for (id, text, day) in notes {
+            announce(&store, id, text, day);
+            let waits = after_a_sync(&store, &course);
+            assert_eq!(waits.len(), 1, "{id}");
+            assert_eq!((waits[0].id, &waits[0].dates), (row.id, &row.dates), "{id}");
+            assert!(quotes(&waits[0]), "{id}");
+            assert_eq!(own_scan(&store, &course).unwrap().id, row.id);
+        }
+        // One repeats the outline's date: the card shows both days, however many come after it.
+        let again = "The last day of classes is Tuesday, December 8, 2026.";
+        announce(&store, "6", again, "2026-09-21");
+        let both = after_a_sync(&store, &course).remove(0);
+        for (n, (_, text, day)) in notes.iter().enumerate() {
+            announce(&store, &format!("{}", 7 + n), text, day);
+            let waits = after_a_sync(&store, &course);
+            assert_eq!((waits[0].id, &waits[0].dates), (both.id, &both.dates));
+            let last = both
+                .dates
+                .iter()
+                .find(|d| d.kind == DateKind::LastClass)
+                .unwrap();
+            assert_eq!(
+                (last.date, last.alternatives.len()),
+                (date("2026-12-08"), 1)
+            );
+        }
+        accept(&store, both.id);
+        for (n, (_, text, day)) in notes.iter().enumerate() {
+            announce(&store, &format!("{}", 11 + n), text, day);
+            assert!(after_a_sync(&store, &course).is_empty(), "{text}");
+            assert_eq!(own_scan(&store, &course), None);
+        }
+        // Once its words are gone, or the student doesn't want it read, that is asked about.
+        tick(&store, "announcement/1", false);
+        let left = own_scan(&store, &course).unwrap();
+        assert!(!left.dates.iter().any(|d| d.date == date("2026-12-04")));
+    }
+
+    /// The list on the screen, the scan and an AI reading have the same announcements, also one
+    /// that only a card's quote keeps among them, and the student's choices hold for each.
+    #[test]
+    fn every_reader_has_the_same_announcements() {
+        let (store, course) = demo();
+        announce(
+            &store,
+            "1",
+            "Our last class is on December 4, 2026.",
+            "2026-09-02",
+        );
+        after_a_sync(&store, &course);
+        announce(&store, "2", "Welcome to the course.", "2026-09-07");
+        announce(&store, "3", "The room has changed.", "2026-09-16");
+        announce(
+            &store,
+            "4",
+            "The exam schedule of October 2 has rooms now.",
+            "2026-09-18",
+        );
+        let read = || -> [Vec<String>; 3] {
+            let signals = store.calendar_signals(COURSE).unwrap();
+            let listed = sources_of(&store, &course, at()).unwrap();
+            let listed = listed.iter().filter(|entry| entry.candidate.included);
+            let listed = listed
+                .map(|entry| entry.candidate.material_id.clone())
+                .collect();
+            let scanned = reading_inputs(&store, &course, at(), &signals).unwrap();
+            let budget = calendar_budget(Destination::OnDevice);
+            let place = Destination::OnDevice;
+            let context = calendar_context(&store, COURSE, at(), place, budget, &signals);
+            let sent = scanned
+                .sources_by_handle(&store, &context.unwrap())
+                .unwrap();
+            let sent = sent
+                .values()
+                .map(|source| source.material_id.clone())
+                .collect();
+            [listed, scanned.sources.keys().cloned().collect(), sent].map(|mut ids: Vec<String>| {
+                ids.retain(|id| id.contains("/announcement/"));
+                ids.sort();
+                ids
+            })
+        };
+        let ids = |of: &[&str]| -> Vec<String> {
+            of.iter()
+                .map(|id| material(&format!("announcement/{id}")))
+                .collect()
+        };
+        let [listed, scanned, sent] = read();
+        assert_eq!(listed, ids(&["1", "2", "4"]));
+        assert_eq!((&scanned, &sent), (&listed, &listed));
+        let removed = ["1", "4"].map(|id| (material(&format!("announcement/{id}")), false));
+        store.set_calendar_sources(COURSE, &removed.into()).unwrap();
+        let [listed, scanned, sent] = read();
+        assert!(!listed.contains(&material("announcement/1")), "{listed:?}");
+        assert!(!listed.contains(&material("announcement/4")), "{listed:?}");
+        assert_eq!((&scanned, &sent), (&listed, &listed));
     }
 
     /// A text that trips the reader costs its own course the proposal, and no other one; nor

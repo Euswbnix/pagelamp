@@ -36,6 +36,7 @@
 //! The syllabus links, the front page and the student's choices come from schema v4
 //! (`CandidateSignals`); before that they are empty.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -46,6 +47,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
+use super::answered::quoted_materials;
 use super::scan;
 use super::text::{TextPart, rebuild_parts};
 use crate::ai_gate::looks_like_assessment;
@@ -53,14 +55,14 @@ use crate::dates::parse::{find_dates, numeric_order};
 use crate::dates::{Tz, course_date, days_between};
 use crate::lifecycle::{CourseGroup, CourseLifecycle};
 use crate::model::{AiMaterialsState, Chunk, Course, Material, MaterialKind, TextStatus};
-use crate::store::Store;
+use crate::store::{CalendarRow, Store};
 use crate::term::ResolvedTerm;
 use crate::views::{AsOf, CourseData};
 
 /// Candidates with text that a reading uses (the student's adds may go past it).
 pub const MAX_CANDIDATES_WITH_TEXT: usize = 4;
-/// Announcements that can be candidates.
-pub const MAX_ANNOUNCEMENTS: usize = 2;
+/// Announcements that can be candidates, the quoted ones included.
+pub const MAX_ANNOUNCEMENTS: usize = 4;
 /// Chunks of materials that are no candidates that an AI reading gets (`dated_parts`).
 pub const MAX_EXTRA_CHUNKS: usize = 8;
 /// A text has the course's schedule with this many dated weeks,
@@ -76,8 +78,12 @@ const REPEATED_TITLES: usize = 3;
 const MIN_SYLLABUS_CHARS: usize = 200;
 /// Announcements posted this many days before teaching starts are candidates.
 const ANNOUNCEMENT_LEAD_DAYS: i64 = 21;
-/// Announcements this many days from the start are candidates when they name a calendar word.
+/// Announcements this many days from the start are candidates when they name a calendar word;
+/// after it only with a date.
 const ANNOUNCEMENT_REACH_DAYS: i64 = 120;
+
+/// A school year that names two years ends before this month.
+const SCHOOL_YEAR_FROM: u32 = 8;
 
 const SCORE_SYLLABUS: u32 = 100;
 const SCORE_NAMED: u32 = 95;
@@ -213,6 +219,13 @@ pub struct CandidateMaterial<'a> {
     pub text_chars: usize,
     /// The text names a calendar word (only needed for announcements).
     pub names_calendar: bool,
+    /// The text has a date, and a word that the scan or `names_calendar` looks for (only needed for
+    /// announcements).
+    pub gives_date: bool,
+    /// The calendar in force or a waiting proposal quotes it for a date.
+    pub quoted: bool,
+    /// The title names a year before the course's.
+    pub earlier_year: bool,
     /// What the title names by itself, with its score.
     pub title_names: Option<(CandidateReason, u32)>,
     /// The title alone doesn't say that this is the outline (it is the course's own, or one that
@@ -983,35 +996,95 @@ fn signal(
     }
 }
 
-/// The announcements that may be candidates: posted from 21 days before teaching starts, or
-/// within 120 days of the start and naming a calendar word, without an assessment-looking title;
-/// the 2 closest to the start.
+/// The announcements that may be candidates, the first to be read first:
+/// - the newest one and the one closest to the start of teaching, of those posted from 21 days
+///   before it, within 120 days before it and naming a calendar word, or within 120 days after it
+///   and giving a date;
+/// - those that a calendar quotes, the newest first, up to 4 in all.
+///
+/// None with an assessment-looking title.
 fn announcement_ids(
     materials: &[CandidateMaterial<'_>],
     teaching_start: Option<NaiveDate>,
     tz: Option<Tz>,
-) -> BTreeSet<String> {
-    let Some(start) = teaching_start else {
-        return BTreeSet::new();
-    };
-    let mut fitting: Vec<(i64, &str)> = materials
+) -> Vec<String> {
+    let id = |entry: &CandidateMaterial<'_>| entry.material.id.clone();
+    let mut posts: Vec<&CandidateMaterial<'_>> = materials
         .iter()
-        .filter(|entry| entry.material.kind == MaterialKind::Announcement)
-        .filter(|entry| !entry.graded)
-        .filter_map(|entry| {
-            let posted = course_date(entry.material.published_at?, tz);
-            let offset = days_between(start, posted);
-            let lead = (-ANNOUNCEMENT_LEAD_DAYS..=0).contains(&offset);
-            let named = offset.abs() <= ANNOUNCEMENT_REACH_DAYS && entry.names_calendar;
-            (lead || named).then_some((offset.abs(), entry.material.id.as_str()))
-        })
+        .filter(|entry| entry.material.kind == MaterialKind::Announcement && !entry.graded)
         .collect();
-    fitting.sort();
-    fitting
+    posts.sort_by_key(|entry| (Reverse(entry.material.published_at), id(entry)));
+    // How far from the start of teaching, if it counts there.
+    let distance = |entry: &CandidateMaterial<'_>| {
+        let posted = course_date(entry.material.published_at?, tz);
+        let offset = days_between(teaching_start?, posted);
+        let counts = match offset {
+            1.. => entry.gives_date,
+            _ => offset >= -ANNOUNCEMENT_LEAD_DAYS || entry.names_calendar,
+        };
+        Some(offset.abs()).filter(|days| counts && *days <= ANNOUNCEMENT_REACH_DAYS)
+    };
+    let fitting = posts.iter().filter_map(|e| Some((distance(e)?, id(e))));
+    let mut fitting: Vec<(i64, String)> = fitting.collect();
+    if let Some(closest) = fitting.iter().min().cloned() {
+        let newest = fitting.iter().position(|post| *post != closest);
+        let mut n = 0..;
+        fitting.retain(|post| n.next() == newest || *post == closest);
+    }
+    let mut ids: Vec<String> = fitting.into_iter().map(|post| post.1).collect();
+    for entry in posts.iter().filter(|entry| entry.quoted) {
+        if ids.len() < MAX_ANNOUNCEMENTS && !ids.contains(&entry.material.id) {
+            ids.push(id(entry));
+        }
+    }
+    ids
+}
+
+/// Whether a title names only years before the one the course starts in: "Syllabus Fall 2025",
+/// "Outline F25", "Outline 2025-26". A school year counts by its end: that one is over for a course
+/// that starts in September 2026, not for one of May.
+fn names_earlier_year(words: &[String], start: NaiveDate) -> bool {
+    static SESSION: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"^(?:fall|autumn|winter|spring|summer|automne|hiver|printemps|wise|sose",
+            r"|fa|wi|sp|su|ws|ss|[fwsy])([2-4]\d)?$",
+        ))
+    });
+    let full = |word: &str| -> Option<i32> {
+        let is_year = word.len() == 4 && word.starts_with("20");
+        word.parse().ok().filter(|_| is_year)
+    };
+    // "25" is a year only next to a session or another year.
+    let short = |word: &str| -> Option<i32> {
+        let year: i32 = word.parse().ok().filter(|_| word.len() == 2)?;
+        (20..50).contains(&year).then_some(2000 + year)
+    };
+    let mut years: Vec<i32> = Vec::new();
+    let mut before = "";
+    let mut words = words.iter().map(String::as_str).peekable();
+    while let Some(word) = words.next() {
+        let session = SESSION.captures(word).and_then(|found| found.get(1));
+        let year = full(word)
+            .or_else(|| short(session?.as_str()))
+            .or_else(|| short(word).filter(|_| SESSION.is_match(before)));
+        before = word;
+        let first = year.or_else(|| short(word));
+        let next = words
+            .peek()
+            .and_then(|next| full(next).or_else(|| short(next)));
+        match first.filter(|first| next == Some(first + 1)) {
+            Some(first) => {
+                words.next();
+                let is_over = start.month() >= SCHOOL_YEAR_FROM;
+                years.push(if is_over { first } else { first + 1 });
+            }
+            None => years.extend(year),
+        }
+    }
+    years
         .into_iter()
-        .take(MAX_ANNOUNCEMENTS)
-        .map(|(_, id)| id.to_string())
-        .collect()
+        .max()
+        .is_some_and(|year| year < start.year())
 }
 
 /// Score the course's materials (§7.1): candidates first by whether they are read, then by
@@ -1023,11 +1096,13 @@ pub fn score_candidates(
     tz: Option<Tz>,
 ) -> Vec<ScoredCandidate> {
     let announcements = announcement_ids(materials, teaching_start, tz);
-    let mut scored: Vec<ScoredCandidate> = Vec::new();
+    // Each with its place among those with the same score, and whether a calendar quotes it.
+    let mut scored: Vec<(usize, bool, ScoredCandidate)> = Vec::new();
     for entry in materials {
         let material = entry.material;
         let choice = signals.choice_of(material);
-        let found = signal(entry, signals, announcements.contains(material.id.as_str()));
+        let place = announcements.iter().position(|id| *id == material.id);
+        let found = signal(entry, signals, place.is_some());
         let (reason, score) = match (found, choice) {
             (Some(found), _) => found,
             (None, Some(true)) if material.kind != MaterialKind::ExternalLink => {
@@ -1046,48 +1121,63 @@ pub fn score_candidates(
         } else {
             None
         };
-        scored.push(ScoredCandidate {
-            candidate: CalendarCandidate {
-                material_id: material.id.clone(),
-                title: material.title.clone(),
-                kind: material.kind,
-                reason,
-                included: false,
-                student_choice: choice,
-                has_text,
-                downloadable: material.kind == MaterialKind::File
-                    && material.text_status == TextStatus::NotDownloaded
-                    && material.download_blocked.is_none(),
-                left_out,
-                url: material.url.clone(),
-            },
-            score,
-        });
+        let candidate = CalendarCandidate {
+            material_id: material.id.clone(),
+            title: material.title.clone(),
+            kind: material.kind,
+            reason,
+            included: false,
+            student_choice: choice,
+            has_text,
+            downloadable: material.kind == MaterialKind::File
+                && material.text_status == TextStatus::NotDownloaded
+                && material.download_blocked.is_none(),
+            left_out,
+            url: material.url.clone(),
+        };
+        let quoted = entry.quoted && place.is_some();
+        let place = place.unwrap_or(usize::from(entry.earlier_year));
+        scored.push((place, quoted, ScoredCandidate { candidate, score }));
     }
-    // The student's adds first, then by score; the first 4 readable ones are read.
-    scored.sort_by(|a, b| {
+    // The student's adds first, then by score; the first 4 readable ones are read, and the
+    // announcements that a calendar quotes.
+    scored.sort_by(|(place_a, _, a), (place_b, _, b)| {
         let added = |c: &ScoredCandidate| c.candidate.student_choice == Some(true);
         added(b)
             .cmp(&added(a))
             .then(b.score.cmp(&a.score))
+            .then(place_a.cmp(place_b))
             .then_with(|| a.candidate.title.cmp(&b.candidate.title))
             .then_with(|| a.candidate.material_id.cmp(&b.candidate.material_id))
     });
     let mut places = 0usize;
-    for entry in &mut scored {
+    for (_, quoted, entry) in &mut scored {
         let candidate = &mut entry.candidate;
         if candidate.left_out.is_some() {
             continue;
         }
-        if candidate.student_choice == Some(true) || places < MAX_CANDIDATES_WITH_TEXT {
+        let stays = *quoted || candidate.student_choice == Some(true);
+        if stays || places < MAX_CANDIDATES_WITH_TEXT {
             candidate.included = true;
             places += 1;
         } else {
             candidate.left_out = Some(CandidateLeftOut::OverBudget);
         }
     }
+    let mut scored: Vec<ScoredCandidate> = scored.into_iter().map(|entry| entry.2).collect();
     scored.sort_by_key(|entry| !entry.candidate.included);
     scored
+}
+
+/// The materials that the course's calendar in force or a waiting proposal quotes for a date.
+fn quoted_ids(store: &Store, course: &Course) -> crate::Result<BTreeSet<String>> {
+    let mut rows = store.calendar_proposals(&course.id)?;
+    rows.extend(store.accepted_calendar(&course.id)?);
+    let quoted = |row: &CalendarRow| {
+        let ids = quoted_materials(&row.dates, &row.checks.conflicts);
+        ids.into_iter().map(str::to_string).collect::<Vec<_>>()
+    };
+    Ok(rows.iter().flat_map(quoted).collect())
 }
 
 /// The course's candidates, read from the store (without the `dated_parts` ones, which need
@@ -1160,6 +1250,15 @@ pub fn course_may_download(store: &Store, course: &Course, at: AsOf) -> crate::R
     Ok(may_download(course, &lifecycle))
 }
 
+/// Whether an announcement has a date, and a word for one of the course's.
+fn gives_date(chunks: &[Chunk]) -> bool {
+    chunks.iter().any(|chunk| calendar_words(&chunk.text) > 0)
+        && chunks.iter().any(|chunk| {
+            let order = numeric_order(&chunk.text);
+            !find_dates(&chunk.text, order).is_empty()
+        })
+}
+
 /// `course_candidates` over rows already loaded.
 pub(crate) fn candidates_in(
     store: &Store,
@@ -1181,6 +1280,7 @@ pub(crate) fn candidates_in(
         .iter()
         .map(|m| (m.id.as_str(), m.name.as_str()))
         .collect();
+    let quoted = quoted_ids(store, course)?;
     let own = OwnName::of(course);
     let documents = data.materials.iter().filter(|m| is_document(m));
     let titles = count_titles(documents.map(|m| m.title.as_str()), &own);
@@ -1192,15 +1292,11 @@ pub(crate) fn candidates_in(
                 material.kind,
                 MaterialKind::Syllabus | MaterialKind::Announcement
             );
-        let (text_chars, names_calendar) = if needs_text {
-            let chunks = store.get_chunks(&material.id, 0, None)?;
-            (
-                chunks.iter().map(|c| c.text.chars().count()).sum(),
-                chunks.iter().any(|c| CALENDAR_WORDS.is_match(&c.text)),
-            )
-        } else {
-            (0, false)
+        let chunks = match needs_text {
+            true => store.get_chunks(&material.id, 0, None)?,
+            false => Vec::new(),
         };
+        let is_post = material.kind == MaterialKind::Announcement;
         let title = &material.title;
         let says = if is_document(material) {
             let same = titles.get(&title_key(title, &own));
@@ -1236,8 +1332,12 @@ pub(crate) fn candidates_in(
                 .as_deref()
                 .and_then(|id| module_names.get(id).copied()),
             chunk_count,
-            text_chars,
-            names_calendar,
+            text_chars: chunks.iter().map(|c| c.text.chars().count()).sum(),
+            names_calendar: chunks.iter().any(|c| CALENDAR_WORDS.is_match(&c.text)),
+            gives_date: is_post && gives_date(&chunks),
+            quoted: quoted.contains(&material.id),
+            earlier_year: teaching_start
+                .is_some_and(|start| names_earlier_year(&own.title_words(title), start)),
             title_names: says.names,
             dated_title,
             graded,
@@ -1551,6 +1651,9 @@ mod tests {
             chunk_count: 3,
             text_chars: 1_000,
             names_calendar: false,
+            gives_date: false,
+            quoted: false,
+            earlier_year: false,
             title_names: title_signal(&material.title),
             dated_title: false,
             graded: is_graded(&material.title, &NO_NAME),
@@ -2886,6 +2989,48 @@ mod tests {
         assert_eq!(ids, ["lead".to_string(), "welcome".to_string()].into());
         // Without a known start no announcement is a candidate.
         assert!(score_candidates(&entries, &CandidateSignals::default(), None, None).is_empty());
+    }
+
+    #[test]
+    fn a_title_can_name_a_year_before_the_course() {
+        let own = OwnName {
+            code: OwnCode::of("DEMO2025"),
+            words: Vec::new(),
+        };
+        let earlier = |title: &str, start: &str| {
+            names_earlier_year(&own.title_words(title), start.parse().unwrap())
+        };
+        for title in [
+            "Syllabus Fall 2025.pdf",
+            "Syllabus_F25.pdf",
+            "DEMO 2026 outline fall 25",
+            "Outline 2025-26.pdf",
+            "Outline 2025/2026.pdf",
+            "Outline 25-26.pdf",
+            "Syllabus 2023, revised 2024",
+            "教学大纲2025.pdf",
+        ] {
+            let found = earlier(title, "2026-09-08");
+            assert_eq!(found, !title.starts_with("DEMO 2026"), "{title}");
+        }
+        for title in [
+            "Syllabus.pdf",
+            "Syllabus Fall 2026.pdf",
+            "Syllabus 2026-27.pdf",
+            "Syllabus 2025, revised 2026",
+            // The course's code, a week, a part, a version.
+            "DEMO 2025 Syllabus",
+            "Course outline, week 25",
+            "Outline 24",
+            "Outline v25",
+        ] {
+            assert!(!earlier(title, "2026-09-08"), "{title}");
+        }
+        // A course that starts in January or May is in the school year that ends then.
+        assert!(!earlier("Outline 2025-26.pdf", "2026-01-12"));
+        assert!(!earlier("Outline 2025-26.pdf", "2026-05-04"));
+        assert!(earlier("Outline 2024-25.pdf", "2026-01-12"));
+        assert!(earlier("Outline Fall 2025.pdf", "2026-01-12"));
     }
 
     #[test]
