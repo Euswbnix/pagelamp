@@ -1000,6 +1000,78 @@ pub(super) mod tests {
         }
     }
 
+    /// Last year's outline takes nothing from this year's beside it, and shows nothing alone.
+    #[test]
+    fn last_years_outline_takes_nothing_from_this_years() {
+        let this_year = format!(
+            "Fall 2026\n{FALL_DATES}{BREAK_IN_TEXT}{}",
+            tuesdays("", false, |_| true)
+        );
+        let scan = |materials: &[(&str, &str)], today: &str| inputs(materials, today).scan(None);
+        let days = |found: &Assembled| {
+            let half = &found.calendar.segments[0];
+            (half.first_class, half.last_class, breaks(found).len())
+        };
+        let full = (day("2026-09-08"), Some(day("2026-12-01")), 1);
+        let dates = "First class: September 9.\nLast class: December 2.\n\
+            Reading week: October 27 to 31.\n";
+        let in_2025 = dates
+            .replace("9.", "9, 2025.")
+            .replace("2.", "2, 2025.")
+            .replace("31.", "31, 2025.");
+        for (says, settled) in [
+            ("The course is offered again in Fall 2026.", true),
+            ("DEMO101 will next be offered in Fall 2026.", true),
+            ("Le cours sera offert de nouveau à l'automne 2026.", true),
+            ("下次开课：2026年秋季", true),
+            // Only its full dates show that this one is last year's.
+            ("Registration for Fall 2026 is open.", false),
+        ] {
+            for (dates, settled) in [(dates, settled), (in_2025.as_str(), true)] {
+                let old = format!("DEMO101 Landscapes, Fall 2025\n{says}\n{dates}");
+                let alone = scan(&[("old", &old)], FALL);
+                assert!(alone.is_none_or(|found| !found.passing), "{old}");
+                let found = scan(&[("outline", &this_year), ("old", &old)], FALL).unwrap();
+                assert_eq!(found.passing, settled, "{old}");
+                assert!(!settled || days(&found) == full, "{old}");
+            }
+        }
+        // This year's outline may cite an older term, and so may a note beside it.
+        let notes = "Fall 2026. The first class is on September 8, 2026.";
+        for cites in [
+            "Readings: Larkin, Stones, Spring 2019.",
+            "Adapted from Fall 2024.",
+        ] {
+            let text = "The first class is on September 8, 2026.\n\
+                The last class is on December 1, 2026.\n\
+                Reading week: October 26 to 30, 2026.\n";
+            let found = scan(
+                &[("outline", &format!("{text}{cites}")), ("note", notes)],
+                FALL,
+            );
+            assert_eq!(days(&found.unwrap()), full, "{cites}");
+        }
+        // An old file's name, and days on which it was changed, over this year's outline.
+        let kept = "DEMO101, Fall 2026\nFirst class: September 8.\nLast class: December 1.\n\
+            Reading week: October 26 to 30.\nWritten September 3, 2025, changed October 1, 2025.";
+        let found = scan(&[("Syllabus Fall 2025", kept), ("note", notes)], FALL).unwrap();
+        assert_eq!(days(&found), full);
+        let exam = "The final exam of Fall 2024 is posted. Our final exam is on December 17, 2026.";
+        let found = scan(&[("outline", &this_year), ("note", exam)], FALL).unwrap();
+        assert_eq!(found.calendar.final_exam_on, Some(day("2026-12-17")));
+        // Without a known term both years may be in the frame: last year's outline alone keeps
+        // its own year, and beside this year's nothing passes.
+        let old = format!("DEMO101 Landscapes, Fall 2025\n{in_2025}");
+        let alone = scan(&[("old", &old)], "2026-04-20").unwrap();
+        let last_year = (day("2025-09-09"), Some(day("2025-12-02")), 1);
+        assert_eq!(days(&alone), last_year);
+        let both = [("outline", this_year.as_str()), ("old", old.as_str())];
+        assert!(!scan(&both, "2026-04-20").unwrap().passing);
+        // Where the frame begins inside last year's term, its later days aren't this year's.
+        let found = scan(&both, "2026-06-15").unwrap();
+        assert_eq!((found.passing, days(&found)), (true, full));
+    }
+
     /// The university's dates, and "the course runs", where the class meets on other days.
     #[test]
     fn the_terms_dates_must_fit_the_rows() {

@@ -71,6 +71,8 @@ const FRAME_BEFORE_DAYS: i64 = 30;
 const FRAME_AFTER_DAYS: i64 = 45;
 /// Without an outer frame: today ± this many days.
 const FALLBACK_FRAME_DAYS: i64 = 240;
+/// The days from the start of an outline's own term in which its dates are.
+const OLDER_TERM_DAYS: i64 = 120;
 /// A stated term further than this from the course's own session is another year's.
 const STATED_TERM_TOLERANCE_DAYS: i64 = 120;
 /// Highest week a schedule row may name.
@@ -707,8 +709,9 @@ fn own_year(
 }
 
 /// Whether a material is the outline of an earlier year: its title or its heading gives an older
-/// term as its own, and nothing in it is of the course's year. In doubt it isn't: then it is
-/// read, and its year is listed.
+/// term as its own, and nothing in it is of the course's year. "Offered again in Fall 2026" and
+/// two full dates in the older term leave no doubt either. In doubt it isn't: then it is read,
+/// and its year is listed.
 pub(super) fn is_earlier_outline(source: &SourceMaterial, ctx: &ValidationContext) -> bool {
     // Between the start of the line or a mark, a course's code or a word for an outline, and the
     // same: "DEMO101, Fall 2025", "Syllabus Fall 2025", "Fall 2025 important dates". Not "first
@@ -731,6 +734,12 @@ pub(super) fn is_earlier_outline(source: &SourceMaterial, ctx: &ValidationContex
         )
         .expect("valid regex")
     });
+    static OFFERED_AGAIN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)\b(?:offered|given|taught|held|available|runs?|running)\b[\w\s]{0,20}\b(?:again|next)\b|\b(?:again|next)\s(?:\w+\s){0,2}(?:offered|given|taught|held|available|offering|runs?)\b|wieder\s+angeboten|(?:à|de)\s+nouveau\s+(?:offert|donné)|(?:offert|donné)\s+(?:à|de)\s+nouveau|(?:再次|下次|下一次)[开開]",
+        )
+        .expect("valid regex")
+    });
     let heading = |line: &str| {
         let term = stated_terms(line).next()?;
         let (before, after) = line.split_once(term)?;
@@ -742,20 +751,34 @@ pub(super) fn is_earlier_outline(source: &SourceMaterial, ctx: &ValidationContex
         own.then(|| stated_term_start(term))?
     };
     let text = material_text(source);
-    let lines = text.lines().filter(|line| !line.trim().is_empty());
-    let mut headings = std::iter::once(source.title.as_str()).chain(lines.take(HEADING_LINES));
+    let lines = || {
+        let lines = text.lines().filter(|line| !line.trim().is_empty());
+        std::iter::once(source.title.as_str()).chain(lines)
+    };
     let frame = ctx.frame();
     let in_frame = |date: NaiveDate| frame.start <= date && date <= frame.end;
+    let Some(own) = lines()
+        .take(HEADING_LINES + 1)
+        .find_map(heading)
+        .filter(|own| *own < frame.start)
+    else {
+        return false;
+    };
     let full =
         |on: &DateMention| NaiveDate::from_ymd_opt(on.start.year?, on.start.month, on.start.day);
-    headings
-        .find_map(heading)
-        .is_some_and(|own| own < frame.start)
-        && !own_terms(source).into_iter().any(in_frame)
-        && !find_dates(&normalise(&text), numeric_order(&text))
-            .iter()
-            .filter_map(full)
+    // (The frame of a course without a known term may begin inside the older one.)
+    let (older, others): (Vec<_>, Vec<_>) = find_dates(&normalise(&text), numeric_order(&text))
+        .iter()
+        .filter_map(full)
+        .partition(|date| (0..OLDER_TERM_DAYS).contains(&days_between(own, *date)));
+    let this_years = |line: &&str| {
+        stated_terms(line)
+            .filter_map(stated_term_start)
             .any(in_frame)
+    };
+    let named =
+        |line: &str| heading(line).is_some() || older.len() < 2 && !OFFERED_AGAIN.is_match(line);
+    !others.into_iter().any(in_frame) && !lines().filter(this_years).any(named)
 }
 
 /// When the terms a material states begin.
