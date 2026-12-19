@@ -878,6 +878,7 @@ pub(super) fn has_unread_class_day(text: &str, dates: &[DateMention]) -> bool {
 /// Whether the words of a schedule row call its own day the first or the last class, as a cell
 /// or a part of one: "Last class", "First class: welcome".
 pub(super) fn names_class(row: &str) -> Option<bool> {
+    let row = &row.replace(" - ", " | ").replace(" / ", " | ");
     let parts = || {
         row.split([
             '|', '\n', '·', ':', '：', '–', '—', ',', ';', '(', '（', '.', '!',
@@ -1174,39 +1175,57 @@ pub(super) fn says_due(words: &str) -> bool {
     DUE.is_match(words)
 }
 
-/// Whether the words of a schedule row name only work: "Essay 1 due", "Final paper", "Grades
-/// posted". Anything else in them may be a class ("Conclusion and final paper due", "Review and
-/// feedback").
-pub(super) fn is_only_work(words: &str) -> bool {
+/// Names of work that is handed in.
+static WORK_NAMES: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?-u:\b)(?:(?:hw|ps)\d*|essays?|papers?|reports?|projects?|proposals?|drafts?|homework|assignments?|problem\s+sets?|psets?|reflections?|journals?|exercises?|bibliograph(?:y|ies)|outlines?|portfolios?|devoirs?|projets?|travaux|travail(?:\s+de\s+session)?|hausarbeit(?:en)?)(?-u:\b)|作[业業]|[论論]文",
+    )
+});
+
+/// Names that are work only where it is due: "Quiz 3" and "小组报告" are held.
+static WORK_NAMES_DUE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(&format!(
+        r"(?i)(?-u:\b)(?:{TEST}|surveys?|questionnaires?|worksheets?|peer\s+reviews?|slides|rapports?|\w+(?:arbeit(?:en)?|berichte?s?|aufgaben?|bl[äa]tt(?:er)?))(?-u:\b)|[报報]告"
+    ))
+});
+
+/// What else may stand beside a name of work.
+static BESIDE_WORK: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?-u:\b)(?:the|an?|your|our|my|group|final|first|second|third|last|research|term|short|reading|annotated|individual|written|course|class|week|wk|semaine|woche|room|day|dates?|online|canvas|(?:web)?site|and|or|of|for|to|by|at|on|in|is|are|be|add|from|until|before|start|beginning|end|noon|midnight|[ap]m|one|two|three|four|five|et|le|la|les|du|des|de|en|finale?|und|der|die|das|dem|den|bis|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)(?-u:\b)|[的及与與和第次前日周週本请請一二三四五]|[课課]程|[学學]期|期末|最[终終]",
+    )
+});
+
+/// How far the words of a schedule row are about work, and not about a class.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Work {
+    /// They name something else too: "Conclusion; final paper due", "Review and feedback".
+    #[default]
+    No,
+    /// Something is due, and no list of words knows what: "Case study 2 due", "Essay 3 due on
+    /// Moodle", but also "Conclusion and final paper due".
+    Perhaps,
+    /// Nothing is left beside the work: "Essay 1 due", "Final paper", "Grades posted".
+    Only,
+}
+
+pub(super) fn work(words: &str) -> Work {
     static COURSE_OUTLINE: LazyLock<Regex> =
         LazyLock::new(|| regex(r"(?i)(?-u:\b)(?:course|class)\s+outline|plan\s+de\s+cours"));
-    static NAMES: LazyLock<Regex> = LazyLock::new(|| {
-        regex(
-            r"(?i)(?-u:\b)(?:(?:hw|ps)\d*|essays?|papers?|reports?|projects?|proposals?|drafts?|homework|assignments?|problem\s+sets?|psets?|reflections?|journals?|exercises?|bibliograph(?:y|ies)|outlines?|portfolios?|devoirs?|projets?|travaux|travail(?:\s+de\s+session)?|hausarbeit(?:en)?)(?-u:\b)|作[业業]|[论論]文",
-        )
-    });
-    // Names that are work only where it is due: "Quiz 3" and "小组报告" are held.
-    static NAMES_DUE: LazyLock<Regex> = LazyLock::new(|| {
-        regex(&format!(
-            r"(?i)(?-u:\b)(?:{TEST}|surveys?|questionnaires?|worksheets?|peer\s+reviews?|slides|rapports?|\w+(?:arbeit(?:en)?|berichte?s?|aufgaben?|bl[äa]tt(?:er)?))(?-u:\b)|[报報]告"
-        ))
-    });
     // They may also stand in a topic: "Feedback loops", "Register and style".
     static WEAK: LazyLock<Regex> = LazyLock::new(|| {
         regex(
             r"(?i)(?-u:\b)(?:feedback|grades?|marks|register|registration|enrol(?:l?ment)?|sign[-\s]?ups?|available|posted|opens?|closes?|returned|released|drop|withdraw(?:al)?|abandon|office\s+hours?)(?-u:\b)|成[绩績]|退[选選课課]",
         )
     });
-    static SMALL: LazyLock<Regex> = LazyLock::new(|| {
-        regex(
-            r"(?i)(?-u:\b)(?:the|an?|your|our|my|group|final|first|second|third|last|research|term|short|reading|annotated|individual|written|course|class|week|wk|semaine|woche|room|day|dates?|online|canvas|(?:web)?site|and|or|of|for|to|by|at|on|in|is|are|be|add|from|until|before|start|beginning|end|noon|midnight|[ap]m|one|two|three|four|five|et|le|la|les|du|des|de|en|finale?|und|der|die|das|dem|den|bis|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)(?-u:\b)|[的及与與和第次前日周週本请請一二三四五]|[课課]程|[学學]期|期末|最[终終]",
-        )
-    });
-    if wording::names_days_off(words).is_some_and(|named| named.own) {
-        return false;
+    if wording::names_days_off(words).is_some_and(|named| named.own) || names_class(words).is_some()
+    {
+        return Work::No;
     }
     let dates = dates_in(words, None);
-    let (mut work, mut more) = (false, false);
+    let (mut names_work, mut perhaps) = (false, false);
+    // Whether the part before names something else, which may be what is due: "Case study 2 (due)".
+    let mut open = false;
     for part in parts(words, &dates) {
         let dates = dates.iter().filter(|date| part.contains(&date.range.start));
         let dates: Vec<Range<usize>> = dates
@@ -1217,18 +1236,48 @@ pub(super) fn is_only_work(words: &str) -> bool {
             .replace_all(&rest, "introduction")
             .into_owned();
         let due = says_due(&rest);
-        for names in [&*DUE, &*NAMES_DUE, &*NAMES, &*WEAK] {
-            if due || !std::ptr::eq(names, &*NAMES_DUE) {
-                work |= names.is_match(&rest);
-                rest = names.replace_all(&rest, " ").into_owned();
-            }
+        rest = DUE.replace_all(&rest, " ").into_owned();
+        let is_name = |names: &&Regex| due || !std::ptr::eq(*names, &*WORK_NAMES_DUE);
+        let mut named = false;
+        for names in [&*WORK_NAMES_DUE, &*WORK_NAMES, &*WEAK]
+            .into_iter()
+            .filter(is_name)
+        {
+            named |= names.is_match(&rest);
+            rest = names.replace_all(&rest, " ").into_owned();
         }
-        more |= SMALL
-            .replace_all(&rest, "")
-            .chars()
-            .any(char::is_alphabetic);
+        let more = BESIDE_WORK.replace_all(&rest, "");
+        let more = more.chars().any(char::is_alphabetic);
+        if open && (more || named) {
+            return Work::No;
+        }
+        perhaps |= due && (more || open);
+        open = !due && (more || open);
+        names_work |= due || named;
     }
-    work && !more
+    match (open, perhaps, names_work) {
+        (false, true, _) => Work::Perhaps,
+        (false, false, true) => Work::Only,
+        _ => Work::No,
+    }
+}
+
+/// Whether a heading is only the name of some work ("Essay", "Rapport", "Laborbericht"): the
+/// table under it lists work and no classes.
+pub(super) fn is_name_of_work(heading: &str) -> bool {
+    static MORE: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:rapports?|exercices?|s[ée]ries?|laboratoires?|comptes?[\s-]+rendus?|\w*berichte?)(?-u:\b)|[实實][验驗][报報]告|[项項]目",
+        )
+    });
+    let mut rest = heading.to_string();
+    let mut named = false;
+    for names in [&*MORE, &*WORK_NAMES_DUE, &*WORK_NAMES] {
+        named |= names.is_match(&rest);
+        rest = names.replace_all(&rest, " ").into_owned();
+    }
+    let rest = BESIDE_WORK.replace_all(&rest, "");
+    named && !rest.chars().any(char::is_alphabetic)
 }
 
 /// Whether a text names lectures as classes of their own ("Lectures: Wednesdays", "The lecture is
@@ -1565,6 +1614,63 @@ mod tests {
             ("First and last class", None),
         ] {
             assert_eq!(names_class(row), expected, "{row}");
+        }
+    }
+
+    #[test]
+    fn what_a_rows_words_say_of_work() {
+        for (words, is) in [
+            ("Essay 1 due", Work::Only),
+            ("Final paper", Work::Only),
+            ("Essay outline and bibliography due", Work::Only),
+            ("Grades posted", Work::Only),
+            ("Case study 2 due", Work::Perhaps),
+            ("Essay 3 due on Moodle", Work::Perhaps),
+            ("Grelbin 3 due", Work::Perhaps),
+            ("Conclusion and final paper due", Work::Perhaps),
+            ("Remise du poster", Work::Perhaps),
+            ("提交海报", Work::Perhaps),
+            ("Grelbin 3", Work::No),
+            ("Conclusion; final paper due", Work::No),
+            ("Make-up class; final paper due", Work::No),
+            ("Last class - final paper due", Work::No),
+            ("Review and feedback", Work::No),
+            ("Maps and globes", Work::No),
+        ] {
+            assert_eq!(work(words), is, "{words}");
+        }
+    }
+
+    #[test]
+    fn a_heading_that_is_only_the_name_of_some_work() {
+        for heading in [
+            "Essay",
+            "Paper",
+            "Rapport",
+            "Laborbericht",
+            "Hausarbeit",
+            "Compte rendu",
+            "实验报告",
+        ] {
+            assert!(is_name_of_work(heading), "{heading}");
+        }
+        for heading in [
+            "",
+            "Day",
+            "Class",
+            "Session",
+            "Lecture",
+            "Unit",
+            "Module",
+            "Topic",
+            "Theme",
+            "#",
+            "Month",
+            "Thema",
+            "Vorlesung",
+            "课题",
+        ] {
+            assert!(!is_name_of_work(heading), "{heading}");
         }
     }
 

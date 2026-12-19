@@ -15,6 +15,9 @@ mod exam_texts;
 pub mod extraction;
 mod forms;
 #[cfg(test)]
+mod list_texts;
+mod lists;
+#[cfg(test)]
 mod no_wrong_pass;
 mod numbering;
 pub mod proof;

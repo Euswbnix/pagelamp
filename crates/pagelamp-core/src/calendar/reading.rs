@@ -16,10 +16,12 @@ use super::CourseCalendar;
 use super::assemble::{AssembleInput, Assembled, BadOutput, CrossChecks, assemble};
 use super::candidates::{CandidateSignals, ScoredCandidate, candidates_in};
 use super::extraction::{CalendarExtraction, ClaimKind, StatedTerm};
-use super::proof;
 use super::scan::{plain_statements, scan, without_earlier_years};
 use super::text::rebuild_parts;
-use super::validate::{SourceMaterial, ValidDate, Validated, ValidationContext, validate};
+use super::validate::{
+    SourceMaterial, ValidDate, ValidWeek, Validated, ValidationContext, validate,
+};
+use super::{lists, proof};
 use crate::ai_gate::{GatedContext, ManifestEntry};
 use crate::dates::course_date;
 use crate::diagnostics::expect_panics;
@@ -285,11 +287,22 @@ impl ReadingInputs {
     fn assemble(
         &self,
         validated: &Validated,
-        checks: CrossChecks,
+        mut checks: CrossChecks,
         current: Option<&CourseCalendar>,
     ) -> Result<Assembled, BadOutput> {
+        // Which list is the schedule, by the rows of both readers: the scan's say where the
+        // lists are in the text, whatever order another reader gives its rows in.
+        let mut validated = validated.clone();
+        let rows: Vec<&ValidWeek> = checks.rows.iter().chain(&validated.weeks).collect();
+        let stated = [false, true].map(|last| checks.facts.stated_class(last));
+        let (beside, unclear) = lists::beside(&rows, &checks.facts.weekdays, stated);
+        let rows = checks.rows.iter_mut().chain(&mut validated.weeks);
+        for (row, beside) in rows.zip(beside) {
+            row.beside = beside;
+        }
+        checks.unclear = unclear;
         assemble(&AssembleInput {
-            validated,
+            validated: &validated,
             checks,
             current,
             current_week: self.current_week,

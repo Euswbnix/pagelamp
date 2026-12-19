@@ -1,7 +1,9 @@
 //! One line about the final exam beside a course's dates: which day is the exam's, and which is
 //! another one about it.
 
-use super::close_texts::{CHINESE, ENGLISH, FRENCH, GERMAN, in_words, read, rows, with_line};
+use super::close_texts::{
+    CHINESE, ENGLISH, EXAMS, FRENCH, GERMAN, in_words, read, rows, with_line,
+};
 
 /// The day stands before the exam's name, with a time, a room or a week's number at most.
 #[test]
@@ -68,6 +70,7 @@ fn a_day_before_the_exams_name_may_be_another_ones() {
         "Essay 2 due (Dec 4), final exam in the exam period",
         "Review session on December 7, 2 pm, final exam to be announced",
         "Dec 4, 9 am: Final exam review",
+        "Dec 4 (week 13): Final exam review",
         "Week 13 (Dec 2), final exam questions handed out",
         "Dec 4, 5 pm: Final exam registration closes",
         "Dec 7, 10-12: Final exam office hours",
@@ -235,5 +238,39 @@ fn plain_verbs_beside_the_exam_are_known() {
         ),
     ] {
         assert_eq!(with_line(outline, line), format!("exam {day}"), "{line}");
+    }
+}
+
+/// A row that names the last class itself is one, whatever is due on its day.
+#[test]
+fn a_row_that_names_the_last_class_is_one() {
+    let before = rows(&["2026-09-09"], 12, ("Maps", "Soils"), &in_words);
+    for what in [
+        "Last class - final paper due",
+        "Last class / final paper due",
+        "Last class; final paper due",
+        "Last class: final essay due",
+        "Last class and review",
+    ] {
+        let found = read(&format!("{EXAMS}{before}Week 13 (Dec 2): {what}\n"));
+        assert_eq!(found, "09-09..12-02 exams 12-09..12-22", "{what}");
+    }
+    for what in [
+        "Final paper due",
+        "Last day to drop the course",
+        "Last assignment due",
+    ] {
+        let found = read(&format!("{EXAMS}{before}Week 13 (Dec 2): {what}\n"));
+        assert_eq!(found, "09-09..? exams 12-09..12-22 LastClass", "{what}");
+    }
+    for what in [
+        "Final paper due one week after the last class",
+        "Essay due before the last class",
+    ] {
+        let found = read(&format!("{EXAMS}{before}Week 13 (Dec 4): {what}\n"));
+        assert!(
+            !found.starts_with("09-09..12-04 exams 12-09..12-22") || found.ends_with("Class"),
+            "{what} {found}"
+        );
     }
 }

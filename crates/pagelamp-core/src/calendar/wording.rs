@@ -19,7 +19,7 @@ use super::scan::break_phrase;
 use crate::dates::add_days;
 use crate::dates::parse::{
     DateMention, NumericOrder, Placement, dates_in, normalise, numeric_order, place_after,
-    place_end,
+    place_end, week_number,
 };
 
 /// A heading line longer than this is no table's.
@@ -174,14 +174,18 @@ fn cells(text: &str) -> Vec<Range<usize>> {
 /// Whether a row with one cell a line starts with its date: the next cell is its week's number,
 /// a dash for none, or the words of a break.
 fn heads_cells(first: &str, next: &str) -> bool {
-    // (The order of "13.10.2026" is the material's; here it only has to be a date.)
+    (FIRST_CELL.is_match(next) || cell_number(next).is_some() || names_break(next) == Some(true))
+        && is_any_date_cell(first)
+}
+
+/// Whether a cell is a date, in whatever order the material writes "13.10.2026".
+fn is_any_date_cell(cell: &str) -> bool {
     let orders = [
         None,
         Some(NumericOrder::MonthFirst),
         Some(NumericOrder::German),
     ];
-    (FIRST_CELL.is_match(next) || cell_number(next).is_some() || names_break(next) == Some(true))
-        && orders.iter().any(|order| is_date_cell(first, *order))
+    orders.iter().any(|order| is_date_cell(cell, *order))
 }
 
 /// The cells of a row of the table with these `headings`: also one a line.
@@ -433,6 +437,11 @@ pub(super) fn title_at<'a>(lines: &[&'a str], at: usize) -> Option<&'a str> {
     };
     let mut above = lines[..at].iter().rev().map(|line| line.trim());
     let title = above.find(|line| !is_row(line))?;
+    // "Dec 9 (week 14): Lab report 5 due" is a point of another list.
+    let is_point = week_number(title).is_some() && !dates_in(title, None).is_empty();
+    if is_point {
+        return None;
+    }
     (title.chars().count() <= MAX_TITLE_CHARS && !title.ends_with(['.', '。'])).then_some(title)
 }
 
@@ -460,7 +469,7 @@ pub(super) fn headings_at(lines: &[&str], at: usize) -> Option<Vec<String>> {
         .take(MAX_HEADER_CELLS)
         .map(|line| line.trim())
         .take_while(|line| {
-            !line.is_empty() && cell_number(line).is_none() && !is_date_cell(line, None)
+            !line.is_empty() && cell_number(line).is_none() && !is_any_date_cell(line)
         })
         .map(str::to_string)
         .collect();
@@ -537,7 +546,7 @@ fn heads_work(heading: &str) -> bool {
             r"(?i)(?-u:\b)(?:homework|hw|assignments?|problem\s+sets?|exercises?|(?:lab|work|exercise|problem)\s*sheets?|essays?|read(?:ings?)?\s+by|devoirs?|travaux|lektüre(?:\s+bis)?|lesen\s+bis|fällig(?:keit)?|abzugeben|einzureichen|abgabedatum)(?-u:\b)|{GERMAN_WORK}|作业|作業"
         ))
     });
-    DEADLINE.is_match(heading) || WORK.is_match(heading)
+    DEADLINE.is_match(heading) || WORK.is_match(heading) || super::forms::is_name_of_work(heading)
 }
 
 /// Whether a table with a column of week numbers lists work or groups, not the course's weeks:
@@ -560,7 +569,8 @@ pub(super) fn lists_work(headings: &[String]) -> bool {
         && !headings
             .iter()
             .any(|h| is_date_heading(h) || TOPIC.is_match(h));
-    headings[..week].iter().any(|h| ITEM.is_match(h)) || only_due
+    let is_item = |h: &String| ITEM.is_match(h) || super::forms::is_name_of_work(h);
+    headings[..week].iter().any(is_item) || only_due
 }
 
 fn holds(cell: &Range<usize>, mention: &DateMention) -> bool {

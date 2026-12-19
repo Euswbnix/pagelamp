@@ -1,0 +1,420 @@
+//! Outlines with a list of something else beside the schedule: which of them dates the classes is
+//! decided by the shape of the lists. Many of these lists are about words that no program knows.
+
+use super::close_texts::{EXAMS, ONCE, TWICE, in_cells, in_words, read, result, rows};
+use super::reading::tests::{FALL, inputs};
+use super::scan;
+use crate::dates::add_days;
+
+type Line = dyn Fn(i64, &str, &str) -> String;
+
+fn bulleted(week: i64, on: &str, topic: &str) -> String {
+    format!("- Week {week} ({on}): {topic}")
+}
+
+fn day_first(week: i64, on: &str, topic: &str) -> String {
+    format!("{on} (week {week}): {topic}")
+}
+
+fn bulleted_day_first(week: i64, on: &str, topic: &str) -> String {
+    format!("- {on} (week {week}): {topic}")
+}
+
+fn item_first(week: i64, on: &str, topic: &str) -> String {
+    format!("{topic} | {week} | {on}")
+}
+
+/// Every form of a row with the heading of its table.
+const FORMS: [(&str, &Line); 6] = [
+    ("", &in_words),
+    ("Week | Date | Topic\n", &in_cells),
+    ("", &bulleted),
+    ("", &day_first),
+    ("", &bulleted_day_first),
+    ("Sorvex | Week | Date\n", &item_first),
+];
+
+const TOPICS: [&str; 13] = [
+    "Maps and globes",
+    "Old roads",
+    "Rivers of trade",
+    "Market towns",
+    "Mills",
+    "Wells and water",
+    "City walls",
+    "Gates",
+    "Public squares",
+    "Ports",
+    "Parks",
+    "Soils",
+    "Harbours",
+];
+
+/// Thirteen weeks from `first` on, each with its own topic.
+fn schedule(first: &str, (heading, line): (&str, &Line)) -> String {
+    let rows = (0..13).map(|week| {
+        let on = add_days(first.parse().unwrap(), 7 * week).format("%b %-d");
+        let topic = TOPICS[usize::try_from(week).unwrap()];
+        line(week + 1, &on.to_string(), topic) + "\n"
+    });
+    heading.to_string() + &rows.collect::<String>()
+}
+
+/// The `weeks` of a list whose days are those of `first` in week 1: "Grelbin 3 due".
+fn list(first: &str, weeks: &[i64], what: &str, (heading, line): (&str, &Line)) -> String {
+    let rows = weeks.iter().zip(1..).map(|(week, number)| {
+        let on = add_days(first.parse().unwrap(), 7 * (week - 1)).format("%b %-d");
+        let what = what.replace("{n}", &number.to_string());
+        line(*week, &on.to_string(), &what) + "\n"
+    });
+    heading.to_string() + &rows.collect::<String>()
+}
+
+const WEDNESDAYS: &str = "09-09..12-02 exams 12-09..12-22";
+
+/// Things to hand in, in words that are known, usual and invented, on a Friday after the last
+/// class or a Monday before the first one: they never date a class.
+#[test]
+fn a_short_list_beside_the_schedule_dates_no_class() {
+    for what in [
+        "Essay {n} due",
+        "Essay {n} due on Moodle",
+        "Case study {n} due",
+        "Poster",
+        "Lab {n}",
+        "Grelbin {n} due",
+        "Grelbin {n} due on Sorvex",
+        "Grelbin {n}",
+    ] {
+        for (at, form) in FORMS.into_iter().enumerate() {
+            let schedule = schedule("2026-09-09", form);
+            // (In another form than the schedule's.)
+            for side in [FORMS[(at + 2) % 4], FORMS[(at + 3) % 4], FORMS[4]] {
+                for first in ["2026-09-11", "2026-09-07"] {
+                    let list = list(first, &[1, 5, 9, 13], what, side);
+                    let above = format!("{EXAMS}\n{list}\n{schedule}");
+                    let below = format!("{EXAMS}\n{schedule}\nGrelbins\n{list}");
+                    for text in [above, below] {
+                        let found = read(&text);
+                        let is_open = found.contains("Class") || found == "nothing";
+                        assert!(found == WEDNESDAYS || is_open, "{text}{found}");
+                    }
+                }
+            }
+        }
+    }
+    // With a schedule in a table or in plain lines, such points leave nothing open.
+    for form in [FORMS[0], FORMS[1]] {
+        for what in [
+            "Case study {n} due",
+            "Grelbin {n} due on Sorvex",
+            "Grelbin {n}",
+        ] {
+            for side in [FORMS[2], FORMS[4]] {
+                let schedule = schedule("2026-09-09", form);
+                for first in ["2026-09-11", "2026-09-07"] {
+                    let list = list(first, &[1, 5, 9, 13], what, side);
+                    assert_eq!(read(&format!("{EXAMS}{schedule}\n{list}")), WEDNESDAYS);
+                    assert_eq!(read(&format!("{EXAMS}{list}\n{schedule}")), WEDNESDAYS);
+                }
+            }
+        }
+    }
+}
+
+/// Labs, quizzes or readings every week: the list whose rows say the same each time, or the
+/// points beside a table, is not the schedule.
+#[test]
+fn a_list_of_every_week_is_not_the_schedule() {
+    let weeks: Vec<i64> = (1..14).collect();
+    for what in [
+        "Lab {n}",
+        "Quiz {n} (online)",
+        "Smith, ch. {n}",
+        "Grelbin {n}",
+    ] {
+        for form in [FORMS[0], FORMS[1], FORMS[2], FORMS[3]] {
+            for side in FORMS {
+                for first in ["2026-09-11", "2026-09-08"] {
+                    let (schedule, list) = (
+                        schedule("2026-09-09", form),
+                        list(first, &weeks, what, side),
+                    );
+                    for text in [
+                        format!("{EXAMS}{schedule}\nGrelbins\n{list}"),
+                        format!("{EXAMS}Grelbins\n{list}\n{schedule}"),
+                    ] {
+                        let found = read(&text);
+                        let is_open = found.contains("Class");
+                        assert!(found == WEDNESDAYS || is_open, "{text}{found}");
+                    }
+                }
+            }
+        }
+    }
+    let table = schedule("2026-09-09", FORMS[1]);
+    for side in [FORMS[0], FORMS[1], FORMS[2], FORMS[4]] {
+        let list = list("2026-09-11", &weeks, "Grelbin {n}", side);
+        assert_eq!(read(&format!("{EXAMS}{table}\n{list}")), WEDNESDAYS);
+    }
+}
+
+/// Two lists of the same weeks that look the same: the text's words about the classes decide, or
+/// the ends are open.
+#[test]
+fn two_lists_of_the_same_weeks_are_not_both_the_schedule() {
+    let table = schedule("2026-09-09", FORMS[1]);
+    let other = schedule("2026-09-11", FORMS[1]).replace("and", "or");
+    for text in [format!("{table}\n{other}"), format!("{other}\n{table}")] {
+        let found = read(&format!("{EXAMS}{text}"));
+        assert!(
+            found.contains("FirstClass") && found.contains("LastClass"),
+            "{text}{found}"
+        );
+        for said in [
+            "Lectures: Wednesdays, 10:00-12:00\n",
+            "First class: September 9, 2026\nLast class: December 2, 2026\n",
+        ] {
+            assert_eq!(read(&format!("{said}{EXAMS}{text}")), WEDNESDAYS, "{said}");
+        }
+        // One table for each day of class.
+        let both = read(&format!(
+            "Lectures: Wednesdays and Fridays, 10:00-12:00\n{EXAMS}{text}"
+        ));
+        assert_eq!(both, "09-09..12-04 exams 12-09..12-22");
+    }
+}
+
+/// A list that goes on where the other one stops is the rest of the schedule, in any form.
+#[test]
+fn a_list_that_goes_on_is_part_of_the_schedule() {
+    let rows = |from: i64, to: i64, (heading, line): (&str, &Line)| {
+        let rows = (from..=to).map(|week| {
+            let on = add_days("2026-09-09".parse().unwrap(), 7 * (week - 1)).format("%b %-d");
+            let topic = TOPICS[usize::try_from(week - 1).unwrap()];
+            line(week, &on.to_string(), topic) + "\n"
+        });
+        heading.to_string() + &rows.collect::<String>()
+    };
+    for first in [FORMS[0], FORMS[1], FORMS[2], FORMS[3]] {
+        for second in [FORMS[0], FORMS[1], FORMS[2], FORMS[3]] {
+            let text = format!("{}\nUnit 2\n{}", rows(1, 6, first), rows(7, 13, second));
+            assert_eq!(
+                read(&format!("{EXAMS}Unit 1\n{text}")),
+                WEDNESDAYS,
+                "{text}"
+            );
+        }
+    }
+}
+
+/// In the schedule itself, a row on which something is due: on a day of the class it counts, and on
+/// another one it's asked about. It is never left out in silence.
+#[test]
+fn something_due_in_the_schedule_is_a_class_on_a_day_of_class() {
+    let schedule = schedule("2026-09-09", FORMS[0]);
+    let without_last = schedule.rsplit_once("Week 13").unwrap().0;
+    for what in [
+        "Conclusion and final paper due",
+        "Final presentations and papers due",
+        "Lab report due",
+        "Essay 3 due on Moodle",
+        "Wrap-up; Essay 3 due",
+        "Guest lecture; case study due",
+        "Grelbin 3 due on Sorvex",
+    ] {
+        let last = |on: &str| read(&format!("{EXAMS}{without_last}Week 13 ({on}): {what}\n"));
+        assert_eq!(last("Dec 2"), WEDNESDAYS, "{what}");
+        let moved = last("Dec 4");
+        assert!(
+            moved.contains("LastClass") || moved.starts_with("09-09..12-04 exams"),
+            "{what} {moved}"
+        );
+        let more = read(&format!("{EXAMS}{schedule}Week 13 (Dec 4): {what}\n"));
+        let is_lecture = what.starts_with("Guest lecture") && more.starts_with("09-09..12-04");
+        assert!(more.contains("LastClass") || is_lecture, "{what} {more}");
+    }
+    for what in [
+        "Make-up class; final paper due",
+        "Extra class: review, essay due",
+    ] {
+        let more = read(&format!("{EXAMS}{schedule}Week 13 (Dec 4): {what}\n"));
+        assert_eq!(more, "09-09..12-04 exams 12-09..12-22", "{what}");
+    }
+    // Where every row says what is due, the days are the class's.
+    let due = |week: i64, on: &str, topic: &str| in_words(week, on, &format!("{topic} HW due"));
+    let all = rows(&ONCE, 13, ("Rocks", "Harbours"), &due);
+    let found = read(&format!("{EXAMS}{all}"));
+    assert_eq!(found, "09-08..12-01 exams 12-09..12-22");
+}
+
+/// A second row in the last week, on a day of the week that no other row is on, may be anything.
+#[test]
+fn an_odd_row_at_an_end_is_asked_about() {
+    let once = schedule("2026-09-09", FORMS[0]);
+    let twice = rows(&TWICE, 13, ("Maps", "Harbours"), &in_words);
+    for (schedule, what, expected) in [
+        (&once, "Quiz 1", "09-09..? exams 12-09..12-22 LastClass"),
+        (&twice, "Quiz 1", "09-08..? exams 12-09..12-22 LastClass"),
+        (&once, "Make-up class", "09-09..12-04 exams 12-09..12-22"),
+    ] {
+        let text = format!("{EXAMS}{schedule}Week 13 (Dec 4): {what}\n");
+        assert_eq!(read(&text), expected, "{what}");
+        // Below the schedule it's a list of its own, and asked about as well.
+        let text = format!("{EXAMS}{schedule}\nGrelbins\nWeek 13 (Dec 4): {what}\n");
+        assert!(read(&text).contains("LastClass"), "{what}");
+    }
+    let found = read(&format!("{EXAMS}Week 1 (Sep 7): Quiz 1\n{once}"));
+    assert!(found.contains("FirstClass"), "{found}");
+}
+
+/// One point with a date and a number, outside every list, says nothing about the classes.
+#[test]
+fn a_single_point_dates_no_class() {
+    let tables = [
+        schedule("2026-09-09", FORMS[1]),
+        schedule("2026-09-09", FORMS[2]),
+    ];
+    for schedule in tables {
+        for point in [
+            "- Dec 9 (week 14): Lab report 5 due\n",
+            "- Dec 4 (week 13): Lab report 5 due\n",
+            "- Dec 4 (week 13): Abgabe auf Moodle\n",
+            "- Dec 4 (week 13): Remise du rapport de laboratoire\n",
+            "- Dec 4 (week 13): 提交实验报告\n",
+            "- Sep 8 (week 1): Syllabus quiz due\n",
+        ] {
+            let exams = "Final exam period: December 11 to 22, 2026.\n";
+            for text in [
+                format!("{schedule}\n{point}"),
+                format!("{point}\n{schedule}"),
+            ] {
+                let found = read(&format!("{exams}{text}"));
+                assert_eq!(found, "09-09..12-02 exams 12-11..12-22", "{text}");
+            }
+        }
+    }
+}
+
+/// A model gives the rows in its own order, without the marks before them: the text says where
+/// they stand.
+#[test]
+fn a_models_order_of_the_rows_changes_nothing() {
+    let weeks: Vec<i64> = (1..14).collect();
+    for (list, side) in [
+        (
+            list(
+                "2026-09-11",
+                &[1, 5, 13],
+                "Grelbin {n} due on Sorvex",
+                FORMS[2],
+            ),
+            3,
+        ),
+        (list("2026-09-11", &weeks, "Grelbin {n}", FORMS[4]), 13),
+    ] {
+        let table = schedule("2026-09-09", FORMS[1]);
+        let text = format!("DEMO101 Demo, Fall 2026\n{EXAMS}{list}\n{table}");
+        let inputs = inputs(&[("outline", &text)], FALL);
+        let answer = scan::scan(&inputs.sources);
+        assert_eq!(answer.weeks.len(), 13 + side);
+        for order in 0..3 {
+            let mut answer = answer.clone();
+            match order {
+                0 => answer.weeks.reverse(),
+                1 => answer.weeks.sort_by_key(|row| row.week),
+                _ => answer.weeks.rotate_left(5),
+            }
+            for row in &mut answer.weeks {
+                row.quote = row.quote.trim_start_matches("- ").to_string();
+            }
+            let found = inputs.propose(&answer, &inputs.sources, None).ok();
+            assert_eq!(result(found), WEDNESDAYS, "{order} {text}");
+        }
+    }
+}
+
+/// A table whose first or last column names work lists work, as the only table too.
+#[test]
+fn a_table_under_the_name_of_some_work_is_no_schedule() {
+    let table = |heading: &str, line: &Line| {
+        let rows = list("2026-09-11", &[2, 5, 9, 13], "{n}", ("", line));
+        read(&format!("{EXAMS}{heading}\n{rows}"))
+    };
+    for work in [
+        "Essay",
+        "Essays",
+        "Devoir",
+        "Hausarbeit",
+        "Rapport",
+        "Exercice",
+        "Série",
+        "Laboratoire",
+        "Compte rendu",
+        "Bericht",
+        "Laborbericht",
+        "Portfolio",
+        "Projekt",
+        "论文",
+        "实验报告",
+        "项目",
+    ] {
+        assert_eq!(
+            table(&format!("{work} | Week | Date"), &item_first),
+            "nothing",
+            "{work}"
+        );
+    }
+    let weeks: Vec<i64> = (1..14).collect();
+    for what in [
+        "Class", "Session", "Lecture", "Unit", "Module", "Topic", "Theme", "#", "Month", "Day",
+    ] {
+        let rows = list("2026-09-09", &weeks, "Rivers {n}", ("", &item_first));
+        let found = read(&format!("{EXAMS}{what} | Week | Date\n{rows}"));
+        assert_eq!(found, WEDNESDAYS, "{what}");
+    }
+    // Beside a dated schedule, its heading may say anything.
+    let schedule = schedule("2026-09-09", FORMS[0]);
+    for what in [
+        "Component",
+        "Item",
+        "Quiz",
+        "Requirement",
+        "Name",
+        "What",
+        "Activity",
+        "Sorvex",
+    ] {
+        let line = |week: i64, on: &str, what: &str| format!("{what} | 10% | {week} | {on}");
+        let rows = list("2026-09-11", &[3, 6, 9, 13], "Grelbin {n}", ("", &line));
+        let table = format!("{what} | Weight | Week | Date\n{rows}");
+        for text in [
+            format!("{schedule}\n{table}"),
+            format!("{table}\n{schedule}"),
+        ] {
+            assert_eq!(read(&format!("{EXAMS}{text}")), WEDNESDAYS, "{text}");
+        }
+    }
+}
+
+/// A web table has one cell a line: work on another day of the last week leaves the end open where
+/// the classes are on one day and the text doesn't name it.
+#[test]
+fn work_beside_the_last_class_of_a_web_table_is_asked_about() {
+    let cells = |week: i64, on: &str, topic: &str| format!("{week}\n{on}\n{topic}");
+    let heading = "Week\nDate\nTopic\n";
+    let once = rows(&ONCE, 13, ("Maps", "Harbours"), &cells);
+    let twice = rows(&TWICE, 13, ("Maps", "Harbours"), &cells);
+    for what in ["Final paper due", "Final projects"] {
+        let text = format!("TTh 10:00-11:15\n{EXAMS}{heading}{once}13\nDec 3\n{what}\n");
+        assert_eq!(
+            read(&text),
+            "09-08..? exams 12-09..12-22 LastClass",
+            "{what}"
+        );
+        let text = format!("{EXAMS}{heading}{twice}13\nDec 4\n{what}\n");
+        assert_eq!(read(&text), "09-08..12-03 exams 12-09..12-22", "{what}");
+        let text = format!("Lectures: Tuesdays, 10-1\n{EXAMS}{heading}{once}13\nDec 4\n{what}\n");
+        assert_eq!(read(&text), "09-08..12-01 exams 12-09..12-22", "{what}");
+    }
+}

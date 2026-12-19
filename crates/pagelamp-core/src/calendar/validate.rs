@@ -40,7 +40,8 @@ use serde::{Deserialize, Serialize};
 
 use super::assemble::{LONG_BREAK_WEEKDAYS, SEGMENT_GAP_DAYS, weekdays};
 use super::extraction::{CalendarExtraction, ClaimKind, ExtractedClaim, ExtractedWeek, WeekKind};
-use super::forms;
+use super::forms::{self, Work};
+use super::lists::{self, RowPlace};
 use super::scan::{break_phrase, stated_terms};
 use super::text::{
     OriginalWords, TextPart, find_quote, match_form, original_words, quote_position,
@@ -78,7 +79,7 @@ const STATED_TERM_TOLERANCE_DAYS: i64 = 120;
 /// Highest week a schedule row may name.
 const MAX_ROW_WEEK: i64 = 40;
 /// A table starts again (a second half) when its numbers fall back to 0 or 1 from here on.
-const MIN_RUN_WEEKS: u32 = 4;
+pub(super) const MIN_RUN_WEEKS: u32 = 4;
 /// How many of a material's first lines may give its term.
 const HEADING_LINES: usize = 5;
 /// A header line is at most this long.
@@ -216,9 +217,14 @@ pub struct ValidWeek {
     /// Sunday, a column "Week of", or most of the table's dates are Mondays and nothing says
     /// that classes are on Mondays), or be a lab's or a tutorial's.
     pub week_of: bool,
-    /// The row names only work ("Final paper due"): it numbers its week, but its day is no first
+    /// A row that names only work ("Final paper due") numbers its week, but its day is no first
     /// and no last class. Not in a schedule whose every row names some.
-    pub only_work: bool,
+    pub work: Work,
+    /// It stands in a list beside the schedule (`lists::beside`): its day is no first and no last
+    /// class either, whatever it names.
+    pub beside: bool,
+    /// Where it is in its material, when it is found there.
+    pub place: Option<RowPlace>,
     pub topic: Option<String>,
     pub evidence: DateEvidence,
     /// When the material was published (V9).
@@ -663,13 +669,30 @@ pub fn validate(
         });
     }
     placed_rows.sort_by_key(|row| (row.run, row.week));
+    let weekdays: HashMap<&str, Vec<Weekday>> = sources
+        .values()
+        .map(|source| {
+            (
+                &*source.material_id,
+                forms::class_weekdays(&material_text(source)),
+            )
+        })
+        .collect();
+    let all_weekdays: Vec<Weekday> = weekdays.values().flatten().copied().collect();
+    let rows: Vec<&ValidWeek> = placed_rows.iter().collect();
+    let (beside, _) = lists::beside(&rows, &all_weekdays, [None, None]);
+    for (row, beside) in placed_rows.iter_mut().zip(beside) {
+        row.beside = beside;
+    }
+    lists::count_halves(&mut placed_rows);
+    placed_rows.sort_by_key(|row| (row.run, row.week));
     for source in sources.values() {
         let own = |row: &&mut ValidWeek| {
-            row.evidence.material_id == source.material_id && row.starts_on.is_some()
+            row.evidence.material_id == source.material_id && row.starts_on.is_some() && !row.beside
         };
         let rows: Vec<&mut ValidWeek> = placed_rows.iter_mut().filter(own).collect();
         let days: Vec<NaiveDate> = rows.iter().filter_map(|row| row.starts_on).collect();
-        if forms::are_weeks(&days, &forms::class_weekdays(&material_text(source))) {
+        if forms::are_weeks(&days, &weekdays[&*source.material_id]) {
             rows.into_iter().for_each(|row| row.week_of = true);
         }
     }
@@ -677,16 +700,20 @@ pub fn validate(
     // "Exercise 1" to "Exercise 12" is what the class does; a list of deadlines leaves out weeks,
     // or says "due".
     let mut tables: BTreeMap<(String, u32), Vec<&mut ValidWeek>> = BTreeMap::new();
-    for row in &mut placed_rows {
+    for row in placed_rows.iter_mut().filter(|row| !row.beside) {
         let table = (row.evidence.material_id.clone(), row.run);
         tables.entry(table).or_default().push(row);
     }
     for rows in tables.into_values() {
-        let due = |row: &&mut ValidWeek| !row.only_work || forms::says_due(&row.evidence.words());
+        let is_break = |row: &ValidWeek| row.kind == WeekKind::Break || row.week_off == Some(true);
+        let is_work = |row: &&mut ValidWeek| {
+            row.work == Work::Only && !forms::says_due(&row.evidence.words())
+        };
         let gap = |pair: &[&mut ValidWeek]| pair[1].week > pair[0].week + 1;
-        let many = rows.len() >= MIN_RUN_WEEKS as usize;
-        if many && !rows.iter().any(due) && !rows.windows(2).any(gap) {
-            rows.into_iter().for_each(|row| row.only_work = false);
+        let many = rows.iter().filter(|row| is_work(row)).count() >= MIN_RUN_WEEKS as usize;
+        let all = rows.iter().all(|row| is_work(row) || is_break(row));
+        if many && all && !rows.windows(2).any(gap) {
+            rows.into_iter().for_each(|row| row.work = Work::No);
         }
     }
 
@@ -1160,6 +1187,7 @@ struct CheckedRow<'a> {
     days_off: Vec<wording::DayOff>,
     /// Where the row is in its material (`quote_position`).
     position: Option<usize>,
+    place: Option<RowPlace>,
     part: Option<usize>,
 }
 
@@ -1180,7 +1208,9 @@ impl CheckedRow<'_> {
             called_off: None,
             own_date: false,
             week_of: false,
-            only_work: forms::is_only_work(&normalise(&self.row.quote)),
+            work: forms::work(&normalise(&self.row.quote)),
+            beside: false,
+            place: self.place.clone(),
             topic: topic.map(|topic| clean(topic, MAX_TOPIC_CHARS)),
             evidence: self.evidence(false),
             published_at: self.source.published_at,
@@ -1346,6 +1376,7 @@ fn check_row<'a>(
             .flatten(),
         days_off,
         position,
+        place: position.map(|_| RowPlace::of(&before, &text, order)),
         part,
     })
 }

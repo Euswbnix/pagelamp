@@ -28,6 +28,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::extraction::{ClaimKind, WeekKind};
+use super::forms::Work;
+use super::lists::Unclear;
 use super::numbering::{Numbering, Row, Said, Stated, Table};
 use super::proof::{
     Claimed, DatedClass, Facts, NotShown, NotShownCode, TO_EXAMS_DAYS, WeekMark, last_before_exams,
@@ -256,6 +258,8 @@ pub struct CrossChecks {
     pub rows: Vec<ValidWeek>,
     /// What else their text shows: numbered weeks, days off, dates that can't be read.
     pub facts: Facts,
+    /// Two lists of rows may be the schedule (`lists::beside`).
+    pub unclear: Unclear,
 }
 
 /// What the assembler needs besides the validated claims.
@@ -621,19 +625,21 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
     // No words for the last class: the last row of a schedule that runs to the exams.
     if let Some(last @ None) = last_fields.last_mut()
         && let Some(exams) = &exam_field
+        && !input.checks.unclear.last
         && let Some(on) = last_before_exams(
             &all_rows,
             &input.checks.facts.weekdays,
             (exams.span(), &exams.evidence),
         )
     {
-        let row = all_rows.iter().find(|row| row.starts_on == Some(on));
+        let mut rows = all_rows.iter().filter(|row| !row.beside);
+        let row = rows.find(|row| row.starts_on == Some(on));
         *last = row.map(|row| Field::from_row((on, row)));
     }
 
     // Breaks: overlapping spans are one field (V9: identical ones merge, different ones are
     // alternatives, the later-published default); over-long ones are dropped (V7, by itself).
-    let (mut weeks, table_ok) = check_weeks(&validated.weeks);
+    let (mut weeks, table_ok) = check_weeks(&weeks_of_schedule(&validated.weeks));
     let mut break_claims = of_kind(ClaimKind::Break);
     // A break row states one where no claim does (not from a table that was dropped).
     break_claims.extend(validated.row_breaks.iter().filter(|_| table_ok));
@@ -931,6 +937,7 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
             .map(|field| (field.span(), field.evidence.as_slice())),
         final_exam: final_field.as_ref().map(Field::shown),
         rows: all_rows,
+        unclear: input.checks.unclear,
         facts: &input.checks.facts,
     };
     not_shown.extend(claimed.not_shown());
@@ -1285,18 +1292,20 @@ fn is_of_first_half(row: &ValidWeek, start: Option<NaiveDate>) -> bool {
 /// and the other weeks they give (the newest material's is taken). A row that is only about a
 /// day off isn't it, the next one is.
 fn first_of_rows(weeks: &[ValidWeek]) -> Option<(Field, Vec<AlternativeDate>)> {
-    let start = first_day(weeks.iter());
+    let weeks: Vec<&ValidWeek> = weeks.iter().filter(|row| !row.beside).collect();
+    let start = first_day(weeks.iter().copied());
     // A list of deadlines gives no first class, and beside a schedule's rows none of its own.
-    let taught = |row: &&ValidWeek| !row.only_work;
+    let taught = |row: &&ValidWeek| row.work != Work::Only;
     let of = |row: &ValidWeek, first: bool| {
-        let others = weeks.iter().filter(taught);
+        let others = weeks.iter().copied().filter(taught);
         let mut same = others.filter(|other| {
             other.evidence.material_id == row.evidence.material_id && other.starts_on.is_some()
         });
         same.any(|other| !first || other.week <= 1)
     };
     let dated = || {
-        let rows = weeks.iter().filter(|row| is_of_first_half(row, start));
+        let rows = weeks.iter().copied();
+        let rows = rows.filter(|row| is_of_first_half(row, start));
         let rows = rows.filter(|row| taught(row) || of(row, false) && !of(row, true));
         rows.filter_map(|row| Some((row.starts_on?, row)))
     };
@@ -1362,7 +1371,13 @@ fn marked_weeks(checks: &CrossChecks) -> Vec<Row> {
         };
         mark.beside.then_some((mark.week, mark.on, monday))
     });
-    let rows = checks.rows.iter().filter(|row| row.own_date);
+    // ("Sunday, December 6 (week 13)" in a list of deadlines.)
+    let is_weekend = |row: &ValidWeek| {
+        let day = row.starts_on.map(|day| day.weekday());
+        matches!(day, Some(Weekday::Sat | Weekday::Sun))
+    };
+    let rows = checks.rows.iter();
+    let rows = rows.filter(|row| row.own_date && !(row.beside && is_weekend(row)));
     let rows = rows.filter_map(|row| {
         let stated = row_of(row).stated?;
         Some((row.week, stated.on, stated.monday))
@@ -1399,7 +1414,7 @@ fn halves_of_table(
     let mut rows: Vec<DatedRow<'_>> = validated
         .weeks
         .iter()
-        .filter(|row| !row.evidence.derived)
+        .filter(|row| !row.evidence.derived && !row.beside)
         .filter_map(|row| Some((row.starts_on?, row)))
         .filter(|(date, _)| *date >= first)
         .collect();
@@ -1450,6 +1465,8 @@ fn ask_about_rows(
         .filter_map(|row| Some((row_of(row).stated?, *row)))
         .collect();
     dated.sort_by_key(|(stated, _)| stated.on);
+    // Only the schedule's own rows say when the classes are.
+    dated.retain(|(_, row)| !row.beside);
     let half_of = |monday: NaiveDate| table.half_of(monday).unwrap_or(0);
     let option = |on: NaiveDate, row: &ValidWeek| Field::from_row((on, row)).as_option();
     for field in breaks {
@@ -1471,7 +1488,7 @@ fn ask_about_rows(
             conflicts.push(conflict(DateKind::BreakSpan, half, vec![doubted]));
         }
     }
-    let start = first_day(rows.iter().copied());
+    let start = first_day(rows.iter().copied().filter(|row| !row.beside));
     let first = dated
         .iter()
         .find(|(_, row)| row.week <= 1 && is_of_first_half(row, start));
@@ -1492,7 +1509,7 @@ fn ask_about_rows(
             |row: &ValidWeek| super::forms::holds_final_exam(&row.evidence.words(), row.starts_on);
         let later = dated.iter().rfind(|(stated, row)| {
             row.kind == WeekKind::Teaching
-                && !row.only_work
+                && row.work != Work::Only
                 && !is_exam(row)
                 && stated.on > last.date
                 && next_half.is_none_or(|next| stated.monday < next)
@@ -1641,12 +1658,14 @@ fn lists_class_in(
     rows: &[&ValidWeek],
     (firsts, lasts, breaks): (&[Field], &[Option<Field>], &[Field]),
 ) -> bool {
+    let rows: Vec<&ValidWeek> = rows.iter().copied().filter(|row| !row.beside).collect();
     let restarts = rows.iter().any(|row| row.run > 0);
     let (halves, run) = match restarts {
         true => (half..half + 1, half as u32),
         false => (0..firsts.len(), 0),
     };
     let mut mondays = Vec::new();
+    let mut after = None;
     for half in halves {
         let Some(last) = &lasts[half] else {
             return false;
@@ -1654,12 +1673,12 @@ fn lists_class_in(
         let start = week_one_monday(firsts[half].date);
         let weeks = days_between(start, monday_of(last.date)) / 7;
         mondays.extend((0..=weeks).map(|week| add_days(start, 7 * week)));
+        after = mondays.last().copied();
     }
-    // "Dec 9 (week 13): Final paper due" after the last class is no week of classes.
-    let last = lasts[half].as_ref().map(|last| last.date);
+    // "Dec 9 (week 13): Final paper due" in a week after the last class is no week of classes.
     let is_after = |row: &ValidWeek| {
-        let is_exam = || super::forms::names_final_exam(&row.evidence.words(), None);
-        row.own_date && row.starts_on > last && (row.only_work || is_exam())
+        let is_exam = || super::forms::holds_final_exam(&row.evidence.words(), row.starts_on);
+        row.own_date && row.monday > after && (row.work != Work::No || is_exam())
     };
     let mut numbers: BTreeMap<u32, bool> = BTreeMap::new();
     for row in rows.iter().filter(|row| row.run == run && !is_after(row)) {
@@ -1720,6 +1739,18 @@ fn lists_both(a: &Field, b: &Field) -> bool {
     quotes
         .filter_map(|evidence| evidence.quote.as_deref())
         .any(|quote| wording::lists_both(quote, day(a), day(b)))
+}
+
+/// The rows, without those of a list beside the schedule whose week the schedule doesn't have.
+fn weeks_of_schedule(rows: &[ValidWeek]) -> Vec<ValidWeek> {
+    let has = |row: &ValidWeek| {
+        let mut own = rows
+            .iter()
+            .filter(|own| !own.beside && own.week == row.week);
+        own.any(|own| own.monday.is_none() || own.monday == row.monday)
+    };
+    let of = rows.iter().filter(|row| !row.beside || has(row));
+    of.cloned().collect()
 }
 
 /// The table's rows in date order, or none when the dated rows of one material break V7 (week
@@ -2325,7 +2356,9 @@ mod tests {
             kind,
             own_date: true,
             week_of: false,
-            only_work: false,
+            work: Work::No,
+            beside: false,
+            place: None,
             week_off: Some(kind == WeekKind::Break),
             called_off: None,
             topic: None,

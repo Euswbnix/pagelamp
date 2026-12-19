@@ -206,11 +206,16 @@ fn a_first_row_is_only_work_when_nothing_else_is_left_in_it() {
     for first in [
         "Week 1 (Sep 11): Survey due\n",
         "Week 1 (Sep 7): Registration opens\n",
-        "- Sep 11 (week 1): Survey due\n",
-        "- Sep 8 (week 1): Survey due\n",
     ] {
         let found = read(&format!("{EXAMS}{first}{later}"));
         assert!(found.contains("FirstClass"), "{first}{found}");
+    }
+    // A single point is a list of its own: it doesn't give the schedule its week 1.
+    for first in [
+        "- Sep 11 (week 1): Survey due\n",
+        "- Sep 8 (week 1): Survey due\n",
+    ] {
+        assert_eq!(read(&format!("{EXAMS}{first}{later}")), "nothing");
     }
     let before = format!(
         "{EXAMS}Week 0 (Sep 1): Registration opens\n{}",
@@ -232,7 +237,7 @@ fn work_on_a_day_of_class_leaves_the_ends_open() {
         ("- Sep 11 (week 1): Survey due\n", true),
         ("Week 13 (Dec 3): Final paper due\n", true),
         ("Week 14 (Dec 8): Final paper due\n", false),
-        ("- Dec 8 (week 14): Final paper due\n", false),
+        ("- Dec 8 (week 14): Final paper due\n", true),
     ] {
         let found = read(&format!("{EXAMS}{schedule}\nDeadlines\n{list}"));
         let expected = match passes {
@@ -457,6 +462,78 @@ fn a_deadline_after_the_last_class_fills_no_week() {
     // Within the classes its number counts.
     let (breaks, _) = at_school("Dec 2 (week 13): Final paper due\n", None);
     assert_eq!(breaks, 0);
+}
+
+/// Work that is due in the winter is after no last class where the numbers go on through both
+/// halves: the fall's list still has a class for every week.
+#[test]
+fn work_in_the_second_half_leaves_the_first_ones_weeks() {
+    let stated = "First class: September 9, 2026. Last class of the fall: December 2, 2026.\n\
+                  First class of the winter: January 13, 2027. Last class: April 7, 2027.\n";
+    for what in ["Essay 2 due", "Maps"] {
+        for of_essay in [14, 20, 26] {
+            let line = |start: &str, from: i64| -> String {
+                let week = |at: i64| {
+                    let on = add_days(start.parse().unwrap(), 7 * at).format("%b %-d");
+                    let number = from + at;
+                    let what = if number == of_essay { what } else { "Rivers" };
+                    match from > 1 || [1, 5, 13].contains(&number) {
+                        true => format!("Week {number} ({on}): {what}\n"),
+                        false => format!("Week {number}: {what}\n"),
+                    }
+                };
+                (0..13).map(week).collect()
+            };
+            let (fall, winter) = (line("2026-09-09", 1), line("2027-01-13", 14));
+            let text = format!(
+                "DEMO101 Demo, Fall 2026 and Winter 2027\n{stated}Fall\n{fall}\nWinter\n{winter}"
+            );
+            let mut inputs = inputs(&[("outline", &text)], FALL);
+            inputs.checks.school_reading_weeks = vec![DateSpan {
+                start: "2026-10-26".parse().unwrap(),
+                end: "2026-10-30".parse().unwrap(),
+            }];
+            let found = inputs.scan(None).unwrap();
+            let numbers = found.not_shown.iter().map(|it| it.code);
+            assert!(
+                found.calendar.breaks.is_empty() && numbers.count() == 0,
+                "{what} {of_essay} {:?}",
+                found.not_shown
+            );
+        }
+    }
+}
+
+/// The row of a reading week among exercises is no class: they are the schedule all the same.
+#[test]
+fn a_break_among_exercises_changes_nothing() {
+    let text = |topic: &dyn Fn(i64) -> String| {
+        let line = |week: i64, on: &str, _: &str| match week {
+            8 => "Week 8 (Oct 26-30): Reading week, no classes\n".to_string(),
+            _ => in_words(week, on, &topic(week)),
+        };
+        let said = "Reading week: October 26 to 30, 2026 (no classes).\n";
+        read(&format!(
+            "{EXAMS}{said}{}",
+            rows(&ONCE, 13, ("", ""), &line)
+        ))
+    };
+    let passes = "09-08..12-01 exams 12-09..12-22";
+    for what in ["Exercise", "Project", "Problem set", "Rivers"] {
+        assert_eq!(text(&|week| format!("{what} {week}")), passes, "{what}");
+    }
+    let due = text(&|week| format!("Essay {week} due"));
+    assert!(due.ends_with(" FirstClass LastClass"), "{due}");
+    let one = |row: &'static str| {
+        move |week| match week {
+            6 => row.to_string(),
+            _ => format!("Exercise {week}"),
+        }
+    };
+    for row in ["Introduction", "Midterm"] {
+        let found = text(&one(row));
+        assert!(found.ends_with(" LastClass"), "{row} {found}");
+    }
 }
 
 pub(super) const GERMAN: &str = "Erste Vorlesung: 15.10.2026\nLetzte Vorlesung: 04.02.2027\nWeihnachtspause: 21.12.2026 bis 08.01.2027.\nWoche 10 (17.12.2026): Karten\nWoche 11 (14.01.2027): Karten\n\n";
