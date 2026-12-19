@@ -1205,6 +1205,10 @@ fn scan_course(
                 (row.dates, row.checks) = (found.dates.clone(), checks_of(found));
                 (row.manifest, row.fingerprint) = (inputs.manifest.clone(), inputs.fingerprint());
                 store.renew_calendar_proposal(&row)?;
+                // (What it asked can be gone, and the dates in force answer it.)
+                if automatic {
+                    store.settle_calendar_proposals(&course.id, Utc::now())?;
+                }
             }
             return Ok((!automatic).then(|| proposal_of(row)));
         }
@@ -2637,6 +2641,27 @@ mod tests {
         assert!(after_a_sync(&store, &course).is_empty());
         let asked = own_scan(&store, &course).unwrap();
         assert_eq!(asked.calendar.final_exam_on, Some(date("2026-12-15")));
+    }
+
+    /// A second reading week in the outline is asked about, and gone before the student answers:
+    /// the proposal has the dates in force then, and the same sync takes it away.
+    #[test]
+    fn a_question_that_is_gone_goes_with_the_sync_that_sees_it() {
+        let (store, course) = demo();
+        announce(
+            &store,
+            "1",
+            "Reading week: October 12-16, 2026 (no classes).",
+            "2026-09-04",
+        );
+        let row = after_a_sync(&store, &course).remove(0);
+        accept(&store, row.id);
+        let second = "Reading week: November 9-13, 2026 (no classes).\n";
+        outline(&store, &format!("{DATES}{second}"));
+        let asked = after_a_sync(&store, &course).remove(0);
+        assert_eq!(asked.checks.conflicts.len(), 1);
+        outline(&store, DATES);
+        assert!(after_a_sync(&store, &course).is_empty());
     }
 
     /// An announcement says the exam days that the student's own dates have, next to a first
