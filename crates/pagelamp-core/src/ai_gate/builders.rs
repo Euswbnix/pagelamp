@@ -106,32 +106,31 @@ pub fn note_days(today: NaiveDate) -> DateSpan {
     }
 }
 
-/// The days ahead a context speaks of.
+/// The days ahead a context speaks of, as whole days of the student's.
 #[derive(Clone, Copy)]
 struct Ahead {
-    /// "Deadlines in the next {days} days".
-    days: u32,
-    /// The last day whose term dates (a break, the last class, the end of exams) are told.
+    /// The last day the note or the plan covers. The term's dates (a break, the last class, the
+    /// end of exams) are told up to it.
     last: NaiveDate,
-    /// The deadlines of `last` to its end (a note, which is about whole days), or those due
-    /// within `days` times 24 hours (a plan).
-    whole_days: bool,
+    /// The last day whose deadlines are listed. A plan's is the day after `last`: an exam that
+    /// morning has to be prepared for in the plan, though nothing can be planned on its day.
+    deadlines_to: NaiveDate,
 }
 
 impl Ahead {
     fn of_note(at: AsOf) -> Ahead {
+        let last = note_days(at.today).end;
         Ahead {
-            days: NOTE_DAYS,
-            last: note_days(at.today).end,
-            whole_days: true,
+            last,
+            deadlines_to: last,
         }
     }
 
     fn of_plan(scope: &PlanScope, at: AsOf) -> Ahead {
+        let last = scope.last_day(at);
         Ahead {
-            days: scope.horizon_days,
-            last: scope.last_day(at),
-            whole_days: false,
+            last,
+            deadlines_to: last + Duration::days(1),
         }
     }
 }
@@ -232,8 +231,8 @@ fn note_facts(at: AsOf) -> String {
 }
 
 /// Structure only, for a study plan: the courses in scope with their week, where they are in
-/// their term, this and next week's materials (titles and ids) and the deadlines in the horizon.
-/// Hidden and removed courses are left out.
+/// their term, this and next week's materials (titles and ids) and the deadlines to the end of
+/// the day after the plan's last one. Hidden and removed courses are left out.
 pub fn plan_context(store: &Store, scope: &PlanScope, at: AsOf) -> Result<GatedContext, GateError> {
     store
         .in_read_transaction(|store| {
@@ -688,12 +687,14 @@ fn deadlines_ahead(
     ahead: Ahead,
     at: AsOf,
 ) -> crate::Result<Vec<views::Deadline>> {
-    // For whole days: more than the day that is still missing, as one can have 25 hours.
-    let days = ahead.days + if ahead.whole_days { 2 } else { 0 };
+    // The view counts 24 hours a day from now. Two days more: one for the rest of the last day,
+    // and one because a day can have 25 hours.
+    let days = (ahead.deadlines_to - at.today).num_days() + 2;
+    let days = u32::try_from(days).unwrap_or_default();
     let mut deadlines = views::deadlines(store, Some(&course.id), days, 0, true, at)?;
     deadlines.retain(|deadline| {
         let event = &deadline.event;
-        let in_time = |when| !ahead.whole_days || at.local_date(when) <= ahead.last;
+        let in_time = |when| at.local_date(when) <= ahead.deadlines_to;
         event.kind.is_deadline() && event.when().is_some_and(in_time)
     });
     Ok(deadlines)
@@ -701,9 +702,10 @@ fn deadlines_ahead(
 
 /// "- Tuesday, 2026-12-22, 09:00: Final exam (exam)": the student's day and time, as their
 /// calendar shows them (not in UTC), and the day's name, so that the model has none to work out.
-/// tools/eval reads this line back (`Facts::sent_as`).
+/// One on the day after a plan says so. tools/eval reads this line back (`Facts::sent_as`).
 fn list_deadlines(text: &mut String, deadlines: &[views::Deadline], ahead: Ahead, at: AsOf) {
-    let _ = writeln!(text, "Deadlines in the next {} days:", ahead.days);
+    let (from, to) = (named_day(at.today), named_day(ahead.deadlines_to));
+    let _ = writeln!(text, "Deadlines from {from} to {to}:");
     if deadlines.is_empty() {
         text.push_str("- none\n");
     }
@@ -719,7 +721,13 @@ fn list_deadlines(text: &mut String, deadlines: &[views::Deadline], ahead: Ahead
         if !all_day {
             let _ = write!(text, ", {}", when.format("%H:%M"));
         }
-        let _ = writeln!(text, ": {} ({})", event.title, event.kind.as_str());
+        let _ = write!(text, ": {} ({})", event.title, event.kind.as_str());
+        let after = when.date_naive() > ahead.last;
+        text.push_str(if after {
+            ", after the plan's last day\n"
+        } else {
+            "\n"
+        });
     }
 }
 

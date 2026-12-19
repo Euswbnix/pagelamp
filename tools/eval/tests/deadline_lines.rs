@@ -4,13 +4,13 @@
 use std::collections::BTreeSet;
 
 use pagelamp_eval::generation::Feature;
-use pagelamp_eval::generation::case;
+use pagelamp_eval::generation::case::{self, Case};
 use pagelamp_eval::generation::record::deadline_line;
 use pagelamp_eval::generation::setup::Ready;
 
-/// The lines under "Deadlines in the next 14 days:" of each course.
+/// The lines under "Deadlines from … to …:" of each course.
 fn listed(sent: &str) -> Vec<&str> {
-    let mut lists = sent.split("Deadlines in the next ");
+    let mut lists = sent.split("\nDeadlines from ");
     lists.next();
     lists
         .flat_map(|list| {
@@ -52,4 +52,37 @@ async fn every_deadline_line_of_a_prompt_is_understood() {
         }
     }
     assert_eq!(read, BTreeSet::from(features), "both features list some");
+}
+
+/// Also the line of an exam on the morning after a 7-day plan, which says so; the one a day later
+/// isn't sent.
+#[tokio::test]
+async fn an_exam_on_the_day_after_the_plan_is_understood() {
+    let features = [Feature::Plan];
+    let cases = case::load(&case::default_cases(), &features, &BTreeSet::new()).unwrap();
+    let mut case: Case = cases
+        .into_iter()
+        .find(|case| !case.given.deadlines.is_empty())
+        .unwrap();
+    case.given.ask.days = Some(7);
+    let deadline = case.given.deadlines[0].clone();
+    case.given.deadlines = [("Morning exam", 7), ("Next exam", 8)]
+        .map(|(title, in_days)| case::Deadline {
+            title: title.into(),
+            in_days,
+            at: "09:00:00".parse().unwrap(),
+            ..deadline.clone()
+        })
+        .into();
+    let ready = Ready::prepare(&case, Default::default()).await.unwrap();
+    let facts = ready.facts(&case).unwrap();
+    let lines = listed(&facts.sent);
+    let [line] = lines[..] else {
+        panic!("{lines:?}");
+    };
+    assert!(line.ends_with(", after the plan's last day"), "{line}");
+    let day = facts.today + chrono::TimeDelta::days(7);
+    assert_eq!(deadline_line(line), Some((day, "Morning exam")));
+    assert_eq!(facts.sent_as(&facts.deadlines[0]), Some(day));
+    assert_eq!(facts.sent_as(&facts.deadlines[1]), None);
 }

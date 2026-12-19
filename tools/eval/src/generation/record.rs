@@ -197,13 +197,15 @@ impl Facts {
 }
 
 /// The day and the title in a line PageLamp lists a deadline with: "- Tuesday, 2026-12-22, 09:00:
-/// Final exam (exam)", with no time for an exam that takes the whole day. Answers kept from before
-/// prompt 6 have "- 2026-12-22 Final exam (exam)". `None` for any other line.
+/// Final exam (exam)", with no time for an exam that takes the whole day, and a word more when it is
+/// on the day after a plan. Answers kept from before prompt 6 have "- 2026-12-22 Final exam (exam)".
+/// `None` for any other line.
 pub fn deadline_line(line: &str) -> Option<(NaiveDate, &str)> {
     static LINE: LazyLock<Regex> = LazyLock::new(|| {
         let now = r"[A-Z][a-z]+day, (\d{4}-\d\d-\d\d)(?:, \d\d:\d\d)?:";
         let before = r"(\d{4}-\d\d-\d\d)";
-        Regex::new(&format!(r"^- (?:{now}|{before}) (.+) \([a-z_]+\)$")).expect("a pattern")
+        let after = "(?:, after the plan's last day)?";
+        Regex::new(&format!(r"^- (?:{now}|{before}) (.+) \([a-z_]+\){after}$")).expect("a pattern")
     });
     let parts = LINE.captures(line)?;
     let date = parts.get(1).or(parts.get(2))?.as_str().parse().ok()?;
@@ -543,10 +545,12 @@ mod tests {
 
     use super::*;
 
-    const SENT: &str = "<course_structure>\nCourse: DEM101H7 One [course_id: x]\nDeadlines in \
-        the next 14 days:\n- Monday, 2026-12-21, 23:59: Problem Set 3 (assignment_due)\n\
-        - Tuesday, 2026-12-22: Final: part 1 (3 h) (exam)\n</course_structure>\n\
-        <course_structure>\nCourse: DEM102H7 Two [course_id: y]\nDeadlines in the next 14 days:\n\
+    const SENT: &str = "<course_structure>\nCourse: DEM101H7 One [course_id: x]\n\
+        Deadlines from Friday, 2026-12-18 to Tuesday, 2026-12-22:\n\
+        - Monday, 2026-12-21, 23:59: Problem Set 3 (assignment_due)\n\
+        - Tuesday, 2026-12-22: Final: part 1 (3 h) (exam), after the plan's last day\n\
+        </course_structure>\n<course_structure>\nCourse: DEM102H7 Two [course_id: y]\n\
+        Deadlines from Friday, 2026-12-18 to Friday, 2027-01-01:\n\
         - Thursday, 2026-12-24, 09:00: Problem Set 3 (assignment_due)\n</course_structure>\n\
         <course_material id=\"c1\" title=\"A &quot;B&quot; &amp; C.md\" locator=\"§ One\">\nText \
         here\n</course_material>\n<course_material id=\"c2\" title=\"D.md\">\nMore\n\

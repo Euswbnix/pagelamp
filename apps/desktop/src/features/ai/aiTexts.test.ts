@@ -109,7 +109,7 @@ const LINES: Record<string, { en: RegExp; "zh-CN": RegExp }> = {
   Week: { en: /current week/, "zh-CN": /当前周次/ },
   "Week materials": { en: /titles, dates .* materials/, "zh-CN": /资料.*标题、日期/ },
   "Recent materials": { en: /titles, dates .* materials/, "zh-CN": /资料.*标题、日期/ },
-  "Deadlines in the next days": {
+  "Deadlines from to": {
     en: /titles, dates .* and deadlines/,
     "zh-CN": /截止日期的标题、日期/,
   },

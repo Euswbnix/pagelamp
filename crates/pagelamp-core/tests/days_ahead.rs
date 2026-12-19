@@ -122,7 +122,7 @@ fn lines<'a>(text: &'a str, start: &str) -> Vec<&'a str> {
 }
 
 /// On every weekday: the day it is written and the 7 after it, as whole days. What was due
-/// earlier that day is over, and a plan keeps its own window (so many times 24 hours).
+/// earlier that day is over.
 #[test]
 fn a_note_covers_the_day_it_is_written_and_the_seven_after_it() {
     use EventKind::AssignmentDue as Due;
@@ -168,9 +168,65 @@ fn a_note_covers_the_day_it_is_written_and_the_seven_after_it() {
                 assert_eq!(found, listed, "{} {time}: {title}\n{told}", named(day));
             }
         }
-        let planned = plan(&store, 7, at(day, "09:00"));
-        assert!(!planned.contains("Last evening"), "{planned}");
-        assert!(plan(&store, 8, at(day, "09:00")).contains("Last evening"));
+    }
+}
+
+/// A plan of 7 days lists the deadlines of those days and of the day after them, whatever time it
+/// is now: an exam on the 8th morning has to be prepared for in the plan. It says that nothing can
+/// be planned on that day, and which days the list covers. Also where a day has 23 or 25 hours.
+#[test]
+fn a_plan_lists_the_deadlines_of_the_day_after_it() {
+    use EventKind::{AssignmentDue, Exam};
+    let store = store_with(&["DEMO101"]);
+    add_course(&store, "DEMO202", "2027-01-11", "2027-04-09");
+    // The clocks go forward on Sunday, 2027-03-14: Monday, Thursday, Saturday and that day.
+    let spring = ["2027-03-08", "2027-03-11", "2027-03-13", "2027-03-14"];
+    let courses = [("DEMO101", DAYS), ("DEMO202", spring)];
+    for (code, day) in courses
+        .into_iter()
+        .flat_map(|(code, days)| days.map(|day| (code, day)))
+    {
+        let day = date(day);
+        let [last, after, too_late] = [6, 7, 8].map(|days| day + Duration::days(days));
+        let events = [
+            event(code, AssignmentDue, "Last evening", local(last, "23:59")),
+            event(code, Exam, "Morning exam", local(after, "09:00")),
+            event(code, AssignmentDue, "Late essay", local(after, "23:59")),
+            event(code, Exam, "Early exam", local(too_late, "00:00")),
+            event(code, Exam, "Next exam", local(too_late, "09:00")),
+        ];
+        store.replace_events(SOURCE, &events).unwrap();
+        for time in ["00:10", "09:00", "23:30"] {
+            let told = plan(&store, 7, at(day, time));
+            let [last, after] = [last, after].map(named);
+            let list = format!(
+                "Deadlines from {} to {after}:\n\
+                 - {last}, 23:59: Last evening (assignment_due)\n\
+                 - {after}, 09:00: Morning exam (exam), after the plan's last day\n\
+                 - {after}, 23:59: Late essay (assignment_due), after the plan's last day\n",
+                named(day)
+            );
+            assert!(told.contains(&list), "{day} {time}: {told}");
+            assert!(told.contains(&format!("\nThe plan: today to {last} (7 days)\n")));
+            for absent in ["Early exam", "Next exam"] {
+                assert!(!told.contains(absent), "{day} {time}: {told}");
+            }
+        }
+    }
+}
+
+/// A note has no day after it: nothing in it is marked as one.
+#[test]
+fn a_note_marks_no_deadline_as_after_a_plan() {
+    let store = store_with(&["DEMO101"]);
+    for day in DAYS.map(date) {
+        let last = day + Duration::days(7);
+        let exam = event("DEMO101", EventKind::Exam, "Exam", local(last, "09:00"));
+        store.replace_events(SOURCE, &[exam]).unwrap();
+        let told = note(&store, at(day, "09:00"));
+        let (from, last) = (named(day), named(last));
+        let list = format!("Deadlines from {from} to {last}:\n- {last}, 09:00: Exam (exam)\n");
+        assert!(told.contains(&list), "{told}");
     }
 }
 
@@ -210,13 +266,8 @@ fn a_deadline_names_its_weekday_and_time() {
         ];
         let at = at(day, "10:00");
         for text in [note(&store, at), plan(&store, 14, at)] {
-            let list = format!("Deadlines in the next {{}} days:\n{}\n", told.join("\n"));
-            let days = if text.contains("The note covers") {
-                "7"
-            } else {
-                "14"
-            };
-            assert!(text.contains(&list.replace("{}", days)), "{text}");
+            let list = format!("\n{}\n", told.join("\n"));
+            assert!(text.contains(&list), "{text}");
         }
     }
 }
@@ -255,7 +306,7 @@ fn classes_are_no_deadlines() {
             for absent in ["Lecture 7", "Career fair", "DEMO606", "Welcome session"] {
                 assert!(!text.contains(absent), "{absent}: {text}");
             }
-            assert!(text.contains(" days:\n- none\n"), "{text}");
+            assert!(text.contains(":\n- none\n"), "{text}");
         }
 
         store
