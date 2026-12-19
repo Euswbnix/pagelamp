@@ -115,9 +115,11 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   and your study plan remain available for planning). CLI: `pagelamp course ai-access <course> off`.
 - **Hide a course** to keep it out of your AI app: `pagelamp course hide <course>`. Your AI app then
   can't list or search it or read its materials, announcements and deadlines. **v0.1.0 and
-  v0.3.0-alpha.1 still give it the tasks for that course in your saved study plan;** **(alpha.2)** these
-  are left out too. It can still see how many courses are hidden (not which), and calendar-feed
-  entries that PageLamp couldn't match to the course. **(alpha.2)** Its dates can still set the
+  v0.3.0-alpha.1 still give it the tasks for that course in your saved study plan;** **(alpha.2)**
+  these are left out too, if the plan names the course by its id, as PageLamp gives it to your AI
+  app, or by a code or name that PageLamp recognises. A task that names the course in another way,
+  or no course at all, can still reach your AI app. It can also see how many courses are hidden (not
+  which), and calendar-feed entries that PageLamp couldn't match to the course. **(alpha.2)** Its dates can still set the
   weeks of the other courses of its school session, and you can copy them to those courses; your AI
   app is never told which course they come from (dates it lends are described as another course's of
   the same session, and copied dates as your own).
