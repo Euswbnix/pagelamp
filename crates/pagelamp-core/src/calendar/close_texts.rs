@@ -2,8 +2,9 @@
 //! scan makes of it: the dates it passes with, or what it lists.
 
 use super::assemble::Assembled;
+use super::extraction::ClaimKind;
 use super::proof::NotShownCode;
-use super::reading::tests::{FALL, inputs};
+use super::reading::tests::{FALL, claim, inputs};
 use super::scan;
 use crate::dates::add_days;
 use crate::dates::parse::normalise;
@@ -321,6 +322,63 @@ fn a_schedule_of_exercises_is_no_list_of_deadlines() {
     let paper = "DEMO101 Essays, Fall 2026\nWeek 13 (Dec 4): Final paper\n";
     let both = inputs(&[("outline", &schedule), ("essays", paper)], FALL);
     assert_eq!(result(both.scan(None)), format!("09-08..12-01 {exams}"));
+}
+
+/// "The course begins … and ends …" may be the term's dates: the schedule has a say.
+#[test]
+fn the_courses_beginning_and_end_may_be_the_terms() {
+    let wednesdays = |line| rows(&["2026-09-09"], 13, ("Maps", "Harbours"), line);
+    let (words, cells) = (wednesdays(&in_words), wednesdays(&in_cells));
+    let cells = format!("Week | Date | Topic\n{cells}");
+    let terms = [
+        "The course begins on September 8, 2026, and ends on December 22, 2026.",
+        "The course starts on September 8 and ends on December 18.",
+        "The module begins on September 7 and finishes on December 18.",
+        "The class starts on September 8 and ends on December 18.",
+        "The seminar begins on September 8 and ends on December 18.",
+        "Classes begin on September 8 and end on December 8, 2026.",
+        "Classes start September 8 and end December 8.",
+        "Der Kurs beginnt am 8. September 2026 und endet am 18. Dezember 2026.",
+        "Das Seminar beginnt am 8. September 2026 und endet am 18. Dezember 2026.",
+        "Le cours commence le 8 septembre 2026 et se termine le 18 décembre 2026.",
+        "Le séminaire débute le 8 septembre 2026 et se termine le 18 décembre 2026.",
+    ];
+    for sentence in terms {
+        for table in [&words, &cells] {
+            let found = read(&format!("{sentence}\n{table}"));
+            assert!(found.contains(" FirstClass"), "{sentence} {found}");
+            assert!(found.contains(" LastClass"), "{sentence} {found}");
+        }
+    }
+    let found = read(&format!("The course ends on December 22, 2026.\n{words}"));
+    assert!(found.contains(" LastClass"), "{found}");
+    let found = read(&format!(
+        "We begin on September 8 and finish on December 18.\n{words}"
+    ));
+    assert!(found.contains(" FirstClass"), "{found}");
+    // (A class on Wednesdays and Fridays whose rows show the first day of each week.)
+    let found = read(&format!(
+        "We begin on September 9 and finish on December 4.\n{words}"
+    ));
+    assert_eq!(found, "09-09..12-04");
+    for sentence in [
+        "The course begins on September 9 and ends on December 2.",
+        "This module begins on September 9 and ends on December 2.",
+        "Classes begin on September 9 and end on December 2.",
+        "We begin on September 9 and finish on December 2.",
+        "Das Seminar beginnt am 9. September 2026 und endet am 2. Dezember 2026.",
+        "Le cours commence le 9 septembre 2026 et se termine le 2 décembre 2026.",
+    ] {
+        for table in [&words, &cells] {
+            let found = read(&format!("{sentence}\n{table}"));
+            assert_eq!(found, "09-09..12-02", "{sentence}");
+        }
+    }
+    let twice = rows(&TWICE, 13, ("Maps", "Harbours"), &in_words);
+    let found = read(&format!(
+        "Tuesdays and Thursdays, 10:00. The course begins on September 8 and ends on December 3.\n{twice}"
+    ));
+    assert_eq!(found, "09-08..12-03");
 }
 
 /// Deadlines in a list above the schedule are no first half of the course.
@@ -704,6 +762,35 @@ fn another_day_about_the_exam_never_passes_as_the_exams() {
     ] {
         assert_eq!(with_line(outline, line), "", "{line}");
     }
+}
+
+/// What becomes of a model's claim of the classes' two days over the scan's rows.
+fn claimed(
+    text: &str,
+    (first, first_quote): (&str, &str),
+    (last, last_quote): (&str, &str),
+) -> String {
+    let text = format!("DEMO101 Demo, Fall 2026\n{text}");
+    let inputs = inputs(&[("outline", &text)], FALL);
+    let mut answer = scan::scan(&inputs.sources);
+    let ends = [ClaimKind::FirstClass, ClaimKind::LastClass];
+    answer.claims.retain(|claim| !ends.contains(&claim.kind));
+    answer.claims.push(claim(ends[0], first, None, first_quote));
+    answer.claims.push(claim(ends[1], last, None, last_quote));
+    result(inputs.propose(&answer, &inputs.sources, None).ok())
+}
+
+/// A model may take one unit of several for the whole course.
+#[test]
+fn a_claim_of_one_unit_is_listed() {
+    let seven = rows(&["2026-09-09"], 7, ("Maps", "Harbours"), &in_words);
+    let unit = "This unit begins on September 9 and ends on October 21.";
+    let found = claimed(
+        &format!("{unit} The second unit follows.\n{seven}"),
+        ("2026-09-09", unit),
+        ("2026-10-21", unit),
+    );
+    assert!(found.contains("LastClass"), "{found}");
 }
 
 /// What becomes of a model's answer that quotes each line of `text` as it stands.

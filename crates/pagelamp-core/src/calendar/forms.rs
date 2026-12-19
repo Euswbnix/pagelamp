@@ -37,7 +37,7 @@ pub(super) struct ClassDay {
 pub enum TermWords {
     /// "Last day of classes", "Vorlesungsende": a day for every course.
     EveryCourse,
-    /// "The course runs from … to …".
+    /// "The course runs from … to …", "The course begins on …".
     Runs,
 }
 
@@ -106,6 +106,19 @@ static UNIT: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)(?-u:\b)(?:module|un
 static DOES_END: LazyLock<Regex> = LazyLock::new(|| {
     regex(r"(?i)(?-u:\b)(?:ends?|finish(?:es)?|stops?|se\s+termine|finit|prend\s+fin)(?-u:\b)")
 });
+
+/// "The course begins", "der Kurs endet": the term's dates as often as the class's. Not "our first
+/// class starts".
+fn is_about_the_term(words: &str) -> bool {
+    static TERM: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)(?-u:\b)(?:(?:course|class|seminar|module|unit)\s+(?:will\s+)?(?:begins?|starts?|ends?|finish(?:es)?)",
+            r"|(?:seminar|kurs)\s+(?:beginnt|endet)",
+            r"|(?:cours|s[ée]minaire)\s+(?:commence|d[ée]bute|se\s+termine|finit|prend\s+fin))(?-u:\b)",
+        ))
+    });
+    TERM.is_match(words)
+}
 
 pub(super) fn names_unit(words: &str) -> bool {
     UNIT.is_match(words)
@@ -597,6 +610,9 @@ fn without<'a>(text: &str, ranges: impl Iterator<Item = &'a Range<usize>>) -> St
 /// last class, and nothing else may be said of the classes. Otherwise any of them may be the one
 /// it names, and none is clear.
 pub(super) fn class_days(text: &str, dates: &[DateMention]) -> Vec<ClassDay> {
+    static CLASSES_BEGIN: LazyLock<Regex> = LazyLock::new(|| {
+        regex(r"(?i)(?-u:\b)(classes|lectures|we)\s+(?:will\s+)?(?:begin|start)(?-u:\b)")
+    });
     let mut names: Vec<(Range<usize>, bool)> = Vec::new();
     for (pattern, last) in [(&*FIRST, false), (&*LAST, true)] {
         let found = pattern.find_iter(text);
@@ -624,7 +640,10 @@ pub(super) fn class_days(text: &str, dates: &[DateMention]) -> Vec<ClassDay> {
     let of = |words: &str, day: ClassDay| ClassDay {
         part: PART.is_match(words),
         unit: UNIT.is_match(words),
-        terms: is_for_every_course(words).then_some(TermWords::EveryCourse),
+        terms: match is_about_the_term(words) {
+            true => Some(TermWords::Runs),
+            false => is_for_every_course(words).then_some(TermWords::EveryCourse),
+        },
         ..day
     };
     let mut said: Vec<ClassDay> = Vec::new();
@@ -669,14 +688,20 @@ pub(super) fn class_days(text: &str, dates: &[DateMention]) -> Vec<ClassDay> {
         // "November 2: first class after reading week".
         let beside_break = wording::is_beside_a_break(text, date);
         let mut to = date.range.end;
+        let mut goes_on = false;
         let last = match before {
             _ if beside_break => None,
             Some((_, last)) => Some(*last),
-            None => then().or_else(|| {
-                let (name, last) = after?;
-                to = name.end;
-                Some(*last)
-            }),
+            None => match then() {
+                Some(last) => {
+                    goes_on = true;
+                    Some(last)
+                }
+                None => after.map(|(name, last)| {
+                    to = name.end;
+                    *last
+                }),
+            },
         };
         began = last == Some(false);
         match last {
@@ -684,14 +709,23 @@ pub(super) fn class_days(text: &str, dates: &[DateMention]) -> Vec<ClassDay> {
             Some(true)
                 if ends_with_work(&text[date.range.end..])
                     && DOES_END.is_match(&text[from..to]) => {}
-            // (The end's words go on from the beginning's: "This unit begins on … and ends on".)
             Some(last) => {
-                let unit = last && said.last().is_some_and(|first| !first.last && first.unit);
-                let said_of = of(&text[from..to], day(last, date.start));
-                said.push(ClassDay {
-                    unit: said_of.unit || unit && before.is_none(),
-                    ..said_of
-                });
+                let mut said_of = of(&text[from..to], day(last, date.start));
+                // The end's words go on from the beginning's: "This unit begins on … and ends
+                // on". "Classes begin on … and end on …" may be the term's dates. (Of "We begin
+                // on …" only the beginning: the class may end on another weekday than it began.)
+                if let Some(first) = said.last_mut().filter(|_| goes_on) {
+                    said_of.terms = first.terms;
+                    if let Some(begin) = CLASSES_BEGIN.captures(&text[..from]) {
+                        let every = first.terms.or(Some(TermWords::EveryCourse));
+                        first.terms = every;
+                        if !begin[1].eq_ignore_ascii_case("we") {
+                            said_of.terms = every;
+                        }
+                    }
+                    said_of.unit |= first.unit;
+                }
+                said.push(said_of);
             }
             None => clear &= beside_break,
         }
