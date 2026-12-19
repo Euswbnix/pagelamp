@@ -3679,6 +3679,42 @@ mod tests {
         }
     }
 
+    /// A date goes back and forth, each time by a new announcement that the student accepts, on the
+    /// card or as dates of their own. Each change is asked about once.
+    #[test]
+    fn a_date_that_goes_back_and_forth_is_asked_about_each_time() {
+        for two in &TWO_DAYS {
+            for own in [false, true] {
+                for automatic in [true, false] {
+                    let (store, course) = demo();
+                    outline(&store, &TwoDays::outline());
+                    accept(&store, after_a_sync(&store, &course)[0].id);
+                    for (n, day) in [1, 0, 1, 0, 1].into_iter().enumerate() {
+                        let what = format!("{:?}, {own}, {automatic}, change {n}", two.kind);
+                        let text = format!("Change {n} of the schedule: {}", two.words[day]);
+                        let posted = format!("2026-09-0{}", n + 3);
+                        announce(&store, &n.to_string(), &text, &posted);
+                        scan_course(&store, &course, at(), automatic).unwrap();
+                        let asked = store.calendar_proposals(COURSE).unwrap();
+                        assert_eq!(asked.len(), 1, "{what}");
+                        assert!(two.asks(&asked[0], day), "{what}");
+                        two.answer(&store, &asked[0], day);
+                        if own {
+                            let calendar = store.accepted_calendar(COURSE).unwrap().unwrap();
+                            let saved = Some(&calendar.calendar);
+                            let saved = store.set_student_calendar(COURSE, saved, later());
+                            assert!(saved.unwrap().is_some());
+                        }
+                        assert!(after_a_sync(&store, &course).is_empty(), "{what}");
+                        let in_force = store.accepted_calendar(COURSE).unwrap().unwrap();
+                        let expected = two.set(&in_force.calendar, day);
+                        assert_eq!(in_force.calendar, expected, "{what}");
+                    }
+                }
+            }
+        }
+    }
+
     /// What isn't news after such a decision: a reminder of the day in force, the same words
     /// again, an announcement that comes back among the two that are read, or one without a date.
     #[test]
