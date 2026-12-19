@@ -172,7 +172,7 @@ pub fn described_kind(title: &str, description: &str) -> Option<EventKind> {
 
 /// The kind that a calendar names in brackets behind a course's code ("[DEMO101 Midterm 1]"). A word
 /// that a course's name can have counts with a number or at the end only: "[DEMO210 Test Design]",
-/// "[DEMO101 Final Year Project]" and "[DEMO210 Due Process]" are courses.
+/// "[DEMO101 Final Year Project]", "[DEMO210 Due Process]" and "[DEMO101 Lab Practical]" are courses.
 pub fn kind_behind_a_code(text: &str) -> Option<EventKind> {
     static QUIZ: LazyLock<Regex> = LazyLock::new(|| {
         pattern(
@@ -184,7 +184,11 @@ pub fn kind_behind_a_code(text: &str) -> Option<EventKind> {
     });
     static EXAM: LazyLock<Regex> =
         LazyLock::new(|| pattern(r"\b(?:(?:exams?|mid-?\s?terms?)\d*\b|final\s*$)"));
-    let text = without_notices(text);
+    static LAB: LazyLock<Regex> = LazyLock::new(|| pattern(r"\blab\s+practicals?\s*$"));
+    if LAB.is_match(text) {
+        return None;
+    }
+    let text = without_notices(&in_english(text.trim_start()));
     [
         (&QUIZ, EventKind::QuizDue),
         (&WORK, EventKind::AssignmentDue),
@@ -380,7 +384,7 @@ fn without_notices(title: &str) -> String {
             notice(format!(r"\bno\s+{WORK}(?:due\b)?"), ""),
             notice(format!(r"^\W*cancell?ed\W+{WORK}{NUMBER}"), ""),
             notice(
-                format!(r"{WORK}{NUMBER}[\s:(–—-]*\bcancell?ed\b"),
+                format!(r"{WORK}{NUMBER}[\s:：(（–—-]*\bcancell?ed\b"),
                 r"\s*\w",
             ),
             // 5. "Office hours before the midterm", "No class: study for midterm 2", "Tutorial 6:

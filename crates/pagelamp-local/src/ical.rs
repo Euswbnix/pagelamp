@@ -904,6 +904,11 @@ mod tests {
             // What is written and handed in is no exam, whatever it is called.
             ("event-assignment-15", "Final project", "", AssignmentDue),
             ("event-assignment-16", "Midterm essay", "", AssignmentDue),
+            // The kind that the title names, also where the rest of it says it is about it.
+            ("event-assignment-17", "作业1要求", "", AssignmentDue),
+            ("event-assignment-18", "复习作业", "", AssignmentDue),
+            ("event-assignment-19", "小测2说明", "", QuizDue),
+            ("event-assignment-20", "Prelim outline", "", AssignmentDue),
             ("event-sub-assignment-17", "Final paper", "", AssignmentDue),
             (
                 "event-calendar-event-1",
@@ -1340,6 +1345,34 @@ mod tests {
             (
                 "30@example.edu",
                 "Room B12 [DEMO101 Final Year Project II]",
+                ClassEvent,
+            ),
+            // The same in the other languages.
+            ("31@example.edu", "Room B12 [DEMO101 Klausur]", Exam),
+            ("32@example.edu", "Room B12 [DEMO101 Partiel 1]", Exam),
+            ("33@example.edu", "Room B12 [DEMO101 Parcial]", Exam),
+            ("34@example.edu", "Room B12 [DEMO101 期末考试]", Exam),
+            ("35@example.edu", "Room B12 [DEMO101 Contrôle 2]", QuizDue),
+            ("36@example.edu", "Room B12 [DEMO101 Lab Practical 2]", Exam),
+            (
+                "37@example.edu",
+                "Room B12 [DEMO101 Contrôle de gestion]",
+                ClassEvent,
+            ),
+            (
+                "38@example.edu",
+                "Room B12 [DEMO101 Audit et contrôle]",
+                ClassEvent,
+            ),
+            (
+                "39@example.edu",
+                "Room B12 [DEMO101 Teoría de la prueba]",
+                ClassEvent,
+            ),
+            ("40@example.edu", "Room B12 [DEMO101 作业系统]", ClassEvent),
+            (
+                "41@example.edu",
+                "Room B12 [DEMO101 Chemistry Lab Practical]",
                 ClassEvent,
             ),
         ] {
