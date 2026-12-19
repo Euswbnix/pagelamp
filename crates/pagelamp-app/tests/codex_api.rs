@@ -1,6 +1,6 @@
-//! The ChatGPT plan (mode A) in the facade, without starting any process: routing, the
-//! disclosure, `ai_status`, the estimate with its weekly run cap, and the errors before Codex is
-//! installed. (The runtime, sign-in and runs are tested against a fake Codex in pagelamp-llm;
+//! The ChatGPT plan (mode A) in the facade, without starting any process (but one test's script
+//! in place of Codex): routing, the disclosure, `ai_status`, the estimate with its weekly run cap,
+//! the errors before Codex is installed, and which runs count. (The runtime, sign-in and runs are tested against a fake Codex in pagelamp-llm;
 //! these tests never run a `codex` found on this computer.)
 
 use std::sync::Arc;
@@ -8,9 +8,9 @@ use std::sync::Arc;
 use chrono::Utc;
 use pagelamp_app::ai::{
     AI_FEATURES, AdminVisibility, BackendProblem, BackendRef, BackendState, CostKind,
-    DEFAULT_WEEKLY_CAP, EstimateRequest, ModelChoice,
+    DEFAULT_WEEKLY_CAP, EstimateRequest, GenEvent, ModelChoice,
 };
-use pagelamp_app::{App, AppErrorKind};
+use pagelamp_app::{App, AppErrorKind, ReadCalendarOptions};
 use pagelamp_core::ai::{
     AiFeature, BlockReason, Effort, MaterialSharing, ModelErrorKind, UsageRecord,
 };
@@ -28,7 +28,7 @@ fn app_in(dir: &std::path::Path) -> App {
     app
 }
 
-/// DEMO101 with a readable week-3 material.
+/// DEMO101 with a readable week-3 material and an outline.
 fn seed_course(app: &App) {
     let store = Store::open(&app.db_path()).unwrap();
     store
@@ -56,35 +56,46 @@ fn seed_course(app: &App) {
             lms: Default::default(),
         })
         .unwrap();
-    let material = format!("{COURSE}/material/slides");
-    store
-        .upsert_material(&MaterialUpsert {
-            id: material.clone(),
-            course_id: COURSE.into(),
-            module_id: None,
-            kind: MaterialKind::File,
-            title: "Week 3 slides".into(),
-            url: None,
-            local_path: None,
-            mime: None,
-            published_at: None,
-            week_hint: Some(3),
-        })
-        .unwrap();
-    store
-        .set_text_state(&material, TextStatus::Ok, None, Some("hash"))
-        .unwrap();
-    store
-        .replace_chunks(
-            &material,
-            &[Chunk {
-                material_id: material.clone(),
-                ord: 0,
-                locator: None,
-                text: "Stomata open in light. ".repeat(50),
-            }],
-        )
-        .unwrap();
+    for (name, title, week_hint, text) in [
+        (
+            "slides",
+            "Week 3 slides",
+            Some(3),
+            "Stomata open in light. ",
+        ),
+        (
+            "outline",
+            "Course outline",
+            None,
+            "Classes begin in week 1. ",
+        ),
+    ] {
+        let material = format!("{COURSE}/material/{name}");
+        store
+            .upsert_material(&MaterialUpsert {
+                id: material.clone(),
+                course_id: COURSE.into(),
+                module_id: None,
+                kind: MaterialKind::File,
+                title: title.into(),
+                url: None,
+                local_path: None,
+                mime: None,
+                published_at: None,
+                week_hint,
+            })
+            .unwrap();
+        store
+            .set_text_state(&material, TextStatus::Ok, None, Some("hash"))
+            .unwrap();
+        let chunk = Chunk {
+            material_id: material.clone(),
+            ord: 0,
+            locator: None,
+            text: text.repeat(50),
+        };
+        store.replace_chunks(&material, &[chunk]).unwrap();
+    }
 }
 
 fn codex_choice(model: &str) -> ModelChoice {
@@ -121,11 +132,13 @@ async fn codex_runs_name_only_pinned_models_and_need_no_price() {
     let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
     assert!(ids.contains(&"gpt-6-luna"), "{ids:?}");
     let luna = models.iter().find(|m| m.id == "gpt-6-luna").unwrap();
-    assert_eq!(
-        luna.suggested_for.len(),
-        AI_FEATURES.len(),
-        "the default for every feature this build runs"
-    );
+    // The default for every feature; marked for those this build runs, but no explanations.
+    let marked: Vec<AiFeature> = AI_FEATURES
+        .iter()
+        .copied()
+        .filter(|feature| *feature != AiFeature::WeeklyExplanation)
+        .collect();
+    assert_eq!(luna.suggested_for, marked);
     assert!(models.iter().all(|m| !m.on_device && !m.price_known));
 
     let err = app
@@ -205,6 +218,8 @@ async fn the_estimate_counts_tokens_and_the_weekly_cap_stops_runs() {
         course: "DEMO101".into(),
         week: Some(3),
     };
+    app.set_course_material_sharing("DEMO101", MaterialSharing::Allowed)
+        .unwrap();
     let first = app.estimate_generation(&request).unwrap();
     assert_eq!(
         first.would_block,
@@ -218,13 +233,27 @@ async fn the_estimate_counts_tokens_and_the_weekly_cap_stops_runs() {
         .unwrap();
     assert_eq!(app.estimate_generation(&request).unwrap().would_block, None);
     // Question (b): Codex runs in OpenAI's cloud.
-    app.set_course_material_sharing("DEMO101", MaterialSharing::NotAllowed)
-        .unwrap();
-    assert_eq!(
-        app.estimate_generation(&request).unwrap().would_block,
-        Some(BlockReason::MaterialSharingNotAllowed)
-    );
-    app.set_course_material_sharing("DEMO101", MaterialSharing::NotSure)
+    for (answer, reason) in [
+        (
+            MaterialSharing::Unanswered,
+            BlockReason::MaterialSharingUnanswered,
+        ),
+        (
+            MaterialSharing::NotSure,
+            BlockReason::MaterialSharingNotSure,
+        ),
+        (
+            MaterialSharing::NotAllowed,
+            BlockReason::MaterialSharingNotAllowed,
+        ),
+    ] {
+        app.set_course_material_sharing("DEMO101", answer).unwrap();
+        assert_eq!(
+            app.estimate_generation(&request).unwrap().would_block,
+            Some(reason)
+        );
+    }
+    app.set_course_material_sharing("DEMO101", MaterialSharing::Allowed)
         .unwrap();
 
     // The weekly cap (default 40) counts Codex runs since Monday.
@@ -246,6 +275,80 @@ async fn the_estimate_counts_tokens_and_the_weekly_cap_stops_runs() {
         None,
         "no cap"
     );
+}
+
+/// An app that reads syllabi with the ChatGPT plan, and where its Codex is: `codex` in its place.
+fn app_reading_through(dir: &std::path::Path, codex: &str) -> (App, std::path::PathBuf) {
+    let app = app_in(dir);
+    seed_course(&app);
+    app.set_feature_model(AiFeature::CourseCalendar, Some(codex_choice("gpt-6-luna")))
+        .unwrap();
+    let version = app.ai_status().unwrap().backends[0].disclosure.version;
+    app.acknowledge_ai_disclosure(&BackendRef::Codex, version)
+        .unwrap();
+    app.set_course_material_sharing("DEMO101", MaterialSharing::Allowed)
+        .unwrap();
+    let runtime = dir.join("data/runtimes/codex/0.158.0");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let binary = runtime.join("codex");
+    std::fs::write(&binary, codex).unwrap();
+    (app, binary)
+}
+
+/// The weekly cap counts what reached OpenAI: not a reading that its gate closed on, or that the
+/// student stopped, before Codex started.
+#[tokio::test]
+async fn a_reading_stopped_before_codex_starts_is_no_run_of_the_week() {
+    type Change = fn(&App);
+    let changes: [(&str, Change); 2] = [
+        ("not sure any more", |app| {
+            Store::open(&app.db_path())
+                .unwrap()
+                .set_course_material_sharing(COURSE, MaterialSharing::NotSure)
+                .unwrap();
+        }),
+        ("stopped", |app| app.cancel_generation("gen-1").unwrap()),
+    ];
+    for (name, change) in changes {
+        let temp = tempfile::tempdir().unwrap();
+        let (app, _) = app_reading_through(temp.path(), "never started");
+        let options = ReadCalendarOptions::default();
+        let result = app
+            .read_course_calendar("DEMO101", "gen-1", options, |event| {
+                if matches!(event, GenEvent::Started { .. }) {
+                    change(&app);
+                }
+            })
+            .await;
+        assert_eq!(result.unwrap_err().kind, AppErrorKind::Cancelled, "{name}");
+        let usage = app.usage_summary(None).unwrap().mode_a.unwrap();
+        assert_eq!(usage.runs_this_week, 0, "{name}");
+    }
+}
+
+/// One stopped while Codex runs has sent its prompt: it counts. (A script stands in for Codex.)
+#[cfg(unix)]
+#[tokio::test]
+async fn a_reading_stopped_while_codex_runs_counts() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let started = temp.path().join("started");
+    let script = format!("#!/bin/sh\ntouch '{}'\nexec sleep 60\n", started.display());
+    let (app, codex) = app_reading_through(temp.path(), &script);
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let options = ReadCalendarOptions::default();
+    let stop = async {
+        while !started.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        app.cancel_generation("gen-1").unwrap();
+    };
+    let reading = app.read_course_calendar("DEMO101", "gen-1", options, |_| {});
+    let (result, ()) = tokio::join!(reading, stop);
+    assert_eq!(result.unwrap_err().kind, AppErrorKind::Cancelled);
+    let usage = app.usage_summary(None).unwrap().mode_a.unwrap();
+    assert_eq!(usage.runs_this_week, 1);
 }
 
 #[tokio::test]

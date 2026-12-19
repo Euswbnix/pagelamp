@@ -1422,7 +1422,7 @@ fn the_output_limit_is_never_more_than_the_model_can_write() {
     let anthropic = "https://api.anthropic.com";
     let openrouter = "https://openrouter.ai/api/v1";
     for (id, base, model, field, most) in [
-        ("openai", openai, "gpt-4-turbo", "max_output_tokens", 4_096),
+        ("openai", openai, "gpt-4o", "max_output_tokens", 16_384),
         (
             "openai",
             openai,
@@ -1440,7 +1440,7 @@ fn the_output_limit_is_never_more_than_the_model_can_write() {
         (
             "openrouter",
             openrouter,
-            "openai/gpt-4",
+            "openai/gpt-4o-2024-05-13",
             "max_tokens",
             4_096,
         ),

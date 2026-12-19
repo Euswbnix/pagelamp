@@ -14,6 +14,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CourseDatesInput {
     pub first_class: Option<NaiveDate>,
+    /// The number of the first week of classes: 0 for a schedule that starts with "Week 0";
+    /// `None` is week 1. A calendar's own first week number (`TeachingSegment`) is sent back as
+    /// it is, and so is its second part's (`SegmentInput::first_week_number`): saving its dates
+    /// again then numbers its weeks the same.
+    #[serde(default)]
+    pub first_week_number: Option<u32>,
     pub last_class: Option<NaiveDate>,
     pub exams_end: Option<NaiveDate>,
     pub breaks: Vec<BreakInput>,
@@ -38,6 +44,11 @@ pub struct SegmentInput {
     pub last_class: Option<NaiveDate>,
     /// True: this segment's first week is week 1; false: numbering continues.
     pub restart_numbering: bool,
+    /// The number of this segment's first week, whatever `restart_numbering` says: a second part
+    /// can start at "Week 0", or at another number than the one after the first part's last
+    /// week. `None`: `restart_numbering` decides.
+    #[serde(default)]
+    pub first_week_number: Option<u32>,
 }
 
 impl CourseDatesInput {
@@ -55,6 +66,7 @@ impl CourseDatesInput {
         })?;
         let draft = DatesDraft {
             first_class,
+            first_week_number: self.first_week_number.unwrap_or(1),
             last_class: self.last_class,
             exams_end: self.exams_end,
             breaks: self
@@ -81,6 +93,7 @@ impl CourseDatesInput {
                 first_class: s.first_class,
                 last_class: s.last_class,
                 restart_numbering: s.restart_numbering,
+                first_week_number: s.first_week_number,
             }),
         };
         calendar_from_dates(&draft).map_err(|problems| {

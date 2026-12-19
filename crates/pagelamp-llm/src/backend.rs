@@ -162,10 +162,10 @@ impl HttpDriver {
             });
         }
         Ok(HttpDriver {
+            client: build_client(&base_url).map_err(LlmError::Model)?,
             profile,
             base_url,
             key,
-            client: build_client().map_err(LlmError::Model)?,
             timeouts: Timeouts::default(),
             may_send: None,
         })

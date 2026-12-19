@@ -48,17 +48,18 @@ On the main branch for the next pre-release; in no release yet.
   and an Anthropic key that covers a whole organization says to create one for a single workspace
   instead.
   `pagelamp course sharing` records whether a course's materials may be shared with AI
-  services. One feature uses a model so far: syllabus reading (the next item). The app's screens
-  for it are still turned off. Keys are kept in the system keychain (see
-  [PRIVACY.md](PRIVACY.md)).
+  services: a model in the cloud gets their text only once you answer `allowed` for the course.
+  One feature uses a model so far: syllabus reading (the next item). The app's screens for it are
+  still turned off. Keys are kept in the system keychain (see [PRIVACY.md](PRIVACY.md)).
 - `pagelamp course calendar <course>` takes a course's dates from its own materials; on the command
   line only so far. `--scan` looks through the syllabus without a model. `--read` sends the
   materials most likely to hold the dates to the model you chose for it (`pagelamp ai use
   course-calendar …`; [PRIVACY.md](PRIVACY.md) says what goes with them), never those of a course
-  whose AI policy is "No AI" or whose AI access is off, nor to a model in the cloud if you answered
-  `not-allowed` with `pagelamp course sharing`. Either one makes a proposal: the dates, each with
-  the words it comes from in the materials. Nothing changes until you take it with `--accept`;
-  `--dismiss` drops it. Dates read by AI stay labelled as such.
+  whose AI policy is "No AI" or whose AI access is off, and to a model in the cloud only those of a
+  course you answered `allowed` for with `pagelamp course sharing`. Without either option it lists
+  those materials and sends nothing. Either one makes a proposal: the dates, each with the words it
+  comes from in the materials. Nothing changes until you take it with `--accept`; `--dismiss` drops
+  it. Dates read by AI stay labelled as such.
 - `pagelamp doctor` and the diagnostic report also list the kinds of model provider you added,
   whether their keys are in the keychain (never the keys), and whether model servers on this
   computer answer; and, when there are any, how many courses have a Canvas term that looks like

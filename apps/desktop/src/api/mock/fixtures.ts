@@ -99,7 +99,26 @@ export type MockScenario =
   // Removal (F2): some courses already removed, one waiting to be purged.
   | "removed"
   // Calendar proposals (F3): an AI proposal with a conflict, a scan proposal, a stale calendar.
-  | "proposals";
+  | "proposals"
+  // The sharing question before a cloud reading (D37).
+  | SharingScenario;
+
+/**
+ * Question (b) with a cloud model chosen and no dates read yet: every course with the same answer
+ * / five courses to read, two "allowed", one not answered, one "not sure", one "not allowed".
+ */
+export const SHARING_SCENARIOS = [
+  "sharing-unanswered",
+  "sharing-not-sure",
+  "sharing-not-allowed",
+  "sharing-allowed",
+  "sharing-batch",
+] as const;
+export type SharingScenario = (typeof SHARING_SCENARIOS)[number];
+
+export function isSharingScenario(scenario: MockScenario): scenario is SharingScenario {
+  return (SHARING_SCENARIOS as readonly string[]).includes(scenario);
+}
 
 export const MOCK_SCENARIOS: readonly MockScenario[] = [
   "demo",
@@ -139,6 +158,7 @@ export const MOCK_SCENARIOS: readonly MockScenario[] = [
   "all-past",
   "removed",
   "proposals",
+  ...SHARING_SCENARIOS,
 ];
 
 /** The version mock mode reports (a pre-release, so its default update channel is beta). */
@@ -482,6 +502,8 @@ function demo101(now: Date): MockCourse {
     policyNote:
       "Syllabus §5: AI tools may be used to review and understand material, not to write graded work.",
     hidden: false,
+    // So that the "ai-*" scenarios show a model's own states, not question (b) before them.
+    materialSharing: "allowed",
     termStartDays: -23,
     week: 4,
     confidence: "high",

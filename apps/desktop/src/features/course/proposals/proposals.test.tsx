@@ -107,6 +107,7 @@ describe("calendar proposal cards", () => {
     const f = within(form);
     expect(f.getByLabelText("First day of classes")).not.toHaveValue("");
     await user.clear(f.getByLabelText("Last day of classes (optional)"));
+    await user.clear(f.getByLabelText("End of exams (optional)"));
     await user.click(f.getByRole("button", { name: "Accept these dates" }));
     expect(accept).toHaveBeenCalledWith(
       expect.any(Number),

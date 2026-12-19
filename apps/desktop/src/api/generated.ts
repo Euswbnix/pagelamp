@@ -154,6 +154,8 @@ export type BlockReason =
     )
   | "course_policy_prohibited"
   | "course_ai_turned_off"
+  | "material_sharing_unanswered"
+  | "material_sharing_not_sure"
   | "material_sharing_not_allowed"
   | "source_choices_unreadable"
   | "coding_plan_key"
@@ -320,15 +322,12 @@ export type GenStage =
  * via the `definition` "GenNoticeCode".
  */
 export type GenNoticeCode =
-  | (
-      | "context_trimmed"
-      | "thinking_always_on"
-      | "json_fallback"
-      | "courses_structure_only"
-      | "materials_left_out"
-      | "api_key_billing"
-    )
-  | "material_sharing_reminder";
+  | "context_trimmed"
+  | "thinking_always_on"
+  | "json_fallback"
+  | "courses_structure_only"
+  | "materials_left_out"
+  | "api_key_billing";
 /**
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
  * via the `definition` "MaterialKind".
@@ -804,8 +803,9 @@ export type LoginEvent =
     };
 /**
  * The student's answer to "May this course's materials be shared with an AI service?"
- * (design §4.1, question (b); `courses.material_sharing`, schema v4). Only `not_allowed` stops
- * material text from going to a cloud backend (owner decision D37, option 2).
+ * (design §4.1, question (b); `courses.material_sharing`, schema v4). Only `allowed` lets
+ * material text go to a cloud backend (decision D37, changed on 2026-12-18); the rule is
+ * `ai_gate::text_block`.
  *
  * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
  * via the `definition` "MaterialSharing".
@@ -1467,17 +1467,48 @@ export interface ApplyDatesReport {
  */
 export interface ReplacedDates {
   /**
+   * The calendar the copy put out of force (an earlier copy, or the one made from the
+   * student's 0.1 dates), which comes back into force.
+   */
+  calendar_id?: number | null;
+  /**
    * They were themselves copied from this course (its id).
    */
   copied_from?: string | null;
   course_id: string;
   end?: string | null;
   /**
+   * What the copy gave the course. An undo touches it only while it still holds exactly
+   * that; `None` (never from `apply_course_dates_to`) is left alone.
+   */
+  given?: GivenDates | null;
+  /**
    * Those were dates from PageLamp 0.1 the student had never confirmed.
    */
   legacy: boolean;
   /**
    * The student's dates before (both `None`: it had none).
+   */
+  start?: string | null;
+}
+/**
+ * What `apply_course_dates_to` gave a course (`ReplacedDates::given`).
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "GivenDates".
+ */
+export interface GivenDates {
+  /**
+   * A whole calendar: the copy's id (then `start` and `end` are `None`).
+   */
+  calendar_id?: number | null;
+  end?: string | null;
+  /**
+   * The course they came from (its id).
+   */
+  from: string;
+  /**
+   * Plain dates: the first and last day of classes given.
    */
   start?: string | null;
 }
@@ -1611,10 +1642,6 @@ export interface CalendarProposal {
    * Today's week once accepted.
    */
   resulting_week_today?: number | null;
-  /**
-   * Show the one-time question (b) reminder with this proposal (D37 option 2, D49).
-   */
-  sharing_reminder: boolean;
 }
 /**
  * "AI-generated · <backend> · <model> · <date>" for dates an AI read (from alpha.3).
@@ -1881,6 +1908,21 @@ export interface SystemCodex {
  * via the `definition` "CostEstimate".
  */
 export interface CostEstimate {
+  /**
+   * How many of `held` wait for the student to say whether their materials may be shared
+   * with a cloud model (not answered, or "not sure"): ask for these first.
+   */
+  awaiting_answer: number;
+  /**
+   * How many courses the numbers count: the ones that would be read.
+   */
+  courses: number;
+  /**
+   * The courses of the request that wouldn't be read if it started now, each with its reason,
+   * in the request's order. (With no model chosen, only those that no model could read: the
+   * sharing answer matters for a cloud model alone.)
+   */
+  held: HeldCourse[];
   input_tokens: number;
   max_output_tokens: number;
   /**
@@ -1891,10 +1933,20 @@ export interface CostEstimate {
   reasoning_allowance: number;
   repair_possible: boolean;
   /**
-   * What would stop the run if started now (over budget, price not acknowledged, a course
-   * answered "not allowed", …).
+   * What would stop the run if started now (over budget, price not acknowledged, the sharing
+   * answer, …). For several courses only what stops them all; `held` has the rest.
    */
   would_block?: BlockReason | null;
+}
+/**
+ * A course a run leaves out, and why.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "HeldCourse".
+ */
+export interface HeldCourse {
+  course_id: string;
+  reason: BlockReason;
 }
 /**
  * Everything the Timeline tab shows about a course's calendar.
@@ -1966,6 +2018,13 @@ export interface CourseDatesInput {
   breaks: BreakInput[];
   exams_end?: string | null;
   first_class?: string | null;
+  /**
+   * The number of the first week of classes: 0 for a schedule that starts with "Week 0";
+   * `None` is week 1. A calendar's own first week number (`TeachingSegment`) is sent back as
+   * it is, and so is its second part's (`SegmentInput::first_week_number`): saving its dates
+   * again then numbers its weeks the same.
+   */
+  first_week_number?: number | null;
   last_class?: string | null;
   /**
    * The second half of a full-year course.
@@ -1995,6 +2054,12 @@ export interface BreakInput {
  */
 export interface SegmentInput {
   first_class: string;
+  /**
+   * The number of this segment's first week, whatever `restart_numbering` says: a second part
+   * can start at "Week 0", or at another number than the one after the first part's last
+   * week. `None`: `restart_numbering` decides.
+   */
+  first_week_number?: number | null;
   last_class?: string | null;
   /**
    * True: this segment's first week is week 1; false: numbering continues.
@@ -2084,8 +2149,8 @@ export interface Course {
   id: string;
   /**
    * The student's answer to "May this course's materials be shared with an AI service?"
-   * (question (b)). Only `not_allowed` keeps material text from cloud models PageLamp runs
-   * itself; the student's own AI app over MCP is unaffected.
+   * (question (b)). Only `allowed` lets material text go to cloud models PageLamp runs
+   * itself; a model on this computer and the student's own AI app over MCP are unaffected.
    */
   material_sharing: "unanswered" | "allowed" | "not_sure" | "not_allowed";
   name: string;
@@ -2376,6 +2441,13 @@ export interface TermResolution {
    */
   anchor_origin?: CalendarOrigin | null;
   breaks: CalendarBreak[];
+  /**
+   * That calendar was copied from another course of the session and not saved here since: it
+   * isn't the course's own, and any dates saved here (or copied here again) take its place.
+   * Until then it counts weeks at Medium if the calendar it was copied from was in doubt
+   * when it was copied; what becomes of that calendar later changes nothing here.
+   */
+  copied_calendar?: boolean;
   exams_end?: string | null;
   not_used: RejectedDates[];
   /**
@@ -2384,9 +2456,11 @@ export interface TermResolution {
    */
   outer_frame?: DateSpan | null;
   /**
-   * The course counts its weeks from a calendar of its own in force (accepted from its
-   * syllabus or saved with the dates form; a migrated 0.1 override is none): its term dates
-   * only mirror that calendar's span, and saving them changes nothing.
+   * The course counts its weeks from a calendar in force: accepted from its syllabus, saved
+   * with the dates form, or copied from another course of its session (a migrated 0.1
+   * override is none). Its term dates only mirror that calendar's span, and saving them
+   * changes nothing, except over a copied calendar, whose place they take. (Whether another
+   * copy leaves the calendar alone is `SessionCourse::own_calendar`, false for a copied one.)
    */
   own_calendar: boolean;
   /**
@@ -3222,9 +3296,19 @@ export interface SessionCourses {
    */
   campus?: number | null;
   /**
-   * The course's calendar in force can't be copied (two parts, a first week other than
-   * week 1, no last day of classes, or a break that skips a week:
-   * `CourseCalendar::carried_by_two_dates`): `apply_course_dates_to` refuses it.
+   * PageLamp doubts the course's calendar in force: when it was proposed, the course's
+   * materials put its weeks elsewhere, or a date it was read from is gone from the syllabus
+   * since. It counts weeks at Medium, and a copy made now does too, until the dates are
+   * saved in that course: say so before copying. (Not meant: recent materials for another
+   * week than the dates give, which the course's timeline notices at the moment. That passes,
+   * is said there only, and doesn't go along.)
+   */
+  copy_in_doubt?: boolean;
+  /**
+   * The course's calendar in force can't be copied, and `apply_course_dates_to` refuses it:
+   * it has no first day of classes, so it counts no weeks. No calendar PageLamp makes is
+   * like that (a reading without one is no proposal, the dates form asks for it); one
+   * written by something else can be. Any other calendar is copied whole.
    */
   copy_refused?: boolean;
   /**
@@ -3250,18 +3334,19 @@ export interface SessionCourse {
   name: string;
   /**
    * It counts its weeks from a calendar of its own (accepted from its syllabus or saved with
-   * the dates form): applying leaves it alone (`ApplySkipReason::OwnCalendar`).
+   * the dates form): applying leaves it alone (`ApplySkipReason::OwnCalendar`). A calendar
+   * copied from another course isn't its own until it is saved there: applying replaces it.
    */
   own_calendar: boolean;
   /**
-   * The student set dates in that course (dates from PageLamp 0.1 included): applying
-   * replaces them, unless the course has a calendar of its own (`own_calendar`).
+   * The student set dates in that course (dates from PageLamp 0.1 and copied ones included):
+   * applying replaces them, unless the course has a calendar of its own (`own_calendar`).
    */
   own_dates: boolean;
   student_end?: string | null;
   /**
-   * Those dates as saved; both `None` without own dates. With a calendar of its own, its
-   * span as mirrored there (the end can be the end of exams).
+   * Those dates as saved; both `None` without own dates. With a calendar, its own or a
+   * copied one, its span as mirrored there (the end can be the end of exams).
    */
   student_start?: string | null;
   /**
@@ -3638,6 +3723,13 @@ export interface TermResolution1 {
    */
   anchor_origin?: CalendarOrigin | null;
   breaks: CalendarBreak[];
+  /**
+   * That calendar was copied from another course of the session and not saved here since: it
+   * isn't the course's own, and any dates saved here (or copied here again) take its place.
+   * Until then it counts weeks at Medium if the calendar it was copied from was in doubt
+   * when it was copied; what becomes of that calendar later changes nothing here.
+   */
+  copied_calendar?: boolean;
   exams_end?: string | null;
   not_used: RejectedDates[];
   /**
@@ -3646,9 +3738,11 @@ export interface TermResolution1 {
    */
   outer_frame?: DateSpan | null;
   /**
-   * The course counts its weeks from a calendar of its own in force (accepted from its
-   * syllabus or saved with the dates form; a migrated 0.1 override is none): its term dates
-   * only mirror that calendar's span, and saving them changes nothing.
+   * The course counts its weeks from a calendar in force: accepted from its syllabus, saved
+   * with the dates form, or copied from another course of its session (a migrated 0.1
+   * override is none). Its term dates only mirror that calendar's span, and saving them
+   * changes nothing, except over a copied calendar, whose place they take. (Whether another
+   * copy leaves the calendar alone is `SessionCourse::own_calendar`, false for a copied one.)
    */
   own_calendar: boolean;
   /**

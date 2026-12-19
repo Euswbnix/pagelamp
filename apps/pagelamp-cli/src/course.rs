@@ -4,10 +4,12 @@
 //! grouping comes from the facade; this module only renders.
 
 use chrono::NaiveDate;
-use pagelamp_app::ai::{GenEvent, GenNoticeCode};
+use pagelamp_app::ai::GenEvent;
 use pagelamp_app::{
     App, CourseCalendarView, ReadCalendarOptions, RemoveOptions, RestoreFailure, TombstoneState,
 };
+use pagelamp_core::ai::{BlockReason, MaterialSharing};
+use pagelamp_core::brand::CLI_NAME;
 use pagelamp_core::calendar::CourseCalendar;
 use pagelamp_core::calendar::assemble::DateKind;
 use pagelamp_core::calendar::candidates::{CandidateLeftOut, CandidateReason};
@@ -392,33 +394,28 @@ pub async fn calendar(
             let options = ReadCalendarOptions {
                 override_budget: over_budget,
             };
-            let reminded = std::sync::atomic::AtomicBool::new(false);
             let read = app
-                .read_course_calendar(course, &generation_id, options, |event| match event {
-                    GenEvent::Started {
+                .read_course_calendar(course, &generation_id, options, |event| {
+                    if let GenEvent::Started {
                         backend_label,
                         model,
                         ..
-                    } => eprintln!("Reading with {backend_label} · {model}…"),
-                    GenEvent::Notice {
-                        code: GenNoticeCode::MaterialSharingReminder,
-                    } => reminded.store(true, std::sync::atomic::Ordering::Relaxed),
-                    _ => {}
+                    } = event
+                    {
+                        eprintln!("Reading with {backend_label} · {model}…");
+                    }
                 })
                 .await;
-            // A reading that failed after sending still reminds, before its error.
             let proposal = match read {
                 Ok(proposal) => proposal,
                 Err(err) => {
-                    if reminded.load(std::sync::atomic::Ordering::Relaxed) {
-                        eprintln!("{}", crate::text::sharing_reminder_after_failure_note());
-                    }
                     // A run that didn't start: why, with the command that changes it.
                     if let Some(reason) = err.blocked {
+                        let why = crate::text::reading_block_reason(reason);
                         anyhow::bail!(
                             "blocked: {} — {}",
                             reason.as_str(),
-                            crate::text::reading_block_reason(reason)
+                            crate::text::for_course(&why, course)
                         );
                     }
                     return Err(err.into());
@@ -426,9 +423,6 @@ pub async fn calendar(
             };
             if !json {
                 println!("Proposal #{} read by AI.", proposal.id);
-                if proposal.sharing_reminder {
-                    println!("{}", crate::text::sharing_reminder_note());
-                }
             }
         }
         CalendarAction::Accept(id) => {
@@ -440,11 +434,45 @@ pub async fn calendar(
     if json {
         return print_json(&view);
     }
-    print_calendar_view(&view);
+    print_calendar_view(&view, course);
     Ok(())
 }
 
-fn print_calendar_view(view: &CourseCalendarView) {
+/// `pagelamp course sharing <course>` without an answer: the one given so far, and what each
+/// does. (It never asks on the terminal: a script can't hang on it.)
+pub fn sharing(app: &App, course: &str, json: bool) -> anyhow::Result<()> {
+    let found = app.course_overview(course)?.course;
+    if json {
+        return print_json(&serde_json::json!({
+            "course_id": found.id,
+            "material_sharing": found.material_sharing,
+        }));
+    }
+    println!(
+        "May the materials of {} be shared with an AI service? {}.",
+        found.display_name(),
+        crate::text::sharing_word(found.material_sharing)
+    );
+    for answer in MaterialSharing::ALL {
+        if answer != MaterialSharing::Unanswered {
+            println!(
+                "  {:<12} {}",
+                crate::text::sharing_word(answer),
+                crate::text::sharing_meaning(answer)
+            );
+        }
+    }
+    println!("{}", crate::text::SHARING_SCOPE);
+    let commands = format!(
+        "Answer with `{CLI_NAME} course sharing <course> allowed`, `not-sure` or `not-allowed`; \
+         `{CLI_NAME} course calendar <course>` lists what a syllabus reading would send."
+    );
+    println!("{}", crate::text::for_course(&commands, course));
+    Ok(())
+}
+
+/// `course`: as the student named it, for the commands in what is printed.
+fn print_calendar_view(view: &CourseCalendarView, course: &str) {
     match &view.accepted {
         Some(accepted) => {
             let stale = if accepted.stale {
@@ -515,8 +543,20 @@ fn print_calendar_view(view: &CourseCalendarView) {
         };
         println!("  [{state}] {}{download}", candidate.title);
     }
-    if let Some(reason) = view.blocked {
-        println!("Reading with AI: not now ({})", reason.as_str());
+    match view.blocked {
+        None => {}
+        // Said above the list.
+        Some(reason @ BlockReason::SourceChoicesUnreadable) => {
+            println!("Reading with AI: not now ({}).", reason.as_str());
+        }
+        Some(reason) => {
+            let why = crate::text::reading_block_reason(reason);
+            println!(
+                "Reading with AI: not now ({}): {}",
+                reason.as_str(),
+                crate::text::for_course(&why, course)
+            );
+        }
     }
 }
 
@@ -596,9 +636,18 @@ fn phase_word(phase: CoursePhase) -> &'static str {
     }
 }
 
+/// Said before a copy of a calendar PageLamp doubts (`SessionCourses::copy_in_doubt`).
+fn copy_in_doubt(from: &str) -> String {
+    format!(
+        "PageLamp isn't sure about {from}'s calendar (its notes or its syllabus say something \
+         else): check it first. A copy is marked as an estimate too, until you save the dates in \
+         that course."
+    )
+}
+
 /// `pagelamp course copy-dates <from> [<to>…] [--same-session]`: the student's dates of one
-/// course become the dates of other courses of its session. Without courses to copy to, it
-/// lists the session's courses.
+/// course (its whole calendar, when it has one) become the dates of other courses of its
+/// session. Without courses to copy to, it lists the session's courses.
 pub fn copy_dates(
     app: &App,
     from: &str,
@@ -606,7 +655,10 @@ pub fn copy_dates(
     same_session: bool,
     json: bool,
 ) -> anyhow::Result<()> {
-    let from_course = app.course_overview(from)?.course;
+    let overview = app.course_overview(from)?;
+    // What a copy gives the others: its calendar in force, or its first and last day of classes.
+    let has_calendar = overview.timeline.term.own_calendar;
+    let from_course = overview.course;
     let from_name = from_course.display_name();
     let session = app.session_courses(&from_course.id)?;
     let Some(code) = &session.session else {
@@ -659,11 +711,19 @@ pub fn copy_dates(
         }
         if session.copy_refused {
             println!(
-                "Two dates can't carry {from_name}'s calendar (it has two parts, a first week \
-                 other than week 1, no last day of classes, or a break that skips a week): set \
-                 these courses' dates on their own."
+                "{from_name}'s calendar has no first day of classes, so it can't be copied: set \
+                 its dates first."
             );
         } else {
+            if has_calendar {
+                println!(
+                    "A copy gives them its whole calendar: the days of classes, the week numbers, \
+                     the breaks and the exam period."
+                );
+            }
+            if session.copy_in_doubt {
+                println!("{}", copy_in_doubt(&from_name));
+            }
             println!("Name the courses to copy to, or use --same-session for all of them.");
         }
         return Ok(());
@@ -677,6 +737,14 @@ pub fn copy_dates(
     } else {
         to
     };
+    if session.copy_in_doubt {
+        // Never in the JSON, which is the report alone.
+        if json {
+            eprintln!("{}", copy_in_doubt(&from_name));
+        } else {
+            println!("{}", copy_in_doubt(&from_name));
+        }
+    }
     let report = app.apply_course_dates_to(&from_course.id, to)?;
     if json {
         return print_json(&report);
@@ -701,7 +769,11 @@ pub fn copy_dates(
     if report.applied.is_empty() {
         println!("No course got the dates of {from_name}.");
     } else {
-        println!("The dates of {from_name} are now also the dates of:");
+        if has_calendar {
+            println!("The calendar of {from_name} now counts the weeks of these courses too:");
+        } else {
+            println!("The dates of {from_name} are now also the dates of:");
+        }
         for id in &report.applied {
             println!("  {}", label(id));
         }

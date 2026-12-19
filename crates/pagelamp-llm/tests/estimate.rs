@@ -259,12 +259,12 @@ fn the_estimate_knows_the_models_own_output_limit() {
             &prompt,
             &OutputSpec::Text,
             Effort::Lowest,
-            8_000,
+            20_000,
         )
         .max_output_tokens
     };
-    assert_eq!(limit("gpt-4-turbo"), 4_096);
-    assert_eq!(limit("gpt-6-luna"), 8_000);
+    assert_eq!(limit("gpt-4o"), 16_384);
+    assert_eq!(limit("gpt-6-luna"), 20_000);
 }
 
 #[test]

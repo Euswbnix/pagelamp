@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use chrono::{Datelike, Duration, Local, TimeZone, Utc};
-use pagelamp_core::ai::{Effort, ModelErrorKind};
+use pagelamp_core::ai::{AiFeature, Effort, ModelErrorKind};
 use pagelamp_core::ai_gate::{GatedContext, assemble};
 use pagelamp_core::paths;
 use pagelamp_llm::CancellationToken;
@@ -27,7 +27,7 @@ use pagelamp_llm::codex::{
 
 use super::settings::{self, OutdatedSeen, WeeklyCap};
 use super::{
-    AdminVisibility, ChatGptPlanType, CodexLogin, CodexLoginMethod, CodexLoginState,
+    AI_FEATURES, AdminVisibility, ChatGptPlanType, CodexLogin, CodexLoginMethod, CodexLoginState,
     CodexOutdatedAction, CodexRuntime, CodexRuntimeState, CodexSource, CodexStatus, CostKind,
     DisclosureFacts, LoginEvent, ModelInfo, ProbeReport, Recipient, RetentionFact, RuntimeEvent,
     SentData, StructuredOutputTier, SystemCodex, TrainingFact, with_version,
@@ -495,11 +495,7 @@ impl App {
                 price_known: false,
                 context_window: None,
                 reasoning_always_on: false,
-                suggested_for: super::AI_FEATURES
-                    .iter()
-                    .copied()
-                    .filter(|f| pin.models.default.get(*f) == id)
-                    .collect(),
+                suggested_for: suggested_in(AI_FEATURES, id),
             })
             .collect()
     }
@@ -593,13 +589,14 @@ impl App {
         });
         let fallback = codex::pin().models.fallback.get(request.feature);
         let run_folder = super::run::run_folder_name(request.generation_id);
+        let (may_send, sent) = super::run::SentFlag::noting(request.may_send.clone(), cancel);
         let exec_request = ExecRequest {
             prompt: &request.prompt,
             model,
             effort: request.choice.effort,
             output_schema: schema,
             run_id: &run_folder,
-            may_send: Some(&request.may_send),
+            may_send: Some(&may_send),
         };
         let result = {
             let _one_at_a_time = self.codex_state().runs.lock().await;
@@ -639,8 +636,7 @@ impl App {
                 })
             }
             Err(err) => {
-                // Busy and a runtime that couldn't start never reached OpenAI: no run to count.
-                if !matches!(err, CodexError::Busy | CodexError::Start(_)) {
+                if counts_as_run(&err, sent.get()) {
                     let outcome = if matches!(err, CodexError::Cancelled) {
                         "cancelled"
                     } else {
@@ -765,6 +761,18 @@ pub(crate) fn codex_disclosure(plan: Option<ChatGptPlanType>) -> DisclosureFacts
         on_device: false,
         location: None,
     })
+}
+
+/// Those of `features` (this build's, `AI_FEATURES`) that a pinned model is marked as suggested
+/// for: the ones it is the default for, except explanations. Their default does for a run, but
+/// which model is worth it there isn't measured yet, so no provider's list marks one.
+fn suggested_in(features: &[AiFeature], model: &str) -> Vec<AiFeature> {
+    let defaults = &codex::pin().models.default;
+    features
+        .iter()
+        .copied()
+        .filter(|f| *f != AiFeature::WeeklyExplanation && defaults.get(*f) == model)
+        .collect()
 }
 
 /// A model a run may name (`Invalid` otherwise: runs never use the account's default).
@@ -936,9 +944,61 @@ fn failure_text(kind: ModelErrorKind) -> &'static str {
     }
 }
 
+/// Whether a run that ended in `err` is one to count. Busy and stopped ones are if a try of it
+/// was let go (`sent`): the second try, after a model that was not found, can end so when the
+/// first has sent its prompt to OpenAI. A try whose runtime couldn't start was let go as well,
+/// but sent nothing.
+fn counts_as_run(err: &CodexError, sent: bool) -> bool {
+    match err {
+        CodexError::Busy | CodexError::Cancelled => sent,
+        CodexError::Start(_) => false,
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The weekly cap counts what reached OpenAI, also when only the first of two tries did.
+    #[test]
+    fn a_run_counts_once_a_try_of_it_was_sent() {
+        for err in [CodexError::Busy, CodexError::Cancelled] {
+            assert!(
+                !counts_as_run(&err, false),
+                "{err:?}: stopped before any try was sent"
+            );
+            assert!(counts_as_run(&err, true), "{err:?}: the first try was sent");
+        }
+        assert!(!counts_as_run(
+            &CodexError::Start("no such file".into()),
+            true
+        ));
+        let kind = ModelErrorKind::ModelNotFound;
+        assert!(counts_as_run(&CodexError::Failed { kind }, true));
+    }
+
+    /// The default for every feature, marked for all but explanations, and only for what this
+    /// build has.
+    #[test]
+    fn a_pinned_model_is_suggested_for_what_it_is_the_default_for_but_explanations() {
+        for feature in AiFeature::ALL {
+            assert_eq!(codex::pin().models.default.get(feature), "gpt-6-luna");
+        }
+        assert_eq!(
+            suggested_in(&AiFeature::ALL, "gpt-6-luna"),
+            [
+                AiFeature::StudyPlan,
+                AiFeature::WeeklyNote,
+                AiFeature::CourseCalendar
+            ]
+        );
+        assert_eq!(
+            suggested_in(&[AiFeature::CourseCalendar], "gpt-6-luna"),
+            [AiFeature::CourseCalendar]
+        );
+        assert_eq!(suggested_in(&AiFeature::ALL, "gpt-6-sol"), []);
+    }
 
     #[test]
     fn a_newer_version_error_says_install_the_pin_or_update_pagelamp() {

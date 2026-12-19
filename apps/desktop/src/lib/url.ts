@@ -12,6 +12,15 @@ export function isHttpUrl(url: string | null | undefined): url is string {
   }
 }
 
+/** The host of `url`, with its port when it names one; null for anything that doesn't parse. */
+export function hostOf(url: string): string | null {
+  try {
+    return new URL(url).host || null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Whether `url` addresses this computer, as the facade's `is_loopback` decides it: localhost,
  * 127.0.0.0/8 or [::1]. False for anything that doesn't parse.

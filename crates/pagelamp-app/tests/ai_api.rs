@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use chrono::{SubsecRound, Utc};
 use pagelamp_app::ai::{
-    AI_FEATURES, BackendProblem, BackendRef, BackendState, CostBasis, EstimateRequest,
+    AI_FEATURES, BackendProblem, BackendRef, BackendState, CostBasis, EstimateRequest, HeldCourse,
     LocalServerKind, ModelChoice, StructuredOutputTier,
 };
 use pagelamp_app::{App, AppErrorKind};
@@ -321,6 +321,10 @@ async fn the_estimate_says_what_would_block_a_run() {
         .unwrap()
     };
     choose("gpt-6-luna");
+    // Nobody has said yet whether the course may be shared.
+    assert_eq!(block(&app), Some(BlockReason::MaterialSharingUnanswered));
+    app.set_course_material_sharing("DEMO101", MaterialSharing::Allowed)
+        .unwrap();
     // Blocks after the gate keep the full estimate (the UI shows the amount).
     let pending = app.estimate_generation(&request).unwrap();
     assert_eq!(
@@ -336,7 +340,10 @@ async fn the_estimate_says_what_would_block_a_run() {
     assert!(ok.price_known && ok.micro_usd_upper.unwrap() > 0, "{ok:?}");
     assert!(ok.input_tokens > 0);
 
-    // Question (b): material text never goes to a cloud backend for a "not allowed" course.
+    assert_eq!((ok.courses, ok.awaiting_answer), (1, 0));
+    assert!(ok.held.is_empty());
+
+    // Question (b): only a course answered "allowed" gives its text to a cloud backend.
     app.set_course_material_sharing("DEMO101", MaterialSharing::NotAllowed)
         .unwrap();
     // The gate's blocks (question (b) among them) carry no numbers: nothing would be sent.
@@ -353,9 +360,34 @@ async fn the_estimate_says_what_would_block_a_run() {
         ),
         (None, 0, false)
     );
-    app.set_course_material_sharing("DEMO101", MaterialSharing::NotSure)
+    assert_eq!(not_allowed.held[0].course_id, COURSE);
+    assert_eq!(not_allowed.awaiting_answer, 0, "it is answered");
+    // No answer yet, or "not sure", holds it just as much (D37), and waits for the student.
+    for (answer, reason) in [
+        (
+            MaterialSharing::NotSure,
+            BlockReason::MaterialSharingNotSure,
+        ),
+        (
+            MaterialSharing::Unanswered,
+            BlockReason::MaterialSharingUnanswered,
+        ),
+    ] {
+        app.set_course_material_sharing("DEMO101", answer).unwrap();
+        let held = app.estimate_generation(&request).unwrap();
+        assert_eq!((held.would_block, held.input_tokens), (Some(reason), 0));
+        assert_eq!((held.courses, held.awaiting_answer), (0, 1));
+        assert_eq!(
+            held.held,
+            [HeldCourse {
+                course_id: COURSE.into(),
+                reason
+            }]
+        );
+    }
+    app.set_course_material_sharing("DEMO101", MaterialSharing::Allowed)
         .unwrap();
-    assert_eq!(block(&app), None, "not sure proceeds (D37 option 2)");
+    assert_eq!(block(&app), None);
 
     // The gate's own blocks come first.
     Store::open(&app.db_path())
@@ -479,6 +511,61 @@ async fn a_model_on_this_computer_still_gets_a_not_allowed_course_and_costs_noth
         Some(BlockReason::MaterialSharingNotAllowed)
     );
     assert_eq!(remote.micro_usd_upper, None);
+}
+
+/// The models this release suggests are marked in a live list: on this computer the ones that
+/// run here, never one of the same name that the server runs in the cloud.
+#[tokio::test]
+async fn suggested_models_are_marked_in_the_live_list() {
+    let temp = tempfile::tempdir().unwrap();
+    let (app, _) = app_in(temp.path());
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/tags"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"models": [
+            {"name": "qwen3.5:9b"},
+            {"name": "qwen3.5:latest"},
+            {"name": "gemma4:12b", "remote_host": "https://ollama.com:443"},
+            {"name": "local-model"},
+        ]})))
+        .mount(&server)
+        .await;
+    Store::open(&app.db_path())
+        .unwrap()
+        .insert_model_provider(&ProviderRow {
+            id: "ollama".into(),
+            preset: "ollama".into(),
+            label: "Ollama".into(),
+            wire: "ollama_native".into(),
+            base_url: server.uri(),
+            created_at: Utc::now().trunc_subsecs(0),
+            last_probe_json: None,
+        })
+        .unwrap();
+    let models = app
+        .list_models(&BackendRef::Provider {
+            provider_id: "ollama".into(),
+        })
+        .await
+        .unwrap();
+    let marks: Vec<(&str, bool)> = models
+        .iter()
+        .map(|m| (m.id.as_str(), !m.suggested_for.is_empty()))
+        .collect();
+    assert_eq!(
+        marks,
+        vec![
+            ("gemma4:12b", false),
+            ("local-model", false),
+            ("qwen3.5:9b", true),
+            ("qwen3.5:latest", true),
+        ]
+    );
+    assert!(
+        models
+            .iter()
+            .all(|m| { !m.suggested_for.contains(&AiFeature::WeeklyExplanation) })
+    );
 }
 
 /// A `custom` server on this computer may take no key (many local servers don't): nothing goes
