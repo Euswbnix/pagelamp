@@ -82,7 +82,7 @@ private struct EmptyWeekWrites: ForwardingService {
     let base: any PageLampService
 
     func writeWeeklyNote(generationId: String, options: WeeklyNoteOptions, observer: any GenObserver) async throws(PageLampFailure) -> WeeklyNote {
-        throw PageLampFailure(kind: .blocked, message: "There is nothing to write about this week.", blocked: .nothingToWrite)
+        throw PageLampFailure(kind: .blocked, message: "There is nothing to write about.", blocked: .nothingToWrite)
     }
 }
 

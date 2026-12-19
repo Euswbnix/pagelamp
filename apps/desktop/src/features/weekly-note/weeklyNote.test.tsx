@@ -514,7 +514,7 @@ describe("Monday's note (the opt-in)", () => {
   it("stays silent when the week had nothing to write about as it started", async () => {
     const api = mockApi({ scenario: "weekly-note-monday", now: () => MONDAY });
     const write = vi.spyOn(api, "writeWeeklyNote").mockRejectedValue(
-      new ApiError("blocked", "There is nothing to write about this week.", {
+      new ApiError("blocked", "There is nothing to write about.", {
         blocked: "nothing_to_write",
       }),
     );
