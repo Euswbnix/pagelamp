@@ -269,8 +269,9 @@ mod tests {
         }
     }
 
-    /// A weekly note, as `http_run` or `codex_run` would ask for it.
-    fn note(app: &App, billing: Billing, override_budget: bool, open: bool) -> Asked {
+    /// A run, as `http_run` or `codex_run` would ask for it. (The feature is one this build has: a
+    /// test of the desktop app reads here which those are.)
+    fn run_of(app: &App, billing: Billing, override_budget: bool, open: bool) -> Asked {
         let choice = ModelChoice {
             backend: match billing {
                 Billing::Plan => BackendRef::Codex,
@@ -286,10 +287,10 @@ mod tests {
             generation_id: "gen-1",
             cancel: &cancel,
             may_send: Arc::new(move || open),
-            feature: AiFeature::WeeklyNote,
+            feature: AiFeature::CourseCalendar,
             choice: &choice,
             destination: Destination::Cloud,
-            prompt: assemble(prompts::WEEKLY_NOTE, &GatedContext::empty(), None),
+            prompt: assemble(prompts::COURSE_CALENDAR, &GatedContext::empty(), None),
             output: OutputSpec::Text,
             max_output_tokens: 1_000,
             override_budget,
@@ -317,7 +318,7 @@ mod tests {
     fn a_run_in_flight_is_in_the_ledger_and_in_the_next_run_s_check() {
         let temp = tempfile::tempdir().unwrap();
         let app = app_in(temp.path());
-        let first = note(&app, Billing::Priced, false, true);
+        let first = run_of(&app, Billing::Priced, false, true);
         let estimate = first.ledger.estimate;
         let cost = estimate.micro_usd_budget.unwrap();
         assert!(cost > estimate.micro_usd_upper.unwrap());
@@ -329,7 +330,7 @@ mod tests {
         let in_flight = (estimate.input_tokens, Some(cost), true, UNFINISHED.into());
         assert_eq!(rows(&app), std::slice::from_ref(&in_flight));
 
-        let second = note(&app, Billing::Priced, false, true);
+        let second = run_of(&app, Billing::Priced, false, true);
         assert_eq!(second.next(0, 0), NextCall::Stop);
         assert_eq!(second.blocked(), Some(BlockReason::BudgetReached));
         assert_eq!(rows(&app), [in_flight], "a blocked run has no row");
@@ -341,7 +342,7 @@ mod tests {
         assert_eq!(rows(&app), [ended]);
         // Now there is room. A student who chose to go past the budget needs none.
         assert_eq!(second.next(0, 0), NextCall::Send);
-        let third = note(&app, Billing::Priced, true, true);
+        let third = run_of(&app, Billing::Priced, true, true);
         assert_eq!(third.next(0, 0), NextCall::Send);
         assert_eq!(rows(&app).len(), 3);
     }
@@ -356,7 +357,7 @@ mod tests {
         ] {
             let temp = tempfile::tempdir().unwrap();
             let app = app_in(temp.path());
-            let run = note(&app, Billing::Priced, over_budget, true);
+            let run = run_of(&app, Billing::Priced, over_budget, true);
             let call = run.ledger.estimate.micro_usd_call.unwrap();
             // Two calls used 300; `room` micro-dollars are missing for a third.
             app.set_monthly_budget(Some(call + 300 - room)).unwrap();
@@ -379,10 +380,10 @@ mod tests {
     fn a_run_stopped_before_its_first_request_has_no_row() {
         let temp = tempfile::tempdir().unwrap();
         let app = app_in(temp.path());
-        let closed = note(&app, Billing::Priced, false, false);
-        let stopped = note(&app, Billing::Priced, false, true);
+        let closed = run_of(&app, Billing::Priced, false, false);
+        let stopped = run_of(&app, Billing::Priced, false, true);
         stopped.cancel.cancel();
-        let removed = note(&app, Billing::Priced, false, true);
+        let removed = run_of(&app, Billing::Priced, false, true);
         for run in [closed, stopped] {
             assert_eq!(run.next(0, 0), NextCall::Cancel);
             let why = run.ledger.nothing_sent().unwrap();
@@ -401,8 +402,8 @@ mod tests {
         app.set_chatgpt_plan_offered_for_tests(true);
         app.set_mode_a_weekly_cap(Some(1)).unwrap();
         app.set_monthly_budget(Some(0)).unwrap(); // not for the plan
-        let first = note(&app, Billing::Plan, false, true);
-        let second = note(&app, Billing::Plan, false, true);
+        let first = run_of(&app, Billing::Plan, false, true);
+        let second = run_of(&app, Billing::Plan, false, true);
         assert_eq!(first.next(0, 0), NextCall::Send);
         let tokens = first.ledger.estimate.input_tokens;
         assert_eq!(rows(&app), [(tokens, None, true, UNFINISHED.into())]);
@@ -423,8 +424,8 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let app = app_in(temp.path());
         let (first, second) = (
-            note(&app, Billing::Priced, false, true),
-            note(&app, Billing::Priced, false, true),
+            run_of(&app, Billing::Priced, false, true),
+            run_of(&app, Billing::Priced, false, true),
         );
         assert_eq!(first.next(0, 0), NextCall::Send);
         let in_flight = rows(&app);
