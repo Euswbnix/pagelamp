@@ -333,11 +333,14 @@ fn classes_are_no_deadlines() {
 
 const FEED: &str = "ical:demo";
 const CANVAS: &str = "canvas:lms.example.edu";
+/// A Canvas whose sessions and calendar PageLamp knows.
+const SCHOOL: &str = "canvas:q.utoronto.ca";
 
-/// `store_with` and two more sources: a calendar feed and a Canvas.
+/// `store_with` and more sources: a calendar feed and two Canvases.
 fn store_with_calendars(codes: &[&str]) -> Store {
     let store = store_with(codes);
-    for (id, kind) in [(FEED, SourceKind::Ical), (CANVAS, SourceKind::Canvas)] {
+    let canvas = SourceKind::Canvas;
+    for (id, kind) in [(FEED, SourceKind::Ical), (CANVAS, canvas), (SCHOOL, canvas)] {
         store
             .upsert_source(&SourceRecord {
                 id: id.into(),
@@ -477,7 +480,7 @@ fn an_all_day_entry_is_told_without_a_time() {
 /// course they hid or removed.
 #[test]
 fn deadlines_of_no_course_are_told_apart() {
-    let store = store_with_calendars(&["DEMO101", "DEMO202"]);
+    let store = store_with_calendars(&["DEMO101", "DEMO202", "DEMO303"]);
     let unlinked = |event: Event| Event {
         course_id: None,
         ..event
@@ -509,6 +512,10 @@ fn deadlines_of_no_course_are_told_apart() {
             unlinked(entry("5", "Pick up the parcel", time("12:00"))),
             unlinked(lasting(entry("6", "Dentist", time("12:00")))),
             hidden,
+            Event {
+                course_id: Some(course_id("DEMO303")),
+                ..entry("event-assignment-10", "Essay 1", time("10:00"))
+            },
         ];
         store.replace_events(FEED, &feed).unwrap();
         let own = Event {
@@ -543,22 +550,24 @@ fn deadlines_of_no_course_are_told_apart() {
                 text.contains(&format!("to {last}:\n- none\n")),
                 "DEMO101's: {text}"
             );
+            // A course's own deadline is told with the course, not here as well.
+            assert_eq!(text.matches("Essay 1").count(), 1, "{text}");
             for absent in ["parcel", "Dentist", "Hidden lab", "lab coat"] {
                 assert!(!text.contains(absent), "{absent}: {text}");
             }
         }
         // With nothing else, they are something to write about, but nothing to plan for.
-        store
-            .set_course_hidden(&course_id("DEMO101"), true)
-            .unwrap();
+        for code in ["DEMO101", "DEMO303"] {
+            store.set_course_hidden(&course_id(code), true).unwrap();
+        }
         let alone = note_context(&store, at).unwrap();
         assert!(text(&alone).contains(heading));
         assert!(alone.summary().courses.is_empty());
         store.replace_events(FEED, &[]).unwrap();
         assert!(note_context(&store, at).unwrap().is_empty());
-        store
-            .set_course_hidden(&course_id("DEMO101"), false)
-            .unwrap();
+        for code in ["DEMO101", "DEMO303"] {
+            store.set_course_hidden(&course_id(code), false).unwrap();
+        }
         assert!(!note(&store, at).contains(heading));
     }
 }
@@ -729,9 +738,11 @@ fn a_note_tells_the_breaks_and_ends_on_the_days_it_covers() {
 fn a_reading_week_with_a_number_is_told_with_it() {
     let store = course_with_reading_week(true);
     let reading = "Break: reading_week, Monday, 2026-10-26 to Friday, 2026-10-30";
-    for day in ["2026-10-22", "2026-10-24", "2026-10-25"] {
-        let told = dated(&store, day);
+    for day in ["2026-10-19", "2026-10-22", "2026-10-24", "2026-10-25"] {
+        let mut told = dated(&store, day);
         let week = "Week 8: from Monday, 2026-10-26";
+        // On that Monday, also the holiday a week before.
+        told.retain(|line| line != "Break: holiday, until Monday, 2026-10-12");
         assert_eq!(told, ["Phase: teaching", reading, week], "{day}");
     }
 }
@@ -795,44 +806,50 @@ fn a_plan_is_told_the_breaks_in_its_horizon() {
 /// class of the first part isn't the course's, and the note says when the break ends.
 #[test]
 fn the_weeks_between_two_terms_are_a_break() {
-    let store = store_with(&["DEMO101"]);
-    let calendar = calendar_from_dates(&DatesDraft {
-        first_class: date("2026-09-08"),
-        first_week_number: 1,
-        last_class: Some(date("2026-12-04")),
-        exams_end: Some(date("2027-04-30")),
-        breaks: vec![a_break(BreakKind::WinterBreak, "2026-12-21", "2027-01-01")],
-        second_segment: Some(SecondSegment {
-            first_class: date("2027-01-07"),
-            last_class: Some(date("2027-04-09")),
-            restart_numbering: false,
-            first_week_number: None,
-        }),
-    })
-    .unwrap();
-    let now = local(date("2026-09-10"), "12:00");
-    store
-        .set_student_calendar(&course_id("DEMO101"), Some(&calendar), now)
+    for exams_end in [Some(date("2027-04-30")), None] {
+        let store = store_with(&["DEMO101"]);
+        let calendar = calendar_from_dates(&DatesDraft {
+            first_class: date("2026-09-08"),
+            first_week_number: 1,
+            last_class: Some(date("2026-12-04")),
+            exams_end,
+            breaks: vec![a_break(BreakKind::WinterBreak, "2026-12-21", "2027-01-01")],
+            second_segment: Some(SecondSegment {
+                first_class: date("2027-01-07"),
+                last_class: Some(date("2027-04-09")),
+                restart_numbering: false,
+                first_week_number: None,
+            }),
+        })
         .unwrap();
-    let between = "Break: winter_break, Saturday, 2026-12-05 to Sunday, 2027-01-03";
-    let told = dated(&store, "2026-11-28");
-    let last = "Last class: Friday, 2026-12-04";
-    assert_eq!(told[..3], ["Phase: teaching", between, last]);
-    for day in ["2026-12-07", "2026-12-24", "2027-01-02", "2027-01-03"] {
-        assert_eq!(dated(&store, day), ["Phase: break (winter_break)", between]);
+        let now = local(date("2026-09-10"), "12:00");
+        store
+            .set_student_calendar(&course_id("DEMO101"), Some(&calendar), now)
+            .unwrap();
+        let between = "Break: winter_break, Saturday, 2026-12-05 to Sunday, 2027-01-03";
+        let told = dated(&store, "2026-11-28");
+        let last = "Last class: Friday, 2026-12-04";
+        assert_eq!(told[..3], ["Phase: teaching", between, last]);
+        for day in ["2026-12-07", "2026-12-24", "2027-01-02", "2027-01-03"] {
+            assert_eq!(dated(&store, day), ["Phase: break (winter_break)", between]);
+        }
     }
 }
 
 /// A Canvas course in `store_with_calendars`, with the dates of `lms`.
 fn canvas_course(store: &Store, lms: LmsCourseInfo) -> String {
-    let id = format!("{CANVAS}/course/101");
+    canvas_course_in(store, CANVAS, "DEMO101", lms)
+}
+
+fn canvas_course_in(store: &Store, source: &str, code: &str, lms: LmsCourseInfo) -> String {
+    let id = format!("{source}/course/101");
     store
         .upsert_course(&CourseUpsert {
             id: id.clone(),
-            source_id: CANVAS.into(),
+            source_id: source.into(),
             external_id: "101".into(),
-            code: Some("DEMO101".into()),
-            name: "DEMO101 Demo Studies".into(),
+            code: Some(code.into()),
+            name: format!("{code} Demo Studies"),
             term_start: lms.course_start.or(lms.term_start),
             term_end: lms.course_end.or(lms.term_end),
             url: None,
@@ -879,6 +896,28 @@ fn the_end_of_a_term_is_not_the_last_class() {
         for day in before {
             assert_eq!(last_class(&store, day), last, "{day}, {start:?}");
         }
+    }
+    // An end far after the course's session: the session's stands for it, which nobody stated.
+    let store = store_with_calendars(&[]);
+    let too_late = LmsCourseInfo {
+        course_start: Some(date("2026-09-08")),
+        course_end: Some(date("2027-02-26")),
+        ..term()
+    };
+    let code = "DEM101H5 F LEC0101 20269";
+    canvas_course_in(&store, SCHOOL, code, too_late);
+    for day in ["2026-12-28", "2026-12-24", "2026-12-26", "2026-12-27"] {
+        let told = dated(&store, day);
+        assert!(told.contains(&"Phase: teaching".to_string()), "{told:?}");
+        assert_eq!(last_class(&store, day), None, "{day}");
+    }
+    // The school's, under the student's start.
+    let store = store_with_calendars(&[]);
+    let id = canvas_course_in(&store, SCHOOL, code, LmsCourseInfo::default());
+    let start = Some(date("2026-09-10"));
+    store.set_course_term(&id, start, None).unwrap();
+    for day in before {
+        assert_eq!(last_class(&store, day), last, "{day}");
     }
     // The course's own.
     let store = store_with_calendars(&[]);
@@ -971,12 +1010,16 @@ fn a_week_after_an_open_course_may_be_over_is_not_told() {
     let monday = |n: i64| date("2026-08-31") + Duration::weeks(n);
     let after = |n: i64| Some(format!("Week {}: from {}", n + 1, named(monday(n + 1))));
     let (one_term, full_year) = (open("Fall 2026"), open("Full Year 2026-27"));
+    // One with a last class is over when that says so.
+    let with_an_end = store_with(&[]);
+    add_course(&with_an_end, "DEMO101", "2026-09-07", "2027-01-29");
     for weekday in [0, 3, 5, 6].map(Duration::days) {
         for week in [14, 15] {
             let day = monday(week) + weekday;
             assert_eq!(next_week(&one_term, day), after(week), "{day}");
         }
         assert_eq!(next_week(&one_term, monday(16) + weekday), None);
+        assert_eq!(next_week(&with_an_end, monday(16) + weekday), after(16));
         for week in [15, 17, 29] {
             let day = monday(week) + weekday;
             assert_eq!(next_week(&full_year, day), after(week), "{day}");
