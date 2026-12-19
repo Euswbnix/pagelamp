@@ -25,7 +25,9 @@ const MATERIAL: &str = "<course_material id=\"c1\" title=\"Week 3 slides\">\nSto
 
 fn fixture(name: &str) -> String {
     let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    std::fs::read_to_string(path).unwrap()
+    // (A checkout on Windows may have given the file CRLF line ends.)
+    let text = std::fs::read_to_string(path).unwrap();
+    text.replace("\r\n", "\n")
 }
 
 fn driver(preset_id: &str, base: &str) -> Backend {

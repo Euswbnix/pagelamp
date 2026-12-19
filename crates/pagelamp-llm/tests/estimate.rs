@@ -170,7 +170,9 @@ fn the_estimate_covers_the_input_claude_models_were_billed_for() {
             "{}/tests/fixtures/recorded/{name}",
             env!("CARGO_MANIFEST_DIR")
         );
-        std::fs::read_to_string(path).unwrap()
+        // (A checkout on Windows may have given the file CRLF line ends.)
+        let text = std::fs::read_to_string(path).unwrap();
+        text.replace("\r\n", "\n")
     };
     let instructions: &'static str = text("instructions.txt").leak();
     let output = OutputSpec::Json {
