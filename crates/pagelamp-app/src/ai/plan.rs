@@ -422,6 +422,7 @@ impl App {
             &checked.tasks,
             &PlannerInput {
                 start: at.today,
+                now: at.time_of_day(),
                 horizon_days: horizon,
                 hours_per_week: hours,
                 days_off: &days_off,

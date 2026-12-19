@@ -17,6 +17,9 @@
 //!   emptiest days before it. No review is put on the day of its course's quiz or exam. A task too
 //!   long for any single day is split across days, no part shorter than 15 minutes (up to 14
 //!   minutes of an estimate are dropped for that); a task that doesn't fit at all is unscheduled.
+//! - A plan made in the evening leaves the first day what is left of it: half of the time until
+//!   10 pm for any task, all of it until midnight for one that can be on no other day (at most a
+//!   study day either way).
 //! - Whatever finds a place by urgency alone, the hours spread evenly over the study days, finds
 //!   one here: a task that would be lost is placed before the others, more urgent ones included.
 //!   Where that doesn't help (mostly where too much is due within a few days), the whole plan goes
@@ -31,7 +34,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::LazyLock;
 
-use chrono::{Datelike, Duration, NaiveDate, Weekday};
+use chrono::{Datelike, Duration, NaiveDate, NaiveTime, Timelike, Weekday};
 use regex::Regex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -53,6 +56,8 @@ pub const MIN_TASK_MINUTES: u32 = 15;
 /// The shortest study day (minutes), as far as the week's hours go: 3 hours a week are four days
 /// of work, not seven times 25 minutes.
 pub const MIN_STUDY_DAY_MINUTES: u32 = 45;
+/// The hour at which the evening is over for a plan made on the same day.
+const EVENING_ENDS: u32 = 22;
 /// The most tries for an order in which nothing is lost (each looks at all tasks, so a long list
 /// doesn't get more and more of them).
 const MAX_TRIES: usize = 60;
@@ -151,6 +156,9 @@ impl TaskPriority {
 pub struct PlannerInput<'a> {
     /// The plan's first day (usually today).
     pub start: NaiveDate,
+    /// The student's time of day when the plan is made on its first day (`AsOf::time_of_day`):
+    /// that day holds what is left of it (`rest_of_day`). `None`: all of it.
+    pub now: Option<NaiveTime>,
     /// Days the plan covers (1–56).
     pub horizon_days: u32,
     pub hours_per_week: u32,
@@ -209,6 +217,19 @@ pub fn week_minutes(hours_per_week: u32) -> u32 {
     hours_per_week.saturating_mul(60)
 }
 
+/// The minutes the first day of a plan made at `now` has for tasks that could go on another day,
+/// and for those that can't, if a whole study day is `per_day`. Not more than half of what is left
+/// of the evening: the student has other things to do in it, and the plan comes on top of what
+/// they did that day. But what can only be done today is better done late than not at all.
+fn rest_of_day(per_day: u32, now: Option<NaiveTime>) -> (u32, u32) {
+    let Some(now) = now else {
+        return (per_day, per_day);
+    };
+    let passed = now.num_seconds_from_midnight().div_ceil(60);
+    let until = |hour: u32| (60 * hour).saturating_sub(passed);
+    (per_day.min(until(EVENING_ENDS) / 2), per_day.min(until(24)))
+}
+
 /// The week's hours shared evenly among the study days, at most `MAX_MINUTES_PER_DAY`.
 fn even_share(hours_per_week: u32, days_off: &[Weekday]) -> u32 {
     let off: HashSet<Weekday> = days_off.iter().copied().collect();
@@ -264,11 +285,15 @@ struct Window<'a> {
     low: NaiveDate,
     high: NaiveDate,
     without: &'a [NaiveDate],
+    /// For a task that can only be done on the plan's first day: all that is left of it.
+    late: bool,
 }
 
 /// The time left on each study day, and in each seven days from the plan's start.
 struct Time {
     start: NaiveDate,
+    /// The minutes of the first day that are only for a `late` task.
+    kept: u32,
     /// What an empty study day holds.
     per_day: u32,
     /// As in `Frame`.
@@ -282,9 +307,15 @@ impl Time {
         usize::try_from((day - self.start).num_days() / 7).unwrap_or(0)
     }
 
-    fn left(&self, day: NaiveDate) -> u32 {
+    /// The minutes `day` has left for a task with this window.
+    fn left(&self, window: Window<'_>, day: NaiveDate) -> u32 {
         let week = self.weeks.get(self.week(day)).copied().unwrap_or(0);
-        self.days.get(&day).copied().unwrap_or(0).min(week)
+        let all = self.days.get(&day).copied().unwrap_or(0);
+        let kept = match day == self.start && !window.late {
+            true => self.kept,
+            false => 0,
+        };
+        all.saturating_sub(kept).min(week)
     }
 
     fn take(&mut self, day: NaiveDate, minutes: u32) {
@@ -323,10 +354,11 @@ impl Time {
 
     /// The day of `window` to take, of those with at least `least` minutes left.
     fn pick(&self, window: Window<'_>, least: u32, prefer: Prefer) -> Option<NaiveDate> {
-        let mut days = self.days_in(window).filter(|day| self.left(*day) >= least);
+        let left = |day: &NaiveDate| self.left(window, *day);
+        let mut days = self.days_in(window).filter(|day| left(day) >= least);
         match prefer {
-            Prefer::LatestEmptiest => days.max_by_key(|day| (self.left(*day), *day)),
-            Prefer::Emptiest => days.max_by_key(|day| (self.left(*day), std::cmp::Reverse(*day))),
+            Prefer::LatestEmptiest => days.max_by_key(|day| (left(day), *day)),
+            Prefer::Emptiest => days.max_by_key(|day| (left(day), std::cmp::Reverse(*day))),
             Prefer::First | Prefer::Earliest => days.next(),
         }
     }
@@ -351,7 +383,7 @@ impl Time {
             let days: Vec<NaiveDate> = self.days_in(window).collect();
             let whole_days = self.room_first || minutes <= self.per_day;
             for day in days {
-                let left = self.left(day);
+                let left = self.left(window, day);
                 if left < most && (whole_days || left < MIN_TASK_MINUTES) {
                     continue;
                 }
@@ -373,7 +405,7 @@ impl Time {
                 self.give_back_all(&parts);
                 return None;
             };
-            let taken = rest.min(self.left(day));
+            let taken = rest.min(self.left(window, day));
             self.take(day, taken);
             parts.push((day, taken));
             rest -= taken;
@@ -406,7 +438,7 @@ impl Time {
                 self.give_back_all(&parts);
                 return None;
             };
-            let taken = rest.min(self.left(day));
+            let taken = rest.min(self.left(window, day));
             self.take(day, taken);
             parts.push((day, taken));
             rest -= taken;
@@ -432,6 +464,8 @@ struct Frame<'a> {
     without: Vec<Vec<NaiveDate>>,
     /// For the last work before a quiz or an exam of its course, the day of it.
     last_before: Vec<Option<NaiveDate>>,
+    /// Whether a task can only be done on the plan's first day (`only_today`).
+    late: Vec<bool>,
     /// How urgent a task is: the latest day, the priority and the kind of it and of what uses it,
     /// then its place in the model's list. A reading comes before what uses it.
     urgency: Vec<(NaiveDate, u8, u8, usize)>,
@@ -455,6 +489,7 @@ impl<'a> Frame<'a> {
             used_by: vec![None; tasks.len()],
             without: Vec::new(),
             last_before: vec![None; tasks.len()],
+            late: vec![false; tasks.len()],
             urgency: Vec::new(),
             room_first: false,
         };
@@ -503,7 +538,8 @@ impl<'a> Frame<'a> {
         // after it in the list.
         let (reads, uses): (Vec<usize>, Vec<usize>) =
             (0..tasks.len()).partition(|&at| tasks[at].kind.is_reading());
-        for at in uses.into_iter().chain(reads.into_iter().rev()) {
+        let order: Vec<usize> = uses.into_iter().chain(reads.into_iter().rev()).collect();
+        for &at in &order {
             // A reading that is needed before another one can begin doesn't wait for that one.
             if let Some(by) = frame.used_by[at] {
                 let windows = &frame.windows;
@@ -518,20 +554,57 @@ impl<'a> Frame<'a> {
                 frame.used_by[reading] = Some(by);
             }
         }
+        frame.late = frame.only_today(&time, &order);
         frame
     }
 
-    /// The plan's study days with `per_day` minutes each.
+    /// Which tasks have the plan's first day alone: no later study day in their window, or none
+    /// before the test they are the last work for; and the readings of one that has to be done that
+    /// day, or on the next study day when that can't hold both. `order`: a task before what it uses.
+    fn only_today(&self, time: &Time, order: &[usize]) -> Vec<bool> {
+        let last_in = |at: usize, high| {
+            let (low, _) = self.windows[at].ok()?;
+            time.days_in(self.window(at, low, high)).next_back()
+        };
+        let last_of = |at: usize| {
+            let (_, high) = self.windows[at].ok()?;
+            let before = self.last_before[at].map(|test| high.min(test - Duration::days(1)));
+            (before.and_then(|high| last_in(at, high))).or_else(|| last_in(at, high))
+        };
+        let mut last: Vec<Option<NaiveDate>> = (0..self.tasks.len()).map(last_of).collect();
+        for &at in order {
+            for &reading in &self.readings[at] {
+                let begins = self.windows[reading]
+                    .ok()
+                    .and_then(|(low, high)| time.days_in(self.window(reading, low, high)).next());
+                // (One that can only begin later comes after what uses it.)
+                let (Some(by), Some(begins)) = (last[at], begins) else {
+                    continue;
+                };
+                let mut by = by.max(begins);
+                if self.minutes(at) + self.minutes(reading) > time.per_day {
+                    by = last_in(reading, by - Duration::days(1)).unwrap_or(by);
+                }
+                last[reading] = last[reading].map(|own| own.min(by));
+            }
+        }
+        let first = self.input.start;
+        last.into_iter().map(|day| day == Some(first)).collect()
+    }
+
+    /// The plan's study days with `per_day` minutes each, the first one with what is left of it.
     fn time(&self, per_day: u32) -> Time {
         let start = self.input.start;
+        let (first, late) = rest_of_day(per_day, self.input.now);
         Time {
             start,
+            kept: late - first,
             per_day,
             room_first: self.room_first,
             days: (0..self.horizon)
                 .map(|offset| start + Duration::days(i64::from(offset)))
                 .filter(|day| !self.input.days_off.contains(&day.weekday()))
-                .map(|day| (day, per_day))
+                .map(|day| (day, if day == start { late } else { per_day }))
                 .collect(),
             weeks: vec![week_minutes(self.input.hours_per_week); self.horizon.div_ceil(7) as usize],
         }
@@ -592,6 +665,7 @@ impl<'a> Frame<'a> {
             low,
             high,
             without: &self.without[at],
+            late: self.late[at],
         }
     }
 
@@ -2466,6 +2540,7 @@ mod tests {
             PlannerInput {
                 // 2026-10-05 is a Monday.
                 start: day(5),
+                now: None,
                 horizon_days: 7,
                 hours_per_week: hours,
                 days_off,
@@ -3241,6 +3316,7 @@ mod tests {
         let days = [day(5), day(6), day(7), day(8)];
         let mut time = Time {
             start: day(5),
+            kept: 0,
             per_day: 85,
             room_first: false,
             days: days.iter().map(|day| (*day, 85)).collect(),
@@ -3253,6 +3329,7 @@ mod tests {
             low: day(5),
             high: day(8),
             without: &[],
+            late: false,
         };
         let parts = time.fit(window, 90, Prefer::First);
         let expected = vec![(day(5), 25), (day(6), 25), (day(7), 25), (day(8), 15)];
@@ -4469,6 +4546,165 @@ mod tests {
         );
     }
 
+    fn clock(hour: u32, minute: u32) -> Option<NaiveTime> {
+        NaiveTime::from_hms_opt(hour, minute, 0)
+    }
+
+    /// What a plan made during the day has of it: for any task, and for one of today alone.
+    #[test]
+    fn a_day_holds_what_is_left_of_it() {
+        for (per_day, now, expected) in [
+            (85, None, (85, 85)),
+            (85, clock(0, 0), (85, 85)),
+            (85, clock(19, 10), (85, 85)),
+            (85, clock(19, 12), (84, 85)),
+            (85, clock(20, 0), (60, 85)),
+            (85, clock(21, 0), (30, 85)),
+            (85, clock(21, 30), (15, 85)),
+            (85, clock(22, 0), (0, 85)),
+            (85, clock(23, 0), (0, 60)),
+            (85, clock(23, 50), (0, 10)),
+            (240, clock(14, 0), (240, 240)),
+            (240, clock(18, 0), (120, 240)),
+            (240, clock(21, 0), (30, 180)),
+            (0, clock(9, 0), (0, 0)),
+        ] {
+            assert_eq!(rest_of_day(per_day, now), expected, "{per_day} {now:?}");
+        }
+        // A minute that has begun is over.
+        let late = NaiveTime::from_hms_opt(23, 44, 1);
+        assert_eq!(rest_of_day(85, late), (0, 15));
+    }
+
+    /// In the evening a plan begins with what is left of the day, or tomorrow. Only what has no
+    /// other day may go on until midnight.
+    #[test]
+    fn a_plan_made_in_the_evening_leaves_the_evening_free() {
+        let known = Known::new();
+        let plain = |title: &str, minutes, latest| PlanTask {
+            material_ids: Vec::new(),
+            ..task(title, minutes, latest)
+        };
+        let plan = |now, days, tests: &[(String, NaiveDate)], tasks: &[PlanTask]| {
+            let input = PlannerInput {
+                now,
+                horizon_days: days,
+                tests,
+                ..known.input(10, &[Weekday::Wed])
+            };
+            let output = schedule(tasks, &input);
+            let days = tasks.iter().map(|task| days_of(&output, &task.title));
+            (days.collect::<Vec<_>>(), output)
+        };
+        let placed = |now, days, tests: &[(String, NaiveDate)], tasks: &[PlanTask]| {
+            plan(now, days, tests, tasks).0
+        };
+        // Ten hours in six days are 100 minutes a day. (Monday to Sunday, without Wednesday.)
+        let tasks = [plain("Read ahead", 60, None), plain("Problems", 60, None)];
+        let (monday, tuesday, thursday) = (day(5), day(6), day(8));
+        assert_eq!(
+            placed(clock(9, 0), 7, &[], &tasks),
+            [[(monday, 60)], [(tuesday, 60)]]
+        );
+        assert_eq!(
+            placed(clock(21, 0), 7, &[], &tasks),
+            [[(tuesday, 60)], [(thursday, 60)]]
+        );
+        // What fits into half an hour still goes today, where nothing else has room.
+        let full = [
+            plain("Work on A2", 100, Some(tuesday)),
+            plain("Terms", 30, Some(tuesday)),
+        ];
+        assert_eq!(
+            placed(clock(21, 0), 7, &[], &full),
+            [[(tuesday, 100)], [(monday, 30)]]
+        );
+        let (days, output) = plan(clock(21, 40), 7, &[], &full);
+        assert!(days[1].is_empty());
+        let reason = output.unscheduled[0].reason;
+        assert_eq!(reason, UnscheduledReason::NoTimeBeforeLatest);
+
+        // Due today; and the last review before tomorrow's exam, with the reading it needs.
+        let of = |kind, title: &str, minutes, latest| PlanTask {
+            course_id: Some("c1".into()),
+            kind,
+            material_ids: vec!["m1".into()],
+            ..task(title, minutes, latest)
+        };
+        let exam = [("c1".to_string(), tuesday)];
+        let tasks = [
+            plain("Hand in the form", 20, Some(monday)),
+            of(TaskKind::Read, "Read chapter 4", 30, None),
+            of(TaskKind::Review, "Go over it", 45, Some(tuesday)),
+            plain("Read ahead", 60, None),
+        ];
+        assert_eq!(
+            placed(clock(21, 0), 7, &exam, &tasks),
+            [
+                [(monday, 20)],
+                [(monday, 30)],
+                [(monday, 45)],
+                [(tuesday, 60)]
+            ]
+        );
+        // The last practice is like a review, though it could be on the day of the exam.
+        let practice = [of(TaskKind::Practice, "Practice quiz", 60, Some(tuesday))];
+        assert_eq!(placed(clock(21, 0), 7, &exam, &practice), [[(monday, 60)]]);
+        assert_eq!(placed(clock(21, 0), 7, &[], &practice), [[(tuesday, 60)]]);
+
+        // A reading for what is due tomorrow: tomorrow too if there is room for both, else tonight.
+        for (minutes, read_on) in [(40, tuesday), (60, monday)] {
+            let tasks = [
+                of(TaskKind::Read, "Read chapter 4", minutes, None),
+                of(TaskKind::PrepareDeadline, "Plan A2", 60, Some(tuesday)),
+            ];
+            assert_eq!(
+                placed(clock(21, 0), 7, &[], &tasks),
+                [[(read_on, minutes)], [(tuesday, 60)]]
+            );
+        }
+
+        // A reading that begins on the day of the exam, the one before it can wait for tomorrow.
+        let wednesday = [("c1".to_string(), thursday)];
+        let released = PlanTask {
+            material_ids: vec!["m1".into(), "m2".into()],
+            earliest: Some(thursday),
+            ..of(TaskKind::Read, "Read chapter 5", 60, None)
+        };
+        let uses = PlanTask {
+            material_ids: vec!["m2".into()],
+            ..of(TaskKind::Practice, "Practice quiz", 45, Some(thursday))
+        };
+        let tasks = [
+            of(TaskKind::Read, "Read chapter 4", 60, None),
+            released,
+            uses,
+        ];
+        let on = placed(clock(22, 30), 7, &wednesday, &tasks);
+        assert_eq!(on[0], [(tuesday, 60)]);
+
+        // Tomorrow is a day off, and there is none after it; then a plan of one day.
+        let tasks = [plain("Read ahead", 60, None), plain("Problems", 40, None)];
+        for (start, days) in [(6, 2), (6, 1), (5, 1)] {
+            let input = PlannerInput {
+                start: day(start),
+                now: clock(21, 0),
+                horizon_days: days,
+                ..known.input(10, &[Weekday::Wed])
+            };
+            let output = schedule(&tasks, &input);
+            let on = |title| days_of(&output, title);
+            assert_eq!(on("Read ahead"), [(day(start), 60)]);
+            assert_eq!(on("Problems"), [(day(start), 40)]);
+        }
+        // Until midnight there is an hour, or nothing.
+        let (days, _) = plan(clock(23, 0), 1, &[], &tasks);
+        assert_eq!(days, [vec![(monday, 60)], vec![]]);
+        let (days, output) = plan(clock(23, 50), 1, &[], &tasks);
+        assert_eq!(days, [vec![], vec![]]);
+        assert_eq!(output.plan.horizon_start, monday);
+    }
+
     /// A tiny deterministic generator (xorshift64*), so the property test needs no crate.
     struct Rng(u64);
 
@@ -4485,7 +4721,8 @@ mod tests {
     }
 
     /// Scheduler properties over random tasks and settings: every item lies inside the horizon,
-    /// its task's window and a study day; no day holds more than its capacity; limits hold; every
+    /// its task's window and a study day; no day holds more than its capacity, nor the first one
+    /// more than is left of it at any time of day; limits hold; every
     /// task is either placed (but for a rest of under 15 minutes) or unscheduled; no part is
     /// shorter than 15 minutes; a week holds its hours at most; what finds a place by urgency alone
     /// finds one; a task left out has one true reason.
@@ -4505,10 +4742,15 @@ mod tests {
         let known_courses: HashSet<String> = ["c1", "c2"].map(String::from).into();
         let mut pairs = 0;
         let mut without_room = 0;
+        let (mut evenings, mut late_days) = (0, 0);
         for round in 0..1000 {
             let start = day(1) + Duration::days(rng.below(30) as i64);
             let horizon_days = 1 + rng.below(u64::from(MAX_HORIZON_DAYS)) as u32;
             let hours_per_week = rng.below(40) as u32;
+            let now = match rng.below(3) {
+                0 => None,
+                _ => clock(12 + rng.below(12) as u32, rng.below(60) as u32),
+            };
             let days_off: Vec<Weekday> = weekdays
                 .iter()
                 .copied()
@@ -4546,6 +4788,7 @@ mod tests {
                 .collect();
             let input = PlannerInput {
                 start,
+                now,
                 horizon_days,
                 hours_per_week,
                 days_off: &days_off,
@@ -4657,14 +4900,27 @@ mod tests {
                 *weeks.entry((*date - start).num_days() / 7).or_default() += minutes;
             }
             assert!(weeks.values().all(|m| *m <= hours_per_week * 60));
+            // (The first day's: of the tasks that could go on another day, and of all.)
+            let (for_any, for_all) = rest_of_day(per_day, now);
+            let first_day = |at: &usize| days[*at].iter().find(|(date, _)| *date == start);
+            let free = (0..tasks.len()).filter(|at| !frame.late[*at]);
+            let free: u32 = free
+                .filter_map(|at| first_day(&at))
+                .map(|part| part.1)
+                .sum();
+            assert!(free <= for_any, "round {round}: {free} of {for_any}");
+            evenings += usize::from(for_any < per_day && free > 0);
             for (date, minutes) in used {
-                assert!(minutes <= per_day, "round {round}: {date} holds {minutes}");
+                let most = if date == start { for_all } else { per_day };
+                late_days += usize::from(date == start && minutes > for_any);
+                assert!(minutes <= most, "round {round}: {date} holds {minutes}");
             }
             assert!(out.plan.items.len() <= MAX_PLAN_ITEMS);
             assert_eq!((out.plan.horizon_start, out.plan.horizon_end), (start, end));
         }
         assert!(pairs > 300, "{pairs}");
         assert!(without_room > 300, "{without_room}");
+        assert!(evenings > 20 && late_days > 20, "{evenings} {late_days}");
     }
 
     /// The answer to a question that is named goes, in words too, and so does one that stands behind

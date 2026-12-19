@@ -1795,6 +1795,15 @@ fn a_moment_is_shown_on_the_students_clock() {
         let local = at.local(instant.to_utc());
         assert_eq!(local, instant, "{zone}: the same moment");
         assert_eq!(local.date_naive(), at.local_date(instant.to_utc()));
+        // The time of day, for who asks on that day; none on a day that was chosen.
+        let asked = |today| AsOf {
+            now: instant.to_utc(),
+            today,
+            ..at
+        };
+        let day = local.date_naive();
+        assert_eq!(asked(day).time_of_day(), Some(local.time()));
+        assert_eq!(asked(day + chrono::Duration::days(1)).time_of_day(), None);
         local.to_rfc3339()
     };
     for (zone, instant, local) in [
