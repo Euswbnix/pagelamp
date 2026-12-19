@@ -280,8 +280,11 @@ On the main branch for the next pre-release; in no release yet.
   year's outline when this year's is there (its heading gives the old term, and nothing in it is of
   this year), and the university's dates where the course gives its own. The day of a registration,
   a resit or a revision class is no exam, and the end of a unit, a novel or the homework help isn't
-  the last class. Nor is a deadline; where work is due on a day of class after the last topic, it
-  asks. Where it can't be sure it proposes nothing, or lists what to compare.
+  the last class. The first and last class come from the schedule alone: a list of deadlines, labs or
+  quizzes beside it with weeks and dates of its own no longer moves them, whatever it names. Where
+  two lists may be the schedule, or work is due on a day of class after the last topic, it asks.
+  Where it can't be sure it proposes nothing, or lists what to compare. "Dec 14, 2 pm: Final exam"
+  gives the exam's day, and an exam weeks before the last class is listed.
 - More course outlines are found by their names: names with underscores or with their words joined,
   "Module guide", "Course handbook", "Unit profile", "Plan de cours", "Descriptif du cours",
   "Seminarplan", "Kursübersicht", "课程说明" and the like, and files that are named only after the
