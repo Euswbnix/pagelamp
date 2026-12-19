@@ -449,8 +449,13 @@ fn a_date_of_another_years_material_is_named() {
     let halves = proposal.calendar.segments.iter();
     let firsts: Vec<_> = halves.map(|half| half.first_class).collect();
     assert_eq!(firsts, [day("2026-09-08")]);
-    // A date without a year is of its own material's year.
-    let proposal = beside("DEM101 Demos, Fall 2025\nFinal exam: April 20.");
+    // A date without a year is of its own material's year. (The scan leaves last year's outline
+    // out; a reader had both.)
+    let last_year = "DEM101 Demos, Fall 2025\nFinal exam: April 20.";
+    assert_eq!(beside(last_year).calendar.final_exam_on, None);
+    let both = inputs(&[("outline", &*outline), ("other", last_year)], FALL);
+    let answer = scan::scan(&both.sources);
+    let proposal = both.propose(&answer, &both.sources, None).unwrap();
     assert_eq!(proposal.calendar.final_exam_on, Some(day("2026-04-20")));
     let codes: Vec<_> = proposal.not_shown.iter().map(|what| what.code).collect();
     assert_eq!(codes, [NotShownCode::AnotherYear, NotShownCode::Year]);

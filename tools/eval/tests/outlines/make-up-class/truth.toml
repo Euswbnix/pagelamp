@@ -1,0 +1,29 @@
+# What must not be proposed, or is easy to get wrong:
+# - 8 April as the last class: it is a make-up for 11 March, and the outline says that the last class is on 1 April and the term's classes are over by then
+# - 6 April as the last class: that is the university's last day
+# - a date for the exam: the registrar gives it later
+
+about = "Questions and answers: one evening is cancelled, and its make-up class comes after the last class"
+tags = ["prose", "winter", "no_year", "evening", "make_up"]
+folder = "DEM267H7 Small Theatres"
+expected = "proposal"
+
+not_stated = ["final_exam", "weeks"]
+stated_term = { text = "Winter 2027", quote = "Questions and answers about the course (Winter 2027)" }
+exam_period = { start = "2027-04-12", end = "2027-04-23", quote = "The exam period goes from April 12 to April 23" }
+
+[[segment]]
+first_class = { date = "2027-01-07", quote = "Our first class is on Thursday, January 7" }
+last_class = { date = "2027-04-01", quote = "Our last class is on Thursday, April 1" }
+
+[[break]]
+label = "Reading week"
+start = "2027-02-15"
+end = "2027-02-19"
+quote = "Reading week is February 15 to 19"
+
+[[break]]
+label = "No class"
+start = "2027-03-11"
+end = "2027-03-11"
+quote = "there is no class on\nThursday, March 11"

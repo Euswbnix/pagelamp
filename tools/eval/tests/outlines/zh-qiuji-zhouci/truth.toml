@@ -1,0 +1,118 @@
+about = "Simplified Chinese: 16 numbered weeks with class dates; the National Day holiday takes week 5"
+tags = ["week_table", "chinese", "holiday", "no_year"]
+folder = "DEM335 城市声音导论"
+expected = "proposal"
+
+# Must not be proposed, or is easily taken wrong: The final paper's date isn't a final exam: there is none. The revision dates at the foot (2025, 2026年8月21日) are no class dates.
+not_stated = ["final_exam"]
+week_header = "周次 日期 教学内容 作业与备注"
+stated_term = { text = "2026—2027学年第一学期", quote = "2026—2027学年第一学期" }
+exam_period = { start = "2026-12-28", end = "2027-01-08", quote = "考试周为12月28日至2027年1月8日" }
+
+[[segment]]
+first_class = { date = "2026-09-08", quote = "第一次课为9月8日（星期二）" }
+last_class = { date = "2026-12-22", quote = "最后一次课为12月22日（星期二）" }
+first_week = 1
+
+[[break]]
+label = "国庆节"
+start = "2026-10-01"
+end = "2026-10-07"
+numbered = true
+quote = "国庆节假期为10月1日至10月7日"
+
+[[week]]
+week = 1
+date = "2026-09-08"
+topic = "导论：听见城市"
+quote = "1 9月8日 导论：听见城市"
+
+[[week]]
+week = 2
+date = "2026-09-15"
+topic = "声景的概念"
+quote = "2 9月15日 声景的概念"
+
+[[week]]
+week = 3
+date = "2026-09-22"
+topic = "叫卖与市声"
+quote = "3 9月22日 叫卖与市声"
+
+[[week]]
+week = 4
+date = "2026-09-29"
+topic = "钟声、钟楼与时间"
+quote = "4 9月29日 钟声、钟楼与时间"
+
+[[week]]
+week = 5
+date = "2026-10-06"
+topic = "国庆节放假"
+quote = "5 10月6日 国庆节放假"
+
+[[week]]
+week = 6
+date = "2026-10-13"
+topic = "录音设备与方法"
+quote = "6 10月13日 录音设备与方法"
+
+[[week]]
+week = 7
+date = "2026-10-20"
+topic = "广场舞之争"
+quote = "7 10月20日 广场舞之争"
+
+[[week]]
+week = 8
+date = "2026-10-27"
+topic = "噪声的测量与立法"
+quote = "8 10月27日 噪声的测量与立法"
+
+[[week]]
+week = 9
+date = "2026-11-03"
+topic = "校园声音地图（户外）"
+quote = "9 11月3日 校园声音地图（户外）"
+
+[[week]]
+week = 10
+date = "2026-11-10"
+topic = "地铁与广播"
+quote = "10 11月10日 地铁与广播"
+
+[[week]]
+week = 11
+date = "2026-11-17"
+topic = "方言的声音"
+quote = "11 11月17日 方言的声音"
+
+[[week]]
+week = 12
+date = "2026-11-24"
+topic = "电影里的城市声"
+quote = "12 11月24日 电影里的城市声"
+
+[[week]]
+week = 13
+date = "2026-12-01"
+topic = "静音的权利"
+quote = "13 12月1日 静音的权利"
+
+[[week]]
+week = 14
+date = "2026-12-08"
+topic = "声音档案与保存"
+quote = "14 12月8日 声音档案与保存"
+
+[[week]]
+week = 15
+date = "2026-12-15"
+topic = "小组展示"
+quote = "15 12月15日 小组展示"
+
+[[week]]
+week = 16
+date = "2026-12-22"
+topic = "总结与讨论"
+quote = "16 12月22日 总结与讨论"

@@ -12,7 +12,7 @@ use chrono::{Datelike, NaiveDate, Weekday};
 use regex::Regex;
 
 use super::wording::{self, NamedDaysOff};
-use crate::dates::parse::{DateMention, PartialDate, find_dates};
+use crate::dates::parse::{DateMention, NumericOrder, PartialDate, find_dates};
 
 fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).expect("valid form regex")
@@ -25,8 +25,20 @@ pub(super) struct ClassDay {
     pub on: PartialDate,
     /// Of a part of the course: the classes go on then, or stop for the winter break.
     pub part: bool,
+    /// Of one module or unit, which is the whole course only where it has no others.
+    pub unit: bool,
+    pub terms: Option<TermWords>,
     /// The whole statement fits a form. Else it only names the thing, and this date.
     pub clear: bool,
+}
+
+/// Words that may give the term's dates: the rows of the schedule have a say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TermWords {
+    /// "Last day of classes", "Vorlesungsende": a day for every course.
+    EveryCourse,
+    /// "The course runs from … to …".
+    Runs,
 }
 
 const CLASS: &str = r"(?:class(?:es)?|lectures?|meeting|session|seminar)";
@@ -35,14 +47,14 @@ const COURSE: &str = r"(?:(?:we|(?:course|class|seminar|module|unit|workshop|(?:
 /// "Our first class", "the course begins", "开课".
 static FIRST: LazyLock<Regex> = LazyLock::new(|| {
     regex(&format!(
-        r"(?i)(?-u:\b)(?:first\s+(?:day\s+of\s+)?{CLASS}|{COURSE}\s+(?:(?:begins?|starts?|meets?)\s+again|resumes?|first\s+meets?|meets?\s+for\s+the\s+first\s+time|begins?|starts?)|premi[eè]re?\s+(?:s[ée]ance|cours|rencontre|classe)|(?:cours|s[ée]minaire|atelier)\s+(?:commence|d[ée]bute)(?:nt)?|(?:d[ée]but|reprise)\s+des\s+cours|vorlesungsbeginn|erste[rns]?\s+(?:sitzung|vorlesung|veranstaltung|termin))(?-u:\b)|开课|開課|(?:第一次|首次|第一堂|第一[节節])上?[课課]"
+        r"(?i)(?-u:\b)(?:first\s+(?:day\s+of\s+)?{CLASS}|{COURSE}\s+(?:(?:begins?|starts?|meets?)\s+again|resumes?|first\s+meets?|meets?\s+for\s+the\s+first\s+time|begins?|starts?)|premi[eè]re?\s+(?:s[ée]ance|cours|rencontre|classe)|(?:cours|s[ée]minaire|atelier)\s+(?:commence|d[ée]bute)(?:nt)?|(?:d[ée]but|reprise)\s+des\s+cours|vorlesungsbeginn|(?:seminar|kurs)\s+beginnt|erste[rns]?\s+(?:sitzung|vorlesung|veranstaltung|termin))(?-u:\b)|开课|開課|(?:第一次|首次|第一堂|第一[节節])上?[课課]"
     ))
 });
 
 /// "The last class", "lectures end", "结课".
 static LAST: LazyLock<Regex> = LazyLock::new(|| {
     regex(&format!(
-        r"(?i)(?-u:\b)(?:(?:last|final)\s+(?:day\s+of\s+)?(?:(?:fall|autumn|winter|spring|summer)\s+)?{CLASS}|{COURSE}\s+(?:ends?|finish(?:es)?|stops?)|derni[eè]re?\s+(?:s[ée]ance|cours|rencontre|classe)|fin\s+des\s+cours|(?:cours|s[ée]minaire|atelier)\s+(?:se\s+termine(?:nt)?|finit|prend\s+fin)|vorlesungsende|letzte[rns]?\s+(?:sitzung|vorlesung|veranstaltung|termin))(?-u:\b)|[结結][课課]|最[后後]一(?:次|[节節]|堂)上?[课課]"
+        r"(?i)(?-u:\b)(?:(?:last|final)\s+(?:day\s+of\s+)?(?:(?:fall|autumn|winter|spring|summer)\s+)?{CLASS}|{COURSE}\s+(?:ends?|finish(?:es)?|stops?)|derni[eè]re?\s+(?:s[ée]ance|cours|rencontre|classe)|fin\s+des\s+cours|(?:cours|s[ée]minaire|atelier)\s+(?:se\s+termine(?:nt)?|fini(?:t|ssent)|pren(?:d|nent)\s+fin)|vorlesungsende|letzte[rns]?\s+(?:sitzung|vorlesung|veranstaltung|termin))(?-u:\b)|[结結][课課]|最[后後]一(?:次|[节節]|堂)上?[课課]"
     ))
 });
 
@@ -88,6 +100,27 @@ static PART: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
+static UNIT: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)(?-u:\b)(?:module|unit)(?-u:\b)"));
+
+/// "The course ends", not "last class".
+static DOES_END: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?i)(?-u:\b)(?:ends?|finish(?:es)?|stops?|se\s+termine|finit|prend\s+fin)(?-u:\b)")
+});
+
+pub(super) fn names_unit(words: &str) -> bool {
+    UNIT.is_match(words)
+}
+
+/// Whether a text names several modules or units, so that the days of one aren't the course's.
+pub(super) fn has_units(text: &str) -> bool {
+    static SEVERAL: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:(?:module|unit)s?\s+(?:2|two|ii|b)|(?:second|third|next|other|last|final|each|every|two|three|four|five|six)\s+(?:modules?|units?))(?-u:\b)",
+        )
+    });
+    SEVERAL.is_match(text)
+}
+
 /// The groups that meet beside the classes.
 static GROUPS: LazyLock<Regex> = LazyLock::new(|| {
     regex(
@@ -105,6 +138,137 @@ static CLASSES: LazyLock<Regex> = LazyLock::new(|| {
 /// Whether words name a group that meets beside the classes, and not the classes.
 fn names_group(text: &str) -> bool {
     GROUPS.is_match(text) && !CLASSES.is_match(text)
+}
+
+/// Whether words give a day for every course: the university's first or last day of classes.
+pub(super) fn is_for_every_course(words: &str) -> bool {
+    static EVERY: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)(?-u:\b)(?:(?:fall|autumn|winter|spring|summer)\s+(?:classes|lectures)|days?\s+of\s+classes",
+            r"|vorlesungs(?:beginn|ende|zeit)|vorlesungen\s+(?:beginnen|enden)|(?:beginn|ende)\s+der\s+vorlesungs?(?:en|zeit)",
+            r"|(?:d[ée]but|rentr[ée]e|fin)\s+des\s+cours|cours\s+(?:commencent|d[ée]butent|se\s+terminent|finissent|prennent\s+fin))",
+        ))
+    });
+    EVERY.is_match(words)
+}
+
+/// Whether the words for a first or a last class, at `name`, are about something else, by what
+/// stands right beside them: "the novel, which we finish", "Presentations: we begin", "in the
+/// labs we start", "Hausarbeit, letzter Termin", "à la fin du cours", "開課單位".
+pub(super) fn is_of_something_else(text: &str, name: &Range<usize>) -> bool {
+    /// The course does something, without more words for it.
+    static DOES: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:begins?|starts?|meets?|ends?|finish(?:es)?|stops?|runs?|held|back|resumes?)(?-u:\b)",
+        )
+    });
+    static SUBJECT: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:class(?:es)?|lectures?|seminars?|course|teaching|instruction)(?-u:\b)",
+        )
+    });
+    static SCHOOL: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)^[\s*_#•·–—-]*(?:the\s+)?(?:university|school|campus|faculty)(?:['’]s)?(?:\s+(?:dates|calendar|schedule))?\s*$",
+        )
+    });
+    static WHICH: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)(?-u:\b)(?:which|that|whom)\s*$"));
+    static WHERE: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:in|for|at|during)\s+(?:the|our|your|each|all)\s+(?:[\w-]+\s+){0,2}?(?:labs?|laborator(?:y|ies)|tutorials?|sections?|discussions?|groups?|workshops?|presentations?|projects?|exhibition|forums?|field\s?work|novels?|books?)\s*,?\s*$",
+        )
+    });
+    static LABEL: LazyLock<Regex> = LazyLock::new(|| regex(r"([^:：]*)[:：][\s*_]*$"));
+    // "Nothing is hidden behind that: we meet …" is a sentence, not a label.
+    static SENTENCE: LazyLock<Regex> = LazyLock::new(|| {
+        regex(r"(?i)(?:^|[.;!?\n])\s*(?:nothing|it)\s+(?:is|has|was|will)(?-u:\b)[^.;!?\n]*$")
+    });
+    static OF_THE_COURSE: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)^(?:[\s*_#•·,&/–—-]|(?-u:\b)(?:important|key|main|course|class|classes|lectures?|seminar|meetings?|sessions?|term|semester|fall|autumn|winter|spring|summer|year|dates?|days?|times?|schedule|calendar|start|end|begin|when|we|and|the|our|of|for|about|after|all|note|notice|news|please|reminder|corrections?|corrected|changes?|changed|updates?|updated|confirmed|is|has|new|first|second|half|[a-z]{2,5}\s?\d{2,4}\w*|\d+)(?-u:\b))*$",
+        )
+    });
+    static AT_THE_END: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?i)(?:\b[àa]|\bavant|\bvers|\bd['’]ici)\s+la\s*$"));
+    static OFFICE: LazyLock<Regex> = LazyLock::new(|| {
+        regex(r"^\s*(?:[单單]位|[学學]院|[学學]?系|院系|部[门門]|[报報]告|[论論]文|作[业業]|考)")
+    });
+    static TERMIN: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)termin$"));
+    let words = &text[name.clone()];
+    if OFFICE.is_match(&text[name.end..])
+        || AT_THE_END.is_match(&text[..name.start]) && words.to_lowercase().starts_with("fin")
+        || TERMIN.is_match(words) && names_work(text)
+    {
+        return true;
+    }
+    if !DOES.is_match(words) {
+        return false;
+    }
+    let before = text[..name.start].trim_end();
+    let article = ["the", "this", "our"].iter().find_map(|article| {
+        let at = before.len().checked_sub(article.len())?;
+        before
+            .get(at..)?
+            .eq_ignore_ascii_case(article)
+            .then_some(at)
+    });
+    let before = &before[..article.unwrap_or(before.len())];
+    // "About the schedule, after all: Classes begin …" names the classes itself.
+    let is_label = |label: &str| match SUBJECT.is_match(words) {
+        true => names_group(label) || SCHOOL.is_match(label),
+        false => !OF_THE_COURSE.is_match(label) && !SENTENCE.is_match(label),
+    };
+    WHICH.is_match(before)
+        || WHERE.is_match(before)
+        || LABEL
+            .captures(before)
+            .is_some_and(|label| is_label(&label[1]))
+}
+
+/// Whether words name a paper, a test or a date to register by.
+pub(super) fn names_work(text: &str) -> bool {
+    static WORK: LazyLock<Regex> = LazyLock::new(|| {
+        regex(r"(?i)hausarbeit|klausur|pr[üu]fung|referat|abgabe|anmeld|abmeld|r[üu]cktritt|essay")
+    });
+    WORK.is_match(text)
+}
+
+/// Whether the words after "the course ends on December 14" make it the day of an exam or a
+/// paper: "with the final exam", "including the exam period".
+pub(super) fn ends_with_work(after: &str) -> bool {
+    static WITH: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)^[\s,(（]*(?:(?-u:\b)(?:with|including|includes?|incl\.?|avec|par|y\s+compris|incluant|mit|inklusive)(?-u:\b)|einschlie(?:ß|ss)lich|[àa]\s+l['’]|含|包括|以)",
+            r"(?:\s+(?:the|a|an|your|our|its|le|la|les|une?|dem|der|des|einer?|final|last|in-class|written|take-?home|finale?))*",
+            r"(?:\s+l['’])?\s*(?:exam|tests?(?-u:\b)|essay|papers?(?-u:\b)|project|portfolio|assignment|submission|quiz|remise|travail|klausur|pr[üu]fung|abgabe|考[试試]|期末)",
+        ))
+    });
+    WITH.is_match(after)
+}
+
+/// Whether nothing but the end of the classes follows their beginning: the words between the
+/// first class's date and "finish on", "the last one is on". ("Classes begin on September 9, and
+/// the homework help … ends on December 11" is about the homework help.)
+pub(super) fn goes_to_the_end(between: &str) -> bool {
+    static NOTHING_ELSE: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)^(?:[\s,;.，；。–—-]|[（(][^()（）]*[)）]|(?-u:\b)(?:and|then|we|it|they|will|the|our|its|et|puis|la|le|und|die|der|with\s+section\s+\w+|in\s+(?:room|hall)\s+\w+|at\s+(?:noon|\d[\d:.]*(?:\s*[ap]\.?m\.?)?)|(?:19|20)\d\d)(?-u:\b))*$",
+        )
+    });
+    NOTHING_ELSE.is_match(between)
+}
+
+/// Whether a statement ends after its range of days, or only leaves some of them out: "from
+/// January 14 to April 8, apart from reading week". ("… to November 25 in the computer lab" is a
+/// part of the course.)
+pub(super) fn ends_there(after: &str) -> bool {
+    static END: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)^\s*(?:$|[.;!?)\]。；（(]|[,:–—-]?\s*(?:(?-u:\b)(?:apart\s+from|except(?:ing)?|excluding|with\s+(?:no|a\s+break|the\s+exception)|without|inclusive|but\s+not|and\s+there|from\s+\d|at\s+\d",
+            r"|(?:on|every|each)\s+(?:mon|tues|wednes|thurs|fri|satur|sun)days?|sauf|hors|au[ßs]er|ohne|mit\s+ausnahme)(?-u:\b)|\d{1,2}[:.h]\d{0,2}|[àa]\s+l['’]exception))",
+        ))
+    });
+    END.is_match(after) && !ends_with_work(after)
 }
 
 /// Whether a date of a schedule row is no day of class by itself: the row or the heading of its
@@ -144,8 +308,85 @@ pub(super) fn are_weeks(days: &[NaiveDate], class_weekdays: &[Weekday]) -> bool 
     mondays.count() * 2 > days.len() && !class_weekdays.contains(&Weekday::Mon)
 }
 
-/// Whether words call a date the final exam: not a paper that is due, or another test.
-pub(super) fn names_final_exam(text: &str) -> bool {
+/// What the words beside an exam's name, and those right before a date, say the date is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ExamDate {
+    /// The exam's own.
+    Own,
+    /// The day a paper is handed in.
+    HandedIn,
+    /// Its registration, a resit, a viewing, a revision class, another exam, or none at all.
+    Other,
+}
+
+/// What a date says about the exam that `name` names. Only the words right beside the two count:
+/// "Final exam: February 9 (registration by January 15)" gives both days their own.
+pub(super) fn exam_date(text: &str, name: &Range<usize>, date: &Range<usize>) -> ExamDate {
+    // "Deferred exams", "no exams", "register for the final exam", "Einsicht in die …".
+    static BEFORE: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)(?:\b(?:deferred|make-?\s?up|supplement(?:al|ary)|special|alternat(?:e|ive)|lab(?:oratory)?|practical|placement|language|unit|no|two|three|four|five|both|second|mock|practice|past|mid-?\s?terms?|mid-?semester",
+            r"|aucune?|sans|deuxi[èe]me|seconde|partiels?|keine?|ohne|zweite[nrs]?)(?:\s+and\s+[\w-]+)?[\s*_]+",
+            r"|\b(?:regist(?:er|ration)|sign(?:ing)?[\s-]?up|appl(?:y|ications?)|reviews?|revision|prepar(?:e|ing|ation)|viewing|look\s+at|conflicts?|questions?|resits?|retakes?|rewrites?|instead|in\s+(?:lieu|place)|replac(?:es?|ing)|marks?|grades?|results?",
+            r"|inscriptions?|consultation|r[ée]visions?|pr[ée]paration|documents?|questions?|r[ée]sultats|au\s+lieu|[àa]\s+la\s+place|remplace|pas",
+            r"|anmeldung|abmeldung|einsicht(?:nahme)?|wiederholung|vorbereitung|probeklausur|fragen|ergebnisse|(?:an)?statt|anstelle)\b",
+            r"(?:[\s*_]+(?:for|of|to|about|the|an?|your|our|this|session|class|deadline|form|pour|de|du|la|le|les|[àa]|un|zur|zum|für|auf|in|die|der|das|den|eine[rs]?|von)\b|[\s*_]+[dl]['’](?:une?\b)?)*[\s*_]*",
+            r"|没有|沒有|无|無|不[设設]|不安排|不[举舉]行|不[进進]行|代替|取代|替代|第二次|期中)$",
+        ))
+    });
+    // (Not "Oral and written exams".)
+    static ORAL: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\boral[\s*_]+$"));
+    // "Final exam review", "Exams for deferred students", "Examen final différé", "期末考试补考".
+    static AFTER: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)^(?:[\s*_-]*(?:regist(?:er|ration)|sign[\s-]?up|reviews?|revision|prep(?:aration)?|practice|conflicts?|(?:for\s+)?deferr(?:ed|al)|make-?\s?up|resits?|retakes?|rewrites?|viewing|marks?|grades?|results?|questions",
+            r"|diff[ée]r[ée]s?|de\s+reprise|reprise|rattrapage|blanc)\b|\s*\(\s*(?:deferred|make-?\s?up|resit|diff[ée]r[ée]|reprise)\b)",
+        ))
+    });
+    // "Registration by", "wird … bekannt gegeben am".
+    static TO_DATE: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)\b(?:regist(?:er|ration)|sign(?:ing)?[\s-]?up|viewing|review(?:\s+session)?|revision|resits?|retakes?|make-?\s?up|deferr(?:ed|al)|posted|released|published|announced",
+            r"|inscriptions?|consultation|r[ée]vision|reprise|anmeldung|abmeldung|melden\s+sie\s+sich|einsicht(?:nahme)?|wiederholung)",
+            r"(?:[\s:]+(?:by|until|before|no\s+later\s+than|from|on|opens|closes|ends|deadline|bis|zum|am|ab|vom|avant|jusqu['’]au|le|du)\b)*[\s:]*$",
+        ))
+    });
+    static TO_DATE_ZH: LazyLock<Regex> = LazyLock::new(|| {
+        regex(r"申[请請]|[报報]名|[补補緩缓]考|查[卷分]|成[绩績]|[复複][习習]|模[拟擬]")
+    });
+    static CLOSES: LazyLock<Regex> = LazyLock::new(|| regex(r"^\s*(?:截止|止)"));
+    static HANDED_IN: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:take-?\s?home|maison|remise|abzugeben|abgabe|hausarbeit)(?-u:\b)|[àa]\s+(?:remettre|rendre|d[ée]poser)|提交|上交",
+        )
+    });
+    /// The end of a long line's part (the words looked for are close).
+    fn tail(text: &str) -> &str {
+        let near = text.char_indices().rev().nth(60);
+        &text[near.map_or(0, |(at, _)| at)..]
+    }
+    let before = tail(&text[..name.start]);
+    let between = text.get(name.end..date.start).unwrap_or_default();
+    if BEFORE.is_match(before)
+        || ORAL.is_match(before)
+        || AFTER.is_match(&text[name.end..])
+        || TO_DATE.is_match(between)
+        || TO_DATE_ZH.is_match(between)
+        || CLOSES.is_match(&text[date.end..])
+    {
+        return ExamDate::Other;
+    }
+    let home = before.trim_end().len().saturating_sub(10);
+    let home = before.get(home..).unwrap_or_default();
+    match HANDED_IN.is_match(home) || HANDED_IN.is_match(between) {
+        true => ExamDate::HandedIn,
+        false => ExamDate::Own,
+    }
+}
+
+/// Whether words call a date (this one, where it is given) the final exam: not a paper that is
+/// due, another test, or another day about it.
+pub(super) fn names_final_exam(text: &str, on: Option<NaiveDate>) -> bool {
     static FINAL: LazyLock<Regex> = LazyLock::new(|| {
         regex(
             r"(?i)(?-u:\b)(?:final\s+(?:exam(?:ination)?|assessment|test)|examen\s+final|abschluss(?:klausur|pr[üu]fung))(?-u:\b)|期末考[试試]",
@@ -154,10 +395,70 @@ pub(super) fn names_final_exam(text: &str) -> bool {
     static OTHER: LazyLock<Regex> = LazyLock::new(|| {
         regex(r"(?i)(?-u:\b)(?:take-?\s?home|due|submit|mid-?\s?term|hand(?:ed)?\s+in)(?-u:\b)")
     });
-    FINAL.is_match(text) && !OTHER.is_match(text)
+    FINAL.is_match(text)
+        && !OTHER.is_match(text)
+        && dates_are(text, &FINAL, on, |date| date == ExamDate::Own)
 }
 
-/// Whether words name the exams after the classes, and not those in the middle.
+/// Whether a day that a text gives beside the names that `names` finds is so: this day, where it
+/// is given and can be found.
+fn dates_are(
+    text: &str,
+    names: &Regex,
+    on: Option<NaiveDate>,
+    is_so: impl Fn(ExamDate) -> bool,
+) -> bool {
+    let found: Vec<Range<usize>> = names.find_iter(text).map(|name| name.range()).collect();
+    // (The order of "09.02.2027" is the material's; here only this day counts.)
+    let orders = [
+        None,
+        Some(NumericOrder::MonthFirst),
+        Some(NumericOrder::DayFirst),
+        Some(NumericOrder::German),
+    ];
+    let mentions = orders.iter().flat_map(|order| find_dates(text, *order));
+    let mentions: Vec<DateMention> = mentions.collect();
+    let is_day = |mention: &&DateMention| {
+        on.is_some_and(|on| (mention.start.month, mention.start.day) == (on.month(), on.day()))
+    };
+    let mut days = mentions.iter().filter(is_day);
+    let end = text.len()..text.len();
+    if on.is_none() || mentions.is_empty() {
+        return found
+            .iter()
+            .any(|name| is_so(exam_date(&text[..name.end], name, &(name.end..name.end))));
+    }
+    let gap = |name: &Range<usize>, day: &Range<usize>| {
+        let after = day.start.checked_sub(name.end);
+        after
+            .or_else(|| name.start.checked_sub(day.end))
+            .unwrap_or(0)
+    };
+    days.any(|day| {
+        let nearest = found.iter().min_by_key(|name| gap(name, &day.range));
+        is_so(exam_date(text, nearest.unwrap_or(&end), &day.range))
+    })
+}
+
+/// Whether a text says that the course has no final exam, as a whole statement: not "no final
+/// exam will be moved", "no final exam review", "auditors write no final exam".
+pub(super) fn says_no_final_exam(text: &str) -> bool {
+    static NONE: LazyLock<Regex> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?im)(?:(?:^[\s#>*_+•·-]*|[.,;:!?()|/–—]\s*|(?-u:\b)(?:and|but|so|that|with|because|et|mais|und|aber)\s+)[*_]*",
+            r"(?:(?:(?:there\s+(?:is|will\s+be)|(?:this|the|our)\s+(?:course|class|seminar|module|unit)\s+(?:has|will\s+have)|we\s+(?:have|will\s+have)",
+            r"|(?:il\s+)?n['’]y\s+a(?:ura)?|(?:ce|le)\s+(?:cours|s[ée]minaire)\s+n['’]a|ne\s+comporte|es\s+(?:gibt|findet)|(?:der|dieser)\s+kurs\s+hat|(?:das|dieses)\s+seminar\s+hat)[\s*_]+)?",
+            r"(?:no|without\s+a|pas\s+d(?:e\s+|['’])|aucun|sans|keine?|ohne)",
+            r"|(?:this|the|our)\s+(?:course|class|seminar|module|unit)\s+(?:does|will)\s+not\s+have\s+a|we\s+(?:do|will)\s+not\s+have\s+a)",
+            r"[\s*_]*(?:final\s+exam(?:ination)?|examen\s+final|abschluss(?:klausur|pr[üu]fung))[\s*_]*",
+            r"(?:$|[.,;:!()|/–—]|(?:in|for|dans|in)\s+(?:this|the|our|ce|diese[mr]?)\s+(?:course|class|seminar|module|unit|cours|s[ée]minaire|kurs|veranstaltung)|(?:and|but|only|mais|et|und|sondern|statt)(?-u:\b))",
+            r"|(?:^|[^\p{Han}]|[课課]程?|[学學]期)(?:没有|沒有|无|無|不[设設]|不安排|不[举舉]行|不[进進]行)期末考[试試]\s*(?:$|[^\p{Han}\s]))",
+        ))
+    });
+    NONE.is_match(text)
+}
+
+/// Whether words name the exams after the classes, and not those in the middle or later ones.
 pub(super) fn names_final_exams(text: &str) -> bool {
     static FINAL: LazyLock<Regex> = LazyLock::new(|| {
         regex(
@@ -166,7 +467,9 @@ pub(super) fn names_final_exams(text: &str) -> bool {
     });
     static MIDDLE: LazyLock<Regex> =
         LazyLock::new(|| regex(r"(?i)(?-u:\b)(?:mid-?\s?terms?|intra|partiels?)(?-u:\b)|期中"));
-    FINAL.is_match(text) && !MIDDLE.is_match(text)
+    FINAL.is_match(text)
+        && !MIDDLE.is_match(text)
+        && dates_are(text, &FINAL, None, |date| date != ExamDate::Other)
 }
 
 /// `text` with these stretches of it blanked (positions stay).
@@ -187,9 +490,13 @@ pub(super) fn class_days(text: &str, dates: &[DateMention]) -> Vec<ClassDay> {
         let found = pattern.find_iter(text);
         names.extend(found.map(|name| (name.range(), last)));
     }
-    names.retain(|(name, _)| !BESIDE_CLASS.is_match(&text[..name.start]));
+    names.retain(|(name, _)| {
+        !BESIDE_CLASS.is_match(&text[..name.start]) && !is_of_something_else(text, name)
+    });
     names.sort_by_key(|(name, _)| name.start);
-    let runs = RUNS.find(text).map(|runs| runs.end());
+    let runs = RUNS
+        .find(text)
+        .filter(|runs| !is_of_something_else(text, &runs.range()));
     let small = |from: usize, to: usize| {
         let between = text.get(from..to);
         between.is_some_and(|between| SMALL.is_match(&wording::without_asides(between)))
@@ -198,7 +505,15 @@ pub(super) fn class_days(text: &str, dates: &[DateMention]) -> Vec<ClassDay> {
         last,
         on,
         part: false,
+        unit: false,
+        terms: None,
         clear: true,
+    };
+    let of = |words: &str, day: ClassDay| ClassDay {
+        part: PART.is_match(words),
+        unit: UNIT.is_match(words),
+        terms: is_for_every_course(words).then_some(TermWords::EveryCourse),
+        ..day
     };
     let mut said: Vec<ClassDay> = Vec::new();
     let mut clear = true;
@@ -207,9 +522,18 @@ pub(super) fn class_days(text: &str, dates: &[DateMention]) -> Vec<ClassDay> {
     let mut began = false;
     for (index, date) in dates.iter().enumerate() {
         if let Some(end) = date.end {
-            match runs.is_some_and(|runs| small(runs, date.range.start)) {
-                true => said.extend([day(false, date.start), day(true, end)]),
-                false => clear = false,
+            match &runs {
+                Some(found) if small(found.end(), date.range.start) => {
+                    // (Else it is a part of the course, or the term with its exams.)
+                    if ends_there(&text[date.range.end..]) {
+                        let both = [day(false, date.start), day(true, end)];
+                        said.extend(both.map(|day| ClassDay {
+                            terms: Some(TermWords::Runs),
+                            ..of(found.as_str(), day)
+                        }));
+                    }
+                }
+                _ => clear = false,
             }
             from = date.range.end;
             continue;
@@ -221,7 +545,8 @@ pub(super) fn class_days(text: &str, dates: &[DateMention]) -> Vec<ClassDay> {
         let then = || {
             let words = text.get(from..date.range.start)?;
             let found = THEN_LAST.find_iter(words).last().filter(|_| began)?;
-            small(from + found.end(), date.range.start).then_some(true)
+            let is_end = goes_to_the_end(&words[..found.start()]);
+            (is_end && small(from + found.end(), date.range.start)).then_some(true)
         };
         let until = dates
             .get(index + 1)
@@ -243,10 +568,19 @@ pub(super) fn class_days(text: &str, dates: &[DateMention]) -> Vec<ClassDay> {
         };
         began = last == Some(false);
         match last {
-            Some(last) => said.push(ClassDay {
-                part: PART.is_match(&text[from..to]),
-                ..day(last, date.start)
-            }),
+            // "The course ends on December 14 with the final exam."
+            Some(true)
+                if ends_with_work(&text[date.range.end..])
+                    && DOES_END.is_match(&text[from..to]) => {}
+            // (The end's words go on from the beginning's: "This unit begins on … and ends on".)
+            Some(last) => {
+                let unit = last && said.last().is_some_and(|first| !first.last && first.unit);
+                let said_of = of(&text[from..to], day(last, date.start));
+                said.push(ClassDay {
+                    unit: said_of.unit || unit && before.is_none(),
+                    ..said_of
+                });
+            }
             None => clear &= beside_break,
         }
         from = to;
@@ -574,6 +908,76 @@ static HANDED_IN: LazyLock<Regex> = LazyLock::new(|| {
 /// Whether the words of a schedule row say that there is a class on its day: a test held then,
 /// or a topic. Not days off, and not only work ("Essay 2", "Essay 2 due") or nothing at all.
 pub(super) fn holds_class(words: &str) -> bool {
+    says_of_day(words).contains(&OnDay::Class)
+}
+
+/// Whether the words name only work that is due on the day: "Essay 1 due", "Final paper".
+pub(super) fn is_only_work(words: &str) -> bool {
+    let said = says_of_day(words);
+    said.contains(&OnDay::Work) && !said.contains(&OnDay::Class)
+}
+
+/// Whether a text names lectures as classes of their own ("Lectures: Wednesdays", "The lecture is
+/// on ..."). Then "No seminar on October 14" may be about a group beside them.
+pub(super) fn has_lectures(text: &str) -> bool {
+    static LECTURES: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?im)(?:^|[^\p{L}])(no|any|guest|public|special|keine?)?\s*(?:lectures?|vorlesung(?:en)?|cours\s+magistra(?:l|ux))(?:\s*(?:[:：|\t(]|$)|\s+(?:is|are|will|meets?|takes?|runs?|goes|(?:on|every|each|am|jeden|le)\s+(?:mon|tue|wed|thu|fri|mi|di|do|fr|lun|mar|mer|jeu|ven)\w*|findet|finden|ist)(?-u:\b))",
+        )
+    });
+    let mut found = LECTURES.captures_iter(text);
+    found.any(|found| found.get(1).is_none())
+}
+
+/// Whether a statement calls off only a seminar: "No seminars on October 14".
+pub(super) fn is_only_no_seminar(text: &str) -> bool {
+    static NO: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:no\s+seminars?|keine?\s+seminare?|pas\s+d(?:e\s+|['’])s[ée]minaires?)(?-u:\b)",
+        )
+    });
+    NO.is_match(text) && {
+        let rest = NO.replace_all(text, " ");
+        wording::names_days_off(&rest).is_none()
+    }
+}
+
+/// Whether a row's words say only that there is nothing on its day: "OFF", "n/a", "Receso". Not
+/// "No tutorials" (the lecture may be held), nor "TBA".
+pub(super) fn is_off(words: &str) -> bool {
+    static OFF: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)^\W*(?:off(?:\s+week)?|week\s+off|n/a|none|no\s+hay\s+clases?|semana\s+de\s+lectura|receso|feriado|semaine\s+d['’]étude|秋假|期中假|[复復][习習][周週])\W*$",
+        )
+    });
+    let dates = find_dates(words, None);
+    let mut parts = parts(words, &dates).into_iter().map(|part| &words[part]);
+    parts.any(|part| OFF.is_match(part)) && !holds_class(words)
+}
+
+/// Whether a sentence names the weekday or the holiday of its day off, so that it isn't the week
+/// that begins on that day: "No class on Monday, October 12", "October 12 is Thanksgiving".
+pub(super) fn names_its_day(sentence: &str) -> bool {
+    static HOLIDAY: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)\b(?:thanksgiving|good\s+friday|easter\s+monday|(?:labou?r|family|victoria|canada|remembrance|memorial|veterans|independence)\s+day|action\s+de\s+gr[âa]ce|vendredi\s+saint|lundi\s+de\s+p[âa]ques|karfreitag|ostermontag|pfingstmontag)\b|国庆节|國慶節",
+        )
+    });
+    let mut dates = find_dates(sentence, None).into_iter();
+    !wording::opens_with_date(sentence, None)
+        && (dates.any(|date| date.start.weekday.is_some()) || HOLIDAY.is_match(sentence))
+}
+
+/// What a part of a row's words says of its day.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OnDay {
+    Class,
+    Work,
+    Nothing,
+}
+
+/// What each part of a schedule row says; nothing at all where it names days off.
+fn says_of_day(words: &str) -> Vec<OnDay> {
     static HELD: LazyLock<Regex> =
         LazyLock::new(|| regex(&format!(r"(?i)(?-u:\b){TEST}(?-u:\b)|{TEST_ZH}")));
     static WORK: LazyLock<Regex> = LazyLock::new(|| {
@@ -584,16 +988,20 @@ pub(super) fn holds_class(words: &str) -> bool {
     // "Remembrance Day" may be any holiday.
     static A_DAY: LazyLock<Regex> =
         LazyLock::new(|| regex(r"(?i)(?-u:\b)(?:mon|tues|wednes|thurs|fri|satur|sun)?day\W*$"));
+    // Also "OFF", "No tutorials" and names of weeks off; what else a part says still counts
+    // ("Off-campus visit").
     static SAYS_NOTHING: LazyLock<Regex> = LazyLock::new(|| {
-        regex(
-            r"(?i)(?-u:\b)(?:week|wk|semaine|woche|in|on|at|the|of|from|to|and|is|class|room|pm|am|tba|tbd|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)(?-u:\b)\.?",
-        )
+        regex(concat!(
+            r"(?i)(?-u:\b)(?:no\s+(?:tutorials?|labs?|hay\s+clases?)|none|off|n/a|x|semaine\s+d['’][ée]tude|semana\s+de\s+lectura|receso|feriado",
+            r"|week|wk|semaine|woche|this|in|on|at|the|of|from|to|and|is|class|room|pm|am|tba|tbd|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)(?-u:\b)\.?",
+            r"|秋假|期中假|[复復][习習][周週]",
+        ))
     });
     if wording::names_days_off(words).is_some_and(|named| named.own) {
-        return false;
+        return Vec::new();
     }
     let dates = find_dates(words, None);
-    let is_about = |part: Range<usize>| {
+    let says = |part: Range<usize>| {
         let inside = dates
             .iter()
             .filter(|date| part.contains(&date.range.start))
@@ -601,22 +1009,23 @@ pub(super) fn holds_class(words: &str) -> bool {
         let inside: Vec<Range<usize>> = inside.collect();
         let part = without(&words[part], inside.iter());
         if HANDED_IN.is_match(&part) || WORK.is_match(&part) {
-            return false;
+            return OnDay::Work;
         }
-        HELD.is_match(&part)
-            || !A_DAY.is_match(&part)
-                && SAYS_NOTHING
-                    .replace_all(&part, "")
-                    .chars()
-                    .any(char::is_alphabetic)
+        let said = SAYS_NOTHING.replace_all(&part, "");
+        let other = !A_DAY.is_match(&part) && said.chars().any(char::is_alphabetic);
+        match HELD.is_match(&said) || other {
+            true => OnDay::Class,
+            false => OnDay::Nothing,
+        }
     };
-    parts(words, &dates).into_iter().any(is_about)
+    parts(words, &dates).into_iter().map(says).collect()
 }
 
-/// Whether a statement says that there is a class on a date of it, or a test held then: "Midterm
-/// test: October 28, in class", "Guest lecture on October 28". Not one that names the day only as
-/// the end of something, calls the class off, or says that work is due.
-pub(super) fn says_class_on(text: &str, mention: &DateMention) -> bool {
+/// The date of a class, or of a test held then, when a statement says that there is one: "Midterm
+/// test: October 28, in class", "Guest lecture on October 28", "moved from October 12 to October
+/// 28". Not one that names the day only as the end of something, calls the class off, or says that
+/// work is due.
+pub(super) fn class_date(text: &str, mention: &DateMention) -> Option<DateMention> {
     static MEETS: LazyLock<Regex> = LazyLock::new(|| {
         regex(&format!(
             r"(?i)(?-u:\b)(?:class(?:es)?|lectures?|seminars?|sessions?|tutorials?|labs?|presentations?|meets?|meeting|cours|s[ée]ances?|s[ée]minaires?|vorlesung(?:en)?|sitzung(?:en)?|{TEST})(?-u:\b)|[课課]|讲座|講座|{TEST_ZH}"
@@ -632,13 +1041,36 @@ pub(super) fn says_class_on(text: &str, mention: &DateMention) -> bool {
             r"(?i)(?-u:\b)(?:by|before|after|since|until|till?|up\s+to|to|through|as\s+of|no\s+later\s+than|avant|apr[eè]s|depuis|jusqu['’]au|vor|nach|bis|seit)\s*(?:(?:the|le|dem|zum|week\s+of)\s*)*$",
         )
     });
+    // "Postponed to October 28": that is its new day. "From October 12 to 28" is one range. The
+    // day after "from" is the old one only right behind the verb: "moved online from October 28",
+    // "moved to 11:00 from October 28" say how the class is held on that day.
+    static MOVED: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:(?:moved|rescheduled|postponed|shifted)(?-u:\b)|(?:d[ée]plac|report)ée?s?\s)(?:.*(?-u:\b)(to|until|till)|(?:[\s,]|(?-u:\b)(?:again|temporarily|exceptionally|now|once|forwards?|backwards?|back|ahead|by|an?|one|two|weeks?|days?|encore|exceptionnellement)(?-u:\b))*(?-u:\b)(?:from|du))\s+(?:the\s+)?$",
+        )
+    });
     let clause = wording::clause(text, &mention.range);
     let words = &text[clause.clone()];
-    MEETS.is_match(words)
-        && !CALLED_OFF.is_match(words)
-        && !HANDED_IN.is_match(words)
-        && !UP_TO.is_match(&text[clause.start..mention.range.start])
-        && wording::names_days_off(words).is_none_or(|named| !named.own)
+    if !MEETS.is_match(words) || CALLED_OFF.is_match(words) || HANDED_IN.is_match(words) {
+        return None;
+    }
+    static GOES_ON: LazyLock<Regex> = LazyLock::new(|| {
+        regex(r"(?i)^\s*(?:on(?:wards?)?|to\s+(?:room|online|zoom)|en\s+salle)(?-u:\b)")
+    });
+    let before = &text[clause.start..mention.range.start];
+    let after = &text[mention.range.end..clause.end.max(mention.range.end)];
+    match MOVED.captures(before).filter(|_| !GOES_ON.is_match(after)) {
+        Some(moved) if moved.get(1).is_some() => Some(mention.clone()),
+        Some(_) => mention.end.map(|end| DateMention {
+            start: end,
+            end: None,
+            ..mention.clone()
+        }),
+        None => {
+            let day_off = wording::names_days_off(words).is_some_and(|named| named.own);
+            (!UP_TO.is_match(before) && !day_off).then(|| mention.clone())
+        }
+    }
 }
 
 /// The parts of a row between its punctuation marks, not those inside a date.
@@ -773,6 +1205,10 @@ mod tests {
                 vec![first],
             ),
             (
+                "Classes begin on September 8, and the homework help starts then and ends on December 8.",
+                vec![first, unclear("first", 12, 8)],
+            ),
+            (
                 "The university's last day of classes is December 8.",
                 vec![unclear("last", 12, 8)],
             ),
@@ -786,6 +1222,7 @@ mod tests {
             "November 2: first class after reading week",
             "The first essay is due on September 8.",
             "Tutorials begin on September 8.",
+            "The course ends on December 8 with the final exam.",
             "Read this before the first class: September 8.",
             "The essay is due on December 14, a week after we finish.",
         ] {
@@ -969,8 +1406,49 @@ mod tests {
             ("Midterm exam period: October 19–23", false, false),
             ("Final paper: December 15", false, false),
         ] {
-            assert_eq!(names_final_exam(text), one, "{text}");
+            assert_eq!(names_final_exam(text, None), one, "{text}");
             assert_eq!(names_final_exams(text), period, "{text}");
+        }
+        // Of two dates, the one that is the exam's.
+        let text = "Abschlussklausur (Anmeldung bis 15.01.2027): 09.02.2027";
+        let on =
+            |day: u32| names_final_exam(text, NaiveDate::from_ymd_opt(2027, day / 100, day % 100));
+        assert_eq!((on(209), on(115)), (true, false));
+    }
+
+    #[test]
+    fn a_whole_statement_says_that_there_is_no_final_exam() {
+        for text in [
+            "There is no final exam.",
+            "Last class: 8 December. No final exam.",
+            "There is **no final exam** in this course.",
+            "This course has no final exam, only a paper.",
+            "Two essays and no final exam",
+            "The course does not have a final exam.",
+            "There is no final exam. The portfolio replaces it.",
+            "No final exam / 没有期末考试",
+            "本课程不安排期末考试，期末提交论文。",
+            "Il n'y a pas d'examen final.",
+            "Aucun examen final, mais un travail final.",
+            "Es findet keine Abschlussklausur statt.",
+        ] {
+            assert!(says_no_final_exam(text), "{text}");
+        }
+        for text in [
+            "No final exam will be given early.",
+            "There is no final exam review session.",
+            "There is no final exam for auditors.",
+            "There is no final exam in December.",
+            "If you do not have a final exam conflict, you write in Hall A.",
+            "You will not have a final exam if your average is above 90%.",
+            "Auditors write no final exam.",
+            "Students without a final exam grade receive an F.",
+            "没有期末考试成绩者，总评记零分。",
+            "Pas d'examen final différé sans motif valable.",
+            "Aucun examen final ne sera reporté.",
+            "Keine Abschlussklausur wird vorgezogen.",
+        ] {
+            assert!(!says_no_final_exam(text), "{text}");
         }
     }
 }

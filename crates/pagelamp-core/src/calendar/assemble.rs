@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use super::extraction::{ClaimKind, WeekKind};
 use super::numbering::{Numbering, Row, Said, Stated, Table};
 use super::proof::{
-    Claimed, DatedClass, Facts, NotShown, NotShownCode, WeekMark, last_before_exams,
+    Claimed, DatedClass, Facts, NotShown, NotShownCode, WeekMark, is_only_work, last_before_exams,
 };
 use super::validate::{
     DateEvidence, DropCount, DropReason, MAX_TOPIC_CHARS, ValidDate, ValidWeek, Validated,
@@ -1267,8 +1267,18 @@ fn is_of_first_half(row: &ValidWeek, start: Option<NaiveDate>) -> bool {
 /// day off isn't it, the next one is.
 fn first_of_rows(weeks: &[ValidWeek]) -> Option<(Field, Vec<AlternativeDate>)> {
     let start = first_day(weeks.iter());
+    // A list of deadlines gives no first class, and beside a schedule's rows none of its own.
+    let taught = |row: &&ValidWeek| !is_only_work(row);
+    let of = |row: &ValidWeek, first: bool| {
+        let others = weeks.iter().filter(taught);
+        let mut same = others.filter(|other| {
+            other.evidence.material_id == row.evidence.material_id && other.starts_on.is_some()
+        });
+        same.any(|other| !first || other.week <= 1)
+    };
     let dated = || {
         let rows = weeks.iter().filter(|row| is_of_first_half(row, start));
+        let rows = rows.filter(|row| taught(row) || of(row, false) && !of(row, true));
         rows.filter_map(|row| Some((row.starts_on?, row)))
     };
     // The row's own date comes before one in its words, and that before one worked out.
@@ -1462,6 +1472,7 @@ fn ask_about_rows(
         let next_half = firsts.get(half + 1).map(|next| monday_of(next.date));
         let later = dated.iter().rfind(|(stated, row)| {
             row.kind == WeekKind::Teaching
+                && !is_only_work(row)
                 && stated.on > last.date
                 && next_half.is_none_or(|next| stated.monday < next)
         });
@@ -1632,8 +1643,15 @@ fn lists_class_in(
     let Some(first) = numbers.keys().next().copied().filter(|first| *first <= 1) else {
         return false;
     };
-    // The outline's own weeks off have a row too, or no number.
+    // The outline's own weeks off have a row too, or no number: one that has both is counted.
+    let has_row = |monday: &NaiveDate| {
+        let mut of_run = rows.iter().filter(|row| row.run == run);
+        of_run.any(|row| row.monday == Some(*monday))
+    };
     let is_own = |monday: &NaiveDate| {
+        if has_row(monday) {
+            return false;
+        }
         let mut own = breaks.iter().map(Field::span);
         own.any(|span| makes_break_week(&span, *monday))
     };
@@ -2066,6 +2084,8 @@ mod tests {
             part: false,
             clear: true,
             of_row: false,
+            unit: false,
+            terms: None,
             evidence: said.evidence.clone(),
         });
         AssembleInput {

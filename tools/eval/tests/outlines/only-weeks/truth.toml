@@ -1,0 +1,89 @@
+about = "A summer course with nothing but a heading for each week: the first and the last class follow from weeks 1 and 12"
+tags = ["summer", "no_year"]
+folder = "DEM238H7 Plants and People"
+expected = "proposal"
+
+# There is no sentence about the first or the last class. The course meets on Tuesdays only and each heading has a Tuesday's date,
+# so they follow from weeks 1 and 12 (the first class has no quote).
+# Must not be proposed: August 6 (the paper's due date) as the last class, or an exam period.
+# The weeks are headings, not a table, so there is no week_header.
+
+not_stated = ["breaks", "exam_period", "final_exam"]
+stated_term = { text = "Summer 2027", quote = "Summer 2027" }
+
+[[segment]]
+first_class = { date = "2027-05-11" }
+last_class = { date = "2027-07-27", quote = "Week 12 · Jul 27 · Harvest" }
+first_week = 1
+
+[[week]]
+week = 1
+date = "2027-05-11"
+topic = "Seeds"
+quote = "Week 1 · May 11 · Seeds"
+
+[[week]]
+week = 2
+date = "2027-05-18"
+topic = "Weeds"
+quote = "Week 2 · May 18 · Weeds"
+
+[[week]]
+week = 3
+date = "2027-05-25"
+topic = "Names"
+quote = "Week 3 · May 25 · Names"
+
+[[week]]
+week = 4
+date = "2027-06-01"
+topic = "Gardens"
+quote = "Week 4 · Jun 1 · Gardens"
+
+[[week]]
+week = 5
+date = "2027-06-08"
+topic = "Tea"
+quote = "Week 5 · Jun 8 · Tea"
+
+[[week]]
+week = 6
+date = "2027-06-15"
+topic = "Wood"
+quote = "Week 6 · Jun 15 · Wood"
+
+[[week]]
+week = 7
+date = "2027-06-22"
+topic = "Rubber"
+quote = "Week 7 · Jun 22 · Rubber"
+
+[[week]]
+week = 8
+date = "2027-06-29"
+topic = "Medicine"
+quote = "Week 8 · Jun 29 · Medicine"
+
+[[week]]
+week = 9
+date = "2027-07-06"
+topic = "Cotton"
+quote = "Week 9 · Jul 6 · Cotton"
+
+[[week]]
+week = 10
+date = "2027-07-13"
+topic = "Poison"
+quote = "Week 10 · Jul 13 · Poison"
+
+[[week]]
+week = 11
+date = "2027-07-20"
+topic = "Lawns"
+quote = "Week 11 · Jul 20 · Lawns"
+
+[[week]]
+week = 12
+date = "2027-07-27"
+topic = "Harvest"
+quote = "Week 12 · Jul 27 · Harvest"
