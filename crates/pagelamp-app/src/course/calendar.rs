@@ -3437,6 +3437,95 @@ mod tests {
         }
     }
 
+    /// A teacher fills in the topics of the schedule during the term. The weeks are the same: the
+    /// dates in force and a proposal that waits have lost nothing, and nobody is asked. A week
+    /// that isn't there any more on its day is a quote that is gone.
+    #[test]
+    fn a_new_topic_in_the_schedule_asks_nothing() {
+        const WEEK: &str = "Week 2 (September 15, 2026): Basics\n";
+        let topics = [
+            "Week 2 (September 15, 2026): Cells and genes\n",
+            "Week 2 (September 15, 2026): Cells; quiz on September 17, chapter 3\n",
+            "Week 2 (September 15, 2026)\n",
+            "Week 2 (September 15, 2026): Cells\nWeek 2 (September 17, 2026): Lab\n",
+        ];
+        let others = [
+            "",
+            "Week 2 (September 22, 2026): Basics\n",
+            "Week 3 (September 15, 2026): Basics\n",
+        ];
+        let waiting = |store: &Store, id: i64| {
+            let rows = store.calendar_proposals(COURSE).unwrap();
+            rows.into_iter().find(|row| row.id == id).unwrap()
+        };
+        let is_stale = |store: &Store, row: &CalendarRow| {
+            let staleness = store.calendar_staleness(row).unwrap();
+            assert_eq!(staleness.stale, !staleness.lost_quotes_in.is_empty());
+            staleness.stale
+        };
+        for by_ai in [false, true] {
+            let (store, course) = demo();
+            outline(&store, DATES);
+            let row = after_a_sync(&store, &course).remove(0);
+            let row = match by_ai {
+                true => {
+                    let id = read_by_ai(&store, &row, row.calendar.clone());
+                    waiting(&store, id)
+                }
+                false => row,
+            };
+            // While it waits.
+            for week in topics {
+                outline(&store, &DATES.replace(WEEK, week));
+                assert!(!is_stale(&store, &row), "{by_ai} {week}");
+            }
+            for week in others {
+                outline(&store, &DATES.replace(WEEK, week));
+                assert!(is_stale(&store, &row), "{by_ai} {week}");
+            }
+            // In force.
+            outline(&store, DATES);
+            accept(&store, row.id);
+            assert!(after_a_sync(&store, &course).is_empty());
+            for week in topics {
+                outline(&store, &DATES.replace(WEEK, week));
+                let in_force = store.accepted_calendar(COURSE).unwrap().unwrap();
+                assert!(!is_stale(&store, &in_force), "{by_ai} {week}");
+                assert!(after_a_sync(&store, &course).is_empty(), "{by_ai} {week}");
+                let asked = own_scan(&store, &course);
+                assert!(asked.is_none(), "{by_ai} {week}");
+            }
+            for week in others {
+                outline(&store, &DATES.replace(WEEK, week));
+                let in_force = store.accepted_calendar(COURSE).unwrap().unwrap();
+                assert!(is_stale(&store, &in_force), "{by_ai} {week}");
+            }
+            // Without the row the scan offers the same dates with what is left of their words.
+            outline(&store, &DATES.replace(WEEK, ""));
+            assert_eq!(after_a_sync(&store, &course).len(), 1, "{by_ai}");
+        }
+    }
+
+    /// Only a week is looked for by its number and its day. A first class that the schedule's first
+    /// row gives is quoted as words, like any other date: they are there or not.
+    #[test]
+    fn a_first_class_is_looked_for_word_for_word() {
+        let (store, course) = demo();
+        let table = "Week 1 (September 8, 2026): Basics\n\
+                     Week 2 (September 15, 2026): Cells\n\
+                     Week 3 (September 22, 2026): Genes\n";
+        outline(&store, table);
+        let row = after_a_sync(&store, &course).remove(0);
+        let first = row.dates.iter().find(|d| d.kind == DateKind::FirstClass);
+        assert_eq!(first.and_then(|first| first.week), Some(1));
+        let is_stale = |from: &str, to: &str| {
+            outline(&store, &table.replace(from, to));
+            store.calendar_staleness(&row).unwrap().stale
+        };
+        assert!(!is_stale("Cells", "Plants"));
+        assert!(is_stale("Basics", "Plants"));
+    }
+
     /// Something new gives another day for one of the dates in force, and the day in force stays
     /// the likelier one: the student is asked which is right, once.
     #[test]

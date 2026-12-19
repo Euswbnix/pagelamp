@@ -17,6 +17,7 @@ pub mod proof;
 pub mod proposal;
 pub mod reading;
 pub mod scan;
+pub mod schedule;
 pub mod text;
 pub mod validate;
 mod wording;

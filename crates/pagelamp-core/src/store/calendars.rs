@@ -16,6 +16,8 @@
 //!
 //! Rows hold material text (labels, topics, quotes): local display only (§7.11).
 
+use std::cell::LazyCell;
+
 use chrono::Duration;
 use rusqlite::{Row, params};
 use serde::{Deserialize, Serialize};
@@ -28,8 +30,9 @@ use crate::calendar::answered::{counts_other_weeks, names_another_day, says_a_da
 use crate::calendar::assemble::{CalendarChange, CalendarConflict, DateKind, ProposedDate};
 use crate::calendar::candidates::{CandidateSignals, content_key};
 use crate::calendar::proof::NotShown;
+use crate::calendar::schedule::Schedule;
 use crate::calendar::text::{find_quote, rebuild_parts};
-use crate::calendar::validate::DropCount;
+use crate::calendar::validate::{DateEvidence, DropCount};
 use crate::calendar::{CalendarInForce, CourseCalendar};
 use crate::model::Timestamp;
 use crate::removal::dates_only;
@@ -359,10 +362,10 @@ pub struct Staleness {
 
 impl Store {
     /// §7.8 for `row`: a quoted material whose content hash changed is searched again for each
-    /// of its quotes. A calendar without quotes (the student's own, a legacy one) never goes
-    /// stale. A proposal that waits has also the words of a material that has another id now (a
-    /// file that was renamed, or uploaded again as it was). The calendar in force hasn't: a scan
-    /// offers it the new words.
+    /// of its quotes, and for a week's row by its number and its day. A calendar without quotes
+    /// (the student's own, a legacy one) never goes stale. A proposal that waits has also the
+    /// words of a material that has another id now (a file that was renamed, or uploaded again as
+    /// it was). The calendar in force hasn't: a scan offers it the new words.
     pub fn calendar_staleness(&self, row: &CalendarRow) -> Result<Staleness> {
         let mut staleness = Staleness::default();
         for entry in &row.manifest {
@@ -377,31 +380,39 @@ impl Store {
                 continue;
             }
             staleness.changed_materials.push(entry.material_id.clone());
-            let quoted = || {
-                let dates = row.dates.iter();
-                dates
-                    .flat_map(|date| {
-                        let others = date.alternatives.iter().flat_map(|alt| &alt.evidence);
-                        date.evidence.iter().chain(others)
-                    })
-                    .filter(|evidence| evidence.material_id == entry.material_id)
-            };
-            let quotes: Vec<&str> = quoted().filter_map(|e| e.quote.as_deref()).collect();
-            if quotes.is_empty() {
+            let quoted = row.dates.iter().flat_map(|date| {
+                let others = date.alternatives.iter().flat_map(|alt| &alt.evidence);
+                let evidence = date.evidence.iter().chain(others);
+                evidence.map(move |words| (date, words))
+            });
+            let quoted: Vec<(&ProposedDate, &DateEvidence)> = quoted
+                .filter(|(_, words)| words.material_id == entry.material_id)
+                .filter(|(_, words)| words.quote.is_some())
+                .collect();
+            let Some((_, first)) = quoted.first() else {
                 continue;
-            }
+            };
             let parts = match &current {
                 Some(_) => rebuild_parts(&self.get_chunks(&entry.material_id, 0, None)?),
                 None => Vec::new(),
             };
-            if quotes
-                .iter()
-                .any(|quote| find_quote(&parts, quote).is_none())
-            {
+            let schedule = LazyCell::new(|| Schedule::of(&parts));
+            // A week is there as long as a row gives it the same day, whatever its topic is now.
+            let has_week = |date: &ProposedDate, words: &DateEvidence| {
+                date.kind == DateKind::WeekStart
+                    && date
+                        .week
+                        .is_some_and(|week| schedule.has_week(week, date.date, words))
+            };
+            let is_there = |(date, words): &(&ProposedDate, &DateEvidence)| {
+                let quote = words.quote.as_deref().unwrap_or_default();
+                find_quote(&parts, quote).is_some() || has_week(date, words)
+            };
+            if !quoted.iter().all(is_there) {
                 staleness.stale = true;
                 let title = match &current {
                     Some(material) => Some(material.title.clone()),
-                    None => quoted().next().map(|evidence| evidence.title.clone()),
+                    None => Some(first.title.clone()),
                 };
                 staleness.lost_quotes_in.extend(title);
             }
