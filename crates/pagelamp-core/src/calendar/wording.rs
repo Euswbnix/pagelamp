@@ -1322,12 +1322,13 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
         let time = "(?:mornings?|afternoons?|evenings?)";
         regex(&format!(r"(?i)(?-u:\b){time}\s*(?:/|&|and)\s*{time}\s+$"))
     });
-    const PART: &str = r"(?:labos?(?-u:\b)|laboratoires?)";
+    const PART: &str =
+        r"(?:(?:labos?|laboratoires?|quiz(?:zes)?|tests?|homework|assignments?)(?-u:\b))";
     // "(No lecture, )tutorial, or office hours on (Friday)"
     static OTHERS_TOO: LazyLock<Regex> = LazyLock::new(|| {
         let part = format!("(?:{CLASS}|{BESIDE}|{PART})");
         regex(&format!(
-            r"(?i)^(?:\s*{part}\s*[,，]?)*\s*(?:or|nor|ou|oder)\s+(?:no\s+|the\s+)?{part}\s+(?:on\s+|le\s+|am\s+)?$"
+            r"(?i)^(?:\s*{part}\s*[,，]?)*\s*(?:or|nor|ou|oder)\s+(?:no\s+|the\s+)?{part}\s+(?:(?:on|this|le|am)\s+)?$"
         ))
     });
     // "(Cancelled: )lab session and (lecture)"
@@ -1337,7 +1338,7 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
             r"(?i)^\s*(?:{part}\s*[,，]?\s*)+(?:(?:and|&|et)\s+(?:the\s+)?|/\s*)$"
         ))
     });
-    static TO_DAY: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)^\s*(?:(?:on|next)\s+)?$"));
+    static TO_DAY: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)^\s*(?:(?:on|this|next)\s+)?$"));
     static IN: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)(?-u:\b)in[-\s]+$"));
     static OTHER_WEEK: LazyLock<Regex> = LazyLock::new(|| {
         regex(
@@ -1381,7 +1382,7 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
     // Only a name of days off, and no topic that has the word. (What is said of the class has the
     // rules above.)
     let is_name = |part: &str| {
-        if NOT.is_match(part) || CLASS_OFF.is_match(part) {
+        if NOT.is_match(part) && ELSEWHERE.is_match(part) || CLASS_OFF.is_match(part) {
             return false;
         }
         let names = names_of_days_off(part);
@@ -1476,6 +1477,7 @@ fn calls_off_the_week(statement: &str, order: Option<NumericOrder>) -> bool {
                 let first = &what[..class.start()];
                 !IN.is_match(first)
                     && !OTHER_MEETING.is_match(first)
+                    && !OF_CLASS.is_match(&what[class.end()..])
                     && (!names_other(first) || TOGETHER_WITH.is_match(first))
             };
             CALLED_OFF.is_match(part)
@@ -1855,6 +1857,11 @@ mod tests {
             "Class will not meet in honor of the day of mourning",
             "Class does not meet the week of October 26",
             "Class does not meet until after the break",
+            "Class does not meet all week",
+            "[Class does not meet]",
+            "We do not meet in class; online module instead",
+            "No class, office hours on Friday",
+            "No lecture, tutorial, or office hours",
             "Class cancelled, next class November 3",
             "We do not meet this week, next class November 3",
             "No class this week, Friday tutorials run as usual",
@@ -1872,6 +1879,10 @@ mod tests {
             "Cancelled: lecture and tutorial",
             "Cancelled: lab session and lecture",
             "Cancelled: tutorial 3 and the lecture",
+            "Cancelled: lecture and lab session",
+            "Cancelled: class and quiz 2",
+            "Cancelled: glaze",
+            "Lab sessions and lectures cancelled",
             // What is elsewhere is another matter.
             "Lecture is cancelled this week but the recording is on Zoom",
             "Cours et TD annulés",
@@ -1917,6 +1928,8 @@ mod tests {
             "Cancelled: lab 3, class as usual",
             "Glaze (cancelled: quiz 2 in class)",
             "Cancelled: in-class quiz",
+            "Cancelled: lecture quiz 3",
+            "Review session: will not take place",
             "Cancelled this week: office hours and review session",
             "Tutorial and review session cancelled",
             "实验课取消",
@@ -1935,6 +1948,7 @@ mod tests {
             "No class, next Monday",
             "Glaze; no lecture, tutorial, or office hours on Friday",
             "Glaze; no class, lab or office hours next week",
+            "Glaze; no lecture, lab or quiz this Friday",
             "Émaux ; pas de cours, TD ou labo lundi",
             // Something of the class.
             "Glaze; no lecture notes will be posted",

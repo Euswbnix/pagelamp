@@ -5218,6 +5218,28 @@ mod tests {
         assert!(has_the_schools_week(&asked[0].calendar) && asked[0].calendar.breaks[0].numbered);
     }
 
+    /// The same where the dates in force have lost their words in between.
+    #[test]
+    fn the_number_of_an_option_answers_nothing_once_words_were_lost() {
+        let (store, course) = demo_at_school();
+        outline(&store, BARE);
+        accept(&store, after_a_sync(&store, &course)[0].id);
+        let class = "Next: Week 8 (October 27, 2026) is about stones.";
+        announce(&store, "2", class, "2026-09-02");
+        announce(&store, "3", A_WEEK, "2026-09-04");
+        dismiss(&store, after_a_sync(&store, &course)[0].id);
+        outline(
+            &store,
+            &BARE.replace("Classes begin", "The first class is on"),
+        );
+        after_a_sync(&store, &course);
+        let week = "Reading week: October 26-30, 2026 (no classes).";
+        outline(&store, &format!("{BARE}{week}\n"));
+        let asked = after_a_sync(&store, &course);
+        assert_eq!(asked.len(), 1);
+        assert!(has_the_schools_week(&asked[0].calendar));
+    }
+
     const A_WEEK: &str = "Reading week: November 9-13, 2026 (no classes).";
 
     /// The student dismissed a date that a note gave, next to the dates in force, and now the
@@ -5578,6 +5600,16 @@ mod tests {
         dismiss(&store, after_a_sync(&store, &course)[0].id);
         assert!(after_a_sync(&store, &course).is_empty());
         file(&store, "Reading week");
+        assert_eq!(after_a_sync(&store, &course).len(), 1);
+
+        // The same where the schedule came later, so that the dates in force don't quote it.
+        let (store, course) = demo();
+        outline(&store, BARE);
+        accept(&store, after_a_sync(&store, &course)[0].id);
+        file(&store, "tba");
+        announce(&store, "1", week, "2026-09-20");
+        dismiss(&store, after_a_sync(&store, &course)[0].id);
+        file(&store, "We do not meet this week");
         assert_eq!(after_a_sync(&store, &course).len(), 1);
     }
 
