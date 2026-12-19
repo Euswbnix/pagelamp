@@ -3792,6 +3792,20 @@ mod tests {
         assert!(own_scan(&store, &course).is_none());
     }
 
+    /// The outline itself has the class, as a sentence, and changes.
+    #[test]
+    fn the_schools_reading_week_is_back_when_the_outline_moves_the_class() {
+        let quiz = |day: &str| format!("{BARE}Quiz 2 in class on {day}, 2026.\n");
+        let (store, course) = demo_at_school();
+        outline(&store, &quiz("October 28"));
+        let row = after_a_sync(&store, &course).remove(0);
+        assert!(!has_the_schools_week(&accept(&store, row.id).calendar));
+        outline(&store, &quiz("November 4"));
+        let asked = after_a_sync(&store, &course);
+        assert_eq!(asked.len(), 1);
+        assert!(has_the_schools_week(&asked[0].calendar));
+    }
+
     /// A schedule with a class in the week is gone. A sync says that the week is back where the
     /// dates in force were the scan's, as they have lost their words; an AI can have left the week
     /// out for another reason, and the student's own scan says it.
