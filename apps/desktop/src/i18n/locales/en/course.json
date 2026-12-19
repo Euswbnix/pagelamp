@@ -132,10 +132,14 @@
     "note": {
       "readable": "When you ask about this course, your AI app can read its materials.",
       "turned_off": "Your AI app can still see deadlines and course structure, but not the materials. {{product}} doesn't read this course's syllabus with AI either.",
-      "withheld_by_policy": "You marked this course “No AI”, so its materials aren't shared with your AI app. Change the AI policy to share them."
+      "withheld_by_policy": "You marked this course “No AI”, so its materials aren't shared with your AI app. Change the AI policy to share them.",
+      "hidden": "This course is hidden, so your AI app doesn't see it. This switch counts again once you show it.",
+      "hiddenNoAi": "This course is hidden, so your AI app doesn't see it. You also marked it “No AI”, so even once you show it, its materials aren't shared with your AI app."
     },
     "nowOn": "Your AI app can now read this course's materials",
-    "nowOff": "Your AI app will no longer read this course's materials"
+    "nowOff": "Your AI app will no longer read this course's materials",
+    "nowOnHidden": "Once you show this course again, your AI app can read its materials",
+    "nowOffHidden": "Once you show this course again, your AI app won't read its materials"
   },
   "download": {
     "callout_one": "{{count}} file here isn't downloaded yet, so your AI app can't read it.",

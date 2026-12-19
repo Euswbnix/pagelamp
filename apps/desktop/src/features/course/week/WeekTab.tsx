@@ -153,7 +153,11 @@ function WeekView({
       {data.modules.length > 0 ? <ModuleList modules={data.modules} /> : null}
       <DownloadFilesCallout course={data.course} materials={data.materials} />
       {data.materials.length > 0 ? (
-        <MaterialList materials={data.materials} aiMaterials={data.ai_materials} />
+        <MaterialList
+          materials={data.materials}
+          aiMaterials={data.ai_materials}
+          hidden={data.course.hidden}
+        />
       ) : (
         <EmptyWeek week={week} pending={pending} />
       )}

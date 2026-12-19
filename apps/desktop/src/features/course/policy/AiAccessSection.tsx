@@ -11,7 +11,8 @@ import { useApiErrorText } from "@/lib/useApiErrorText";
  * "Let my AI app read this course's materials" (docs/ARCHITECTURE.md §3 rule 8). The switch
  * stores `course.ai_access`; `state` is the backend's effective verdict, where a "No AI" policy
  * wins: the switch then shows off and can't be changed, but its stored value is kept and applies
- * again once the policy changes.
+ * again once the policy changes. `state` leaves out that the course is hidden: the AI app doesn't
+ * see a hidden course at all, whatever the switch says, so the texts say that instead.
  */
 export function AiAccessSection({ course, state }: { course: Course; state: AiMaterialsState }) {
   const { t } = useTranslation("course");
@@ -19,13 +20,19 @@ export function AiAccessSection({ course, state }: { course: Course; state: AiMa
   const mutation = useSetCourseAiAccess();
   const ids = { heading: useId(), switch: useId(), note: useId() };
   const withheld = state === "withheld_by_policy";
+  const { hidden } = course;
+  const note = !hidden ? state : withheld ? "hiddenNoAi" : "hidden";
 
   async function toggle(allowed: boolean) {
     // aria-disabled (not disabled) keeps the switch focusable so its note can be read.
     if (withheld || mutation.isPending) return;
     try {
       await mutation.mutateAsync({ courseId: course.id, allowed });
-      toast.success(allowed ? t("aiAccess.nowOn") : t("aiAccess.nowOff"));
+      if (hidden) {
+        toast.success(allowed ? t("aiAccess.nowOnHidden") : t("aiAccess.nowOffHidden"));
+      } else {
+        toast.success(allowed ? t("aiAccess.nowOn") : t("aiAccess.nowOff"));
+      }
     } catch {
       // Shown inline below (mutation.error).
     }
@@ -50,7 +57,7 @@ export function AiAccessSection({ course, state }: { course: Course; state: AiMa
         />
       </div>
       <p id={ids.note} className="text-sm text-muted-foreground">
-        {t(`aiAccess.note.${state}`)}
+        {t(`aiAccess.note.${note}`)}
       </p>
       {mutation.error ? (
         <p role="alert" className="text-sm text-destructive">

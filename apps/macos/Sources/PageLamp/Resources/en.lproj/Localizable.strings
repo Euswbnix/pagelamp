@@ -671,6 +671,7 @@
 "common.actions.saving" = "Saving…";
 "common.actions.show" = "Show";
 "common.actions.syncNow" = "Sync now";
+"common.aiMaterials.hidden" = "Hidden from your AI app";
 "common.aiMaterials.label" = "AI access to materials";
 "common.aiMaterials.readableNone" = "No materials yet";
 "common.aiMaterials.turned_off" = "AI access to materials is off";
@@ -873,11 +874,15 @@
 "connect.tryIt.thenAsk" = "Then ask:";
 "connect.tryIt.title" = "Try it";
 "course.aiAccess.label" = "Let my AI app read this course's materials";
+"course.aiAccess.note.hidden" = "This course is hidden, so your AI app doesn't see it. This switch counts again once you show it.";
+"course.aiAccess.note.hiddenNoAi" = "This course is hidden, so your AI app doesn't see it. You also marked it “No AI”, so even once you show it, its materials aren't shared with your AI app.";
 "course.aiAccess.note.readable" = "When you ask about this course, your AI app can read its materials.";
 "course.aiAccess.note.turned_off" = "Your AI app can still see deadlines and course structure, but not the materials. PageLamp doesn't read this course's syllabus with AI either.";
 "course.aiAccess.note.withheld_by_policy" = "You marked this course “No AI”, so its materials aren't shared with your AI app. Change the AI policy to share them.";
 "course.aiAccess.nowOff" = "Your AI app will no longer read this course's materials";
+"course.aiAccess.nowOffHidden" = "Once you show this course again, your AI app won't read its materials";
 "course.aiAccess.nowOn" = "Your AI app can now read this course's materials";
+"course.aiAccess.nowOnHidden" = "Once you show this course again, your AI app can read its materials";
 "course.aiAccess.title" = "Course materials";
 "course.backToCourses" = "All courses";
 "course.deadlines.empty.action" = "Open Sources & sync";

@@ -1,9 +1,13 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/api/errors";
 import { createMockApi } from "@/api/mock";
 import { brand, localized } from "@/brand";
-import { DEMO101, DEMO205, DEMO310, openCourse } from "../testing";
+import i18n from "@/i18n";
+import { paths } from "@/lib/routes";
+import { useUiStore } from "@/stores/ui";
+import { renderRoute } from "@/test/render";
+import { DEMO099, DEMO101, DEMO205, DEMO310, openCourse } from "../testing";
 
 const NOTE = "Syllabus section 4: AI may be used to review material only.";
 
@@ -156,6 +160,73 @@ describe("AI policy tab", () => {
       await waitFor(() => expect(toggle).toHaveAttribute("aria-disabled", "true"));
       expect(toggle).not.toBeChecked();
       expect((await api.courseOverview(DEMO101)).course.ai_access).toBe(true);
+    });
+
+    const HIDDEN =
+      "This course is hidden, so your AI app doesn't see it. This switch counts again once you show it.";
+
+    it("says that the AI app doesn't see a hidden course, whatever the switch says", async () => {
+      const { user, api } = await openCourse(DEMO099, { query: "tab=policy" });
+      const setAccess = vi.spyOn(api, "setCourseAiAccess");
+      const toggle = screen.getByRole("switch", { name: LABEL });
+      expect(toggle).toBeChecked();
+      expect(toggle).toHaveAccessibleDescription(HIDDEN);
+
+      // It can still be set, for when the course shows again: no message says it counts now.
+      await user.click(toggle);
+      expect(setAccess).toHaveBeenLastCalledWith(DEMO099, false);
+      expect(
+        await screen.findByText(
+          "Once you show this course again, your AI app won't read its materials",
+        ),
+      ).toBeInTheDocument();
+      await waitFor(() => expect(toggle).not.toBeChecked());
+      expect(toggle).toHaveAccessibleDescription(HIDDEN);
+
+      await user.click(toggle);
+      expect(setAccess).toHaveBeenLastCalledWith(DEMO099, true);
+      expect(
+        await screen.findByText(
+          "Once you show this course again, your AI app can read its materials",
+        ),
+      ).toBeInTheDocument();
+      await waitFor(() => expect(toggle).toBeChecked());
+      expect(screen.queryByText(/will no longer read|can now read/)).toBeNull();
+    });
+
+    it("still names the policy of a hidden 'No AI' course, which holds once it shows", async () => {
+      const api = createMockApi({ latencyMs: 0, syncStepMs: 0 });
+      await api.setCourseHidden(DEMO310, true);
+      const setAccess = vi.spyOn(api, "setCourseAiAccess");
+      const { user } = await openCourse(DEMO310, { query: "tab=policy", api });
+      const toggle = screen.getByRole("switch", { name: LABEL });
+      expect(toggle).not.toBeChecked();
+      expect(toggle).toHaveAttribute("aria-disabled", "true");
+      expect(toggle).toHaveAccessibleDescription(
+        "This course is hidden, so your AI app doesn't see it. You also marked it “No AI”, so even once you show it, its materials aren't shared with your AI app.",
+      );
+      await user.click(toggle);
+      expect(setAccess).not.toHaveBeenCalled();
+    });
+
+    it("says it in Chinese", async () => {
+      useUiStore.setState({ locale: "zh-CN" });
+      await i18n.changeLanguage("zh-CN");
+      const api = createMockApi({ latencyMs: 0, syncStepMs: 0 });
+      const { router } = renderRoute(`${paths.course(DEMO099)}?tab=policy`, { api });
+      const toggle = await screen.findByRole("switch", {
+        name: "允许 AI 应用读取这门课的资料",
+      });
+      expect(toggle).toHaveAccessibleDescription(
+        "这门课已隐藏，所以 AI 应用看不到它。你重新显示它之后，这个开关才起作用。",
+      );
+      await api.setCourseHidden(DEMO310, true);
+      await act(() => router.navigate(`${paths.course(DEMO310)}?tab=policy`));
+      expect(
+        await screen.findByText(
+          "这门课已隐藏，所以 AI 应用看不到它。你还把它标记为“禁止使用 AI”，所以重新显示它之后，它的资料也不会共享给 AI 应用。",
+        ),
+      ).toBeInTheDocument();
     });
   });
 });
