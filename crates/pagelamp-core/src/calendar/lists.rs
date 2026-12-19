@@ -208,7 +208,6 @@ impl<'a> List<'a> {
             let others = self.rows.iter().filter(|other| other.week != row.week);
             let most = others.map(|other| in_week(other.week)).max();
             row.week == last.week
-                && self.rows.len() >= MIN_WEEKS
                 && !own_day(row).is_some_and(|day| weekdays.contains(&day.weekday()))
                 && usual.is_some_and(|usual| between(last, row) > usual)
                 && most.is_some_and(|most| in_week(row.week) >= most)

@@ -253,6 +253,88 @@ fn a_table_of_work_is_not_the_schedule_of_points() {
     }
 }
 
+/// One line that goes on with the numbers of a table is a row of it; another table's row isn't.
+#[test]
+fn a_line_that_goes_on_with_the_numbers_is_part_of_the_schedule() {
+    let full = schedule("2026-09-09", FORMS[1]);
+    let (head, last) = full.rsplit_once("13 | ").unwrap();
+    assert!(last.starts_with("Dec 2"));
+    let text = format!("{EXAMS}{head}\nWeek 13 (Dec 2): Harbours\n");
+    assert_eq!(read(&text), WEDNESDAYS);
+    let tail = full.replace("1 | Sep 9 | Maps and globes\n", "");
+    assert_eq!(tail.lines().count(), 13);
+    let text = format!("{EXAMS}Week 1 (Sep 9): Maps\n\n{tail}");
+    assert_eq!(read(&text), WEDNESDAYS);
+    let text = format!("{EXAMS}{full}\nWeek | Date | Event\n14 | Dec 8 | Open evening\n");
+    assert_eq!(read(&text), "09-09..? exams 12-09..12-22 LastClass");
+}
+
+/// A second row of the last week that stands apart is the schedule's where the text names its day.
+#[test]
+fn a_row_that_stands_apart_counts_on_a_stated_weekday() {
+    let schedule = schedule("2026-09-09", FORMS[0]);
+    let text = format!("{EXAMS}{schedule}\nAnd then\n\nWeek 13 (Dec 4): Coasts\n");
+    let found = read(&format!("Lectures: Wednesdays and Fridays, 10-12\n{text}"));
+    assert_eq!(found, "09-09..12-04 exams 12-09..12-22");
+    let found = read(&text);
+    assert!(
+        found == WEDNESDAYS || found.contains("LastClass"),
+        "{found}"
+    );
+}
+
+/// A page that shows the latest week first has the same schedule.
+#[test]
+fn a_schedule_may_stand_the_other_way_round() {
+    let full = schedule("2026-09-09", FORMS[1]);
+    let (heading, rows) = full.split_once('\n').unwrap();
+    let rows: Vec<&str> = rows.lines().rev().collect();
+    let table = format!("{heading}\n{}\n", rows.join("\n"));
+    let points = list("2026-09-11", &[1, 5, 9, 13], "Grelbin {n}", FORMS[0]);
+    for text in [format!("{table}\n{points}"), format!("{points}\n{table}")] {
+        assert_eq!(read(&format!("{EXAMS}{text}")), WEDNESDAYS, "{text}");
+    }
+}
+
+/// What the text says of a half or of two sections doesn't settle which table is the schedule.
+#[test]
+fn only_the_courses_own_first_class_settles_the_schedule() {
+    let table = schedule("2026-09-09", FORMS[1]);
+    let other = schedule("2026-09-11", FORMS[1]).replace("and", "or");
+    for said in [
+        "First class: September 9, 2026. First class: September 11, 2026.\n",
+        "First class of Module 1: September 9, 2026.\n",
+    ] {
+        let found = read(&format!("{said}{EXAMS}{table}\n{other}"));
+        assert!(found.contains("LastClass"), "{said}{found}");
+    }
+}
+
+/// A point without a date, in a list beside the schedule, doesn't say that the classes go on.
+#[test]
+fn points_beside_the_schedule_are_no_later_weeks() {
+    let said = "The course runs from September 9 to December 8, 2026.\n";
+    let table = schedule("2026-09-09", FORMS[1]);
+    let points = list("2026-09-11", &[1, 5, 9, 13], "Grelbin {n}", FORMS[2]);
+    let text = format!("{said}{EXAMS}{table}\n{points}- Week 14: Grelbin 5\n");
+    let found = read(&text);
+    assert!(found.contains("LastClass"), "{found}");
+}
+
+/// Tutorials with numbers of their own leave the schedule's reading week. (The numbers that don't
+/// fit are listed.)
+#[test]
+fn other_numbers_beside_the_schedule_leave_its_break() {
+    let table = schedule("2026-09-09", FORMS[1]);
+    let table = table.replace("Gates", "Reading week, no classes");
+    let points = list("2026-09-18", &[1, 5, 9, 12], "Grelbin {n}", FORMS[2]);
+    for text in [table.clone(), format!("{table}\n{points}")] {
+        let outline = format!("DEMO101 Demo, Fall 2026\n{EXAMS}{text}");
+        let found = inputs(&[("outline", &outline)], FALL).scan(None).unwrap();
+        assert_eq!(found.calendar.breaks.len(), 1, "{text}");
+    }
+}
+
 /// Something else after the last class, on a day on which the class doesn't meet by the text.
 #[test]
 fn an_event_after_the_last_class_is_asked_about_on_a_day_of_class() {
@@ -660,6 +742,10 @@ fn a_schedule_with_one_of_two_weekdays_leaves_the_end_open() {
         let expected = format!("09-08..{last} exams 12-09..12-22 {code}");
         assert_eq!(found, expected.trim(), "{days}\n{schedule}");
     }
+    // A quiz on a stated day of class is at the class.
+    let quiz = format!("{once}Week 13 (Dec 3): Quiz 1\n");
+    let text = format!("{EXAMS}Lectures: Tuesdays and Thursdays, 10-12\n\n{quiz}");
+    assert_eq!(read(&text), "09-08..12-03 exams 12-09..12-22");
     // The Thursday after the last row is an exam day already.
     let text = format!(
         "Final exam period: December 3 to 16, 2026.\nLectures: Tuesdays and Thursdays, 10-12\n\n{once}"
@@ -704,6 +790,9 @@ fn work_beside_the_last_class_of_a_web_table_is_asked_about() {
             "09-08..? exams 12-09..12-22 LastClass",
             "{what}"
         );
+        let text = format!("{EXAMS}{heading}{once}13\nDec 3\n{what}\n");
+        let open = "09-08..? exams 12-09..12-22 LastClass";
+        assert_eq!(read(&text), open, "{what}");
         let text = format!("{EXAMS}{heading}{twice}13\nDec 4\n{what}\n");
         assert_eq!(read(&text), "09-08..12-03 exams 12-09..12-22", "{what}");
         let text = format!("Lectures: Tuesdays, 10-1\n{EXAMS}{heading}{once}13\nDec 4\n{what}\n");

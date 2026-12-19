@@ -1201,7 +1201,8 @@ impl Claimed<'_> {
     /// Rows of classes without a date whose number comes after the last class: "Week 14" of a
     /// course that ends in week 13.
     fn rows_after_the_end(&self) -> impl Iterator<Item = &ValidWeek> {
-        let restarts = self.rows.iter().any(|row| row.run > 0 && !row.beside);
+        let rows = || self.rows.iter().copied().filter(|row| !row.beside);
+        let restarts = rows().any(|row| row.run > 0);
         let last = move |run: u32| {
             let half = match restarts {
                 true => usize::try_from(run).ok()?,
@@ -1210,11 +1211,8 @@ impl Claimed<'_> {
             let (date, _) = self.classes.get(half).copied()?[1]?;
             self.number(monday_of(date))
         };
-        let undated = self.rows.iter().copied().filter(|row| {
-            row.starts_on.is_none()
-                && row.kind == WeekKind::Teaching
-                && row.week_off != Some(true)
-                && !row.beside
+        let undated = rows().filter(|row| {
+            row.starts_on.is_none() && row.kind == WeekKind::Teaching && row.week_off != Some(true)
         });
         undated.filter(move |row| last(row.run).is_some_and(|last| row.week > last))
     }
