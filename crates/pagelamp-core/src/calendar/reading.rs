@@ -2487,6 +2487,81 @@ pub(super) mod tests {
         }
     }
 
+    /// Two weeks of one half that only the school takes off, and one number left out: whichever
+    /// of the two the outline means, only a number between them shows it.
+    #[test]
+    fn of_two_weeks_of_the_school_a_number_between_them_shows_which_is_left_out() {
+        let (october, november) = (
+            span(SCHOOL_WEEK.0, SCHOOL_WEEK.1),
+            span("2026-11-09", "2026-11-13"),
+        );
+        // The Wednesdays from September 9 to December 2 (0 to 12): 7 and 9 are in these weeks.
+        let read = |off: usize, shown: &[usize]| {
+            let row = |at: &usize| {
+                let on = add_days(day("2026-09-09"), 7 * *at as i64).format("%b %-d");
+                let number = at + 1 - usize::from(*at > off);
+                format!("Week {number} ({on}): {}\n", TOPICS[*at])
+            };
+            let rows: String = shown.iter().map(row).collect();
+            let mut inputs = inputs(&[("outline", &format!("{WEDNESDAYS}{rows}"))], FALL);
+            inputs.checks.school_reading_weeks = vec![october, november];
+            inputs.scan(None).unwrap()
+        };
+        let both = [NotShownCode::WeekAfterBreak, NotShownCode::WeekAfterBreak];
+        for off in [7, 9] {
+            // Rows at the start and the end only, and beside one of the two weeks, but not between
+            // them: the same text for both meanings.
+            for shown in [&[0, 1, 11, 12][..], &[0, 1, 6, 11, 12], &[0, 1, 10, 11, 12]] {
+                let p = read(off, shown);
+                assert!(!p.passing, "{off} {shown:?}");
+                assert_eq!(open(&p), both, "{off} {shown:?}");
+                let places = p.not_shown.iter().map(|what| (what.date, what.end));
+                let weeks = [october, november].map(|week| (Some(week.start), Some(week.end)));
+                assert!(places.eq(weeks), "{off} {shown:?}");
+            }
+            // With the week between them: what is left out before it and after it is known, so
+            // each of the two is, also where nothing else stands beside one of them.
+            for shown in [
+                &[0, 1, 8, 11, 12][..],
+                &[0, 1, 6, 8, 11, 12],
+                &[0, 1, 8, 10, 11, 12],
+                &[0, 1, 2, 3, 4, 5, 6, 8, 10, 11, 12],
+            ] {
+                let p = read(off, shown);
+                assert_eq!(open(&p), [], "{off} {shown:?}");
+                assert!(p.passing, "{off} {shown:?}");
+                let numbered: Vec<bool> = p.calendar.breaks.iter().map(|b| b.numbered).collect();
+                assert_eq!(numbered, [off != 7, off != 9], "{shown:?}");
+                let between = if off == 7 { 8 } else { 9 };
+                assert_eq!(week(&p, "2026-11-04"), Some(between), "{shown:?}");
+            }
+        }
+        // Both or neither left out: the start and the end are enough.
+        for (last, number) in [(11, 8), (13, 9)] {
+            let rows = format!("Week 1 (Sep 9): Rivers\nWeek {last} (Dec 2): Harbours\n");
+            let mut inputs = inputs(&[("outline", &format!("{WEDNESDAYS}{rows}"))], FALL);
+            inputs.checks.school_reading_weeks = vec![october, november];
+            let p = inputs.scan(None).unwrap();
+            assert_eq!((open(&p), p.passing), (vec![], true), "{last}");
+            assert_eq!(week(&p, "2026-11-04"), Some(number), "{last}");
+        }
+        // In two halves of a year each has its own start and end: the first goes through its
+        // week, the second past it.
+        let text = "First class: September 10, 2026.\n\
+                    Last class of the fall term: December 3, 2026.\n\
+                    First class of the winter term: January 14, 2027.\n\
+                    Last class: April 8, 2027.\n\
+                    Week 1 (Sep 10): Rivers\nWeek 13 (Dec 3): Harbours\n\
+                    Week 14 (Jan 14): Maps\nWeek 25 (Apr 8): Review\n";
+        let mut inputs = inputs(&[("outline", text)], FALL);
+        let winter = span("2027-02-15", "2027-02-19");
+        inputs.checks.school_reading_weeks = vec![october, winter];
+        let p = inputs.scan(None).unwrap();
+        assert_eq!(breaks(&p), [(october, true), (winter, false)]);
+        assert_eq!((open(&p), p.passing), (vec![], true));
+        assert_eq!(week(&p, "2027-02-25"), Some(19));
+    }
+
     /// A row with a number and a date in the school's week is a week with classes, also where the
     /// date comes first. A sentence is one if a test is held then, not if only work is due.
     #[test]

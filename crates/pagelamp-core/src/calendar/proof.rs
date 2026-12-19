@@ -846,6 +846,7 @@ impl Claimed<'_> {
             let weeks: Vec<NaiveDate> = self.table.mondays(half).collect();
             let (starts, ends) = self.shown_ends(half, &shown);
             let (mut taken, mut schools) = (false, false);
+            let unsettled = self.unsettled_school_weeks(&weeks, &shown);
             for (span, evidence) in &self.breaks {
                 let own: Vec<usize> = (0..weeks.len())
                     .filter(|at| makes_break_week(span, weeks[*at]))
@@ -854,9 +855,13 @@ impl Claimed<'_> {
                     continue;
                 };
                 // Nothing in the materials is about the school's week: that the numbers start and
-                // end right shows how they go past it.
+                // end right shows how they go past it, but not which of two they go past.
                 if evidence.is_empty() {
                     schools = true;
+                    if unsettled.contains(span) {
+                        let what = NotShown::new(NotShownCode::WeekAfterBreak, half).during(*span);
+                        out.push(what.week(weeks.get(to + 1).and_then(|week| self.number(*week))));
+                    }
                     continue;
                 }
                 taken = true;
@@ -890,6 +895,28 @@ impl Claimed<'_> {
         }
         out.dedup();
         out
+    }
+
+    /// The weeks of a half that only the school takes off, where two of them count differently and
+    /// no number is shown between them: the numbers around both don't say which one has a number.
+    fn unsettled_school_weeks(&self, half: &[NaiveDate], shown: &[NaiveDate]) -> Vec<DateSpan> {
+        let is_inside = |span: &DateSpan| half.iter().any(|week| makes_break_week(span, *week));
+        let school = self.breaks.iter().filter(|(_, words)| words.is_empty());
+        let mut school: Vec<DateSpan> = school.map(|(span, _)| *span).filter(is_inside).collect();
+        school.sort_by_key(|span| span.start);
+        let is_open = |pair: &&[DateSpan]| {
+            let (first, second) = (&pair[0], &pair[1]);
+            let between =
+                |week: &&NaiveDate| first.end < **week && **week < monday_of(second.start);
+            self.is_numbered(first) != self.is_numbered(second)
+                && !shown.iter().any(|w| between(&w))
+        };
+        school
+            .windows(2)
+            .filter(is_open)
+            .flatten()
+            .copied()
+            .collect()
     }
 
     fn is_numbered(&self, span: &DateSpan) -> bool {
