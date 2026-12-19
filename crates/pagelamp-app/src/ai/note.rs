@@ -1,7 +1,9 @@
-//! The AI weekly note (model-access design §5.3; beta.2): a few sentences on the week and the
-//! three things to focus on, from the courses' structure and the study plan's progress only
-//! (`note_context`: never material text, for every course whatever its AI state).
+//! The AI weekly note (model-access design §5.3; beta.2): a few sentences on the days it covers
+//! and up to three things to focus on, from the courses' structure and the study plan's progress
+//! only (`note_context`: never material text, for every course whatever its AI state).
 //!
+//! - It covers the day it is written and the 7 after it (`note_days`), on every weekday, and is
+//!   kept with the first and the last of them, so that no surface works them out.
 //! - `write_weekly_note`: started by a click, registered as a run and gated like every run;
 //!   the answer is schema-constrained JSON. Focus items that would produce graded work are left
 //!   out, a course id the context doesn't have is dropped, and an empty note is `bad_output`.
@@ -21,17 +23,20 @@
 //!   is `Blocked(NothingToWrite)`, which `estimate_generation` already says before the click.
 //! - `weekly_notes`, `delete_weekly_note`; `delete_generated` covers notes too.
 
-use chrono::{Datelike, Duration, NaiveDate, SubsecRound, Utc, Weekday};
+use std::sync::LazyLock;
+
+use chrono::{Datelike, NaiveDate, SubsecRound, Utc, Weekday};
 use pagelamp_core::ai::{AiFeature, BlockReason, ModelErrorKind};
 use pagelamp_core::ai_gate::{
     AnswerLanguage, ContextManifest, ContextSummary, GateError, GatedContext, assemble_in,
-    note_context,
+    note_context, note_days,
 };
 use pagelamp_core::model::Timestamp;
 use pagelamp_core::planner::{text_produces_graded_work, without_graded_sentences};
 use pagelamp_core::store::{GenerationRecord, GenerationStatus, Store};
 use pagelamp_core::views::AsOf;
 use pagelamp_llm::OutputSpec;
+use regex::Regex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -69,11 +74,13 @@ pub struct WeeklyNoteOptions {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct WeeklyNote {
     pub meta: GenerationMeta,
-    /// The Monday of the week the note is for (the student's date).
-    pub week_of: NaiveDate,
-    /// 3–5 sentences, plain text.
+    /// The first day the note covers: the one it was written on (the student's date).
+    pub from: NaiveDate,
+    /// The last day it covers, a week later. Once that has passed, the note is out of date.
+    pub to: NaiveDate,
+    /// 2–5 sentences, plain text.
     pub text: String,
-    /// The things to focus on this week, most important first (at most 3).
+    /// The things to focus on in those days, the nearest deadline first (at most 3).
     pub focus: Vec<NoteFocus>,
     /// Prepared at launch on Monday (the opt-in), not by a click.
     pub automatic: bool,
@@ -103,9 +110,9 @@ pub struct WeeklyNoteSettings {
 /// The model's answer (schema-constrained).
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct NoteAnswer {
-    /// 3–5 sentences.
+    /// 2–5 sentences.
     pub note: String,
-    /// The three things to focus on, most important first.
+    /// One to three things to do, the nearest deadline first.
     pub focus: Vec<AnswerFocus>,
 }
 
@@ -306,8 +313,7 @@ impl App {
         });
         let at = self.local_as_of(now);
         let started = now.trunc_subsecs(0);
-        let week_of =
-            at.today - Duration::days(i64::from(at.today.weekday().num_days_from_monday()));
+        let covered = note_days(at.today);
         // The gate first, so a note with nothing to write about asks no model server anything;
         // the store isn't held across the model calls.
         let (choice, backend) = {
@@ -446,7 +452,8 @@ impl App {
                 context: context.summary().clone(),
                 prompt_version: PROMPT_VERSION,
             },
-            week_of,
+            from: covered.start,
+            to: covered.end,
             text,
             focus,
             automatic: options.automatic,
@@ -483,12 +490,13 @@ fn checked_answer(
     answer: NoteAnswer,
     context: &GatedContext,
 ) -> Option<(String, Vec<NoteFocus>, u32)> {
-    let (text, graded_sentences) = without_graded_sentences(answer.note.trim());
+    let (text, graded_sentences) = without_graded_sentences(without_breaks(&answer.note).trim());
     let text = cut(&text, MAX_NOTE_CHARS);
     let mut focus = Vec::new();
     let mut graded_items = 0;
     for item in answer.focus {
-        let item_text = item.text.trim();
+        let item_text = without_breaks(&item.text);
+        let item_text = item_text.trim();
         if item_text.is_empty() {
             continue;
         }
@@ -513,6 +521,15 @@ fn checked_answer(
         return None;
     }
     Some((text, focus, graded_sentences + graded_items))
+}
+
+/// `text` without the `<br>` a model sometimes ends a line with (also `</br>`, `<br/>`): the apps
+/// show a note as plain text. Where one stood between two words, a space does. Nothing else in
+/// angle brackets is touched: it may be the note's own words.
+fn without_breaks(text: &str) -> String {
+    static BREAK: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\s*</?br\s*/?>\s*").expect("valid regex"));
+    BREAK.replace_all(text, " ").into_owned()
 }
 
 /// `text` cut to `max` characters: at the last sentence end in the second half of them, else after
@@ -580,8 +597,8 @@ fn blocked(reason: BlockReason) -> AppError {
         match reason {
             BlockReason::NoModelChosen => "Choose a model for weekly notes first.",
             BlockReason::NothingToWrite => {
-                "There is nothing to write about this week: no active course, no deadline in the \
-                 next 7 days and no study plan item."
+                "There is nothing to write about: no active course, no deadline in the next 7 \
+                 days and no study plan item."
             }
             _ => "PageLamp can't start this weekly note.",
         },
@@ -609,6 +626,27 @@ mod tests {
                 provider_id: "ollama".into()
             }
         ))));
+    }
+
+    /// One answer of the first evaluation ended with "</br>", which the student would have read.
+    #[test]
+    fn a_stray_line_break_tag_is_taken_out() {
+        for (text, shown) in [
+            ("Until the exam is done.</br>", "Until the exam is done."),
+            (
+                "One.<br>Two.<BR/>Three. <br /> Four.",
+                "One. Two. Three. Four.",
+            ),
+            ("One.\n<br>\nTwo.", "One. Two."),
+            ("<br><br>One.", "One."),
+            // Words of a course or a title stay as they are.
+            (
+                "Go over <b>loops</b>, <brackets> and a < b.",
+                "Go over <b>loops</b>, <brackets> and a < b.",
+            ),
+        ] {
+            assert_eq!(without_breaks(text).trim(), shown);
+        }
     }
 
     #[test]

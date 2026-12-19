@@ -168,7 +168,7 @@ describe("≈ $x before Generate", () => {
       <GenerateButton request={{ feature: "weekly_note" }} onGenerate={onGenerate} />,
       { api },
     );
-    expect(await screen.findByText(/nothing to write about this week yet/)).toBeInTheDocument();
+    expect(await screen.findByText(/nothing to write about yet/)).toBeInTheDocument();
     expect(generate()).toHaveAttribute("aria-disabled", "true");
     expect(screen.queryByRole("link", { name: "AI models" })).toBeNull();
     // No cost line at all: not even "No price for this model", which the blocked estimate's empty

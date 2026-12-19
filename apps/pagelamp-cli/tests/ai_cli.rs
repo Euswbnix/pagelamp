@@ -749,7 +749,7 @@ fn nothing_to_write_about_is_said_before_the_note_runs() {
         let output = pagelamp(&home, args);
         let err = failed(&output);
         assert!(
-            err.contains("blocked: nothing_to_write — there is nothing to write about this week"),
+            err.contains("blocked: nothing_to_write — there is nothing to write about: no active"),
             "{args:?}: {err}"
         );
         assert!(stdout(&output).is_empty(), "{args:?}: no estimate line");

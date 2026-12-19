@@ -31,7 +31,7 @@ describe("mock weekly note", () => {
     const note = await api.writeWeeklyNote("n-1", {}, (e) => types.push(e.type));
     expect(types).toEqual(["stage", "context", "started", "stage", "usage", "stage", "finished"]);
     expect(note.automatic).toBe(false);
-    expect(note.week_of).toBe("2026-09-28");
+    expect(note).toMatchObject({ from: "2026-09-29", to: "2026-10-06" });
     expect(note.focus.length).toBeLessThanOrEqual(3);
     expect(note.meta.feature).toBe("weekly_note");
     // Structure only: no material text is read.
@@ -44,7 +44,37 @@ describe("mock weekly note", () => {
     await expect(api.deleteWeeklyNote("n-4")).rejects.toMatchObject({ kind: "not_found" });
   });
 
-  it("blocks a week with nothing to write about before the click, after no model chosen", async () => {
+  it("covers the day it is written and the 7 after it, on every weekday", async () => {
+    for (const [today, from, to] of [
+      [MONDAY, "2026-09-28", "2026-10-05"],
+      [new Date(2026, 9, 1, 23, 50), "2026-10-01", "2026-10-08"], // a Thursday
+      [new Date(2026, 9, 3, 0, 10), "2026-10-03", "2026-10-10"], // a Saturday
+      [new Date(2026, 9, 4, 10, 0), "2026-10-04", "2026-10-11"], // a Sunday
+    ] as const) {
+      const api = createMockApi({ ...fast, scenario: "ai-key", now: () => today });
+      const note = await api.writeWeeklyNote("n-1", {}, () => {});
+      expect(note).toMatchObject({ from, to });
+      expect(note.text).not.toMatch(/this week|today|tomorrow/i);
+    }
+  });
+
+  it("is about deadlines to the end of its last day, and no classes", async () => {
+    for (const today of [28, 31, 33, 34]) {
+      // Monday, Thursday, Saturday and Sunday; the last day's evening is over 7 × 24 hours away.
+      const now = new Date(2026, 8, today, 9, 0);
+      const api = createMockApi({ ...fast, scenario: "ai-key", now: () => now });
+      const listed = (await api.listDeadlines(null, 9, 0)).filter((d) => d.kind !== "class_event");
+      const last = new Date(2026, 8, today + 8).getTime();
+      const due = listed.filter((d) => new Date(d.due_at ?? d.starts_at ?? 0).getTime() < last);
+      const note = await api.writeWeeklyNote("n-1", {}, () => {});
+      expect(note.focus.map((f) => f.text)).toEqual(
+        due.slice(0, 3).map((d) => `Get ahead on ${d.title} before it's due.`),
+      );
+      expect(note.text).toContain(`${due.length} deadlines`);
+    }
+  });
+
+  it("blocks days with nothing to write about before the click, after no model chosen", async () => {
     // Only past courses: no active course, no deadline in the next 7 days, no plan item.
     const api = createMockApi({ ...fast, scenario: "all-past" });
     expect((await api.estimateGeneration({ feature: "weekly_note" })).would_block).toBe(

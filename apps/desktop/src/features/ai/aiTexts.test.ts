@@ -115,6 +115,9 @@ const LINES: Record<string, { en: RegExp; "zh-CN": RegExp }> = {
   },
   Lifecycle: { en: /whether it is in classes/, "zh-CN": /课程正在上课/ },
   Phase: { en: /in classes, a break or exams/, "zh-CN": /正在上课、放假还是考试/ },
+  Break: { en: /term dates .*in classes, a break/, "zh-CN": /学期日期.*正在上课、放假/ },
+  "Last class": { en: /term dates/, "zh-CN": /学期日期/ },
+  "Exams until": { en: /term dates/, "zh-CN": /学期日期/ },
   "Study plan progress": {
     en: /a weekly note also sends how much of your study plan you've done/,
     "zh-CN": /每周笔记还会发送学习计划完成了多少/,
@@ -127,7 +130,7 @@ const LINES: Record<string, { en: RegExp; "zh-CN": RegExp }> = {
 
 /** Lines that tell the model about the calendar or about what is sent, nothing of the student's. */
 const NOTHING_NEW = [
-  "This week",
+  "The note covers",
   "The next days",
   "Only the first part of these materials is given, the rest was too long",
 ];
@@ -255,6 +258,8 @@ describe("what the note says is sent", () => {
       "week_context_including",
       "course_structure",
       "list_deadlines",
+      "list_phase",
+      "plan_progress",
       "list_materials",
     ]) {
       const body = new RegExp(`^(?:pub )?fn ${name}\\(([\\s\\S]*?)^\\}`, "m")

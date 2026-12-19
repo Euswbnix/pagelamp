@@ -1,7 +1,8 @@
 // The AI weekly note in the mock (beta.2; design §5.3), with the facade's rules: structure and plan
-// progress only (no material text, so no course is blocked); without an active course, a deadline
-// in the next 7 days or a plan item it is blocked with nothing_to_write (the estimate says so
-// first, after no model chosen); the run's events and Stop; the last 5 notes kept, newest first.
+// progress only (no material text, so no course is blocked), on the day it is written and the 7
+// after it; without an active course, a deadline on those days or a plan item it is blocked with
+// nothing_to_write (the estimate says so first, after no model chosen); the run's events and Stop;
+// the last 5 notes kept, newest first.
 // "Prepare it on Monday" is allowed only for an API key or a model on this computer; an automatic
 // run is refused unless it's due (a week with nothing to write about isn't), records its try as it
 // starts, and never goes over the budget.
@@ -13,6 +14,7 @@ import { aiMaterialsState, type CourseLifecycle, type Deadline } from "../types"
 import type { WeeklyNote, WeeklyNoteSettings } from "../weeklyNote";
 import type { MockActivity } from "./activity";
 import type { MockGatedRun } from "./ai";
+import { addDays, isoOf } from "./calendar";
 import type { MockCourse, MockScenario } from "./fixtures";
 import { notKept } from "./notKept";
 
@@ -27,18 +29,21 @@ type WeeklyNoteApi = Pick<
 
 const KEEP = 5;
 
-/** YYYY-MM-DD of `date` in local time. */
-function localDay(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+/** The days a note written now covers, local time: that day and the 7 after it (note_days). */
+export function noteDays(now: Date): { from: string; to: string } {
+  const from = isoOf(now);
+  return { from, to: addDays(from, 7) };
 }
 
-/** The Monday of `date`'s week, local time. */
-function mondayOf(date: Date): string {
-  const back = (date.getDay() + 6) % 7;
-  return localDay(new Date(date.getFullYear(), date.getMonth(), date.getDate() - back));
+/** "Tuesday, 2026-09-29", as the note's data name a day. */
+function namedDay(iso: string): string {
+  const day = new Date(`${iso}T12:00:00`);
+  return `${new Intl.DateTimeFormat("en", { weekday: "long" }).format(day)}, ${iso}`;
+}
+
+/** The local day a deadline is on. */
+export function dayOf(deadline: Deadline): string {
+  return isoOf(new Date(deadline.due_at ?? deadline.starts_at ?? 0));
 }
 
 export function createWeeklyNoteMock(deps: {
@@ -49,10 +54,11 @@ export function createWeeklyNoteMock(deps: {
   activity: MockActivity;
   courses: () => MockCourse[];
   lifecycleOf: (c: MockCourse) => CourseLifecycle;
-  deadlinesWithin: (courses: MockCourse[], daysAhead: number, daysBack: number) => Deadline[];
+  /** The courses' deadlines from now to the end of the note's last day, soonest first. */
+  deadlines: (courses: MockCourse[]) => Deadline[];
   /** The courses of today's study plan items (the note lists the items' titles). */
   plannedToday: () => MockCourse[];
-  /** The week has nothing to write about (the facade's writable_note_context). */
+  /** There is nothing to write about (the facade's writable_note_context). */
   nothingToWrite: () => boolean;
   /** The AI gate for the note (the student may go over a reached budget, never automatically). */
   gate: (overrideBudget: boolean) => Promise<MockGatedRun>;
@@ -87,12 +93,12 @@ export function createWeeklyNoteMock(deps: {
 
   /** What startup_tasks().prepare_weekly_note says. */
   async function prepareNow(): Promise<boolean> {
-    const today = localDay(now());
+    const today = isoOf(now());
     return (
       prepareOnMonday &&
       isMonday() &&
       triedOn !== today &&
-      !notes.some((n) => localDay(new Date(n.meta.created_at)) === today) &&
+      !notes.some((n) => isoOf(new Date(n.meta.created_at)) === today) &&
       (await allowed()) &&
       // Last, like the facade: nothing to write about isn't due, so no try is recorded.
       !deps.nothingToWrite()
@@ -109,16 +115,14 @@ export function createWeeklyNoteMock(deps: {
       if (!(await prepareNow())) {
         throw new ApiError("invalid", "The weekly note isn't due.");
       }
-      triedOn = localDay(now());
+      triedOn = isoOf(now());
     }
     const visible = deps.courses().filter((c) => !c.course.hidden);
     const active = visible.filter((c) => deps.lifecycleOf(c).is_active);
-    const deadlines = deps.deadlinesWithin(visible, 7, 0);
+    const deadlines = deps.deadlines(visible);
     // The note's courses, like the facade's: a course that isn't active is in it with its
-    // deadlines, when it has any within the week.
-    const written = visible.filter(
-      (c) => active.includes(c) || deps.deadlinesWithin([c], 7, 0).length > 0,
-    );
+    // deadlines, when it has any on the days the note covers.
+    const written = visible.filter((c) => active.includes(c) || deps.deadlines([c]).length > 0);
     // Hiding or removing a course stops the note also when only a plan item of it is in there.
     const named = [...written, ...deps.plannedToday()];
     // The gate refuses no model chosen, then nothing to write about (from the estimate, as the
@@ -185,6 +189,9 @@ export function createWeeklyNoteMock(deps: {
         text: `Get ahead on ${d.title} before it's due.`,
       };
     });
+    const { from, to } = noteDays(now());
+    const days = `From ${namedDay(from)} to ${namedDay(to)}`;
+    const [first] = deadlines;
     const note: WeeklyNote = {
       automatic,
       focus,
@@ -202,11 +209,14 @@ export function createWeeklyNoteMock(deps: {
         est_cost_micro_usd: run.on_device ? 0 : run.priced ? 600 : null,
         context: summary,
       },
-      text:
-        `This week you have ${deadlines.length} deadlines across ${active.length} active courses. ` +
-        "Start with the earliest one, and keep an hour for this week's readings. " +
-        "Your study plan is on track so far.",
-      week_of: mondayOf(now()),
+      // Days by weekday and date, as the prompt asks: a note is read on later days too.
+      text: first
+        ? `${days}, ${deadlines.length} deadlines are ahead across your courses. ` +
+          `The first is ${first.title} on ${namedDay(dayOf(first))}: ` +
+          "start with it, and keep an hour for the readings."
+        : `${days}, nothing is due in your courses. It's a good time to go over the last lectures.`,
+      from,
+      to,
     };
     notes = [note, ...notes].slice(0, KEEP);
     return note;

@@ -1,5 +1,5 @@
 // The words of the weekly note (the shared `weeklyNote.*` strings): the run's headline and stage,
-// the note's week, the focus list, what was left out, the history's times, and the text Copy puts
+// the days a note covers, the focus list, what was left out, the history's times, and the text Copy puts
 // on the clipboard (with the AI label), as the Tauri app's card has them.
 
 import Foundation
@@ -31,21 +31,25 @@ public struct NoteText: Sendable {
 
     // MARK: The note
 
-    /// "Sep 28, 2026" (the note's Monday).
-    public func date(_ weekOf: String) -> String {
-        guard let day = IsoDate.date(from: weekOf, calendar: calendar) else { return weekOf }
+    /// "Sep 28, 2026" (the first or the last day a note covers).
+    public func date(_ iso: String) -> String {
+        guard let day = IsoDate.date(from: iso, calendar: calendar) else { return iso }
         return day.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: l10n.locale, calendar: calendar, timeZone: calendar.timeZone))
     }
 
-    /// "For the week of Sep 28, 2026", then " · Prepared on Monday" for Monday's note.
+    /// "For Sep 28, 2026 to Oct 5, 2026", then " · Prepared on Monday" for Monday's note.
     public func description(_ note: WeeklyNote) -> String {
-        let week = l10n("weeklyNote.weekOf", ["date": date(note.weekOf)])
-        return note.automatic ? "\(week) · \(l10n("weeklyNote.automatic"))" : week
+        let days = l10n("weeklyNote.covers", days(note))
+        return note.automatic ? "\(days) · \(l10n("weeklyNote.automatic"))" : days
     }
 
-    /// The note's VoiceOver name: "Weekly note for the week of Sep 28, 2026".
+    /// The note's VoiceOver name: "Weekly note for Sep 28, 2026 to Oct 5, 2026".
     public func regionLabel(_ note: WeeklyNote) -> String {
-        l10n("weeklyNote.regionLabel", ["date": date(note.weekOf)])
+        l10n("weeklyNote.regionLabel", days(note))
+    }
+
+    private func days(_ note: WeeklyNote) -> [String: String] {
+        ["from": date(note.from), "to": date(note.to)]
     }
 
     /// "DEMO101: Get ahead on Quiz 3 before it's due.", or the text alone when its course isn't
@@ -60,12 +64,9 @@ public struct NoteText: Sendable {
         l10n.plural("weeklyNote.gradedLeftOut", count: Int(count))
     }
 
-    /// Whether the note is for a week before `now`'s (its Monday is earlier than this Monday).
-    public func isEarlierWeek(_ note: WeeklyNote, now: Date) -> Bool {
-        let today = calendar.startOfDay(for: now)
-        let sinceMonday = (calendar.component(.weekday, from: today) + 5) % 7
-        guard let monday = calendar.date(byAdding: .day, value: -sinceMonday, to: today) else { return false }
-        return note.weekOf < IsoDate.string(from: monday, calendar: calendar)
+    /// Whether the days the note covers are over at `now`: its last day is before today.
+    public func isOver(_ note: WeeklyNote, now: Date) -> Bool {
+        note.to < IsoDate.string(from: now, calendar: calendar)
     }
 
     // MARK: The history

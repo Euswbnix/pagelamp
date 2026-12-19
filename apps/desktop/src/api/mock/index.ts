@@ -81,7 +81,7 @@ import { createProposalsMock } from "./proposals";
 import { createRemindersMock } from "./reminders";
 import { createLifecycleMock } from "./removal";
 import { sessionKey } from "./sessions";
-import { createWeeklyNoteMock } from "./weeklyNote";
+import { createWeeklyNoteMock, dayOf, noteDays } from "./weeklyNote";
 import { whatsNewSince } from "./whatsNew";
 
 export { MOCK_SCENARIOS, type MockScenario } from "./fixtures";
@@ -465,6 +465,16 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       .sort((a, b) => (whenOf(a) ?? 0) - (whenOf(b) ?? 0));
   }
 
+  /**
+   * The deadlines a weekly note is about: from now to the end of the 7th day after today, without
+   * classes and other calendar entries (the facade's note_context).
+   */
+  function noteDeadlines(courses: MockCourse[]) {
+    const { to } = noteDays(now());
+    const kinds = ["assignment_due", "quiz_due", "exam", "planner_item"];
+    return deadlinesWithin(courses, 9, 0).filter((d) => kinds.includes(d.kind) && dayOf(d) <= to);
+  }
+
   /** Every week with a module or material, plus the current week, ascending (like Rust). */
   function availableWeeks(c: MockCourse): number[] {
     const weeks = new Set<number>();
@@ -534,7 +544,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
 
   /**
    * The weekly note has nothing to write about (the facade's writable_note_context): no visible
-   * active course, no deadline in the next 7 days, and no plan item of the last 7 days or today
+   * active course, no deadline on the days it covers, and no plan item of the last 7 days or today
    * (a hidden or removed course's left out; one of a course the mock doesn't know counts).
    */
   function noteHasNothingToWrite(): boolean {
@@ -553,7 +563,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     );
     return (
       !visible.some((c) => lifecycleOf(c).is_active) &&
-      deadlinesWithin(visible, 7, 0).length === 0 &&
+      noteDeadlines(visible).length === 0 &&
       planItems.length === 0
     );
   }
@@ -644,7 +654,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     activity,
     courses: () => db.courses,
     lifecycleOf: (c) => lifecycleOf(c),
-    deadlinesWithin,
+    deadlines: noteDeadlines,
     plannedToday: () => {
       const today = (db.studyPlan?.plan.items ?? []).filter((i) => i.date === isoOf(now()));
       return db.courses.filter(

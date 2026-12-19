@@ -1465,7 +1465,8 @@ pub struct NoteFocus {
 #[uniffi::remote(Record)]
 pub struct WeeklyNote {
     pub meta: GenerationMeta,
-    pub week_of: IsoDate,
+    pub from: IsoDate,
+    pub to: IsoDate,
     pub text: String,
     pub focus: Vec<NoteFocus>,
     pub automatic: bool,

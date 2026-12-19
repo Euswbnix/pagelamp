@@ -443,7 +443,7 @@ pub async fn note(app: &App, over_budget: bool, saved: bool, json: bool) -> anyh
 }
 
 fn print_note(note: &WeeklyNote, codes: &HashMap<String, String>) {
-    println!("# Week of {}\n", note.week_of);
+    println!("# {} to {}\n", note.from, note.to);
     println!("{}\n", note.text);
     if !note.focus.is_empty() {
         println!("Focus on:");

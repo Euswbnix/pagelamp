@@ -501,21 +501,44 @@ public final class WeeklyNoteModel {
     }
 }
 
+/// The days a weekly note written at `now` covers (the facade's `note_days`): that day and the 7
+/// after it, whatever weekday it is, in the calendar's zone.
+public struct NoteDays: Sendable {
+    /// "YYYY-MM-DD".
+    public let from: String
+    public let to: String
+    /// The first moment after the last day.
+    let end: Date
+
+    public init(now: Date, calendar: Calendar) {
+        let today = calendar.startOfDay(for: now)
+        let last = calendar.date(byAdding: .day, value: 7, to: today) ?? today
+        from = IsoDate.string(from: today, calendar: calendar)
+        to = IsoDate.string(from: last, calendar: calendar)
+        end = calendar.date(byAdding: .day, value: 1, to: last) ?? last
+    }
+
+    /// What is still due on them: assignments, quizzes, exams and planner items, no classes.
+    func deadlines(_ deadlines: [Deadline], from now: Date) -> [Deadline] {
+        deadlines.filter { deadline in
+            let event = deadline.event
+            guard let when = event.dueAt ?? event.startsAt else { return false }
+            return [.assignmentDue, .quizDue, .exam, .plannerItem].contains(event.kind) && when >= now && when < end
+        }
+    }
+}
+
 extension WeeklyNoteModel {
     /// What the note writes about, as This Week knows it at `now`: the day, the courses that show
-    /// and whether each is active, the deadlines due within the next 7 days and the plan. It
-    /// changes when one of those does (a sync, a hidden course, a deadline coming within 7 days,
-    /// midnight), not every minute, and the card reads "≈ $x" again then. `load()` and the estimate
-    /// never change it, so that can't loop.
+    /// and whether each is active, the deadlines to the end of the 7th day after today (no classes)
+    /// and the plan. It changes when one of those does (a sync, a hidden course, a deadline that
+    /// passes, midnight), not every minute, and the card reads "≈ $x" again then. `load()` and the
+    /// estimate never change it, so that can't loop.
     nonisolated public static func weekKey(
         courses: [CourseSummary], deadlines: [Deadline], plan: StoredStudyPlan?, now: Date, calendar: Calendar
     ) -> [String] {
         let day = calendar.startOfDay(for: now)
-        let horizon = now.addingTimeInterval(7 * 86_400)
-        let due = deadlines.filter { deadline in
-            guard let when = deadline.event.dueAt ?? deadline.event.startsAt else { return false }
-            return when >= now && when <= horizon
-        }
+        let due = NoteDays(now: now, calendar: calendar).deadlines(deadlines, from: now)
         return ["day:\(day.timeIntervalSinceReferenceDate)"]
             + courses.map { "\($0.course.id):\($0.course.hidden):\($0.lifecycle.isActive)" }
             + due.map(\.event.id)

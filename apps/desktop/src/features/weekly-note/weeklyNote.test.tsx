@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/api/errors";
 import { createMockApi } from "@/api/mock";
 import { queryKeys } from "@/api/queries";
+import { formatIsoDate, todayIso } from "@/lib/format";
 import { paths } from "@/lib/routes";
 import { renderRoute } from "@/test/render";
 import { useNoteRunStore } from "./useWeeklyNote";
@@ -39,15 +40,13 @@ async function withNoteModel(api: ReturnType<typeof createMockApi>, model = "gpt
 }
 
 describe("Courses → Weekly note", () => {
-  it("says before the click when there's nothing to write about this week", async () => {
+  it("says before the click when there's nothing to write about", async () => {
     const api = mockApi({ scenario: "all-past", now: () => TUESDAY });
     await withNoteModel(api);
     const write = vi.spyOn(api, "writeWeeklyNote");
     renderRoute("/courses", { api });
     const region = await card();
-    expect(
-      await within(region).findByText(/nothing to write about this week yet/),
-    ).toBeInTheDocument();
+    expect(await within(region).findByText(/nothing to write about yet/)).toBeInTheDocument();
     expect(within(region).getByRole("button", { name: "Write my weekly note" })).toHaveAttribute(
       "aria-disabled",
       "true",
@@ -56,12 +55,12 @@ describe("Courses → Weekly note", () => {
     expect(write).not.toHaveBeenCalled();
   });
 
-  it("reads its estimate again when the window comes back (a sync elsewhere filled the week)", async () => {
+  it("reads its estimate again when the window comes back (a sync elsewhere filled the days)", async () => {
     const api = mockApi({ scenario: "all-past", now: () => TUESDAY });
     await withNoteModel(api);
     renderRoute("/courses", { api });
     const region = await card();
-    await within(region).findByText(/nothing to write about this week yet/);
+    await within(region).findByText(/nothing to write about yet/);
     // Elsewhere, a course counts as current again.
     const [course] = await api.listCourses();
     if (!course) throw new Error("all-past has courses");
@@ -70,7 +69,7 @@ describe("Courses → Weekly note", () => {
       window.dispatchEvent(new Event("focus"));
     });
     expect(await writeButton()).toBeInTheDocument();
-    expect(within(region).queryByText(/nothing to write about this week yet/)).toBeNull();
+    expect(within(region).queryByText(/nothing to write about yet/)).toBeNull();
   });
 
   it("sits between the week's deadlines and the study plan", async () => {
@@ -95,14 +94,14 @@ describe("Courses → Weekly note", () => {
     const stop = await screen.findByRole("button", { name: "Stop" });
     await waitFor(() => expect(stop).toHaveFocus());
     expect(stop).toHaveAccessibleDescription(/doesn't stop it/);
-    const note = await screen.findByRole("article", { name: /^Weekly note for the week of/ });
+    const note = await screen.findByRole("article", { name: /^Weekly note for .+ to / });
     await waitFor(() => expect(note).toHaveFocus());
     expect(write).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({ automatic: false, override_budget: false, ui_language: "en" }),
       expect.any(Function),
     );
-    expect(within(note).getByRole("heading", { name: "Focus this week" })).toBeInTheDocument();
+    expect(within(note).getByRole("heading", { name: "Focus on" })).toBeInTheDocument();
     expect(within(note).getAllByRole("listitem").length).toBeGreaterThan(0);
     expect(within(note).getByText(/^AI-generated · /)).toBeInTheDocument();
     expect(screen.getByText("Your weekly note is ready.")).toHaveAttribute("role", "status");
@@ -260,7 +259,7 @@ describe("Courses → Weekly note", () => {
     await act(() => router.navigate(paths.settings));
     await act(() => router.navigate(paths.courses));
     expect(cancel).not.toHaveBeenCalled();
-    await screen.findByRole("article", { name: /^Weekly note for the week of/ });
+    await screen.findByRole("article", { name: /^Weekly note for .+ to / });
     expect(await api.weeklyNotes()).toHaveLength(1);
   });
 
@@ -272,7 +271,7 @@ describe("Courses → Weekly note", () => {
     // The run store starts over (as it does between tests) while that run goes on.
     act(() => useNoteRunStore.setState({ run: { phase: "idle" }, automaticProblem: null }));
     // The run ends and its note is saved (the list shows it)...
-    await screen.findByRole("article", { name: /^Weekly note for the week of/ });
+    await screen.findByRole("article", { name: /^Weekly note for .+ to / });
     // ...but it doesn't become the store's run again.
     expect(useNoteRunStore.getState().run).toEqual({ phase: "idle" });
     expect(screen.queryByText("Your weekly note is ready.")).toBeNull();
@@ -319,14 +318,14 @@ describe("Courses → Weekly note", () => {
     const api = mockApi({ now: () => TUESDAY });
     await api.writeWeeklyNote("n-1", {}, () => {});
     const { user } = renderRoute("/courses", { api });
-    const note = await screen.findByRole("article", { name: /^Weekly note for the week of/ });
+    const note = await screen.findByRole("article", { name: /^Weekly note for .+ to / });
     await user.click(within(note).getByRole("button", { name: "Delete…" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Delete this note?" });
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     expect(await screen.findByText("Note deleted.")).toBeInTheDocument();
     expect(await api.weeklyNotes()).toEqual([]);
     await waitFor(() =>
-      expect(screen.queryByRole("article", { name: /^Weekly note for the week of/ })).toBeNull(),
+      expect(screen.queryByRole("article", { name: /^Weekly note for .+ to / })).toBeNull(),
     );
     // Nothing is left to show: the focus goes to Write's controls.
     const write = within(await card()).getByRole("button", { name: "Write my weekly note" });
@@ -338,12 +337,12 @@ describe("Courses → Weekly note", () => {
     const api = mockApi({ now: () => TUESDAY });
     const written = await api.writeWeeklyNote("n-1", {}, () => {});
     const { user } = renderRoute("/courses", { api });
-    const note = await screen.findByRole("article", { name: /^Weekly note for the week of/ });
+    const note = await screen.findByRole("article", { name: /^Weekly note for .+ to / });
     // user-event installs its own clipboard stub, so read it back.
     await user.click(within(note).getByRole("button", { name: "Copy" }));
     const copied = await navigator.clipboard.readText();
     expect(copied.startsWith(written.text)).toBe(true);
-    expect(copied).toContain("Focus this week\n1. ");
+    expect(copied).toContain("Focus on\n1. ");
     expect(copied).toMatch(/AI-generated · /);
   });
 
@@ -355,25 +354,45 @@ describe("Courses → Weekly note", () => {
     const earlier = await screen.findByRole("region", { name: "Earlier notes" });
     expect(within(earlier).getByText("Showing")).toBeInTheDocument();
     await user.click(within(earlier).getByRole("button", { name: /^Show / }));
-    const note = screen.getByRole("article", { name: /^Weekly note for the week of/ });
+    const note = screen.getByRole("article", { name: /^Weekly note for .+ to / });
     await waitFor(() => expect(note).toHaveFocus());
     // The other one can be shown again.
     expect(within(earlier).getByRole("button", { name: /^Show / })).toBeInTheDocument();
   });
 
-  it("says when a note was left without graded work, and when it's for an earlier week", async () => {
+  it("says when a note was left without graded work", async () => {
     const api = mockApi({ now: () => TUESDAY });
     const note = await api.writeWeeklyNote("n-1", {}, () => {});
-    vi.spyOn(api, "weeklyNotes").mockResolvedValue([
-      { ...note, graded_work_left_out: 1, week_of: "2026-09-14" },
-    ]);
+    vi.spyOn(api, "weeklyNotes").mockResolvedValue([{ ...note, graded_work_left_out: 1 }]);
     renderRoute("/courses", { api });
     expect(
       await screen.findByText(
         "1 part of the note was left out because it looked like an answer to graded work.",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText("This note is for an earlier week.")).toBeInTheDocument();
+  });
+
+  it("names the days a note covers, and says once the last of them is over", async () => {
+    const today = new Date();
+    const day = (offset: number) =>
+      todayIso(new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset));
+    const over = "The days this note covers are over.";
+    // Written today, and a week ago: today is its last day. Then one day longer ago.
+    for (const [from, to, isOver] of [
+      [day(0), day(7), false],
+      [day(-7), day(0), false],
+      [day(-8), day(-1), true],
+    ] as const) {
+      const api = mockApi();
+      const note = await api.writeWeeklyNote("n-1", {}, () => {});
+      vi.spyOn(api, "weeklyNotes").mockResolvedValue([{ ...note, from, to }]);
+      const { unmount } = renderRoute("/courses", { api });
+      const days = `${formatIsoDate(from, "en")} to ${formatIsoDate(to, "en")}`;
+      await screen.findByRole("article", { name: `Weekly note for ${days}` });
+      expect(screen.getByText(`For ${days}`)).toBeInTheDocument();
+      expect({ from, over: screen.queryByText(over) !== null }).toEqual({ from, over: isOver });
+      unmount();
+    }
   });
 });
 
@@ -384,7 +403,7 @@ describe("Monday's note (the opt-in)", () => {
     renderRoute("/courses", { api });
     expect(await screen.findByText("Preparing Monday's note")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Stop" })).not.toHaveFocus();
-    await screen.findByRole("article", { name: /^Weekly note for the week of/ });
+    await screen.findByRole("article", { name: /^Weekly note for .+ to / });
     expect(screen.getByText(/Prepared on Monday/)).toBeInTheDocument();
     expect(write).toHaveBeenCalledTimes(1);
     expect(write.mock.calls[0]?.[1]).toMatchObject({ automatic: true, override_budget: false });
@@ -397,7 +416,7 @@ describe("Monday's note (the opt-in)", () => {
     const write = vi.spyOn(api, "writeWeeklyNote");
     const { queryClient } = renderRoute("/courses", { api });
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
-    await screen.findByRole("article", { name: /^Weekly note for the week of/ });
+    await screen.findByRole("article", { name: /^Weekly note for .+ to / });
     // The hourly refetch on a Tuesday: nothing to do.
     clock = TUESDAY;
     await act(() => queryClient.invalidateQueries({ queryKey: queryKeys.startupTasks() }));
@@ -421,7 +440,7 @@ describe("Monday's note (the opt-in)", () => {
     expect(write).toHaveBeenCalledTimes(1);
     expect(write.mock.calls[0]?.[1]).toMatchObject({ automatic: false });
     // The click's run ends here, not during a later test.
-    await screen.findByRole("article", { name: /^Weekly note for the week of/ });
+    await screen.findByRole("article", { name: /^Weekly note for .+ to / });
   });
 
   it("says why when it was blocked, with no dialog; not due is silent", async () => {
@@ -529,7 +548,7 @@ describe("Monday's note and the automatic sync", () => {
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
     expect(write.mock.calls[0]?.[1]).toMatchObject({ automatic: true });
     expect(syncAll).toHaveBeenCalledTimes(1);
-    await screen.findByRole("article", { name: /^Weekly note for the week of/ });
+    await screen.findByRole("article", { name: /^Weekly note for .+ to / });
   });
 
   it("is written all the same when that sync is refused", async () => {
@@ -539,7 +558,7 @@ describe("Monday's note and the automatic sync", () => {
     expect(write).not.toHaveBeenCalled();
     release();
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
-    await screen.findByRole("article", { name: /^Weekly note for the week of/ });
+    await screen.findByRole("article", { name: /^Weekly note for .+ to / });
   });
 
   it("doesn't wait for a sync that nobody is there to start", async () => {
@@ -556,7 +575,7 @@ describe("Monday's note and the automatic sync", () => {
     renderRoute("/courses", { api });
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
     expect(sync).not.toHaveBeenCalled();
-    await screen.findByRole("article", { name: /^Weekly note for the week of/ });
+    await screen.findByRole("article", { name: /^Weekly note for .+ to / });
   });
 
   it("is tried again at the next answer when a click's run was in its way", async () => {

@@ -151,8 +151,9 @@ enum Command {
         #[arg(long)]
         saved: bool,
     },
-    /// Write your weekly note (a few sentences and three things to focus on) from your courses'
-    /// structure and your plan's progress, with your chosen model. No material text is sent.
+    /// Write your weekly note (a few sentences on today and the next 7 days, and up to three
+    /// things to focus on) from your courses' structure and your plan's progress, with your
+    /// chosen model. No material text is sent.
     ///
     /// On the ChatGPT or Claude plan it runs only from a terminal: for scheduled runs (cron),
     /// choose an API key or a model on this computer.
