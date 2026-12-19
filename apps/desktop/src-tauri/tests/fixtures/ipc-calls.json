@@ -49,6 +49,12 @@
     }
   },
   {
+    "cmd": "source_removal_preview",
+    "args": {
+      "sourceId": "folder:contract-test"
+    }
+  },
+  {
     "cmd": "remove_source",
     "args": {
       "sourceId": "folder:contract-test"
@@ -404,6 +410,19 @@
     "args": {
       "proposalId": 1,
       "edits": null
+    }
+  },
+  {
+    "cmd": "save_proposal_dates",
+    "args": {
+      "proposalId": 1,
+      "dates": {
+        "first_class": "2026-09-08",
+        "last_class": "2026-12-08",
+        "exams_end": null,
+        "breaks": [],
+        "second_segment": null
+      }
     }
   },
   {

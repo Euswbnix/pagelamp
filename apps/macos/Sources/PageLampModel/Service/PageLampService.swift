@@ -159,10 +159,11 @@ public protocol PageLampService: Sendable {
     func scanCourseCalendar(course: String) async throws(PageLampFailure) -> CalendarProposal?
     /// The student's own dates (nil: clear them, "Undo").
     func setCourseDates(course: String, dates: CourseDatesInput?) async throws(PageLampFailure) -> CourseCalendarView
-    /// Accepts a proposal, optionally with the student's edits.
+    /// Accepts a proposal, optionally with the student's answers to its questions. What its
+    /// materials don't show stays in doubt.
     func acceptCalendarProposal(proposalId: Int64, edits: CourseDatesInput?) async throws(PageLampFailure) -> CourseCalendarView
-    /// Accepts proposals that have no conflicts ("Accept all that pass"); none when one doesn't
-    /// pass (`Invalid`).
+    /// Accepts proposals whose materials show every date and leave nothing to choose ("Accept all
+    /// that pass"); none when one doesn't pass (`Invalid`).
     func acceptPassingProposals(proposalIds: [Int64]) async throws(PageLampFailure) -> [CourseCalendarView]
     func dismissCalendarProposal(proposalId: Int64) async throws(PageLampFailure)
     /// The courses "Read syllabi for N courses" offers; empty while "Not now" covers them.

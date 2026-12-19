@@ -897,21 +897,22 @@ fn the_end_of_a_term_is_not_the_last_class() {
             assert_eq!(last_class(&store, day), last, "{day}, {start:?}");
         }
     }
-    // An end far after the course's session: the session's stands for it, which nobody stated.
+    // An end far after the course's session: the session's stands for it, which nobody stated. (No
+    // school calendar has this campus, whose last class would stand for it otherwise.)
     let store = store_with_calendars(&[]);
     let too_late = LmsCourseInfo {
         course_start: Some(date("2026-09-08")),
         course_end: Some(date("2027-02-26")),
         ..term()
     };
-    let code = "DEM101H5 F LEC0101 20269";
-    canvas_course_in(&store, SCHOOL, code, too_late);
+    canvas_course_in(&store, SCHOOL, "DEM101H7 F LEC0101 20269", too_late);
     for day in ["2026-12-28", "2026-12-24", "2026-12-26", "2026-12-27"] {
         let told = dated(&store, day);
         assert!(told.contains(&"Phase: teaching".to_string()), "{told:?}");
         assert_eq!(last_class(&store, day), None, "{day}");
     }
     // The school's, under the student's start.
+    let code = "DEM101H5 F LEC0101 20269";
     let store = store_with_calendars(&[]);
     let id = canvas_course_in(&store, SCHOOL, code, LmsCourseInfo::default());
     let start = Some(date("2026-09-10"));

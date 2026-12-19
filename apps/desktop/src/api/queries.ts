@@ -32,6 +32,10 @@ export const queryKeys = {
     [...queryKeys.all, "deadlines", courseId, daysAhead, daysBack] as const,
   studyPlan: () => [...queryKeys.all, "study-plan"] as const,
   planLimits: () => [...queryKeys.all, "plan-limits"] as const,
+  lifecycleSummary: () => [...queryKeys.all, "lifecycle-summary"] as const,
+  removedCourses: () => [...queryKeys.all, "removed-courses"] as const,
+  // Outside `all`: the refresh after a removal would ask about a source that is gone.
+  sourceRemovalPreview: (sourceId: string) => ["source-removal-preview", sourceId] as const,
   mcpConfigs: () => [...queryKeys.all, "mcp-configs"] as const,
   lastCrash: () => [...queryKeys.all, "last-crash"] as const,
   doctor: () => [...queryKeys.all, "doctor"] as const,
@@ -47,6 +51,9 @@ export const queryKeys = {
   startupTasks: () => ["startup-tasks"] as const,
   updaterStatus: () => ["updater-status"] as const,
 };
+
+/** `useRemoveCourses` while it runs. */
+export const removingCourses = ["removing-courses"] as const;
 
 // ----- reads ----------------------------------------------------------------------------------
 
@@ -280,12 +287,27 @@ export function useUpdateSourceSecret() {
   });
 }
 
+/** What removing a Canvas source does with its download folders, read again at each question. */
+export function useSourceRemovalPreview(sourceId: string, enabled: boolean) {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.sourceRemovalPreview(sourceId),
+    queryFn: () => api.sourceRemovalPreview(sourceId),
+    enabled,
+    staleTime: 0,
+    gcTime: 0,
+  });
+}
+
+/** Ends with the answer; the lists are read again after it, also after an error. */
 export function useRemoveSource() {
   const api = useApi();
   const invalidate = useInvalidateAll();
   return useMutation({
     mutationFn: (sourceId: string) => api.removeSource(sourceId),
-    onSuccess: invalidate,
+    onSettled: () => {
+      void invalidate();
+    },
   });
 }
 

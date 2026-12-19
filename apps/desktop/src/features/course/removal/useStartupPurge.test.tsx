@@ -11,6 +11,10 @@ import { renderRoute } from "@/test/render";
 const NOTHING_PURGED: PurgeReport = {
   purged: [],
   files_pending: [],
+  not_set_aside: [],
+  failed: [],
+  deleted_permanently: [],
+  moved_to_trash: [],
   backup_deleted: false,
   backup_failed: false,
 };

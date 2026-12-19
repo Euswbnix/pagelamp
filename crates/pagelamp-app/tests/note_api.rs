@@ -400,7 +400,7 @@ async fn a_note_is_written_from_structure_and_progress_only() {
     assert!(body.contains("not active: its deadlines only"), "{body}");
     assert!(body.contains("Pre-course survey"), "{body}");
     assert!(body.contains("no (the course does not allow AI use)"));
-    assert!(body.contains("no (turned off by the student)"));
+    assert!(body.contains("no (turned off in PageLamp)"));
     assert!(body.contains("Phase: break (reading_week)"), "{body}");
     assert!(body.contains("Problem Set 2"));
     // The plan was saved just now, and has items from three days ago on.

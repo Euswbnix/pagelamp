@@ -13,13 +13,11 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use chrono::{
-    DateTime, Datelike, Duration, LocalResult, NaiveDate, NaiveTime, TimeZone, Utc, Weekday,
-};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, Utc, Weekday};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::dates::Tz;
+use crate::dates::{Tz, add_days, end_of_day, local_to_utc};
 use crate::model::{StudyPlan, Timestamp};
 use crate::views::Deadline;
 
@@ -146,15 +144,16 @@ pub struct Reminder {
     /// `deadline_soon`: when it is due, and how many hours before that this fires.
     pub due_at: Option<Timestamp>,
     pub hours_before: Option<u32>,
-    /// `weekly_digest`: the deadlines of the 7 days from `fire_at`; `plan_today`: the plan's
+    /// `weekly_digest`: the deadlines from `fire_at` to the evening of the 7th day after, as in
+    /// the digest; `plan_today`: the plan's
     /// open items that day.
     pub count: Option<u32>,
 }
 
 /// What the reminders are built from.
 pub struct ReminderInputs<'a> {
-    /// Deadlines due within [from, to + 7 days] (`views::deadlines_between`): those 48 h and
-    /// 24 h ahead, and the digest's week.
+    /// Deadlines due within [from, to + 9 days] (`views::deadlines_between`): those 48 h and
+    /// 24 h ahead, and the digest's week, which ends with its last day.
     pub deadlines: &'a [Deadline],
     /// The latest study plan, if any.
     pub plan: Option<&'a StudyPlan>,
@@ -221,16 +220,17 @@ pub fn schedule(
         if settings.weekly_digest
             && inputs.has_courses
             && date.weekday() == settings.digest_day.weekday()
-            && let Some(fire_at) = digest_time.and_then(|time| at_local(tz, date, time))
+            && let Some(fire_at) = digest_time.and_then(|t| local_to_utc(date.and_time(t), &tz))
             && in_window(fire_at)
         {
-            let week_end = fire_at + Duration::days(7);
+            // To the evening of its last day, like the digest (`AsOf::days_ahead`).
+            let week_end = end_of_day(add_days(date, 7), &tz);
             let due_this_week = inputs
                 .deadlines
                 .iter()
                 .filter(|d| d.event.kind.is_deadline())
                 .filter_map(|d| d.event.when())
-                .filter(|due| fire_at <= *due && *due < week_end)
+                .filter(|due| fire_at <= *due && *due <= week_end)
                 .count();
             let count = u32::try_from(due_this_week).unwrap_or(u32::MAX);
             out.push(simple(
@@ -243,7 +243,7 @@ pub fn schedule(
         }
         if settings.plan_today
             && let Some(&count) = open_items.get(&date)
-            && let Some(fire_at) = plan_time.and_then(|time| at_local(tz, date, time))
+            && let Some(fire_at) = plan_time.and_then(|t| local_to_utc(date.and_time(t), &tz))
             && in_window(fire_at)
         {
             out.push(simple(
@@ -334,19 +334,6 @@ fn simple(
     }
 }
 
-/// `date` at wall-clock `time` in `tz`: the first of two times when the clock goes back, an
-/// hour later when that time doesn't exist (the clock goes forward).
-fn at_local(tz: Tz, date: NaiveDate, time: NaiveTime) -> Option<Timestamp> {
-    let local = date.and_time(time);
-    let resolved = match tz.from_local_datetime(&local) {
-        LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => Some(t),
-        LocalResult::None => tz
-            .from_local_datetime(&(local + Duration::hours(1)))
-            .earliest(),
-    };
-    resolved.map(|t| t.with_timezone(&Utc))
-}
-
 fn local_text(at: DateTime<Utc>, tz: Tz) -> String {
     at.with_timezone(&tz).format("%Y-%m-%dT%H:%M").to_string()
 }
@@ -382,7 +369,7 @@ mod tests {
         let tz: Tz = "America/Toronto".parse().unwrap();
         // 2026-03-08 02:30 doesn't exist in Toronto (the clock jumps from 02:00 to 03:00).
         let date = NaiveDate::from_ymd_opt(2026, 3, 8).unwrap();
-        let at = at_local(tz, date, NaiveTime::from_hms_opt(2, 30, 0).unwrap()).unwrap();
+        let at = local_to_utc(date.and_hms_opt(2, 30, 0).unwrap(), &tz).unwrap();
         assert_eq!(local_text(at, tz), "2026-03-08T03:30");
     }
 }

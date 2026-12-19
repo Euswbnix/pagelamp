@@ -9,13 +9,15 @@ use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, Local, NaiveTime, TimeZone, Utc};
 use icalendar::{CalendarDateTime, Component, DatePerhapsTime};
 use pagelamp_core::Store;
 use pagelamp_core::calendar_entry::{canvas_feed_kind, meeting_kind, named_kind};
+use pagelamp_core::dates::{end_of_day, local_to_utc, time_zone};
 use pagelamp_core::ingest::sha256_hex;
 use pagelamp_core::model::{Course, Event, EventKind, course_for_hint};
 use pagelamp_core::source::{ProgressFn, SourceError, SyncProgress, SyncStage};
+use pagelamp_core::views::AsOf;
 use regex::Regex;
 
 use crate::IcalSyncReport;
@@ -233,7 +235,7 @@ pub(crate) async fn sync_ical(
     let ics = fetch_ical(feed_url).await?;
     let db = db_path.to_path_buf();
     let known = blocking(move || Ok(Store::open(&db)?.list_courses(true)?)).await?;
-    let parsed = parse_with(source_id, &ics, &known, &Local)?;
+    let parsed = parse_local(source_id, &ics, &known)?;
     let mut report = IcalSyncReport {
         events: parsed.events.len(),
         matched_to_courses: parsed
@@ -283,7 +285,21 @@ pub(crate) fn parse_ical(
     ics: &str,
     known_courses: &[Course],
 ) -> Result<Vec<Event>, SourceError> {
-    Ok(parse_with(source_id, ics, known_courses, &Local)?.events)
+    Ok(parse_local(source_id, ics, known_courses)?.events)
+}
+
+/// `parse_with` in the student's time zone: the one their dates are shown in later
+/// (`AsOf::now_local`), so an all-day event keeps its date even when a `TZ` variable says
+/// otherwise.
+fn parse_local(
+    source_id: &str,
+    ics: &str,
+    known_courses: &[Course],
+) -> Result<Parsed, SourceError> {
+    match AsOf::now_local().tz {
+        Some(tz) => parse_with(source_id, ics, known_courses, &tz),
+        None => parse_with(source_id, ics, known_courses, &Local),
+    }
 }
 
 /// `parse_ical` with an explicit time zone for all-day and floating times (tests pass a
@@ -394,38 +410,21 @@ fn classify(uid: &str, summary: &str, description: &str, lasts: bool) -> EventKi
     }
 }
 
-/// UTC instant of a DTSTART/DTEND value. Floating times and unknown TZIDs are read as `tz`.
+/// UTC instant of a DTSTART/DTEND value. Floating times and unknown TZIDs are read as `tz`. A
+/// TZID goes through PageLamp's own time zones: their rules are current, the feed library's
+/// may not be.
 fn instant<Tz: TimeZone>(value: &DatePerhapsTime, tz: &Tz) -> Option<DateTime<Utc>> {
     match value {
         DatePerhapsTime::Date(day) => local_to_utc(day.and_time(NaiveTime::MIN), tz),
         DatePerhapsTime::DateTime(date_time) => match date_time {
             CalendarDateTime::Utc(utc) => Some(*utc),
             CalendarDateTime::Floating(naive) => local_to_utc(*naive, tz),
-            CalendarDateTime::WithTimezone {
-                date_time: naive, ..
-            } => date_time
-                .try_into_utc()
-                .or_else(|| local_to_utc(*naive, tz)),
+            CalendarDateTime::WithTimezone { date_time, tzid } => match time_zone(tzid) {
+                Some(zone) => local_to_utc(*date_time, &zone),
+                None => local_to_utc(*date_time, tz),
+            },
         },
     }
-}
-
-/// End of `day` (23:59:59) in `tz`, as UTC.
-fn end_of_day<Tz: TimeZone>(day: NaiveDate, tz: &Tz) -> DateTime<Utc> {
-    let naive = day.and_hms_opt(23, 59, 59).expect("valid time");
-    local_to_utc(naive, tz).unwrap_or_else(|| naive.and_utc())
-}
-
-/// Local wall-clock time → UTC. In a DST gap there is no such local time: use the time one
-/// hour later; in a DST overlap the earlier instant is used.
-fn local_to_utc<Tz: TimeZone>(naive: NaiveDateTime, tz: &Tz) -> Option<DateTime<Utc>> {
-    tz.from_local_datetime(&naive)
-        .earliest()
-        .or_else(|| {
-            tz.from_local_datetime(&(naive + chrono::TimeDelta::hours(1)))
-                .earliest()
-        })
-        .map(|dt| dt.with_timezone(&Utc))
 }
 
 #[cfg(test)]
@@ -532,6 +531,114 @@ mod tests {
         assert_eq!(event.kind, EventKind::Exam);
         // 23:59:59 at UTC-4 = 03:59:59 UTC next day.
         assert_eq!(event.due_at, Some(at("2026-10-16T03:59:59Z")));
+    }
+
+    /// An all-day entry is a date: the student sees that date in every time zone, also on the
+    /// days summer time starts and ends. (Canvas's feed gives work due at 23:59 this way.)
+    #[test]
+    fn all_day_events_keep_their_date_in_every_time_zone() {
+        for zone in [
+            "America/Toronto",
+            "Pacific/Kiritimati",
+            "Pacific/Pago_Pago",
+            "UTC",
+        ] {
+            let tz = pagelamp_core::dates::time_zone(zone).unwrap();
+            let student = AsOf {
+                tz: Some(tz),
+                ..AsOf::now_local()
+            };
+            for day in [
+                "2026-10-15",
+                "2026-10-31",
+                "2026-11-01",
+                "2026-11-02",
+                "2027-03-13",
+                "2027-03-14",
+                "2027-03-15",
+            ] {
+                let events = format!(
+                    "BEGIN:VEVENT\r\nUID:all-day\r\nDTSTART;VALUE=DATE:{}\r\n\
+                     SUMMARY:Essay due\r\nEND:VEVENT\r\n",
+                    day.replace('-', "")
+                );
+                let parsed = parse_with(SOURCE, &ics(&events), &[], &tz).unwrap();
+                let due = parsed.events[0].due_at.unwrap();
+                assert_eq!(
+                    student.local(due).naive_local().to_string(),
+                    format!("{day} 23:59:59"),
+                    "{zone}"
+                );
+            }
+        }
+        // As a sync reads it: in the zone its dates are shown in later.
+        let events = "BEGIN:VEVENT\r\nUID:all-day\r\nDTSTART;VALUE=DATE:20261015\r\n\
+                      SUMMARY:Essay due\r\nEND:VEVENT\r\n";
+        let event = &parse_ical(SOURCE, &ics(events), &[]).unwrap()[0];
+        let shown = AsOf::now_local().local_date(event.due_at.unwrap());
+        assert_eq!(shown.to_string(), "2026-10-15");
+    }
+
+    /// The clocks of British Columbia, Alberta and Manitoba weren't set back on 2026-11-01. The
+    /// instants are written out, so a zone table from before that change can't agree with
+    /// itself here.
+    #[test]
+    fn feeds_follow_the_clock_rules_in_force() {
+        let feed = |tzid: &str, day: &str| {
+            ics(&format!(
+                "BEGIN:VEVENT\r\nUID:timed\r\nDTSTART;TZID={tzid}:{day}T235900\r\n\
+                 SUMMARY:Essay due\r\nEND:VEVENT\r\n\
+                 BEGIN:VEVENT\r\nUID:floating\r\nDTSTART:{day}T235900\r\n\
+                 SUMMARY:Lab report due\r\nEND:VEVENT\r\n\
+                 BEGIN:VEVENT\r\nUID:all-day\r\nDTSTART;VALUE=DATE:{day}\r\n\
+                 SUMMARY:Problem set due\r\nEND:VEVENT\r\n"
+            ))
+        };
+        for (zone, day, last_minute) in [
+            ("America/Vancouver", "20260710", "2026-07-11T06:59"),
+            ("America/Vancouver", "20261221", "2026-12-22T06:59"),
+            ("America/Edmonton", "20261221", "2026-12-22T05:59"),
+            ("America/Winnipeg", "20261221", "2026-12-22T04:59"),
+            ("America/Toronto", "20260710", "2026-07-11T03:59"),
+            ("America/Toronto", "20261221", "2026-12-22T04:59"),
+            ("America/Halifax", "20261221", "2026-12-22T03:59"),
+        ] {
+            let tz = time_zone(zone).unwrap();
+            let due = |student: &pagelamp_core::dates::Tz, id: &str| {
+                let parsed = parse_with(SOURCE, &feed(zone, day), &[], student).unwrap();
+                let found = parsed.events.iter().find(|e| e.id.ends_with(id));
+                found.and_then(|event| event.due_at).unwrap()
+            };
+            assert_eq!(
+                due(&tz, "timed"),
+                at(&format!("{last_minute}:00Z")),
+                "{zone}"
+            );
+            assert_eq!(
+                due(&tz, "floating"),
+                at(&format!("{last_minute}:00Z")),
+                "{zone}"
+            );
+            assert_eq!(
+                due(&tz, "all-day"),
+                at(&format!("{last_minute}:59Z")),
+                "{zone}"
+            );
+            // A time with a zone is that moment wherever the student is; a date is their day.
+            let shanghai = time_zone("Asia/Shanghai").unwrap();
+            assert_eq!(
+                due(&shanghai, "timed"),
+                at(&format!("{last_minute}:00Z")),
+                "{zone}"
+            );
+        }
+        // In the hour that comes twice in autumn, the first: in the entry's own zone.
+        let events = "BEGIN:VEVENT\r\nUID:twice\r\n\
+                      DTSTART;TZID=America/Toronto:20261101T013000\r\n\
+                      SUMMARY:Night shift\r\nEND:VEVENT\r\n";
+        let shanghai = time_zone("Asia/Shanghai").unwrap();
+        let parsed = parse_with(SOURCE, &ics(events), &[], &shanghai).unwrap();
+        assert_eq!(parsed.events[0].due_at, Some(at("2026-11-01T05:30:00Z")));
     }
 
     #[test]

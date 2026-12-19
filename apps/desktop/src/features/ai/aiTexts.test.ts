@@ -375,7 +375,9 @@ describe("what the other screens say is sent", () => {
         .flatMap((file) => strings(JSON.parse(readFileSync(join(dir, file), "utf8")), file)),
     );
     expect(texts.some(([, text]) => text.includes("每周笔记"))).toBe(true);
-    const other = texts.filter(([, text]) => /小结|周记|周报/.test(text)).map(([key]) => key);
+    const other = texts
+      .filter(([, text]) => /小结|(?<!一)周记|周报/.test(text))
+      .map(([key]) => key);
     expect(other).toEqual([]);
   });
 

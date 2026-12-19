@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 pub enum BlockReason {
     /// The course's `ai_policy` is `prohibited`.
     CoursePolicyProhibited,
-    /// The student switched AI access off for the course.
+    /// AI access is off for the course (the student's switch, or a folder sync).
     CourseAiTurnedOff,
     CourseHidden,
     NoReadableMaterials,

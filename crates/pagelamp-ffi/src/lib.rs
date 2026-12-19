@@ -39,8 +39,9 @@ use std::sync::{Arc, LazyLock};
 use pagelamp_app::diagnostics::{CrashReport, DoctorReport, ProcessKind};
 use pagelamp_app::{
     Activity, App, AppError, AppStatus, ApplyDatesReport, LifecycleSummary, McpClientConfig,
-    McpLaunch, ReplacedDates, SessionCourses, Shell, SourceSyncResult, StartupTasks, SyncEvent,
-    SyncPrefs, SyncRequest, SyncSummary, UpdateChannel, UpdateCheckRecord, UpdatePrefs,
+    McpLaunch, ReplacedDates, SessionCourses, Shell, SourceRemoval, SourceRemovalPreview,
+    SourceSyncResult, StartupTasks, SyncEvent, SyncPrefs, SyncRequest, SyncSummary, UpdateChannel,
+    UpdateCheckRecord, UpdatePrefs,
 };
 use pagelamp_core::calendar_entry::deadline_kind;
 use pagelamp_core::lifecycle::SnoozeKind;
@@ -223,9 +224,15 @@ impl PageLamp {
         spawned(async move { app.add_ical_source(&feed_url, label.as_deref()).await }).await
     }
 
-    /// Removes the source, everything synced from it, its downloaded files and its secret.
-    /// `Busy` while a sync runs.
-    pub async fn remove_source(&self, source_id: String) -> Result<()> {
+    /// What the question before removing the source says about its folders of downloads.
+    pub async fn source_removal_preview(&self, source_id: String) -> Result<SourceRemovalPreview> {
+        let app = self.app.clone();
+        blocking(move || app.source_removal_preview(&source_id)).await
+    }
+
+    /// Removes the source, everything synced from it and its secret. Its folders of downloads go
+    /// to the Trash; the result says where each is. `Busy` while a sync runs.
+    pub async fn remove_source(&self, source_id: String) -> Result<SourceRemoval> {
         let app = self.app.clone();
         blocking(move || app.remove_source(&source_id)).await
     }

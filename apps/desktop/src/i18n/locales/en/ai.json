@@ -280,7 +280,7 @@
   },
   "blocked": {
     "course_policy_prohibited": "This course's rules say no AI, so {{product}} doesn't send the text of its materials.",
-    "course_ai_turned_off": "You turned AI off for this course's materials.",
+    "course_ai_turned_off": "AI access to this course's materials is off.",
     "course_hidden": "This course is hidden.",
     "no_readable_materials": "No materials {{product}} can read.",
     "material_sharing_unanswered": "You haven't said yet whether this course's materials may be shared with AI services, so {{product}} sends none of their text to a cloud model. Answer on the course's “AI policy” tab.",

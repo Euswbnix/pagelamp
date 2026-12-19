@@ -21,6 +21,7 @@ import { SharingNotAllowedNotice } from "@/features/ai/MaterialSharingNotices";
 import type { SharingQuestionOf } from "@/features/ai/SharingQuestion";
 import { useAiErrorText } from "@/features/ai/useAiErrorText";
 import { formatDateTime } from "@/lib/format";
+import { hasNoFolder } from "@/lib/phase";
 import { paths } from "@/lib/routes";
 import { useFocusOnMount } from "@/lib/useFocusOnMount";
 import { DeleteExplanation } from "./DeleteExplanation";
@@ -54,6 +55,7 @@ export function ExplainTab({
   onOpenPolicy: () => void;
 }) {
   const { t, i18n } = useTranslation("explain");
+  const { t: tCourse } = useTranslation("course");
   const { course, timeline } = overview;
   const current = timeline.current_week ?? null;
   const [picked, setPicked] = useState<number | null>(null);
@@ -208,7 +210,11 @@ export function ExplainTab({
             </Select>
           </div>
         ) : weeks.isPending || weeks.isError ? null : (
-          <p className="text-sm text-muted-foreground">{t("weeksUnknown")}</p>
+          <p className="text-sm text-muted-foreground">
+            {hasNoFolder(overview.lifecycle)
+              ? tCourse("week.note.no_current_week.folder_not_found")
+              : t("weeksUnknown")}
+          </p>
         )}
         {/* The steps before Generate outlive a new Generate for another request (a sync moved
             the week) and its swap for the progress. One host for this slot only: a step settled

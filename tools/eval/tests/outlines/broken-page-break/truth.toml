@@ -4,7 +4,6 @@ folder = "DEM214H7 The Night Sky"
 expected = "proposal"
 
 not_stated = ["exam_period"]
-known_limit = "the last class's date is cut in two at a line end (\"Decem-\" / \"ber 2\"), which PageLamp can't read as a date"
 week_header = "Week Wednesday Topic"
 stated_term = { text = "Fall 2026", quote = "Fall 2026 Page 1 of 2" }
 final_exam = { date = "2026-12-14", quote = "The final examination is on December 14" }

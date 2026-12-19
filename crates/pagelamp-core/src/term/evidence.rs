@@ -102,6 +102,15 @@ evidence_codes! {
     LegacyDates = "legacy_dates",
     /// `end`: only the student's last day of classes is used; week 1 comes from other dates.
     StudentEndUsed = "student_end_used",
+    /// `end`: the student's last day of classes alone lies at the end of the first half of a
+    /// full-year course, so the course goes on in January by the school's calendar.
+    FirstHalfEnd = "first_half_end",
+    /// `source`, `end`: the last day of classes comes from `source`, because the dates used
+    /// name none.
+    LastClassFrom = "last_class_from",
+    /// `start`, `date`: the first day of classes, `start`, falls in a break of the school's
+    /// calendar, so the weeks count from `date`, the first class after it.
+    StartInBreak = "start_in_break",
     /// `start`, `end?`: the LMS course's own dates are used.
     LmsCourseDates = "lms_course_dates",
     /// `term_name?`, `start`, `end?`: the LMS term's dates are used.
@@ -110,6 +119,9 @@ evidence_codes! {
     FolderDates = "folder_dates",
     /// `session`, `start`, `end`: the school's published calendar is used (from alpha.2).
     InstitutionCalendar = "institution_calendar",
+    /// `session`: the dates used name no breaks; the reading weeks (and a full-year course's
+    /// second half) are those of the school's published calendar.
+    InstitutionBreaks = "institution_breaks",
     /// `course?`, `session`, `monday`, `start`, `end?`: week 1, and the ends of classes and
     /// exams that course states, come from the dates of `course`, another course of the same
     /// session (`course` is absent where a hidden course mustn't be named).
@@ -149,6 +161,9 @@ evidence_codes! {
     /// `session`: the course that decides the session's week 1 has a calendar that can't be
     /// lent, and no other course that agrees with it can lend: nothing is lent.
     SameSessionUnlent = "same_session_unlent",
+    /// `date`: materials of new weeks were still posted, the last one on `date`, after the last
+    /// day of classes: the dates may end too early, check them.
+    PostedAfterEnd = "posted_after_end",
     /// `source`, `monday`, `days`: another source puts week 1 `days` days away: the dates may
     /// be wrong, check them.
     DatesMayBeWrong = "dates_may_be_wrong",
@@ -162,6 +177,10 @@ evidence_codes! {
     // ----- the current week -----
     /// `week`, `monday`: counted from week 1 starting `monday`.
     WeekFromDates = "week_from_dates",
+    /// `week`, `monday`, `from`: counted from a place where the numbers start anew, not from
+    /// week 1: the week of `monday`, which is week `from` (the second half of a full-year course,
+    /// or the course's own start later in the term).
+    WeekFromSecondHalf = "week_from_second_half",
     /// `week`, `title`, `date`: the most recently unlocked module.
     WeekFromModuleUnlock = "week_from_module_unlock",
     /// `week`, `title`, `date`, `days`: the highest week among materials of the last `days`
@@ -190,6 +209,13 @@ evidence_codes! {
     CalendarDisagreesWithNotes = "calendar_disagrees_with_notes",
     /// `offset`: materials are numbered `offset` weeks from the course dates (from alpha.2).
     NumberingOffset = "numbering_offset",
+    /// The professor's materials count a break as a week, so it has a number here too.
+    BreakNumbered = "break_numbered",
+    /// `week`: the professor's materials start the second half of a full-year course at `week`.
+    SecondHalfNumbering = "second_half_numbering",
+    /// `monday`, `week`: the course's own dates start later in the term, and the professor's
+    /// materials call that first week, of `monday`, week `week`.
+    FirstWeekNumbered = "first_week_numbered",
     /// Reading weeks and breaks are not known, so the week can run ahead of the teaching week.
     BreaksUnknown = "breaks_unknown",
     /// Nothing names a current week.
@@ -202,10 +228,10 @@ evidence_codes! {
     InBreak = "in_break",
     /// `kind`: no class today (a holiday shorter than a break week; from alpha.2).
     NoClassToday = "no_class_today",
-    /// `start`, `end`: after the last class, exam period until `end`.
+    /// `end`: after the last class, exam period until `end`.
     ExamPeriod = "exam_period",
-    /// `days`: no exam dates known, so the exam period is taken as `days` days after the last
-    /// class.
+    /// `days`: no exam dates are used, so the `days` days after the last class count as the exam
+    /// period.
     ExamPeriodEstimated = "exam_period_estimated",
     /// `date`: the course ended on `date`.
     EndedOn = "ended_on",
@@ -222,12 +248,19 @@ evidence_codes! {
     LmsCompleted = "lms_completed",
     /// The LMS no longer lists the course as active.
     NoLongerListed = "no_longer_listed",
-    /// `date`: the exams (or classes) of the student's dates ended on `date`.
+    /// A folder course whose folder isn't there at the moment. It is kept with its settings.
+    FolderNotFound = "folder_not_found",
+    /// `date`: the exams of the student's dates ended on `date`.
     ExamsOver = "exams_over",
+    /// `date`: classes ended on `date` by the dates used, which have no end of exams.
+    ClassesEnded = "classes_ended",
     /// `source`, `end`: the course dates ended on `end`.
     CourseEndPassed = "course_end_passed",
     /// `date`: by the course dates, the course ended on `date`.
     DatesEnded = "dates_ended",
+    /// `until`: the course stays with the current ones at least until `until` (grades still
+    /// come after the exams).
+    StaysUntil = "stays_until",
     /// `term_name?`, `end`: the LMS term ended on `end` (the term itself isn't used for weeks).
     TermEndPassed = "term_end_passed",
     /// `session`, `end`: the UofT session ended on `end`.
@@ -394,6 +427,7 @@ fn reason_text(reason: &str) -> &'static str {
         "shorter_than_teaching_term" => "shorter than a teaching term",
         "starts_long_before_activity" => "starts long before the course's first activity",
         "starts_before_session_window" => "starts long before the session",
+        "ends_soon_after_start" => "less than four weeks after the student's first day of classes",
         "end_outside_session_window" => "ends far outside the session",
         "starts_after_end" => "starts after it ends",
         "conflicts_with_stronger_source" => "conflicts with better dates",
@@ -441,6 +475,21 @@ fn english(item: &EvidenceItem) -> String {
         EvidenceCode::StudentEndUsed => {
             format!("using your last day of classes ({})", p("end"))
         }
+        EvidenceCode::FirstHalfEnd => format!(
+            "your last day of classes ({}) falls before the second half of this full-year course, \
+             so it goes on in January by the school calendar",
+            p("end")
+        ),
+        EvidenceCode::LastClassFrom => format!(
+            "the last day of classes ({}) comes from {}",
+            p("end"),
+            source_name(&p("source"))
+        ),
+        EvidenceCode::StartInBreak => format!(
+            "{} falls in a break of the school calendar, so the weeks count from {}",
+            p("start"),
+            p("date")
+        ),
         EvidenceCode::LmsCourseDates => {
             format!("using the course dates from the LMS ({})", span())
         }
@@ -450,6 +499,10 @@ fn english(item: &EvidenceItem) -> String {
             "using the school calendar for session {} ({})",
             p("session"),
             span()
+        ),
+        EvidenceCode::InstitutionBreaks => format!(
+            "reading weeks and breaks from the school calendar for session {}",
+            p("session")
         ),
         EvidenceCode::SameSessionUnlocks => format!(
             "week 1 from the module unlocks of {}: the week of {}. Set this course's first day \
@@ -545,6 +598,12 @@ fn english(item: &EvidenceItem) -> String {
             p("week"),
             p("monday")
         ),
+        EvidenceCode::WeekFromSecondHalf => format!(
+            "week {}, counted from the week of {}, which is week {}",
+            p("week"),
+            p("monday"),
+            p("from")
+        ),
         EvidenceCode::WeekFromModuleUnlock => format!(
             "module '{}' unlocked {} (most recent unlock), so week {}",
             p("title"),
@@ -609,6 +668,11 @@ fn english(item: &EvidenceItem) -> String {
                 _ => format!("between {} and {}", p("start"), p("end")),
             }
         ),
+        EvidenceCode::PostedAfterEnd => format!(
+            "materials for new weeks were still posted after the last day of classes (the last \
+             on {}): the dates may end too early, check them",
+            p("date")
+        ),
         EvidenceCode::NotesAhead => format!("week {} materials are already posted", p("week")),
         EvidenceCode::CalendarDisagreesWithNotes => format!(
             "recent materials are at week {}, not week {}",
@@ -616,8 +680,22 @@ fn english(item: &EvidenceItem) -> String {
             p("week")
         ),
         EvidenceCode::NumberingOffset => format!(
-            "materials are numbered {} weeks off the course dates",
+            "the week numbers on the materials stand {} from the course dates: they are posted \
+             early or late, or counted differently",
             p("offset")
+        ),
+        EvidenceCode::BreakNumbered => "the professor's materials give the reading week a number, \
+                                        so it has one here too"
+            .to_string(),
+        EvidenceCode::SecondHalfNumbering => format!(
+            "the professor's materials start the second half at week {}, so the weeks here do too",
+            p("week")
+        ),
+        EvidenceCode::FirstWeekNumbered => format!(
+            "the professor's materials call the week of {} week {}, so the weeks here count from \
+             there",
+            p("monday"),
+            p("week")
         ),
         EvidenceCode::BreaksUnknown => "reading weeks and breaks are not known, so the week can \
                                         run ahead of the teaching week"
@@ -628,9 +706,10 @@ fn english(item: &EvidenceItem) -> String {
         EvidenceCode::StartsOn => format!("classes start on {}", p("date")),
         EvidenceCode::InBreak => format!("{} ({})", kind_name(&p("kind")), span()),
         EvidenceCode::NoClassToday => format!("no class today ({})", kind_name(&p("kind"))),
-        EvidenceCode::ExamPeriod => format!("after the last class: exam period ({})", span()),
+        EvidenceCode::ExamPeriod => format!("after the last class: exam period until {}", p("end")),
         EvidenceCode::ExamPeriodEstimated => format!(
-            "no exam dates known: the exam period is taken as {} days after the last class",
+            "the {} days after the last class count as the exam period; the real exam dates may \
+             differ",
             p("days")
         ),
         EvidenceCode::EndedOn => format!("the course ended on {}", p("date")),
@@ -646,11 +725,23 @@ fn english(item: &EvidenceItem) -> String {
         EvidenceCode::LmsConcluded => "the LMS says the course is concluded".to_string(),
         EvidenceCode::LmsCompleted => "the LMS marks the course completed".to_string(),
         EvidenceCode::NoLongerListed => "the LMS no longer lists the course as active".to_string(),
+        EvidenceCode::FolderNotFound => "the course's folder can't be found right now; its \
+                                         settings are kept"
+            .to_string(),
         EvidenceCode::ExamsOver => format!("your course dates ended on {}", p("date")),
+        EvidenceCode::ClassesEnded => {
+            format!("by the dates used, classes ended on {}", p("date"))
+        }
         EvidenceCode::CourseEndPassed => {
             format!("{} ended on {}", source_name(&p("source")), p("end"))
         }
         EvidenceCode::DatesEnded => format!("by the course dates it ended on {}", p("date")),
+        EvidenceCode::StaysUntil => {
+            format!(
+                "by these dates it stays with your current courses at least until {}",
+                p("until")
+            )
+        }
         EvidenceCode::TermEndPassed => {
             format!("the LMS term{} ended on {}", term(), p("end"))
         }

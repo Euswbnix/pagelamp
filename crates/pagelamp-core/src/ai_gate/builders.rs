@@ -30,6 +30,7 @@ use crate::ai::{BlockReason, Destination, MaterialSharing};
 use crate::calendar::candidates::{
     CandidateLeftOut, CandidateSignals, ChunkSelection, candidates_in, dated_parts, select_chunks,
 };
+use crate::calendar::reading::class_day;
 use crate::calendar_entry::{deadline_kind, is_all_day};
 use crate::dates::{course_date, monday_of, week_one_monday};
 use crate::graded;
@@ -288,11 +289,18 @@ pub fn note_context(store: &Store, at: AsOf) -> Result<GatedContext, GateError> 
                         state: summary.course.ai_materials(),
                         text_included: false,
                     });
+                    // (A missing folder doesn't mean that the course is over.)
+                    let state = if summary.course.folder_not_found() {
+                        "unknown, its folder can't be found right now (its deadlines only)"
+                            .to_string()
+                    } else {
+                        let state = summary.lifecycle.state.as_str();
+                        format!("{state} (not active: its deadlines only)")
+                    };
                     let mut text = format!(
-                        "Course: {} [course_id: {}]\nLifecycle: {} (not active: its deadlines only)\n",
+                        "Course: {} [course_id: {}]\nLifecycle: {state}\n",
                         summary.course.display_name(),
                         summary.course.id,
-                        summary.lifecycle.state.as_str(),
                     );
                     list_deadlines(&mut text, &deadlines, ahead, at);
                     context.blocks.push(Block::Structure(text));
@@ -610,7 +618,7 @@ fn course_structure(
                  AI service)"
             }
             (AiMaterialsState::Readable, MaterialSharing::Allowed) => "yes",
-            (AiMaterialsState::TurnedOff, _) => "no (turned off by the student)",
+            (AiMaterialsState::TurnedOff, _) => "no (turned off in PageLamp)",
             (AiMaterialsState::WithheldByPolicy, _) => "no (the course does not allow AI use)",
         }
     );
@@ -725,18 +733,13 @@ fn deadlines_ahead(
     ahead: Ahead,
     at: AsOf,
 ) -> crate::Result<Vec<views::Deadline>> {
-    // The view counts 24 hours a day from now. Two days more: one for the rest of the last day,
-    // and one because a day can have 25 hours.
-    let days = (ahead.deadlines_to - at.today).num_days() + 2;
+    let days = (ahead.deadlines_to - at.today).num_days();
     let days = u32::try_from(days).unwrap_or_default();
     let course = course.map(|course| course.id.as_str());
     let mut deadlines = views::deadlines(store, course, days, 0, true, at)?;
     deadlines.retain(|deadline| {
         let event = &deadline.event;
-        let in_time = |when| at.local_date(when) <= ahead.deadlines_to;
-        event.course_id.as_deref() == course
-            && deadline_kind(event).is_some()
-            && event.when().is_some_and(in_time)
+        event.course_id.as_deref() == course && deadline_kind(event).is_some()
     });
     Ok(deadlines)
 }
@@ -1151,8 +1154,8 @@ fn calendar_structure(
         .iter()
         .filter(|event| event.kind == EventKind::ClassEvent)
         .filter_map(|event| {
-            let at = event.starts_at.or(event.due_at)?;
-            Some((course_date(at, resolved.tz), event.title.as_str()))
+            let instant = event.starts_at.or(event.due_at)?;
+            Some((class_day(instant, resolved, at), event.title.as_str()))
         })
         .collect();
     classes.sort();
