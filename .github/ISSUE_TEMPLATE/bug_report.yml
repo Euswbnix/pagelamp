@@ -47,7 +47,8 @@ body:
         Desktop app: Settings → Help & feedback → Copy diagnostic report…, then paste it here.
         Command line: `pagelamp report --out pagelamp-report.md`, then drag the file into this box
         or paste its contents. Read it first. Tokens, calendar links and course names are taken out,
-        but after `pagelamp sync -v` it can still have names of files and pages in it.
+        but after `pagelamp sync -v` it can still have names of files and pages and Canvas course
+        IDs in it.
   - type: textarea
     id: logs
     attributes:

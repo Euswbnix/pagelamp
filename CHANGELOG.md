@@ -54,13 +54,15 @@ On the main branch for the next pre-release; in no release yet.
 - The school calendar file has the 2026-27 Fall and Winter dates (first and last day of classes,
   reading week, exam period) of the school whose session codes PageLamp reads; its courses without
   usable dates of their own count their weeks from them. Dates of your own, of Canvas or of a folder
-  keep their start and end and take the reading weeks from it, with two exceptions: a first day in a
-  break counts from the next class, and a last day at the end of the first half of a full-year
-  course doesn't end the course, unless you set both days yourself. A course with only a start also
-  takes the last day of classes and the exam period. For a course in a course folder, this and the
-  two items above work only if its `course.toml` has the line `institution = "uoft"` and its code or
-  name has the full course code and ends in the session code (a folder called `DEM332H5 F 20269`,
-  for example).
+  keep their start and end and take the reading weeks from it, with three exceptions: a first day in
+  a break counts from the next class; a last day at the end of the first half of a full-year course
+  doesn't end the course, unless you set both days yourself; and a last day from Canvas or a folder
+  that lies more than four weeks after the session (for a full-year course, also one more than four
+  weeks before its end) is replaced by the school's last day of classes. A course with only a start
+  also takes the last day of classes and the exam period. For a course in a course folder, this and
+  the two items above work only if its `course.toml` has the line `institution = "uoft"` and its
+  code or name has the full course code and ends in the session code (a folder called `DEM332H5 F
+  20269`, for example).
 - The weeks follow your professor's numbering: when the materials after a reading week, or in
   the second half of a full-year course, number the weeks another way than the school calendar's
   count, the count changes with them, and the *Timeline* tab says so. The same holds for a course
@@ -217,7 +219,8 @@ On the main branch for the next pre-release; in no release yet.
 - If you quit PageLamp while *What's new* is open, it shows it again at the next start.
   v0.3.0-alpha.1 didn't, and after an update from v0.1.0 it then never looked for a new version by
   itself, although *Settings → Updates* said so (*Check now* worked). If that happened to you, this
-  version shows all of *What's new* once more.
+  version shows all of *What's new* once more. Someone new who quits during the first steps no
+  longer gets *What's new* at the next start.
 
 ### Security
 - Libraries with published security advisories are updated, among them the bundled SQLite, the
