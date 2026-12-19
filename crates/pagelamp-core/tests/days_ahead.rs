@@ -821,10 +821,8 @@ fn dates_that_are_hardly_known_are_not_told() {
     for day in days {
         assert!(told_on(&store, day).contains(last), "{day}");
     }
-    let in_plan = |store: &Store| {
-        let told = plan(store, 14, at(date(days[0]), "09:00"));
-        new_weeks(&told).concat()
-    };
+    let in_plan_of = |store: &Store, on: AsOf| new_weeks(&plan(store, 14, on)).concat();
+    let in_plan = |store: &Store| in_plan_of(store, at(date(days[0]), "09:00"));
     assert!(in_plan(&store).ends_with("(from Monday, 2026-12-07)"));
     let slides = |week: u32, posted: &str| MaterialUpsert {
         id: format!("{SOURCE}/course/DEMO101/file/week-{week}.pdf"),
@@ -847,6 +845,19 @@ fn dates_that_are_hardly_known_are_not_told() {
         assert_eq!(told_on(&store, day), "Phase: teaching", "{day}");
     }
     assert!(in_plan(&store).ends_with("] none"));
+    // Also where they put today in the week that the term's dates do: here only the slides of weeks
+    // 2 and 3 were late.
+    let store = store_with(&["DEMO101"]);
+    let on = at(date("2026-10-08"), "09:00");
+    let upsert = |week: u32, posted: &str| store.upsert_material(&slides(week, posted)).unwrap();
+    upsert(1, "2026-09-07");
+    assert!(in_plan_of(&store, on).ends_with(" week 7 (from Monday, 2026-10-19)"));
+    upsert(2, "2026-09-21");
+    upsert(3, "2026-09-28");
+    let timeline = &list_courses(&store, false, on).unwrap()[0].timeline;
+    assert_eq!(timeline.term.anchor_confidence, Confidence::Low);
+    assert_eq!(timeline.current_week, Some(5));
+    assert!(in_plan_of(&store, on).ends_with("] none"));
 }
 
 /// A plan is told the same for the days it covers, the last of them included.
