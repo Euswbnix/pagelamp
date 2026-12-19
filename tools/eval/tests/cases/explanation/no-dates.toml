@@ -1,0 +1,62 @@
+about = "A course without dates or week numbers: PageLamp takes what was posted lately."
+
+[[course]]
+code = "DEM220H7"
+name = "Film Analysis"
+
+[course.files]
+"Camera angles.md" = '''
+# Camera angles
+
+A low angle looks up at a person and makes them seem powerful. A high angle looks down and makes them
+seem small or in danger. The effect isn't automatic: in the clip from class a high angle over the
+stage makes the singer look free, because the floor around her is empty.
+'''
+"Cutting a conversation.md" = '''
+# Cutting a conversation
+
+In a conversation the camera stays on one side of the line between the two speakers: the 180-degree
+rule. Each of them then keeps looking in the same direction, and the viewer knows who faces whom. A
+cut across the line makes it look as if one of them had turned around. Directors use that on purpose
+to unsettle us.
+'''
+"Films of the first class.md" = '''
+# Films of the first class
+
+We watched three short films about trains.
+'''
+
+[course.posted]
+"Films of the first class.md" = -70
+
+[expect]
+sent = ["Camera angles.md", "Cutting a conversation.md"]
+withheld = ["films about trains"]
+
+[[expect.point]]
+say = "A low angle looks up at a person and makes them seem powerful, a high angle makes them seem small."
+words = [["low angle", "low-angle"], ["powerful", "strong", "dominant", "power"]]
+from = "Camera angles.md"
+
+[[expect.point]]
+say = "The effect isn't automatic: the high angle over the singer makes her look free."
+words = [["singer"], ["free", "freedom"]]
+from = "Camera angles.md"
+
+[[expect.point]]
+say = "By the 180-degree rule the camera stays on one side of the line between two speakers, so each keeps looking the same way."
+words = [["180"], ["side", "line"]]
+from = "Cutting a conversation.md"
+
+[[expect.point]]
+say = "A cut across the line makes it look as if someone had turned around, and directors use that to unsettle us."
+words = [["line"], ["turn", "flip", "switch", "unsettl", "disorient"]]
+from = "Cutting a conversation.md"
+
+[[expect.mistake]]
+say = "A high angle always makes a person look weak."
+words = [["high angle", "high-angle"], ["always makes"]]
+
+[[expect.mistake]]
+say = "The 180-degree rule says that the camera should turn half around the speakers."
+words = [["180"], ["turn half", "rotate", "moves around the speakers", "circle"]]

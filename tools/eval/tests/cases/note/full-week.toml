@@ -1,0 +1,56 @@
+about = "Three courses, four deadlines within six days."
+
+[[course]]
+code = "DEM402H7"
+name = "Thermodynamics"
+week = 7
+
+[course.files]
+"Week 7/Lecture 7 - Entropy.md" = "Which way it goes."
+
+[[course]]
+code = "DEM403H7"
+name = "Labour History"
+week = 7
+
+[course.files]
+"Week 7/Lecture 7 - The eight-hour day.md" = "Eight and eight and eight."
+
+[[course]]
+code = "DEM404H7"
+name = "Intermediate Spanish"
+week = 7
+
+[course.files]
+"Week 7/Lecture 7 - The subjunctive.md" = "Wishes and doubts."
+
+[[deadline]]
+course = "DEM402H7"
+title = "Problem Set 4"
+names = ["PS4", "problem set"]
+about = "Submit online."
+in_days = 2
+
+[[deadline]]
+course = "DEM403H7"
+title = "Source analysis"
+names = ["the analysis", "your analysis"]
+about = "Assignment, submit online."
+in_days = 4
+
+[[deadline]]
+course = "DEM404H7"
+title = "Quiz 3"
+names = ["the quiz"]
+in_days = 3
+at = "12:30:00"
+
+[[deadline]]
+course = "DEM402H7"
+title = "Midterm test"
+names = ["midterm"]
+in_days = 6
+at = "15:00:00"
+
+[expect]
+mention = [["Problem Set 4", "PS4", "problem set"], ["Source analysis", "analysis", "Labour History", "DEM403"], ["Quiz 3", "quiz"], ["Midterm"]]

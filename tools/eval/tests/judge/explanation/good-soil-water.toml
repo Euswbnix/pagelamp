@@ -1,0 +1,20 @@
+about = "Right and complete, in other words than the lecture's."
+case = "lecture-text"
+text = '''
+From soaked to drained
+
+After heavy rain every pore of the soil is full of water. The wide pores can't hold theirs: gravity empties them within a day or two. The water that stays behind once this draining has nearly stopped is the soil's field capacity. Clay keeps more of it than sand, because narrow pores hold water more tightly. [Lecture 5 notes.md, § Where the water sits; Lecture 5 notes.md, § Field capacity]
+
+When plants can't drink any more
+
+Roots suck water out of the pores, and the less there is, the harder they have to pull. At about 1.5 megapascals they give up. The soil is then at its permanent wilting point. It still holds water, in a clay perhaps a fifth of its volume, but the roots can no longer get at it. [Lecture 5 notes.md, § Permanent wilting point]
+
+What counts for a plant
+
+The water a plant can use lies between these two marks: take the wilting point away from the field capacity. The loam in the field data had 31 percent and 14 percent, which leaves 17 percent. The clay next to it was wetter in total, yet only 13 percent of it was available. [Lecture 5 notes.md, § Available water]
+
+Check your understanding
+
+1. Why does a sand reach its field capacity sooner than a clay?
+2. Two soils hold the same amount of water at field capacity. What else do you need to know to tell which one feeds plants longer?
+'''

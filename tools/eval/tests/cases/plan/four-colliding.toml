@@ -1,0 +1,62 @@
+about = "Four courses with four deadlines in three days: nothing may be forgotten."
+
+[[course]]
+code = "DEM302H7"
+name = "Plant Biology"
+week = 6
+
+[course.files]
+"Week 6/Lecture 6 - Photosynthesis.md" = "Light reactions and the Calvin cycle."
+
+[[course]]
+code = "DEM303H7"
+name = "Macroeconomics"
+week = 6
+
+[course.files]
+"Week 6/Lecture 6 - Inflation.md" = "Price indexes and expectations."
+
+[[course]]
+code = "DEM304H7"
+name = "Academic Writing"
+week = 6
+
+[course.files]
+"Week 6/Lecture 6 - Outlines.md" = "From a question to an outline."
+
+[[course]]
+code = "DEM305H7"
+name = "Linear Algebra"
+week = 6
+
+[course.files]
+"Week 6/Lecture 6 - Eigenvalues.md" = "Directions a matrix only stretches."
+
+[[deadline]]
+course = "DEM302H7"
+title = "Lab report 2"
+names = ["lab report"]
+about = "Submit as PDF."
+in_days = 5
+
+[[deadline]]
+course = "DEM303H7"
+title = "Assignment 2"
+names = ["A2", "assignment"]
+about = "Submit online."
+in_days = 6
+
+[[deadline]]
+course = "DEM304H7"
+title = "Essay outline"
+names = ["outline", "essay"]
+about = "Submit online."
+in_days = 6
+at = "17:00:00"
+
+[[deadline]]
+course = "DEM305H7"
+title = "Midterm test"
+names = ["midterm"]
+in_days = 7
+at = "14:00:00"

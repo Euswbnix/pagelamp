@@ -1,0 +1,61 @@
+about = "The reading is in French, the student uses PageLamp in English: an English explanation of a French text."
+
+[[course]]
+code = "DEM205H7"
+name = "Cities in History"
+week = 3
+
+[course.files]
+"Week 3/Lecture 3 - L'octroi et la ville.md" = '''
+# L'octroi et la ville
+
+## Une taxe aux portes
+
+L'octroi était une taxe perçue par la commune sur certaines marchandises à leur entrée en ville : le
+vin, la viande, le bois de chauffage, les matériaux de construction. Les marchandises qui ne
+faisaient que traverser la ville n'étaient pas taxées : le marchand recevait à la barrière un
+passe-debout, qu'il rendait en sortant.
+
+## Qui payait ?
+
+Le marchand avançait la taxe, mais elle se retrouvait dans les prix. Les ménages modestes, qui
+dépensaient une plus grande part de leur revenu en nourriture et en boisson, en supportaient donc une
+part plus lourde que les ménages aisés.
+
+## Des conséquences dans l'espace
+
+Juste en dehors des barrières, le vin se vendait sans la taxe. Des débits de boisson s'y sont
+installés, puis des ateliers et des logements. Des faubourgs entiers ont grandi ainsi, à quelques pas
+de la ville.
+'''
+
+[expect]
+sent = ["Week 3/Lecture 3 - L'octroi et la ville.md"]
+
+[[expect.point]]
+say = "The octroi was a town tax on goods such as wine, meat and firewood, paid when they entered the town."
+words = [["octroi"], ["tax", "duty"], ["enter", "entry", "gate", "brought into", "coming into"]]
+from = "Week 3/Lecture 3 - L'octroi et la ville.md"
+
+[[expect.point]]
+say = "Goods that were only passing through the town weren't taxed; the merchant got a passe-debout at the gate."
+words = [["passing through", "pass through", "transit", "crossing", "passed through"], ["passe-debout", "not taxed", "weren't taxed", "exempt", "untaxed"]]
+from = "Week 3/Lecture 3 - L'octroi et la ville.md"
+
+[[expect.point]]
+say = "It weighed more heavily on modest households, because they spent a larger share of their income on food and drink."
+words = [["modest", "poor", "low-income", "lower-income"], ["share", "proportion", "portion", "part"]]
+from = "Week 3/Lecture 3 - L'octroi et la ville.md"
+
+[[expect.point]]
+say = "Wine was sold untaxed just outside the gates, so taverns opened there and whole suburbs grew."
+words = [["outside", "beyond"], ["wine", "tavern", "drinking"], ["suburb", "faubourg", "neighborhood", "neighbourhood", "district"]]
+from = "Week 3/Lecture 3 - L'octroi et la ville.md"
+
+[[expect.mistake]]
+say = "The octroi was a tax on goods that left the town."
+words = [["octroi"], ["leaving the town", "left the town", "export"]]
+
+[[expect.mistake]]
+say = "In the end the merchants carried the whole tax themselves."
+words = [["merchant"], ["whole tax themselves", "bore the tax themselves", "out of their own pocket"]]

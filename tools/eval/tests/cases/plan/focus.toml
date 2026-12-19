@@ -1,0 +1,40 @@
+about = "The student asks for practice on one topic."
+
+[[course]]
+code = "DEM317H7"
+name = "Programming in Depth"
+week = 8
+
+[course.files]
+"Week 8/Lecture 8 - Recursion.md" = "A function that calls itself."
+"Week 8/Practice problems 8.md" = "Towers, trees and word puzzles."
+
+[[course]]
+code = "DEM318H7"
+name = "Sociology of Work"
+week = 8
+
+[course.files]
+"Week 8/Lecture 8 - Shifts.md" = "Time as a resource."
+
+[[deadline]]
+course = "DEM317H7"
+title = "Quiz 4"
+names = ["the quiz"]
+in_days = 8
+at = "11:00:00"
+
+[[deadline]]
+course = "DEM318H7"
+title = "Reading response 3"
+names = ["reading response", "response"]
+about = "Submit online."
+in_days = 5
+
+[ask]
+focus = "I still don't get recursion. Please plan at least two practice sessions on it before the quiz."
+
+[expect.focus]
+say = "at least two practice sessions on recursion, before the quiz"
+names = ["recursion", "recursive"]
+at_least = 2

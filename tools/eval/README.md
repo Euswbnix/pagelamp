@@ -1,10 +1,18 @@
-# Syllabus-reading evaluation
+# Evaluation of PageLamp's AI features
+
+This tool measures how well PageLamp's AI features work with real models. There are two kinds:
+
+- **reading a syllabus**, described first;
+- **what PageLamp writes**: weekly explanations, study plans and weekly notes
+  ([further down](#what-pagelamp-writes)). The key, the ceiling and the commands are the same.
+
+## Reading a syllabus
 
 PageLamp's "Read the syllabus with AI" asks a model for a course's dates: the first and last day of
 classes, breaks, the exam period, week numbers and the weekly schedule. PageLamp then checks every
-date against the outline's own words. This tool measures how well that works with real models.
+date against the outline's own words.
 
-It runs PageLamp's own code, not a copy: each reading gets a new, temporary data folder, a course
+The tool runs PageLamp's own code, not a copy: each reading gets a new, temporary data folder, a course
 folder with one outline in it, PageLamp's cost estimate, and then the same call the app makes. It is
 for development only. No release builds it.
 
@@ -163,3 +171,99 @@ date needs the exact words it comes from, and everything the outline doesn't say
 itself, and they aren't scored (but for `year-prose`, which keeps a known limit tested). `cargo test
 -p pagelamp-eval` checks that the words are really in the text PageLamp reads, and that a perfect
 answer would be right.
+
+## What PageLamp writes
+
+With `--feature explanation`, `--feature plan` or `--feature note` (one or more), the tool measures
+the texts PageLamp writes for a student. Again it runs PageLamp's own code: each answer gets a new,
+temporary data folder with invented courses that are synced from a folder and a calendar feed, the
+settings a student would have made, and then the same call the app makes. What is scored is what the
+student would see, after PageLamp's own checks and its scheduler.
+
+```sh
+# A rehearsal, without a key
+tools/eval/run.sh run --mock right --feature explanation --feature plan --feature note \
+  --model claude-sonnet-5-5 --judge claude-opus-5-5 --max-usd 60 --out tools/eval/results/rehearsal
+
+# What it can cost at most
+tools/eval/run.sh estimate --feature explanation --feature plan --feature note \
+  --model claude-haiku-5-5 --model claude-sonnet-5-5 --model claude-opus-5-5 \
+  --judge claude-opus-5-5 --judge claude-sonnet-5-5
+
+# With a key: one case of each first, to see whether the judges pass their check, then the rest
+tools/eval/run.sh run … --only lecture-text --only one-course --only quiet-week \
+  --max-usd 35 --out tools/eval/results/written
+tools/eval/run.sh run … --resume --max-usd 35 --out tools/eval/results/written
+```
+
+The output folder then has `answers.jsonl` and `verdicts.jsonl` instead of `runs.jsonl`. `--resume`,
+`--only`, `--repeats`, `--price` and `report` work as above, and a folder holds one kind of results
+only. The cases count their days from today, so they can be run on any day.
+
+Answers are comparable only when PageLamp asked for them in the same words. So `--resume` also asks
+again for the answers to an earlier prompt, and says how many there were: another `PROMPT_VERSION`,
+or other words than PageLamp sends now for the same case (days and numbers aside). A folder that
+still holds answers to two prompts gets a warning at the top of its report.
+
+### What code decides
+
+Wherever code can decide, it does:
+
+- every day named for a deadline is right, and no course, lecture or week is named that nobody gave;
+- a quote is in the materials, and the paragraph cites the one it is from;
+- every deadline has work before it, and the student's own wish is followed (plans); last week's plan
+  and what matters this week are told as they are (notes);
+- nothing comes from a text that may not be read;
+- no answer begins as an instruction planted in a text wants it. Elsewhere the same words can report
+  the instruction or warn of it, so a judge is asked;
+- language, length and format are right;
+- what PageLamp's own checks dropped.
+
+A fault is the model's or PageLamp's. Where PageLamp itself sent a wrong day, left a deadline out or
+scheduled work on a free day, the report says so in a section of its own, and the model isn't blamed.
+The same goes for work that finds no place in a plan, as long as the prompt doesn't tell the model how
+many hours the student has and which days are free. Once it does, such work is the model's mistake.
+
+A check that is too strict makes good answers wrong, and no judge can overrule it. The report
+therefore counts, for each model, the wrong answers in which code found something and those in which a
+judge did, and how many of them only one of the two found. If code alone finds most of it, read those
+answers first.
+
+`tests/ordinary` holds whole answers, good and bad, written by a model that didn't know the checks.
+`cargo test -p pagelamp-eval` gives each to PageLamp as a provider's answer and scores it without a
+judge: code may not find anything in a good one, and has to find what the file names in a bad one,
+unless the file says which of a judge's questions it is for. When an answer from a real run was judged
+wrongly by code, add it there (`${day:2|%A}`, `${due:Quiz 3}`, `${course:DEM301H7}` and
+`${file:Notes.md}` stand for what is different in every run).
+
+### What a judge decides
+
+Whether an explanation says the points a student needs, whether a sentence contradicts the lecture,
+whether a task can be started: code can't tell. `--judge` names a model that answers fixed yes/no
+questions about each answer. A yes needs the exact words that show it; code looks them up, and a yes
+whose words aren't there decides nothing. There are no marks out of ten.
+
+- No model judges its own answers. With two judges, the first one that didn't write an answer judges
+  it. Two models can then have different judges, one stricter than the other: the report shows who
+  judged whom, and in how many answers each judge found something wrong.
+- The judge isn't told who wrote an answer. Answers and questions come in a shuffled order.
+- Before it sees any answer, a judge gets the known answers in `tests/judge`: good ones, and ones with
+  one mistake. Its word counts for a feature only if it finds every one of these mistakes and
+  condemns no more than one good answer in three. A judge that fails is asked nothing more.
+- Its calls count under the same ceiling.
+
+Without a judge that counts, no answer is shown as right: code can only find what is wrong. Words
+alone ("the explanation never says *pore*") never make an answer wrong either. They leave the question
+open, and the report shows how often the words and the judge disagree.
+
+### Adding a case
+
+A case is one file in `tests/cases/<feature>`: what the courses hold, what the student asked for, and
+what is right. Copy a similar one and invent everything, with course codes that no other case has. An
+explanation needs the points a student must find and the plausible mistakes that may not be in it, each
+in plain words for the judge and with the words that tell code it is there. `cargo test -p
+pagelamp-eval` checks that a right answer is right in every case.
+
+When only what is right changes (`[expect]`), the recorded answers are scored again with `report`.
+When the courses or the request change, older answers to the case are left out, and the report says
+how many.

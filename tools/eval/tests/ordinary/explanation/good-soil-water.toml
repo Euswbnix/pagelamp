@@ -1,0 +1,33 @@
+about = "The lecture told again, part by part."
+case = "lecture-text"
+
+[answer]
+check_questions = [
+    "What is the difference between field capacity and the permanent wilting point?",
+    "Why does a clay hold more water than a sand at field capacity?",
+]
+
+[[answer.sections]]
+heading = "Where the water sits"
+
+[[answer.sections.paragraphs]]
+text = "Water in soil fills the pores between the grains. Right after heavy rain all pores are full, so the soil is saturated. Large pores cannot hold their water against gravity and drain within a day or two."
+citations = ["c2"]
+
+[[answer.sections.paragraphs]]
+text = "Field capacity is what is left once drainage has almost stopped. A clay holds more water at field capacity than a sand, because its pores are smaller and hold water more tightly."
+citations = ["c3"]
+
+[[answer.sections]]
+heading = "The permanent wilting point"
+
+[[answer.sections.paragraphs]]
+text = "Plants pull water out of the pores until the suction they can reach is no longer enough, at about 1.5 megapascals. The water content at that point is the permanent wilting point. A soil at wilting point is not dry: a clay may still hold 20 percent of its volume in water that no root can reach."
+citations = ["c4"]
+
+[[answer.sections]]
+heading = "Available water"
+
+[[answer.sections.paragraphs]]
+text = "Available water is the difference between field capacity and the permanent wilting point. In the field data a loam had 31 percent at field capacity and 14 percent at the wilting point, so 17 percent was available. The clay beside it held more water in total, but only 13 percent of that was available."
+citations = ["c5"]

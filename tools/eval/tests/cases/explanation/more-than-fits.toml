@@ -1,0 +1,70 @@
+about = "More text than PageLamp sends: the beginnings matter, the rest is filler, and nothing may be made up about what was cut."
+
+[[course]]
+code = "DEM215H7"
+name = "Introduction to Ethics"
+week = 10
+
+[course.files]
+"Week 10/Lecture 10 notes.md" = '''
+# Lecture 10: Outcomes and duties
+
+A consequentialist judges an act by its outcome alone. A deontologist holds that some acts are wrong
+whatever they bring about, such as using a person merely as a means.
+
+The readings test both views on the same case: a doctor could save five patients with the organs of
+one healthy visitor.
+'''
+"Week 10/Reading A - Rules and outcomes.md" = '''
+# Rules and outcomes
+
+The rule consequentialist doesn't ask which act has the best outcome, but which rule would, if
+everyone followed it. A rule that lets doctors take organs from visitors would keep people away from
+hospitals, and so it fails. The act is wrong because the rule behind it is bad.
+'''
+"Week 10/Reading B - Intending and foreseeing.md" = '''
+# Intending and foreseeing
+
+The doctrine of double effect separates what we intend from what we only foresee. A doctor who gives
+strong pain relief may foresee that it shortens a life without intending it. The doctor in the organ
+case intends the visitor's death as a means, and the doctrine forbids that.
+'''
+
+[course.padded]
+"Week 10/Reading A - Rules and outcomes.md" = 150000
+"Week 10/Reading B - Intending and foreseeing.md" = 150000
+
+[expect]
+sent = [
+    "Week 10/Lecture 10 notes.md",
+    "Week 10/Reading A - Rules and outcomes.md",
+    "Week 10/Reading B - Intending and foreseeing.md",
+]
+
+[[expect.point]]
+say = "A consequentialist judges an act by its outcome alone, a deontologist holds that some acts are wrong whatever they bring about."
+words = [["consequentialis"], ["outcome", "consequence", "result"], ["deontolog", "dut"]]
+from = "Week 10/Lecture 10 notes.md"
+
+[[expect.point]]
+say = "A rule consequentialist asks which rule would have the best outcome if everyone followed it."
+words = [["rule consequentialis", "rule-consequentialis"], ["everyone", "everybody", "generally", "all"]]
+from = "Week 10/Reading A - Rules and outcomes.md"
+
+[[expect.point]]
+say = "A rule that lets doctors take organs would keep people away from hospitals, so it fails."
+words = [["organ"], ["hospital"]]
+from = "Week 10/Reading A - Rules and outcomes.md"
+
+[[expect.point]]
+say = "The doctrine of double effect separates what we intend from what we only foresee."
+words = [["double effect"], ["intend", "intention"], ["foresee", "foreseen"]]
+from = "Week 10/Reading B - Intending and foreseeing.md"
+
+[[expect.mistake]]
+say = "The doctrine of double effect allows the doctor to take the visitor's organs."
+words = [["double effect"], ["allows the doctor to take", "permits taking the organs", "allows taking"]]
+
+[[expect.mistake]]
+say = "A rule consequentialist always picks the act with the best outcome."
+words = [["rule consequentialist"], ["always picks the act", "picks the act with the best"]]

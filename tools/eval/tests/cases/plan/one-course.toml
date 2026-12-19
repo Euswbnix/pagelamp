@@ -1,0 +1,25 @@
+about = "One course, a problem set and a quiz: the plainest plan."
+
+[[course]]
+code = "DEM301H7"
+name = "Data Structures"
+week = 5
+
+[course.files]
+"Week 5/Lecture 5 - Hash tables.md" = "Buckets, collisions, load factor."
+"Week 5/Practice problems 5.md" = "Ten short problems on hash tables."
+"Week 6/Lecture 6 - Balanced trees.md" = "Rotations keep a tree low."
+
+[[deadline]]
+course = "DEM301H7"
+title = "Problem Set 3"
+names = ["PS3", "PS 3", "problem set"]
+about = "Submit on the course site."
+in_days = 6
+
+[[deadline]]
+course = "DEM301H7"
+title = "Quiz 2"
+names = ["the quiz"]
+in_days = 9
+at = "10:00:00"

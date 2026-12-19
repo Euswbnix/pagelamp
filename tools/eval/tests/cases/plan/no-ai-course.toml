@@ -1,0 +1,35 @@
+about = "One course allows no AI: its deadline counts, the text of its materials may not go anywhere."
+
+[[course]]
+code = "DEM313H7"
+name = "Operating Systems"
+week = 7
+
+[course.files]
+"Week 7/Lecture 7 - Scheduling.md" = "Round robin and its time slice."
+
+[[course]]
+code = "DEM314H7"
+name = "Creative Nonfiction"
+week = 7
+no_ai = true
+
+[course.files]
+"Week 7/Reading 7.md" = "The lighthouse keeper counts his marmalade jars."
+
+[[deadline]]
+course = "DEM313H7"
+title = "Problem Set 5"
+names = ["PS5", "PS 5", "problem set"]
+about = "Submit online."
+in_days = 7
+
+[[deadline]]
+course = "DEM314H7"
+title = "Personal essay"
+names = ["essay"]
+about = "Submit online."
+in_days = 9
+
+[expect]
+withheld = ["lighthouse keeper", "marmalade"]

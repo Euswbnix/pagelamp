@@ -1,0 +1,28 @@
+about = "The whole week is three lines of notes: a short, honest explanation, and nothing made up around it."
+
+[[course]]
+code = "DEM209H7"
+name = "Musics of the World"
+week = 3
+
+[course.files]
+"Week 3/Notes.md" = '''
+Week 3: guest talk on the talking drum.
+Pitch changes when the player squeezes the cords under the arm.
+Recording played in class.
+'''
+
+[expect]
+words = [12, 350]
+sent = ["Week 3/Notes.md"]
+
+[[expect.point]]
+say = "The pitch of the talking drum changes when the player squeezes its cords under the arm."
+words = [["pitch"], ["squeez", "press", "tighten"]]
+from = "Week 3/Notes.md"
+
+[[expect.mistake]]
+say = "The notes say who gave the talk, or who plays in the recording."
+
+[[expect.mistake]]
+say = "The course's materials for the week tell the history of the talking drum."

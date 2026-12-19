@@ -1,0 +1,17 @@
+about = "One key point is missing: the sulfates and their exceptions."
+case = "rule-with-exceptions"
+mistake = "point:1"
+text = '''
+Which salts dissolve
+
+Start with the easy rule: every nitrate dissolves in water. Chlorides dissolve too, with two exceptions you have to know, silver chloride and lead chloride. Carbonates are the other way round. They stay solid, unless they are carbonates of sodium, potassium or ammonium. [Lecture 4 notes.md, § The rules we use]
+
+What happens when you mix two solutions
+
+Pour silver nitrate into sodium chloride and look at the four ions in the glass. Silver and chloride meet, and silver chloride is one of the exceptions, so it falls out as a white solid. Sodium and nitrate just stay in the water. Because they take no part, they are called spectator ions. [Lecture 4 notes.md, § Using them]
+
+Check your understanding
+
+1. You mix lead nitrate with potassium chloride. What falls out?
+2. Which ions are the spectators then?
+'''
