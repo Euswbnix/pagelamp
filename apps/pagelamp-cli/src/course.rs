@@ -1092,7 +1092,7 @@ pub const BACKUP_FAILED: &str = "The pre-update backup couldn't be deleted. It i
      folder; PageLamp tries again at each start and each sync.";
 
 /// "in 1 day", "in 3 days"; a removal that is due already waits for a sync, or for the app,
-/// which looks for one at its start and while it is open.
+/// which deletes what is due once per launch: at its start, or when it finds one while it is open.
 fn when_deleted(days: u32) -> String {
     match days {
         0 => "at the next sync, or by the PageLamp app".to_string(),

@@ -60,7 +60,7 @@
   "unscheduled": {
     "title": "未排入计划",
     "reason": {
-      "outside_horizon": "在计划最后一天之后",
+      "outside_horizon": "计划里没有适合它的日子",
       "no_study_days": "没有剩余的学习日",
       "no_time_before_latest": "截止前没有剩余时间",
       "too_many_items": "任务太多"

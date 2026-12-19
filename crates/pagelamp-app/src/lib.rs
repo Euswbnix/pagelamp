@@ -822,15 +822,16 @@ impl App {
     /// `remove_source`: everything the database has of it.
     fn remove_source_data(&self, store: &Store, source_id: &str) -> Result<()> {
         self.forget_light_sync(store, source_id)?;
-        // What its courses' syncs noted as not read names those courses, and the dates records
-        // hold their ids (course ids start with the source's): they go with the source row, in
-        // one transaction.
+        // What its courses' syncs noted as not read names those courses, and the dates records,
+        // "Not now" and the count of proposals hold their ids (course ids start with the
+        // source's): they go with the source row, in one transaction.
         let prefix = format!("{source_id}/");
         let courses = store.in_transaction(|store| {
             let mut courses = store.list_courses(true)?;
             courses.retain(|course| course.source_id == source_id);
             pagelamp_core::coverage::remove_for_source(store, source_id)?;
             pagelamp_core::term::forget_dates_records(store, |id| id.starts_with(&prefix))?;
+            pagelamp_core::snooze::forget_course_ids(store, |id| id.starts_with(&prefix))?;
             store.forget_file_records(|id| id.starts_with(&prefix))?;
             store.forget_set_aside(source_id)?;
             let wants_backup_gone = store.tombstones()?.iter().any(|t| {

@@ -108,6 +108,16 @@ const LINES: Record<string, { en: RegExp; "zh-CN": RegExp }> = {
   "Current week": { en: /current week/, "zh-CN": /当前周次/ },
   Week: { en: /current week/, "zh-CN": /当前周次/ },
   "Week materials": { en: /titles, dates .* materials/, "zh-CN": /资料.*标题、日期/ },
+  // For a plan with a quiz or an exam to review for.
+  "Earlier weeks, the newest first": {
+    en: /titles, dates .* materials/,
+    "zh-CN": /资料.*标题、日期/,
+  },
+  "Materials by week, the last first (which weeks were taught isn't known)": {
+    en: /titles, dates .* materials/,
+    "zh-CN": /资料.*标题、日期/,
+  },
+  "Materials of no week": { en: /titles, dates .* materials/, "zh-CN": /资料.*标题、日期/ },
   "Recent materials": { en: /titles, dates .* materials/, "zh-CN": /资料.*标题、日期/ },
   "Deadlines in the next days": {
     en: /titles, dates .* and deadlines/,
@@ -125,11 +135,16 @@ const LINES: Record<string, { en: RegExp; "zh-CN": RegExp }> = {
   "Days off": { en: /days off/, "zh-CN": /休息日/ },
 };
 
-/** Lines that tell the model about the calendar or about what is sent, nothing of the student's. */
+/**
+ * Lines that tell the model about the calendar, about what is sent or about the room for its answer,
+ * nothing of the student's.
+ */
 const NOTHING_NEW = [
   "This week",
   "The next days",
   "Only the first part of these materials is given, the rest was too long",
+  "The list isn't complete",
+  "Tasks",
 ];
 
 describe("the features this build has", () => {
@@ -254,6 +269,7 @@ describe("what the note says is sent", () => {
       "note_context",
       "week_context_including",
       "course_structure",
+      "list_earlier_weeks",
       "list_deadlines",
       "list_materials",
     ]) {

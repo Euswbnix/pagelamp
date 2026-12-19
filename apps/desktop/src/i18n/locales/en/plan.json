@@ -60,7 +60,7 @@
   "unscheduled": {
     "title": "Not in the plan",
     "reason": {
-      "outside_horizon": "after the plan's last day",
+      "outside_horizon": "no day of the plan fits it",
       "no_study_days": "no study day left",
       "no_time_before_latest": "no time left before it's due",
       "too_many_items": "too many tasks"
