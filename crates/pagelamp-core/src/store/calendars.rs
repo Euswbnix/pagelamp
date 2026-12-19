@@ -371,9 +371,9 @@ impl Store {
     /// of its quotes, and for a week's row by its number and its day. A calendar without quotes
     /// (the student's own, a legacy one) never goes stale, nor does one while its course's folder
     /// is missing: the materials went with the folder, which says nothing about the syllabus
-    /// (§5.1). A proposal that waits has also the words of a material that has another id now (a
-    /// file that was renamed, or uploaded again as it was). The calendar in force hasn't: a scan
-    /// offers it the new words.
+    /// (§5.1). A proposal that waits, or that was dismissed, has also the words of a material that
+    /// has another id now (a file that was renamed, or uploaded again as it was). The calendar in
+    /// force hasn't: a scan offers it the new words.
     pub fn calendar_staleness(&self, row: &CalendarRow) -> Result<Staleness> {
         let mut staleness = Staleness::default();
         let course = self.get_course(&row.course_id)?;
@@ -383,7 +383,10 @@ impl Store {
         for entry in &row.manifest {
             let current = self.get_material(&entry.material_id)?;
             if current.is_none()
-                && row.state == CalendarState::Proposed
+                && matches!(
+                    row.state,
+                    CalendarState::Proposed | CalendarState::Dismissed
+                )
                 && self.has_same_text(&row.course_id, entry)?
             {
                 continue;

@@ -264,9 +264,22 @@ impl ReadingInputs {
 
         let decided = in_force.map(Told::by_row).unwrap_or_default();
         let calendar = in_force.map(|row| &row.calendar);
+        let has_it = |calendar: Option<&CourseCalendar>, day: &Day| {
+            calendar.is_some_and(|calendar| has_day(calendar, day) || has_week(calendar, day))
+        };
         let mut known = then.days();
         known.extend(&not_read);
-        known.extend(without.days());
+        // The school's week that the dates don't have, as a schedule had a class in it: without
+        // that material it is back by itself, but a teacher who writes it now says something new.
+        let (by_school, still_by_school) =
+            (without.weeks_of_the_school(), now.weeks_of_the_school());
+        let is_written = |day: &Day| {
+            by_school.contains(day)
+                && days.contains(day)
+                && !still_by_school.contains(day)
+                && !has_it(weeks, day)
+        };
+        known.extend(without.days().iter().filter(|day| !is_written(day)));
         known.extend(decided.days());
         let (news, exam) = now.adds_to(&known, calendar);
         let mut since = Since {
@@ -313,12 +326,11 @@ impl ReadingInputs {
         since.news |= speaks_against(found, &new, weeks);
 
         // A new material has a class in the school's reading week: the weeks after it have other
-        // numbers then than in force.
-        let is_in_force = |day: &Day| {
-            calendar.is_some_and(|calendar| has_day(calendar, day) || has_week(calendar, day))
-        };
+        // numbers then than in force. (The scan has told that week only as there was none in what
+        // it read; an AI can have told it next to one.)
+        let is_new = |day: &Day| by_scan || days_without.contains(day);
         let mut taken_out = schools.difference(&days);
-        since.news |= taken_out.any(|day| days_without.contains(day) && is_in_force(day));
+        since.news |= taken_out.any(|day| is_new(day) && has_it(calendar, day));
 
         since.less |= is_back;
         since.unread |= !not_read.is_empty();
