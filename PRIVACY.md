@@ -188,24 +188,25 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   tries again at the next sync, or at the next start when no source is left. The same happens when
   the data of a removed course is deleted. Your saved study plans stay, with their tasks for its
   courses, and your AI app can read the newest one, until you delete the data folder. **(alpha.2)**
-  The tasks of courses that you had hidden or removed go with the source. **(v0.3)** The pre-update
-  backup, if there is one, still holds the source's courses until you remove your last source. For
-  Canvas, the download folders of its courses go too, with everything in them, also files you put
-  there yourself. **v0.1.0 and v0.3.0-alpha.1 delete these folders for good;** copy what you want to
-  keep somewhere else first. **(alpha.2)** PageLamp moves them to the system Trash (the Recycle Bin
-  on Windows), and nothing in them is deleted for good. The app says before you confirm how many
-  files that is, and afterwards where each folder is (so does the command). A folder the Trash
-  refuses stays in the data folder's `files/`, under a name that ends in `(kept)`, as do files you
-  chose to keep when you removed a course: PageLamp never changes or deletes such a folder again,
-  also if you add the same source later. If a folder can't be renamed either (for example because a
-  file in it is open), it stays under its own name, and PageLamp uses it again if you add the source
-  again. A folder that you replaced with a link stays as it is (if you add the source again, its
-  downloads go through the link again), and so does one that a course of another source uses, until
-  no course uses it (one you removed does until its data is deleted). If `files/` itself can't be
-  read, because it is on a disk that isn't connected, nothing in it changes, and PageLamp names only
-  that folder. If Windows asks whether to delete a folder for good because the Recycle Bin can't
-  hold it, answer *No*: PageLamp then keeps it, as above. If the token or feed link can't be deleted
-  from the keychain, the app and the command say so.
+  The tasks of courses that you had hidden or removed go with the source, except one that could also
+  be for a course you can see. **(v0.3)** The pre-update backup, if there is one, still holds the
+  source's courses until you remove your last source. For Canvas, the download folders of its
+  courses go too, with everything in them, also files you put there yourself. **v0.1.0 and
+  v0.3.0-alpha.1 delete these folders for good;** copy what you want to keep somewhere else first.
+  **(alpha.2)** PageLamp moves them to the system Trash (the Recycle Bin on Windows), and nothing in
+  them is deleted for good. The app says before you confirm how many files that is, and afterwards
+  where each folder is (so does the command). A folder the Trash refuses stays in the data folder's
+  `files/`, under a name that ends in `(kept)`, as do files you chose to keep when you removed a
+  course: PageLamp never changes or deletes such a folder again, also if you add the same source
+  later. If a folder can't be renamed either (for example because a file in it is open), it stays
+  under its own name, and PageLamp uses it again if you add the source again. A folder that you
+  replaced with a link stays as it is (if you add the source again, its downloads go through the
+  link again), and so does one that a course of another source uses, until no course uses it (one
+  you removed does until its data is deleted). If `files/` itself can't be read, because it is on a
+  disk that isn't connected, nothing in it changes, and PageLamp names only that folder. If Windows
+  asks whether to delete a folder for good because the Recycle Bin can't hold it, answer *No*:
+  PageLamp then keeps it, as above. If the token or feed link can't be deleted from the keychain,
+  the app and the command say so.
 - **(alpha.2) Remove a course** (*Remove from PageLamp…* on the course's *Settings* tab, *Review
   past courses…* next to *Past courses* for several at once, or `pagelamp course remove <course>`)
   takes it out of every list and your AI app at once and stops syncing it. Unless you tick *Delete
@@ -218,27 +219,27 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   explanations and calendar proposals). Calendar-feed events linked to it aren't deleted: they lose
   that link, and those that name the course's code, also with an ending like H1 or Y5 after it
   (PHYS100H1 for PHYS100), are hidden while PageLamp remembers the removal. Your study plan keeps
-  its items for the course, hidden for as long, unless you remove the course's source: then they are
-  deleted. For Canvas courses, the course's download folder goes to the system Trash (the Recycle Bin on Windows) with everything
-  in it, also files you put there yourself, unless you tick *Keep downloaded files*
-  (`--keep-files`): then it stays in the data folder's `files/`, under a name that ends in `(kept)`.
-  Before you confirm, the app says how many files are in the folder and where they go (so does
-  `pagelamp course remove --dry-run`), and names a folder in which it couldn't read everything.
-  PageLamp never changes or deletes a `(kept)` folder again, not even when you restore the course or
-  remove its source; delete it yourself when you no longer need it. If the course's folder can't be
-  renamed (for example because a file in it is open), or the data folder's `files/` can't be read
-  (for example because it is on a disk that isn't connected), the course's data isn't deleted yet,
-  and PageLamp tries again at each sync. If you don't tick it and the move to the Trash fails, the
-  files stay where they are and PageLamp tries again at each sync; before the course can come back,
-  it tries the Trash once more and otherwise keeps the files in a folder whose name ends in
-  `(kept)`. Files you put back from the Trash yourself are kept the same way. If Windows asks
-  whether to delete the folder for good because the Recycle Bin can't hold it, answer *No*: the
-  files stay, and Windows can ask again at the next sync. Files stay where they are if you replaced
-  the course's folder with a link, or as long as a course of another source uses the same folder.
-  PageLamp deletes the folder for good, with everything in it, only if you choose *Delete files
-  permanently* after a move to the Trash failed (or `pagelamp course purge --permanent`). If you
-  remove the course's Canvas source first, the folder goes to the Trash or gets a `(kept)` name, as
-  above. Your own course folder and anything in Canvas are never changed. PageLamp ignores the
+  its items for the course, hidden for as long, or until you remove the course's source (see *Remove
+  a source* above). For Canvas courses, the course's download folder goes to the system Trash (the
+  Recycle Bin on Windows) with everything in it, also files you put there yourself, unless you tick
+  *Keep downloaded files* (`--keep-files`): then it stays in the data folder's `files/`, under a
+  name that ends in `(kept)`. Before you confirm, the app says how many files are in the folder and
+  where they go (so does `pagelamp course remove --dry-run`), and names a folder in which it
+  couldn't read everything. PageLamp never changes or deletes a `(kept)` folder again, not even when
+  you restore the course or remove its source; delete it yourself when you no longer need it. If the
+  course's folder can't be renamed (for example because a file in it is open), or the data folder's
+  `files/` can't be read (for example because it is on a disk that isn't connected), the course's
+  data isn't deleted yet, and PageLamp tries again at each sync. If you don't tick it and the move
+  to the Trash fails, the files stay where they are and PageLamp tries again at each sync; before
+  the course can come back, it tries the Trash once more and otherwise keeps the files in a folder
+  whose name ends in `(kept)`. Files you put back from the Trash yourself are kept the same way. If
+  Windows asks whether to delete the folder for good because the Recycle Bin can't hold it, answer
+  *No*: the files stay, and Windows can ask again at the next sync. Files stay where they are if you
+  replaced the course's folder with a link, or as long as a course of another source uses the same
+  folder. PageLamp deletes the folder for good, with everything in it, only if you choose *Delete
+  files permanently* after a move to the Trash failed (or `pagelamp course purge --permanent`). If
+  you remove the course's Canvas source first, the folder goes to the Trash or gets a `(kept)` name,
+  as above. Your own course folder and anything in Canvas are never changed. PageLamp ignores the
   folder of a course you removed from your own course folder; if you rename it, the next sync adds
   it as a new course. *Also delete the pre-update backup* (`--delete-backup`) deletes that backup
   for good when the course's data is deleted (an undo keeps it; if deleting it fails, PageLamp tries
