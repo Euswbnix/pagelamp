@@ -293,6 +293,7 @@ impl App {
                 AiFeature::StudyPlan,
                 &context,
                 &profile,
+                &choice.model,
                 destination,
                 note.as_ref(),
                 Some(language),
@@ -429,6 +430,7 @@ impl App {
                 known_material_ids: &known_materials,
                 known_course_ids: &known_courses,
                 tests: context.tests(),
+                due: context.due(),
             },
         );
         let many = |tasks: &[PlanTask]| u32::try_from(tasks.len()).unwrap_or(u32::MAX);

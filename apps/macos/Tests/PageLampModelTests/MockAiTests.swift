@@ -115,7 +115,7 @@ struct MockAiTests {
         #expect(asks.wouldBlock == .materialSharingUnanswered && asks.microUsdUpper == nil)
         try await key.setCourseMaterialSharing(course: "DEMO101", answer: .allowed)
         let explanation = try await key.estimateGeneration(request: .weeklyExplanation(course: "DEMO101", week: nil))
-        #expect(explanation.microUsdUpper == 69_750 && explanation.reasoningAllowance == 2_000 && explanation.wouldBlock == nil)
+        #expect(explanation.microUsdUpper == 96_750 && explanation.maxOutputTokens == 12_000 && explanation.reasoningAllowance == 2_000 && explanation.wouldBlock == nil)
         #expect(try await key.estimateGeneration(request: .weeklyNote).microUsdUpper == 900)
         #expect(try await key.estimateGeneration(request: .studyPlan(horizonDays: nil, courses: [])).microUsdUpper == 3_800)
         // The course's own rules block first, with no amount.
@@ -124,16 +124,18 @@ struct MockAiTests {
         #expect(try await key.estimateGeneration(request: .weeklyExplanation(course: "DEMO205", week: 1)).wouldBlock == .materialSharingNotAllowed)
         // Past the budget: blocked, amount kept (the run may go ahead anyway).
         let budget = try await mock(.aiBudget, sharing: ["DEMO101": .allowed]).estimateGeneration(request: .weeklyExplanation(course: "DEMO101", week: nil))
-        #expect(budget.wouldBlock == .budgetReached && budget.microUsdUpper == 69_750)
+        #expect(budget.wouldBlock == .budgetReached && budget.microUsdUpper == 96_750)
         // No price until the student accepts that.
         let unpriced = mock(.aiUnpriced, sharing: ["DEMO101": .allowed])
         let first = try await unpriced.estimateGeneration(request: .weeklyExplanation(course: "DEMO101", week: nil))
         #expect(first.wouldBlock == .priceUnknownNotAcknowledged && first.microUsdUpper == nil && !first.priceKnown && first.inputTokens == 45_000)
+        // (What it can write isn't known either: it isn't asked for the longer answer.)
+        #expect(first.maxOutputTokens == 6_000)
         try await unpriced.acknowledgeUnpricedModel(backend: openai, model: "gpt-6-preview-0929")
         #expect(try await unpriced.estimateGeneration(request: .weeklyExplanation(course: "DEMO101", week: nil)).wouldBlock == nil)
         // On this computer: free, and question (b) doesn't apply.
         let local = try await mock(.aiLocal).estimateGeneration(request: .weeklyExplanation(course: "DEMO205", week: 1))
-        #expect(local.microUsdUpper == 0 && local.priceKnown && local.wouldBlock == nil)
+        #expect(local.microUsdUpper == 0 && local.priceKnown && local.wouldBlock == nil && local.maxOutputTokens == 6_000)
         // A changed disclosure: the full estimate, blocked until it's read again.
         let changed = try await mock(.aiDisclosureChanged).estimateGeneration(request: .weeklyNote)
         #expect(changed.microUsdUpper == 10_500 && changed.wouldBlock == .disclosureNotAcknowledged)

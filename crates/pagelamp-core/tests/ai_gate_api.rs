@@ -520,6 +520,12 @@ fn a_plan_with_a_test_to_review_for_lists_the_earlier_weeks() {
         let context = plan(horizon);
         assert!(earlier(&text(&context)).is_empty(), "{kind:?}");
         assert!(context.tests().is_empty());
+        let day = NaiveDate::from_ymd_opt(2026, 9, 29).unwrap();
+        let due: &[_] = match kind {
+            EventKind::AssignmentDue => &[(course.clone(), day)],
+            _ => &[],
+        };
+        assert_eq!(context.due(), due, "{kind:?}");
     }
     for kind in [EventKind::QuizDue, EventKind::Exam] {
         store.replace_events(SOURCE, &[quiz(kind, 29)]).unwrap();
@@ -527,6 +533,7 @@ fn a_plan_with_a_test_to_review_for_lists_the_earlier_weeks() {
             let context = plan(horizon);
             let day = NaiveDate::from_ymd_opt(2026, 9, 29).unwrap();
             assert_eq!(context.tests(), [(course.clone(), day)]);
+            assert!(context.due().is_empty());
             let text = text(&context);
             assert_eq!(text.matches("Earlier weeks").count(), 1, "its course only");
             assert_eq!(earlier(&text), listed, "{text}");

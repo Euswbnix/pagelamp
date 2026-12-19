@@ -31,7 +31,7 @@ use pagelamp_llm::OutputSpec;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::estimate::{EXPLANATION_MAX_OUTPUT, explanation_budget};
+use super::estimate::{explanation_budget, explanation_max_output};
 use super::prompts::{PROMPT_VERSION, WEEKLY_EXPLANATION};
 use super::run::{RunBackend, RunGate, RunRequest};
 use super::settings::{OUTPUT_LANGUAGE, backend_key};
@@ -393,7 +393,7 @@ impl App {
         // list), never an estimate's answer: question (b) and how much text it may carry follow
         // it.
         let destination = self.run_destination(&choice, &cancel).await?;
-        let (course, week, week_starts, context, prompt, output) = {
+        let (course, week, week_starts, context, prompt, output, max_output) = {
             let store = self.read_store()?;
             // Before week_context_including reads question (b) (`stop_course_runs`, cloud only).
             self.run_reads_course(generation_id, &course.id, Some(destination));
@@ -420,13 +420,14 @@ impl App {
             let language = answer_language(setting, options.ui_language.as_deref());
             let prompt = assemble_in(WEEKLY_EXPLANATION, &context, None, Some(language));
             let output = explanation_output();
+            let max_output = explanation_max_output(&profile, &choice.model, destination);
             if let Some(reason) = self.run_blocks(
                 &store,
                 &choice,
                 destination,
                 &prompt,
                 &output,
-                EXPLANATION_MAX_OUTPUT,
+                max_output,
                 options.override_budget,
             )? {
                 return Err(blocked(reason));
@@ -437,13 +438,21 @@ impl App {
                 &prompt,
                 &output,
                 choice.effort,
-                EXPLANATION_MAX_OUTPUT,
+                max_output,
             );
             on_event(GenEvent::Context {
                 summary: context.summary().clone(),
                 input_tokens: Some(estimate.input_tokens),
             });
-            (course, week, week_starts, context, prompt, output)
+            (
+                course,
+                week,
+                week_starts,
+                context,
+                prompt,
+                output,
+                max_output,
+            )
         };
         // Asked again before each request and before the end is stored: the course, its AI settings
         // and question (b), and the provider, as they are stored then.
@@ -460,7 +469,7 @@ impl App {
                     destination,
                     prompt,
                     output,
-                    max_output_tokens: EXPLANATION_MAX_OUTPUT,
+                    max_output_tokens: max_output,
                     override_budget: options.override_budget,
                 },
                 on_event,

@@ -1,13 +1,14 @@
 //! What an explanation, a study plan and a weekly note share as runs of a model, through the
-//! facade: the monthly budget, with and without the student's "go over it this time", and an
-//! answer that was cut off. (The syllabus reading's are in `course_calendar_api`.) Synthetic data
+//! facade: the monthly budget, with and without the student's "go over it this time", how long an
+//! answer may be, and one that was cut off. (The syllabus reading's are in `course_calendar_api`.) Synthetic data
 //! only; no run ever leaves this computer.
 
 use std::sync::Arc;
 
 use chrono::{Datelike, Local, SubsecRound, TimeDelta, Utc};
 use pagelamp_app::ai::{
-    BackendRef, ExplainOptions, GenEvent, ModelChoice, StudyPlanRequest, WeeklyNoteOptions,
+    BackendRef, EstimateRequest, ExplainOptions, GenEvent, ModelChoice, StudyPlanRequest,
+    WeeklyNoteOptions,
 };
 use pagelamp_app::{App, AppError, AppErrorKind};
 use pagelamp_core::ai::{
@@ -32,7 +33,10 @@ const FEATURES: [AiFeature; 3] = [
 /// DEMO101, in its third week, with the slides of that week; its text may be sent anywhere.
 fn app_with_a_course(dir: &std::path::Path) -> App {
     let secrets = Arc::new(MemorySecrets::new());
-    secrets.set("llm:openai", "demo-key-0000").unwrap();
+    for provider in ["openai", "openrouter"] {
+        let key = format!("llm:{provider}");
+        secrets.set(&key, "demo-key-0000").unwrap();
+    }
     let app = App::open_at_with_secrets(dir.join("data"), secrets).unwrap();
     let store = store(&app);
     store
@@ -223,6 +227,151 @@ async fn a_run_past_the_budget_is_made_only_when_the_student_says_so() {
         let failed = (GenerationStatus::Failed, Some("network".to_string()));
         assert_eq!(ending(&app), Some(failed), "{feature:?}");
     }
+}
+
+/// How long an answer may be depends on what is known of the model. The estimate counts the number
+/// that the request then sends.
+/// - A model on this computer: 6,000 tokens for an explanation and 4,000 for a plan, since the
+///   memory it takes grows with them.
+/// - A cloud model the price list doesn't know may refuse more than it can write: 6,000 for an
+///   explanation, 200 a task for a plan.
+/// - A cloud model in the price list: 12,000 for an explanation, and 4,000 more for a plan, to think
+///   in, or the most it can write where that is less.
+#[tokio::test]
+async fn an_answer_gets_the_room_its_model_is_known_to_have() {
+    let here = (
+        "ollama",
+        "ollama_native",
+        "local-model",
+        "/options/num_predict",
+    );
+    let unknown = (
+        "openai",
+        "openai_responses",
+        "gpt-9-unknown",
+        "/max_output_tokens",
+    );
+    let listed = (
+        "openai",
+        "openai_responses",
+        "gpt-6-luna",
+        "/max_output_tokens",
+    );
+    // The price list knows that these write 8,192 and 4,096 tokens at most.
+    let shorter = (
+        "openrouter",
+        "openai_chat",
+        "cohere/command-a",
+        "/max_tokens",
+    );
+    let shortest = (
+        "openrouter",
+        "openai_chat",
+        "openai/gpt-4o-2024-05-13",
+        "/max_tokens",
+    );
+    // A plan of two weeks, one of eight, an explanation, a note.
+    for ((preset, wire, model, field), limits) in [
+        (here, [4_000, 4_000, 6_000, 3_000]),
+        (unknown, [4_000, 8_000, 6_000, 3_000]),
+        (listed, [8_000, 12_000, 12_000, 3_000]),
+        (shorter, [8_000, 8_192, 8_192, 3_000]),
+        (shortest, [4_096, 4_096, 4_096, 3_000]),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let app = app_with_a_course(temp.path());
+        let server = MockServer::start().await;
+        let models = json!({ "models": [{ "name": "local-model" }] });
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(models))
+            .mount(&server)
+            .await;
+        let refused = ResponseTemplate::new(401);
+        Mock::given(method("POST"))
+            .respond_with(refused)
+            .mount(&server)
+            .await;
+        with_model(&app, preset, preset, wire, &server.uri(), model);
+        let backend = BackendRef::Provider {
+            provider_id: preset.into(),
+        };
+        // (A cloud model behind a server on this computer has a disclosure of its own.)
+        let runs_here = preset == "ollama";
+        let (facts, _) = app.model_disclosure(&backend, runs_here).unwrap();
+        app.acknowledge_model_disclosure(&backend, runs_here, facts.version)
+            .unwrap();
+        app.acknowledge_unpriced_model(&backend, model).unwrap();
+        let plan = |days| EstimateRequest::StudyPlan {
+            horizon_days: Some(days),
+            courses: Vec::new(),
+            note: None,
+        };
+        let explanation = EstimateRequest::WeeklyExplanation {
+            course: "DEMO101".into(),
+            week: Some(3),
+            include: Vec::new(),
+        };
+        let runs = [plan(14), plan(56), explanation, EstimateRequest::WeeklyNote];
+        for (n, (run, limit)) in runs.iter().zip(limits).enumerate() {
+            let estimate = app.estimate_generation(run).unwrap();
+            assert_eq!(estimate.max_output_tokens, limit, "{model}: {run:?}");
+            let refused = match run {
+                EstimateRequest::StudyPlan { horizon_days, .. } => {
+                    let request = StudyPlanRequest {
+                        horizon_days: *horizon_days,
+                        ..StudyPlanRequest::default()
+                    };
+                    (app.generate_study_plan(request, "run-1", |_| {}).await).unwrap_err()
+                }
+                EstimateRequest::WeeklyExplanation { .. } => {
+                    failure(&app, AiFeature::WeeklyExplanation, false, |_| {}).await
+                }
+                _ => failure(&app, AiFeature::WeeklyNote, false, |_| {}).await,
+            };
+            let requests = server.received_requests().await.unwrap();
+            let asked: Vec<_> = (requests.iter())
+                .filter(|request| request.method.as_str() == "POST")
+                .collect();
+            assert_eq!(asked.len(), n + 1, "{model}: {run:?}: {refused:?}");
+            let sent: serde_json::Value = serde_json::from_slice(&asked[n].body).unwrap();
+            assert_eq!(sent.pointer(field), Some(&json!(limit)), "{model}: {run:?}");
+        }
+    }
+}
+
+/// The budget has room for the longer answer too: what a run of a listed model may cost at most is
+/// counted with the limit it is sent, before the click and before the request.
+#[tokio::test]
+async fn the_budget_counts_the_longer_answer() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_a_course(temp.path());
+    let nowhere = "https://0.0.0.0:9/v1";
+    with_model(
+        &app,
+        "openai",
+        "OpenAI",
+        "openai_responses",
+        nowhere,
+        "gpt-6-luna",
+    );
+    let request = EstimateRequest::WeeklyExplanation {
+        course: "DEMO101".into(),
+        week: Some(3),
+        include: Vec::new(),
+    };
+    let estimate = app.estimate_generation(&request).unwrap();
+    assert_eq!(estimate.max_output_tokens, 12_000);
+    let upper = estimate.micro_usd_upper.unwrap();
+    let price = pagelamp_llm::catalog::lookup("openai", "gpt-6-luna").unwrap();
+    let answer = price.prices(estimate.input_tokens).output * 12_000 / 1_000_000;
+    assert!(upper > answer, "{upper} {answer}");
+    // Enough for an answer of half the length, not for this one.
+    app.set_monthly_budget(Some(upper - answer / 4)).unwrap();
+    let held = app.estimate_generation(&request).unwrap().would_block;
+    assert_eq!(held, Some(BlockReason::BudgetReached));
+    let run = failure(&app, AiFeature::WeeklyExplanation, false, |_| {}).await;
+    assert_eq!(run.blocked, Some(BlockReason::BudgetReached));
+    assert_eq!(usage_rows(&app), []);
 }
 
 /// An answer cut off at the output limit says so, not that it cited nothing or had the wrong

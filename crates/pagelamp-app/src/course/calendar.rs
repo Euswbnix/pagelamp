@@ -587,8 +587,13 @@ impl App {
                 Err(GateError::Blocked(reason)) => return Err(blocked(reason)),
                 Err(GateError::Store(err)) => return Err(err.into()),
             };
-            let (prompt, output, max_output) =
-                request_shape(AiFeature::CourseCalendar, &context, &profile, destination);
+            let (prompt, output, max_output) = request_shape(
+                AiFeature::CourseCalendar,
+                &context,
+                &profile,
+                &choice.model,
+                destination,
+            );
             if let Some(reason) = self.run_blocks(
                 &store,
                 &choice,
@@ -612,8 +617,13 @@ impl App {
                 by_handle,
             )
         };
-        let (_, output, max_output) =
-            request_shape(AiFeature::CourseCalendar, &context, &profile, destination);
+        let (_, output, max_output) = request_shape(
+            AiFeature::CourseCalendar,
+            &context,
+            &profile,
+            &choice.model,
+            destination,
+        );
         let may_send: MaySend = {
             let (app, course_id) = (self.clone(), course.id.clone());
             let (backend, manifest) = (backend.clone(), context.manifest().clone());

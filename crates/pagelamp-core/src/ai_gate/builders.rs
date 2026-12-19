@@ -279,17 +279,20 @@ pub fn plan_context(store: &Store, scope: &PlanScope, at: AsOf) -> Result<GatedC
                 let (text, _) = course_structure(store, course, at, &lends, ahead, &mut context)?;
                 // (The ones the text lists: a test the model isn't told of is none to plan for.)
                 let coming = deadlines_ahead(store, Some(course), ahead, at)?;
-                let tests: Vec<NaiveDate> = coming
+                let (tests, due): (Vec<_>, Vec<_>) = coming
                     .iter()
-                    .map(|deadline| &deadline.event)
-                    .filter(|event| matches!(event.kind, EventKind::QuizDue | EventKind::Exam))
-                    .filter_map(|event| Some(at.local_date(event.when()?)))
-                    .collect();
+                    .filter_map(|deadline| {
+                        let event = &deadline.event;
+                        let is_test = matches!(event.kind, EventKind::QuizDue | EventKind::Exam);
+                        Some((is_test, at.local_date(event.when()?)))
+                    })
+                    .partition(|(is_test, _)| *is_test);
                 let earlier =
                     earlier_weeks(store, course, at, &lends, !tests.is_empty(), &context)?;
                 described.push((text, earlier));
-                let tests = tests.into_iter().map(|day| (course.id.clone(), day));
-                context.tests.extend(tests);
+                let of_course = |(_, day)| (course.id.clone(), day);
+                context.tests.extend(tests.into_iter().map(of_course));
+                context.due.extend(due.into_iter().map(of_course));
             }
             // What the plan has room for, shared evenly among the courses with a test.
             let half = if scope.small_window { 2 } else { 1 };

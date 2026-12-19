@@ -1010,7 +1010,8 @@ async fn a_plan_by_a_cloud_model_through_a_local_server_is_labelled_and_billed_a
 
 /// A long plan has more tasks than a short one: the model may propose as many as its answer has
 /// room for, and the estimate counts the limit the request then sends. A model on this computer
-/// has a small window, so it keeps the fewest.
+/// has a small window, so it keeps the fewest. (The cloud model here is none the price list knows;
+/// `ai_runs_api` has one that is.)
 #[tokio::test]
 async fn a_long_plan_has_room_for_its_answer() {
     for (cloud, days, tasks_at_most) in [(true, 14, 20), (true, 56, 40), (false, 56, 20)] {

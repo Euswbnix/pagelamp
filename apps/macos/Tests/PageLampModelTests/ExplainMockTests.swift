@@ -457,7 +457,7 @@ struct ExplainMockTests {
         let key = mock(.aiKey)
         let empty = try await key.estimateGeneration(request: .weeklyExplanation(course: "DEMO101", week: 5))
         #expect(empty.wouldBlock == .noReadableMaterials && empty.microUsdUpper == nil && empty.inputTokens == 0)
-        #expect(try await key.estimateGeneration(request: .weeklyExplanation(course: "DEMO101", week: nil)).microUsdUpper == 69_750)
+        #expect(try await key.estimateGeneration(request: .weeklyExplanation(course: "DEMO101", week: nil)).microUsdUpper == 96_750)
         // Nothing to read comes before the answer about sharing.
         #expect(try await key.estimateGeneration(request: .weeklyExplanation(course: "DEMO205", week: 4)).wouldBlock == .noReadableMaterials)
         #expect(try await key.estimateGeneration(request: .weeklyExplanation(course: "DEMO205", week: 1)).wouldBlock == .materialSharingNotAllowed)

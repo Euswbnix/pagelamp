@@ -207,7 +207,8 @@ extension MockService {
         for course in courses {
             if !onDevice, let reason = try sharingGate(course) { return gateBlocked(reason) }
         }
-        let work = MockAiFixtures.workload(request, lifted: lifted)
+        let listed = !onDevice && MockAiFixtures.prices[choice.model] != nil
+        let work = MockAiFixtures.workload(request, lifted: lifted, listed: listed)
         let status = backendStatus(record)
         let reasoning = max(MockAiFixtures.reasoning(choice.effort), info?.reasoningAlwaysOn == true ? 8_000 : 0)
         let repair = record.wire == .openaiChat

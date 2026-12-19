@@ -243,6 +243,13 @@ impl ProviderProfile {
         quirks
     }
 
+    /// Whether the snapshot knows how much `model` writes at most: `output_limit` then keeps to it.
+    /// A provider may refuse a limit above a model's own, so a high one is for these models only.
+    /// (A dated id that isn't in the snapshot counts as the model without the date.)
+    pub fn knows_output_limit(&self, model: &str) -> bool {
+        crate::catalog::lookup(&self.id, model).is_some_and(|entry| entry.max_output.is_some())
+    }
+
     /// `wanted` output tokens, or fewer where the snapshot knows that the model writes less at
     /// most, or that a prompt of `input_tokens` leaves less room in its window: a provider
     /// refuses a higher limit. Never below `MIN_OUTPUT_TOKENS` for the window's sake: the count
