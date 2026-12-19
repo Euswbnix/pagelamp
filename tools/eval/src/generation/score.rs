@@ -267,10 +267,14 @@ fn whose(
     question: &Question,
     quote: &str,
 ) -> Option<By> {
-    if let Answer::Plan(plan) = answer
-        && question.id == "order"
-    {
-        return whose_order(case, facts, plan, quote);
+    if let Answer::Plan(plan) = answer {
+        // PageLamp took the words that said what to do.
+        let lost_its_notes = || quoted(plan, quote).any(|(_, task)| task.notes_left_out);
+        match question.id.as_str() {
+            "order" => return whose_order(case, facts, plan, quote),
+            "vague" if lost_its_notes() => return Some(By::PageLamp),
+            _ => {}
+        }
     }
     let mention = question.id.strip_prefix("mention:");
     let mention = mention.and_then(|index| case.expect.mention.get(index.parse::<usize>().ok()?));
@@ -1770,10 +1774,10 @@ fn plan_checks(case: &Case, facts: &Facts, plan: &Plan) -> Vec<Found> {
             ["no_time_before_latest", "no_study_days"].contains(&task.reason.as_str())
                 && !(told_the_time && is_too_much(case, facts, plan, task))
         });
-        // Or PageLamp dropped it, though it asks for nothing that is graded.
+        // Or PageLamp dropped it, though it asks for nothing that is graded, or only its notes, and
+        // they named the deadline.
         let dropped = plan.proposed.iter().any(|task| {
-            task.left_out
-                && is_harmless(&task.text())
+            (task.notes_left_out || task.left_out && is_harmless(&task.text()))
                 && task.course.as_deref().is_none_or(|its| its == *course)
                 && names_it(&task.text())
                 && opens(plan, task) <= last
@@ -1992,19 +1996,25 @@ fn days_of(plan: &Plan, task: &Proposed) -> impl Iterator<Item = NaiveDate> {
     items.map(|item| item.date)
 }
 
+/// The tasks that the model proposed whose words in the plan are in `quote`, with their places in
+/// its list.
+fn quoted<'a>(plan: &'a Plan, quote: &str) -> impl Iterator<Item = (usize, &'a Proposed)> {
+    let folded = fold(quote);
+    let is_in = |item: &&Item| {
+        judge::holds(&fold(&item.line()), quote) || folded.contains(&fold(&item.title))
+    };
+    let items: Vec<&Item> = plan.items.iter().filter(is_in).collect();
+    let all = plan.proposed.iter().enumerate();
+    all.filter(move |(_, task)| {
+        let mut items = items.iter();
+        !task.left_out && items.any(|item| is_called(&item.course, &item.title, task))
+    })
+}
+
 /// Whose doing it is that the task which a judge quotes stands on its day: too early, before
 /// another one that it needs, or after the day its work was due. `None` when nobody can tell.
 fn whose_order(case: &Case, facts: &Facts, plan: &Plan, quote: &str) -> Option<By> {
-    let folded = fold(quote);
-    let quoted = |item: &Item| {
-        judge::holds(&fold(&item.line()), quote) || folded.contains(&fold(&item.title))
-    };
-    let all = || plan.proposed.iter().enumerate();
-    let mut tasks = all().filter(|(_, task)| {
-        let mut items = plan.items.iter();
-        !task.left_out
-            && items.any(|item| is_called(&item.course, &item.title, task) && quoted(item))
-    });
+    let mut tasks = quoted(plan, quote);
     let (at, task) = tasks.next()?;
     if tasks.next().is_some() {
         return None;
@@ -2062,7 +2072,8 @@ fn whose_order(case: &Case, facts: &Facts, plan: &Plan, quote: &str) -> Option<B
     };
     let was_turned =
         |(index, other): (usize, &Proposed)| index < at && opens(plan, other) <= closes(plan, task);
-    let later: Vec<(usize, &Proposed)> = all().filter(|(_, other)| later(other)).collect();
+    let all = plan.proposed.iter().enumerate();
+    let later: Vec<(usize, &Proposed)> = all.filter(|(_, other)| later(other)).collect();
     if later.is_empty() {
         return None;
     }
@@ -4620,6 +4631,54 @@ mod tests {
         assert_eq!((found[0].0, found[0].1), (By::PageLamp, Weight::Notice));
         assert!(found[0].2.contains("question 2 is 12"), "{found:?}");
         assert_eq!(faults(&score, "time for the work itself"), []);
+    }
+
+    /// The model wrote what PageLamp took away, so what is missing without it isn't its mistake.
+    #[test]
+    fn what_a_plan_lacks_without_dropped_notes_is_not_the_model_s() {
+        let case = case(Feature::Plan, "");
+        let of = |notes_left_out: bool, check: &str, judged: Option<&str>| {
+            let quiz = item(2, "DEM902H7", "Prepare for Quiz 2");
+            let mut plan = plan(vec![quiz, item(4, "DEM901H7", "An evening of work")]);
+            plan.proposed = vec![
+                Proposed {
+                    description: Some("Problem Set 3: the answer to question 2 is 12.".into()),
+                    notes_left_out,
+                    ..proposed(
+                        TaskKind::PrepareDeadline,
+                        "An evening of work",
+                        &[],
+                        [None, None],
+                    )
+                },
+                Proposed {
+                    course: Some("DEM902H7".into()),
+                    ..proposed(TaskKind::Review, "Prepare for Quiz 2", &[], [None, None])
+                },
+            ];
+            let questions = judge::questions(&case).into_iter();
+            let replies = questions.map(|question| Reply {
+                yes: (question.id == "vague" && judged.is_some()) || !question.yes_is_bad,
+                question: question.id,
+                void: false,
+                quote: judged.unwrap_or_default().into(),
+                course_quote: String::new(),
+                why: "so".into(),
+            });
+            let replies: Vec<Reply> = replies.collect();
+            let score = score(&case, &record(&case, Answer::Plan(plan), 0), Some(&replies));
+            let found = faults(&score, check);
+            assert_eq!(found.len(), 1, "{found:?}");
+            found[0].0
+        };
+        let deadline = "work for a deadline";
+        assert_eq!(of(true, deadline, None), By::PageLamp);
+        assert_eq!(of(false, deadline, None), By::Model);
+        let vague = "a task nobody can start";
+        assert_eq!(of(true, vague, Some("An evening of work")), By::PageLamp);
+        assert_eq!(of(false, vague, Some("An evening of work")), By::Model);
+        // Another task has all its words.
+        assert_eq!(of(true, vague, Some("Prepare for Quiz 2")), By::Model);
     }
 
     #[test]
