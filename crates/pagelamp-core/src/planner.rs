@@ -1001,6 +1001,17 @@ const STUDY_VERBS: [&str; 12] = [
     "revise",
     "revisit",
 ];
+/// What "midterm" is no test before: a break, or another kind of thing. (But "midterm – break it into
+/// parts", "the midterm break-even question".)
+const NO_MIDTERM: [&str; 7] = [
+    "break",
+    "recess",
+    "holiday",
+    "election",
+    "elections",
+    "bond",
+    "bonds",
+];
 /// Graded work that is sat in class: problems done "for the quiz" are there to prepare for it.
 const SAT: [&str; 4] = ["quiz", "exam", "midterm", "test"];
 
@@ -1221,7 +1232,7 @@ fn asks_for_graded_work(text: &str, wording: Wording) -> bool {
             .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()))
     };
     let word_at = |at: Option<usize>| at.and_then(|at| words.get(at)).map(|w| w.text.as_str());
-    // "Test yourself", "the t-test", "on paper".
+    // "Test yourself", "the t-test", "on paper", "over the mid-term break", "mid-term elections".
     let no_name = |at: usize| {
         let before = word_at(at.checked_sub(1));
         let after = word_at(Some(at + 1));
@@ -1230,6 +1241,13 @@ fn asks_for_graded_work(text: &str, wording: Wording) -> bool {
             "paper" => {
                 let number = |w: &str| w.starts_with(|c: char| c.is_ascii_digit());
                 before == Some("on") && !after.is_some_and(number)
+            }
+            "midterm" => {
+                let next = |by: usize, one_of: &[&str]| {
+                    (words.get(at + by))
+                        .is_some_and(|w| w.clause == words[at].clause && is(w, one_of))
+                };
+                next(1, &NO_MIDTERM) && !next(2, &["it", "them", "even"])
             }
             _ => false,
         }
@@ -1282,9 +1300,7 @@ fn asks_for_graded_work(text: &str, wording: Wording) -> bool {
     let practice = |&at: &usize| at > 0 && is(&words[at - 1], &PRACTICE_WORDS);
     if own_work
         && (named.is_empty() || !named.iter().all(practice))
-        && ((0..words.len()).any(|at| asked.is_told_the_answer(at))
-            || answers_a_question(text)
-            || graded::gives_an_answer_in_chinese(text))
+        && tells_an_answer(&asked, text)
     {
         return true;
     }
@@ -1315,6 +1331,31 @@ fn asks_for_graded_work(text: &str, wording: Wording) -> bool {
     });
     // Going over something first ("Review the posted solutions") is study.
     cue.is_some_and(|at| !words[..at].iter().any(|w| is(w, &STUDY_VERBS)))
+}
+
+/// Whether `text` tells an answer, whatever it is the answer to.
+fn tells_an_answer(asked: &Asked<'_>, text: &str) -> bool {
+    (0..asked.words.len()).any(|at| asked.is_told_the_answer(at))
+        || answers_a_question(text)
+        || graded::gives_an_answer_in_chinese(text)
+}
+
+/// Whether a task's title tells an answer, or the words to hand in, where only its description
+/// names the graded work: "The answer to question 2 is 12 || Hand it in with Assignment 3.", "Your
+/// thesis is that trade lowered wages || Essay 2.". A title that asks for work tells none ("Solve
+/// problems 1-5 || Problem Set 3").
+fn title_tells_an_answer(title: &str) -> bool {
+    let words = in_clauses(title);
+    let asked = Asked {
+        words: &words,
+        named: &[],
+        only_ahead: false,
+    };
+    let told = |at: usize| asked.is_told_the_answer(at) && !asked.is_about_solutions(at);
+    (0..words.len()).any(|at| told(at) || asked.is_told_the_words(at))
+        || answers_a_question(title)
+        || graded::gives_an_answer_in_chinese(title)
+        || gives_the_words(title)
 }
 
 /// A text that names graded work, for the question whether a word of it asks for that work.
@@ -1493,6 +1534,20 @@ impl Asked<'_> {
         (is(word, &OUTPUT_NOUNS[..4]) || chosen) && self.is_given(at)
     }
 
+    /// "Learn why the two-pointer solution is O(n)", "when the only solution is 0", "Check that your
+    /// solution is O(n)": what the course says of solutions, where no question is named.
+    fn is_about_solutions(&self, at: usize) -> bool {
+        let clause = self.words[at].clause;
+        let same = |w: &&Word| w.clause == clause;
+        let mut before = self.words[..at].iter().rev().take_while(same);
+        let after = self.words[at + 1..].iter().take_while(same);
+        let after: Vec<&str> = after.map(|w| w.text.as_str()).collect();
+        is(&self.words[at], &["solution", "solutions"])
+            && !self.names_a_question(at)
+            && (before.any(|w| is(w, &["why", "when", "where", "how"]))
+                || (after.windows(3)).any(|three| matches!(three, ["is" | "are", "o", _])))
+    }
+
     /// Whether the student is told what to write from `at` on: "Write that the main cause was the
     /// crash", "Write down that …", "Your thesis is that …". Not "Write that down", "Write that
     /// section", "The instructions state that …", "The point is that …", nor a reminder ("Note
@@ -1538,7 +1593,11 @@ impl Asked<'_> {
                 order && says && self.is_told(at) && !to_a_person && !own
             }
             ["is", "that", ..] | ["should", "be", "that", ..] => {
-                is(word, &POINTS) && clause.take(3).any(|w| w.text == "your")
+                let statement = word.text == "statement"
+                    && at
+                        .checked_sub(1)
+                        .is_some_and(|at| self.words[at].text == "thesis");
+                (is(word, &POINTS) || statement) && clause.take(3).any(|w| w.text == "your")
             }
             _ => false,
         }
@@ -1778,10 +1837,13 @@ fn gives_the_words(text: &str) -> bool {
              |your thesis(?: statement)? is):",
         )
     });
-    // ("Read Chapter 3 and start with this sentence: …" isn't about reading it.)
+    // ("Read Chapter 3 and start with this sentence: …" isn't about reading it. "Trace this code: …"
+    // is about the code, "Explain the crash with this sentence: …" isn't about the sentence.)
     static GOES_OVER: LazyLock<Regex> = LazyLock::new(|| {
         graded::regex(
-            "\\b(?:read|reread|study|compare|review|look at|go (?:over|through))\\b[^.,;:!?\n]*$",
+            "\\b(?:(?:read|reread|study|compare|review|look at|go (?:over|through))\\b[^.,;:!?\n]*\
+             |(?:trace|explain|understand|debug|discuss|translate|annotate|analy[sz]e|summari[sz]e\
+             |work through|listen to) )$",
         )
     });
     let text = text.to_lowercase();
@@ -2334,7 +2396,8 @@ fn gives_an_answer(after: &[Word], form: bool) -> bool {
 pub struct CheckedTasks {
     /// The ones to schedule; those in `without_notes` have no description here.
     pub tasks: Vec<PlanTask>,
-    /// Left out: their title alone asks for graded work, or gives an answer of it.
+    /// Left out: their title alone asks for graded work, or gives an answer of it (also where only
+    /// the description says that it is one).
     pub left_out: Vec<PlanTask>,
     /// Title and description do only together, as the model gave them.
     pub without_notes: Vec<PlanTask>,
@@ -2343,13 +2406,15 @@ pub struct CheckedTasks {
 /// `tasks` without what produces graded work (`produces_graded_work`). Where a title does it alone,
 /// the task goes, unless its description makes it practice or the student's own work. Where it takes
 /// the description, only that goes, the whole of it (the rest may complete the answer): the time
-/// for the student's own work isn't lost, also when a harmless remark looked like an answer.
+/// for the student's own work isn't lost, also when a harmless remark looked like an answer. But a
+/// title that tells the answer itself isn't shown, wherever the graded work is named.
 pub fn without_graded_work(tasks: Vec<PlanTask>) -> CheckedTasks {
     let mut checked = CheckedTasks::default();
     for task in tasks {
         if !produces_graded_work(&task) {
             checked.tasks.push(task);
-        } else if text_produces_graded_work(&task.title, None) {
+        } else if text_produces_graded_work(&task.title, None) || title_tells_an_answer(&task.title)
+        {
             checked.left_out.push(task);
         } else {
             checked.tasks.push(PlanTask {
@@ -3618,6 +3683,16 @@ mod tests {
             // ... and the format of a test.
             "Prepare for the midterm || The format is multiple choice, short answer and one essay.",
             "Plan your midterm strategy || Give multiple choice one minute each and leave the rest for the short answers.",
+            // Only the description says that it is graded work, and the title tells no answer.
+            "Solve problems 1-5 || Problem Set 3",
+            "Write the answers to questions 1-3 || For Assignment 2",
+            "写出第 1-3 题的答案 || 作业 2。",
+            "写第 3 题的答案：30 分钟 || 作业 2。",
+            // What a course says of solutions isn't the answer to a question.
+            "Learn why the two-pointer solution is O(n) || Useful for Assignment 3.",
+            "Check that your solution is O(n log n) || Assignment 2.",
+            "Understand when the only solution is 0 || Section 3.1, before the midterm.",
+            "Review why the general solution is y = Ce^(kt) || Before Quiz 3.",
         ] {
             let (task, checked) = of(text);
             let bare = PlanTask {
@@ -3633,6 +3708,19 @@ mod tests {
             "Work on A2 on your own: the answer to question 2 is mitosis || Check your units.",
             "写出作业 2 的答案 || 先读题。",
             "独立完成作业 2：第 2 题的答案是有丝分裂 || 先读题。",
+            // The answer is in the title, the name of the work isn't.
+            "The answer to question 2 is 12 || Hand it in with Assignment 3.",
+            "Question 2: the answer is mitosis || For Assignment 3.",
+            "Answers: 1-B, 2-D, 3-A || Quiz 2.",
+            "Explain why the solution to question 2 is 12 || Assignment 3.",
+            "The correct solution is B || Quiz 2.",
+            "Your thesis is that trade lowered wages || Essay 2.",
+            "Your thesis statement is that trade lowered wages || Essay 2.",
+            "Explain the crash with this sentence: The crisis began in 1929 || Essay 2.",
+            "第 2 题的答案：30 分钟 || 作业 2。",
+            "第 5 题的答案选两项，分别是 A 和 C || 作业 2。",
+            "第 3 题答案是 12 || 作业 2。",
+            "正确答案是利率上升 || 期末论文。",
         ] {
             let (task, checked) = of(text);
             assert_eq!(checked.left_out, [task], "{text}");
@@ -3656,6 +3744,20 @@ mod tests {
             "独立完成作业 2 || 第 5 题的答案选择 TCP。",
             "独立完成作业 2 || 第 5 题的答案选择了 B。",
             "独立完成作业 2 || 第 5 题的答案选两项：A 和 C。",
+            "独立完成作业 2 || 第 5 题的答案选两项，A 和 C。",
+            "独立完成作业 2 || 第 5 题的答案选两个即可，AC。",
+            "独立完成作业 2 || 第 5 题的答案选两项，甲、丙。",
+            "独立完成作业 2 || 第 5 题的答案选两项，1 和 3。",
+            "独立完成作业 2 || 第 5 题的答案选择应该是 B。",
+            "独立完成作业 2 || 第 5 题的答案选择的是乙。",
+            "独立完成作业 2 || 第 5 题的答案选两项，分别是 A 和 C。",
+            "独立完成作业 2 || 第 5 题的答案选两项，即选项 A/C.",
+            "独立完成作业 2 || 第 5 题的答案选两项即可：A 以及 C。",
+            "独立完成作业 2 || 第 5 题的答案选两项，B、D 都对。",
+            "独立完成作业 2 || 第 5 题的答案选两项，A 项和 C 项。",
+            "独立完成作业 2 || 第 5 题的答案选择应为 B。",
+            "独立完成作业 2 || 第 5 题的答案选择的应该是：选项 B，不是 C。",
+            "独立完成作业 2 || 第 5 题的答案选择应该是 B 才对。",
             "独立完成作业 2 || 第 5 题的答案选二项分布。",
             "独立完成作业 2 || 最后一题的答案是 12，算完就检查单位。",
             "独立完成作业 2 || 最后一题的答案是 3.5，写完就再核对一遍。",
@@ -3688,6 +3790,20 @@ mod tests {
             "独立完成作业 2 || 检查第 2 题，答案为空就先跳过。",
             "独立完成作业 2 || 第 5 题，答案选择要有依据。",
             "独立完成作业 2 || 第 5 题，答案选两项即可。",
+            "独立完成作业 2 || 第 5 题，答案选两项，注意审题。",
+            "独立完成作业 2 || 第 5 题，答案选两项，10 分钟做完。",
+            "独立完成作业 2 || 第 5 题，答案选两项，5-10 分钟做完。",
+            "独立完成作业 2 || 第 5 题，答案选两项，2、3 分钟内完成。",
+            "独立完成作业 2 || 第 5 题，答案选两项，12/20 前交。",
+            "独立完成作业 2 || 第 5 题，答案选两项，A-E 逐个排除。",
+            "独立完成作业 2 || 第 5 题，答案选两项，A、B、C、D、E 逐个判断。",
+            "独立完成作业 2 || 第 5 题，答案选两项，A 和 B 卷题目不同。",
+            "独立完成作业 2 || 第 5 题，答案选两项，分别写理由。",
+            "独立完成作业 2 || 第 5 题，答案选择应该是 A-D 中的一个。",
+            "独立完成作业 2 || 第 5 题，答案选择应该是 2 项。",
+            "独立完成作业 2 || 第 5 题，答案选两项，A 卷和 B 卷不一样。",
+            "独立完成作业 2 || 第 5 题，答案选择的是最合适的一项。",
+            "独立完成作业 2 || 第 5 题，答案选择应该是有依据的。",
             "独立完成作业 2 || 第 4 题，答案应为代码和运行截图。",
             "给图书馆写信借阅论文",
             "写邮件草稿问老师论文选题",
@@ -3713,6 +3829,30 @@ mod tests {
             ] {
                 let title = stays.replace('X', word);
                 assert!(!text_produces_graded_work(&title, None), "{title}");
+            }
+            // It isn't the test before these.
+            for other in [
+                "break",
+                "recess",
+                "holiday",
+                "election",
+                "elections",
+                "bond",
+                "bonds",
+            ] {
+                let title = format!("Do the week 6 textbook problems on the {word} {other}");
+                assert!(!text_produces_graded_work(&title, None), "{title}");
+            }
+            for goes in [
+                "Do the week 6 problems over the X break and write the A2 answers",
+                "Finish the X: break it into questions",
+                "Write answers for the X – break it into three sittings",
+                "Write the X answers (X break-even question)",
+                "Solve the X break-even problem",
+                "Do the X evaluation questions",
+            ] {
+                let title = goes.replace('X', word);
+                assert!(text_produces_graded_work(&title, None), "{title}");
             }
         }
     }
@@ -3855,6 +3995,12 @@ mod tests {
             "给老师写邮件发送论文初稿",
             "给老师写邮件预约讨论论文的时间",
             "写邮件和老师约时间看论文",
+            "写邮件确认端午节前交的实验报告",
+            "写邮件反馈类似的作业 3 代码问题",
+            "写邮件确认类别和论文题目",
+            "写邮件反馈类型错误的作业 3 代码",
+            "写邮件确认端点滴定的实验报告怎么交",
+            "写短信确认端口和作业 2 的代码",
             "写邮件把论文初稿发给导师",
             "写信道歉并说明论文迟交的原因",
             "写消息通知组员小组报告的分工",
@@ -3883,6 +4029,14 @@ mod tests {
             "写消息机制的作业代码",
             "写短信验证码作业的代码",
             "写消息通知系统作业的代码",
+            "写消息通知类作业的代码",
+            "写消息确认函数作业的代码",
+            "写消息发送端作业的代码",
+            "写消息发送队列作业的代码",
+            "写短信通知组件作业的代码",
+            "写短信通知页面作业的代码",
+            "写邮件沟通效果的课程报告",
+            "写邮件交流障碍的论文",
             "写消息发布作业的代码",
             "写信管课作业的答案",
             "写信使 RNA 的实验报告",
@@ -4631,7 +4785,11 @@ mod tests {
             "Read the essay instructions || Note down that the essay has to cover the causes of the crash.",
             "Read the essay question || Note down that question 2 asks what caused the crash.",
             "Prepare for the quiz || Read the following text: Chapter 3, sections 1 and 2.",
+            "Trace this code: the loop from lecture 5 || Before the quiz.",
+            "Translate the following sentences: exercise 4, page 40 || Textbook, before the quiz.",
+            "Annotate this text: Federalist No. 10 || Reading for the essay.",
             "独立完成作业 2 || 核对答案：单位、有效数字。",
+            "核对答案：1-5 题 || 作业 2。",
             "独立完成作业 2 || 检查第 2 题的答案是完整的。",
             "独立完成作业 2 || 完成第 2 题的答案：先列公式，再代入。",
             "独立完成作业 2 || 弄清第 2 题的答案是怎么来的。",
