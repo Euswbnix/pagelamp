@@ -26,7 +26,7 @@ use pagelamp_core::calendar::proposal::CalendarProposal;
 use pagelamp_core::dates::{days_between, week_one_monday};
 use pagelamp_core::model::*;
 use pagelamp_core::secrets::{MemorySecrets, SecretBackend};
-use pagelamp_core::store::{GenerationStatus, Store};
+use pagelamp_core::store::{GenerationStatus, MIGRATED_FINGERPRINT, NewCalendarRow, Store};
 use pagelamp_core::term::CalendarStatus;
 use serde_json::json;
 use wiremock::matchers::{method, path};
@@ -2527,6 +2527,118 @@ fn a_waiting_scan_proposal_follows_the_scan() {
     let again = scan();
     assert_ne!(again.id, first.id);
     assert_eq!(again.calendar, first.calendar);
+}
+
+/// A waiting scan proposal goes with its words: the outline doesn't give the dates any more, or
+/// is gone itself.
+#[tokio::test]
+async fn a_scan_proposal_goes_with_its_words() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = App::open_at_with_secrets(temp.path().join("data"), Arc::new(MemorySecrets::new()))
+        .unwrap();
+    let root = temp.path().join("Courses");
+    let course = root.join("DEMO707 Field Methods");
+    std::fs::create_dir_all(&course).unwrap();
+    std::fs::write(course.join("Week 3 slides.md"), "Stomata open in light.").unwrap();
+    let outline = course.join("Course outline.md");
+    let write = |words: &str| {
+        std::fs::write(&outline, format!("# DEMO707 Course Outline\n\n{words}\n")).unwrap()
+    };
+    let dates = format!("{}\n{}", first_class_words(), last_class_words());
+    write(&dates);
+    let source = app.add_folder_source(&root, None, None).unwrap();
+    let sync = || app.sync_source(&source.id, pagelamp_app::SyncRequest::default(), |_| {});
+    let proposals = || app.course_calendar("DEMO707").unwrap().proposals;
+    sync().await.unwrap();
+    assert_eq!(proposals().len(), 1);
+    write("The dates will be posted on the course page.");
+    sync().await.unwrap();
+    assert!(proposals().is_empty(), "{:?}", proposals());
+    write(&dates);
+    sync().await.unwrap();
+    assert_eq!(proposals().len(), 1);
+    std::fs::remove_file(&outline).unwrap();
+    sync().await.unwrap();
+    assert!(proposals().is_empty(), "{:?}", proposals());
+}
+
+/// While the student's choice of materials can't be read, nothing is known about their words.
+#[test]
+fn a_scan_proposal_stays_while_the_source_choices_cant_be_read() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let proposal = app.scan_course_calendar("DEMO101").unwrap().unwrap();
+    let store = Store::open(&app.db_path()).unwrap();
+    let damage = "UPDATE courses SET calendar_sources = '{\"outline\": \"no\"}' WHERE id = ?1";
+    store.conn().execute(damage, [course_id("101")]).unwrap();
+    assert_eq!(app.scan_course_calendar("DEMO101").unwrap(), None);
+    let waiting = app.course_calendar("DEMO101").unwrap().proposals;
+    assert_eq!(waiting, [proposal]);
+}
+
+/// The dates carried over from 0.1 stay stored as they were when the student changes theirs, so
+/// an outline that gives the old ones is still news.
+#[test]
+fn dates_from_0_1_dont_hide_an_outline_that_gives_them() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_a_bare_outline(temp.path());
+    let scan = || app.scan_course_calendar("DEMO202").unwrap();
+    let found = scan().unwrap();
+    app.accept_calendar_proposal(found.id, None).unwrap();
+    assert_eq!(scan(), None);
+    let store = Store::open(&app.db_path()).unwrap();
+    let of_0_1 = "UPDATE course_calendars SET origin = 'legacy', fingerprint = ?2 WHERE id = ?1";
+    let changed = store
+        .conn()
+        .execute(of_0_1, (found.id, MIGRATED_FINGERPRINT));
+    assert_eq!(changed.unwrap(), 1);
+    for start in [Some(day(-6)), None] {
+        let end = start.map(|_| day(70));
+        app.set_course_term("DEMO202", start, end).unwrap();
+        let again = scan().expect("the outline's dates aren't the student's");
+        assert_eq!(again.calendar, found.calendar);
+        app.dismiss_calendar_proposal(again.id).unwrap();
+        let forget = "DELETE FROM course_calendars WHERE id = ?1";
+        store.conn().execute(forget, [again.id]).unwrap();
+    }
+}
+
+/// A calendar the AI read in the same materials doesn't answer the scan's own proposal: it goes
+/// on waiting when the student takes a material out and back in.
+#[test]
+fn an_accepted_ai_reading_leaves_the_scans_other_dates_waiting() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let scan = || app.scan_course_calendar("DEMO101").unwrap();
+    let found = scan().unwrap();
+    let store = Store::open(&app.db_path()).unwrap();
+    let row = store.calendar_row(found.id).unwrap().unwrap();
+    let mut calendar = row.calendar.clone();
+    calendar.segments[0].first_class = day(-6);
+    let read = NewCalendarRow {
+        course_id: row.course_id.clone(),
+        origin: CalendarOrigin::Ai,
+        calendar,
+        dates: row.dates.clone(),
+        checks: row.checks.clone(),
+        manifest: row.manifest.clone(),
+        fingerprint: row.fingerprint.clone(),
+        provenance: None,
+    };
+    let read = store.insert_calendar_proposal(&read, Utc::now()).unwrap();
+    app.accept_calendar_proposal(read, None).unwrap();
+    let outline = vec![format!("{SOURCE}/file/outline")];
+    app.set_calendar_sources("DEMO101", vec![], outline.clone())
+        .unwrap();
+    assert_eq!(scan().unwrap().calendar, found.calendar);
+    app.set_calendar_sources("DEMO101", outline, vec![])
+        .unwrap();
+    assert_eq!(scan().unwrap().calendar, found.calendar);
+    assert_eq!(app.course_calendar("DEMO101").unwrap().proposals.len(), 1);
+    // Without one that waits, the calendar in force came from these materials: nothing new.
+    let waiting = app.course_calendar("DEMO101").unwrap().proposals[0].id;
+    app.dismiss_calendar_proposal(waiting).unwrap();
+    assert_eq!(scan(), None);
 }
 
 /// The AI and the scan find the same dates: once one is accepted, the other has nothing to ask,

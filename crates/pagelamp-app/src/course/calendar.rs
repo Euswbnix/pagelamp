@@ -35,7 +35,7 @@ use pagelamp_core::model::{
 };
 use pagelamp_core::store::{
     CalendarChecks, CalendarProvenance, CalendarRow, CalendarState, GenerationRecord,
-    GenerationStatus, NewCalendarRow, Staleness, Store,
+    GenerationStatus, MIGRATED_FINGERPRINT, NewCalendarRow, Staleness, Store,
 };
 use pagelamp_core::term::CalendarStatus;
 use pagelamp_core::views::{self, AsOf};
@@ -1113,28 +1113,36 @@ fn scan_course(
         store.settle_calendar_proposals(&course.id, Utc::now())?;
     }
     let signals = store.calendar_signals(&course.id)?;
-    let inputs = reading_inputs(store, course, at, &signals)?;
-    if inputs.sources.is_empty() {
+    // Nothing is known about the materials while the student's choices can't be read.
+    if signals.choices_unreadable {
         return Ok(None);
     }
-    let fingerprint = inputs.fingerprint();
-    // What an earlier scan proposed isn't in the materials any more.
+    // What an earlier scan proposed isn't in the materials any more, or needs no answer.
     let nothing_to_ask = || -> Result<Option<CalendarProposal>> {
         store.withdraw_scan_proposal(&course.id, Utc::now())?;
         Ok(None)
     };
+    let inputs = reading_inputs(store, course, at, &signals)?;
+    if inputs.sources.is_empty() {
+        return nothing_to_ask();
+    }
+    let fingerprint = inputs.fingerprint();
     if store.calendar_fingerprint_dismissed(&course.id, CalendarOrigin::Scan, &fingerprint)? {
         return nothing_to_ask();
     }
-    let waiting = store
+    let scanned = store
         .calendar_proposals(&course.id)?
         .into_iter()
-        .find(|row| row.origin == CalendarOrigin::Scan && row.fingerprint == fingerprint);
+        .find(|row| row.origin == CalendarOrigin::Scan);
+    // A proposal of the scan that the student hasn't decided about, from other materials: the
+    // calendar that the AI read in these doesn't answer it.
+    let undecided = scanned.is_some();
+    let waiting = scanned.filter(|row| row.fingerprint == fingerprint);
     let current = store.accepted_calendar(&course.id)?;
     if waiting.is_none()
-        && current
-            .as_ref()
-            .is_some_and(|row| row.fingerprint == fingerprint)
+        && current.as_ref().is_some_and(|row| {
+            row.fingerprint == fingerprint && (row.origin == CalendarOrigin::Scan || !undecided)
+        })
     {
         return nothing_to_ask();
     }
@@ -1164,9 +1172,11 @@ fn scan_course(
         }
     }
     let Some(assembled) = found else {
-        return Ok(None);
+        return nothing_to_ask();
     };
     let in_force = match &current {
+        // (The row made of 0.1's dates stays as it was when the student changed them.)
+        Some(row) if row.fingerprint == MIGRATED_FINGERPRINT => false,
         Some(row) if row.calendar == assembled.calendar => true,
         Some(row) if automatic => row.leaves_nothing_to_ask(
             &store.calendar_staleness(row)?,
