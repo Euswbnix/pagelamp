@@ -76,7 +76,7 @@ mod tests {
 
     /// Every date read from a course is checked against the course's own words, so a small model
     /// is marked for it everywhere. What a student reads has no such check: a mark for it is the
-    /// exception, and each one is named here. No model has one for study plans yet.
+    /// exception, and each one is named here.
     #[test]
     fn a_feature_can_be_suggested_at_one_provider_and_not_at_another() {
         let text = |feature: &&AiFeature| **feature != AiFeature::CourseCalendar;
@@ -90,6 +90,7 @@ mod tests {
             marks,
             [
                 ("anthropic", "claude-haiku-5-5", AiFeature::WeeklyNote),
+                ("anthropic", "claude-sonnet-5-5", AiFeature::StudyPlan),
                 (
                     "anthropic",
                     "claude-sonnet-5-5",
@@ -132,7 +133,7 @@ mod tests {
         );
         assert_eq!(
             suggested_for("anthropic", "claude-sonnet-5-5"),
-            [AiFeature::WeeklyExplanation]
+            [AiFeature::StudyPlan, AiFeature::WeeklyExplanation]
         );
         // Pulled without a tag, Ollama lists one of them under another name.
         for id in ["gemma4:latest", "qwen3.5:latest", "gpt-oss:latest"] {

@@ -1023,15 +1023,11 @@ mod tests {
         };
         let calendars: &[AiFeature] = &[AiFeature::CourseCalendar];
         let and_notes = &[AiFeature::WeeklyNote, AiFeature::CourseCalendar];
-        // Never for plans, which this build runs too.
+        let plans = &[AiFeature::StudyPlan, AiFeature::WeeklyExplanation];
         for (preset, id, features) in [
             ("openai", "gpt-6-luna", calendars),
             ("anthropic", "claude-haiku-5-5-20261007", and_notes),
-            (
-                "anthropic",
-                "claude-sonnet-5-5",
-                &[AiFeature::WeeklyExplanation],
-            ),
+            ("anthropic", "claude-sonnet-5-5", plans),
             ("gemini", "gemini-3.5-flash-lite", calendars),
             ("openrouter", "openai/gpt-6-luna", calendars),
         ] {

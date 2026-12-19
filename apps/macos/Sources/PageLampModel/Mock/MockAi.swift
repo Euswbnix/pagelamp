@@ -235,7 +235,7 @@ enum MockAiFixtures {
         ],
         "anthropic": [
             model("claude-haiku-4-5", suggested: [.weeklyNote, .courseCalendar]),
-            model("claude-sonnet-5", suggested: [.weeklyExplanation]),
+            model("claude-sonnet-5", suggested: [.studyPlan, .weeklyExplanation]),
             model("claude-opus-5-5", reasoning: true),
         ],
         "gemini": [

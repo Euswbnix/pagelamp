@@ -37,7 +37,7 @@ struct MockAiTests {
             (.aiKey, openai, ["gpt-6-luna": [.courseCalendar]]),
             (.aiLocal, .provider(providerId: "ollama"), ["qwen3.5:9b": [.courseCalendar]]),
             (.aiDisclosureChanged, anthropic, [
-                "claude-haiku-4-5": [.weeklyNote, .courseCalendar], "claude-sonnet-5": [.weeklyExplanation],
+                "claude-haiku-4-5": [.weeklyNote, .courseCalendar], "claude-sonnet-5": [.studyPlan, .weeklyExplanation],
             ]),
         ]
         for (scenario, backend, expected) in marked {
