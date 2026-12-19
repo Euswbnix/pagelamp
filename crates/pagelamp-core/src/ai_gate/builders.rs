@@ -636,7 +636,7 @@ pub(crate) fn looks_like_assessment(title: &str) -> bool {
         .collect();
     let joined = format!(" {} ", words.join(" "));
     let says = |phrase: &&str| joined.contains(&format!(" {phrase} "));
-    let for_study = STUDY_WORDS.iter().any(|phrase| says(phrase));
+    let for_study = STUDY_WORDS.iter().any(&says);
     let text = graded::Text::new(title);
     if ASSESSMENT_WORDS
         .iter()
