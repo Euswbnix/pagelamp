@@ -1305,7 +1305,8 @@ mod tests {
             let mut facts = facts("x");
             for (late, deadline) in one.on.given.deadlines.iter().enumerate() {
                 let date = in_days(&facts, deadline.in_days + 1 + late as i64);
-                let line = format!("- {date} {} (assignment_due)\n", deadline.title);
+                let date = date.format("%A, %Y-%m-%d, 23:59");
+                let line = format!("- {date}: {} (assignment_due)\n", deadline.title);
                 facts.sent.push_str(&line);
             }
             let shown = one.shown(&facts);
