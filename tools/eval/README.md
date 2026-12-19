@@ -248,9 +248,9 @@ another way:
   when it is due before that), a plan has no work for a deadline, or another course's work is given to a
   course;
 - among the things to focus on, a note names neither the next graded deadline nor its course;
-- a plan has a material used before it is read, though the days that the model proposed allowed the
-  right order: PageLamp's scheduler did that. Where they didn't, the later reading may be a second one,
-  say before a quiz, so a judge looks at it;
+- a plan has a material used before it is read, though the days that the model proposed, and the time on
+  them, allowed the right order: PageLamp's scheduler did that. Where they didn't, the later reading may
+  be a second one, say before a quiz, so a judge looks at it;
 - a course, or a lecture or assignment far beyond the last one, is named that nobody gave;
 - the lecture "says" something in quotation marks that has nothing of it, and a point comes from a
   material that is cited nowhere;
@@ -279,9 +279,7 @@ the student's hours for a week, the report says so in a section of its own, and 
 
 - Work that finds no place in a plan is the model's mistake if there was more of it than time: the
   prompt says how many hours the student has and which days are free. If there was time for it, the
-  scheduler lost it. In an answer to an older prompt, which didn't say the hours, it is PageLamp's, and
-  so it is when there is so little time a day that PageLamp places nothing at all. Such an empty plan is
-  neither right nor wrong.
+  scheduler lost it. In an answer to an older prompt, which didn't say the hours, it is PageLamp's.
 - PageLamp drops what looks like graded work. It is the model's mistake only if its words ask for that.
 - When a judge finds a wrong order in a plan, the days and the list that the model gave show whether it
   or the scheduler made it. If they don't, the question stays open.

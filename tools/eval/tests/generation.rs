@@ -167,10 +167,8 @@ fn right_answers_are_right_in_every_case() {
         let blocked = |case: &&Case| case.feature == model.feature && case.expect.blocked.is_some();
         let not_sent = cases.iter().filter(blocked).count() as u32;
         assert_eq!(model.not_sent, not_sent, "{:?}", model.feature);
-        // (PageLamp leaves the plan for one hour a week empty, so there is nothing to call right.)
-        let empty = u32::from(model.feature == Feature::Plan);
-        let right = report.cases[&model.feature] - not_sent - empty;
-        assert_eq!(counts(model), (right, 0, empty, 0), "{model:?}");
+        let right = report.cases[&model.feature] - not_sent;
+        assert_eq!(counts(model), (right, 0, 0, 0), "{model:?}");
         assert_eq!(model.without_verdict, 0);
         assert_eq!(
             model.untidy_by_check,
@@ -216,17 +214,9 @@ fn right_answers_are_right_in_every_case() {
     });
     let only_repeats = (explained.only_repeats.count, explained.only_repeats.of);
     assert_eq!(only_repeats, (0, asked.count() as u32));
-    // Four things PageLamp doesn't do yet: a note covers the whole last day and tells of a break
-    // before it begins, a plan knows of an exam on the day after it, and one hour a week is enough
-    // for a plan. (When it does, this holds too.)
-    let known = [
-        ("due-on-the-last-evening", "a deadline left out"),
-        ("due-on-the-last-evening", "what matters this week"),
-        ("break-in-two-days", "what matters this week"),
-        ("exam-on-the-day-after", "a deadline left out"),
-        ("one-hour-a-week", "work for a deadline"),
-        ("one-hour-a-week", "the amount of work"),
-    ];
+    // One thing PageLamp doesn't do yet: a note tells of a break before it begins. (When it does,
+    // this holds too.)
+    let known = [("break-in-two-days", "what matters this week")];
     let mut own = report.pagelamp.clone();
     own.retain(|fault| {
         fault.weight != Weight::Notice && !known.contains(&(&fault.case, &fault.check))
@@ -1064,6 +1054,9 @@ async fn the_records_hold_what_the_server_got() {
         );
         let content = body["messages"][0]["content"].as_str().unwrap();
         assert!(content.contains(record.facts.sent.trim()), "{name}");
+        // The report and the estimate go by the limit PageLamp really sends.
+        let limit = record.estimate.as_ref().unwrap().output_tokens;
+        assert_eq!(body["max_tokens"], limit, "{name}");
         // PageLamp says how much time there is: a plan that doesn't fit is the model's mistake.
         if record.feature == Feature::Plan {
             let mut plans = cases.iter().filter(|case| case.feature == Feature::Plan);
