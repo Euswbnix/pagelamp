@@ -1679,6 +1679,34 @@ fn one_course_s_dates_serve_and_copy_to_the_others_of_its_session() {
     let report: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
     assert_eq!(report["applied"].as_array().unwrap().len(), 1);
 
+    // One date set for a course with the copied calendar: the other is its last day of classes,
+    // not the end of its exams.
+    let target = "DEM332H7 F LEC0102 20289";
+    let set = ok(&pagelamp(
+        &home,
+        &["course", "term", target, "--start", "2028-09-06"],
+    ));
+    assert!(set.contains("last day of classes 2028-12-05"), "{set}");
+    let timeline = ok(&pagelamp(&home, &["course", "timeline", target]));
+    assert!(timeline.contains("2028-09-06 → 2028-12-05"), "{timeline}");
+    // A calendar of the course's own counts whatever `course term` would set: it says so.
+    let own = "DEM240H7 F LEC0101 20289";
+    for change in [&["--end", "2028-12-01"][..], &["--clear"]] {
+        let refused = pagelamp(&home, &[&["course", "term", own], change].concat());
+        assert!(!refused.status.success(), "{change:?}");
+        let said = String::from_utf8_lossy(&refused.stderr).to_string();
+        assert!(said.contains("Nothing was saved"), "{said}");
+        assert!(
+            said.contains(&format!("course calendar \"{own}\"")),
+            "{said}"
+        );
+    }
+    let calendar_now = ok(&pagelamp(&home, &["course", "calendar", own]));
+    assert!(
+        calendar_now.contains("Classes 2028-09-05 (Tue) – 2028-12-05 (Tue)"),
+        "{calendar_now}"
+    );
+
     // A calendar without a first day of classes (nothing in PageLamp makes one): the listing
     // says why it can't be copied instead of asking for courses, and a copy is refused.
     calendar.segments.clear();

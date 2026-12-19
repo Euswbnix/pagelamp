@@ -300,9 +300,14 @@ pub struct Staleness {
 impl Store {
     /// §7.8 for `row`: a quoted material whose content hash changed is searched again for each
     /// of its quotes. A calendar without quotes (the student's own, a legacy one) never goes
-    /// stale.
+    /// stale, nor does one while its course's folder is missing: the materials went with the
+    /// folder, which says nothing about the syllabus (§5.1).
     pub fn calendar_staleness(&self, row: &CalendarRow) -> Result<Staleness> {
         let mut staleness = Staleness::default();
+        let course = self.get_course(&row.course_id)?;
+        if course.is_some_and(|course| course.folder_not_found()) {
+            return Ok(staleness);
+        }
         for entry in &row.manifest {
             let current = self.get_material(&entry.material_id)?;
             if current.as_ref().map(|m| &m.content_hash) == Some(&entry.content_hash) {
@@ -1561,6 +1566,32 @@ mod tests {
             "Welcome back! Classes begin September 9, 2026.",
         );
         assert!(store.calendar_staleness(&accepted).unwrap().stale);
+        assert!(store.calendar_in_doubt(COURSE).unwrap());
+
+        // In a course folder that can't be found there are no materials at all, which says
+        // nothing about the syllabus: nothing is in doubt, nor in a copy or a removal's record.
+        store
+            .upsert_source(&SourceRecord {
+                id: "folder:demo".into(),
+                kind: SourceKind::Folder,
+                label: "Courses".into(),
+                config: json!({}),
+                last_synced_at: None,
+                last_error: None,
+                last_error_kind: None,
+            })
+            .unwrap();
+        for (missing, stale) in [(true, false), (false, true)] {
+            store
+                .conn
+                .execute(
+                    "UPDATE courses SET source_id = 'folder:demo', enrollment_active = ?1",
+                    [!missing],
+                )
+                .unwrap();
+            assert_eq!(store.calendar_staleness(&accepted).unwrap().stale, stale);
+            assert_eq!(store.calendar_in_doubt(COURSE).unwrap(), stale);
+        }
 
         // The student's own dates carry no quotes and never go stale.
         let user = store

@@ -132,7 +132,7 @@ pub fn reading_inputs(
 /// The day of a class event. One with a time is on the school's clock, like the first class of a
 /// syllabus. An all-day one is stored as the end of its day on the student's clock
 /// (`AsOf::end_of_day`), which may be another day at the school.
-fn class_day(instant: Timestamp, resolved: &ResolvedTerm, at: AsOf) -> NaiveDate {
+pub(crate) fn class_day(instant: Timestamp, resolved: &ResolvedTerm, at: AsOf) -> NaiveDate {
     let own = course_date(instant, resolved.event_tz);
     if at.end_of_day(own) == instant {
         own
@@ -143,15 +143,22 @@ fn class_day(instant: Timestamp, resolved: &ResolvedTerm, at: AsOf) -> NaiveDate
 
 impl ReadingInputs {
     /// The candidate set's fingerprint: the same materials with the same text give the same
-    /// one, so a dismissed proposal isn't made again from them.
+    /// one, so a dismissed proposal isn't made again from them. Without the name of a course's
+    /// own folder, which starts the ids of its files: a new name is no new material.
     pub fn fingerprint(&self) -> String {
+        let folder = self
+            .course_id
+            .split_once("/course/")
+            .map(|(source, key)| format!("{source}/file/{key}/"));
         let mut lines: Vec<String> = self
             .manifest
             .iter()
             .map(|entry| {
+                let id = &entry.material_id;
+                let in_folder = folder.as_ref().and_then(|start| id.strip_prefix(start));
                 format!(
                     "{}\t{}",
-                    entry.material_id,
+                    in_folder.map_or(id.clone(), |path| format!("./{path}")),
                     entry.content_hash.as_deref().unwrap_or("")
                 )
             })

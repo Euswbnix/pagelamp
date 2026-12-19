@@ -322,7 +322,8 @@ enum CourseCommand {
         clear: bool,
     },
     /// Override the term dates: first and last day of classes (or --clear to use the synced
-    /// ones). Setting one of the two keeps the other as you set it before.
+    /// ones). Setting one of the two keeps the other as you set it before. Not for a course whose
+    /// weeks a calendar of its own counts (see `course calendar`).
     #[command(group = clap::ArgGroup::new("dates").required(true).multiple(true).args(["start", "end", "clear"]))]
     Term {
         /// The course's code, name or id.
@@ -814,12 +815,24 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     end,
                     clear,
                 } => {
+                    let before = app.course_timeline(&course)?.term;
+                    if before.own_calendar && !before.copied_calendar {
+                        anyhow::bail!(text::own_calendar_counts(&course));
+                    }
                     if clear {
                         app.set_course_term(&course, None, None)?;
                     } else {
-                        let before = app.course_timeline(&course)?.term;
-                        let (first, last) =
-                            (start.or(before.student_start), end.or(before.student_end));
+                        // (Of copied dates, the days of classes: their end can be the exams'.)
+                        let (kept_start, kept_end) = if before.copied_calendar {
+                            let (first, last) = (before.teaching.first(), before.teaching.last());
+                            (
+                                first.map(|segment| segment.first_class),
+                                last.and_then(|segment| segment.last_class),
+                            )
+                        } else {
+                            (before.student_start, before.student_end)
+                        };
+                        let (first, last) = (start.or(kept_start), end.or(kept_end));
                         app.set_course_term(&course, first, last)?;
                         if !json {
                             println!("{}", text::term_dates(first, last));

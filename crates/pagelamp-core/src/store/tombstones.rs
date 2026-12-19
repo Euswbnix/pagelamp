@@ -321,9 +321,10 @@ impl Store {
             }
             self.set_course_hidden(course_id, tombstone.settings.hidden)?;
             // The course still has its settings. Off here and not there: the record can't say
-            // whether the course was hidden (`CourseSettings::read`).
+            // whether the course was hidden (`CourseSettings::read`). Only the access: for which
+            // courses a sync turned it off stays as it is.
             if tombstone.settings.ai_access == Some(false) {
-                self.set_course_ai_access(course_id, false)?;
+                self.write_ai_access(course_id, false)?;
             }
             self.record_set_aside(course_id, &[])?;
             self.delete_tombstone(course_id)

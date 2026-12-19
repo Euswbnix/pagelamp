@@ -2123,6 +2123,48 @@ async fn a_sync_doesnt_offer_again_what_the_student_settled() {
     assert_eq!(proposals().len(), 1);
 }
 
+/// A proposal that was dismissed isn't made again because the course's folder has a new name.
+#[tokio::test]
+async fn a_renamed_folder_brings_no_dismissed_proposal_back() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = App::open_at_with_secrets(temp.path().join("data"), Arc::new(MemorySecrets::new()))
+        .unwrap();
+    let root = temp.path().join("Courses");
+    let outline = root.join("DEMO707 Field Methods/Course outline.md");
+    std::fs::create_dir_all(outline.parent().unwrap()).unwrap();
+    let dates = format!("{}\n{}", first_class_words(), last_class_words());
+    std::fs::write(
+        &outline,
+        format!("# DEMO707 Course Outline\n\n{dates}\n\n{}", week_rows()),
+    )
+    .unwrap();
+    let source = app.add_folder_source(&root, None, None).unwrap();
+    let sync = || app.sync_source(&source.id, pagelamp_app::SyncRequest::default(), |_| {});
+    let proposals = || app.course_calendar("DEMO707").unwrap().proposals;
+    sync().await.unwrap();
+    app.dismiss_calendar_proposal(proposals()[0].id).unwrap();
+
+    let renamed = root.join("DEMO707 Fall");
+    std::fs::rename(outline.parent().unwrap(), &renamed).unwrap();
+    sync().await.unwrap();
+    assert!(
+        app.course_calendar("DEMO707")
+            .unwrap()
+            .course_id
+            .ends_with("DEMO707 Fall")
+    );
+    assert_eq!(proposals().len(), 0);
+
+    // New words are new material.
+    let more = format!(
+        "# DEMO707 Course Outline\n\n{dates}\n\n{}\nNew.",
+        week_rows()
+    );
+    std::fs::write(renamed.join("Course outline.md"), more).unwrap();
+    sync().await.unwrap();
+    assert_eq!(proposals().len(), 1);
+}
+
 /// Choosing the proposal's own dates accepts it as it is, and a question can be answered although
 /// the outline gives no last class for its exam period.
 #[test]

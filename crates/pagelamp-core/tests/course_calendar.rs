@@ -4073,6 +4073,83 @@ fn the_status_names_what_really_ended() {
     assert!(!codes(&late.timeline("2026-12-02")).contains(&"breaks_unknown"));
 }
 
+/// The dates form saves the number of a late start's first week with the dates. The weeks and what
+/// is said about them stay as they were, and the course still lends its session no start.
+#[test]
+fn a_late_start_saved_as_a_calendar_changes_nothing() {
+    let (fall, year) = ("DEM332H5 F LEC0101 20269", "DEM137Y5 Y LEC0101 20269");
+    for (code, habit, start, last, first_week, today, week) in [
+        (fall, PLAIN, "2026-09-21", "2026-12-08", 3, "2026-10-07", 5),
+        (
+            year,
+            PLAIN,
+            "2027-01-11",
+            "2027-04-12",
+            14,
+            "2027-01-27",
+            16,
+        ),
+        (
+            year,
+            january(1),
+            "2027-01-11",
+            "2027-04-12",
+            1,
+            "2027-01-27",
+            3,
+        ),
+    ] {
+        let posted = slides(habit, "2026-09-08", last);
+        let mut case = table_case(code, own_dates(Some(start), None), posted);
+        (case.school, case.confirmed) = (None, true);
+        let before = case.timeline(today);
+        let term = &before.term;
+        assert_eq!(term.teaching[0].first_week_number, first_week, "{code}");
+        assert_eq!(donor_of(&case, today), None, "{code} before");
+        case.calendar = Some(user_calendar(&DatesDraft {
+            first_class: date(start),
+            first_week_number: first_week,
+            last_class: term.teaching.last().and_then(|s| s.last_class),
+            exams_end: term.exams_end,
+            breaks: term.breaks.clone(),
+            second_segment: None,
+        }));
+        let after = case.timeline(today);
+        assert_eq!(
+            (before.current_week, after.current_week),
+            (Some(week), Some(week))
+        );
+        assert_eq!(after.confidence, before.confidence, "{:?}", after.evidence);
+        assert_eq!(
+            after.term.week_one_monday, before.term.week_one_monday,
+            "{code}"
+        );
+        for timeline in [&before, &after] {
+            let codes = codes(timeline);
+            assert!(
+                !codes.contains(&"dates_may_be_wrong"),
+                "{:?}",
+                timeline.evidence
+            );
+        }
+        assert_eq!(donor_of(&case, today), None, "{code} after");
+    }
+
+    // Posts that number another week there still count against the dates.
+    let posted = slides(PLAIN, "2026-09-08", "2026-12-08");
+    let mut case = table_case(fall, own_dates(Some("2026-09-21"), None), posted);
+    case.school = None;
+    case.calendar = Some(user_calendar(&DatesDraft {
+        first_class: date("2026-09-21"),
+        first_week_number: 6,
+        last_class: Some(date("2026-12-08")),
+        exams_end: None,
+        breaks: Vec::new(),
+        second_segment: None,
+    }));
+    assert!(codes(&case.timeline("2026-10-07")).contains(&"dates_may_be_wrong"));
+}
+
 /// The week's line counts from where the numbers do: January, when it starts at 1 again.
 #[test]
 fn the_week_line_names_the_week_it_counts_from() {

@@ -1171,6 +1171,19 @@ fn a_class_event_counts_on_the_day_it_is_meant_for() {
             Some(date("2026-09-14")),
             "{zone}"
         );
+        // The model is told the same day.
+        let context = calendar_context(
+            &store,
+            COURSE,
+            student,
+            Destination::Cloud,
+            ContextBudget { max_chars: 60_000 },
+            &CandidateSignals::default(),
+        )
+        .unwrap();
+        let prompt = assemble("Read the syllabus.", &context, None);
+        let told = prompt.user_text();
+        assert!(told.contains("- 2026-09-14: First class"), "{zone}: {told}");
     }
 }
 

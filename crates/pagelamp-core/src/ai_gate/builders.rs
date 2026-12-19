@@ -30,6 +30,7 @@ use crate::ai::{BlockReason, Destination};
 use crate::calendar::candidates::{
     CandidateLeftOut, CandidateSignals, ChunkSelection, candidates_in, dated_parts, select_chunks,
 };
+use crate::calendar::reading::class_day;
 use crate::dates::course_date;
 use crate::model::{
     AiMaterialsState, Chunk, Course, EventKind, Material, MaterialKind, Module, TextStatus,
@@ -715,8 +716,8 @@ fn calendar_structure(
         .iter()
         .filter(|event| event.kind == EventKind::ClassEvent)
         .filter_map(|event| {
-            let at = event.starts_at.or(event.due_at)?;
-            Some((course_date(at, resolved.tz), event.title.as_str()))
+            let instant = event.starts_at.or(event.due_at)?;
+            Some((class_day(instant, resolved, at), event.title.as_str()))
         })
         .collect();
     classes.sort();

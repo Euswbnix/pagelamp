@@ -334,6 +334,16 @@ pub fn term_dates(first: Option<NaiveDate>, last: Option<NaiveDate>) -> String {
     )
 }
 
+/// `course term` for a course with a calendar of its own, which counts instead of dates set here.
+pub fn own_calendar_counts(course: &str) -> String {
+    format!(
+        "A calendar of the course's own counts its weeks, so dates set here would change nothing. \
+         Nothing was saved. `{CLI_NAME} course calendar {}` shows that calendar, and any proposal \
+         to accept in its place.",
+        shell_arg(course)
+    )
+}
+
 /// After `course term` kept a date from PageLamp 0.1 that the student never checked. `option`
 /// is the one that changes it.
 pub fn unchecked_date_kept(option: &str, kept: NaiveDate) -> String {
