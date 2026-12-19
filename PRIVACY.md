@@ -119,10 +119,10 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   these are left out too, if the plan names the course by its id, as PageLamp gives it to your AI
   app, or by a code or name that PageLamp recognises. A task that names the course in another way,
   or no course at all, can still reach your AI app. It can also see how many courses are hidden (not
-  which), and calendar-feed entries that PageLamp couldn't match to the course. **(alpha.2)** Its dates can still set the
-  weeks of the other courses of its school session, and you can copy them to those courses; your AI
-  app is never told which course they come from (dates it lends are described as another course's of
-  the same session, and copied dates as your own).
+  which), and calendar-feed entries that PageLamp couldn't match to the course. **(alpha.2)** Its
+  dates can still set the weeks of the other courses of its school session, and you can copy them to
+  those courses; your AI app is never told which course they come from (dates it lends are described
+  as another course's of the same session, and copied dates as your own).
 - **If you rename, move or lose sight of a course's folder:** **v0.1.0 and v0.3.0-alpha.1 forget
   these settings.** When a sync doesn't find the folder under its name, they delete the course with
   everything you set for it, and your AI app can read it again when the folder is back or has its
