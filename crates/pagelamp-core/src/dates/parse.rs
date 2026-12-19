@@ -176,6 +176,13 @@ static NOT_A_BARE_DAY: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
+/// After a number in a list: it counts something ("October 13 and 15 points").
+static COUNTED: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)^\s*-?\s*(?:%|(?:percent|points?|pts|marks?|min(?:ute)?s?|hours?|hrs?|students?|people|pages?|pp|questions?|problems?|weeks?|days?|times|credits?|others?|more)(?-u:\b))",
+    )
+});
+
 /// The first day of a range whose month follows its last day: "26–" before "30 October", "the
 /// 26th to the " before "30th of October".
 static FIRST_DAY: LazyLock<Regex> = LazyLock::new(|| {
@@ -204,7 +211,7 @@ static NAMED_WEEK: LazyLock<Regex> = LazyLock::new(|| {
 /// – 14 September", "Case 3–14 October").
 static BEFORE_DAYS: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)(?:[^\w\s#]|(?-u:\b)(?:from|between|on|of|the|is|are|be|runs?|held|dates?|period|breaks?|recess|vacations?|holidays?|off|thanksgiving|easter|christmas|no\s+(?:class(?:es)?|lectures?|teaching)|exams|examinations|closed|du|le|entre|est|examens|cong[ée]s?|vacances|rel[âa]che))\s*$",
+        r"(?i)(?:[^\w\s#]|(?-u:\b)(?:from|between|on|of|the|is|are|be|runs?|held|dates?|period|breaks?|recess|vacations?|holidays?|off|thanksgiving|easter|christmas|no\s+(?:class(?:es)?|lectures?|teaching)|exams|examinations|closed|du|les?|entre|est|examens|cong[ée]s?|vacances|rel[âa]che))\s*$",
     )
 });
 
@@ -364,7 +371,7 @@ pub fn find_dates(text: &str, order: Option<NumericOrder>) -> Vec<DateMention> {
         }
     }
     kept.extend(month_name_readings(&text, run));
-    join_ranges(&text, kept)
+    with_listed_days(&text, join_ranges(&text, kept))
 }
 
 /// Whether the number after the month is a time.
@@ -526,6 +533,128 @@ fn join_ranges(text: &str, mentions: Vec<DateMention>) -> Vec<DateMention> {
         out.push(mention);
     }
     out
+}
+
+/// With the days that name their month once: "October 13 and 15", "Nov 24, 26 and 30", "13 and
+/// 15 October". Days in a row are a range ("October 26 and 27").
+fn with_listed_days(text: &str, mentions: Vec<DateMention>) -> Vec<DateMention> {
+    let mut out: Vec<DateMention> = Vec::new();
+    for mention in mentions {
+        let from = out.last().map_or(0, |last| last.range.end);
+        let day_first = day_comes_first(&text[mention.range.clone()]);
+        let listed = match mention.form {
+            DateForm::MonthName if day_first => listed_before(text, from, &mention),
+            DateForm::MonthName | DateForm::Chinese => listed_after(text, &mention),
+            _ => Vec::new(),
+        };
+        let mut dates = vec![mention];
+        dates.extend(listed);
+        dates.sort_by_key(|date| date.range.start);
+        let first = out.len();
+        for date in dates {
+            let follows = |last: &&mut DateMention| {
+                let end = last.end.unwrap_or(last.start);
+                (end.month, end.day + 1) == (date.start.month, date.start.day)
+            };
+            match out[first..].last_mut().filter(follows) {
+                Some(last) => {
+                    last.end = Some(date.end.unwrap_or(date.start));
+                    last.range.end = date.range.end;
+                }
+                None => out.push(date),
+            }
+        }
+    }
+    out
+}
+
+/// "and 15" after "October 13", ", 26 and 30" after "Nov 24".
+fn listed_after(text: &str, first: &DateMention) -> Vec<DateMention> {
+    static LIST: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)^(?:\s*[,、]\s*\d{1,2}(?:st|nd|rd|th|[日号號])?)*(?:\s*,?\s*(?:and|or|&|et|ou|und|oder)\s*(?:the\s+)?|\s*[和及或、]\s*)(?P<last>\d{1,2})(?:st|nd|rd|th|[日号號])?(?P<year>\s*,\s*\d{4})?",
+        )
+    });
+    static NUMBER: LazyLock<Regex> = LazyLock::new(|| regex(r"\d+"));
+    let end = first.end.unwrap_or(first.start);
+    let rest = &text[first.range.end..];
+    let Some(list) = LIST.captures(rest) else {
+        return Vec::new();
+    };
+    let (Some(last), whole) = (list.name("last"), list[0].len()) else {
+        return Vec::new();
+    };
+    if NOT_A_BARE_DAY.is_match(&rest[last.end()..]) || COUNTED.is_match(&rest[whole..]) {
+        return Vec::new();
+    }
+    let year = list.name("year");
+    let year = year.and_then(|year| year.as_str().trim_start_matches([',', ' ']).parse().ok());
+    let mut days = vec![end.day];
+    let mut out = Vec::new();
+    for found in NUMBER.find_iter(&rest[..last.end()]) {
+        let day: u32 = found.as_str().parse().unwrap_or(0);
+        days.push(day);
+        let at = first.range.end + found.start()..first.range.end + found.end();
+        let date = PartialDate::new(year.or(end.year), end.month, day, None);
+        out.extend(date.map(|date| DateMention {
+            start: date,
+            end: None,
+            range: at,
+            form: first.form,
+        }));
+    }
+    match days.is_sorted_by(|a, b| a < b) && out.len() + 1 == days.len() {
+        true => out,
+        false => Vec::new(),
+    }
+}
+
+/// "13 and " before "15 October", "24, 26 and " before "30 November"; not a number that counts
+/// something else ("Cases 3 and 15 October").
+fn listed_before(text: &str, from: usize, last: &DateMention) -> Vec<DateMention> {
+    static LIST: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?:^|[^\w/.,:$-])(?P<days>\d{1,2}(?P<ordinal>st|nd|rd|th|er)?(?:\s*,\s*\d{1,2}(?:st|nd|rd|th)?)*)\s*,?\s*(?:and|or|&|et|ou|und|oder)\s+(?:(?:the|le)\s+)?$",
+        )
+    });
+    static NUMBER: LazyLock<Regex> = LazyLock::new(|| regex(r"\d+"));
+    let mut near = from.max(last.range.start.saturating_sub(FIRST_DAY_REACH));
+    while !text.is_char_boundary(near) {
+        near += 1;
+    }
+    let Some(list) = text
+        .get(near..last.range.start)
+        .and_then(|before| LIST.captures(before))
+    else {
+        return Vec::new();
+    };
+    let Some(listed) = list.name("days") else {
+        return Vec::new();
+    };
+    let before = &text[..near + listed.start()];
+    let sure = list.name("ordinal").is_some() || BEFORE_DAYS.is_match(before);
+    if !sure || NUMBERING_WORD.is_match(before) && !NAMED_WEEK.is_match(before) {
+        return Vec::new();
+    }
+    let mut days = Vec::new();
+    let mut out = Vec::new();
+    for found in NUMBER.find_iter(listed.as_str()) {
+        let day: u32 = found.as_str().parse().unwrap_or(0);
+        days.push(day);
+        let at = near + listed.start() + found.start();
+        let date = PartialDate::new(last.start.year, last.start.month, day, None);
+        out.extend(date.map(|date| DateMention {
+            start: date,
+            end: None,
+            range: at..at + found.as_str().len(),
+            form: last.form,
+        }));
+    }
+    days.push(last.start.day);
+    match days.is_sorted_by(|a, b| a < b) && out.len() + 1 == days.len() {
+        true => out,
+        false => Vec::new(),
+    }
 }
 
 /// The first day of a range that names its month once, at its end, and where it starts:
@@ -1073,6 +1202,52 @@ mod tests {
         assert_eq!(full.start.weekday, Some(Weekday::Tue));
         assert_eq!(full.form, DateForm::Chinese);
         assert_eq!(found("１０月２６日", None), [((10, 26), None)]);
+    }
+
+    #[test]
+    fn days_listed_with_their_month_once() {
+        for (text, expected) in [
+            (
+                "No class on October 13 and 15.",
+                vec![(13, None), (15, None)],
+            ),
+            (
+                "No class October 13th & 15th (holiday)",
+                vec![(13, None), (15, None)],
+            ),
+            ("Fall break is October 26 and 27", vec![(26, Some(27))]),
+            (
+                "Oct 13, 15 and 20",
+                vec![(13, None), (15, None), (20, None)],
+            ),
+            ("October 26, 27, and 28, 2026", vec![(26, Some(28))]),
+            ("October 12–13 and 15", vec![(12, Some(13)), (15, None)]),
+            (
+                "no classes on 13 or 15 October",
+                vec![(13, None), (15, None)],
+            ),
+            ("the 26th and 27th of October", vec![(26, Some(27))]),
+            ("les 13 et 15 octobre", vec![(13, None), (15, None)]),
+            ("10月12日和14日停课", vec![(12, None), (14, None)]),
+            // Something else that is counted.
+            ("due October 13 and 15 points", vec![(13, None)]),
+            ("October 13 and 15% of the grade", vec![(13, None)]),
+            ("October 13 and 2 pm", vec![(13, None)]),
+            ("October 13 and 15:30", vec![(13, None)]),
+            ("October 13 and 5", vec![(13, None)]),
+            ("Cases 3 and 15 October", vec![(15, None)]),
+            ("Weeks 3 and 4 October", vec![(4, None)]),
+            ("October 13, 15 people", vec![(13, None)]),
+        ] {
+            let found = found(text, None);
+            let expected: Vec<_> = expected
+                .into_iter()
+                .map(|(day, end): (u32, Option<u32>)| ((10, day), end.map(|end| (10, end))))
+                .collect();
+            assert_eq!(found, expected, "{text}");
+        }
+        let year = find_dates("October 13 and 15, 2026", None)[1].start.year;
+        assert_eq!(year, Some(2026));
     }
 
     #[test]

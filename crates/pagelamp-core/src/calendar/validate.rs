@@ -44,7 +44,7 @@ use super::scan::{break_phrase, stated_terms};
 use super::text::{
     OriginalWords, TextPart, find_quote, match_form, original_words, quote_position,
 };
-use super::wording;
+use super::wording::{self, OffDay};
 use crate::dates::parse::{
     DateMention, NumericOrder, PartialDate, Placement, find_dates, leading_week_number, normalise,
     numeric_order, place_after, place_end, place_first, week_number,
@@ -455,6 +455,19 @@ pub fn validate(
                 continue;
             }
         };
+        if !found.weekdays.is_empty() && !found.weekdays.contains(&date.weekday()) {
+            drop(DropReason::DateNotInQuote);
+            continue;
+        }
+        // "Classes resume on Monday, November 2": off until Friday.
+        let is_weekend = |day: NaiveDate| matches!(day.weekday(), Weekday::Sat | Weekday::Sun);
+        let end = end.map(|end| match found.until_return {
+            true => (0..2).fold(end, |day, _| match is_weekend(day) && day > date {
+                true => add_days(day, -1),
+                false => day,
+            }),
+            false => end,
+        });
         let day = (found.whole_week == Some(WeekOff::Around)).then_some(date);
         let (date, end) = match found.whole_week {
             Some(week) => {
@@ -490,6 +503,7 @@ pub fn validate(
     let mut placed_rows: Vec<ValidWeek> = Vec::new();
     let mut undated: Vec<(CheckedRow<'_>, u32)> = Vec::new();
     let mut in_words: Vec<(CheckedRow<'_>, u32, NaiveDate)> = Vec::new();
+    let mut days_off: Vec<ValidDate> = Vec::new();
     for (row, run, found) in rows {
         let Some(found) = found else {
             undated.push((row, run));
@@ -502,6 +516,7 @@ pub fn validate(
                 } else {
                     in_words.push((row.clone(), run, date));
                 }
+                days_off.extend(row.breaks_in_week(date, &found));
                 placed_rows.push(row.dated(run, date, &found));
             }
             Placement::Date(_) => {
@@ -546,7 +561,14 @@ pub fn validate(
     }
     // The breaks of break rows, where no claim names that week's break.
     for row in &break_rows {
-        let stated = row_break(row, reference_of(row.source))
+        let reference = reference_of(row.source);
+        if let Some(found) = &row.found
+            && !row.numbered
+            && let Placement::Date(date) = place_after(found.start, reference)
+        {
+            days_off.extend(row.breaks_in_week(date, found));
+        }
+        let stated = row_break(row, reference)
             .filter(|found| in_frame(found.date) && found.end.is_none_or(in_frame));
         if !row.numbered
             && let Some(numbered) = tables.number_left_out(row)
@@ -556,12 +578,13 @@ pub fn validate(
                 numbered,
             });
         }
-        if let Some(stated) = stated {
-            if out.dates.iter().any(|claim| covers_break(claim, &stated)) {
-                out.confirming_rows.push(stated);
-            } else {
-                out.row_breaks.push(stated);
-            }
+        days_off.extend(stated);
+    }
+    for stated in days_off {
+        if out.dates.iter().any(|claim| covers_break(claim, &stated)) {
+            out.confirming_rows.push(stated);
+        } else {
+            out.row_breaks.push(stated);
         }
     }
     let known = KnownDates::of(&out);
@@ -663,6 +686,10 @@ struct Found {
     week_of: bool,
     /// The words around the date name a break.
     named: bool,
+    /// The end is the day before the classes go on.
+    until_return: bool,
+    /// The date is one of these days of a row's week ("no class on Monday").
+    weekdays: Vec<Weekday>,
     part: Option<usize>,
 }
 
@@ -705,6 +732,16 @@ impl WeekOff {
             start,
             end: add_days(monday, 4),
         }
+    }
+}
+
+/// The Monday of a schedule row's week. "Sat Sept 19 – Fri Sept 25" is the week that starts on
+/// Monday; "Sat Sept 19" isn't.
+pub(super) fn rows_monday(own: DateSpan) -> NaiveDate {
+    if own.start.weekday() == Weekday::Sat && days_between(own.start, own.end) >= 2 {
+        add_days(own.start, 2)
+    } else {
+        week_of(own.start)
     }
 }
 
@@ -760,9 +797,24 @@ fn check_claim<'a>(
         found.week_of = wording::is_week_of(&statement, own);
     }
     if claim.kind == ClaimKind::Break {
-        found.named = wording::mentions_break(&statement);
+        let is_one_end = found.end.is_none()
+            && !wording::is_named_week(&statement)
+            && own.is_some_and(|own| wording::is_one_end(&statement, own));
+        found.named = wording::mentions_break(&statement) && !is_one_end;
     }
     Ok((source, found))
+}
+
+/// The day before, without a weekday (one of a year without a leap day, when none is written).
+fn day_before(date: PartialDate) -> Option<PartialDate> {
+    let day = NaiveDate::from_ymd_opt(date.year.unwrap_or(2001), date.month, date.day)?;
+    let before = day.pred_opt()?;
+    Some(PartialDate {
+        year: date.year.map(|_| before.year()),
+        month: before.month(),
+        day: before.day(),
+        weekday: None,
+    })
 }
 
 /// The words of a quote as the material writes them, and what stands around them (a quote that
@@ -802,8 +854,47 @@ fn claim_dates(
         whole_week,
         week_of: false,
         named: true,
+        until_return: false,
+        weekdays: Vec::new(),
         part: None,
     };
+    // "Week 6 (Oct 12–16): Cells; no class on October 12": that day only.
+    if kind == ClaimKind::Break {
+        let row = wording::week_dates(text, None, order);
+        let own = row.dates.first().filter(|_| row.own);
+        let mut off = own.map_or(Vec::new(), |own| wording::days_off_in(text, own, order));
+        off.retain(|off| off.beside);
+        if !off.is_empty() {
+            let date = off.iter().find_map(|off| match &off.day {
+                OffDay::Date(day) if same_day(&day.start, claimed) => Some(day),
+                _ => None,
+            });
+            let weekdays = off.iter().filter_map(|off| match off.day {
+                OffDay::Weekday(day) => Some(day),
+                OffDay::Date(_) => None,
+            });
+            let weekdays: Vec<Weekday> = weekdays.collect();
+            let (year, month, day) = claimed;
+            let on = PartialDate {
+                year,
+                month,
+                day,
+                weekday: None,
+            };
+            let in_week = |own: Option<&DateMention>| {
+                let near = |from, to| days_to(from, to).is_some_and(|days| days < 7);
+                own.is_some_and(|own| near(&own.start, &on) || near(&on, &own.start))
+            };
+            return match date {
+                Some(date) => Some(found(date.start, date.end, None)),
+                None if weekdays.is_empty() || !in_week(own) => None,
+                None => Some(Found {
+                    weekdays,
+                    ..found(on, None, None)
+                }),
+            };
+        }
+    }
     let Some(start) = mentions.iter().find(|m| same_day(&m.start, claimed)) else {
         // "Lectures run from September 9 to December 9": the last class is the range's end.
         let ends = matches!(kind, ClaimKind::LastClass | ClaimKind::TermEnd);
@@ -812,6 +903,20 @@ fn claim_dates(
             .find(|end| ends && claimed_end.is_none() && same_day(end, claimed))
             .map(|end| found(end, None, None));
     };
+    // "Fall break begins October 26, and classes resume on October 29."
+    if kind == ClaimKind::Break
+        && start.end.is_none()
+        && (wording::says_begins(text, start) || !wording::is_named_week(text))
+        && let Some(back) = all
+            .iter()
+            .find(|m| m.range.start > start.range.end && wording::is_return(text, m))
+    {
+        let until_return = day_before(back.start);
+        return until_return.map(|end| Found {
+            until_return: true,
+            ..found(start.start, Some(end), None)
+        });
+    }
     let names_week = kind == ClaimKind::Break
         && start.end.is_none()
         && (wording::is_break_weeks_date(text, start, &all)
@@ -879,6 +984,8 @@ struct CheckedRow<'a> {
     claimed: Option<Claimed>,
     /// The break its words state, if it is a break's row.
     states: Option<Found>,
+    /// The days it calls off in its week of classes.
+    days_off: Vec<wording::DayOff>,
     /// Where the row is in its material (`quote_position`).
     position: Option<usize>,
     part: Option<usize>,
@@ -906,18 +1013,40 @@ impl CheckedRow<'_> {
         }
     }
 
+    /// The Monday of the week that starts on `date`.
+    fn monday(date: NaiveDate, found: &Found) -> NaiveDate {
+        let end = match found.end.map(|end| place_end(end, date)) {
+            Some(Placement::Date(end)) => end,
+            _ => date,
+        };
+        rows_monday(DateSpan { start: date, end })
+    }
+
+    /// The days its words call off in its week (`found`, from `date` on).
+    fn breaks_in_week(&self, date: NaiveDate, found: &Found) -> Vec<ValidDate> {
+        let monday = Self::monday(date, found);
+        let quote = &self.row.quote;
+        let label = break_phrase(quote).or_else(|| wording::break_week(quote));
+        let days = self.days_off.iter().filter_map(|off| {
+            let (date, end) = off.day.placed(monday)?;
+            Some(ValidDate {
+                kind: ClaimKind::Break,
+                date,
+                end,
+                label: clean(label.unwrap_or(quote), MAX_LABEL_CHARS),
+                evidence: self.evidence(false),
+                published_at: self.source.published_at,
+                week_of: false,
+                named: true,
+                day: None,
+            })
+        });
+        days.collect()
+    }
+
     /// The row with the date its words state.
     fn dated(&self, run: u32, date: NaiveDate, found: &Found) -> ValidWeek {
-        // "Sat Sept 19 – Fri Sept 25" is the week that starts on Monday; "Sat Sept 19" isn't.
-        let runs_on = match found.end.map(|end| place_end(end, date)) {
-            Some(Placement::Date(end)) => days_between(date, end) >= 2,
-            _ => false,
-        };
-        let monday = if runs_on && date.weekday() == Weekday::Sat {
-            add_days(date, 2)
-        } else {
-            week_of(date)
-        };
+        let monday = Self::monday(date, found);
         ValidWeek {
             starts_on: Some(date),
             monday: Some(monday),
@@ -975,18 +1104,28 @@ fn check_row<'a>(
     if number.is_some_and(|number| number != week) {
         return Err(DropReason::DateNotInQuote);
     }
+    let week_dates = wording::week_dates(&text, headings.as_deref(), order);
+    // "Cells; no class on Monday": classes, and a day off.
+    let own_date = week_dates.dates.first().filter(|_| week_dates.own);
+    let mut days_off = own_date.map_or(Vec::new(), |own| wording::days_off_in(&text, own, order));
+    days_off.retain(|off| off.beside);
     let kind = match row.kind {
+        WeekKind::Break if number.is_some() && !days_off.is_empty() => WeekKind::Teaching,
         // A reading week the reader took for a week of classes.
-        WeekKind::Teaching if wording::names_week_off(&text, order) => WeekKind::Break,
+        WeekKind::Teaching if days_off.is_empty() && wording::names_week_off(&text, order) => {
+            WeekKind::Break
+        }
         kind => kind,
     };
-    let wording::WeekDates { dates, own } = wording::week_dates(&text, headings.as_deref(), order);
+    let wording::WeekDates { dates, own } = week_dates;
     let of = |mention: &DateMention| Found {
         start: mention.start,
         end: mention.end,
         whole_week: None,
         week_of: false,
         named: true,
+        until_return: false,
+        weekdays: Vec::new(),
         part,
     };
     let (found, claimed) = match claimed {
@@ -1008,13 +1147,17 @@ fn check_row<'a>(
         week,
         numbered: number.is_some(),
         kind,
-        week_off: wording::week_off(kind, &text),
+        week_off: match days_off.is_empty() {
+            true => wording::week_off(kind, &text),
+            false => Some(false),
+        },
         found,
         own_date: own,
         claimed,
-        states: (kind == WeekKind::Break)
+        states: (kind == WeekKind::Break && days_off.is_empty())
             .then(|| break_words(&text, headings.as_deref(), order))
             .flatten(),
+        days_off,
         position,
         part,
     })
@@ -1060,6 +1203,8 @@ fn break_words(
         whole_week,
         week_of: false,
         named: wording::mentions_break(text),
+        until_return: false,
+        weekdays: Vec::new(),
         part: None,
     };
     let ranges: Vec<&DateMention> = mentions.iter().filter(|m| m.end.is_some()).collect();

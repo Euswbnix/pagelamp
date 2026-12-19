@@ -391,9 +391,9 @@ impl Rows<'_> {
         let mut claims = line_claims(&row, self.order, self.source);
         let exam =
             |c: &ExtractedClaim| matches!(c.kind, ClaimKind::ExamPeriod | ClaimKind::FinalExam);
-        let kind = if wording::names_break(cells) == Some(true)
-            || wording::names_week_off(cells, self.order)
-        {
+        let headings = header.and_then(wording::headings);
+        let own = wording::week_dates(cells, headings.as_deref(), self.order);
+        let kind = if wording::is_week_off(cells, &own, self.order) {
             WeekKind::Break
         } else if claims.iter().any(exam) {
             WeekKind::Exam
@@ -401,8 +401,6 @@ impl Rows<'_> {
             WeekKind::Teaching
         };
         // "Week 2 | Sep 7–11 | … | Monday: no class": the row's own days are no break.
-        let headings = header.and_then(wording::headings);
-        let own = wording::week_dates(cells, headings.as_deref(), self.order);
         let own: Vec<String> = own
             .dates
             .iter()
@@ -531,22 +529,29 @@ fn line_claims(line: &str, order: Option<NumericOrder>, source: &str) -> Vec<Ext
             (ClaimKind::FinalExam, true) => ClaimKind::ExamPeriod,
             (kind, _) => kind,
         };
-        let Some(quote) = quote_around(
-            line,
-            range.start.min(mention.range.start),
-            range.end.max(mention.range.end),
-        ) else {
-            continue;
-        };
-        used.insert(index);
-        out.push(ExtractedClaim {
-            kind,
-            date: date_text(&mention.start),
-            end_date: mention.end.as_ref().map(date_text),
-            label,
-            quote,
-            source: source.to_string(),
+        // "No class on October 13 and 15": each day of the list.
+        let rest = mentions.windows(2).skip(index).take_while(|pair| {
+            kind == ClaimKind::Break && wording::is_listed_after(line, &pair[1], &pair[0])
         });
+        for at in index..=index + rest.count() {
+            let mention = &mentions[at];
+            let Some(quote) = quote_around(
+                line,
+                range.start.min(mention.range.start),
+                range.end.max(mention.range.end),
+            ) else {
+                continue;
+            };
+            used.insert(at);
+            out.push(ExtractedClaim {
+                kind,
+                date: date_text(&mention.start),
+                end_date: mention.end.as_ref().map(date_text),
+                label: label.clone(),
+                quote,
+                source: source.to_string(),
+            });
+        }
     }
     out
 }

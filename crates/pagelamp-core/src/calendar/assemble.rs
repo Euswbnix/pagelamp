@@ -667,19 +667,29 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
 
     // The weeks whose number the text gives right beside a date, whoever read it.
     let marks: Vec<Row> = marked_weeks(&input.checks);
-    // One day of a "break" stands for its week where numbered weeks on both sides of it show
-    // the count; elsewhere the day stays, and the student chooses.
-    let has_row = |half: usize, is_there: &dyn Fn(NaiveDate) -> bool| {
-        let own = weeks.iter().map(row_of);
-        own.chain(marks.iter().copied())
-            .filter_map(|row| row.stated)
-            .any(|stated| is_there(stated.monday) && segment_of(stated.monday) == half)
+    // One day of a "break" stands for its week where the numbers around it leave a week out;
+    // elsewhere the day stays, and the student chooses.
+    let starts: Vec<NaiveDate> = break_fields.iter().map(|b| monday_of(b.date)).collect();
+    let leaves_out = |break_week: NaiveDate| {
+        let half = segment_of(break_week);
+        let rows = || {
+            let rows = weeks.iter().map(row_of).chain(marks.iter().copied());
+            rows.filter_map(|row| Some((row.stated?.monday, i64::from(row.number))))
+                .filter(|(monday, _)| segment_of(*monday) == half)
+        };
+        let before = rows().filter(|(monday, _)| *monday < break_week).max();
+        let after = rows().filter(|(monday, _)| *monday > break_week).min();
+        before
+            .zip(after)
+            .is_some_and(|((from, first), (to, next))| {
+                let others = starts.iter().filter(|on| from < **on && **on < to).count() as i64 - 1;
+                days_between(from, to) / 7 - (next - first) > others
+            })
     };
     for field in &mut break_fields {
         let (half, span) = (segment_of(field.date), field.span());
-        let both = has_row(half, &|monday| monday < monday_of(span.start))
-            && has_row(half, &|monday| monday > span.end);
-        if let Some(day) = field.day.filter(|_| field.worked_out() && !both) {
+        let is_week = leaves_out(monday_of(span.start));
+        if let Some(day) = field.day.filter(|_| field.worked_out() && !is_week) {
             let week = field.as_option();
             (field.date, field.end) = (day, None);
             field.evidence.iter_mut().for_each(|e| e.derived = false);
