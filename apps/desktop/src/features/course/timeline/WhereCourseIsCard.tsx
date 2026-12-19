@@ -17,11 +17,13 @@ import { EvidenceList } from "./EvidenceList";
  */
 export function WhereCourseIsCard({
   courseId,
+  hidden,
   timeline,
   lifecycle,
   headingRef,
 }: {
   courseId: string;
+  hidden: boolean;
   timeline: CourseTimeline;
   lifecycle: CourseLifecycle;
   /** The card's heading, focusable from script (after the check-dates prompt goes away). */
@@ -83,7 +85,7 @@ export function WhereCourseIsCard({
 
       <Separator />
 
-      <CourseStatus courseId={courseId} lifecycle={lifecycle} />
+      <CourseStatus courseId={courseId} hidden={hidden} lifecycle={lifecycle} />
     </section>
   );
 }

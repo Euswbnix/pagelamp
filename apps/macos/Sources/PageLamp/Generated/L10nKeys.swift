@@ -549,6 +549,7 @@ nonisolated enum L10nKeys {
         "calendar.signal.recent_materials",
         "calendar.status.hint.current",
         "calendar.status.hint.ended",
+        "calendar.status.hint.endedHidden",
         "calendar.status.hint.finishing",
         "calendar.status.hint.folder_not_found",
         "calendar.status.hint.inactive",

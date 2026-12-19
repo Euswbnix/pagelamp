@@ -107,7 +107,10 @@ describe("CoursesPage — course list", () => {
     expect(useUiStore.getState().showPastCourses).toBe(true);
     expect(within(card(list, "DEMO099")).getByText("Past course")).toBeInTheDocument();
     expect(within(card(list, "DEMO101")).queryByText("Past course")).not.toBeInTheDocument();
-    expect(within(list).getByText(/Their deadlines are still listed/)).toBeInTheDocument();
+    // DEMO099 is hidden, so its deadlines aren't.
+    expect(
+      within(list).getByText(/Their deadlines are still listed, unless the course is hidden;/),
+    ).toBeInTheDocument();
   });
 
   it("puts a hidden course back in the list from its card", async () => {

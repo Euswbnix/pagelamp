@@ -222,6 +222,28 @@ describe("Timeline tab — checking dates kept from version 0.1", () => {
   });
 });
 
+describe("Timeline tab — a course that looks finished", () => {
+  it("says that its deadlines are still listed, and not while it's hidden", async () => {
+    const { user, api, panel, unmount } = await openTimeline(ENDED, "phases");
+    const hint = (within_: HTMLElement) =>
+      within(within_).getByText(/^This course looks finished\./);
+    expect(hint(panel)).toHaveTextContent(
+      "It's listed under Past courses; its deadlines are still listed.",
+    );
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    await user.click(await screen.findByRole("switch", { name: "Hide this course" }));
+    await waitFor(async () => expect((await api.courseOverview(ENDED)).course.hidden).toBe(true));
+    unmount();
+
+    await openCourse(ENDED, { query: "tab=timeline", api });
+    const hidden = hint(screen.getByRole("tabpanel", { name: "Timeline" }));
+    expect(hidden).toHaveTextContent(
+      "This course looks finished. It's listed under Past courses when you show hidden courses.",
+    );
+    expect(hidden).not.toHaveTextContent(/deadlines/);
+  });
+});
+
 describe("Timeline tab — I'm still taking this", () => {
   it("keeps a past course current, then undoes it", async () => {
     const { user, api, panel } = await openTimeline(ENDED, "phases");
