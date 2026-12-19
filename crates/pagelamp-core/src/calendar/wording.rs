@@ -143,6 +143,11 @@ static DAYS_COLUMN: LazyLock<Regex> = LazyLock::new(|| {
     regex(r"(?i)^[\s*_]*(?:days?|dates?|week\s+of|jours?|datum|tage|日期)[\s*_]*$")
 });
 
+/// Whether a cell is only the heading over a column of dates.
+pub(super) fn is_days_column(cell: &str) -> bool {
+    DAYS_COLUMN.is_match(cell)
+}
+
 /// A cell that holds only a week's number.
 static NUMBER_CELL: LazyLock<Regex> = LazyLock::new(|| {
     regex(
@@ -159,8 +164,24 @@ static FIRST_CELL: LazyLock<Regex> = LazyLock::new(|| {
 /// else at line ends when the first line is only a number, or a date before one, else at wide
 /// gaps.
 fn cells(text: &str) -> Vec<Range<usize>> {
-    let first_line = text.lines().next().unwrap_or_default();
-    cells_by(text, FIRST_CELL.is_match(first_line))
+    let mut lines = text.lines();
+    let first = lines.next().unwrap_or_default();
+    let one_a_line =
+        FIRST_CELL.is_match(first) || lines.next().is_some_and(|next| heads_cells(first, next));
+    cells_by(text, one_a_line)
+}
+
+/// Whether a row with one cell a line starts with its date: the next cell is its week's number,
+/// a dash for none, or the words of a break.
+fn heads_cells(first: &str, next: &str) -> bool {
+    // (The order of "13.10.2026" is the material's; here it only has to be a date.)
+    let orders = [
+        None,
+        Some(NumericOrder::MonthFirst),
+        Some(NumericOrder::German),
+    ];
+    (FIRST_CELL.is_match(next) || cell_number(next).is_some() || names_break(next) == Some(true))
+        && orders.iter().any(|order| is_date_cell(first, *order))
 }
 
 /// The cells of a row of the table with these `headings`: also one a line.

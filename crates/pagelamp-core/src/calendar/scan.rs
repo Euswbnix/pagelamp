@@ -328,8 +328,9 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
             let mut header: Option<String> = None;
             // Within a list of weeks, each with its date: a break's item has no number.
             let mut listed = false;
-            // Where the last label with its date on the next line ends.
-            let mut labelled = 0;
+            let starts = block_starts(&lines);
+            // The last block with a label, and whether its dates come first.
+            let mut block = (usize::MAX, false);
             let mut rows = Rows {
                 order,
                 source: key,
@@ -375,18 +376,20 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
                 } else {
                     header = None;
                     // "First lecture" / "Tuesday, September 8": a label and its date.
-                    // (Not "September 8" / "First lecture": the date is the one above.)
-                    let after_date =
-                        index > labelled && wording::is_date_cell(lines[index - 1], order);
                     if let Some(date) = lines.get(index + 1).map(|next| next.trim())
-                        && !after_date
                         && is_label(line, order)
                         && wording::is_date_cell(date, order)
+                        && {
+                            let start = starts[index];
+                            if block.0 != start {
+                                block = (start, dates_first(&lines[start..], order));
+                            }
+                            !block.1
+                        }
                     {
                         let text = format!("{line} {date}");
                         rows.claims.extend(line_claims(&text, order, key));
                         index += 2;
-                        labelled = index;
                         continue;
                     }
                     // Running text that the page cut into lines is one line again.
@@ -652,7 +655,7 @@ pub(super) fn cell_table<'a>(
     index: usize,
     order: Option<NumericOrder>,
 ) -> Option<(Vec<&'a str>, Vec<Vec<&'a str>>)> {
-    let header = cell_header(lines, index)?;
+    let header = cell_header(lines, index, order)?;
     let cells = &lines[index + header.len()..];
     let blank = cells.iter().position(|cell| cell.trim().is_empty());
     let rows = cell_rows(&cells[..blank.unwrap_or(cells.len())], &header, order);
@@ -687,6 +690,32 @@ fn row_number(row: &str, header: &str) -> Option<u32> {
     in_column.or_else(|| ROW_NUMBER.captures(row).filter(|_| first)?[1].parse().ok())
 }
 
+/// For each line, where its block starts: after a blank line, or at a heading over dates.
+fn block_starts(lines: &[&str]) -> Vec<usize> {
+    let mut start = 0;
+    let of = |(index, line): (usize, &&str)| {
+        if line.trim().is_empty() {
+            start = index + 1;
+        } else if wording::is_days_column(line) {
+            start = index;
+        }
+        start
+    };
+    lines.iter().enumerate().map(of).collect()
+}
+
+/// Whether the dates of a block stand before their events ("October 14" / "Film night" / "No
+/// class"): its first date comes before its first label. Then a label's date isn't the next one.
+fn dates_first(block: &[&str], order: Option<NumericOrder>) -> bool {
+    let mut lines = block.iter().map(|line| line.trim());
+    lines
+        .find_map(|line| match wording::is_date_cell(line, order) {
+            true => Some(true),
+            false => is_label(line, order).then_some(false),
+        })
+        .unwrap_or(false)
+}
+
 /// A short line that only says what the date on the next one is.
 fn is_label(line: &str, order: Option<NumericOrder>) -> bool {
     line.chars().count() <= MAX_LABEL_LINE_CHARS
@@ -696,12 +725,16 @@ fn is_label(line: &str, order: Option<NumericOrder>) -> bool {
 
 /// The header of a one-cell-per-line table starting at `index` ("Week", or "Days" and then
 /// "Week"): its cells, when rows follow.
-fn cell_header<'a>(lines: &[&'a str], index: usize) -> Option<Vec<&'a str>> {
+fn cell_header<'a>(
+    lines: &[&'a str],
+    index: usize,
+    order: Option<NumericOrder>,
+) -> Option<Vec<&'a str>> {
     let mut cells = Vec::new();
     for line in lines.iter().skip(index).take(MAX_HEADER_CELLS + 1) {
         let cell = line.trim();
         if cell.is_empty()
-            || wording::is_date_cell(cell, None)
+            || wording::is_date_cell(cell, order)
             || wording::cell_number(cell).is_some()
             || cell.chars().count() > MAX_HEADER_CELL_CHARS
         {
@@ -719,7 +752,7 @@ fn cell_header<'a>(lines: &[&'a str], index: usize) -> Option<Vec<&'a str>> {
         // The weeks' days first.
         1 => {
             wording::is_date_heading(cells[0])
-                && row(0).is_some_and(|cell| wording::is_date_cell(cell, None))
+                && row(0).is_some_and(|cell| wording::is_date_cell(cell, order))
                 && numbered(row(1))
         }
         _ => false,
@@ -1417,6 +1450,45 @@ mod tests {
         ] {
             assert_eq!(claims_in(line), [], "{line}");
         }
+    }
+
+    /// The cells of a web page's table come out one a line, those of a Word table with a blank
+    /// line between them.
+    #[test]
+    fn a_label_under_its_date_isnt_the_next_dates() {
+        let rows = [
+            ["Date", "What", "Notes"],
+            ["October 14", "Film night", "No class"],
+            ["November 18", "Quiz 2", "Room 5"],
+            ["December 2", "Review", "Last class"],
+            ["December 14", "Cake", "Hall B"],
+        ];
+        let cells = |row: &[&str; 3]| format!("<tr><td>{}</td></tr>", row.join("</td><td>"));
+        let table: String = rows.iter().map(cells).collect();
+        let page = pagelamp_extract::extract_html(&format!("<table>{table}</table>"));
+        let in_word = rows.concat().join("\n\n");
+        for text in [
+            page[0].text.as_str(),
+            &in_word,
+            &rows[1..].concat().join("\n"),
+        ] {
+            assert_eq!(claims_in(text), [], "{text}");
+        }
+        // Lists and tables that start with the event.
+        let first = claim(ClaimKind::FirstClass, "09-09");
+        let last = claim(ClaimKind::LastClass, "12-02");
+        for text in [
+            "First class\nSeptember 9\nLast class\nDecember 2",
+            "Event\nDate\nPlace\nFirst class\nSeptember 9\nHall 3\nLast class\nDecember 2\n-",
+            "Room 5\nFirst class\nSeptember 9\nQuiz 1\nOctober 14\nLast class\nDecember 2",
+            // Another block, whose dates come first.
+            "October 14\nFilm night\n\nFirst class\nSeptember 9\nLast class\nDecember 2",
+        ] {
+            assert_eq!(claims_in(text), [first.clone(), last.clone()], "{text}");
+        }
+        // A table right below such a list.
+        let below = format!("First class\nSeptember 9\n{}", rows.concat().join("\n"));
+        assert_eq!(claims_in(&below), [first]);
     }
 
     /// The words right beside an exam's name, and right before the date, say what the date is.

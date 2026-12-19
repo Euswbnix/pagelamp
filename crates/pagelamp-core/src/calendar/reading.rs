@@ -1000,6 +1000,94 @@ pub(super) mod tests {
         }
     }
 
+    /// A table from a web page with one cell a line, each row with its date before its number.
+    #[test]
+    fn a_web_table_may_start_with_its_dates() {
+        // Wednesdays; `row` stands for the week of October 14, `free` for that of October 28.
+        let read = |row: &str, free: &str| {
+            let mut text = String::from(
+                "DEMO101, Fall 2026\nFirst class: September 9. Last class: December 2.\n\n\
+                 Date\nWeek\nTopic\n",
+            );
+            let mut number = 0;
+            for week in 0..13 {
+                let on = add_days(day("2026-09-09"), 7 * week).format("%b %-d");
+                number += u32::from(week != 7);
+                text += &match week {
+                    5 => format!("{on}\n{number}\n{row}\n"),
+                    7 => format!("{on}\n{free}\n"),
+                    _ => format!("{on}\n{number}\nMaps and mills\n"),
+                };
+            }
+            let found = scanned(&text);
+            (breaks(&found), open(&found))
+        };
+        let reading_week = (span("2026-10-26", "2026-10-30"), false);
+        let monday = (span("2026-10-12", "2026-10-12"), false);
+        let wednesday = (span("2026-10-14", "2026-10-14"), true);
+        for (row, off) in [
+            ("Forests; no class on Monday", monday),
+            ("Forests (no class on Monday)", monday),
+            ("Thanksgiving Monday, no class; Forests", monday),
+            ("No class on Monday (Thanksgiving)", monday),
+            ("No class on October 12", monday),
+            ("No class (conference)", wednesday),
+            ("No class on Wednesday", wednesday),
+            ("Class cancelled", wednesday),
+        ] {
+            assert_eq!(
+                read(row, "-\nReading week"),
+                (vec![off, reading_week], vec![]),
+                "{row}"
+            );
+        }
+        // The row's one date stands for the week.
+        for free in [
+            "–\nReading week",
+            "Reading week",
+            "-\nNo class: reading week",
+        ] {
+            assert_eq!(
+                read("Soils and stones", free),
+                (vec![reading_week], vec![]),
+                "{free}"
+            );
+        }
+    }
+
+    /// The order of the numbers is the material's, also in the table's first row.
+    #[test]
+    fn a_web_tables_first_row_may_have_its_date_in_numbers() {
+        for (heading, dates, first) in [
+            (
+                "Das Seminar findet im Haus statt.\n\nDatum\nWoche\nThema",
+                "%d.%m.%Y",
+                "2026-09-08",
+            ),
+            (
+                "Das Seminar findet im Haus statt.\n\nDatum\nWoche\nThema",
+                "%d.%m.",
+                "2026-09-08",
+            ),
+            ("Date\nWeek\nTopic", "%-m/%-d", "2026-09-08"),
+            ("Date\nSemaine\nSujet", "%d/%m", "2026-09-08"),
+        ] {
+            let rows: String = (0..12)
+                .map(|week| {
+                    let on = add_days(day(first), 7 * week).format(dates);
+                    format!("{on}\n{}\nKarten\n", week + 1)
+                })
+                .collect();
+            let text = format!("DEMO101, Fall 2026\n{heading}\n{rows}");
+            let segment = &scanned(&text).calendar.segments[0];
+            assert_eq!(
+                (segment.first_class, segment.first_week_number),
+                (day(first), 1),
+                "{dates}"
+            );
+        }
+    }
+
     #[test]
     fn a_table_dated_by_mondays_gives_no_first_class() {
         let rows: String = (0..12)
