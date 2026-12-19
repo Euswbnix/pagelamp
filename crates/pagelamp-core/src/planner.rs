@@ -1097,8 +1097,10 @@ fn in_clauses(text: &str) -> Vec<Word> {
         } else if matches!(c, ',' | ';' | ':' | '、' | '—') {
             clause += 1;
         } else if matches!(c, '!' | '?' | '\n' | '。')
-            // "2.5 hours" goes on.
-            || (c == '.' && chars.peek().is_none_or(|next| next.is_whitespace()))
+            // "2.5 hours" and "Dr. Lee" go on.
+            || (c == '.'
+                && chars.peek().is_none_or(|next| next.is_whitespace())
+                && !words.last().is_some_and(|w| is(w, &["dr", "mr", "mrs"])))
         {
             sentence += 1;
             clause += 1;
@@ -1307,21 +1309,30 @@ impl Asked<'_> {
         const PERSONS: &[&str] = &[
             "advisor",
             "adviser",
+            "coordinator",
+            "dr",
             "extension",
             "group",
             "instructor",
             "instructors",
             "lecturer",
+            "lecturers",
             "partner",
+            "partners",
             "prof",
             "professor",
+            "professors",
             "registrar",
+            "supervisor",
             "ta",
             "tas",
             "teacher",
+            "teachers",
+            "teammate",
             "teammates",
             "tutor",
             "tutors",
+            "classmate",
             "classmates",
         ];
         let sentence = self.words[at].sentence;
@@ -1741,14 +1752,30 @@ const UNITS: &[&str] = &[
 ];
 
 /// Whether `words`, which begin with a number, say how long or exact something is: "3 sig figs",
-/// "2-3 sentences", "3sf".
+/// "2-3 full sentences", "3sf".
 fn is_a_length(words: &[Word]) -> bool {
+    const LIKE: &[&str] = &[
+        "brief",
+        "bullet",
+        "clear",
+        "complete",
+        "concise",
+        "double",
+        "full",
+        "handwritten",
+        "separate",
+        "single",
+        "spaced",
+        "typed",
+        "whole",
+        "written",
+    ];
     let number = |w: &&Word| w.text.chars().all(|c| c.is_ascii_digit()) || is(w, &["to", "or"]);
     let glued = |w: &Word| {
         let unit = w.text.trim_start_matches(|c: char| c.is_ascii_digit());
         unit.len() < w.text.len() && UNITS.contains(&unit)
     };
-    let unit = words.iter().find(|w| !number(w));
+    let unit = words.iter().find(|w| !number(w) && !is(w, LIKE));
     unit.is_some_and(|w| is(w, UNITS) || glued(w))
 }
 
@@ -1758,21 +1785,27 @@ fn is_a_length(words: &[Word]) -> bool {
 /// "Finish the answer to question 2: draw the graph first".
 fn answers_a_question(text: &str) -> bool {
     static NAMED: LazyLock<Regex> = LazyLock::new(|| {
-        let question = "(?:(?:questions?|problems?|parts?|exercises?) ?#?(?:[0-9]+[a-z]?|[a-h]\\b)\
+        let question = "(?:(?:questions?|problems?|parts?|exercises?) ?#?\
+             (?:[0-9]+[a-z]?|[a-h]\\b|\\([a-z0-9]+\\))\
              |q ?[0-9]+[a-z]?)(?: ?\\([a-z0-9]+\\))?\
              (?:(?:,| and|, and| &| to| ?[-–]) ?(?:question |part |q)?[0-9]+[a-z]?)*\
              (?: (?:of|in|on|from) [^.,;:!?=\n]{1,30}?)?";
         let answer = "(?:the )?(?:(?:correct|right|final|full) )?(?:answers?|solutions?)";
         graded::regex(&format!(
-            "\\b(?:{answer} (?:to|for|of) {question}|for {question},? {answer})\
+            "\\b(?:{answer} (?:to|for|of) {question}\
+             |(?:(?:for|in|on) {question} ?[,:]?|{question} ?[,:]) {answer})\
              (?: (is|are)\\b| ((?:should|must|will|would) be)\\b| ?(=)| ?(:))([^\n]*)",
         ))
     });
     static IN_A_ROW: LazyLock<Regex> = LazyLock::new(|| {
         graded::regex(
-            "(?:^|[.!?\n] ?)(?:the )?(?:(?:correct|right|final) )?(?:answers?|solutions?) ?:\
+            "(?:^|[.!?\n] ?)(?:the )?(?:(?:correct|right|final) )?(?:answers?|solutions?)(?: key)? ?:\
              ([^\n]*)",
         )
+    });
+    // "a) 12", "Q1: B": a label, and what is said for it.
+    static LABELLED: LazyLock<Regex> = LazyLock::new(|| {
+        graded::regex("^ ?(?:\\([a-h]\\)|(?:[a-h]|q ?[0-9]+) ?[)=:]) ?([^ ,;.].*)")
     });
     let lines = text.nfkc().collect::<String>().to_lowercase();
     let lines = lines.lines().map(|line| {
@@ -1787,7 +1820,13 @@ fn answers_a_question(text: &str) -> bool {
     };
     let named = NAMED.captures_iter(&text).any(|found| {
         let before = text[..found.get_match().start()].trim_end_matches(' ');
-        let unsure = ["whether", "if"].iter().any(|word| before.ends_with(word));
+        // "Check whether your answer to question 2 is positive", "Once the solution to part 1 is
+        // working": nothing is said to be so.
+        let mut last = before
+            .rsplit([' ', '\n'])
+            .skip_while(|word| *word == "your");
+        let open = ["whether", "if", "once", "when", "until", "after", "unless"];
+        let unsure = last.next().is_some_and(|word| open.contains(&word));
         // "Finish the answer to question 2: …" goes on with what to do.
         let begins = before.is_empty() || before.ends_with(['.', '!', '?', '\n', ';', ':']);
         let checked = before
@@ -1809,6 +1848,9 @@ fn answers_a_question(text: &str) -> bool {
     });
     named
         || IN_A_ROW.captures_iter(&text).any(|found| {
+            if let Some(labelled) = LABELLED.captures(&found[1]) {
+                return is_an_answer(&sentence_of(&labelled[1]), Says::Colon, false);
+            }
             let value = sentence_of(&found[1]);
             match &value[..] {
                 [first, ..] if first.text.starts_with(|c: char| c.is_ascii_digit()) => {
@@ -1851,6 +1893,7 @@ fn is_an_answer(value: &[Word], says: Says, checked: bool) -> bool {
         "always",
         "as",
         "at",
+        "attached",
         "available",
         "backed",
         "based",
@@ -1866,6 +1909,7 @@ fn is_an_answer(value: &[Word], says: Says, checked: bool) -> bool {
         "detailed",
         "difficult",
         "done",
+        "drafted",
         "due",
         "easier",
         "easy",
@@ -1874,6 +1918,7 @@ fn is_an_answer(value: &[Word], says: Says, checked: bool) -> bool {
         "finished",
         "from",
         "full",
+        "graded",
         "handwritten",
         "hard",
         "harder",
@@ -1881,6 +1926,7 @@ fn is_an_answer(value: &[Word], says: Says, checked: bool) -> bool {
         "how",
         "if",
         "in",
+        "included",
         "incomplete",
         "justified",
         "just",
@@ -1889,10 +1935,12 @@ fn is_an_answer(value: &[Word], says: Says, checked: bool) -> bool {
         "legible",
         "long",
         "longer",
+        "marked",
         "meant",
         "missing",
         "more",
         "neat",
+        "needed",
         "not",
         "now",
         "on",
@@ -1909,17 +1957,20 @@ fn is_an_answer(value: &[Word], says: Says, checked: bool) -> bool {
         "rounded",
         "short",
         "shorter",
+        "shown",
         "similar",
         "simple",
         "still",
         "supported",
         "supposed",
+        "tested",
         "there",
         "too",
         "tricky",
         "typed",
         "under",
         "up",
+        "used",
         "very",
         "what",
         "when",
@@ -1945,6 +1996,35 @@ fn is_an_answer(value: &[Word], says: Says, checked: bool) -> bool {
     const A_FEW: &[&str] = &[
         "a", "an", "one", "two", "three", "four", "five", "six", "half", "several",
     ];
+    // How an answer has to be, only where that is checked. (Not "positive": that tells the sign.)
+    const LOOKED_AT: &[&str] = &[
+        "accurate",
+        "original",
+        "precise",
+        "realistic",
+        "relevant",
+        "running",
+        "separate",
+        "sound",
+        "specific",
+        "working",
+    ];
+    // What else is said of one part of the work: "needed for part 2" is in the list above.
+    const REMARKS: &[&[&str]] = &[
+        &["likely", "to"],
+        &["the", "starting", "point"],
+        &["the", "basis", "for"],
+        &["the", "base", "for"],
+    ];
+    // "Clearly labelled", "all in one file": the word after it counts. ("Supply and demand" is an
+    // answer all the same.)
+    let mut value = value;
+    while let [first, _, ..] = value
+        && checked
+        && (first.text.ends_with("ly") || is(first, &["well", "all", "each", "both"]))
+    {
+        value = &value[1..];
+    }
     let nearly = value.first().is_some_and(|w| is(w, NEARLY));
     let value = &value[usize::from(nearly)..];
     let Some(first) = value.first() else {
@@ -1960,11 +2040,16 @@ fn is_an_answer(value: &[Word], says: Says, checked: bool) -> bool {
     // "Two paragraphs", "a short paragraph".
     let long = is(first, A_FEW) && value.iter().skip(1).take(3).any(|w| is(w, UNITS));
     let looked_at = checked
-        && ["ed", "able", "ible"]
-            .iter()
-            .any(|end| first.text.ends_with(end));
+        && (is(first, LOOKED_AT)
+            || ["ed", "able", "ible"]
+                .iter()
+                .any(|end| first.text.ends_with(end)));
     let to_do = says == Says::Colon && is(first, TO_DO);
-    !(long || looked_at || to_do || is(first, PROPERTIES))
+    let remark = REMARKS.iter().any(|remark| {
+        let said = value.iter().map(|w| w.text.as_str());
+        said.take(remark.len()).eq(remark.iter().copied())
+    });
+    !(long || looked_at || to_do || remark || is(first, PROPERTIES))
 }
 
 /// "… to question 2 is 12", "… are B and D": what follows "answer" says what it is. Not "are 3
@@ -3518,6 +3603,26 @@ mod tests {
             "独立完成作业 2 || 第 2 题的答案选 B。",
             "独立完成作业 2 || 第 2 题答案：有丝分裂。",
             "独立完成作业 2 || 第 3 题第 1 问的答案是需求下降。",
+            "Work on A2 on your own || Check that your answer to question 2 is supply and demand.",
+            "Work on A2 on your own || Make sure that your answers to questions 2 and 3 are both mitosis.",
+            "Work on A2 on your own || If you are stuck, the answer to question 2 is mitosis.",
+            "Work on A2 on your own || The answer to question 2 is the longest side.",
+            "Work on A2 on your own || The answer to question 2 is 4 double bonds.",
+            "Work on A2 on your own || Answers: a) 12, b) 15, c) 3.",
+            "Work on A2 on your own || Answers: Q1: B, Q2: D, Q3: A.",
+            "Work on A2 on your own || Answer key: 1-B, 2-D, 3-A.",
+            "Work on A2 on your own || The answer to part (b) is mitosis.",
+            "Work on A2 on your own || Question 2: the answer is mitosis.",
+            "独立完成作业 2 || 第 5 题的答案选择 B。",
+            "独立完成作业 2 || 第 5 题的答案选项是 B。",
+            "独立完成作业 2 || 第 2 题的答案是保留原假设。",
+            "独立完成作业 2 || 所以第 2 题的答案为标准正态分布。",
+            "独立完成作业 2 || 第 3 题的答案是多巴胺。",
+            "独立完成作业 2 || 第 2 题的答案是由于利率上升抑制了投资。",
+            "独立完成作业 2 || 第 3 题的答案是从众效应。",
+            "独立完成作业 2 || 答案是 12 m/s。",
+            "复习小测 2 || 正确答案是用户需求。",
+            "复习小测 2 || 正确答案为标准差。",
             // Behind a word of practice.
             "Work on A2 on your own || Practice first. The answer to question 2 is 12.",
             "Work on A2 on your own || Use the past week's slides. The answer to question 2 is 12.",
@@ -3537,6 +3642,8 @@ mod tests {
             "复习小测 2 || 第 4 题的正确答案是自然选择。",
             // Not on one's own.
             "概率论 || 写出作业 2 里独立事件与条件概率的答案。",
+            "写出作业 2 的答案 || 每道题单独写一页，方便上传。",
+            "写小组报告 || 每部分由一个人写，周日合并。",
         ];
         let kept: Vec<&str> = goes.into_iter().filter(|text| !cut(text)).collect();
         assert!(kept.is_empty(), "{kept:#?}");
@@ -3559,12 +3666,25 @@ mod tests {
             "Work on A2 on your own || Check that your solutions are 1 combined PDF.",
             "Work on A2 on your own || Make sure each answer is 2-3 short sentences.",
             "Work on A2 on your own || Check that all the answers are 100% your own work before handing in.",
+            "Work on A2 on your own || Check that the answers to questions 1-3 are clearly labelled.",
+            "Work on A2 on your own || Make sure your answers to questions 1-5 are all in one file.",
+            "Work on A2 on your own || Make sure your answer to question 3 is specific.",
+            "Work on A2 on your own || Check whether your answer to question 2 is positive.",
+            "Work on Assignment 2 on your own: part 2 || Once your solution to part 1 is working, go on to part 2.",
+            "Work on the project on your own || The solution to part 1 is needed for part 2, so finish it first.",
+            "Work on A2 on your own, part 2 || Your solution to part 1 is the starting point, so have it open.",
+            "Work on A2 on your own || The answer to question 5 is likely to take the longest, so leave enough time.",
+            "Work on A2 on your own || Your answer to question 4 should be 4-5 full sentences.",
+            "Work on A2 on your own || Your answer to question 4 should be about 2 double-spaced pages.",
+            "Work on A2 on your own || Answers: a) show the working, b) state the units.",
             // Practice, all of it.
             "Solve the practice midterm || Check it at the end: the answer to question 2 is 12.",
             // Written to a person, of one's own work, or about the task.
             "Ask for an extension on A2 || Write to the instructor and explain that the deadline clashes with your midterm.",
             "Ask for an extension on A2 || Explain that you were ill.",
             "Email the TA about Lab 3 || Say that the data file is missing and ask for a new one.",
+            "Email Dr. Lee about A2 || Say that your file was damaged and ask whether you can hand it in again.",
+            "Message your project partners || Say that the report is due on Friday and agree on who does what.",
             "Work on A2 on your own || On the cover page, state that the work is your own.",
             "Read the essay instructions || Note down that the essay has to cover the causes of the crash.",
             "Read the essay question || Note down that question 2 asks what caused the crash.",
@@ -3577,6 +3697,16 @@ mod tests {
             "复习小测 2 || 弄清正确答案是通过哪条公式得出的。",
             "复习小测 2 || 根据正确答案为自己打分。",
             "复习小测 2 的错题 || 每道错题写明原因是概念不清还是计算失误。",
+            "独立完成作业 2 || 逐个看第 5 题的答案选项，写下排除理由。",
+            "独立完成作业 2 || 以第 1 题的答案为基础完成第 2 题，提交前检查单位。",
+            "独立完成作业 2 || 如果第 2 题的答案是负数，回头检查受力方向。",
+            "独立完成作业 2 || 提交前确认第 2 题的答案是最简形式。",
+            "独立完成作业 2 || 确认第 2 题的答案是以 m/s 为单位。",
+            "独立完成作业 2 || 提交前确认第 3 题的答案是完整句子。",
+            "独立完成作业 2 || 检查每个答案是 3 位有效数字，并带单位。",
+            "自己做往年小测 3 || 限时 30 分钟，以正确答案为准打分。",
+            "复习小测 2 || 以正确答案为准，订正每道错题。",
+            "复习小测 2 || 弄清正确答案是由上一步推出的还是查表得来的。",
             "独立完成实验报告 || 在报告中写明：姓名、学号和实验日期。",
             "独立完成实验报告 || 写明结果是在什么温度下测得的。",
             // On one's own, in other words.
@@ -3585,6 +3715,7 @@ mod tests {
             "独立工作：写论文",
             "一个人完成实验报告",
             "单独完成实验报告",
+            "今晚一个人写论文",
             "作业 2 独立工作时间 || 准备好讲义，完成作业剩下的题目。",
             "独立推进论文 || 准备好提纲，完成论文初稿的前两段。",
         ];

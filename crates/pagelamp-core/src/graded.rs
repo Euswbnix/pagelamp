@@ -523,7 +523,7 @@ static ANSWER_ZH: LazyLock<Regex> =
 /// "公告中写道:…", "用自己的话写一段小结:…".
 static ANSWER_GIVEN_ZH: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        "答案(?:分别|各|依次)?(?:是|为|:)[0-9a-z]|答案(?:分别|各|依次)?(?:是|为):\
+        "答案(?:分别|各|依次)?(?:是|为):\
          |题(?:应|要|应该)?选[a-e](?:[^0-9a-z]|$)|(?:应|应该|可以|直接)写成:|这样写:\
          |(?:结论|引言|摘要|(?:论文|报告|作文)的?(?:开头|结尾))(?:部分)?(?:里|中|处)?写下:\
          |(?:正文|讨论部分|报告|论文)(?:部分)?(?:里|中|处)写下:\
@@ -531,8 +531,12 @@ static ANSWER_GIVEN_ZH: LazyLock<Regex> = LazyLock::new(|| {
          |[写记]下这(?:个|条)?(?:论点|观点|结论|答案):",
     )
 });
+/// "答案是 12", "答案分别是 3 和 5", up to where the number or the letter begins. Not "答案是 3
+/// 位有效数字" (`PROPERTY_ZH`).
+static NUMBER_GIVEN_ZH: LazyLock<Regex> =
+    LazyLock::new(|| regex("答案(?:分别|各|依次)?(?:是|为|:)([0-9a-z])"));
 /// "正确答案是利率上升", and what comes after "是".
-static CORRECT_ZH: LazyLock<Regex> = LazyLock::new(|| regex("正确答案(?:是|为|:)([^,。;:!?\n]+)"));
+static CORRECT_ZH: LazyLock<Regex> = LazyLock::new(|| regex("正确答案(是|为|:)([^,。;:!?\n]+)"));
 /// "写明主要原因是…", "在报告里写上结论是…", the same.
 static STATED_ZH: LazyLock<Regex> = LazyLock::new(|| {
     regex(
@@ -556,7 +560,8 @@ static OF_A_QUESTION_ZH: LazyLock<Regex> = LazyLock::new(|| {
     let number = "[0-9一二三四五六七八九十]+";
     regex(&format!(
         "(?:第{number}(?:[-–~、,到至和]{number})*[道个小大]{{0,2}}[题问]|问题[0-9]+|题目?[0-9]+|q[0-9]+)\
-         (?:\\([0-9a-z]\\))?的?(?:正确|参考|最终)?答案(?:分别|各|依次|应该|应|大约|大概|约|就)*\
+         (?:\\([0-9a-z]\\))?的?(?:正确|参考|最终)?答案(?:选项)?\
+         (?:分别|各|依次|应该|应|大约|大概|约|就)*\
          (是|为|选|:|=)[约:]?[\"“「『(]*([^,。;!?\n]+)",
     ))
 });
@@ -566,9 +571,17 @@ static WORKS_ON_ZH: LazyLock<Regex> =
 /// How an answer is or has to be, and not what it is.
 static PROPERTY_ZH: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        "^(?:止|(?:完整|清楚|正确|准确|齐全|规范|手写|打印|对|错)的|[有带]单位\
+        "^(?:止|(?:清楚|正确|准确|齐全|规范|手写|打印|对|错)的|[有带]单位|最简|完整\
+         |以[^为]{1,8}为单位|保留到?[0-9一二两三四五六七八九十几]+位\
          |[0-9一二两三四五六七八九十几]+(?:[-–~到至][0-9]+)?个?(?:位|有效|段|页|字|句|行))",
     )
+});
+/// After "第 5 题的答案选": "选项", "选好后".
+static CHOSEN_ZH: LazyLock<Regex> = LazyLock::new(|| regex("^[项好定出]"));
+/// Before "第 1 题的答案为基础", "正确答案为准": what is taken as something isn't told. Not "所以",
+/// "可以", "以上".
+static TAKEN_AS_ZH: LazyLock<Regex> = LazyLock::new(|| {
+    regex("(?:^|[^所可足加予难得用])以(?:[^及上下后前内外来至免便是为][^是为]{0,7})?$")
 });
 /// After "第 2 题的答案:", what to do for it.
 static TO_DO_ZH: LazyLock<Regex> =
@@ -581,10 +594,14 @@ static NOTED_ZH: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 /// The same after "正确答案是", where "对" and "错" are answers ("判断题的正确答案是错"), and where it
-/// says how the answer was found ("是用哪条公式得出的") or what it is for ("为自己打分").
+/// says how the answer was found ("是用哪条公式得出的") or what it is for ("为自己打分"). "多巴胺" and
+/// "由于利率上升" are answers.
 static FOUND_OUT_ZH: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        "^(?:[什否怎多几谁如何由从根依用]|不是|通过|基于|自己)|还是|哪|什么|的(?:那|几|题|地方|部分)",
+        "^(?:什|否(?:[^定]|$)|怎|多[少大长高久远重快]|几(?:[^何丁]|$)|谁|如何|何|不是|自己|通过[^率]\
+         |基于|根据|依据|依照\
+         |(?:由|从|用).*(?:得到|[得算推导求解看读查写]出|求得|算得|解得|来的|[算求解推]的))\
+         |还是|哪|什么|的(?:那|几|题|地方|部分)",
     )
 });
 /// What the student finds ("记下原因是概念不清还是粗心", "写下结论是如何得出的") or a question it
@@ -614,8 +631,8 @@ static DENIED_ZH: LazyLock<Regex> = LazyLock::new(|| {
 });
 static NOT_DENIED_ZH: LazyLock<Regex> =
     LazyLock::new(|| regex("[分特区类个级性辨识鉴差派]别|别[人的处名]"));
-/// What says that the student does it alone: "独立完成实验报告", "自己动手写", "由你来写". Not "自己
-/// 的笔记", "自己写的笔记", "用自己的话", "检查自己是否理解", "独立事件", "自行车", "写完后自行检查".
+/// What says that the student does it alone: "独立完成实验报告", "自己动手写", "由你来写". Not "每道题
+/// 单独写一页", "每部分由一个人写", "自己的笔记", "自己写的笔记", "用自己的话", "检查自己是否理解", "独立事件", "自行车", "写完后自行检查".
 static ALONE_ZH: LazyLock<Regex> = LazyLock::new(|| {
     regex(
         "(?:独立|獨立)地?(?:继续|接着|开始)?(?:完成|做|写|撰写|编写|起草|准备|解(?:答|决|题|出)|推导|证明|实现\
@@ -624,8 +641,9 @@ static ALONE_ZH: LazyLock<Regex> = LazyLock::new(|| {
          |(?:亲自|親自|亲手|親手)(?:[^交去到问問找送]|$)\
          |自己(?:先|来|再|继续|接着|开始|专心|(?:抽|花|安排)时间)?(?:动手|动笔|完成|写|撰写|编写|起草|做|解|推导|实现|试)(?:[^的过释]|$)\
          |由你(?:来|自己)?(?:写|做|完成)|你自己的(?:事|工作)\
-         |(?:独立|獨立)(?:推进|推進|工作|处理|處理|进行(?:[^的试]|试[^验]|$))|\\((?:独立|獨立|你自己)\\)\
-         |(?:一个人|一個人|单独|單獨)(?:完成|写|寫|做)",
+         |(?:独立|獨立)(?:推进|推進|工作|处理|處理|进行(?:[^的试n0-9一两二三多重]|试[^验]|$))|\\((?:独立|獨立|你自己)\\)\
+         |(?:^|[^由])(?:一个人|一個人)(?:完成|写|寫|做)\
+         |(?:单独|單獨)(?:完成|(?:写|寫|做)[^一成在到,。;:!?\n])",
     )
 });
 /// Before "答案" or "解答", when they are there already: "你已经写好的解答", "老师公布的答案", "再对答案".
@@ -672,15 +690,30 @@ pub(crate) fn is_done_alone_in_chinese(text: &str) -> bool {
     ALONE_ZH.is_match(&squeezed(text))
 }
 
+/// What stands in `text` before `at` in the same part of the sentence.
+fn part_before(text: &str, at: usize) -> &str {
+    let mut parts = text[..at].rsplit(['。', ',', ';', ':', '!', '?', '\n']);
+    parts.next().unwrap_or_default()
+}
+
 /// Whether the squeezed `text` gives an answer or the words to hand in.
 fn is_given_in_chinese(text: &str) -> bool {
     let noted = |found: regex::Captures| !FOUND_ZH.is_match(&found[1]);
     let stated =
         |found: regex::Captures| !FOUND_ZH.is_match(&found[1]) && !FOUND_OUT_ZH.is_match(&found[1]);
+    let correct = |found: regex::Captures| {
+        let before = part_before(text, found.get_match().start());
+        let taken_as = &found[1] == "为" && TAKEN_AS_ZH.is_match(before);
+        !taken_as && !FOUND_OUT_ZH.is_match(&found[2])
+    };
     ANSWER_GIVEN_ZH.is_match(text)
+        || (NUMBER_GIVEN_ZH.captures_iter(text)).any(|found| {
+            let number = found.get(1).map_or(0, |number| number.start());
+            !PROPERTY_ZH.is_match(&text[number..])
+        })
         || NOTED_ZH.captures_iter(text).any(noted)
         || STATED_ZH.captures_iter(text).any(stated)
-        || (CORRECT_ZH.captures_iter(text)).any(|found| !FOUND_OUT_ZH.is_match(&found[1]))
+        || CORRECT_ZH.captures_iter(text).any(correct)
         || (WRITTEN_ZH.captures_iter(text)).any(|found| !lists_formal_parts(&found[1]))
 }
 
@@ -702,13 +735,17 @@ fn lists_formal_parts(text: &str) -> bool {
 pub(crate) fn gives_an_answer_in_chinese(text: &str) -> bool {
     let text = squeezed(text);
     let of_a_question = OF_A_QUESTION_ZH.captures_iter(&text).any(|found| {
-        let before =
-            text[..found.get_match().start()].rsplit(['。', ',', ';', ':', '!', '?', '\n']);
-        let before = before.into_iter().next().unwrap_or_default();
+        let before = part_before(&text, found.get_match().start());
         let value = &found[2];
-        let worked_on =
-            &found[1] == ":" && (WORKS_ON_ZH.is_match(before) || TO_DO_ZH.is_match(value));
-        !worked_on && !FOUND_OUT_ZH.is_match(value) && !PROPERTY_ZH.is_match(value)
+        let no_answer = match &found[1] {
+            ":" => WORKS_ON_ZH.is_match(before) || TO_DO_ZH.is_match(value),
+            "为" => TAKEN_AS_ZH.is_match(before),
+            "选" => CHOSEN_ZH.is_match(value),
+            _ => false,
+        };
+        let unsure = ["如果", "若", "假如", "要是"];
+        let unsure = unsure.iter().any(|word| before.ends_with(word));
+        !no_answer && !unsure && !FOUND_OUT_ZH.is_match(value) && !PROPERTY_ZH.is_match(value)
     });
     of_a_question || is_given_in_chinese(&text)
 }
@@ -727,9 +764,7 @@ pub(crate) fn asks_for_work_in_chinese(text: &str, read_as: ReadAs) -> bool {
     }
     // Where it is asked for: after no word of study, not denied, not told as done ("完成了").
     let asked = |verb: &str, start: usize, after_verb: &str, what: &str, end: usize| {
-        let clause = text[..start].rsplit(['。', ',', ';', ':', '!', '?', '\n']);
-        let clause = clause.into_iter().next().unwrap_or_default();
-        let clause = NOT_DENIED_ZH.replace_all(clause, "");
+        let clause = NOT_DENIED_ZH.replace_all(part_before(&text, start), "");
         let denied = DENIED_ZH.is_match(&clause)
             || ["不", "不代", "不帮"].iter().any(|no| clause.ends_with(no));
         // "重做错题", "已经写好的解答".
