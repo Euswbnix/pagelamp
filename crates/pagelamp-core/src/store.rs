@@ -39,6 +39,7 @@ use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Params, Row, Transaction, TransactionBehavior, params,
 };
+use unicode_normalization::UnicodeNormalization;
 
 use crate::model::*;
 use crate::removal::REWRITE_DUE_KEY;
@@ -780,7 +781,7 @@ impl Store {
                 let after = self.plan_item_courses(&plan.items)?;
                 let mut courses = before.into_iter().zip(after);
                 let items = plan.items.len();
-                // (One that may be another course's, or names one that is still there, stays.)
+                // (One that may be another course's, or like one that is still there, stays.)
                 plan.items.retain(|_| {
                     courses.next().is_none_or(|(before, after)| {
                         !matches!(before.course, ItemCourse::Hidden | ItemCourse::Removed)
@@ -2016,8 +2017,8 @@ impl Store {
     /// items it can't see (hidden and removed courses') are kept in the new one, dated as they
     /// were, so that an edit doesn't delete them. Not those from before the new plan starts, and
     /// not those of a course that the app sends items for itself, as it can when the course was
-    /// hidden after it read the plan. The limits apply to the plan as sent, the size limit to
-    /// what is stored.
+    /// hidden after it read the plan. The limits apply to the plan as sent: of the items kept, the
+    /// last ones go if it would be too large with them, since the app can't see why that fails.
     pub fn save_study_plan_keeping_unseen(&self, plan: &StudyPlan) -> Result<StoredStudyPlan> {
         let mut plan = checked_study_plan(plan)?;
         self.atomic(|| {
@@ -2025,16 +2026,27 @@ impl Store {
             if let Some(Ok(previous)) = self.stored_study_plans(1)?.pop() {
                 let sent = self.plan_item_courses(&plan.items)?;
                 let courses = self.plan_item_courses(&previous.plan.items)?;
-                let start = plan.horizon_start;
-                let kept = previous.plan.items.into_iter().zip(courses);
-                plan.items.extend(
-                    kept.filter(|(item, named)| {
+                let mut kept: Vec<StudyPlanItem> = previous
+                    .plan
+                    .items
+                    .into_iter()
+                    .zip(courses)
+                    .filter(|(item, named)| {
                         !named.course.is_shared()
-                            && item.date >= start
-                            && !sent.iter().any(|sent| sent.id == named.id)
+                            && item.date >= plan.horizon_start
+                            && !sent.iter().any(|sent| sent.is_same(named))
                     })
-                    .map(|(item, _)| item),
-                );
+                    .map(|(item, _)| item)
+                    .collect();
+                kept.sort_by_key(|item| item.date);
+                let mut size = serde_json::to_string(&plan)?.len();
+                for item in kept {
+                    size += serde_json::to_string(&item)?.len() + 1;
+                    if size > MAX_PLAN_JSON_BYTES {
+                        break;
+                    }
+                    plan.items.push(item);
+                }
                 if plan.items.len() > sent.len() {
                     // In date order, the plan's own order kept within a day.
                     plan.items.sort_by_key(|item| item.date);
@@ -2530,20 +2542,30 @@ impl ItemCourse {
     }
 }
 
-/// A study plan item's course: what it is, and the id of the (first) course it names.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A study plan item's course.
+#[derive(Clone, Debug)]
 struct NamedCourse {
     course: ItemCourse,
+    /// The id of the course it surely names.
     id: Option<String>,
+    /// The words of the reference.
+    reference: Vec<String>,
 }
 
-/// How well a reference names a course, from worst to best.
+impl NamedCourse {
+    /// Whether both items are for one course: surely the same, or by the same words.
+    fn is_same(&self, other: &NamedCourse) -> bool {
+        self.id.is_some() && self.id == other.id || self.reference == other.reference
+    }
+}
+
+/// How well a reference names a course, from worst to best, and how many of its letters and
+/// digits are the course's: "DEMO101 Lab: week 3" names "DEMO101 Lab" better than "DEMO101".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum CourseMatch {
     /// It is a part of the course's name or code, or has its name among other words.
-    Part,
-    /// It has the course's code or is its name: how many of its letters and digits are the
-    /// course's. "DEMO101 Lab: week 3" names "DEMO101 Lab" better than "DEMO101".
+    Part(usize),
+    /// It has the course's code or is its name.
     Named(usize),
     Id,
 }
@@ -2552,94 +2574,217 @@ enum CourseMatch {
 struct CourseKey<'a> {
     course: ItemCourse,
     id: &'a str,
-    name: &'a str,
-    code_words: Vec<String>,
-    name_words: Vec<String>,
+    composed_id: String,
+    /// Its codes, each as one word. Without the term or section they have around them, DEMO101H1
+    /// in "DEMO101H1 F LEC0101"; from the name if the code has none.
+    codes: Vec<String>,
+    /// Its name, also without the code it begins with, and a code that is only words. Each as one
+    /// word.
+    names: Vec<String>,
+    /// The words of its code and name.
+    words: [Vec<String>; 2],
 }
 
 impl<'a> CourseKey<'a> {
-    fn new(course: ItemCourse, id: &'a str, code: Option<&str>, name: &'a str) -> Self {
+    fn new(course: ItemCourse, id: &'a str, code: Option<&str>, name: &str) -> Self {
+        let words = [words(code.unwrap_or_default()), words(name)];
+        let [code, name] = &words;
+        let mut codes = subject_codes(code);
+        if codes.is_empty() {
+            codes = subject_codes(name);
+        }
+        let mut names = vec![name.concat()];
+        names.extend(name.strip_prefix(code.as_slice()).map(<[String]>::concat));
+        names.extend(
+            (1..name.len())
+                .filter(|&title| codes.contains(&name[..title].concat()))
+                .map(|title| name[title..].concat()),
+        );
+        let code = code.concat();
+        if code.contains(|c: char| c.is_ascii_digit()) {
+            codes.push(code);
+        } else {
+            names.push(code);
+        }
+        names.retain(|name| !name.is_empty());
         Self {
             course,
             id,
-            name,
-            code_words: words(code.unwrap_or_default()),
-            name_words: words(name),
+            composed_id: composed(id),
+            codes,
+            names,
+            words,
         }
     }
 
-    fn match_with(&self, reference: &str) -> Option<CourseMatch> {
-        if reference == self.id {
+    /// `reference`: composed; `words`: its words.
+    fn match_with(&self, reference: &str, words: &[String]) -> Option<CourseMatch> {
+        if reference == self.composed_id {
             return Some(CourseMatch::Id);
         }
-        let reference_words = words(reference);
-        if reference_words.is_empty() {
+        let whole = words.concat();
+        if whole.is_empty() {
             return None;
         }
-        let mut covered = vec![false; reference_words.len()];
-        // The code, or the start of a long one: "DEM131H1" for "DEM131H1 F LEC0101".
-        let all = self.code_words.len();
-        let has_code = (1..=all).rev().any(|count| {
-            let code = self.code_words[..count].concat();
-            let is_code = count == all
-                || code.contains(char::is_alphabetic)
-                    && code.contains(|c: char| c.is_ascii_digit());
-            is_code && cover(&reference_words, &code, &mut covered)
-        });
-        let has_name = cover(&reference_words, &self.name_words.concat(), &mut covered);
-        if has_code || has_name && covered.iter().all(|&covered| covered) {
-            let letters = reference_words
-                .iter()
-                .zip(covered)
-                .filter(|(_, covered)| *covered)
-                .map(|(word, _)| word.chars().count());
-            return Some(CourseMatch::Named(letters.sum()));
+        if self.names.contains(&whole) {
+            return Some(CourseMatch::Named(length(&whole)));
         }
-        let is_part = self
-            .code_words
-            .concat()
-            .starts_with(&reference_words.concat())
-            || self.name.to_lowercase().contains(&reference.to_lowercase());
-        (has_name || is_part).then_some(CourseMatch::Part)
+        if let Some(letters) = self.letters_with_code(words) {
+            return Some(CourseMatch::Named(letters));
+        }
+        if self.words.iter().any(|own| has_run_with_start(own, &whole)) {
+            return Some(CourseMatch::Part(length(&whole)));
+        }
+        self.names
+            .iter()
+            .filter(|name| (0..words.len()).any(|start| is_run(&words[start..], name)))
+            .map(|name| CourseMatch::Part(length(name)))
+            .max()
     }
-}
 
-/// The words of a course reference, name or code: "DEMO 101: Intro" is DEMO, 101 and INTRO.
-fn words(text: &str) -> Vec<String> {
-    text.split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(str::to_uppercase)
-        .collect()
-}
-
-/// Mark the words that together are `text` (no spaces: "DEMO 101" and "DEMO-101" are DEMO101,
-/// "DEMO1011" isn't), wherever they are. Whether there are any.
-fn cover(words: &[String], text: &str, covered: &mut [bool]) -> bool {
-    let mut found = false;
-    for start in 0..words.len() {
-        let mut rest = text;
-        for (index, word) in words.iter().enumerate().skip(start) {
-            let Some(after) = rest.strip_prefix(word.as_str()) else {
-                break;
-            };
-            rest = after;
-            if rest.is_empty() {
-                covered[start..=index].fill(true);
-                found = true;
-                break;
+    /// If one of the codes is among the words: how many letters are the code's, or of another
+    /// word that is in the course's code or name.
+    fn letters_with_code(&self, words: &[String]) -> Option<usize> {
+        let longest = self.codes.iter().map(String::len).max()? + 2;
+        let mut letters = vec![0; words.len()];
+        for start in 0..words.len() {
+            // "DEMO 101" and "DEMO-101" are DEMO101; "DEMO1011" isn't.
+            let mut text = String::new();
+            for end in start..words.len() {
+                text.push_str(&words[end]);
+                if text.len() > longest {
+                    break;
+                }
+                let same = self.codes.iter().filter_map(|code| same_code(code, &text));
+                let mut rest = same.max().unwrap_or(0);
+                for (word, letters) in words.iter().zip(&mut letters).take(end + 1).skip(start) {
+                    let here = rest.min(length(word));
+                    *letters = here.max(*letters);
+                    rest -= here;
+                }
             }
         }
+        if letters.iter().all(|&letters| letters == 0) {
+            return None;
+        }
+        for (word, letters) in words.iter().zip(&mut letters) {
+            if self.words.iter().any(|own| own.contains(word)) {
+                *letters = length(word);
+            }
+        }
+        Some(letters.iter().sum())
     }
-    found
 }
 
-/// The course a reference names (trimmed, not empty): the one it names best. Of several, a
-/// visible one, since that is all an AI app knows; but where it is only a part of a name or
-/// code, a hidden one counts first, so that nothing of it is given out.
+/// The words of a course reference, name or code, in capitals: "DEMO 101: Intro" is DEMO, 101 and
+/// INTRO. Chinese is written without spaces, so there each character is a word. "C++" isn't "C".
+fn words(text: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    // What the next character can go on with: a word, or a letter and its signs.
+    let (mut word, mut signs) = (false, false);
+    for c in composed(text).chars() {
+        let alone = is_ideograph(c);
+        match words.last_mut() {
+            Some(last) if word && c.is_alphanumeric() && !alone => last.extend(c.to_uppercase()),
+            Some(last) if signs && matches!(c, '+' | '#') => last.push(c),
+            _ if c.is_alphanumeric() => words.push(c.to_uppercase().collect()),
+            _ => signs = false,
+        }
+        word = c.is_alphanumeric() && !alone;
+        if c.is_alphanumeric() {
+            signs = word && words.last().is_some_and(|last| length(last) == 1);
+        }
+    }
+    words
+}
+
+/// With an accent and its letter as one character: in a folder's name they can be two.
+fn composed(text: &str) -> String {
+    text.nfc().collect()
+}
+
+/// Chinese characters (also those of Japanese and Korean).
+fn is_ideograph(c: char) -> bool {
+    matches!(c, '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}')
+        || ('\u{20000}'..='\u{3FFFF}').contains(&c)
+}
+
+fn length(text: &str) -> usize {
+    text.chars().count()
+}
+
+/// Whether the first words together are `text`.
+fn is_run(words: &[String], text: &str) -> bool {
+    let mut rest = text;
+    for word in words {
+        match rest.strip_prefix(word.as_str()) {
+            Some("") => return true,
+            Some(after) => rest = after,
+            None => return false,
+        }
+    }
+    false
+}
+
+/// Whether `start` is what some of the words together begin with.
+fn has_run_with_start(words: &[String], start: &str) -> bool {
+    (0..words.len()).any(|first| {
+        let mut rest = start;
+        for word in &words[first..] {
+            match rest.strip_prefix(word.as_str()) {
+                Some(after) => rest = after,
+                None => return word.starts_with(rest),
+            }
+        }
+        rest.is_empty()
+    })
+}
+
+/// The codes among the words of a course's code or name, each as one word: a subject and a
+/// number, such as DEMO101H1 or "DEMO 101"; not a term or section ("Fall 2026", FA26, LEC0101).
+fn subject_codes(words: &[String]) -> Vec<String> {
+    const NO_SUBJECT: [&str; 20] = [
+        "FALL", "AUTUMN", "WINTER", "SPRING", "SUMMER", "FA", "WI", "SP", "SU", "FW", "SS", "TERM",
+        "YEAR", "WEEK", "GRADE", "SEC", "SECTION", "LEC", "TUT", "PRA",
+    ];
+    let is_code = |text: &str| {
+        let number = text.trim_start_matches(char::is_alphabetic);
+        let subject = &text[..text.len() - number.len()];
+        let digits = number.chars().take_while(char::is_ascii_digit).count();
+        (2..=6).contains(&length(subject))
+            && !NO_SUBJECT.contains(&subject)
+            && (2..=4).contains(&digits)
+            && length(number) <= digits + 2
+    };
+    let alone = words.iter().filter(|word| is_code(word)).cloned();
+    let apart = words
+        .windows(2)
+        .filter(|pair| pair[0].chars().all(char::is_alphabetic))
+        .filter(|pair| pair[1].starts_with(|c: char| c.is_ascii_digit()))
+        .map(<[String]>::concat)
+        .filter(|code| is_code(code));
+    alone.chain(apart).collect()
+}
+
+/// How many letters two codes have in common, if they are the same: DEMO101 is also the short
+/// form of DEMO101H1 (`hint_names_code`).
+fn same_code(a: &str, b: &str) -> Option<usize> {
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    let rest = long.strip_prefix(short)?;
+    let is_short_form = short.ends_with(|c: char| c.is_ascii_digit())
+        && matches!(rest.as_bytes(), [b'H' | b'Y', b'0'..=b'9']);
+    (rest.is_empty() || is_short_form).then(|| length(short))
+}
+
+/// The course a reference names (trimmed): the one it names best. Of several, a visible one,
+/// since that is all an AI app knows; but where it is only a part of a name or code, a hidden one
+/// counts first, so that nothing of it is given out.
 fn named_course(reference: &str, known: &[CourseKey]) -> NamedCourse {
+    let words = words(reference);
+    let reference = composed(reference);
     let matches: Vec<(CourseMatch, &CourseKey)> = known
         .iter()
-        .filter_map(|key| Some((key.match_with(reference)?, key)))
+        .filter_map(|key| Some((key.match_with(&reference, &words)?, key)))
         .collect();
     let best = matches.iter().map(|(found, _)| *found).max();
     let keys = || {
@@ -2648,23 +2793,22 @@ fn named_course(reference: &str, known: &[CourseKey]) -> NamedCourse {
             .filter(|(found, _)| Some(*found) == best)
             .map(|(_, key)| *key)
     };
-    let (course, key) = match best {
-        None => (ItemCourse::Unknown, None),
-        Some(CourseMatch::Part) => match keys().find(|key| key.course == ItemCourse::Hidden) {
-            Some(key) => (ItemCourse::Unsure, Some(key)),
-            None => match keys().min_by_key(|key| key.course) {
-                Some(key) if key.course == ItemCourse::Visible => (key.course, Some(key)),
-                key => (ItemCourse::Unsure, key),
-            },
-        },
-        Some(_) => {
-            let key = keys().min_by_key(|key| key.course);
-            (key.map_or(ItemCourse::Unknown, |key| key.course), key)
+    let first = keys().min_by_key(|key| key.course);
+    let (course, id) = match (best, first) {
+        (Some(CourseMatch::Part(_)), Some(first)) => {
+            let hidden = keys().any(|key| key.course == ItemCourse::Hidden);
+            match first.course {
+                ItemCourse::Visible if !hidden => (ItemCourse::Visible, None),
+                _ => (ItemCourse::Unsure, None),
+            }
         }
+        (Some(_), Some(first)) => (first.course, Some(first.id.to_string())),
+        _ => (ItemCourse::Unknown, None),
     };
     NamedCourse {
         course,
-        id: key.map(|key| key.id.to_string()),
+        id,
+        reference: words,
     }
 }
 

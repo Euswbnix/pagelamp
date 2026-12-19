@@ -40,6 +40,35 @@ fn set_last_run(data: &Path, version: &str) {
         .unwrap();
 }
 
+/// Another process holds the database for a while, as when it rewrites the file after a removal:
+/// the app opens and shows what it has. Only the startup tasks wait, as they record the launch.
+#[tokio::test]
+async fn the_app_opens_while_another_process_writes() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = data_dir(&temp);
+    used_before(&data, &temp.path().join("courses"));
+    open(&data)
+        .sync_all(SyncRequest::default(), |_| {})
+        .await
+        .unwrap();
+    let other = Store::open(&data.join("pagelamp.db")).unwrap();
+    let tasks = other
+        .in_transaction(|_| {
+            let app = open(&data);
+            let tasks = {
+                let app = app.clone();
+                std::thread::spawn(move || app.startup_tasks(Utc::now()))
+            };
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert_eq!(app.list_courses().unwrap().len(), 1);
+            assert_eq!(app.status().unwrap().sources.len(), 1);
+            assert!(!tasks.is_finished());
+            Ok(tasks)
+        })
+        .unwrap();
+    tasks.join().unwrap().unwrap();
+}
+
 #[test]
 fn update_prefs_default_on_and_are_stored() {
     let temp = tempfile::tempdir().unwrap();
