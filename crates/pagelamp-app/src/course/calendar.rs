@@ -3631,6 +3631,75 @@ mod tests {
         }
     }
 
+    /// A class in the school's reading week is no news to a sync when the dates in force count that
+    /// week, or when the class isn't new: an AI read the week as one off, next to a schedule that
+    /// has always had a class in it.
+    #[test]
+    fn a_class_in_the_schools_reading_week_that_is_known_is_no_news() {
+        let table = "Week 8 (October 27, 2026): Stones\nWeek 9 (November 3, 2026): Climate\n";
+        let (store, course) = demo_at_school();
+        let with_week = after_a_sync(&store, &course).remove(0);
+        let mut calendar = with_week.calendar.clone();
+        calendar.breaks.clear();
+        let edited = Some((calendar, with_week.dates.clone()));
+        let accepted = store.accept_calendar_proposal(with_week.id, edited, later());
+        assert!(!has_the_schools_week(&accepted.unwrap().calendar));
+        let (kind, title) = (MaterialKind::File, "Course schedule.pdf");
+        put(&store, "file/schedule", kind, title, table, "2026-09-18");
+        assert!(after_a_sync(&store, &course).is_empty());
+
+        // The student dismissed the dates with that week.
+        let (store, course) = demo_at_school();
+        dismiss(&store, after_a_sync(&store, &course).remove(0).id);
+        put(&store, "file/schedule", kind, title, table, "2026-09-18");
+        assert!(after_a_sync(&store, &course).is_empty());
+
+        // The student typed dates of their own, without that week.
+        let (store, course) = demo_at_school();
+        let mut calendar = after_a_sync(&store, &course).remove(0).calendar;
+        calendar.breaks.clear();
+        let saved = store.set_student_calendar(COURSE, Some(&calendar), later());
+        saved.unwrap();
+        put(&store, "file/schedule", kind, title, table, "2026-09-18");
+        assert!(after_a_sync(&store, &course).is_empty());
+
+        let (store, course) = demo_at_school();
+        // (Words that the scan doesn't read as a break.)
+        let words = "The studio stays closed from the ninth to the thirteenth of November.";
+        let text = format!("{BARE}{words}\n{table}");
+        outline(&store, &text);
+        let mut row = after_a_sync(&store, &course).remove(0);
+        assert!(!has_the_schools_week(&row.calendar));
+        // (The AI read it before the first scan.)
+        let sql = "DELETE FROM course_calendars WHERE id = ?1";
+        assert_eq!(store.conn().execute(sql, [row.id]).unwrap(), 1);
+        let span = DateSpan {
+            start: date("2026-11-09"),
+            end: date("2026-11-13"),
+        };
+        let mut closed = with_week.dates[0].clone();
+        closed.kind = DateKind::BreakSpan;
+        (closed.date, closed.end) = (span.start, Some(span.end));
+        (closed.week, closed.numbered) = (None, Some(false));
+        closed.evidence[0].quote = Some(words.into());
+        let mut calendar = with_week.calendar;
+        calendar.breaks.push(CalendarBreak {
+            span,
+            kind: BreakKind::Other,
+            label: "Closed".into(),
+            numbered: false,
+        });
+        row.dates = with_week.dates;
+        row.dates.push(closed);
+        let id = read_by_ai(&store, &row, calendar);
+        assert!(has_the_schools_week(&accept(&store, id).calendar));
+        announce(&store, "1", "Welcome to the course.", "2026-09-05");
+        assert!(after_a_sync(&store, &course).is_empty());
+        // The outline changes in another place, and still has the words that the AI read.
+        outline(&store, &format!("{text}The studio is in room 12.\n"));
+        assert!(after_a_sync(&store, &course).is_empty());
+    }
+
     /// An announcement took the school's week out, and the student accepted that. The week is back
     /// in what the scan finds when the announcement is gone, or when it only isn't read any more:
     /// a sync asks about neither, and the student's own scan says the first.
@@ -3652,6 +3721,60 @@ mod tests {
             let found = own_scan(&store, &course);
             let has_it = found.map(|found| has_the_schools_week(&found.calendar));
             assert_eq!(has_it, is_gone.then_some(true));
+        }
+
+        // The class is gone, and something else of then is only not read.
+        let (store, course) = demo_at_school();
+        announce(&store, "1", "Welcome to the course.", "2026-08-25");
+        announce(&store, "more", note, "2026-08-26");
+        let row = after_a_sync(&store, &course).remove(0);
+        assert!(!has_the_schools_week(&row.calendar));
+        accept(&store, row.id);
+        two_take_its_place(&store, &course);
+        remove(&store, "announcement/more");
+        let found = own_scan(&store, &course).unwrap();
+        assert!(has_the_schools_week(&found.calendar));
+    }
+
+    /// The week is in force, and the materials that are read change without a word about it.
+    #[test]
+    fn the_schools_reading_week_is_asked_about_once() {
+        let (store, course) = demo_at_school();
+        let row = after_a_sync(&store, &course).remove(0);
+        assert!(has_the_schools_week(&accept(&store, row.id).calendar));
+        announce(&store, "1", "Welcome to the course.", "2026-08-25");
+        assert!(after_a_sync(&store, &course).is_empty());
+        assert!(own_scan(&store, &course).is_none());
+
+        let (store, course) = demo_at_school();
+        dismiss(&store, after_a_sync(&store, &course).remove(0).id);
+        announce(&store, "1", "Welcome to the course.", "2026-08-25");
+        assert!(own_scan(&store, &course).is_none());
+    }
+
+    /// A schedule with a class in the week is gone. A sync says that the week is back where the
+    /// dates in force were the scan's, as they have lost their words; an AI can have left the week
+    /// out for another reason, and the student's own scan says it.
+    #[test]
+    fn the_schools_reading_week_is_back_when_the_schedule_is_gone() {
+        let table = "Week 8 (October 27, 2026): Stones\nWeek 9 (November 3, 2026): Climate\n";
+        for by_ai in [false, true] {
+            let (store, course) = demo_at_school();
+            let (kind, title) = (MaterialKind::File, "Course schedule.pdf");
+            put(&store, "file/schedule", kind, title, table, "2026-09-01");
+            let row = after_a_sync(&store, &course).remove(0);
+            let id = match by_ai {
+                true => read_by_ai(&store, &row, row.calendar.clone()),
+                false => row.id,
+            };
+            assert!(!has_the_schools_week(&accept(&store, id).calendar));
+            remove(&store, "file/schedule");
+            let waiting = after_a_sync(&store, &course);
+            let asks: Vec<_> = waiting.iter().map(|row| &row.calendar).collect();
+            assert_eq!(asks.len(), usize::from(!by_ai));
+            assert!(asks.into_iter().all(has_the_schools_week));
+            let found = own_scan(&store, &course).unwrap();
+            assert!(has_the_schools_week(&found.calendar));
         }
     }
 
