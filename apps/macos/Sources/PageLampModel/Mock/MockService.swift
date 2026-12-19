@@ -42,9 +42,12 @@ public actor MockService: PageLampService {
     /// How often each call ran (tests).
     public private(set) var calls: [String: Int] = [:]
 
+    /// - Parameter sharing: the student's answers about sharing a course's materials given before
+    ///   the start, by course code (tests, snapshots); the other courses aren't answered.
     public init(
         scenario: MockScenario = .preview,
         timing: Timing = .interactive,
+        sharing: [String: MaterialSharing] = [:],
         calendar: Calendar = .current,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -57,6 +60,11 @@ public actor MockService: PageLampService {
         // As in the Tauri mock: DEMO205's materials may not be shared with a cloud AI service.
         if let demo205 = db.courses.first(where: { $0.course.code == "DEMO205" }) {
             db.features.sharing[demo205.course.id] = .notAllowed
+        }
+        for course in db.courses {
+            if let code = course.course.code, let answer = sharing[code] {
+                db.features.sharing[course.course.id] = answer
+            }
         }
         db.features.prepareNoteOnMonday = scenario == .weeklyNoteMonday
     }

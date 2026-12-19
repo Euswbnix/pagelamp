@@ -120,6 +120,12 @@ public final class CostEstimateModel {
         request != nil && estimate != nil && !blocked && !loading
     }
 
+    /// Held only for the student's answer about sharing the course's materials (question (b),
+    /// design D37): the button that would start the run asks instead.
+    public var asksFirst: Bool {
+        request != nil && !loading && block?.awaitsSharingAnswer == true
+    }
+
     /// The cost line shows (hidden for the course and setup gates, which have no amount).
     public var showsCost: Bool {
         guard request != nil, estimate != nil else { return false }

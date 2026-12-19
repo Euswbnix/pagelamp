@@ -14,6 +14,8 @@ public enum AiCodes {
         case .courseAiTurnedOff: "course_ai_turned_off"
         case .courseHidden: "course_hidden"
         case .noReadableMaterials: "no_readable_materials"
+        case .materialSharingUnanswered: "material_sharing_unanswered"
+        case .materialSharingNotSure: "material_sharing_not_sure"
         case .materialSharingNotAllowed: "material_sharing_not_allowed"
         case .sourceChoicesUnreadable: "source_choices_unreadable"
         case .codingPlanKey: "coding_plan_key"

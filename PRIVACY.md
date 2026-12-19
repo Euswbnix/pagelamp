@@ -29,7 +29,6 @@ who build PageLamp never receive your data.
 | **(next)** Your reminder settings (which reminders, on which day and at what time, and your answer to *Keep PageLamp in the tray and start it at login*) and the reminders already shown, with when each was shown (each by an id made of the reminder's kind and a deadline's id and due time, or of a date) | the same database; shown ids more than 60 days old are removed the next time a reminder is marked shown | so each reminder is shown once |
 | **(next)** Whether to prepare your weekly note on Mondays, and the last Monday PageLamp tried to prepare it by itself | the same database | so PageLamp tries it by itself at most once a Monday |
 | **(next)** A login item, if you turn on *Keep PageLamp in the tray and start it at login* | macOS `~/Library/LaunchAgents/dev.pagelamp.desktop.plist`; Windows the `PageLamp` value in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (Windows may also keep a `PageLamp` value under `…\Explorer\StartupApproved\Run`); Linux `~/.config/autostart/PageLamp.desktop` | to start PageLamp in the background when you log in |
-| **(next)** For each course, whether PageLamp showed the one-time reminder about sharing its materials with AI services, and when | the same database, until the course's data is deleted (after you remove the course, when it's gone from its course folder, or with its source) or you run `pagelamp ai remove --all` | so the reminder is shown only once |
 
 PageLamp does **not** store assignment instructions or submissions — only assignment titles, due
 dates and links; **(v0.3)** an assignment or a quiz can also appear, by title and link, in the
@@ -81,20 +80,21 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   only after you have read what that model receives. Each runs only when you start it, except a
   weekly note PageLamp prepares by itself on Mondays, and only if you turned that on with a model
   you added yourself (see below). Plans and weekly notes send the structure of your courses, never
-  material text. Syllabus readings and explanations send material text, and a model in the cloud
-  never gets the material text of a course you answered `not-allowed` for.
+  material text. Syllabus readings and explanations send material text: to a model in the cloud
+  only that of a course you answered `allowed` for (whether its materials may be shared with an AI
+  service).
   - With an API key, it goes to that provider (for example OpenAI or Anthropic) under your API
     account and that provider's terms. What the provider keeps or uses for training depends on those
     terms and your settings with them.
   - With a model on this computer (for example Ollama or LM Studio), it stays on your computer —
     unless you set the model's address to another computer, which then receives it, or the model
     server (such as Ollama) runs that model in the cloud (`pagelamp ai models` marks it "cloud")
-    and passes it on there. The material text of a course you answered `not-allowed` for never
-    goes to such a model (plans and weekly notes send its structure only). Before each reading,
-    plan, explanation or weekly note, PageLamp asks Ollama for its list of models: a model it
-    marks as in the cloud or doesn't list, or an answer that isn't a usable list, counts as in
-    the cloud. If Ollama doesn't answer (not running, too slow), the run stops and nothing is
-    sent.
+    and passes it on there. Such a model gets the material text of a course only once you have
+    answered `allowed` for the course (see below; plans and weekly notes send its structure only).
+    Before each reading, plan, explanation or weekly note, PageLamp asks Ollama for its list of
+    models: a model it marks as in the cloud or doesn't list, or an answer that isn't a usable
+    list, counts as in the cloud. If Ollama doesn't answer (not running, too slow), the run stops
+    and nothing is sent.
     PageLamp trusts that the LM Studio preset's address is LM Studio on this computer, which runs
     its models here. Any other server on this computer (`custom`) can't tell PageLamp where it
     runs a model, so its models count as in the cloud.
@@ -105,11 +105,13 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
     of its modules, the titles and posting dates of its week-numbered materials (also ones whose
     text it doesn't read), and the titles and dates of its class events (these can include a
     deadline that PageLamp doesn't recognize as an assignment, a quiz or an exam). No model gets the
-    material text of a course whose AI access you turned off or whose AI policy is "No AI", and a
-    model in the cloud doesn't get it if you answered `not-allowed` with `pagelamp course sharing`.
-    If you haven't answered, or answered `not-sure`, PageLamp reminds you once per course (again
-    after `pagelamp ai remove --all`), after the first reading that sent that course's material text
-    to a model in the cloud, or was sending it when it stopped or failed.
+    material text of a course whose AI access you turned off or whose AI policy is "No AI". A model
+    in the cloud gets it only once you have answered `allowed` for the course with `pagelamp course
+    sharing`: as long as you haven't answered, or answered `not-sure` or `not-allowed`, nothing of a
+    syllabus reading is sent to it. Changing the answer from `allowed` stops a reading under way
+    there: nothing more is sent, and no dates are kept from it (what was already sent can't be
+    taken back). `pagelamp course calendar <course>` lists the materials a reading would send,
+    before you answer, and sends nothing.
   - *Plan your study* (`pagelamp plan`) sends the structure of your courses, never material
     text: for each visible, active course (or each one you pick), its name, whether its AI
     settings let AI read its materials, its current week, the titles and kinds of this and next
@@ -117,19 +119,21 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
     titles, kinds and dates of its calendar items (deadlines, exams, classes) in the days you plan,
     with PageLamp's ids for the course and those materials, which include your Canvas site's
     address or your folder and file names. Courses whose AI access is off, whose AI policy is "No
-    AI" or that you answered `not-allowed` for are planned from this structure too, also with a
-    model in the cloud; hidden and removed courses are left out. What you type in *Anything to
-    focus on?* (`--note`, up to 500 characters) is sent with it and not kept.
+    AI" or that you haven't answered `allowed` for are planned from this structure too, also with
+    a model in the cloud; hidden and removed courses are left out. If you hide or remove one while
+    a plan or a weekly note is being written, nothing is sent again and the result isn't kept. What
+    you type in *Anything to focus on?* (`--note`, up to 500 characters) is sent with a plan and not
+    kept.
   - *Explain a week* (`pagelamp explain <course>`) sends the text of one week of a course's
     materials (or of its last 14 days' materials when the course's weeks aren't known), with the
     course's name, the week number and the materials' titles. It never runs for a hidden course or
-    a course whose AI access you turned off or whose AI policy is "No AI", nor with a model in the
-    cloud for a course you answered `not-allowed` for. It leaves out links to other sites,
-    materials without readable text, materials whose titles look like graded work (assignments,
-    quizzes, exams…) unless you include them (`--include`), and whatever goes over its length
-    limit. The one-time sharing reminder above counts explanations too: it comes after whichever
-    reading or explanation first sent that course's material text to a model in the cloud, or
-    was sending it when it stopped or failed.
+    a course whose AI access you turned off or whose AI policy is "No AI", and with a model in the
+    cloud only for a course you answered `allowed` for: until then nothing of it is sent, and
+    changing the answer stops it like a reading: nothing more is sent, and no explanation is kept
+    from it. An explanation that waits for your answer lists the materials it would send. It leaves
+    out links to other sites, materials without readable text, materials whose
+    titles look like graded work (assignments, quizzes, exams…) unless you include them
+    (`--include`), and whatever goes over its length limit.
   - The *Weekly note* (`pagelamp note`) sends the same kind of structure, never material text,
     whatever each course's AI settings or sharing answer: your visible, active courses (with where
     each is in its term, such as a break), the calendar items (deadlines, exams, classes) in the
@@ -192,9 +196,10 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   lends are described as another course's of the same session, and copied dates as your own).
 - **(next) Sharing a course's materials with AI services:** `pagelamp course sharing <course>
   allowed|not-sure|not-allowed` (the app's screens for it are still turned off) records your
-  answer, for example from the syllabus. With
-  *not-allowed*, models in the cloud that PageLamp itself runs never get that course's material
-  text; your own AI app isn't affected.
+  answer, for example from the syllabus. Only with *allowed* do models in the cloud that PageLamp
+  itself runs get that course's material text; with any other answer, or none, they don't. Models on
+  this computer and your own AI app aren't affected. Without an answer, the command shows the one
+  you gave and what each answer does.
 - **(v0.3) Automatic sync:** *Sources & sync → Automatic sync* (Off, Once a day, Twice a day).
   With it off, PageLamp syncs only when you press Sync. CLI: `pagelamp sync --auto off`.
 - **(v0.3) Update checks:** *Settings → Updates → Check for updates automatically*. With it off,

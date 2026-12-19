@@ -556,7 +556,9 @@ struct PlanModelTests {
 
     @Test("a model without a price: Use It Anyway, once, then the run can go")
     func unpriced() async throws {
-        let estimate = CostEstimateModel(service: mock(.aiUnpriced), debounce: .zero)
+        let service = mock(.aiUnpriced)
+        try await service.setCourseMaterialSharing(course: "DEMO101", answer: .allowed)
+        let estimate = CostEstimateModel(service: service, debounce: .zero)
         estimate.update(.weeklyExplanation(course: "DEMO101", week: nil))
         await estimate.settle()
         #expect(estimate.block == .priceUnknownNotAcknowledged && !estimate.canGenerate && estimate.showsCost)

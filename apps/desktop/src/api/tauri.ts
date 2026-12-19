@@ -157,6 +157,8 @@ export function createTauriApi(): PageLampApi {
         options,
         onEvent: eventChannel(onEvent),
       }),
+    explanationMaterials: (courseId, week, include) =>
+      call("explanation_materials", { course: courseId, week, include }),
     savedExplanations: (courseId, week) => call("saved_explanations", { course: courseId, week }),
     deleteExplanation: (generationId) => call("delete_explanation", { generationId }),
     aiOutputLanguage: () => call("ai_output_language"),

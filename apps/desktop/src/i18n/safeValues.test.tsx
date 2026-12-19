@@ -30,8 +30,11 @@ describe("interpolated values are data, never template", () => {
 
   it("keeps the AI screens' course and service names literal", () => {
     const ai = i18n.getFixedT("en", "ai");
-    expect(ai("sharing.reminder.body", { course: "{{service}}", service: "OpenAI" })).toBe(
-      "PageLamp sent text from {{service}}'s materials to OpenAI. If you're not sure it's allowed, check the syllabus or ask your instructor.",
+    expect(ai("sharing.ask.title", { course: "{{service}} <b>1</b>" })).toBe(
+      "Can {{service}} <b>1</b>'s materials be shared with an AI service?",
+    );
+    expect(ai("sharing.ask.viaLocal", { service: "{{product}}" })).toBe(
+      "{{product}} runs on this computer, but PageLamp can't confirm that this model does too, so it counts as a cloud service.",
     );
     expect(ai("backend.removeTitle", { name: "$t(ai:settings.title)" })).toBe(
       "Remove $t(ai:settings.title)?",

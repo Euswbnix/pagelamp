@@ -7,7 +7,7 @@ use std::sync::Arc;
 use chrono::{SubsecRound, Utc};
 use pagelamp_app::ai::{
     AI_FEATURES, BackendProblem, BackendRef, BackendState, CostBasis, EstimateRequest,
-    ExplainOptions, LocalServerKind, ModelChoice, OutputLanguage, StructuredOutputTier,
+    ExplainOptions, HeldCourse, LocalServerKind, ModelChoice, OutputLanguage, StructuredOutputTier,
 };
 use pagelamp_app::{App, AppErrorKind};
 use pagelamp_core::ai::{
@@ -340,6 +340,8 @@ async fn the_estimate_prices_the_run_s_answer_format() {
     let temp = tempfile::tempdir().unwrap();
     let (app, secrets) = app_in(temp.path());
     seed_course(&app);
+    app.set_course_material_sharing("DEMO101", MaterialSharing::Allowed)
+        .unwrap();
     let quiz = seed_quiz(&app);
     let backend = add_cloud_openai(&app, &secrets);
     app.set_feature_model(
@@ -391,6 +393,8 @@ async fn the_estimate_prices_what_include_sends() {
     let temp = tempfile::tempdir().unwrap();
     let (app, secrets) = app_in(temp.path());
     seed_course(&app);
+    app.set_course_material_sharing("DEMO101", MaterialSharing::Allowed)
+        .unwrap();
     let quiz = seed_quiz(&app);
     let backend = add_cloud_openai(&app, &secrets);
     app.set_feature_model(
@@ -478,6 +482,10 @@ async fn the_estimate_says_what_would_block_a_run() {
         .unwrap()
     };
     choose("gpt-6-luna");
+    // Nobody has said yet whether the course may be shared.
+    assert_eq!(block(&app), Some(BlockReason::MaterialSharingUnanswered));
+    app.set_course_material_sharing("DEMO101", MaterialSharing::Allowed)
+        .unwrap();
     // Blocks after the gate keep the full estimate (the UI shows the amount).
     let pending = app.estimate_generation(&request).unwrap();
     assert_eq!(
@@ -493,7 +501,10 @@ async fn the_estimate_says_what_would_block_a_run() {
     assert!(ok.price_known && ok.micro_usd_upper.unwrap() > 0, "{ok:?}");
     assert!(ok.input_tokens > 0);
 
-    // Question (b): material text never goes to a cloud backend for a "not allowed" course.
+    assert_eq!((ok.courses, ok.awaiting_answer), (1, 0));
+    assert!(ok.held.is_empty());
+
+    // Question (b): only a course answered "allowed" gives its text to a cloud backend.
     app.set_course_material_sharing("DEMO101", MaterialSharing::NotAllowed)
         .unwrap();
     // The gate's blocks (question (b) among them) carry no numbers: nothing would be sent.
@@ -510,9 +521,34 @@ async fn the_estimate_says_what_would_block_a_run() {
         ),
         (None, 0, false)
     );
-    app.set_course_material_sharing("DEMO101", MaterialSharing::NotSure)
+    assert_eq!(not_allowed.held[0].course_id, COURSE);
+    assert_eq!(not_allowed.awaiting_answer, 0, "it is answered");
+    // No answer yet, or "not sure", holds it just as much (D37), and waits for the student.
+    for (answer, reason) in [
+        (
+            MaterialSharing::NotSure,
+            BlockReason::MaterialSharingNotSure,
+        ),
+        (
+            MaterialSharing::Unanswered,
+            BlockReason::MaterialSharingUnanswered,
+        ),
+    ] {
+        app.set_course_material_sharing("DEMO101", answer).unwrap();
+        let held = app.estimate_generation(&request).unwrap();
+        assert_eq!((held.would_block, held.input_tokens), (Some(reason), 0));
+        assert_eq!((held.courses, held.awaiting_answer), (0, 1));
+        assert_eq!(
+            held.held,
+            [HeldCourse {
+                course_id: COURSE.into(),
+                reason
+            }]
+        );
+    }
+    app.set_course_material_sharing("DEMO101", MaterialSharing::Allowed)
         .unwrap();
-    assert_eq!(block(&app), None, "not sure proceeds (D37 option 2)");
+    assert_eq!(block(&app), None);
 
     // The gate's own blocks come first.
     Store::open(&app.db_path())

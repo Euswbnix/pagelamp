@@ -30,6 +30,8 @@ public enum CourseLoadable<Value: Sendable & Equatable>: Equatable, Sendable {
 /// Dates…") open the inspector scrolled to one of them.
 public enum CourseInspectorSection: String, CaseIterable, Hashable, Sendable {
     case aiPolicy
+    /// Whether the course's materials may be shared with an AI service (where Explain is on).
+    case materialSharing
     case courseMaterials
     case termDates
     case course

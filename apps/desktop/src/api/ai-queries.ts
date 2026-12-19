@@ -2,9 +2,16 @@
 // readable. Same rules: screens read through these hooks, keys never hold a secret, and API keys
 // travel only as mutation variables with `gcTime: 0` (dropped as soon as the call settles).
 
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  matchQuery,
+  useIsMutating,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { useSharingReminders } from "@/stores/sharingReminders";
+import { useSharingAnswer } from "@/stores/sharingAnswer";
 import type { CodexSource } from "./ai";
 import {
   type AiFeature,
@@ -217,19 +224,35 @@ export function useSetMonthlyBudget() {
   });
 }
 
-/** Question (b). Changes the course views too, so it refreshes everything. */
+/**
+ * Question (b). Changes the course views too, so it refreshes everything, and is done once that
+ * is. Answers are saved one after the other, so the student's last one is the one that stays.
+ * Codex's status is left out: no answer changes it, and it waits for a reading through the plan
+ * to finish, so a "no" given next, which stops that reading, would wait for it too.
+ */
 export function useSetCourseMaterialSharing() {
   const api = useApi();
   const client = useQueryClient();
   return useMutation({
+    scope: { id: "material-sharing" },
     mutationFn: (v: { courseId: string; answer: MaterialSharing }) =>
       api.setCourseMaterialSharing(v.courseId, v.answer),
-    onSuccess: (_, v) => {
-      // Answered, wherever in the app: the course's pending question (b) reminder is done.
-      useSharingReminders.getState().settle(v.courseId);
-      return client.invalidateQueries({ queryKey: queryKeys.all });
-    },
+    onSuccess: () =>
+      client.invalidateQueries({
+        queryKey: queryKeys.all,
+        predicate: (query) => !matchQuery({ queryKey: aiKeys.codex() }, query),
+      }),
   });
+}
+
+/**
+ * Whether an answer to question (b) is still being saved, or chosen and about to be, here or on
+ * another screen: until it is stored, a run would go by the answer before it.
+ */
+export function useSavingMaterialSharing(): boolean {
+  const chosen = useSharingAnswer((s) => s.chosen);
+  const saving = useIsMutating({ predicate: (m) => m.options.scope?.id === "material-sharing" });
+  return chosen || saving > 0;
 }
 
 export function useRemoveAllAiData() {

@@ -26,8 +26,8 @@ struct MockFeatures: Sendable {
     var shownReminders: Set<String> = []
     /// Removed courses, with the course to put back on restore.
     var removed: [MockRemoval] = []
-    /// Model runs in flight, the ones asked to stop, the study plan drafts, the explanations, the
-    /// courses already asked about sharing their materials, and the weekly notes.
+    /// Model runs in flight, the ones asked to stop, the study plan drafts, the explanations and
+    /// the weekly notes.
     var runs = MockRuns()
 }
 
@@ -38,8 +38,6 @@ struct MockRuns: Sendable {
     var acceptedDrafts: Set<String> = []
     /// Kept explanations, newest first (the facade's `created_at DESC, rowid DESC`).
     var explanations: [WeeklyExplanation] = []
-    /// Courses whose reminder about sharing materials was shown (the facade's `reminders_shown`).
-    var sharingReminded: Set<String> = []
     /// Kept weekly notes, newest first.
     var notes: [WeeklyNote] = []
 }

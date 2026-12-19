@@ -1,11 +1,13 @@
 // Weekly explanations in the mock (M3; design §5.2): the course's rules first (a course that isn't
-// readable is blocked with its reason), the AI gate, the run's events (no text before the end),
+// readable is blocked with its reason), the AI gate (question (b) included: a cloud model reads a
+// course only once it is answered "allowed"), the run's events (no text before the end),
 // an explanation of the week's readable materials with every paragraph cited, and the last 5 kept
 // per course and week, newest first. Like the facade: `week: null` explains the week it resolves
 // to, else the materials of the last 14 days (weeks unknown); saved(null) is every week; what
-// looks like graded work is left out unless included, and nothing brings back one over budget.
+// looks like graded work is left out unless included, and nothing brings back one over budget;
+// explanationMaterials lists what a run would send, for the sharing question.
 
-import { type GenEvent, materialSharing } from "../ai";
+import { type BackendRef, type GenEvent, materialSharing } from "../ai";
 import type { PageLampApi } from "../client";
 import { ApiError } from "../errors";
 import type { WeeklyExplanation } from "../explain";
@@ -14,10 +16,12 @@ import { aiMaterialsState, type MaterialView } from "../types";
 import type { MockActivity } from "./activity";
 import type { MockGatedRun } from "./ai";
 import type { MockCourse } from "./fixtures";
+import { notKept } from "./notKept";
 
 type ExplainApi = Pick<
   PageLampApi,
   | "explainWeek"
+  | "explanationMaterials"
   | "savedExplanations"
   | "deleteExplanation"
   | "aiOutputLanguage"
@@ -63,18 +67,18 @@ export function looksLikeAssessment(title: string): boolean {
 }
 
 /**
- * What an explanation reads and leaves out, in pagelamp-core's order (left_out): no readable
- * text first (whatever the title says), then what looks like graded work unless included;
- * the first two readable materials fit the budget and the rest are left out for it, which
- * `include` doesn't change.
- */
-/**
  * The one left-out reason `ExplainOptions.include` brings back (the facade's
  * `LeftOutReason::includable`): a material that looks like graded work, once the student says it
  * isn't. Materials over the length limit stay out whatever `include` says.
  */
 export const INCLUDABLE_REASON: LeftOutReason = "looks_like_assessment";
 
+/**
+ * What an explanation reads and leaves out, in pagelamp-core's order (left_out): no readable
+ * text first (whatever the title says), then what looks like graded work unless included;
+ * the first two readable materials fit the budget and the rest are left out for it, which
+ * `include` doesn't change.
+ */
 export function selectMaterials(
   materials: MaterialView[],
   include: string[],
@@ -145,6 +149,17 @@ export function liftedIncludes(
   return liftedOf(selectMaterials(materials, include).read, include);
 }
 
+/** Whether an explanation of that week has nothing to read (pagelamp-core's no_readable_materials). */
+export function nothingToExplain(
+  c: MockCourse,
+  requestedWeek: number | null,
+  include: string[],
+  now: Date,
+): boolean {
+  const { materials } = explanationWeek(c, requestedWeek, now);
+  return selectMaterials(materials, include).read.length === 0;
+}
+
 function liftedOf(read: MaterialView[], include: string[]): string[] {
   return read.filter((m) => lifts(m, include)).map((m) => m.id);
 }
@@ -154,8 +169,6 @@ export function createExplainMock(deps: {
   respond: <T>(value: T | (() => T), extraLatency?: number) => Promise<T>;
   step: () => Promise<void>;
   activity: MockActivity;
-  /** Courses whose first cloud run already claimed the question (b) reminder (shared). */
-  reminded: Set<string>;
   /** `include`: the materials the run sends although they look like assessments. */
   gate: (
     courseId: string,
@@ -163,24 +176,28 @@ export function createExplainMock(deps: {
     include: string[],
     overrideBudget: boolean,
   ) => Promise<MockGatedRun>;
+  /** Whether the run's backend is still set up (its provider can go while it runs). */
+  backendExists: (backend: BackendRef) => Promise<boolean>;
+  /** The courses there are now, hidden ones too (one can be removed while a run goes on). */
+  courses: () => MockCourse[];
   findCourse: (courseId: string) => MockCourse;
-}): ExplainApi & { cancel: (generationId: string) => void } {
-  const { now, respond, reminded } = deps;
+}): ExplainApi & {
+  cancel: (generationId: string) => void;
+  stopCourse: (courseId: string, cloudOnly: boolean) => void;
+  codexRuns: () => boolean;
+  forget: () => number;
+} {
+  const { now, respond } = deps;
   const saved = new Map<string, WeeklyExplanation[]>();
   const cancelled = new Set<string>();
-  const running = new Set<string>();
+  /** The runs, by generation id. Not known to send to the cloud until their gate has passed. */
+  const running = new Map<string, { courseId: string; cloud: boolean; codex: boolean }>();
   let language: "ui" | "course" = "ui";
 
   const key = (courseId: string, week: number | null) => `${courseId}#${week ?? "recent"}`;
 
-  async function write(
-    courseId: string,
-    requestedWeek: number | null,
-    generationId: string,
-    include: string[],
-    overrideBudget: boolean,
-    onEvent: (event: GenEvent) => void,
-  ): Promise<WeeklyExplanation> {
+  /** What an explanation would read, or the block no model choice changes (the facade's order). */
+  function weekToRead(courseId: string, requestedWeek: number | null, include: string[]) {
     const c = deps.findCourse(courseId);
     const state = aiMaterialsState(c.course);
     if (c.course.hidden) {
@@ -203,34 +220,47 @@ export function createExplainMock(deps: {
         blocked: "no_readable_materials",
       });
     }
+    return { c, state, week, read, leftOut };
+  }
+
+  async function write(
+    courseId: string,
+    requestedWeek: number | null,
+    generationId: string,
+    include: string[],
+    overrideBudget: boolean,
+    onEvent: (event: GenEvent) => void,
+  ): Promise<WeeklyExplanation> {
+    const { c, state, week, read, leftOut } = weekToRead(courseId, requestedWeek, include);
     // Priced with what the run sends, as the facade's run checks its own prompt.
     const run = await deps.gate(c.course.id, week, liftedOf(read, include), overrideBudget);
-    // Once it started (the text went out or was on its way): the course's first cloud run with
-    // question (b) unanswered or "not sure" (D37 option 2), by the answer stored when the run
-    // ends (one given meanwhile counts), claimed then and said before it ends, however it ends
-    // (like the facade).
-    let started = false;
-    const remind = () => {
-      const answer = materialSharing(c.course);
-      const reminder =
-        started &&
-        !run.on_device &&
-        (answer === "unanswered" || answer === "not_sure") &&
-        !reminded.has(c.course.id);
-      if (reminder) {
-        reminded.add(c.course.id);
-        onEvent({ type: "notice", code: "material_sharing_reminder" });
-      }
-      return reminder;
-    };
+    running.set(generationId, {
+      courseId: c.course.id,
+      cloud: !run.on_device,
+      codex: run.backend.kind === "codex",
+    });
     function fail(error: ApiError): never {
-      remind();
       onEvent({ type: "finished", ok: false });
       throw error;
     }
     const stop = () => {
       if (cancelled.has(generationId))
         fail(new ApiError("cancelled", "The explanation was stopped."));
+    };
+    // The facade's last store step: a course that is gone, or closed to this model since, gets no
+    // explanation, however the run ends; its provider gone, nothing it brought back is kept. A
+    // Stop or "Remove all AI data" meanwhile counts too.
+    const kept = async () => {
+      const there = await deps.backendExists(run.backend);
+      const course = deps.courses().find((o) => o.course.id === c.course.id)?.course;
+      if (course && !there) fail(notKept("the week was explained"));
+      const open =
+        course &&
+        !course.hidden &&
+        aiMaterialsState(course) === "readable" &&
+        (run.on_device || materialSharing(course) === "allowed");
+      if (!open) cancelled.add(generationId);
+      stop();
     };
 
     onEvent({ type: "stage", stage: "building_context" });
@@ -246,12 +276,14 @@ export function createExplainMock(deps: {
     // Who it runs on, nothing else of the gate's answer.
     const { backend_label, model, on_device } = run;
     onEvent({ type: "started", generation_id: generationId, backend_label, model, on_device });
-    started = true;
     onEvent({ type: "stage", stage: "waiting_for_model" });
     await deps.step();
     stop();
     // The provider fails the request once it started (the "ai-errors" endpoint).
-    if (run.failure) fail(run.failure);
+    if (run.failure) {
+      await kept();
+      fail(run.failure);
+    }
     const usage = {
       input_tokens: 6_400 * read.length,
       cached_input_tokens: 0,
@@ -260,8 +292,7 @@ export function createExplainMock(deps: {
     onEvent({ type: "usage", usage });
     onEvent({ type: "stage", stage: "validating" });
     await deps.step();
-    stop();
-    const reminder = remind();
+    await kept();
     onEvent({ type: "finished", ok: true });
 
     const explanation: WeeklyExplanation = {
@@ -275,7 +306,7 @@ export function createExplainMock(deps: {
         estimated: false,
         prompt_version: 1,
         usage,
-        est_cost_micro_usd: run.on_device ? null : 3_100,
+        est_cost_micro_usd: run.on_device ? 0 : run.priced ? 3_100 : null,
         context: summary,
       },
       course_id: c.course.id,
@@ -296,7 +327,6 @@ export function createExplainMock(deps: {
       check_questions: read.map((m) => `What is the main point of ${m.title}?`),
       left_out: leftOut,
       stale: false,
-      sharing_reminder: reminder,
       dropped_citations: 0,
       cite_ai_use: c.course.ai_policy === "allowed_with_citation",
     };
@@ -309,7 +339,7 @@ export function createExplainMock(deps: {
     explainWeek: async (courseId, week, generationId, options, onEvent) => {
       if (running.has(generationId))
         throw new ApiError("busy", "This explanation is being written.");
-      running.add(generationId);
+      running.set(generationId, { courseId, cloud: false, codex: false });
       try {
         return await deps.activity.during("generation", { generation_id: generationId }, () =>
           write(
@@ -326,6 +356,16 @@ export function createExplainMock(deps: {
         cancelled.delete(generationId);
       }
     },
+    // Whatever was answered about sharing them: titles only, nothing is sent.
+    explanationMaterials: (courseId, week, include) =>
+      respond(() =>
+        weekToRead(courseId, week, include).read.map((m) => ({
+          material_id: m.id,
+          title: m.title,
+          url: m.url ?? null,
+          in_part: false,
+        })),
+      ),
     savedExplanations: (courseId, week) =>
       respond(() => {
         const c = deps.findCourse(courseId);
@@ -354,6 +394,27 @@ export function createExplainMock(deps: {
       }),
     cancel: (generationId) => {
       if (running.has(generationId)) cancelled.add(generationId);
+    },
+    /**
+     * A course's AI settings changed: its explanations stop (the facade's stop_course_runs).
+     * `cloudOnly` (an answer other than "allowed"): only those that send to the cloud.
+     */
+    stopCourse: (courseId, cloudOnly) => {
+      for (const [id, r] of running) {
+        if (r.courseId === courseId && (r.cloud || !cloudOnly)) cancelled.add(id);
+      }
+    },
+    codexRuns: () => [...running.values()].some((r) => r.codex),
+    // "Remove all AI data": the kept explanations go, and the output language is the default
+    // again (an AI setting, as in the facade). How many explanations went.
+    forget: () => {
+      // Runs going on stop and keep nothing, as the facade's cancel_all.
+      for (const id of running.keys()) cancelled.add(id);
+      let removed = 0;
+      for (const list of saved.values()) removed += list.length;
+      saved.clear();
+      language = "ui";
+      return removed;
     },
   };
 }

@@ -3,7 +3,7 @@
 
 use pagelamp_app::ApplySkipReason;
 use pagelamp_app::ai::{AdminVisibility, CostKind, DisclosureFacts, RetentionFact, TrainingFact};
-use pagelamp_core::ai::{AiFeature, BlockReason, ModelErrorKind};
+use pagelamp_core::ai::{AiFeature, BlockReason, MaterialSharing, ModelErrorKind};
 use pagelamp_core::brand::{CLI_NAME, PRODUCT_NAME};
 
 /// docs/ARCHITECTURE.md §3 rule 8: shown by `mcp-config` and on the first `… add`.
@@ -66,13 +66,13 @@ pub fn disclosure(facts: &DisclosureFacts, checked: bool) -> String {
         format!(
             "  • {name} runs on this computer, but {PRODUCT_NAME} can't confirm that this model \
              does: {name} may pass what {PRODUCT_NAME} sends it on to a cloud service (Ollama \
-             does this for its cloud models). {}",
+             does this for its cloud models). {}{}",
             if checked {
-                "The material text of courses you answered not-allowed for is never sent to it."
+                "The"
             } else {
-                "If it runs this model in the cloud, the material text of courses you answered \
-                 not-allowed for is never sent to it."
-            }
+                "If it runs this model in the cloud, the"
+            },
+            only_allowed()
         )
     } else if facts.on_device {
         format!("  • {name} runs on this computer: nothing leaves it.")
@@ -83,7 +83,10 @@ pub fn disclosure(facts: &DisclosureFacts, checked: bool) -> String {
             .as_deref()
             .map(|url| format!(" ({url})"))
             .unwrap_or_default();
-        format!("  • It goes to {name} under your account and {name}'s terms{terms}.")
+        format!(
+            "  • It goes to {name} under your account and {name}'s terms{terms}. The{}",
+            only_allowed()
+        )
     });
     lines.push(match &facts.training {
         TrainingFact::NoTraining => format!("  • Training: {name} says it doesn't train on it."),
@@ -160,6 +163,14 @@ pub fn disclosure(facts: &DisclosureFacts, checked: bool) -> String {
     lines.join("\n")
 }
 
+/// The end of "The …" in a note about a model in the cloud: question (b)'s rule.
+fn only_allowed() -> String {
+    format!(
+        " text of a course's materials is only sent once you answered allowed for the course \
+         (`{CLI_NAME} course sharing`)."
+    )
+}
+
 /// Before both notes of an Ollama model chosen with `--no-check`.
 pub fn either_place(name: &str) -> String {
     format!(
@@ -173,8 +184,8 @@ pub fn either_place(name: &str) -> String {
 /// asked, so it may well have one).
 pub fn unpriced_model(unchecked: bool) -> String {
     format!(
-        "{} {PRODUCT_NAME} can't estimate its cost, so your monthly budget can't stop its runs; \
-         check the usage on the provider's own site.",
+        "{} {PRODUCT_NAME} can't estimate its cost, so it doesn't count toward your monthly budget, \
+         and the budget can't stop its runs; check the usage on the provider's own site.",
         if unchecked {
             format!("If {PRODUCT_NAME} doesn't know this model's price,")
         } else {
@@ -209,6 +220,10 @@ pub fn reading_block_reason(reason: BlockReason) -> String {
             "there is no readable outline or schedule (`{CLI_NAME} course calendar <course>` \
              lists the materials a reading uses)."
         ),
+        _ if reason.awaits_sharing_answer() => format!(
+            "{} `{CLI_NAME} course calendar <course>` lists what a reading would send.",
+            block_reason(reason)
+        ),
         _ => block_reason(reason),
     }
 }
@@ -237,10 +252,22 @@ pub fn block_reason(reason: BlockReason) -> String {
         BlockReason::NoReadableMaterials => {
             "there are no readable materials for that week.".to_string()
         }
+        BlockReason::MaterialSharingUnanswered => format!(
+            "you haven't said yet whether this course's materials may be shared with an AI \
+             service, and this model runs in the cloud, so none of their text is sent. Check the \
+             syllabus or ask your instructor, then answer: `{CLI_NAME} course sharing <course> \
+             allowed` (or `not-allowed`). Or choose a model on this computer."
+        ),
+        BlockReason::MaterialSharingNotSure => format!(
+            "you weren't sure whether this course's materials may be shared with an AI service, \
+             and this model runs in the cloud, so none of their text is sent. Once you know, \
+             answer: `{CLI_NAME} course sharing <course> allowed` (or `not-allowed`). Or choose a \
+             model on this computer."
+        ),
         BlockReason::MaterialSharingNotAllowed => format!(
             "you answered that this course's materials may not be shared with an AI service, and \
-             this model runs in the cloud (`{CLI_NAME} course sharing <course> …`, or choose a \
-             model on this computer)."
+             this model runs in the cloud, so none of their text is sent (`{CLI_NAME} course \
+             sharing <course> allowed` if that has changed, or choose a model on this computer)."
         ),
         BlockReason::SourceChoicesUnreadable => sources_unreadable(),
         BlockReason::CodingPlanKey => {
@@ -301,42 +328,41 @@ pub fn model_error(kind: ModelErrorKind) -> &'static str {
     }
 }
 
-/// After `course sharing … not-allowed`.
-pub fn sharing_not_allowed_note() -> String {
-    format!(
-        "{PRODUCT_NAME} won't send this course's material text to cloud models it runs; models \
-         on this computer and your own AI app (over MCP) are not affected."
-    )
+/// `text` with the course its commands are about in place of `<course>`.
+pub fn for_course(text: &str, course: &str) -> String {
+    text.replace("<course>", &shell_arg(course))
 }
 
-/// The one-time question (b) reminder, after a course's first cloud reading (D37 option 2).
-pub fn sharing_reminder_note() -> String {
-    format!(
-        "This course's material text was just sent to a cloud AI service. Check whether your \
-         instructor allows that, then record it: `{} course sharing <course> allowed | \
-         not-sure | not-allowed`.",
-        pagelamp_core::brand::CLI_NAME
-    )
+/// The word `course sharing` takes for an answer ("unanswered" has none).
+pub fn sharing_word(answer: MaterialSharing) -> &'static str {
+    match answer {
+        MaterialSharing::Unanswered => "not answered yet",
+        MaterialSharing::Allowed => "allowed",
+        MaterialSharing::NotSure => "not-sure",
+        MaterialSharing::NotAllowed => "not-allowed",
+    }
 }
 
-/// The same, after a reading that sent the material text but stopped or failed.
-pub fn sharing_reminder_after_failure_note() -> String {
-    sharing_reminder_after_stopped("reading")
+/// What an answer to "may this course's materials be shared with an AI service?" does.
+pub fn sharing_meaning(answer: MaterialSharing) -> String {
+    match answer {
+        MaterialSharing::Allowed => format!(
+            "{PRODUCT_NAME} may send this course's material text to the cloud model you chose, \
+             when you ask it to read the course."
+        ),
+        MaterialSharing::Unanswered | MaterialSharing::NotSure => format!(
+            "{PRODUCT_NAME} holds this course's material text back from cloud models until you \
+             answer allowed."
+        ),
+        MaterialSharing::NotAllowed => format!(
+            "{PRODUCT_NAME} won't send this course's material text to cloud models it runs."
+        ),
+    }
 }
 
-/// The same, after an explanation that sent the material text but stopped or failed.
-pub fn sharing_reminder_after_failed_explanation_note() -> String {
-    sharing_reminder_after_stopped("explanation")
-}
-
-fn sharing_reminder_after_stopped(run: &str) -> String {
-    format!(
-        "This course's material text went to a cloud AI service, or was on its way when the \
-         {run} stopped. Check whether your instructor allows that, then record it: `{} course \
-         sharing <course> allowed | not-sure | not-allowed`.",
-        pagelamp_core::brand::CLI_NAME
-    )
-}
+/// What question (b) is not about.
+pub const SHARING_SCOPE: &str =
+    "Models on this computer and your own AI app (over MCP) are not affected.";
 
 /// The automatic sync setting in words (`status`, `sync --auto`).
 pub fn auto_sync(setting: pagelamp_core::auto_sync::AutoSync) -> &'static str {
@@ -411,9 +437,94 @@ pub fn copy_skipped(reason: ApplySkipReason, course: &str) -> String {
 #[cfg(test)]
 mod tests {
     use pagelamp_app::ApplySkipReason;
+    use pagelamp_app::ai::{
+        AdminVisibility, CostKind, DisclosureFacts, Recipient, RetentionFact, TrainingFact,
+    };
+    use pagelamp_core::ai::{BlockReason, MaterialSharing};
     use pagelamp_core::source::CourseSyncSummary;
 
-    use super::{copy_skipped, coverage_line};
+    use super::{
+        block_reason, copy_skipped, coverage_line, disclosure, for_course, reading_block_reason,
+        sharing_meaning,
+    };
+
+    /// Question (b)'s reasons say that no text is sent, and the exact command that answers, with
+    /// the course as one argument; a reading that waits for it also where to see what it sends.
+    #[test]
+    fn what_waits_for_the_sharing_answer_names_the_commands() {
+        let course = "DEM240H7 F LEC0101 20289";
+        let mut waiting = Vec::new();
+        for reason in BlockReason::ALL {
+            let explained = for_course(&block_reason(reason), course);
+            let reading = for_course(&reading_block_reason(reason), course);
+            assert!(!explained.contains("<course>") && !reading.contains("<course>"));
+            let answers = format!("`pagelamp course sharing \"{course}\" allowed`");
+            let lists = format!("`pagelamp course calendar \"{course}\"` lists what");
+            let about_sharing = reason.as_str().starts_with("material_sharing_");
+            for text in [&explained, &reading] {
+                assert_eq!(text.contains(&answers), about_sharing, "{text}");
+                assert_eq!(
+                    text.contains("none of their text is sent"),
+                    about_sharing,
+                    "{text}"
+                );
+            }
+            assert!(!explained.contains(&lists), "{explained}");
+            assert_eq!(reading.contains(&lists), reason.awaits_sharing_answer());
+            if reason.awaits_sharing_answer() {
+                waiting.push(reason.as_str());
+            }
+        }
+        assert_eq!(
+            waiting,
+            ["material_sharing_unanswered", "material_sharing_not_sure"]
+        );
+    }
+
+    /// Only "allowed" is said to send anything.
+    #[test]
+    fn each_sharing_answer_says_what_it_does_in_a_sentence() {
+        for answer in MaterialSharing::ALL {
+            let meaning = sharing_meaning(answer);
+            assert_eq!(meaning.matches(". ").count(), 0, "one sentence: {meaning}");
+            let sends = meaning.starts_with("PageLamp may send");
+            assert_eq!(sends, answer == MaterialSharing::Allowed, "{meaning}");
+        }
+    }
+
+    /// The note of a model in the cloud says the rule of question (b); one here needs none.
+    #[test]
+    fn only_a_cloud_model_s_note_speaks_of_the_sharing_answer() {
+        let rule = "is only sent once you answered allowed for the course";
+        for (on_device, cost) in [
+            (true, CostKind::FreeOnDevice),
+            (false, CostKind::ApiBilling),
+            (false, CostKind::PlanCredits),
+            (false, CostKind::SelfHosted),
+            (false, CostKind::CloudViaLocal),
+        ] {
+            let note = disclosure(
+                &DisclosureFacts {
+                    version: 1,
+                    sends: Vec::new(),
+                    recipient: Recipient {
+                        name: "Demo AI".into(),
+                        terms_url: None,
+                    },
+                    training: TrainingFact::Unknown,
+                    retention: RetentionFact::ProviderTerms,
+                    admin_visibility: AdminVisibility::No,
+                    min_age: None,
+                    guardian_permission: false,
+                    cost,
+                    on_device,
+                    location: None,
+                },
+                true,
+            );
+            assert_eq!(note.contains(rule), !on_device, "{note}");
+        }
+    }
 
     #[test]
     fn a_course_with_a_calendar_is_skipped_with_the_command_that_shows_it() {

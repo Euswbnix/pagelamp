@@ -1,9 +1,10 @@
 //! Per-wire golden test of the gate (design §4.4, M1 DoD 2): the HTTP request body each wire
 //! actually sends never contains text of a course that isn't `readable`, for an explanation
-//! context, a syllabus reading's context and a structure-only plan context. Nor, in a syllabus
+//! context, a syllabus reading's context and a structure-only plan context; nor text of a
+//! readable course whose sharing the student hasn't answered "allowed"; nor, in a syllabus
 //! reading, anything of a material the student removed. Synthetic DEMO courses with canary words.
 
-use pagelamp_core::ai::{BlockReason, Destination, Effort};
+use pagelamp_core::ai::{BlockReason, Destination, Effort, MaterialSharing};
 use pagelamp_core::ai_gate::{
     ContextBudget, GateError, GatedContext, PlanScope, assemble, calendar_context, plan_context,
     week_context,
@@ -109,6 +110,13 @@ fn store() -> Store {
     store.set_course_ai_access(&off, false).unwrap();
     let hidden = course(&store, "DEMO404", "hiddencanary");
     store.set_course_hidden(&hidden, true).unwrap();
+    for course in store.list_courses(true).unwrap() {
+        store
+            .set_course_material_sharing(&course.id, MaterialSharing::Allowed)
+            .unwrap();
+    }
+    // Readable, but nobody has answered yet whether it may be shared.
+    course(&store, "DEMO505", "unansweredcanary");
     store
 }
 
@@ -135,12 +143,13 @@ fn reading(store: &Store, code: &str) -> Result<GatedContext, GateError> {
     )
 }
 
-/// What no request may carry of the other courses: text of one that isn't readable, and anything
-/// of the hidden one, its name included.
+/// What no request may carry of the other courses: text of one that isn't readable or isn't
+/// allowed, and anything of the hidden one, its name included.
 fn check_other_courses(wire: &str, body: &str) {
     for trace in [
         "withheldcanary",
         "turnedoffcanary",
+        "unansweredcanary",
         "hiddencanary",
         "DEMO404",
     ] {
@@ -222,7 +231,7 @@ fn no_wire_ever_sends_text_of_a_course_that_is_not_readable() {
 
 /// CAL-45 `calendar_wire_golden` (the HTTP wires; Codex's stdin is below): a syllabus reading's
 /// request carries its own course's text only, as data, and nothing of a material the student
-/// removed; a course that isn't `readable` gives no request at all.
+/// removed; a course that isn't `readable`, or not answered "allowed", gives no request at all.
 #[test]
 fn calendar_wire_golden() {
     let store = store();
@@ -241,6 +250,7 @@ fn calendar_wire_golden() {
         ("DEMO202", BlockReason::CourseAiTurnedOff),
         ("DEMO303", BlockReason::CoursePolicyProhibited),
         ("DEMO404", BlockReason::CourseHidden),
+        ("DEMO505", BlockReason::MaterialSharingUnanswered),
     ] {
         match reading(&store, code) {
             Err(GateError::Blocked(reason)) => assert_eq!(reason, expected, "{code}"),

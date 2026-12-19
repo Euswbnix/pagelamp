@@ -1,5 +1,5 @@
 import { defaultScheduler, notifyManager } from "@tanstack/react-query";
-import { act, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { type AiBackendStatus, backendKey, type EstimateRequest } from "@/api/ai";
@@ -8,7 +8,7 @@ import { createMockApi } from "@/api/mock";
 import { DEMO101, DEMO205 } from "@/features/course/testing";
 import { renderWithProviders } from "@/test/render";
 import { GenerateButton } from "./GenerateButton";
-import { MaterialSharingReminder, SharingNotAllowedNotice } from "./MaterialSharingNotices";
+import { SharingNotAllowedNotice } from "./MaterialSharingNotices";
 
 const reading = (course: string): EstimateRequest => ({
   feature: "course_calendar",
@@ -159,6 +159,9 @@ describe("≈ $x before Generate", () => {
       repair_possible: false,
       price_known: false,
       would_block: "nothing_to_write",
+      courses: 0,
+      held: [],
+      awaiting_answer: 0,
     });
     const onGenerate = vi.fn();
     const { user } = renderWithProviders(
@@ -213,33 +216,15 @@ describe("≈ $x before Generate", () => {
 });
 
 describe("question (b) notices", () => {
-  it("reminds once, without blocking, and records the answer given inline", async () => {
-    const onClose = vi.fn();
-    const { user, api } = renderWithProviders(
-      <MaterialSharingReminder
-        courseId={DEMO101}
-        courseName="DEMO101"
-        service="OpenAI"
-        onClose={onClose}
-      />,
-    );
-    const save = vi.spyOn(api, "setCourseMaterialSharing");
-    expect(
-      screen.getByRole("heading", {
-        name: "Check whether your instructor allows sharing course materials with AI services",
-      }),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/sent text from DEMO101's materials to OpenAI/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Yes, it's allowed" }));
-    expect(save).toHaveBeenCalledWith(DEMO101, "allowed");
-    await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
-  });
-
   it("offers what still works when sharing isn't allowed", async () => {
     const onUseLocal = vi.fn();
     const { user } = renderWithProviders(
-      <SharingNotAllowedNotice courseId={DEMO205} courseName="DEMO205" onUseLocal={onUseLocal} />,
+      <SharingNotAllowedNotice courseId={DEMO205} courseName="DEMO205" onUseLocal={onUseLocal}>
+        <p>You can still do this.</p>
+      </SharingNotAllowedNotice>,
     );
+    expect(screen.getByText("You can still do this.")).toBeInTheDocument();
+    expect(screen.getByText(/sends none of their text to a cloud service\.$/)).toBeInTheDocument();
     expect(screen.getByText(/DEMO205's materials may not be shared/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /structure only/ })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Use a model on this computer" }));
@@ -248,6 +233,109 @@ describe("question (b) notices", () => {
       "href",
       `/courses/${encodeURIComponent(DEMO205)}?tab=policy`,
     );
+  });
+});
+
+describe("a screen that asks question (b) in place of Generate", () => {
+  const sharing = { courseId: DEMO101, courseName: "DEMO101", materials: <p>Its notes</p> };
+
+  async function held(answer: "unanswered" | "not_allowed") {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "ai-key" });
+    await api.setCourseMaterialSharing(DEMO101, answer);
+    return api;
+  }
+
+  it("asks it with the screen's own materials, then offers Generate", async () => {
+    const onGenerate = vi.fn();
+    const { user, api } = renderWithProviders(
+      <GenerateButton request={reading(DEMO101)} onGenerate={onGenerate} sharing={sharing} />,
+      { api: await held("unanswered") },
+    );
+    await waitFor(() => expect(generate()).toHaveAttribute("aria-haspopup", "dialog"));
+    expect(generate()).not.toHaveAttribute("aria-disabled");
+    expect(generate()).toHaveAccessibleDescription(/^PageLamp first asks you whether/);
+    await user.click(generate());
+    const sheet = await screen.findByRole("dialog", { name: /^Can DEMO101's materials/ });
+    expect(within(sheet).getByText("Its notes")).toBeInTheDocument();
+    await user.click(within(sheet).getByRole("button", { name: "Yes, it's allowed" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(generate()).not.toHaveAttribute("aria-haspopup"));
+    // Near Generate, with no heading to go to, but not on it: the same key would press it.
+    await waitFor(() => expect(document.body).not.toHaveFocus());
+    expect(document.activeElement).toContainElement(generate());
+    expect(generate()).not.toHaveFocus();
+    expect((await api.listCourses()).find((c) => c.course.id === DEMO101)?.course).toMatchObject({
+      material_sharing: "allowed",
+    });
+    expect(onGenerate).not.toHaveBeenCalled();
+    await user.click(generate());
+    expect(onGenerate).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes a press of its own for each step: an Enter still held from the one before does nothing", async () => {
+    const { user, unmount } = renderWithProviders(
+      <GenerateButton request={reading(DEMO101)} onGenerate={() => {}} sharing={sharing} />,
+      { api: await held("unanswered") },
+    );
+    await waitFor(() => expect(generate()).toHaveAttribute("aria-haspopup", "dialog"));
+    expect(fireEvent.keyDown(generate(), { key: "Enter", repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(generate(), { key: "Enter" })).toBe(true);
+    // Only Enter presses a button while it is down.
+    expect(fireEvent.keyDown(generate(), { key: "Tab", repeat: true })).toBe(true);
+    await user.keyboard("{Escape}");
+    unmount();
+
+    renderWithProviders(<GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />, {
+      scenario: "ai-unpriced",
+    });
+    const unpriced = await screen.findByRole("button", { name: "Use it anyway" });
+    expect(fireEvent.keyDown(unpriced, { key: "Enter", repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(unpriced, { key: "Enter" })).toBe(true);
+  });
+
+  it("leads on to the service's note when that changed since it was accepted", async () => {
+    const onGenerate = vi.fn();
+    const api = createMockApi({
+      latencyMs: 0,
+      syncStepMs: 0,
+      scenario: "ai-disclosure-changed",
+    });
+    await api.setCourseMaterialSharing(DEMO101, "unanswered");
+    const { user } = renderWithProviders(
+      <GenerateButton request={reading(DEMO101)} onGenerate={onGenerate} sharing={sharing} />,
+      { api },
+    );
+    await waitFor(() => expect(generate()).toHaveAttribute("aria-haspopup", "dialog"));
+    // One thing at a time: the course's question first.
+    expect(screen.queryByRole("button", { name: "Read it now" })).toBeNull();
+    await user.click(generate());
+    const sheet = await screen.findByRole("dialog");
+    await user.click(within(sheet).getByRole("button", { name: "Yes, it's allowed" }));
+    const note = await screen.findByRole("button", { name: "Read it now" });
+    await waitFor(() => expect(note).toHaveFocus());
+    expect(generate()).toHaveAttribute("aria-disabled", "true");
+    await user.click(generate());
+    expect(onGenerate).not.toHaveBeenCalled();
+  });
+
+  it("gives the reason, and asks nothing, when the screen gives no course", async () => {
+    const { user } = renderWithProviders(
+      <GenerateButton request={reading(DEMO101)} onGenerate={() => {}} />,
+      { api: await held("unanswered") },
+    );
+    await waitFor(() => expect(generate()).toHaveAccessibleDescription(/You haven't said whether/));
+    expect(generate()).toHaveAttribute("aria-disabled", "true");
+    await user.click(generate());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("doesn't ask again after no", async () => {
+    renderWithProviders(
+      <GenerateButton request={reading(DEMO101)} onGenerate={() => {}} sharing={sharing} />,
+      { api: await held("not_allowed") },
+    );
+    await waitFor(() => expect(generate()).toHaveAttribute("aria-disabled", "true"));
+    expect(generate()).not.toHaveAttribute("aria-haspopup");
   });
 });
 
@@ -285,10 +373,10 @@ describe("a model that a server on this computer may run in the cloud", () => {
     );
     await user.click(screen.getByRole("button", { name: "Read it now" }));
     const sheet = await screen.findByRole("dialog", { name: "Before PageLamp uses Ollama" });
-    // Only the text of their materials is withheld: what it promises, no more.
+    // What it waits for: the text of the materials, no more.
     expect(
       within(sheet).getByText(
-        /The text of the materials of courses you answered “No, it's not allowed” for is never sent to it\.$/,
+        /It gets the text of a course's materials only if you answered “Yes, it's allowed” for the course\.$/,
       ),
     ).toBeInTheDocument();
     // Never read before: nothing changed (the server's own note was read, in its own version).
@@ -311,7 +399,7 @@ describe("a model that a server on this computer may run in the cloud", () => {
     const unpriced = await screen.findByRole("button", { name: "Use it anyway" });
     await vi.waitFor(() => expect(unpriced).toHaveFocus());
     expect(unpriced).toHaveAccessibleDescription(
-      "Your budget isn't enforced for this model. Its runs are still counted in tokens.",
+      "Its cost can't be estimated and doesn't count toward your monthly budget. Its runs are still counted in tokens.",
     );
     expect(screen.getByText("May run in the cloud; no cost estimate")).toBeInTheDocument();
     expect(generate()).toHaveAttribute("aria-disabled", "true");

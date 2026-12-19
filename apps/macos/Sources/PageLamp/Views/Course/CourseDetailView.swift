@@ -146,6 +146,7 @@ package struct CourseDetailPage: View {
         // stops a run it no longer allows; so does a refused course once a run says it goes to
         // the cloud.
         .onChange(of: summary) { _, summary in
+            detail.explain?.settleHeldStart(summary.course.materialSharing)
             Task { await detail.explain?.stopIfRefused(summary) }
         }
         .onChange(of: detail.explain?.runOnDevice) {

@@ -13,8 +13,8 @@ private let openai = BackendRef.provider(providerId: "openai")
 
 @Suite("Mock AI setup")
 struct MockAiTests {
-    func mock(_ scenario: MockScenario = .demo) -> MockService {
-        MockService(scenario: scenario, timing: .instant, calendar: TestClock.calendar, now: { TestClock.now })
+    func mock(_ scenario: MockScenario = .demo, sharing: [String: MaterialSharing] = [:]) -> MockService {
+        MockService(scenario: scenario, timing: .instant, sharing: sharing, calendar: TestClock.calendar, now: { TestClock.now })
     }
 
     @Test("presets in the facade's order; nothing set up in the demo, and no ChatGPT plan")
@@ -102,6 +102,10 @@ struct MockAiTests {
     @Test("the estimate: the facade's amounts, and its blocks in its order")
     func estimate() async throws {
         let key = mock(.aiKey)
+        // A cloud model asks first (its answer comes before the amount).
+        let asks = try await key.estimateGeneration(request: .weeklyExplanation(course: "DEMO101", week: nil))
+        #expect(asks.wouldBlock == .materialSharingUnanswered && asks.microUsdUpper == nil)
+        try await key.setCourseMaterialSharing(course: "DEMO101", answer: .allowed)
         let explanation = try await key.estimateGeneration(request: .weeklyExplanation(course: "DEMO101", week: nil))
         #expect(explanation.microUsdUpper == 69_750 && explanation.reasoningAllowance == 2_000 && explanation.wouldBlock == nil)
         #expect(try await key.estimateGeneration(request: .weeklyNote).microUsdUpper == 900)
@@ -109,12 +113,12 @@ struct MockAiTests {
         // The course's own rules block first, with no amount.
         let prohibited = try await key.estimateGeneration(request: .weeklyExplanation(course: "DEMO310", week: nil))
         #expect(prohibited.wouldBlock == .coursePolicyProhibited && prohibited.microUsdUpper == nil && prohibited.inputTokens == 0)
-        #expect(try await key.estimateGeneration(request: .weeklyExplanation(course: "DEMO205", week: nil)).wouldBlock == .materialSharingNotAllowed)
+        #expect(try await key.estimateGeneration(request: .weeklyExplanation(course: "DEMO205", week: 1)).wouldBlock == .materialSharingNotAllowed)
         // Past the budget: blocked, amount kept (the run may go ahead anyway).
-        let budget = try await mock(.aiBudget).estimateGeneration(request: .weeklyExplanation(course: "DEMO101", week: nil))
+        let budget = try await mock(.aiBudget, sharing: ["DEMO101": .allowed]).estimateGeneration(request: .weeklyExplanation(course: "DEMO101", week: nil))
         #expect(budget.wouldBlock == .budgetReached && budget.microUsdUpper == 69_750)
         // No price until the student accepts that.
-        let unpriced = mock(.aiUnpriced)
+        let unpriced = mock(.aiUnpriced, sharing: ["DEMO101": .allowed])
         let first = try await unpriced.estimateGeneration(request: .weeklyExplanation(course: "DEMO101", week: nil))
         #expect(first.wouldBlock == .priceUnknownNotAcknowledged && first.microUsdUpper == nil && !first.priceKnown && first.inputTokens == 45_000)
         try await unpriced.acknowledgeUnpricedModel(backend: openai, model: "gpt-6-preview-0929")
@@ -189,7 +193,7 @@ struct MockAiTests {
         _ = try await service.addModelProvider(preset: "openai", baseUrl: nil, apiKey: "sk-demo-1234")
         try await service.acknowledgeAiDisclosure(backend: openai, version: 3101)
         try await service.setFeatureModel(feature: .weeklyExplanation, choice: ModelChoice(backend: openai, model: "gpt-6-luna", effort: .lowest))
-        #expect(try await service.estimateGeneration(request: .weeklyExplanation(course: "DEMO205", week: nil)).wouldBlock == .materialSharingNotAllowed)
+        #expect(try await service.estimateGeneration(request: .weeklyExplanation(course: "DEMO205", week: 1)).wouldBlock == .materialSharingNotAllowed)
     }
 
     @Test("the ChatGPT plan isn't offered: every way in refuses")

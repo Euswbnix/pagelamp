@@ -56,6 +56,13 @@ public final class WeeklyNoteModel {
     public private(set) var automatic = false
     /// Why Monday's run didn't write a note (one line on the card), until a click or a note.
     public private(set) var automaticProblem: PageLampFailure?
+    /// The server `automaticProblem` names (see `silentServer`); it stays as long as that line.
+    public private(set) var automaticServer: String?
+    /// The model server on this computer the last click's run went to (its name), when it didn't
+    /// answer: not reachable, or too slow to say where its model runs before the run started.
+    /// Read as the run starts (the note's model may change meanwhile); its failure names it, and
+    /// shows only once the name is known.
+    public private(set) var silentServer: String?
     /// The note picked in the history; nil = the run's new one, else the newest.
     public private(set) var shownId: String?
     /// Deleted here, or gone from a later read: never shown again.
@@ -77,7 +84,8 @@ public final class WeeklyNoteModel {
     /// Until then (60 s after a wake), an activation doesn't ask: the settle read does.
     @ObservationIgnored private var settleUntil: Date?
     @ObservationIgnored private var loop: Task<Void, Never>?
-    @ObservationIgnored private var observers: [Task<Void, Never>] = []
+    @ObservationIgnored private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
+    @ObservationIgnored private var listening: Task<Void, Never>?
     @ObservationIgnored private var mondayRun: Task<Void, Never>?
     @ObservationIgnored private var mondayRuns = 0
     @ObservationIgnored private var noteLoads = 0
@@ -195,13 +203,21 @@ public final class WeeklyNoteModel {
         let options = WeeklyNoteOptions(uiLanguage: uiLanguage, overrideBudget: estimate.goesOverBudget, automatic: false)
         let generation = self.generation
         automatic = false
-        automaticProblem = nil
+        clearAutomaticProblem()
         deleteFailure = nil
         shownId = nil
         estimate.overrideBudget = false
-        await run.run { service, id, observer async throws(PageLampFailure) in
-            try await service.writeWeeklyNote(generationId: id, options: options, observer: observer)
-        }
+        silentServer = nil
+        let routed = RoutedServer()
+        await run.run(
+            Self.call(options, routed),
+            onFailure: { [weak self] failure in
+                if let self, self.generation == generation {
+                    self.silentServer = self.unanswered(failure, routed)
+                }
+                return .failed(failure)
+            }
+        )
         await ended(generation)
     }
 
@@ -215,18 +231,71 @@ public final class WeeklyNoteModel {
         automatic = true
         // A tick left from an earlier visit never rides on a later click.
         estimate.overrideBudget = false
+        silentServer = nil
+        let routed = RoutedServer()
         await run.run(
-            { service, id, observer async throws(PageLampFailure) in
-                try await service.writeWeeklyNote(generationId: id, options: options, observer: observer)
-            },
+            Self.call(options, routed),
             onFailure: { [weak self] failure in
-                // A run of the data source before says nothing about this one.
+                // A run of the data source before says nothing about this one. A quiet end leaves
+                // an earlier Monday's line as it was, its server's name too.
                 let quiet = failure.kind == .invalid || failure.blocked == .nothingToWrite
-                if let self, self.generation == generation, !quiet { self.automaticProblem = failure }
+                if let self, self.generation == generation, !quiet {
+                    self.automaticProblem = failure
+                    self.automaticServer = self.unanswered(failure, routed)
+                }
                 return .idle
             }
         )
         await ended(generation)
+    }
+
+    /// The server a run went to, read while it runs.
+    @MainActor
+    private final class RoutedServer {
+        var name: String?
+    }
+
+    /// One run's call. Where a model failure ends it, `routed` is known first: the failure shows
+    /// (and is announced) once, with the server's name.
+    private nonisolated static func call(
+        _ options: WeeklyNoteOptions, _ routed: RoutedServer
+    ) -> GenerationRun<WeeklyNote>.Call {
+        { service, id, observer async throws(PageLampFailure) in
+            let server = Task { await serverHere(service) }
+            do throws(PageLampFailure) {
+                return try await service.writeWeeklyNote(generationId: id, options: options, observer: observer)
+            } catch {
+                if error.kind == .model {
+                    let name = await server.value
+                    await MainActor.run { routed.name = name }
+                }
+                throw error
+            }
+        }
+    }
+
+    /// The model server on this computer the weekly note goes to now (its name); nil for any
+    /// other, or when the AI status can't be read.
+    private nonisolated static func serverHere(_ service: any PageLampService) async -> String? {
+        guard let status = try? await service.aiStatus(),
+              let choice = status.features.first(where: { $0.feature == .weeklyNote })?.choice,
+              let backend = status.backends.first(where: { AiCodes.key($0.backend) == AiCodes.key(choice.backend) }),
+              backend.kind == .local
+        else { return nil }
+        return backend.label
+    }
+
+    /// After a failed run: the server here it went to, when that didn't answer. One that was slow
+    /// once the run started is said as slow (nil).
+    private func unanswered(_ failure: PageLampFailure, _ routed: RoutedServer) -> String? {
+        guard failure.kind == .model else { return nil }
+        let started = run.lastProgress?.backend != nil
+        return failure.modelError == .network || (failure.modelError == .timeout && !started) ? routed.name : nil
+    }
+
+    private func clearAutomaticProblem() {
+        automaticProblem = nil
+        automaticServer = nil
     }
 
     /// After any end: a note clears Monday's line; the list and "≈ $x" are read again (a stopped
@@ -234,7 +303,7 @@ public final class WeeklyNoteModel {
     private func ended(_ generation: Int) async {
         guard generation == self.generation else { return }
         if case .finished = run.phase {
-            automaticProblem = nil
+            clearAutomaticProblem()
             deleteFailure = nil
         }
         await loadNotes()
@@ -243,6 +312,11 @@ public final class WeeklyNoteModel {
 
     public func stop() async {
         await run.stop()
+    }
+
+    /// Waits for Monday's run, if one goes, and what is read again once it has ended (tests).
+    public func settle() async {
+        await mondayRun?.value
     }
 
     // MARK: - Delete
@@ -270,31 +344,39 @@ public final class WeeklyNoteModel {
 
     // MARK: - Monday
 
+    /// What the app and the Mac report.
+    private enum Signal: Sendable {
+        case activated, sleeps, woke
+    }
+
     /// Starts asking about Monday's note: every `interval`, after a wake and on activation.
     /// Idempotent (the app calls it once at start).
     public func start() {
         guard observers.isEmpty else { return }
-        let center = notificationCenter
-        let workspace = workspaceCenter
-        observers = [
-            Task { [weak self] in
-                for await _ in center.notifications(named: NSApplication.didBecomeActiveNotification) {
-                    await self?.activated()
-                }
-            },
-            // Asleep, no countdown runs: the timers count time asleep, and an hour that ran out
-            // then would fire at the wake, before the network or a local model is up.
-            Task { [weak self] in
-                for await _ in workspace.notifications(named: NSWorkspace.willSleepNotification) {
-                    self?.pause()
-                }
-            },
-            Task { [weak self] in
-                for await _ in workspace.notifications(named: NSWorkspace.didWakeNotification) {
-                    self?.woke()
-                }
-            },
+        // One stream for all three, so they are handled in the order they were posted. A task per
+        // notification (`notifications(named:)`) can hear a wake before the sleep it ended: the
+        // sleep would then drop the countdown the wake has just started, and no hour would run
+        // until the next wake.
+        let (signals, continuation) = AsyncStream<Signal>.makeStream()
+        let heard: [(NotificationCenter, Notification.Name, Signal)] = [
+            (notificationCenter, NSApplication.didBecomeActiveNotification, .activated),
+            (workspaceCenter, NSWorkspace.willSleepNotification, .sleeps),
+            (workspaceCenter, NSWorkspace.didWakeNotification, .woke),
         ]
+        observers = heard.map { center, name, signal in
+            (center, center.addObserver(forName: name, object: nil, queue: nil) { _ in continuation.yield(signal) })
+        }
+        listening = Task { [weak self] in
+            for await signal in signals {
+                switch signal {
+                case .activated: self?.activated()
+                // Asleep, no countdown runs: the timers count time asleep, and an hour that ran out
+                // then would fire at the wake, before the network or a local model is up.
+                case .sleeps: self?.pause()
+                case .woke: self?.woke()
+                }
+            }
+        }
         if loop == nil { schedule(first: timing.interval) }
     }
 
@@ -347,12 +429,14 @@ public final class WeeklyNoteModel {
         schedule(first: timing.settle)
     }
 
-    private func activated() async {
+    private func activated() {
         guard let last = lastRead else { return }
         let now = clock()
         if let settleUntil, now < settleUntil { return }
         if now.timeIntervalSince(last) >= timing.activationGap || !calendar.isDate(now, inSameDayAs: last) {
-            await check()
+            lastRead = now
+            // In a task of its own: a slow read never holds up a sleep or a wake.
+            Task { await check() }
         }
     }
 
@@ -398,7 +482,8 @@ public final class WeeklyNoteModel {
         notes = []
         loaded = false
         automatic = false
-        automaticProblem = nil
+        clearAutomaticProblem()
+        silentServer = nil
         shownId = nil
         deleted = []
         deleteFailure = nil
@@ -408,8 +493,10 @@ public final class WeeklyNoteModel {
     public func close() {
         loop?.cancel()
         loop = nil
-        observers.forEach { $0.cancel() }
+        observers.forEach { $0.center.removeObserver($0.token) }
         observers = []
+        listening?.cancel()
+        listening = nil
         mondayRun?.cancel()
     }
 }

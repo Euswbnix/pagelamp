@@ -634,13 +634,14 @@ impl App {
         });
         let fallback = codex::pin().models.fallback.get(request.feature);
         let run_folder = super::run::run_folder_name(request.generation_id);
+        let (may_send, sent) = super::run::SentFlag::noting(request.may_send.clone(), cancel);
         let exec_request = ExecRequest {
             prompt: &request.prompt,
             model,
             effort: request.choice.effort,
             output_schema: schema,
             run_id: &run_folder,
-            may_send: Some(&request.may_send),
+            may_send: Some(&may_send),
         };
         let result = {
             let _one_at_a_time = self.codex_state().runs.lock().await;
@@ -655,7 +656,7 @@ impl App {
         match result {
             Ok(outcome) => {
                 let cost = self.record_run_usage(
-                    USAGE_BACKEND,
+                    request.backend,
                     &outcome.model,
                     request.feature,
                     outcome.usage,
@@ -681,15 +682,14 @@ impl App {
                 })
             }
             Err(err) => {
-                // Busy and a runtime that couldn't start never reached OpenAI: no run to count.
-                if !matches!(err, CodexError::Busy | CodexError::Start(_)) {
+                if counts_as_run(&err, sent.get()) {
                     let outcome = if matches!(err, CodexError::Cancelled) {
                         "cancelled"
                     } else {
                         "failed"
                     };
                     self.record_run_usage(
-                        USAGE_BACKEND,
+                        request.backend,
                         model,
                         request.feature,
                         pagelamp_llm::Usage::default(),
@@ -991,9 +991,39 @@ fn failure_text(kind: ModelErrorKind) -> &'static str {
     }
 }
 
+/// Whether a run that ended in `err` is one to count. Busy and stopped ones are if a try of it
+/// was let go (`sent`): the second try, after a model that was not found, can end so when the
+/// first has sent its prompt to OpenAI. A try whose runtime couldn't start was let go as well,
+/// but sent nothing.
+fn counts_as_run(err: &CodexError, sent: bool) -> bool {
+    match err {
+        CodexError::Busy | CodexError::Cancelled => sent,
+        CodexError::Start(_) => false,
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The weekly cap counts what reached OpenAI, also when only the first of two tries did.
+    #[test]
+    fn a_run_counts_once_a_try_of_it_was_sent() {
+        for err in [CodexError::Busy, CodexError::Cancelled] {
+            assert!(
+                !counts_as_run(&err, false),
+                "{err:?}: stopped before any try was sent"
+            );
+            assert!(counts_as_run(&err, true), "{err:?}: the first try was sent");
+        }
+        assert!(!counts_as_run(
+            &CodexError::Start("no such file".into()),
+            true
+        ));
+        let kind = ModelErrorKind::ModelNotFound;
+        assert!(counts_as_run(&CodexError::Failed { kind }, true));
+    }
 
     /// The default for every feature, marked for reading course calendars alone, and only in a
     /// build that has it.

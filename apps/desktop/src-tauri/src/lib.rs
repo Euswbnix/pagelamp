@@ -83,6 +83,7 @@ pub fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Bu
         commands::read_course_calendars,
         commands::cancel_generation,
         commands::explain_week,
+        commands::explanation_materials,
         commands::saved_explanations,
         commands::delete_explanation,
         commands::ai_output_language,

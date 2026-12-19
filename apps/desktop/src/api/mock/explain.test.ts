@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GenEvent } from "../ai";
+import type { PageLampApi } from "../client";
 import type { MaterialView } from "../types";
 import { createMockApi } from ".";
 import { selectMaterials } from "./explain";
@@ -7,33 +8,36 @@ import { selectMaterials } from "./explain";
 const fast = { latencyMs: 0, syncStepMs: 0, scenario: "proposals" as const };
 const COURSE = "canvas:canvas.demo.test/course/205"; // week 4 has a readable material
 
+/** Sets up the Ollama on this computer, its models here and in the cloud ("-cloud"). */
+async function addOllama(api: PageLampApi) {
+  const { provider_id } = await api.addModelProvider("ollama", null, null);
+  const ollama = { kind: "provider", provider_id } as const;
+  for (const here of [true, false]) {
+    const [facts] = await api.modelDisclosure(ollama, here);
+    await api.acknowledgeModelDisclosure(ollama, here, facts.version);
+  }
+  const use = (model: string) =>
+    api.setFeatureModel("weekly_explanation", { backend: ollama, model, effort: "lowest" });
+  return { ollama, use };
+}
+
 describe("mock weekly explanations", () => {
   it("explains a week with every paragraph cited, and keeps it", async () => {
     const api = createMockApi(fast);
+    await api.setCourseMaterialSharing(COURSE, "allowed");
     const types: string[] = [];
     const explanation = await api.explainWeek(COURSE, null, "ex-1", {}, (e) => types.push(e.type));
-    expect(types).toEqual([
-      "stage",
-      "context",
-      "started",
-      "stage",
-      "usage",
-      "stage",
-      "notice",
-      "finished",
-    ]);
+    expect(types).toEqual(["stage", "context", "started", "stage", "usage", "stage", "finished"]);
     expect(explanation.week).toBe(4);
     for (const section of explanation.sections) {
       for (const paragraph of section.paragraphs)
         expect(paragraph.citations.length).toBeGreaterThan(0);
     }
     expect(explanation.check_questions.length).toBeGreaterThan(0);
-    expect(explanation.sharing_reminder).toBe(true);
     expect((await api.savedExplanations(COURSE, 4)).map((e) => e.meta.generation_id)).toEqual([
       "ex-1",
     ]);
-    const again = await api.explainWeek(COURSE, 4, "ex-2", {}, () => {});
-    expect(again.sharing_reminder).toBe(false);
+    await api.explainWeek(COURSE, 4, "ex-2", {}, () => {});
     expect((await api.savedExplanations(COURSE, null)).map((e) => e.meta.generation_id)).toEqual([
       "ex-2",
       "ex-1",
@@ -47,6 +51,7 @@ describe("mock weekly explanations", () => {
     ).rejects.toMatchObject({ kind: "blocked", blocked: "course_policy_prohibited" });
 
     const api = createMockApi({ ...fast, syncStepMs: 20 });
+    await api.setCourseMaterialSharing(COURSE, "allowed");
     const running = api.explainWeek(COURSE, null, "ex-3", {}, () => {});
     await new Promise((resolve) => setTimeout(resolve, 5));
     await api.cancelGeneration("ex-3");
@@ -61,9 +66,7 @@ describe("mock weekly explanations", () => {
   });
 });
 
-describe("mock weekly explanations: the question (b) reminder, as a reading's", () => {
-  /** Each event's type, a notice by its code. */
-  const kinds = (events: GenEvent[]) => events.map((e) => (e.type === "notice" ? e.code : e.type));
+describe("mock weekly explanations: question (b), as for a reading", () => {
   /** Resolves once the run's events include `type`. */
   function once(events: GenEvent[], type: GenEvent["type"]) {
     return new Promise<void>((resolve) => {
@@ -72,83 +75,124 @@ describe("mock weekly explanations: the question (b) reminder, as a reading's", 
     });
   }
 
-  it("says it before a run stopped after it started ends; then claimed", async () => {
-    const api = createMockApi({ ...fast, syncStepMs: 20 });
-    const events: GenEvent[] = [];
-    const run = api.explainWeek(COURSE, 4, "ex-1", {}, (e) => events.push(e));
-    await once(events, "started");
-    await api.cancelGeneration("ex-1");
-    await expect(run).rejects.toMatchObject({ kind: "cancelled" });
-    expect(kinds(events).slice(-2)).toEqual(["material_sharing_reminder", "finished"]);
-    expect(events.at(-1)).toEqual({ type: "finished", ok: false });
-    const again: GenEvent[] = [];
-    const next = await api.explainWeek(COURSE, 4, "ex-2", {}, (e) => again.push(e));
-    expect(kinds(again)).not.toContain("material_sharing_reminder");
-    expect(next.sharing_reminder).toBe(false);
-  });
-
-  it("says nothing of a run stopped before it started, and claims nothing", async () => {
-    const api = createMockApi({ ...fast, syncStepMs: 20 });
-    const events: GenEvent[] = [];
-    const run = api.explainWeek(COURSE, 4, "ex-1", {}, (e) => events.push(e));
-    await once(events, "stage");
-    await api.cancelGeneration("ex-1");
-    await expect(run).rejects.toMatchObject({ kind: "cancelled" });
-    expect(kinds(events)).not.toContain("started");
-    expect(kinds(events)).not.toContain("material_sharing_reminder");
-    expect((await api.explainWeek(COURSE, 4, "ex-2", {}, () => {})).sharing_reminder).toBe(true);
-  });
-
-  it("says it, notice first, on the success that claims it", async () => {
+  it("explains a course with a cloud model only once it is answered “allowed”", async () => {
     const api = createMockApi(fast);
-    const events: GenEvent[] = [];
-    await api.explainWeek(COURSE, 4, "ex-1", {}, (e) => events.push(e));
-    expect(kinds(events).slice(-2)).toEqual(["material_sharing_reminder", "finished"]);
-  });
-
-  it("follows the answer stored when the run ends", async () => {
-    const api = createMockApi({ ...fast, syncStepMs: 20 });
-    // Answered "allowed" while it runs: nothing to remind of, and nothing claimed.
-    const events: GenEvent[] = [];
-    const run = api.explainWeek(COURSE, 4, "ex-1", {}, (e) => events.push(e));
-    await once(events, "started");
+    for (const answer of [null, "not_sure", "not_allowed"] as const) {
+      if (answer) await api.setCourseMaterialSharing(COURSE, answer);
+      const events: GenEvent[] = [];
+      const blocked = `material_sharing_${answer ?? "unanswered"}`;
+      await expect(
+        api.explainWeek(COURSE, 4, `ex-${answer}`, {}, (e) => events.push(e)),
+      ).rejects.toMatchObject({ kind: "blocked", blocked });
+      expect(events.map((e) => e.type)).not.toContain("started");
+    }
     await api.setCourseMaterialSharing(COURSE, "allowed");
-    expect((await run).sharing_reminder).toBe(false);
-    expect(kinds(events)).not.toContain("material_sharing_reminder");
-    // Back to "not sure" while another runs: reminded then.
-    const second = api.explainWeek(COURSE, 4, "ex-2", {}, () => {});
-    await api.setCourseMaterialSharing(COURSE, "not_sure");
-    expect((await second).sharing_reminder).toBe(true);
+    await expect(api.explainWeek(COURSE, 4, "ex-yes", {}, () => {})).resolves.toMatchObject({
+      week: 4,
+    });
   });
 
-  it("is one claim a course, whichever run sent the text, and all AI data forgets it", async () => {
-    const api = createMockApi(fast);
-    expect((await api.explainWeek(COURSE, 4, "ex-1", {}, () => {})).sharing_reminder).toBe(true);
-    // The course's syllabus reading after it: already said.
-    const reading: GenEvent[] = [];
-    const proposal = await api.readCourseCalendar(
-      COURSE,
-      "gen-1",
-      { override_budget: false },
-      (e) => reading.push(e),
-    );
-    expect(proposal.sharing_reminder).toBe(false);
-    expect(kinds(reading)).not.toContain("material_sharing_reminder");
-    // Forgotten with all AI data: the next cloud run asks again.
-    await api.removeAllAiData();
-    await api.addModelProvider("openai", null, "sk-demo-000000000000007Qx2");
-    const [facts] = await api.modelDisclosure({ kind: "provider", provider_id: "openai" }, false);
-    await api.acknowledgeModelDisclosure(
-      { kind: "provider", provider_id: "openai" },
-      false,
-      facts.version,
-    );
-    await api.setFeatureModel("weekly_explanation", {
-      backend: { kind: "provider", provider_id: "openai" },
-      model: "gpt-6-luna",
-      effort: "lowest",
+  it.each(["not_sure", "not_allowed"] as const)(
+    "stops one under way when the answer becomes %s, and keeps nothing of it",
+    async (answer) => {
+      const api = createMockApi({ ...fast, syncStepMs: 20 });
+      await api.setCourseMaterialSharing(COURSE, "allowed");
+      const events: GenEvent[] = [];
+      const run = api.explainWeek(COURSE, 4, "ex-1", {}, (e) => events.push(e));
+      const ended = expect(run).rejects.toMatchObject({ kind: "cancelled" });
+      await once(events, "started");
+      await api.setCourseMaterialSharing(COURSE, answer);
+      await ended;
+      expect(await api.savedExplanations(COURSE, 4)).toEqual([]);
+    },
+  );
+
+  it("lets one by a model on this computer go on, whatever the answer becomes", async () => {
+    const api = createMockApi({ ...fast, syncStepMs: 20 });
+    await (await addOllama(api)).use("qwen3.5:9b");
+    const events: GenEvent[] = [];
+    const run = api.explainWeek(COURSE, 4, "ex-1", {}, (e) => events.push(e));
+    await once(events, "started");
+    await api.setCourseMaterialSharing(COURSE, "not_allowed");
+    await expect(run).resolves.toMatchObject({ week: 4 });
+  });
+
+  it("keeps nothing of a course removed meanwhile", async () => {
+    const api = createMockApi({ ...fast, syncStepMs: 150 });
+    await api.setCourseMaterialSharing(COURSE, "allowed");
+    const events: GenEvent[] = [];
+    const run = api.explainWeek(COURSE, 4, "ex-1", {}, (e) => events.push(e));
+    const ended = expect(run).rejects.toMatchObject({ kind: "cancelled" });
+    await once(events, "started");
+    const { removed } = await api.removeCourses([COURSE], {
+      keep_downloaded_files: false,
+      delete_pre_update_backup: false,
+      purge_now: false,
     });
-    expect((await api.explainWeek(COURSE, 4, "ex-2", {}, () => {})).sharing_reminder).toBe(true);
+    await ended;
+    await api.restoreCourse(removed[0]?.removed_id ?? "");
+    expect(await api.savedExplanations(COURSE, 4)).toEqual([]);
+  });
+});
+
+describe("mock weekly explanations: what would be sent", () => {
+  const DEMO101 = "folder:demo-courses/course/DEMO101"; // "ai-key": week 4 has a graded-looking one
+
+  it("lists what an explanation reads, whatever is answered, and starts nothing", async () => {
+    const api = createMockApi({ ...fast, scenario: "ai-key" });
+    const titles = async (include: string[]) =>
+      (await api.explanationMaterials(DEMO101, 4, include)).map((m) => m.title);
+    const graded = (await api.weekMaterials(DEMO101, 4)).materials.find((m) =>
+      m.title.startsWith("Assignment 4"),
+    );
+    if (!graded) throw new Error("week 4 has Assignment 4");
+    for (const answer of ["unanswered", "not_sure", "not_allowed", "allowed"] as const) {
+      await api.setCourseMaterialSharing(DEMO101, answer);
+      for (const include of [[], [graded.id]]) {
+        const listed = await titles(include);
+        expect(listed.includes(graded.title)).toBe(include.length > 0);
+        if (answer !== "allowed") continue;
+        const written = await api.explainWeek(
+          DEMO101,
+          4,
+          `e${include.length}`,
+          { include },
+          () => {},
+        );
+        expect(written.sections.map((s) => s.heading)).toEqual(listed);
+      }
+    }
+    expect((await api.activity()).items).toEqual([]);
+  });
+
+  it("is blocked with the course's reason", async () => {
+    const api = createMockApi({ ...fast, scenario: "ai-key" });
+    for (const [course, week, blocked] of [
+      ["folder:demo-courses/course/DEMO310", null, "course_policy_prohibited"],
+      ["canvas:canvas.demo.test/course/99", null, "course_hidden"],
+      ["canvas:canvas.demo.test/course/205", 4, "no_readable_materials"],
+    ] as const) {
+      await expect(api.explanationMaterials(course, week, [])).rejects.toMatchObject({
+        kind: "blocked",
+        blocked,
+      });
+    }
+  });
+});
+
+describe("mock weekly explanations: priced as the facade bills them", () => {
+  it("is free here, has no price in the cloud through a server here, is priced with a key", async () => {
+    const api = createMockApi(fast);
+    await api.setCourseMaterialSharing(COURSE, "allowed");
+    const cost = async (id: string) =>
+      (await api.explainWeek(COURSE, 4, id, {}, () => {})).meta.est_cost_micro_usd;
+    expect(await cost("key")).toBe(3_100);
+    const { ollama, use } = await addOllama(api);
+    await use("qwen3.5:9b");
+    expect(await cost("here")).toBe(0);
+    await use("gpt-oss:120b-cloud");
+    await api.acknowledgeUnpricedModel(ollama, "gpt-oss:120b-cloud");
+    expect(await cost("cloud")).toBeNull();
   });
 });
 

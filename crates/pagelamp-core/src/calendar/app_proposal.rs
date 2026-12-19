@@ -158,7 +158,6 @@ pub fn propose_from_ai_app(
                     low_quality: assembled.low_quality,
                     passing: assembled.passing,
                     disagrees_with_notes: assembled.disagrees_with_notes,
-                    sharing_reminder: false,
                     resulting_week_today: assembled.resulting_week_today,
                     resulting_phase: Some(assembled.resulting_phase),
                     changes: assembled.changes.clone(),

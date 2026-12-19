@@ -321,12 +321,15 @@ fn a_course_ai_may_not_read_is_blocked_through_the_ui_commands() {
             },
         }),
     );
-    set(
-        "set_course_material_sharing",
-        "answer",
-        json!("not_allowed"),
-    );
-    blocked("material_sharing_not_allowed");
+    // The model runs in the cloud: nothing goes to it before the answer "allowed".
+    blocked("material_sharing_unanswered");
+    for (answer, reason) in [
+        ("not_sure", "material_sharing_not_sure"),
+        ("not_allowed", "material_sharing_not_allowed"),
+    ] {
+        set("set_course_material_sharing", "answer", json!(answer));
+        blocked(reason);
+    }
     // Allowed, it gets as far as the note about what is sent, which nobody accepted here.
     set("set_course_material_sharing", "answer", json!("allowed"));
     blocked("disclosure_not_acknowledged");
