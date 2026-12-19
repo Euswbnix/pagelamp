@@ -94,24 +94,32 @@ export interface MockAiContext {
   planCourses: (wanted: readonly string[]) => MockCourse[];
   /**
    * "Remove all AI data"'s part outside AI setup: the AI calendars not accepted and the
-   * reminders' claims go (the proposals mock). Returns how many calendars went.
+   * reminders' claims (the proposals mock), the explanations, the weekly notes and the plan
+   * drafts go. Returns how many of those went.
    */
   forgetAiRecords: () => number;
   /** This app's AI readings stop (remove-all, the facade's cancel_all). */
   cancelReadings: () => void;
   /** A course's readings stop; `cloudOnly` (answered "not allowed"): those sending to the cloud. */
   stopCourseReadings: (courseId: string, cloudOnly: boolean) => void;
-  /** Whether Codex is running for a reading now. */
-  codexReads: () => boolean;
+  /** Whether Codex is running now, for whatever feature (it keeps its home locked meanwhile). */
+  codexRuns: () => boolean;
   /** Whether a course has an outline or a schedule a syllabus reading can read. */
   hasReadableOutline: (courseId: string) => boolean;
 }
 
 /** Who a plan's, an explanation's or a note's run goes to, once its gate let it. */
 export interface MockGatedRun {
+  /** Where it goes: asked again before anything it brought back is kept. */
+  backend: BackendRef;
   backend_label: string;
   model: string;
   on_device: boolean;
+  /**
+   * Billed by its price: a provider off this computer whose model has one. A run here is free,
+   * and a cloud run through a server here has no price (the facade's billing).
+   */
+  priced: boolean;
   /** The provider fails the request once the run started (e.g. the "ai-errors" endpoint). */
   failure: ApiError | null;
 }
@@ -910,7 +918,7 @@ export function createMockAi(ctx: MockAiContext): AiApi & {
       await ctx.delay(300);
       // Like the facade: Codex's sign-in ends first, which a running Codex refuses, so nothing
       // is stopped or removed then.
-      if (ctx.codexReads()) {
+      if (ctx.codexRuns()) {
         throw new ApiError(
           "busy",
           "Codex is in use by another PageLamp window or command. Try again when it has finished.",

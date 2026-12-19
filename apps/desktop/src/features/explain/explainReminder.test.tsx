@@ -33,4 +33,22 @@ describe("Course → Explain: the question (b) reminder on its own", () => {
     await screen.findByRole("tablist", { name: "Course sections" });
     expect(screen.queryByRole("region", { name: REMINDER })).toBeNull();
   });
+
+  it("goes by the answer it was said with, not by one the page read before", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
+    const { user, queryClient } = renderRoute(`${paths.course(READABLE)}?tab=explain`, { api });
+    const button = await screen.findByRole("button", { name: "Explain week 4" });
+    await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled"));
+    // "Not sure" outside the app; the page still has "not answered".
+    await api.setCourseMaterialSharing(READABLE, "not_sure");
+    await user.click(button);
+    const result = await screen.findByRole("region", { name: "Explanation of week 4" });
+    expect(within(result).getByRole("region", { name: REMINDER })).toBeInTheDocument();
+    await act(() => queryClient.invalidateQueries());
+    expect(within(result).getByRole("region", { name: REMINDER })).toBeInTheDocument();
+    // Another answer since, though not a decided one: the student has seen to it.
+    await api.setCourseMaterialSharing(READABLE, "unanswered");
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() => expect(screen.queryByRole("region", { name: REMINDER })).toBeNull());
+  });
 });

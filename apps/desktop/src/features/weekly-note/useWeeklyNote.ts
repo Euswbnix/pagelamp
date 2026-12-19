@@ -14,7 +14,8 @@ import { AI_SETUP_ENABLED } from "@/lib/features";
 
 export const weeklyNoteKeys = {
   notes: () => [...queryKeys.all, "weekly-notes"] as const,
-  settings: () => [...queryKeys.all, "weekly-note-settings"] as const,
+  /** Under the AI setup: a change of models or providers can allow or pause Monday's note. */
+  settings: () => [...aiKeys.all, "weekly-note-settings"] as const,
 };
 
 export type NoteRunState =

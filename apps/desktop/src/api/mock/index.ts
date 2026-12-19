@@ -21,7 +21,7 @@
 
 import { calendarToInput } from "@/lib/calendarInput";
 import { listenForStudentInput } from "@/lib/studentInput";
-import { type EstimateRequest, sameBackend } from "../ai";
+import { type BackendRef, type EstimateRequest, sameBackend } from "../ai";
 import type { AvailableUpdate, PageLampApi } from "../client";
 import { ApiError } from "../errors";
 import {
@@ -586,8 +586,20 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
             model_error: "rate_limited",
           })
         : null;
-    return { backend_label: backend.label, model: choice.model, on_device: onDevice, failure };
+    const priced = backend.kind === "api_key" && estimate.price_known;
+    return {
+      backend: choice.backend,
+      backend_label: backend.label,
+      model: choice.model,
+      on_device: onDevice,
+      priced,
+      failure,
+    };
   }
+
+  /** Whether the backend is still set up (a provider can be removed while a run goes on). */
+  const backendExists = async (backend: BackendRef) =>
+    (await ai.aiStatus()).backends.some((b) => sameBackend(b.backend, backend));
 
   // Reminders, their settings, the tray and the login item (reminders.ts).
   const { dueNow: dueReminders, ...remindersApi } = createRemindersMock({
@@ -606,6 +618,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     activity,
     gate: (courses, horizonDays, overrideBudget) =>
       aiGate({ feature: "study_plan", courses, horizon_days: horizonDays }, overrideBudget),
+    backendExists,
     planCourses,
   });
 
@@ -622,6 +635,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     reminded,
     gate: (courseId, week, include, overrideBudget) =>
       aiGate({ feature: "weekly_explanation", course: courseId, week, include }, overrideBudget),
+    backendExists,
     findCourse,
   });
 
@@ -637,6 +651,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     deadlinesWithin,
     nothingToWrite: noteHasNothingToWrite,
     gate: (overrideBudget) => aiGate({ feature: "weekly_note" }, overrideBudget),
+    backendExists,
     noteBackend: async () => {
       const status = await ai.aiStatus();
       const choice = status.features.find((f) => f.feature === "weekly_note")?.choice;
@@ -707,8 +722,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
         throw new ApiError("blocked", "The AI gate stopped this run.", { blocked: block });
       }
     },
-    backendExists: async (backend) =>
-      (await ai.aiStatus()).backends.some((b) => sameBackend(b.backend, backend)),
+    backendExists,
     applyCalendar: (c, input, origin, aiLabel) => {
       // Accepted: the course's own calendar, and its dates no longer the copied ones.
       ownCalendars.add(c.course.id);
@@ -973,10 +987,18 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     findCourse,
     noteHasNothingToWrite,
     planCourses,
-    forgetAiRecords: () => courseProposals.forgetAi(),
+    forgetAiRecords: () =>
+      courseProposals.forgetAi() +
+      explanations.forget() +
+      weeklyNotes.forget() +
+      studyPlans.forget(),
     cancelReadings: () => courseProposals.cancelAll(),
     stopCourseReadings: (courseId, cloudOnly) => courseProposals.stopCourse(courseId, cloudOnly),
-    codexReads: () => courseProposals.codexReads(),
+    codexRuns: () =>
+      courseProposals.codexReads() ||
+      explanations.codexRuns() ||
+      weeklyNotes.codexRuns() ||
+      studyPlans.codexRuns(),
     hasReadableOutline: (courseId) => courseProposals.hasReadableOutline(courseId),
   });
 

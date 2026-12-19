@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 
 use super::estimate::{EXPLANATION_MAX_OUTPUT, explanation_budget};
 use super::prompts::{PROMPT_VERSION, WEEKLY_EXPLANATION};
-use super::run::{RunRequest, not_asked_again};
+use super::run::{RunBackend, RunRequest, not_asked_again, not_kept};
 use super::settings::{OUTPUT_LANGUAGE, backend_key};
 use super::{GenEvent, GenNoticeCode, GenStage, GenerationMeta, feature_choice};
 use crate::course::calendar::course_block;
@@ -40,6 +40,8 @@ use crate::{App, AppError, AppErrorKind, Result};
 
 /// The most check questions kept.
 const MAX_CHECK_QUESTIONS: usize = 3;
+/// What a run was doing when its provider went (`not_kept`).
+const EXPLAINING: &str = "the week was explained";
 
 /// The language explanations are written in (Settings → AI → Output language).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -290,7 +292,7 @@ impl App {
         // Read before asking where the model runs: the course and its own state, the model, and
         // the answer's language (a broken setting fails before a model server is asked). The
         // store isn't held across the model calls.
-        let (course, choice, setting) = {
+        let (course, choice, backend, setting) = {
             let store = self.read_store()?;
             let course = store.resolve_course_with(course, true)?;
             // From here a change to the course's AI settings stops this run; the gate reads them
@@ -300,6 +302,7 @@ impl App {
             let Some(choice) = feature_choice(&store, AiFeature::WeeklyExplanation)? else {
                 return Err(blocked(BlockReason::NoModelChosen));
             };
+            let backend = RunBackend::of(&store, &choice.backend)?;
             // The course's own state before a model server is asked.
             if let Some(reason) = course_block(&course) {
                 return Err(blocked(reason));
@@ -307,7 +310,7 @@ impl App {
             let setting: OutputLanguage = store
                 .setting_or_absent(OUTPUT_LANGUAGE)?
                 .unwrap_or_default();
-            (course, choice, setting)
+            (course, choice, backend, setting)
         };
         // Where the model runs, decided by this run now (a model server here is asked for its
         // list), never an estimate's answer: question (b), the text it may carry and the
@@ -379,6 +382,7 @@ impl App {
                     may_send: not_asked_again(),
                     feature: AiFeature::WeeklyExplanation,
                     choice: &choice,
+                    backend: &backend,
                     destination,
                     prompt,
                     output,
@@ -389,15 +393,19 @@ impl App {
             .await;
         // D37 option 2 and D49, as a syllabus reading does: the course's first cloud run that
         // sent (or was sending) its material text reminds once, however it ends, by the answer
-        // stored then (the student may have answered while the model wrote); claimed with the
-        // run's own row.
-        let claim = |store: &Store| -> pagelamp_core::Result<bool> {
-            let sharing = store
-                .get_course(&course.id)?
-                .map_or(course.material_sharing, |now| now.material_sharing);
-            Ok(sent.load(Ordering::Relaxed)
-                && reminds_about_sharing(destination, sharing)
-                && store.claim_sharing_reminder(&course.id, Utc::now())?)
+        // stored then (the student may have answered while the model wrote), claimed in the
+        // run's last store step. Also when its provider went meanwhile (the reminder isn't the
+        // provider's data); the run then keeps nothing else. None: the course was deleted while
+        // the model wrote, and nothing of it is kept, the reminder included.
+        let claim = |store: &Store| -> pagelamp_core::Result<Option<bool>> {
+            let Some(now) = store.get_course(&course.id)? else {
+                return Ok(None);
+            };
+            Ok(Some(
+                sent.load(Ordering::Relaxed)
+                    && reminds_about_sharing(destination, now.material_sharing)
+                    && store.claim_sharing_reminder(&course.id, Utc::now())?,
+            ))
         };
         let remind = |reminded: bool| {
             if reminded {
@@ -426,6 +434,28 @@ impl App {
             error_kind: error_kind.map(str::to_string),
             week_starts_on: week_starts,
         };
+        // A run without an explanation to keep: an error here says why not even the run is kept.
+        let record_without = |status, kind: Option<&str>| -> Result<()> {
+            let ended = self.write_store()?.in_transaction(|store| {
+                let Some(reminded) = claim(store)? else {
+                    return Ok(None);
+                };
+                if backend.gone(store)? {
+                    return Ok(Some((reminded, false)));
+                }
+                store.record_generation(&record(status, None, kind))?;
+                Ok(Some((reminded, true)))
+            })?;
+            let Some((reminded, kept)) = ended else {
+                return Err(AppError::cancelled());
+            };
+            remind(reminded);
+            if kept {
+                Ok(())
+            } else {
+                Err(not_kept(EXPLAINING))
+            }
+        };
         let run = match run {
             Ok(run) => run,
             Err(err) => {
@@ -436,12 +466,7 @@ impl App {
                         err.model_error.map(|kind| kind.as_str()),
                     ),
                 };
-                let reminded = self.write_store()?.in_transaction(|store| {
-                    let reminded = claim(store)?;
-                    store.record_generation(&record(status, None, kind))?;
-                    Ok(reminded)
-                })?;
-                remind(reminded);
+                record_without(status, kind)?;
                 return Err(err);
             }
         };
@@ -455,16 +480,7 @@ impl App {
             .and_then(|answer| ground(answer, &context));
         let Some((sections, check_questions, dropped_citations)) = grounded else {
             let bad = ModelErrorKind::BadOutput;
-            let reminded = self.write_store()?.in_transaction(|store| {
-                let reminded = claim(store)?;
-                store.record_generation(&record(
-                    GenerationStatus::Failed,
-                    None,
-                    Some(bad.as_str()),
-                ))?;
-                Ok(reminded)
-            })?;
-            remind(reminded);
+            record_without(GenerationStatus::Failed, Some(bad.as_str()))?;
             return Err(AppError {
                 model_error: Some(bad),
                 ..AppError::new(
@@ -473,8 +489,13 @@ impl App {
                 )
             });
         };
-        let explanation = self.write_store()?.in_transaction(|store| {
-            let sharing_reminder = claim(store)?;
+        let ended = self.write_store()?.in_transaction(|store| {
+            let Some(sharing_reminder) = claim(store)? else {
+                return Ok(None);
+            };
+            if backend.gone(store)? {
+                return Ok(Some((sharing_reminder, None)));
+            }
             let explanation = WeeklyExplanation {
                 meta: GenerationMeta {
                     generation_id: generation_id.to_string(),
@@ -504,10 +525,13 @@ impl App {
                 serde_json::to_string(&explanation).ok(),
                 None,
             ))?;
-            Ok(explanation)
+            Ok(Some((sharing_reminder, Some(explanation))))
         })?;
-        remind(explanation.sharing_reminder);
-        Ok(explanation)
+        let Some((reminded, explanation)) = ended else {
+            return Err(AppError::cancelled());
+        };
+        remind(reminded);
+        explanation.ok_or_else(|| not_kept(EXPLAINING))
     }
 }
 

@@ -47,12 +47,15 @@ public final class ExplainModel {
     public private(set) var deleted: Set<String> = []
     public private(set) var deleting = false
     public private(set) var deleteFailure: PageLampFailure?
-    /// The explanation whose sharing question the student closed (not kept).
-    public private(set) var reminderClosed: String?
+    /// The explanation whose run said the sharing question (it shows with that one; any other
+    /// run's, under the run's outcome).
+    public private(set) var remindedBy: String?
     public private(set) var savingSharing = false
     public private(set) var sharingFailure: PageLampFailure?
 
     @ObservationIgnored private let service: any PageLampService
+    /// The app's question (b) reminders, by course (they outlast this model).
+    @ObservationIgnored private let reminders: SharingReminders
     @ObservationIgnored private var savedLoads = 0
     /// The include each run here sent, by its explanation (Write Again sends it again; Include It
     /// adds to it). Saved explanations from before don't say: none.
@@ -60,14 +63,17 @@ public final class ExplainModel {
     /// The week the section shows (`load(week:)`): a list read for another week is dropped.
     @ObservationIgnored private var shownWeek: UInt32??
 
+    /// - Parameter reminders: the app's question (b) reminders (tests pass their own, or none).
     public init(
         courseId: String,
         service: any PageLampService,
+        reminders: SharingReminders = SharingReminders(),
         debounce: Duration = .milliseconds(300),
         newId: @escaping @Sendable () -> String = randomGenerationId
     ) {
         self.courseId = courseId
         self.service = service
+        self.reminders = reminders
         run = GenerationRun(service: service, newId: newId)
         estimate = CostEstimateModel(service: service, debounce: debounce)
         includeEstimate = CostEstimateModel(service: service, debounce: debounce)
@@ -227,11 +233,25 @@ public final class ExplainModel {
         for line in [estimate, includeEstimate, againEstimate] {
             line.overrideBudget = false
         }
-        await run.run { service, id, observer async throws(PageLampFailure) in
+        // The one-time question (b) reminder comes however the run ends (the facade claims it once
+        // the text went out, a failed or stopped run too). It goes to the app's reminders once the
+        // run has ended, so the question shows once, with the explanation when there is one.
+        var remindedOf: String?
+        await run.run({ service, id, observer async throws(PageLampFailure) in
             try await service.explainWeek(course: courseId, week: week, generationId: id, options: options, observer: observer)
-        }
+        }, onNotice: { code, progress in
+            if code == .materialSharingReminder { remindedOf = progress.backend ?? "" }
+        })
         if case .finished(let fresh) = run.phase {
             sentIncludes[fresh.meta.generationId] = include
+            if fresh.sharingReminder {
+                remindedOf = fresh.meta.backendLabel
+                remindedBy = fresh.meta.generationId
+            }
+        }
+        if let remindedOf {
+            reminders.add(courseId, service: remindedOf)
+            if let answer = await storedSharing() { reminders.see(courseId, answer) }
         }
         // Usage, the budget and the saved list changed, whatever the end (a stopped run is billed).
         await refresh(week: week)
@@ -289,19 +309,42 @@ public final class ExplainModel {
 
     // MARK: - Sharing the course's materials (question (b))
 
-    /// Whether `explanation` asks the one-time question (the first cloud run of a course whose
-    /// answer is missing or "not sure"), until the student closes it.
-    public func asksAboutSharing(_ explanation: WeeklyExplanation) -> Bool {
-        explanation.sharingReminder && reminderClosed != explanation.meta.generationId
+    /// The course's one-time question (b) reminder still to answer (the first cloud run of a
+    /// course whose answer is missing or "not sure", however it ended), whichever run said it.
+    public var sharingQuestion: SharingReminders.Pending? {
+        reminders.pending[courseId]
     }
 
-    public func dismissSharingQuestion(_ explanation: WeeklyExplanation) {
-        reminderClosed = explanation.meta.generationId
+    /// Whether the question shows with `explanation`: the one whose run said it.
+    public func asksWithResult(_ explanation: WeeklyExplanation) -> Bool {
+        sharingQuestion != nil && remindedBy == explanation.meta.generationId
+    }
+
+    public func dismissSharingQuestion() {
+        reminders.settle(courseId)
+    }
+
+    /// Closes the question once the course has been answered elsewhere (another app, the CLI): a
+    /// decided answer, or one other than it was said with, as the Tauri app does. The answer is
+    /// read anew: what the page read before may be older than the reminder.
+    public func settleIfAnswered() async {
+        guard sharingQuestion != nil, let answer = await storedSharing(), let question = sharingQuestion else { return }
+        if answer == .allowed || answer == .notAllowed || (question.seen ?? answer) != answer {
+            reminders.settle(courseId)
+        } else {
+            // Not read when it was said: this is the answer it was said with, as far as known.
+            reminders.see(courseId, answer)
+        }
+    }
+
+    /// The course's answer to question (b) as stored now; nil when it can't be read.
+    private func storedSharing() async -> MaterialSharing? {
+        try? await service.courseOverview(course: courseId).course.materialSharing
     }
 
     /// Saves the student's answer; the question closes. The caller reads the course again (its
     /// answer changes what may be sent).
-    public func answerSharing(_ answer: MaterialSharing, for explanation: WeeklyExplanation) async -> Bool {
+    public func answerSharing(_ answer: MaterialSharing) async -> Bool {
         guard !savingSharing else { return false }
         savingSharing = true
         sharingFailure = nil
@@ -312,7 +355,7 @@ public final class ExplainModel {
             sharingFailure = error
             return false
         }
-        reminderClosed = explanation.meta.generationId
+        reminders.settle(courseId)
         // What may be sent changed: every line is priced again (Include It and Write Again too).
         await estimate.refresh()
         await includeEstimate.refresh()

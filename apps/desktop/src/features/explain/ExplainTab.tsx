@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { type EstimateRequest, materialSharing } from "@/api/ai";
 import type { WeeklyExplanation } from "@/api/explain";
-import { useWeekMaterials } from "@/api/queries";
+import { useCourseOverview, useWeekMaterials } from "@/api/queries";
 import type { CourseOverview } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,9 +13,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { GenerateButton } from "@/features/ai/GenerateButton";
+import { GenerateButton, GenerateSteps } from "@/features/ai/GenerateButton";
 import { MaterialSharingReminder } from "@/features/ai/MaterialSharingNotices";
 import { useAiErrorText } from "@/features/ai/useAiErrorText";
+import { useCloseAnsweredReminders } from "@/features/course/proposals/useCalendarReading";
 import { formatDateTime } from "@/lib/format";
 import { useFocusOnMount } from "@/lib/useFocusOnMount";
 import { DeleteExplanation } from "./DeleteExplanation";
@@ -66,11 +67,13 @@ export function ExplainTab({
   const focusResult = () =>
     requestAnimationFrame(() => (resultRef.current ?? titleRef.current)?.focus());
   const { state, stop, sentInclude, reminder, remindedBy, settle } = run;
-  // Question (b) answered meanwhile (in the Policy tab, or elsewhere): the reminder is done.
-  const sharing = materialSharing(course);
-  useEffect(() => {
-    if (reminder && (sharing === "allowed" || sharing === "not_allowed")) settle();
-  }, [reminder, sharing, settle]);
+  // Question (b) answered outside the app meanwhile: the reminder is done, as a reading's is.
+  // (The page's own read of the course, with when it was read.)
+  const read = useCourseOverview(course.id);
+  useCloseAnsweredReminders(
+    new Map(read.data ? [[course.id, materialSharing(read.data.course)]] : []),
+    read.dataUpdatedAt,
+  );
   // A run's explanation replaces its progress (and Stop): the focus goes to the result.
   useEffect(() => {
     if (state.phase === "done") resultRef.current?.focus();
@@ -209,16 +212,21 @@ export function ExplainTab({
         ) : weeks.isPending || weeks.isError ? null : (
           <p className="text-sm text-muted-foreground">{t("weeksUnknown")}</p>
         )}
-        {state.phase === "running" ? (
-          <ExplainProgress state={state} onStop={() => void run.stop()} />
-        ) : (
-          <GenerateButton
-            key={keyOf(request)}
-            request={request}
-            label={week === null ? t("generateRecent") : t("generate", { week })}
-            onGenerate={({ overrideBudget }) => start([], overrideBudget)}
-          />
-        )}
+        {/* The steps before Generate outlive a new Generate for another request (a sync moved
+            the week) and its swap for the progress. One host for this slot only: a step settled
+            here moves on to this Generate, not to Regenerate or Include below. */}
+        <GenerateSteps fallbackFocus={() => titleRef.current}>
+          {state.phase === "running" ? (
+            <ExplainProgress state={state} onStop={() => void run.stop()} />
+          ) : (
+            <GenerateButton
+              key={keyOf(request)}
+              request={request}
+              label={week === null ? t("generateRecent") : t("generate", { week })}
+              onGenerate={({ overrideBudget }) => start([], overrideBudget)}
+            />
+          )}
+        </GenerateSteps>
         <ExplainOutcome state={state} />
         {withResult ? null : sharingReminder}
       </div>

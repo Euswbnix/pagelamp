@@ -26,14 +26,14 @@ async function writeButton(name = "Write my weekly note") {
 }
 
 /** OpenAI with a key, its disclosure read, chosen for the weekly note. */
-async function withNoteModel(api: ReturnType<typeof createMockApi>) {
+async function withNoteModel(api: ReturnType<typeof createMockApi>, model = "gpt-5.4-mini") {
   const openai = { kind: "provider", provider_id: "openai" } as const;
   await api.addModelProvider("openai", null, "sk-demo-key-7731");
   const version = (await api.aiStatus()).backends[0]?.disclosure.version ?? 0;
   await api.acknowledgeAiDisclosure(openai, version);
   await api.setFeatureModel("weekly_note", {
     backend: openai,
-    model: "gpt-5.4-mini",
+    model,
     effort: "lowest",
   });
 }
@@ -196,6 +196,33 @@ describe("Courses → Weekly note", () => {
     expect(
       await within(await card()).findByText("The model took too long to answer."),
     ).toBeInTheDocument();
+  });
+
+  it("keeps a note being read open when Monday's run takes Generate's place", async () => {
+    const api = mockApi({ scenario: "ai-disclosure-changed", now: () => TUESDAY });
+    const { user } = renderRoute("/courses", { api });
+    await user.click(await within(await card()).findByRole("button", { name: "Read it now" }));
+    const sheet = await screen.findByRole("dialog", { name: "Before PageLamp uses Anthropic" });
+    // The app starts Monday's note meanwhile: its progress replaces Generate.
+    act(() =>
+      useNoteRunStore.getState().setRun({
+        phase: "running",
+        id: "monday",
+        automatic: true,
+        backend: null,
+        model: null,
+        stage: null,
+        stopping: false,
+      }),
+    );
+    const region = screen.getByRole("region", { name: "Weekly note", hidden: true });
+    expect(within(region).queryByRole("button", { name: "Read it now", hidden: true })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Before PageLamp uses Anthropic" })).toBe(sheet);
+    // Read and accepted: with Generate gone, focus goes back to the card's controls.
+    for (const box of within(sheet).getAllByRole("checkbox")) await user.click(box);
+    await user.click(within(sheet).getByRole("button", { name: "Turn on Anthropic" }));
+    const stop = await screen.findByRole("button", { name: "Stop" });
+    await waitFor(() => expect(stop.closest('[tabindex="-1"]')).toHaveFocus());
   });
 
   it("says a server here's other failures as they are", async () => {
@@ -614,6 +641,255 @@ describe("Settings → Weekly note", () => {
         "With OpenAI · gpt-5.4-mini, counted toward your monthly budget (what it costs depends on the week).",
       ),
     );
+  });
+
+  it.each([
+    ["in a week with something to write about", "demo"],
+    ["in one with nothing", "all-past"],
+  ] as const)(
+    "says that nothing counts toward the budget for a model without a price, %s",
+    async (_, scenario) => {
+      const api = mockApi({ scenario });
+      await withNoteModel(api, "gpt-6-preview-0929");
+      renderRoute("/settings", { api });
+      const toggle = await prepareSwitch();
+      await waitFor(() =>
+        expect(toggle).toHaveAccessibleDescription(
+          "With OpenAI · gpt-6-preview-0929. PageLamp has no price for this model, so its cost can't be estimated and doesn't count toward your monthly budget.",
+        ),
+      );
+    },
+  );
+
+  it("promises nothing about the budget in a week with nothing to write about, without the model's facts", async () => {
+    const api = mockApi({ scenario: "all-past" });
+    await withNoteModel(api, "gpt-6-preview-0929");
+    const list = vi.spyOn(api, "listModels").mockRejectedValue(new ApiError("model", "Offline."));
+    const estimate = vi.spyOn(api, "estimateGeneration");
+    renderRoute("/settings", { api });
+    const toggle = await prepareSwitch();
+    await waitFor(() => {
+      expect(list).toHaveBeenCalled();
+      expect(estimate).toHaveBeenCalledWith({ feature: "weekly_note" });
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(toggle).not.toHaveAccessibleDescription();
+  });
+
+  it("says a model Ollama runs here is on this computer, and one it runs in the cloud isn't", async () => {
+    const api = mockApi({ scenario: "ai-local" });
+    const first = renderRoute("/settings", { api });
+    await waitFor(async () =>
+      expect(await prepareSwitch()).toHaveAccessibleDescription(
+        "With Ollama · qwen3.5:9b, on this computer.",
+      ),
+    );
+    first.unmount();
+    await api.setFeatureModel("weekly_note", {
+      backend: { kind: "provider", provider_id: "ollama" },
+      model: "gpt-oss:120b-cloud",
+      effort: "lowest",
+    });
+    const second = renderRoute("/settings", { api });
+    await waitFor(async () =>
+      expect(await prepareSwitch()).toHaveAccessibleDescription(
+        "With Ollama · gpt-oss:120b-cloud, which may run in the cloud (no cost estimate).",
+      ),
+    );
+    second.unmount();
+    // Without Ollama's list, the estimate decides: not free here.
+    vi.spyOn(api, "listModels").mockRejectedValue(new ApiError("model", "Not running."));
+    renderRoute("/settings", { api });
+    await waitFor(async () =>
+      expect(await prepareSwitch()).toHaveAccessibleDescription(
+        "With Ollama · gpt-oss:120b-cloud, which may run in the cloud (no cost estimate).",
+      ),
+    );
+  });
+
+  it.each([
+    ["though the estimate is free", false],
+    ["in a week with nothing to write about", true],
+  ])("takes a model that Ollama's list doesn't have for the cloud, %s", async (_, weekEmpty) => {
+    const api = mockApi({ scenario: "ai-local" });
+    // Removed from Ollama since the estimate was made (by the list before).
+    const free = await api.estimateGeneration({ feature: "weekly_note" });
+    expect(free.micro_usd_upper).toBe(0);
+    if (weekEmpty) {
+      vi.spyOn(api, "estimateGeneration").mockResolvedValue({
+        ...free,
+        micro_usd_upper: null,
+        price_known: false,
+        would_block: "nothing_to_write",
+      });
+    }
+    vi.spyOn(api, "listModels").mockResolvedValue([]);
+    renderRoute("/settings", { api });
+    const toggle = await prepareSwitch();
+    // Once the estimate has come too.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await waitFor(() =>
+      expect(toggle).toHaveAccessibleDescription(
+        "With Ollama · qwen3.5:9b, which may run in the cloud (no cost estimate).",
+      ),
+    );
+  });
+
+  it("follows a change of the note's model on the same page: paused without one", async () => {
+    const api = mockApi();
+    await api.setPrepareWeeklyNoteOnMonday(true);
+    const { user } = renderRoute("/settings", { api });
+    const toggle = await prepareSwitch();
+    await waitFor(() => expect(toggle).toHaveAccessibleDescription(/each Monday/));
+    await user.click(await screen.findByRole("combobox", { name: "Model for Weekly notes" }));
+    await user.click(await screen.findByRole("option", { name: "Not set" }));
+    await waitFor(() => expect(toggle).toHaveAccessibleDescription(/^Paused: /));
+    expect(toggle).toBeChecked();
+  });
+
+  it("is offered once the note's first model is chosen on the same page", async () => {
+    const api = mockApi();
+    await api.setFeatureModel("weekly_note", null);
+    const { user } = renderRoute("/settings", { api });
+    const model = await screen.findByRole("combobox", { name: "Model for Weekly notes" });
+    expect(screen.queryByRole("switch", { name: /^Prepare my weekly note/ })).toBeNull();
+    await user.click(model);
+    await user.click(await screen.findByRole("option", { name: /gpt-6-luna/ }));
+    expect(await prepareSwitch()).not.toBeChecked();
+  });
+
+  it("says nothing about the price from the estimate made before the note had a model", async () => {
+    const api = mockApi();
+    await api.setFeatureModel("weekly_note", null);
+    // The note's card on Courses asks for an estimate: there is none without a model.
+    const { user, router } = renderRoute("/courses", { api });
+    expect(
+      await within(await card()).findByText(/Choose a model for this in Settings/),
+    ).toBeInTheDocument();
+    await act(() => router.navigate("/settings"));
+    const model = await screen.findByRole("combobox", { name: "Model for Weekly notes" });
+    // The new one takes its time.
+    let answer = () => {};
+    const asked = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const real = api.estimateGeneration;
+    vi.spyOn(api, "estimateGeneration").mockImplementation(async (request) => {
+      await asked;
+      return real(request);
+    });
+    await user.click(model);
+    await user.click(await screen.findByRole("option", { name: /gpt-5\.4-mini/ }));
+    const toggle = await prepareSwitch();
+    expect(toggle).not.toHaveAccessibleDescription();
+    act(answer);
+    await waitFor(() => expect(toggle).toHaveAccessibleDescription(/each Monday, counted toward/));
+  });
+
+  it("says a model here is on this computer in a week with nothing to write about", async () => {
+    const api = mockApi({ scenario: "all-past" });
+    const added = await api.addModelProvider("ollama", null, null);
+    await api.setFeatureModel("weekly_note", {
+      backend: { kind: "provider", provider_id: added.provider_id },
+      model: "qwen3.5:9b",
+      effort: "lowest",
+    });
+    // Ollama may list it with ":latest": the same model.
+    const list = api.listModels;
+    vi.spyOn(api, "listModels").mockImplementation(async (backend) =>
+      (await list(backend)).map((m) => ({ ...m, id: `${m.id}:latest` })),
+    );
+    renderRoute("/settings", { api });
+    await waitFor(async () =>
+      expect(await prepareSwitch()).toHaveAccessibleDescription(
+        "With Ollama · qwen3.5:9b, on this computer.",
+      ),
+    );
+  });
+
+  it("doesn't take a missing list for the cloud in a week with nothing to write about", async () => {
+    const choose = async (preset: string, model: string) => {
+      const api = mockApi({ scenario: "all-past" });
+      const added = await api.addModelProvider(preset, null, null);
+      await api.setFeatureModel("weekly_note", {
+        backend: { kind: "provider", provider_id: added.provider_id },
+        model,
+        effort: "lowest",
+      });
+      return api;
+    };
+    // LM Studio isn't open: it never runs a model anywhere else.
+    const studio = await choose("lm_studio", "qwen3.5-4b");
+    vi.spyOn(studio, "listModels").mockRejectedValue(new ApiError("model", "Not running."));
+    const first = renderRoute("/settings", { api: studio });
+    await waitFor(async () =>
+      expect(await prepareSwitch()).toHaveAccessibleDescription(
+        "With LM Studio · qwen3.5-4b, on this computer.",
+      ),
+    );
+    first.unmount();
+    // Ollama isn't running: nothing says where its model runs, so nothing is said.
+    const ollama = await choose("ollama", "qwen3.5:9b");
+    const list = vi
+      .spyOn(ollama, "listModels")
+      .mockRejectedValue(new ApiError("model", "Not running."));
+    const estimate = vi.spyOn(ollama, "estimateGeneration");
+    const second = renderRoute("/settings", { api: ollama });
+    const toggle = await prepareSwitch();
+    await waitFor(() => {
+      expect(list).toHaveBeenCalled();
+      expect(estimate).toHaveBeenCalledWith({ feature: "weekly_note" });
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(toggle).not.toHaveAccessibleDescription();
+    second.unmount();
+  });
+
+  it("waits for the model list before it says a model here may run in the cloud", async () => {
+    const api = mockApi({ scenario: "ai-local" });
+    // A model no list has vouched for has no price yet.
+    const real = api.estimateGeneration;
+    const estimate = vi.spyOn(api, "estimateGeneration").mockImplementation(async (request) => ({
+      ...(await real(request)),
+      micro_usd_upper: null,
+      price_known: false,
+    }));
+    const models = api.listModels;
+    let answer = () => {};
+    const asked = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    vi.spyOn(api, "listModels").mockImplementation(async (backend) => {
+      await asked;
+      return models(backend);
+    });
+    renderRoute("/settings", { api });
+    const toggle = await prepareSwitch();
+    await waitFor(() => expect(estimate).toHaveBeenCalledWith({ feature: "weekly_note" }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(toggle).not.toHaveAccessibleDescription();
+    act(answer);
+    await waitFor(() =>
+      expect(toggle).toHaveAccessibleDescription("With Ollama · qwen3.5:9b, on this computer."),
+    );
+  });
+
+  it("never says a custom server here runs its model on this computer", async () => {
+    const api = mockApi({ scenario: "ai-local" });
+    const added = await api.addModelProvider("custom", "http://127.0.0.1:8080/v1", null);
+    await api.setFeatureModel("weekly_note", {
+      backend: { kind: "provider", provider_id: added.provider_id },
+      model: "demo-model-large",
+      effort: "lowest",
+    });
+    renderRoute("/settings", { api });
+    const toggle = await prepareSwitch();
+    await waitFor(() =>
+      expect(toggle).toHaveAccessibleDescription(
+        /, which may run in the cloud \(no cost estimate\)\.$/,
+      ),
+    );
+    expect(toggle).not.toHaveAccessibleDescription(/on this computer/);
   });
 
   it("isn't offered with the ChatGPT plan", async () => {

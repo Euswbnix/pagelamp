@@ -5,7 +5,7 @@
 // to, else the materials of the last 14 days (weeks unknown); saved(null) is every week; what
 // looks like graded work is left out unless included, and nothing brings back one over budget.
 
-import { type GenEvent, materialSharing } from "../ai";
+import { type BackendRef, type GenEvent, materialSharing } from "../ai";
 import type { PageLampApi } from "../client";
 import { ApiError } from "../errors";
 import type { WeeklyExplanation } from "../explain";
@@ -14,6 +14,7 @@ import { aiMaterialsState, type MaterialView } from "../types";
 import type { MockActivity } from "./activity";
 import type { MockGatedRun } from "./ai";
 import type { MockCourse } from "./fixtures";
+import { notKept } from "./notKept";
 
 type ExplainApi = Pick<
   PageLampApi,
@@ -163,12 +164,19 @@ export function createExplainMock(deps: {
     include: string[],
     overrideBudget: boolean,
   ) => Promise<MockGatedRun>;
+  /** Whether the run's backend is still set up (its provider can go while it runs). */
+  backendExists: (backend: BackendRef) => Promise<boolean>;
   findCourse: (courseId: string) => MockCourse;
-}): ExplainApi & { cancel: (generationId: string) => void } {
+}): ExplainApi & {
+  cancel: (generationId: string) => void;
+  codexRuns: () => boolean;
+  forget: () => number;
+} {
   const { now, respond, reminded } = deps;
   const saved = new Map<string, WeeklyExplanation[]>();
   const cancelled = new Set<string>();
-  const running = new Set<string>();
+  /** The runs going on, by generation id: whether Codex writes it. */
+  const running = new Map<string, boolean>();
   let language: "ui" | "course" = "ui";
 
   const key = (courseId: string, week: number | null) => `${courseId}#${week ?? "recent"}`;
@@ -205,6 +213,7 @@ export function createExplainMock(deps: {
     }
     // Priced with what the run sends, as the facade's run checks its own prompt.
     const run = await deps.gate(c.course.id, week, liftedOf(read, include), overrideBudget);
+    running.set(generationId, run.backend.kind === "codex");
     // Once it started (the text went out or was on its way): the course's first cloud run with
     // question (b) unanswered or "not sure" (D37 option 2), by the answer stored when the run
     // ends (one given meanwhile counts), claimed then and said before it ends, however it ends
@@ -232,6 +241,13 @@ export function createExplainMock(deps: {
       if (cancelled.has(generationId))
         fail(new ApiError("cancelled", "The explanation was stopped."));
     };
+    // Its provider went while it ran: nothing it brought back is kept, however it ends (the
+    // facade's last store step); the reminder still counts, as the materials went out. A Stop
+    // or "Remove all AI data" meanwhile counts too.
+    const kept = async () => {
+      if (!(await deps.backendExists(run.backend))) fail(notKept("the week was explained"));
+      stop();
+    };
 
     onEvent({ type: "stage", stage: "building_context" });
     await deps.step();
@@ -251,7 +267,10 @@ export function createExplainMock(deps: {
     await deps.step();
     stop();
     // The provider fails the request once it started (the "ai-errors" endpoint).
-    if (run.failure) fail(run.failure);
+    if (run.failure) {
+      await kept();
+      fail(run.failure);
+    }
     const usage = {
       input_tokens: 6_400 * read.length,
       cached_input_tokens: 0,
@@ -260,7 +279,7 @@ export function createExplainMock(deps: {
     onEvent({ type: "usage", usage });
     onEvent({ type: "stage", stage: "validating" });
     await deps.step();
-    stop();
+    await kept();
     const reminder = remind();
     onEvent({ type: "finished", ok: true });
 
@@ -275,7 +294,7 @@ export function createExplainMock(deps: {
         estimated: false,
         prompt_version: 1,
         usage,
-        est_cost_micro_usd: run.on_device ? null : 3_100,
+        est_cost_micro_usd: run.on_device ? 0 : run.priced ? 3_100 : null,
         context: summary,
       },
       course_id: c.course.id,
@@ -309,7 +328,7 @@ export function createExplainMock(deps: {
     explainWeek: async (courseId, week, generationId, options, onEvent) => {
       if (running.has(generationId))
         throw new ApiError("busy", "This explanation is being written.");
-      running.add(generationId);
+      running.set(generationId, false);
       try {
         return await deps.activity.during("generation", { generation_id: generationId }, () =>
           write(
@@ -354,6 +373,18 @@ export function createExplainMock(deps: {
       }),
     cancel: (generationId) => {
       if (running.has(generationId)) cancelled.add(generationId);
+    },
+    codexRuns: () => [...running.values()].some(Boolean),
+    // "Remove all AI data": the kept explanations go, and the output language is the default
+    // again (an AI setting, as in the facade). How many explanations went.
+    forget: () => {
+      // Runs going on stop and keep nothing, as the facade's cancel_all.
+      for (const id of running.keys()) cancelled.add(id);
+      let removed = 0;
+      for (const list of saved.values()) removed += list.length;
+      saved.clear();
+      language = "ui";
+      return removed;
     },
   };
 }

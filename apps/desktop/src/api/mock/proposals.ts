@@ -28,6 +28,7 @@ import { aiMaterialsState } from "../types";
 import type { MockActivity } from "./activity";
 import { addDays, dayFrom, isoOf, mondayFrom } from "./calendar";
 import { type MockCourse, type MockDb, type MockScenario, material } from "./fixtures";
+import { notKept } from "./notKept";
 
 type ProposalsApi = Pick<
   PageLampApi,
@@ -584,10 +585,7 @@ export function createProposalsMock(deps: {
           onEvent({ type: "notice", code: "material_sharing_reminder" });
         }
         if (!(await deps.backendExists(choice.backend))) {
-          throw new ApiError(
-            "cancelled",
-            "AI data was removed while the syllabus was read: the model's answer wasn't kept.",
-          );
+          throw notKept("the syllabus was read");
         }
         if (outcome) throw outcome;
       };

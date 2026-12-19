@@ -5,6 +5,7 @@ import { useApi } from "@/api/context";
 import { toApiError } from "@/api/errors";
 import type { OutputLanguage, WeeklyExplanation } from "@/api/explain";
 import { queryKeys } from "@/api/queries";
+import { useAddSharingReminder } from "@/features/course/proposals/useCalendarReading";
 import { useSharingReminders } from "@/stores/sharingReminders";
 
 export const explainKeys = {
@@ -47,7 +48,7 @@ export function useExplanation(courseId: string) {
   const reminder = useSharingReminders((s) => s.pending[courseId] ?? null);
   /** The explanation whose run said the reminder (none when another run said it). */
   const [remindedBy, setRemindedBy] = useState<string | null>(null);
-  const addReminder = useSharingReminders((s) => s.add);
+  const addReminder = useAddSharingReminder();
   const settleReminder = useSharingReminders((s) => s.settle);
 
   // Leaving the page stops the run: nothing keeps writing (or costing) out of sight.

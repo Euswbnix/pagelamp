@@ -38,6 +38,70 @@ private struct CountingCancels: ForwardingService {
     }
 }
 
+/// A provider that fails the request once the run has started (the text went out): the facade
+/// has claimed question (b) and says so before the run ends.
+private struct FailsAfterStart: ForwardingService {
+    let base: any PageLampService
+
+    func explainWeek(
+        course: String, week: UInt32?, generationId: String, options: ExplainOptions, observer: any GenObserver
+    ) async throws(PageLampFailure) -> WeeklyExplanation {
+        observer.onEvent(event: .started(
+            generationId: generationId, backendLabel: "Demo Cloud", model: "demo-model", onDevice: false
+        ))
+        observer.onEvent(event: .notice(code: .materialSharingReminder))
+        observer.onEvent(event: .finished(ok: false))
+        throw PageLampFailure(kind: .model, message: "The provider is limiting requests.", modelError: .rateLimited)
+    }
+}
+
+/// Says the question (b) reminder, then goes on with the base's run (a mock's waits at its gate).
+private struct HeldAfterReminder: ForwardingService {
+    let base: any PageLampService
+
+    func explainWeek(
+        course: String, week: UInt32?, generationId: String, options: ExplainOptions, observer: any GenObserver
+    ) async throws(PageLampFailure) -> WeeklyExplanation {
+        observer.onEvent(event: .started(
+            generationId: generationId, backendLabel: "Demo Cloud", model: "demo-model", onDevice: false
+        ))
+        observer.onEvent(event: .notice(code: .materialSharingReminder))
+        return try await base.explainWeek(course: course, week: week, generationId: generationId, options: options, observer: observer)
+    }
+}
+
+/// The first read of a course after `explainWeek` fails (the answer a reminder was said with).
+private actor FailsOneRead {
+    private var due = false
+
+    func arm() { due = true }
+
+    func take() -> Bool {
+        defer { due = false }
+        return due
+    }
+}
+
+private struct UnreadAfterRun: ForwardingService {
+    let base: any PageLampService
+    let failure = FailsOneRead()
+
+    func explainWeek(
+        course: String, week: UInt32?, generationId: String, options: ExplainOptions, observer: any GenObserver
+    ) async throws(PageLampFailure) -> WeeklyExplanation {
+        let explanation = try await base.explainWeek(
+            course: course, week: week, generationId: generationId, options: options, observer: observer
+        )
+        await failure.arm()
+        return explanation
+    }
+
+    func courseOverview(course: String) async throws(PageLampFailure) -> CourseOverview {
+        if await failure.take() { throw PageLampFailure(kind: .internal, message: "database is locked") }
+        return try await base.courseOverview(course: course)
+    }
+}
+
 /// ICU's narrow and no-break spaces ("10:05\u{202F}AM") as plain spaces.
 private func plain(_ value: String) -> String {
     value.replacingOccurrences(of: "\u{202F}", with: " ").replacingOccurrences(of: "\u{00A0}", with: " ")
@@ -177,8 +241,10 @@ struct ExplainModelTests {
         try #require(try await service.listCourses().first { $0.course.code == code })
     }
 
-    func model(_ service: any PageLampService, _ summary: CourseSummary) async -> (ExplainModel, UInt32?) {
-        let explain = ExplainModel(courseId: summary.course.id, service: service, debounce: .zero)
+    func model(
+        _ service: any PageLampService, _ summary: CourseSummary, reminders: SharingReminders = SharingReminders()
+    ) async -> (ExplainModel, UInt32?) {
+        let explain = ExplainModel(courseId: summary.course.id, service: service, reminders: reminders, debounce: .zero)
         let week = explain.week(summary.timeline)
         await explain.load(week: week)
         await explain.estimate.settle()
@@ -256,26 +322,148 @@ struct ExplainModelTests {
         let (explain, week) = await model(service, summary)
         await explain.generate(week: week, uiLanguage: "en")
         let shown = try #require(explain.shown(week: week))
-        #expect(shown.sharingReminder && explain.asksAboutSharing(shown))
-        #expect(await explain.answerSharing(.allowed, for: shown))
-        #expect(!explain.asksAboutSharing(shown))
+        // With the explanation whose run said it.
+        #expect(shown.sharingReminder && explain.asksWithResult(shown))
+        #expect(explain.sharingQuestion?.service == shown.meta.backendLabel)
+        #expect(await explain.answerSharing(.allowed))
+        #expect(explain.sharingQuestion == nil && !explain.asksWithResult(shown))
         #expect(try await course(service, "DEMO101").course.materialSharing == .allowed)
         // Dismissing closes it too, without an answer.
-        let other = ExplainModel(courseId: summary.course.id, service: service, debounce: .zero)
-        other.dismissSharingQuestion(shown)
-        #expect(!other.asksAboutSharing(shown))
+        let reminders = SharingReminders()
+        reminders.add(summary.course.id, service: "OpenAI")
+        let other = ExplainModel(courseId: summary.course.id, service: service, reminders: reminders, debounce: .zero)
+        other.dismissSharingQuestion()
+        #expect(other.sharingQuestion == nil && reminders.pending.isEmpty)
+    }
+
+    @Test("a run stopped after it started asks too, and the question outlasts the section")
+    func sharingAfterStop() async throws {
+        let reminders = SharingReminders()
+        let (explain, base, gate, _, summary, run) = try await heldRun(.aiKey, reminders: reminders)
+        // Started: the text is on its way. Then Stop.
+        await gate.advance()
+        _ = await gate.held()
+        #expect(await eventually { explain.runOnDevice == false })
+        await explain.stop()
+        await gate.open()
+        await run.value
+        guard case .stopped = explain.run.phase else {
+            Issue.record("expected the run to stop")
+            return
+        }
+        let question = try #require(explain.sharingQuestion)
+        #expect(question.service == "OpenAI")
+        // No explanation of its own: it shows under the run's outcome.
+        if let shown = explain.shown(week: explain.week(summary.timeline)) {
+            #expect(!explain.asksWithResult(shown))
+        }
+        // The course left and opened again: still asked, until closed there.
+        explain.leave()
+        let again = ExplainModel(courseId: summary.course.id, service: base, reminders: reminders, debounce: .zero)
+        #expect(again.sharingQuestion == question)
+        again.dismissSharingQuestion()
+        #expect(explain.sharingQuestion == nil)
+    }
+
+    @Test("the question waits for the run's end, then shows with its explanation")
+    func sharingWaitsForTheEnd() async throws {
+        let gate = SyncStepGate()
+        let service = HeldAfterReminder(base: mock(.aiKey, gate: gate))
+        let summary = try await course(service, "DEMO101")
+        let (explain, week) = await model(service, summary)
+        let run = Task { await explain.generate(week: week, uiLanguage: "en") }
+        _ = await gate.held()
+        // The mock's first stage comes after the reminder, and stays while its run is held.
+        #expect(await eventually {
+            if case .running(let progress) = explain.run.phase { progress.stage == .buildingContext } else { false }
+        })
+        #expect(explain.sharingQuestion == nil)
+        await gate.open()
+        await run.value
+        let shown = try #require(explain.shown(week: week))
+        #expect(explain.sharingQuestion != nil && explain.asksWithResult(shown))
+    }
+
+    @Test("another data source starts with no questions, and a run of the one before can't add one")
+    func sharingPerDataSource() async throws {
+        let gate = SyncStepGate()
+        let (app, _) = makeModel(scenario: .aiKey, gate: gate) { HeldAfterReminder(base: $0) }
+        let before = app.sharingReminders
+        before.add("demo", service: "OpenAI")
+        // The course page's section: its questions are the app's.
+        let summary = try await course(app.service, "DEMO101")
+        let explain = CourseDetailModel(courseId: summary.course.id).explainModel(using: app)
+        await explain.load(week: 4)
+        await explain.estimate.settle()
+        let run = Task { await explain.generate(week: 4, uiLanguage: "en") }
+        _ = await gate.held()
+        #expect(await eventually { explain.run.isRunning })
+        await app.useMock(.aiLocal)
+        #expect(app.sharingReminders !== before && app.sharingReminders.pending.isEmpty)
+        await gate.open()
+        await run.value
+        // The old run's question went to the old data source's.
+        #expect(Set(before.pending.keys) == ["demo", summary.course.id])
+        #expect(app.sharingReminders.pending.isEmpty)
+    }
+
+    @Test("a run that fails after it started asks too, with the service it went to")
+    func sharingAfterFailure() async throws {
+        let reminders = SharingReminders()
+        let service = FailsAfterStart(base: mock(.aiKey))
+        let summary = try await course(service, "DEMO101")
+        let (explain, week) = await model(service, summary, reminders: reminders)
+        await explain.generate(week: week, uiLanguage: "en")
+        guard case .failed(let failure) = explain.run.phase else {
+            Issue.record("expected the run to fail")
+            return
+        }
+        #expect(failure.modelError == .rateLimited)
+        #expect(explain.sharingQuestion?.service == "Demo Cloud")
+    }
+
+    @Test("an answer given elsewhere closes the question, \"not sure\" too; the one it was said with leaves it", arguments: [
+        (MaterialSharing.unanswered, MaterialSharing.notSure), (.notSure, .unanswered), (.notSure, .notAllowed),
+    ])
+    func sharingAnsweredElsewhere(said: MaterialSharing, later: MaterialSharing) async throws {
+        let service = mock(.aiKey)
+        // The page's course is older than the answer the reminder is said with.
+        let summary = try await course(service, "DEMO101")
+        try await service.setCourseMaterialSharing(course: summary.course.id, answer: said)
+        let (explain, week) = await model(service, summary)
+        await explain.generate(week: week, uiLanguage: "en")
+        await explain.settleIfAnswered()
+        #expect(explain.sharingQuestion?.seen == said)
+        try await service.setCourseMaterialSharing(course: summary.course.id, answer: later)
+        await explain.settleIfAnswered()
+        #expect(explain.sharingQuestion == nil)
+    }
+
+    @Test("the answer a reminder was said with, not readable then, is the one read next")
+    func sharingAnswerReadLater() async throws {
+        let service = UnreadAfterRun(base: mock(.aiKey))
+        let summary = try await course(service, "DEMO101")
+        let (explain, week) = await model(service, summary)
+        await explain.generate(week: week, uiLanguage: "en")
+        #expect(explain.sharingQuestion != nil && explain.sharingQuestion?.seen == nil)
+        // The section shows again.
+        await explain.settleIfAnswered()
+        #expect(explain.sharingQuestion?.seen == .unanswered)
+        try await service.setCourseMaterialSharing(course: summary.course.id, answer: .notSure)
+        await explain.settleIfAnswered()
+        #expect(explain.sharingQuestion == nil)
     }
 
     /// A run of DEMO101's week held at its first step (before `started`), counting cancels.
     private func heldRun(
-        _ scenario: MockScenario
+        _ scenario: MockScenario, reminders: SharingReminders = SharingReminders()
     ) async throws -> (ExplainModel, MockService, SyncStepGate, Cancels, CourseSummary, Task<Void, Never>) {
         let gate = SyncStepGate()
         let cancels = Cancels()
         let base = mock(scenario, gate: gate)
         let service = CountingCancels(base: base, cancels: cancels)
         let summary = try await course(service, "DEMO101")
-        let (explain, week) = await model(service, summary)
+        let (explain, week) = await model(service, summary, reminders: reminders)
         let run = Task { await explain.generate(week: week, uiLanguage: "en") }
         _ = await gate.held()
         #expect(await eventually { explain.run.isRunning })
