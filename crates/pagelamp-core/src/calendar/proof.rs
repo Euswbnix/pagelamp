@@ -554,7 +554,7 @@ impl Place<'_> {
         }
         let before = facts.days_off.len();
         self.read_days_off(row, &dates, Some(&found), week, facts);
-        if wording::is_only_beside_off(row, columns) {
+        if wording::calls_off_a_part(row, columns, self.order) {
             let of_row = facts.days_off[before..].iter_mut();
             of_row.for_each(|off| off.simple = false);
         }

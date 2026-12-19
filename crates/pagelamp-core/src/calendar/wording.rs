@@ -198,9 +198,28 @@ fn row_cells(row: &str, headings: Option<&[String]>) -> Vec<Range<usize>> {
     }
 }
 
-/// Whether the cells of a row that name days off all stand under a heading for something beside the
-/// classes: "No meeting" below "Tutorial".
-pub(super) fn is_only_beside_off(row: &str, headings: Option<&[String]>) -> bool {
+/// Whether a row calls off only a part of the course beside its classes: it says "No meeting" below
+/// "Tutorial", or "no seminar" behind another topic ("Lecture as usual, no seminar").
+pub(super) fn calls_off_a_part(
+    row: &str,
+    headings: Option<&[String]>,
+    order: Option<NumericOrder>,
+) -> bool {
+    static PART: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)^no\s+(?:seminar|workshop)s?$"));
+    let names = names_of_days_off(row);
+    let Some(start) = names.iter().map(|name| name.start).min() else {
+        return false;
+    };
+    let before = without_dates(row[..start].to_string(), order);
+    let has_topic = || {
+        FILLER
+            .replace_all(&before, " ")
+            .contains(char::is_alphabetic)
+    };
+    let is_part = |name: &Range<usize>| PART.is_match(&row[name.clone()]);
+    if names.iter().all(is_part) && has_topic() {
+        return true;
+    }
     let cells = row_cells(row, headings);
     let Some(columns) = headings.filter(|headings| headings.len() == cells.len()) else {
         return false;
@@ -210,10 +229,10 @@ pub(super) fn is_only_beside_off(row: &str, headings: Option<&[String]>) -> bool
         let rest = BESIDE_CLASSES.replace_all(heading, " ");
         rest != heading && !rest.contains(char::is_alphabetic)
     };
-    let names = names_of_days_off(row);
-    let under = |name: &Range<usize>| cells.iter().position(|cell| cell.contains(&name.start));
-    let is_off_beside = |name| under(name).is_some_and(|at| is_beside(&columns[at]));
-    !names.is_empty() && names.iter().all(is_off_beside)
+    names.iter().all(|name| {
+        let at = cells.iter().position(|cell| cell.contains(&name.start));
+        at.is_some_and(|at| is_beside(&columns[at]))
+    })
 }
 
 /// The statements of a schedule row: the sentences of its cells.
@@ -2105,6 +2124,27 @@ mod tests {
             ("Week 3: Sampling", Some(false)),
         ] {
             assert_eq!(names_break(row), expected, "{row}");
+        }
+    }
+
+    #[test]
+    fn a_row_may_call_off_only_a_part_of_the_course() {
+        let columns = |last: &str| ["Week", "Date", "Topic", last].map(String::from);
+        for (row, last, expected) in [
+            ("Week 6 (Oct 13): Lecture as usual, no seminar", "", true),
+            ("6 | Oct 13 | Cells | No seminar", "Notes", true),
+            ("6 | Oct 13 | Cells | No meeting", "Tutorial", true),
+            ("6 | Oct 13 | Cells | No meeting", "Lab / Tutorial", true),
+            ("6 | Oct 13 | Cells | No meeting", "Lecture / Lab", false),
+            ("6 | Oct 13 | Cells | No meeting", "Notes", false),
+            ("6 | Oct 13 | Reading week | No meeting", "Tutorial", false),
+            ("Week 6 (Oct 13): No seminar, Smith away", "", false),
+            ("Week 6 (Oct 13): Cells; no class", "", false),
+            ("6 | Oct 13 | Cells | Titration", "Lab", false),
+        ] {
+            let columns = columns(last);
+            let columns = (!last.is_empty()).then_some(&columns[..]);
+            assert_eq!(calls_off_a_part(row, columns, None), expected, "{row}");
         }
     }
 
