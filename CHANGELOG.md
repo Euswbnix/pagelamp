@@ -185,7 +185,8 @@ On the main branch for the next pre-release; in no release yet.
   removed course. (PageLamp can't tell for a task that names no course.) The app still shows you a
   hidden course's tasks, and when your AI app saves a new version of the plan, the tasks it can't
   see stay in it, from the new plan's first day on. When you remove a source, the tasks of its
-  hidden and removed courses go too.
+  hidden and removed courses go too. A task that could be for a hidden or removed course or for one
+  you can see isn't given to your AI app either, but the app shows it and never deletes it.
 - **Removing a source also clears its text out of the database file.** In v0.1.0 and
   v0.3.0-alpha.1 neither PageLamp nor your AI app could read it any more, but the text of its
   materials, the names of its courses and the name of your Canvas account could stay in

@@ -1848,16 +1848,13 @@ fn a_plan_item_s_course_is_the_one_it_names_best() {
         "DEMO100",
         // Only like a removed course's name: perhaps another course.
         "Statistics",
+        // A removed course's code, but a visible one's as well.
+        "DEMO108H1 F: Intro",
     ] {
         assert_eq!(given(&store, reference), (false, true), "{reference}");
     }
-    for reference in [
-        // Though a visible course's name and code begin with them.
-        "Calculus",
-        "DEMO108H1 F: Intro",
-    ] {
-        assert_eq!(given(&store, reference), (false, false), "{reference}");
-    }
+    // Though a visible course's name begins with it.
+    assert_eq!(given(&store, "Calculus"), (false, false));
 }
 
 /// Codes and names as schools' Canvas sites and course folders have them.
@@ -2063,7 +2060,7 @@ fn a_hidden_course_is_known_by_the_code_inside_its_own() {
                     Some("DEMO 2132"),
                     "American Literature since 1865",
                 ),
-                (Is::Removed, None, "French 11"),
+                (Is::Hidden, None, "French 11"),
                 (Is::Visible, Some("DEMO-111"), "Core French 11"),
                 (Is::Removed, None, "Chimie (Hiver 2027)"),
                 (Is::Visible, Some("DEMO1002"), "Physique"),
@@ -2091,6 +2088,12 @@ fn a_hidden_course_is_known_by_the_code_inside_its_own() {
                 (Is::Hidden, None, "Demography 1000 notes"),
                 (Is::Hidden, None, "DEMOSCI 61A Fall 2026"),
                 (Is::Hidden, None, "2026 S2 DEMO10001"),
+                (Is::Hidden, None, "DEMA08 Programming"),
+                (Is::Hidden, None, "DEMO 51 Algebra"),
+                (Is::Hidden, None, "DEMO 1B03 notes"),
+                (Is::Hidden, Some("FA 101"), "Introduction to Visual Arts"),
+                (Is::Hidden, Some("SP 102-002"), "Beginners"),
+                (Is::Hidden, None, "Cell Studies (Fall 2026)"),
             ],
             &[
                 "DEMOLOGY 7B homework",
@@ -2098,6 +2101,9 @@ fn a_hidden_course_is_known_by_the_code_inside_its_own() {
                 "Demography 1002 homework",
                 "DEMOSCI 61B lab",
                 "DEMO10002 quiz",
+                "DEMA09 homework",
+                "DEMO 1B04 homework",
+                "FA 102 homework",
             ],
             &[
                 "DEMOLOGY 7A homework",
@@ -2108,6 +2114,12 @@ fn a_hidden_course_is_known_by_the_code_inside_its_own() {
                 "Demography 1000 homework",
                 "DEMOSCI 61A lab",
                 "DEMO10001 quiz",
+                "DEMA08: Problem set 3",
+                "DEMO 51 homework",
+                "DEMO 1B03 homework",
+                "FA 101 homework",
+                "SP 102 (Fall 2026)",
+                "Cell Studies homework",
             ],
         ),
         // One course twice, and the folder's copy is hidden.
@@ -2165,6 +2177,88 @@ fn a_hidden_course_is_known_by_the_code_inside_its_own() {
         for reference in withheld {
             assert_eq!(given(&store, reference), (false, true), "{reference}");
         }
+    }
+}
+
+/// However alike the codes and names are: a removed course never takes a visible one's tasks from
+/// the student, also not when both go with their source. And each of them, hidden, is known by its
+/// code and name, also beside other words.
+#[test]
+fn a_visible_course_loses_no_tasks_to_a_removed_one() {
+    let courses = [
+        (
+            Some("DEMO131H1 F LEC0101 20269"),
+            "DEMO131H1 F LEC0101 20269:Waves",
+        ),
+        (None, "DEMO131 Fall 2026"),
+        (Some("DEMO-131-003"), "Waves (Fall 2026)"),
+        (Some("DEMA08H3 F LEC01 20269"), "Intro to Demos"),
+        (None, "DEMA08 Intro to Demos"),
+        (Some("DEMO 1A03 C02"), "Heat"),
+        (None, "DEMO 1A03 Heat"),
+        (None, "DEMO 51 Linear Algebra"),
+        (Some("FA 101"), "Visual Arts"),
+        (Some("DEMO-103-003"), "Elementary Spanish 2"),
+        (Some("Spanish 2"), "Spanish 2 Placement Test"),
+        (Some("DEMO-11-02"), "Core French 11"),
+        (Some("French 11"), "French 11"),
+        (Some("DEMO 2132"), "American Literature since 1865"),
+        (Some("American 1865"), "American History since 1865"),
+        (Some("DEMO 102"), "Physics"),
+        (None, "Physics 1"),
+        (None, "高等数学 (Fall 2026)"),
+        (Some("DEMO1002"), "高等数学"),
+        (Some("Fall 2026"), "Fall 2026 New Student Orientation"),
+        (Some("May 2027"), "May 2027 Town Hall"),
+    ];
+    let written = |(code, name): (Option<&str>, &str)| {
+        let mut all = vec![name.to_string()];
+        all.extend(
+            code.filter(|code| !code.contains("202"))
+                .map(str::to_string),
+        );
+        all.extend(code.map(|code| format!("{code}: {name}")));
+        all.extend(code.map(|code| format!("{name} ({code})")));
+        let plain = all[..all.len().min(2)].to_vec();
+        for more in ["homework", "(Fall 2026)", "(May 2027)", "- Problem set 3"] {
+            all.extend(plain.iter().map(|text| format!("{text} {more}")));
+        }
+        all
+    };
+    let items = |references: &[String]| -> Vec<StudyPlanItem> {
+        let item = |reference: &String| StudyPlanItem {
+            course_id: Some(reference.clone()),
+            ..plan_item(reference)
+        };
+        references.iter().map(item).collect()
+    };
+    let titles = |plan: Option<StoredStudyPlan>| -> Vec<String> {
+        let items = plan.unwrap().plan.items;
+        items.into_iter().map(|item| item.title).collect()
+    };
+    for visible in courses {
+        let references = written(visible);
+        for removed in courses.into_iter().filter(|other| *other != visible) {
+            let what = format!("{visible:?} beside {removed:?}");
+            // What is exactly the removed one's isn't asked here.
+            let own: Vec<String> = references
+                .iter()
+                .filter(|reference| !written(removed).contains(reference))
+                .cloned()
+                .collect();
+            let store = store_with(&[
+                (Is::Visible, visible.0, visible.1),
+                (Is::Removed, removed.0, removed.1),
+            ]);
+            store.save_study_plan(&plan(items(&own))).unwrap();
+            assert_eq!(titles(store.latest_study_plan().unwrap()), own, "{what}");
+            store.remove_source(SOURCE).unwrap();
+            assert_eq!(titles(store.latest_study_plan().unwrap()), own, "{what}");
+        }
+        let store = store_with(&[(Is::Hidden, visible.0, visible.1)]);
+        store.save_study_plan(&plan(items(&references))).unwrap();
+        let given = titles(store.latest_visible_study_plan().unwrap());
+        assert!(given.is_empty(), "{visible:?}: {given:?}");
     }
 }
 
