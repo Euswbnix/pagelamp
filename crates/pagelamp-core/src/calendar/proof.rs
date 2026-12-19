@@ -737,10 +737,6 @@ impl Claimed<'_> {
         if place.unread {
             return false;
         }
-        if place.one_end {
-            let mut spans = place.spans.iter().peekable();
-            return spans.peek().is_some() && spans.all(|span| self.knows(span, &|_| false));
-        }
         if let Some(within) = place.within {
             let days = days_between(within.start, within.end).clamp(0, 400);
             return (0..=days).any(|day| covered(add_days(within.start, day)));
@@ -759,6 +755,7 @@ impl Claimed<'_> {
             });
         }
         if !place.spans.is_empty() {
+            let covered = |day| !place.one_end && covered(day);
             return place.spans.iter().all(|span| self.knows(span, &covered));
         }
         if place.whole_week {
@@ -1093,6 +1090,8 @@ mod tests {
             "There is no class on the last Tuesday of October.",
             "The quiz is on October 20, with no class that week.",
             "There is no class in Thanksgiving week.",
+            "Am 13. Oktober fällt die Vorlesung aus.",
+            "国庆节期间不上课。",
             "We skip October 13.",
             "Consolidation week: October 12-16.",
         ] {

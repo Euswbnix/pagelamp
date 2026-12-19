@@ -1188,6 +1188,7 @@ pub(super) mod tests {
                 vec![(mo, tu)],
             ),
             ("Week 8 (Oct 26-30): Cells; no class", vec![(mo, fr)]),
+            ("Week 8, Oct 26-30: no class", vec![(mo, fr)]),
             (
                 "Week 8 (Oct 26-30): Reading week, no class Monday",
                 vec![(mo, fr)],
@@ -1219,6 +1220,10 @@ pub(super) mod tests {
         let proposal = scanned(&text);
         assert_eq!(breaks(&proposal)[0].0, span(mo, mo));
         assert_eq!(open(&proposal), [NotShownCode::DaysOff]);
+        // Nothing but a break's name: that day or its week, the student knows.
+        let table = tuesdays("Week 8, Oct 27: Fall break", true, |_| true);
+        let proposal = scanned(&format!("{FALL_DATES}\n{table}"));
+        assert_eq!(asks(&proposal, DateKind::BreakSpan), [[tu, mo]]);
         // In the first week too.
         let first = "Week 1 (Sept 8): Intro; no class on Thursday";
         let table = tuesdays("Week 8 (Oct 27): film", true, |_| true);
@@ -1292,6 +1297,15 @@ pub(super) mod tests {
         }
         let last = reader(words, "2026-10-28", None);
         assert_eq!(open(&last), [NotShownCode::DaysOff]);
+        // What ends here is something else.
+        let words = "No class on October 28, and registration ends on November 2.";
+        let day = span("2026-10-28", "2026-10-28");
+        assert_eq!(breaks(&reader(words, "2026-10-28", None))[0].0, day);
+        let words = "No classes from October 26, and classes resume on October 29.";
+        let proposal = scanned(&text(words));
+        let off = span("2026-10-26", "2026-10-28");
+        assert_eq!(breaks(&proposal)[0].0, off);
+        assert_eq!(open(&proposal), []);
         // Without it, nothing says how long the break is.
         let words = "Fall break begins October 26.";
         for proposal in [scanned(&text(words)), reader(words, "2026-10-26", None)] {
@@ -1387,7 +1401,7 @@ pub(super) mod tests {
                 vec![],
             ),
             (
-                "Week 8 (Oct 27 and 29): film, discussion and a short test, no class",
+                "Week 8 (Oct 27 and 29): film, talk and test, no class",
                 vec![],
                 vec![NotShownCode::DaysOff],
             ),

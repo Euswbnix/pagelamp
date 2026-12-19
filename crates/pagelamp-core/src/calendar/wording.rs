@@ -390,16 +390,7 @@ pub(super) fn week_dates(
             || is_whole_cell(row, &cells, mention, columns)
             || ends_row_under_date(row, mention, headings)
     };
-    let (mut own, others): (Vec<_>, Vec<_>) = mentions.into_iter().partition(own);
-    // "Week 6 (Oct 13 and 15)": both.
-    for mention in &others {
-        if own
-            .last()
-            .is_some_and(|last| is_listed_after(row, mention, last))
-        {
-            own.push(mention.clone());
-        }
-    }
+    let (own, others): (Vec<_>, Vec<_>) = mentions.into_iter().partition(own);
     if !own.is_empty() {
         return WeekDates {
             dates: own,
@@ -1114,7 +1105,7 @@ pub(super) fn says_when(text: &str, dates: &[DateMention]) -> bool {
             r"|(?:that|this|first|second|third|last|one|next|same|following|thanksgiving|easter|christmas|election|labou?r\s+day|golden|conference)\s+(?:\w+\s+)?(?:week|day|class|lecture|session)|the\s+(?:week|day|class|lecture|session)\s+(?:of|after|before|following|when)",
             r"|(?:lun|mar|mercre|jeu|vendre)di|janvier|f[ée]vrier|avril|juillet|septembre|octobre|novembre|d[ée]cembre|(?:la|cette|une)\s+(?:\w+\s+)?semaine",
             r"|(?:mon|diens|donners|frei)tag|mittwoch|(?:der|die|in\s+der)\s+(?:\w+\s+)?woche)(?-u:\b)",
-            r"|[周週][一二三四五]|星期[一二三四五]|[那这這本][一个個]*[周週]|月",
+            r"|[周週][一二三四五]|星期[一二三四五]|[那这這本][一个個]*[周週]|月|期[间間]",
         ))
     });
     let mut from = 0;
@@ -1288,7 +1279,7 @@ static DAYS_OFF: LazyLock<Regex> = LazyLock::new(|| {
             r"|(?:not|never|{class}\s+isn['’]t)\s+(?:be\s+)?(?:held|taking\s+place|take\s+place|meet(?:ing)?|have\s+(?:a\s+)?{class}|in\s+session)",
             r"|\w*n['’]t\s+(?:be\s+)?(?:held|taking\s+place|take\s+place|meet(?:ing)?|have\s+(?:a\s+)?{class}|(?:any\s+|a\s+)?{class}|in\s+session)|without\s+(?:a\s+)?{class}",
             r"|(?:teaching|lecture|class)[-\s]free|non[-\s](?:teaching|contact|instructional)|(?:consolidation|activity|enrichment|flex(?:ible)?|catch[-\s]?up|independent\s+(?:work|study)|self[-\s]study)\s+weeks?|well(?:ness|[-\s]?being)\s+(?:days?|weeks?)",
-            r"|pas\s+de\s+(?:s[ée]ance|s[ée]minaire|cours)|keine?\s+(?:vorlesung|sitzung|veranstaltung|seminar|lehre)|f[äa]llt\s+aus|entf[äa]llt|vorlesungsfrei\w*|\w*ferien|feiertage?)(?-u:\b)",
+            r"|pas\s+de\s+(?:s[ée]ance|s[ée]minaire|cours)|keine?\s+(?:vorlesung|sitzung|veranstaltung|seminar|lehre)|f[äa]llt\s+(?:\w+\s+){{0,4}}aus|entf[äa]llt|vorlesungsfrei\w*|\w*ferien|feiertage?)(?-u:\b)",
             r"|(?-u:\b)(?:annul[ée]|ferm(?:é|ee))|[不没沒]上[课課]|[无無][课課]|[没沒]有?[课課]|暂停|暫停|取消|[长長]假|[国國][庆慶]",
         ),
         class = class
@@ -1358,10 +1349,14 @@ impl OffDay {
     }
 }
 
-/// The days that a row with dates of its `own` calls off in other words than those: "Week 6
-/// (Oct 12–16): Cells; no class on Monday". Such a week has classes. None for a week off by its
-/// name ("Reading week, no class on Monday or Tuesday").
-pub(super) fn days_off_in(row: &str, own: &WeekDates, order: Option<NumericOrder>) -> Vec<DayOff> {
+/// The days that a row with a date of its own calls off: "Week 6 (Oct 12–16): Cells;
+/// no class on Monday". Such a week has classes. None for a week off by its name ("Reading
+/// week, no class on Monday or Tuesday").
+pub(super) fn days_off_in(
+    row: &str,
+    week_dates: &WeekDates,
+    order: Option<NumericOrder>,
+) -> Vec<DayOff> {
     static WEEKDAY: LazyLock<Regex> = LazyLock::new(|| {
         regex(concat!(
             r"(?i)(?-u:\b)(?:(?P<mo>mon(?:day)?|lun(?:di)?|montag)|(?P<tu>tue(?:s(?:day)?)?|mardi|dienstag)|(?P<we>wed(?:nesday)?|mercredi|mittwoch)",
@@ -1374,7 +1369,7 @@ pub(super) fn days_off_in(row: &str, own: &WeekDates, order: Option<NumericOrder
             r"(?i)^(?:[\s,:&/·(（–—-]|['’]s|(?-u:\b)(?:on|the|this|that|for|is|are|and|class|classes|lecture|session|le|la|les|cours|et|am|und|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs?(?:day)?)?|fri(?:day)?)(?-u:\b))*$",
         )
     });
-    if !own.own || is_named_week(row) {
+    if !week_dates.own || is_named_week(row) {
         return Vec::new();
     }
     let dates = find_dates(row, order);
@@ -1400,11 +1395,9 @@ pub(super) fn days_off_in(row: &str, own: &WeekDates, order: Option<NumericOrder
                 between.start >= between.end || LINKS.is_match(&row[between])
             })
         };
-        let others = dates.iter().filter(|date| {
-            range.contains(&date.range.start)
-                && !own.dates.contains(date)
-                && may_be_days_off(row, date)
-        });
+        let others = dates
+            .iter()
+            .filter(|date| range.contains(&date.range.start) && may_be_days_off(row, date));
         out.extend(others.map(|date| DayOff {
             day: OffDay::Date(date.clone()),
             beside: beside(&date.range),
