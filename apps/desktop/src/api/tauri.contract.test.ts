@@ -145,6 +145,7 @@ it("sends the commands and arguments the Rust side expects", async () => {
     breaks: [],
     second_segment: null,
   });
+  await api.previewCalendarProposal(1, null);
   await api.acceptPassingProposals([1]);
   await api.dismissCalendarProposal(1);
   await api.syllabusReadingOffers();

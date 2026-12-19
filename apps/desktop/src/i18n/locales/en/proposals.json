@@ -69,6 +69,7 @@
     "accept": "Accept",
     "acceptChoices": "Accept with my choices",
     "chooseFirst": "Choose a date for each question above first.",
+    "chosenDontFit": "The dates you chose don't fit together. Choose others, or edit them.",
     "edit": "Edit…",
     "dismiss": "Dismiss",
     "accepted": "Dates accepted",
@@ -121,8 +122,9 @@
     "notes_disagree": "The course's other materials have other week numbers."
   },
   "stale": {
-    "title": "The syllabus changed on {{date}}",
+    "title": "The syllabus has changed",
     "body": "Some quoted words aren't in {{materials}} any more. The dates stay in force until you read it again or change them.",
+    "bodyNoNames": "Some quoted words aren't in the course's materials any more. The dates stay in force until you read it again or change them.",
     "reread": "Read the syllabus again"
   },
   "sources": {
@@ -130,6 +132,7 @@
     "description": "{{product}} picks the course outline and schedule pages. Add or remove materials if it picked the wrong ones.",
     "listLabel": "Candidate materials",
     "none": "No outline or schedule found yet.",
+    "noneToRead": "{{product}} has no outline or schedule of this course yet, so there is nothing to read. You can enter the dates yourself, under “Course dates” further down.",
     "reason": {
       "syllabus": "Syllabus",
       "linked_from_syllabus": "Linked from the syllabus",
@@ -168,7 +171,7 @@
       "course_policy_prohibited": "This course is marked “No AI”, so AI doesn't read its syllabus. The scan and the dates form still work.",
       "course_ai_turned_off": "AI access to this course's materials is off, so AI doesn't read its syllabus. The scan and the dates form still work.",
       "course_hidden": "This course is hidden, so AI doesn't read its syllabus.",
-      "no_readable_materials": "There's no readable outline or schedule yet. Download the outline file, or tick a material below.",
+      "no_readable_materials": "There's no readable outline or schedule yet. Under “Materials to read dates from”, download the outline file or tick a material.",
       "material_sharing_unanswered": "You haven't said whether this course's materials may be shared with a cloud AI, so {{product}} doesn't send them to one. You are asked when you start “Read the syllabus with AI” on its Timeline tab. A model on this computer, the scan and the dates form work without that.",
       "material_sharing_not_sure": "You weren't sure whether this course's materials may be shared with a cloud AI, so {{product}} doesn't send them to one. Once you know, answer on its Timeline tab, under “Read with AI”. A model on this computer, the scan and the dates form still work.",
       "material_sharing_not_allowed": "You said this course doesn't allow sharing its materials with a cloud AI. A model on this computer, the scan and the dates form still work.",
@@ -202,6 +205,10 @@
     "done": "Dates read. Check the proposal at the top of this tab.",
     "stopped": "Stopped. Nothing was changed.",
     "failed": "The syllabus couldn't be read",
+    "noDates": "No dates found: the answer had none that {{product}} could check against this course's materials, or it didn't find the first day of classes. Try again, or enter the dates yourself.",
+    "busy": "This course's syllabus is being read already, or {{product}} is installing an update. Try again when that's done.",
+    "inBatch": "This course is being read now, together with others.",
+    "toBatch": "See it on the Courses page",
     "setUp": "Set up AI to read syllabi",
     "runningOnDevice": "Reading on this computer with {{backend}} · {{model}}",
     "withoutCloud": {
@@ -235,12 +242,17 @@
     "finished_other": "Done: {{count}} courses have dates to check.",
     "stopped_one": "Stopped. {{count}} course has dates to check; the rest weren't finished.",
     "stopped_other": "Stopped. {{count}} courses have dates to check; the rest weren't finished.",
+    "endedEarly_one": "Ended early. {{count}} course has dates to check; the rest weren't tried.",
+    "endedEarly_other": "Ended early. {{count}} courses have dates to check; the rest weren't tried.",
     "outcome": {
       "compare": "Dates found. Compare them with your outline.",
       "notShown": "Dates found, but the outline doesn't show all of them. Open the course to look at them.",
       "accepted": "Dates accepted",
+      "gone": "These dates aren't waiting any more. Open the course to see its dates.",
       "stopped": "Stopped before it was done",
       "failed": "Couldn't be read",
+      "failedWhy": "Couldn't be read. {{reason}}",
+      "notTried": "Not tried",
       "nothing": "No dates found"
     },
     "dates": {
@@ -251,6 +263,8 @@
       "noBreaks": "none found",
       "break": "{{kind}}: {{days}}",
       "breakNumbered": "{{kind}}: {{days}} (its week has a number)",
+      "exams": "Exam period",
+      "finalExam": "Final exam",
       "today": "Today"
     },
     "question": "The materials give different dates: there is a question to answer.",
@@ -260,6 +274,7 @@
     "accepted_one": "Dates accepted for {{count}} course.",
     "accepted_other": "Dates accepted for {{count}} courses.",
     "done": "Done",
-    "failed": "The syllabi couldn't be read"
+    "failed": "The syllabi couldn't be read",
+    "startOver": "Start over"
   }
 }

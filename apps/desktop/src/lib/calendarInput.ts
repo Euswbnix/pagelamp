@@ -36,13 +36,40 @@ export function calendarToInput(calendar: CourseCalendar): CourseDatesInput {
   };
 }
 
-/** The dates form's starting point for a proposal (the same shape the resolver gives it). */
-export function calendarAsTerm(calendar: CourseCalendar): TermResolution {
+/**
+ * The dates form's starting point for a proposal, in the shape the resolver gives it: its dates,
+ * or `chosen`, the same with the student's answers in them (`applyChoice`). A second part whose
+ * number went with an answer keeps the proposal's here: whether it is counted on or starts again
+ * is read from it, and the form is told to count it anew.
+ */
+export function proposalAsTerm(
+  calendar: CourseCalendar,
+  chosen: CourseDatesInput | null,
+): TermResolution {
+  const input = chosen ?? calendarToInput(calendar);
+  const [first, second] = calendar.segments;
+  const teaching = [
+    input.first_class && {
+      first_class: input.first_class,
+      last_class: input.last_class ?? null,
+      first_week_number: input.first_week_number ?? first?.first_week_number ?? 1,
+    },
+    input.second_segment && {
+      first_class: input.second_segment.first_class,
+      last_class: input.second_segment.last_class ?? null,
+      first_week_number: input.second_segment.first_week_number ?? second?.first_week_number ?? 1,
+    },
+  ].filter((part) => !!part);
   return {
     week_one_monday: null,
-    teaching: calendar.segments,
-    breaks: calendar.breaks,
-    exams_end: calendar.exam_period?.end ?? null,
+    teaching,
+    breaks: input.breaks.map((b) => ({
+      kind: b.kind,
+      span: { start: b.start, end: b.end },
+      numbered: b.numbered,
+      label: b.label ?? "",
+    })),
+    exams_end: input.exams_end ?? null,
     anchor: "none",
     anchor_confidence: "low",
     anchor_origin: null,

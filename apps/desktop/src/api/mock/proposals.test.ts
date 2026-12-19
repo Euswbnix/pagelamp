@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { calendarToInput } from "@/lib/calendarInput";
 import type { GenEvent } from "../ai";
+import type { CalendarRunOutcome } from "../types";
 import { createMockApi } from ".";
 
 const NOW = new Date(2026, 8, 28, 10, 0); // Monday 2026-09-28
@@ -175,6 +177,48 @@ describe("mock calendar proposals", () => {
     expect(timeline.calendar).toBe("accepted");
   });
 
+  it("previews a proposal with the student's answers, and stores nothing", async () => {
+    const api = createMockApi(fast);
+    const [proposal] = (await api.courseCalendar(FITTED)).proposals;
+    if (!proposal) throw new Error("the fitted course has a proposal");
+    const { first_class, exams_end, ...rest } = calendarToInput(proposal.calendar);
+    const later = proposal.conflicts[0]?.options[1];
+    const asProposed = await api.previewCalendarProposal(proposal.id, null);
+    expect(asProposed.calendar).toEqual(proposal.calendar);
+    expect(asProposed.resulting_week_today).toBe(4);
+
+    const edits = { ...rest, first_class, exams_end: later?.end };
+    const preview = await api.previewCalendarProposal(proposal.id, edits);
+    expect(preview.calendar.exam_period?.end).toBe(later?.end);
+    expect(preview.calendar.segments).toEqual(proposal.calendar.segments);
+    expect((await api.courseCalendar(FITTED)).accepted).toBeNull();
+    const view = await api.acceptCalendarProposal(proposal.id, edits);
+    expect(view.accepted?.calendar).toEqual(preview.calendar);
+    await expect(api.previewCalendarProposal(proposal.id, null)).rejects.toMatchObject({
+      kind: "not_found",
+    });
+
+    const overlap = proposal.calendar.breaks[0]?.span ?? { start: "", end: "" };
+    const [scan] = (await api.courseCalendar(UNLABELLED)).proposals;
+    const twice = { kind: "holiday" as const, numbered: false, ...overlap };
+    await expect(
+      api.previewCalendarProposal(scan?.id ?? 0, {
+        ...calendarToInput(proposal.calendar),
+        breaks: [twice, { ...twice, kind: "other" }],
+      }),
+    ).rejects.toMatchObject({ kind: "invalid", message: expect.stringContaining("two breaks") });
+  });
+
+  it("settles another proposal with the dates that were accepted", async () => {
+    const api = createMockApi(fast);
+    await allow(api, UNLABELLED);
+    await api.readCourseCalendar(UNLABELLED, "gen-1", { override_budget: false }, () => {});
+    const { proposals } = await api.courseCalendar(UNLABELLED);
+    expect(proposals.map((p) => p.origin).sort()).toEqual(["ai", "scan"]);
+    const view = await api.acceptCalendarProposal(proposals[0]?.id ?? 0, null);
+    expect(view.proposals).toEqual([]);
+  });
+
   it("refuses a batch accept of a proposal with conflicts, and dismisses", async () => {
     const api = createMockApi(fast);
     const id = (await api.courseCalendar(FITTED)).proposals[0]?.id ?? 0;
@@ -190,10 +234,16 @@ describe("mock calendar proposals", () => {
     expect(view.status).toBe("accepted_stale");
     expect(view.accepted).toMatchObject({
       stale: true,
-      changed_materials: ["Course outline (updated)"],
+      // No date: nothing stored says when the words went.
+      stale_since: null,
+      lost_quotes_in: ["Course outline (updated)"],
     });
-    const offers = (await api.syllabusReadingOffers()).map((o) => o.course_id).sort();
-    expect(offers).toEqual([UNLABELLED, FITTED].sort());
+    // Not FITTED either: an AI proposal waits there.
+    const offered = async () => (await api.syllabusReadingOffers()).map((o) => o.course_id);
+    expect(await offered()).toEqual([UNLABELLED]);
+    // Nor a course with the student's own dates.
+    await api.setCourseDates(UNLABELLED, { first_class: "2026-09-08", breaks: [] });
+    expect(await offered()).toEqual([]);
   });
 
   it("downloads one outline file, and lets the student exclude a candidate", async () => {
@@ -305,6 +355,16 @@ describe("mock calendar proposals", () => {
 
 describe("mock syllabus reading", () => {
   const options = { override_budget: false };
+  /** An outcome of a batch in which nothing happened. */
+  const NOTHING: Omit<CalendarRunOutcome, "course_id"> = {
+    proposal_id: null,
+    passing: false,
+    blocked: null,
+    error: null,
+    model_error: null,
+    retry_after_secs: null,
+    not_tried: false,
+  };
   /** Each event's type, a notice by its code. */
   const kinds = (events: GenEvent[]) => events.map((e) => (e.type === "notice" ? e.code : e.type));
 
@@ -693,12 +753,16 @@ describe("mock syllabus reading", () => {
     );
     expect(outcomes).toEqual([
       {
+        ...NOTHING,
         course_id: UNLABELLED,
-        passing: false,
         blocked: "material_sharing_unanswered",
-        error: null,
       },
-      { course_id: FITTED, passing: expect.any(Boolean), proposal_id: expect.any(Number) },
+      {
+        ...NOTHING,
+        course_id: FITTED,
+        passing: expect.any(Boolean),
+        proposal_id: expect.any(Number),
+      },
     ]);
   });
 
@@ -727,17 +791,70 @@ describe("mock syllabus reading", () => {
     const { outcomes, started } = await batchOf2((api) => change(api, UNLABELLED));
     expect(started).toEqual([UNLABELLED, FITTED]);
     expect(outcomes).toEqual([
-      { course_id: UNLABELLED, passing: false, blocked: null, error: "cancelled" },
-      { course_id: FITTED, passing: expect.any(Boolean), proposal_id: expect.any(Number) },
+      { ...NOTHING, course_id: UNLABELLED, error: "cancelled" },
+      {
+        ...NOTHING,
+        course_id: FITTED,
+        passing: expect.any(Boolean),
+        proposal_id: expect.any(Number),
+      },
     ]);
   });
 
   it("says for a batch's next course that its provider is gone, like the facade", async () => {
     const { outcomes } = await batchOf2((api) => api.removeModelProvider("openai"));
     expect(outcomes).toEqual([
-      { course_id: UNLABELLED, passing: false, blocked: null, error: "cancelled" },
-      { course_id: FITTED, passing: false, blocked: "no_model_chosen", error: null },
+      { ...NOTHING, course_id: UNLABELLED, error: "cancelled" },
+      { ...NOTHING, course_id: FITTED, blocked: "no_model_chosen" },
     ]);
+  });
+
+  it("reads a course once at a time, on its own or in a batch", async () => {
+    const api = createMockApi({ ...fast, syncStepMs: 20 });
+    await allow(api, UNLABELLED, FITTED);
+    const events: GenEvent[] = [];
+    const first = api.readCourseCalendar(UNLABELLED, "gen-1", options, (e) => events.push(e));
+    await once(events, "started");
+    const second: GenEvent[] = [];
+    await expect(
+      api.readCourseCalendar(UNLABELLED, "gen-2", options, (e) => second.push(e)),
+    ).rejects.toMatchObject({ kind: "busy" });
+    expect(kinds(second)).not.toContain("started");
+    const outcomes = await api.readCourseCalendars(
+      [UNLABELLED, FITTED, FITTED],
+      "batch-1",
+      options,
+      () => {},
+    );
+    expect(outcomes.map((o) => [o.course_id, o.error, o.proposal_id != null])).toEqual([
+      [UNLABELLED, "busy", false],
+      [FITTED, null, true],
+    ]);
+    await expect(first).resolves.toMatchObject({ course_id: UNLABELLED });
+    // Both are free again.
+    await api.readCourseCalendar(UNLABELLED, "gen-3", options, () => {});
+  });
+
+  it("ends a batch at a failure that every course would meet", async () => {
+    const api = createMockApi({ ...fast, scenario: "ai-errors" });
+    const current = (await api.listCourses()).filter((c) => c.lifecycle.group !== "past");
+    const ids = current.map((c) => c.course.id).slice(0, 3);
+    await allow(api, ...ids);
+    const choice = (await api.aiStatus()).features.find((f) => f.feature === "course_calendar");
+    if (!choice?.choice) throw new Error("no model for reading calendars");
+    await api.acknowledgeUnpricedModel(choice.choice.backend, choice.choice.model);
+    const started: string[] = [];
+    const outcomes = await api.readCourseCalendars(
+      [DEMO101, ...ids.filter((id) => id !== DEMO101)],
+      "batch-1",
+      options,
+      (e) => e.type === "course_started" && started.push(e.course_id),
+    );
+    expect(started).toEqual([DEMO101]);
+    expect(outcomes.length).toBeGreaterThan(1);
+    expect(outcomes.map((o) => [o.model_error, o.not_tried])).toEqual(
+      outcomes.map((_, i) => (i === 0 ? ["rate_limited", false] : [null, true])),
+    );
   });
 
   it("ends a batch that is stopped itself, or with all AI data", async () => {

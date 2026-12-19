@@ -521,6 +521,20 @@
 			<string>有 %1$ld 门课还没有确认过日期。AI 可以读取它们的课程大纲，提出日期建议供你核对。</string>
 		</dict>
 	</dict>
+	<key>proposals.batch.endedEarly</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>other</key>
+			<string>提前结束。有 %1$ld 门课的日期需要核对，其余的没有开始。</string>
+		</dict>
+	</dict>
 	<key>proposals.batch.finished</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>

@@ -2,9 +2,11 @@ import { TriangleAlert } from "lucide-react";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { toApiError } from "@/api/errors";
 import {
   useAcceptCalendarProposal,
   useDismissCalendarProposal,
+  useProposalPreview,
   useSaveProposalDates,
 } from "@/api/proposalQueries";
 import type {
@@ -20,7 +22,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { applyChoice, calendarAsTerm, calendarToInput } from "@/lib/calendarInput";
+import { applyChoice, calendarToInput, proposalAsTerm } from "@/lib/calendarInput";
 import { formatDate, formatIsoDate } from "@/lib/format";
 import { useApiErrorText } from "@/lib/useApiErrorText";
 import { useToday } from "@/lib/useToday";
@@ -52,7 +54,8 @@ const isNotice = (c: CalendarProposal["conflicts"][number]) =>
  * One calendar proposal (scan, AI or the student's AI app; calendar design §7.10): a picture of
  * the term, every date with the words it comes from, what the materials don't show, the choices
  * where they disagree or dates conflict, what couldn't be checked, what accepting changes, and
- * Accept / Edit / Dismiss.
+ * Accept / Edit / Dismiss. An answer counts everywhere in the card: in the picture, in what
+ * accepting changes, and in the dates the form starts from.
  * Proposals never take effect by themselves.
  */
 export function ProposalCard({
@@ -134,6 +137,14 @@ export function ProposalCard({
     return input;
   }
 
+  const chosen = edits();
+  const preview = useProposalPreview(proposal.id, chosen);
+  const after = (chosen && preview.data) || proposal;
+  // Dates that can't stand together: accepting them would be refused.
+  const refused =
+    chosen !== null && !!preview.error && toApiError(preview.error).kind === "invalid";
+  const held = unanswered ? "chooseFirst" : refused ? "chosenDontFit" : null;
+
   /** The form's dates, changed or not, are the student's own. */
   async function saveDates(dates: CourseDatesInput) {
     await saveOwn.mutateAsync({ proposalId: proposal.id, dates });
@@ -141,9 +152,9 @@ export function ProposalCard({
   }
 
   async function onAccept() {
-    if (busy || unanswered) return;
+    if (busy || held) return;
     try {
-      await accept.mutateAsync({ proposalId: proposal.id, edits: edits() });
+      await accept.mutateAsync({ proposalId: proposal.id, edits: chosen });
       onGone();
       toast.success(t("card.accepted"));
     } catch (error) {
@@ -167,7 +178,7 @@ export function ProposalCard({
       ? t(`card.title.${proposal.origin}`)
       : t("card.title.other");
   const label = proposal.ai_label;
-  const afterLabel = useWeekAfter(proposal);
+  const weekAfter = useWeekAfter();
   const dropped = proposal.dropped.reduce((n, d) => n + d.count, 0);
 
   return (
@@ -191,7 +202,7 @@ export function ProposalCard({
         ) : null}
       </header>
 
-      <CalendarStrip calendar={proposal.calendar} today={today} />
+      <CalendarStrip calendar={after.calendar} today={today} />
 
       {proposal.low_quality ? (
         <Alert role="status">
@@ -205,7 +216,9 @@ export function ProposalCard({
           course={course}
           timeline={timeline}
           edit={{
-            term: calendarAsTerm(proposal.calendar),
+            term: proposalAsTerm(proposal.calendar, chosen),
+            recountSecond:
+              !!chosen?.second_segment && chosen.second_segment.first_week_number == null,
             title: t("card.editTitle"),
             saveLabel: t("card.editSave"),
             savedMessage: t("card.accepted"),
@@ -291,10 +304,10 @@ export function ProposalCard({
 
           <section className="space-y-1 text-sm" aria-label={t("card.afterTitle")}>
             <h4 className="font-medium">{t("card.afterTitle")}</h4>
-            <p>{t("card.after", { label: afterLabel })}</p>
-            {proposal.changes.length > 0 ? (
+            <p>{t("card.after", { label: weekAfter(after) })}</p>
+            {after.changes.length > 0 ? (
               <ul className="list-disc pl-5 text-muted-foreground">
-                {proposal.changes.map((c) => (
+                {after.changes.map((c) => (
                   <li key={`${c.code}-${c.params.map((p) => p.value).join("|")}`}>
                     {changeText(c, t, tcal, i18n.language)}
                   </li>
@@ -304,15 +317,15 @@ export function ProposalCard({
           </section>
 
           <div className="space-y-2">
-            {unanswered ? (
-              <p id={`${headingId}-choose`} className="text-sm text-muted-foreground">
-                {t("card.chooseFirst")}
+            {held ? (
+              <p id={`${headingId}-held`} className="text-sm text-muted-foreground">
+                {t(`card.${held}`)}
               </p>
             ) : null}
             <div className="flex flex-wrap gap-2">
               <Button
-                aria-disabled={busy || unanswered || undefined}
-                aria-describedby={unanswered ? `${headingId}-choose` : undefined}
+                aria-disabled={busy || held !== null || undefined}
+                aria-describedby={held ? `${headingId}-held` : undefined}
                 className="aria-disabled:opacity-50"
                 onClick={() => void onAccept()}
               >

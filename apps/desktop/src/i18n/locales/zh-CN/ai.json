@@ -318,6 +318,7 @@
     "runtime_outdated": "这个服务所需的程序版本太旧，请更新。",
     "unsupported": "这个模型做不到 {{product}} 需要的事。"
   },
+  "busy": "{{product}} 正在忙别的事，例如安装更新。请等它完成后再试。",
   "sharing": {
     "title": "与 AI 服务分享资料",
     "question": "这门课的资料（课件、笔记）可以分享给 AI 服务吗？",

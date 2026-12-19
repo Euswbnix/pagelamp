@@ -1,54 +1,50 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useRef, useState } from "react";
-import type { GenStage } from "@/api/ai";
+import { useCallback } from "react";
 import { useApi } from "@/api/context";
 import { toApiError } from "@/api/errors";
 import { queryKeys } from "@/api/queries";
 import type { CalendarRunOutcome } from "@/api/types";
+import { type BatchState, useCalendarReadings } from "@/stores/calendarReadings";
 import { useCloudReadings } from "@/stores/cloudReadings";
-
-export type BatchState =
-  | { phase: "idle" }
-  | {
-      phase: "running";
-      courseId: string | null;
-      index: number;
-      total: number;
-      stage: GenStage | null;
-      stopping: boolean;
-      outcomes: CalendarRunOutcome[];
-    }
-  | { phase: "finished"; outcomes: CalendarRunOutcome[]; stopped: boolean }
-  | { phase: "failed"; error: unknown };
 
 /**
  * "Read syllabi for N courses" (calendar design §7.3): one course after another, each gated on
- * its own; progress per course, Stop for the rest, and every course's outcome at the end.
+ * its own; progress per course, Stop for the rest, and every course's outcome at the end. Its
+ * state is above the pages: it goes on while the student is on another one, and its list, with
+ * what is ticked in it, stays until "Done".
  */
 export function useCalendarBatch() {
   const api = useApi();
   const client = useQueryClient();
-  const [state, setState] = useState<BatchState>({ phase: "idle" });
-  const batchId = useRef<string | null>(null);
-  /** The student pressed Stop in the running batch. */
-  const stopAsked = useRef(false);
+  const state = useCalendarReadings((s) => s.batch);
 
   const start = useCallback(
     async (courseIds: string[], overrideBudget: boolean) => {
-      if (batchId.current || courseIds.length === 0) return;
+      const { batch, setBatch } = useCalendarReadings.getState();
+      if (batch.phase === "running" || courseIds.length === 0) return;
       const id = crypto.randomUUID();
-      batchId.current = id;
-      stopAsked.current = false;
       const outcomes: CalendarRunOutcome[] = [];
-      setState({
+      const update = (patch: Partial<Extract<BatchState, { phase: "running" }>>) =>
+        setBatch((s) => (s.phase === "running" ? { ...s, ...patch } : s));
+      const finish = (all: readonly CalendarRunOutcome[], stopped: boolean) =>
+        setBatch(() => ({
+          phase: "finished",
+          outcomes: all,
+          at: Date.now(),
+          stopped,
+          ticked: [],
+        }));
+      setBatch(() => ({
         phase: "running",
+        id,
+        courses: courseIds,
         courseId: null,
         index: 0,
         total: courseIds.length,
         stage: null,
         stopping: false,
-        outcomes,
-      });
+        outcomes: [],
+      }));
       try {
         const all = await api.readCourseCalendars(
           courseIds,
@@ -57,40 +53,33 @@ export function useCalendarBatch() {
           (event) => {
             if (event.type === "course_started") {
               const { course_id, index, total } = event;
-              setState((s) =>
-                s.phase === "running"
-                  ? { ...s, courseId: course_id, index, total, stage: null }
-                  : s,
-              );
+              update({ courseId: course_id, index, total, stage: null });
             } else if (event.type === "gen" && event.event.type === "started") {
               // One course at a time: the batch's run is the course being read now.
               if (!event.event.on_device) {
                 useCloudReadings.getState().started(id, event.course_id);
               }
             } else if (event.type === "gen" && event.event.type === "stage") {
-              const { stage } = event.event;
-              setState((s) => (s.phase === "running" ? { ...s, stage } : s));
+              update({ stage: event.event.stage });
             } else if (event.type === "course_finished") {
               useCloudReadings.getState().ended(id, event.outcome.error === "cancelled");
               outcomes.push(event.outcome);
-              setState((s) => (s.phase === "running" ? { ...s, outcomes: [...outcomes] } : s));
+              update({ outcomes: [...outcomes] });
             }
           },
         );
+        const now = useCalendarReadings.getState().batch;
+        const stopAsked = now.phase === "running" && now.stopping;
         // A course alone can end as cancelled too (its settings changed while it was read): the
         // batch goes on to the next one, so that is no stop of the batch.
-        const stopped =
-          all.length < courseIds.length ||
-          (stopAsked.current && all.some((o) => o.error === "cancelled"));
-        setState({ phase: "finished", outcomes: all, stopped });
-      } catch (error) {
-        setState(
-          toApiError(error).kind === "cancelled"
-            ? { phase: "finished", outcomes, stopped: true }
-            : { phase: "failed", error },
+        finish(
+          all,
+          all.length < courseIds.length || (stopAsked && all.some((o) => o.error === "cancelled")),
         );
+      } catch (error) {
+        if (toApiError(error).kind === "cancelled") finish(outcomes, true);
+        else setBatch(() => ({ phase: "failed", error }));
       } finally {
-        batchId.current = null;
         useCloudReadings.getState().ended(id);
         await client.invalidateQueries({ queryKey: queryKeys.all });
       }
@@ -99,14 +88,25 @@ export function useCalendarBatch() {
   );
 
   const stop = useCallback(async () => {
-    const id = batchId.current;
-    if (!id) return;
-    stopAsked.current = true;
-    setState((s) => (s.phase === "running" ? { ...s, stopping: true } : s));
-    await api.cancelGeneration(id);
+    const { batch, setBatch } = useCalendarReadings.getState();
+    if (batch.phase !== "running") return;
+    setBatch((s) => (s.phase === "running" ? { ...s, stopping: true } : s));
+    await api.cancelGeneration(batch.id);
   }, [api]);
 
-  const reset = useCallback(() => setState({ phase: "idle" }), []);
+  const tick = useCallback((proposalId: number, on: boolean) => {
+    useCalendarReadings.getState().setBatch((s) => {
+      if (s.phase !== "finished") return s;
+      const others = s.ticked.filter((id) => id !== proposalId);
+      return { ...s, ticked: on ? [...others, proposalId] : others };
+    });
+  }, []);
 
-  return { state, start, stop, reset };
+  /** Back to the offer: the list, or the failure, was seen. */
+  const reset = useCallback(
+    () => useCalendarReadings.getState().setBatch(() => ({ phase: "idle" })),
+    [],
+  );
+
+  return { state, start, stop, tick, reset };
 }

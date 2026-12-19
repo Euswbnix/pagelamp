@@ -69,6 +69,7 @@
     "accept": "接受",
     "acceptChoices": "按我的选择接受",
     "chooseFirst": "请先为上面的每个问题选定一个日期。",
+    "chosenDontFit": "你选的这些日期放在一起说不通。请换一个选择，或者点“修改…”。",
     "edit": "修改…",
     "dismiss": "忽略",
     "accepted": "已接受这些日期",
@@ -121,8 +122,9 @@
     "notes_disagree": "这门课的其他资料里写的周数和这里不一样。"
   },
   "stale": {
-    "title": "教学大纲在 {{date}} 有改动",
+    "title": "教学大纲有改动",
     "body": "{{materials}} 里已经找不到部分引用的原文。在你重新读取或修改之前，这些日期仍然有效。",
+    "bodyNoNames": "课程资料里已经找不到部分引用的原文。在你重新读取或修改之前，这些日期仍然有效。",
     "reread": "重新读取课程大纲"
   },
   "sources": {
@@ -130,6 +132,7 @@
     "description": "{{product}} 会挑出课程大纲和课程安排页面。如果挑错了，可以增减资料。",
     "listLabel": "候选资料",
     "none": "还没找到课程大纲或课程安排。",
+    "noneToRead": "{{product}} 里还没有这门课的课程大纲或课程安排，所以没有可以读取的内容。你可以在下面的“课程日期”中自己填写日期。",
     "reason": {
       "syllabus": "教学大纲",
       "linked_from_syllabus": "教学大纲里链接的文件",
@@ -168,7 +171,7 @@
       "course_policy_prohibited": "这门课标记为“禁止 AI”，所以 AI 不会读取它的教学大纲。扫描和日期表单仍然可用。",
       "course_ai_turned_off": "这门课的资料已关闭 AI 访问，所以 AI 不会读取它的教学大纲。扫描和日期表单仍然可用。",
       "course_hidden": "这门课已隐藏，所以 AI 不会读取它的教学大纲。",
-      "no_readable_materials": "还没有可读取的课程大纲或课程安排。请下载大纲文件，或在下面勾选一份资料。",
+      "no_readable_materials": "还没有可读取的课程大纲或课程安排。请在“从哪些资料读取日期”中下载大纲文件，或勾选一份资料。",
       "material_sharing_unanswered": "你还没有回答这门课的资料可不可以分享给云端 AI，所以 {{product}} 不会把它们发给云端 AI。在它的“教学进度”标签页中点“用 AI 读取课程大纲”时，会先问你这个问题。本机上的模型、扫描和日期表单不需要这个回答。",
       "material_sharing_not_sure": "你不确定这门课的资料可不可以分享给云端 AI，所以 {{product}} 不会把它们发给云端 AI。确认之后，请在它的“教学进度”标签页的“用 AI 读取”中回答。本机上的模型、扫描和日期表单仍然可用。",
       "material_sharing_not_allowed": "你说过这门课不允许把资料分享给云端 AI。本机上的模型、扫描和日期表单仍然可用。",
@@ -202,6 +205,10 @@
     "done": "日期已读取，请在本页顶部查看建议。",
     "stopped": "已停止，没有做任何更改。",
     "failed": "没能读取课程大纲",
+    "noDates": "没有找到日期：回答里没有 {{product}} 能和课程资料核对上的日期，或者没有找到第一天上课的日期。请再试一次，或者自己填写日期。",
+    "busy": "这门课的课程大纲正在读取中，或者 {{product}} 正在安装更新。请等它完成后再试。",
+    "inBatch": "这门课正在和其他课一起读取。",
+    "toBatch": "在“课程”页查看进度",
     "setUp": "设置 AI 来读取课程大纲",
     "runningOnDevice": "正在本机用 {{backend}} · {{model}} 读取",
     "withoutCloud": {
@@ -235,12 +242,17 @@
     "finished_other": "完成：有 {{count}} 门课的日期需要核对。",
     "stopped_one": "已停止。有 {{count}} 门课的日期需要核对，其余的没有读完。",
     "stopped_other": "已停止。有 {{count}} 门课的日期需要核对，其余的没有读完。",
+    "endedEarly_one": "提前结束。有 {{count}} 门课的日期需要核对，其余的没有开始。",
+    "endedEarly_other": "提前结束。有 {{count}} 门课的日期需要核对，其余的没有开始。",
     "outcome": {
       "compare": "找到了日期，请和课程大纲核对。",
       "notShown": "找到了日期，但课程大纲没有全部写明。请打开这门课查看。",
       "accepted": "日期已确认",
+      "gone": "这些日期已不在等待确认。请打开这门课查看它的日期。",
       "stopped": "已停止，没有读完",
       "failed": "没能读取",
+      "failedWhy": "没能读取。{{reason}}",
+      "notTried": "没有开始",
       "nothing": "没有找到日期"
     },
     "dates": {
@@ -251,6 +263,8 @@
       "noBreaks": "没有找到",
       "break": "{{kind}}：{{days}}",
       "breakNumbered": "{{kind}}：{{days}}（那一周算周数）",
+      "exams": "考试期",
+      "finalExam": "期末考试",
       "today": "今天"
     },
     "question": "资料里的日期不一致：有一个问题要你回答。",
@@ -260,6 +274,7 @@
     "accepted_one": "已确认 {{count}} 门课的日期。",
     "accepted_other": "已确认 {{count}} 门课的日期。",
     "done": "完成",
-    "failed": "没能读取课程大纲"
+    "failed": "没能读取课程大纲",
+    "startOver": "重新开始"
   }
 }

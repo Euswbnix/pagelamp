@@ -318,6 +318,7 @@
     "runtime_outdated": "The program this service needs is too old. Update it.",
     "unsupported": "This model can't do what {{product}} needs."
   },
+  "busy": "{{product}} is busy with something else, such as an update. Try again when that's done.",
   "sharing": {
     "title": "Sharing materials with AI services",
     "question": "Can this course's materials (slides, notes) be shared with an AI service?",

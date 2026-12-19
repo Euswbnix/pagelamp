@@ -70,7 +70,7 @@ export function mondayFrom(now: Date, weeks: number): string {
   return addDays(mondayOf(isoOf(now)), weeks * 7);
 }
 
-function daysBetween(from: string, to: string): number {
+export function daysBetween(from: string, to: string): number {
   return Math.round((parseIso(to).getTime() - parseIso(from).getTime()) / DAY);
 }
 
@@ -409,6 +409,9 @@ export function datesProblem(input: CourseDatesInput): string | null {
       "a break lies outside the course's dates",
     input.breaks.some((b) => daysBetween(b.start, b.end) + 1 > 35) &&
       "a break is longer than 5 weeks",
+    input.breaks.some((b, i) =>
+      input.breaks.slice(i + 1).some((other) => b.start <= other.end && other.start <= b.end),
+    ) && "two breaks share the same days: make them one",
   ].filter((problem): problem is string => !!problem);
   return problems.length > 0 ? problems.join("; ") : null;
 }

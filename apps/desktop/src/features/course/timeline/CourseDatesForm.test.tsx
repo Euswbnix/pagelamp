@@ -62,6 +62,35 @@ describe("course dates form v2", () => {
     expect(f.getByRole("button", { name: "Clear my dates" })).toBeInTheDocument();
   });
 
+  it("refuses two breaks that share a day, and says which rule that is", async () => {
+    const { user, api, form } = await openForm(UNLABELLED, "uoft-fall");
+    const setDates = vi.spyOn(api, "setCourseDates");
+    const f = within(form);
+    await user.type(f.getByLabelText("First day of classes"), "2026-09-08");
+    await user.type(f.getByLabelText("Last day of classes (optional)"), "2026-12-08");
+    const addBreak = async (index: number, start: string, end: string) => {
+      await user.click(f.getByRole("button", { name: "Add a break" }));
+      const row = within(f.getByRole("group", { name: `Break ${index}` }));
+      await user.type(row.getByLabelText("First day"), start);
+      await user.type(row.getByLabelText("Last day"), end);
+      return row;
+    };
+    await addBreak(1, "2026-10-16", "2026-10-16");
+    const second = await addBreak(2, "2026-10-12", "2026-10-16");
+    await user.click(f.getByRole("button", { name: "Save dates" }));
+    expect(
+      f.getByText("Two of these breaks share a day. Change one of them, or make them one break."),
+    ).toBeInTheDocument();
+    expect(setDates).not.toHaveBeenCalled();
+
+    // Side by side they are two breaks.
+    await user.clear(second.getByLabelText("Last day"));
+    await user.type(second.getByLabelText("Last day"), "2026-10-15");
+    await user.click(f.getByRole("button", { name: "Save dates" }));
+    expect(await screen.findByText(/^Saved/)).toBeInTheDocument();
+    expect(setDates).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses dates out of order before saving", async () => {
     const { user, api, form } = await openForm(UNLABELLED, "uoft-fall");
     const setDates = vi.spyOn(api, "setCourseDates");

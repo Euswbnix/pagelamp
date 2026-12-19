@@ -647,10 +647,11 @@ function scenarioCourses(now: Date, scenario: CalendarScenario): MockCourse[] {
     case "sharing-allowed":
       return answered("allowed", fitted, unlabelled);
     case "sharing-batch":
+      // Courses without dates of the student's own: the others aren't offered.
       return [
-        ...answered("allowed", fitted, legacy),
+        ...answered("allowed", fitted, conflicting),
         ...answered("unanswered", unlabelled),
-        ...answered("not_sure", teaching),
+        ...answered("not_sure", unknownWithSignal),
         ...answered("not_allowed", upcoming),
       ];
     case "removed":

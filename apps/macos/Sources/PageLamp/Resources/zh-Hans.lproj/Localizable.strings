@@ -68,6 +68,7 @@
 "ai.budget.used" = "本月已用 %1$@，预算 %2$@";
 "ai.budget.usedNoBudget" = "本月已用 %1$@";
 "ai.budget.warn" = "本月预算已用掉 %1$@%%。";
+"ai.busy" = "PageLamp 正在忙别的事，例如安装更新。请等它完成后再试。";
 "ai.codex.adminUnknown" = "如果这是 Edu 或工作区账户，它的管理员可能看得到 PageLamp 通过它发送的内容。";
 "ai.codex.adminWarning" = "这是学校或公司的工作区：它的管理员能看到 PageLamp 通过它发送的内容，包括课程资料中的文字。";
 "ai.codex.apiKeyWarning" = "Codex 目前用 API 密钥登录，运行费用会计入这个密钥，而不是你的 ChatGPT 订阅。要使用订阅，请先退出，再用 ChatGPT 登录。";
@@ -498,6 +499,7 @@
 "calendar.form2.breakStart" = "第一天";
 "calendar.form2.breaks" = "假期";
 "calendar.form2.breaksHint" = "阅读周和节假日。有自己周数的假期会计入周数。";
+"calendar.form2.breaksOverlap" = "有两个假期包含了同一天。请修改其中一个，或者把它们合成一个假期。";
 "calendar.form2.continue" = "接着第一部分往下数";
 "calendar.form2.description" = "设置上课的时间、假期和考试结束日期。你设置的日期优先于其他一切来源。";
 "calendar.form2.exams" = "考试结束（可不填）";
@@ -1272,6 +1274,8 @@
 "proposals.batch.dates.break" = "%1$@：%2$@";
 "proposals.batch.dates.breakNumbered" = "%1$@：%2$@（那一周算周数）";
 "proposals.batch.dates.breaks" = "假期";
+"proposals.batch.dates.exams" = "考试期";
+"proposals.batch.dates.finalExam" = "期末考试";
 "proposals.batch.dates.first" = "第一次课";
 "proposals.batch.dates.last" = "最后一次课";
 "proposals.batch.dates.noBreaks" = "没有找到";
@@ -1284,11 +1288,15 @@
 "proposals.batch.outcome.accepted" = "日期已确认";
 "proposals.batch.outcome.compare" = "找到了日期，请和课程大纲核对。";
 "proposals.batch.outcome.failed" = "没能读取";
+"proposals.batch.outcome.failedWhy" = "没能读取。%1$@";
+"proposals.batch.outcome.gone" = "这些日期已不在等待确认。请打开这门课查看它的日期。";
 "proposals.batch.outcome.notShown" = "找到了日期，但课程大纲没有全部写明。请打开这门课查看。";
+"proposals.batch.outcome.notTried" = "没有开始";
 "proposals.batch.outcome.nothing" = "没有找到日期";
 "proposals.batch.outcome.stopped" = "已停止，没有读完";
 "proposals.batch.progress" = "正在读取第 %1$@/%2$@ 门 · %3$@";
 "proposals.batch.question" = "资料里的日期不一致：有一个问题要你回答。";
+"proposals.batch.startOver" = "重新开始";
 "proposals.batch.stop" = "停止剩下的";
 "proposals.batch.tick" = "%1$@：这些日期和课程大纲一致";
 "proposals.batch.tickHint" = "日期和课程大纲一致的课，请打勾。";
@@ -1316,6 +1324,7 @@
 "proposals.card.choose" = "不同资料给出的日期不一样。哪个是对的？";
 "proposals.card.chooseFirst" = "请先为上面的每个问题选定一个日期。";
 "proposals.card.chooseRight" = "请选出正确的那个。";
+"proposals.card.chosenDontFit" = "你选的这些日期放在一起说不通。请换一个选择，或者点“修改…”。";
 "proposals.card.compare" = "使用这些日期之前，请先和课程大纲核对：";
 "proposals.card.compareEstimate" = "如果直接接受，周数会先按估计显示，直到你在“课程日期”里自己保存这些日期。";
 "proposals.card.created" = "%1$@ 提议";
@@ -1395,9 +1404,12 @@
 "proposals.notShown.year" = "课程大纲没有写明这些日期是哪一年的。";
 "proposals.reading.aiHint" = "AI 会连同出处原文一起抄下每个日期，方便你核对。你确认之前什么都不会改变。";
 "proposals.reading.aiTitle" = "用 AI 读取";
+"proposals.reading.busy" = "这门课的课程大纲正在读取中，或者 PageLamp 正在安装更新。请等它完成后再试。";
 "proposals.reading.description" = "扫描和 AI 可以从课程大纲和课程安排中找出这门课的日期。在你接受提议之前，什么都不会改变。";
 "proposals.reading.done" = "日期已读取，请在本页顶部查看建议。";
 "proposals.reading.failed" = "没能读取课程大纲";
+"proposals.reading.inBatch" = "这门课正在和其他课一起读取。";
+"proposals.reading.noDates" = "没有找到日期：回答里没有 PageLamp 能和课程资料核对上的日期，或者没有找到第一天上课的日期。请再试一次，或者自己填写日期。";
 "proposals.reading.readWithAi" = "用 AI 读取课程大纲";
 "proposals.reading.readingNow" = "正在读取课程大纲…";
 "proposals.reading.running" = "正在用 %1$@ · %2$@ 读取";
@@ -1418,6 +1430,7 @@
 "proposals.reading.stopped" = "已停止，没有做任何更改。";
 "proposals.reading.stopping" = "正在停止…";
 "proposals.reading.title" = "从教学大纲读取日期";
+"proposals.reading.toBatch" = "在“课程”页查看进度";
 "proposals.reading.withoutCloud.form" = "在下面的“课程日期”中自己填写日期。";
 "proposals.reading.withoutCloud.local" = "让这台电脑上的模型来读取（在“设置 → AI 模型”中选择）；";
 "proposals.reading.withoutCloud.scan" = "不用 AI，用上面的按钮直接查找日期；";
@@ -1431,7 +1444,7 @@
 "proposals.sources.blocked.material_sharing_not_sure" = "你不确定这门课的资料可不可以分享给云端 AI，所以 PageLamp 不会把它们发给云端 AI。确认之后，请在它的“教学进度”标签页的“用 AI 读取”中回答。本机上的模型、扫描和日期表单仍然可用。";
 "proposals.sources.blocked.material_sharing_unanswered" = "你还没有回答这门课的资料可不可以分享给云端 AI，所以 PageLamp 不会把它们发给云端 AI。在它的“教学进度”标签页中点“用 AI 读取课程大纲”时，会先问你这个问题。本机上的模型、扫描和日期表单不需要这个回答。";
 "proposals.sources.blocked.no_model_chosen" = "请在“设置 → AI 模型”中设置用于读取教学大纲的 AI。";
-"proposals.sources.blocked.no_readable_materials" = "还没有可读取的课程大纲或课程安排。请下载大纲文件，或在下面勾选一份资料。";
+"proposals.sources.blocked.no_readable_materials" = "还没有可读取的课程大纲或课程安排。请在“从哪些资料读取日期”中下载大纲文件，或勾选一份资料。";
 "proposals.sources.blocked.source_choices_unreadable" = "PageLamp 读不出你排除了哪些资料，所以什么都不会读取。请重新勾选要读取的资料。";
 "proposals.sources.description" = "PageLamp 会挑出课程大纲和课程安排页面。如果挑错了，可以增减资料。";
 "proposals.sources.download" = "下载（在 Canvas 中算作查看）";
@@ -1446,6 +1459,7 @@
 "proposals.sources.leftOut.scanned" = "扫描件：无法提取文本";
 "proposals.sources.listLabel" = "候选资料";
 "proposals.sources.none" = "还没找到课程大纲或课程安排。";
+"proposals.sources.noneToRead" = "PageLamp 里还没有这门课的课程大纲或课程安排，所以没有可以读取的内容。你可以在下面的“课程日期”中自己填写日期。";
 "proposals.sources.question.hint" = "不想读取的可以取消勾选。更改会立即保存，对扫描同样有效。";
 "proposals.sources.question.noLongerRead" = "不再读取：%1$@";
 "proposals.sources.question.none" = "没有勾选任何资料，所以没有可以读取的内容。";
@@ -1466,8 +1480,9 @@
 "proposals.sources.reason.title_schedule" = "看起来是课程安排";
 "proposals.sources.title" = "从哪些资料读取日期";
 "proposals.stale.body" = "%1$@ 里已经找不到部分引用的原文。在你重新读取或修改之前，这些日期仍然有效。";
+"proposals.stale.bodyNoNames" = "课程资料里已经找不到部分引用的原文。在你重新读取或修改之前，这些日期仍然有效。";
 "proposals.stale.reread" = "重新读取课程大纲";
-"proposals.stale.title" = "教学大纲在 %1$@ 有改动";
+"proposals.stale.title" = "教学大纲有改动";
 "removal.banner.body" = "它们的截止日期仍会列出。从 PageLamp 中移除它们，就不再同步，也能腾出空间。";
 "removal.banner.notNow" = "暂不处理";
 "removal.banner.review" = "查看";

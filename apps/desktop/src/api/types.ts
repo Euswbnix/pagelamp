@@ -91,6 +91,7 @@ export type {
   Module,
   NotReadable,
   NotShown,
+  ProposalPreview,
   ProposedDate,
   PurgeReport,
   ReadCalendarOptions,

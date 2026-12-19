@@ -2,7 +2,13 @@
 // §7; F3). Beside queries.ts so the course lane's additions stay in their own file; the keys
 // live under `queryKeys.all`, so every sync and every mutation refreshes them.
 
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useApi } from "./context";
 import { queryKeys } from "./queries";
 import type { CourseDatesInput, SyncEvent } from "./types";
@@ -10,6 +16,8 @@ import type { CourseDatesInput, SyncEvent } from "./types";
 export const proposalKeys = {
   courseCalendar: (courseId: string) => [...queryKeys.all, "course-calendar", courseId] as const,
   syllabusOffers: () => [...queryKeys.all, "syllabus-offers"] as const,
+  preview: (proposalId: number, edits: CourseDatesInput | null) =>
+    [...queryKeys.all, "calendar-preview", proposalId, edits] as const,
 };
 
 function useInvalidateAll() {
@@ -33,6 +41,21 @@ export function useCourseCalendars(courseIds: string[]) {
       queryKey: proposalKeys.courseCalendar(courseId),
       queryFn: () => api.courseCalendar(courseId),
     })),
+  });
+}
+
+/**
+ * What accepting the proposal with the student's answers would put in force. `edits`: null while
+ * nothing is chosen, which the proposal says itself.
+ */
+export function useProposalPreview(proposalId: number, edits: CourseDatesInput | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: proposalKeys.preview(proposalId, edits),
+    queryFn: () => api.previewCalendarProposal(proposalId, edits),
+    enabled: edits !== null,
+    // The last answer's until this one's is there, a moment later.
+    placeholderData: keepPreviousData,
   });
 }
 
