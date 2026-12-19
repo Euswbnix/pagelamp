@@ -770,12 +770,14 @@ impl Store {
     /// Deletes the source and (via cascade) its courses, materials, chunks, events, and what
     /// is recorded of its downloads (a setting, so nothing cascades to it). With its courses
     /// goes what says that one is hidden or removed, so the tasks such a course has in the saved
-    /// study plans go too: they would be shown to the AI app again. The caller then cleans the
+    /// study plans go too: they would be shown to the AI app again. A plan draft with such a
+    /// course goes as a whole, since it could still become the study plan. The caller then cleans the
     /// database file of the deleted text (`checkpoint_after_purge`, outside a transaction).
     /// Errors: `NotFound` if there is no such source.
     pub fn remove_source(&self, id: &str) -> Result<()> {
         self.overwrite_what_is_deleted()?;
         self.atomic(|| {
+            self.delete_drafts_with_withheld_courses(id)?;
             let mut plans = Vec::new();
             let stored = self.stored_study_plans(None, MAX_STORED_STUDY_PLANS)?;
             for plan in stored.into_iter().flatten() {

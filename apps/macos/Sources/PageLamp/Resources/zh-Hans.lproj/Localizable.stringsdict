@@ -633,20 +633,6 @@
 			<string>模型提到的 %1$ld 份资料不在你的课程里，已去掉。</string>
 		</dict>
 	</dict>
-	<key>proposals.batch.acceptPassing</key>
-	<dict>
-		<key>NSStringLocalizedFormatKey</key>
-		<string>%1$#@count@</string>
-		<key>count</key>
-		<dict>
-			<key>NSStringFormatSpecTypeKey</key>
-			<string>NSStringPluralRuleType</string>
-			<key>NSStringFormatValueTypeKey</key>
-			<string>ld</string>
-			<key>other</key>
-			<string>确认全部检查都通过的 %1$ld 门</string>
-		</dict>
-	</dict>
 	<key>proposals.batch.accepted</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>

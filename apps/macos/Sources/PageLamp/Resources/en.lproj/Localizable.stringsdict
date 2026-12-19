@@ -723,22 +723,6 @@
 			<string>%1$ld materials the model named aren't in your courses, so they were left out.</string>
 		</dict>
 	</dict>
-	<key>proposals.batch.acceptPassing</key>
-	<dict>
-		<key>NSStringLocalizedFormatKey</key>
-		<string>%1$#@count@</string>
-		<key>count</key>
-		<dict>
-			<key>NSStringFormatSpecTypeKey</key>
-			<string>NSStringPluralRuleType</string>
-			<key>NSStringFormatValueTypeKey</key>
-			<string>ld</string>
-			<key>one</key>
-			<string>Accept the %1$ld that passed every check</string>
-			<key>other</key>
-			<string>Accept the %1$ld that passed every check</string>
-		</dict>
-	</dict>
 	<key>proposals.batch.accepted</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>

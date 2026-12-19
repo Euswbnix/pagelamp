@@ -1032,6 +1032,7 @@ impl PageLampServer {
                 ));
             }
             let store = Store::open(&db)?;
+            store.wait_for_long_writes()?;
             // Hidden and removed courses aren't found.
             let course = store.resolve_course(&args.course)?;
             Ok(propose_from_ai_app(
@@ -1137,6 +1138,7 @@ impl PageLampServer {
         // No week given: the course's default week; a course out of session, or with no
         // week to default to (exams), is said so (calendar design §8.1).
         let mut message = match (week, course.out_of_session, course.default_week) {
+            _ if course.folder_not_found => text::folder_not_found_prompt(&course.label),
             (Some(week), ..) => text::weekly_review(&course.label, &course.reference, Some(week)),
             (None, Some(why), _) => text::weekly_review_ask(&course.label, why),
             (None, None, Some(week)) => {
@@ -1172,6 +1174,7 @@ impl PageLampServer {
         let course = self.course_state(&args.course).await?;
         let since = since.format("%Y-%m-%d").to_string();
         let mut message = match course.out_of_session {
+            _ if course.folder_not_found => text::folder_not_found_prompt(&course.label),
             Some(why) => text::catch_up_not_in_session(&course.label, why),
             None => text::catch_up(&course.label, &course.reference, &since, today),
         };
@@ -1312,10 +1315,10 @@ impl PageLampServer {
     /// The codes of the courses in session (lifecycle `is_active`) and how many visible courses
     /// are left out; `None` before the first sync.
     async fn courses_in_session(&self) -> Option<(Vec<String>, usize)> {
+        let at = (self.clock)();
         let db = Arc::clone(&self.db_path);
         tokio::task::spawn_blocking(move || {
             let store = Store::open_read_only(&db).ok()?;
-            let at = AsOf::now_local();
             let courses = views::list_courses(&store, false, at).ok()?;
             let total = courses.len();
             let in_session: Vec<String> = courses
@@ -1332,6 +1335,7 @@ impl PageLampServer {
     }
 
     async fn course_state(&self, course: &str) -> Result<PromptCourse, ErrorData> {
+        let at = (self.clock)();
         let db = Arc::clone(&self.db_path);
         let query = course.to_string();
         let found = tokio::task::spawn_blocking(move || {
@@ -1347,7 +1351,6 @@ impl PageLampServer {
             };
             // Where the course is (calendar design §8.1): the week-based prompts use its
             // default week and leave out a course that isn't in session.
-            let at = AsOf::now_local();
             let summary = views::list_courses(&store, false, at)?
                 .into_iter()
                 .find(|summary| summary.course.id == course.id);
@@ -1365,6 +1368,7 @@ impl PageLampServer {
                 label: course.display_name(),
                 reference,
                 state: course.ai_materials(),
+                folder_not_found: course.folder_not_found(),
                 known: summary.is_some(),
                 out_of_session,
                 default_week,
@@ -1380,6 +1384,7 @@ impl PageLampServer {
                 label: course.to_string(),
                 reference: course.to_string(),
                 state: AiMaterialsState::Readable,
+                folder_not_found: false,
                 known: false,
                 out_of_session: None,
                 default_week: None,
@@ -1476,6 +1481,8 @@ struct PromptCourse {
     /// For tool arguments: a code or id that resolves to this course.
     reference: String,
     state: AiMaterialsState,
+    /// Its folder can't be found: it has no materials and no week now, whatever its dates say.
+    folder_not_found: bool,
     /// Its lifecycle is known (there is a database and the course is listed).
     known: bool,
     /// Why it is out of the week-based prompts (ended, inactive, not started), if it is.

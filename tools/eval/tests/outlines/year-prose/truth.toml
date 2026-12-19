@@ -4,7 +4,6 @@ folder = "DEM230Y7 Forests"
 expected = "proposal"
 
 not_stated = ["final_exam", "weeks"]
-known_limit = "without a schedule table, the fall reading week is counted as a week when the winter half's first week is numbered (14 instead of 13)"
 exam_period = { start = "2027-04-12", end = "2027-04-29", quote = "The final exam period is April 12 to April 29, 2027" }
 
 [[segment]]

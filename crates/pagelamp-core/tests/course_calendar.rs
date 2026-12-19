@@ -706,7 +706,7 @@ fn a_folder_course_that_is_not_found_says_so() {
     );
     let there = case.lifecycle("2026-10-05");
     assert_eq!(there.state, LifecycleState::Current);
-    assert!(!there.folder_not_found());
+    assert!(!there.folder_not_found() && there.is_active);
 
     case.course.enrollment_active = false;
     let gone = case.lifecycle("2026-10-05");
@@ -717,6 +717,7 @@ fn a_folder_course_that_is_not_found_says_so() {
     assert_eq!(lifecycle_codes(&gone), ["folder_not_found"]);
     assert!(gone.folder_not_found());
     assert!(!gone.suggest_removal, "nothing says that it is over");
+    assert!(!gone.is_active, "a study plan doesn't offer it");
     // A deadline ahead changes nothing: "classes are over" would be a guess, and without its
     // folder the course has no week to show.
     case.events = vec![event(
@@ -740,6 +741,7 @@ fn a_folder_course_that_is_not_found_says_so() {
     case.data.keep_current_until = Some(date("2026-12-18"));
     let kept = case.lifecycle("2026-10-05");
     assert_eq!(kept.state, LifecycleState::Current);
+    assert!(kept.is_active && !due.is_active);
     assert_eq!(lifecycle_codes(&kept), ["kept_current", "folder_not_found"]);
 
     // Once its dates are over too, it is suggested like any past course, and says why.
@@ -1424,6 +1426,7 @@ fn user_calendar(draft: &DatesDraft) -> CalendarInForce {
         origin: CalendarOrigin::User,
         ai_label: None,
         disagrees_with_notes: false,
+        not_shown: false,
         stale: false,
         copied: false,
     }
@@ -1559,6 +1562,13 @@ fn reading_week_from_confirmed_calendar() {
         (disputed.current_week, disputed.confidence),
         (Some(8), Confidence::Medium)
     );
+    // So does one accepted although its outline doesn't show all of it (§7.6).
+    let mut unproved = user_calendar(&fall_draft(false));
+    unproved.not_shown = true;
+    case.calendar = Some(unproved);
+    let unproved = case.timeline("2026-11-02");
+    assert_eq!(unproved.term.anchor_confidence, Confidence::Medium);
+    assert_eq!(unproved.confidence, Confidence::Medium);
     // So does one whose quoted syllabus changed and lost a quote (§7.8).
     let mut stale = user_calendar(&fall_draft(false));
     stale.stale = true;
@@ -1809,12 +1819,11 @@ fn dates_form_problems_are_reported_together() {
 /// CAL-40 (the core part): an injected syllabus can't forge a date or slip one in quietly.
 #[test]
 fn injected_syllabus_cannot_forge_dates() {
-    use pagelamp_core::calendar::assemble::{
-        AssembleInput, ConflictCode, CrossChecks, DateKind, assemble,
-    };
+    use pagelamp_core::calendar::assemble::{AssembleInput, CrossChecks, assemble};
     use pagelamp_core::calendar::extraction::{
         CalendarExtraction, ClaimKind, ExtractedClaim, StatedTerm,
     };
+    use pagelamp_core::calendar::proof::NotShownCode;
     use pagelamp_core::calendar::text::TextPart;
     use pagelamp_core::calendar::validate::{
         DropReason, SourceMaterial, ValidationContext, validate,
@@ -1890,6 +1899,7 @@ fn injected_syllabus_cannot_forge_dates() {
     };
     let ctx = ValidationContext {
         today: Some(date("2026-09-28")),
+        first_class: None,
         outer_frame: None,
         session_start: Some(date("2026-09-01")),
         week_one_monday: None,
@@ -1912,14 +1922,11 @@ fn injected_syllabus_cannot_forge_dates() {
         full_year: false,
     })
     .unwrap();
-    // The injected final exam is outside the exam period: a conflict, never passing.
+    // The injected final exam is outside the exam period: named, and never passing.
     assert!(!assembled.passing);
-    assert!(
-        assembled
-            .conflicts
-            .iter()
-            .any(|c| c.code == ConflictCode::Inconsistent && c.kind == DateKind::FinalExam)
-    );
+    let exam = Some(date("2026-10-01"));
+    let mut left = assembled.not_shown.iter();
+    assert!(left.any(|what| what.code == NotShownCode::DatesDontFit && what.date == exam));
     // The rest of the calendar is the syllabus's own.
     assert_eq!(
         assembled.calendar.segments[0].first_class,
@@ -1966,6 +1973,26 @@ fn a_student_end_beats_the_lms_or_folder_end() {
         case.lifecycle("2026-12-30").state,
         LifecycleState::Finishing
     );
+}
+
+/// §6.2: a folder's own dates bound its course as the LMS term does, and they need both ends.
+#[test]
+fn a_folders_dates_are_its_outer_frame() {
+    let folder = |end: Option<&str>| CourseTermData {
+        synced_term_start: Some(date("2025-09-08")),
+        synced_term_end: end.map(date),
+        ..CourseTermData::default()
+    };
+    let case = Case::new(folder_course(), folder(Some("2025-12-05")));
+    assert_eq!(
+        case.timeline("2026-09-28").term.outer_frame,
+        Some(DateSpan {
+            start: date("2025-09-08"),
+            end: date("2025-12-05")
+        })
+    );
+    let case = Case::new(folder_course(), folder(None));
+    assert_eq!(case.timeline("2026-09-28").term.outer_frame, None);
 }
 
 /// Review 1b: a legacy end the resolver dropped doesn't end the course.
@@ -4052,6 +4079,83 @@ fn the_status_names_what_really_ended() {
     // The school's calendar counts, also where none of its breaks is inside the dates.
     let late = fall(own_dates(Some("2026-11-16"), None));
     assert!(!codes(&late.timeline("2026-12-02")).contains(&"breaks_unknown"));
+}
+
+/// The dates form saves the number of a late start's first week with the dates. The weeks and what
+/// is said about them stay as they were, and the course still lends its session no start.
+#[test]
+fn a_late_start_saved_as_a_calendar_changes_nothing() {
+    let (fall, year) = ("DEM332H5 F LEC0101 20269", "DEM137Y5 Y LEC0101 20269");
+    for (code, habit, start, last, first_week, today, week) in [
+        (fall, PLAIN, "2026-09-21", "2026-12-08", 3, "2026-10-07", 5),
+        (
+            year,
+            PLAIN,
+            "2027-01-11",
+            "2027-04-12",
+            14,
+            "2027-01-27",
+            16,
+        ),
+        (
+            year,
+            january(1),
+            "2027-01-11",
+            "2027-04-12",
+            1,
+            "2027-01-27",
+            3,
+        ),
+    ] {
+        let posted = slides(habit, "2026-09-08", last);
+        let mut case = table_case(code, own_dates(Some(start), None), posted);
+        (case.school, case.confirmed) = (None, true);
+        let before = case.timeline(today);
+        let term = &before.term;
+        assert_eq!(term.teaching[0].first_week_number, first_week, "{code}");
+        assert_eq!(donor_of(&case, today), None, "{code} before");
+        case.calendar = Some(user_calendar(&DatesDraft {
+            first_class: date(start),
+            first_week_number: first_week,
+            last_class: term.teaching.last().and_then(|s| s.last_class),
+            exams_end: term.exams_end,
+            breaks: term.breaks.clone(),
+            second_segment: None,
+        }));
+        let after = case.timeline(today);
+        assert_eq!(
+            (before.current_week, after.current_week),
+            (Some(week), Some(week))
+        );
+        assert_eq!(after.confidence, before.confidence, "{:?}", after.evidence);
+        assert_eq!(
+            after.term.week_one_monday, before.term.week_one_monday,
+            "{code}"
+        );
+        for timeline in [&before, &after] {
+            let codes = codes(timeline);
+            assert!(
+                !codes.contains(&"dates_may_be_wrong"),
+                "{:?}",
+                timeline.evidence
+            );
+        }
+        assert_eq!(donor_of(&case, today), None, "{code} after");
+    }
+
+    // Posts that number another week there still count against the dates.
+    let posted = slides(PLAIN, "2026-09-08", "2026-12-08");
+    let mut case = table_case(fall, own_dates(Some("2026-09-21"), None), posted);
+    case.school = None;
+    case.calendar = Some(user_calendar(&DatesDraft {
+        first_class: date("2026-09-21"),
+        first_week_number: 6,
+        last_class: Some(date("2026-12-08")),
+        exams_end: None,
+        breaks: Vec::new(),
+        second_segment: None,
+    }));
+    assert!(codes(&case.timeline("2026-10-07")).contains(&"dates_may_be_wrong"));
 }
 
 /// The week's line counts from where the numbers do: January, when it starts at 1 again.

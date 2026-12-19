@@ -297,12 +297,17 @@ export interface PageLampApi {
   ): Promise<SourceSyncResult>;
   /** The deterministic syllabus scan (no model). null = nothing new to propose. */
   scanCourseCalendar(courseId: string): Promise<CalendarProposal | null>;
-  /** Accept a proposal, optionally with the student's edits and conflict choices. */
+  /**
+   * Accept a proposal, optionally with the student's answers to its questions. What its materials
+   * don't show stays in doubt.
+   */
   acceptCalendarProposal(
     proposalId: number,
     edits: CourseDatesInput | null,
   ): Promise<CourseCalendarView>;
-  /** Accept several proposals that have no conflicts and aren't low quality. */
+  /** Accept a proposal with the dates the student saved in its form: they are the student's own. */
+  saveProposalDates(proposalId: number, dates: CourseDatesInput): Promise<CourseCalendarView>;
+  /** Accept the proposals the student ticked; only `CalendarProposal.passing` ones can be. */
   acceptPassingProposals(proposalIds: number[]): Promise<CourseCalendarView[]>;
   dismissCalendarProposal(proposalId: number): Promise<void>;
   /** The courses "Read syllabi for N courses" would read (the facade decides). */

@@ -43,7 +43,7 @@ pub struct AppProposalReply {
     pub dropped: Vec<DropCount>,
     /// Places where claims disagree: the student chooses.
     pub conflicts: u32,
-    /// No conflicts and not low quality.
+    /// The materials show every date, and nothing is left to choose (`Assembled::passing`).
     pub passing: bool,
     /// Proposals this course may still get today.
     pub left_today: u32,
@@ -154,6 +154,7 @@ pub fn propose_from_ai_app(
                 dates: assembled.dates.clone(),
                 checks: CalendarChecks {
                     conflicts: assembled.conflicts.clone(),
+                    not_shown: assembled.not_shown.clone(),
                     dropped: assembled.dropped.clone(),
                     low_quality: assembled.low_quality,
                     passing: assembled.passing,

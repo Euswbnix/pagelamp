@@ -151,6 +151,8 @@ impl Store {
         self.atomic(|| {
             // The rows that point to the course change after it: checked at the commit.
             self.conn.execute_batch("PRAGMA defer_foreign_keys = ON;")?;
+            // (A file can have moved inside the folder too.)
+            self.keep_removals_by_content(old, "[]")?;
             self.conn
                 .execute("DELETE FROM materials WHERE course_id = ?1", [old])?;
             self.conn

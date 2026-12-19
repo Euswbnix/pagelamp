@@ -186,8 +186,9 @@ fn settings_in(store: &Store) -> Result<ReminderSettings> {
 /// Every reminder that fires in [`from`, `to`) (shown or not).
 fn schedule(store: &Store, tz: Tz, from: Timestamp, to: Timestamp) -> Result<Vec<Reminder>> {
     let settings = settings_in(store)?;
-    // A deadline's reminders fire 48 h to 24 h before it; a digest counts the next 7 days.
-    let deadlines = views::deadlines_between(store, from, to + Duration::days(7))?;
+    // A deadline's reminders fire 48 h to 24 h before it; a digest counts to the evening of the
+    // 7th day after it, which can be the 9th day after `to` when the clock goes back.
+    let deadlines = views::deadlines_between(store, from, to + Duration::days(9))?;
     // Hidden courses' items don't count, as in the digest.
     let plan = store.latest_visible_study_plan()?;
     let has_courses = !store.list_courses(false)?.is_empty();

@@ -286,8 +286,9 @@ enum CourseCommand {
         course: String,
     },
     /// The course's calendar: the dates in force, proposals with their quotes, the materials
-    /// a reading uses. --scan or --read make a proposal; --accept or --dismiss decide one.
-    #[command(group = clap::ArgGroup::new("action").multiple(false).args(["scan", "read", "accept", "dismiss"]))]
+    /// a reading uses. --scan or --read make a proposal; --accept or --dismiss decide one;
+    /// --confirm says that the dates in force are right.
+    #[command(group = clap::ArgGroup::new("action").multiple(false).args(["scan", "read", "accept", "dismiss", "confirm"]))]
     Calendar {
         /// The course's code, name or id.
         course: String,
@@ -301,12 +302,19 @@ enum CourseCommand {
         /// With --read: go over the monthly budget for this run.
         #[arg(long, requires = "read")]
         over_budget: bool,
-        /// Accept this proposal (its number).
+        /// Accept this proposal (its number). One the outline doesn't show all of is listed
+        /// first, and needs --yes.
         #[arg(long)]
         accept: Option<i64>,
+        /// With --accept: you compared the dates with the outline.
+        #[arg(long, requires = "accept")]
+        yes: bool,
         /// Dismiss this proposal (its number).
         #[arg(long)]
         dismiss: Option<i64>,
+        /// The dates in force are right: their weeks no longer count as an estimate.
+        #[arg(long)]
+        confirm: bool,
     },
     /// Remove courses from PageLamp: hidden at once, their local data deleted after 7 days
     /// (or now with --now). Downloaded files go to the Trash with it, with any files of your own
@@ -391,7 +399,8 @@ enum CourseCommand {
         clear: bool,
     },
     /// Override the term dates: first and last day of classes (or --clear to use the synced
-    /// ones). Setting one of the two keeps the other as you set it before.
+    /// ones). Setting one of the two keeps the other as you set it before. Not for a course whose
+    /// weeks a calendar of its own counts (see `course calendar`).
     #[command(group = clap::ArgGroup::new("dates").required(true).multiple(true).args(["start", "end", "clear"]))]
     Term {
         /// The course's code, name or id.
@@ -821,13 +830,16 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     read,
                     over_budget,
                     accept,
+                    yes,
                     dismiss,
+                    confirm,
                 } => {
                     let action = match (scan, read, accept, dismiss) {
                         (true, ..) => course::CalendarAction::Scan,
                         (_, true, ..) => course::CalendarAction::Read { over_budget },
-                        (_, _, Some(id), _) => course::CalendarAction::Accept(id),
+                        (_, _, Some(id), _) => course::CalendarAction::Accept { id, yes },
                         (_, _, _, Some(id)) => course::CalendarAction::Dismiss(id),
+                        _ if confirm => course::CalendarAction::Confirm,
                         _ => course::CalendarAction::Show,
                     };
                     return course::calendar(&app, &course, action, json).await;
@@ -882,12 +894,24 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     end,
                     clear,
                 } => {
+                    let before = app.course_timeline(&course)?.term;
+                    if before.own_calendar && !before.copied_calendar {
+                        anyhow::bail!(text::own_calendar_counts(&course));
+                    }
                     if clear {
                         app.set_course_term(&course, None, None)?;
                     } else {
-                        let before = app.course_timeline(&course)?.term;
-                        let (first, last) =
-                            (start.or(before.student_start), end.or(before.student_end));
+                        // (Of copied dates, the days of classes: their end can be the exams'.)
+                        let (kept_start, kept_end) = if before.copied_calendar {
+                            let (first, last) = (before.teaching.first(), before.teaching.last());
+                            (
+                                first.map(|segment| segment.first_class),
+                                last.and_then(|segment| segment.last_class),
+                            )
+                        } else {
+                            (before.student_start, before.student_end)
+                        };
+                        let (first, last) = (start.or(kept_start), end.or(kept_end));
                         app.set_course_term(&course, first, last)?;
                         if !json {
                             println!("{}", text::term_dates(first, last));
@@ -1294,7 +1318,7 @@ impl From<AutoSyncArg> for AutoSync {
 }
 
 /// "2026-09-29 18:04" on the student's clock.
-fn minute(instant: Timestamp) -> String {
+pub(crate) fn minute(instant: Timestamp) -> String {
     let shown = AsOf::now_local().local(instant);
     shown.format("%Y-%m-%d %H:%M").to_string()
 }

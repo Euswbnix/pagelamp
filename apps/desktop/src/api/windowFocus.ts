@@ -12,8 +12,8 @@ const ASKED_ON_PURPOSE: readonly QueryKey[] = [
 ];
 
 /**
- * The AI app saves study plans (and the CLI may sync, remove or restore courses, choose another
- * model or answer for a course) while PageLamp's window is in the background, and the student may
+ * The AI app saves study plans (and the CLI may sync, remove or restore courses, write or delete
+ * weekly notes and explanations, choose another model or answer for a course) while PageLamp's window is in the background, and the student may
  * have looked into a download folder, so refresh what that changes when the student comes back to
  * the window. Queries refetch only if something shows them. Mount once, in the app shell.
  */
@@ -38,6 +38,9 @@ export function useRefreshOnWindowFocus() {
           [...queryKeys.all, "course"],
           [...queryKeys.all, "removal-preview"],
           ["source-removal-preview"],
+          [...queryKeys.all, "weekly-notes"],
+          [...queryKeys.all, "explanations"],
+          [...queryKeys.all, "explanation-materials"],
         ]) {
           void client.invalidateQueries({ queryKey });
         }

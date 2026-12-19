@@ -13,8 +13,8 @@ On the main branch for the next pre-release; in no release yet.
   next to *Past courses* removes several at once, and when courses look finished, a notice on the
   *Courses* page suggests it. For 7 days (not with *Delete now instead of in 7 days*, `--now`)
   *Undo* in *Settings → Removed courses* (or `pagelamp course restore <id>`) brings it back; after
-  that the course's data is deleted at the next sync (or at once with *Delete now* there, or
-  `pagelamp course purge <id>`), and the course's download folder goes to the Trash, with any files
+  that the course's data can be deleted at any time, at the latest when PageLamp next starts or
+  syncs (or at once with *Delete now* there, or `pagelamp course purge <id>`), and the course's download folder goes to the Trash, with any files
   you put there yourself, unless you tick *Keep downloaded files* (`--keep-files`; it then stays in
   the data folder, under a name ending in `(kept)`, and no sync, restore or source removal touches
   it). If the pre-update backup was made while the course was in PageLamp, it still holds the
@@ -231,7 +231,8 @@ On the main branch for the next pre-release; in no release yet.
   can take a while if you have many materials, and needs free disk space of up to twice the file's
   size for a moment; if it can't now, the next sync tries again. What those versions left there goes
   when you next remove a source, or when a removed course's data is deleted. Saved study plans
-  stay, with their tasks for courses you could see.
+  stay, with their tasks for courses you could see; so do weekly notes and plan drafts, which can
+  name its courses, but a plan draft with a course of it that you had hidden or removed goes too.
 - A list of coming deadlines goes to the end of its last day. In v0.1.0 and v0.3.0-alpha.1 it
   stopped at the current time on that day, so your AI app, asked in the morning what is due
   tomorrow, could miss work due tomorrow at 23:59.
@@ -258,6 +259,38 @@ On the main branch for the next pre-release; in no release yet.
   itself, although *Settings → Updates* said so (*Check now* worked). If that happened to you, this
   version shows all of *What's new* once more. Someone new who quits during the first steps no
   longer gets *What's new* at the next start.
+- Dates read from a syllabus by an AI model or your AI app: PageLamp no longer loses dates that
+  were read correctly. It now knows French dates, ranges that name the month once at the end ("the
+  26th to the 30th of October"), dates broken at the end of a line, weeks in Markdown tables, in
+  tables whose week column isn't the first one and in tables with two lectures a week, and uses a
+  break that only the schedule table names. The scan without AI gains from part of this (English
+  text with such dates, tables from web pages with empty cells, sentences wrapped over several
+  lines); it still doesn't read French outlines or Markdown tables with bars.
+- Outlines whose file names have underscores are found.
+- Proposed dates are there to compare with your outline, and nothing is accepted unseen. PageLamp
+  reads the outline a second time itself and lists what it doesn't show in plain words: the first or
+  last class, which week number follows a break, the year, or days off it can't place ("The outline
+  doesn't show which week number follows the break"). On the command line dates have their weekday,
+  and `pagelamp course calendar <course> --accept` shows that list first and then asks for `--yes`.
+- A calendar accepted with such open points counts weeks as an estimate until you save its dates
+  yourself or say that they are right (`pagelamp course calendar <course> --confirm`). Saving the
+  dates you accepted no longer brings the same proposal back at the next sync, and it keeps the first
+  day of the exam period.
+- A break can be up to five weeks long, and the end of exams up to twelve weeks after the last class.
+- PageLamp checks the dated schedule rows it can read against the weeks it proposes, and lists those
+  that don't fit. Dates beside "due", "quiz" or "exam" aren't taken for the start of a week, a break
+  or a first or last class. Week numbers that are worked out skip a reading week the schedule
+  doesn't number, also in the second half of a full-year course.
+- When an outline gives two dates for the same thing, the proposal asks you which one is right.
+  Choosing the dates of a break, or that there is none, now changes the calendar you accept.
+- More words are understood: days "cancelled" or "closed", breaks and recesses by their other names,
+  shortened dates ("8/9/26", "8-Sep"), times beside dates, and days listed together ("October 13 and
+  15"). A day off inside a week of classes ("no class on Monday") no longer takes the whole week off.
+- Dates beside other numbers are read more carefully: a row's number, a time, a page or a mark next to
+  a date no longer changes its day, its year or the order of day and month. Where nothing tells which
+  number is the day, the date isn't read and is listed with the proposal.
+- When a folder's `course.toml` has both `term_start` and `term_end`, they are used to tell whether
+  a date is far from the course's term, so a past course's syllabus can be read too.
 
 ### Security
 - Libraries with published security advisories are updated, among them the bundled SQLite, the

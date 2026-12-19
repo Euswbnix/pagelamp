@@ -30,6 +30,7 @@ use crate::ai::{BlockReason, Destination, MaterialSharing};
 use crate::calendar::candidates::{
     CandidateLeftOut, CandidateSignals, ChunkSelection, candidates_in, dated_parts, select_chunks,
 };
+use crate::calendar::reading::class_day;
 use crate::dates::course_date;
 use crate::graded;
 use crate::lifecycle::is_active;
@@ -231,11 +232,18 @@ pub fn note_context(store: &Store, at: AsOf) -> Result<GatedContext, GateError> 
                         state: summary.course.ai_materials(),
                         text_included: false,
                     });
+                    // (A missing folder doesn't mean that the course is over.)
+                    let state = if summary.course.folder_not_found() {
+                        "unknown, its folder can't be found right now (its deadlines only)"
+                            .to_string()
+                    } else {
+                        let state = summary.lifecycle.state.as_str();
+                        format!("{state} (not active: its deadlines only)")
+                    };
                     let mut text = format!(
-                        "Course: {} [course_id: {}]\nLifecycle: {} (not active: its deadlines only)\n",
+                        "Course: {} [course_id: {}]\nLifecycle: {state}\n",
                         summary.course.display_name(),
                         summary.course.id,
-                        summary.lifecycle.state.as_str(),
                     );
                     list_deadlines(&mut text, &deadlines, NOTE_DEADLINE_DAYS, at);
                     context.blocks.push(Block::Structure(text));
@@ -940,8 +948,8 @@ fn calendar_structure(
         .iter()
         .filter(|event| event.kind == EventKind::ClassEvent)
         .filter_map(|event| {
-            let at = event.starts_at.or(event.due_at)?;
-            Some((course_date(at, resolved.tz), event.title.as_str()))
+            let instant = event.starts_at.or(event.due_at)?;
+            Some((class_day(instant, resolved, at), event.title.as_str()))
         })
         .collect();
     classes.sort();

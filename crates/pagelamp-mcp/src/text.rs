@@ -610,7 +610,7 @@ pub fn propose_refused(course_withheld_by_policy: bool) -> String {
     let why = if course_withheld_by_policy {
         "the student marked it as not allowing generative AI"
     } else {
-        "the student turned off AI access to its materials"
+        "AI access to its materials is turned off"
     };
     format!(
         "{PRODUCT_NAME} doesn't take calendar proposals for this course because {why}. The \
@@ -697,6 +697,18 @@ pub fn catch_up_not_in_session(course: &str, why: &str) -> String {
     )
 }
 
+/// A review of or a catch-up on a course whose folder can't be found: there is nothing to read,
+/// which says nothing about the course.
+pub fn folder_not_found_prompt(course: &str) -> String {
+    format!(
+        "I wanted to work on {course}, but {PRODUCT_NAME} can't find its folder right now (renamed, \
+         moved, or on a disk that isn't connected), so its materials aren't here. Tell me that, \
+         and don't say that the course is over. Until the folder is back, help me only with the \
+         deadlines list_deadlines gives for it.\n\
+         {PROMPT_RULES}"
+    )
+}
+
 /// `course` names the course in prose; `reference` is what the tools accept (code or id).
 pub fn weekly_review(course: &str, reference: &str, week: Option<u32>) -> String {
     let which = match week {
@@ -746,7 +758,8 @@ pub fn study_plan(
         Some((courses, 0)) => format!(" Plan these courses: {}.", courses.join(", ")),
         Some((courses, left_out)) => format!(
             " Plan only the courses in session: {}. Leave out the {left_out} other(s): they \
-             have ended, show no activity or haven't started yet.",
+             have ended, show no activity, haven't started yet, or {PRODUCT_NAME} can't find \
+             their folder right now.",
             courses.join(", ")
         ),
         None => String::new(),

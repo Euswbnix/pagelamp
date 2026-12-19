@@ -245,8 +245,14 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
         (None, None)
     };
 
-    // Outer frame: the LMS term (plausible or not) ∪ the session window.
-    let term_span = match (lms_term_start, lms_term_end) {
+    // Outer frame: the LMS term, or the folder's own dates (plausible or not) ∪ the session
+    // window.
+    let own_term = if is_canvas || has_lms_facts {
+        (lms_term_start, lms_term_end)
+    } else {
+        (data.synced_term_start, data.synced_term_end)
+    };
+    let term_span = match own_term {
         (Some(start), Some(end)) if start <= end => Some(DateSpan { start, end }),
         _ => None,
     };
@@ -691,13 +697,21 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
     let breaks_known = in_school_term.is_some();
     // The course's own dates start in the second half of a full-year course: they say nothing
     // about the term's week 1.
-    let joined = in_school_term.as_ref().is_some_and(|term| {
-        let first_half = school_term
-            .as_ref()
-            .filter(|school| school.segments.len() > 1);
-        let first_half_end = first_half.and_then(|school| school.segments[0].last_class);
-        first_half_end.is_some_and(|last| last < term.first_class())
-    });
+    let first_half_end = school_term
+        .as_ref()
+        .filter(|school| school.segments.len() > 1)
+        .and_then(|school| school.segments[0].last_class);
+    let own_start = match (&in_school_term, &anchor) {
+        (Some(term), _) => Some(term.first_class()),
+        (None, Some(anchor)) if input.calendar.is_some() => Some(anchor.start),
+        _ => None,
+    };
+    let joined = first_half_end
+        .zip(own_start)
+        .is_some_and(|(last, start)| last < start);
+    // A calendar whose first class is in a later week than week 1 says the same as own dates that
+    // start late (the dates form keeps the number they have, `follow_from_own_start`).
+    let calendar_late = input.calendar.is_some() && own_first_week > 1;
 
     // The term as the anchor counts it: the accepted calendar's segments and breaks; the
     // school's; else one segment without breaks. Where the breaks are the school's, the
@@ -762,7 +776,7 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
     let unheard = folder_missing && starts_late;
     numbering.open |= unheard;
     // Where the course's own start isn't the term's week 1, it says nothing against the others'.
-    let joined_late = joined || numbering.first_week.is_some() || unheard;
+    let joined_late = joined || numbering.first_week.is_some() || calendar_late || unheard;
     if joined_late {
         let others =
             |item: &EvidenceItem| item.evidence_code() == Some(EvidenceCode::SameSessionDisagrees);
@@ -841,6 +855,8 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
             // student gave it. Nor do dates that start in the second half of a full-year
             // course say anything about the week 1 the others give.)
             .filter(|_| numbering.first_week.is_none() || one_behind)
+            // (A calendar that starts late still has a week 1 for the posted materials.)
+            .filter(|lower| !calendar_late || lower.source == TermAnchorSource::PublishedWeekLabels)
             .filter(|lower| !joined || days_between(lower.start, anchor.start) < MIN_TERM_DAYS);
         for lower in lower {
             let mut monday = week_one_monday(lower.start);
@@ -927,6 +943,11 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
         student_start: data.user_term_start,
         student_end: data.user_term_end,
         student_dates_confirmed,
+        // (No week of the course is week 1 then, as for own dates that start late.)
+        week_one_monday: counted
+            .as_ref()
+            .and_then(|counted| counted.week_one_monday)
+            .filter(|_| !calendar_late),
         own_calendar: input.calendar.is_some(),
         copied_calendar: input.calendar.is_some_and(|in_force| in_force.copied),
         ..counted.unwrap_or_default()

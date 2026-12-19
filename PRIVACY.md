@@ -272,8 +272,9 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   PageLamp on Monday* to stop the Monday note. A plan you chose to use (*Use this plan*, or
   `pagelamp plan --save` / `--accept <id>`) becomes your study plan, and earlier ones stay:
   PageLamp keeps the latest 50 study plans, its own and those your AI app saved. `pagelamp ai
-  remove --all` keeps them all, PageLamp's with their AI label. Removing a course doesn't delete
-  the weekly notes or plan drafts that mention it.
+  remove --all` keeps them all, PageLamp's with their AI label. Removing a course or a source
+  doesn't delete the weekly notes or plan drafts that mention it or its courses; but a plan draft
+  with a hidden or removed course of a source goes with that source.
 - **Remove a source** (`pagelamp sources remove <id>` or *Sources & sync → Remove*) deletes what
   was synced from it — its courses with your AI-policy and term settings for them (course folder
   and Canvas), its deadlines and events (calendar feed) — plus its token or feed link in the
@@ -299,8 +300,9 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   it out of every list and your AI app at once and stops syncing it. Unless you tick *Delete now
   instead of in 7 days* (`--now`), nothing is deleted for 7 days, and *Undo* in *Settings → Removed
   courses* (or `pagelamp course restore <id>`; `pagelamp course removed` lists removed courses and
-  their ids) puts it back. After that, at the next sync (or at once with *Delete now* in *Removed
-  courses*, or `pagelamp course purge <id>`), PageLamp deletes the course's data: its modules,
+  their ids) puts it back. After that, PageLamp can delete the course's data at any time, at the
+  latest when it next starts or syncs (or at once with *Delete now* in *Removed courses*, or
+  `pagelamp course purge <id>`): its modules,
   materials and announcements with their text and search index, the deadlines synced with it, its
   calendar, and what PageLamp's AI features wrote for that course alone (such as explanations
   and calendar proposals). Calendar-feed events linked to it aren't deleted: they lose that link, and
@@ -317,12 +319,12 @@ makes the backup copy; if that try fails, the copy is still made and keeps the o
   need it.
   If the course's folder can't be renamed (for example because a file in it is open), or the data
   folder's `files/` can't be read (for example because it is on a disk that isn't connected), the
-  course's data isn't deleted yet, and PageLamp tries again at each sync. If you don't tick it and the move
-  to the Trash fails, the files stay where they are and PageLamp tries again at each sync; before
+  course's data isn't deleted yet, and PageLamp tries again at each start and each sync. If you don't tick it and the move
+  to the Trash fails, the files stay where they are and PageLamp tries again at each start and each sync; before
   the course can come back, it tries the Trash once more and otherwise keeps the files in a folder
   whose name ends in `(kept)`. Files you put back from the Trash yourself are kept the same way. If
   Windows asks whether to delete the folder for good because the Recycle Bin can't hold it, answer
-  *No*: the files stay, and Windows can ask again at the next sync.
+  *No*: the files stay, and Windows can ask again at the next start or sync.
   Files stay where they are if you replaced the course's folder with a link, or as long as a course
   of another source uses the same folder. PageLamp deletes the folder for good, with everything in it,
   only if you choose *Delete files permanently* after a move to the Trash failed (or `pagelamp

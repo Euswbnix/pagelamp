@@ -216,6 +216,7 @@ pub fn course_lifecycle(input: &LifecycleInput<'_>) -> CourseLifecycle {
     }
     lifecycle.evidence_items.insert(0, missing);
     lifecycle.set(LifecycleState::Ended, Confidence::High);
+    lifecycle.is_active = is_active(&lifecycle, input.today);
     lifecycle
 }
 

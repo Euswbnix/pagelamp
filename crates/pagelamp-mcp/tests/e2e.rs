@@ -899,19 +899,6 @@ async fn prompts_state_limits_and_never_inline_text() {
     let temp = tempfile::tempdir().unwrap();
     let db = fixture(temp.path());
     let client = connect(db.clone()).await;
-    let args = |pairs: Value| pairs.as_object().unwrap().clone();
-    let prompt_text = |result: rmcp::model::GetPromptResult| -> String {
-        result
-            .messages
-            .iter()
-            .map(|m| {
-                m.content
-                    .as_text()
-                    .map(|t| t.text.clone())
-                    .unwrap_or_default()
-            })
-            .collect()
-    };
 
     let review = client
         .get_prompt(
@@ -1043,6 +1030,24 @@ async fn prompts_state_limits_and_never_inline_text() {
         "{plan}"
     );
     client.cancel().await.unwrap();
+}
+
+/// A prompt's arguments.
+fn args(pairs: Value) -> serde_json::Map<String, Value> {
+    pairs.as_object().unwrap().clone()
+}
+
+fn prompt_text(result: rmcp::model::GetPromptResult) -> String {
+    result
+        .messages
+        .iter()
+        .map(|m| {
+            m.content
+                .as_text()
+                .map(|t| t.text.clone())
+                .unwrap_or_default()
+        })
+        .collect()
 }
 
 // ----- calendar proposals (D48) ---------------------------------------------------------------
@@ -2052,6 +2057,23 @@ async fn a_course_whose_folder_is_missing_says_so() {
         let other = json_of(&call(&client, tool, json!({"course": "DEMO101"})).await);
         assert!(other.get("folder_not_found").is_none(), "{tool}");
     }
+    // The prompts don't say that it has ended either, with a week or without one.
+    for (prompt, arguments) in [
+        ("weekly_review", json!({"course": "DEM606"})),
+        ("weekly_review", json!({"course": "DEM606", "week": "3"})),
+        ("catch_up", json!({"course": "DEM606"})),
+    ] {
+        let request = GetPromptRequestParams::new(prompt).with_arguments(args(arguments));
+        let asked = prompt_text(client.get_prompt(request).await.unwrap());
+        assert!(asked.contains("can't find its folder right now"), "{asked}");
+        assert!(!asked.contains("has ended"), "{prompt}: {asked}");
+    }
+    let plan = GetPromptRequestParams::new("study_plan");
+    let plan = prompt_text(client.get_prompt(plan).await.unwrap());
+    assert!(
+        plan.contains("Leave out the 1 other(s)") && plan.contains("can't find their folder"),
+        "{plan}"
+    );
     client.cancel().await.unwrap();
 }
 

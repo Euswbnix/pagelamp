@@ -1353,7 +1353,7 @@ describe("Removed courses in Settings", () => {
     expect(purged.getByText(/^Data deleted /)).toBeInTheDocument();
     expect(
       purged.getByText(
-        "Its downloaded files couldn't be moved to the Trash. PageLamp tries again at each sync.",
+        "Its downloaded files couldn't be moved to the Trash. PageLamp tries again at each start and each sync.",
       ),
     ).toBeInTheDocument();
     expect(purged.getByRole("button", { name: /^Try again: move DEM236H5/ })).toBeInTheDocument();
@@ -1523,7 +1523,7 @@ describe("Removed courses in Settings", () => {
     expect(screen.queryByText(/^The sync for this had/)).toBeNull();
   });
 
-  it("says a removal past its 7 days goes at the next sync, not in 0 days", async () => {
+  it("says a removal past its 7 days can go at any time, not in 0 days", async () => {
     const mock = api("removed");
     const list = await mock.removedCourses();
     vi.spyOn(mock, "removedCourses").mockResolvedValue(
@@ -1532,7 +1532,7 @@ describe("Removed courses in Settings", () => {
     renderRoute(paths.settings, { api: mock });
     expect(
       await screen.findByText(
-        / · its data is deleted at the next sync \(if that fails, PageLamp tries again at each sync\)$/,
+        / · its data can be deleted at any time now \(if that fails, PageLamp tries again at each start and each sync\)$/,
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/in 0 days/)).toBeNull();
@@ -1667,7 +1667,7 @@ describe("Removed courses in Settings", () => {
     const list = await mock.removedCourses();
     const listed = vi.spyOn(mock, "removedCourses");
     const held =
-      / · its data is deleted at a sync, once the files to keep can be set aside \(close any that are open\)$/;
+      / · its data is deleted once the files to keep can be set aside \(close any that are open\)$/;
     for (const [source_kind, keep_files, shown] of [
       ["canvas", true, true],
       ["canvas", false, false],
@@ -1682,7 +1682,7 @@ describe("Removed courses in Settings", () => {
       const { unmount } = renderRoute(paths.settings, { api: mock });
       await screen.findByRole("list", { name: "Removed courses" });
       expect(screen.queryAllByText(held)).toHaveLength(shown ? 1 : 0);
-      expect(screen.queryAllByText(/ · its data is deleted at the next sync \(/)).toHaveLength(
+      expect(screen.queryAllByText(/ · its data can be deleted at any time now \(/)).toHaveLength(
         shown ? 0 : 1,
       );
       unmount();

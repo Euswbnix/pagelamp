@@ -108,8 +108,8 @@ Rust workspace:
   mutex, never hold a connection across `.await`.
 - Heavy work (download, extract, chunk, index) happens at sync time only; MCP tools are indexed reads.
 - `save_study_plan` and `propose_course_calendar` are the only MCP writes: short read-write
-  transactions. A calendar proposal is stored as `proposed`; only the app accepts it. Saving a plan
-  and the app's own writes wait up to two minutes for another writer, others five seconds
+  transactions. A calendar proposal is stored as `proposed`; only the app accepts it. Both,
+  and the app's own writes, wait up to two minutes for another writer, others five seconds
   (`busy_timeout`): removing a source with much text takes a while, and so does rewriting the
   database file afterwards.
 - `pagelamp mcp` must stay lightweight at startup (no model loading, no network).

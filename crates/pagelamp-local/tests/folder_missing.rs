@@ -2314,3 +2314,73 @@ fn a_restored_course_with_closed_text_stays_closed() {
     assert!(!readable(&store, "DEM212 Methods"));
     assert!(!ai_finds(&store, "gammaword"));
 }
+
+/// Undoing a removal leaves a course as it was, also one whose AI access a sync turned off: for
+/// which course it did stays known.
+#[test]
+fn an_undone_removal_keeps_why_a_sync_turned_ai_access_off() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO101 Intro/notes.txt", "one");
+    write(root, "Labs/sheet.txt", "two");
+    sync(&store, root);
+    let (closer, closed) = (id("DEMO101 Intro"), id("Labs"));
+    let closers = BTreeMap::from([(closer.as_str(), "DEMO101 Intro")]);
+    store.close_for_text_of(&closed, &closers).unwrap();
+    let before = store.closed_text(&closed).unwrap();
+    assert!(before.closed_by_sync());
+
+    store
+        .remove_course(&closed, RemovalReason::Other, false, false, Utc::now())
+        .unwrap();
+    store.undo_removal(&closed).unwrap();
+    assert_eq!(store.closed_text(&closed).unwrap(), before);
+    assert!(!course(&store, "Labs").ai_access);
+
+    // Turned on again by the student, it stays on for more files of that course.
+    store.set_course_ai_access(&closed, true).unwrap();
+    assert!(
+        store
+            .closed_text(&closed)
+            .unwrap()
+            .allowed
+            .contains(&closer)
+    );
+}
+
+/// A material the student took out of the syllabus readings stays out when its course folder gets
+/// a new name and the file moves inside it before the next sync.
+#[test]
+fn a_removed_source_stays_out_when_its_folder_is_renamed_and_the_file_moves() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, store) = (temp.path(), store());
+    write(root, "DEMO120 Cells/old outline.txt", "Classes begin soon.");
+    write(root, "DEMO120 Cells/notes.txt", "cells");
+    sync(&store, root);
+    let removed = format!("{SOURCE}/file/DEMO120 Cells/old outline.txt");
+    store
+        .set_calendar_sources(&id("DEMO120 Cells"), &BTreeMap::from([(removed, false)]))
+        .unwrap();
+
+    move_dir(root, "DEMO120 Cells", "DEMO120 Fall");
+    fs::create_dir(root.join("DEMO120 Fall/archive")).unwrap();
+    fs::rename(
+        root.join("DEMO120 Fall/old outline.txt"),
+        root.join("DEMO120 Fall/archive/old outline.txt"),
+    )
+    .unwrap();
+    sync(&store, root);
+
+    let signals = store.calendar_signals(&id("DEMO120 Fall")).unwrap();
+    let choices: Vec<_> = store
+        .list_materials(&id("DEMO120 Fall"))
+        .unwrap()
+        .iter()
+        .map(|m| (m.title.clone(), signals.choice_of(m)))
+        .collect();
+    assert_eq!(choices.len(), 2, "{choices:?}");
+    for (title, choice) in choices {
+        let expected = title.contains("outline").then_some(false);
+        assert_eq!(choice, expected, "{title}");
+    }
+}
