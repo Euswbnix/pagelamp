@@ -41,6 +41,7 @@ export type BatchState =
       stage: GenStage | null;
       /** The student pressed Stop. */
       stopping: boolean;
+      /** Of the courses done so far, each once its open page shows what was found. */
       outcomes: readonly CalendarRunOutcome[];
     }
   | {

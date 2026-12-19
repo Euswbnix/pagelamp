@@ -400,13 +400,19 @@ export function createProposalsMock(deps: {
     throw new ApiError("not_found", `No calendar proposal ${id}`);
   }
 
-  /** `own`: the dates come from the form the student saved, so none of them is in doubt. */
+  /**
+   * `own`: the dates come from the form the student saved, so what the materials don't show, or
+   * don't say any more, is settled. Else words that are gone make the calendar stale, and in doubt.
+   */
   function accept(id: number, edits: CourseDatesInput | null, own = false): CourseCalendarView {
     const { c, state, proposal } = findProposal(id);
     // Dates without a first day are taken all the same: tests need a calendar that has none.
     const problem = edits?.first_class ? datesProblem(edits) : null;
     if (problem) throw new ApiError("invalid", problem);
-    const inDoubt = !own && (proposal.not_shown ?? []).length > 0;
+    const gone = proposal.lost_quotes_in ?? [];
+    const lost = own ? [] : gone;
+    const stale = lost.length > 0;
+    const inDoubt = stale || (!own && (proposal.not_shown ?? []).length > 0);
     const calendar = edits ? calendarOf(edits, proposal.calendar) : proposal.calendar;
     deps.applyCalendar(
       c,
@@ -419,18 +425,20 @@ export function createProposalsMock(deps: {
       id: proposal.id,
       origin: proposal.origin,
       calendar,
-      dates: proposal.dates,
+      dates: own && gone.length > 0 ? [] : proposal.dates,
       ai_label: proposal.ai_label ?? null,
       accepted_at: now().toISOString(),
-      stale: false,
+      // In force as any other, and it says at once that the materials have changed.
+      stale,
       stale_since: null,
       changed_materials: [],
-      lost_quotes_in: [],
+      lost_quotes_in: lost,
       in_doubt: inDoubt,
     };
     // Another proposal with the same dates has nothing left to ask, unless it settles a doubt.
+    const settles = (p: CalendarProposal) => stale || (p.passing && inDoubt);
     state.proposals = state.proposals.filter(
-      (p) => p.id !== id && !(sameDates(p.calendar, calendar) && !(p.passing && inDoubt)),
+      (p) => p.id !== id && (settles(p) || !sameDates(p.calendar, calendar)),
     );
     sync(c);
     return view(c);
@@ -606,6 +614,7 @@ export function createProposalsMock(deps: {
     const fitted = byCode("DEM332");
     const unlabelled = byCode("DEM240");
     const legacy = byCode("DEM205");
+    const outdated = byCode("PHS170");
     const aiLabel: AiLabel = {
       backend_label: "Demo AI (API key)",
       model: "demo-model-1",
@@ -718,6 +727,19 @@ export function createProposalsMock(deps: {
         lost_quotes_in: [outline.title],
       };
       sync(legacy);
+    }
+
+    if (outdated) {
+      // Read before the outline was changed: some of the words it quotes are gone, so it can't be
+      // accepted with the ones that are shown in full, and the course is offered for reading again.
+      const outline = addMaterial(outdated, "Course outline (revised)", "syllabus", 6);
+      const old = proposal(outdated, "ai", outline, {
+        ai_label: aiLabel,
+        passing: false,
+        lost_quotes_in: [outline.title],
+      });
+      stateOf(outdated.course.id).proposals.push(old);
+      sync(outdated);
     }
   }
 
@@ -1052,9 +1074,10 @@ export function createProposalsMock(deps: {
             return (
               c.lifecycle.group !== "past" &&
               !accepted &&
-              // The student's own dates, or an AI proposal that waits for them.
+              // The student's own dates, or an AI proposal that waits for them and still has
+              // its words in the materials.
               !c.timeline.term.student_start &&
-              !proposals.some((p) => p.origin === "ai") &&
+              !proposals.some((p) => p.origin === "ai" && !p.lost_quotes_in?.length) &&
               blockedOf(c, candidates) === null
             );
           })

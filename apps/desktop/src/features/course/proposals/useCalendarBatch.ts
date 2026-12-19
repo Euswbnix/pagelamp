@@ -21,12 +21,17 @@ export function useCalendarBatch() {
 
   const start = useCallback(
     async (courseIds: string[], names: CourseNames, overrideBudget: boolean) => {
-      const { batch, setBatch } = useCalendarReadings.getState();
+      const { batch, setBatch, setSingle } = useCalendarReadings.getState();
       if (batch.phase === "running" || courseIds.length === 0) return;
       const id = crypto.randomUUID();
       const outcomes: CalendarRunOutcome[] = [];
       const update = (patch: Partial<Extract<BatchState, { phase: "running" }>>) =>
         setBatch((s) => (s.phase === "running" ? { ...s, ...patch } : s));
+      /** One course is done. It may come late: the batch can have ended, and another one begun. */
+      const told = (outcome: CalendarRunOutcome) =>
+        setBatch((s) =>
+          s.phase === "running" && s.id === id ? { ...s, outcomes: [...s.outcomes, outcome] } : s,
+        );
       const finish = async (all: readonly CalendarRunOutcome[], stopped: boolean) => {
         // The courses' dates as they were shown before the batch say nothing about its outcomes.
         // One whose page is open is asked for again; the others are, once the list shows them.
@@ -51,6 +56,10 @@ export function useCalendarBatch() {
         stopping: false,
         outcomes: [],
       }));
+      // How an earlier reading of one of them alone ended is past: this batch reads it again.
+      for (const courseId of courseIds) {
+        setSingle(courseId, (s) => (s.phase === "running" ? s : { phase: "idle" }));
+      }
       try {
         const all = await api.readCourseCalendars(
           courseIds,
@@ -69,8 +78,16 @@ export function useCalendarBatch() {
               update({ stage: event.event.stage });
             } else if (event.type === "course_finished") {
               useCloudReadings.getState().ended(id, event.outcome.error === "cancelled");
-              outcomes.push(event.outcome);
-              update({ outcomes: [...outcomes] });
+              const { outcome } = event;
+              outcomes.push(outcome);
+              // Where its page is open, the dates are there before the course leaves the batch:
+              // until then the page would offer the same reading, and its cost, a second time.
+              // If they can't be read, it leaves with the others, after another try at the end.
+              const queryKey = proposalKeys.courseCalendar(outcome.course_id);
+              client.invalidateQueries({ queryKey }, { throwOnError: true }).then(
+                () => told(outcome),
+                () => {},
+              );
             }
           },
         );

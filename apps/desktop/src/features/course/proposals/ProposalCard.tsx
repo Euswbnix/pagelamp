@@ -11,7 +11,6 @@ import {
 } from "@/api/proposalQueries";
 import { useSetCourseDates } from "@/api/removalQueries";
 import type {
-  AlternativeDate,
   CalendarProposal,
   Course,
   CourseDatesInput,
@@ -30,26 +29,19 @@ import { useToday } from "@/lib/useToday";
 import { CourseDatesForm } from "../timeline/CourseDatesForm";
 import { CalendarStrip } from "./CalendarStrip";
 import { changeText } from "./changes";
-import { NotShownList } from "./NotShownList";
+import { NotShownList, useDatesDiffer } from "./NotShownList";
 import { QuoteCard } from "./QuoteCard";
+import {
+  answersTo,
+  isExamNotice,
+  NO_BREAK,
+  noticesOf,
+  type Option,
+  optionKey,
+  type Question,
+  questionsOf,
+} from "./questions";
 import { useWeekAfter } from "./weekAfter";
-
-/** A choice between dates for one field: the proposal's own date first, then the others. */
-interface Question {
-  key: string;
-  kind: ProposedDate["kind"];
-  segment: number;
-  legend: string;
-  options: AlternativeDate[];
-  /** Conflicts have no default: the student must choose. */
-  required: boolean;
-  /** "No break then" is an answer too (the index after the last option). */
-  orNone: boolean;
-}
-
-/** A conflict that no choice of a date settles: the student reads it, and edits if needed. */
-const isNotice = (c: CalendarProposal["conflicts"][number]) =>
-  c.options.length === 0 || c.kind === "week_start";
 
 /**
  * One calendar proposal (scan, AI or the student's AI app; calendar design §7.10): a picture of
@@ -84,7 +76,8 @@ export function ProposalCard({
   const setDates = useSetCourseDates();
   const dismiss = useDismissCalendarProposal();
   const [editing, setEditing] = useState(false);
-  const [answers, setAnswers] = useState<Record<string, number>>({});
+  /** By question, as `answersTo` names them, with all that could be answered at the time. */
+  const [answers, setAnswers] = useState<Record<string, { answer: string; among: string[] }>>({});
   const busy = accept.isPending || dismiss.isPending;
   const date = (iso: string) => formatIsoDate(iso, i18n.language);
   const kindLabel = (d: { kind: ProposedDate["kind"]; segment: number; week?: number | null }) => {
@@ -94,39 +87,37 @@ export function ProposalCard({
   };
   const when = (d: { date: string; end?: string | null }) =>
     d.end ? t("card.span", { start: date(d.date), end: date(d.end) }) : date(d.date);
+  /** Every reason for the question, then what to do. */
+  const legendOf = (q: Question) =>
+    `${kindLabel(q)}: ${[
+      ...q.codes.map((code) => t(`conflict.${code}`)),
+      t(q.materialsDiffer ? "card.choose" : "card.chooseRight"),
+    ].join(" ")}`;
 
-  const questions: Question[] = [
-    ...proposal.dates
-      .filter((d) => d.alternatives.length > 0)
-      .map((d) => ({
-        key: `alt-${d.kind}-${d.segment}-${d.date}`,
-        kind: d.kind,
-        segment: d.segment,
-        legend: `${kindLabel(d)}: ${t("card.choose")}`,
-        options: [
-          { date: d.date, end: d.end, label: d.label, evidence: d.evidence },
-          ...d.alternatives,
-        ],
-        required: false,
-        orNone: false,
-      })),
-    ...proposal.conflicts
-      .filter((c) => !isNotice(c))
-      .map((c) => ({
-        // By what it asks: another question may come before it while the card is open.
-        key: `${c.kind}-${c.segment}-${c.options.map((o) => `${o.date}/${o.end ?? ""}`).join("|")}`,
-        kind: c.kind,
-        segment: c.segment,
-        legend: `${kindLabel(c)}: ${t(`conflict.${c.code}`)} ${t("card.chooseRight")}`,
-        options: c.options,
-        required: true,
-        orNone: c.kind === "break_span",
-      })),
-  ];
-  const unanswered = questions.some((q) => q.required && answers[q.key] === undefined);
-  const chose = questions.some(
-    (q) => answers[q.key] !== undefined && (q.required || answers[q.key] !== 0),
-  );
+  const questions = questionsOf(proposal);
+  const notices = noticesOf(proposal);
+  // A final exam with several dates is only in its notice: none of them is saved.
+  const shown = proposal.dates.filter((d) => !isExamNotice(d));
+  /**
+   * The option chosen for a question; undefined: none yet, or one it doesn't offer any more. A
+   * conflict that brings another date is a new question: the student hasn't chosen with that one
+   * in view.
+   */
+  const answerTo = (q: Question) => {
+    const given = answers[q.key];
+    const offered = answersTo(q);
+    if (!given || !offered.includes(given.answer)) return undefined;
+    const seen = offered.every((answer) => given.among.includes(answer));
+    return seen || !q.required ? given.answer : undefined;
+  };
+  /** The proposal's own date, chosen until the student says otherwise. */
+  const byDefault = ({ kind, options: [own], required }: Question) =>
+    required || !own ? undefined : optionKey(kind, own);
+  const unanswered = questions.some((q) => q.required && answerTo(q) === undefined);
+  const chose = questions.some((q) => {
+    const answer = answerTo(q);
+    return answer !== undefined && answer !== byDefault(q);
+  });
 
   /**
    * The proposal with the student's choices applied (null = exactly as proposed; choices that
@@ -136,8 +127,10 @@ export function ProposalCard({
     if (!chose) return null;
     let input = calendarToInput(proposal.calendar);
     for (const q of questions) {
-      const choice = answers[q.key];
-      if (choice !== undefined) input = applyChoice(input, q, q.options[choice] ?? null);
+      const answer = answerTo(q);
+      if (answer === undefined) continue;
+      const choice = q.options.find((o) => optionKey(q.kind, o) === answer);
+      input = applyChoice(input, q, choice ?? null);
     }
     return input;
   }
@@ -201,6 +194,7 @@ export function ProposalCard({
     }
   }
 
+  const datesDiffer = useDatesDiffer();
   const title =
     proposal.origin === "scan" || proposal.origin === "ai" || proposal.origin === "ai_app"
       ? t(`card.title.${proposal.origin}`)
@@ -259,7 +253,7 @@ export function ProposalCard({
           <section className="space-y-2" aria-label={t("card.datesTitle")}>
             <h4 className="text-sm font-medium">{t("card.datesTitle")}</h4>
             <ul className="space-y-3">
-              {proposal.dates.map((d) => (
+              {shown.map((d) => (
                 <li key={`${d.kind}-${d.segment}-${d.date}`} className="space-y-1.5">
                   <p className="text-sm">
                     <span className="font-medium">{kindLabel(d)}</span>
@@ -282,16 +276,14 @@ export function ProposalCard({
 
           <NotShownList proposal={proposal} />
 
-          {proposal.conflicts.filter(isNotice).map((c) => (
-            <Alert
-              key={`${c.code}-${c.kind}-${c.segment}-${c.options.map((o) => o.date).join("|")}`}
-              role="status"
-            >
+          {notices.map((n) => (
+            <Alert key={n.key} role="status">
               <TriangleAlert aria-hidden />
               <AlertDescription>
-                {kindLabel(c)}: {t(`conflict.${c.code}`)} {t("card.checkOrEdit")}
-                {c.options.map((option) => (
-                  <div key={option.date} className="space-y-1.5 pt-1.5">
+                {kindLabel(n)}:{" "}
+                {n.code ? `${t(`conflict.${n.code}`)} ${t("card.checkOrEdit")}` : datesDiffer(n)}
+                {n.options.map((option) => (
+                  <div key={when(option)} className="space-y-1.5 pt-1.5">
                     <p>
                       {option.evidence[0]
                         ? t("card.optionFrom", {
@@ -313,8 +305,11 @@ export function ProposalCard({
             <ChoiceQuestion
               key={q.key}
               question={q}
-              value={answers[q.key] ?? (q.required ? undefined : 0)}
-              onChange={(index) => setAnswers((a) => ({ ...a, [q.key]: index }))}
+              legend={legendOf(q)}
+              value={answerTo(q) ?? byDefault(q)}
+              onChange={(answer) =>
+                setAnswers((a) => ({ ...a, [q.key]: { answer, among: answersTo(q) } }))
+              }
               when={when}
             />
           ))}
@@ -379,34 +374,39 @@ export function ProposalCard({
 
 function ChoiceQuestion({
   question,
+  legend,
   value,
   onChange,
   when,
 }: {
   question: Question;
-  value: number | undefined;
-  onChange: (index: number) => void;
+  legend: string;
+  /** The chosen option's `optionKey`, or `NO_BREAK`. */
+  value: string | undefined;
+  onChange: (answer: string) => void;
   when: (d: { date: string; end?: string | null }) => string;
 }) {
-  const { t } = useTranslation("proposals");
+  const { t, i18n } = useTranslation("proposals");
+  const list = new Intl.ListFormat(i18n.language, { type: "conjunction" });
   const legendId = useId();
+  /** The material that gives a date, and what else does. */
+  const fromOf = ({ evidence: [first], sources }: Option) => [
+    ...(first?.title ? [first.title] : []),
+    ...sources.map((source) => t(`card.from.${source}`)),
+  ];
   return (
     <fieldset className="space-y-2 rounded-row bg-muted p-3">
       <legend id={legendId} className="px-1 text-sm font-medium">
-        {question.legend}
+        {legend}
       </legend>
-      <RadioGroup
-        aria-labelledby={legendId}
-        value={value === undefined ? "" : String(value)}
-        onValueChange={(v) => onChange(Number(v))}
-      >
+      <RadioGroup aria-labelledby={legendId} value={value ?? ""} onValueChange={onChange}>
         {question.options.map((option, i) => {
           const id = `${legendId}-${i}`;
-          const from = option.evidence[0]?.title ?? "";
+          const from = list.format(fromOf(option));
           return (
             <div key={id} className="space-y-1.5">
               <div className="flex items-center gap-2">
-                <RadioGroupItem id={id} value={String(i)} />
+                <RadioGroupItem id={id} value={optionKey(question.kind, option)} />
                 <Label htmlFor={id} className="font-normal">
                   {from
                     ? t("card.optionFrom", { date: when(option), title: from })
@@ -423,7 +423,7 @@ function ChoiceQuestion({
         })}
         {question.orNone ? (
           <div className="flex items-center gap-2">
-            <RadioGroupItem id={`${legendId}-none`} value={String(question.options.length)} />
+            <RadioGroupItem id={`${legendId}-none`} value={NO_BREAK} />
             <Label htmlFor={`${legendId}-none`} className="font-normal">
               {t("card.optionNoBreak")}
             </Label>

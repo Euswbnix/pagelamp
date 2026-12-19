@@ -1667,6 +1667,12 @@ export interface CalendarProposal {
    */
   id: number;
   /**
+   * Titles of the materials that some of its words can't be found in any more (they changed,
+   * are gone, or can't be read now). Not passing then; the student may still accept it, or
+   * read the materials again.
+   */
+  lost_quotes_in?: string[];
+  /**
    * Many claims dropped, the week table dropped, or the stated term from another year.
    */
   low_quality: boolean;
@@ -1876,7 +1882,7 @@ export interface ProposedDate {
    */
   segment: number;
   /**
-   * For `week_start`.
+   * For `week_start`. Of a `first_class`: the number of its week, as the schedule counts it.
    */
   week?: number | null;
 }

@@ -32,10 +32,15 @@ export function ProposalsSection({
   const data = view.data;
   if (!data) return null;
   const stale = data.accepted?.stale ? data.accepted : null;
-  // One decided elsewhere (the command line, a newer scan) stays while the student types in its
-  // form: the dates there are their own, and saving them works without it.
+  // While the student types in a proposal's form, it stays as it was when the form was opened:
+  // the dates there are their own. A sync can change what it asks, and the form would start again
+  // then. One decided elsewhere (the command line, a newer scan) stays too: saving works without
+  // it.
   const decided = edited.filter((e) => !data.proposals.some((p) => p.id === e.id));
-  const proposals = [...decided, ...data.proposals];
+  const proposals = [
+    ...decided,
+    ...data.proposals.map((p) => edited.find((e) => e.id === p.id) ?? p),
+  ];
   // A proposal accepted or dismissed goes away; continue from this section's heading.
   // …or from the card below when the section went too.
   const focusHeading = () =>

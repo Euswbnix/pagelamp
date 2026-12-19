@@ -1343,8 +1343,14 @@
 "proposals.card.edit" = "Edit…";
 "proposals.card.editSave" = "Accept these dates";
 "proposals.card.editTitle" = "Edit the proposed dates";
+"proposals.card.examStartDiffers" = "The materials give different first days for this, and PageLamp saves %1$@. Compare them with your outline.";
 "proposals.card.fileUnavailable" = "%1$@ isn't on this computer, or it isn't a document PageLamp opens.";
+"proposals.card.finalExamDiffers" = "The materials give different dates for this, so PageLamp saves none of them. Compare them with your outline.";
 "proposals.card.found" = "Dates found. Compare them with your outline.";
+"proposals.card.from.differs_from_institution_calendar" = "the university's calendar";
+"proposals.card.from.disagrees_with_class_event" = "the class times in your calendar";
+"proposals.card.from.disagrees_with_lms_dates" = "the Canvas course dates";
+"proposals.card.from.disagrees_with_notes" = "the week numbers in the professor's materials";
 "proposals.card.kind.break_span" = "Break";
 "proposals.card.kind.exam_period" = "Exam period";
 "proposals.card.kind.final_exam" = "Final exam";
@@ -1484,6 +1490,7 @@
 "proposals.sources.title" = "Materials to read dates from";
 "proposals.stale.body" = "Some quoted words aren't in %1$@ any more. The dates stay in force until you read it again or change them.";
 "proposals.stale.bodyNoNames" = "Some quoted words aren't in the course's materials any more. The dates stay in force until you read it again or change them.";
+"proposals.stale.proposed" = "Some quoted words can't be found in %1$@ any more, so these dates may be out of date.";
 "proposals.stale.reread" = "Read the syllabus again";
 "proposals.stale.title" = "The syllabus has changed";
 "removal.banner.body" = "Their deadlines are still listed. Remove them from PageLamp to stop syncing them and free up space.";

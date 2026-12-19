@@ -9,6 +9,7 @@ const fast = { latencyMs: 0, syncStepMs: 0, now: () => NOW, scenario: "proposals
 const FITTED = "canvas:canvas.demo.test/course/332";
 const UNLABELLED = "canvas:canvas.demo.test/course/240";
 const LEGACY = "canvas:canvas.demo.test/course/205";
+const OUTDATED = "folder:demo-courses/course/PHS170";
 const DEMO101 = "folder:demo-courses/course/DEMO101";
 
 /** The student answered question (b) with "allowed" for these courses. */
@@ -286,12 +287,34 @@ describe("mock calendar proposals", () => {
       stale_since: null,
       lost_quotes_in: ["Course outline (updated)"],
     });
-    // Not FITTED either: an AI proposal waits there.
+    // Not FITTED either: an AI proposal waits there. One whose words are gone doesn't count.
     const offered = async () => (await api.syllabusReadingOffers()).map((o) => o.course_id);
-    expect(await offered()).toEqual([UNLABELLED]);
+    expect(await offered()).toEqual([UNLABELLED, OUTDATED]);
     // Nor a course with the student's own dates.
     await api.setCourseDates(UNLABELLED, { first_class: "2026-09-08", breaks: [] });
-    expect(await offered()).toEqual([]);
+    expect(await offered()).toEqual([OUTDATED]);
+  });
+
+  it("has a proposal whose words are gone: accepted on its card, not with those that pass", async () => {
+    const api = createMockApi(fast);
+    const [proposal] = (await api.courseCalendar(OUTDATED)).proposals;
+    const lost = { lost_quotes_in: ["Course outline (revised)"] };
+    expect(proposal).toMatchObject({ origin: "ai", passing: false, ...lost });
+    const id = proposal?.id ?? 0;
+    await expect(api.acceptPassingProposals([id])).rejects.toMatchObject({ kind: "invalid" });
+    const scan = await api.scanCourseCalendar(OUTDATED);
+    const { accepted, status, proposals } = await api.acceptCalendarProposal(id, null);
+    expect(status).toBe("accepted_stale");
+    expect(accepted).toMatchObject({ stale: true, in_doubt: true, ...lost });
+    // The scan's has the same dates, with words that are still there: it can settle the doubt.
+    expect(proposals.map((p) => p.id)).toEqual([scan?.id]);
+    const { timeline } = await api.courseOverview(OUTDATED);
+    expect(timeline.term.anchor_confidence).toBe("medium");
+    // Dates saved in its form are the student's own: the words that are gone don't count.
+    const other = createMockApi(fast);
+    const dates = calendarToInput(proposal?.calendar ?? { segments: [], breaks: [], weeks: [] });
+    const own = await other.saveProposalDates(id, dates);
+    expect(own.accepted).toMatchObject({ stale: false, in_doubt: false, lost_quotes_in: [] });
   });
 
   it("downloads one outline file, and lets the student exclude a candidate", async () => {
@@ -752,10 +775,12 @@ describe("mock syllabus reading", () => {
       (await api.courseCalendar(id)).proposals.filter((p) => p.origin === "ai").length;
     expect(await ai(UNLABELLED)).toBe(1);
     expect(await ai(FITTED)).toBe(1);
+    expect(await ai(OUTDATED)).toBe(1);
     const report = await api.removeAllAiData();
-    expect(report.generations_removed).toBe(2);
+    expect(report.generations_removed).toBe(3);
     expect(await ai(UNLABELLED)).toBe(0);
     expect(await ai(FITTED)).toBe(0);
+    expect(await ai(OUTDATED)).toBe(0);
     // The scan's proposal and the accepted calendar stay.
     expect((await api.courseCalendar(UNLABELLED)).proposals.map((p) => p.origin)).toEqual(["scan"]);
     expect((await api.courseCalendar(LEGACY)).status).toBe("accepted_stale");
