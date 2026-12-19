@@ -732,7 +732,8 @@ impl CourseTimeline {
     }
 
     /// Where the last day of classes comes from: `term.anchor`, unless that source gave none and
-    /// the evidence names another. (`DatesUsed.tsx` goes by the same rule.)
+    /// the evidence names another. (`DatesUsed.tsx` goes by the same rule. A last day that is
+    /// only the end of the session's months is named by `end_not_used` alone.)
     pub fn last_class_source(&self) -> TermAnchorSource {
         if let Some(item) = self.said(EvidenceCode::LastClassFrom) {
             let source = item.param("source").unwrap_or_default();

@@ -811,15 +811,17 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
             .skip(lower_index)
             .filter(|lower| lower.source != anchor.source)
             // (Where the professor counts the weeks of the whole term, the course's own start
-            // isn't week 1. Where they may count one less, it can still be a wrong one, unless
-            // the student gave it. Nor do dates that start in the second half of a full-year
+            // isn't week 1. Where they may count one less, it can still be a wrong one, unless the
+            // student gave it. Nor do dates that start in the second half of a full-year
             // course say anything about the week 1 the others give.)
             .filter(|_| numbering.first_week.is_none() || one_behind)
             .filter(|lower| !joined || days_between(lower.start, anchor.start) < MIN_TERM_DAYS);
         for lower in lower {
             let mut monday = week_one_monday(lower.start);
             if lower.source == TermAnchorSource::PublishedWeekLabels {
-                if joined {
+                // (Counted one behind, the materials' week 1 has no place in this term: the
+                // breaks before it are unknown. The school's week 1 speaks for itself.)
+                if joined || one_behind {
                     continue;
                 }
                 let Some(fitted) = fit::week_one_in_term(

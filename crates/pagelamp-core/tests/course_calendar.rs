@@ -3118,7 +3118,23 @@ fn a_start_later_in_the_term_says_what_it_counts_from() {
         assert_eq!(cell(&canvas, day), shown);
         assert!(!codes(&canvas.timeline(day)).contains(&"first_week_numbered"));
     }
-    assert!(codes(&canvas.timeline("2026-10-13")).contains(&"dates_may_be_wrong"));
+    // The line about it goes by the school calendar: after a break, or in January, the numbers
+    // of a course that starts late don't say when week 1 was.
+    let after_break = [(6, "10-19"), (8, "11-09"), (9, "11-16")];
+    let january = [(1, "01-18"), (2, "01-25"), (3, "02-01")];
+    for (code, day, more) in [
+        (fall, "2026-10-13", &[][..]),
+        (fall, "2026-11-17", &after_break),
+        (year, "2027-02-03", &[&after_break[..], &january].concat()),
+    ] {
+        canvas.course.code = Some(code.into());
+        canvas.materials = notes(&[&mondays[..], more].concat());
+        let t = canvas.timeline(day);
+        let items = t.evidence_items.iter();
+        let wrong = items.filter(|i| i.code == "dates_may_be_wrong");
+        let wrong: Vec<_> = wrong.map(|i| i.param("source")).collect();
+        assert_eq!(wrong, [Some("institution_calendar")], "{day}");
+    }
 
     let january = case(year, "2027-01-11", &[(14, "01-13"), (15, "01-20")]);
     for case in [&late, &january] {
