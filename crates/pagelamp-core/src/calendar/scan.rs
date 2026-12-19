@@ -202,10 +202,11 @@ static COURSE_ZH: LazyLock<Regex> = LazyLock::new(|| {
 static THEN_ZH: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^\s*(?:起|开始|開始)(?:上[课課])?[\s,，、;；并並且至到于於]*$"));
 
-/// "First seminar presentation", "last class quiz": something else in the course.
+/// "First seminar presentation", "last class quiz": something else in the course. After a wider
+/// space the next column begins ("Last class  Presentations").
 static GOES_ON: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)^['’]?s?\s+(?:presentations?|papers?|essays?|reports?|reflections?|responses?|readings?|notes|assignments?|homework|discussions?|projects?|problems?|posts?|talks?|workshops?|reviews?)(?-u:\b)",
+        r"(?i)^['’]?s?[ \u{a0}](?:presentations?|papers?|essays?|reports?|reflections?|responses?|readings?|notes|assignments?|homework|discussions?|projects?|problems?|posts?|talks?|workshops?|reviews?)(?-u:\b)",
     )
 });
 
@@ -1537,6 +1538,10 @@ mod tests {
             "We begin with Homer on the evening of September 10.",
             "First seminar presentation: October 8",
             "Last class quiz: December 3",
+            "Last class presentations are on November 25.",
+            "First class reading: Larkin, for September 16.",
+            "The first seminar presentation is on September 30.",
+            "Read the first class's reading by September 16.",
             "Module 1 ends on October 9. Module 2 covers maps.",
             // The classes go on after a break.
             "We meet again on November 2.",

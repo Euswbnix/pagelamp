@@ -2184,6 +2184,25 @@ pub(super) mod tests {
         }
     }
 
+    /// A wide space or a tab ends a column: the topic in the next one isn't the last class's.
+    #[test]
+    fn a_topic_in_the_next_column_leaves_the_last_class() {
+        for (words, last) in [
+            ("Last class  Presentations", Some("2026-12-01")),
+            ("Last class\tReview", Some("2026-12-01")),
+            ("Last class presentations", None),
+        ] {
+            let rows = tuesdays("Oct 27: Reading week, no class", false, |_| true);
+            let rows = rows.replacen("(Dec 1): topic", &format!("(Dec 1): {words}"), 1);
+            assert!(rows.contains(words), "{rows}");
+            let text = format!("Fall 2026\nClasses begin September 8, 2026.\n{rows}");
+            let p = scanned(&text);
+            let found = p.calendar.segments[0].last_class;
+            assert_eq!(found, last.map(day), "{words}");
+            assert_eq!(p.passing, last.is_some(), "{words}: {:?}", open(&p));
+        }
+    }
+
     /// A lesson about holidays is a class; a row with nothing but a break's name isn't.
     #[test]
     fn a_lesson_about_holidays_is_a_class() {
