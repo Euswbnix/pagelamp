@@ -348,6 +348,7 @@ fn only_the_courses_own_first_class_settles_the_schedule() {
     for said in [
         "First class: September 9, 2026. First class: September 11, 2026.\n",
         "First class of Module 1: September 9, 2026.\n",
+        "The course runs from September 9 to December 8, 2026.\n",
     ] {
         let found = read(&format!("{said}{EXAMS}{table}\n{other}"));
         assert!(found.contains("LastClass"), "{said}{found}");
@@ -357,12 +358,44 @@ fn only_the_courses_own_first_class_settles_the_schedule() {
 /// A point without a date, in a list beside the schedule, doesn't say that the classes go on.
 #[test]
 fn points_beside_the_schedule_are_no_later_weeks() {
-    let said = "The course runs from September 9 to December 8, 2026.\n";
+    let said = "The course runs from September 9 to December 9, 2026.\n";
+    let exams = "Final exam period: December 14 to 22, 2026.\n";
     let table = schedule("2026-09-09", FORMS[1]);
     let points = list("2026-09-11", &[1, 5, 9, 13], "Grelbin {n}", FORMS[2]);
-    let text = format!("{said}{EXAMS}{table}\n{points}- Week 14: Grelbin 5\n");
+    let text = format!("{said}{exams}{table}\n{points}- Week 14: Grelbin 5\n");
     let found = read(&text);
     assert!(found.contains("LastClass"), "{found}");
+    // A row of the schedule does.
+    let found = read(&format!("{said}{exams}{table}14 | | Coasts\n\n{points}"));
+    assert_eq!(found, "09-09..12-09 exams 12-14..12-22");
+}
+
+/// Eight rows with topics of their own, above a schedule of thirteen, are something shorter.
+#[test]
+fn the_longest_list_is_the_schedule() {
+    let short = schedule("2026-09-11", FORMS[0]);
+    let short: Vec<&str> = short.lines().take(8).collect();
+    let short = short.join("\n").replace("and", "or");
+    let table = schedule("2026-09-09", FORMS[1]);
+    for text in [format!("{short}\n\n{table}"), format!("{table}\n{short}\n")] {
+        assert_eq!(read(&format!("{EXAMS}{text}")), WEDNESDAYS, "{text}");
+    }
+}
+
+/// Of two lists that may both be the schedule, only the end on which they differ is open.
+#[test]
+fn only_the_end_on_which_two_lists_differ_is_open() {
+    let table = schedule("2026-09-09", FORMS[1]);
+    let lines = schedule("2026-09-09", FORMS[0]);
+    for (day, other, expected) in [
+        ("Dec 2", "Dec 4", "LastClass"),
+        ("Sep 9", "Sep 11", "FirstClass"),
+    ] {
+        let text = format!("{EXAMS}{table}\n{}", lines.replace(day, other));
+        let found = read(&text);
+        let open = found.split_once("12-22").unwrap().1.trim();
+        assert_eq!(open, expected, "{text}{found}");
+    }
 }
 
 /// Tutorials with numbers of their own leave the schedule's reading week. (The numbers that don't
@@ -376,6 +409,18 @@ fn other_numbers_beside_the_schedule_leave_its_break() {
         let outline = format!("DEMO101 Demo, Fall 2026\n{EXAMS}{text}");
         let found = inputs(&[("outline", &outline)], FALL).scan(None).unwrap();
         assert_eq!(found.calendar.breaks.len(), 1, "{text}");
+    }
+}
+
+/// A number that the schedule skips isn't filled by a point beside it.
+#[test]
+fn points_beside_the_schedule_fill_no_week() {
+    for skipped in ["7 | Oct 21 | City walls\n", "12 | Nov 25 | Soils\n"] {
+        let table = schedule("2026-09-09", FORMS[1]).replace(skipped, "");
+        assert_eq!(table.lines().count(), 13);
+        let points = list("2026-09-11", &[3, 7, 12], "Grelbin {n}", FORMS[2]);
+        let alone = read(&format!("{EXAMS}{table}"));
+        assert_eq!(read(&format!("{EXAMS}{table}\n{points}")), alone, "{table}");
     }
 }
 
@@ -667,6 +712,24 @@ fn a_models_order_of_the_rows_changes_nothing() {
             assert_eq!(result(found), WEDNESDAYS, "{order} {text}");
         }
     }
+}
+
+/// Two readers that give the same rows: an odd one that stands apart isn't the schedule's for
+/// that, though one of them has it.
+#[test]
+fn a_row_given_twice_counts_once() {
+    let lines = schedule("2026-09-09", FORMS[0]);
+    let odd = "And then\n\nWeek 13 (Dec 4): Coasts\n";
+    let text = format!("DEMO101 Demo, Fall 2026\n{EXAMS}{lines}\n{odd}");
+    let inputs = inputs(&[("outline", &text)], FALL);
+    let mut answer = scan::scan(&inputs.sources);
+    assert_eq!(answer.weeks.len(), 14);
+    let once = result(inputs.propose(&answer, &inputs.sources, None).ok());
+    let again: Vec<_> = answer.weeks[..13].to_vec();
+    answer.weeks.extend(again);
+    let twice = result(inputs.propose(&answer, &inputs.sources, None).ok());
+    assert_eq!(twice, once);
+    assert!(once == WEDNESDAYS || once.contains("LastClass"), "{once}");
 }
 
 /// A table whose first or last column names work lists work, as the only table too.

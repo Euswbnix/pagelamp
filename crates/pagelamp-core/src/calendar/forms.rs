@@ -1891,6 +1891,33 @@ mod tests {
     }
 
     #[test]
+    fn a_row_holds_the_final_exam_when_nothing_else_is_on_its_day() {
+        let on = NaiveDate::from_ymd_opt(2026, 12, 7);
+        for row in [
+            "14 | Dec 7 | Final exam",
+            "Final exam | 14 | Dec 7",
+            "14 | Dec 7 | Final exam (2 hours)",
+            "Dec 7, 2 pm: Final exam",
+            "Dec 7, 2-5 pm, Room 204: Final exam. The seats are TBA.",
+        ] {
+            assert!(holds_final_exam(row, on), "{row}");
+        }
+        for row in [
+            "14 | Dec 7 | Harbours, final exam",
+            "14 | Dec 7 | Harbours; final exam on Dec 14",
+            "14 | Dec 7 | Harbours | Final exam",
+            "Week 14 (Dec 7): Conclusion and final exam",
+            "Week 14 (Dec 7): Final exam review",
+            "Week 14 (Dec 7): Final exam not yet scheduled",
+            "Final exam questions: 14 | Dec 7",
+            "14 | Dec 7 | Final exam, due on Moodle",
+            "Final exam: Harbours and coasts | Dec 7",
+        ] {
+            assert!(!holds_final_exam(row, on), "{row}");
+        }
+    }
+
+    #[test]
     fn a_whole_statement_says_that_there_is_no_final_exam() {
         for text in [
             "There is no final exam.",
