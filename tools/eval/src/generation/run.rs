@@ -730,8 +730,15 @@ impl<'a> Writing<'a> {
         };
         let dropped = match (&answer, &said) {
             (Some(Answer::Plan(plan)), _) => {
-                let left_out = plan.proposed.iter().filter(|task| task.left_out);
-                left_out.map(Proposed::text).collect()
+                let dropped = plan.proposed.iter().filter_map(|task| {
+                    let notes = task.description.clone().filter(|_| task.notes_left_out);
+                    if task.left_out {
+                        Some(task.text())
+                    } else {
+                        notes
+                    }
+                });
+                dropped.collect()
             }
             (Some(answer), Some(raw)) => dropped(&raw.text, answer),
             _ => Vec::new(),
@@ -811,7 +818,9 @@ fn explanation(written: pagelamp_app::ai::WeeklyExplanation) -> (Answer, String)
 }
 
 fn plan(ready: &Ready, written: pagelamp_app::ai::GeneratedStudyPlan) -> (Answer, String) {
-    use pagelamp_app::ai::PlanWarningCode::{GradedWorkLeftOut, UnknownMaterialsDropped};
+    use pagelamp_app::ai::PlanWarningCode::{
+        GradedNotesLeftOut, GradedWorkLeftOut, UnknownMaterialsDropped,
+    };
     let code = |id: Option<String>| id.and_then(|id| ready.code_of(&id));
     let dropped = |code| {
         let warning = written.warnings.iter().find(|w| w.code == code);
@@ -832,12 +841,14 @@ fn plan(ready: &Ready, written: pagelamp_app::ai::GeneratedStudyPlan) -> (Answer
         earliest: task.earliest,
         latest: task.latest,
         left_out: written.graded_left_out.contains(task),
+        notes_left_out: written.graded_notes_left_out.contains(task),
     });
     let answer = Answer::Plan(Plan {
         proposed: proposed.collect(),
         first_day: written.plan.horizon_start,
         last_day: written.plan.horizon_end,
         graded_left_out: dropped(GradedWorkLeftOut),
+        graded_notes_left_out: dropped(GradedNotesLeftOut),
         made_up_materials: dropped(UnknownMaterialsDropped),
         items: written
             .plan

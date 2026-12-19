@@ -180,7 +180,7 @@ mod tests {
             .map(|quote| task(quote))
             .collect();
         assert_eq!(tasks.len(), titles.len(), "{quoted:?}");
-        let (_, left_out) = without_graded_work(tasks);
+        let left_out = without_graded_work(tasks).left_out;
         let left_out: Vec<&str> = left_out.iter().map(|task| &*task.title).collect();
         assert_eq!(left_out, ["Write A2's answers"]);
     }

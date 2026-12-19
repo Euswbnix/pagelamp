@@ -209,6 +209,11 @@ fn print_draft(app: &App, draft: &GeneratedStudyPlan) {
                 "Left out {} task(s) that would have done graded work for you.",
                 warning.count
             ),
+            PlanWarningCode::GradedNotesLeftOut => println!(
+                "{} task(s) are shown without their notes, because the notes looked like answers to \
+                 graded work.",
+                warning.count
+            ),
             PlanWarningCode::UnknownMaterialsDropped => println!(
                 "Dropped {} material id(s) the model made up.",
                 warning.count

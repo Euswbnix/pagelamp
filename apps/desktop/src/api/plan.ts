@@ -31,6 +31,7 @@ export const UNSCHEDULED_REASONS = Object.keys(UNSCHEDULED) as UnscheduledReason
 
 const WARNINGS: Record<PlanWarningCode, true> = {
   graded_work_left_out: true,
+  graded_notes_left_out: true,
   unknown_materials_dropped: true,
 };
 export const PLAN_WARNING_CODES = Object.keys(WARNINGS) as PlanWarningCode[];

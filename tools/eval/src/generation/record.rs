@@ -58,7 +58,7 @@ pub struct AnswerRecord {
     /// What the model said, word for word, also when nothing of it reached the student.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<Said>,
-    /// What of it PageLamp dropped from the answer (`dropped`, and a plan's tasks).
+    /// What of it PageLamp dropped from the answer (`dropped`, a plan's tasks and descriptions).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dropped: Vec<String>,
     /// What PageLamp told while it ran ("json_fallback", "repairing").
@@ -363,6 +363,10 @@ pub struct Plan {
     pub unscheduled: Vec<Unscheduled>,
     /// Tasks PageLamp left out as graded work.
     pub graded_left_out: u32,
+    /// Tasks of which it left out only the description, for the same reason. (Earlier records have
+    /// none: such a task was left out then.)
+    #[serde(default)]
+    pub graded_notes_left_out: u32,
     /// Material ids the model made up; PageLamp dropped them.
     pub made_up_materials: u32,
     /// Every task as the model gave it, in its order. (Earlier records have none.)
@@ -387,6 +391,9 @@ pub struct Proposed {
     /// PageLamp left it out as graded work.
     #[serde(default)]
     pub left_out: bool,
+    /// It left out the description only, and scheduled the task.
+    #[serde(default)]
+    pub notes_left_out: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
