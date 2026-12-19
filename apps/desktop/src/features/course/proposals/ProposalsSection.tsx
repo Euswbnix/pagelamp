@@ -74,6 +74,7 @@ export function ProposalsSection({
             <ProposalCard
               key={proposal.id}
               proposal={proposal}
+              inForce={data.accepted?.calendar ?? null}
               course={course}
               timeline={timeline}
               onEditing={(open) => setEditing(proposal, open)}

@@ -13,6 +13,7 @@ import { useSetCourseDates } from "@/api/removalQueries";
 import type {
   CalendarProposal,
   Course,
+  CourseCalendar,
   CourseDatesInput,
   CourseTimeline,
   ProposedDate,
@@ -53,12 +54,15 @@ import { useWeekAfter } from "./weekAfter";
  */
 export function ProposalCard({
   proposal,
+  inForce,
   course,
   timeline,
   onEditing,
   onGone,
 }: {
   proposal: CalendarProposal;
+  /** The course's dates now, that accepting replaces. */
+  inForce: CourseCalendar | null;
   course: Course;
   timeline: CourseTimeline;
   /** Its form opens or closes: the card stays while it is open, whatever became of the dates. */
@@ -94,7 +98,7 @@ export function ProposalCard({
       t(q.materialsDiffer ? "card.choose" : "card.chooseRight"),
     ].join(" ")}`;
 
-  const questions = questionsOf(proposal);
+  const questions = questionsOf(proposal, inForce);
   const notices = noticesOf(proposal);
   // A final exam with several dates is only in its notice: none of them is saved.
   const shown = proposal.dates.filter((d) => !isExamNotice(d));

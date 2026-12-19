@@ -6,9 +6,11 @@ import type {
   CalendarConflict,
   CalendarProposal,
   ConflictCode,
+  CourseCalendar,
   DateKind,
   ProposedDate,
 } from "@/api/types";
+import { addDays, parseIso } from "@/lib/isoDate";
 
 /** The reasons that bring a date of their own: the week numbers, Canvas, the two calendars. */
 export type DateSource = Exclude<ConflictCode, "syllabus_from_another_year" | "inconsistent">;
@@ -28,7 +30,10 @@ export interface Question {
   /** What else disagrees, or doesn't fit. */
   codes: ConflictCode[];
   options: Option[];
-  /** Conflicts have no default: the student must choose. */
+  /**
+   * No default, the student must choose: a conflict, or the day in force is one of the others. A
+   * note that moves a date names both days, and the proposal's own can be the wrong one.
+   */
   required: boolean;
   /** "No break then" is an answer too (`NO_BREAK`). */
   orNone: boolean;
@@ -91,6 +96,25 @@ const readings = ({ date, end, label, evidence, alternatives }: ProposedDate) =>
 const daysOf = (options: AlternativeDate[]) =>
   options.map((o) => `${o.date}/${o.end ?? ""}`).join("|");
 
+/** The weekdays of a break: the week of October 26 is the same with the weekends around it. */
+function weekdaysOf(start: string, end: string): string {
+  const from = (parseIso(start).getDay() + 6) % 7;
+  const to = (parseIso(end).getDay() + 6) % 7;
+  return `${addDays(start, from > 4 ? 7 - from : 0)}/${addDays(end, to > 4 ? 4 - to : 0)}`;
+}
+
+/** Whether a calendar has this date. */
+function hasDate(calendar: CourseCalendar, { kind, segment }: Asked, option: AlternativeDate) {
+  const { date, end } = option;
+  if (kind === "break_span") {
+    const days = weekdaysOf(date, end ?? date);
+    return calendar.breaks.some(({ span }) => weekdaysOf(span.start, span.end) === days);
+  }
+  if (kind === "exam_period") return calendar.exam_period?.end === optionKey(kind, option);
+  const part = calendar.segments[segment];
+  return date === (kind === "first_class" ? part?.first_class : part?.last_class);
+}
+
 const isSource = (code: ConflictCode): code is DateSource =>
   code !== "syllabus_from_another_year" && code !== "inconsistent";
 
@@ -101,9 +125,13 @@ type Asked = Omit<Question, "key">;
  * The questions about a proposal. A date can be asked about for several reasons (the materials
  * differ, and Canvas has another one too): it is still one question, with every date that was
  * named for it, so that two answers can't contradict each other. A course can have several
- * breaks: two questions are about the same one if they share an option.
+ * breaks: two questions are about the same one if they share an option. `inForce`: the course's
+ * dates now, if it has any.
  */
-export function questionsOf(proposal: CalendarProposal): Question[] {
+export function questionsOf(
+  proposal: CalendarProposal,
+  inForce: CourseCalendar | null = null,
+): Question[] {
   const { dates, conflicts } = proposal;
   /** The proposal's own date. The breaks in its list are never of the second part. */
   const isOwn = (kind: DateKind, segment: number, option: AlternativeDate) =>
@@ -155,7 +183,10 @@ export function questionsOf(proposal: CalendarProposal): Question[] {
     // Its date is what it asks, whatever the reasons: an answer stays when one of them goes.
     const own = options.find((option) => isOwn(kind, segment, option)) ?? options[0];
     const key = kind === "break_span" && own ? optionKey(kind, own) : segment;
-    return { ...question, key: `${kind}-${key}`, options };
+    const isInForce = (option: Option) => !!inForce && hasDate(inForce, question, option);
+    const moves = !!own && !isInForce(own) && options.some(isInForce);
+    const required = question.required || moves;
+    return { ...question, key: `${kind}-${key}`, options, required };
   });
 }
 

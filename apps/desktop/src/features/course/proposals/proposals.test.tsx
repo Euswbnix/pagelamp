@@ -311,6 +311,58 @@ describe("calendar proposal cards", () => {
     await waitFor(() => expect(accept).not.toHaveAttribute("aria-disabled"));
   });
 
+  // A note that moves a date names both days, and which of them is the new one is easily misread.
+  it("chooses nothing beforehand when the day in force is one of the others", async () => {
+    const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "proposals" });
+    const real = api.courseCalendar.bind(api);
+    /** The day in force: the proposal's own, the other one, or a third. */
+    let inForce = 1;
+    vi.spyOn(api, "courseCalendar").mockImplementation(async (id) => {
+      const view = await real(id);
+      const { accepted } = await real(LEGACY);
+      const [proposal] = view.proposals;
+      const first = proposal?.dates.find((d) => d.kind === "first_class");
+      if (!accepted || !proposal || !first) return view;
+      const days = [first.date, first.alternatives[0]?.date, addDays(first.date, 21)];
+      const [segment, ...rest] = proposal.calendar.segments;
+      const segments = [{ ...segment, first_class: days[inForce] }, ...rest];
+      return {
+        ...view,
+        accepted: { ...accepted, calendar: { ...proposal.calendar, segments } },
+        proposals: [{ ...proposal, conflicts: [] }],
+      } as typeof view;
+    });
+    const { user, queryClient, section } = await openProposals(FITTED, api);
+    const radios = () =>
+      within(
+        within(section).getByRole("radiogroup", { name: /^First day of classes: / }),
+      ).getAllByRole("radio");
+    const button = () => within(section).getByRole("button", { name: /^Accept/ });
+    for (const radio of radios()) expect(radio).not.toBeChecked();
+    expect(button()).toHaveAttribute("aria-disabled", "true");
+    expect(button()).toHaveAccessibleDescription("Choose a date for each question above first.");
+
+    // The proposal's own day, or one that is neither: nothing to mix up.
+    for (const other of [0, 2]) {
+      inForce = other;
+      await act(() => queryClient.invalidateQueries());
+      await waitFor(() => expect(radios()[0]).toBeChecked());
+      expect(button()).not.toHaveAttribute("aria-disabled");
+    }
+
+    inForce = 1;
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() => expect(radios()[0]).not.toBeChecked());
+    // The proposal's day can be the right one: choosing it is what accepts it.
+    await user.click(radios()[0] as HTMLElement);
+    await waitFor(() => expect(button()).not.toHaveAttribute("aria-disabled"));
+    const accept = vi.spyOn(api, "acceptCalendarProposal");
+    const own = (await api.courseCalendar(FITTED)).proposals[0]?.calendar.segments[0]?.first_class;
+    await user.click(button());
+    expect(accept.mock.calls[0]?.[1]?.first_class).toBe(own);
+    expect(await screen.findByText("Dates accepted")).toBeInTheDocument();
+  });
+
   it("shows that only the first day of the exams differs, and asks nothing about it", async () => {
     let own = "";
     const api = apiWith((p) => {
