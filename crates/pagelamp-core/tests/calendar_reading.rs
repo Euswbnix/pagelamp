@@ -1097,3 +1097,63 @@ fn structure_outputs_carry_no_calendar_text() {
         }
     }
 }
+
+/// The day of the first class event, for a course in Toronto: an all-day one is stored as the end
+/// of its day on the student's clock and counts on that day; one with a time counts on the
+/// course's.
+#[test]
+fn a_class_event_counts_on_the_day_it_is_meant_for() {
+    // (The student's zone, the event's moment.)
+    for (zone, moment) in [
+        // All day on 09-14, west of the course: 09-15 in Toronto.
+        ("America/Vancouver", "2026-09-15T06:59:59Z"),
+        // A class at 14:00 in Toronto: 09-15 on the student's clock.
+        ("Asia/Shanghai", "2026-09-14T18:00:00Z"),
+    ] {
+        let (store, _) = demo_store();
+        store
+            .upsert_course(&CourseUpsert {
+                id: COURSE.into(),
+                source_id: SOURCE.into(),
+                external_id: "101".into(),
+                code: Some("DEMO101".into()),
+                name: "Intro to Demo Studies".into(),
+                term_start: Some(date("2026-09-07")),
+                term_end: Some(date("2026-12-22")),
+                url: None,
+                syllabus_text: None,
+                lms: LmsCourseInfo {
+                    time_zone: Some("America/Toronto".into()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let moment = DateTime::parse_from_rfc3339(moment).unwrap().to_utc();
+        let event = Event {
+            id: format!("{SOURCE}/event/1"),
+            course_id: Some(COURSE.into()),
+            source_id: SOURCE.into(),
+            kind: EventKind::ClassEvent,
+            title: "First class".into(),
+            starts_at: Some(moment),
+            ends_at: None,
+            due_at: None,
+            url: None,
+            updated_at: at("2026-09-01"),
+            course_hint: None,
+        };
+        store.replace_events(SOURCE, &[event]).unwrap();
+        let course = store.get_course(COURSE).unwrap().unwrap();
+        let student = AsOf {
+            tz: Some(pagelamp_core::dates::time_zone(zone).unwrap()),
+            ..as_of()
+        };
+        let inputs =
+            reading_inputs(&store, &course, student, &CandidateSignals::default()).unwrap();
+        assert_eq!(
+            inputs.checks.first_class_event,
+            Some(date("2026-09-14")),
+            "{zone}"
+        );
+    }
+}

@@ -3508,7 +3508,7 @@ fn columns_holding(db: &Path, word: &str) -> std::collections::BTreeSet<String> 
     let mut found = std::collections::BTreeSet::new();
     for table in tables {
         let mut query = conn.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
-        let names: Vec<String> = query.column_names().iter().map(|n| n.to_string()).collect();
+        let names: Vec<String> = query.column_names().map(str::to_string).collect();
         let mut rows = query.query([]).unwrap();
         while let Some(row) = rows.next().unwrap() {
             for (index, name) in names.iter().enumerate() {

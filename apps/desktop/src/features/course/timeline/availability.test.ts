@@ -12,8 +12,6 @@ describe("the dates form v2 switch", () => {
     expect(datesV2UiEnabled({ MODE: "development", VITE_API: "tauri" })).toBe(false);
     expect(datesV2UiEnabled({ MODE: "mock", VITE_API: "mock" })).toBe(true);
     expect(datesV2UiEnabled({ MODE: "production", VITE_PAGELAMP_DATES_V2_UI: "1" })).toBe(true);
-    // The removal switch no longer turns it on.
-    expect(datesV2UiEnabled({ MODE: "production", VITE_PAGELAMP_REMOVAL_UI: "1" })).toBe(false);
     expect(DATES_V2_UI).toBe(true);
   });
 

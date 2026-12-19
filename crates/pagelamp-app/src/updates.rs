@@ -12,11 +12,14 @@
 //! | `sync.prefs`, `sync.auto_attempts` | automatic sync: the setting and its attempts (`auto_sync`) |
 //! | `app.last_run_version`       | the version that last ran `startup_tasks`                |
 //! | `app.whats_new_acknowledged` | the version whose What's new the student closed          |
-//! | `app.mac.last_run_version`, `app.mac.whats_new_acknowledged` | the same for the Mac app |
+//! | `app.whats_new_waiting`      | `WaitingWhatsNew`, from an update until it is closed     |
+//! | `app.mac.last_run_version`, `app.mac.whats_new_acknowledged`, `app.mac.whats_new_waiting` | the same for the Mac app |
 //!
 //! `startup_tasks(now)` classifies the launch once per process (fresh install, upgrade and
 //! from which version) and records the running version; everything else is recomputed on every
-//! call, because the app may run for days and callers poll it on a timer.
+//! call, because the app may run for days and callers poll it on a timer. What's new waits until
+//! the student closes it, also over launches: the update check and automatic sync are explained
+//! there, and the check doesn't run before.
 //!
 //! What's new is per shell (`Shell`): the desktop app and the Mac app share the data folder,
 //! and whichever asked first would otherwise take the other's upgrade. The desktop app keeps
@@ -39,6 +42,8 @@ const LAST_RUN_KEY: &str = "app.last_run_version";
 const WHATS_NEW_ACK_KEY: &str = "app.whats_new_acknowledged";
 const MAC_LAST_RUN_KEY: &str = "app.mac.last_run_version";
 const MAC_WHATS_NEW_ACK_KEY: &str = "app.mac.whats_new_acknowledged";
+const WHATS_NEW_WAITING_KEY: &str = "app.whats_new_waiting";
+const MAC_WHATS_NEW_WAITING_KEY: &str = "app.mac.whats_new_waiting";
 
 /// Which app shell opened the data folder (`App::set_shell`): What's new is per shell.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -65,6 +70,13 @@ impl Shell {
             Shell::Mac => MAC_WHATS_NEW_ACK_KEY,
         }
     }
+
+    fn whats_new_waiting_key(self) -> &'static str {
+        match self {
+            Shell::Desktop => WHATS_NEW_WAITING_KEY,
+            Shell::Mac => MAC_WHATS_NEW_WAITING_KEY,
+        }
+    }
 }
 
 /// How often the automatic update check runs.
@@ -78,6 +90,7 @@ const WHATS_NEW: &[(WhatsNewTopic, &str)] = &[
     (WhatsNewTopic::AutoSync, "0.3.0-alpha.1"),
     (WhatsNewTopic::CanvasCoverage, "0.3.0-alpha.1"),
     (WhatsNewTopic::CourseRemoval, "0.3.0-alpha.2"),
+    (WhatsNewTopic::TermDates, "0.3.0-alpha.2"),
     (WhatsNewTopic::SyllabusReading, "0.3.0-alpha.3"),
 ];
 
@@ -123,6 +136,10 @@ pub enum WhatsNewTopic {
     CanvasCoverage,
     /// Removing finished courses: 7 days to undo, the student's own folders untouched.
     CourseRemoval,
+    /// Courses without dates of their own follow the school's published term dates, so their
+    /// weeks can change; one course's dates can be used for others of its term. The row opens
+    /// the Courses page.
+    TermDates,
     /// AI reads a syllabus into cited date proposals; setting up a model (including the
     /// ChatGPT plan) comes with it.
     SyllabusReading,
@@ -190,12 +207,18 @@ pub enum UpdateCheckOutcome {
 }
 
 /// How this process's launch was classified (computed once, by the first `startup_tasks`).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct LaunchClass {
-    /// An update from an older version (including 0.1).
-    upgrade: bool,
-    /// The version it updated from; `None` for 0.1 or when not an update.
+    /// The What's new of an update, this launch's or an earlier one's that wasn't closed.
+    waiting: Option<WaitingWhatsNew>,
+    /// The version this launch updated from; `None` for 0.1 or when not an update.
     updated_from: Option<String>,
+}
+
+/// What's new since a version, not closed yet (`None`: since 0.1, i.e. all of it).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct WaitingWhatsNew {
+    since: Option<String>,
 }
 
 impl App {
@@ -236,14 +259,12 @@ impl App {
         let launch = self.launch_class()?;
         let shell = self.shell();
         let store = self.read_store()?;
-        let whats_new = if launch.upgrade && !whats_new_acknowledged(&store, shell)? {
-            let topics = topics_for(shell, launch.updated_from.as_deref());
-            (!topics.is_empty()).then(|| WhatsNew {
-                since: launch.updated_from.clone(),
-                topics,
-            })
-        } else {
-            None
+        let whats_new = match launch.waiting {
+            Some(WaitingWhatsNew { since }) if !whats_new_acknowledged(&store, shell)? => {
+                let topics = topics_for(shell, since.as_deref());
+                Some(WhatsNew { since, topics })
+            }
+            _ => None,
         };
         // A failed read fails the call (the app asks again on its timer): it must never look like
         // "checks on", "disclosed" or "never checked".
@@ -255,17 +276,14 @@ impl App {
             update_check_due: prefs.auto_check && disclosed && whats_new.is_none() && check_is_old,
             sync_due: self.sync_due(&store, now, whats_new.is_some())?,
             whats_new,
-            updated_from: launch.updated_from.clone(),
+            updated_from: launch.updated_from,
         })
     }
 
     /// Whether this shell's What's new is waiting to be read (an automatic sync waits for it).
     pub(crate) fn whats_new_waiting(&self) -> Result<bool> {
         let launch = self.launch_class()?;
-        let shell = self.shell();
-        Ok(launch.upgrade
-            && !whats_new_acknowledged(&self.read_store()?, shell)?
-            && !topics_for(shell, launch.updated_from.as_deref()).is_empty())
+        Ok(launch.waiting.is_some() && !whats_new_acknowledged(&self.read_store()?, self.shell())?)
     }
 
     /// The student closed this shell's What's new. The desktop app's update-check topic counts
@@ -274,10 +292,14 @@ impl App {
         let launch = self.launch_class()?;
         let shell = self.shell();
         let store = self.write_store()?;
-        store.set_setting(shell.whats_new_ack_key(), &env!("CARGO_PKG_VERSION"))?;
-        if topics_for(shell, launch.updated_from.as_deref()).contains(&WhatsNewTopic::UpdateCheck) {
+        let shown = launch
+            .waiting
+            .map(|w| topics_for(shell, w.since.as_deref()));
+        if shown.is_some_and(|topics| topics.contains(&WhatsNewTopic::UpdateCheck)) {
             store.set_setting(DISCLOSURE_KEY, &true)?;
         }
+        store.set_setting(shell.whats_new_ack_key(), &env!("CARGO_PKG_VERSION"))?;
+        store.remove_setting(shell.whats_new_waiting_key())?;
         Ok(())
     }
 
@@ -296,8 +318,8 @@ impl App {
     }
 
     /// Classify this launch once per process: a fresh install gets no What's new (its
-    /// acknowledgement is set to this version), an upgrade does; the running version is
-    /// recorded for the next launch.
+    /// acknowledgement is set to this version), an upgrade does, until the student closes it; the
+    /// running version is recorded for the next launch.
     fn launch_class(&self) -> Result<LaunchClass> {
         let mut cached = self.state.launch.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(launch) = cached.as_ref() {
@@ -309,31 +331,47 @@ impl App {
         // Before any write: a failed read leaves the launch unclassified, and the next call
         // tries again.
         let last_run: Option<String> = store.setting_or_absent(shell.last_run_key())?;
-        let launch = match last_run {
-            Some(last) if last == current => LaunchClass {
-                upgrade: false,
-                updated_from: None,
-            },
-            Some(last) => LaunchClass {
-                upgrade: true,
-                updated_from: Some(last),
-            },
+        let waiting: Option<WaitingWhatsNew> =
+            store.setting_or_absent(shell.whats_new_waiting_key())?;
+        let closed: Option<String> = store.setting_or_absent(shell.whats_new_ack_key())?;
+        let closed = closed.is_some() && closed == last_run;
+        let waiting = waiting.filter(|_| !closed);
+        let all = WaitingWhatsNew { since: None };
+        let (waiting, updated_from) = match last_run {
+            // Quit while What's new was open: it is still to be read.
+            Some(last) if last == current => (waiting, None),
+            // One that an earlier update left unread starts where that one did. v0.3.0-alpha.1
+            // didn't record that it waits, only that it was closed (a fresh install counts as
+            // closed), and the only version before it was 0.1.
+            Some(last) => {
+                let since = closed.then(|| last.clone());
+                let update = WaitingWhatsNew { since };
+                (Some(waiting.unwrap_or(update)), Some(last))
+            }
             // 0.1 never recorded a version: for the desktop app it is an update if 0.1 left
             // data behind, as it was when this app opened the data dir (a new user's onboarding
-            // adds a source before the shell asks for its startup tasks). The Mac app never ran
-            // before: its first run, with nothing to show.
+            // adds a source before the shell asks for its startup tasks), and no disclosure was
+            // confirmed: 0.1 had no settings, so that one means a new user quit during the
+            // onboarding. The Mac app never ran before: its first run, with nothing to show.
             None => {
-                let upgrade = shell == Shell::Desktop && self.state.used_before_at_open;
-                if !upgrade {
-                    store.set_setting(shell.whats_new_ack_key(), &current)?;
-                }
-                LaunchClass {
-                    upgrade,
-                    updated_from: None,
-                }
+                let onboarding = store.setting_or_absent::<bool>(DISCLOSURE_KEY)?.is_some();
+                let upgrade =
+                    shell == Shell::Desktop && self.state.used_before_at_open && !onboarding;
+                (upgrade.then_some(all), None)
             }
         };
+        let waiting = waiting.filter(|w| !topics_for(shell, w.since.as_deref()).is_empty());
+        // The running version last: should a write fail, the next launch is the update again.
+        match &waiting {
+            Some(waiting) => store.set_setting(shell.whats_new_waiting_key(), waiting)?,
+            // Nothing to show counts as closed, so that the next update starts here.
+            None => store.set_setting(shell.whats_new_ack_key(), &current)?,
+        }
         store.set_setting(shell.last_run_key(), &current)?;
+        let launch = LaunchClass {
+            waiting,
+            updated_from,
+        };
         *cached = Some(launch.clone());
         Ok(launch)
     }
@@ -363,9 +401,10 @@ fn topics_since(since: Option<&str>) -> Vec<WhatsNewTopic> {
 
 /// `topics_since` as `shell` shows them. A row shows only in a shell that does the thing and
 /// has the row: the Mac app never gets the update-check topic (Sparkle updates it), nor the
-/// automatic sync one for as long as it doesn't run the timer, nor the Canvas coverage one
-/// while it has no entry for it (it isn't part of the release that introduces the topic, and
-/// doesn't show what a sync didn't read yet).
+/// automatic sync one for as long as it doesn't run the timer, nor the Canvas coverage, course
+/// removal and term dates ones while it has no entry for them (it isn't part of the releases
+/// that introduce them, and doesn't show what a sync didn't read, remove courses, or copy dates
+/// to other courses, yet).
 fn topics_for(shell: Shell, since: Option<&str>) -> Vec<WhatsNewTopic> {
     let mut topics = topics_since(since);
     if shell != Shell::Desktop {
@@ -375,6 +414,8 @@ fn topics_for(shell: Shell, since: Option<&str>) -> Vec<WhatsNewTopic> {
                 WhatsNewTopic::UpdateCheck
                     | WhatsNewTopic::AutoSync
                     | WhatsNewTopic::CanvasCoverage
+                    | WhatsNewTopic::CourseRemoval
+                    | WhatsNewTopic::TermDates
             )
         });
     }
@@ -429,13 +470,14 @@ mod tests {
             AutoSync,
             CanvasCoverage,
             CourseRemoval,
+            TermDates,
             SyllabusReading,
         ];
         assert_eq!(topics_since(None), all);
         assert_eq!(topics_since(Some("0.1.0")), all);
         assert_eq!(
             topics_since(Some("0.3.0-alpha.1")),
-            [CourseRemoval, SyllabusReading]
+            [CourseRemoval, TermDates, SyllabusReading]
         );
         assert_eq!(topics_since(Some("0.3.0-alpha.2")), [SyllabusReading]);
         assert!(topics_since(Some("0.3.0-alpha.3")).is_empty());
@@ -445,10 +487,7 @@ mod tests {
         assert_eq!(topics_since(Some("0.3.0-alpha.0.4")), all);
         // The Mac app's list leaves out the rows that only the desktop app has.
         assert_eq!(topics_for(Shell::Desktop, None), all);
-        assert_eq!(
-            topics_for(Shell::Mac, None),
-            [CourseWeeks, CourseRemoval, SyllabusReading]
-        );
+        assert_eq!(topics_for(Shell::Mac, None), [CourseWeeks, SyllabusReading]);
     }
 
     /// Every topic has a row (the version that introduced it) and desktop copy in both

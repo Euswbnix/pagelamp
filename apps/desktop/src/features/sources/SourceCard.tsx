@@ -1,4 +1,4 @@
-import { CircleAlert, KeyRound, LockKeyhole, RefreshCw } from "lucide-react";
+import { CircleAlert, KeyRound, LockKeyhole, RefreshCw, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useStatus } from "@/api/queries";
@@ -20,7 +20,6 @@ import {
 import { formatIsoDate } from "@/lib/format";
 import { deadlinesReadSince } from "@/lib/freshness";
 import { useStartSync, useSyncActivity, useSyncStore } from "@/stores/sync";
-import { RemoveSourceButton } from "./RemoveSourceButton";
 import { SourceStatusBadge } from "./SourceStatusBadge";
 import { configString, hasSecret, SOURCE_ICON } from "./sourceMeta";
 import { TechnicalDetails } from "./TechnicalDetails";
@@ -29,10 +28,12 @@ interface SourceCardProps {
   source: SourceRecord;
   /** Opens the replace-token / replace-feed-address dialog for this source. */
   onReplaceSecret: (source: SourceRecord) => void;
+  /** Asks whether to remove this source. */
+  onRemove: (source: SourceRecord) => void;
 }
 
 /** One configured source: what it is, its non-secret settings, status and actions. */
-export function SourceCard({ source, onReplaceSecret }: SourceCardProps) {
+export function SourceCard({ source, onReplaceSecret, onRemove }: SourceCardProps) {
   const { t } = useTranslation("sources");
   const { t: tc } = useTranslation();
   const startSync = useStartSync();
@@ -128,7 +129,16 @@ export function SourceCard({ source, onReplaceSecret }: SourceCardProps) {
         ) : null}
         <span className="flex-1" />
         {/* Not while any sync runs, here or from the CLI: it may be syncing this source. */}
-        <RemoveSourceButton source={source} disabled={busy} />
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          onClick={() => onRemove(source)}
+          aria-label={t("actions.removeSource", { label: source.label })}
+        >
+          <Trash2 aria-hidden />
+          {t("actions.remove")}
+        </Button>
       </CardFooter>
     </Card>
   );

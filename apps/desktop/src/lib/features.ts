@@ -1,5 +1,5 @@
 /**
- * Mock mode shows the screens that no release shows yet (AI_SETUP_ENABLED here, REMOVAL_UI,
+ * Mock mode shows the screens that no release shows yet (AI_SETUP_ENABLED here, DATES_V2_UI,
  * CALENDAR_UI), so they can be built and tested. `?shipped` on a mock URL, or
  * VITE_PAGELAMP_SHIPPED=1, shows the mock as the release ships instead: screenshots for the owner
  * use it unless they show unreleased screens on purpose (scripts/shoot-lamplight.mjs).

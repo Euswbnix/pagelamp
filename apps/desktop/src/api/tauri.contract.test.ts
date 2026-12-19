@@ -52,6 +52,7 @@ it("sends the commands and arguments the Rust side expects", async () => {
   await api.addFolderSource("/tmp/contract-test-courses");
   await api.addIcalSource(OFFLINE_FEED_URL, null);
   await api.updateSourceSecret(SOURCE, "contract-test-secret");
+  await api.sourceRemovalPreview(SOURCE);
   await api.removeSource(SOURCE);
   await api.syncAll({}, onEvent);
   await api.syncAll({ automatic: "unattended" }, onEvent);

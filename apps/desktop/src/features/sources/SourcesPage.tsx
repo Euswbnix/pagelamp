@@ -21,6 +21,7 @@ import { useStartSync, useSyncActivity, useSyncStore } from "@/stores/sync";
 import { AddSourceDialog } from "./AddSourceDialog";
 import { AutoSyncSetting } from "./AutoSyncSetting";
 import { BusyBanner } from "./BusyBanner";
+import { RemoveSourceDialog } from "./RemoveSourceDialog";
 import { ReplaceSecretDialog } from "./ReplaceSecretDialog";
 import { SourceCard } from "./SourceCard";
 import { SourcesSkeleton } from "./SourcesSkeleton";
@@ -38,6 +39,8 @@ export function SourcesPage() {
   const [addOpen, setAddOpen] = useState(false);
   // Only the id is kept, so the dialog always shows the latest record.
   const [replaceId, setReplaceId] = useState<string | null>(null);
+  // The record itself: the dialog still says where its folders are when the source is gone.
+  const [removing, setRemoving] = useState<SourceRecord | null>(null);
 
   const list = sources.data ?? [];
   const replacing = list.find((s) => s.id === replaceId) ?? null;
@@ -93,6 +96,7 @@ export function SourcesPage() {
           sources={sources}
           onAdd={() => setAddOpen(true)}
           onReplaceSecret={(source) => setReplaceId(source.id)}
+          onRemove={setRemoving}
         />
 
         <AiDisclosure variant="short" />
@@ -100,6 +104,7 @@ export function SourcesPage() {
 
       <AddSourceDialog open={addOpen} onOpenChange={setAddOpen} />
       <ReplaceSecretDialog source={replacing} onClose={() => setReplaceId(null)} />
+      <RemoveSourceDialog source={removing} onClose={() => setRemoving(null)} />
     </>
   );
 }
@@ -108,10 +113,12 @@ function SourceList({
   sources,
   onAdd,
   onReplaceSecret,
+  onRemove,
 }: {
   sources: ReturnType<typeof useSources>;
   onAdd: () => void;
   onReplaceSecret: (source: SourceRecord) => void;
+  onRemove: (source: SourceRecord) => void;
 }) {
   const { t } = useTranslation("sources");
 
@@ -142,7 +149,7 @@ function SourceList({
     <ul className="space-y-4">
       {sources.data.map((source) => (
         <li key={source.id}>
-          <SourceCard source={source} onReplaceSecret={onReplaceSecret} />
+          <SourceCard source={source} onReplaceSecret={onReplaceSecret} onRemove={onRemove} />
         </li>
       ))}
     </ul>
