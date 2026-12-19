@@ -973,6 +973,58 @@ fn only_an_allowed_course_is_explained_by_a_cloud_model() {
     );
 }
 
+/// A reading too long to send whole: the explanation says that it was written from its first part.
+#[test]
+fn an_explanation_says_how_many_materials_were_read_in_part() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let root = temp.path().join("Courses");
+    let long = root.join("DEMO101 Intro to Demo Studies/Week 1/long.md");
+    std::fs::create_dir_all(long.parent().unwrap()).unwrap();
+    let pages = (0..60).map(|n| format!("# Page {n}\n\n{}\n\n", "stomata open ".repeat(60)));
+    std::fs::write(&long, pages.collect::<String>()).unwrap();
+    synced_demo_course(&home, &root);
+    let answer = serde_json::json!({
+        "sections": [{ "heading": "Basics", "paragraphs": [
+            { "text": "Leaves breathe through stomata.", "citations": ["c1"] }
+        ] }],
+        "check_questions": ["What do stomata do?"],
+    });
+    let (url, _) = local_model_server_answering(Some(&answer.to_string()));
+    let added = json_out(&pagelamp(
+        &home,
+        &["--json", "ai", "add", "lm_studio", "--base-url", &url],
+    ));
+    let id = added["provider_id"].as_str().unwrap().to_string();
+    ok(&pagelamp(
+        &home,
+        &[
+            "ai",
+            "use",
+            "weekly-explanation",
+            &id,
+            "local-model",
+            "--yes",
+        ],
+    ));
+    let explained = |week: &[&str]| {
+        let mut command = vec!["explain", "DEMO101"];
+        command.extend(week);
+        ok(&pagelamp(&home, &command))
+    };
+    let shown = explained(&["--week", "1"]);
+    assert!(
+        shown.contains(
+            "\n1 material(s) were too long to send whole: only the first part was read.\n"
+        ),
+        "{shown}"
+    );
+    std::fs::write(&long, "# Page 0\n\nStomata open.\n").unwrap();
+    ok(&pagelamp(&home, &["sync"]));
+    let shown = explained(&["--week", "1"]);
+    assert!(!shown.contains("too long"), "{shown}");
+}
+
 /// DEMO101 with a syllabus that states its dates, and DEMO202 with slides only.
 fn synced_syllabus_courses(home: &Path, root: &Path, syllabus: &str) {
     for (file, text) in [
