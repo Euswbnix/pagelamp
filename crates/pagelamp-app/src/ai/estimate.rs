@@ -33,8 +33,11 @@ pub(crate) const PLAN_MAX_OUTPUT: u32 = 4_000;
 /// Room to think, which counts against this limit with some providers: a note is a few hundred
 /// tokens long. Its prompt says how long it is, and what is longer is cut (`MAX_NOTE_CHARS`).
 pub(crate) const NOTE_MAX_OUTPUT: u32 = 3_000;
-/// A syllabus reading (calendar design §7.3).
-pub(crate) const CALENDAR_MAX_OUTPUT: u32 = 4_000;
+/// A syllabus reading in the cloud, and on this computer (calendar design §7.3): a year of two
+/// lectures a week is about 5,000 tokens, and a model may think as long before it answers. Here
+/// the context PageLamp asks for, and the memory it takes, grows with it.
+pub(crate) const CALENDAR_MAX_OUTPUT: u32 = 8_000;
+pub(crate) const CALENDAR_LOCAL_MAX_OUTPUT: u32 = 4_000;
 /// Material text a syllabus reading may carry (UTF-8 bytes), in the cloud and on this computer.
 pub(crate) const CALENDAR_CONTEXT_CHARS: usize = 60_000;
 pub(crate) const CALENDAR_LOCAL_CONTEXT_CHARS: usize = 24_000;
@@ -130,8 +133,14 @@ impl App {
             EstimateRequest::StudyPlan { note, .. } => note.as_deref().and_then(StudentNote::new),
             _ => None,
         };
-        let (prompt, output, max_output) =
-            request_shape_in(feature, &context, note.as_ref(), language);
+        let (prompt, output, max_output) = request_shape_in(
+            feature,
+            &context,
+            &profile,
+            destination,
+            note.as_ref(),
+            language,
+        );
         let estimate = pagelamp_llm::estimate::estimate(
             &profile,
             &choice.model,
@@ -155,24 +164,22 @@ impl App {
                 awaiting_answer: 0,
             });
         }
-        let (upper, price_known) =
-            priced(&estimate, &profile, destination, self.unvouched(&choice)?);
+        let estimate = priced(estimate, &profile, destination, self.unvouched(&choice)?);
         let would_block = self.other_blocks(
             &store,
             &choice.backend,
             &choice.model,
             &profile,
             destination,
-            upper,
-            price_known,
+            &estimate,
         )?;
         Ok(CostEstimate {
-            micro_usd_upper: upper,
+            micro_usd_upper: estimate.micro_usd_upper,
             input_tokens: estimate.input_tokens,
             max_output_tokens: estimate.max_output_tokens,
             reasoning_allowance: estimate.reasoning_allowance,
             repair_possible: estimate.repair_possible,
-            price_known,
+            price_known: estimate.price_known,
             would_block,
             courses,
             held: Vec::new(),
@@ -235,7 +242,7 @@ impl App {
             match calendar_context(&store, &course.id, at, destination, budget, &signals) {
                 Ok(context) => {
                     let (prompt, output, max_output) =
-                        request_shape(AiFeature::CourseCalendar, &context);
+                        request_shape(AiFeature::CourseCalendar, &context, &profile, destination);
                     let one = pagelamp_llm::estimate::estimate(
                         &profile,
                         &choice.model,
@@ -255,6 +262,11 @@ impl App {
                                 .micro_usd_upper
                                 .zip(one.micro_usd_upper)
                                 .map(|(a, b)| a + b),
+                            micro_usd_budget: sum
+                                .micro_usd_budget
+                                .zip(one.micro_usd_budget)
+                                .map(|(a, b)| a + b),
+                            micro_usd_call: sum.micro_usd_call.max(one.micro_usd_call),
                             price_known: sum.price_known && one.price_known,
                         },
                     });
@@ -278,8 +290,7 @@ impl App {
             });
         };
         let codex = choice.backend == BackendRef::Codex;
-        let (upper, price_known) =
-            priced(&estimate, &profile, destination, self.unvouched(&choice)?);
+        let estimate = priced(estimate, &profile, destination, self.unvouched(&choice)?);
         let would_block = if codex {
             self.codex_blocks(&store)?
         } else {
@@ -289,17 +300,20 @@ impl App {
                 &choice.model,
                 &profile,
                 destination,
-                upper,
-                price_known,
+                &estimate,
             )?
         };
         Ok(CostEstimate {
-            micro_usd_upper: if codex { None } else { upper },
+            micro_usd_upper: if codex {
+                None
+            } else {
+                estimate.micro_usd_upper
+            },
             input_tokens: estimate.input_tokens,
             max_output_tokens: estimate.max_output_tokens,
             reasoning_allowance: estimate.reasoning_allowance,
             repair_possible: estimate.repair_possible,
-            price_known: !codex && price_known,
+            price_known: !codex && estimate.price_known,
             would_block,
             courses: count(courses.len() - held.len()),
             held,
@@ -437,6 +451,28 @@ impl App {
             return self.codex_blocks(store);
         }
         let (profile, _) = self.estimate_profile(choice)?;
+        let estimate = self.run_estimate(choice, destination, prompt, output, max_output)?;
+        let block = self.other_blocks(
+            store,
+            &choice.backend,
+            &choice.model,
+            &profile,
+            destination,
+            &estimate,
+        )?;
+        Ok(block.filter(|reason| !(override_budget && *reason == BlockReason::BudgetReached)))
+    }
+
+    /// The estimate of one run (`run_blocks`, and its usage row: `ledger`).
+    pub(crate) fn run_estimate(
+        &self,
+        choice: &ModelChoice,
+        destination: Destination,
+        prompt: &RenderedPrompt,
+        output: &OutputSpec,
+        max_output: u32,
+    ) -> Result<pagelamp_llm::estimate::Estimate> {
+        let (profile, _) = self.estimate_profile(choice)?;
         let estimate = pagelamp_llm::estimate::estimate(
             &profile,
             &choice.model,
@@ -445,18 +481,8 @@ impl App {
             choice.effort,
             max_output,
         );
-        let (upper, price_known) =
-            priced(&estimate, &profile, destination, self.unvouched(choice)?);
-        let block = self.other_blocks(
-            store,
-            &choice.backend,
-            &choice.model,
-            &profile,
-            destination,
-            upper,
-            price_known,
-        )?;
-        Ok(block.filter(|reason| !(override_budget && *reason == BlockReason::BudgetReached)))
+        let unvouched = self.unvouched(choice)?;
+        Ok(priced(estimate, &profile, destination, unvouched))
     }
 
     /// The chosen backend can't run here at all: as good as no model chosen, so nothing is asked
@@ -497,7 +523,6 @@ impl App {
 
     /// The disclosure, an unpriced model and the budget, in that order. A model that runs on
     /// this computer (`destination`) is free: no price, no budget.
-    #[allow(clippy::too_many_arguments)]
     fn other_blocks(
         &self,
         store: &Store,
@@ -505,8 +530,7 @@ impl App {
         model: &str,
         profile: &ProviderProfile,
         destination: Destination,
-        upper: Option<u64>,
-        price_known: bool,
+        estimate: &pagelamp_llm::estimate::Estimate,
     ) -> Result<Option<BlockReason>> {
         let key = backend_key(backend);
         // A model a server here may run in the cloud has a disclosure of its own.
@@ -527,20 +551,16 @@ impl App {
         if destination == Destination::OnDevice {
             return Ok(None); // free: no price, no budget
         }
-        if !price_known
+        if !estimate.price_known
             && !settings::unpriced(store)?
                 .get(&key)
                 .is_some_and(|models| models.iter().any(|m| m == model))
         {
             return Ok(Some(BlockReason::PriceUnknownNotAcknowledged));
         }
-        if let (Some(cap), Some(upper)) = (settings::monthly_budget(store)?, upper) {
-            let spent = super::usage::spent_this_month(store)?;
-            if spent.saturating_add(upper) > cap {
-                return Ok(Some(BlockReason::BudgetReached));
-            }
-        }
-        Ok(None)
+        // With the margin, not the amount shown.
+        let over = super::usage::over_budget(store, estimate.micro_usd_budget)?;
+        Ok(over.then_some(BlockReason::BudgetReached))
     }
 }
 
@@ -580,15 +600,21 @@ pub(crate) fn estimate_destination(profile: &ProviderProfile, model: &str) -> De
 /// computer as free, but a model such a server runs in the cloud has no known price, nor has an
 /// Ollama model no model list has vouched for (`App::unvouched`).
 fn priced(
-    estimate: &pagelamp_llm::estimate::Estimate,
+    estimate: pagelamp_llm::estimate::Estimate,
     profile: &ProviderProfile,
     destination: Destination,
     unvouched: bool,
-) -> (Option<u64>, bool) {
+) -> pagelamp_llm::estimate::Estimate {
     if profile.on_device() && (destination == Destination::Cloud || unvouched) {
-        (None, false)
+        pagelamp_llm::estimate::Estimate {
+            micro_usd_upper: None,
+            micro_usd_budget: None,
+            micro_usd_call: None,
+            price_known: false,
+            ..estimate
+        }
     } else {
-        (estimate.micro_usd_upper, estimate.price_known)
+        estimate
     }
 }
 
@@ -613,12 +639,15 @@ fn count(courses: usize) -> u32 {
     u32::try_from(courses).unwrap_or(u32::MAX)
 }
 
-/// The prompt, answer format and output budget a feature's run would use.
+/// The prompt, answer format and output budget a feature's run with a model of `profile` at
+/// `destination` would use.
 pub(crate) fn request_shape(
     feature: AiFeature,
     context: &GatedContext,
+    profile: &ProviderProfile,
+    destination: Destination,
 ) -> (RenderedPrompt, OutputSpec, u32) {
-    request_shape_in(feature, context, None, None)
+    request_shape_in(feature, context, profile, destination, None, None)
 }
 
 /// `request_shape` with the student's own note (a study plan's "focus on the midterm"), sent as
@@ -626,6 +655,8 @@ pub(crate) fn request_shape(
 pub(crate) fn request_shape_in(
     feature: AiFeature,
     context: &GatedContext,
+    profile: &ProviderProfile,
+    destination: Destination,
     note: Option<&StudentNote>,
     language: Option<AnswerLanguage>,
 ) -> (RenderedPrompt, OutputSpec, u32) {
@@ -649,7 +680,7 @@ pub(crate) fn request_shape_in(
             assemble_in(prompts::COURSE_CALENDAR, context, None, language),
             OutputSpec::for_type::<CalendarExtraction>("course_calendar")
                 .unwrap_or(OutputSpec::Text),
-            CALENDAR_MAX_OUTPUT,
+            calendar_max_output(profile, destination),
         ),
     }
 }
@@ -688,6 +719,19 @@ const LONGEST_DAYS_OFF: [Weekday; 6] = [
     Weekday::Sat,
     Weekday::Sun,
 ];
+
+/// How much a syllabus reading may write. A server of one's own on this computer can't say where
+/// its models run, so they count as the cloud for what may be sent (`estimate_destination`), but
+/// their window is as small as that of other models here, and unknown.
+fn calendar_max_output(profile: &ProviderProfile, destination: Destination) -> u32 {
+    match destination {
+        Destination::Cloud if profile.id == "custom" && profile.on_device() => {
+            CALENDAR_LOCAL_MAX_OUTPUT
+        }
+        Destination::Cloud => CALENDAR_MAX_OUTPUT,
+        Destination::OnDevice => CALENDAR_LOCAL_MAX_OUTPUT,
+    }
+}
 
 /// An estimate for a run that can't start.
 fn blocked_estimate(reason: BlockReason) -> CostEstimate {
@@ -788,8 +832,14 @@ mod tests {
                 .set_setting(settings::OUTPUT_LANGUAGE, &setting)
                 .unwrap();
             let language = estimate_language(&store, AiFeature::WeeklyExplanation).unwrap();
-            let (prompt, output, max_output) =
-                request_shape_in(AiFeature::WeeklyExplanation, &context, None, language);
+            let (prompt, output, max_output) = request_shape_in(
+                AiFeature::WeeklyExplanation,
+                &context,
+                profile,
+                Destination::Cloud,
+                None,
+                language,
+            );
             let estimated = price(&prompt, &output, max_output);
             assert!(estimated.repair_possible, "{setting:?}: the run's format");
             for ui in [None, Some("en"), Some("zh-CN")] {
@@ -807,13 +857,25 @@ mod tests {
             }
         }
         let language = estimate_language(&store, AiFeature::StudyPlan).unwrap();
-        let (prompt, output, max_output) =
-            request_shape_in(AiFeature::StudyPlan, &context, None, language);
+        let (prompt, output, max_output) = request_shape_in(
+            AiFeature::StudyPlan,
+            &context,
+            profile,
+            Destination::Cloud,
+            None,
+            language,
+        );
         let estimated = price(&prompt, &output, max_output);
         for ui in [None, Some("en"), Some("zh-CN")] {
             let language = Some(ui_answer_language(ui));
-            let (prompt, output, max_output) =
-                request_shape_in(AiFeature::StudyPlan, &context, None, language);
+            let (prompt, output, max_output) = request_shape_in(
+                AiFeature::StudyPlan,
+                &context,
+                profile,
+                Destination::Cloud,
+                None,
+                language,
+            );
             let run = price(&prompt, &output, max_output);
             assert!(
                 estimated.micro_usd_upper >= run.micro_usd_upper,
@@ -821,8 +883,14 @@ mod tests {
             );
         }
         let language = estimate_language(&store, AiFeature::WeeklyNote).unwrap();
-        let (prompt, output, max_output) =
-            request_shape_in(AiFeature::WeeklyNote, &context, None, language);
+        let (prompt, output, max_output) = request_shape_in(
+            AiFeature::WeeklyNote,
+            &context,
+            profile,
+            Destination::Cloud,
+            None,
+            language,
+        );
         let estimated = price(&prompt, &output, max_output);
         for ui in [None, Some("en"), Some("zh-CN")] {
             let run = assemble_in(

@@ -1,6 +1,7 @@
 //! User-facing notices printed by the CLI (edit the wording here; the product and command
 //! names come from `pagelamp_core::brand`).
 
+use chrono::NaiveDate;
 use pagelamp_app::ApplySkipReason;
 use pagelamp_app::ai::{AdminVisibility, CostKind, DisclosureFacts, RetentionFact, TrainingFact};
 use pagelamp_core::ai::{AiFeature, BlockReason, MaterialSharing, ModelErrorKind};
@@ -186,8 +187,9 @@ pub fn either_place(name: &str) -> String {
 /// asked, so it may well have one).
 pub fn unpriced_model(unchecked: bool) -> String {
     format!(
-        "{} {PRODUCT_NAME} can't estimate its cost, so it doesn't count toward your monthly budget, \
-         and the budget can't stop its runs; check the usage on the provider's own site.",
+        "{} {PRODUCT_NAME} can't estimate its cost beforehand, so the monthly budget can't stop its \
+         runs. Its cost counts toward the budget only with OpenRouter, which says what it charged; \
+         with others, check the usage on the provider's own site.",
         if unchecked {
             format!("If {PRODUCT_NAME} doesn't know this model's price,")
         } else {
@@ -311,6 +313,10 @@ pub fn model_error(kind: ModelErrorKind) -> &'static str {
     match kind {
         ModelErrorKind::NotSignedIn => "not signed in",
         ModelErrorKind::AuthRejected => "the key was rejected",
+        ModelErrorKind::KeyNeedsWorkspace => {
+            "the key covers a whole organization; create one for a single workspace in the \
+             Claude Console"
+        }
         ModelErrorKind::BillingOrQuota => "out of credit or over a spending limit",
         ModelErrorKind::UsageLimit => "the plan's usage limit is reached",
         ModelErrorKind::RateLimited => "too many requests; try again shortly",
@@ -320,6 +326,7 @@ pub fn model_error(kind: ModelErrorKind) -> &'static str {
         ModelErrorKind::ContextTooLong => "too much text for the model",
         ModelErrorKind::Refused => "the model declined to answer",
         ModelErrorKind::ContentFiltered => "the provider's content filter stopped the answer",
+        ModelErrorKind::CutOff => "the answer was too long and was cut off",
         ModelErrorKind::Network => "couldn't reach the provider",
         ModelErrorKind::Timeout => "the provider took too long",
         ModelErrorKind::BadOutput => "the answer couldn't be used",
@@ -333,6 +340,36 @@ pub fn model_error(kind: ModelErrorKind) -> &'static str {
 /// `text` with the course its commands are about in place of `<course>`.
 pub fn for_course(text: &str, course: &str) -> String {
     text.replace("<course>", &shell_arg(course))
+}
+
+/// After `course term --start/--end`: the dates the course has now, the one kept included.
+pub fn term_dates(first: Option<NaiveDate>, last: Option<NaiveDate>) -> String {
+    let day = |date: Option<NaiveDate>| date.map_or("not set".to_string(), |d| d.to_string());
+    format!(
+        "Your dates for the course: first day of classes {}, last day of classes {}.",
+        day(first),
+        day(last)
+    )
+}
+
+/// `course term` for a course with a calendar of its own, which counts instead of dates set here.
+pub fn own_calendar_counts(course: &str) -> String {
+    format!(
+        "A calendar of the course's own counts its weeks, so dates set here would change nothing. \
+         Nothing was saved. `{CLI_NAME} course calendar {}` shows that calendar, and any proposal \
+         to accept in its place.",
+        shell_arg(course)
+    )
+}
+
+/// After `course term` kept a date from PageLamp 0.1 that the student never checked. `option`
+/// is the one that changes it.
+pub fn unchecked_date_kept(option: &str, kept: NaiveDate) -> String {
+    format!(
+        "Please check the date that was kept, {kept}: it was set in {PRODUCT_NAME} 0.1 and counts \
+         as confirmed by you from now on. To change it: {CLI_NAME} course term <course> {option} \
+         <date>"
+    )
 }
 
 /// The word `course sharing` takes for an answer ("unanswered" has none).

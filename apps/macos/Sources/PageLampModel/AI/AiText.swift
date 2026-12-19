@@ -34,6 +34,7 @@ public enum AiCodes {
         switch kind {
         case .notSignedIn: "not_signed_in"
         case .authRejected: "auth_rejected"
+        case .keyNeedsWorkspace: "key_needs_workspace"
         case .billingOrQuota: "billing_or_quota"
         case .usageLimit: "usage_limit"
         case .rateLimited: "rate_limited"
@@ -43,6 +44,7 @@ public enum AiCodes {
         case .contextTooLong: "context_too_long"
         case .refused: "refused"
         case .contentFiltered: "content_filtered"
+        case .cutOff: "cut_off"
         case .network: "network"
         case .timeout: "timeout"
         case .badOutput: "bad_output"

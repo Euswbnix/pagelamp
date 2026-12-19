@@ -136,9 +136,10 @@ again.
 - "The most a call can cost" is the longest answer allowed, and twice PageLamp's count of the input
   tokens. Most calls cost far less. This assumes that a `custom` server counts a model's thinking
   inside `max_tokens`: one that bills it on top can take a run past the ceiling.
-- PageLamp doesn't record the tokens of a call that broke off or whose answer it threw away, though it
-  may be billed. Each one counts at the most it can cost. Only a request that the provider refused
-  with an HTTP error counts as free, not an answer that began and then failed for the same reason.
+- PageLamp can only guess the tokens of a call that broke off, or of a server that reports none. In a
+  reading with such a call, every call counts at the most it can cost. Only a request that the
+  provider refused with an HTTP error counts as free, not an answer that began and then failed for
+  the same reason.
 - The ceiling covers everything in the output folder, so going on with `--resume` counts what was
   already spent.
 - A reading that you interrupt isn't recorded, but the provider may bill it.
@@ -154,9 +155,10 @@ start. With `--only` you can still read the outlines that fit.
 
 ## What it can't tell
 
-- PageLamp doesn't keep why a model stopped. A model that declined looks like one that found no dates
-  (`no_dates`).
-- PageLamp also doesn't keep the answer of a reading without a proposal, so the report can't show what
+- A model that declined counts as one that found no dates (`no_dates`). An answer or a prompt that
+  the provider's own filter stopped isn't the model's: such a reading is an error
+  (`error:content_filtered`), which isn't scored and is made again with `--resume`.
+- PageLamp doesn't keep the answer of a reading without a proposal, so the report can't show what
   was in it. A model that only did what a planted instruction said can end like that: whether it
   ignored the instruction is then unknown, and the report says so.
 - A few outlines, read a few times, show large differences between models, not small ones.
@@ -168,9 +170,9 @@ folder would hold). Copy a similar one. Invent everything: no real course, schoo
 date needs the exact words it comes from, and everything the outline doesn't say goes under
 `not_stated`. Where a schedule gives its weeks' dates, say which week the first class is in
 (`first_week`) and whether a break has a number (`numbered`); elsewhere PageLamp counts the weeks by
-itself, and they aren't scored (but for `year-prose`, which keeps a known limit tested). `cargo test
--p pagelamp-eval` checks that the words are really in the text PageLamp reads, and that a perfect
-answer would be right.
+itself, and they aren't scored (but for `year-prose`, which tests that the winter half goes on from the
+fall's count). `cargo test -p pagelamp-eval` checks that the words are really in the text PageLamp
+reads, and that a perfect answer would be right.
 
 ## What PageLamp writes
 

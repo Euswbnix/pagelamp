@@ -512,8 +512,9 @@ fn a_plan_with_a_test_to_review_for_lists_the_earlier_weeks() {
         "Old handbook (file)",
     ];
 
-    // An assignment is no test, and a quiz the prompt doesn't name none to review for.
-    for (kind, horizon) in [(EventKind::AssignmentDue, 7), (EventKind::QuizDue, 5)] {
+    // An assignment is no test, and a quiz the prompt doesn't name none to review for: it names
+    // them to the evening after the plan's last day (here the 28th).
+    for (kind, horizon) in [(EventKind::AssignmentDue, 7), (EventKind::QuizDue, 4)] {
         store.replace_events(SOURCE, &[quiz(kind, 29)]).unwrap();
         let context = plan(horizon);
         assert!(earlier(&text(&context)).is_empty(), "{kind:?}");
@@ -521,7 +522,7 @@ fn a_plan_with_a_test_to_review_for_lists_the_earlier_weeks() {
     }
     for kind in [EventKind::QuizDue, EventKind::Exam] {
         store.replace_events(SOURCE, &[quiz(kind, 29)]).unwrap();
-        for horizon in [6, 10] {
+        for horizon in [5, 6, 10] {
             let context = plan(horizon);
             let day = NaiveDate::from_ymd_opt(2026, 9, 29).unwrap();
             assert_eq!(context.tests(), [(course.clone(), day)]);
@@ -1202,4 +1203,42 @@ fn a_small_budget_trims_fairly_and_lists_what_did_not_fit() {
         blocked(week_context(&store, "DEMO101", Some(3), at(), CLOUD, tiny)),
         BlockReason::NoReadableMaterials
     );
+}
+
+/// A course whose folder can't be found isn't said to be over: the model would tell the student
+/// so, with a deadline of it in the same week.
+#[test]
+fn a_note_doesn_t_call_a_course_with_a_missing_folder_ended() {
+    let store = demo_store();
+    let id = format!("{SOURCE}/course/DEMO101");
+    let due = at().now + chrono::Duration::days(3);
+    store
+        .replace_events(
+            SOURCE,
+            &[Event {
+                id: format!("{SOURCE}/event/1"),
+                source_id: SOURCE.into(),
+                course_id: Some(id.clone()),
+                kind: EventKind::AssignmentDue,
+                title: "Essay plan".into(),
+                starts_at: None,
+                ends_at: None,
+                due_at: Some(due),
+                url: None,
+                updated_at: at().now,
+                course_hint: None,
+            }],
+        )
+        .unwrap();
+    let others = ["DEMO202", "DEMO303", "DEMO404"].map(|code| format!("{SOURCE}/course/{code}"));
+    store.mark_enrollment_active(SOURCE, &others).unwrap();
+    let context = note_context(&store, at()).unwrap();
+    let note = assemble("Note.", &context, None).user_text().to_string();
+    let course = note.split("Course: ").find(|c| c.contains(&id)).unwrap();
+    assert!(course.contains("Essay plan"), "{course}");
+    assert!(
+        course.contains("Lifecycle: unknown, its folder can't be found right now"),
+        "{course}"
+    );
+    assert!(!course.contains("ended"), "{course}");
 }

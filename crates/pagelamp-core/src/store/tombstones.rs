@@ -7,12 +7,18 @@
 //!   cascade) and its coverage record (`coverage`: what a sync noted as read and not read,
 //!   with titles and addresses of the course) with `secure_delete` on (freed pages are
 //!   zeroed), compacts the full-text index and marks the tombstone `purged`, with
-//!   `files_pending` set in the same transaction when downloaded files are left to move. The caller then truncates the WAL
-//!   (`checkpoint_after_purge`, outside a transaction), moves the files to the Trash and only
-//!   then clears `files_pending`.
+//!   `files_pending` set in the same transaction when downloaded files are left to move. The
+//!   caller then moves the files to the Trash, only then clears `files_pending`, and after the
+//!   last course rewrites the database file without what was deleted and truncates the WAL
+//!   (`checkpoint_after_purge`, outside a transaction).
+//! - A purge that keeps the downloaded files records how it renames their folders
+//!   (`record_set_aside`), so an undo after a quit can put them back; and where the student
+//!   asked for the pre-update backup to go, the purge's transaction records that too
+//!   (`backup_deletion`), so it is tried until it is done.
 //! - The tombstone matches `(source_id, external_id)`; a sync skips `pending` and `purged` ones.
 
 use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
 
 use chrono::Duration;
 use rusqlite::{Row, params};
@@ -26,7 +32,8 @@ use crate::Result;
 use crate::calendar::CourseCalendar;
 use crate::model::Timestamp;
 use crate::removal::{
-    CourseSettings, PURGE_AFTER_DAYS, RemovalReason, Tombstone, TombstoneState, dates_only,
+    BACKUP_DELETION_KEY, BackupDeletion, CourseSettings, PURGE_AFTER_DAYS, REWRITE_DUE_KEY,
+    RemovalReason, SET_ASIDE_PREFIX, SetAside, Tombstone, TombstoneState, dates_only,
 };
 use crate::term::{CONFIRMED_DATES_KEY, CalendarOrigin};
 
@@ -124,6 +131,7 @@ impl Store {
                     serde_json::to_string(&tombstone.settings).expect("settings serialise"),
                 ],
             )?;
+            self.record_set_aside(course_id, &[])?;
             self.set_course_hidden(course_id, true)?;
             Ok(tombstone)
         })
@@ -137,10 +145,13 @@ impl Store {
             .ok_or_else(|| crate::Error::NotFound(format!("course '{course_id}'")))?;
         let data = self.course_term_data(course_id)?.unwrap_or_default();
         let accepted = self.accepted_calendar_snapshot(course_id)?;
+        let closed_text = self.closed_text(course_id)?;
         Ok(CourseSettings {
             ai_policy: Some(course.ai_policy),
             ai_policy_note: course.ai_policy_note,
             ai_access: Some(course.ai_access),
+            ai_access_off_for: closed_text.closed_for,
+            ai_access_allowed_for: closed_text.allowed,
             material_sharing: Some(course.material_sharing),
             hidden: course.hidden,
             user_term_start: data.user_term_start,
@@ -238,6 +249,66 @@ impl Store {
         )
     }
 
+    /// "Delete now": a `pending` removal is due from `now` on, so where its purge fails, each
+    /// sync tries again instead of waiting for the 7 days.
+    pub fn make_purge_due(&self, course_id: &str, now: Timestamp) -> Result<()> {
+        self.conn.execute(
+            "UPDATE course_tombstones SET purge_after = ?2
+             WHERE course_id = ?1 AND state = 'pending' AND purge_after > ?2",
+            params![course_id, ts_text(now)],
+        )?;
+        Ok(())
+    }
+
+    /// How a purge of `course_id`, or the removal of a source with that id, that didn't finish was
+    /// renaming the folders of downloads to keep (empty: none is under way).
+    pub fn set_aside_record(&self, course_id: &str) -> Result<Vec<SetAside>> {
+        Ok(self
+            .setting_or_absent(&format!("{SET_ASIDE_PREFIX}{course_id}"))?
+            .unwrap_or_default())
+    }
+
+    /// Record those renames, before the first one; without any, forget the record.
+    pub fn record_set_aside(&self, course_id: &str, renames: &[SetAside]) -> Result<()> {
+        let key = format!("{SET_ASIDE_PREFIX}{course_id}");
+        if renames.is_empty() {
+            self.remove_setting(&key)
+        } else {
+            self.set_setting(&key, &renames)
+        }
+    }
+
+    /// Forget those records of `source_id` and every course of it (the source goes).
+    pub fn forget_set_aside(&self, source_id: &str) -> Result<()> {
+        self.record_set_aside(source_id, &[])?;
+        self.remove_settings_with_prefix(&format!("{SET_ASIDE_PREFIX}{source_id}/"))?;
+        Ok(())
+    }
+
+    /// The pre-update backup a purge asked to delete, while it isn't gone.
+    pub fn backup_deletion(&self) -> Result<Option<BackupDeletion>> {
+        self.setting_or_absent(BACKUP_DELETION_KEY)
+    }
+
+    /// Ask for the pre-update backup that is there now to be deleted. (One made while the clock was
+    /// ahead has a later time than `now`, and it is the one the student means.)
+    pub fn ask_backup_deletion(&self, now: Timestamp) -> Result<()> {
+        let db = self.conn.path().filter(|path| !path.is_empty());
+        let made_at = db.and_then(|db| super::newest_database_backup(Path::new(db)));
+        self.set_backup_deletion(Some(&BackupDeletion {
+            requested_at: made_at.map_or(now, |made_at| now.max(made_at.into())),
+            failed: false,
+        }))
+    }
+
+    /// Record that request, note that a try failed, or (`None`) that it is done.
+    pub fn set_backup_deletion(&self, deletion: Option<&BackupDeletion>) -> Result<()> {
+        match deletion {
+            Some(deletion) => self.set_setting(BACKUP_DELETION_KEY, deletion),
+            None => self.remove_setting(BACKUP_DELETION_KEY),
+        }
+    }
+
     /// Undo stage 1: the course's previous `hidden` comes back and the tombstone goes.
     /// `Invalid` unless the removal is still `pending`.
     pub fn undo_removal(&self, course_id: &str) -> Result<()> {
@@ -250,10 +321,12 @@ impl Store {
             }
             self.set_course_hidden(course_id, tombstone.settings.hidden)?;
             // The course still has its settings. Off here and not there: the record can't say
-            // whether the course was hidden (`CourseSettings::read`).
+            // whether the course was hidden (`CourseSettings::read`). Only the access: for which
+            // courses a sync turned it off stays as it is.
             if tombstone.settings.ai_access == Some(false) {
-                self.set_course_ai_access(course_id, false)?;
+                self.write_ai_access(course_id, false)?;
             }
+            self.record_set_aside(course_id, &[])?;
             self.delete_tombstone(course_id)
         })
     }
@@ -261,14 +334,35 @@ impl Store {
     /// Stage 2, the database part: delete the course's LMS events (by its own source; feed
     /// events only lose their link), the course row with everything that cascades (modules,
     /// materials, chunks and their index entries, calendars, generations), the course's
-    /// coverage record (a setting, so nothing cascades to it), compact the full-text index,
-    /// and mark the tombstone `purged`, with `files_pending` (downloaded files are left to
-    /// move) in the same transaction. `NotFound` without a tombstone.
+    /// coverage record and the record of its downloads (settings, so nothing cascades to
+    /// them), compact the full-text index, and mark the tombstone `purged`, with
+    /// `files_pending` (downloaded files are left to move) in the same transaction. The kept
+    /// folders have their new names for good then (`record_set_aside`), and the pre-update backup
+    /// is asked to go if the student chose so (`backup_deletion`). Courses that a sync closed for
+    /// its files keep in mind which those are (`ClosedText::files`). `NotFound` without a
+    /// tombstone.
     pub fn purge_course(&self, course_id: &str, now: Timestamp, files_pending: bool) -> Result<()> {
-        // For this connection: pages the deletes free are overwritten with zeros.
-        self.conn.execute_batch("PRAGMA secure_delete = ON;")?;
+        self.overwrite_what_is_deleted()?;
         self.atomic(|| {
+            let changed = self.conn.execute(
+                "UPDATE course_tombstones
+                 SET state = 'purged', purged_at = ?2, purge_after = NULL, files_pending = ?3
+                 WHERE course_id = ?1",
+                params![course_id, ts_text(now), files_pending],
+            )?;
+            expect_changed(changed, "removed course", course_id)?;
             let tombstone = self.require_tombstone(course_id)?;
+            self.record_set_aside(course_id, &[])?;
+            if tombstone.delete_backup {
+                self.ask_backup_deletion(now)?;
+            }
+            // (One the AI app could read until it was removed has no closed text to hand over.)
+            let closed = if tombstone.settings.closed_by_student() {
+                self.course_contents(course_id)?
+            } else {
+                self.closed_text(course_id)?.files
+            };
+            self.hand_over_closed_text(course_id, &closed)?;
             self.conn.execute(
                 "DELETE FROM events WHERE course_id = ?1 AND source_id = ?2",
                 params![course_id, tombstone.source_id],
@@ -278,26 +372,32 @@ impl Store {
             // What the last sync noted about the course (titles and addresses of what it
             // read and didn't) is kept in the settings table: it goes with the course.
             crate::coverage::remove(self, course_id)?;
+            // And what was downloaded for it: files kept on disk are the student's from now on.
+            crate::downloads::remove(self, course_id)?;
             // So do its entries in the dates records (confirmed, copied from or to it).
             crate::term::forget_dates_records(self, |id| id == course_id)?;
-            // The delete triggers only add FTS5 delete keys; merge the segments so the old
-            // terms go.
-            self.conn
-                .execute("INSERT INTO chunks_fts(chunks_fts) VALUES('optimize')", [])?;
-            self.conn.execute(
-                "UPDATE course_tombstones
-                 SET state = 'purged', purged_at = ?2, purge_after = NULL, files_pending = ?3
-                 WHERE course_id = ?1",
-                params![course_id, ts_text(now), files_pending],
-            )?;
-            Ok(())
+            self.forget_file_records(|id| id == course_id)?;
+            self.clean_up_after_delete()
         })
     }
 
-    /// After a purge, outside any transaction: copy the zeroed pages into the database and
-    /// empty the WAL, so no older copy of the deleted rows stays in it. Best effort: a reader
-    /// holding the WAL open only delays it to a later checkpoint.
+    /// After a purge or a source's removal, outside any transaction, so that nothing of what was
+    /// deleted stays in the files. First the database file is rewritten with what it still holds
+    /// (`VACUUM`, if `REWRITE_DUE_KEY` says so): zeroed or not, SQLite leaves copies of rows
+    /// where it moved them within or between pages, and of text that a sync replaced. Then the
+    /// WAL is emptied. Best effort: a rewrite that fails (another program is writing, or there
+    /// isn't the free space it needs, up to twice the file's size) is tried again at the next
+    /// sync; a reader holding the WAL open only delays it to a later checkpoint.
     pub fn checkpoint_after_purge(&self) {
+        if let Ok(Some(true)) = self.setting_or_absent(REWRITE_DUE_KEY) {
+            let rewritten = self.conn.execute_batch("VACUUM");
+            if let Err(err) = rewritten
+                .map_err(crate::Error::from)
+                .and_then(|()| self.remove_setting(REWRITE_DUE_KEY))
+            {
+                tracing::warn!("could not rewrite the database after a removal: {err}");
+            }
+        }
         let _ = self
             .conn
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
@@ -313,6 +413,18 @@ impl Store {
         expect_changed(changed, "removed course", course_id)
     }
 
+    /// Whether the LMS restricts the removed course by date, which a restore that can't bring it
+    /// back says. Nothing to note for a course that wasn't removed.
+    pub fn set_removed_course_restricted(&self, course_id: &str, restricted: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE course_tombstones
+             SET settings_json = json_set(settings_json, '$.access_restricted', json(?2))
+             WHERE course_id = ?1 AND json_valid(settings_json)",
+            params![course_id, if restricted { "true" } else { "false" }],
+        )?;
+        Ok(())
+    }
+
     /// Whether the downloaded files still wait for the Trash (cleared only once every folder
     /// is handled).
     pub fn set_tombstone_files_pending(&self, course_id: &str, pending: bool) -> Result<()> {
@@ -323,13 +435,42 @@ impl Store {
         expect_changed(changed, "removed course", course_id)
     }
 
-    /// Forget a tombstone (the next sync brings the course back).
+    /// Forget a tombstone, with the student's settings in it (the next sync brings the course back
+    /// if its source still lists it).
     pub fn delete_tombstone(&self, course_id: &str) -> Result<()> {
         let changed = self.conn.execute(
             "DELETE FROM course_tombstones WHERE course_id = ?1",
             [course_id],
         )?;
         expect_changed(changed, "removed course", course_id)
+    }
+
+    /// While a purged course is synced back (`restoring`), what kept its text from an AI app
+    /// (policy, AI access off, hidden) holds from the moment its row is there. The rest follows
+    /// when the sync is done (`apply_restored_settings`); until then the row has the defaults.
+    /// For whose files a sync had closed it, and whose the student allowed in it, is known again
+    /// before this sync looks at its files.
+    pub(super) fn close_restoring_course(&self, course_id: &str) -> Result<()> {
+        let Some(tombstone) = self
+            .tombstone(course_id)?
+            .filter(|t| t.state == TombstoneState::Restoring)
+        else {
+            return Ok(());
+        };
+        let s = &tombstone.settings;
+        if let Some(policy) = s.ai_policy {
+            self.set_course_policy(course_id, policy, s.ai_policy_note.as_deref())?;
+        }
+        if s.ai_access == Some(false) {
+            self.write_ai_access(course_id, false)?;
+        }
+        if s.hidden {
+            self.set_course_hidden(course_id, true)?;
+        }
+        self.change_closed_text(course_id, |text| {
+            text.closed_for.extend(s.ai_access_off_for.clone());
+            text.allowed.extend(s.ai_access_allowed_for.iter().cloned());
+        })
     }
 
     /// A restored course gets the student's settings back: AI policy and note, access, the
@@ -344,8 +485,10 @@ impl Store {
             if let Some(policy) = s.ai_policy {
                 self.set_course_policy(course_id, policy, s.ai_policy_note.as_deref())?;
             }
-            if let Some(access) = s.ai_access {
-                self.set_course_ai_access(course_id, access)?;
+            // (Off stays off: the sync that brought the course back may have turned it off, for
+            // text of another course the AI app may not read.)
+            if s.student_turned_ai_off() {
+                self.set_course_ai_access(course_id, false)?;
             }
             if let Some(sharing) = s.material_sharing {
                 self.set_course_material_sharing(course_id, sharing)?;
@@ -379,6 +522,7 @@ impl Store {
                 // proposed again in full.
                 let origin = s.calendar_origin.unwrap_or(CalendarOrigin::Restored);
                 let checks = CalendarChecks {
+                    // Whatever the doubt was about: the quotes of `not_shown` aren't kept.
                     disagrees_with_notes: s.calendar_in_doubt,
                     ..CalendarChecks::default()
                 };

@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { createMockApi } from "@/api/mock";
+import { ev } from "@/api/mock/calendar";
 import i18n from "@/i18n";
 import { paths } from "@/lib/routes";
 import { useUiStore } from "@/stores/ui";
@@ -263,7 +264,7 @@ describe("Course → Explain: what the facade does", () => {
     await waitFor(() => expect(include).toHaveAttribute("aria-disabled", "true"));
     const includeTick = within(lineOf(include)).getByRole("checkbox", { name: TICK });
     expect(
-      within(lineOf(include)).getByText("This would go over this month's budget."),
+      within(lineOf(include)).getByText("This could go over this month's budget."),
     ).toBeInTheDocument();
     await user.click(include);
     expect(explain).toHaveBeenCalledTimes(1);
@@ -562,6 +563,23 @@ describe("Course → Explain: what the facade does", () => {
     expect(
       await screen.findByRole("region", { name: "Explanation of the recent materials" }),
     ).toBeInTheDocument();
+  });
+
+  it("says that the course's folder is missing, not that its weeks aren't known", async () => {
+    const api = await mockApi();
+    const overview = await api.courseOverview(NO_WEEK);
+    vi.spyOn(api, "courseOverview").mockResolvedValue({
+      ...overview,
+      lifecycle: { ...overview.lifecycle, evidence_items: [ev("folder_not_found")] },
+    });
+    renderRoute(`${paths.course(NO_WEEK)}?tab=explain`, { api });
+    const panel = await screen.findByRole("tabpanel", { name: "Explain" });
+    expect(
+      await within(panel).findByText(
+        "This course's folder can't be found right now, so its materials aren't here.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(panel).queryByText(/weeks aren't known/)).toBeNull();
   });
 
   it("tells same-day explanations apart by their time", async () => {

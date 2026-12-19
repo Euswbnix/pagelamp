@@ -249,6 +249,40 @@ fn usage(at: chrono::DateTime<Utc>, micro_usd: Option<u64>) -> UsageRecord {
     }
 }
 
+/// A run's row is written with an estimate first. Once it is deleted, its id can go to another
+/// run's row, which the first run's end leaves alone.
+#[test]
+fn a_usage_row_changes_only_while_it_is_the_same_run_s() {
+    let store = demo_store();
+    let now = Utc.with_ymd_and_hms(2026, 10, 15, 12, 0, 0).unwrap();
+    let all = |store: &Store| {
+        let day = Duration::days(1);
+        store.ai_usage_between(now - day, now + day).unwrap()
+    };
+    let later = now + Duration::seconds(5);
+    let id = store.record_ai_usage(&usage(now, Some(900))).unwrap();
+    let other = store.record_ai_usage(&usage(later, Some(7))).unwrap();
+    assert_ne!(id, other);
+    let ended = UsageRecord {
+        model: "gpt-6-sol".into(),
+        input_uncached: 11,
+        cache_read: 12,
+        cache_write: 13,
+        output: 14,
+        reasoning: Some(15),
+        estimated: true,
+        outcome: "cut_off".into(),
+        ..usage(now, None)
+    };
+    store.update_ai_usage(id, &ended).unwrap();
+    assert_eq!(all(&store), [ended.clone(), usage(later, Some(7))]);
+    store.delete_ai_usage(id, later).unwrap();
+    store.update_ai_usage(other, &ended).unwrap();
+    assert_eq!(all(&store), [ended, usage(later, Some(7))], "another time");
+    store.delete_ai_usage(id, now).unwrap();
+    assert_eq!(all(&store), [usage(later, Some(7))]);
+}
+
 #[test]
 fn the_usage_ledger_keeps_counts_and_cost_and_prunes_old_rows() {
     let store = demo_store();
@@ -782,13 +816,18 @@ fn a_restored_calendar_in_doubt_stays_in_doubt() {
     let now = Utc.with_ymd_and_hms(2026, 10, 19, 12, 0, 0).unwrap();
     let id = "folder:demo/course/CONFIRMED";
     // A copied calendar, as one course's disputed calendar leaves it in another.
-    for disputed in [true, false] {
+    let open = r#"{"code":"year","segment":0,"date":null,"end":null,"week":null,"evidence":[]}"#;
+    for (checks, doubted) in [
+        (r#"{"disagrees_with_notes":true}"#.to_string(), true),
+        (format!(r#"{{"passing":false,"not_shown":[{open}]}}"#), true),
+        (r#"{"disagrees_with_notes":false}"#.to_string(), false),
+    ] {
         store
             .conn()
             .execute(
                 "UPDATE course_calendars SET fingerprint = 'copied', checks_json = ?2
                  WHERE course_id = ?1 AND state = 'accepted'",
-                [id, &format!(r#"{{"disagrees_with_notes":{disputed}}}"#)],
+                [id, &checks],
             )
             .unwrap();
         store
@@ -812,7 +851,7 @@ fn a_restored_calendar_in_doubt_stays_in_doubt() {
         store.apply_restored_settings(id, now).unwrap();
         let restored = calendar_of(&store, id).unwrap().unwrap();
         assert!(restored.copied);
-        assert_eq!(restored.in_doubt(), disputed);
+        assert_eq!(restored.in_doubt(), doubted);
     }
 }
 

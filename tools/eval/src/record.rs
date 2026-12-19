@@ -6,6 +6,7 @@ use pagelamp_core::ai::Effort;
 use pagelamp_core::calendar::CourseCalendar;
 use pagelamp_core::calendar::assemble::{CalendarConflict, ProposedDate};
 use pagelamp_core::calendar::extraction::CalendarExtraction;
+use pagelamp_core::calendar::proof::NotShown;
 use pagelamp_core::calendar::proposal::CalendarProposal;
 use pagelamp_core::calendar::validate::DropCount;
 use pagelamp_core::model::Timestamp;
@@ -50,9 +51,9 @@ pub struct RunRecord {
     /// What the reading counts against the ceiling: its cost, and the most that each of
     /// `unrecorded_calls` can have cost.
     pub charged_micro_usd: u64,
-    /// Calls of this reading that may have been billed without PageLamp recording their tokens:
-    /// tries that broke off, and answers it threw away. (Records made before this was counted
-    /// don't have it.)
+    /// Calls of this reading that count at the most they can cost, because the provider gave no
+    /// count for one of them: a try that broke off, or a server that reports none. (Records made
+    /// before this was counted don't have it.)
     #[serde(default)]
     pub unrecorded_calls: u32,
 }
@@ -63,10 +64,10 @@ pub struct RunRecord {
 pub enum Outcome {
     /// A proposal was stored.
     Proposal,
-    /// The answer came, but held no first day of classes that PageLamp could check (also what a
-    /// model that declined looks like: PageLamp doesn't keep why a model stopped).
+    /// The answer came, but held no first day of classes that PageLamp could check. Also a model
+    /// that declined.
     NoDates,
-    /// The same, with every allowed output token used: the answer was cut off.
+    /// The answer was cut off at the longest one allowed.
     CutOff,
     /// The answer wasn't in the asked-for format.
     BadFormat,
@@ -105,6 +106,9 @@ pub struct Proposal {
     pub calendar: CourseCalendar,
     pub dates: Vec<ProposedDate>,
     pub conflicts: Vec<CalendarConflict>,
+    /// Records of before it was listed have none.
+    #[serde(default)]
+    pub not_shown: Vec<NotShown>,
     pub dropped: Vec<DropCount>,
     pub low_quality: bool,
     pub passing: bool,
@@ -114,6 +118,7 @@ impl From<CalendarProposal> for Proposal {
     fn from(proposal: CalendarProposal) -> Proposal {
         let mut dates = proposal.dates;
         let mut conflicts = proposal.conflicts;
+        let mut not_shown = proposal.not_shown;
         // A folder file's address is a path on this computer.
         let evidence = dates
             .iter_mut()
@@ -127,7 +132,8 @@ impl From<CalendarProposal> for Proposal {
                     .iter_mut()
                     .flat_map(|c| &mut c.options)
                     .flat_map(|o| &mut o.evidence),
-            );
+            )
+            .chain(not_shown.iter_mut().flat_map(|what| &mut what.evidence));
         for item in evidence {
             item.url = None;
         }
@@ -135,6 +141,7 @@ impl From<CalendarProposal> for Proposal {
             calendar: proposal.calendar,
             dates,
             conflicts,
+            not_shown,
             dropped: proposal.dropped,
             low_quality: proposal.low_quality,
             passing: proposal.passing,

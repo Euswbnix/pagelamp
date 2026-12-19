@@ -14,12 +14,16 @@ use pagelamp_app::ai::{
     GenStage, HeldCourse, ModelChoice, RetentionFact,
 };
 use pagelamp_app::{
-    ActivityItem, ActivityKind, App, AppErrorKind, CalendarBatchEvent, ReadCalendarOptions,
+    ActivityItem, ActivityKind, App, AppErrorKind, CalendarBatchEvent, CourseDatesInput,
+    ReadCalendarOptions,
 };
 use pagelamp_core::ai::{
     AiFeature, BlockReason, Effort, MaterialSharing, ModelErrorKind, ProviderRow, UsageRecord,
 };
 use pagelamp_core::calendar::candidates::{CandidateLeftOut, CandidateReason};
+use pagelamp_core::calendar::proof::NotShownCode;
+use pagelamp_core::calendar::proposal::CalendarProposal;
+use pagelamp_core::dates::{days_between, week_one_monday};
 use pagelamp_core::model::*;
 use pagelamp_core::secrets::{MemorySecrets, SecretBackend};
 use pagelamp_core::store::{GenerationStatus, Store};
@@ -49,6 +53,17 @@ fn first_class_words() -> String {
 
 fn last_class_words() -> String {
     format!("The last day of classes is {}.", spoken(day(70)))
+}
+
+/// Rows of the schedule near its start and its end, which show how the weeks are counted.
+fn week_rows() -> String {
+    let start = week_one_monday(day(-13));
+    let weeks = days_between(start, day(70)) / 7;
+    let row = |week: i64| {
+        let tuesday = start + TimeDelta::days(7 * (week - 1) + 1);
+        format!("Week {week} ({}): Topic {week}\n", spoken(tuesday))
+    };
+    format!("{}{}", row(2), row(weeks))
 }
 
 fn add_material(
@@ -134,9 +149,10 @@ fn app_with_courses(dir: &Path) -> App {
     let syllabus = format!(
         "{} {} Office hours are posted on the course page every week, and the late policy \
          and the grading scheme are in the outline. Bring questions to tutorials: they are \
-         the best place to practise before the tests.",
+         the best place to practise before the tests.\n{}",
         first_class_words(),
-        last_class_words()
+        last_class_words(),
+        week_rows()
     );
     add_material(
         &store,
@@ -218,6 +234,38 @@ async fn with_local_model_listing(app: &App, list: ResponseTemplate) -> MockServ
         .mount(&server)
         .await;
     with_ollama_at(app, &server.uri());
+    server
+}
+
+/// A server of the student's own on this computer, its `local-model` chosen for syllabus reading,
+/// and its note and its unknown price accepted.
+async fn with_custom_server(app: &App) -> MockServer {
+    let server = MockServer::start().await;
+    Store::open(&app.db_path())
+        .unwrap()
+        .insert_model_provider(&ProviderRow {
+            id: "custom".into(),
+            preset: "custom".into(),
+            label: "My server".into(),
+            wire: "openai_chat".into(),
+            base_url: format!("{}/v1", server.uri()),
+            created_at: Utc::now().trunc_subsecs(0),
+            last_probe_json: None,
+        })
+        .unwrap();
+    let backend = BackendRef::Provider {
+        provider_id: "custom".into(),
+    };
+    let choice = ModelChoice {
+        backend: backend.clone(),
+        model: "local-model".into(),
+        effort: Effort::Lowest,
+    };
+    app.set_feature_model(AiFeature::CourseCalendar, Some(choice))
+        .unwrap();
+    acknowledge_cloud_note(app, &backend).await;
+    app.acknowledge_unpriced_model(&backend, "local-model")
+        .unwrap();
     server
 }
 
@@ -550,7 +598,7 @@ async fn a_model_reads_the_syllabus_into_a_proposal_the_student_accepts() {
         .unwrap();
     assert_eq!(proposal.origin, CalendarOrigin::Ai);
     assert_eq!(proposal.calendar.segments[0].first_class, day(-13));
-    assert!(proposal.passing, "{:?}", proposal.conflicts);
+    assert!(proposal.passing, "{proposal:?}");
     let label = proposal.ai_label.clone().unwrap();
     assert_eq!(
         (label.backend_label.as_str(), label.model.as_str()),
@@ -611,9 +659,70 @@ async fn a_model_reads_the_syllabus_into_a_proposal_the_student_accepts() {
     assert!(timeline.term.week_one_monday.is_some());
 }
 
-/// The notes' "class events and deadlines", for a reading: the events a calendar feed says are an
-/// assignment, a quiz or an exam stay here, but a due item it doesn't say that of is a class
-/// event, and goes with its title and day.
+/// What the materials state in plain words is looked up beside the model's answer: in the
+/// outlines that are read, never in one the student removed, nor in another material whose
+/// dated part went along.
+#[tokio::test]
+async fn a_removed_outline_is_not_searched_for_dates_either() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let other_dates = format!(
+        "Classes begin {}. The last day of classes is {}.",
+        spoken(day(-12)),
+        spoken(day(71))
+    );
+    let store = Store::open(&app.db_path()).unwrap();
+    for (id, title) in [
+        ("file/old", "Old course outline.pdf"),
+        ("file/notes", "Notes for tutorials"),
+    ] {
+        add_material(&store, "101", id, MaterialKind::File, title, &other_dates);
+    }
+    drop(store);
+    let notes = format!("{SOURCE}/file/notes");
+    let server = with_local_model(&app).await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(answer(&good_extraction()))
+        .mount(&server)
+        .await;
+    let read = async |id: &str| {
+        let options = ReadCalendarOptions::default();
+        app.read_course_calendar("DEMO101", id, options, |_| {})
+            .await
+            .unwrap()
+    };
+    let sources = |proposal: &CalendarProposal| -> Vec<String> {
+        let conflicts = proposal.conflicts.iter().flat_map(|c| &c.options);
+        conflicts
+            .flat_map(|option| &option.evidence)
+            .map(|evidence| evidence.title.clone())
+            .collect()
+    };
+
+    // Read too: its dates, which the model passed over, are shown beside the others.
+    app.set_calendar_sources("DEMO101", vec![], vec![notes.clone()])
+        .unwrap();
+    let proposal = read("gen-1").await;
+    assert!(!proposal.passing);
+    assert!(sources(&proposal).contains(&"Old course outline.pdf".to_string()));
+
+    let old = format!("{SOURCE}/file/old");
+    app.set_calendar_sources("DEMO101", vec![], vec![old])
+        .unwrap();
+    let proposal = read("gen-2").await;
+    assert!(proposal.passing, "{proposal:?}");
+
+    // The notes' dated part goes to the model, and the notes are still no outline.
+    app.set_calendar_sources("DEMO101", vec![notes], vec![])
+        .unwrap();
+    let proposal = read("gen-3").await;
+    assert_eq!(sources(&proposal), Vec::<String>::new());
+}
+
+/// The notes' "class events (which can include some deadlines)": the events a calendar feed says
+/// are an assignment, a quiz or an exam stay here, but a due item it doesn't say that of is a
+/// class event, and goes with its title and day.
 #[tokio::test]
 async fn a_reading_sends_class_events_and_the_deadlines_no_feed_marks() {
     let temp = tempfile::tempdir().unwrap();
@@ -718,6 +827,183 @@ async fn an_answer_without_supported_dates_is_bad_output() {
         (GenerationStatus::Failed, Some("bad_output"))
     );
     assert!(app.course_calendar("DEMO101").unwrap().proposals.is_empty());
+}
+
+/// The tokens and outcome of the one line in the usage ledger: input, output, whether they are
+/// estimated, and how the run ended.
+fn only_usage_line(app: &App) -> (u64, u64, bool, String) {
+    let store = Store::open(&app.db_path()).unwrap();
+    let day = TimeDelta::days(1);
+    let lines = store
+        .ai_usage_between(Utc::now() - day, Utc::now() + day)
+        .unwrap();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let line = &lines[0];
+    (
+        line.input_uncached,
+        line.output,
+        line.estimated,
+        line.outcome.clone(),
+    )
+}
+
+/// A reading that brings no answer says why, and what the model used counts all the same: a
+/// provider bills a cut-off, an unusable and a broken-off answer, but not a refused request.
+#[tokio::test]
+async fn a_reading_without_an_answer_says_why_and_counts_its_tokens() {
+    let stream = |lines: &[serde_json::Value]| {
+        let body: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        ResponseTemplate::new(200)
+            .insert_header("content-type", "application/x-ndjson")
+            .set_body_string(body)
+    };
+    let some_text = json!({"model": "local-model", "done": false,
+                           "message": {"role": "assistant", "content": "{\"claims\": ["}});
+    let done = |reason: &str, output: u32| {
+        json!({"model": "local-model", "done": true, "done_reason": reason,
+               "message": {"role": "assistant", "content": ""},
+               "prompt_eval_count": 900, "eval_count": output})
+    };
+    let cut_off = stream(&[some_text.clone(), done("length", 4000)]);
+    let unusable = stream(&[some_text.clone(), done("stop", 80)]);
+    let broke_off = stream(&[some_text, json!({"error": "the model runner has stopped"})]);
+    let refused =
+        ResponseTemplate::new(404).set_body_json(json!({"error": "model 'local-model' not found"}));
+    for (response, kind, outcome, input, output, estimated) in [
+        (cut_off, ModelErrorKind::CutOff, "cut_off", 900, 4000, false),
+        (
+            unusable,
+            ModelErrorKind::BadOutput,
+            "failed",
+            900,
+            80,
+            false,
+        ),
+        (
+            refused,
+            ModelErrorKind::ModelNotFound,
+            "failed",
+            0,
+            0,
+            false,
+        ),
+        (broke_off, ModelErrorKind::Overloaded, "failed", 0, 8, true),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let app = app_with_courses(temp.path());
+        let server = with_local_model(&app).await;
+        Mock::given(method("POST"))
+            .respond_with(response)
+            .mount(&server)
+            .await;
+        let options = ReadCalendarOptions::default();
+        let err = app
+            .read_course_calendar("DEMO101", "gen-1", options, |_| {})
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (err.kind, err.model_error),
+            (AppErrorKind::Model, Some(kind))
+        );
+        let run = Store::open(&app.db_path())
+            .unwrap()
+            .generation("gen-1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (run.status, run.error_kind.as_deref()),
+            (GenerationStatus::Failed, Some(kind.as_str()))
+        );
+        let line = only_usage_line(&app);
+        if estimated {
+            assert!(line.0 > 1000, "the prompt was read: {line:?}");
+            assert_eq!((line.1, line.2, line.3.as_str()), (output, true, outcome));
+        } else {
+            assert_eq!(line, (input, output, false, outcome.to_string()));
+        }
+        assert!(app.course_calendar("DEMO101").unwrap().proposals.is_empty());
+    }
+}
+
+/// A full-year table of two lectures a week fits into a cloud answer. On this computer the
+/// limit is lower, since the memory the model takes grows with it. The estimate counts the
+/// limit the request then sends.
+#[tokio::test]
+async fn a_reading_may_write_more_in_the_cloud_than_on_this_computer() {
+    for (cloud, limit) in [(true, 8_000), (false, 4_000)] {
+        let temp = tempfile::tempdir().unwrap();
+        let app = app_with_courses(temp.path());
+        let model = if cloud {
+            json!([{ "name": "local-model", "remote_host": "https://ollama.com:443" }])
+        } else {
+            json!([{ "name": "local-model" }])
+        };
+        let server = with_local_model_listing(&app, tags(model)).await;
+        let backend = BackendRef::Provider {
+            provider_id: "ollama".into(),
+        };
+        if cloud {
+            acknowledge_cloud_note(&app, &backend).await;
+            app.acknowledge_unpriced_model(&backend, "local-model")
+                .unwrap();
+            app.set_course_material_sharing("DEMO101", MaterialSharing::Allowed)
+                .unwrap();
+        }
+        app.list_models(&backend).await.unwrap();
+        Mock::given(method("POST"))
+            .respond_with(answer(&good_extraction()))
+            .mount(&server)
+            .await;
+        let estimate = app
+            .estimate_generation(&EstimateRequest::CourseCalendar {
+                courses: vec!["DEMO101".into()],
+            })
+            .unwrap();
+        assert_eq!(estimate.max_output_tokens, limit);
+        app.read_course_calendar("DEMO101", "gen-1", ReadCalendarOptions::default(), |_| {})
+            .await
+            .unwrap();
+        let requests = server.received_requests().await.unwrap();
+        let sent: serde_json::Value =
+            serde_json::from_slice(&requests.last().unwrap().body).unwrap();
+        assert_eq!(sent["options"]["num_predict"], limit);
+    }
+}
+
+/// A server of the student's own on this computer (`custom`) counts as the cloud for what may be
+/// sent, since it can't say where its models run, but its window is as small as that of other
+/// models here, and unknown: it is asked for no more than they are.
+#[tokio::test]
+async fn a_server_of_ones_own_here_is_the_cloud_but_gets_the_local_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let server = with_custom_server(&app).await;
+    let request = EstimateRequest::CourseCalendar {
+        courses: vec!["DEMO101".into()],
+    };
+    let blocked = app.estimate_generation(&request).unwrap().would_block;
+    assert_eq!(blocked, Some(BlockReason::MaterialSharingUnanswered));
+    app.set_course_material_sharing("DEMO101", MaterialSharing::Allowed)
+        .unwrap();
+    let chunk = json!({ "model": "local-model", "choices": [{
+        "delta": { "content": good_extraction().to_string() }, "finish_reason": "stop" }] });
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(format!("data: {chunk}\n\ndata: [DONE]\n\n")),
+        )
+        .mount(&server)
+        .await;
+    let estimate = app.estimate_generation(&request).unwrap();
+    assert_eq!(estimate.max_output_tokens, 4_000);
+    app.read_course_calendar("DEMO101", "gen-1", ReadCalendarOptions::default(), |_| {})
+        .await
+        .unwrap();
+    let requests = server.received_requests().await.unwrap();
+    let sent: serde_json::Value = serde_json::from_slice(&requests.last().unwrap().body).unwrap();
+    assert_eq!(sent["max_tokens"], 4_000);
 }
 
 #[tokio::test]
@@ -1271,7 +1557,7 @@ fn provider_added_again(store: &Store) {
 
 /// No retry sends the text again once the course is closed to the model, one of the materials is
 /// removed or the provider is, also when another process did it. The request that went out
-/// stays in the usage ledger (unless its provider is gone).
+/// stays in the usage ledger, also when its provider is gone: it may have cost something.
 #[tokio::test]
 async fn a_retry_asks_the_gate_again() {
     let others: [(&str, Elsewhere); 4] = [
@@ -1295,8 +1581,7 @@ async fn a_retry_asks_the_gate_again() {
     let closes = CLOSES_THE_COURSE.into_iter().chain(LEAVES_ALLOWED);
     for (name, change) in closes.chain(others) {
         let ended = changed_before_a_retry(true, change).await;
-        let kept = usize::from(!name.starts_with("provider"));
-        assert_eq!(ended, (Err(AppErrorKind::Cancelled), 1, kept), "{name}");
+        assert_eq!(ended, (Err(AppErrorKind::Cancelled), 1, 1), "{name}");
     }
     // Nothing changed, or an answer that is about the cloud with a model on this computer.
     assert_eq!(changed_before_a_retry(true, |_| {}).await, (Ok(()), 2, 1));
@@ -1714,6 +1999,265 @@ async fn a_restored_scan_calendar_is_offered_again_in_full() {
     assert!(again.calendar.breaks.iter().any(|b| !b.label.is_empty()));
 }
 
+/// An outline that states the classes and numbers no week: the proposal says what to compare,
+/// asks nothing, isn't accepted with others, and counts weeks as an estimate until the student
+/// saves the dates.
+#[test]
+fn what_the_outline_doesnt_show_is_listed_and_counts_as_an_estimate() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let store = Store::open(&app.db_path()).unwrap();
+    let dates = format!("{} {}", first_class_words(), last_class_words());
+    let kind = MaterialKind::File;
+    add_material(&store, "202", "file/o", kind, "Course outline", &dates);
+    let proposal = app.scan_course_calendar("DEMO202").unwrap().unwrap();
+    let codes: Vec<NotShownCode> = proposal.not_shown.iter().map(|what| what.code).collect();
+    assert_eq!(codes, [NotShownCode::WeekNumbers]);
+    assert!(!proposal.passing && proposal.conflicts.is_empty());
+    let refused = app.accept_passing_proposals(vec![proposal.id]).unwrap_err();
+    assert_eq!(refused.kind, AppErrorKind::Invalid);
+
+    let view = app.accept_calendar_proposal(proposal.id, None).unwrap();
+    assert_eq!(view.status, CalendarStatus::Accepted);
+    let confidence = || {
+        let timeline = app.course_timeline("DEMO202").unwrap();
+        timeline.term.anchor_confidence
+    };
+    assert_eq!(confidence(), Confidence::Medium);
+    assert!(view.accepted.unwrap().in_doubt);
+    app.set_course_dates("DEMO202", Some(plain_form())).unwrap();
+    assert_eq!(confidence(), Confidence::High);
+}
+
+/// The dates form with the dates of the outlines here.
+fn plain_form() -> CourseDatesInput {
+    CourseDatesInput {
+        first_class: Some(day(-13)),
+        first_week_number: None,
+        last_class: Some(day(70)),
+        exams_end: None,
+        breaks: vec![],
+        second_segment: None,
+    }
+}
+
+/// An app whose course DEMO202 has an outline that gives the classes and numbers no week.
+fn app_with_a_bare_outline(dir: &Path) -> App {
+    let app = app_with_courses(dir);
+    let store = Store::open(&app.db_path()).unwrap();
+    let dates = format!("{} {}", first_class_words(), last_class_words());
+    let kind = MaterialKind::File;
+    add_material(&store, "202", "file/o", kind, "Course outline", &dates);
+    app
+}
+
+/// "These dates are right" ends the estimate without a change of the dates, once.
+#[test]
+fn the_dates_in_force_can_be_confirmed_as_they_are() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_a_bare_outline(temp.path());
+    let confirm = || app.confirm_course_calendar("DEMO202");
+    assert_eq!(confirm().unwrap_err().kind, AppErrorKind::NotFound);
+    let proposal = app.scan_course_calendar("DEMO202").unwrap().unwrap();
+    assert_eq!(confirm().unwrap_err().kind, AppErrorKind::NotFound);
+    let view = app.accept_calendar_proposal(proposal.id, None).unwrap();
+    let before = view.accepted.unwrap();
+    assert!(before.in_doubt);
+
+    let after = confirm().unwrap().accepted.unwrap();
+    assert_eq!(after.calendar, before.calendar);
+    assert_eq!(after.origin, CalendarOrigin::User);
+    assert!(!after.in_doubt);
+    let timeline = app.course_timeline("DEMO202").unwrap();
+    assert_eq!(timeline.term.anchor_confidence, Confidence::High);
+    // Nothing is left to confirm: the calendar in force stays the one it is.
+    assert_eq!(confirm().unwrap().accepted.unwrap(), after);
+}
+
+/// What the student saves in a proposal's form is the student's own, changed or not; an answer
+/// to its questions leaves open what the outline doesn't show.
+#[test]
+fn dates_saved_in_a_proposals_form_are_the_students_own() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_a_bare_outline(temp.path());
+    let scan = || app.scan_course_calendar("DEMO202").unwrap().unwrap().id;
+    let other = CourseDatesInput {
+        last_class: Some(day(71)),
+        ..plain_form()
+    };
+    for dates in [plain_form(), other] {
+        let view = app.accept_calendar_proposal(scan(), Some(dates.clone()));
+        assert!(view.unwrap().accepted.unwrap().in_doubt);
+        app.set_course_dates("DEMO202", None).unwrap();
+        let view = app.save_proposal_dates(scan(), dates.clone()).unwrap();
+        let own = view.accepted.unwrap();
+        assert!(!own.in_doubt);
+        assert_eq!(own.calendar.segments[0].last_class, dates.last_class);
+        let timeline = app.course_timeline("DEMO202").unwrap();
+        assert_eq!(timeline.term.anchor_confidence, Confidence::High);
+        app.set_course_dates("DEMO202", None).unwrap();
+    }
+}
+
+/// Once the student took a proposal and saved the dates, a sync doesn't offer it again; the scan
+/// the student asks for still says what it finds, and a changed outline is news.
+#[tokio::test]
+async fn a_sync_doesnt_offer_again_what_the_student_settled() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = App::open_at_with_secrets(temp.path().join("data"), Arc::new(MemorySecrets::new()))
+        .unwrap();
+    let root = temp.path().join("Courses");
+    let outline = root.join("DEMO707 Field Methods/Course outline.md");
+    std::fs::create_dir_all(outline.parent().unwrap()).unwrap();
+    let dates = format!("{}\n{}", first_class_words(), last_class_words());
+    let words = format!("{dates}\n\n{}", week_rows());
+    std::fs::write(&outline, format!("# DEMO707 Course Outline\n\n{words}")).unwrap();
+    let source = app.add_folder_source(&root, None, None).unwrap();
+    let sync = || app.sync_source(&source.id, pagelamp_app::SyncRequest::default(), |_| {});
+    let proposals = || app.course_calendar("DEMO707").unwrap().proposals;
+    sync().await.unwrap();
+    app.accept_calendar_proposal(proposals()[0].id, None)
+        .unwrap();
+    app.set_course_dates("DEMO707", Some(plain_form())).unwrap();
+    sync().await.unwrap();
+    assert!(proposals().is_empty());
+    assert!(app.scan_course_calendar("DEMO707").unwrap().is_some());
+    app.dismiss_calendar_proposal(proposals()[0].id).unwrap();
+    let more = "Office hours move to Thursdays.";
+    std::fs::write(
+        &outline,
+        format!("# DEMO707 Course Outline\n\n{words}{more}\n"),
+    )
+    .unwrap();
+    sync().await.unwrap();
+    assert_eq!(proposals().len(), 1);
+}
+
+/// A proposal that was dismissed isn't made again because the course's folder has a new name.
+#[tokio::test]
+async fn a_renamed_folder_brings_no_dismissed_proposal_back() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = App::open_at_with_secrets(temp.path().join("data"), Arc::new(MemorySecrets::new()))
+        .unwrap();
+    let root = temp.path().join("Courses");
+    let outline = root.join("DEMO707 Field Methods/Course outline.md");
+    std::fs::create_dir_all(outline.parent().unwrap()).unwrap();
+    let dates = format!("{}\n{}", first_class_words(), last_class_words());
+    std::fs::write(
+        &outline,
+        format!("# DEMO707 Course Outline\n\n{dates}\n\n{}", week_rows()),
+    )
+    .unwrap();
+    let source = app.add_folder_source(&root, None, None).unwrap();
+    let sync = || app.sync_source(&source.id, pagelamp_app::SyncRequest::default(), |_| {});
+    let proposals = || app.course_calendar("DEMO707").unwrap().proposals;
+    sync().await.unwrap();
+    app.dismiss_calendar_proposal(proposals()[0].id).unwrap();
+
+    let renamed = root.join("DEMO707 Fall");
+    std::fs::rename(outline.parent().unwrap(), &renamed).unwrap();
+    sync().await.unwrap();
+    assert!(
+        app.course_calendar("DEMO707")
+            .unwrap()
+            .course_id
+            .ends_with("DEMO707 Fall")
+    );
+    assert_eq!(proposals().len(), 0);
+
+    // New words are new material.
+    let more = format!(
+        "# DEMO707 Course Outline\n\n{dates}\n\n{}\nNew.",
+        week_rows()
+    );
+    std::fs::write(renamed.join("Course outline.md"), more).unwrap();
+    sync().await.unwrap();
+    assert_eq!(proposals().len(), 1);
+}
+
+/// Choosing the proposal's own dates accepts it as it is, and a question can be answered although
+/// the outline gives no last class for its exam period.
+#[test]
+fn a_question_can_be_answered_where_the_last_class_is_open() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let store = Store::open(&app.db_path()).unwrap();
+    let (start, end) = (day(75), day(85));
+    let text = format!(
+        "{}\nFinal exam period: {} to {}.\nFinal exam: {}.\n{}",
+        first_class_words(),
+        spoken(start),
+        spoken(end),
+        spoken(day(78)),
+        week_rows()
+    );
+    let other = format!("Classes begin {}.", spoken(day(-12)));
+    let kind = MaterialKind::File;
+    add_material(&store, "202", "file/o", kind, "Course outline", &text);
+    add_material(&store, "202", "file/s", kind, "Lecture schedule", &other);
+    let scan = || app.scan_course_calendar("DEMO202").unwrap().unwrap();
+    let answer = |first_class: NaiveDate| CourseDatesInput {
+        first_class: Some(first_class),
+        first_week_number: Some(1),
+        last_class: None,
+        exams_end: Some(end),
+        breaks: vec![],
+        second_segment: None,
+    };
+    let proposal = scan();
+    let first = proposal.calendar.segments[0].first_class;
+    assert_eq!(proposal.calendar.segments[0].last_class, None);
+    let exams = proposal.calendar.exam_period.unwrap();
+    assert_eq!((exams.start, exams.end), (start, end));
+    let questions = proposal.conflicts.len();
+    let readings = proposal.dates.iter().map(|date| date.alternatives.len());
+    assert_eq!(questions + readings.sum::<usize>(), 1, "{proposal:?}");
+
+    let accept = |id, first_class| {
+        let view = app.accept_calendar_proposal(id, Some(answer(first_class)));
+        view.unwrap().accepted.unwrap().calendar
+    };
+    let same = accept(proposal.id, first);
+    assert_eq!(same, proposal.calendar, "with its final exam and its weeks");
+    app.set_course_dates("DEMO202", None).unwrap();
+    let other = if first == day(-13) {
+        day(-12)
+    } else {
+        day(-13)
+    };
+    let changed = accept(scan().id, other);
+    assert_eq!(changed.segments[0].first_class, other);
+    assert_eq!(changed.segments[0].last_class, None);
+    assert_eq!(changed.exam_period, Some(exams));
+}
+
+/// What an earlier version of the scan proposed is replaced once the scan finds other dates.
+/// While it finds the same ones the proposal stays the one the student may be looking at, with
+/// what is known about them now.
+#[test]
+fn a_waiting_scan_proposal_follows_the_scan() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let scan = || app.scan_course_calendar("DEMO101").unwrap().unwrap();
+    let first = scan();
+    assert_eq!(scan(), first);
+    let store = Store::open(&app.db_path()).unwrap();
+    let earlier = "UPDATE course_calendars SET checks_json = '{\"passing\":false}' WHERE id = ?1";
+    store.conn().execute(earlier, [first.id]).unwrap();
+    let again = scan();
+    assert!(first.passing, "{first:?}");
+    assert_eq!(again, first);
+    assert_eq!(app.course_calendar("DEMO101").unwrap().proposals, [again]);
+    let (last, other) = (day(70).to_string(), day(69).to_string());
+    let earlier = "UPDATE course_calendars SET calendar_json = replace(calendar_json, ?2, ?3)
+                   WHERE id = ?1";
+    let changed = store.conn().execute(earlier, (first.id, last, other));
+    assert_eq!(changed.unwrap(), 1);
+    let again = scan();
+    assert_ne!(again.id, first.id);
+    assert_eq!(again.calendar, first.calendar);
+}
+
 #[test]
 fn what_a_proposal_changes_follows_the_calendar_in_force() {
     let temp = tempfile::tempdir().unwrap();
@@ -1901,6 +2445,7 @@ fn saving_or_accepting_a_calendar_ends_the_copied_mark() {
         .scan_course_calendar("DEMO101")
         .unwrap()
         .expect("dates in the syllabus");
+    assert!(proposal.passing, "{proposal:?}");
     app.accept_passing_proposals(vec![proposal.id]).unwrap();
     assert!(!marked());
     assert!(!says_copied(&app));
@@ -2219,6 +2764,93 @@ async fn old_ai_records_go_at_a_run_and_at_a_sync() {
     assert!(store.generation("gen-1").unwrap().is_none());
 }
 
+/// A reading over the budget is held back, unless the student chose to go past it: then its
+/// requests go out. (To an address where nothing answers, that counts as a provider's all the
+/// same: a server on 127.0.0.1 is free or has no price.)
+#[tokio::test]
+async fn a_reading_past_the_budget_is_made_only_when_the_student_says_so() {
+    let temp = tempfile::tempdir().unwrap();
+    let secrets = Arc::new(MemorySecrets::new());
+    secrets.set("llm:openai", "demo-key-0000").unwrap();
+    drop(app_with_courses(temp.path()));
+    let app = App::open_at_with_secrets(temp.path().join("data"), secrets).unwrap();
+    let store = Store::open(&app.db_path()).unwrap();
+    let provider = ProviderRow {
+        id: "openai".into(),
+        preset: "openai".into(),
+        label: "OpenAI".into(),
+        wire: "openai_responses".into(),
+        base_url: "https://0.0.0.0:9/v1".into(),
+        created_at: Utc::now().trunc_subsecs(0),
+        last_probe_json: None,
+    };
+    store.insert_model_provider(&provider).unwrap();
+    let backend = BackendRef::Provider {
+        provider_id: "openai".into(),
+    };
+    let choice = ModelChoice {
+        backend: backend.clone(),
+        model: "gpt-6-luna".into(),
+        effort: Effort::Lowest,
+    };
+    app.set_feature_model(AiFeature::CourseCalendar, Some(choice))
+        .unwrap();
+    let version = app.ai_status().unwrap().backends[0].disclosure.version;
+    app.acknowledge_ai_disclosure(&backend, version).unwrap();
+    app.set_course_material_sharing("DEMO101", MaterialSharing::Allowed)
+        .unwrap();
+    app.set_monthly_budget(Some(0)).unwrap();
+    for override_budget in [false, true] {
+        let options = ReadCalendarOptions { override_budget };
+        let result = app.read_course_calendar("DEMO101", "gen-1", options, |_| {});
+        let err = result.await.unwrap_err();
+        let rows = usage_rows(&app);
+        if override_budget {
+            assert_eq!(err.model_error, Some(ModelErrorKind::Network), "{err:?}");
+            // Nothing got there, so nothing is billed.
+            assert_eq!((rows.len(), rows[0].micro_usd), (1, Some(0)));
+        } else {
+            assert_eq!(err.blocked, Some(BlockReason::BudgetReached), "{err:?}");
+            assert_eq!(rows, []);
+        }
+    }
+}
+
+/// A reading is in the ledger from its request on, so one that dies with the app leaves its
+/// estimate there. Its end takes the same line.
+#[tokio::test]
+async fn a_reading_has_its_usage_line_while_it_runs() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let server = with_local_model(&app).await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(answer(&good_extraction()).set_delay(Duration::from_secs(1)))
+        .mount(&server)
+        .await;
+    let reading = {
+        let app = app.clone();
+        tokio::spawn(async move {
+            let options = ReadCalendarOptions::default();
+            app.read_course_calendar("DEMO101", "gen-1", options, |_| {})
+                .await
+        })
+    };
+    wait_for_request(&server).await;
+    let (tokens, output, estimated, outcome) = only_usage_line(&app);
+    assert!(tokens > 100, "{tokens}");
+    assert_eq!(
+        (output, estimated, outcome.as_str()),
+        (0, true, "unfinished")
+    );
+    reading.await.unwrap().unwrap();
+    let (_, output, estimated, outcome) = only_usage_line(&app);
+    assert_eq!(
+        (output > 0, estimated, outcome.as_str()),
+        (true, false, "ok")
+    );
+}
+
 /// "Remove all AI data" stops this process's readings, and a reading still on its way keeps
 /// nothing: no usage line, no run, no proposal.
 #[tokio::test]
@@ -2286,7 +2918,7 @@ async fn removing_all_ai_data_stops_a_reading_and_keeps_nothing_of_it() {
 }
 
 /// A reading whose provider is removed while it waits keeps nothing of the answer, also when that
-/// provider is added again before the answer comes.
+/// provider is added again before the answer comes. What it used stays in the usage ledger.
 #[tokio::test]
 async fn a_reading_whose_provider_went_keeps_nothing() {
     for again in [false, true] {
@@ -2325,7 +2957,7 @@ async fn a_reading_while_its_provider_goes(again: bool) {
     let calendar = app.course_calendar("DEMO101").unwrap();
     assert!(calendar.proposals.is_empty(), "{name}");
     assert!(store.generation("gen-1").unwrap().is_none(), "{name}");
-    assert!(app.usage_summary(None).unwrap().rows.is_empty(), "{name}");
+    assert_eq!(app.usage_summary(None).unwrap().rows.len(), 1, "{name}");
 }
 
 /// The same data folder opened again (its courses are there already).
@@ -3008,7 +3640,12 @@ async fn scan_works_on_prohibited_course() {
         ("303", BlockReason::CourseHidden),
     ] {
         let course = format!("DEMO{external}");
-        let dates = format!("{} {}", first_class_words(), last_class_words());
+        let dates = format!(
+            "{} {}\n{}",
+            first_class_words(),
+            last_class_words(),
+            week_rows()
+        );
         add_material(
             &store,
             external,
@@ -3240,7 +3877,7 @@ fn columns_holding(db: &Path, word: &str) -> std::collections::BTreeSet<String> 
     let mut found = std::collections::BTreeSet::new();
     for table in tables {
         let mut query = conn.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
-        let names: Vec<String> = query.column_names().iter().map(|n| n.to_string()).collect();
+        let names: Vec<String> = query.column_names().map(str::to_string).collect();
         let mut rows = query.query([]).unwrap();
         while let Some(row) = rows.next().unwrap() {
             for (index, name) in names.iter().enumerate() {

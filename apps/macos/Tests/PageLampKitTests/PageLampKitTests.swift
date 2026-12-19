@@ -350,7 +350,8 @@ struct PageLampKitTests {
         try await lamp.clearLastCrash()
 
         // Removing a folder source removes its courses, never the folder.
-        try await lamp.removeSource(sourceId: source.id)
+        let removal = try await lamp.removeSource(sourceId: source.id)
+        #expect(removal.folders.isEmpty)
         #expect(try await lamp.listSources().isEmpty)
         #expect(try await lamp.listCourses().isEmpty)
         #expect(FileManager.default.fileExists(atPath: sandbox.courses))

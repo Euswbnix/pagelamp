@@ -400,7 +400,7 @@ async fn a_note_is_written_from_structure_and_progress_only() {
     assert!(body.contains("not active: its deadlines only"), "{body}");
     assert!(body.contains("Pre-course survey"), "{body}");
     assert!(body.contains("no (the course does not allow AI use)"));
-    assert!(body.contains("no (turned off by the student)"));
+    assert!(body.contains("no (turned off in PageLamp)"));
     assert!(body.contains("Phase: break (reading_week)"), "{body}");
     assert!(body.contains("Problem Set 2"));
     assert!(body.contains("last 7 days 1 of 2 items done"), "{body}");
@@ -1306,9 +1306,8 @@ async fn changed_after(
         Ok(_) => String::new(),
         Err(err) => err.message.clone(),
     };
-    // The request went out, so it is in the usage ledger, unless its provider is gone.
-    let unused = app.usage_summary(None).unwrap().rows.is_empty();
-    assert_eq!(unused, message.contains("wasn't kept"), "{message}");
+    // The request went out, so it is in the usage ledger, also when its provider is gone.
+    assert_eq!(app.usage_summary(None).unwrap().rows.len(), 1, "{message}");
     (
         (
             result.as_ref().err().map(|err| err.kind),

@@ -10,6 +10,7 @@ use pagelamp_core::calendar::validate::DateEvidence;
 use pagelamp_core::calendar::{CalendarWeek, CourseCalendar};
 use pagelamp_core::model::*;
 use pagelamp_core::store::{CalendarChecks, NewCalendarRow, Store};
+use pagelamp_core::views::AsOf;
 use pagelamp_mcp::{PageLampServer, text};
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, CallToolResult, GetPromptRequestParams};
@@ -162,9 +163,13 @@ fn fixture(dir: &Path) -> PathBuf {
 type Client = RunningService<RoleClient, ()>;
 
 async fn connect(db: PathBuf) -> Client {
+    connect_to(PageLampServer::new(db)).await
+}
+
+async fn connect_to(server: PageLampServer) -> Client {
     let (server_io, client_io) = tokio::io::duplex(256 * 1024);
     tokio::spawn(async move {
-        let running = PageLampServer::new(db).serve(server_io).await.unwrap();
+        let running = server.serve(server_io).await.unwrap();
         let _ = running.waiting().await;
     });
     ().serve(client_io).await.unwrap()
@@ -308,6 +313,61 @@ async fn tools_prompts_and_server_info_come_from_the_contract() {
 }
 
 // ----- tools ----------------------------------------------------------------------------------
+
+/// An AI app of the 2026-07-28 protocol may probe the server with `server/discover`, give up
+/// waiting (the first start after an update upgrades the database) and cancel the probe. The
+/// server answers what comes next instead of ending the connection.
+#[tokio::test]
+async fn a_cancelled_probe_does_not_end_the_connection() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let temp = tempfile::tempdir().unwrap();
+    let db = fixture(temp.path());
+    let (server_io, client_io) = tokio::io::duplex(256 * 1024);
+    let server = tokio::spawn(async move {
+        let running = PageLampServer::new(db).serve(server_io).await.unwrap();
+        let _ = running.waiting().await;
+    });
+    let (read, mut write) = tokio::io::split(client_io);
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {"name": "demo", "version": "1"},
+        "io.modelcontextprotocol/clientCapabilities": {},
+    });
+    for message in [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {"_meta": meta}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": meta}}),
+    ] {
+        write
+            .write_all(format!("{message}\n").as_bytes())
+            .await
+            .unwrap();
+    }
+    let mut lines = BufReader::new(read).lines();
+    let tools = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        loop {
+            let line = lines
+                .next_line()
+                .await
+                .unwrap()
+                .expect("the server ended the connection");
+            let answer: Value = serde_json::from_str(&line).unwrap();
+            if answer["id"] == 2 {
+                return answer;
+            }
+        }
+    })
+    .await
+    .expect("no answer to tools/list");
+    assert!(
+        tools["result"]["tools"]
+            .as_array()
+            .is_some_and(|tools| !tools.is_empty()),
+        "{tools}"
+    );
+    drop((lines, write));
+    server.await.unwrap();
+}
 
 #[tokio::test]
 async fn course_listing_overview_and_week() {
@@ -485,7 +545,9 @@ async fn study_plans_round_trip_and_are_validated() {
     assert_eq!(saved["items"], 1);
     let stored = text_of(&call(&client, "get_study_plan", json!({})).await);
     let (preface, rest) = stored.split_once("\n<study_plan>\n").unwrap();
+    let (preface, now) = preface.split_once('\n').unwrap();
     assert_eq!(preface, text::PLAN_PREFACE);
+    assert!(now.starts_with("Today is "), "{now}");
     let inner = rest.strip_suffix("\n</study_plan>").unwrap();
     let stored: Value = serde_json::from_str(inner).unwrap();
     assert_eq!(stored["plan"]["items"][0]["title"], "Review week 3");
@@ -565,7 +627,9 @@ async fn study_plans_round_trip_and_are_validated() {
         .unwrap();
     let stored = text_of(&call(&client, "get_study_plan", json!({})).await);
     let (preface, rest) = stored.split_once("\n<study_plan>\n").unwrap();
+    let (preface, now) = preface.split_once('\n').unwrap();
     assert_eq!(preface, text::PLAN_PREFACE_PAGELAMP);
+    assert!(now.starts_with("Today is "), "{now}");
     let inner: Value = serde_json::from_str(rest.strip_suffix("\n</study_plan>").unwrap()).unwrap();
     assert_eq!(
         (&inner["origin"], &inner["ai_label"]["model"]),
@@ -667,6 +731,167 @@ async fn ai_access_rules_withhold_text_but_keep_structure() {
     client.cancel().await.unwrap();
 }
 
+/// A folder sync can turn AI access off as well: no text says that the student did, and none
+/// names the course it was done for, which may be hidden.
+#[tokio::test]
+async fn a_course_a_sync_closed_says_neither_who_nor_why() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = fixture(temp.path());
+    let client = connect(db.clone()).await;
+    set(&db, |s| {
+        let hidden = cid("303");
+        let closers = [(hidden.as_str(), "Hidden Demo Seminar")].into();
+        let names = s.close_for_text_of(&cid("101"), &closers).unwrap();
+        assert_eq!(names, ["Hidden Demo Seminar"]);
+    });
+    let course = json!({"course": "DEMO101"});
+    let mut answers = vec![text::instructions()];
+    for (tool, args) in [
+        ("list_courses", json!({})),
+        ("course_overview", course.clone()),
+        ("week_materials", course.clone()),
+        ("get_announcements", course),
+        ("read_material", json!({"material_id": mid("week3-slides")})),
+        ("search_materials", json!({"query": "photosynthesis"})),
+    ] {
+        answers.push(text_of(&call(&client, tool, args).await));
+    }
+    let args = json!({"course": "DEMO101"}).as_object().unwrap().clone();
+    let prompt = client
+        .get_prompt(GetPromptRequestParams::new("weekly_review").with_arguments(args))
+        .await
+        .unwrap();
+    answers.push(serde_json::to_string(&prompt).unwrap());
+    let tools = client.list_all_tools().await.unwrap();
+    answers.extend(
+        tools
+            .iter()
+            .map(|t| format!("{}: {:?}", t.name, t.description)),
+    );
+    let turned_off = "turned off in PageLamp";
+    assert!(answers[5].contains(turned_off), "{}", answers[5]);
+    for answer in &answers {
+        assert!(!answer.contains("Hidden Demo"), "{answer}");
+        for who in [
+            "student turned",
+            "student chose",
+            "I turned",
+            "student doesn't",
+        ] {
+            assert!(!answer.contains(who), "{who}: {answer}");
+        }
+    }
+    client.cancel().await.unwrap();
+}
+
+/// The text of a file and whether the AI app may read it are from the same moment: what closes
+/// a course and stores new text in one transaction never gives that text out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_never_gives_out_text_stored_with_the_closing_of_its_course() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = fixture(temp.path());
+    let client = connect(db.clone()).await;
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let writer = std::thread::spawn({
+        let (db, done) = (db.clone(), done.clone());
+        move || {
+            let store = Store::open(&db).unwrap();
+            let write = |open: bool| {
+                let chunk = Chunk {
+                    material_id: mid("week3-slides"),
+                    ord: 0,
+                    locator: None,
+                    text: if open { "open text" } else { "closed text" }.into(),
+                };
+                store
+                    .in_transaction(|store| {
+                        store.set_course_ai_access(&cid("101"), open)?;
+                        store.replace_chunks(&mid("week3-slides"), &[chunk])
+                    })
+                    .unwrap();
+            };
+            write(true);
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                write(false);
+                write(true);
+            }
+        }
+    });
+    let mut read = 0;
+    for _ in 0..2000 {
+        let slides = json!({"material_id": mid("week3-slides")});
+        let answer = text_of(&call(&client, "read_material", slides).await);
+        assert!(!answer.contains("closed text"), "{answer}");
+        read += usize::from(answer.contains("open text"));
+    }
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    writer.join().unwrap();
+    assert!(read > 0);
+    client.cancel().await.unwrap();
+}
+
+/// A course can go while one of its files is read. The answer is the text, or that there is no
+/// such file; it never lists the other courses, the hidden one among them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_of_a_course_that_goes_meanwhile_names_no_other_course() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = fixture(temp.path());
+    let client = connect(db.clone()).await;
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let writer = std::thread::spawn({
+        let (db, done) = (db.clone(), done.clone());
+        move || {
+            let store = Store::open(&db).unwrap();
+            let add = || {
+                store
+                    .in_transaction(|store| {
+                        store.upsert_course(&CourseUpsert {
+                            id: cid("404"),
+                            source_id: SOURCE.into(),
+                            external_id: "404".into(),
+                            code: Some("DEMO404".into()),
+                            name: "Short Demo Course".into(),
+                            term_start: None,
+                            term_end: None,
+                            url: None,
+                            syllabus_text: None,
+                            lms: Default::default(),
+                        })?;
+                        store.upsert_material(&MaterialUpsert {
+                            id: mid("short"),
+                            course_id: cid("404"),
+                            module_id: None,
+                            kind: MaterialKind::File,
+                            title: "short".into(),
+                            url: None,
+                            local_path: None,
+                            mime: None,
+                            published_at: None,
+                            week_hint: None,
+                        })
+                    })
+                    .unwrap();
+            };
+            let delete = "DELETE FROM courses WHERE id = ?1";
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                add();
+                store.conn().execute(delete, [cid("404")]).unwrap();
+            }
+        }
+    });
+    let mut read = 0;
+    for _ in 0..4000 {
+        let short = json!({"material_id": mid("short")});
+        let answer = text_of(&call(&client, "read_material", short).await);
+        assert!(!answer.contains("DEMO303"), "{answer}");
+        read += usize::from(answer.contains("DEMO404"));
+    }
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    writer.join().unwrap();
+    assert!(read > 0);
+    client.cancel().await.unwrap();
+}
+
 // ----- prompts ----------------------------------------------------------------------------------
 
 #[tokio::test]
@@ -674,19 +899,6 @@ async fn prompts_state_limits_and_never_inline_text() {
     let temp = tempfile::tempdir().unwrap();
     let db = fixture(temp.path());
     let client = connect(db.clone()).await;
-    let args = |pairs: Value| pairs.as_object().unwrap().clone();
-    let prompt_text = |result: rmcp::model::GetPromptResult| -> String {
-        result
-            .messages
-            .iter()
-            .map(|m| {
-                m.content
-                    .as_text()
-                    .map(|t| t.text.clone())
-                    .unwrap_or_default()
-            })
-            .collect()
-    };
 
     let review = client
         .get_prompt(
@@ -818,6 +1030,24 @@ async fn prompts_state_limits_and_never_inline_text() {
         "{plan}"
     );
     client.cancel().await.unwrap();
+}
+
+/// A prompt's arguments.
+fn args(pairs: Value) -> serde_json::Map<String, Value> {
+    pairs.as_object().unwrap().clone()
+}
+
+fn prompt_text(result: rmcp::model::GetPromptResult) -> String {
+    result
+        .messages
+        .iter()
+        .map(|m| {
+            m.content
+                .as_text()
+                .map(|t| t.text.clone())
+                .unwrap_or_default()
+        })
+        .collect()
 }
 
 // ----- calendar proposals (D48) ---------------------------------------------------------------
@@ -1378,11 +1608,12 @@ async fn sync_status_reports_automatic_sync_and_what_each_source_needs() {
     for structure_pending in [true, false] {
         let read_at = Some(Utc::now());
         for (materials, deadlines) in [(None, None), (read_at, None), (None, read_at)] {
-            texts.push(text::data_as_of(text::DataAsOf {
+            let as_of = text::DataAsOf {
                 materials,
                 deadlines,
                 structure_pending,
-            }));
+            };
+            texts.push(text::data_as_of(as_of, AsOf::now_local()));
         }
     }
     for worst in [
@@ -1416,17 +1647,23 @@ async fn read_tools_carry_one_data_as_of_line() {
     let db = fixture(temp.path());
     let synced = "2026-09-28T14:03:00Z".parse().unwrap();
     set(&db, |s| s.record_sync(SOURCE, synced, None).unwrap());
-    let line = "Data as of 2026-09-28 14:03 UTC (the last sync of this course's source).";
+    // On the clock of a student in Toronto (see tests/local_times.rs for other zones).
+    let toronto = || AsOf {
+        tz: pagelamp_core::dates::time_zone("America/Toronto"),
+        ..AsOf::now_local()
+    };
+    let line = "Data as of 2026-09-28 10:03 UTC-04:00 (the last sync of this course's source).";
     let as_of = |materials, deadlines| {
-        text::data_as_of(text::DataAsOf {
+        let as_of = text::DataAsOf {
             materials,
             deadlines,
             structure_pending: false,
-        })
+        };
+        text::data_as_of(as_of, toronto())
     };
     assert_eq!(as_of(Some(synced), None), line);
     assert_eq!(as_of(Some(synced), Some(synced)), line);
-    let client = connect(db.clone()).await;
+    let client = connect_to(PageLampServer::new(db.clone()).with_clock(toronto)).await;
     let overview = json_of(&call(&client, "course_overview", json!({"course": "DEMO101"})).await);
     assert_eq!(overview["data_as_of"], line);
     let week = json_of(&call(&client, "week_materials", json!({"course": "DEMO101"})).await);
@@ -1455,13 +1692,13 @@ async fn read_tools_carry_one_data_as_of_line() {
     let mut light = LightSync::default();
     light.synced_at.insert(SOURCE.to_string(), read_at);
     set(&db, |s| s.set_setting(LIGHT_SYNC_KEY, &light).unwrap());
-    let two = "Materials as of 2026-09-28 14:03 UTC (the last full sync of this course's \
-               source); deadlines and announcements as of 2026-09-29 02:10 UTC.";
+    let two = "Materials as of 2026-09-28 10:03 UTC-04:00 (the last full sync of this course's \
+               source); deadlines and announcements as of 2026-09-28 22:10 UTC-04:00.";
     assert_eq!(as_of(Some(synced), Some(read_at)), two);
     assert_eq!(
         as_of(None, Some(read_at)),
         "This course's source has never finished a full sync; deadlines and announcements as \
-         of 2026-09-29 02:10 UTC."
+         of 2026-09-28 22:10 UTC-04:00."
     );
     let overview = json_of(&call(&client, "course_overview", json!({"course": "DEMO101"})).await);
     assert_eq!(overview["data_as_of"], two);
@@ -1476,21 +1713,21 @@ async fn read_tools_carry_one_data_as_of_line() {
     };
     assert_eq!(
         row(&list, "DEMO101")["last_synced_at"],
-        "2026-09-28T14:03:00Z"
+        "2026-09-28T10:03:00-04:00"
     );
     assert_eq!(
         row(&list, "DEMO101")["deadlines_synced_at"],
-        "2026-09-29T02:10:00Z"
+        "2026-09-28T22:10:00-04:00"
     );
     assert!(row(&list, "DEMO101").get("structure_pending").is_none());
     let status = json_of(&call(&client, "sync_status", json!({})).await);
     assert_eq!(
         status["sources"][0]["last_synced_at"],
-        "2026-09-28T14:03:00Z"
+        "2026-09-28T10:03:00-04:00"
     );
     assert_eq!(
         status["sources"][0]["deadlines_synced_at"],
-        "2026-09-29T02:10:00Z"
+        "2026-09-28T22:10:00-04:00"
     );
     assert!(text::sync_status_description().contains("deadlines_synced_at"));
 
@@ -1520,7 +1757,7 @@ async fn read_tools_carry_one_data_as_of_line() {
         s.set_setting(LIGHT_SYNC_KEY, &light).unwrap();
     });
     let unread = "This course's modules and materials haven't been read yet; deadlines and \
-                  announcements as of 2026-09-29 02:10 UTC.";
+                  announcements as of 2026-09-28 22:10 UTC-04:00.";
     assert!(text::structure_pending().ends_with(text::NEVER_SYNC_FOR_THE_STUDENT));
     assert!(text::structure_pending().contains("missing here, not empty"));
     let list = json_of(&call(&client, "list_courses", json!({})).await);
@@ -1596,7 +1833,7 @@ async fn read_tools_carry_one_data_as_of_line() {
     let overview = json_of(&call(&client, "course_overview", json!({"course": "DEMO101"})).await);
     assert_eq!(
         overview["data_as_of"],
-        "Data as of 2026-09-29 09:00 UTC (the last sync of this course's source)."
+        "Data as of 2026-09-29 05:00 UTC-04:00 (the last sync of this course's source)."
     );
     assert!(overview.get("structure_pending").is_none());
     let status = json_of(&call(&client, "sync_status", json!({})).await);
@@ -1754,6 +1991,89 @@ async fn no_tool_call_touches_what_the_automatic_sync_reads() {
             .unwrap();
     }
     assert_eq!(snapshot(&db), before);
+    client.cancel().await.unwrap();
+}
+
+/// A course whose folder isn't there is kept like an ended one, but the AI app learns why it has
+/// no materials, so that it doesn't tell the student the course is over.
+#[tokio::test]
+async fn a_course_whose_folder_is_missing_says_so() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = fixture(temp.path());
+    let id = "folder:demo/course/DEM606 Field Notes";
+    set(&db, |s| {
+        s.upsert_source(&SourceRecord {
+            id: "folder:demo".into(),
+            kind: SourceKind::Folder,
+            label: "Courses".into(),
+            config: json!({}),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+        s.upsert_course(&CourseUpsert {
+            id: id.into(),
+            source_id: "folder:demo".into(),
+            external_id: "DEM606 Field Notes".into(),
+            code: Some("DEM606".into()),
+            name: "DEM606 Field Notes".into(),
+            term_start: Some(Local::now().date_naive() - TimeDelta::days(14)),
+            term_end: None,
+            url: None,
+            syllabus_text: None,
+            lms: Default::default(),
+        })
+        .unwrap();
+        s.mark_enrollment_active("folder:demo", &[]).unwrap();
+    });
+    let client = connect(db).await;
+    let list = json_of(&call(&client, "list_courses", json!({})).await);
+    for course in list["courses"].as_array().unwrap() {
+        let missing = course["code"] == "DEM606";
+        assert_eq!(course.get("folder_not_found").is_some(), missing);
+        if missing {
+            assert_eq!(course["lifecycle"], "ended");
+            assert_eq!(course["current_week"], Value::Null);
+        }
+    }
+    let overview = json_of(&call(&client, "course_overview", json!({"course": "DEM606"})).await);
+    let why = overview["folder_not_found"].as_str().unwrap();
+    assert!(why.contains("can't find this course's folder"), "{why}");
+    // Its week and its materials say the same, and nothing of a course that is over, or that
+    // there are none.
+    for args in [
+        json!({"course": "DEM606"}),
+        json!({"course": "DEM606", "week": 3}),
+    ] {
+        let week = json_of(&call(&client, "week_materials", args).await);
+        assert_eq!(week["folder_not_found"], why);
+        assert!(week.get("note").is_none(), "{week}");
+    }
+    let list = json_of(&call(&client, "list_materials", json!({"course": "DEM606"})).await);
+    assert_eq!(list["folder_not_found"], why);
+    assert!(list.get("shown").is_none(), "{list}");
+    for tool in ["course_overview", "week_materials", "list_materials"] {
+        let other = json_of(&call(&client, tool, json!({"course": "DEMO101"})).await);
+        assert!(other.get("folder_not_found").is_none(), "{tool}");
+    }
+    // The prompts don't say that it has ended either, with a week or without one.
+    for (prompt, arguments) in [
+        ("weekly_review", json!({"course": "DEM606"})),
+        ("weekly_review", json!({"course": "DEM606", "week": "3"})),
+        ("catch_up", json!({"course": "DEM606"})),
+    ] {
+        let request = GetPromptRequestParams::new(prompt).with_arguments(args(arguments));
+        let asked = prompt_text(client.get_prompt(request).await.unwrap());
+        assert!(asked.contains("can't find its folder right now"), "{asked}");
+        assert!(!asked.contains("has ended"), "{prompt}: {asked}");
+    }
+    let plan = GetPromptRequestParams::new("study_plan");
+    let plan = prompt_text(client.get_prompt(plan).await.unwrap());
+    assert!(
+        plan.contains("Leave out the 1 other(s)") && plan.contains("can't find their folder"),
+        "{plan}"
+    );
     client.cancel().await.unwrap();
 }
 
@@ -2047,6 +2367,56 @@ async fn mcp_course_info_uses_resolved_dates() {
     let week = json_of(&call(&client, "week_materials", json!({"course": "DEMO101"})).await);
     assert_eq!(week["phase"], "teaching");
     assert_eq!(week["course"]["term_dates_source"], "lms_term");
+    assert!(week["course"].get("term_end_source").is_none());
+    client.cancel().await.unwrap();
+}
+
+/// The LMS gives no end of exams: `term_end_source` says that it is the school calendar's.
+#[tokio::test]
+async fn mcp_course_info_names_the_source_of_the_end() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = fixture(temp.path());
+    let source = "canvas:q.utoronto.ca";
+    let date = |text: &str| text.parse::<chrono::NaiveDate>().ok();
+    set(&db, |store| {
+        store
+            .upsert_source(&SourceRecord {
+                id: source.into(),
+                kind: SourceKind::Canvas,
+                label: "Demo LMS".into(),
+                config: json!({}),
+                last_synced_at: None,
+                last_error: None,
+                last_error_kind: None,
+            })
+            .unwrap();
+        store
+            .upsert_course(&CourseUpsert {
+                id: format!("{source}/course/1"),
+                source_id: source.into(),
+                external_id: "1".into(),
+                code: Some("DEM332H5 F LEC0101 20269".into()),
+                name: "Demo".into(),
+                term_start: date("2026-09-08"),
+                term_end: date("2026-12-08"),
+                url: None,
+                syllabus_text: None,
+                lms: LmsCourseInfo {
+                    course_start: date("2026-09-08"),
+                    course_end: date("2026-12-08"),
+                    ..LmsCourseInfo::default()
+                },
+            })
+            .unwrap();
+    });
+    let client = connect(db).await;
+    let course = json!({"course": "DEM332H5 F LEC0101 20269"});
+    let overview = json_of(&call(&client, "course_overview", course).await);
+    let course = &overview["course"];
+    assert_eq!(course["term_dates_source"], "lms_course_dates");
+    assert_eq!(course["term_end"], "2026-12-22");
+    assert_eq!(course["term_end_source"], "institution_calendar");
+    client.cancel().await.unwrap();
 }
 
 /// CAL-46 `structure_outputs_carry_no_calendar_text` (the MCP half; prompts, evidence and the

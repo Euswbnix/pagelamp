@@ -378,6 +378,36 @@ async fn the_last_review_is_the_day_before_the_quiz() {
     assert_eq!(items.collect::<Vec<_>>(), expected);
 }
 
+/// Removing a source takes the tasks of its hidden and removed courses out of the saved plans. A
+/// draft with such a course goes too: accepted later, it would bring them back, and nothing would
+/// say any more that they are withheld.
+#[tokio::test]
+async fn a_draft_with_a_hidden_course_goes_with_its_source() {
+    for hide in [true, false] {
+        let temp = tempfile::tempdir().unwrap();
+        let app = app_with_courses(temp.path());
+        let server = with_local_model(&app).await;
+        Mock::given(method("POST"))
+            .respond_with(answer(&tasks()))
+            .mount(&server)
+            .await;
+        let request = StudyPlanRequest::default();
+        app.generate_study_plan(request, "plan-1", |_| {})
+            .await
+            .unwrap();
+        if hide {
+            app.set_course_hidden("DEMO101", true).unwrap();
+        }
+        app.remove_source(SOURCE).unwrap();
+        let accepted = app.accept_study_plan("plan-1");
+        if hide {
+            assert_eq!(accepted.unwrap_err().kind, AppErrorKind::NotFound);
+        } else {
+            assert!(!accepted.unwrap().plan.items.is_empty());
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_draft_is_scheduled_filtered_accepted_and_ticked() {
     let temp = tempfile::tempdir().unwrap();
@@ -981,9 +1011,8 @@ async fn changed_while_the_model_is_asked(
         Ok(_) => String::new(),
         Err(err) => err.message.clone(),
     };
-    // The request went out, so it is in the usage ledger, unless its provider is gone.
-    let unused = app.usage_summary(None).unwrap().rows.is_empty();
-    assert_eq!(unused, message.contains("wasn't kept"), "{message}");
+    // The request went out, so it is in the usage ledger, also when its provider is gone.
+    assert_eq!(app.usage_summary(None).unwrap().rows.len(), 1, "{message}");
     (
         (
             result.as_ref().err().map(|err| err.kind),

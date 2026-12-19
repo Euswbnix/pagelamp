@@ -1,5 +1,5 @@
 import type { BlockReason, ModelErrorKind } from "./ai";
-import type { AppError, AppErrorKind } from "./types";
+import type { AppError, AppErrorKind, SourceFolder } from "./types";
 
 /** Every kind an API call can fail with (M1 added blocked, model and cancelled). */
 export type ErrorKind = AppErrorKind;
@@ -12,6 +12,8 @@ export interface ApiErrorDetails {
   model_error?: ModelErrorKind | null;
   /** When to try again (rate limits), in seconds. */
   retry_after_secs?: number | null;
+  /** `removeSource`: its folders of downloads that aren't where they were. */
+  folders?: SourceFolder[];
 }
 
 // Every AppErrorKind, as a Record so a kind added in Rust (and regenerated) fails to compile
@@ -37,6 +39,7 @@ export class ApiError extends Error implements ApiErrorDetails {
   readonly blocked: BlockReason | null;
   readonly model_error: ModelErrorKind | null;
   readonly retry_after_secs: number | null;
+  readonly folders: SourceFolder[];
 
   constructor(kind: ErrorKind, message: string, details: ApiErrorDetails = {}) {
     super(message);
@@ -45,6 +48,7 @@ export class ApiError extends Error implements ApiErrorDetails {
     this.blocked = details.blocked ?? null;
     this.model_error = details.model_error ?? null;
     this.retry_after_secs = details.retry_after_secs ?? null;
+    this.folders = details.folders ?? [];
   }
 }
 
@@ -70,6 +74,7 @@ export function toApiError(error: unknown): ApiError {
       blocked: error.blocked,
       model_error: error.model_error,
       retry_after_secs: error.retry_after_secs,
+      folders: error.folders,
     });
   }
   if (error instanceof Error) return new ApiError("internal", error.message);

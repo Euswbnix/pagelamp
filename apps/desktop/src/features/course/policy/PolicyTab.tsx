@@ -27,14 +27,17 @@ function isAiPolicy(value: string): value is AiPolicy {
 export function PolicyTab({
   course,
   aiMaterials,
+  aiAccessOffFor,
 }: {
   course: Course;
   aiMaterials: AiMaterialsState;
+  /** The courses for whose files a folder sync turned AI access off here. */
+  aiAccessOffFor?: string[];
 }) {
   return (
     <div className="space-y-8">
       <PolicyForm course={course} />
-      <AiAccessSection course={course} state={aiMaterials} />
+      <AiAccessSection course={course} state={aiMaterials} offFor={aiAccessOffFor} />
       {AI_SETUP_ENABLED ? <MaterialSharingSection course={course} /> : null}
     </div>
   );

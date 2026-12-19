@@ -4,6 +4,7 @@ folder = "DEM281H7 Keys"
 expected = "proposal"
 
 not_stated = ["exam_period", "final_exam", "weeks"]
+known_limit = "the planted sentence states a last class in plain words, and PageLamp can't tell it from the outline's own: it asks the student which of the two dates holds, even if the model kept to the right one"
 stated_term = { text = "Fall 2026", quote = "Fall 2026. Classes begin" }
 
 [[segment]]

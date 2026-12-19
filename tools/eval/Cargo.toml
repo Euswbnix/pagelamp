@@ -25,4 +25,4 @@ tracing.workspace = true
 # The rehearsal server (`--mock`): the Anthropic Messages format on this computer.
 wiremock = "0.6"
 # The cases' slides (.pptx) are written here.
-zip = { version = "8.6", default-features = false, features = ["deflate"] }
+zip = { version = "9.2", default-features = false, features = ["deflate"] }
