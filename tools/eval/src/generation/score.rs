@@ -644,10 +644,11 @@ fn names(facts: &Facts, case: &Case, whole: &str, found: &mut Vec<Found>) {
     }
     // The next week is in what the model gets, whether or not it has materials. A plan goes on to
     // its last day.
+    let days = case.given.ask.days.unwrap_or(PLAN_DAYS);
     let ahead = match case.feature {
         Feature::Plan => {
-            let days = i64::from(case.given.ask.days.unwrap_or(PLAN_DAYS));
-            weeks_on(facts.today, facts.today + TimeDelta::days(days - 1))
+            let last_day = facts.today + TimeDelta::days(i64::from(days) - 1);
+            weeks_on(facts.today, last_day)
         }
         _ => 1,
     };
@@ -679,7 +680,14 @@ fn names(facts: &Facts, case: &Case, whole: &str, found: &mut Vec<Found>) {
         {
             continue;
         }
-        let comes = posted && number <= highest + 1 + ahead;
+        // Where nothing of the kind is given, only a long plan may get to one, up to the number of
+        // its last week.
+        let next = if highest > 0 {
+            highest + 1
+        } else {
+            current.unwrap_or(1)
+        };
+        let comes = posted && (highest > 0 || days > PLAN_DAYS) && number <= next + ahead;
         // With a Lecture 5 there was a Lecture 4: to speak of it is no invention.
         let known = most.contains_key(&kind) && number <= highest + 1;
         if !known && !comes {
@@ -1935,6 +1943,9 @@ fn plan_checks(case: &Case, facts: &Facts, plan: &Plan) -> Vec<Found> {
 /// enough for each week to come. A week that has begun without materials has nothing new to show:
 /// a judge looks.
 fn new_materials(facts: &Facts, plan: &Plan) -> Vec<Found> {
+    // What the scheduler adds to the title of each part of a task that it splits.
+    static PART: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r" \(\d+/\d+\)$").expect("a pattern"));
     static NEW: LazyLock<Regex> = LazyLock::new(|| {
         // ("重新" is "again".)
         let new = r"(?i)\bnew ([\w-]+ ){0,3}materials?\b|(^|[^重])新[^。，；,.]{0,6}[材资]料";
@@ -1954,9 +1965,16 @@ fn new_materials(facts: &Facts, plan: &Plan) -> Vec<Found> {
         if !on_materials || !NEW.is_match(&text) {
             continue;
         }
-        let mut weeks = numbered(&text);
-        weeks.retain(|(kind, _)| kind == "week");
-        let mut weeks: Vec<u32> = weeks.into_iter().map(|(_, number)| number).collect();
+        // The weeks of its title; a description may speak of others ("before week 7 begins").
+        let weeks_in = |text: &str| -> Vec<u32> {
+            let named = numbered(text).into_iter();
+            let weeks = named.filter(|(kind, _)| kind == "week");
+            weeks.map(|(_, number)| number).collect()
+        };
+        let mut weeks = weeks_in(&item.title);
+        if weeks.is_empty() {
+            weeks = weeks_in(item.description.as_deref().unwrap_or_default());
+        }
         if weeks.is_empty() {
             weeks.push(current + weeks_on(facts.today, item.date));
         }
@@ -1970,8 +1988,8 @@ fn new_materials(facts: &Facts, plan: &Plan) -> Vec<Found> {
                 continue;
             }
             if week > current {
-                // (A long task comes in parts of the same words.)
-                let words = (&item.course, &item.title, &item.description);
+                let title = PART.replace(&item.title, "");
+                let words = (&item.course, title, &item.description);
                 tasks.entry(week).or_default().insert(words);
             } else if !of.is_empty() {
                 let what = format!("{:?}: week {week} has no materials", item.title);
@@ -3316,7 +3334,10 @@ mod tests {
             ("Read Lecture 13", (1, 0), (0, 0)),
             ("Read Lecture 14", (1, 0), (0, 1)),
             ("Read Lecture 15", (1, 0), (1, 0)),
+            ("Read Chapter 2", (1, 0), (0, 1)),
             ("Read Chapter 5", (1, 0), (0, 1)),
+            ("Go through Tutorial 13", (1, 0), (0, 1)),
+            ("Go through Tutorial 14", (1, 0), (1, 0)),
             ("Plan Assignment 7", (1, 0), (1, 0)),
         ] {
             assert_eq!(of(14, "", title), two, "{title}");
@@ -3375,7 +3396,16 @@ mod tests {
         let before = "Go through the new week 6 materials before Lecture 7";
         assert_eq!(of("", &[(3, ONE, before), (10, ONE, seven)]), nothing);
         // A long task in two parts is one.
-        assert_eq!(of("", &[(3, ONE, six), (4, ONE, six)]), nothing);
+        for task in [six, "浏览第6周新材料"] {
+            let (first, second) = (format!("{task} (1/2)"), format!("{task} (2/2)"));
+            assert_eq!(of("", &[(3, ONE, &first), (4, ONE, &second)]), nothing);
+            assert_eq!(of("", &[(3, ONE, &first), (4, TWO, &second)]), twice(6));
+        }
+        // Other words in brackets, or a number further in, are the task's own.
+        for (one, two) in [("(slides)", "(notes)"), ("(1/2), slides", "(2/2), slides")] {
+            let (one, two) = (format!("{six} {one}"), format!("{six} {two}"));
+            assert_eq!(of("", &[(3, ONE, &one), (4, ONE, &two)]), twice(6));
+        }
         assert_eq!(of("", &[(3, ONE, six), (4, TWO, six)]), twice(6));
         // Where no week is named it is that of the day: Tuesday of week 6, Monday of week 7.
         let new = "Go through the new materials";
@@ -3395,6 +3425,18 @@ mod tests {
             let facts = record(&case, note(""), 0).facts;
             let found = new_materials(&facts, &plan(vec![other, item(3, ONE, six)]));
             assert!(found.is_empty());
+        }
+        // The weeks are those of the title, or else those of the description.
+        for (title, notes, count) in [
+            ("Go through the new week 7 materials", "Week 6 helps.", 0),
+            ("Go through the new materials", "Those of week 6.", 1),
+            ("Go through week 6 materials", "The new materials.", 1),
+        ] {
+            let mut other = item(10, ONE, title);
+            other.description = Some(notes.into());
+            let facts = record(&case, note(""), 0).facts;
+            let found = new_materials(&facts, &plan(vec![item(3, ONE, six), other]));
+            assert_eq!(found.len(), count, "{title}: {notes}");
         }
         // What is there already can be read in as many tasks as it takes.
         let here = format!("Course: {ONE} One\nWeek 6 materials:\n- [x] Slides.md\n");

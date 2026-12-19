@@ -247,8 +247,9 @@ fn a_good_plan_goes_on_to_what_is_not_there_yet() {
         "what a title plainly tells",
         "ordinary advice",
         "a lecture or a reading of a later week of classes that the plan covers",
+        "or to look back over them later, though the course data don't have them yet",
         "also where several tasks do so for the same week",
-        "But such a task is a yes if it says what is in them",
+        "But such a task is a yes if it says more than that about what is in them",
         "the current or an earlier week whose materials are listed as none",
         "a week after the plan's last day",
     ] {

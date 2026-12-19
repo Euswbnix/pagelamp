@@ -291,8 +291,9 @@ in the materials word for word, in the same language.
 A plan of any length may go on to what isn't there yet: "Go through the new week 6 materials once they
 are posted", or the next lecture, counted as one a week after the last one given. To code that is fine
 for a later week that the plan covers. For a week after the plan's last day, or one that has begun and
-is listed without materials, it is a hint. Whether such a task claims to know what the materials hold is
-for the judge to say.
+is listed without materials, it is a hint. Where no chapter, lab or tutorial is given at all, one with a
+number is a hint in a plan of more than two weeks, up to the number of its last week, and wrong in a
+shorter one. Whether such a task claims to know what the materials hold is for the judge to say.
 
 A fault is the model's or PageLamp's. Where PageLamp itself sent a wrong day, left a deadline out,
 scheduled work on a free day or put more into one of the plan's weeks, counted from its first day, than
