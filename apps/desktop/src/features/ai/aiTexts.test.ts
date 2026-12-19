@@ -135,12 +135,16 @@ const LINES: Record<string, { en: RegExp; "zh-CN": RegExp }> = {
   "Days off": { en: /days off/, "zh-CN": /休息日/ },
 };
 
-/** Lines that tell the model about the calendar or about what is sent, nothing of the student's. */
+/**
+ * Lines that tell the model about the calendar, about what is sent or about the room for its answer,
+ * nothing of the student's.
+ */
 const NOTHING_NEW = [
   "This week",
   "The next days",
   "Only the first part of these materials is given, the rest was too long",
   "The list isn't complete",
+  "Tasks",
 ];
 
 describe("the features this build has", () => {
