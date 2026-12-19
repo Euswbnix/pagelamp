@@ -23,7 +23,7 @@ use pagelamp_core::ai::{
 use pagelamp_core::calendar::candidates::{CandidateLeftOut, CandidateReason};
 use pagelamp_core::calendar::proof::NotShownCode;
 use pagelamp_core::calendar::proposal::CalendarProposal;
-use pagelamp_core::dates::{days_between, week_one_monday};
+use pagelamp_core::dates::{days_between, monday_of, week_one_monday};
 use pagelamp_core::model::*;
 use pagelamp_core::secrets::{MemorySecrets, SecretBackend};
 use pagelamp_core::store::{GenerationStatus, Store};
@@ -2039,6 +2039,46 @@ fn app_with_a_bare_outline(dir: &Path) -> App {
     let kind = MaterialKind::File;
     add_material(&store, "202", "file/o", kind, "Course outline", &dates);
     app
+}
+
+/// A full-year course whose outline gives only the first class of the first half: the card says the
+/// week that accepting gives, also past the length of a half.
+#[test]
+fn a_proposal_for_a_full_year_course_says_the_week_accepting_gives() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let store = Store::open(&app.db_path()).unwrap();
+    // The Tuesday 20 weeks before this week's, whatever day it is today.
+    let first = monday_of(day(0)) - TimeDelta::days(20 * 7 - 1);
+    store
+        .upsert_course(&CourseUpsert {
+            id: course_id("137"),
+            source_id: SOURCE.into(),
+            external_id: "137".into(),
+            code: Some("DEMO137".into()),
+            name: "Demo course 137".into(),
+            term_start: None,
+            term_end: None,
+            url: None,
+            syllabus_text: None,
+            lms: LmsCourseInfo {
+                term_name: Some("Full Year".into()),
+                ..LmsCourseInfo::default()
+            },
+        })
+        .unwrap();
+    let dates = format!("Classes begin {}.", spoken(first));
+    let kind = MaterialKind::File;
+    add_material(&store, "137", "file/y", kind, "Course outline", &dates);
+    app.scan_course_calendar("DEMO137").unwrap().unwrap();
+
+    let shown = app.course_calendar("DEMO137").unwrap().proposals.remove(0);
+    assert_eq!(shown.resulting_week_today, Some(21), "{shown:?}");
+    assert_eq!(shown.resulting_phase, CoursePhase::Teaching);
+    app.accept_calendar_proposal(shown.id, None).unwrap();
+    let timeline = app.course_timeline("DEMO137").unwrap();
+    assert_eq!(timeline.current_week, shown.resulting_week_today);
+    assert_eq!(timeline.phase, shown.resulting_phase);
 }
 
 /// "These dates are right" ends the estimate without a change of the dates, once.

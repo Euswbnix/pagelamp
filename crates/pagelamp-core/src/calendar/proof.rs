@@ -436,6 +436,9 @@ impl Place<'_> {
     fn read_sentence(&self, sentence: &str, facts: &mut Facts) {
         let dates = find_dates(sentence, self.order);
         self.read_classes(sentence, &dates, facts);
+        if forms::has_unread_class_day(sentence, &dates) {
+            facts.unread.push(self.quote(sentence));
+        }
         let weeks = wording::week_tokens(sentence, &dates);
         for date in &dates {
             if let Some(week) = wording::week_beside(sentence, date) {
@@ -1405,6 +1408,66 @@ mod tests {
         };
         assert_eq!(left(true), []);
         assert_eq!(left(false), []);
+    }
+
+    /// An outline in German with a few English labels, as the scan can read it: it passes, and
+    /// each of these sentences about days off or the last class stops it.
+    #[test]
+    fn german_sentences_about_days_off_are_noticed() {
+        let mut table = String::from("Week | Datum | Thema\n");
+        let mut number = 0;
+        for week in 0..14 {
+            let monday = add_days(day("2026-09-07"), 7 * week);
+            if week != 7 {
+                number += 1;
+                let (from, to) = (monday.format("%d.%m."), add_days(monday, 4));
+                let to = to.format("%d.%m.%Y");
+                table += &format!("{number} | {from}–{to} | Karten und Übung zum Thema\n");
+            }
+        }
+        let left = |line: &str| {
+            left(&format!(
+                "DEM101 Seminarplan, Fall 2026\nDas ist der Plan für die Vorlesung und die Übung.\n\
+                 First session: 08.09.2026\nLast session: 08.12.2026\n\
+                 Reading week: 26.10.2026–30.10.2026\n{line}\n\n{table}"
+            ))
+        };
+        for line in [
+            "",
+            "Am 17.11. sind noch 25 Plätze frei.",
+            "Die Mittagspause ist von 12 bis 13 Uhr.",
+            "Die Klausur findet am 17.11.2026 statt.",
+            "Erste Sitzung: 08.09.2026. Letzte Sitzung: 08.12.2026.",
+        ] {
+            assert_eq!(left(line), [], "{line}");
+        }
+        for line in [
+            "Die Sitzungen am 10.11. und 17.11. entfallen.",
+            "Die Sitzungen am 10.11. und 17.11. fallen aus.",
+            "Die Sitzungen fallen am 10.11. und 17.11. leider aus.",
+            "Am 17.11.2026 findet die Sitzung nicht statt.",
+            "Am 10. und 17. November finden keine Sitzungen statt.",
+            "Am 17. November findet kein Kolloquium statt.",
+            "Am 17.11.2026 kein Unterricht.",
+            "Am 17.11.2026 ist kein Seminar.",
+            "Unterrichtsfrei: 17.11.2026",
+            "Keine Vorlesungen am 17.11.2026.",
+            "Keine Lehrveranstaltung am 17.11.2026.",
+            "Keine Lehrveranstaltungen am 17.11.2026.",
+            "Lesewoche 16.11.–20.11.2026",
+            "Vorlesungspause 16.11.–20.11.2026",
+            "Semesterpause 16.11.–20.11.2026",
+            "Weihnachtspause ab 17.11.2026",
+        ] {
+            assert_eq!(left(line), [DaysOff], "{line}");
+        }
+        for line in [
+            "Letzte Sitzung: 1.12.",
+            "Erste Vorlesung: 15.9.",
+            "Vorlesungsende 1.12.",
+        ] {
+            assert_eq!(left(line), [UnreadDate], "{line}");
+        }
     }
 
     #[test]
