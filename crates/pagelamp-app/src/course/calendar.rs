@@ -344,13 +344,16 @@ impl App {
             .transpose()?
             .map(|calendar| (calendar, row.dates.clone()));
         let accepted = store.in_transaction(|store| {
-            if own {
-                let settled = CalendarChecks {
-                    not_shown: Vec::new(),
-                    disagrees_with_notes: false,
+            if own || edited.is_some() {
+                let mut checks = CalendarChecks {
+                    saved: true,
                     ..row.checks.clone()
                 };
-                store.set_calendar_checks(proposal_id, &settled)?;
+                if own {
+                    checks.not_shown.clear();
+                    checks.disagrees_with_notes = false;
+                }
+                store.set_calendar_checks(proposal_id, &checks)?;
             }
             let accepted = store.accept_calendar_proposal(proposal_id, edited, Utc::now())?;
             super::session::forget_copied(store, &accepted.course_id)?;
@@ -1051,6 +1054,7 @@ fn checks_of(assembled: &Assembled) -> CalendarChecks {
         low_quality: assembled.low_quality,
         passing: assembled.passing,
         disagrees_with_notes: assembled.disagrees_with_notes,
+        saved: false,
         resulting_week_today: assembled.resulting_week_today,
         resulting_phase: Some(assembled.resulting_phase),
         changes: assembled.changes.clone(),

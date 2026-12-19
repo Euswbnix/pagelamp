@@ -1903,6 +1903,11 @@ export interface ProposedDate {
   date: string;
   end?: string | null;
   evidence: DateEvidence[];
+  /**
+   * For `break_span`: a reading week of the school's calendar that no material names. It has
+   * no quote.
+   */
+  from_institution?: boolean;
   kind: DateKind;
   label: string;
   numbered?: boolean | null;

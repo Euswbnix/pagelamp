@@ -24,7 +24,8 @@ use crate::dates::course_date;
 use crate::ingest::sha256_hex;
 use crate::model::{Course, EventKind, Timestamp};
 use crate::store::Store;
-use crate::term::{BreakKind, CoursePhase, ResolvedTerm};
+use crate::term::institution::InstitutionTerm;
+use crate::term::{CoursePhase, ResolvedTerm};
 use crate::views::{AsOf, CourseData};
 
 /// What every reader of one course's calendar shares.
@@ -84,6 +85,7 @@ pub fn reading_inputs(
     }
     let resolution = &resolved.resolution;
     let lms = &data.term_data.lms;
+    let school = resolved.institution.as_ref();
     let first_class_event = data
         .events
         .iter()
@@ -113,13 +115,11 @@ pub fn reading_inputs(
                 .iter()
                 .map(|o| (o.day, o.week))
                 .collect(),
-            school_reading_weeks: resolved
-                .institution
-                .iter()
-                .flat_map(|term| &term.breaks)
-                .filter(|b| b.kind == BreakKind::ReadingWeek)
-                .map(|b| b.span)
+            school_reading_weeks: school
+                .into_iter()
+                .flat_map(InstitutionTerm::reading_weeks)
                 .collect(),
+            school_first_class: school.map(InstitutionTerm::first_class),
             ..CrossChecks::default()
         },
         current_week: timeline.current_week,

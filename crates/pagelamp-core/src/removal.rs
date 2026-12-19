@@ -112,6 +112,8 @@ pub struct CourseSettings {
     /// PageLamp doubted that calendar (`CalendarInForce::in_doubt`): the restored one counts
     /// weeks at Medium too.
     pub calendar_in_doubt: bool,
+    /// The student had saved it (`CalendarInForce::saved`).
+    pub calendar_saved: bool,
     /// Where that calendar came from and its fingerprint, so a restore brings back the same
     /// kind of calendar: a 0.1 calendar the student never checked stays one (`legacy`). A
     /// record written before these were kept has `None`: it comes back as `restored`.

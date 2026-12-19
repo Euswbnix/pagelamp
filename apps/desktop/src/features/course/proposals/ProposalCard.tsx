@@ -42,6 +42,8 @@ interface Question {
   required: boolean;
   /** "No break then" is an answer too (the index after the last option). */
   orNone: boolean;
+  /** The last option is the school calendar's. */
+  orSchools?: boolean;
 }
 
 /** A conflict that no choice of a date settles: the student reads it, and edits if needed. */
@@ -113,6 +115,7 @@ export function ProposalCard({
         options: c.options,
         required: true,
         orNone: c.kind === "break_span",
+        orSchools: c.code === "differs_from_institution_calendar",
       })),
   ];
   const unanswered = questions.some((q) => q.required && answers[q.key] === undefined);
@@ -219,7 +222,7 @@ export function ProposalCard({
             <h4 className="text-sm font-medium">{t("card.datesTitle")}</h4>
             <ul className="space-y-3">
               {proposal.dates.map((d) => (
-                <li key={`${d.kind}-${d.segment}-${d.date}`} className="space-y-1.5">
+                <li key={`${d.kind}-${d.segment}-${d.date}-${d.end ?? ""}`} className="space-y-1.5">
                   <p className="text-sm">
                     <span className="font-medium">{kindLabel(d)}</span>
                     {d.kind === "break_span" && d.break_kind ? (
@@ -231,6 +234,9 @@ export function ProposalCard({
                     {" — "}
                     {when(d)}
                   </p>
+                  {d.from_institution ? (
+                    <p className="text-sm text-muted-foreground">{t("card.fromSchool")}</p>
+                  ) : null}
                   {d.evidence.map((e) => (
                     <QuoteCard key={`${e.material_id}-${e.quote}`} evidence={e} />
                   ))}
@@ -362,6 +368,8 @@ function ChoiceQuestion({
         {question.options.map((option, i) => {
           const id = `${legendId}-${i}`;
           const from = option.evidence[0]?.title ?? "";
+          const isSchools = question.orSchools && i === question.options.length - 1;
+          const own = isSchools ? "card.optionSchool" : "card.optionOwn";
           return (
             <div key={id} className="space-y-1.5">
               <div className="flex items-center gap-2">
@@ -369,7 +377,7 @@ function ChoiceQuestion({
                 <Label htmlFor={id} className="font-normal">
                   {from
                     ? t("card.optionFrom", { date: when(option), title: from })
-                    : t("card.optionOwn", { date: when(option) })}
+                    : t(own, { date: when(option) })}
                 </Label>
               </div>
               <div className="pl-6">

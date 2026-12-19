@@ -257,13 +257,19 @@ On the main branch for the next pre-release; in no release yet.
   version shows all of *What's new* once more. Someone new who quits during the first steps no
   longer gets *What's new* at the next start.
 - Dates read from a syllabus by an AI model or your AI app: PageLamp no longer loses dates that
-  were read correctly. It now knows French dates, ranges that name the month once at the end ("the
-  26th to the 30th of October"), dates broken at the end of a line, weeks in Markdown tables, in
+  were read correctly. It now knows French and German dates, ranges that name the month once at the end
+  ("the 26th to the 30th of October"), dates broken at the end of a line, weeks in Markdown tables, in
   tables whose week column isn't the first one and in tables with two lectures a week, and uses a
   break that only the schedule table names. The scan without AI gains from part of this (English
   text with such dates, tables from web pages with empty cells, sentences wrapped over several
-  lines); it still doesn't read French outlines or Markdown tables with bars.
-- Outlines whose file names have underscores are found.
+  lines); it still doesn't read French or German outlines, or Markdown tables with bars.
+- More course outlines are found by their names: names with underscores or with their words joined,
+  "Module guide", "Course handbook", "Unit profile", "Plan de cours", "Descriptif du cours",
+  "Seminarplan", "Kursübersicht", "课程说明" and the like, and files that are named only after the
+  course and hold its dates. Names that much else has too ("Learning guide", "Organisatorisches",
+  "Essay 1 outline"), and those of a series ("Module Guide 1" to "10"), count only when the text has
+  a dated schedule. Titles of graded work stay out, also beside such a name ("Assignment 2 - Teaching
+  plan"). As before, you see which materials would be read, and can remove any of them.
 - Proposed dates are there to compare with your outline, and nothing is accepted unseen. PageLamp
   reads the outline a second time itself and lists what it doesn't show in plain words: the first or
   last class, which week number follows a break, the year, or days off it can't place ("The outline
@@ -278,6 +284,13 @@ On the main branch for the next pre-release; in no release yet.
   that don't fit. Dates beside "due", "quiz" or "exam" aren't taken for the start of a week, a break
   or a first or last class. Week numbers that are worked out skip a reading week the schedule
   doesn't number, also in the second half of a full-year course.
+- When your outline names no reading week, accepting its dates no longer takes away the one of the
+  university's calendar, which made every later week one too high. It comes with the proposal, marked
+  as the university calendar's, and you can take it out with *Edit…*. A full-year outline that names
+  only the fall's reading week is no longer asked about the winter's. A course whose dates you
+  accepted before, without any break, says that breaks aren't known.
+- Dates from an outline no longer disagree with your professor's materials only because next week's
+  slides are posted on Thursdays or Fridays.
 - When an outline gives two dates for the same thing, the proposal asks you which one is right.
   Choosing the dates of a break, or that there is none, now changes the calendar you accept.
 - More words are understood: days "cancelled" or "closed", breaks and recesses by their other names,

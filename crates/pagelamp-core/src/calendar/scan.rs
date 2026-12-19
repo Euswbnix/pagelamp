@@ -27,6 +27,7 @@ use super::MAX_BREAK_DAYS;
 use super::extraction::{
     CalendarExtraction, ClaimKind, ExtractedClaim, ExtractedWeek, NotFound, StatedTerm, WeekKind,
 };
+use super::text::TextPart;
 use super::validate::{MAX_QUOTE_CHARS, MIN_QUOTE_CHARS, SourceMaterial, days_to};
 use super::wording;
 use crate::dates::parse::{
@@ -222,6 +223,25 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
         weeks,
         not_found,
     }
+}
+
+/// How many weeks of a schedule with dates of their own a text has.
+pub(super) fn dated_weeks(parts: &[TextPart], is_near: impl Fn(i32) -> bool) -> usize {
+    let source = SourceMaterial {
+        material_id: String::new(),
+        title: String::new(),
+        url: None,
+        published_at: None,
+        parts: parts.to_vec(),
+    };
+    let found = scan(&HashMap::from([(String::new(), source)]));
+    // ("2026-09-08" or "09-08": `date_text`)
+    let year = |date: &str| date.get(..4)?.parse::<i32>().ok();
+    let dated = found.weeks.iter().filter(|row| {
+        let date = row.starts_on.as_deref();
+        date.is_some_and(|date| year(date).is_none_or(&is_near))
+    });
+    dated.map(|row| row.week).collect::<BTreeSet<_>>().len()
 }
 
 /// What the materials state in plain words, as a second look at another reader's answer: fewer

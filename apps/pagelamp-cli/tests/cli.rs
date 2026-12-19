@@ -1743,6 +1743,85 @@ fn one_course_s_dates_serve_and_copy_to_the_others_of_its_session() {
     );
 }
 
+/// The outline names no reading week: the proposal has the one of the university's calendar, and
+/// says whose it is.
+#[test]
+fn a_proposal_says_which_reading_week_is_the_universitys() {
+    use pagelamp_core::model::{Chunk, MaterialKind, MaterialUpsert, TextStatus};
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    ok(&pagelamp(&home, &["courses"]));
+    let store = Store::open(&db_path_in(&home)).unwrap();
+    let source = "canvas:q.utoronto.ca";
+    let (course, code) = (format!("{source}/course/1"), "DEM332H5 F LEC0101 20269");
+    store
+        .upsert_source(&SourceRecord {
+            id: source.into(),
+            kind: SourceKind::Canvas,
+            label: "Demo LMS".into(),
+            config: json!({}),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+    store
+        .upsert_course(&CourseUpsert {
+            id: course.clone(),
+            source_id: source.into(),
+            external_id: "1".into(),
+            code: Some(code.into()),
+            name: "Demo".into(),
+            term_start: None,
+            term_end: None,
+            url: None,
+            syllabus_text: None,
+            lms: LmsCourseInfo::default(),
+        })
+        .unwrap();
+    let outline = format!("{source}/file/1");
+    store
+        .upsert_material(&MaterialUpsert {
+            id: outline.clone(),
+            course_id: course,
+            module_id: None,
+            kind: MaterialKind::File,
+            title: "Course outline.pdf".into(),
+            url: None,
+            local_path: None,
+            mime: None,
+            published_at: None,
+            week_hint: None,
+        })
+        .unwrap();
+    store
+        .set_text_state(&outline, TextStatus::Ok, None, Some("h1"))
+        .unwrap();
+    let words = "Classes begin Tuesday, September 8, 2026. Last day of classes: December 8, 2026.";
+    let chunk = Chunk {
+        material_id: outline.clone(),
+        ord: 0,
+        locator: None,
+        text: words.into(),
+    };
+    store.replace_chunks(&outline, &[chunk]).unwrap();
+    drop(store);
+
+    let said = ok(&pagelamp(&home, &["course", "calendar", code, "--scan"]))
+        + &ok(&pagelamp(&home, &["course", "calendar", code]));
+    let mut lines = said.lines().skip_while(|line| !line.contains("2026-10-26"));
+    assert!(
+        lines.next().is_some_and(|line| line.contains("2026-10-30")),
+        "{said}"
+    );
+    assert_eq!(
+        lines.next().unwrap_or_default().trim(),
+        "from the university's calendar; your materials don't name it",
+        "{said}"
+    );
+}
+
 /// `course calendar --accept` shows what the outline leaves open and waits for `--yes`; the
 /// weeks then count as an estimate until `--confirm`.
 #[test]

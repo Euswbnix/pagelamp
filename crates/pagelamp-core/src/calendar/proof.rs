@@ -588,6 +588,7 @@ pub(super) struct Claimed<'a> {
     pub numbering: &'a Numbering,
     /// Each half's first and last class, with their quotes.
     pub classes: Vec<[Option<Quoted<'a>>; 2]>,
+    /// The breaks with their quotes: without one it is the school's, shown as its own.
     pub breaks: Vec<(DateSpan, &'a [DateEvidence])>,
     /// Its one half is only a part of a full-year course.
     pub half_missing: bool,
@@ -745,7 +746,7 @@ impl Claimed<'_> {
         for half in 0..self.classes.len() {
             let weeks: Vec<NaiveDate> = self.table.mondays(half).collect();
             let (starts, ends) = self.shown_ends(half, &shown);
-            let mut taken = false;
+            let (mut taken, mut schools) = (false, false);
             for (span, evidence) in &self.breaks {
                 let own: Vec<usize> = (0..weeks.len())
                     .filter(|at| makes_break_week(span, weeks[*at]))
@@ -753,6 +754,12 @@ impl Claimed<'_> {
                 let (Some(from), Some(to)) = (own.first(), own.last()) else {
                     continue;
                 };
+                // Nothing in the materials is about the school's week: that the numbers start and
+                // end right shows how they go past it.
+                if evidence.is_empty() {
+                    schools = true;
+                    continue;
+                }
                 taken = true;
                 let before = weeks[..*from].iter().rfind(|week| !is_break(**week));
                 let after = weeks[*to + 1..].iter().find(|week| !is_break(**week));
@@ -778,7 +785,7 @@ impl Claimed<'_> {
                 let what = NotShown::new(NotShownCode::SecondHalfNumber, 1);
                 let date = self.classes[1][0].map(|(date, _)| date);
                 out.push(NotShown { date, ..what }.week(Some(self.numbering.first[1])));
-            } else if !taken && !(starts && ends) {
+            } else if (!taken || schools) && !(starts && ends) {
                 out.push(NotShown::new(NotShownCode::WeekNumbers, half));
             }
         }

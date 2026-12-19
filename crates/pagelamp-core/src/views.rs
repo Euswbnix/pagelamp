@@ -1234,6 +1234,7 @@ fn calendar_in_force(
             not_shown: !row.checks.not_shown.is_empty(),
             stale,
             copied,
+            saved: row.checks.saved,
         }),
         status,
     ))

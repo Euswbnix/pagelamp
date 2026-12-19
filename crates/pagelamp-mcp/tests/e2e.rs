@@ -2016,6 +2016,7 @@ async fn structure_outputs_carry_no_calendar_text() {
             week: None,
             break_kind: None,
             numbered: None,
+            from_institution: false,
         }],
         checks: CalendarChecks::default(),
         manifest: Vec::new(),

@@ -2221,6 +2221,8 @@ pub struct ProposedDate {
     pub week: Option<u32>,
     pub break_kind: Option<BreakKind>,
     pub numbered: Option<bool>,
+    #[uniffi(default)]
+    pub from_institution: bool,
 }
 
 #[uniffi::remote(Enum)]

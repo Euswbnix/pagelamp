@@ -1304,6 +1304,7 @@
 "proposals.batch.dates.breakNumbered" = "%1$@: %2$@ (its week has a number)";
 "proposals.batch.dates.breaks" = "Breaks";
 "proposals.batch.dates.first" = "First class";
+"proposals.batch.dates.fromSchool" = "%1$@, from the university's calendar";
 "proposals.batch.dates.last" = "Last class";
 "proposals.batch.dates.noBreaks" = "none found";
 "proposals.batch.dates.today" = "Today";
@@ -1366,6 +1367,7 @@
 "proposals.card.editTitle" = "Edit the proposed dates";
 "proposals.card.fileUnavailable" = "%1$@ isn't on this computer, or it isn't a document PageLamp opens.";
 "proposals.card.found" = "Dates found. Compare them with your outline.";
+"proposals.card.fromSchool" = "From the university's calendar. Your materials don't name it.";
 "proposals.card.kind.break_span" = "Break";
 "proposals.card.kind.exam_period" = "Exam period";
 "proposals.card.kind.final_exam" = "Final exam";
@@ -1380,6 +1382,7 @@
 "proposals.card.optionFrom" = "%1$@ — from %2$@";
 "proposals.card.optionNoBreak" = "No break then";
 "proposals.card.optionOwn" = "%1$@ — from the dates PageLamp worked out";
+"proposals.card.optionSchool" = "%1$@ — from the university's calendar";
 "proposals.card.phase.break" = "break";
 "proposals.card.phase.ended" = "ended";
 "proposals.card.phase.exam_period" = "exam period";
