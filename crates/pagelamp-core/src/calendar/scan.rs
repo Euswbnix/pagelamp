@@ -126,6 +126,11 @@ static HEADER_LINE: LazyLock<Regex> = LazyLock::new(|| {
     regex(r"(?i)^\s*(?:week|wk|semaine|sem\.?|周次|周|週)(?-u:\b)?\s*(?:\||\t|\s{2,}|,)\s*\S")
 });
 
+/// Whether a line names the week column and others after it.
+pub(super) fn heads_columns(line: &str) -> bool {
+    HEADER_LINE.is_match(line)
+}
+
 /// The first cell of a one-cell-per-line table's header.
 static HEADER_CELL: LazyLock<Regex> =
     LazyLock::new(|| regex(r"(?i)^\s*(?:week|wk|semaine|sem\.?|周次|周|週)\s*$"));
@@ -301,7 +306,7 @@ fn all_text(source: &SourceMaterial) -> String {
 
 /// Whether the line at `index` heads a table whose columns can't be told apart ("Week
 /// Wednesday Topic"): it has no number, and the next line starts with one and a date.
-fn heads_rows(lines: &[&str], index: usize, order: Option<NumericOrder>) -> bool {
+pub(super) fn heads_rows(lines: &[&str], index: usize, order: Option<NumericOrder>) -> bool {
     static WEEK_FIRST: LazyLock<Regex> =
         LazyLock::new(|| regex(r"(?i)^\s*(?:week|wk|semaine|sem\.?|周次|周|週)(?-u:\b)?[^\d]*$"));
     let next = lines.get(index + 1).copied().unwrap_or_default();
