@@ -19,7 +19,7 @@
 use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::Duration;
+use chrono::{Duration, NaiveDate};
 use rusqlite::{Row, params};
 use serde::{Deserialize, Serialize};
 
@@ -128,6 +128,10 @@ pub struct CalendarChecks {
     pub resulting_week_today: Option<u32>,
     pub resulting_phase: Option<CoursePhase>,
     pub changes: Vec<CalendarChange>,
+    /// The weeks (their material, number and day) that were called off already when they were read,
+    /// behind the words an AI quoted: "Week 8 (October 27)" of "Week 8 (October 27): Mammals -
+    /// class cancelled". That is no news when the material changes.
+    pub off_when_read: Vec<(String, u32, NaiveDate)>,
 }
 
 /// Where an AI-read calendar came from (the "AI-generated · backend · model · date" label).
@@ -431,7 +435,7 @@ impl Store {
             // A week is there as long as a row gives it the same day, whatever its topic is now.
             // One that these dates have off can say so now. (A dismissed proposal is answered as
             // it was: the dates in force can have classes in that week.)
-            let is_off = |day: chrono::NaiveDate| {
+            let is_off = |day: NaiveDate| {
                 let mut breaks = row.calendar.breaks.iter();
                 !is_dismissed && breaks.any(|b| b.span.start <= day && day <= b.span.end)
             };
@@ -444,7 +448,11 @@ impl Store {
                 else {
                     return (is_quoted, is_quoted);
                 };
-                let was_off = is_off(day);
+                let mut off_when_read = row.checks.off_when_read.iter();
+                let is_this = |(material, number, date): &(String, u32, NaiveDate)| {
+                    (material, *number, *date) == (&entry.material_id, week, day)
+                };
+                let was_off = is_off(day) || off_when_read.any(is_this);
                 let counts = match is_quoted {
                     true => !schedule.calls_off(week, day, words, was_off),
                     false => schedule.gives_week(week, day, words, was_off),
@@ -1990,6 +1998,68 @@ mod tests {
                 }],
             )
             .unwrap();
+    }
+
+    /// A week that was off when it was read is no news. Another week is, and so is the same week
+    /// in another material, or the one with its number in the other half of a year.
+    #[test]
+    fn only_the_week_that_was_off_when_it_was_read_is_no_news() {
+        use crate::calendar::assemble::DateKind;
+        use crate::calendar::validate::DateEvidence;
+
+        let rows = |week_2: &str, week_3: &str| {
+            format!("Week 2 (September 15): Kiln{week_2}\nWeek 3 (September 22): Glass{week_3}\n")
+        };
+        let off = " - class cancelled";
+        let others = vec![
+            ("m1", 3, "2026-09-22"),
+            ("m2", 2, "2026-09-15"),
+            ("m1", 2, "2027-01-19"),
+        ];
+        for (known, stale) in [(vec![("m1", 2, "2026-09-15")], false), (others, true)] {
+            let store = demo_store();
+            add_material(&store, "m1", "h1", &rows("", ""));
+            let mut row = proposal(CalendarOrigin::Ai, "2026-09-08", "f1");
+            row.dates = [
+                (2, "2026-09-15", "Week 2 (September 15)"),
+                (3, "2026-09-22", "Week 3 (September 22)"),
+            ]
+            .map(|(week, day, quote)| ProposedDate {
+                kind: DateKind::WeekStart,
+                segment: 0,
+                date: date(day),
+                end: None,
+                label: String::new(),
+                evidence: vec![DateEvidence {
+                    material_id: "m1".into(),
+                    title: "Syllabus".into(),
+                    locator: None,
+                    quote: Some(quote.into()),
+                    url: None,
+                    derived: false,
+                }],
+                alternatives: Vec::new(),
+                week: Some(week),
+                break_kind: None,
+                numbered: None,
+                from_institution: false,
+            })
+            .into();
+            let known = known.into_iter();
+            row.checks.off_when_read = known
+                .map(|(id, week, day)| (id.to_string(), week, date(day)))
+                .collect();
+            let id = store
+                .insert_calendar_proposal(&row, at("2026-09-20"))
+                .unwrap();
+            let accepted = store
+                .accept_calendar_proposal(id, None, at("2026-09-21"))
+                .unwrap();
+            add_material(&store, "m1", "h2", &rows(off, ""));
+            assert_eq!(store.calendar_staleness(&accepted).unwrap().stale, stale);
+            add_material(&store, "m1", "h3", &rows(off, off));
+            assert!(store.calendar_staleness(&accepted).unwrap().stale);
+        }
     }
 
     #[test]

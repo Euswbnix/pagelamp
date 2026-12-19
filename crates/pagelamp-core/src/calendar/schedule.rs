@@ -9,7 +9,7 @@ use super::text::TextPart;
 use super::validate::{DateEvidence, MAX_QUOTE_CHARS, heads_week_column};
 use super::wording::{
     cell_number, heading_of, headings_at, heads_week, heads_work, is_beside_classes, row_number,
-    says_no_classes, week_dates,
+    says_no_classes, week_dates, with_weekdays,
 };
 use crate::dates::parse::{
     DateMention, NumericOrder, find_dates, leading_week_number, normalise, numeric_order,
@@ -169,14 +169,28 @@ impl Schedule {
         let quote = normalise(words.quote.as_deref().unwrap_or_default());
         let rows = self.rows_of(week, day, words);
         let is_gone = |at: &usize| {
-            // (A row of its own between two weeks, such as "Reading week", is no cell of the first.)
-            let more = self.lines[*at]
-                .cells
-                .map_or(MAX_ROW_LINES, |cells| cells - 1);
-            let row = self.row_at(*at, rows.day_first, more);
+            let row = self.row_with_its_cells(*at, rows.day_first);
             self.says_now_that_it_is_off(&row, &quote) && !self.has_another_class(week, day, *at)
         };
         !was_off && !rows.at.is_empty() && rows.at.iter().all(is_gone)
+    }
+
+    /// Whether the week's rows call it off behind the `words` of a reading made now. Not where they
+    /// can mean another day, as that week can still be called off later.
+    pub fn is_off_behind(&self, week: u32, day: NaiveDate, words: &DateEvidence) -> bool {
+        let rows = self.rows_of(week, day, words);
+        let is_its_day = |at: &usize| {
+            let row = self.row_with_its_cells(*at, rows.day_first);
+            says_no_classes(&with_weekdays(&row, day, self.order), self.order)
+        };
+        self.calls_off(week, day, words, false) && rows.at.iter().all(is_its_day)
+    }
+
+    /// (A row of its own between two weeks, such as "Reading week", is no cell of the first.)
+    fn row_with_its_cells(&self, at: usize, day_first: bool) -> String {
+        let more = self.lines[at].cells;
+        let more = more.map_or(MAX_ROW_LINES, |cells| cells - 1);
+        self.row_at(at, day_first, more)
     }
 
     /// Whether the week has another class, on another day, in a row right below the one at `at`:

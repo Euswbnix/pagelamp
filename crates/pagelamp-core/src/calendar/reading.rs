@@ -12,11 +12,14 @@ use std::collections::HashMap;
 use chrono::NaiveDate;
 
 use super::CourseCalendar;
-use super::assemble::{AssembleInput, Assembled, BadOutput, CrossChecks, assemble};
+use super::assemble::{
+    AssembleInput, Assembled, BadOutput, CrossChecks, DateKind, ProposedDate, assemble,
+};
 use super::candidates::{CandidateSignals, ScoredCandidate, candidates_in};
 use super::extraction::{CalendarExtraction, ClaimKind, StatedTerm};
 use super::proof;
 use super::scan::{plain_statements, scan};
+use super::schedule::Schedule;
 use super::text::rebuild_parts;
 use super::validate::{SourceMaterial, ValidDate, Validated, ValidationContext, validate};
 use crate::ai_gate::{GatedContext, ManifestEntry};
@@ -205,7 +208,9 @@ impl ReadingInputs {
             .filter(|source| self.sources.contains_key(&source.material_id))
             .map(|source| (source.material_id.clone(), source.clone()));
         let checks = self.second_look(&validated, outlines.collect());
-        self.assemble(&validated, checks, current)
+        let mut assembled = self.assemble(&validated, checks, current)?;
+        assembled.off_when_read = off_when_read(&assembled.dates, sources);
+        Ok(assembled)
     }
 
     /// What the materials the reader had (`read`, by their ids) state in plain words
@@ -314,10 +319,38 @@ impl ReadingInputs {
     }
 }
 
+/// The weeks that their material calls off already, with the material's id: what a later look at it
+/// would take for news (`Store::calendar_staleness`), as a reader may quote a row only in part.
+/// (The keys of `sources` can be handles; a quote names the material itself.)
+fn off_when_read(
+    dates: &[ProposedDate],
+    sources: &HashMap<String, SourceMaterial>,
+) -> Vec<(String, u32, NaiveDate)> {
+    let mut schedules: HashMap<&str, Schedule> = HashMap::new();
+    let mut off = Vec::new();
+    for date in dates.iter().filter(|date| date.kind == DateKind::WeekStart) {
+        let Some(week) = date.week else { continue };
+        for words in &date.evidence {
+            let mut sources = sources.values();
+            let is_its = |source: &&SourceMaterial| source.material_id == words.material_id;
+            let Some(source) = sources.find(is_its) else {
+                continue;
+            };
+            let schedule = schedules
+                .entry(&source.material_id)
+                .or_insert_with(|| Schedule::of(&source.parts));
+            if schedule.is_off_behind(week, date.date, words) {
+                off.push((source.material_id.clone(), week, date.date));
+            }
+        }
+    }
+    off
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::calendar::assemble::{AlternativeDate, CalendarConflict, DateKind, resolution_of};
+    use crate::calendar::assemble::{AlternativeDate, CalendarConflict, resolution_of};
     use crate::calendar::extraction::{ExtractedClaim, ExtractedWeek, WeekKind};
     use crate::calendar::proof::NotShownCode;
     use crate::calendar::text::TextPart;
@@ -426,6 +459,152 @@ pub(super) mod tests {
         inputs
             .propose(&answer(claims, weeks), &inputs.sources, None)
             .unwrap_or_else(|_| panic!("no proposal: {text}"))
+    }
+
+    /// A reader may quote a row only up to its topic. If its week was off already, that is known
+    /// later, also behind the 300 characters of a quote. The quote and the dates stay as they are.
+    #[test]
+    fn a_week_that_is_off_when_it_is_read_is_known() {
+        // The weeks that were off, with the answer's quotes of weeks 1 and 2.
+        let off = |text: &str, quoted: [&str; 2]| -> Vec<u32> {
+            let last = "The last day of classes is Tuesday, December 1, 2026.";
+            let inputs = inputs(&[("outline", &format!("{last}\n{text}"))], FALL);
+            let quoted_days = ["2026-09-08", "2026-09-15"];
+            let weeks = vec![
+                row(1, Some(quoted_days[0]), WeekKind::Teaching, quoted[0]),
+                row(2, Some(quoted_days[1]), WeekKind::Teaching, quoted[1]),
+            ];
+            let claims = vec![claim(ClaimKind::LastClass, "2026-12-01", None, last)];
+            // (An answer names its materials by handles.)
+            let mut answer = answer(claims, weeks);
+            answer
+                .claims
+                .iter_mut()
+                .for_each(|c| c.source = "c1".into());
+            answer.weeks.iter_mut().for_each(|w| w.source = "c1".into());
+            let sources = inputs.sources.values().cloned();
+            let by_handle = sources.map(|source| ("c1".to_string(), source)).collect();
+            let proposal = inputs
+                .propose(&answer, &by_handle, None)
+                .unwrap_or_else(|_| panic!("no proposal: {text}"));
+            let segment = &proposal.calendar.segments[0];
+            let first = (segment.first_class.to_string(), segment.first_week_number);
+            assert_eq!(first, ("2026-09-08".to_string(), 1), "{text}");
+            let weeks = proposal.dates.iter();
+            let weeks = weeks.filter(|date| date.kind == DateKind::WeekStart);
+            let kept: Vec<&str> = weeks
+                .map(|week| week.evidence[0].quote.as_deref().unwrap())
+                .collect();
+            assert_eq!(kept, quoted, "{text}");
+            let off = proposal.off_when_read.into_iter();
+            off.map(|(material, week, day)| {
+                let expected = quoted_days[week as usize - 1];
+                assert_eq!((&material[..], &day.to_string()[..]), ("outline", expected));
+                week
+            })
+            .collect()
+        };
+        let plain = |two: &str, three: &str| {
+            format!(
+                "Week 1 (September 8): {two}\nWeek 2 (September 15): {three}\nWeek 3 (September 22): Sand\n"
+            )
+        };
+        let table = |three: &str| {
+            format!(
+                "Week\tDate\tTopic\tReading\n1\tSept 8\tKiln\tChapter 2\n{three}\n\
+                 3\tSept 22\tSand\tChapter 4\n"
+            )
+        };
+        let cells = |three: &str| {
+            format!("Week\nDate\nTopic\n1\nSept 8\nKiln\n{three}\n3\nSept 22\nSand\n")
+        };
+        let short = ["Week 1 (September 8)", "Week 2 (September 15)"];
+        // (With a list of readings that is longer than a quote may be.)
+        let long = |note: &str| {
+            let readings = "Read on. ".repeat(40);
+            format!(
+                "Week\nDate\nReading\nNotes\n1\nSept 8\nKiln\nRoom 1\n\
+                 2\nSept 15\n{readings}\n{note}\n3\nSept 22\nSand\nRoom 1\n"
+            )
+        };
+        let rows = ["1 Sept 8 Kiln", "2 Sept 15"];
+        for (text, quoted, weeks) in [
+            (plain("Kiln", "Glass"), short, vec![]),
+            (plain("Kiln", "Glass - class cancelled"), short, vec![2]),
+            (plain("Kiln", "Glass; we do not meet"), short, vec![2]),
+            (plain("Kiln", "Glass - quiz 1 cancelled"), short, vec![]),
+            (
+                table("2\tSept 15\tGlass - CANCELLED\tChapter 3"),
+                rows,
+                vec![2],
+            ),
+            (table("2\tSept 15\tGlass\tClass cancelled"), rows, vec![2]),
+            (table("2\tSept 15\tGlass\tNo class Sept 15"), rows, vec![2]),
+            (
+                plain("Kiln", "Class cancelled (make-up class on September 18)"),
+                short,
+                vec![2],
+            ),
+            (plain("Kiln", "No classes September 14-18"), short, vec![2]),
+            (
+                table("2\tSept 15\tGlass - CANCELLED\tEssay 1 due Sept 18"),
+                rows,
+                vec![2],
+            ),
+            (cells("2\nSept 15\nGlass - CANCELLED"), rows, vec![2]),
+            (long("Class cancelled"), rows, vec![2]),
+            (long("Room 1"), rows, vec![]),
+            // Another day, another class of the week, another section, or the tutorials: it isn't off.
+            (
+                plain("Kiln", "Glass, no class on September 17"),
+                short,
+                vec![],
+            ),
+            (
+                plain("Kiln", "Glass (no class September 17, holiday)"),
+                short,
+                vec![],
+            ),
+            (
+                plain("Kiln", "Glass, September 17 class cancelled"),
+                short,
+                vec![],
+            ),
+            (
+                plain("Kiln", "Glass, no class on September 17 and September 18"),
+                short,
+                vec![],
+            ),
+            (table("2\tSept 15\tGlass\tNo class Sept 17"), rows, vec![]),
+            (cells("2\nSept 15\nGlass\nNo class Sept 17"), rows, vec![]),
+            (
+                table("2\tSept 15\tGlass - CANCELLED\tRoom 1\n2\tSept 17\tAsh\tRoom 2"),
+                rows,
+                vec![],
+            ),
+            (
+                table("2\tSept 15\tGlass - CANCELLED\tRoom 1\n2\tSept 15\tGlass\tRoom 2"),
+                rows,
+                vec![],
+            ),
+            (
+                plain("Kiln", "Glass")
+                    + "Tutorials\nWeek 1 (September 8): No class\nWeek 2 (September 15): No class\n",
+                short,
+                vec![],
+            ),
+        ] {
+            assert_eq!(off(&text, quoted), weeks, "{text}");
+        }
+        // A quote that says so itself needs no mark.
+        let whole = [
+            "Week 1 (September 8): Kiln",
+            "Week 2 (September 15): Glass - class cancelled",
+        ];
+        assert_eq!(
+            off(&plain("Kiln", "Glass - class cancelled"), whole),
+            Vec::<u32>::new()
+        );
     }
 
     /// The week number the proposal gives a day.

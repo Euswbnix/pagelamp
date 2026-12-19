@@ -2322,6 +2322,70 @@ async fn a_sync_scans_changed_outlines_into_proposals_once() {
     assert_eq!(app.course_calendar("DEMO707").unwrap().proposals.len(), 1);
 }
 
+/// An AI quotes a row only up to its topic, and its week was off already: no news when another
+/// topic changes. It is when another week is called off.
+#[tokio::test]
+async fn a_week_that_was_off_when_an_ai_read_it_brings_no_proposal() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = App::open_at_with_secrets(temp.path().join("data"), Arc::new(MemorySecrets::new()))
+        .unwrap();
+    let server = with_local_model(&app).await;
+    let root = temp.path().join("Courses");
+    let outline = root.join("DEMO707 Field Methods/Course outline.md");
+    std::fs::create_dir_all(outline.parent().unwrap()).unwrap();
+    let tuesday = |week: i64| week_one_monday(day(-13)) + TimeDelta::days(7 * (week - 1) + 1);
+    let start_of_row = |week: i64| format!("Week {week} ({})", spoken(tuesday(week)));
+    let write = |topics: [&str; 3]| {
+        let rows = (2..).zip(topics);
+        let rows = rows.map(|(week, topic)| format!("{}: {topic}\n", start_of_row(week)));
+        let (first, last) = (first_class_words(), last_class_words());
+        let rows: String = rows.collect();
+        std::fs::write(&outline, format!("# Outline\n\n{first}\n{last}\n\n{rows}")).unwrap()
+    };
+    write(["Maps", "Soils - class cancelled", "Rivers"]);
+    let source = app.add_folder_source(&root, None, None).unwrap();
+    let sync = || app.sync_source(&source.id, pagelamp_app::SyncRequest::default(), |_| {});
+    sync().await.unwrap();
+
+    let mut read = good_extraction();
+    let week = |week: i64| {
+        json!({"week": week, "starts_on": tuesday(week).to_string(), "kind": "teaching",
+               "topic": null, "quote": start_of_row(week), "header_quote": null, "source": "c1"})
+    };
+    read["weeks"] = json!([week(2), week(3), week(4)]);
+    read["not_found"] = json!(["breaks", "exam_period", "final_exam"]);
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(answer(&read))
+        .mount(&server)
+        .await;
+    let options = ReadCalendarOptions::default();
+    let read = app
+        .read_course_calendar("DEMO707", "gen-1", options, |_| {})
+        .await
+        .unwrap();
+    app.accept_calendar_proposal(read.id, None).unwrap();
+    for (topics, is_news) in [
+        (["Maps", "Soils - class cancelled", "Lakes"], false),
+        (["Maps", "Dunes - class cancelled", "Lakes"], false),
+        (
+            ["Maps - class cancelled", "Soils - class cancelled", "Lakes"],
+            true,
+        ),
+    ] {
+        write(topics);
+        sync().await.unwrap();
+        let view = app.course_calendar("DEMO707").unwrap();
+        let in_force = view.accepted.unwrap();
+        assert_eq!(in_force.origin, CalendarOrigin::Ai);
+        assert_eq!(
+            (in_force.stale, view.proposals.len()),
+            (is_news, usize::from(is_news)),
+            "{topics:?}"
+        );
+    }
+}
+
 /// A calendar accepted from the scan comes back dates-only when its course is restored (the
 /// removal record keeps no labels): the scan then offers it in full again, labels and all.
 #[tokio::test]

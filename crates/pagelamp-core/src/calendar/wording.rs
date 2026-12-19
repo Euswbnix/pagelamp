@@ -11,7 +11,7 @@
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use chrono::{NaiveDate, Weekday};
+use chrono::{Datelike, NaiveDate, Weekday};
 use regex::{Match, Regex};
 
 use super::extraction::{ClaimKind, WeekKind};
@@ -1253,6 +1253,22 @@ fn without_dates(mut text: String, order: Option<NumericOrder>) -> String {
         text.replace_range(date.range.clone(), &" ".repeat(date.range.len()));
     }
     text
+}
+
+/// With a weekday for each day but the row's own (`day`). "Week 8 (October 27): Mammals, no class on
+/// October 29" has its class then, as with "no class on Thursday".
+pub(super) fn with_weekdays(row: &str, day: NaiveDate, order: Option<NumericOrder>) -> String {
+    let mut row = row.to_string();
+    let own = (day.month(), day.day());
+    // (From the end, as "Fri" has another length.)
+    for date in find_dates(&row, order).into_iter().rev() {
+        let [start, end] =
+            [date.start, date.end.unwrap_or(date.start)].map(|date| (date.month, date.day));
+        if !(start..=end).contains(&own) {
+            row.replace_range(date.range, "Fri");
+        }
+    }
+    row
 }
 
 /// Whether a row with a day names only what isn't the class: "8 | Oct 30 | Essay 1 due", "Lab 5
