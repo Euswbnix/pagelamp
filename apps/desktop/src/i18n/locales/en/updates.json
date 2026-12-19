@@ -64,8 +64,8 @@
     "openCourses": "Open Courses",
     "topics": {
       "update_check": {
-        "title": "{{product}} now updates itself",
-        "body": "Once a day it downloads a small file from GitHub to see whether there's a new version. GitHub sees your IP address and your {{product}} version, as with any download; nothing about your courses is sent. It always asks before installing anything."
+        "title": "{{product}} now looks for new versions",
+        "body": "Once a day it downloads a small file from GitHub to see whether there's a new version. GitHub sees your IP address and your {{product}} version, as with any download; nothing about your courses is sent. It always asks before installing anything. If you installed it from a .deb or .rpm package, it shows a link to the new version instead."
       },
       "course_weeks": {
         "title": "Weeks and phases for every course",
@@ -85,7 +85,7 @@
       },
       "term_dates": {
         "title": "Weeks can follow your school's term dates",
-        "body": "Where {{product}} knows your school's published term dates, courses without dates of their own now follow them, and a course where you only set the first day takes its breaks and its end from them, so a course's week can change. There you can also use the dates you set for one course for other courses of the same session: open its Timeline tab and go to “Course dates”."
+        "body": "Where {{product}} knows your school's published term dates, courses without dates of their own now follow them. Courses with their own dates keep them and take the reading week from your school's dates. A course where you only set the first day also takes its end from them. So a course's week can change. At such a school you can also use the dates you set for one course for other courses of the same session: open its Timeline tab and go to “Course dates”."
       }
     }
   },

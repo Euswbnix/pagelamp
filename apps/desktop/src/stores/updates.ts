@@ -34,8 +34,8 @@ interface UpdateState {
   noticeDismissed: boolean;
   install: InstallState;
   /**
-   * This launch is the first after an update or an upgrade (post-update banner). Kept from the
-   * first startup_tasks answer that says so, which a later answer may no longer report. Upgraders
+   * This launch is the first after an update or an upgrade, or "What's new" of one was still
+   * waiting to be closed (post-update banner). Kept from the first startup_tasks answer that says so, which a later answer may no longer report. Upgraders
    * from 0.1 have no recorded "from" version, so the banner never names one.
    */
   updated: boolean;
