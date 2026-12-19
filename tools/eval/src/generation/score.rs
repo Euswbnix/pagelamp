@@ -1595,7 +1595,9 @@ fn scheduler_checks(case: &Case, facts: &Facts, plan: &Plan, days: u32) -> Vec<F
         .map(|d| d.weekday().num_days_from_monday())
         .collect();
     let study_days = 7 - u32::try_from(free.len()).unwrap_or(0).min(6);
-    let most = (ask.hours_per_week.unwrap_or(HOURS_PER_WEEK) * 60 / study_days).min(240);
+    // At least 45 minutes, as far as the week's hours go.
+    let week = ask.hours_per_week.unwrap_or(HOURS_PER_WEEK) * 60;
+    let most = (week / study_days).min(240).max(week.min(45));
     let mut per_day: BTreeMap<NaiveDate, u32> = BTreeMap::new();
     for item in &plan.items {
         *per_day.entry(item.date).or_default() += item.minutes;

@@ -108,6 +108,12 @@ const LINES: Record<string, { en: RegExp; "zh-CN": RegExp }> = {
   "Current week": { en: /current week/, "zh-CN": /当前周次/ },
   Week: { en: /current week/, "zh-CN": /当前周次/ },
   "Week materials": { en: /titles, dates .* materials/, "zh-CN": /资料.*标题、日期/ },
+  // For a plan with a quiz or an exam to review for.
+  "Earlier weeks, the newest first": {
+    en: /titles, dates .* materials/,
+    "zh-CN": /资料.*标题、日期/,
+  },
+  "Materials of no week": { en: /titles, dates .* materials/, "zh-CN": /资料.*标题、日期/ },
   "Recent materials": { en: /titles, dates .* materials/, "zh-CN": /资料.*标题、日期/ },
   "Deadlines in the next days": {
     en: /titles, dates .* and deadlines/,
@@ -254,6 +260,7 @@ describe("what the note says is sent", () => {
       "note_context",
       "week_context_including",
       "course_structure",
+      "earlier_weeks",
       "list_deadlines",
       "list_materials",
     ]) {

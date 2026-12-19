@@ -1579,7 +1579,7 @@ impl CourseData {
 
     /// Teaching week of a material per the `week_materials` membership rule: its own week
     /// number, its module's, else the teaching week it was published in by the resolved dates.
-    fn week_of(&self, resolved: &ResolvedTerm, material: &Material) -> Option<u32> {
+    pub(crate) fn week_of(&self, resolved: &ResolvedTerm, material: &Material) -> Option<u32> {
         material
             .week_hint
             .or_else(|| self.module_weeks.get(material.module_id.as_ref()?).copied())
@@ -1589,7 +1589,7 @@ impl CourseData {
             })
     }
 
-    fn view(&self, material: &Material) -> MaterialView {
+    pub(crate) fn view(&self, material: &Material) -> MaterialView {
         let chunk_count = self.chunks_of(&material.id);
         MaterialView {
             id: material.id.clone(),

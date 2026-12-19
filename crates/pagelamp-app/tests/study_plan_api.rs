@@ -290,7 +290,7 @@ async fn a_plan_s_prompt_has_the_day_the_time_and_the_app_s_language() {
     for told in [
         format!("Today: {}", named(day(0))),
         format!("The plan: today to {} (10 days)", named(day(9))),
-        "Study time: 6 hours a week, 72 minutes on each study day".into(),
+        "Study time: 6 hours a week, at most 72 minutes on a study day".into(),
         "Days off: Wednesday, Sunday".into(),
         "Write your answer in Simplified Chinese".into(),
         "found hardest last week".into(),
@@ -322,6 +322,60 @@ async fn a_plan_s_prompt_has_the_day_the_time_and_the_app_s_language() {
         .unwrap();
     let body = String::from_utf8(chat_requests(&server).await[1].body.clone()).unwrap();
     assert!(body.contains("Write your answer in English."));
+}
+
+/// The scheduler knows the day of a course's quiz: the last review is the day before it, though
+/// the first days are just as free.
+#[tokio::test]
+async fn the_last_review_is_the_day_before_the_quiz() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    // Today at noon plus five days: the same day in every time zone of a year.
+    let noon = day(5).and_hms_opt(12, 0, 0).unwrap();
+    let store = Store::open(&app.db_path()).unwrap();
+    store
+        .replace_events(
+            SOURCE,
+            &[Event {
+                id: format!("{SOURCE}/quiz/1"),
+                source_id: SOURCE.into(),
+                course_id: Some(course_id("101")),
+                kind: EventKind::QuizDue,
+                title: "Quiz 1".into(),
+                starts_at: None,
+                ends_at: None,
+                due_at: Some(noon.and_local_timezone(Local).unwrap().with_timezone(&Utc)),
+                url: None,
+                updated_at: Utc::now(),
+                course_hint: None,
+            }],
+        )
+        .unwrap();
+    drop(store);
+    let server = with_local_model(&app).await;
+    let slides = format!("{SOURCE}/file/101");
+    Mock::given(method("POST"))
+        .respond_with(answer(&json!({"tasks": [
+            task(Some("101"), "review", "Go over week 3 once more", &[&slides], 5),
+            task(Some("101"), "read", "Read the week 3 slides", &[&slides], 6),
+        ]})))
+        .mount(&server)
+        .await;
+    let request = StudyPlanRequest {
+        horizon_days: Some(7),
+        hours_per_week: Some(14),
+        ..StudyPlanRequest::default()
+    };
+    let draft = app
+        .generate_study_plan(request, "plan-quiz", |_| {})
+        .await
+        .unwrap();
+    let items = draft.plan.items.iter().map(|i| (&*i.title, i.date));
+    let expected = [
+        ("Read the week 3 slides", day(0)),
+        ("Go over week 3 once more", day(4)),
+    ];
+    assert_eq!(items.collect::<Vec<_>>(), expected);
 }
 
 #[tokio::test]

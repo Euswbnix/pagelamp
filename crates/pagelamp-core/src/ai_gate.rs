@@ -59,7 +59,7 @@
 //! A context can't be built by hand either:
 //! ```compile_fail,E0451
 //! # use pagelamp_core::ai_gate::*;
-//! let context = GatedContext { blocks: Vec::new(), summary: ContextSummary::default(), manifest: ContextManifest::default(), planned: Vec::new() };
+//! let context = GatedContext { blocks: Vec::new(), summary: ContextSummary::default(), manifest: ContextManifest::default(), planned: Vec::new(), tests: Vec::new() };
 //! ```
 
 mod builders;
@@ -74,6 +74,7 @@ pub use builders::{
 };
 pub use clearance::{course_block, text_block};
 
+use chrono::NaiveDate;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -210,6 +211,8 @@ pub struct GatedContext {
     /// The ids of the courses only an item of today's study plan names: a weekly note lists its
     /// title. Not in the summary, which is stored, and whose courses the student sees counted.
     planned: Vec<String>,
+    /// The days of the quizzes and exams a study plan has to be ready for, by course id.
+    tests: Vec<(String, NaiveDate)>,
 }
 
 impl GatedContext {
@@ -220,6 +223,7 @@ impl GatedContext {
             summary: ContextSummary::default(),
             manifest: ContextManifest::default(),
             planned: Vec::new(),
+            tests: Vec::new(),
         }
     }
 
@@ -237,6 +241,12 @@ impl GatedContext {
     pub fn course_ids(&self) -> impl Iterator<Item = &str> {
         let described = self.summary.courses.iter().map(|course| &course.course_id);
         described.chain(&self.planned).map(String::as_str)
+    }
+
+    /// The days of the quizzes and exams in (or the day after) the days a study plan covers, by
+    /// course id: the last review before one goes right before it.
+    pub fn tests(&self) -> &[(String, NaiveDate)] {
+        &self.tests
     }
 
     pub fn manifest(&self) -> &ContextManifest {
@@ -497,6 +507,7 @@ mod tests {
             summary: ContextSummary::default(),
             manifest: ContextManifest::default(),
             planned: Vec::new(),
+            tests: Vec::new(),
         }
     }
 

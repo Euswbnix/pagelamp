@@ -16,7 +16,8 @@
 //!   assessments (rule 4), external links, materials without text, and whatever doesn't fit
 //!   the budget (each material gets a fair share).
 
-use std::collections::BTreeSet;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
 
 use chrono::{Datelike, Duration, NaiveDate, Weekday};
@@ -38,7 +39,7 @@ use crate::model::{
 };
 use crate::planner::{MAX_HORIZON_DAYS, minutes_per_day};
 use crate::store::Store;
-use crate::term::ResolvedTerm;
+use crate::term::{CoursePhase, ResolvedTerm};
 use crate::views::{self, AsOf, CourseData, MaterialView, SessionLends};
 
 /// English words that mark a title as an assessment (whole words, any case) [tunable; open item];
@@ -136,7 +137,7 @@ fn plan_facts(scope: &PlanScope, at: AsOf) -> String {
     if scope.hours_per_week > 0 {
         let _ = write!(
             facts,
-            "\nStudy time: {} hours a week, {} minutes on each study day",
+            "\nStudy time: {} hours a week, at most {} minutes on a study day",
             scope.hours_per_week,
             minutes_per_day(scope.hours_per_week, &scope.days_off)
         );
@@ -174,8 +175,8 @@ fn note_facts(at: AsOf) -> String {
 }
 
 /// Structure only, for a study plan: the courses in scope with their week, this and next
-/// week's materials (titles and ids) and the deadlines in the horizon. Hidden and removed
-/// courses are left out.
+/// week's materials (titles and ids), the deadlines in the horizon and, where there is a test to
+/// review for, the titles of its earlier weeks. Hidden and removed courses are left out.
 pub fn plan_context(store: &Store, scope: &PlanScope, at: AsOf) -> Result<GatedContext, GateError> {
     store
         .in_read_transaction(|store| {
@@ -191,8 +192,27 @@ pub fn plan_context(store: &Store, scope: &PlanScope, at: AsOf) -> Result<GatedC
             let lends = SessionLends::load(store, at, false, None)?;
             let mut context = GatedContext::empty();
             for course in &courses {
-                let text =
-                    course_structure(store, course, at, &lends, scope.horizon_days, &mut context)?;
+                let days = scope.horizon_days;
+                let mut text = course_structure(store, course, at, &lends, days, &mut context)?;
+                // (A day more: a test on the day after the plan is one to be ready for.)
+                let coming = views::deadlines(store, Some(&course.id), days + 1, 0, true, at)?;
+                let tests: Vec<NaiveDate> = coming
+                    .iter()
+                    .map(|deadline| &deadline.event)
+                    .filter(|event| matches!(event.kind, EventKind::QuizDue | EventKind::Exam))
+                    .filter_map(|event| Some(at.local_date(event.when()?)))
+                    .collect();
+                earlier_weeks(
+                    &mut text,
+                    store,
+                    course,
+                    at,
+                    &lends,
+                    !tests.is_empty(),
+                    &mut context,
+                )?;
+                let tests = tests.into_iter().map(|day| (course.id.clone(), day));
+                context.tests.extend(tests);
                 context.blocks.push(Block::Structure(text));
             }
             context.state_first(plan_facts(scope, at));
@@ -555,6 +575,69 @@ fn course_structure(
     let deadlines = views::deadlines(store, Some(&course.id), days, 0, true, at)?;
     list_deadlines(&mut text, &deadlines, days, at);
     Ok(text)
+}
+
+/// Most titles of earlier weeks a study plan's context holds for a course [tunable].
+const EARLIER_TITLES: usize = 80;
+
+/// The titles of a course's earlier weeks, for a study plan with a quiz or an exam to review for
+/// (`for_a_test`) or in the course's exam period: without them a plan for the finals knows the
+/// last two weeks' materials or, two weeks after the last class, none. The newest weeks first,
+/// then the materials of no week, `EARLIER_TITLES` in all.
+fn earlier_weeks(
+    text: &mut String,
+    store: &Store,
+    course: &Course,
+    at: AsOf,
+    lends: &SessionLends,
+    for_a_test: bool,
+    context: &mut GatedContext,
+) -> crate::Result<()> {
+    let data = CourseData::load(store, course)?;
+    let (resolved, timeline, _) = data.state(course, at, lends.for_course(course).as_ref(), true);
+    if !for_a_test && timeline.phase != CoursePhase::ExamPeriod {
+        return Ok(());
+    }
+    let listed: HashSet<String> = context
+        .manifest
+        .materials
+        .iter()
+        .map(|entry| entry.material_id.clone())
+        .collect();
+    // (No week sorts last.)
+    let mut weeks: BTreeMap<Reverse<Option<u32>>, Vec<MaterialView>> = BTreeMap::new();
+    for material in &data.materials {
+        let week = data.week_of(&resolved, material);
+        let before = match (week, timeline.default_week) {
+            (Some(week), Some(current)) => week < current,
+            _ => true,
+        };
+        if before && material.kind != MaterialKind::Announcement && !listed.contains(&material.id) {
+            weeks
+                .entry(Reverse(week))
+                .or_default()
+                .push(data.view(material));
+        }
+    }
+    if !weeks.is_empty() {
+        text.push_str("Earlier weeks, the newest first:\n");
+    }
+    let mut room = EARLIER_TITLES;
+    for (Reverse(week), mut materials) in weeks {
+        let heading = match week {
+            Some(week) => format!("Week {week} materials"),
+            None => {
+                materials.sort_by_key(|material| Reverse(material.published_at));
+                "Materials of no week".to_string()
+            }
+        };
+        materials.truncate(room);
+        room -= materials.len();
+        if !materials.is_empty() {
+            list_materials(text, &heading, &materials, context);
+        }
+    }
+    Ok(())
 }
 
 fn list_deadlines(text: &mut String, deadlines: &[views::Deadline], days: u32, at: AsOf) {

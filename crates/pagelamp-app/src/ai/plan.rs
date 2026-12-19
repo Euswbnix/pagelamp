@@ -386,6 +386,7 @@ impl App {
                 days_off: &days_off,
                 known_material_ids: &known_materials,
                 known_course_ids: &known_courses,
+                tests: context.tests(),
             },
         );
         let warnings = [
