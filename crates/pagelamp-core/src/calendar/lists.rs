@@ -11,7 +11,7 @@ use chrono::{Datelike, NaiveDate, Weekday};
 use regex::Regex;
 
 use super::extraction::WeekKind;
-use super::forms::Work;
+use super::forms::{self, Work};
 use super::validate::{MIN_RUN_WEEKS, ValidWeek};
 use super::wording;
 use crate::dates::parse::{NumericOrder, dates_in};
@@ -251,6 +251,18 @@ impl<'a> List<'a> {
     }
 }
 
+/// Whether the rows of a list are work of every week: "Exercise 1" to "Exercise 12" is what the
+/// class does. A list of deadlines leaves out weeks, or says "due".
+pub(super) fn is_practice(rows: &[&ValidWeek]) -> bool {
+    let is_break = |row: &ValidWeek| row.kind == WeekKind::Break || row.week_off == Some(true);
+    let is_work =
+        |row: &ValidWeek| row.work == Work::Only && !forms::says_due(&row.evidence.words());
+    let gap = |pair: &[&ValidWeek]| pair[1].week > pair[0].week + 1;
+    let many = rows.iter().filter(|row| is_work(row)).count() >= MIN_RUN_WEEKS as usize;
+    let all = rows.iter().all(|row| is_work(row) || is_break(row));
+    many && all && !rows.windows(2).any(gap)
+}
+
 /// What a row says beside its week's number and its day, from its first word on.
 fn own_words(row: &ValidWeek) -> Option<String> {
     let mut words = row.evidence.words();
@@ -363,9 +375,13 @@ pub(super) fn beside(
         }
         !is_small
     });
-    // The longest list is the schedule: first among those with classes.
+    // The longest list is the schedule: first among those with classes, or with exercises every
+    // week where the others are much shorter.
+    let with_classes = dated.iter().filter(|list| list.has_classes());
+    let longest = with_classes.map(|list| list.weeks()).max().unwrap_or(0);
     dated.sort_by_key(|list| {
-        let rank = (list.has_classes(), list.weeks());
+        let practice = || longest * 3 < list.weeks() * 2 && is_practice(&list.rows);
+        let rank = (list.has_classes() || practice(), list.weeks());
         (std::cmp::Reverse(rank), list.at[0])
     });
     if dated.first().is_none_or(|list| list.weeks() < MIN_WEEKS) {

@@ -697,22 +697,14 @@ pub fn validate(
         }
     }
 
-    // "Exercise 1" to "Exercise 12" is what the class does; a list of deadlines leaves out weeks,
-    // or says "due".
     let mut tables: BTreeMap<(String, u32), Vec<&mut ValidWeek>> = BTreeMap::new();
     for row in placed_rows.iter_mut().filter(|row| !row.beside) {
         let table = (row.evidence.material_id.clone(), row.run);
         tables.entry(table).or_default().push(row);
     }
     for rows in tables.into_values() {
-        let is_break = |row: &ValidWeek| row.kind == WeekKind::Break || row.week_off == Some(true);
-        let is_work = |row: &&mut ValidWeek| {
-            row.work == Work::Only && !forms::says_due(&row.evidence.words())
-        };
-        let gap = |pair: &[&mut ValidWeek]| pair[1].week > pair[0].week + 1;
-        let many = rows.iter().filter(|row| is_work(row)).count() >= MIN_RUN_WEEKS as usize;
-        let all = rows.iter().all(|row| is_work(row) || is_break(row));
-        if many && all && !rows.windows(2).any(gap) {
+        let table: Vec<&ValidWeek> = rows.iter().map(|row| &**row).collect();
+        if lists::is_practice(&table) {
             rows.into_iter().for_each(|row| row.work = Work::No);
         }
     }

@@ -495,6 +495,101 @@ fn deadlines_in_the_break_leave_a_year_its_halves() {
     assert_eq!(halves(&format!("{table}\n{due}")), expected);
 }
 
+/// Points with numbers of the second half, whose weeks are counted from 1 again, fit it as the
+/// schedule's rows do.
+#[test]
+fn points_in_the_second_half_are_counted_with_it() {
+    let half = |first: &str| {
+        let rows = schedule(first, FORMS[1]);
+        rows.split_once('\n').unwrap().1.to_string()
+    };
+    let table = [
+        "Week | Date | Topic\n",
+        &half("2026-09-09"),
+        &half("2027-01-13"),
+    ]
+    .concat();
+    let points = "- Week 3 (Sep 25): Grelbin 1\n- Week 9 (Nov 6): Grelbin 2\n\
+                  - Week 3 (Jan 29): Grelbin 3\n- Week 9 (Mar 12): Grelbin 4\n";
+    let found = |text: &str| {
+        let text = format!("DEMO101 Demo, Fall 2026 and Winter 2027\n{text}");
+        let mut inputs = inputs(&[("outline", &text)], FALL);
+        inputs.full_year = true;
+        let found = inputs.scan(None).unwrap();
+        let listed = found.not_shown.iter().map(|what| (what.code, what.week));
+        (found.calendar.segments.clone(), listed.collect::<Vec<_>>())
+    };
+    let alone = found(&table);
+    assert_eq!(alone.0.len(), 2);
+    assert_eq!(found(&format!("{table}\n{points}")), alone);
+    assert_eq!(found(&format!("{points}\n{table}")), alone);
+}
+
+/// Points above the schedule, the last ones without a day, make no second half of it.
+#[test]
+fn points_above_the_schedule_make_no_half_of_it() {
+    let table = schedule("2026-09-09", FORMS[1]);
+    let points = "- Week 1 (Sep 8): Grelbin 1\n- Week 6: Grelbin 2\n- Week 14: Grelbin 3\n";
+    for text in [format!("{points}\n{table}"), format!("{table}\n{points}")] {
+        assert_eq!(read(&format!("{EXAMS}{text}")), WEDNESDAYS, "{text}");
+    }
+}
+
+/// Weekly exercises are the schedule only where no list about as long has classes.
+#[test]
+fn exercises_beside_a_schedule_of_topics_are_not_the_schedule() {
+    let weeks: Vec<i64> = (1..14).collect();
+    for what in ["Exercise {n}", "Problem set {n}"] {
+        for (form, side) in [(0, 1), (0, 2), (1, 0), (1, 2), (2, 1), (2, 4)] {
+            let topics = schedule("2026-09-09", FORMS[form]);
+            let exercises = list("2026-09-11", &weeks, what, FORMS[side]);
+            for text in [
+                format!("{topics}\n{exercises}"),
+                format!("{exercises}\n{topics}"),
+            ] {
+                assert_eq!(read(&format!("{EXAMS}{text}")), WEDNESDAYS, "{text}");
+            }
+        }
+    }
+}
+
+/// What the schedule's rows are by all of them together isn't changed by the points beside it.
+#[test]
+fn points_beside_the_schedule_change_nothing_in_it() {
+    let weeks: Vec<i64> = (1..14).collect();
+    let points = list("2026-09-11", &[1, 5, 9, 13], "Grelbin {n}", FORMS[2]);
+    let tuesdays = schedule("2026-09-08", FORMS[0]);
+    let thursdays = schedule("2026-09-10", FORMS[0]).replace("and", "or");
+    for (said, schedule) in [
+        // Mondays that stand for their weeks.
+        (
+            "Lectures: Wednesdays, 10-12\n",
+            schedule("2026-09-07", FORMS[1]),
+        ),
+        // What the class does every week, and with a reading week among it.
+        ("", list("2026-09-09", &weeks, "Exercise {n}", FORMS[1])),
+        ("", list("2026-09-09", &weeks, "Problem set {n}", FORMS[0])),
+        (
+            "",
+            list("2026-09-09", &weeks, "Exercise {n}", FORMS[1])
+                .replace("Exercise 8", "Reading week, no classes"),
+        ),
+        // A list for each of two days of class.
+        (
+            "Lectures: Tuesdays and Thursdays, 10-12\n",
+            format!("{tuesdays}\n{thursdays}"),
+        ),
+    ] {
+        let alone = read(&format!("{said}{EXAMS}{schedule}"));
+        for text in [
+            format!("{schedule}\n{points}"),
+            format!("{points}\n{schedule}"),
+        ] {
+            assert_eq!(read(&format!("{said}{EXAMS}{text}")), alone, "{text}");
+        }
+    }
+}
+
 /// A class that is moved to another weekday once leaves its list the one on the stated weekday.
 #[test]
 fn a_moved_class_leaves_its_list_the_schedule() {
@@ -916,5 +1011,17 @@ fn work_beside_the_last_class_of_a_web_table_is_asked_about() {
         assert_eq!(read(&text), "09-08..12-03 exams 12-09..12-22", "{what}");
         let text = format!("Lectures: Tuesdays, 10-1\n{EXAMS}{heading}{once}13\nDec 4\n{what}\n");
         assert_eq!(read(&text), "09-08..12-01 exams 12-09..12-22", "{what}");
+    }
+}
+
+/// A long line may end in the middle of the exam's day.
+#[test]
+fn a_day_that_the_lines_end_cuts_is_one() {
+    let table = schedule("2026-09-09", FORMS[1]);
+    let exam = "The final exam for this course takes place in the large hall of the main building";
+    let whole = read(&format!("{table}\n{exam} on December 14, 2026.\n"));
+    assert!(whole.contains("exam 12-14"), "{whole}");
+    for cut in ["on December\n14, 2026", "on\nDecember 14, 2026"] {
+        assert_eq!(read(&format!("{table}\n{exam} {cut}.\n")), whole, "{cut}");
     }
 }

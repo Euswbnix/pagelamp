@@ -1888,6 +1888,13 @@ mod tests {
         let on =
             |day: u32| names_final_exam(text, NaiveDate::from_ymd_opt(2027, day / 100, day % 100));
         assert_eq!((on(209), on(115)), (true, false));
+        // A date isn't the number of a second sitting.
+        let on = NaiveDate::from_ymd_opt(2027, 2, 2);
+        assert!(names_final_exam("Abschlussklausur: Termin 2.2.2027", on));
+        assert!(!names_final_exam(
+            "Abschlussklausur, Termin 2: 2.2.2027",
+            on
+        ));
     }
 
     #[test]
