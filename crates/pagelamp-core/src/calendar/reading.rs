@@ -2310,6 +2310,23 @@ pub(super) mod tests {
             "Midterm test: October 28, in class.",
             "Guest lecture on October 28.",
             "The seminar meets on October 28 in the library.",
+            // Moved to that day.
+            "The lecture of October 12 is moved to October 28.",
+            "The class on October 12 is rescheduled to October 28.",
+            "The midterm has been postponed to October 28, in class.",
+            "The midterm is postponed until October 28.",
+            "The quiz is postponed till October 28.",
+            "The lab is moved to the 28th of October.",
+            "The lab is shifted from October 12 to Wednesday, October 28.",
+            "The class is moved from October 12 to October 28.",
+            "Le cours du 12 octobre est déplacé au 28 octobre.",
+            "Le cours est déplacé du 12 au 28 octobre.",
+            "La séance est reportée du 12 au 28 octobre.",
+            "La séance du 12 octobre est reportée au 28 octobre.",
+            "Die Vorlesung vom 12. Oktober wird auf den 28. Oktober verlegt.",
+            "Die Sitzung vom 12. Oktober ist auf den 28. Oktober verschoben.",
+            "10月12日的课改到10月28日。",
+            "10月12日的课移到10月28日。",
         ] {
             let p = scanned_at_school(&format!("{WEDNESDAYS}{words}\n"));
             assert_eq!(schools_week(&p), None, "{words}");
@@ -2386,6 +2403,10 @@ pub(super) mod tests {
             "Essay 2 is due in class on October 28.",
             "Hand in your lab report in the lab on October 28.",
             "Lectures run until October 28 in room 5.",
+            "The midterm is moved from before to after October 28.",
+            "The lecture is moved from October 28 to November 4.",
+            "The lecture is moved from October 28 to another day.",
+            "The deadline of the lab report is moved to October 28.",
         ] {
             let p = scanned_at_school(&format!("{WEDNESDAYS}{words}\n"));
             assert_eq!(schools_week(&p), Some(false), "{words}");
@@ -2398,6 +2419,21 @@ pub(super) mod tests {
             "Essay 2",
             "Founders Day",
             "",
+            "OFF",
+            "Off week",
+            "None",
+            "n/a",
+            "x",
+            "no tutorials",
+            "No labs this week",
+            "Semaine d'étude",
+            "No hay clase",
+            "Receso",
+            "Feriado",
+            "Semana de lectura",
+            "秋假",
+            "期中假",
+            "复习周",
         ] {
             let text = wednesdays(|week, on| {
                 let words = if week == 8 { eighth } else { topic(week) };
@@ -2409,6 +2445,26 @@ pub(super) mod tests {
                 .any(|(span, _)| span.contains(day("2026-10-28")));
             assert!(off, "{eighth}: {:?}", p.calendar.breaks);
             assert_eq!(week(&p, "2026-11-04"), Some(8), "{eighth}");
+        }
+        // Words that only begin like these are about the class.
+        for eighth in [
+            "No new material: midterm",
+            "Off-campus visit",
+            "No Exit",
+            "复习课",
+            "No tutorials, lecture as usual",
+        ] {
+            let text = wednesdays(|week, on| {
+                let words = if week == 8 { eighth } else { topic(week) };
+                Some(format!("Wed {on} | {words}"))
+            });
+            let p = scanned_at_school(&text);
+            assert_eq!(schools_week(&p), None, "{eighth}");
+            let mut places = p.not_shown.iter();
+            assert!(
+                places.any(|what| what.code == NotShownCode::ClassInReadingWeek),
+                "{eighth}"
+            );
         }
         // Two dated lines are no schedule of class days, nor are three of different weekdays; in
         // doubt, three on one weekday are.

@@ -530,10 +530,12 @@ impl Place<'_> {
 
     /// "Midterm test: October 28, in class".
     fn read_dated_classes(&self, text: &str, dates: &[DateMention], facts: &mut Facts) {
-        let said = dates.iter().filter(|date| forms::says_class_on(text, date));
+        let said = dates
+            .iter()
+            .filter_map(|date| forms::class_date(text, date));
         let classes = said.filter_map(|date| {
             Some(DatedClass {
-                on: self.day_of_class(date)?,
+                on: self.day_of_class(&date)?,
                 evidence: self.quote(text),
             })
         });

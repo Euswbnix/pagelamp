@@ -584,10 +584,14 @@ pub(super) fn holds_class(words: &str) -> bool {
     // "Remembrance Day" may be any holiday.
     static A_DAY: LazyLock<Regex> =
         LazyLock::new(|| regex(r"(?i)(?-u:\b)(?:mon|tues|wednes|thurs|fri|satur|sun)?day\W*$"));
+    // Also "OFF", "No tutorials" and names of weeks off; what else a part says still counts
+    // ("Off-campus visit").
     static SAYS_NOTHING: LazyLock<Regex> = LazyLock::new(|| {
-        regex(
-            r"(?i)(?-u:\b)(?:week|wk|semaine|woche|in|on|at|the|of|from|to|and|is|class|room|pm|am|tba|tbd|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)(?-u:\b)\.?",
-        )
+        regex(concat!(
+            r"(?i)(?-u:\b)(?:no\s+(?:tutorials?|labs?|hay\s+clases?)|none|off|n/a|x|semaine\s+d['’][ée]tude|semana\s+de\s+lectura|receso|feriado",
+            r"|week|wk|semaine|woche|this|in|on|at|the|of|from|to|and|is|class|room|pm|am|tba|tbd|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)(?-u:\b)\.?",
+            r"|秋假|期中假|[复復][习習][周週]",
+        ))
     });
     if wording::names_days_off(words).is_some_and(|named| named.own) {
         return false;
@@ -603,20 +607,17 @@ pub(super) fn holds_class(words: &str) -> bool {
         if HANDED_IN.is_match(&part) || WORK.is_match(&part) {
             return false;
         }
-        HELD.is_match(&part)
-            || !A_DAY.is_match(&part)
-                && SAYS_NOTHING
-                    .replace_all(&part, "")
-                    .chars()
-                    .any(char::is_alphabetic)
+        let said = SAYS_NOTHING.replace_all(&part, "");
+        HELD.is_match(&said) || !A_DAY.is_match(&part) && said.chars().any(char::is_alphabetic)
     };
     parts(words, &dates).into_iter().any(is_about)
 }
 
-/// Whether a statement says that there is a class on a date of it, or a test held then: "Midterm
-/// test: October 28, in class", "Guest lecture on October 28". Not one that names the day only as
-/// the end of something, calls the class off, or says that work is due.
-pub(super) fn says_class_on(text: &str, mention: &DateMention) -> bool {
+/// The date of a class, or of a test held then, when a statement says that there is one: "Midterm
+/// test: October 28, in class", "Guest lecture on October 28", "moved from October 12 to October
+/// 28". Not one that names the day only as the end of something, calls the class off, or says that
+/// work is due.
+pub(super) fn class_date(text: &str, mention: &DateMention) -> Option<DateMention> {
     static MEETS: LazyLock<Regex> = LazyLock::new(|| {
         regex(&format!(
             r"(?i)(?-u:\b)(?:class(?:es)?|lectures?|seminars?|sessions?|tutorials?|labs?|presentations?|meets?|meeting|cours|s[ée]ances?|s[ée]minaires?|vorlesung(?:en)?|sitzung(?:en)?|{TEST})(?-u:\b)|[课課]|讲座|講座|{TEST_ZH}"
@@ -632,13 +633,30 @@ pub(super) fn says_class_on(text: &str, mention: &DateMention) -> bool {
             r"(?i)(?-u:\b)(?:by|before|after|since|until|till?|up\s+to|to|through|as\s+of|no\s+later\s+than|avant|apr[eè]s|depuis|jusqu['’]au|vor|nach|bis|seit)\s*(?:(?:the|le|dem|zum|week\s+of)\s*)*$",
         )
     });
+    // "Postponed to October 28": that is its new day. "From October 12 to 28" is one range.
+    static MOVED: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:(?:moved|rescheduled|postponed|shifted)(?-u:\b)|(?:d[ée]plac|report)ée?s?\s).*(?-u:\b)(?:(to|until|till)|from|du)\s+(?:the\s+)?$",
+        )
+    });
     let clause = wording::clause(text, &mention.range);
     let words = &text[clause.clone()];
-    MEETS.is_match(words)
-        && !CALLED_OFF.is_match(words)
-        && !HANDED_IN.is_match(words)
-        && !UP_TO.is_match(&text[clause.start..mention.range.start])
-        && wording::names_days_off(words).is_none_or(|named| !named.own)
+    if !MEETS.is_match(words) || CALLED_OFF.is_match(words) || HANDED_IN.is_match(words) {
+        return None;
+    }
+    let before = &text[clause.start..mention.range.start];
+    match MOVED.captures(before) {
+        Some(moved) if moved.get(1).is_some() => Some(mention.clone()),
+        Some(_) => mention.end.map(|end| DateMention {
+            start: end,
+            end: None,
+            ..mention.clone()
+        }),
+        None => {
+            let day_off = wording::names_days_off(words).is_some_and(|named| named.own);
+            (!UP_TO.is_match(before) && !day_off).then(|| mention.clone())
+        }
+    }
 }
 
 /// The parts of a row between its punctuation marks, not those inside a date.
