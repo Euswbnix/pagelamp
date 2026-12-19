@@ -12,7 +12,7 @@
 //! | title: course information / info sheet / course overview (`TITLE_INFO`) | 50 |
 //! | the LMS front page | 40 |
 //! | inside a "Start here" / "Course information" style module | +20 (20 alone) |
-//! | an announcement from 21 days before teaching starts, or within 120 days of it that names a reading week, midterm, exam, schedule or week number in its text (at most 2) | 30 |
+//! | an announcement: up to 4 of those that count (below) | 30 |
 //!
 //! - External links and assessment-looking titles (D34, `ai_gate`'s title rule; announcements
 //!   too: one titled "Midterm" takes no place) are never candidates, unless the title names the
@@ -22,6 +22,14 @@
 //!   without text are listed with that reason and take no place; a file not downloaded yet is
 //!   `downloadable` (D46), except in a hidden course or one that is over or inactive
 //!   (`may_download`).
+//! - An announcement counts if it is from the 21 days before teaching starts, from the 120 days
+//!   before it and names a reading week, midterm, exam, schedule or week number, or from the 120
+//!   days after it and gives a date (`gives_date`). Read are the 2 closest to the start, the
+//!   newest one, and those that the calendar in force or a waiting proposal quotes for a date
+//!   (`announcement_ids`). The quoted ones take no place of the 4.
+//! - At equal scores, a material whose title names an earlier year than the course's comes last
+//!   ("Syllabus Fall 2025"), the latest year first. Only 2 of them are read by their score, and
+//!   further ones after everything else.
 //! - Inside a candidate, chunks are chosen by date density and calendar words until its share
 //!   of the budget is full, then kept in their original order (`select_chunks`), so a schedule
 //!   on the last pages of a long outline isn't cut off.
