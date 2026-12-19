@@ -1426,6 +1426,7 @@ struct AppTypes {
     unscheduled_reason: pagelamp_core::planner::UnscheduledReason,
     // M3: weekly explanations
     weekly_explanation: ai::WeeklyExplanation,
+    explanation_material: ai::ExplanationMaterial,
     explanation_section: ai::ExplanationSection,
     explanation_paragraph: ai::ExplanationParagraph,
     citation: ai::Citation,

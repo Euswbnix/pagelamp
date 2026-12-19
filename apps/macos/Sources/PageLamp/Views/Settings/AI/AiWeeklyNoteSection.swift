@@ -2,9 +2,10 @@
 // "Prepare my weekly note when I open PageLamp on Monday". Offered while the note's model is a
 // provider (an API key or a model on this computer; the facade decides), shown paused when it's on
 // but the model no longer allows it (it can still be turned off), hidden otherwise. The hint is
-// what Monday's note costs: on this computer (the chosen model's facts; without them, the backend's
-// kind, as the Tauri app decides), no price, or "≈ $x" each Monday. The setting lives in the data
-// folder, so the Tauri app shares it; only one app prepares the note (the facade records the try).
+// what Monday's note costs: on this computer, or through a server here that may use the cloud
+// (`AiSettingsModel.noteOnDevice`; nothing while neither is known), no price, or "≈ $x" each Monday.
+// The setting lives in the data folder, so the Tauri app shares it; only one app prepares the note
+// (the facade records the try).
 
 import SwiftUI
 import PageLampKit

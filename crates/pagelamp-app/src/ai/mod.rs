@@ -20,8 +20,8 @@ mod usage;
 pub use codex::{CHATGPT_PLAN_OFFERED, DEFAULT_WEEKLY_CAP};
 pub(crate) use estimate::{calendar_budget, feature_choice, request_shape, request_shape_in};
 pub use explain::{
-    Citation, ExplainOptions, ExplanationParagraph, ExplanationSection, OutputLanguage,
-    WeeklyExplanation,
+    Citation, ExplainOptions, ExplanationMaterial, ExplanationParagraph, ExplanationSection,
+    OutputLanguage, WeeklyExplanation,
 };
 pub use note::{MAX_FOCUS_ITEMS, NoteFocus, WeeklyNote, WeeklyNoteOptions, WeeklyNoteSettings};
 pub use plan::{
@@ -486,13 +486,13 @@ impl App {
     }
 
     /// The student's answer to "may this course's materials be shared with an AI service?".
-    /// "Not allowed" stops this app's runs that send the course's materials to a cloud model
-    /// (`stop_course_runs`); a model on this computer may go on.
+    /// Any answer but "allowed" stops this app's runs that send the course's materials to a
+    /// cloud model (`stop_course_runs`); a model on this computer may go on.
     pub fn set_course_material_sharing(&self, course: &str, answer: MaterialSharing) -> Result<()> {
         let store = self.write_store()?;
         let course = store.resolve_course_with(course, true)?;
         store.set_course_material_sharing(&course.id, answer)?;
-        if answer == MaterialSharing::NotAllowed {
+        if answer != MaterialSharing::Allowed {
             self.stop_course_runs(&course.id, true);
         }
         Ok(())

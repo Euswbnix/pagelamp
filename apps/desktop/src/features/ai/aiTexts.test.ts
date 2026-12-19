@@ -6,10 +6,14 @@ import { AI_FEATURES, type AiFeature } from "@/api/ai";
 import type { CandidateReason } from "@/api/generated";
 import en from "@/i18n/locales/en/ai.json";
 import enConnect from "@/i18n/locales/en/connect.json";
+import enCourse from "@/i18n/locales/en/course.json";
+import enProposals from "@/i18n/locales/en/proposals.json";
 import enSettings from "@/i18n/locales/en/settings.json";
 import enUpdates from "@/i18n/locales/en/updates.json";
 import zh from "@/i18n/locales/zh-CN/ai.json";
 import zhConnect from "@/i18n/locales/zh-CN/connect.json";
+import zhCourse from "@/i18n/locales/zh-CN/course.json";
+import zhProposals from "@/i18n/locales/zh-CN/proposals.json";
 import zhSettings from "@/i18n/locales/zh-CN/settings.json";
 import zhUpdates from "@/i18n/locales/zh-CN/updates.json";
 
@@ -24,6 +28,8 @@ const buildersRs = join(process.cwd(), "../../crates/pagelamp-core/src/ai_gate/b
 const viewsRs = join(process.cwd(), "../../crates/pagelamp-core/src/views.rs");
 const cliTexts = join(process.cwd(), "../pagelamp-cli/src/text.rs");
 const TEXTS = { en, "zh-CN": zh };
+const PROPOSALS = { en: enProposals, "zh-CN": zhProposals };
+const COURSE = { en: enCourse, "zh-CN": zhCourse };
 const CONNECT = { en: enConnect, "zh-CN": zhConnect };
 const SETTINGS = { en: enSettings, "zh-CN": zhSettings };
 const UPDATES = { en: enUpdates, "zh-CN": zhUpdates };
@@ -243,7 +249,9 @@ describe("what the note says is sent", () => {
     ]) {
       const body = new RegExp(`^(?:pub )?fn ${name}\\(([\\s\\S]*?)^\\}`, "m")
         .exec(rust)?.[1]
-        ?.replace(/\/\/.*/g, "");
+        ?.replace(/\/\/.*/g, "")
+        // A string continued on the next line.
+        .replace(/\\\n\s*/g, "");
       expect(body, name).toBeDefined();
       // The lines its strings write that start with a capital: "Week {n} materials" → "Week
       // materials", "Course: {}" → "Course".
@@ -259,12 +267,13 @@ describe("what the note says is sent", () => {
     const { structure, material_text } = TEXTS[lang].disclosure.sent;
     const unnamed = Object.entries(LINES).filter(([, name]) => !name[lang].test(structure));
     expect(unnamed.map(([line]) => line)).toEqual([]);
-    // Plans and notes: the ids beside the titles, and courses no AI may read; a plan's own words.
+    // Plans and notes: the ids beside the titles, and courses whose text no AI may read, or none in
+    // the cloud; a plan's own words.
     expect(rust).toContain("[course_id: {}]");
     const plansAndNotes = {
-      en: /including those marked “No AI” or with AI access turned off, and sends {{product}}'s ids for courses and materials, which include your Canvas site's address or your folder and file names\. A study plan also sends the days it covers, your study hours and days off, and what you ask it to focus on;/,
+      en: /whatever you answered about sharing their materials and including those marked “No AI” or with AI access turned off, and sends {{product}}'s ids for courses and materials, which include your Canvas site's address or your folder and file names\. A study plan also sends the days it covers, your study hours and days off, and what you ask it to focus on;/,
       "zh-CN":
-        /包括标为“禁止使用 AI”或已关闭 AI 读取资料的课程，并会发送 {{product}} 给课程和资料的编号，其中含有你的 Canvas 网站地址，或你的文件夹和文件的名称。学习计划还会发送要计划的日期、学习时间、休息日，以及你填写的想重点准备的内容；/,
+        /不论你怎样回答资料可不可以分享，也包括标为“禁止使用 AI”或已关闭 AI 读取资料的课程，并会发送 {{product}} 给课程和资料的编号，其中含有你的 Canvas 网站地址，或你的文件夹和文件的名称。学习计划还会发送要计划的日期、学习时间、休息日，以及你填写的想重点准备的内容；/,
     };
     expect(structure).toMatch(plansAndNotes[lang]);
     // An explanation: one week, or the last days when the weeks aren't known; graded work only
@@ -280,9 +289,9 @@ describe("what the note says is sent", () => {
     expect(material_text).toMatch(explanation[lang]);
   });
 
-  it("says what stops it for every model, and for one in the cloud, where no answer doesn't", () => {
+  it("says what stops it for every model, and what one in the cloud waits for", () => {
     // The gate (ai_gate's calendar_context): the course's policy and AI access, for every model;
-    // "not allowed", for one in the cloud. Anything else is sent, with one reminder (D37).
+    // any answer but "allowed", for one in the cloud (D37).
     const sent = { en: en.disclosure.sent, zh: zh.disclosure.sent };
     expect(sent.en.material_text).toMatch(
       / Never from a course marked “No AI” or with AI access turned off\.$/,
@@ -291,22 +300,94 @@ describe("what the note says is sent", () => {
       /。标为“禁止使用 AI”或已关闭 AI 读取资料的课程，绝不会发送。$/,
     );
     expect(sent.en.materialTextCloud).toBe(
-      "The text of a course's materials isn't sent if you answered “No, it's not allowed” for the " +
-        "course. If you haven't answered, or aren't sure, it is sent, and {{product}} then reminds " +
-        "you, once per course, to check.",
+      "The text of a course's materials is sent only if you answered “Yes, it's allowed” for the " +
+        "course. Before you answer, or if you aren't sure, none of it is sent.",
     );
     expect(sent.zh.materialTextCloud).toBe(
-      "你回答“不可以”的课程，不会发送资料中的文字。如果你还没有回答，或回答了“不确定”，则会发送，" +
-        "之后 {{product}} 会提醒你确认，每门课只提醒一次。",
+      "只有你回答“可以”的课程，才会发送资料中的文字。在你回答之前，或者你回答了“不确定”，都不会发送。",
     );
-    // What every note says, a model's on this computer too, speaks of no cloud service and no
-    // reminder.
+    // What every note says, a model's on this computer too, speaks of no cloud service.
     for (const { structure, material_text, onDevice } of Object.values(sent)) {
-      expect(`${structure} ${material_text} ${onDevice}`).not.toMatch(/cloud|remind|云端|提醒/i);
+      expect(`${structure} ${material_text} ${onDevice}`).not.toMatch(/cloud|云端/i);
     }
-    // The same words as the choices it refers to.
-    expect(en.sharing.option.not_allowed).toBe("No, it's not allowed");
-    expect(zh.sharing.option).toMatchObject({ not_allowed: "不可以", not_sure: "不确定" });
+  });
+});
+
+describe("the sharing question", () => {
+  it("is named by the same words wherever a text refers to its answers", () => {
+    // The texts quote the answers: a choice worded anew has to be quoted anew.
+    expect(en.sharing.option).toEqual({
+      allowed: "Yes, it's allowed",
+      not_sure: "Not sure",
+      not_allowed: "No, it's not allowed",
+    });
+    expect(zh.sharing.option).toEqual({
+      allowed: "可以",
+      not_sure: "不确定",
+      not_allowed: "不可以",
+    });
+    for (const { sharing, disclosure } of Object.values(TEXTS)) {
+      const { option, optionHint, unanswered, ask } = sharing;
+      const { materialTextCloud, cloudViaLocal, cloudModels } = disclosure.sent;
+      for (const text of [
+        optionHint.not_sure,
+        unanswered,
+        materialTextCloud,
+        cloudViaLocal,
+        cloudModels,
+      ]) {
+        expect(text).toContain(`“${option.allowed}”`);
+      }
+      expect(ask.first.material_sharing_not_sure).toContain(`“${option.not_sure}”`);
+    }
+  });
+
+  it.each(["en", "zh-CN"] as const)("comes first in every text: none says it follows (%s)", (l) => {
+    const all = JSON.stringify([TEXTS[l], SETTINGS[l], CONNECT[l], PROPOSALS[l]]);
+    // (The offer of a reading put off with "Not now" does come again: 再提醒你.)
+    expect(all).not.toMatch(/remind|still sends|(?<!再)提醒|仍会发送/i);
+  });
+
+  it.each(["en", "zh-CN"] as const)(
+    "speaks for the models PageLamp runs itself, not for the student's own AI app (%s)",
+    (l) => {
+      const { hint, ask } = TEXTS[l].sharing;
+      const { label } = COURSE[l].aiAccess;
+      for (const text of [hint, ask.scope]) {
+        expect(text).toMatch(
+          /cloud model(s)? \{\{product\}\} runs itself|\{\{product\}\} 自己运行的/,
+        );
+        expect(text).toMatch(/your own AI app|你自己的 AI 应用/i);
+      }
+      // The switch that does decide about that app, by the name it has on the tab.
+      expect(hint).toContain(`“${label}”`);
+      expect(ask.scope).toContain(`“${COURSE[l].tabs.policy}”`);
+    },
+  );
+
+  it.each(["en", "zh-CN"] as const)(
+    "says who sends nothing, never that nothing is sent (%s)",
+    (l) => {
+      const { batch, sources } = PROPOSALS[l];
+      const { settings, sharing, blocked } = TEXTS[l];
+      const texts = JSON.stringify([settings.description, sharing, blocked, batch, sources]);
+      expect(texts).not.toMatch(/nothing (is|was) sent|\bnot sent\b|weren't read|not read \(/i);
+      expect(texts).not.toMatch(/没有发送|没有读取|不会有任何内容/);
+      // In Chinese the subject is easily left out.
+      for (const [sentence] of texts.matchAll(/[^。"]*不会[^。"]*(发送|发给|发送给)[^。"]*/g)) {
+        expect(sentence).toMatch(/\{\{product\}\}|它/);
+      }
+    },
+  );
+
+  it.each(["en", "zh-CN"] as const)("claims no knowledge of the rules, and no law (%s)", (l) => {
+    const { ask } = TEXTS[l].sharing;
+    expect(ask.rules).toMatch(/can't give legal advice|不提供法律意见/);
+    expect(ask.rules).toMatch(/your instructor and your university|任课老师和学校/);
+    // Who decides, not what PageLamp thinks: nothing tells the student which answer to give.
+    expect(JSON.stringify(ask)).not.toMatch(
+      /recommend|usually|most (courses|students)|建议|通常|一般/,
+    );
   });
 });
 
@@ -322,8 +403,8 @@ describe("the disclosure's wording", () => {
     // Failing here: the paragraphs changed. Raise the version in Rust (so whoever accepted the
     // old ones is asked again), then both values here.
     expect({ version, sha256 }).toEqual({
-      version: 3,
-      sha256: "3b3b580bbb3b5acf045aeafae5e3e268c1236a1430456e7841a5edaab537fbed",
+      version: 5,
+      sha256: "6b89084eb82a51f0b16c6d373795c4974f23451c95d43dbfb0c44a805fc0481c",
     });
   });
 
@@ -347,11 +428,11 @@ describe("the disclosure's wording", () => {
     const { cloudViaLocal, cloudModels } = en.disclosure.sent;
     for (const text of [cloudViaLocal, cloudModels]) {
       expect(text).toMatch(
-        / The text of the materials of courses you answered “No, it's not allowed” for is never sent to it\.$/,
+        / It gets the text of a course's materials only if you answered “Yes, it's allowed” for the course\.$/,
       );
     }
     for (const text of [zh.disclosure.sent.cloudViaLocal, zh.disclosure.sent.cloudModels]) {
-      expect(text).toMatch(/。你回答“不可以”的课程，其资料的正文永远不会发给它。$/);
+      expect(text).toMatch(/。只有你回答“可以”的课程，它才会收到资料的正文。$/);
     }
   });
 });

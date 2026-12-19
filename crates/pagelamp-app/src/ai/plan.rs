@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use super::estimate::DEFAULT_PLAN_DAYS;
 use super::note::ui_answer_language;
 use super::prompts::PROMPT_VERSION;
-use super::run::{RunRequest, not_asked_again};
+use super::run::{RunBackend, RunGate, RunRequest};
 use super::settings::backend_key;
 use super::{GenEvent, GenStage, GenerationMeta, feature_choice, request_shape_in};
 use crate::{App, AppError, AppErrorKind, Result};
@@ -45,6 +45,8 @@ pub const MIN_HOURS_PER_WEEK: u32 = 1;
 pub const MAX_HOURS_PER_WEEK: u32 = 80;
 /// The shortest plan a request may ask for, in days.
 pub const MIN_HORIZON_DAYS: u32 = 1;
+/// What a run was doing when its provider went (`not_kept`).
+const WRITING: &str = "the study plan was written";
 
 /// What a study plan request may ask for: the limits `generate_study_plan` enforces, for the
 /// shells' fields.
@@ -228,13 +230,14 @@ impl App {
         };
         // The gate first, so a plan with nothing to plan for asks no model server anything; the
         // store isn't held across the model calls.
-        let choice = {
+        let (choice, backend) = {
             let store = self.read_store()?;
             let Some(choice) = feature_choice(&store, AiFeature::StudyPlan)? else {
                 return Err(blocked(BlockReason::NoModelChosen));
             };
             gated_plan_context(&store, &scope, at)?;
-            choice
+            let backend = RunBackend::of(&store, &choice.backend)?;
+            (choice, backend)
         };
         // Where the model runs, decided by this run now (a model server here is asked for its
         // list): its note, its price and its label follow it. A plan sends no material text.
@@ -278,14 +281,18 @@ impl App {
             });
             (context, prompt, output, max_output)
         };
+        // Asked again before each request and before the end is stored: the courses it describes,
+        // none hidden or removed since, and the provider.
+        let gate = RunGate::structure_of(context.summary(), &backend);
         let run = self
             .run_model(
                 RunRequest {
                     generation_id,
                     cancel: &cancel,
-                    may_send: not_asked_again(),
+                    may_send: self.may_send(&gate),
                     feature: AiFeature::StudyPlan,
                     choice: &choice,
+                    backend: &backend,
                     destination,
                     prompt,
                     output,
@@ -324,8 +331,7 @@ impl App {
                         err.model_error.map(|kind| kind.as_str()),
                     ),
                 };
-                self.write_store()?
-                    .record_generation(&record(status, None, kind))?;
+                self.record_ending(&gate, &cancel, &record(status, None, kind), WRITING)?;
                 return Err(err);
             }
         };
@@ -338,11 +344,8 @@ impl App {
             .and_then(|json| serde_json::from_value::<PlanTasks>(json).ok())
         else {
             let bad = pagelamp_core::ai::ModelErrorKind::BadOutput;
-            self.write_store()?.record_generation(&record(
-                GenerationStatus::Failed,
-                None,
-                Some(bad.as_str()),
-            ))?;
+            let failed = record(GenerationStatus::Failed, None, Some(bad.as_str()));
+            self.record_ending(&gate, &cancel, &failed, WRITING)?;
             return Err(AppError {
                 model_error: Some(bad),
                 ..AppError::new(
@@ -404,11 +407,12 @@ impl App {
             unscheduled: scheduled.unscheduled,
             warnings,
         };
-        self.write_store()?.record_generation(&record(
+        let draft = record(
             GenerationStatus::Draft,
             serde_json::to_string(&generated).ok(),
             None,
-        ))?;
+        );
+        self.record_ending(&gate, &cancel, &draft, WRITING)?;
         Ok(generated)
     }
 }

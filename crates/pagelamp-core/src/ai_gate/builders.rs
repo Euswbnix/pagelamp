@@ -4,8 +4,12 @@
 //!   never cached: a policy change between two runs is always honoured.
 //! - Text comes only from `chunks` of courses that are `readable` at that moment;
 //!   `withheld_by_policy` and `turned_off` courses give structure only, hidden courses nothing.
-//! - Question (b): a course answered `not_allowed` gives no text to a cloud model (a model on
-//!   this computer still gets it). Structure is not material text and is unaffected.
+//! - Question (b): a course gives text to a cloud model only once it is answered `allowed`
+//!   (`clearance.rs`; a model on this computer gets it whatever the answer). Structure is not
+//!   material text and is unaffected.
+//! - The reasons come in the order the student can do something about them: the course's own
+//!   state, then what there is to send, then question (b). Nobody is asked about a course that
+//!   has nothing to send.
 //! - Structure = titles, kinds, dates, week numbers, deadlines (rule 8). Titles are course
 //!   content too, so structure is wrapped as data like material text.
 //! - Left out of an explanation by default (listed in the summary): materials that look like
@@ -17,13 +21,14 @@ use std::fmt::Write as _;
 
 use chrono::{Datelike, Duration, NaiveDate, Weekday};
 
+use super::clearance::{Cleared, course_block};
 use super::{
     Block, CitationTarget, ContextCourse, ContextManifest, GatedContext, LeftOutMaterial,
     LeftOutReason, ManifestEntry,
 };
 use crate::ai::{BlockReason, Destination, MaterialSharing};
 use crate::calendar::candidates::{
-    CandidateLeftOut, CandidateSignals, candidates_in, dated_parts, select_chunks,
+    CandidateLeftOut, CandidateSignals, ChunkSelection, candidates_in, dated_parts, select_chunks,
 };
 use crate::dates::course_date;
 use crate::graded;
@@ -301,9 +306,9 @@ pub fn note_context(store: &Store, at: AsOf) -> Result<GatedContext, GateError> 
         .map_err(GateError::from)
 }
 
-/// Material text of one course week, for an explanation: blocked unless the course is visible,
-/// `readable`, its question-(b) answer allows `destination`, and it has readable materials that
-/// week (`week`: default the current week).
+/// Material text of one course week, for an explanation: blocked unless the course is visible
+/// and `readable`, has readable materials that week (`week`: default the current week), and its
+/// text may go to `destination` (question (b)).
 pub fn week_context(
     store: &Store,
     course: &str,
@@ -328,18 +333,8 @@ pub fn week_context_including(
 ) -> Result<GatedContext, GateError> {
     let result = store.in_read_transaction(|store| {
         let course = store.resolve_course_with(course, true)?;
-        if course.hidden {
-            return Ok(Err(BlockReason::CourseHidden));
-        }
-        match course.ai_materials() {
-            AiMaterialsState::Readable => {}
-            AiMaterialsState::TurnedOff => return Ok(Err(BlockReason::CourseAiTurnedOff)),
-            AiMaterialsState::WithheldByPolicy => {
-                return Ok(Err(BlockReason::CoursePolicyProhibited));
-            }
-        }
-        if !course.material_sharing.allows(destination) {
-            return Ok(Err(BlockReason::MaterialSharingNotAllowed));
+        if let Some(reason) = course_block(&course) {
+            return Ok(Err(reason));
         }
         let listed = views::week_materials(store, &course.id, week, true, at)?;
         let mut context = GatedContext::empty();
@@ -366,6 +361,27 @@ pub fn week_context_including(
             .collect();
         let shares = fair_shares(&sizes, budget.max_chars);
 
+        // The whole chunks from the start that fit a material's share.
+        let chosen: Vec<&[Chunk]> = candidates
+            .iter()
+            .zip(shares)
+            .map(|((_, _, chunks), share)| {
+                let mut used = 0;
+                let fitting = chunks.iter().take_while(|chunk| {
+                    used += chunk.text.len();
+                    used <= share
+                });
+                &chunks[..fitting.count()]
+            })
+            .collect();
+        if chosen.iter().all(|chunks| chunks.is_empty()) {
+            return Ok(Err(BlockReason::NoReadableMaterials));
+        }
+        let cleared = match Cleared::text_of(&course, destination) {
+            Ok(cleared) => cleared,
+            Err(reason) => return Ok(Err(reason)),
+        };
+
         let mut header = format!("Course: {}\n", course.display_name());
         match listed.week {
             Some(n) => {
@@ -375,28 +391,8 @@ pub fn week_context_including(
         }
         context.blocks.push(Block::Structure(header));
         let mut cut = String::new();
-        for ((view, hash, chunks), share) in candidates.iter().zip(shares) {
-            let mut used = 0;
-            let mut ords = Vec::new();
-            for chunk in chunks {
-                if used + chunk.text.len() > share {
-                    break;
-                }
-                used += chunk.text.len();
-                ords.push(chunk.ord);
-                let handle = format!("c{}", context.handles() + 1);
-                context.blocks.push(Block::Material {
-                    handle,
-                    target: CitationTarget {
-                        material_id: view.id.clone(),
-                        title: view.title.clone(),
-                        locator: chunk.locator.clone(),
-                        url: view.url.clone(),
-                    },
-                    text: chunk.text.clone(),
-                });
-            }
-            if ords.is_empty() {
+        for ((view, hash, chunks), chosen) in candidates.iter().zip(chosen) {
+            if chosen.is_empty() {
                 context.summary.left_out.push(LeftOutMaterial::new(
                     &view.id,
                     &view.title,
@@ -404,19 +400,20 @@ pub fn week_context_including(
                 ));
                 continue;
             }
+            push_chunks(
+                &mut context,
+                cleared,
+                &view.id,
+                &view.title,
+                view.url.as_deref(),
+                hash.clone(),
+                chosen.iter(),
+            );
             context.summary.materials_included += 1;
-            if ords.len() < chunks.len() {
+            if chosen.len() < chunks.len() {
                 context.summary.materials_trimmed += 1;
                 let _ = write!(cut, "\n- {}", view.title);
             }
-            context.manifest.materials.push(ManifestEntry {
-                material_id: view.id.clone(),
-                content_hash: hash.clone(),
-                chunk_ords: ords,
-            });
-        }
-        if context.summary.materials_included == 0 {
-            return Ok(Err(BlockReason::NoReadableMaterials));
         }
         // Text that stops in the middle of a thought isn't all the course says about it.
         if !cut.is_empty() {
@@ -504,8 +501,8 @@ fn course_structure(
         state,
         text_included: false,
     });
-    // What the course's settings let AI read, never sent here (structure only): a course
-    // answered "not allowed" for question (b) keeps its materials on this computer.
+    // What the course's settings let AI read, never sent here (structure only): until question
+    // (b) is answered "allowed", a course keeps its materials on this computer (`text_block`).
     let mut text = format!(
         "Course: {} [course_id: {}]\nAI may read its materials: {}\n",
         course.display_name(),
@@ -514,7 +511,14 @@ fn course_structure(
             (AiMaterialsState::Readable, MaterialSharing::NotAllowed) => {
                 "on this computer only (the student said they may not be shared with an AI service)"
             }
-            (AiMaterialsState::Readable, _) => "yes",
+            (AiMaterialsState::Readable, MaterialSharing::NotSure) => {
+                "on this computer only (the student isn't sure they may be shared with an AI service)"
+            }
+            (AiMaterialsState::Readable, MaterialSharing::Unanswered) => {
+                "on this computer only (the student hasn't said whether they may be shared with an \
+                 AI service)"
+            }
+            (AiMaterialsState::Readable, MaterialSharing::Allowed) => "yes",
             (AiMaterialsState::TurnedOff, _) => "no (turned off by the student)",
             (AiMaterialsState::WithheldByPolicy, _) => "no (the course does not allow AI use)",
         }
@@ -599,7 +603,6 @@ fn list_materials(
     }
 }
 
-/// Why a week material is left out of an explanation, if it is.
 /// Why a week material stays out of an explanation, in this order: an external link, no
 /// readable text (not `ok`, or no chunks), then a title that looks like an assessment. Only the
 /// last one can be lifted ("include"), so an included material always has readable text.
@@ -634,7 +637,7 @@ const CALENDAR_STRUCTURE_TITLES: usize = 40;
 const CALENDAR_STRUCTURE_EVENTS: usize = 20;
 
 /// A syllabus reading's context (calendar design §7.3): gated like an explanation (visible,
-/// `readable`, question (b) allowing `destination`), then the course's candidates (§7.1), each
+/// `readable`, something to read, question (b)), then the course's candidates (§7.1), each
 /// with the chunks that say most about dates within a fair share of `budget`, up to 8 dated
 /// chunks of other materials (`dated_parts`) in what is left of it, and a structure block
 /// (term, session window, modules, week numbers, class events) that only helps the model tell
@@ -660,18 +663,8 @@ pub fn calendar_context(
 ) -> Result<GatedContext, GateError> {
     let result = store.in_read_transaction(|store| {
         let course = store.resolve_course_with(course, true)?;
-        if course.hidden {
-            return Ok(Err(BlockReason::CourseHidden));
-        }
-        match course.ai_materials() {
-            AiMaterialsState::Readable => {}
-            AiMaterialsState::TurnedOff => return Ok(Err(BlockReason::CourseAiTurnedOff)),
-            AiMaterialsState::WithheldByPolicy => {
-                return Ok(Err(BlockReason::CoursePolicyProhibited));
-            }
-        }
-        if !course.material_sharing.allows(destination) {
-            return Ok(Err(BlockReason::MaterialSharingNotAllowed));
+        if let Some(reason) = course_block(&course) {
+            return Ok(Err(reason));
         }
         if signals.choices_unreadable {
             return Ok(Err(BlockReason::SourceChoicesUnreadable));
@@ -721,13 +714,6 @@ pub fn calendar_context(
                 reason,
             ));
         }
-        if read.is_empty() {
-            return Ok(Err(BlockReason::NoReadableMaterials));
-        }
-
-        context.blocks.push(Block::Structure(calendar_structure(
-            &course, &data, &resolved, at,
-        )));
         let texts = read
             .iter()
             .map(|c| store.get_chunks(&c.material_id, 0, None))
@@ -736,10 +722,25 @@ pub fn calendar_context(
             .iter()
             .map(|chunks| chunks.iter().map(|c| c.text.chars().count()).sum())
             .collect();
-        let shares = fair_shares(&sizes, budget.max_chars);
+        let selections: Vec<ChunkSelection> = texts
+            .iter()
+            .zip(fair_shares(&sizes, budget.max_chars))
+            .map(|(chunks, share)| select_chunks(chunks, share))
+            .collect();
+        // No candidate with text, or none that fits: the dated parts only go along with one.
+        if selections.iter().all(|s| s.chosen.is_empty()) {
+            return Ok(Err(BlockReason::NoReadableMaterials));
+        }
+        let cleared = match Cleared::text_of(&course, destination) {
+            Ok(cleared) => cleared,
+            Err(reason) => return Ok(Err(reason)),
+        };
+
+        context.blocks.push(Block::Structure(calendar_structure(
+            &course, &data, &resolved, at,
+        )));
         let mut left_chars = budget.max_chars;
-        for ((candidate, chunks), share) in read.iter().zip(&texts).zip(shares) {
-            let selection = select_chunks(chunks, share);
+        for ((candidate, chunks), selection) in read.iter().zip(&texts).zip(selections) {
             if selection.chosen.is_empty() {
                 context.summary.left_out.push(LeftOutMaterial::new(
                     &candidate.material_id,
@@ -759,6 +760,7 @@ pub fn calendar_context(
             left_chars -= chosen.iter().map(|c| c.text.chars().count()).sum::<usize>();
             push_chunks(
                 &mut context,
+                cleared,
                 candidate.material_id.as_str(),
                 &candidate.title,
                 candidate.url.as_deref(),
@@ -769,10 +771,6 @@ pub fn calendar_context(
             if !selection.skipped.is_empty() {
                 context.summary.materials_trimmed += 1;
             }
-        }
-        // The dated parts only go along with a candidate.
-        if context.summary.materials_included == 0 {
-            return Ok(Err(BlockReason::NoReadableMaterials));
         }
         // Dated parts of other materials, the best first, in what the candidates left.
         let mut fitting: Vec<&Chunk> = Vec::new();
@@ -802,6 +800,7 @@ pub fn calendar_context(
             let material = data.materials.iter().find(|m| m.id == source.material_id);
             push_chunks(
                 &mut context,
+                cleared,
                 &source.material_id,
                 &source.title,
                 source.url.as_deref(),
@@ -821,9 +820,11 @@ pub fn calendar_context(
     result.map_err(GateError::Blocked)
 }
 
-/// Add `chunks` of one material, each with its own handle, and its manifest entry.
+/// Add `chunks` of one material, each with its own handle, and its manifest entry: the only
+/// place that puts material text into a context.
 fn push_chunks<'a>(
     context: &mut GatedContext,
+    cleared: Cleared,
     material_id: &str,
     title: &str,
     url: Option<&str>,
@@ -835,6 +836,7 @@ fn push_chunks<'a>(
         ords.push(chunk.ord);
         let handle = format!("c{}", context.handles() + 1);
         context.blocks.push(Block::Material {
+            cleared,
             handle,
             target: CitationTarget {
                 material_id: material_id.to_string(),

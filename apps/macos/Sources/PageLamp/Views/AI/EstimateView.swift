@@ -87,7 +87,7 @@ struct EstimateView: View {
                 }
             }
         default:
-            Text(l10n("ai.blocked.\(AiCodes.name(block))"))
+            Text(l10n.estimateBlock(block))
                 .font(PLType.callout.font)
                 .fixedSize(horizontal: false, vertical: true)
             if block == .noModelChosen || block == .disclosureNotAcknowledged {
@@ -116,7 +116,7 @@ extension CostEstimateModel {
             switch block {
             case .budgetReached: parts.append(l10n("ai.estimate.overBudget"))
             case .priceUnknownNotAcknowledged: parts.append(l10n("ai.estimate.useUnpricedHint"))
-            default: parts.append(l10n("ai.blocked.\(AiCodes.name(block))"))
+            default: parts.append(l10n.estimateBlock(block))
             }
         }
         return parts.joined(separator: " ")

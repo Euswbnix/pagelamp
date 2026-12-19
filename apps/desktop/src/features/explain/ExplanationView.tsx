@@ -10,6 +10,7 @@ import { CopyButton } from "@/components/common/CopyButton";
 import { useOpenExternal } from "@/components/common/useOpenExternal";
 import { Button } from "@/components/ui/button";
 import { GenerateButton } from "@/features/ai/GenerateButton";
+import type { SharingQuestionOf } from "@/features/ai/SharingQuestion";
 import { inlineMarkdown } from "@/lib/inlineMarkdown";
 import { isHttpUrl } from "@/lib/url";
 
@@ -29,10 +30,12 @@ export function ExplanationView({
   actions?: ReactNode;
   /**
    * Write again with the left-out materials included: the request its "≈ $x" prices (what the
-   * run sends), and a key that changes with each run (its over-budget tick is per run).
+   * run sends), what the sharing question says of it, and a key that changes with each run (its
+   * over-budget tick is per run).
    */
   include?: {
     request: EstimateRequest;
+    sharing: SharingQuestionOf;
     resetKey: string;
     onInclude: (options: { overrideBudget: boolean }) => void;
   };
@@ -116,6 +119,7 @@ export function ExplanationView({
               <GenerateButton
                 key={include.resetKey}
                 request={include.request}
+                sharing={include.sharing}
                 variant="outline"
                 describedBy={includeNoteId}
                 // Not a plural key: zh-CN has one form, and "it" needs no number.

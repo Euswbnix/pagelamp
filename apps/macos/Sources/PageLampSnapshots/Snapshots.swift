@@ -21,6 +21,8 @@ import PageLampModel
 /// How a snapshot page's model is set up: the mock scenario, the moment, answers to replace.
 struct SnapshotSetup: Sendable {
     var scenario: MockScenario = .demo
+    /// The answers about sharing courses' materials, by course code (the others aren't answered).
+    var sharing: [String: MaterialSharing] = [:]
     /// The moment of the snapshot, from the harness's "now" (Friday 10:00).
     var moment: @Sendable (_ now: Date, _ calendar: Calendar) -> Date = { now, _ in now }
     /// Wraps the mock (usually in a `FixtureService`) for states the demo data doesn't have.
@@ -147,6 +149,7 @@ public enum SnapshotRenderer {
         let mock = MockService(
             scenario: setup.scenario,
             timing: MockService.Timing(latency: .zero, syncStep: setup.syncStep),
+            sharing: setup.sharing,
             calendar: calendar,
             now: { moment }
         )

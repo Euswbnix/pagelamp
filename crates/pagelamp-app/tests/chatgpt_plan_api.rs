@@ -6,13 +6,14 @@
 
 use std::sync::Arc;
 
-use chrono::{Local, TimeDelta};
+use chrono::{Local, TimeDelta, Utc};
 use pagelamp_app::ai::{
-    BackendRef, CHATGPT_PLAN_OFFERED, CodexLoginMethod, CodexSource, EstimateRequest, ModelChoice,
+    BackendRef, CHATGPT_PLAN_OFFERED, CodexLoginMethod, CodexSource, EstimateRequest,
+    ExplainOptions, ModelChoice,
 };
-use pagelamp_app::{App, AppError, AppErrorKind};
+use pagelamp_app::{App, AppError, AppErrorKind, ReadCalendarOptions};
 use pagelamp_core::ai::{AiFeature, BlockReason, Effort};
-use pagelamp_core::model::{CourseUpsert, SourceKind, SourceRecord};
+use pagelamp_core::model::*;
 use pagelamp_core::secrets::MemorySecrets;
 use pagelamp_core::store::Store;
 use serde_json::json;
@@ -42,11 +43,11 @@ fn add_active_course(store: &Store) {
         .unwrap();
     store
         .upsert_course(&CourseUpsert {
-            id: "canvas:lms.example.edu/course/101".into(),
+            id: "canvas:lms.example.edu/course/202".into(),
             source_id: "canvas:lms.example.edu".into(),
-            external_id: "101".into(),
-            code: Some("DEMO101".into()),
-            name: "Demo course 101".into(),
+            external_id: "202".into(),
+            code: Some("DEMO202".into()),
+            name: "Demo course 202".into(),
             term_start: Some(today - TimeDelta::days(14)),
             term_end: Some(today + TimeDelta::days(90)),
             url: None,
@@ -72,6 +73,66 @@ fn not_offered<T: std::fmt::Debug>(result: Result<T, AppError>, what: &str) {
         Some(BlockReason::BackendDisabledInThisBuild),
         "{what}"
     );
+}
+
+/// DEMO101, with something to read; nobody has answered yet whether it may be shared.
+fn add_course_with_an_outline(app: &App) {
+    let store = Store::open(&app.db_path()).unwrap();
+    let course = "folder:demo/course/DEMO101";
+    let outline = format!("{course}/material/outline");
+    store
+        .upsert_source(&SourceRecord {
+            id: "folder:demo".into(),
+            kind: SourceKind::Folder,
+            label: "Demo".into(),
+            config: serde_json::json!({ "path": "/demo/courses" }),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+    store
+        .upsert_course(&CourseUpsert {
+            id: course.into(),
+            source_id: "folder:demo".into(),
+            external_id: "DEMO101".into(),
+            code: Some("DEMO101".into()),
+            name: "Intro to Demo Studies".into(),
+            term_start: None,
+            term_end: None,
+            url: None,
+            syllabus_text: None,
+            lms: Default::default(),
+        })
+        .unwrap();
+    store
+        .upsert_material(&MaterialUpsert {
+            id: outline.clone(),
+            course_id: course.into(),
+            module_id: None,
+            kind: MaterialKind::File,
+            title: "Course outline".into(),
+            url: None,
+            local_path: None,
+            mime: None,
+            published_at: Some(Utc::now()),
+            week_hint: None,
+        })
+        .unwrap();
+    store
+        .set_text_state(&outline, TextStatus::Ok, None, Some("hash"))
+        .unwrap();
+    store
+        .replace_chunks(
+            &outline,
+            &[Chunk {
+                material_id: outline.clone(),
+                ord: 0,
+                locator: None,
+                text: "Week 1 Basics".into(),
+            }],
+        )
+        .unwrap();
 }
 
 /// With no test setting, an app offers the plan exactly when the build does.
@@ -146,6 +207,7 @@ async fn a_stored_codex_routing_blocks_and_clean_up_still_works() {
     let routing = BTreeMap::from([
         (AiFeature::CourseCalendar, codex_choice()),
         (AiFeature::StudyPlan, codex_choice()),
+        (AiFeature::WeeklyExplanation, codex_choice()),
     ]);
     let store = Store::open(&app.db_path()).unwrap();
     store.set_setting("ai.routing", &routing).unwrap();
@@ -175,6 +237,43 @@ async fn a_stored_codex_routing_blocks_and_clean_up_still_works() {
         Some(BlockReason::BackendDisabledInThisBuild)
     );
     drop(store);
+
+    // Nobody is asked whether a course may be shared with a model that can't run.
+    add_course_with_an_outline(&app);
+    let request = EstimateRequest::CourseCalendar {
+        courses: vec!["DEMO101".into()],
+    };
+    assert_eq!(
+        app.estimate_generation(&request).unwrap().would_block,
+        Some(BlockReason::BackendDisabledInThisBuild)
+    );
+    assert_eq!(
+        app.course_calendar("DEMO101").unwrap().blocked,
+        Some(BlockReason::BackendDisabledInThisBuild)
+    );
+    let options = ReadCalendarOptions::default();
+    not_offered(
+        app.read_course_calendar("DEMO101", "gen-1", options, |_| {})
+            .await,
+        "a reading",
+    );
+    let request = EstimateRequest::WeeklyExplanation {
+        course: "DEMO101".into(),
+        week: None,
+        include: Vec::new(),
+    };
+    let estimate = app.estimate_generation(&request).unwrap();
+    assert_eq!(
+        estimate.would_block,
+        Some(BlockReason::BackendDisabledInThisBuild)
+    );
+    assert_eq!((estimate.awaiting_answer, estimate.held.len()), (0, 0));
+    let options = ExplainOptions::default();
+    not_offered(
+        app.explain_week("DEMO101", None, "gen-2", options, |_| {})
+            .await,
+        "an explanation",
+    );
 
     // Clean-up: the Codex this app may have installed, and everything AI.
     app.remove_codex().unwrap();

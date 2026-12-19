@@ -4,6 +4,8 @@ import { cn } from "@/lib/utils";
 
 interface SectionProps {
   title: ReactNode;
+  /** An id for the heading, which focus can then be moved to. */
+  headingId?: string;
   description?: ReactNode;
   /** Controls shown on the right of the heading. */
   actions?: ReactNode;
@@ -20,14 +22,26 @@ interface SectionProps {
  * flat paper, docs/design/macos-shell.md §4.4). Labelled by its h2, so screen readers list it as a
  * region.
  */
-export function Section({ title, description, actions, lit = false, children }: SectionProps) {
-  const id = useId();
+export function Section({
+  title,
+  headingId,
+  description,
+  actions,
+  lit = false,
+  children,
+}: SectionProps) {
+  const ownId = useId();
+  const id = headingId ?? ownId;
   useLampBand(lit);
   return (
     <section aria-labelledby={id}>
       <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 border-b border-rule pb-3">
         <div className={cn("min-w-0 space-y-1", lit && "pl-lamp-text")}>
-          <h2 id={id} className="font-heading text-title-3 font-semibold tracking-tight">
+          <h2
+            id={id}
+            tabIndex={headingId ? -1 : undefined}
+            className="font-heading text-title-3 font-semibold tracking-tight outline-none"
+          >
             {title}
           </h2>
           {description ? (

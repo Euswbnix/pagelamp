@@ -27,7 +27,7 @@ public final class PlanModel {
     /// The courses ticked (by id); nil: every active course.
     public var picked: [String]? { didSet { formChanged() } }
     /// "Anything to focus on?" (at most the limits' `studentNoteMaxChars` Unicode scalars are sent).
-    public var note: String
+    public var note: String { didSet { formChanged() } }
 
     /// The active courses, in the app's order.
     public let courses: [CourseSummary]
@@ -48,13 +48,17 @@ public final class PlanModel {
     public private(set) var acceptFailure: PageLampFailure?
 
     @ObservationIgnored private let service: any PageLampService
+    /// The language the plan is written in ("en" / "zh-Hans").
+    private let uiLanguage: String
 
     /// - Parameters:
     ///   - courses: every course (the active, visible ones are offered).
+    ///   - uiLanguage: the app's language, which the plan is written in.
     ///   - initial: the last run's request, to start from.
     public init(
         service: any PageLampService,
         courses: [CourseSummary],
+        uiLanguage: String,
         initial: StudyPlanRequest? = nil,
         limits: PlanLimits = planLimits(),
         debounce: Duration = .milliseconds(300),
@@ -63,6 +67,7 @@ public final class PlanModel {
         self.service = service
         self.courses = courses.filter { !$0.course.hidden && $0.lifecycle.isActive }
         self.limits = limits
+        self.uiLanguage = uiLanguage
         horizon = String(initial?.horizonDays ?? limits.defaultHorizonDays)
         hours = String(initial?.hoursPerWeek ?? limits.defaultHoursPerWeek)
         daysOff = Set(initial?.daysOff ?? [])
@@ -106,12 +111,12 @@ public final class PlanModel {
         return StudyPlanRequest(
             horizonDays: horizonDays, hoursPerWeek: hoursPerWeek,
             daysOff: ReminderSettingsEditor.weekdays.filter(daysOff.contains), courses: chosen,
-            note: note.isEmpty ? nil : note, overrideBudget: false
+            note: note.isEmpty ? nil : note, uiLanguage: uiLanguage, overrideBudget: false
         )
     }
 
     public var estimateRequest: EstimateRequest? {
-        request.map { .studyPlan(horizonDays: $0.horizonDays, courses: $0.courses) }
+        request.map(\.estimated)
     }
 
     public func isPicked(_ course: String) -> Bool { chosen.contains(course) }
@@ -155,7 +160,7 @@ public final class PlanModel {
         }
         if case .finished = run.phase {
             draftRequest = request
-            againEstimate.update(.studyPlan(horizonDays: request.horizonDays, courses: request.courses))
+            againEstimate.update(request.estimated)
         } else {
             draftRequest = nil
         }
@@ -223,11 +228,16 @@ public final class PlanModel {
 }
 
 extension StudyPlanRequest {
+    /// What "≈ $x" prices for this plan: everything in it that makes its prompt longer.
+    var estimated: EstimateRequest {
+        .studyPlan(horizonDays: horizonDays, courses: courses, note: note)
+    }
+
     /// The same request, going over the budget or not.
     func with(overrideBudget: Bool) -> StudyPlanRequest {
         StudyPlanRequest(
             horizonDays: horizonDays, hoursPerWeek: hoursPerWeek, daysOff: daysOff, courses: courses, note: note,
-            overrideBudget: overrideBudget
+            uiLanguage: uiLanguage, overrideBudget: overrideBudget
         )
     }
 }

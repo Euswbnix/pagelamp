@@ -387,6 +387,22 @@
 			<string>%1$ld citations the model gave didn't match your materials and were removed.</string>
 		</dict>
 	</dict>
+	<key>explain.result.readInPart</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$ld material was too long to read whole: only its first part was read.</string>
+			<key>other</key>
+			<string>%1$ld materials were too long to read whole: only the first part of each was read.</string>
+		</dict>
+	</dict>
 	<key>explain.running.reading</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -771,6 +787,22 @@
 			<string>Done: %1$ld courses have dates to check.</string>
 		</dict>
 	</dict>
+	<key>proposals.batch.leftOut</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$ld course isn't read</string>
+			<key>other</key>
+			<string>%1$ld courses aren't read</string>
+		</dict>
+	</dict>
 	<key>proposals.batch.read</key>
 	<dict>
 		<key>NSStringLocalizedFormatKey</key>
@@ -814,9 +846,25 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>one</key>
-			<string>Stopped. %1$ld course has dates to check; the rest weren't read.</string>
+			<string>Stopped. %1$ld course has dates to check; the rest weren't finished.</string>
 			<key>other</key>
-			<string>Stopped. %1$ld courses have dates to check; the rest weren't read.</string>
+			<string>Stopped. %1$ld courses have dates to check; the rest weren't finished.</string>
+		</dict>
+	</dict>
+	<key>proposals.batch.waiting</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%1$#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>ld</string>
+			<key>one</key>
+			<string>%1$ld course waits for your answer</string>
+			<key>other</key>
+			<string>%1$ld courses wait for your answer</string>
 		</dict>
 	</dict>
 	<key>proposals.card.dropped</key>
@@ -1134,9 +1182,9 @@
 			<key>NSStringFormatValueTypeKey</key>
 			<string>ld</string>
 			<key>one</key>
-			<string>%1$ld focus item was left out because it looked like an answer to graded work.</string>
+			<string>%1$ld part of the note was left out because it looked like an answer to graded work.</string>
 			<key>other</key>
-			<string>%1$ld focus items were left out because they looked like answers to graded work.</string>
+			<string>%1$ld parts of the note were left out because they looked like answers to graded work.</string>
 		</dict>
 	</dict>
 </dict>

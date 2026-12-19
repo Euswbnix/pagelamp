@@ -180,7 +180,7 @@ extension MockService {
         let record = try provider(of: choice.backend)
         // The note's and the plan's context come next in the facade, before their other blocks.
         if case .weeklyNote = request, noteWeek(at: now()).isEmpty { return gateBlocked(.nothingToWrite) }
-        if case .studyPlan(_, let courses) = request, try planCourses(courses).isEmpty {
+        if case .studyPlan(_, let courses, _) = request, try planCourses(courses).isEmpty {
             return gateBlocked(.noCourseToPlan)
         }
         let info = (MockAiFixtures.models[record.preset] ?? []).first { $0.id == choice.model }
@@ -190,10 +190,11 @@ extension MockService {
         case .courseCalendar(let courses): courses
         case .studyPlan, .weeklyNote: []
         }
+        // The course's own state, a week with nothing to read, then the answer about sharing its
+        // materials (a cloud model), like the facade's week context.
         for course in courses {
-            if let reason = try courseGate(course, onDevice: onDevice) { return gateBlocked(reason) }
+            if let reason = try courseGate(course) { return gateBlocked(reason) }
         }
-        // Like the facade's week context: a week with nothing to read is refused before a run.
         var lifted = 0
         if case .weeklyExplanation(let course, let week, let include) = request {
             let materials = explanationWeek(db.courses[try courseIndex(course)], week).materials
@@ -202,6 +203,9 @@ extension MockService {
                 return gateBlocked(.noReadableMaterials)
             }
             lifted = Self.liftedIncludes(read, include).count
+        }
+        for course in courses {
+            if !onDevice, let reason = try sharingGate(course) { return gateBlocked(reason) }
         }
         let work = MockAiFixtures.workload(request, lifted: lifted)
         let status = backendStatus(record)
@@ -230,14 +234,24 @@ extension MockService {
     }
 
     /// The course's own rules (weekly explanations and course calendars only).
-    private func courseGate(_ reference: String, onDevice: Bool) throws(PageLampFailure) -> BlockReason? {
+    private func courseGate(_ reference: String) throws(PageLampFailure) -> BlockReason? {
         let course = db.courses[try courseIndex(reference)].course
         if course.hidden { return .courseHidden }
         if course.aiPolicy == .prohibited { return .coursePolicyProhibited }
         if !course.aiAccess { return .courseAiTurnedOff }
-        let sharing = db.features.sharing[course.id] ?? course.materialSharing
-        if !onDevice, sharing == .notAllowed { return .materialSharingNotAllowed }
         return nil
+    }
+
+    /// Question (b) for a model in the cloud: it gets the course's text only once the student
+    /// answered "allowed" (design D37).
+    func sharingGate(_ reference: String) throws(PageLampFailure) -> BlockReason? {
+        let course = db.courses[try courseIndex(reference)].course
+        return switch db.features.sharing[course.id] ?? course.materialSharing {
+        case .allowed: nil
+        case .unanswered: .materialSharingUnanswered
+        case .notSure: .materialSharingNotSure
+        case .notAllowed: .materialSharingNotAllowed
+        }
     }
 
     // MARK: - Usage
@@ -271,8 +285,8 @@ extension MockService {
         )
         // Keys, choices, acknowledgements, the ledger, the explanations and the weekly notes go;
         // the budget goes back to its default, and so do the AI settings (the answers' language,
-        // Monday's note and its try, the ChatGPT plan's weekly cap and Codex source). The reminders
-        // about sharing materials show again, but the courses' answers stay (the facade's rule).
+        // Monday's note and its try, the ChatGPT plan's weekly cap and Codex source). The courses'
+        // answers about sharing their materials stay (the facade's rule).
         db.features.ai = MockAi()
         db.features.outputLanguage = .ui
         db.features.prepareNoteOnMonday = false
@@ -280,7 +294,6 @@ extension MockService {
         db.features.weeklyCap = nil
         db.features.codexSource = .managed
         db.features.runs.explanations = []
-        db.features.runs.sharingReminded = []
         db.features.runs.notes = []
         return report
     }

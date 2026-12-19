@@ -62,6 +62,7 @@ func testLifecycle() -> CourseLifecycle {
 func makeModel(
     scenario: MockScenario = .demo,
     gate: SyncStepGate? = nil,
+    sharing: [String: MaterialSharing] = [:],
     timers: ManualTimers = ManualTimers(),
     language: AppLanguage = .english,
     preferredLanguages: [String] = ["en-US"],
@@ -72,6 +73,7 @@ func makeModel(
     let mock = MockService(
         scenario: scenario,
         timing: MockService.Timing(latency: .zero, syncStep: .zero, gate: gate),
+        sharing: sharing,
         calendar: TestClock.calendar,
         now: { TestClock.now }
     )

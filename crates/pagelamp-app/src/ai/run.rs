@@ -17,16 +17,18 @@
 //!   has checked and stored the answer.
 //! - Every run that reached a backend is one `ai_usage` row: tokens and an estimated cost, or
 //!   "free" on this computer, or one run of the ChatGPT plan's weekly cap. A cancelled HTTP
-//!   run that never got its counts is recorded with estimated input tokens.
+//!   run that never got its counts is recorded with estimated input tokens; a run cancelled
+//!   before its first request (`SentFlag`) reached none, and has no row.
 //! - The store is only opened before and after the model call, never across it.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use pagelamp_core::ai::{AiFeature, BlockReason, Destination, UsageRecord};
-use pagelamp_core::ai_gate::RenderedPrompt;
-use pagelamp_core::store::usage_cutoff;
+use pagelamp_core::ai_gate::{ContextSummary, RenderedPrompt, text_block};
+use pagelamp_core::store::{GenerationRecord, GenerationStatus, Store, usage_cutoff};
 use pagelamp_llm::estimate::{cjk_tenths, count_tokens_upper, usage_cost};
 use pagelamp_llm::request::Notice;
 use pagelamp_llm::{
@@ -172,6 +174,45 @@ pub(crate) struct RunGuard<'a> {
     _activity: Option<ActivityGuard>,
 }
 
+/// The backend of a run, as the run found it when it read its model choice. A provider set up again
+/// after it was removed has the same id (it follows from the service and its address), so the time
+/// it was added tells the two apart.
+#[derive(Clone, Debug)]
+pub(crate) struct RunBackend {
+    backend: BackendRef,
+    /// `None` for a backend that isn't a provider the student added.
+    added_at: Option<DateTime<Utc>>,
+}
+
+impl RunBackend {
+    /// `backend` as it is now: call it in the store read that reads the run's choice.
+    pub(crate) fn of(store: &Store, backend: &BackendRef) -> pagelamp_core::Result<Self> {
+        Ok(Self {
+            backend: backend.clone(),
+            added_at: added_at(store, backend)?,
+        })
+    }
+
+    /// Whether the run's provider went while it ran (`ai remove`, from this or another process),
+    /// also when the same one was added again since. Every store step of a run asks this.
+    pub(crate) fn gone(&self, store: &Store) -> pagelamp_core::Result<bool> {
+        Ok(match &self.backend {
+            BackendRef::Provider { .. } => {
+                // Not "added later": the clock may have been set back in between.
+                self.added_at.is_none() || added_at(store, &self.backend)? != self.added_at
+            }
+            _ => false,
+        })
+    }
+}
+
+fn added_at(store: &Store, backend: &BackendRef) -> pagelamp_core::Result<Option<DateTime<Utc>>> {
+    let BackendRef::Provider { provider_id } = backend else {
+        return Ok(None);
+    };
+    Ok(store.model_provider(provider_id)?.map(|row| row.created_at))
+}
+
 /// What a feature asks of one run.
 pub(crate) struct RunRequest<'a> {
     pub generation_id: &'a str,
@@ -182,6 +223,8 @@ pub(crate) struct RunRequest<'a> {
     pub may_send: MaySend,
     pub feature: AiFeature,
     pub choice: &'a ModelChoice,
+    /// The choice's backend as the run found it: a run of a provider removed since writes nothing.
+    pub backend: &'a RunBackend,
     /// Where the model runs, as the run decided it before building its context
     /// (`App::run_destination`): the run's "on this computer" label and its billing follow it,
     /// never the provider's address alone.
@@ -191,11 +234,72 @@ pub(crate) struct RunRequest<'a> {
     pub max_output_tokens: u32,
 }
 
-/// The `may_send` of a feature whose gate is asked only before its run starts: its token alone
-/// stops it between requests, on a change made in this process (study plans, explanations and
-/// weekly notes so far).
-pub(crate) fn not_asked_again() -> MaySend {
-    Arc::new(|| true)
+/// What an explanation, a study plan or a weekly note asks again while it runs, of what is
+/// stored then (another process may have changed it): before each request (`App::may_send`) and
+/// before its end is stored (`App::record_ending`).
+#[derive(Clone)]
+pub(crate) struct RunGate {
+    backend: RunBackend,
+    /// The courses its prompt is about.
+    courses: Vec<String>,
+    /// Where it sends their materials' text; `None`: their structure only, which question (b)
+    /// isn't about.
+    text_to: Option<Destination>,
+}
+
+/// What a `RunGate` finds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GateNow {
+    Open,
+    /// A course may not be sent any more: hidden, or removed and not purged yet; for a run that
+    /// sends text also its AI settings (`text_block`).
+    Closed,
+    CourseGone,
+    ProviderGone,
+}
+
+impl RunGate {
+    /// The gate of a run that sends the text of one course's materials to `destination`.
+    pub(crate) fn text_of(course_id: &str, destination: Destination, backend: &RunBackend) -> Self {
+        Self {
+            backend: backend.clone(),
+            courses: vec![course_id.to_string()],
+            text_to: Some(destination),
+        }
+    }
+
+    /// The gate of a run that sends only the structure of the courses in `context`.
+    pub(crate) fn structure_of(context: &ContextSummary, backend: &RunBackend) -> Self {
+        Self {
+            backend: backend.clone(),
+            courses: context
+                .courses
+                .iter()
+                .map(|course| course.course_id.clone())
+                .collect(),
+            text_to: None,
+        }
+    }
+
+    fn ask(&self, store: &Store) -> pagelamp_core::Result<GateNow> {
+        let mut closed = false;
+        for id in &self.courses {
+            let Some(course) = store.get_course(id)? else {
+                return Ok(GateNow::CourseGone);
+            };
+            closed |= match self.text_to {
+                Some(destination) => text_block(&course, destination).is_some(),
+                None => course.hidden,
+            };
+        }
+        Ok(if self.backend.gone(store)? {
+            GateNow::ProviderGone
+        } else if closed {
+            GateNow::Closed
+        } else {
+            GateNow::Open
+        })
+    }
 }
 
 /// A finished run: the answer as it came (the feature validates it) and its provenance.
@@ -219,6 +323,28 @@ pub(crate) struct RunCost {
     pub micro_usd: Option<u64>,
     /// The counts are estimates (the provider didn't report them).
     pub estimated: bool,
+}
+
+/// Whether a request of a run was let go.
+pub(crate) struct SentFlag(Arc<AtomicBool>);
+
+impl SentFlag {
+    /// `may_send` for the whole run (its retries and its repair too), noted in the flag when it
+    /// lets a request go. A run that was stopped meanwhile sends nothing more either.
+    pub(crate) fn noting(may_send: MaySend, cancel: &CancellationToken) -> (MaySend, SentFlag) {
+        let sent = Arc::new(AtomicBool::new(false));
+        let (flag, cancel) = (SentFlag(Arc::clone(&sent)), cancel.clone());
+        let noting = move || {
+            let may = !cancel.is_cancelled() && may_send();
+            sent.fetch_or(may, Ordering::Relaxed);
+            may
+        };
+        (Arc::new(noting), flag)
+    }
+
+    pub(crate) fn get(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
 }
 
 /// How a run's cost is known, for its usage row.
@@ -262,6 +388,14 @@ impl App {
         request: RunRequest<'_>,
         on_event: &(dyn Fn(GenEvent) + Send + Sync),
     ) -> Result<RunOutcome> {
+        // The one door every feature's prompt goes out through: text the gate cleared for a
+        // model on this computer never reaches a cloud model by a mix-up.
+        if !request.prompt.may_go_to(request.destination) {
+            return Err(AppError::new(
+                AppErrorKind::Internal,
+                "This prompt was made for a model on this computer: nothing was sent.",
+            ));
+        }
         let cancel = request.cancel.clone();
         match &request.choice.backend {
             BackendRef::Codex => {
@@ -297,9 +431,9 @@ impl App {
     }
 
     /// The course's AI settings changed, or it was removed (after that is stored): stop this
-    /// process's runs that read it. `cloud_only` (question (b) became "not allowed"): only those
-    /// sending to a cloud model; a run whose destination isn't known yet meets the new answer at
-    /// its gate.
+    /// process's runs that read it. `cloud_only` (question (b) is no longer "allowed"): only
+    /// those sending to a cloud model; a run whose destination isn't known yet meets the new
+    /// answer at its gate.
     pub(crate) fn stop_course_runs(&self, course_id: &str, cloud_only: bool) -> usize {
         self.state.runs.cancel_course(course_id, cloud_only)
     }
@@ -320,7 +454,8 @@ impl App {
         let backend_label = provider.row.label.clone();
         let profile = provider.profile.clone();
         let on_device = request.destination == Destination::OnDevice;
-        let backend = provider.backend()?.with_may_send(request.may_send);
+        let (may_send, sent) = SentFlag::noting(request.may_send, cancel);
+        let backend = provider.backend()?.with_may_send(may_send);
         let model = request.choice.model.clone();
         on_event(GenEvent::Started {
             generation_id: request.generation_id.to_string(),
@@ -372,11 +507,10 @@ impl App {
         } else {
             Billing::Priced(&profile)
         };
-        let key = backend_key(&request.choice.backend);
         match result {
             Ok(outcome) => {
                 let cost = self.record_run_usage(
-                    &key,
+                    request.backend,
                     &model,
                     request.feature,
                     outcome.usage,
@@ -392,6 +526,7 @@ impl App {
                     cost,
                 })
             }
+            Err(LlmError::Cancelled) if !sent.get() => Err(AppError::cancelled()),
             Err(LlmError::Cancelled) => {
                 let estimated = Usage {
                     input_uncached: input_upper,
@@ -399,7 +534,7 @@ impl App {
                     ..Usage::default()
                 };
                 self.record_run_usage(
-                    &key,
+                    request.backend,
                     &model,
                     request.feature,
                     estimated,
@@ -410,7 +545,7 @@ impl App {
             }
             Err(error) => {
                 self.record_run_usage(
-                    &key,
+                    request.backend,
                     &model,
                     request.feature,
                     Usage::default(),
@@ -422,11 +557,11 @@ impl App {
         }
     }
 
-    /// Write a run's `ai_usage` row and return its counts and cost. A run of a provider removed
-    /// meanwhile (`ai remove`, from this or another process) writes nothing.
+    /// Write a run's `ai_usage` row and return its counts and cost. A run whose provider went
+    /// meanwhile (`RunBackend::gone`) writes nothing.
     pub(crate) fn record_run_usage(
         &self,
-        backend: &str,
+        backend: &RunBackend,
         model: &str,
         feature: AiFeature,
         usage: Usage,
@@ -446,7 +581,7 @@ impl App {
         let now = Utc::now();
         let record = UsageRecord {
             at: now,
-            backend: backend.to_string(),
+            backend: backend_key(&backend.backend),
             model: model.to_string(),
             feature,
             input_uncached: usage.input_uncached,
@@ -460,9 +595,7 @@ impl App {
             outcome: outcome.to_string(),
         };
         store.in_transaction(|store| {
-            if let Some(provider_id) = backend.strip_prefix("provider:")
-                && store.model_provider(provider_id)?.is_none()
-            {
+            if backend.gone(store)? {
                 return Ok(());
             }
             store.record_ai_usage(&record)
@@ -483,6 +616,66 @@ impl App {
             estimated: usage.estimated,
         })
     }
+
+    /// The `may_send` of a run with `gate`; a gate that can't be asked sends nothing.
+    pub(crate) fn may_send(&self, gate: &RunGate) -> MaySend {
+        let (app, gate) = (self.clone(), gate.clone());
+        Arc::new(move || {
+            let now = app
+                .read_store()
+                .and_then(|store| gate.ask(&store).map_err(Into::into));
+            match now {
+                Ok(now) => now == GateNow::Open,
+                Err(err) => {
+                    tracing::warn!("an AI run stops, its gate can't be asked: {err}");
+                    false
+                }
+            }
+        })
+    }
+
+    /// The last store step of a run with `gate`: its end (`record`), kept as the gate finds it
+    /// then. A course deleted or a provider removed while it ran: nothing is kept, and the error
+    /// says how it ended instead (`while_`: what it was doing). Stopped, or a course that may not
+    /// be sent any more: it is kept as cancelled, without what it wrote.
+    pub(crate) fn record_ending(
+        &self,
+        gate: &RunGate,
+        cancel: &CancellationToken,
+        record: &GenerationRecord,
+        while_: &str,
+    ) -> Result<()> {
+        let now = self.write_store()?.in_transaction(|store| {
+            let now = match gate.ask(store)? {
+                GateNow::Open if cancel.is_cancelled() => GateNow::Closed,
+                now => now,
+            };
+            match now {
+                GateNow::Open => store.record_generation(record)?,
+                GateNow::Closed => store.record_generation(&GenerationRecord {
+                    status: GenerationStatus::Cancelled,
+                    output_json: None,
+                    error_kind: None,
+                    ..record.clone()
+                })?,
+                GateNow::CourseGone | GateNow::ProviderGone => {}
+            }
+            Ok(now)
+        })?;
+        match now {
+            GateNow::Open => Ok(()),
+            GateNow::Closed | GateNow::CourseGone => Err(AppError::cancelled()),
+            GateNow::ProviderGone => Err(not_kept(while_)),
+        }
+    }
+}
+
+/// How a run whose provider went while it ran ends: `while_` says what it was doing.
+pub(crate) fn not_kept(while_: &str) -> AppError {
+    AppError::new(
+        AppErrorKind::Cancelled,
+        format!("AI data was removed while {while_}: the model's answer wasn't kept."),
+    )
 }
 
 /// A generation id as a Codex run folder name: letters, digits, `-` and `_` only.
@@ -506,7 +699,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_course_s_runs_stop_together_and_not_allowed_stops_only_cloud_runs() {
+    fn a_course_s_runs_stop_together_and_question_b_stops_only_cloud_runs() {
         let runs = Runs::default();
         let mut tokens = Vec::new();
         let mut guards = Vec::new();
@@ -581,5 +774,106 @@ mod tests {
     fn run_folders_are_safe_names() {
         assert_eq!(run_folder_name("7f3a-b2_c"), "gen-7f3a-b2_c");
         assert_eq!(run_folder_name("../../etc"), "gen-------etc");
+    }
+
+    /// A prompt built for a model on this computer holds text nobody allowed for the cloud: no
+    /// backend gets it as a cloud run, whatever a feature passes along.
+    #[tokio::test]
+    async fn a_prompt_for_a_model_here_is_never_sent_to_a_cloud_model() {
+        use pagelamp_core::ai_gate::{ContextBudget, assemble, week_context};
+        use pagelamp_core::model::*;
+        use pagelamp_core::secrets::MemorySecrets;
+        use pagelamp_core::views::AsOf;
+        use std::sync::Arc;
+
+        let temp = tempfile::tempdir().unwrap();
+        let app =
+            App::open_at_with_secrets(temp.path().into(), Arc::new(MemorySecrets::new())).unwrap();
+        let store = app.write_store().unwrap();
+        let (course, material) = ("folder:demo/course/DEMO101", "folder:demo/material/notes");
+        store
+            .upsert_source(&SourceRecord {
+                id: "folder:demo".into(),
+                kind: SourceKind::Folder,
+                label: "Demo".into(),
+                config: serde_json::json!({}),
+                last_synced_at: None,
+                last_error: None,
+                last_error_kind: None,
+            })
+            .unwrap();
+        store
+            .upsert_course(&CourseUpsert {
+                id: course.into(),
+                source_id: "folder:demo".into(),
+                external_id: "DEMO101".into(),
+                code: None,
+                name: "Demo".into(),
+                term_start: None,
+                term_end: None,
+                url: None,
+                syllabus_text: None,
+                lms: Default::default(),
+            })
+            .unwrap();
+        store
+            .upsert_material(&MaterialUpsert {
+                id: material.into(),
+                course_id: course.into(),
+                module_id: None,
+                kind: MaterialKind::File,
+                title: "Notes".into(),
+                url: None,
+                local_path: None,
+                mime: None,
+                published_at: None,
+                week_hint: Some(3),
+            })
+            .unwrap();
+        store
+            .set_text_state(material, TextStatus::Ok, None, Some("hash"))
+            .unwrap();
+        let chunk = Chunk {
+            material_id: material.into(),
+            ord: 0,
+            locator: None,
+            text: "Stomata open in light.".into(),
+        };
+        store.replace_chunks(material, &[chunk]).unwrap();
+        let budget = ContextBudget { max_chars: 1_000 };
+        let here = Destination::OnDevice;
+        let context =
+            week_context(&store, course, Some(3), AsOf::now_local(), here, budget).unwrap();
+        drop(store);
+        let choice = ModelChoice {
+            backend: BackendRef::ClaudeCode,
+            model: "any".into(),
+            effort: pagelamp_core::ai::Effort::Lowest,
+        };
+        let backend = RunBackend {
+            backend: choice.backend.clone(),
+            added_at: None,
+        };
+        let cancel = CancellationToken::new();
+        for (destination, kind) in [
+            (Destination::Cloud, AppErrorKind::Internal),
+            // Past the door: this backend isn't in the build.
+            (Destination::OnDevice, AppErrorKind::Blocked),
+        ] {
+            let request = RunRequest {
+                generation_id: "gen-1",
+                cancel: &cancel,
+                may_send: Arc::new(|| true),
+                feature: AiFeature::CourseCalendar,
+                choice: &choice,
+                backend: &backend,
+                destination,
+                prompt: assemble("Explain.", &context, None),
+                output: OutputSpec::Text,
+                max_output_tokens: 10,
+            };
+            let err = app.run_model(request, &|_| {}).await.unwrap_err();
+            assert_eq!(err.kind, kind, "{destination:?}");
+        }
     }
 }

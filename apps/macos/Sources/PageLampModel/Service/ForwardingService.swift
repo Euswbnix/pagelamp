@@ -214,6 +214,12 @@ extension ForwardingService {
         try await base.explainWeek(course: course, week: week, generationId: generationId, options: options, observer: observer)
     }
 
+    public func explanationMaterials(
+        course: String, week: UInt32?, include: [String]
+    ) async throws(PageLampFailure) -> [ExplanationMaterial] {
+        try await base.explanationMaterials(course: course, week: week, include: include)
+    }
+
     public func savedExplanations(course: String, week: UInt32?) async throws(PageLampFailure) -> [WeeklyExplanation] {
         try await base.savedExplanations(course: course, week: week)
     }

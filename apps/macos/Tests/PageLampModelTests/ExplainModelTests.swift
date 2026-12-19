@@ -1,6 +1,7 @@
 // A course's Explain section: its words (in both languages), the Markdown subset, which sections
 // the picker offers, and the section's model on the mock: the week, the run and its end, what's
-// shown, Delete, the sharing question, and stopping a run the course no longer allows.
+// shown, Delete, and stopping a run the course no longer allows (the sharing question:
+// ExplainSharingTests).
 
 import Foundation
 import PageLamp
@@ -11,10 +12,11 @@ import Testing
 private let en = L10n(locale: Locale(identifier: "en_US"), table: .app)
 private let zh = L10n(locale: Locale(identifier: "zh-Hans_CN"), table: .app)
 
+/// DEMO101's materials may be shared, so a model in the cloud explains its weeks.
 private func mock(_ scenario: MockScenario, gate: SyncStepGate? = nil) -> MockService {
     MockService(
         scenario: scenario, timing: MockService.Timing(latency: .zero, syncStep: .zero, gate: gate),
-        calendar: TestClock.calendar, now: { TestClock.now }
+        sharing: ["DEMO101": .allowed], calendar: TestClock.calendar, now: { TestClock.now }
     )
 }
 
@@ -30,6 +32,13 @@ private actor Cancels {
 private struct CountingCancels: ForwardingService {
     let base: any PageLampService
     let cancels: Cancels
+    /// Answers `courseOverview` instead of `base` (an answer given elsewhere).
+    var stored: MockService?
+
+    func courseOverview(course: String) async throws(PageLampFailure) -> CourseOverview {
+        if let stored { return try await stored.courseOverview(course: course) }
+        return try await base.courseOverview(course: course)
+    }
 
     /// Counted once the cancel has reached the service (a test may then let the run go on).
     func cancelGeneration(generationId: String) async throws(PageLampFailure) {
@@ -53,13 +62,13 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     return await condition()
 }
 
-private func meta(created: Date = TestClock.now) -> GenerationMeta {
+private func meta(created: Date = TestClock.now, trimmed: UInt32 = 0) -> GenerationMeta {
     GenerationMeta(
         generationId: "ex-1", feature: .weeklyExplanation, backendLabel: "OpenAI", model: "gpt-5.4-mini", onDevice: false,
         createdAt: created,
         usage: TokenUsage(inputTokens: 12_800, cachedInputTokens: 0, outputTokens: 1_100, reasoningTokens: nil),
         estCostMicroUsd: 3_100, estimated: false,
-        context: ContextSummary(courses: [], materialsIncluded: 2, materialsTrimmed: 0, leftOut: []), promptVersion: 1
+        context: ContextSummary(courses: [], materialsIncluded: 2, materialsTrimmed: trimmed, leftOut: []), promptVersion: 1
     )
 }
 
@@ -103,6 +112,22 @@ struct ExplainTextTests {
         #expect(zh("mac.explain.reason", ["reason": "x"]) == "（x）")
     }
 
+    @Test("how many materials were read only in part; nothing when all were read to their end")
+    func readInPart() {
+        let explanation = { (trimmed: UInt32) in
+            WeeklyExplanation(
+                meta: meta(trimmed: trimmed), courseId: "c", week: 4, sections: [], checkQuestions: [], leftOut: [],
+                stale: false, droppedCitations: 0, citeAiUse: false
+            )
+        }
+        #expect(text.readInPart(explanation(0)) == nil)
+        #expect(text.readInPart(explanation(1)) == "1 material was too long to read whole: only its first part was read.")
+        let two = "2 materials were too long to read whole: only the first part of each was read."
+        #expect(text.readInPart(explanation(2)) == two)
+        let zhText = ExplainText(l10n: zh, calendar: TestClock.calendar)
+        #expect(zhText.readInPart(explanation(2)) == "有 2 份资料太长，没有读完：只读了开头部分。")
+    }
+
     @Test("the history's time and its button for VoiceOver")
     func history() throws {
         let date = try #require(TestClock.calendar.date(from: DateComponents(year: 2026, month: 9, day: 25, hour: 10, minute: 5)))
@@ -123,7 +148,7 @@ struct ExplainTextTests {
                     ExplanationParagraph(text: "No source.", citations: []),
                 ]),
             ],
-            checkQuestions: ["What is a frame?", "Why sample?"], leftOut: [], stale: false, sharingReminder: false,
+            checkQuestions: ["What is a frame?", "Why sample?"], leftOut: [], stale: false,
             droppedCitations: 0, citeAiUse: false
         )
         #expect(text.copyText(explanation) == """
@@ -249,31 +274,16 @@ struct ExplainModelTests {
         #expect(await explain.delete(newest, week: week) == false && explain.deleteFailure?.kind == .notFound)
     }
 
-    @Test("the sharing question: on the first cloud run, closed by an answer or Dismiss")
-    func sharing() async throws {
-        let service = mock(.aiKey)
-        let summary = try await course(service, "DEMO101")
-        let (explain, week) = await model(service, summary)
-        await explain.generate(week: week, uiLanguage: "en")
-        let shown = try #require(explain.shown(week: week))
-        #expect(shown.sharingReminder && explain.asksAboutSharing(shown))
-        #expect(await explain.answerSharing(.allowed, for: shown))
-        #expect(!explain.asksAboutSharing(shown))
-        #expect(try await course(service, "DEMO101").course.materialSharing == .allowed)
-        // Dismissing closes it too, without an answer.
-        let other = ExplainModel(courseId: summary.course.id, service: service, debounce: .zero)
-        other.dismissSharingQuestion(shown)
-        #expect(!other.asksAboutSharing(shown))
-    }
-
     /// A run of DEMO101's week held at its first step (before `started`), counting cancels.
+    /// `stored`: the course's answer read anew is this service's (the app's own run goes on as if
+    /// its facade hadn't heard of it yet).
     private func heldRun(
-        _ scenario: MockScenario
+        _ scenario: MockScenario, stored: MockService? = nil
     ) async throws -> (ExplainModel, MockService, SyncStepGate, Cancels, CourseSummary, Task<Void, Never>) {
         let gate = SyncStepGate()
         let cancels = Cancels()
         let base = mock(scenario, gate: gate)
-        let service = CountingCancels(base: base, cancels: cancels)
+        let service = CountingCancels(base: base, cancels: cancels, stored: stored)
         let summary = try await course(service, "DEMO101")
         let (explain, week) = await model(service, summary)
         let run = Task { await explain.generate(week: week, uiLanguage: "en") }
@@ -282,13 +292,15 @@ struct ExplainModelTests {
         return (explain, base, gate, cancels, summary, run)
     }
 
-    @Test("materials that may not be shared stop a cloud run once it says it goes to the cloud, not before")
-    func sharingRefused() async throws {
-        let (explain, base, gate, cancels, summary, run) = try await heldRun(.aiKey)
-        // "Not allowed" arrives (from another app) before the run has said where it goes.
-        try await base.setCourseMaterialSharing(course: summary.course.id, answer: .notAllowed)
-        let refused = try await course(base, "DEMO101")
-        #expect(refused.course.materialSharing == .notAllowed && explain.runOnDevice == nil)
+    @Test("any answer but “allowed” stops a cloud run once it says it goes to the cloud, not before",
+          arguments: [MaterialSharing.unanswered, .notSure, .notAllowed])
+    func sharingRefused(answer: MaterialSharing) async throws {
+        // The answer arrives (from another app) before the run has said where it goes.
+        let other = mock(.aiKey)
+        try await other.setCourseMaterialSharing(course: "DEMO101", answer: answer)
+        let (explain, _, gate, cancels, _, run) = try await heldRun(.aiKey, stored: other)
+        let refused = try await course(other, "DEMO101")
+        #expect(refused.course.materialSharing == answer && explain.runOnDevice == nil)
         await explain.stopIfRefused(refused)
         #expect(await cancels.count == 0)
         // `started` says the cloud: the course page checks again (its onChange of runOnDevice).
@@ -304,6 +316,23 @@ struct ExplainModelTests {
             return
         }
         #expect(explain.runOnDevice == nil)
+    }
+
+    @Test("a page with an older answer than the stored “allowed” doesn't stop the run it let start")
+    func olderAnswer() async throws {
+        let (explain, base, gate, cancels, _, run) = try await heldRun(.aiKey)
+        let old = mock(.aiKey)
+        try await old.setCourseMaterialSharing(course: "DEMO101", answer: .notSure)
+        await gate.advance()
+        _ = await gate.held()
+        #expect(await eventually { explain.runOnDevice == false })
+        await explain.stopIfRefused(try await course(old, "DEMO101"))
+        #expect(await cancels.count == 0)
+        // Hidden, or AI off, is the student's word on the course itself: at once.
+        await explain.stopIfRefused(try await course(FixtureService(base: base, aiAccessOff: true), "DEMO101"))
+        #expect(await cancels.count == 1)
+        await gate.open()
+        await run.value
     }
 
     @Test("a model on this computer goes on whatever the answer about sharing")
@@ -401,7 +430,7 @@ struct ExplainModelTests {
     func leave() async throws {
         let gate = SyncStepGate()
         let cancels = Cancels()
-        let (app, _) = makeModel(scenario: .aiKey, gate: gate) { CountingCancels(base: $0, cancels: cancels) }
+        let (app, _) = makeModel(scenario: .aiKey, gate: gate, sharing: ["DEMO101": .allowed]) { CountingCancels(base: $0, cancels: cancels) }
         let summary = try await course(app.service, "DEMO101")
         let detail = CourseDetailModel(courseId: summary.course.id)
         let explain = detail.explainModel(using: app)

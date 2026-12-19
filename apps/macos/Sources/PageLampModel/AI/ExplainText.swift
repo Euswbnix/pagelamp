@@ -77,6 +77,13 @@ public struct ExplainText: Sendable {
         l10n.plural("explain.result.droppedCitations", count: Int(count))
     }
 
+    /// "2 materials were too long to read whole: only the first part of each was read."; nil when
+    /// everything that was read was read to its end.
+    public func readInPart(_ explanation: WeeklyExplanation) -> String? {
+        guard let count = explanation.meta.context?.materialsTrimmed, count > 0 else { return nil }
+        return l10n.plural("explain.result.readInPart", count: Int(count))
+    }
+
     // MARK: The history
 
     /// "Fri, Sep 25 at 10:05 AM" (a saved explanation's time, as the system writes it).

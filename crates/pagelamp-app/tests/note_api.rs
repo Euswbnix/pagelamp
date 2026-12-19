@@ -14,7 +14,9 @@ use pagelamp_app::ai::{
     BackendRef, CostBasis, EstimateRequest, GenEvent, GenStage, ModelChoice, WeeklyNoteOptions,
 };
 use pagelamp_app::{App, AppErrorKind, BreakInput, CourseDatesInput};
-use pagelamp_core::ai::{AiFeature, BlockReason, Effort, ModelErrorKind, ProviderRow};
+use pagelamp_core::ai::{
+    AiFeature, BlockReason, Effort, MaterialSharing, ModelErrorKind, ProviderRow,
+};
 use pagelamp_core::model::*;
 use pagelamp_core::secrets::{MemorySecrets, SecretBackend};
 use pagelamp_core::store::{GenerationRecord, GenerationStatus, Store};
@@ -1228,4 +1230,163 @@ async fn a_note_by_a_cloud_model_through_a_local_server_is_labelled_and_billed_a
             .all(|r| r.cost_basis == CostBasis::Unpriced),
         "{usage:?}"
     );
+}
+
+/// Something another PageLamp process does to DEMO101, one of the courses of the note, while this
+/// one's run goes on.
+type Elsewhere = fn(&Store);
+
+/// The provider removed and the same one added again: the same id, and only the time it was added
+/// says that it isn't the one a run started with.
+fn provider_added_again(store: &Store) {
+    let mut row = store.model_provider("ollama").unwrap().unwrap();
+    assert!(store.delete_model_provider("ollama").unwrap());
+    row.created_at += chrono::Duration::hours(1);
+    store.insert_model_provider(&row).unwrap();
+}
+
+fn removed(store: &Store) {
+    let other = pagelamp_core::removal::RemovalReason::Other;
+    store
+        .remove_course(&course_id("101"), other, true, false, Utc::now())
+        .unwrap();
+}
+
+/// A weekly note during which `change` happens as its first request arrives; the model gives
+/// `replies` in turn: its error, the status of its row, how many requests it sent, and what the
+/// error says.
+async fn changed_while_the_model_is_asked(
+    change: Elsewhere,
+    replies: &[ResponseTemplate],
+) -> (
+    (Option<AppErrorKind>, Option<GenerationStatus>, usize),
+    String,
+) {
+    let temp = tempfile::tempdir().unwrap();
+    let (app, _) = app_with_courses(temp.path());
+    let server = with_local_model(&app).await;
+    let (db, replies) = (app.db_path(), replies.to_vec());
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    Mock::given(method("POST"))
+        .respond_with(move |_: &wiremock::Request| {
+            let n = asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if n == 0 {
+                change(&Store::open(&db).unwrap());
+            }
+            replies[n.min(replies.len() - 1)].clone()
+        })
+        .mount(&server)
+        .await;
+    let result = app.write_weekly_note("run-1", click(), |_| {}).await;
+    let row = Store::open(&app.db_path())
+        .unwrap()
+        .generation("run-1")
+        .unwrap();
+    let kept = row.as_ref().is_some_and(|row| row.output_json.is_some());
+    assert_eq!(kept, result.is_ok(), "what a stopped run wrote isn't kept");
+    let message = match &result {
+        Ok(_) => String::new(),
+        Err(err) => err.message.clone(),
+    };
+    // The request went out, so it is in the usage ledger, unless its provider is gone.
+    let unused = app.usage_summary(None).unwrap().rows.is_empty();
+    assert_eq!(unused, message.contains("wasn't kept"), "{message}");
+    (
+        (
+            result.as_ref().err().map(|err| err.kind),
+            row.map(|row| row.status),
+            chat_requests(&server).await.len(),
+        ),
+        message,
+    )
+}
+
+/// The server turns the first request away for now.
+fn later() -> ResponseTemplate {
+    ResponseTemplate::new(429).insert_header("retry-after", "0")
+}
+
+/// A weekly note describes several courses: one of them hidden or removed while it runs,
+/// whichever process did it, stops it before a retry and before it is kept. Whether AI may read
+/// a course's materials changes nothing: none of their text is in it.
+#[tokio::test]
+async fn a_note_stops_once_one_of_its_courses_is_hidden_or_removed() {
+    let good = answer(&a_note());
+    let hides: [(&str, Elsewhere); 2] = [
+        ("hidden", |store| {
+            store.set_course_hidden(&course_id("101"), true).unwrap()
+        }),
+        ("removed", removed),
+    ];
+    for (name, change) in hides {
+        for replies in [vec![good.clone()], vec![later(), good.clone()]] {
+            let (ended, _) = changed_while_the_model_is_asked(change, &replies).await;
+            let stopped = (
+                Some(AppErrorKind::Cancelled),
+                Some(GenerationStatus::Cancelled),
+                1,
+            );
+            assert_eq!(ended, stopped, "{name}, {} replies", replies.len());
+        }
+    }
+    let goes_on: [(&str, Elsewhere); 4] = [
+        ("nothing", |_| {}),
+        ("prohibited", |store| {
+            store
+                .set_course_policy(&course_id("101"), AiPolicy::Prohibited, None)
+                .unwrap()
+        }),
+        ("AI off", |store| {
+            store
+                .set_course_ai_access(&course_id("101"), false)
+                .unwrap()
+        }),
+        ("not allowed", |store| {
+            store
+                .set_course_material_sharing(&course_id("101"), MaterialSharing::NotAllowed)
+                .unwrap()
+        }),
+    ];
+    for (name, change) in goes_on {
+        let (ended, _) = changed_while_the_model_is_asked(change, &[later(), good.clone()]).await;
+        assert_eq!(ended, (None, Some(GenerationStatus::Accepted), 2), "{name}");
+    }
+}
+
+/// A run that one of its courses was deleted from, or whose provider was removed, while it ran
+/// keeps nothing, however the model answers.
+#[tokio::test]
+async fn a_note_whose_course_or_provider_is_gone_keeps_nothing() {
+    let gone: [(&str, Elsewhere); 3] = [
+        ("deleted", |store| {
+            removed(store);
+            store
+                .purge_course(&course_id("101"), Utc::now(), false)
+                .unwrap();
+        }),
+        ("provider removed", |store| {
+            assert!(store.delete_model_provider("ollama").unwrap());
+        }),
+        ("provider added again", provider_added_again),
+    ];
+    for (name, change) in gone {
+        for (n, replies) in [
+            vec![answer(&a_note())],
+            vec![answer(&json!({"note": " ", "focus": []}))],
+            vec![ResponseTemplate::new(401)],
+            vec![later(), answer(&a_note())],
+        ]
+        .iter()
+        .enumerate()
+        {
+            let (ended, message) = changed_while_the_model_is_asked(change, replies).await;
+            assert_eq!(
+                ended,
+                (Some(AppErrorKind::Cancelled), None, 1),
+                "{name} {n}"
+            );
+            let says_so = message.contains("the weekly note was written");
+            assert_eq!(says_so, name != "deleted", "{name} {n}: {message}");
+        }
+    }
 }

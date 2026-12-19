@@ -412,7 +412,7 @@ fn a_proposals_free_text_is_plain_data_and_never_reaches_a_prompt() {
         "DEMO101",
         None,
         at(24),
-        Destination::Cloud,
+        Destination::OnDevice,
         ContextBudget { max_chars: 200_000 },
     )
     .unwrap();

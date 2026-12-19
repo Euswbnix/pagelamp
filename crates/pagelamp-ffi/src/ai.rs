@@ -7,10 +7,10 @@ use std::sync::Arc;
 
 use pagelamp_app::ai::{
     AiStatus, BackendRef, CodexLoginMethod, CodexSource, CodexStatus, CostEstimate,
-    EstimateRequest, ExplainOptions, GeneratedStudyPlan, LocalServer, ModelChoice, ModelInfo,
-    ModelProviderRecord, OutputLanguage, ProbeReport, ProviderPreset, RemoveAiDataReport,
-    StudyPlanRequest, UsageSummary, WeeklyExplanation, WeeklyNote, WeeklyNoteOptions,
-    WeeklyNoteSettings,
+    EstimateRequest, ExplainOptions, ExplanationMaterial, GeneratedStudyPlan, LocalServer,
+    ModelChoice, ModelInfo, ModelProviderRecord, OutputLanguage, ProbeReport, ProviderPreset,
+    RemoveAiDataReport, StudyPlanRequest, UsageSummary, WeeklyExplanation, WeeklyNote,
+    WeeklyNoteOptions, WeeklyNoteSettings,
 };
 use pagelamp_core::ai::{AiFeature, MaterialSharing};
 use pagelamp_core::model::StoredStudyPlan;
@@ -238,6 +238,18 @@ impl PageLamp {
         .await;
         events.drain().await;
         result
+    }
+
+    /// The materials whose text an explanation by a model in the cloud would send, for the
+    /// sharing question (titles only; nothing is sent).
+    pub async fn explanation_materials(
+        &self,
+        course: String,
+        week: Option<u32>,
+        include: Vec<String>,
+    ) -> Result<Vec<ExplanationMaterial>> {
+        let app = self.app.clone();
+        blocking(move || app.explanation_materials(&course, week, &include)).await
     }
 
     /// The saved explanations of `course` (one week, or all), newest first.

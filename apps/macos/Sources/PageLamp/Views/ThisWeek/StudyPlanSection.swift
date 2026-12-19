@@ -38,7 +38,7 @@ struct StudyPlanSection: View {
             // Not while the courses couldn't be read: the sheet would say none is active.
             if model.aiPlan, model.sectionErrors[.courses] == nil {
                 Button {
-                    planning = PlanModel(service: model.service, courses: model.courses)
+                    planning = PlanModel(service: model.service, courses: model.courses, uiLanguage: model.localization)
                 } label: {
                     Label(l10n("plan.entry"), systemImage: "sparkles")
                 }

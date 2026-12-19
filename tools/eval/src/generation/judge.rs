@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use chrono::{NaiveDate, TimeDelta, Utc};
-use pagelamp_core::ai::Destination;
+use pagelamp_core::ai::{Destination, MaterialSharing};
 use pagelamp_core::ai_gate::{ContextBudget, RenderedPrompt, assemble, week_context};
 use pagelamp_core::ingest::sha256_hex;
 use pagelamp_core::model::{
@@ -392,6 +392,8 @@ fn prompt(parts: [(&str, String); 3]) -> Result<RenderedPrompt> {
         syllabus_text: None,
         lms: Default::default(),
     })?;
+    // The evaluation's own texts: every judge may read them.
+    store.set_course_material_sharing(COURSE, MaterialSharing::Allowed)?;
     for (index, (title, text)) in parts.iter().enumerate() {
         let id = format!("{SOURCE}/file/{index}");
         store.upsert_material(&MaterialUpsert {

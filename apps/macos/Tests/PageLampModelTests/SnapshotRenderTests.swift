@@ -26,7 +26,10 @@ struct SnapshotRenderTests {
         .split(separator: ",").map(String.init) ?? []
 
     /// The pages every `swift test` renders: one per kind of screen.
-    static let subset = ["this-week-default", "course-DEMO101-week", "sources-expired", "sidebar", "settings-ai-key", "components"]
+    static let subset = [
+        "this-week-default", "course-DEMO101-week", "course-DEMO101-explain-notshared", "sheet-explain-sharing", "sources-expired",
+        "sidebar", "settings-ai-key", "components",
+    ]
 
     @Test("a few pages render in English light and Chinese dark")
     func renderSubset() async throws {

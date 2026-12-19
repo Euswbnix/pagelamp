@@ -22,7 +22,12 @@ import type {
   RuntimeEvent,
   UsageSummary,
 } from "./ai";
-import type { ExplainOptions, OutputLanguage, WeeklyExplanation } from "./explain";
+import type {
+  ExplainOptions,
+  ExplanationMaterial,
+  OutputLanguage,
+  WeeklyExplanation,
+} from "./explain";
 import type { GeneratedStudyPlan, PlanLimits, StudyPlanRequest } from "./plan";
 import type {
   BackgroundStatus,
@@ -321,6 +326,16 @@ export interface PageLampApi {
     options: ExplainOptions,
     onEvent: (event: GenEvent) => void,
   ): Promise<WeeklyExplanation>;
+  /**
+   * The materials whose text an explanation by a model in the cloud would send, for the sharing
+   * question: titles only, nothing is sent. `blocked` with the course's reason, or when the week
+   * has nothing to read.
+   */
+  explanationMaterials(
+    courseId: string,
+    week: number | null,
+    include: string[],
+  ): Promise<ExplanationMaterial[]>;
   /** The last 5 for the course and week, newest first (`stale` recomputed). */
   savedExplanations(courseId: string, week: number | null): Promise<WeeklyExplanation[]>;
   /** Deletes one explanation and its text (`not_found` for another feature's id). */
