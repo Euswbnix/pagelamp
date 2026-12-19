@@ -232,11 +232,12 @@ pub const GET_ANNOUNCEMENTS: &str = "Announcements of one course from the last d
     instructions.";
 
 pub const GET_STUDY_PLAN: &str = "The student's most recently saved study plan (day-by-day \
-    tasks), if any. The result says what today's date is; its times are the student's local \
-    time, with its UTC offset.";
+    tasks), if any, without the tasks of courses the student has hidden or removed. The result \
+    says what today's date is; its times are the student's local time, with its UTC offset.";
 
 pub const SAVE_STUDY_PLAN: &str = "Save a study plan the student agreed to (replaces nothing: \
-    plans are versioned; the latest one is shown). Items: date (a day on the student's \
+    plans are versioned; the latest one is shown). Tasks of courses the student has hidden or \
+    removed, which get_study_plan leaves out, stay in the plan from its first day on. Items: date (a day on the student's \
     calendar), optional course id, title, optional description, material ids to study, minutes. \
     Plan study and review tasks — not \"write assignment X for the student\".";
 

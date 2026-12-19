@@ -23,7 +23,7 @@ use pagelamp_core::model::{
     SourceErrorKind, SourceKind, Timestamp,
 };
 use pagelamp_core::paths;
-use pagelamp_core::removal::Tombstone;
+use pagelamp_core::removal::{REWRITE_DUE_KEY, Tombstone};
 pub use pagelamp_core::removal::{RemovalReason, TombstoneState};
 use pagelamp_core::store::Store;
 use pagelamp_core::views::{self, AsOf};
@@ -673,11 +673,20 @@ impl App {
     }
 
     /// At launch: settle what a quit interrupted (`settle`), and try again to delete the
-    /// pre-update backup if that failed (without a source there is no sync that would), when there
-    /// is anything and `sync.lock` is free (whatever runs holds it). Only a read when there is
-    /// nothing; problems are logged.
+    /// pre-update backup if that failed, and to rewrite the database file after the last source
+    /// went (without a source there is no sync that would), when there is anything and
+    /// `sync.lock` is free (whatever runs holds it). Only a read when there is nothing; problems
+    /// are logged.
     pub(crate) fn settle_at_open(&self) {
+        // (With a source left it waits for a sync: it can take a while, and the launch doesn't.)
+        let rewrite_due = |store: &Store| -> Result<bool> {
+            let due = store.setting_or_absent(REWRITE_DUE_KEY)?.unwrap_or(false);
+            Ok(due && store.list_sources()?.is_empty())
+        };
         let interrupted = self.read_store().and_then(|store| {
+            if rewrite_due(&store)? {
+                return Ok(true);
+            }
             let restoring = |t: &Tombstone| t.state == TombstoneState::Restoring;
             if store.tombstones()?.iter().any(restoring) || store.backup_deletion()?.is_some() {
                 return Ok(true);
@@ -707,6 +716,9 @@ impl App {
         }
         if let Err(err) = self.delete_requested_backup(&store) {
             tracing::warn!(target: "pagelamp::removal", "could not delete the pre-update backup: {:?}", err.kind);
+        }
+        if rewrite_due(&store).unwrap_or(false) {
+            store.checkpoint_after_purge();
         }
     }
 
