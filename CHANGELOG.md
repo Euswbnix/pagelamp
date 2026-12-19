@@ -234,6 +234,14 @@ On the main branch for the next pre-release; in no release yet.
 - A list of coming deadlines goes to the end of its last day. In v0.1.0 and v0.3.0-alpha.1 it
   stopped at the current time on that day, so your AI app, asked in the morning what is due
   tomorrow, could miss work due tomorrow at 23:59.
+- Quizzes, exams and work that is due in a calendar feed or in a Canvas course's calendar are told
+  from classes by their titles, now in French, German, Spanish and Chinese too ("Essay 2 deadline",
+  "Partiel 1", "Klausur", "期末考试"); an assignment in Canvas's own feed always counts, even one
+  called "Lab 3". What is about an exam stays a class ("Midterm review", "Exam week", "No quiz this
+  week"), and so does a lecture whose description mentions next week's homework. In v0.1.0 and
+  v0.3.0-alpha.1 feeds took these for deadlines and knew only English words, and an exam that was
+  only in a Canvas course's calendar was a class. Where a title can be read both ways, it counts as
+  the exam. The next sync corrects the entries you already have.
 - If the computer goes offline while the app is open, the app no longer waits for the internet to
   save or show what is on this computer. In v0.1.0 and v0.3.0-alpha.1, what you changed for a
   course (its dates, its AI-use policy, whether it is hidden) and other settings were only saved
