@@ -30,11 +30,19 @@ struct MockAiTests {
         #expect(try await service.estimateGeneration(request: .weeklyNote).wouldBlock == .noModelChosen)
     }
 
-    @Test("models are suggested for reading course calendars alone, as the facade marks them")
+    @Test("a feature can be suggested at one provider and not at another, as the facade marks them")
     func suggested() async throws {
-        for (scenario, backend) in [(MockScenario.aiKey, openai), (.aiLocal, .provider(providerId: "ollama"))] {
-            let marks = try await mock(scenario).listModels(backend: backend).flatMap(\.suggestedFor)
-            #expect(Set(marks) == [.courseCalendar])
+        let anthropic = BackendRef.provider(providerId: "anthropic")
+        let marked: [(MockScenario, BackendRef, [String: [AiFeature]])] = [
+            (.aiKey, openai, ["gpt-6-luna": [.courseCalendar]]),
+            (.aiLocal, .provider(providerId: "ollama"), ["qwen3.5:9b": [.courseCalendar]]),
+            (.aiDisclosureChanged, anthropic, [
+                "claude-haiku-4-5": [.weeklyNote, .courseCalendar], "claude-sonnet-5": [.weeklyExplanation],
+            ]),
+        ]
+        for (scenario, backend, expected) in marked {
+            let models = try await mock(scenario).listModels(backend: backend).filter { !$0.suggestedFor.isEmpty }
+            #expect(Dictionary(uniqueKeysWithValues: models.map { ($0.id, $0.suggestedFor) }) == expected)
         }
     }
 

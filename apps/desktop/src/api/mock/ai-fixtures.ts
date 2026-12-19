@@ -178,7 +178,7 @@ export const MOCK_PRICES: Record<string, readonly [number, number]> = {
   "openai/gpt-6-luna": [100_000, 400_000],
 };
 
-/** What a suggested model is suggested for, as the facade marks it (SUGGESTED_FEATURES). */
+/** What most suggested models are suggested for. A provider can have more (suggested-models.toml). */
 export const SUGGESTED: AiFeature[] = ["course_calendar"];
 
 function model(id: string, extra: Partial<ModelInfo> = {}): ModelInfo {
@@ -204,8 +204,11 @@ export const MOCK_MODELS: Record<string, ModelInfo[]> = {
     model("gpt-6-preview-0929", { context_window: 400_000 }),
   ],
   anthropic: [
-    model("claude-haiku-4-5", { suggested_for: SUGGESTED }),
-    model("claude-sonnet-5", { reasoning_always_on: true }),
+    model("claude-haiku-4-5", { suggested_for: ["weekly_note", "course_calendar"] }),
+    model("claude-sonnet-5", {
+      reasoning_always_on: true,
+      suggested_for: ["weekly_explanation"],
+    }),
     model("claude-opus-5-5", { reasoning_always_on: true }),
   ],
   gemini: [

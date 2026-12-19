@@ -25,7 +25,6 @@ use pagelamp_llm::codex::{
     self, CodexError, CodexHome, Exec, ExecRequest, InstallError, InstallEvent, Runtime, Version,
     login,
 };
-use pagelamp_llm::suggest::SUGGESTED_FEATURES;
 use pagelamp_llm::{CancellationToken, MaySend, NextCall};
 
 use super::ledger::{Billing, RunLedger};
@@ -804,10 +803,13 @@ pub(crate) fn codex_disclosure(plan: Option<ChatGptPlanType>) -> DisclosureFacts
     })
 }
 
+/// The features the plan's default model is marked as suggested for: reading course calendars,
+/// where every date is checked against the course's own words. For the others it does for a run and
+/// has no mark, since the plan's models haven't been through the evaluation for them.
+const SUGGESTED_FEATURES: &[AiFeature] = &[AiFeature::CourseCalendar];
+
 /// Those of `features` (this build's, `AI_FEATURES`) that a pinned model is marked as suggested
-/// for: the ones it is the default for, of those any list suggests a model for
-/// (`SUGGESTED_FEATURES`). The other defaults do for a run, but which model is worth it there
-/// isn't measured yet.
+/// for: the ones it is the default for, of `SUGGESTED_FEATURES`.
 fn suggested_in(features: &[AiFeature], model: &str) -> Vec<AiFeature> {
     let defaults = &codex::pin().models.default;
     features

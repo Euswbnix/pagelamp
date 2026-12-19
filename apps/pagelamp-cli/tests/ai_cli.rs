@@ -267,6 +267,8 @@ fn a_local_server_is_added_tested_chosen_and_removed() {
     assert_eq!(added["on_device"], true);
     let models = ok(&pagelamp(&home, &["ai", "models", &id]));
     assert!(models.contains("local-model  on this computer"), "{models}");
+    // The release suggests neither of them for anything, and the list doesn't speak of it.
+    assert!(!models.contains("suggested"), "{models}");
     let test = ok(&pagelamp(&home, &["ai", "test", &id, "local-model"]));
     assert!(test.starts_with("OK: answered in"), "{test}");
 
