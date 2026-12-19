@@ -2238,6 +2238,8 @@ pub struct CalendarProposal {
     pub dropped: Vec<DropCount>,
     pub low_quality: bool,
     pub passing: bool,
+    #[uniffi(default)]
+    pub lost_quotes_in: Vec<String>,
     pub ai_label: Option<AiLabel>,
     pub resulting_week_today: Option<u32>,
     pub resulting_phase: CoursePhase,

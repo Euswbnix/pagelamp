@@ -36,6 +36,9 @@ pub struct ReadingInputs {
     pub sources: HashMap<String, SourceMaterial>,
     /// The candidates that are read: their content hash and every chunk.
     pub manifest: Vec<ManifestEntry>,
+    /// The texts of all the course's materials (without chunks), and whether the student took
+    /// the material out of the readings.
+    pub texts: Vec<(ManifestEntry, bool)>,
     pub validation: ValidationContext,
     pub checks: CrossChecks,
     /// Today's week and phase as the course shows them now (for "what accepting changes").
@@ -82,6 +85,17 @@ pub fn reading_inputs(
             },
         );
     }
+    let materials = data.materials.iter();
+    let texts = materials
+        .map(|material| {
+            let entry = ManifestEntry {
+                material_id: material.id.clone(),
+                content_hash: material.content_hash.clone(),
+                chunk_ords: Vec::new(),
+            };
+            (entry, signals.choice_of(material) == Some(false))
+        })
+        .collect();
     let resolution = &resolved.resolution;
     let lms = &data.term_data.lms;
     let first_class_event = data
@@ -96,6 +110,7 @@ pub fn reading_inputs(
         candidates,
         sources,
         manifest,
+        texts,
         validation: ValidationContext {
             today: Some(at.today),
             first_class: None,
@@ -130,8 +145,8 @@ pub fn reading_inputs(
 }
 
 impl ReadingInputs {
-    /// The candidate set's fingerprint: the same materials with the same text give the same
-    /// one, so a dismissed proposal isn't made again from them.
+    /// The candidate set's fingerprint: the same materials with the same text give the same one.
+    /// (Whether the student has decided about what a scan finds in them: `since`.)
     pub fn fingerprint(&self) -> String {
         let mut lines: Vec<String> = self
             .manifest
@@ -264,8 +279,17 @@ impl ReadingInputs {
     /// The deterministic scan of the candidates that are read (§7.2); `None` when it finds
     /// nothing usable (no first class).
     pub fn scan(&self, current: Option<&CourseCalendar>) -> Option<Assembled> {
-        let validated = validate(&scan(&self.sources), &self.sources, &self.validation);
-        let checks = self.second_look(&validated, &self.sources);
+        self.scan_of(&self.sources, current)
+    }
+
+    /// `scan`, of these materials only.
+    pub(super) fn scan_of(
+        &self,
+        sources: &HashMap<String, SourceMaterial>,
+        current: Option<&CourseCalendar>,
+    ) -> Option<Assembled> {
+        let validated = validate(&scan(sources), sources, &self.validation);
+        let checks = self.second_look(&validated, sources);
         self.assemble(&validated, checks, current).ok()
     }
 }
@@ -312,6 +336,7 @@ pub(super) mod tests {
                 .map(|(id, text)| material(id, text))
                 .collect(),
             manifest: Vec::new(),
+            texts: Vec::new(),
             validation: ValidationContext {
                 today: Some(day(today)),
                 ..ValidationContext::default()

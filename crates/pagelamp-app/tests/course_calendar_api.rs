@@ -515,6 +515,58 @@ async fn reading_offers_skip_courses_with_the_student_s_dates_or_an_ai_proposal(
     assert!(offered());
 }
 
+/// The student paid for an AI reading, so its proposal waits when its words go from the
+/// materials. It says so, isn't accepted with others, and the course is offered again.
+#[tokio::test]
+async fn an_ai_proposal_whose_words_are_gone_waits_and_says_so() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let server = with_local_model(&app).await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(answer(&good_extraction()))
+        .mount(&server)
+        .await;
+    let options = ReadCalendarOptions::default();
+    let read = app
+        .read_course_calendar("DEMO101", "gen-1", options, |_| {})
+        .await
+        .unwrap();
+    assert!(read.passing && read.lost_quotes_in.is_empty(), "{read:?}");
+    let waiting = || app.course_calendar("DEMO101").unwrap().proposals.remove(0);
+    assert_eq!(waiting(), read);
+    assert!(app.syllabus_reading_offers().unwrap().is_empty());
+
+    let store = Store::open(&app.db_path()).unwrap();
+    let syllabus = format!("{SOURCE}/syllabus/101");
+    // While the changed text can't be read, nobody knows: no second reading is offered.
+    store
+        .set_text_state(&syllabus, TextStatus::Error, None, Some("another hash"))
+        .unwrap();
+    assert!(!waiting().passing);
+    assert!(app.syllabus_reading_offers().unwrap().is_empty());
+    store
+        .set_text_state(&syllabus, TextStatus::Ok, None, Some("another hash"))
+        .unwrap();
+    let chunk = Chunk {
+        material_id: syllabus.clone(),
+        ord: 0,
+        locator: None,
+        text: "The dates will be posted here.".into(),
+    };
+    store.replace_chunks(&syllabus, &[chunk]).unwrap();
+    let left = waiting();
+    assert_eq!(left.id, read.id);
+    assert_eq!(left.lost_quotes_in, ["Syllabus"]);
+    assert!(!left.passing);
+    let refused = app.accept_passing_proposals(vec![read.id]).unwrap_err();
+    assert_eq!(refused.kind, AppErrorKind::Invalid);
+    assert_eq!(app.syllabus_reading_offers().unwrap().len(), 1);
+    // Their own decision still counts.
+    let view = app.accept_calendar_proposal(read.id, None).unwrap();
+    assert!(view.accepted.unwrap().stale);
+}
+
 #[test]
 fn the_student_chooses_which_materials_are_read() {
     let temp = tempfile::tempdir().unwrap();
@@ -2346,6 +2398,41 @@ fn dates_saved_in_a_proposals_form_are_the_students_own() {
         assert_eq!(own.calendar.segments[0].last_class, dates.last_class);
         let timeline = app.course_timeline("DEMO202").unwrap();
         assert_eq!(timeline.term.anchor_confidence, Confidence::High);
+        app.set_course_dates("DEMO202", None).unwrap();
+    }
+}
+
+/// The outline changes while the form of its proposal is open: what the student saves is in
+/// force without a word about the old outline. The proposal accepted as it is says so.
+#[test]
+fn dates_saved_in_a_form_dont_need_the_words_that_are_gone() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_a_bare_outline(temp.path());
+    let store = Store::open(&app.db_path()).unwrap();
+    let outline = |text: &str| {
+        let kind = MaterialKind::File;
+        add_material(&store, "202", "file/o", kind, "Course outline", text);
+        let id = format!("{SOURCE}/file/o");
+        store
+            .set_text_state(&id, TextStatus::Ok, None, Some(text))
+            .unwrap();
+    };
+    let words = format!("{} {}", first_class_words(), last_class_words());
+    let other = CourseDatesInput {
+        last_class: Some(day(71)),
+        ..plain_form()
+    };
+    for saved in [None, Some(plain_form()), Some(other)] {
+        outline(&words);
+        let id = app.scan_course_calendar("DEMO202").unwrap().unwrap().id;
+        outline("The dates will be posted here.");
+        let view = match &saved {
+            None => app.accept_calendar_proposal(id, None),
+            Some(dates) => app.save_proposal_dates(id, dates.clone()),
+        };
+        let accepted = view.unwrap().accepted.unwrap();
+        let old = saved.is_none();
+        assert_eq!((accepted.stale, accepted.in_doubt), (old, old), "{saved:?}");
         app.set_course_dates("DEMO202", None).unwrap();
     }
 }

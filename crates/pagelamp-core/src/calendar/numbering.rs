@@ -20,8 +20,8 @@
 
 use chrono::{Datelike, NaiveDate, Weekday};
 
-use super::number_after;
 use super::validate::NotedBreak;
+use super::{CourseCalendar, number_after};
 use crate::dates::{add_days, days_between, monday_of, week_one_monday};
 use crate::term::phase::{makes_break_week, teaching_week_on};
 use crate::term::{CalendarBreak, DateSpan, TeachingSegment, TermResolution};
@@ -51,6 +51,54 @@ pub(super) struct Row {
 pub(super) struct Stated {
     pub on: NaiveDate,
     pub monday: NaiveDate,
+}
+
+/// What the materials say about the numbers of the weeks (the parts of a `Table` beside the dates).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Said {
+    pub rows: Vec<Row>,
+    pub noted: Vec<NotedBreak>,
+    pub restarts: bool,
+}
+
+impl Said {
+    /// Whether it speaks more against the numbers of `other` than against those of `calendar`.
+    /// Both have a half.
+    pub(super) fn prefers(&self, calendar: &CourseCalendar, other: &CourseCalendar) -> bool {
+        let against = |calendar: &CourseCalendar| {
+            let table = Table {
+                halves: &calendar.segments,
+                breaks: &calendar.breaks,
+                rows: &self.rows,
+                noted: &self.noted,
+                restarts: self.restarts,
+            };
+            let first = calendar.segments.iter().map(|half| half.first_week_number);
+            let first: Vec<u32> = first.collect();
+            let starts_again = !self.restarts || first.get(1).is_none_or(|first| *first == 1);
+            let deciding: Vec<usize> = (0..calendar.breaks.len())
+                .filter(|index| table.takes_week(&calendar.breaks[*index].span))
+                .collect();
+            let tried = table.judge(Try {
+                numbered: calendar.breaks.iter().map(|b| b.numbered).collect(),
+                first,
+                wrong: 0,
+                jumps: false,
+                beyond: 0,
+                left_out: 0,
+            });
+            // (As `solve` weighs it, without what is only usual. How many weeks are left out says
+            // nothing: a list of the weeks with a test leaves out most.)
+            (
+                tried.wrong,
+                !table.fits_noted(&tried, &deciding),
+                tried.left_out > 0,
+                tried.beyond,
+                !starts_again,
+            )
+        };
+        against(other) > against(calendar)
+    }
 }
 
 /// What `solve` found.
@@ -580,6 +628,65 @@ mod tests {
     /// The first number, and whether the break takes one.
     fn found(numbering: &Numbering) -> (u32, bool) {
         (numbering.first[0], numbering.numbered[0])
+    }
+
+    /// What the rows say for or against the numbers of a calendar, and what they leave open.
+    #[test]
+    fn the_rows_say_which_of_two_numberings_is_wrong() {
+        let calendar = |halves: &[(u32, TeachingSegment)], numbered| CourseCalendar {
+            segments: halves
+                .iter()
+                .map(|(first_week_number, half)| TeachingSegment {
+                    first_week_number: *first_week_number,
+                    ..half.clone()
+                })
+                .collect(),
+            breaks: vec![CalendarBreak {
+                numbered,
+                ..weeks_off("2026-10-26", "2026-10-30")
+            }],
+            exam_period: None,
+            final_exam_on: None,
+            weeks: Vec::new(),
+        };
+        let fall = [(1, half(FALL.0, FALL.1))];
+        let (counted, not_counted) = (calendar(&fall, true), calendar(&fall, false));
+        let list = |numbers: &[u32]| Said {
+            rows: numbers.iter().map(|number| row(*number, None)).collect(),
+            ..Said::default()
+        };
+        // (The break would be week 8. Counted, the last class is in week 13, else in week 12.)
+        let dated = Said {
+            rows: vec![row(9, Some("2026-11-03"))],
+            ..Said::default()
+        };
+        let noted = Said {
+            noted: vec![NotedBreak {
+                span: None,
+                numbered: true,
+            }],
+            ..Said::default()
+        };
+        for says_counted in [dated, noted, list(&[7, 9]), list(&[13])] {
+            assert!(says_counted.prefers(&counted, &not_counted));
+            assert!(!says_counted.prefers(&not_counted, &counted));
+        }
+        assert!(list(&[8]).prefers(&not_counted, &counted));
+        // Some weeks of many, and nothing at all.
+        for open in [list(&[3, 6, 11]), list(&[]), list(&[2, 3])] {
+            assert!(!open.prefers(&counted, &not_counted));
+            assert!(!open.prefers(&not_counted, &counted));
+        }
+        // "The winter starts again at week 1."
+        let winter = || half("2027-01-11", Some("2027-04-09"));
+        let year = |second| calendar(&[fall[0].clone(), (second, winter())], false);
+        let again = |restarts| Said {
+            restarts,
+            ..Said::default()
+        };
+        assert!(again(true).prefers(&year(1), &year(13)));
+        assert!(!again(true).prefers(&year(13), &year(1)));
+        assert!(!again(false).prefers(&year(1), &year(13)));
     }
 
     #[test]

@@ -5,6 +5,7 @@
 //! accepted calendar as its first anchor. This module starts with the types and
 //! `legacy_calendar`, which the schema-v4 migration calls for PageLamp 0.1 term overrides.
 
+pub mod answered;
 pub mod assemble;
 pub mod candidates;
 pub mod extraction;
@@ -64,15 +65,16 @@ impl CourseCalendar {
     }
 
     /// Whether a proposal with `self`'s dates would change nothing about `in_force`: the same
-    /// classes, week numbers, breaks and end of exams. Two readers name a break differently, and
-    /// the dates form knows neither the first day of exams (the day after the last class stands
-    /// for it) nor the final exam nor a schedule's topics: none of these makes other dates.
+    /// classes, week numbers, breaks and end of exams. Two readers name a break differently, a day
+    /// off takes no week, whether or not a schedule has a row for it, and the dates form knows
+    /// neither the first day of exams (the day after the last class stands for it) nor the final
+    /// exam nor a schedule's topics: none of these makes other dates.
     pub fn same_dates(&self, in_force: &CourseCalendar) -> bool {
         let breaks = |calendar: &CourseCalendar| -> Vec<(DateSpan, bool)> {
             let mut days: Vec<_> = calendar
                 .breaks
                 .iter()
-                .map(|b| (b.span, b.numbered))
+                .map(|b| (b.span, b.numbered && crate::term::phase::skips_a_week(b)))
                 .collect();
             days.sort_by_key(|(span, _)| (span.start, span.end));
             days

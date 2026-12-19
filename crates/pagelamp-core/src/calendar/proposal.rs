@@ -40,6 +40,11 @@ pub struct CalendarProposal {
     /// and no other readings to choose from, and it isn't low quality: "accept all that pass"
     /// may take it.
     pub passing: bool,
+    /// Titles of the materials that some of its words can't be found in any more (they changed,
+    /// are gone, or can't be read now). Not passing then; the student may still accept it, or
+    /// read the materials again.
+    #[serde(default)]
+    pub lost_quotes_in: Vec<String>,
     /// Set for origins `ai` and `ai_app`.
     pub ai_label: Option<AiLabel>,
     /// Today's week once accepted.
@@ -106,6 +111,7 @@ impl NewProposal {
             dropped: assembled.dropped,
             low_quality: assembled.low_quality,
             passing: assembled.passing,
+            lost_quotes_in: Vec::new(),
             ai_label: self.ai_label,
             resulting_week_today: assembled.resulting_week_today,
             resulting_phase: assembled.resulting_phase,

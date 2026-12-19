@@ -28,7 +28,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::extraction::{ClaimKind, WeekKind};
-use super::numbering::{Numbering, Row, Stated, Table};
+use super::numbering::{Numbering, Row, Said, Stated, Table};
 use super::proof::{Claimed, Facts, NotShown, NotShownCode, last_before_exams};
 use super::validate::{
     DateEvidence, DropCount, DropReason, MAX_TOPIC_CHARS, ValidDate, ValidWeek, Validated,
@@ -123,7 +123,7 @@ pub struct ProposedDate {
     pub label: String,
     pub evidence: Vec<DateEvidence>,
     pub alternatives: Vec<AlternativeDate>,
-    /// For `week_start`.
+    /// For `week_start`. Of a `first_class`: the number of its week, as the schedule counts it.
     pub week: Option<u32>,
     /// For `break_span`.
     pub break_kind: Option<BreakKind>,
@@ -282,6 +282,8 @@ pub struct Assembled {
     pub resulting_week_today: Option<u32>,
     pub resulting_phase: CoursePhase,
     pub changes: Vec<CalendarChange>,
+    /// What the calendar's numbers of the weeks come from.
+    pub(super) said: Said,
 }
 
 /// The run as a whole failed (V10): the reader's output is not usable.
@@ -947,7 +949,11 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
             start: e.date,
             end: e.end.unwrap_or(e.date),
         }),
-        final_exam_on: final_field.as_ref().map(|f| f.date),
+        // Not while the materials disagree: no form has a place to choose its day in.
+        final_exam_on: final_field
+            .as_ref()
+            .filter(|f| f.alternatives.is_empty())
+            .map(|f| f.date),
         weeks: weeks
             .iter()
             .filter_map(|w| {
@@ -1083,7 +1089,10 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
 
     // The proposal's dates, as the student reviews them.
     for (index, field) in first_fields.iter().enumerate() {
-        dates_out.push(field.proposed(DateKind::FirstClass, u32::try_from(index).unwrap_or(0)));
+        let mut date = field.proposed(DateKind::FirstClass, u32::try_from(index).unwrap_or(0));
+        let half = calendar.segments.get(index);
+        date.week = half.map(|half| half.first_week_number);
+        dates_out.push(date);
     }
     for (index, field) in last_fields.iter().enumerate() {
         if let Some(field) = field {
@@ -1168,6 +1177,11 @@ pub fn assemble(input: &AssembleInput<'_>) -> Result<Assembled, BadOutput> {
         resulting_week_today,
         resulting_phase,
         changes,
+        said: Said {
+            rows,
+            noted: validated.noted_breaks.clone(),
+            restarts: input.checks.facts.restarts,
+        },
     })
 }
 
@@ -1998,6 +2012,33 @@ mod tests {
         let a = assemble(&input(&v, date(2026, 9, 28))).unwrap();
         assert_eq!(misfits(&a), [(Some(date(2026, 10, 1)), 2)]);
         assert!(!a.passing);
+    }
+
+    /// Two materials give the final exam another day: no form asks which, so neither is kept as
+    /// the day of the exam. The proposal shows both.
+    #[test]
+    fn a_final_exam_the_materials_disagree_about_has_no_day() {
+        let exam = |day, material: &str| {
+            let mut said = claim(
+                ClaimKind::FinalExam,
+                date(2026, 12, day),
+                None,
+                "Final exam",
+            );
+            said.evidence = evidence(material);
+            said
+        };
+        for (other, kept) in [(16, None), (15, Some(date(2026, 12, 15)))] {
+            let mut dates = fall();
+            dates.extend([exam(15, "outline"), exam(other, "announcement")]);
+            let v = validated(dates, Vec::new());
+            let a = assemble(&input(&v, date(2026, 9, 28))).unwrap();
+            assert_eq!(a.calendar.final_exam_on, kept);
+            let shown = a.dates.iter().find(|d| d.kind == DateKind::FinalExam);
+            let others = shown.unwrap().alternatives.len();
+            assert_eq!(others, usize::from(kept.is_none()));
+            assert!(!a.passing || kept.is_some());
+        }
     }
 
     /// V9: the syllabus and a later schedule page disagree about the reading week.
