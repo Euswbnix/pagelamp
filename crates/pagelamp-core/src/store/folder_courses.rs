@@ -3,8 +3,8 @@
 //!
 //! The folder's name is the course's identity, so a folder that isn't there says nothing about
 //! what the student wants: a course with `has_student_settings` keeps its row, with
-//! `enrollment_active = 0`, until its folder is back, the student removes it, or nothing the
-//! student set is left. Its materials go; `REMEMBERED_FILES_KEY` keeps what they contained, to
+//! `enrollment_active = 0`, until its folder is back, the student removes it, or nothing that
+//! counts there is left. Its materials go; `REMEMBERED_FILES_KEY` keeps what they contained, to
 //! know them again when they turn up in another folder.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -54,10 +54,11 @@ impl Store {
     /// Whether the student set anything for the course that isn't its default: what a removal
     /// remembers (`CourseSettings::customised`, so not that a sync turned AI access off), hidden,
     /// the answer to a removal suggestion, a calendar accepted or turned down, the files chosen
-    /// for the calendar. What has no effect any more doesn't count: "I'm still taking this" and
-    /// "not now" until a day before `today`, and the calendar the upgrade made of dates from 0.1
-    /// (the dates count themselves, and clearing them leaves that calendar behind). `NotFound`
-    /// for an unknown course.
+    /// for the calendar. An AI's calendar proposal that waits counts too: the student paid for the
+    /// reading, while the scan finds its own again. What has no effect any more doesn't count:
+    /// "I'm still taking this" and "not now" until a day before `today`, and the calendar the
+    /// upgrade made of dates from 0.1 (the dates count themselves, and clearing them leaves that
+    /// calendar behind). `NotFound` for an unknown course.
     pub fn has_student_settings(&self, course_id: &str, today: NaiveDate) -> Result<bool> {
         let mut settings = self.course_settings(course_id)?;
         settings.keep_current_until = settings.keep_current_until.filter(|until| *until >= today);
@@ -71,7 +72,8 @@ impl Store {
             "SELECT EXISTS (SELECT 1 FROM courses WHERE id = ?1
                             AND (removal_snoozed_until >= ?2 OR calendar_sources IS NOT NULL))
                  OR EXISTS (SELECT 1 FROM course_calendars WHERE course_id = ?1
-                            AND state IN ('accepted', 'dismissed') AND fingerprint <> ?3)",
+                            AND (state IN ('accepted', 'dismissed') AND fingerprint <> ?3
+                                 OR state = 'proposed' AND origin IN ('ai', 'ai_app')))",
             params![
                 course_id,
                 super::opt_date_text(Some(today)),
