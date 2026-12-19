@@ -44,13 +44,15 @@
 //!   to set course_id; strip the bracket from the title. The bracket text is kept as
 //!   `course_hint`, so events of a course synced later still get linked
 //!   (`Store::relink_events`, run by the App after every folder/Canvas sync).
-//! - kind: summary mentioning assignment/due → AssignmentDue; quiz → QuizDue;
-//!   exam/midterm/final → Exam. Otherwise Canvas's UID says it ("event-assignment-12" →
-//!   AssignmentDue, "event-calendar-event-12" → ClassEvent), and in another calendar the
-//!   description of an entry without a length, by the same words; else ClassEvent. An entry
-//!   that lasts and says lecture, tutorial or review stays a ClassEvent. All-day events: due_at
-//!   = end of that day in the local timezone converted to UTC.
-//! - Canvas assignment events are all-day-less instants where DTSTART == DTEND: treat as due_at.
+//! - kind (`pagelamp_core::calendar_entry`): a title that names an assignment or says due →
+//!   AssignmentDue; a quiz or a test → QuizDue; an exam, a midterm or a final → Exam; but not one
+//!   that is only about it ("Midterm break", "Lecture 7: Hypothesis test"). Otherwise Canvas's UID
+//!   says it ("event-assignment-12" → AssignmentDue, "event-calendar-event-12" → ClassEvent), and
+//!   in another calendar a bracket that names no course, or the description of an entry without a
+//!   length, by the same words; else ClassEvent. All-day events: due_at = end of that day in the
+//!   local timezone converted to UTC.
+//! - An entry ends at its DTEND or after its DURATION. Canvas assignment events are all-day-less
+//!   instants where DTSTART == DTEND: treat as due_at.
 //! - Times with a TZID are converted with the IANA time zone database; floating times and
 //!   unknown TZIDs are read as local time. RRULEs are not expanded (first occurrence only).
 //! - id = `<source>/event/<UID>` (+ `#<RECURRENCE-ID>` for overrides; fallback: hash of

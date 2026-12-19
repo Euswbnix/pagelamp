@@ -9,10 +9,12 @@ use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use chrono::{DateTime, Local, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, Local, NaiveTime, TimeDelta, TimeZone, Utc};
 use icalendar::{CalendarDateTime, Component, DatePerhapsTime};
 use pagelamp_core::Store;
-use pagelamp_core::calendar_entry::{canvas_feed_kind, meeting_kind, named_kind};
+use pagelamp_core::calendar_entry::{
+    assignment_kind, canvas_feed_kind, describes_an_exam, meeting_kind, named_kind, names_a_class,
+};
 use pagelamp_core::dates::{end_of_day, local_to_utc, time_zone};
 use pagelamp_core::ingest::sha256_hex;
 use pagelamp_core::model::{Course, Event, EventKind, course_for_hint};
@@ -331,7 +333,14 @@ pub(crate) fn parse_with<Tz: TimeZone>(
             (Some(DatePerhapsTime::Date(day)), _) => (None, None, Some(end_of_day(*day, tz))),
             (Some(start), end) => {
                 let start_at = instant(start, tz);
-                let end_at = end.as_ref().and_then(|e| instant(e, tz));
+                // The end, or how long it lasts in place of it.
+                let end_at = match end {
+                    Some(end) => instant(end, tz),
+                    None => event
+                        .property_value("DURATION")
+                        .and_then(duration)
+                        .and_then(|length| start_at?.checked_add_signed(length)),
+                };
                 match (start_at, end_at) {
                     (None, _) => {
                         parsed.skipped_without_date += 1;
@@ -346,7 +355,16 @@ pub(crate) fn parse_with<Tz: TimeZone>(
         };
         let uid = event.get_uid().unwrap_or("").trim();
         let description = event.get_description().unwrap_or("");
-        let kind = classify(uid, &raw_summary, description, starts_at.is_some());
+        let course_id = bracket
+            .and_then(|b| course_for_hint(b, known_courses))
+            .map(|c| c.id.clone());
+        let kind = classify(&Entry {
+            uid,
+            title: &title,
+            bracket: bracket.filter(|_| course_id.is_none()),
+            description,
+            lasts: starts_at.is_some(),
+        });
         let id_part = match uid {
             "" => {
                 let dtstart = event.property_value("DTSTART").unwrap_or("");
@@ -361,9 +379,7 @@ pub(crate) fn parse_with<Tz: TimeZone>(
         parsed.events.push(Event {
             id: format!("{source_id}/event/{id_part}"),
             source_id: source_id.to_string(),
-            course_id: bracket
-                .and_then(|b| course_for_hint(b, known_courses))
-                .map(|c| c.id.clone()),
+            course_id,
             kind,
             title: if title.is_empty() {
                 "(untitled)".into()
@@ -393,21 +409,65 @@ fn split_bracket(summary: &str) -> (String, Option<&str>) {
     }
 }
 
+/// What a feed says of an entry.
+struct Entry<'a> {
+    uid: &'a str,
+    /// Without the bracket at its end.
+    title: &'a str,
+    /// What the bracket says, when it names none of the student's courses.
+    bracket: Option<&'a str>,
+    description: &'a str,
+    /// It has an end after its start.
+    lasts: bool,
+}
+
 /// What an entry is. Canvas's feed says it (`canvas_feed_kind`), and the title can say more: that
 /// an assignment is a quiz or an exam, or that an ordinary entry is one. In another calendar only
-/// the words tell: the title's and, for an entry that doesn't last (`lasts`), the description's.
-/// A description that says when homework is due belongs to a class as often as not, and Canvas's
-/// descriptions are an assignment's instructions ("test your code"), so neither is asked. The
-/// description is only used here: it is never stored (docs/ARCHITECTURE.md §3 rule 4).
-fn classify(uid: &str, summary: &str, description: &str, lasts: bool) -> EventKind {
-    match canvas_feed_kind(uid) {
-        Some(EventKind::ClassEvent) => meeting_kind(summary),
-        Some(due) => named_kind(summary).unwrap_or(due),
-        None if lasts => meeting_kind(summary),
-        None => named_kind(summary)
-            .or_else(|| named_kind(description))
-            .unwrap_or(EventKind::ClassEvent),
+/// the words tell: the title's, then the bracket's behind it ("Week 5 [Quiz]"), but not those of a
+/// course's name ("[DEMO101 Test Design]"), then the description's.
+///
+/// The description says what an entry is only where that is a moment in another calendar. That of
+/// a class says when homework is due as often as not, and Canvas's are an assignment's
+/// instructions ("test your code"), so of these it counts only where it begins by saying that this
+/// is an exam, and the title says nothing. It is only used here: it is never stored
+/// (docs/ARCHITECTURE.md §3 rule 4).
+fn classify(entry: &Entry<'_>) -> EventKind {
+    let canvas = canvas_feed_kind(entry.uid);
+    if canvas == Some(EventKind::AssignmentDue) {
+        return assignment_kind(entry.title);
     }
+    if named_kind(entry.title).is_some() {
+        return meeting_kind(entry.title);
+    }
+    let bracket = entry.bracket.filter(|_| canvas.is_none());
+    let in_bracket = bracket.map(meeting_kind);
+    if let Some(kind) = in_bracket.filter(|kind| *kind != EventKind::ClassEvent) {
+        return kind;
+    }
+    if canvas.is_none() && !entry.lasts {
+        return named_kind(entry.description).unwrap_or(EventKind::ClassEvent);
+    }
+    if !names_a_class(entry.title) && describes_an_exam(entry.description) {
+        return EventKind::Exam;
+    }
+    EventKind::ClassEvent
+}
+
+/// How long an entry lasts ("PT1H30M", "P1W", RFC 5545 §3.3.6), which a calendar may say in place
+/// of when it ends. `None` for no time at all: work that is due is written like that, too.
+fn duration(value: &str) -> Option<TimeDelta> {
+    static DURATION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)^\+?P(?:(\d{1,4})W|(?:(\d{1,5})D)?(?:T(?:(\d{1,6})H)?(?:(\d{1,8})M)?(?:(\d{1,9})S)?)?)$",
+        )
+        .expect("valid regex")
+    });
+    let parts = DURATION.captures(value.trim())?;
+    let seconds = (1..).zip([7 * 86_400, 86_400, 3_600, 60, 1]);
+    let seconds: i64 = seconds
+        .filter_map(|(part, unit)| Some(parts.get(part)?.as_str().parse::<i64>().ok()? * unit))
+        .sum();
+    (seconds > 0).then(|| TimeDelta::seconds(seconds))
 }
 
 /// UTC instant of a DTSTART/DTEND value. Floating times and unknown TZIDs are read as `tz`. A
@@ -706,11 +766,21 @@ mod tests {
         );
     }
 
+    /// `classify` for an entry without a bracket, or with that of one of the student's courses.
+    fn kind_of(uid: &str, title: &str, description: &str, lasts: bool) -> EventKind {
+        classify(&Entry {
+            uid,
+            title,
+            bracket: None,
+            description,
+            lasts,
+        })
+    }
+
     #[test]
     fn classification_prefers_the_summary() {
         // An entry of another calendar at one moment.
-        let classify =
-            |summary, description| classify("1@example.edu", summary, description, false);
+        let classify = |title, description| kind_of("1@example.edu", title, description, false);
         assert_eq!(classify("Final project due", ""), EventKind::AssignmentDue);
         assert_eq!(classify("Final exam", ""), EventKind::Exam);
         assert_eq!(classify("Quiz 3", ""), EventKind::QuizDue);
@@ -769,6 +839,13 @@ mod tests {
             // Its title does.
             ("event-assignment-10", "Quiz 3", "", QuizDue),
             ("event-assignment-11", "Midterm", "", Exam),
+            ("event-assignment-12", "Final exam", "", Exam),
+            ("event-assignment-13", "Final", "", Exam),
+            ("event-assignment-14", "Midterm report exam", "", Exam),
+            // What is written and handed in is no exam, whatever it is called.
+            ("event-assignment-15", "Final project", "", AssignmentDue),
+            ("event-assignment-16", "Midterm essay", "", AssignmentDue),
+            ("event-sub-assignment-17", "Final paper", "", AssignmentDue),
             (
                 "event-calendar-event-1",
                 "Lecture 5",
@@ -783,6 +860,8 @@ mod tests {
             ),
             ("event-calendar-event-3", "Midterm review", "", ClassEvent),
             ("event-calendar-event-4", "Midterm 1", "", Exam),
+            // Nothing is handed in there: it is told like an exam.
+            ("event-calendar-event-6", "Final presentation", "", Exam),
             (
                 "event-calendar-event-5",
                 "Assignment 2 due",
@@ -792,7 +871,7 @@ mod tests {
         ] {
             for lasts in [false, true] {
                 assert_eq!(
-                    classify(uid, summary, description, lasts),
+                    kind_of(uid, summary, description, lasts),
                     kind,
                     "{uid}: {summary} / {description} / {lasts}"
                 );
@@ -810,14 +889,152 @@ mod tests {
             ("Lab 3", "", ClassEvent, ClassEvent),
             ("Lab 3", "Submit it online", AssignmentDue, ClassEvent),
             ("Lecture 8", due, AssignmentDue, ClassEvent),
-            ("Lecture 7: Hypothesis test", "", QuizDue, ClassEvent),
-            ("Midterm review session", "", Exam, ClassEvent),
+            ("Lecture 7: Hypothesis test", "", ClassEvent, ClassEvent),
+            ("Midterm review session", "", ClassEvent, ClassEvent),
+            // Without a word for it, a description that begins with the exam says it.
+            ("DEMO101", "Final exam, seat 43", Exam, Exam),
+            ("Unit 2 in-class part", "Midterm: chapters 1-5", Exam, Exam),
+            ("DEMO101", "Exam review, bring questions", Exam, ClassEvent),
+            ("DEMO101", "For the final exam", Exam, ClassEvent),
+            (
+                "DEMO101",
+                "Test your code before class",
+                QuizDue,
+                ClassEvent,
+            ),
+            ("Lecture 9", "Midterm in two weeks", Exam, ClassEvent),
+            ("Final lecture", "Exam on Friday", ClassEvent, ClassEvent),
             ("Midterm 1", "", Exam, Exam),
             ("Quiz 3", due, QuizDue, QuizDue),
         ] {
-            let kind = |lasts| classify("lab-3@example.edu", summary, description, lasts);
+            let kind = |lasts| kind_of("lab-3@example.edu", summary, description, lasts);
             assert_eq!((kind(false), kind(true)), (moment, lasting), "{summary}");
         }
+    }
+
+    /// The bracket at the end of a title is the course in Canvas's feed, and in another calendar
+    /// where it names one of the student's: what the course is called says nothing about the entry.
+    /// Else it can be the kind itself.
+    #[test]
+    fn a_course_s_name_is_not_the_kind() {
+        use EventKind::{AssignmentDue, ClassEvent, Exam, QuizDue};
+        let courses = [course("DEMO101"), course("DEMO210")];
+        for (uid, summary, kind) in [
+            (
+                "event-calendar-event-1",
+                "Midterm 1 [DEMO101 Lecture]",
+                Exam,
+            ),
+            ("2@example.edu", "Midterm 1 [DEMO101 Lecture]", Exam),
+            (
+                "event-calendar-event-3",
+                "Quiz 3 [DEMO404 Tutorial]",
+                QuizDue,
+            ),
+            (
+                "event-assignment-4",
+                "Essay 1 [DEMO210 Test Design]",
+                AssignmentDue,
+            ),
+            (
+                "event-assignment-5",
+                "Essay 1 [DEMO404 Test Design]",
+                AssignmentDue,
+            ),
+            (
+                "event-calendar-event-6",
+                "Seminar 2 [DEMO404 Test Design]",
+                ClassEvent,
+            ),
+            (
+                "7@example.edu",
+                "Seminar 2 [DEMO210 Test Design]",
+                ClassEvent,
+            ),
+            ("8@example.edu", "Week 5 [Quiz]", QuizDue),
+            ("9@example.edu", "DEMO101 [Midterm]", Exam),
+            ("10@example.edu", "Week 6 [Midterm break]", ClassEvent),
+            ("11@example.edu", "Homework 2 [Quiz]", AssignmentDue),
+        ] {
+            let entry = |end: &str| {
+                format!(
+                    "BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTART:20261014T140000Z\r\n\
+                     DTEND:20261014T{end}0000Z\r\nSUMMARY:{summary}\r\nEND:VEVENT\r\n"
+                )
+            };
+            for end in ["14", "15"] {
+                let parsed = parse(&entry(end), &courses);
+                assert_eq!(parsed.events[0].kind, kind, "{uid}: {summary}");
+            }
+        }
+    }
+
+    /// A calendar may say how long an entry lasts in place of when it ends.
+    #[test]
+    fn a_duration_is_an_end() {
+        let entry = |length: &str| {
+            let parsed = parse(
+                &format!(
+                    "BEGIN:VEVENT\r\nUID:8@example.edu\r\nDTSTART:20261014T140000Z\r\n\
+                     DURATION:{length}\r\nSUMMARY:Lecture 8\r\n\
+                     DESCRIPTION:Assignment 2 is due on Friday\r\nEND:VEVENT\r\n"
+                ),
+                &[],
+            );
+            parsed.events.into_iter().next().unwrap()
+        };
+        let starts = at("2026-10-14T14:00:00Z");
+        for (length, end) in [
+            ("PT1H", "2026-10-14T15:00:00Z"),
+            ("PT1H30M", "2026-10-14T15:30:00Z"),
+            ("PT50M", "2026-10-14T14:50:00Z"),
+            ("+PT90S", "2026-10-14T14:01:30Z"),
+            ("P1DT2H", "2026-10-15T16:00:00Z"),
+            ("P1W", "2026-10-21T14:00:00Z"),
+        ] {
+            let event = entry(length);
+            assert_eq!(event.kind, EventKind::ClassEvent, "{length}");
+            assert_eq!(
+                (event.starts_at, event.ends_at, event.due_at),
+                (Some(starts), Some(at(end)), None),
+                "{length}"
+            );
+        }
+        // No time, or nothing that can be read: one moment, as work that is due is written.
+        for length in [
+            "PT0S",
+            "P0D",
+            "-PT1H",
+            "P",
+            "PT",
+            "1 hour",
+            "PT99999999999H",
+            "",
+        ] {
+            let event = entry(length);
+            assert_eq!(event.kind, EventKind::AssignmentDue, "{length}");
+            assert_eq!(
+                (event.starts_at, event.due_at),
+                (None, Some(starts)),
+                "{length}"
+            );
+        }
+        // A day stays one, and a given end wins.
+        let parsed = parse(
+            "BEGIN:VEVENT\r\nUID:1\r\nDTSTART;VALUE=DATE:20261014\r\nDURATION:P1D\r\n\
+             SUMMARY:Reading week\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:2\r\nDTSTART:20261014T140000Z\r\nDURATION:PT1H\r\n\
+             DTEND:20261014T160000Z\r\nSUMMARY:Lecture 9\r\nEND:VEVENT\r\n",
+            &[],
+        );
+        let [day, lecture] = &parsed.events[..] else {
+            panic!("two entries")
+        };
+        assert_eq!(
+            (day.starts_at, day.due_at),
+            (None, Some(at("2026-10-15T03:59:59Z")))
+        );
+        assert_eq!(lecture.ends_at, Some(at("2026-10-14T16:00:00Z")));
     }
 
     /// Canvas writes work due at the end of a day as an all-day entry without an end.
