@@ -851,10 +851,7 @@ fn fits<'a>(
 ) -> Fits {
     if meant.clone().any(|due| fits(due.date)) {
         Fits::Yes
-    } else if meant
-        .filter_map(|due| facts.sent_as(due))
-        .any(|date| fits(date))
-    {
+    } else if meant.filter_map(|due| facts.sent_as(due)).any(fits) {
         Fits::AsTold
     } else {
         Fits::No
