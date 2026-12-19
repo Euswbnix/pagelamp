@@ -356,13 +356,17 @@ fn by_the_rules(input: &LifecycleInput<'_>) -> CourseLifecycle {
 
     // After the exams (by whatever dates) a course stays for some days more, whatever else
     // points to its end: grades still come. The student's own end has its own days, above; an
-    // end of exams that isn't the student's has 21. (A session window's end lies after the
-    // exams already.)
+    // end of exams that isn't the student's has 21, and an end the LMS or the folder states
+    // later than that is waited for. (A session window's end lies after the exams already.)
     let grace = match own_end {
         Some((code, end, until)) => Some((EvidenceItem::new(code).date("date", end), until)),
         None => timeline_end(term)
             .filter(|_| !resolved.end_clipped)
-            .map(|end| (dates_over(term), add_days(end, END_GRACE_DAYS))),
+            .map(|end| {
+                let until = add_days(end, END_GRACE_DAYS);
+                let stated = resolved.plausible_end.map(|(_, end)| end);
+                (dates_over(term), stated.map_or(until, |end| end.max(until)))
+            }),
     };
     if phase == CoursePhase::Ended
         && let Some((item, until)) = grace

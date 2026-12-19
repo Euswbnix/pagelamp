@@ -310,6 +310,9 @@ pub(crate) struct Numbering {
     /// The course's own start lies later in the term, and the professor's numbers give its first
     /// week this one, not 1 (`follow_from_own_start`).
     pub first_week: Option<u32>,
+    /// That week has the term's number, but the posts since then name the week before: posted a
+    /// week late, or numbered one behind. (So no line says that the materials call it that.)
+    pub one_behind: bool,
     /// After the latest break, or in the second half, the materials don't settle the count: too
     /// few agree with it, or some agree on another one. The week shown is never High.
     pub open: bool,
@@ -924,11 +927,13 @@ pub(crate) fn follow_from_own_start(
     }
     // Week 1 was before the course's own dates.
     term.week_one_monday = None;
+    let one_behind = term_off < 0;
     Numbering {
         break_numbered: term.breaks.iter().any(|b| b.numbered),
         second_half_from: by_term.second_half_from.filter(|_| term.teaching.len() > 1),
         first_week: Some(number),
-        open: by_term.open || term_fit < AGREEING_MOVED,
+        one_behind,
+        open: by_term.open || term_fit < AGREEING_MOVED || one_behind,
         open_from: by_term.open_from,
     }
 }
@@ -979,9 +984,10 @@ fn usual(offsets: &[i64]) -> Option<i64> {
 }
 
 /// The latest day the first material of a new week was posted on after the last class of `term`,
-/// when there were at least two such weeks: the course seems to run longer than these dates say.
-/// New is a week later than every one named before (in this half of a full-year course: January
-/// may count from 1 again), or than the last one counted where none was.
+/// when there were at least two such weeks, and the latest is later than the last one `term`
+/// counts (the last weeks' slides may just come late): the course seems to run longer than these
+/// dates say. New is a week later than every one named before (in this half of a full-year
+/// course: January may count from 1 again), or than the last one counted where none was.
 pub(crate) fn numbered_after(
     named: &[Named],
     term: &TermResolution,
@@ -995,18 +1001,23 @@ pub(crate) fn numbered_after(
             .filter_map(|n| Some((n.date?, n.week)))
             .filter(|(date, _)| *date <= today && half.is_none_or(|half| *date >= half.posts_from))
     };
+    let counted = materials_week_on(term, last);
     let before = dated()
         .filter(|(date, _)| *date <= last)
         .map(|(_, week)| week)
         .max()
-        .or_else(|| materials_week_on(term, last))?;
+        .or(counted)?;
     let mut new: BTreeMap<u32, NaiveDate> = BTreeMap::new();
     for (date, week) in dated().filter(|(date, week)| *date > last && *week > before) {
         new.entry(week)
             .and_modify(|first| *first = date.min(*first))
             .or_insert(date);
     }
-    new.values().max().copied().filter(|_| new.len() >= 2)
+    let beyond = new.keys().next_back().copied() > counted;
+    new.values()
+        .max()
+        .copied()
+        .filter(|_| new.len() >= 2 && beyond)
 }
 
 /// Step 5: per week, the earliest observation of its latest cluster.

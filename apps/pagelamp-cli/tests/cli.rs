@@ -6,6 +6,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+use pagelamp_core::model::{CourseUpsert, LmsCourseInfo, SourceKind, SourceRecord};
 use pagelamp_core::paths::db_path_in;
 use pagelamp_core::store::Store;
 use pagelamp_core::term::CONFIRMED_DATES_KEY;
@@ -630,6 +631,81 @@ fn course_term_needs_dates_or_clear_and_report_speaks_json() {
             .as_str()
             .unwrap()
             .starts_with("# PageLamp diagnostic report")
+    );
+}
+
+/// The dates line says what each source gave: the LMS names no exams, and sometimes no end.
+#[test]
+fn the_dates_line_names_the_source_of_each_date() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    ok(&pagelamp(&home, &["courses"]));
+    let store = Store::open(&db_path_in(&home)).unwrap();
+    let source = "canvas:q.utoronto.ca";
+    store
+        .upsert_source(&SourceRecord {
+            id: source.into(),
+            kind: SourceKind::Canvas,
+            label: "Demo LMS".into(),
+            config: json!({}),
+            last_synced_at: None,
+            last_error: None,
+            last_error_kind: None,
+        })
+        .unwrap();
+    let date = |day: &str| Some(day.parse().unwrap());
+    let courses = [
+        ("1", "DEM332H5 F LEC0101 20269", date("2026-12-08")),
+        ("2", "DEM240H5 F LEC0101 20269", None),
+    ];
+    for (id, code, end) in courses {
+        store
+            .upsert_course(&CourseUpsert {
+                id: format!("{source}/course/{id}"),
+                source_id: source.into(),
+                external_id: id.into(),
+                code: Some(code.into()),
+                name: "Demo".into(),
+                term_start: date("2026-09-08"),
+                term_end: end,
+                url: None,
+                syllabus_text: None,
+                lms: LmsCourseInfo {
+                    course_start: date("2026-09-08"),
+                    course_end: end,
+                    ..LmsCourseInfo::default()
+                },
+            })
+            .unwrap();
+    }
+    let dates = |code: &str| {
+        let said = ok(&pagelamp(&home, &["course", "timeline", code]));
+        let line = said.lines().find(|line| line.contains("Dates:")).unwrap();
+        line.trim().to_string()
+    };
+    assert_eq!(
+        dates("DEM332H5 F LEC0101 20269"),
+        "Dates:     2026-09-08 → 2026-12-08 from the LMS course dates (medium); exams until \
+         2026-12-22 (school calendar)"
+    );
+    assert_eq!(
+        dates("DEM240H5 F LEC0101 20269"),
+        "Dates:     2026-09-08 → 2026-12-08 from the LMS course dates (medium); last class from \
+         the school calendar; exams until 2026-12-22 (school calendar)"
+    );
+    // The student's own last day, next to the LMS's first.
+    let own_end = [
+        "course",
+        "term",
+        "DEM332H5 F LEC0101 20269",
+        "--end",
+        "2026-12-04",
+    ];
+    ok(&pagelamp(&home, &own_end));
+    assert_eq!(
+        dates("DEM332H5 F LEC0101 20269"),
+        "Dates:     2026-09-08 → 2026-12-04 from the LMS course dates (medium); last class from \
+         your dates"
     );
 }
 

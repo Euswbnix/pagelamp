@@ -218,8 +218,12 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
     let (first_activity, last_activity) = activity(input, tz);
     let folder_missing = input.course.folder_not_found();
     let ctx = Context {
-        // (The materials of a missing folder are gone: what is left isn't the first.)
-        first_activity: first_activity.filter(|_| !folder_missing),
+        // (The materials of a missing folder are gone: what is left isn't the first. But an
+        // event long after the folder's dates says that they are another year's.)
+        first_activity: first_activity.filter(|first| {
+            let after = |end| days_between(end, *first) > MAX_DAYS_BEFORE_ACTIVITY;
+            !folder_missing || input.data.synced_term_end.is_some_and(after)
+        }),
         session: session.as_ref(),
         full_year,
     };
@@ -629,11 +633,11 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
                 if term.is_some()
                     && let Some((start, next)) = school.start_in_break(anchor.start)
                 {
-                    evidence.push(
-                        EvidenceItem::new(EvidenceCode::StartInBreak)
-                            .date("start", start)
-                            .date("date", next),
-                    );
+                    let item = EvidenceItem::new(EvidenceCode::StartInBreak)
+                        .date("start", start)
+                        .date("date", next);
+                    english.push(item.english());
+                    evidence.push(item);
                 }
                 let whole_calendar_said = evidence
                     .iter()
@@ -780,7 +784,7 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
         if let Some(week) = numbering.second_half_from {
             changed.push(EvidenceItem::new(EvidenceCode::SecondHalfNumbering).number("week", week));
         }
-        if let Some(week) = numbering.first_week
+        if let Some(week) = numbering.first_week.filter(|_| !numbering.one_behind)
             && let Some(first) = counted.teaching.first()
         {
             changed.push(
@@ -800,14 +804,17 @@ pub fn resolve_term(input: &TermInput<'_>) -> ResolvedTerm {
             .week_one_monday
             .unwrap_or(week_one_monday(anchor.start));
         let mut disagreed = false;
+        let one_behind =
+            numbering.one_behind && anchor.source != TermAnchorSource::StudentConfirmed;
         let lower = plausible
             .iter()
             .skip(lower_index)
             .filter(|lower| lower.source != anchor.source)
             // (Where the professor counts the weeks of the whole term, the course's own start
-            // isn't week 1. Nor do dates that start in the second half of a full-year course say
-            // anything about the week 1 the others give.)
-            .filter(|_| numbering.first_week.is_none())
+            // isn't week 1. Where they may count one less, it can still be a wrong one, unless
+            // the student gave it. Nor do dates that start in the second half of a full-year
+            // course say anything about the week 1 the others give.)
+            .filter(|_| numbering.first_week.is_none() || one_behind)
             .filter(|lower| !joined || days_between(lower.start, anchor.start) < MIN_TERM_DAYS);
         for lower in lower {
             let mut monday = week_one_monday(lower.start);

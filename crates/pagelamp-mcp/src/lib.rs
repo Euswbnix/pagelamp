@@ -1473,6 +1473,10 @@ struct CourseInfo {
     term_end: Option<NaiveDate>,
     /// Where those dates come from (`none` when no dates are known).
     term_dates_source: TermAnchorSource,
+    /// Where `term_end` comes from, when that is another source (the LMS gives no end of exams;
+    /// the school calendar does).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    term_end_source: Option<TermAnchorSource>,
     url: Option<String>,
     ai_policy: AiPolicy,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1483,16 +1487,21 @@ impl CourseInfo {
     fn new(course: &pagelamp_core::model::Course, timeline: &CourseTimeline) -> Self {
         let term = &timeline.term;
         let first = term.teaching.first();
-        let last = term.teaching.last();
+        let last_class = term.teaching.last().and_then(|segment| segment.last_class);
+        let term_end = term.exams_end.or(last_class);
+        let end_source = timeline
+            .exams_end_source()
+            .unwrap_or_else(|| timeline.last_class_source());
         CourseInfo {
             id: course.id.clone(),
             code: course.code.clone(),
             name: course.name.clone(),
             term_start: first.map(|segment| segment.first_class),
-            term_end: term
-                .exams_end
-                .or(last.and_then(|segment| segment.last_class)),
+            term_end,
             term_dates_source: term.anchor,
+            term_end_source: term_end
+                .map(|_| end_source)
+                .filter(|source| *source != term.anchor),
             url: public_url(course.url.as_deref()).map(str::to_string),
             ai_policy: course.ai_policy,
             ai_policy_note: course.ai_policy_note.clone(),

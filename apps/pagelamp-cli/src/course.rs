@@ -317,9 +317,25 @@ fn dates_used(timeline: &CourseTimeline) -> String {
     let Some(first) = term.teaching.first() else {
         return "none known — set them with `course term <course> --start … --end …`".to_string();
     };
-    let end = term
-        .exams_end
-        .or(term.teaching.last().and_then(|s| s.last_class))
+    let last_class = term.teaching.last().and_then(|s| s.last_class);
+    // What the source of the dates doesn't say itself is named apart, with its own source.
+    let mut apart = Vec::new();
+    let ends_with = timeline.last_class_source();
+    if last_class.is_some() && ends_with != term.anchor {
+        apart.push(format!("; last class from {}", source_name(ends_with)));
+    }
+    let exams = term.exams_end.filter(|end| {
+        let other = timeline
+            .exams_end_source()
+            .filter(|source| *source != term.anchor);
+        if let Some(source) = other {
+            let source = source_name(source).trim_start_matches("the ");
+            apart.push(format!("; exams until {end} ({source})"));
+        }
+        other.is_none()
+    });
+    let end = exams
+        .or(last_class)
         .map_or_else(|| "?".to_string(), |end| end.to_string());
     let origin = match term.anchor_origin {
         Some(CalendarOrigin::Legacy) => " — set in PageLamp 0.1, check them",
@@ -331,7 +347,11 @@ fn dates_used(timeline: &CourseTimeline) -> String {
         Some(course) => format!("{course} (same session, {confidence})"),
         None => format!("{} ({confidence})", source_name(term.anchor)),
     };
-    format!("{} → {end} from {source}{origin}", first.first_class)
+    format!(
+        "{} → {end} from {source}{origin}{}",
+        first.first_class,
+        apart.concat()
+    )
 }
 
 /// The course that lent the dates, when they are another course's of the same session.
