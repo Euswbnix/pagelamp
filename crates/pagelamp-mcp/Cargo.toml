@@ -16,10 +16,10 @@ schemars.workspace = true
 tokio = { workspace = true, features = ["signal"] }
 tracing.workspace = true
 regex.workspace = true
-rmcp = { version = "3.4", features = ["server", "macros", "schemars", "transport-io"] }
+rmcp = { version = "3.12.1", features = ["server", "macros", "schemars", "transport-io"] }
 
 [dev-dependencies]
 tempfile.workspace = true
 # Builds an old-schema database in a test.
 rusqlite.workspace = true
-rmcp = { version = "3.4", features = ["client", "transport-async-rw"] }
+rmcp = { version = "3.12.1", features = ["client", "transport-async-rw"] }

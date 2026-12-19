@@ -16,6 +16,8 @@ function reasonKey(what: NotShown, parts: number) {
       return what.segment > 0 ? "last_class_second" : "last_class_first";
     case "week_after_break":
       return what.week == null ? "after_break" : "week_after_break";
+    case "week_does_not_fit":
+      return what.date ? "week_does_not_fit" : "week_after_the_end";
     case "dates_dont_fit":
       return what.date ? "date_doesnt_fit" : "dates_dont_fit";
     default:

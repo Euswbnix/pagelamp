@@ -521,6 +521,27 @@ describe("Read syllabi for N courses", () => {
     expect(await said(with_, "Final exam")).toBe("Mon, Dec 14");
   });
 
+  it("says in the list that a reading week is the school calendar's", async () => {
+    const api = await batchApi();
+    const real = api.courseCalendar.bind(api);
+    vi.spyOn(api, "courseCalendar").mockImplementation(async (id) => {
+      const view = await real(id);
+      const proposals = view.proposals.map((p) => ({
+        ...p,
+        dates: p.dates.map((d) =>
+          d.kind === "break_span" ? { ...d, evidence: [], from_institution: true } : d,
+        ),
+      }));
+      return { ...view, proposals };
+    });
+    const { rows } = await readAll(api);
+    const row = within(rows()[0] as HTMLElement);
+    await row.findByRole("checkbox");
+    expect(row.getByText("Breaks").nextElementSibling).toHaveTextContent(
+      /^Reading week: .*, from the university's calendar$/,
+    );
+  });
+
   it("accepts only the ticked courses", async () => {
     const api = await batchApi();
     const accepted = vi.spyOn(api, "acceptPassingProposals");

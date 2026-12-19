@@ -27,6 +27,7 @@ use super::MAX_BREAK_DAYS;
 use super::extraction::{
     CalendarExtraction, ClaimKind, ExtractedClaim, ExtractedWeek, NotFound, StatedTerm, WeekKind,
 };
+use super::text::TextPart;
 use super::validate::{MAX_QUOTE_CHARS, MIN_QUOTE_CHARS, SourceMaterial, days_to};
 use super::wording;
 use crate::dates::parse::{
@@ -222,6 +223,25 @@ pub fn scan(sources: &HashMap<String, SourceMaterial>) -> CalendarExtraction {
         weeks,
         not_found,
     }
+}
+
+/// How many weeks of a schedule with dates of their own a text has.
+pub(super) fn dated_weeks(parts: &[TextPart], is_near: impl Fn(i32) -> bool) -> usize {
+    let source = SourceMaterial {
+        material_id: String::new(),
+        title: String::new(),
+        url: None,
+        published_at: None,
+        parts: parts.to_vec(),
+    };
+    let found = scan(&HashMap::from([(String::new(), source)]));
+    // ("2026-09-08" or "09-08": `date_text`)
+    let year = |date: &str| date.get(..4)?.parse::<i32>().ok();
+    let dated = found.weeks.iter().filter(|row| {
+        let date = row.starts_on.as_deref();
+        date.is_some_and(|date| year(date).is_none_or(&is_near))
+    });
+    dated.map(|row| row.week).collect::<BTreeSet<_>>().len()
 }
 
 /// What the materials state in plain words, as a second look at another reader's answer: fewer
@@ -477,7 +497,9 @@ fn stated_breaks(sentence: &str, order: Option<NumericOrder>, source: &str) -> V
         long_enough(mention) && wording::is_breaks_date(sentence, mention, &mentions)
     });
     let claims = stated.filter_map(|mention| {
-        let label = break_phrase(sentence).or_else(|| wording::break_week(sentence));
+        let label = name_of_week_off(sentence, mention)
+            .or_else(|| break_phrase(sentence))
+            .or_else(|| wording::break_week(sentence));
         Some(ExtractedClaim {
             kind: ClaimKind::Break,
             date: date_text(&mention.start),
@@ -488,6 +510,13 @@ fn stated_breaks(sentence: &str, order: Option<NumericOrder>, source: &str) -> V
         })
     });
     claims.collect()
+}
+
+/// The name of a break that takes the whole week: "Term break: October 19–23, no classes" keeps
+/// it, and so does "No classes October 19–23 (reading week)".
+fn name_of_week_off<'a>(line: &'a str, mention: &DateMention) -> Option<&'a str> {
+    let takes_week = mention.end.is_some() || wording::is_week_of(line, mention);
+    wording::break_week(line).filter(|_| takes_week)
 }
 
 /// The claims of one line: each keyword with its date.
@@ -577,11 +606,17 @@ fn line_claims(line: &str, order: Option<NumericOrder>, source: &str) -> Vec<Ext
                 continue;
             };
             used.insert(at);
+            let name = match kind {
+                ClaimKind::Break if wording::break_week(&label).is_none() => {
+                    name_of_week_off(line, mention)
+                }
+                _ => None,
+            };
             out.push(ExtractedClaim {
                 kind,
                 date: date_text(&mention.start),
                 end_date: mention.end.as_ref().map(date_text),
-                label: label.clone(),
+                label: name.unwrap_or(&label).to_string(),
                 quote,
                 source: source.to_string(),
             });

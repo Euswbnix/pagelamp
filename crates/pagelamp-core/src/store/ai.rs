@@ -187,11 +187,13 @@ impl Store {
     /// Delete providers, generations and the usage ledger, the calendars PageLamp's AI read
     /// that the student hasn't accepted (proposed, dismissed, superseded), and the links of
     /// accepted calendars and generated plans to their runs, in one transaction. Those keep
-    /// their AI label. (Keys, AI settings and the backup file are the facade's part.) Must not
-    /// be called inside `in_transaction`. Only the providers in `delete` go (the facade has
+    /// their AI label. (Keys, AI settings and the backup file are the facade's part, and so is
+    /// cleaning the database file of the deleted text: `checkpoint_after_purge`, after it.) Must
+    /// not be called inside `in_transaction`. Only the providers in `delete` go (the facade has
     /// deleted their keys); any other stays: one whose key it couldn't delete, or one added
     /// while it ran.
     pub fn remove_all_ai_data(&self, delete: &[String]) -> Result<AiDataRemoved> {
+        self.overwrite_what_is_deleted()?;
         self.in_transaction(|store| {
             let count = |table: &str| -> Result<u32> {
                 let n: i64 =
@@ -222,6 +224,7 @@ impl Store {
                     .conn
                     .execute("DELETE FROM model_providers WHERE id = ?1", [id])?;
             }
+            store.clean_up_after_delete()?;
             Ok(removed)
         })
     }

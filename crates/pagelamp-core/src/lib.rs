@@ -7,7 +7,9 @@
 //! - `ingest`   — sync-time extract → chunk → FTS index (heavy work never runs in MCP calls).
 //! - `dates`    — instants to course calendar dates (course time zone), Monday alignment.
 //! - `calendar` — course calendars the student accepted or typed (types, legacy overrides).
+//! - `calendar_entry` — whether a calendar's entry is a quiz, an assignment, an exam or a class.
 //! - `coverage` — what a sync read of a Canvas course and what it didn't, with reasons.
+//! - `downloads` — the SHA-256 of each Canvas file as downloaded (is a copy still ours?).
 //! - `term`     — which dates count a course's weeks (plausibility, anchors, phases).
 //! - `lifecycle` — upcoming / current / finishing / ended, and removal suggestions.
 //! - `timeline` — pure functions that infer "which week is this course in" with evidence.
@@ -28,9 +30,11 @@ pub mod ai_rules;
 pub mod auto_sync;
 pub mod brand;
 pub mod calendar;
+pub mod calendar_entry;
 pub mod coverage;
 pub mod dates;
 pub mod diagnostics;
+pub mod downloads;
 pub mod error;
 pub mod ingest;
 pub mod lifecycle;

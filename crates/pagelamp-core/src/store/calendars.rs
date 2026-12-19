@@ -17,6 +17,7 @@
 //! Rows hold material text (labels, topics, quotes): local display only (§7.11).
 
 use std::cell::LazyCell;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::Duration;
 use rusqlite::{Row, params};
@@ -28,7 +29,7 @@ use crate::Result;
 use crate::ai_gate::ManifestEntry;
 use crate::calendar::answered::{counts_other_weeks, names_another_day, says_a_day_again};
 use crate::calendar::assemble::{CalendarChange, CalendarConflict, DateKind, ProposedDate};
-use crate::calendar::candidates::{CandidateSignals, content_key};
+use crate::calendar::candidates::{CandidateSignals, content_key, is_content_key};
 use crate::calendar::proof::NotShown;
 use crate::calendar::schedule::Schedule;
 use crate::calendar::text::{find_quote, rebuild_parts};
@@ -117,6 +118,11 @@ pub struct CalendarChecks {
     /// V8 found disagreement: once accepted, the calendar counts weeks at Medium. Of a copy
     /// (`Store::copy_calendar`): the calendar it was copied from was in doubt.
     pub disagrees_with_notes: bool,
+    /// The student saved the dates of the proposal in its form, or changed them.
+    pub saved: bool,
+    /// The school's reading weeks were known when the proposal was made: it has them, or its
+    /// materials say otherwise.
+    pub school_weeks_known: bool,
     /// Today's week and phase once accepted, and what accepting changes, as computed when the
     /// proposal was made.
     pub resulting_week_today: Option<u32>,
@@ -363,11 +369,17 @@ pub struct Staleness {
 impl Store {
     /// §7.8 for `row`: a quoted material whose content hash changed is searched again for each
     /// of its quotes, and for a week's row by its number and its day. A calendar without quotes
-    /// (the student's own, a legacy one) never goes stale. A proposal that waits has also the
-    /// words of a material that has another id now (a file that was renamed, or uploaded again as
-    /// it was). The calendar in force hasn't: a scan offers it the new words.
+    /// (the student's own, a legacy one) never goes stale, nor does one while its course's folder
+    /// is missing: the materials went with the folder, which says nothing about the syllabus
+    /// (§5.1). A proposal that waits has also the words of a material that has another id now (a
+    /// file that was renamed, or uploaded again as it was). The calendar in force hasn't: a scan
+    /// offers it the new words.
     pub fn calendar_staleness(&self, row: &CalendarRow) -> Result<Staleness> {
         let mut staleness = Staleness::default();
+        let course = self.get_course(&row.course_id)?;
+        if course.is_some_and(|course| course.folder_not_found()) {
+            return Ok(staleness);
+        }
         for entry in &row.manifest {
             let current = self.get_material(&entry.material_id)?;
             if current.is_none()
@@ -477,7 +489,38 @@ impl Store {
                 Err(_) => signals.choices_unreadable = true,
             }
         }
+        self.forget_removals_of_present_files(course_id, &mut signals.choices)?;
         Ok(signals)
+    }
+
+    /// A removal by content is for a material that is gone (`keep_removals_by_content`). While all
+    /// that the student removed are there, under their ids, their own entries say it, and another
+    /// file with the same content keeps its own tick: after a rename of the course folder, or when
+    /// a missing folder is back. Once one is gone, every removal by content counts: they don't say
+    /// whose they are, and rather a tick is lost than a removed file read.
+    fn forget_removals_of_present_files(
+        &self,
+        course_id: &str,
+        choices: &mut BTreeMap<String, bool>,
+    ) -> Result<()> {
+        if !choices.keys().any(|key| is_content_key(key)) {
+            return Ok(());
+        }
+        let present: BTreeSet<String> = self
+            .query_list(
+                "SELECT id FROM materials WHERE course_id = ?1",
+                [course_id],
+                |row| row.get(0),
+            )?
+            .into_iter()
+            .collect();
+        let gone = |(key, included): (&String, &bool)| {
+            !included && !is_content_key(key) && !present.contains(key)
+        };
+        if !choices.iter().any(gone) {
+            choices.retain(|key, _| !is_content_key(key));
+        }
+        Ok(())
     }
 
     /// The sync's calendar signals for a course's materials (S4, S5): the files its syllabus
@@ -887,13 +930,15 @@ impl Store {
 
     /// Put a copy of `source`, the calendar in force of another course of the session, in force
     /// for `course_id`: `copied_dates` as the student's own calendar, without quotes or a
-    /// model's label. A doubt about `source` (`CalendarInForce::in_doubt`) goes along as it is
-    /// now: the copy counts weeks at Medium too, until the student saves the dates there. The
-    /// calendar in force becomes superseded.
+    /// model's label. A doubt about `source` goes along as it is now (`in_doubt`:
+    /// `CalendarInForce::in_doubt`, or a reading week it may miss): the copy counts weeks at
+    /// Medium too, until the student saves the dates there. The calendar in force becomes
+    /// superseded.
     pub fn copy_calendar(
         &self,
         course_id: &str,
         source: &CalendarInForce,
+        in_doubt: bool,
         now: Timestamp,
     ) -> Result<CalendarCopy> {
         self.atomic(|| {
@@ -909,7 +954,7 @@ impl Store {
                     dates: Vec::new(),
                     checks: CalendarChecks {
                         passing: true,
-                        disagrees_with_notes: source.in_doubt(),
+                        disagrees_with_notes: in_doubt,
                         ..CalendarChecks::default()
                     },
                     manifest: Vec::new(),
@@ -933,6 +978,13 @@ impl Store {
             Ok(None) => false,
             Err(_) => true,
         })
+    }
+
+    /// Whether the student saved the course's calendar in force (`CalendarInForce::saved`), for
+    /// the same record: one that can't be read whole isn't known to be saved.
+    pub(super) fn calendar_saved(&self, course_id: &str) -> bool {
+        let row = self.accepted_calendar(course_id).ok().flatten();
+        row.is_some_and(|row| row.checks.saved)
     }
 
     /// The course's calendar in force, if it is a copy of another course's: its id.
@@ -1224,6 +1276,7 @@ mod tests {
             week: None,
             break_kind: None,
             numbered: None,
+            from_institution: false,
         }];
         let id = store
             .insert_calendar_proposal(&row, at("2026-09-20"))
@@ -1424,6 +1477,8 @@ mod tests {
             not_shown: false,
             stale: true,
             copied: false,
+            saved: false,
+            school_weeks_known: false,
         }
     }
 
@@ -1435,7 +1490,7 @@ mod tests {
         let store = demo_store();
         let source = read_calendar(CalendarOrigin::Ai);
         let copy = store
-            .copy_calendar(COURSE, &source, at("2026-09-21"))
+            .copy_calendar(COURSE, &source, false, at("2026-09-21"))
             .unwrap();
         assert_eq!(copy.replaced, None);
         let row = store.accepted_calendar(COURSE).unwrap().unwrap();
@@ -1458,7 +1513,9 @@ mod tests {
         // The dates form gives a label back as it got it, so the student's own calendar can
         // hold the materials' words too.
         let own = read_calendar(CalendarOrigin::User);
-        let copy = store.copy_calendar(COURSE, &own, at("2026-09-22")).unwrap();
+        let copy = store
+            .copy_calendar(COURSE, &own, false, at("2026-09-22"))
+            .unwrap();
         assert_eq!(copy.replaced, Some(row.id));
         let again = store.accepted_calendar(COURSE).unwrap().unwrap();
         assert_eq!(again.calendar.breaks[0].label, "");
@@ -1477,17 +1534,28 @@ mod tests {
                 ..read_calendar(CalendarOrigin::Scan)
             };
             store
-                .copy_calendar(COURSE, &source, at("2026-09-21"))
+                .copy_calendar(COURSE, &source, source.in_doubt(), at("2026-09-21"))
                 .unwrap();
             let copy = crate::views::calendar_of(&store, COURSE).unwrap().unwrap();
             assert!(copy.copied);
             assert_eq!(copy.in_doubt(), doubt > 0);
             store
-                .copy_calendar(COURSE, &copy, at("2026-09-22"))
+                .copy_calendar(COURSE, &copy, copy.in_doubt(), at("2026-09-22"))
                 .unwrap();
             let again = crate::views::calendar_of(&store, COURSE).unwrap().unwrap();
             assert_eq!(again.in_doubt(), doubt > 0);
         }
+        // Or one that its course only knows to miss a break.
+        let source = CalendarInForce {
+            disagrees_with_notes: false,
+            stale: false,
+            ..read_calendar(CalendarOrigin::Scan)
+        };
+        store
+            .copy_calendar(COURSE, &source, true, at("2026-09-22"))
+            .unwrap();
+        let copy = crate::views::calendar_of(&store, COURSE).unwrap().unwrap();
+        assert!(!source.in_doubt() && copy.in_doubt());
         // Saved in the course itself, it is the student's word.
         let calendar = read_calendar(CalendarOrigin::User).calendar;
         store
@@ -1504,7 +1572,11 @@ mod tests {
     fn undoing_a_copy_puts_back_the_calendar_it_replaced() {
         let store = demo_store();
         let source = read_calendar(CalendarOrigin::User);
-        let copy = |day: &str| store.copy_calendar(COURSE, &source, at(day)).unwrap();
+        let copy = |day: &str| {
+            store
+                .copy_calendar(COURSE, &source, false, at(day))
+                .unwrap()
+        };
         let undo = |id: Option<i64>, replaced: Option<i64>| {
             store.undo_calendar_copy(COURSE, id, replaced).unwrap()
         };
@@ -1918,6 +1990,7 @@ mod tests {
             week: None,
             break_kind: None,
             numbered: None,
+            from_institution: false,
         }];
         let id = store
             .insert_calendar_proposal(&row, at("2026-09-20"))
@@ -1954,6 +2027,32 @@ mod tests {
         assert!(staleness.stale);
         let title = store.get_material("m1").unwrap().unwrap().title;
         assert_eq!(staleness.lost_quotes_in, [title]);
+        assert!(store.calendar_in_doubt(COURSE).unwrap());
+
+        // In a course folder that can't be found there are no materials at all, which says
+        // nothing about the syllabus: nothing is in doubt, nor in a copy or a removal's record.
+        store
+            .upsert_source(&SourceRecord {
+                id: "folder:demo".into(),
+                kind: SourceKind::Folder,
+                label: "Courses".into(),
+                config: json!({}),
+                last_synced_at: None,
+                last_error: None,
+                last_error_kind: None,
+            })
+            .unwrap();
+        for (missing, stale) in [(true, false), (false, true)] {
+            store
+                .conn
+                .execute(
+                    "UPDATE courses SET source_id = 'folder:demo', enrollment_active = ?1",
+                    [!missing],
+                )
+                .unwrap();
+            assert_eq!(store.calendar_staleness(&accepted).unwrap().stale, stale);
+            assert_eq!(store.calendar_in_doubt(COURSE).unwrap(), stale);
+        }
         // So are they when the material is: it is named as it was quoted.
         store.prune_materials(COURSE, &[]).unwrap();
         let staleness = store.calendar_staleness(&accepted).unwrap();

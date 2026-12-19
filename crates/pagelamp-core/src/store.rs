@@ -26,10 +26,12 @@
 //! - Enums: their `as_str()` text. An unknown stored value is a read error, never a panic.
 //!
 //! Atomicity: `in_transaction` groups several calls into one `BEGIN IMMEDIATE` transaction.
-//! Methods that run several statements (`replace_*`, `prune_*`) also use a SAVEPOINT, so they
-//! are all-or-nothing both when called on their own and inside `in_transaction`.
+//! Methods that run several statements (`replace_*`, `prune_*`) are all-or-nothing as well: on
+//! their own in such a transaction, inside `in_transaction` in a SAVEPOINT (`Store::atomic`).
 
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -38,12 +40,16 @@ use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Params, Row, Transaction, TransactionBehavior, params,
 };
+use unicode_normalization::UnicodeNormalization;
 
 use crate::model::*;
+use crate::removal::REWRITE_DUE_KEY;
 use crate::{Error, Result};
 
 mod ai;
 mod calendars;
+mod closed_text;
+mod folder_courses;
 mod generations;
 mod migrate_v4;
 mod tombstones;
@@ -53,6 +59,8 @@ pub use calendars::{
     CalendarChecks, CalendarCopy, CalendarProvenance, CalendarRow, CalendarState,
     KEEP_DISMISSED_DAYS, KEEP_SUPERSEDED, NewCalendarRow, Staleness,
 };
+pub use closed_text::{CLOSED_TEXT_KEY, ClosedText, ClosedTextRecord};
+pub use folder_courses::{FileRecord, REMEMBERED_FILES_KEY};
 pub use generations::{GenerationRecord, GenerationStatus, KEEP_GENERATIONS};
 pub use migrate_v4::{COURSE_DATES_CONFIRMED, MIGRATED_FINGERPRINT};
 
@@ -352,6 +360,9 @@ pub const SCRUBBED_TEXT_KEY: &str = "text.scrubbed";
 /// How long a statement waits for another connection's lock before failing with "busy".
 const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
+/// `Store::wait_for_long_writes`.
+const LONG_BUSY_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// `search` returns at most this many hits (a larger `limit` is clamped to it).
 pub const MAX_SEARCH_LIMIT: u32 = 100;
 /// Only the first this-many words of a search query are used.
@@ -433,6 +444,14 @@ impl Store {
         let store = Store { conn };
         store.migrate()?;
         Ok(store)
+    }
+
+    /// For what the student or their AI app asks to save: wait up to two minutes instead of five
+    /// seconds for another connection's write. Removing a source with much text, and rewriting
+    /// the file after it (`checkpoint_after_purge`), can take longer than five seconds.
+    pub fn wait_for_long_writes(&self) -> Result<()> {
+        self.conn.busy_timeout(LONG_BUSY_TIMEOUT)?;
+        Ok(())
     }
 
     /// Open read-only (`SQLITE_OPEN_READ_ONLY`), `busy_timeout=5000`, `query_only=ON`.
@@ -661,7 +680,7 @@ impl Store {
     /// `Error::Db` that says so; nothing is nested or committed early. This is deliberate:
     /// callers such as ingest keep slow work (text extraction) outside the write lock, and a
     /// silently nested transaction would hold the lock during that work. The `Store` methods
-    /// themselves never open a transaction, so they can all be used inside `f`.
+    /// themselves open a transaction only when there is none, so they can all be used inside `f`.
     /// If `f` panics, the transaction is rolled back while the panic unwinds.
     pub fn in_transaction<T>(&self, f: impl FnOnce(&Store) -> Result<T>) -> Result<T> {
         if !self.conn.is_autocommit() {
@@ -689,12 +708,15 @@ impl Store {
         Ok(value)
     }
 
-    /// Run `f` inside a SAVEPOINT: its statements take effect all together or not at all.
-    /// Savepoints nest, so this works on its own and inside `in_transaction` alike.
+    /// Run `f`, which writes: its statements take effect all together or not at all. On its own
+    /// this is `in_transaction`; inside one it is a SAVEPOINT (savepoints nest).
     ///
-    /// (Outside a transaction a SAVEPOINT starts a deferred one. Every `f` used here starts
-    /// with a write, so the write lock is requested up front and `busy_timeout` applies.)
+    /// (A SAVEPOINT outside a transaction would start a deferred one: if `f` reads first, its
+    /// first write fails at once while another connection writes, without `busy_timeout`.)
     fn atomic<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        if self.conn.is_autocommit() {
+            return self.in_transaction(|_| f());
+        }
         self.conn.execute_batch("SAVEPOINT store_atomic")?;
         let savepoint = SavepointGuard {
             conn: &self.conn,
@@ -743,13 +765,63 @@ impl Store {
         )
     }
 
-    /// Deletes the source and (via cascade) its courses, materials, chunks, events. Errors:
-    /// `NotFound` if there is no such source.
+    /// Deletes the source and (via cascade) its courses, materials, chunks, events, and what
+    /// is recorded of its downloads (a setting, so nothing cascades to it). With its courses
+    /// goes what says that one is hidden or removed, so the tasks such a course has in the saved
+    /// study plans go too: they would be shown to the AI app again. The caller then cleans the
+    /// database file of the deleted text (`checkpoint_after_purge`, outside a transaction).
+    /// Errors: `NotFound` if there is no such source.
     pub fn remove_source(&self, id: &str) -> Result<()> {
-        let deleted = self
-            .conn
-            .execute("DELETE FROM sources WHERE id = ?1", [id])?;
-        expect_changed(deleted, "source", id)
+        self.overwrite_what_is_deleted()?;
+        self.atomic(|| {
+            let mut plans = Vec::new();
+            let stored = self.stored_study_plans(MAX_STORED_STUDY_PLANS)?;
+            for plan in stored.into_iter().flatten() {
+                let courses = self.plan_item_courses(&plan.plan.items)?;
+                plans.push((plan, courses));
+            }
+            let deleted = self
+                .conn
+                .execute("DELETE FROM sources WHERE id = ?1", [id])?;
+            expect_changed(deleted, "source", id)?;
+            crate::downloads::remove_for_source(self, id)?;
+            for (StoredStudyPlan { id, mut plan, .. }, before) in plans {
+                let after = self.plan_item_courses(&plan.items)?;
+                let mut courses = before.into_iter().zip(after);
+                let items = plan.items.len();
+                // (One that may be another course's, or like one that is still there, stays.)
+                plan.items.retain(|_| {
+                    courses.next().is_none_or(|(before, after)| {
+                        !matches!(before.course, ItemCourse::Hidden | ItemCourse::Removed)
+                            || after.course != ItemCourse::Unknown
+                    })
+                });
+                if plan.items.len() < items {
+                    self.conn.execute(
+                        "UPDATE study_plans SET plan_json = ?2 WHERE id = ?1",
+                        params![id, serde_json::to_string(&plan)?],
+                    )?;
+                }
+            }
+            self.clean_up_after_delete()
+        })
+    }
+
+    /// For this connection, from now on: pages and rows that deletes free are overwritten with
+    /// zeros. Older copies, which SQLite left when it moved rows or replaced text during a sync,
+    /// go with `checkpoint_after_purge`.
+    pub fn overwrite_what_is_deleted(&self) -> Result<()> {
+        self.conn.execute_batch("PRAGMA secure_delete = ON;")?;
+        Ok(())
+    }
+
+    /// The end of a delete after which nothing of the deleted text may stay in the file. The
+    /// delete triggers only add FTS5 delete keys: merge the segments so the old words go. And
+    /// note that the file waits to be rewritten (`checkpoint_after_purge`).
+    fn clean_up_after_delete(&self) -> Result<()> {
+        self.conn
+            .execute("INSERT INTO chunks_fts(chunks_fts) VALUES('optimize')", [])?;
+        self.set_setting(REWRITE_DUE_KEY, &true)
     }
 
     /// Record a sync attempt: `error = None` → success (sets last_synced_at, clears last_error
@@ -789,8 +861,16 @@ impl Store {
     // ----- courses -----------------------------------------------------------------------
 
     /// Insert or update synced fields only; never touches ai_policy, ai_policy_note, ai_access,
-    /// user_term_*, hidden. Sets updated_at = now.
+    /// user_term_*, hidden. Sets updated_at = now. (A removed course that is being synced back
+    /// is closed again at once if it was: `close_restoring_course`.)
     pub fn upsert_course(&self, course: &CourseUpsert) -> Result<()> {
+        self.atomic(|| {
+            self.upsert_course_row(course)?;
+            self.close_restoring_course(&course.id)
+        })
+    }
+
+    fn upsert_course_row(&self, course: &CourseUpsert) -> Result<()> {
         let lms = &course.lms;
         self.conn.execute(
             "INSERT INTO courses (id, source_id, external_id, code, name, term_start, term_end,
@@ -1001,9 +1081,10 @@ impl Store {
         Err(course_not_found(query, &courses))
     }
 
-    /// Record which courses of `source_id` the LMS still lists as active: those in `active`
-    /// get `enrollment_active = 1`, the others 0. Nothing is deleted — a course that ended is
-    /// exactly what a student needs during exams (v0.2 can offer "Remove old courses").
+    /// Record which courses of `source_id` the LMS still lists as active (for a folder source:
+    /// whose folder is there): those in `active` get `enrollment_active = 1`, the others 0.
+    /// Nothing is deleted — a course that ended is exactly what a student needs during exams
+    /// (v0.2 can offer "Remove old courses").
     pub fn mark_enrollment_active(&self, source_id: &str, active: &[String]) -> Result<()> {
         let active = serde_json::to_string(active)?;
         self.conn.execute(
@@ -1015,6 +1096,7 @@ impl Store {
         Ok(())
     }
     /// Delete courses of `source_id` whose id is not in `keep` (course dropped/ended), with
+    /// everything the student set for them (check `has_student_settings` first) and
     /// their entries in the dates records (`term::forget_dates_records`). Returns the number of
     /// deleted courses (their modules/materials/chunks cascade).
     pub fn prune_courses(&self, source_id: &str, keep: &[String]) -> Result<usize> {
@@ -1071,16 +1153,27 @@ impl Store {
         expect_changed(changed, "course", course_id)
     }
 
-    /// Errors: `NotFound` if there is no such course.
     /// The student's per-course "AI may read this course's materials" switch. Keeps its value
-    /// while a `prohibited` policy withholds the text (see `Course::ai_materials`).
+    /// while a `prohibited` policy withholds the text (see `Course::ai_materials`). If a folder
+    /// sync had turned it off (`ClosedText::closed_for`), it is the student's again. Turned on,
+    /// the course is open with everything in it, and the courses it had been turned off for don't
+    /// close it again.
+    /// Errors: `NotFound` if there is no such course.
     pub fn set_course_ai_access(&self, course_id: &str, allowed: bool) -> Result<()> {
-        let changed = self.conn.execute(
-            "UPDATE courses SET ai_access = ?2 WHERE id = ?1",
-            params![course_id, allowed],
-        )?;
-        expect_changed(changed, "course", course_id)
+        self.atomic(|| {
+            self.write_ai_access(course_id, allowed)?;
+            self.change_closed_text(course_id, |text| {
+                let closers = std::mem::take(&mut text.closed_for);
+                if allowed {
+                    text.allowed.extend(closers.into_keys());
+                    text.copies.clear();
+                    text.files.clear();
+                }
+            })
+        })
     }
+
+    /// Errors: `NotFound` if there is no such course.
     pub fn set_course_hidden(&self, course_id: &str, hidden: bool) -> Result<()> {
         let changed = self.conn.execute(
             "UPDATE courses SET hidden = ?2 WHERE id = ?1",
@@ -1746,25 +1839,30 @@ impl Store {
         )
     }
 
-    /// Link events that have no course yet but carry a `course_hint` to the course that hint
-    /// names (`model::course_for_hint`, over all courses including hidden ones). Run after a
-    /// folder/Canvas sync so calendar events synced before their course existed get linked.
-    /// Local only; returns how many events were linked.
+    /// Link the events that carry a `course_hint` (a calendar feed's) to the course that hint
+    /// names (`model::course_for_hint`, over all courses including hidden ones), as the next read
+    /// of the feed would. Run after a folder/Canvas sync, so that calendar events synced before
+    /// their course existed get linked, and when a removed course is back: another one with its
+    /// code may have had its events meanwhile. An event whose hint names no course keeps its
+    /// link. Local only; returns how many events were linked.
     pub fn relink_events(&self) -> Result<usize> {
         let courses = self.list_courses(true)?;
         if courses.is_empty() {
             return Ok(0);
         }
-        let pending: Vec<(String, String)> = self.query_list(
-            "SELECT id, course_hint FROM events
-             WHERE course_id IS NULL AND course_hint IS NOT NULL
+        let hinted: Vec<(String, String, Option<String>)> = self.query_list(
+            "SELECT id, course_hint, course_id FROM events
+             WHERE course_hint IS NOT NULL
              ORDER BY id",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
-        let links: Vec<(String, &str)> = pending
+        let links: Vec<(String, &str)> = hinted
             .into_iter()
-            .filter_map(|(id, hint)| Some((id, course_for_hint(&hint, &courses)?.id.as_str())))
+            .filter_map(|(id, hint, linked)| {
+                let course = course_for_hint(&hint, &courses)?.id.as_str();
+                (linked.as_deref() != Some(course)).then_some((id, course))
+            })
             .collect();
         if links.is_empty() {
             return Ok(0);
@@ -1785,7 +1883,9 @@ impl Store {
 
     /// Full-text search over chunks. `query` is free text from a user/AI: it must be
     /// sanitised into a safe FTS5 MATCH expression (quote each term, OR them; never pass
-    /// raw user syntax to MATCH). Hidden courses excluded. Ordered by bm25, then limited.
+    /// raw user syntax to MATCH). Hidden and removed courses excluded: one that a restore is
+    /// bringing back has its text again before it has the student's settings (no AI, say).
+    /// Ordered by bm25, then limited.
     ///
     /// A query without any letters/digits returns no hits (not an error). `limit` is
     /// clamped to 1..=`MAX_SEARCH_LIMIT`.
@@ -1836,6 +1936,7 @@ impl Store {
              JOIN courses c ON c.id = m.course_id
              WHERE chunks_fts MATCH ?1
                AND c.hidden = 0
+               AND c.id NOT IN (SELECT course_id FROM course_tombstones)
                AND (?2 IS NULL OR c.id = ?2)
                AND (?4 = 0 OR (c.ai_access = 1 AND c.ai_policy <> 'prohibited'))
              ORDER BY score, ch.id
@@ -1855,19 +1956,12 @@ impl Store {
     /// Plans are written by AI clients over MCP, so storage is bounded: only the newest
     /// `MAX_STORED_STUDY_PLANS` plans are kept (older ones are deleted in the same step).
     pub fn save_study_plan(&self, plan: &StudyPlan) -> Result<StoredStudyPlan> {
-        // An AI app can copy a link from an earlier answer into a plan: no address in a stored
-        // plan keeps a parameter that gives access to a file. What is returned is what is
-        // stored, and what is stored is what is validated (a title that is nothing but such
-        // a parameter is an empty title).
-        // (Cleaned by its string values, not as JSON text: `scrub_json` says why.)
-        let mut value = serde_json::to_value(plan)?;
-        let plan: StudyPlan = if pagelamp_extract::scrub::scrub_json(&mut value) {
-            serde_json::from_value(value)?
-        } else {
-            plan.clone()
-        };
-        validate_study_plan(&plan)?;
-        let plan_json = serde_json::to_string(&plan)?;
+        self.insert_study_plan(&checked_study_plan(plan)?)
+    }
+
+    /// Store a checked plan (`checked_study_plan`); the size limit applies to what is stored.
+    fn insert_study_plan(&self, plan: &StudyPlan) -> Result<StoredStudyPlan> {
+        let plan_json = serde_json::to_string(plan)?;
         // The per-field limits count characters, but JSON can make text up to 6× longer
         // (a control character becomes "\u0001"), so the total size is checked as well.
         if plan_json.len() > MAX_PLAN_JSON_BYTES {
@@ -1894,18 +1988,127 @@ impl Store {
         Ok(StoredStudyPlan {
             id,
             created_at,
-            plan,
+            plan: plan.clone(),
         })
     }
 
     /// The most recently saved plan (highest id), without the items of removed courses: the
-    /// stored JSON keeps them (calendar design §8.3), every reader (the app, the MCP server,
-    /// the digest, the weekly note) leaves them out. A write by item index must read the
-    /// stored plan itself.
+    /// stored JSON keeps them (calendar design §8.3), so they are hidden while PageLamp remembers
+    /// the removal. An item names its course by id, name or code (`plan_item_courses`). The
+    /// app's screens read this; what else reads the plan uses `latest_visible_study_plan`. A write
+    /// by item index must read the stored plan itself.
     pub fn latest_study_plan(&self) -> Result<Option<StoredStudyPlan>> {
-        let row = self.query_opt(
-            "SELECT id, created_at, plan_json FROM study_plans ORDER BY id DESC LIMIT 1",
-            [],
+        self.latest_study_plan_with(|course| course != ItemCourse::Removed)
+    }
+
+    /// `latest_study_plan` without hidden courses' items either: what a model reads (the weekly
+    /// note's context, the MCP tool), and the digest, since a hidden course is left out of all of
+    /// them (design §4.1). The app's screens keep showing the plan as the student made it.
+    pub fn latest_visible_study_plan(&self) -> Result<Option<StoredStudyPlan>> {
+        self.latest_study_plan_with(ItemCourse::is_shared)
+    }
+
+    fn latest_study_plan_with(
+        &self,
+        shown: impl Fn(ItemCourse) -> bool,
+    ) -> Result<Option<StoredStudyPlan>> {
+        let Some(mut stored) = self.stored_study_plans(1)?.pop().transpose()? else {
+            return Ok(None);
+        };
+        let mut courses = self.plan_item_courses(&stored.plan.items)?.into_iter();
+        stored
+            .plan
+            .items
+            .retain(|_| courses.next().is_none_or(|named| shown(named.course)));
+        Ok(Some(stored))
+    }
+
+    /// Save a plan an AI app wrote after reading `latest_visible_study_plan`: the previous plan's
+    /// items it can't see (hidden and removed courses') are kept in the new one, dated as they
+    /// were, so that an edit doesn't delete them. Not those from before the new plan starts, and
+    /// not those of a course that the app sends items for itself, as it can when the course was
+    /// hidden after it read the plan. The limits apply to the plan as sent: of the items kept, the
+    /// last ones go if it would be too large with them, since the app can't see why that fails.
+    pub fn save_study_plan_keeping_unseen(&self, plan: &StudyPlan) -> Result<StoredStudyPlan> {
+        let mut plan = checked_study_plan(plan)?;
+        self.atomic(|| {
+            // (One that can't be read has nothing to keep.)
+            if let Some(Ok(previous)) = self.stored_study_plans(1)?.pop() {
+                let sent = self.plan_item_courses(&plan.items)?;
+                let courses = self.plan_item_courses(&previous.plan.items)?;
+                let mut kept: Vec<StudyPlanItem> = previous
+                    .plan
+                    .items
+                    .into_iter()
+                    .zip(courses)
+                    .filter(|(item, named)| {
+                        !named.course.is_shared()
+                            && item.date >= plan.horizon_start
+                            && !sent.iter().any(|sent| sent.is_same(named))
+                    })
+                    .map(|(item, _)| item)
+                    .collect();
+                kept.sort_by_key(|item| item.date);
+                let mut size = serde_json::to_string(&plan)?.len();
+                for item in kept {
+                    size += serde_json::to_string(&item)?.len() + 1;
+                    if size > MAX_PLAN_JSON_BYTES {
+                        break;
+                    }
+                    plan.items.push(item);
+                }
+                if plan.items.len() > sent.len() {
+                    // In date order, the plan's own order kept within a day.
+                    plan.items.sort_by_key(|item| item.date);
+                }
+            }
+            self.insert_study_plan(&plan)
+        })
+    }
+
+    /// The course each item names, by id, code or name, in free text, since an AI app writes it
+    /// (`named_course`). Hidden and removed courses are asked as well as visible ones: a course
+    /// with a longer name or code is never mistaken for another.
+    fn plan_item_courses(&self, items: &[StudyPlanItem]) -> Result<Vec<NamedCourse>> {
+        let courses = self.list_courses(true)?;
+        let tombstones = self.tombstones()?;
+        let known: Vec<CourseKey> = courses
+            .iter()
+            .map(|c| {
+                let course = match c.hidden {
+                    true => ItemCourse::Hidden,
+                    false => ItemCourse::Visible,
+                };
+                CourseKey::new(course, &c.id, c.code.as_deref(), &c.name)
+            })
+            .chain(tombstones.iter().map(|t| {
+                CourseKey::new(
+                    ItemCourse::Removed,
+                    &t.course_id,
+                    t.code.as_deref(),
+                    &t.name,
+                )
+            }))
+            .collect();
+        // (Most items of a plan share a few references.)
+        let mut named: HashMap<&str, NamedCourse> = HashMap::new();
+        Ok(items
+            .iter()
+            .map(|item| {
+                let reference = item.course_id.as_deref().unwrap_or_default().trim();
+                let course = named
+                    .entry(reference)
+                    .or_insert_with(|| named_course(reference, &known));
+                course.clone()
+            })
+            .collect())
+    }
+
+    /// The newest plans, as stored, the latest first; an error for one that can't be read.
+    fn stored_study_plans(&self, limit: u32) -> Result<Vec<Result<StoredStudyPlan>>> {
+        let rows = self.query_list(
+            "SELECT id, created_at, plan_json FROM study_plans ORDER BY id DESC LIMIT ?1",
+            [limit],
             |row| {
                 let id: i64 = row.get("id")?;
                 let created_at: Timestamp = get_value(row, "created_at")?;
@@ -1913,24 +2116,16 @@ impl Store {
                 Ok((id, created_at, plan_json))
             },
         )?;
-        let Some((id, created_at, plan_json)) = row else {
-            return Ok(None);
-        };
-        let mut plan: StudyPlan = serde_json::from_str(&plan_json)?;
-        let removed: Vec<String> =
-            self.query_list("SELECT course_id FROM course_tombstones", [], |row| {
-                row.get(0)
-            })?;
-        plan.items.retain(|item| {
-            item.course_id
-                .as_ref()
-                .is_none_or(|id| !removed.contains(id))
-        });
-        Ok(Some(StoredStudyPlan {
-            id,
-            created_at,
-            plan,
-        }))
+        Ok(rows
+            .into_iter()
+            .map(|(id, created_at, plan_json)| {
+                Ok(StoredStudyPlan {
+                    id,
+                    created_at,
+                    plan: serde_json::from_str(&plan_json)?,
+                })
+            })
+            .collect())
     }
 
     // ----- settings (schema 3) --------------------------------------------------------------
@@ -2157,8 +2352,33 @@ pub fn database_backup(db: &Path) -> Option<DatabaseBackup> {
 /// Delete every pre-migration backup next to `db`, and copies left half-written. Returns how
 /// many files were removed.
 pub fn delete_database_backups(db: &Path) -> std::io::Result<usize> {
+    delete_backups_where(db, |_| true)
+}
+
+/// When the newest of them was made, by its file's time.
+pub(crate) fn newest_database_backup(db: &Path) -> Option<SystemTime> {
+    let backups = backups_where(db, |_| true).unwrap_or_default();
+    let made_at = |path: &PathBuf| {
+        std::fs::symlink_metadata(path)
+            .and_then(|m| m.modified())
+            .ok()
+    };
+    backups.iter().filter_map(made_at).max()
+}
+
+/// The same for the ones made by `before`: a later update's backup stays.
+pub fn delete_database_backups_made_by(db: &Path, before: SystemTime) -> std::io::Result<usize> {
+    delete_backups_where(db, |made_at| made_at <= before)
+}
+
+/// Whether one of those is there.
+pub fn has_database_backup_made_by(db: &Path, before: SystemTime) -> std::io::Result<bool> {
+    Ok(!backups_where(db, |made_at| made_at <= before)?.is_empty())
+}
+
+fn delete_backups_where(db: &Path, chosen: impl Fn(SystemTime) -> bool) -> std::io::Result<usize> {
     let mut removed = 0;
-    for (path, _) in backup_files(db).into_iter().chain(backup_temp_files(db)) {
+    for path in backups_where(db, chosen)? {
         match std::fs::remove_file(&path) {
             Ok(()) => removed += 1,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
@@ -2168,41 +2388,58 @@ pub fn delete_database_backups(db: &Path) -> std::io::Result<usize> {
     Ok(removed)
 }
 
+/// The backups, unfinished copies too, whose time `chosen` takes. An error when the folder can't
+/// be read: that isn't "none".
+fn backups_where(db: &Path, chosen: impl Fn(SystemTime) -> bool) -> std::io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    for (path, rest) in backup_siblings(db)? {
+        if backup_version(&rest).is_none() && !is_backup_temp(&rest) {
+            continue;
+        }
+        match std::fs::symlink_metadata(&path).and_then(|meta| meta.modified()) {
+            Ok(made_at) if chosen(made_at) => found.push(path),
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(found)
+}
+
 /// `(path, version)` of every `<db>.v<N>.bak` next to `db`.
 fn backup_files(db: &Path) -> Vec<(PathBuf, i64)> {
     backup_siblings(db)
+        .unwrap_or_default()
         .into_iter()
-        .filter_map(|(path, rest)| Some((path, rest.strip_suffix(".bak")?.parse().ok()?)))
+        .filter_map(|(path, rest)| Some((path, backup_version(&rest)?)))
         .collect()
 }
 
-/// `<db>.v<N>.bak.<pid>.tmp` files: copies a process didn't finish.
-fn backup_temp_files(db: &Path) -> Vec<(PathBuf, i64)> {
-    backup_siblings(db)
-        .into_iter()
-        .filter(|(_, rest)| rest.contains(".bak.") && rest.ends_with(".tmp"))
-        .map(|(path, _)| (path, 0))
-        .collect()
+/// The `<N>` of `<db>.v<N>.bak`, from the text after `.v`.
+fn backup_version(rest: &str) -> Option<i64> {
+    rest.strip_suffix(".bak")?.parse().ok()
+}
+
+/// `<db>.v<N>.bak.<pid>.tmp`: a copy a process didn't finish.
+fn is_backup_temp(rest: &str) -> bool {
+    rest.contains(".bak.") && rest.ends_with(".tmp")
 }
 
 /// Files next to `db` named `<db name>.v…`, with the text after `.v`.
-fn backup_siblings(db: &Path) -> Vec<(PathBuf, String)> {
+fn backup_siblings(db: &Path) -> std::io::Result<Vec<(PathBuf, String)>> {
     let prefix = format!("{}.v", db.file_name().unwrap_or_default().to_string_lossy());
     let dir = match db.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir,
         _ => Path::new("."),
     };
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    entries
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let rest = name.strip_prefix(&prefix)?.to_string();
-            Some((entry.path(), rest))
-        })
-        .collect()
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if let Some(rest) = entry.file_name().to_string_lossy().strip_prefix(&prefix) {
+            found.push((entry.path(), rest.to_string()));
+        }
+    }
+    Ok(found)
 }
 
 /// A short code for why a backup failed (no path, no message).
@@ -2296,6 +2533,417 @@ fn pick_course(query: &str, matches: Vec<&Course>) -> Option<Result<Course>> {
     }
 }
 
+/// What a study plan item's course reference names (`plan_item_courses`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ItemCourse {
+    /// No course, or none that PageLamp knows.
+    Unknown,
+    Visible,
+    Hidden,
+    Removed,
+    /// Perhaps a hidden or removed one: the reference is only like a part of its name or code, or
+    /// it names a visible one as well.
+    Unsure,
+}
+
+impl ItemCourse {
+    /// Whether an AI app may read the item, and the digest shows it.
+    fn is_shared(self) -> bool {
+        matches!(self, Self::Unknown | Self::Visible)
+    }
+}
+
+/// A study plan item's course.
+#[derive(Clone, Debug)]
+struct NamedCourse {
+    course: ItemCourse,
+    /// The id of the course it surely names.
+    id: Option<String>,
+    /// The words of the reference.
+    reference: Vec<String>,
+}
+
+impl NamedCourse {
+    /// Whether both items are for one course: surely the same, or by the same words.
+    fn is_same(&self, other: &NamedCourse) -> bool {
+        self.id.is_some() && self.id == other.id || self.reference == other.reference
+    }
+}
+
+/// How well a reference names a course, from worst to best, and how many of its letters and
+/// digits are the course's: "DEMO101 Lab: week 3" names "DEMO101 Lab" better than "DEMO101".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum CourseMatch {
+    /// It is a part of the course's name or code, or has its name among other words, or a code
+    /// that is only in its name.
+    Part(usize),
+    /// It has the course's code, or its name with a code in it, or is its name.
+    Named(usize),
+    Id,
+}
+
+/// A course (or a removed one's tombstone) as a study plan can name it.
+struct CourseKey<'a> {
+    course: ItemCourse,
+    id: &'a str,
+    composed_id: String,
+    /// Its codes, each as one word. Without the term or section they have around them, DEMO101H1
+    /// in "DEMO101H1 F LEC0101"; from the name if the code has none.
+    codes: Vec<String>,
+    /// Those of its name if the code has its own. They can be another course's ("after DEMO100"),
+    /// or the real one: Canvas makes the code "Intro 101" of "Intro to Demos - DEMO 101".
+    other_codes: Vec<String>,
+    /// Its name, also without the code it begins with or the term at its end, and a code that is
+    /// like a title. Each as one word, and whether it has a code in it: "Core French 11".
+    names: Vec<(String, bool)>,
+    /// The words of its code and name.
+    words: [Vec<String>; 2],
+}
+
+impl<'a> CourseKey<'a> {
+    fn new(course: ItemCourse, id: &'a str, code: Option<&str>, name: &str) -> Self {
+        let words = [words(code.unwrap_or_default()), words(name)];
+        let [code, name] = &words;
+        let mut codes = subject_codes(code, false);
+        let mut other_codes = subject_codes(name, true);
+        let is_known = !codes.is_empty();
+        if !is_known {
+            codes = std::mem::take(&mut other_codes);
+        }
+        let titles = (1..name.len())
+            .filter(|&title| codes.contains(&name[..title].concat()))
+            .map(|title| &name[title..])
+            .chain(name.strip_prefix(code.as_slice()))
+            .filter(|title| !is_term_or_section(title));
+        let mut names: Vec<&[String]> = titles.chain([name.as_slice()]).collect();
+        // A code can also be the beginning of the title ("Algebra 2").
+        let is_word = |word: &String| length(word) >= 3 && word.chars().all(char::is_alphabetic);
+        let has_digit = code
+            .iter()
+            .any(|word| word.contains(|c: char| c.is_ascii_digit()));
+        if is_known || has_digit && !code.first().is_some_and(is_word) && !is_term(code) {
+            codes.push(code.concat());
+        } else {
+            names.push(code);
+        }
+        let shorter: Vec<&[String]> = names.iter().map(|name| without_term(name)).collect();
+        names.extend(shorter);
+        names.retain(|name| !name.is_empty() && !is_term(name));
+        let names = names
+            .into_iter()
+            .map(|name| (name.concat(), !subject_codes(name, true).is_empty()))
+            .collect();
+        Self {
+            course,
+            id,
+            composed_id: composed(id),
+            codes,
+            other_codes,
+            names,
+            words,
+        }
+    }
+
+    /// `reference`: composed; `words`: its words.
+    fn match_with(&self, reference: &str, words: &[String]) -> Option<CourseMatch> {
+        if reference == self.composed_id {
+            return Some(CourseMatch::Id);
+        }
+        let whole = words.concat();
+        if whole.is_empty() {
+            return None;
+        }
+        if self.codes.contains(&whole) || self.names.iter().any(|(name, _)| *name == whole) {
+            return Some(CourseMatch::Named(length(&whole)));
+        }
+        let with_name = self
+            .names
+            .iter()
+            .filter(|(name, _)| (0..words.len()).any(|start| is_run(&words[start..], name)))
+            .map(|(name, has_code)| match has_code {
+                true => CourseMatch::Named(length(name)),
+                false => CourseMatch::Part(length(name)),
+            })
+            .max();
+        let with_code = self.letters_with_code(&self.codes, words);
+        if let Some(named @ CourseMatch::Named(_)) =
+            with_name.max(with_code.map(CourseMatch::Named))
+        {
+            return Some(named);
+        }
+        if self.words.iter().any(|own| has_run_with_start(own, &whole)) {
+            return Some(CourseMatch::Part(length(&whole)));
+        }
+        let with_other = self.letters_with_code(&self.other_codes, words);
+        with_name.max(with_other.map(CourseMatch::Part))
+    }
+
+    /// If one of the codes is among the words: how many letters are the code's, or of another
+    /// word that is in the course's code or name.
+    fn letters_with_code(&self, codes: &[String], words: &[String]) -> Option<usize> {
+        let longest = codes.iter().map(String::len).max()? + 3;
+        let mut letters = vec![0; words.len()];
+        for start in 0..words.len() {
+            // "DEMO 101" and "DEMO-101" are DEMO101; "DEMO1011" isn't.
+            let mut text = String::new();
+            for end in start..words.len() {
+                text.push_str(&words[end]);
+                if text.len() > longest {
+                    break;
+                }
+                let same = codes.iter().filter_map(|code| same_code(code, &text));
+                let Some(mut rest) = same.max() else {
+                    continue;
+                };
+                for (word, letters) in words[start..=end].iter().zip(&mut letters[start..=end]) {
+                    let here = rest.min(length(word));
+                    *letters = here.max(*letters);
+                    rest -= here;
+                }
+            }
+        }
+        if letters.iter().all(|&letters| letters == 0) {
+            return None;
+        }
+        for (word, letters) in words.iter().zip(&mut letters) {
+            if self.words.iter().any(|own| own.contains(word)) {
+                *letters = length(word);
+            }
+        }
+        Some(letters.iter().sum())
+    }
+}
+
+/// The words of a course reference, name or code, in capitals: "DEMO 101: Intro" is DEMO, 101 and
+/// INTRO. Chinese is written without spaces, so there each character is a word. "C++" isn't "C".
+fn words(text: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    // What the next character can go on with: a word, or a letter and its signs.
+    let (mut word, mut signs) = (false, false);
+    for c in composed(text).chars() {
+        let alone = is_ideograph(c);
+        match words.last_mut() {
+            Some(last) if word && c.is_alphanumeric() && !alone => last.extend(c.to_uppercase()),
+            Some(last) if signs && matches!(c, '+' | '#') => last.push(c),
+            _ if c.is_alphanumeric() => words.push(c.to_uppercase().collect()),
+            _ => signs = false,
+        }
+        word = c.is_alphanumeric() && !alone;
+        if c.is_alphanumeric() {
+            signs = word && words.last().is_some_and(|last| length(last) == 1);
+        }
+    }
+    words
+}
+
+/// With an accent and its letter as one character: in a folder's name they can be two.
+fn composed(text: &str) -> String {
+    text.nfc().collect()
+}
+
+/// Chinese characters (also those of Japanese and Korean).
+fn is_ideograph(c: char) -> bool {
+    matches!(c, '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}')
+        || ('\u{20000}'..='\u{3FFFF}').contains(&c)
+}
+
+fn length(text: &str) -> usize {
+    text.chars().count()
+}
+
+/// Whether the first words together are `text`.
+fn is_run(words: &[String], text: &str) -> bool {
+    let mut rest = text;
+    for word in words {
+        match rest.strip_prefix(word.as_str()) {
+            Some("") => return true,
+            Some(after) => rest = after,
+            None => return false,
+        }
+    }
+    false
+}
+
+/// Whether `start` is what some of the words together begin with.
+fn has_run_with_start(words: &[String], start: &str) -> bool {
+    (0..words.len()).any(|first| {
+        let mut rest = start;
+        for word in &words[first..] {
+            match rest.strip_prefix(word.as_str()) {
+                Some(after) => rest = after,
+                None => return word.starts_with(rest),
+            }
+        }
+        rest.is_empty()
+    })
+}
+
+/// Words of a term. With three digits they are a subject: "FA 101" is Fine Arts.
+#[rustfmt::skip]
+const TERMS: [&str; 28] = [
+    "FALL", "AUTUMN", "WINTER", "SPRING", "SUMMER", "FA", "WI", "SP", "SU", "FW", "SS",
+    "AUTOMNE", "HIVER", "PRINTEMPS", "ÉTÉ", "SESSION", "SEPT", "SEPTEMBER", "JAN", "JANUARY",
+    "MAY", "AUGUST", "TERM", "SEM", "SEMESTER", "SEMESTRE", "TRIMESTER", "QUARTER",
+];
+
+/// Other words that stand before a number in a course's code or name and aren't its subject.
+#[rustfmt::skip]
+const NO_SUBJECT: [&str; 25] = [
+    "YEAR", "WEEK", "SINCE", "TO", "GRADE", "LEVEL", "PART", "UNIT", "MODULE", "CHAPTER", "GROUP",
+    "CLASS", "PERIOD", "SEC", "SECTION", "LEC", "LECTURE", "TUT", "TUTORIAL", "PRA", "LAB", "TEST",
+    "QUIZ", "EXAM", "CRN",
+];
+
+/// Whether all are such words or have a digit: "Fall 2026", "LEC0101", "001".
+fn is_term_or_section(words: &[String]) -> bool {
+    words.iter().all(|word| {
+        TERMS.contains(&word.as_str())
+            || NO_SUBJECT.contains(&word.as_str())
+            || word.contains(|c: char| c.is_ascii_digit())
+    })
+}
+
+/// Whether they are a term and nothing else: "Fall 2026", "2026", FA26. Canvas makes that the
+/// code of "Fall 2026 Orientation".
+fn is_term(words: &[String]) -> bool {
+    let is_number = |word: &String| word.len() <= 2 && word.parse::<u8>().is_ok();
+    let is_part = |word: &String| {
+        let letters = word.trim_end_matches(|c: char| c.is_ascii_digit());
+        is_year(word) || TERMS.contains(&letters) && word.len() - letters.len() != 3
+    };
+    words.iter().any(is_part) && words.iter().all(|word| is_part(word) || is_number(word))
+}
+
+fn is_year(word: &str) -> bool {
+    word.len() == 4 && matches!(word.parse(), Ok(1800..=2099))
+}
+
+/// The name without the term at its end: "General Demos (Fall 2026)".
+fn without_term(name: &[String]) -> &[String] {
+    match name {
+        [title @ .., a, b] if is_year(a) != is_year(b) && is_term(&name[title.len()..]) => title,
+        _ => name,
+    }
+}
+
+/// The codes among the words of a course's code (or of its name), each as one word: a subject
+/// and a number, such as DEMO101H1, "DEMO 101" or "DEMO 1A03"; not a term or section ("Fall
+/// 2026", FA26, LEC0101), nor what is rather a title: "Algebra 2", or "Europe 1945" in a name.
+/// With the session letter after it as well: DEMO101H1F is another way to write "DEMO101H1 F".
+fn subject_codes(words: &[String], in_name: bool) -> Vec<String> {
+    let is_code = |at: &Range<usize>, text: &str| {
+        let number = text.trim_start_matches(char::is_alphabetic);
+        let subject = &text[..text.len() - number.len()];
+        let letters = length(subject);
+        let digits = number.chars().take_while(char::is_ascii_digit).count();
+        let is_bare = number.len() == digits;
+        let is_one_word = at.len() == 1;
+        let is_first = is_term_or_section(&words[..at.start]);
+        let is_subject = match subject {
+            _ if NO_SUBJECT.contains(&subject) => false,
+            _ if TERMS.contains(&subject) => {
+                digits == 3 && (at.start == 0 || is_term(&words[..at.start]))
+            }
+            _ => letters >= 2,
+        };
+        let fits = match digits {
+            1 if is_bare => {
+                !in_name && is_first && (3..=5).contains(&letters) && at.end < words.len()
+            }
+            1 => letters >= 3 && (in_name || is_first),
+            2 | 3 => true,
+            4 => !in_name || is_one_word || !is_year(number),
+            5 => !in_name || is_one_word,
+            _ => false,
+        };
+        is_subject && fits && length(number) <= digits + 3
+    };
+    let alone = (0..words.len()).map(|at| at..at + 1);
+    let apart = (1..words.len())
+        .filter(|&at| words[at - 1].chars().all(char::is_alphabetic))
+        .filter(|&at| words[at].starts_with(|c: char| c.is_ascii_digit()))
+        .map(|at| at - 1..at + 1);
+    let mut codes = Vec::new();
+    for at in alone.chain(apart) {
+        let code = words[at.clone()].concat();
+        if is_code(&at, &code) {
+            let session = words
+                .get(at.end)
+                .filter(|word| matches!(word.as_str(), "F" | "S" | "Y"));
+            codes.extend(session.map(|session| format!("{code}{session}")));
+            codes.push(code);
+        }
+    }
+    codes
+}
+
+/// How many letters two codes have in common, if they are the same. In those of U of T, DEMO101
+/// and DEMO101H1 are short forms of DEMO101H1F. Elsewhere DEMO101H can be another course than
+/// DEMO101: that counts a letter less, so that a course called DEMO101 comes first.
+fn same_code(a: &str, b: &str) -> Option<usize> {
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    if long.strip_prefix(short)?.is_empty() {
+        return Some(length(short));
+    }
+    let number = long.trim_start_matches(char::is_alphabetic);
+    let ending = number.trim_start_matches(|c: char| c.is_ascii_digit());
+    let (b'H' | b'Y', more) = ending.as_bytes().split_first()? else {
+        return None;
+    };
+    let is_ending = matches!(more, [] | [b'0'..=b'9'] | [b'0'..=b'9', b'F' | b'S' | b'Y']);
+    let has_number = short.len() >= long.len() - ending.len();
+    (is_ending && has_number).then(|| length(short) - usize::from(more.is_empty()))
+}
+
+/// The course a reference names (trimmed): the one it names best. Of several, a visible one,
+/// since that is all an AI app knows; but where it is only a part of a name or code, a hidden one
+/// counts first, so that nothing of it is given out.
+///
+/// It is surely a hidden or removed one only by its id, or if it is like no visible one at all.
+/// Otherwise it stays unsure: then the AI app doesn't get the item, but the student sees it and
+/// nothing deletes it. So a wrong guess costs no visible course its items.
+fn named_course(reference: &str, known: &[CourseKey]) -> NamedCourse {
+    let words = words(reference);
+    let reference = composed(reference);
+    let matches: Vec<(CourseMatch, &CourseKey)> = known
+        .iter()
+        .filter_map(|key| Some((key.match_with(&reference, &words)?, key)))
+        .collect();
+    let best = matches.iter().map(|(found, _)| *found).max();
+    let keys = || {
+        matches
+            .iter()
+            .filter(|(found, _)| Some(*found) == best)
+            .map(|(_, key)| *key)
+    };
+    let first = keys().min_by_key(|key| key.course);
+    let (course, id) = match (best, first) {
+        (Some(CourseMatch::Part(_)), Some(first)) => {
+            let hidden = keys().any(|key| key.course == ItemCourse::Hidden);
+            match first.course {
+                ItemCourse::Visible if !hidden => (ItemCourse::Visible, None),
+                _ => (ItemCourse::Unsure, None),
+            }
+        }
+        (Some(found), Some(first)) => {
+            let is_like_visible = matches
+                .iter()
+                .any(|(_, key)| key.course == ItemCourse::Visible);
+            let is_visible = first.course == ItemCourse::Visible;
+            match is_visible || found == CourseMatch::Id || !is_like_visible {
+                true => (first.course, Some(first.id.to_string())),
+                false => (ItemCourse::Unsure, None),
+            }
+        }
+        _ => (ItemCourse::Unknown, None),
+    };
+    NamedCourse {
+        course,
+        id,
+        reference: words,
+    }
+}
+
 fn course_not_found(query: &str, courses: &[Course]) -> Error {
     let available: Vec<&str> = courses
         .iter()
@@ -2338,6 +2986,21 @@ fn fts_match_expression(query: &str) -> Option<String> {
 }
 
 // ----- study plan validation ----------------------------------------------------------------
+
+/// The plan as it may be stored. An AI app can copy a link from an earlier answer into a plan:
+/// no address in a stored plan keeps a parameter that gives access to a file. What is stored is
+/// what is validated (a title that is nothing but such a parameter is an empty title).
+fn checked_study_plan(plan: &StudyPlan) -> Result<StudyPlan> {
+    // (Cleaned by its string values, not as JSON text: `scrub_json` says why.)
+    let mut value = serde_json::to_value(plan)?;
+    let plan: StudyPlan = if pagelamp_extract::scrub::scrub_json(&mut value) {
+        serde_json::from_value(value)?
+    } else {
+        plan.clone()
+    };
+    validate_study_plan(&plan)?;
+    Ok(plan)
+}
 
 fn validate_study_plan(plan: &StudyPlan) -> Result<()> {
     if plan.horizon_start > plan.horizon_end {

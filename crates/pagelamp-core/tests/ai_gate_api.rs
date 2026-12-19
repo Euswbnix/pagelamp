@@ -5,13 +5,14 @@
 //!
 //! Every material holds a unique canary word; the tests look for it in the assembled prompt.
 
-use chrono::{NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use pagelamp_core::ai::{BlockReason, Destination, MaterialSharing};
 use pagelamp_core::ai_gate::{
     ContextBudget, GateError, LeftOutReason, PlanScope, assemble, calendar_context, note_context,
     plan_context, text_block, week_context,
 };
 use pagelamp_core::calendar::candidates::CandidateSignals;
+use pagelamp_core::dates::time_zone;
 use pagelamp_core::model::*;
 use pagelamp_core::store::Store;
 use pagelamp_core::views::AsOf;
@@ -258,6 +259,71 @@ fn plans_and_notes_carry_structure_only_and_never_hidden_courses() {
         !text.contains("DEMO404") && text.contains("DEMO101"),
         "{text}"
     );
+}
+
+/// A deadline is listed under the day the student's own calendar shows, whatever the day is in
+/// UTC then: late in the evening in the Americas it is already the next one, and early in the
+/// morning at UTC+14 still the one before.
+#[test]
+fn deadlines_are_listed_under_the_students_local_day() {
+    for (zone, offset) in [
+        ("America/Toronto", "-04:00"),
+        ("Pacific/Kiritimati", "+14:00"),
+        ("Pacific/Pago_Pago", "-11:00"),
+        ("UTC", "+00:00"),
+    ] {
+        let instant = |local: &str| {
+            DateTime::parse_from_rfc3339(&format!("{local}{offset}"))
+                .unwrap()
+                .to_utc()
+        };
+        let at = AsOf {
+            now: instant("2026-09-24T09:00:00"),
+            today: NaiveDate::from_ymd_opt(2026, 9, 24).unwrap(),
+            tz: time_zone(zone),
+        };
+        assert!(at.tz.is_some(), "{zone}");
+        let store = demo_store();
+        let event = |id: &str, title: &str, local: &str| Event {
+            id: format!("{SOURCE}/event/{id}"),
+            source_id: SOURCE.into(),
+            course_id: Some(format!("{SOURCE}/course/DEMO101")),
+            kind: EventKind::AssignmentDue,
+            title: title.into(),
+            starts_at: None,
+            ends_at: None,
+            due_at: Some(instant(local)),
+            url: None,
+            updated_at: at.now,
+            course_hint: None,
+        };
+        store
+            .replace_events(
+                SOURCE,
+                &[
+                    event("late", "Essay plan", "2026-09-29T23:59:00"),
+                    event("early", "Reading log", "2026-09-30T00:05:00"),
+                ],
+            )
+            .unwrap();
+        let scope = PlanScope {
+            courses: Vec::new(),
+            horizon_days: 14,
+        };
+        for context in [
+            plan_context(&store, &scope, at).unwrap(),
+            note_context(&store, at).unwrap(),
+        ] {
+            let prompt = assemble("Plan.", &context, None);
+            let text = prompt.user_text();
+            for line in [
+                "- 2026-09-29 Essay plan (assignment_due)",
+                "- 2026-09-30 Reading log (assignment_due)",
+            ] {
+                assert!(text.contains(line), "{zone}: {line:?} is not in\n{text}");
+            }
+        }
+    }
 }
 
 /// The block a course in this state gets, in the gate's order; `None`: its text may be sent.

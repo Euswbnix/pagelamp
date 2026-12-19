@@ -1,6 +1,7 @@
 //! User-facing notices printed by the CLI (edit the wording here; the product and command
 //! names come from `pagelamp_core::brand`).
 
+use chrono::NaiveDate;
 use pagelamp_app::ApplySkipReason;
 use pagelamp_app::ai::{AdminVisibility, CostKind, DisclosureFacts, RetentionFact, TrainingFact};
 use pagelamp_core::ai::{AiFeature, BlockReason, MaterialSharing, ModelErrorKind};
@@ -323,6 +324,36 @@ pub fn for_course(text: &str, course: &str) -> String {
     text.replace("<course>", &shell_arg(course))
 }
 
+/// After `course term --start/--end`: the dates the course has now, the one kept included.
+pub fn term_dates(first: Option<NaiveDate>, last: Option<NaiveDate>) -> String {
+    let day = |date: Option<NaiveDate>| date.map_or("not set".to_string(), |d| d.to_string());
+    format!(
+        "Your dates for the course: first day of classes {}, last day of classes {}.",
+        day(first),
+        day(last)
+    )
+}
+
+/// `course term` for a course with a calendar of its own, which counts instead of dates set here.
+pub fn own_calendar_counts(course: &str) -> String {
+    format!(
+        "A calendar of the course's own counts its weeks, so dates set here would change nothing. \
+         Nothing was saved. `{CLI_NAME} course calendar {}` shows that calendar, and any proposal \
+         to accept in its place.",
+        shell_arg(course)
+    )
+}
+
+/// After `course term` kept a date from PageLamp 0.1 that the student never checked. `option`
+/// is the one that changes it.
+pub fn unchecked_date_kept(option: &str, kept: NaiveDate) -> String {
+    format!(
+        "Please check the date that was kept, {kept}: it was set in {PRODUCT_NAME} 0.1 and counts \
+         as confirmed by you from now on. To change it: {CLI_NAME} course term <course> {option} \
+         <date>"
+    )
+}
+
 /// The word `course sharing` takes for an answer ("unanswered" has none).
 pub fn sharing_word(answer: MaterialSharing) -> &'static str {
     match answer {
@@ -408,6 +439,9 @@ pub fn copy_skipped(reason: ApplySkipReason, course: &str) -> String {
         ApplySkipReason::NotSameSession => "not a course of the same session".to_string(),
         ApplySkipReason::FromCourse => "it is the course to copy from".to_string(),
         ApplySkipReason::NoDates => "the course to copy from has no dates you set".to_string(),
+        ApplySkipReason::StartsLate => {
+            "the dates of the course to copy from start later than the term".to_string()
+        }
         ApplySkipReason::DatesNotConfirmed => format!(
             "the dates of the course to copy from were set in {PRODUCT_NAME} 0.1 and never \
              confirmed: save them with `{CLI_NAME} course term` first"

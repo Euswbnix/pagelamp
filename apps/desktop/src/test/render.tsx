@@ -7,31 +7,37 @@
 // from test/setup.ts. Assert copies with `await navigator.clipboard.readText()`, or
 // `vi.spyOn(navigator.clipboard, "writeText")` AFTER calling renderRoute.
 
-import { QueryClient } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import type { PageLampApi } from "@/api/client";
 import { createMockApi, type MockOptions } from "@/api/mock";
-import { Providers } from "@/app/Providers";
+import { createQueryClient, Providers } from "@/app/Providers";
 import { routes } from "@/app/router";
 
 export interface RenderRouteOptions extends MockOptions {
   /** Use this API instead of a new mock (e.g. a mock wrapped with vi.fn spies). */
   api?: PageLampApi;
-  /** Use this client instead of one that never asks again (e.g. the app's own). */
+  /** The app's own client, for a test of what is read again and when. */
   queryClient?: QueryClient;
 }
 
-const testClient = () =>
-  new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: Number.POSITIVE_INFINITY } },
+/** The app's own client, but failures show at once and every mount reads again. */
+function testQueryClient() {
+  const client = createQueryClient();
+  const { queries, ...rest } = client.getDefaultOptions();
+  client.setDefaultOptions({
+    ...rest,
+    queries: { ...queries, retry: false, staleTime: 0, gcTime: Number.POSITIVE_INFINITY },
   });
+  return client;
+}
 
 export function renderRoute(path: string, options: RenderRouteOptions = {}) {
   const api = options.api ?? createMockApi({ latencyMs: 0, syncStepMs: 0, ...options });
-  const queryClient = options.queryClient ?? testClient();
+  const queryClient = options.queryClient ?? testQueryClient();
   const router = createMemoryRouter(routes, { initialEntries: [path] });
   const user = userEvent.setup();
   const result = render(
@@ -48,7 +54,7 @@ export function renderRoute(path: string, options: RenderRouteOptions = {}) {
  */
 export function renderWithProviders(ui: ReactElement, options: RenderRouteOptions = {}) {
   const api = options.api ?? createMockApi({ latencyMs: 0, syncStepMs: 0, ...options });
-  const queryClient = options.queryClient ?? testClient();
+  const queryClient = options.queryClient ?? testQueryClient();
   const router = createMemoryRouter([{ path: "*", element: ui }], { initialEntries: ["/"] });
   const user = userEvent.setup();
   const result = render(

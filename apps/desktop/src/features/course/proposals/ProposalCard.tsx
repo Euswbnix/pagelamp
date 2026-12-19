@@ -258,7 +258,7 @@ export function ProposalCard({
             <h4 className="text-sm font-medium">{t("card.datesTitle")}</h4>
             <ul className="space-y-3">
               {shown.map((d) => (
-                <li key={`${d.kind}-${d.segment}-${d.date}`} className="space-y-1.5">
+                <li key={`${d.kind}-${d.segment}-${d.date}-${d.end ?? ""}`} className="space-y-1.5">
                   <p className="text-sm">
                     <span className="font-medium">{kindLabel(d)}</span>
                     {d.kind === "break_span" && d.break_kind ? (
@@ -270,6 +270,9 @@ export function ProposalCard({
                     {" — "}
                     {when(d)}
                   </p>
+                  {d.from_institution ? (
+                    <p className="text-sm text-muted-foreground">{t("card.fromSchool")}</p>
+                  ) : null}
                   {d.evidence.map((e) => (
                     <QuoteCard key={`${e.material_id}-${e.quote}`} evidence={e} />
                   ))}

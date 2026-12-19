@@ -23,7 +23,7 @@ use pagelamp_core::ai::{
 use pagelamp_core::calendar::candidates::{CandidateLeftOut, CandidateReason};
 use pagelamp_core::calendar::proof::NotShownCode;
 use pagelamp_core::calendar::proposal::CalendarProposal;
-use pagelamp_core::dates::{days_between, week_one_monday};
+use pagelamp_core::dates::{days_between, monday_of, week_one_monday};
 use pagelamp_core::model::*;
 use pagelamp_core::secrets::{MemorySecrets, SecretBackend};
 use pagelamp_core::store::{GenerationStatus, MIGRATED_FINGERPRINT, NewCalendarRow, Store};
@@ -2440,6 +2440,49 @@ fn app_with_a_bare_outline(dir: &Path) -> App {
     app
 }
 
+/// A full-year course whose outline gives only the first class of the first half: the card says the
+/// week that accepting gives, also past the length of a half.
+#[test]
+fn a_proposal_for_a_full_year_course_says_the_week_accepting_gives() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = app_with_courses(temp.path());
+    let store = Store::open(&app.db_path()).unwrap();
+    // The Tuesday 20 weeks before this week's, whatever day it is today.
+    let first = monday_of(day(0)) - TimeDelta::days(20 * 7 - 1);
+    store
+        .upsert_course(&CourseUpsert {
+            id: course_id("137"),
+            source_id: SOURCE.into(),
+            external_id: "137".into(),
+            code: Some("DEMO137".into()),
+            name: "Demo course 137".into(),
+            term_start: None,
+            term_end: None,
+            url: None,
+            syllabus_text: None,
+            lms: LmsCourseInfo {
+                term_name: Some("Full Year".into()),
+                ..LmsCourseInfo::default()
+            },
+        })
+        .unwrap();
+    let dates = format!("Classes begin {}.", spoken(first));
+    let kind = MaterialKind::File;
+    add_material(&store, "137", "file/y", kind, "Course outline", &dates);
+    app.scan_course_calendar("DEMO137").unwrap().unwrap();
+
+    let shown = app.course_calendar("DEMO137").unwrap().proposals.remove(0);
+    assert_eq!(shown.resulting_week_today, Some(21), "{shown:?}");
+    assert_eq!(shown.resulting_phase, CoursePhase::Teaching);
+    let preview = app.preview_calendar_proposal(shown.id, None).unwrap();
+    assert_eq!(preview.resulting_week_today, shown.resulting_week_today);
+    assert_eq!(preview.resulting_phase, shown.resulting_phase);
+    app.accept_calendar_proposal(shown.id, None).unwrap();
+    let timeline = app.course_timeline("DEMO137").unwrap();
+    assert_eq!(timeline.current_week, shown.resulting_week_today);
+    assert_eq!(timeline.phase, shown.resulting_phase);
+}
+
 /// "These dates are right" ends the estimate without a change of the dates, once.
 #[test]
 fn the_dates_in_force_can_be_confirmed_as_they_are() {
@@ -2474,13 +2517,21 @@ fn dates_saved_in_a_proposals_form_are_the_students_own() {
         last_class: Some(day(71)),
         ..plain_form()
     };
+    let saved = || {
+        let store = Store::open(&app.db_path()).unwrap();
+        let course = store.resolve_course("DEMO202").unwrap();
+        let row = store.accepted_calendar(&course.id).unwrap().unwrap();
+        row.checks.saved
+    };
     for dates in [plain_form(), other] {
         let view = app.accept_calendar_proposal(scan(), Some(dates.clone()));
         assert!(view.unwrap().accepted.unwrap().in_doubt);
+        // (The breaks of changed dates are the student's, too.)
+        assert_eq!(saved(), dates != plain_form());
         app.set_course_dates("DEMO202", None).unwrap();
         let view = app.save_proposal_dates(scan(), dates.clone()).unwrap();
         let own = view.accepted.unwrap();
-        assert!(!own.in_doubt);
+        assert!(!own.in_doubt && saved());
         assert_eq!(own.calendar.segments[0].last_class, dates.last_class);
         let timeline = app.course_timeline("DEMO202").unwrap();
         assert_eq!(timeline.term.anchor_confidence, Confidence::High);
@@ -2617,6 +2668,135 @@ fn a_question_can_be_answered_where_a_holiday_lies_in_the_reading_week() {
     let view = app.accept_calendar_proposal(proposal.id, Some(answer));
     let accepted = view.unwrap().accepted.unwrap().calendar;
     assert_eq!(accepted.breaks.len(), 2);
+}
+
+/// A proposal that was dismissed isn't made again because the course's folder has a new name.
+#[tokio::test]
+async fn a_renamed_folder_brings_no_dismissed_proposal_back() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = App::open_at_with_secrets(temp.path().join("data"), Arc::new(MemorySecrets::new()))
+        .unwrap();
+    let root = temp.path().join("Courses");
+    let outline = root.join("DEMO707 Field Methods/Course outline.md");
+    std::fs::create_dir_all(outline.parent().unwrap()).unwrap();
+    let dates = format!("{}\n{}", first_class_words(), last_class_words());
+    std::fs::write(
+        &outline,
+        format!("# DEMO707 Course Outline\n\n{dates}\n\n{}", week_rows()),
+    )
+    .unwrap();
+    let source = app.add_folder_source(&root, None, None).unwrap();
+    let sync = || app.sync_source(&source.id, pagelamp_app::SyncRequest::default(), |_| {});
+    let proposals = || app.course_calendar("DEMO707").unwrap().proposals;
+    sync().await.unwrap();
+    app.dismiss_calendar_proposal(proposals()[0].id).unwrap();
+
+    let renamed = root.join("DEMO707 Fall");
+    std::fs::rename(outline.parent().unwrap(), &renamed).unwrap();
+    sync().await.unwrap();
+    assert!(
+        app.course_calendar("DEMO707")
+            .unwrap()
+            .course_id
+            .ends_with("DEMO707 Fall")
+    );
+    assert_eq!(proposals().len(), 0);
+
+    // New words are new material.
+    let more = format!(
+        "# DEMO707 Course Outline\n\n{dates}\n\n{}\nNew.",
+        week_rows()
+    );
+    std::fs::write(renamed.join("Course outline.md"), more).unwrap();
+    sync().await.unwrap();
+    assert_eq!(proposals().len(), 1);
+}
+
+/// A proposal that waits stays the one it is when the course's folder gets a new name, so a card
+/// that is open can still be accepted: what it quotes names the file where it is now.
+#[tokio::test]
+async fn a_waiting_proposal_stays_when_its_folder_is_renamed() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = App::open_at_with_secrets(temp.path().join("data"), Arc::new(MemorySecrets::new()))
+        .unwrap();
+    let root = temp.path().join("Courses");
+    let outline = root.join("DEMO707 Field Methods/Course outline.md");
+    std::fs::create_dir_all(outline.parent().unwrap()).unwrap();
+    let dates = format!("{}\n{}", first_class_words(), last_class_words());
+    let words = format!("# DEMO707 Course Outline\n\n{dates}\n\n{}", week_rows());
+    std::fs::write(&outline, words).unwrap();
+    let source = app.add_folder_source(&root, None, None).unwrap();
+    let sync = || app.sync_source(&source.id, pagelamp_app::SyncRequest::default(), |_| {});
+    let proposals = || app.course_calendar("DEMO707").unwrap().proposals;
+    sync().await.unwrap();
+    let open = proposals().remove(0);
+    let addresses = |proposal: &CalendarProposal| {
+        let json = serde_json::to_string(proposal).unwrap();
+        (
+            json.matches("DEMO707%20Field%20Methods").count(),
+            json.matches("DEMO707%20Fall").count(),
+        )
+    };
+    let (quoted, none) = addresses(&open);
+    assert!(quoted > 0 && none == 0, "{open:?}");
+
+    std::fs::rename(outline.parent().unwrap(), root.join("DEMO707 Fall")).unwrap();
+    // The sync that finds the new name, the one after it, and a scan the student asks for.
+    for _ in 0..2 {
+        sync().await.unwrap();
+        let now = proposals();
+        assert_eq!(now.len(), 1);
+        assert_eq!(now[0].id, open.id);
+        assert_eq!(addresses(&now[0]), (0, quoted));
+    }
+    let scanned = app.scan_course_calendar("DEMO707").unwrap().unwrap();
+    assert_eq!(scanned.id, open.id);
+    let view = app.accept_calendar_proposal(open.id, None).unwrap();
+    assert_eq!(view.accepted.unwrap().calendar, open.calendar);
+}
+
+/// A course folder that can't be found for a while (a drive that isn't connected) withdraws no
+/// proposal: the same one waits, and after the folder is back too.
+#[tokio::test]
+async fn a_waiting_proposal_stays_while_its_folder_cant_be_found() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = App::open_at_with_secrets(temp.path().join("data"), Arc::new(MemorySecrets::new()))
+        .unwrap();
+    let root = temp.path().join("Courses");
+    let (here, away) = (root.join("DEMO707 Field Methods"), temp.path().join("Away"));
+    let other = root.join("DEMO808 Demo Seminar");
+    for folder in [&here, &other] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    std::fs::write(other.join("Notes.md"), "Read the first chapter.").unwrap();
+    let dates = format!("{}\n{}", first_class_words(), last_class_words());
+    let words = format!("# DEMO707 Course Outline\n\n{dates}\n\n{}", week_rows());
+    std::fs::write(here.join("Course outline.md"), words).unwrap();
+    let source = app.add_folder_source(&root, None, None).unwrap();
+    let sync = || app.sync_source(&source.id, pagelamp_app::SyncRequest::default(), |_| {});
+    sync().await.unwrap();
+    // (A course that the student set nothing for goes with its folder.)
+    app.set_course_ai_access("DEMO707", false).unwrap();
+    let store = Store::open(&app.db_path()).unwrap();
+    let course = store.resolve_course_with("DEMO707", true).unwrap();
+    let waiting = || {
+        let proposals = store.calendar_proposals(&course.id).unwrap();
+        proposals.iter().map(|p| p.id).collect::<Vec<_>>()
+    };
+    let before = waiting();
+    assert_eq!(before.len(), 1);
+
+    std::fs::rename(&here, &away).unwrap();
+    sync().await.unwrap();
+    let away_now = store.get_course(&course.id).unwrap().unwrap();
+    assert!(away_now.folder_not_found());
+    assert_eq!(waiting(), before);
+    sync().await.unwrap();
+    assert_eq!(waiting(), before);
+
+    std::fs::rename(&away, &here).unwrap();
+    sync().await.unwrap();
+    assert_eq!(waiting(), before);
 }
 
 /// Choosing the proposal's own dates accepts it as it is, and a question can be answered although
@@ -4516,7 +4696,7 @@ fn columns_holding(db: &Path, word: &str) -> std::collections::BTreeSet<String> 
     let mut found = std::collections::BTreeSet::new();
     for table in tables {
         let mut query = conn.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
-        let names: Vec<String> = query.column_names().iter().map(|n| n.to_string()).collect();
+        let names: Vec<String> = query.column_names().map(str::to_string).collect();
         let mut rows = query.query([]).unwrap();
         while let Some(row) = rows.next().unwrap() {
             for (index, name) in names.iter().enumerate() {

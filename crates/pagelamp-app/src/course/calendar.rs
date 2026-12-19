@@ -14,6 +14,7 @@
 //!   downloaded yet.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use chrono::Utc;
@@ -283,25 +284,23 @@ impl App {
     }
 
     /// S10: after a sync, scan the source's courses (hidden and withheld ones too: the scan
-    /// sends nothing anywhere) and propose what changed. Problems never fail the sync.
+    /// sends nothing anywhere) and propose what changed. Problems never fail the sync, and those
+    /// of one course leave the others alone.
     pub(crate) fn scan_after_sync(&self, source_id: &str) {
-        let result = (|| -> Result<usize> {
+        let result = (|| -> Result<(usize, usize)> {
             let store = self.write_store()?;
             let at = AsOf::now_local();
-            let mut proposed = 0;
-            for course in store.list_courses(true)? {
-                if course.source_id == source_id
-                    && scan_course(&store, &course, at, true)?.is_some()
-                {
-                    proposed += 1;
-                }
-            }
-            Ok(proposed)
+            let mut courses = store.list_courses(true)?;
+            courses.retain(|course| course.source_id == source_id);
+            Ok(scan_each(&courses, |course| {
+                Ok(scan_course(&store, course, at, true)?.is_some())
+            }))
         })();
         match result {
-            Ok(n) => {
-                tracing::info!(target: "pagelamp::calendar", "scan after sync: {n} proposal(s)")
-            }
+            Ok((proposed, failed)) => tracing::info!(
+                target: "pagelamp::calendar",
+                "scan after sync: {proposed} proposal(s), {failed} course(s) failed"
+            ),
             Err(err) => tracing::warn!(
                 target: "pagelamp::calendar",
                 "scan after sync failed: {:?}",
@@ -333,8 +332,9 @@ impl App {
     }
 
     /// "These dates are right": the calendar in force, as it is, becomes the student's own, so
-    /// its weeks no longer count as an estimate (`AcceptedCalendar::in_doubt`). One that isn't
-    /// in doubt stays as it is; `NotFound` without one.
+    /// its weeks no longer count as an estimate (`AcceptedCalendar::in_doubt`), and the timeline
+    /// no longer says that its breaks aren't known. Any other stays as it is; `NotFound` without
+    /// one.
     pub fn confirm_course_calendar(&self, course: &str) -> Result<CourseCalendarView> {
         let store = self.write_store()?;
         let course = store.resolve_course_with(course, true)?;
@@ -344,7 +344,8 @@ impl App {
                 format!("{} has no calendar to confirm.", course.display_name()),
             ));
         };
-        if row.in_doubt(&store.calendar_staleness(&row)?) {
+        let in_doubt = row.in_doubt(&store.calendar_staleness(&row)?);
+        if in_doubt || views::calendar_may_miss_a_break(&store, &course, AsOf::now_local())? {
             store.in_transaction(|store| {
                 store.set_student_calendar(&course.id, Some(&row.calendar), Utc::now())?;
                 super::session::forget_copied(store, &course.id)?;
@@ -396,13 +397,16 @@ impl App {
             edited = Some((calendar, Vec::new()));
         }
         let accepted = store.in_transaction(|store| {
-            if own {
-                let settled = CalendarChecks {
-                    not_shown: Vec::new(),
-                    disagrees_with_notes: false,
+            if own || edited.is_some() {
+                let mut checks = CalendarChecks {
+                    saved: true,
                     ..row.checks.clone()
                 };
-                store.set_calendar_checks(proposal_id, &settled)?;
+                if own {
+                    checks.not_shown.clear();
+                    checks.disagrees_with_notes = false;
+                }
+                store.set_calendar_checks(proposal_id, &checks)?;
             }
             let accepted = store.accept_calendar_proposal(proposal_id, edited, Utc::now())?;
             super::session::forget_copied(store, &accepted.course_id)?;
@@ -426,10 +430,10 @@ impl App {
         let course = store.resolve_course_with(&row.course_id, true)?;
         let calendar = chosen(&row, edits)?.unwrap_or(row.calendar);
         let at = AsOf::now_local();
-        let timeline = views::course_timeline(&store, &course, at)?;
+        let (timeline, full_year) = views::course_timeline_and_length(&store, &course, at)?;
         let in_force = store.accepted_calendar(&course.id)?;
         let current = current_calendar(in_force.as_ref(), &timeline);
-        let outcome = outcome_of(&calendar, &current, at.today, false);
+        let outcome = outcome_of(&calendar, &current, at.today, full_year);
         Ok(ProposalPreview {
             calendar,
             resulting_week_today: outcome.resulting_week_today,
@@ -945,14 +949,14 @@ impl App {
         course: &Course,
         at: AsOf,
     ) -> Result<CourseCalendarView> {
-        let timeline = views::course_timeline(store, course, at)?;
+        let (timeline, full_year) = views::course_timeline_and_length(store, course, at)?;
         let accepted_row = store.accepted_calendar(&course.id)?;
         // What accepting each proposal would change, against the calendar in force now (another
         // proposal may have been accepted since it was made).
         let current = current_calendar(accepted_row.as_ref(), &timeline);
         let mut proposals = Vec::new();
         for row in store.calendar_proposals(&course.id)? {
-            let outcome = outcome_of(&row.calendar, &current, at.today, false);
+            let outcome = outcome_of(&row.calendar, &current, at.today, full_year);
             let staleness = store.calendar_staleness(&row)?;
             proposals.push(CalendarProposal {
                 passing: row.checks.passing && !staleness.stale,
@@ -1121,6 +1125,27 @@ fn reading_allowed(
         .any(|sent| signals.choice(&sent.material_id, sent.content_hash.as_deref()) == Some(false)))
 }
 
+/// Scans each course by itself: how many have a new proposal, and how many failed. A panic is
+/// one course's failure too (what it had begun to write is rolled back); the log says no more,
+/// since its message may quote the text.
+fn scan_each<T>(courses: &[T], scan: impl Fn(&T) -> Result<bool>) -> (usize, usize) {
+    let (mut proposed, mut failed) = (0, 0);
+    for course in courses {
+        let result = catch_unwind(AssertUnwindSafe(|| scan(course)));
+        let problem = match result {
+            Ok(Ok(found)) => {
+                proposed += usize::from(found);
+                continue;
+            }
+            Ok(Err(err)) => format!("{:?}", err.kind),
+            Err(_) => "panicked".to_string(),
+        };
+        failed += 1;
+        tracing::warn!(target: "pagelamp::calendar", "scan of a course failed: {problem}");
+    }
+    (proposed, failed)
+}
+
 /// The deterministic scan of one course (§7.2). Nothing new → `None`: the student dismissed a
 /// scan of these materials, or the calendar in force came from them or says the same. While a
 /// scan proposal of the same materials waits, it stays as long as the scan finds the same (the
@@ -1132,6 +1157,11 @@ fn scan_course(
     at: AsOf,
     automatic: bool,
 ) -> Result<Option<CalendarProposal>> {
+    // A folder that can't be found has no materials here, which says nothing about the syllabus:
+    // what waits goes on waiting.
+    if course.folder_not_found() {
+        return Ok(None);
+    }
     if automatic {
         store.settle_calendar_proposals(&course.id, Utc::now())?;
     }
@@ -1418,6 +1448,8 @@ fn checks_of(assembled: &Assembled) -> CalendarChecks {
         low_quality: assembled.low_quality,
         passing: assembled.passing,
         disagrees_with_notes: assembled.disagrees_with_notes,
+        saved: false,
+        school_weeks_known: assembled.school_weeks_known,
         resulting_week_today: assembled.resulting_week_today,
         resulting_phase: Some(assembled.resulting_phase),
         changes: assembled.changes.clone(),
@@ -4872,6 +4904,35 @@ mod tests {
         assert_eq!(after_a_sync(&store, &course).len(), 1);
     }
 
+    /// A list of the weeks with a test says nothing about the reading week's number: added to
+    /// the outline it changes none, and it keeps no exam day from a waiting proposal.
+    #[test]
+    fn a_list_of_some_weeks_changes_no_week_numbers() {
+        let week = "Reading week: October 26-30, 2026 (no classes).\n";
+        let tests = "Week 3: Quiz 1\nWeek 6: Quiz 2\nWeek 11: Quiz 3\n";
+        for accepted in [false, true] {
+            let (store, course) = demo();
+            outline(&store, &format!("{BARE}{week}"));
+            let row = after_a_sync(&store, &course).remove(0);
+            assert!(!row.calendar.breaks[0].numbered);
+            if accepted {
+                accept(&store, row.id);
+            }
+            outline(&store, &format!("{BARE}{week}{tests}"));
+            let mut left = after_a_sync(&store, &course);
+            if accepted {
+                assert!(left.is_empty());
+                continue;
+            }
+            assert_eq!(left.remove(0).calendar, row.calendar);
+            let exam = "Final exam: December 15, 2026.";
+            announce(&store, "1", &format!("{tests}{exam}"), "2026-09-04");
+            let left = after_a_sync(&store, &course).remove(0);
+            assert_eq!(left.calendar.final_exam_on, Some(date("2026-12-15")));
+            assert_eq!(left.calendar.breaks, row.calendar.breaks);
+        }
+    }
+
     /// The student added the reading week, with a number of its own. An announcement that the
     /// proposal read, and that gave no date, is deleted, and a new one says the days of that week
     /// without a number: the proposal told none, so nothing that it said is gone.
@@ -5170,5 +5231,23 @@ mod tests {
             first_class(&after_a_sync(&store, &course)[0]),
             date("2026-09-08")
         );
+    }
+
+    /// A text that trips the reader costs its own course the proposal, and no other one; nor
+    /// does it end the sync the scan runs in.
+    #[test]
+    fn a_panic_or_an_error_in_one_course_leaves_the_others_alone() {
+        let courses = ["a", "panics", "fails", "nothing", "b"];
+        let seen = std::cell::RefCell::new(Vec::new());
+        let counts = scan_each(&courses, |course| {
+            seen.borrow_mut().push(*course);
+            match *course {
+                "panics" => panic!("a text the reader trips over"),
+                "fails" => Err(no_proposal(1)),
+                course => Ok(course != "nothing"),
+            }
+        });
+        assert_eq!(counts, (2, 2));
+        assert_eq!(*seen.borrow(), courses);
     }
 }

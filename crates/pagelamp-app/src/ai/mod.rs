@@ -530,6 +530,8 @@ impl App {
                 .filter(|id| !keys_left.contains(id))
                 .collect::<Vec<String>>())
         })?;
+        // So that no copy of it stays in the database's files either.
+        store.checkpoint_after_purge();
         drop(store);
         // Once more, now that the rows are gone: a key an update stored meanwhile goes too.
         let keys_orphaned: Vec<(String, &'static str)> = handled_rows

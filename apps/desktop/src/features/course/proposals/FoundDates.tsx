@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import type { CalendarProposal } from "@/api/types";
+import type { CalendarProposal, DateSpan } from "@/api/types";
 import { formatIsoDay } from "@/lib/format";
 import { useWeekAfter } from "./weekAfter";
 
@@ -26,13 +26,20 @@ export function FoundDates({ id, proposal }: { id: string; proposal: CalendarPro
       text: segment.last_class ? day(segment.last_class) : t("batch.dates.unknown"),
     },
   ]);
-  const off = breaks.map(({ span, kind, numbered }) => ({
-    key: `${span.start}-${span.end}`,
-    text: t(numbered ? "batch.dates.breakNumbered" : "batch.dates.break", {
+  const isSchools = (span: DateSpan) =>
+    proposal.dates.some(
+      (d) => d.from_institution && d.date === span.start && (d.end ?? d.date) === span.end,
+    );
+  const off = breaks.map(({ span, kind, numbered }) => {
+    const text = t(numbered ? "batch.dates.breakNumbered" : "batch.dates.break", {
       kind: tcal(`breakKind.${kind}`),
       days: days(span),
-    }),
-  }));
+    });
+    return {
+      key: `${span.start}-${span.end}`,
+      text: isSchools(span) ? t("batch.dates.fromSchool", { text }) : text,
+    };
+  });
   return (
     <dl id={id} className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 pt-1">
       {lines.map(({ name, text }) => (

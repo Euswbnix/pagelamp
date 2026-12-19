@@ -15,7 +15,7 @@ use pagelamp_core::ai::{
 };
 use pagelamp_core::model::*;
 use pagelamp_core::secrets::{MemorySecrets, SecretBackend};
-use pagelamp_core::store::Store;
+use pagelamp_core::store::{GenerationRecord, GenerationStatus, Store};
 use serde_json::json;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -846,6 +846,58 @@ async fn removing_all_ai_data_takes_keys_settings_and_the_backup_too() {
         "back to the default"
     );
     assert!(!app.remove_all_ai_data().unwrap().backup_removed);
+}
+
+/// What the AI wrote and the models' names don't stay in the database's files either, where
+/// SQLite keeps copies of rows it moved or replaced.
+#[test]
+fn removing_all_ai_data_leaves_none_of_it_in_the_database_s_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let (app, secrets) = app_in(temp.path());
+    add_cloud_openai(&app, &secrets);
+    seed_course(&app);
+    let store = Store::open(&app.db_path()).unwrap();
+    // Runs that replace each other, as readings do, with answers of many sizes.
+    for round in 0..5 {
+        for week in 0..20_u32 {
+            let quote = "quotecanary ".repeat(10 + 30 * week as usize + round);
+            store
+                .record_generation(&GenerationRecord {
+                    id: format!("gen-{week}"),
+                    feature: AiFeature::CourseCalendar,
+                    course_id: Some(COURSE.into()),
+                    week: Some(week),
+                    backend: "provider:openai".into(),
+                    model: "modelcanary".into(),
+                    status: GenerationStatus::Accepted,
+                    created_at: Utc::now(),
+                    prompt_version: 1,
+                    output_json: Some(json!({ "quote": quote }).to_string()),
+                    summary_json: None,
+                    error_kind: None,
+                })
+                .unwrap();
+            let record = usage("provider:openai", AiFeature::StudyPlan, Some(5), "priced");
+            let model = "modelcanary".into();
+            store
+                .record_ai_usage(&UsageRecord { model, ..record })
+                .unwrap();
+        }
+    }
+    drop(store);
+    let left = |word: &str| -> usize {
+        ["pagelamp.db", "pagelamp.db-wal"]
+            .iter()
+            .filter_map(|file| std::fs::read(app.data_dir().join(file)).ok())
+            .map(|bytes| String::from_utf8_lossy(&bytes).matches(word).count())
+            .sum()
+    };
+    assert!(left("quotecanary") > 100 && left("modelcanary") > 100);
+    assert!(left("Stomata") > 0);
+
+    app.remove_all_ai_data().unwrap();
+    assert_eq!((left("quotecanary"), left("modelcanary")), (0, 0));
+    assert!(left("Stomata") > 0, "the course's own text stays");
 }
 
 /// Counts every keychain access.

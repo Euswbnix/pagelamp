@@ -27,6 +27,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::dates::{add_days, days_between, monday_of};
+use crate::term::institution::InstitutionTerm;
 use crate::term::phase::{makes_break_week, teaching_week_on};
 use crate::term::{
     AiLabel, CalendarBreak, CalendarOrigin, DateSpan, MAX_YEAR_TERM_DAYS, MIN_TERM_DAYS,
@@ -128,6 +129,11 @@ pub struct CalendarInForce {
     pub stale: bool,
     /// A copy of another course's calendar (`Store::copy_calendar`), not saved here since.
     pub copied: bool,
+    /// Read from the materials, and then saved or changed by the student: the breaks it has or
+    /// doesn't have are theirs.
+    pub saved: bool,
+    /// The school's reading weeks were known when it was proposed (`CalendarChecks`).
+    pub school_weeks_known: bool,
 }
 
 impl CalendarInForce {
@@ -138,6 +144,45 @@ impl CalendarInForce {
     pub fn in_doubt(&self) -> bool {
         self.disagrees_with_notes || self.not_shown || self.stale
     }
+
+    /// Whether a reading week may be missing: a reader found no break at all, the student took
+    /// the dates as they were, and the school's calendar has a reading week inside the course
+    /// that no row of the week table lies in. Not when the reader knew the school's weeks: then
+    /// it took them, or the materials have classes then.
+    pub(crate) fn may_miss_a_break(&self, school: Option<&InstitutionTerm>) -> bool {
+        let read = matches!(
+            self.origin,
+            CalendarOrigin::Scan | CalendarOrigin::Ai | CalendarOrigin::AiApp
+        );
+        let settled = self.saved || self.school_weeks_known;
+        if !read || settled || !self.calendar.breaks.is_empty() {
+            return false;
+        }
+        let exams = self.calendar.exam_period.map(|exams| exams.start);
+        let has_class = |week: &DateSpan| {
+            let mut rows = self.calendar.weeks.iter();
+            rows.any(|row| makes_break_week(week, monday_of(row.starts_on)))
+        };
+        let mut weeks = school.into_iter().flat_map(InstitutionTerm::reading_weeks);
+        weeks.any(|week| {
+            let mut halves = self.calendar.segments.iter().rev();
+            let half = halves.find(|half| half.first_class <= week.start);
+            let inside = |half: &TeachingSegment| {
+                within_classes(half.first_class, half.last_class.or(exams), &week)
+            };
+            half.is_some_and(inside) && !has_class(&week)
+        })
+    }
+}
+
+/// Whether a week off lies between a half's first class and its end (its last class, or the
+/// exams).
+pub(crate) fn within_classes(
+    first_class: NaiveDate,
+    end: Option<NaiveDate>,
+    week: &DateSpan,
+) -> bool {
+    first_class < week.start && end.is_none_or(|end| week.end < end)
 }
 
 /// The course dates form, as core validates it (the facade's `CourseDatesInput`).

@@ -72,7 +72,7 @@ import {
   plainCoverage,
 } from "./fixtures";
 import { createProposalsMock } from "./proposals";
-import { createLifecycleMock } from "./removal";
+import { createLifecycleMock, DOWNLOAD_BYTES, downloadedFiles } from "./removal";
 import { sessionKey } from "./sessions";
 import { whatsNewSince } from "./whatsNew";
 
@@ -417,6 +417,19 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     return found;
   }
 
+  /** The folders of downloads that a source's courses have. */
+  function downloadFolders(source: SourceRecord) {
+    if (source.kind !== "canvas") return [];
+    return db.courses
+      .filter((c) => c.course.source_id === source.id)
+      .concat(courseLifecycle.removedWithFiles(source.id))
+      .map((c) => ({
+        name: `${c.course.code ?? "course"}-${c.course.id.split("/").pop()}`,
+        files: downloadedFiles(c).length,
+      }))
+      .filter((folder) => folder.files > 0);
+  }
+
   function sourceLabel(sourceId: string) {
     return db.sources.find((s) => s.id === sourceId)?.label ?? sourceId;
   }
@@ -629,6 +642,8 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       last_synced_at: synced.at(-1) ?? null,
       sync_in_progress: syncing || db.externalSyncRunning,
       auto_sync: autoSync.mode,
+      // The mock's backup always goes when asked.
+      backup_deletion_failed: false,
     };
   }
 
@@ -981,6 +996,13 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
     c.lifecycle = next.lifecycle;
   }
 
+  /** The dates set here start in a later week than week 1: they are for this course alone. */
+  function startsLate(c: MockCourse): boolean {
+    const [first] = c.timeline.term.teaching;
+    const own = hasCalendar(c) || ownDates(c).start !== null;
+    return own && (first?.first_week_number ?? 1) > 1;
+  }
+
   /** The dates the student set in a course (also ones kept from version 0.1). */
   function ownDates(c: MockCourse): { start: string | null; end: string | null } {
     return {
@@ -1095,11 +1117,30 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       return clone(source);
     },
 
+    sourceRemovalPreview: async (sourceId) => {
+      await sleep(latency);
+      const folders = downloadFolders(findSource(sourceId));
+      const files = folders.reduce((n, folder) => n + folder.files, 0);
+      return {
+        downloaded_files: files,
+        downloaded_bytes: files * DOWNLOAD_BYTES,
+        uncounted_folders: [],
+        shared_folders: [],
+        linked_folders: [],
+      };
+    },
+
     removeSource: async (sourceId) => {
       await sleep(latency);
-      findSource(sourceId);
+      const folders = downloadFolders(findSource(sourceId));
       db.sources = db.sources.filter((s) => s.id !== sourceId);
       db.courses = db.courses.filter((c) => c.course.source_id !== sourceId);
+      courseLifecycle.forgetSource(sourceId);
+      return {
+        folders: folders.map(({ name }) => ({ name, outcome: "in_trash" as const, path: null })),
+        secret_left: false,
+        backup_left: false,
+      };
     },
 
     cancelSync: async () => {
@@ -1344,8 +1385,10 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       const key = sessionKey(c.course.code ?? null);
       // Like the facade: a calendar without a first day of classes counts no weeks to copy.
       const copy_refused = hasCalendar(c) && c.timeline.term.teaching.length === 0;
+      const starts_late = startsLate(c);
       const copy_in_doubt = !copy_refused && inDoubt(c);
-      if (!key) return { session: null, campus: null, courses: [], copy_refused, copy_in_doubt };
+      const copy = { copy_refused, starts_late, copy_in_doubt };
+      if (!key) return { session: null, campus: null, courses: [], ...copy };
       const courses = db.courses
         .filter((o) => o !== c && sessionKey(o.course.code ?? null)?.id === key.id)
         .map((o) => {
@@ -1363,7 +1406,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
             anchor: o.timeline.term.anchor,
           };
         });
-      return { session: key.session, campus: key.campus, courses, copy_refused, copy_in_doubt };
+      return { session: key.session, campus: key.campus, courses, ...copy };
     },
 
     applyCourseDatesTo: async (from, to) => {
@@ -1379,6 +1422,7 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
       // Dates from version 0.1 the student never confirmed aren't given on (like the facade);
       // a calendar accepted or saved is the student's own.
       const unconfirmed = !calendar && !source.timeline.term.student_dates_confirmed;
+      const late = startsLate(source);
       const report: ApplyDatesReport = { applied: [], skipped: [], replaced: [] };
       // A course asked for twice is given the dates once.
       for (const courseId of [...new Set(to)]) {
@@ -1391,11 +1435,13 @@ export function createMockApi(options: MockOptions = {}): PageLampApi {
               ? "not_same_session"
               : !calendar && dates.start === null && dates.end === null
                 ? "no_dates"
-                : unconfirmed
-                  ? "dates_not_confirmed"
-                  : hasOwnCalendar(target)
-                    ? "own_calendar"
-                    : null;
+                : late
+                  ? "starts_late"
+                  : unconfirmed
+                    ? "dates_not_confirmed"
+                    : hasOwnCalendar(target)
+                      ? "own_calendar"
+                      : null;
         if (reason || !target) {
           report.skipped.push({ course_id: courseId, reason: reason ?? "unknown_course" });
           continue;
