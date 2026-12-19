@@ -1856,6 +1856,7 @@ mod tests {
             "Class will not meet on campus",
             "Class will not meet at the usual time",
             "Glaze; class off campus",
+            "Classes are off campus this week",
             "Class off-site: the kiln",
             "Glaze: classes are offline",
             "Glaze: classes are off-line",
