@@ -209,6 +209,7 @@ export function createPlanMock(deps: {
       },
       plan: { horizon_start: start, horizon_end: end, items },
       unscheduled,
+      without_a_task: [],
       // The "model" also proposed doing an assignment itself: dropped, only counted.
       warnings: [{ code: "graded_work_left_out", count: 1 }],
     };

@@ -1216,6 +1216,7 @@ export interface PageLampAppTypes {
   model_provider_record: ModelProviderRecord;
   note_focus: NoteFocus;
   output_language: OutputLanguage;
+  plan_deadline: PlanDeadline;
   plan_limits: PlanLimits;
   plan_origin: PlanOrigin;
   plan_warning: PlanWarning;
@@ -3181,6 +3182,13 @@ export interface GeneratedStudyPlan {
    */
   unscheduled: UnscheduledTask[];
   warnings: PlanWarning[];
+  /**
+   * The deadlines of the plan's days, and the tests on the day after, that no task is for,
+   * soonest first: the model left them out, or its task would have produced graded work. In
+   * doubt one isn't here. Whether they are handed in already isn't known. (Empty in a draft
+   * that an earlier version wrote.)
+   */
+  without_a_task?: PlanDeadline[];
 }
 /**
  * Provenance of every generated result (the "AI-generated · backend · model · date" label).
@@ -3254,6 +3262,24 @@ export interface UnscheduledTask {
 export interface PlanWarning {
   code: PlanWarningCode;
   count: number;
+}
+/**
+ * A deadline that a study plan can have a task for: due in its days, or a test on the day after.
+ *
+ * This interface was referenced by `PageLampAppTypes`'s JSON-Schema
+ * via the `definition` "PlanDeadline".
+ */
+export interface PlanDeadline {
+  /**
+   * `None`: no course is linked to it.
+   */
+  course_id?: string | null;
+  /**
+   * The student's day it is due, or the day of the test.
+   */
+  due: string;
+  kind: EventKind;
+  title: string;
 }
 /**
  * Every course's lifecycle, and whether the Courses page shows "N courses look finished".

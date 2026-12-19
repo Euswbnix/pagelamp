@@ -229,6 +229,10 @@ fn print_draft(app: &App, draft: &GeneratedStudyPlan) {
         };
         println!("Not scheduled: {} ({why})", task.title);
     }
+    for deadline in &draft.without_a_task {
+        let day = deadline.due.format("%a %Y-%m-%d");
+        println!("No task in the plan for: {} ({day})", deadline.title);
+    }
 }
 
 fn print_stored(app: &App, stored: &StoredStudyPlan) {

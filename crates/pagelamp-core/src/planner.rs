@@ -35,6 +35,8 @@
 //! - Limits of a saved plan (`store::MAX_PLAN_*`) are enforced; material and course ids the
 //!   context didn't contain are dropped.
 
+mod deadlines;
+
 use std::collections::{BTreeMap, HashSet};
 use std::sync::LazyLock;
 
@@ -45,7 +47,7 @@ use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::graded;
-use crate::model::{StudyPlan, StudyPlanItem};
+use crate::model::{EventKind, StudyPlan, StudyPlanItem};
 use crate::store::{
     MAX_PLAN_ID_CHARS, MAX_PLAN_ITEMS, MAX_PLAN_MATERIAL_IDS, MAX_PLAN_TEXT_CHARS,
     MAX_PLAN_TITLE_CHARS,
@@ -177,6 +179,19 @@ pub struct PlannerInput<'a> {
     pub tests: &'a [(String, NaiveDate)],
     /// The days anything else of the courses is due, by course id.
     pub due: &'a [(String, NaiveDate)],
+    /// The deadlines a plan can have a task for (`GatedContext::deadlines`).
+    pub deadlines: &'a [PlanDeadline],
+}
+
+/// A deadline that a study plan can have a task for: due in its days, or a test on the day after.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PlanDeadline {
+    /// `None`: no course is linked to it.
+    pub course_id: Option<String>,
+    pub title: String,
+    pub kind: EventKind,
+    /// The student's day it is due, or the day of the test.
+    pub due: NaiveDate,
 }
 
 /// Why a task isn't in the plan.
@@ -205,6 +220,8 @@ pub struct UnscheduledTask {
 pub struct PlannerOutput {
     pub plan: StudyPlan,
     pub unscheduled: Vec<UnscheduledTask>,
+    /// The deadlines that no task is for (`Frame::without_a_task`), soonest first.
+    pub without_a_task: Vec<PlanDeadline>,
     /// Material ids the model gave that weren't in the context.
     pub dropped_material_ids: u32,
 }
@@ -1258,8 +1275,30 @@ impl<'a> Frame<'a> {
         places
     }
 
+    /// The deadlines that no task is for (`deadlines`). A task that found no place counts as well:
+    /// it is told on its own.
+    fn without_a_task(&self, places: &Places) -> Vec<PlanDeadline> {
+        let has_material = |id: &String| self.input.known_material_ids.contains(id);
+        let tasks = self.tasks.iter().zip(places).map(|(task, parts)| {
+            let days = || parts.iter().map(|(day, _)| *day);
+            let placed = days().min().zip(days().max());
+            let course = task.course_id.as_ref();
+            deadlines::Planned {
+                title: &task.title,
+                kind: task.kind,
+                course: course
+                    .filter(|id| self.input.known_course_ids.contains(*id))
+                    .map(String::as_str),
+                days: placed.or(task.latest.map(|latest| (latest, latest))),
+                is_new: task.kind.is_reading() && !task.material_ids.iter().any(has_material),
+            }
+        });
+        deadlines::without_a_task(self.input.deadlines, &tasks.collect::<Vec<_>>())
+    }
+
     /// The plan with each task where `places` has it.
     fn output(&self, places: Places) -> PlannerOutput {
+        let without_a_task = self.without_a_task(&places);
         let mut places = places;
         let study_days = self.time(1);
         let mut order: Vec<usize> = (0..self.tasks.len()).collect();
@@ -1353,6 +1392,7 @@ impl<'a> Frame<'a> {
                 notes: None,
             },
             unscheduled,
+            without_a_task,
             dropped_material_ids,
         }
     }
@@ -3084,10 +3124,165 @@ pub fn without_graded_work(tasks: Vec<PlanTask>) -> CheckedTasks {
 
 #[cfg(test)]
 mod tests {
+    use std::slice;
+
     use super::*;
 
     fn day(d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 10, d).unwrap()
+    }
+
+    /// Which deadlines of a plan get no task (more of it in `deadlines`). In doubt one isn't named.
+    #[test]
+    fn a_deadline_without_a_task_is_named() {
+        let mut known = Known::new();
+        known.courses.insert("c2".into());
+        let due = |course: &str, title: &str, d: u32| PlanDeadline {
+            course_id: Some(course.into()).filter(|course: &String| !course.is_empty()),
+            title: title.into(),
+            kind: EventKind::AssignmentDue,
+            due: day(d),
+        };
+        let of = |kind, course: &str, title: &str, on: u32| PlanTask {
+            kind,
+            course_id: Some(course.into()).filter(|course: &String| !course.is_empty()),
+            material_ids: vec![],
+            earliest: Some(day(on)),
+            ..task(title, 30, Some(day(on)))
+        };
+        let without = |tasks: &[PlanTask], deadlines: &[PlanDeadline]| -> Vec<String> {
+            let input = PlannerInput {
+                deadlines,
+                ..known.input(14, &[])
+            };
+            let without = schedule(tasks, &input).without_a_task;
+            without.into_iter().map(|deadline| deadline.title).collect()
+        };
+        let none: [&str; 0] = [];
+        let (work, review) = (TaskKind::PrepareDeadline, TaskKind::Review);
+
+        // A plan that stops after its first days.
+        let of_the_course = [
+            due("c1", "Problem Set 2", 17),
+            due("c1", "Problem Set 1", 8),
+            due("c1", "Lab report", 12),
+        ];
+        let first = of(work, "c1", "Work on Problem Set 1 on your own", 7);
+        assert_eq!(
+            without(&[], &of_the_course),
+            ["Problem Set 1", "Lab report", "Problem Set 2"]
+        );
+        assert_eq!(
+            without(slice::from_ref(&first), &of_the_course),
+            ["Lab report", "Problem Set 2"]
+        );
+
+        // "Review weeks 4 to 6" names no quiz: it is for the deadline it comes before.
+        let quizzes = [due("c1", "Quiz 1", 8), due("c1", "Quiz 2", 14)];
+        let weeks = |on| of(review, "c1", "Review weeks 4 to 6", on);
+        assert_eq!(without(&[weeks(7)], &quizzes), ["Quiz 2"]);
+        assert_eq!(without(&[weeks(9)], &quizzes), ["Quiz 1"]);
+        assert_eq!(without(&[weeks(8), weeks(14)], &quizzes), none);
+        // After both, or of another course. One without a course may be for any.
+        assert_eq!(without(&[weeks(15)], &quizzes), ["Quiz 1", "Quiz 2"]);
+        let other = of(review, "c2", "Review weeks 4 to 6", 9);
+        assert_eq!(without(&[other], &quizzes), ["Quiz 1", "Quiz 2"]);
+        let general = of(review, "", "Review this week's notes", 9);
+        assert_eq!(without(&[general], &quizzes), ["Quiz 1"]);
+        // One that names a deadline can be done before another one, also without a course. A made-up
+        // course is none.
+        for course in ["c1", "", "made-up"] {
+            let early = of(review, course, "First review for Quiz 2", 6);
+            assert_eq!(without(&[early], &quizzes), ["Quiz 1"], "{course}");
+        }
+        let one_of_c2 = of(review, "c2", "Review for Quiz 2", 9);
+        assert_eq!(without(&[one_of_c2], &quizzes), ["Quiz 1", "Quiz 2"]);
+
+        // What is for another deadline isn't for this one, though it is done in its days.
+        let close = [
+            due("c1", "Problem Set 3", 13),
+            due("c1", "Lab report 2", 16),
+        ];
+        let report = of(work, "c1", "Work on Lab report 2 on your own", 12);
+        assert_eq!(without(&[report], &close), ["Problem Set 3"]);
+        // Nor is a reading any work on it. One that has its material may be for a test.
+        let reading = of(TaskKind::Read, "c1", "Go through the new materials", 12);
+        assert_eq!(
+            without(slice::from_ref(&reading), &close[..1]),
+            ["Problem Set 3"]
+        );
+        let with_material = PlanTask {
+            material_ids: vec!["m1".into()],
+            ..reading.clone()
+        };
+        let read = [with_material];
+        assert_eq!(without(&read, &close[..1]), ["Problem Set 3"]);
+        let test = [due("c1", "Term test", 13)];
+        assert_eq!(without(&read, &test), none);
+        assert_eq!(without(&[reading], &test), ["Term test"]);
+
+        // A task that found no place is told on its own.
+        let early = PlanTask {
+            latest: Some(day(1)),
+            earliest: None,
+            ..first
+        };
+        assert_eq!(without(&[early], &of_the_course[1..2]), none);
+
+        // No course is linked to these: any task that may name one is enough, and a review of a
+        // course that has no test may be for theirs.
+        let unlinked = [
+            due("", "Quiz 3", 9),
+            due("", "DEMO205 essay", 9),
+            due("", "小测三", 9),
+        ];
+        assert_eq!(without(&[weeks(8)], &unlinked), ["DEMO205 essay"]);
+        for (title, left) in [
+            ("Review for Quiz 3", &["DEMO205 essay"][..]),
+            ("Review for Quiz 2 and the essay", &["Quiz 3", "小测三"]),
+            ("复习小测内容", &["DEMO205 essay"]),
+        ] {
+            assert_eq!(
+                without(&[of(review, "c2", title, 8)], &unlinked),
+                left,
+                "{title}"
+            );
+        }
+        // But a word that a deadline of the task's own course has isn't telling, unless that one is
+        // due on the same day: then it may be the same one.
+        let own = |title, on| [unlinked.as_slice(), &[due("c2", title, on)]].concat();
+        for (title, deadline, left) in [
+            ("Work on the essay on your own", "Essay", "DEMO205 essay"),
+            ("写论文", "论文", "DEMO205 essay"),
+        ] {
+            let tasks = [of(review, "c2", title, 8)];
+            let is_left = |on| without(&tasks, &own(deadline, on)).contains(&left.to_string());
+            assert!(is_left(10), "{title}");
+            assert!(!is_left(9), "{title}, the same day");
+            // Of another course or of none: it may be for this one.
+            for course in ["c1", ""] {
+                let tasks = [of(review, course, title, 8)];
+                let without = without(&tasks, &own(deadline, 10));
+                assert!(!without.contains(&left.to_string()), "{title} of {course}");
+            }
+        }
+        // Nor does another deadline without a course take one away.
+        let two = [due("", "Quiz 3", 9), due("", "Quiz 4", 12)];
+        let quiz = of(review, "", "Review for the quiz", 8);
+        assert_eq!(without(&[quiz], &two), none);
+        // What tells the two apart counts still.
+        for (title, deadline, named) in [
+            (
+                "Work on the DEMO205 essay on your own",
+                "Essay",
+                "DEMO205 essay",
+            ),
+            ("Review for Quiz 3", "Quiz 1", "Quiz 3"),
+            ("复习小测三", "小测一", "小测三"),
+        ] {
+            let without = without(&[of(review, "c2", title, 8)], &own(deadline, 10));
+            assert!(!without.contains(&named.to_string()), "{title}");
+        }
     }
 
     /// The task for a week whose materials aren't there yet is asked for without a course. In a
@@ -3167,6 +3362,7 @@ mod tests {
                 known_course_ids: &self.courses,
                 tests: &[],
                 due: &[],
+                deadlines: &[],
             }
         }
     }
@@ -6403,6 +6599,7 @@ mod tests {
                 known_course_ids: &known_courses,
                 tests: &[],
                 due: &[],
+                deadlines: &[],
             };
             let tests: Vec<(String, NaiveDate)> = (0..rng.below(3))
                 .map(|_| {

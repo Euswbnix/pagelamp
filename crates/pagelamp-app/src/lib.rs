@@ -1410,6 +1410,7 @@ struct AppTypes {
     plan_origin: pagelamp_core::model::PlanOrigin,
     unscheduled_task: pagelamp_core::planner::UnscheduledTask,
     unscheduled_reason: pagelamp_core::planner::UnscheduledReason,
+    plan_deadline: pagelamp_core::planner::PlanDeadline,
     // M3: weekly explanations
     weekly_explanation: ai::WeeklyExplanation,
     explanation_material: ai::ExplanationMaterial,

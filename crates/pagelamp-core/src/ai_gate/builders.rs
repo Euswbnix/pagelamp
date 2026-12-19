@@ -41,7 +41,7 @@ use crate::model::{
     AiMaterialsState, Chunk, Confidence, Course, CoursePhase, CourseTimeline, EventKind, Material,
     MaterialKind, Module, TextStatus, entry_names_course,
 };
-use crate::planner::{MAX_HORIZON_DAYS, minutes_per_day};
+use crate::planner::{MAX_HORIZON_DAYS, PlanDeadline, minutes_per_day};
 use crate::store::Store;
 use crate::term::phase::{EXAM_PERIOD_DAYS, makes_break_week, open_term_may_end, teaching_week_on};
 use crate::term::{BreakKind, DateSpan, ResolvedTerm, TermAnchorSource, TermResolution};
@@ -297,6 +297,7 @@ pub fn plan_context(store: &Store, scope: &PlanScope, at: AsOf) -> Result<GatedC
                 let earlier =
                     earlier_weeks(store, course, at, &lends, !tests.is_empty(), &context)?;
                 described.push((text, earlier));
+                context.deadlines.extend(to_plan_for(&coming, ahead, at));
                 let of_course = |(_, day)| (course.id.clone(), day);
                 context.tests.extend(tests.into_iter().map(of_course));
                 context.due.extend(due.into_iter().map(of_course));
@@ -313,11 +314,14 @@ pub fn plan_context(store: &Store, scope: &PlanScope, at: AsOf) -> Result<GatedC
                 context.blocks.push(Block::Structure(text));
             }
             let unlinked = unlinked_deadlines(store, ahead, at)?;
-            if let ([(course, NewWeeks::Named(weeks))], None) = (&new_weeks[..], &unlinked)
+            if let [(course, NewWeeks::Named(weeks))] = &new_weeks[..]
                 && let Some(first) = weeks.first()
+                && unlinked.is_empty()
             {
                 context.new_materials_of = Some((course.to_string(), first.begins));
             }
+            context.deadlines.extend(to_plan_for(&unlinked, ahead, at));
+            let unlinked = list_unlinked(&unlinked, ahead, at);
             context.blocks.extend(unlinked.map(Block::Structure));
             context.most_tasks = most_tasks(scope, courses.len());
             let mut facts = plan_facts(scope, context.most_tasks, at);
@@ -378,9 +382,9 @@ pub fn note_context(store: &Store, at: AsOf) -> Result<GatedContext, GateError> 
                 let _ = writeln!(text, "Lifecycle: {}", summary.lifecycle.state.as_str());
                 context.blocks.push(Block::Structure(text));
             }
-            if let Some(text) = unlinked_deadlines(store, ahead, at)? {
-                context.blocks.push(Block::Structure(text));
-            }
+            let unlinked = unlinked_deadlines(store, ahead, at)?;
+            let unlinked = list_unlinked(&unlinked, ahead, at);
+            context.blocks.extend(unlinked.map(Block::Structure));
             // Hidden courses' items too: a hidden course is never sent.
             if let Some(plan) = store.latest_visible_study_plan()? {
                 let items = &plan.plan.items;
@@ -1058,12 +1062,43 @@ fn deadlines_ahead(
     Ok(deadlines)
 }
 
-/// The block of the deadlines no course is linked to: a calendar names its courses otherwise than
-/// PageLamp, or not at all. Without it, every course says "none" and nothing seems to be due.
-/// Left out are those that name a course the student hid or removed, and none they see ("DEMO101:
-/// Quiz 2", `entry_names_course`). One that names no course at all can't be told apart. `None` when
-/// there are none.
-fn unlinked_deadlines(store: &Store, ahead: Ahead, at: AsOf) -> crate::Result<Option<String>> {
+/// Those of `deadlines` that a plan can have a task for: what is due, up to the plan's last day, and
+/// a quiz or an exam with a day of the plan before it. (Not a "calendar_entry", see `deadline_kind`:
+/// that may be no deadline.)
+fn to_plan_for(deadlines: &[views::Deadline], ahead: Ahead, at: AsOf) -> Vec<PlanDeadline> {
+    let of = |deadline: &views::Deadline| {
+        let event = &deadline.event;
+        let due = at.local_date(event.when()?);
+        let kind = match event.kind {
+            // (An assignment that an earlier version stored as a class.)
+            EventKind::ClassEvent if deadline_kind(event) == Some("assignment_due") => {
+                EventKind::AssignmentDue
+            }
+            kind => kind,
+        };
+        let has_days = match kind {
+            EventKind::QuizDue | EventKind::Exam => at.today < due,
+            _ => due <= ahead.last,
+        };
+        (kind.is_deadline() && has_days).then(|| PlanDeadline {
+            course_id: event.course_id.clone(),
+            title: one_line(&event.title),
+            kind,
+            due,
+        })
+    };
+    deadlines.iter().filter_map(of).collect()
+}
+
+/// The deadlines no course is linked to: a calendar names its courses otherwise than PageLamp, or
+/// not at all. Without them, every course says "none" and nothing seems to be due. Left out are
+/// those that name a course the student hid or removed, and none they see ("DEMO101: Quiz 2",
+/// `entry_names_course`). One that names no course at all can't be told apart.
+fn unlinked_deadlines(
+    store: &Store,
+    ahead: Ahead,
+    at: AsOf,
+) -> crate::Result<Vec<views::Deadline>> {
     let (hidden, seen): (Vec<Course>, Vec<Course>) = store
         .list_courses(true)?
         .into_iter()
@@ -1081,12 +1116,17 @@ fn unlinked_deadlines(store: &Store, ahead: Ahead, at: AsOf) -> crate::Result<Op
         };
         !withheld.iter().any(names) || seen.iter().any(names)
     });
+    Ok(deadlines)
+}
+
+/// The block of the deadlines no course is linked to, `None` when there are none.
+fn list_unlinked(deadlines: &[views::Deadline], ahead: Ahead, at: AsOf) -> Option<String> {
     if deadlines.is_empty() {
-        return Ok(None);
+        return None;
     }
     let mut text = "No course is linked to these entries of the student's calendar:\n".to_string();
-    list_deadlines(&mut text, &deadlines, ahead, at);
-    Ok(Some(text))
+    list_deadlines(&mut text, deadlines, ahead, at);
+    Some(text)
 }
 
 /// The longest title that is written out, in characters: no ordinary one is cut.

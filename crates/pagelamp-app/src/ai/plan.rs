@@ -21,7 +21,8 @@ use pagelamp_core::ai_gate::{
 };
 use pagelamp_core::model::{PlanOrigin, StoredStudyPlan, StudyPlan};
 use pagelamp_core::planner::{
-    self, MAX_HORIZON_DAYS, PlanTask, PlanTasks, PlannerInput, UnscheduledTask, without_graded_work,
+    self, MAX_HORIZON_DAYS, PlanDeadline, PlanTask, PlanTasks, PlannerInput, UnscheduledTask,
+    without_graded_work,
 };
 use pagelamp_core::reminders::DayOfWeek;
 use pagelamp_core::store::{GenerationRecord, GenerationStatus, Store};
@@ -110,6 +111,12 @@ pub struct GeneratedStudyPlan {
     pub plan: StudyPlan,
     /// Tasks the scheduler couldn't place, and why.
     pub unscheduled: Vec<UnscheduledTask>,
+    /// The deadlines of the plan's days, and the tests on the day after, that no task is for,
+    /// soonest first: the model left them out, or its task would have produced graded work. In
+    /// doubt one isn't here. Whether they are handed in already isn't known. (Empty in a draft
+    /// that an earlier version wrote.)
+    #[serde(default)]
+    pub without_a_task: Vec<PlanDeadline>,
     pub warnings: Vec<PlanWarning>,
     /// Every task the model proposed, as it gave them: their windows, kinds and ids aren't in
     /// `plan`. For the evaluation of the prompts only: neither stored nor shown, so it is empty in
@@ -432,6 +439,7 @@ impl App {
                 known_course_ids: &known_courses,
                 tests: context.tests(),
                 due: context.due(),
+                deadlines: context.deadlines(),
             },
         );
         let many = |tasks: &[PlanTask]| u32::try_from(tasks.len()).unwrap_or(u32::MAX);
@@ -466,6 +474,7 @@ impl App {
             },
             plan: scheduled.plan,
             unscheduled: scheduled.unscheduled,
+            without_a_task: scheduled.without_a_task,
             warnings,
             proposed,
             graded_left_out: checked.left_out,
