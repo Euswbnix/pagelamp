@@ -596,6 +596,12 @@ async fn the_records_hold_what_the_server_got() {
         );
         let content = body["messages"][0]["content"].as_str().unwrap();
         assert!(content.contains(record.facts.sent.trim()), "{name}");
+        // PageLamp says how much time there is: a plan that doesn't fit is the model's mistake.
+        if record.feature == Feature::Plan {
+            let mut plans = cases.iter().filter(|case| case.feature == Feature::Plan);
+            let case = plans.find(|case| case.id == record.case).unwrap();
+            assert!(record.facts.tells_the_time(&case.given.ask), "{name}");
+        }
     }
     // A student's own request is in there too, and never a key.
     let asked = cases
