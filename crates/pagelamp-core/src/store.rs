@@ -351,6 +351,9 @@ pub const SCRUBBED_TEXT_KEY: &str = "text.scrubbed";
 /// How long a statement waits for another connection's lock before failing with "busy".
 const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
+/// `Store::wait_for_long_writes`.
+const LONG_BUSY_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// `search` returns at most this many hits (a larger `limit` is clamped to it).
 pub const MAX_SEARCH_LIMIT: u32 = 100;
 /// Only the first this-many words of a search query are used.
@@ -432,6 +435,14 @@ impl Store {
         let store = Store { conn };
         store.migrate()?;
         Ok(store)
+    }
+
+    /// For what the student or their AI app asks to save: wait up to two minutes instead of five
+    /// seconds for another connection's write. Removing a source with much text, and rewriting
+    /// the file after it (`checkpoint_after_purge`), can take longer than five seconds.
+    pub fn wait_for_long_writes(&self) -> Result<()> {
+        self.conn.busy_timeout(LONG_BUSY_TIMEOUT)?;
+        Ok(())
     }
 
     /// Open read-only (`SQLITE_OPEN_READ_ONLY`), `busy_timeout=5000`, `query_only=ON`.

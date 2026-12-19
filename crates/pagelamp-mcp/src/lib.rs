@@ -989,14 +989,16 @@ impl PageLampServer {
         // The items this app sent: the ones kept from courses it can't see aren't its to count.
         let sent = args.plan.items.len();
         let saved = tokio::task::spawn_blocking(move || {
-            // The one MCP write: a short read-write transaction (busy_timeout applies).
+            // The one MCP write: a short read-write transaction, which waits for another one.
             if !db.is_file() {
                 return Err(pagelamp_core::Error::NotInitialised(
                     db.display().to_string(),
                 ));
             }
-            // Items of courses it can't see (hidden, removed) are kept, never dropped by an edit.
-            Store::open(&db)?.save_study_plan_keeping_unseen(&args.plan)
+            let store = Store::open(&db)?;
+            store.wait_for_long_writes()?;
+            // Items of courses it can't see (hidden, removed) are kept, not dropped by an edit.
+            store.save_study_plan_keeping_unseen(&args.plan)
         })
         .await;
         match saved {

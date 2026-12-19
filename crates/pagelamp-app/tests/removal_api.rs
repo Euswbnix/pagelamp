@@ -2669,29 +2669,33 @@ async fn a_removed_source_leaves_none_of_its_text_in_the_database() {
 
 /// While syncs add and change rows, SQLite moves others and leaves older copies of them inside the
 /// pages: overwriting what is deleted doesn't reach those. Neither a removed source nor a removed
-/// course leaves any.
+/// course leaves any, and what stays is found as before.
 #[tokio::test]
 async fn nothing_that_syncs_left_behind_outlives_a_removal() {
     let temp = tempfile::tempdir().unwrap();
     let secrets = Arc::new(MemorySecrets::new());
     let app = App::open_at_with_secrets(temp.path().join("data"), secrets).unwrap();
+    // Each course has a word of its own in its texts and file names.
+    let folders = [
+        ("First", [("Stays", "marmoset"), ("Purged", "capybara")]),
+        ("Second", [("Gone", "axolotl"), ("Gone too", "pangolin")]),
+    ];
     let mut sources = Vec::new();
-    for (folder, word) in [("Stays", "marmoset"), ("Goes", "axolotl")] {
-        let courses = temp.path().join(folder);
-        for course in ["One", "Two"] {
-            std::fs::create_dir_all(courses.join(format!("{word} {course}"))).unwrap();
+    for (folder, courses) in folders {
+        let folder = temp.path().join(folder);
+        for (course, _) in courses {
+            std::fs::create_dir_all(folder.join(course)).unwrap();
         }
-        let source = app.add_folder_source(&courses, None, None).unwrap();
-        sources.push((source.id, courses, word));
+        let source = app.add_folder_source(&folder, None, None).unwrap();
+        sources.push((source.id, folder, courses));
     }
     for round in 0..4 {
-        for (id, courses, word) in &sources {
-            for course in ["One", "Two"] {
+        for (id, folder, courses) in &sources {
+            for (course, word) in courses {
                 for file in 0..15 {
                     let text = format!("{word} {round} {file} ").repeat(20 + 7 * file);
                     let name = format!("{word}-{round}-{file}.txt");
-                    std::fs::write(courses.join(format!("{word} {course}")).join(name), text)
-                        .unwrap();
+                    std::fs::write(folder.join(course).join(name), text).unwrap();
                 }
             }
             app.sync_source(id, SyncRequest::default(), |_| {})
@@ -2699,41 +2703,48 @@ async fn nothing_that_syncs_left_behind_outlives_a_removal() {
                 .unwrap();
         }
     }
-    // What the automatic syncs noted of the source, too.
     let left = |word: &str| {
         let mut bytes = std::fs::read(app.db_path()).unwrap();
-        bytes.extend(std::fs::read(format!("{}-wal", app.db_path().display())).unwrap_or_default());
+        let wal = format!("{}-wal", app.db_path().display());
+        bytes.extend(std::fs::read(wal).unwrap_or_default());
         let text = String::from_utf8_lossy(&bytes).to_lowercase();
         text.matches(word).count()
     };
-    assert!(left("axolotl") > 100);
-    let course = app
-        .list_courses()
-        .unwrap()
-        .into_iter()
-        .find(|c| c.course.name.contains("marmoset Two"))
-        .unwrap();
+    for (_, _, courses) in &sources {
+        for (_, word) in courses {
+            assert!(left(word) > 100, "{word}");
+        }
+    }
+    let store = Store::open(&app.db_path()).unwrap();
+    // (Without the scores: what was deleted no longer counts in them.)
+    let found = |word: &str| {
+        let hits = store.search(word, None, 20).unwrap();
+        let hits = hits
+            .into_iter()
+            .map(|h| (h.material_id, h.chunk_ord, h.snippet));
+        hits.collect::<Vec<_>>()
+    };
+    let before = found("marmoset");
+    assert_eq!(before.len(), 20);
 
     app.remove_source(&sources[1].0).unwrap();
-    assert_eq!(left("axolotl"), 0);
-    let store = Store::open(&app.db_path()).unwrap();
-    assert!(store.list_courses(true).unwrap().len() == 2);
-    assert!(!store.search("marmoset", None, 5).unwrap().is_empty());
+    assert_eq!((left("axolotl"), left("pangolin")), (0, 0));
+    assert_eq!(store.list_courses(true).unwrap().len(), 2);
+    assert_eq!(found("marmoset"), before);
 
-    // A course: what stays is the small record of it (its name is in there).
-    assert!(left("marmoset two") > 1);
-    app.remove_courses(
-        vec![course.course.id],
-        RemoveOptions {
-            purge_now: true,
-            ..options()
-        },
-    )
-    .await
-    .unwrap();
-    let record = store.tombstones().unwrap().len();
-    assert_eq!(record, 1);
-    assert_eq!(left("marmoset two/"), 0);
+    assert!(left("capybara") > 100);
+    let courses = app.list_courses().unwrap();
+    let purged = courses.iter().find(|c| c.course.name == "Purged").unwrap();
+    let options = RemoveOptions {
+        purge_now: true,
+        ..options()
+    };
+    app.remove_courses(vec![purged.course.id.clone()], options)
+        .await
+        .unwrap();
+    assert_eq!(left("capybara"), 0);
+    assert_eq!(found("marmoset"), before);
+    assert!(left("marmoset") > 100);
 }
 
 /// A rewrite of the database file that a quit prevented is done by the next sync; without a source
@@ -2779,9 +2790,16 @@ async fn a_rewrite_that_failed_stays_due() {
         })
         .unwrap();
     let due = || store.setting::<bool>(REWRITE_DUE_KEY).unwrap();
+    let intact = || {
+        assert_eq!(codes(&f.app), ["DEMO101", "DEMO202", "DEMO303"]);
+        assert_eq!(store.search("chlorophyll", None, 5).unwrap().len(), 1);
+        assert_eq!(store.search("sampling", None, 5).unwrap().len(), 1);
+    };
     assert_eq!(due(), Some(true));
+    intact();
     store.checkpoint_after_purge();
     assert_eq!(due(), None);
+    intact();
 }
 
 /// A source that goes takes the data of its removed courses with it, and the backup one of them

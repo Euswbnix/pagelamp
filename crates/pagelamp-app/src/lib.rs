@@ -625,7 +625,9 @@ impl App {
     }
 
     fn write_store(&self) -> Result<Store> {
-        Ok(Store::open(&self.db_path())?)
+        let store = Store::open(&self.db_path())?;
+        store.wait_for_long_writes()?;
+        Ok(store)
     }
 
     // ----- status & sources ----------------------------------------------------------------

@@ -87,6 +87,8 @@ fn open_creates_db_with_expected_settings() {
     assert_eq!(pragma_text(&store, "journal_mode"), "wal");
     assert_eq!(pragma_text(&store, "foreign_keys"), "1");
     assert_eq!(pragma_text(&store, "busy_timeout"), "5000");
+    store.wait_for_long_writes().unwrap();
+    assert_eq!(pragma_text(&store, "busy_timeout"), "120000");
     assert_eq!(pragma_text(&store, "synchronous"), "1"); // NORMAL
     assert_eq!(
         pragma_text(&store, "user_version"),
