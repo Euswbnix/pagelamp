@@ -596,18 +596,38 @@ pub(super) fn is_about_work(words: &str) -> bool {
     DEADLINE.is_match(words) || WORK.is_match(words)
 }
 
+static TOPIC: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?-u:\b)(?:topics?|subjects?|contents?|them[ea]|thèmes?|sujets?|inhalte?)(?-u:\b)|主题|主題|内容|內容",
+    )
+});
+
+/// Whether a table may list something else than classes: a column before the one of the weeks'
+/// numbers has a heading that isn't known ("Component | Week | Date"), and none says that the rows
+/// are classes or what they are about.
+pub(super) fn may_list_work(headings: &[String]) -> bool {
+    static CLASS: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?-u:\b)(?:class(?:es)?|lectures?|sessions?|meetings?|seminars?|units?|modules?|months?|days?|cours|s[ée]ances?|unit[ée]s?|mois|jours?|vorlesung(?:en)?|sitzung(?:en)?|einheit(?:en)?|monat|tag)(?-u:\b)|[课課]|单元|單元|月",
+        )
+    });
+    let Some(week @ 1..) = week_column(headings) else {
+        return false;
+    };
+    let says = |h: &String| TOPIC.is_match(h) || CLASS.is_match(h);
+    let is_open = |h: &String| h.contains(char::is_alphabetic) && !is_date_heading(h);
+    headings[..week].iter().any(is_open) && !headings.iter().any(says)
+}
+
 /// Whether a table with a column of week numbers lists work or groups, not the course's weeks:
 /// "Assessment | Week | Due date", "Tutorial | Week | Date".
+///
+/// (One under a heading that isn't known: `may_list_work`.)
 pub(super) fn lists_work(headings: &[String]) -> bool {
     static ITEM: LazyLock<Regex> = LazyLock::new(|| {
         regex(&format!(
             r"(?i)^[\s*_]*(?:(?:assessments?|assignments?|tasks?|deliverables?|coursework|homework|labs?|tutorials?|leistung(?:en)?|aufgaben?|übung(?:en)?|[ée]valuations?|travaux)(?-u:\b)|作业|作業|考核|(?:{GERMAN_WORK}|praktikum|[习習][题題]|[练練][习習]|[报報]告|[测測][验驗]|[实實][验驗])[\s*_]*$)"
         ))
-    });
-    static TOPIC: LazyLock<Regex> = LazyLock::new(|| {
-        regex(
-            r"(?i)(?-u:\b)(?:topics?|subjects?|contents?|them[ea]|thèmes?|sujets?|inhalte?)(?-u:\b)|主题|主題|内容|內容",
-        )
     });
     let Some(week @ 1..) = week_column(headings) else {
         return false;

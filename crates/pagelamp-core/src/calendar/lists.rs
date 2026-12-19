@@ -85,6 +85,14 @@ impl RowPlace {
         }
     }
 
+    /// Whether it stands in a table that may list something else than classes, by its headings.
+    fn may_be_work(&self) -> bool {
+        match &self.look {
+            Look::Cells { headings, .. } => headings.as_deref().is_some_and(wording::may_list_work),
+            Look::Line { .. } => false,
+        }
+    }
+
     /// Whether the row is one of a table, and of one with a line for each cell.
     pub(super) fn is_cells(&self) -> bool {
         matches!(self.look, Look::Cells { .. })
@@ -387,6 +395,10 @@ pub(super) fn beside(
     let main = dated.remove(main);
     let mut schedule: Vec<&List<'_>> = vec![main];
     let mut unclear = Unclear::default();
+    if main.place().is_some_and(RowPlace::may_be_work) {
+        unclear.first = true;
+        unclear.last = true;
+    }
     for list in dated {
         if list.is_outside(&schedule) {
             if list.goes_on_after(&schedule) {

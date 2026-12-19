@@ -239,6 +239,50 @@ fn a_schedule_may_be_a_little_shorter_than_the_points_beside_it() {
     }
 }
 
+/// A table of work in other words each week, beside a schedule of points.
+#[test]
+fn a_table_of_all_kinds_of_work_is_not_the_schedule() {
+    let work = [
+        "Essay",
+        "Report",
+        "Quiz",
+        "Portfolio",
+        "Homework",
+        "Project",
+        "Assignment",
+        "Term paper",
+        "Lab report",
+        "Problem set",
+        "Bibliography",
+        "Midterm paper",
+        "Final paper",
+    ];
+    let rows = work.iter().zip(1..).map(|(what, week)| {
+        let what = format!("{what} due");
+        list("2026-09-11", &[week], &what, ("", &in_cells))
+    });
+    let table = format!("Week | Date | Topic\n{}", rows.collect::<String>());
+    let points = schedule("2026-09-09", FORMS[2]);
+    for text in [format!("{points}\n{table}"), format!("{table}\n{points}")] {
+        assert_eq!(read(&format!("{EXAMS}{text}")), WEDNESDAYS, "{text}");
+    }
+}
+
+/// Days in a column under the name of some work are its deadlines and no week's.
+#[test]
+fn days_under_the_name_of_some_work_are_no_weeks() {
+    let weeks: Vec<i64> = (1..14).collect();
+    let rows = |line: &Line| list("2026-09-11", &weeks, "Rivers {n}", ("", line));
+    let dated = rows(&|week, on, topic| format!("{week} | {topic} | {on}"));
+    for (heading, expected) in [
+        ("Rapport", "nothing"),
+        ("Date", "09-11..12-04 exams 12-09..12-22"),
+    ] {
+        let text = format!("{EXAMS}Week | Topic | {heading}\n{dated}");
+        assert_eq!(read(&text), expected, "{heading}");
+    }
+}
+
 /// A list of points with classes stays the schedule beside a table in which something is due every
 /// week.
 #[test]
@@ -371,7 +415,7 @@ fn a_short_table_beside_points_is_not_the_schedule() {
     let rows = guests.iter().zip([2, 4, 6, 8, 10]);
     let rows = rows.map(|(guest, week)| list("2026-09-11", &[week], guest, ("", &in_cells)));
     let table = format!("Week | Date | Guest\n{}", rows.collect::<String>());
-    for form in [FORMS[2], FORMS[3]] {
+    for form in [FORMS[1], FORMS[2], FORMS[3]] {
         let points = schedule("2026-09-09", form);
         for text in [format!("{points}\n{table}"), format!("{table}\n{points}")] {
             assert_eq!(read(&format!("{EXAMS}{text}")), WEDNESDAYS, "{text}");
@@ -629,7 +673,7 @@ fn a_models_order_of_the_rows_changes_nothing() {
 #[test]
 fn a_table_under_the_name_of_some_work_is_no_schedule() {
     let table = |heading: &str, line: &Line| {
-        let rows = list("2026-09-11", &[2, 5, 9, 13], "{n}", ("", line));
+        let rows = list("2026-09-11", &[1, 5, 9, 13], "{n}", ("", line));
         read(&format!("{EXAMS}{heading}\n{rows}"))
     };
     for work in [
@@ -645,7 +689,6 @@ fn a_table_under_the_name_of_some_work_is_no_schedule() {
         "Bericht",
         "Laborbericht",
         "Portfolio",
-        "Projekt",
         "论文",
         "实验报告",
         "项目",
@@ -655,6 +698,19 @@ fn a_table_under_the_name_of_some_work_is_no_schedule() {
             "nothing",
             "{work}"
         );
+    }
+    // Under a heading that isn't known it may be one: both ends are listed.
+    for what in [
+        "Component",
+        "Item",
+        "Poster",
+        "Case study",
+        "Projekt",
+        "Grelbin",
+    ] {
+        let found = table(&format!("{what} | Week | Date"), &item_first);
+        let is_open = found.contains("FirstClass") && found.contains("LastClass");
+        assert!(is_open || found == "nothing", "{what} {found}");
     }
     let weeks: Vec<i64> = (1..14).collect();
     for what in [
