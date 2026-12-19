@@ -1866,7 +1866,7 @@ fn a_hidden_course_is_known_by_the_code_inside_its_own() {
     type Courses<'a> = &'a [(Is, Option<&'a str>, &'a str)];
     let long = "DEMO135H1 F LEC0101 20269";
     let long_name = "DEMO135H1 F LEC0101 20269:Chemistry: Physical Principles";
-    let cases: [(Courses, &[&str], &[&str]); 9] = [
+    let cases: [(Courses, &[&str], &[&str]); 12] = [
         (
             &[(Is::Hidden, Some(long), long_name)],
             &["DEMO136 lab", "DEMO1355", "Problem set 3"],
@@ -2014,6 +2014,100 @@ fn a_hidden_course_is_known_by_the_code_inside_its_own() {
                 "DEMO 104 (Fall 2026)",
                 "DEMO 105 homework",
                 "Sociology 106 homework",
+            ],
+        ),
+        // Codes that Canvas makes of a name: its first word and the first with a digit.
+        (
+            &[
+                (
+                    Is::Hidden,
+                    Some("Fall 2026"),
+                    "Fall 2026 New Student Orientation",
+                ),
+                (Is::Hidden, Some("2026"), "2026 Winter Town Hall"),
+                (Is::Removed, Some("FALL2026"), "Fall 2026"),
+                (Is::Hidden, Some("Grade 12"), "Grade 12 Student Council"),
+                (Is::Visible, Some("DEMO131H1 F LEC0101 20269"), "Demo Waves"),
+                (Is::Visible, Some("DEMO 102"), "Physics"),
+                (Is::Visible, Some("DEMO-112"), "Grade 12 Biology"),
+                (Is::Hidden, Some("Spanish 2"), "Spanish 2 Placement Test"),
+                (Is::Visible, Some("DEMO-103-003"), "Elementary Spanish 2"),
+                (Is::Hidden, Some("Algebra 2"), "Algebra 2"),
+                (Is::Visible, Some("DEMO-104-001"), "Honors Algebra 2"),
+            ],
+            &[
+                "DEMO131 (Fall 2026)",
+                "DEMO 102 (Fall 2026)",
+                "Physics (Fall 2026)",
+                "Grade 12 Biology homework",
+                "Elementary Spanish 2 homework",
+                "Honors Algebra 2 homework",
+            ],
+            &[
+                "Fall 2026 New Student Orientation",
+                "2026 Winter Town Hall",
+                "Grade 12 Student Council",
+                "Spanish 2",
+                "Spanish 2 Placement Test",
+                "Spanish 2 homework",
+                "Algebra 2",
+                "Algebra 2 homework",
+            ],
+        ),
+        // Years and grades in a folder's name.
+        (
+            &[
+                (Is::Hidden, None, "American History since 1865"),
+                (
+                    Is::Visible,
+                    Some("DEMO 2132"),
+                    "American Literature since 1865",
+                ),
+                (Is::Removed, None, "French 11"),
+                (Is::Visible, Some("DEMO-111"), "Core French 11"),
+                (Is::Removed, None, "Chimie (Hiver 2027)"),
+                (Is::Visible, Some("DEMO1002"), "Physique"),
+                (Is::Hidden, Some("DEMO1001 Automne 2026"), "Histoire"),
+            ],
+            &[
+                "American Literature since 1865 essay",
+                "Core French 11 homework",
+                "DEMO1002 (Hiver 2027)",
+                "DEMO1002 (Automne 2026)",
+            ],
+            &[
+                "American History since 1865 essay",
+                "French 11 homework",
+                "DEMO1001 (Automne 2026)",
+            ],
+        ),
+        // Long subjects with one digit, and codes that only the name has.
+        (
+            &[
+                (Is::Hidden, Some("DEMOLOGY 7A-LEC-001"), "Waves"),
+                (Is::Hidden, Some("DEMOLOGY 1D03 C01"), "Optics"),
+                (Is::Hidden, Some("DEMO 2-LEC-001"), "Heat"),
+                (Is::Hidden, None, "Demography 1001A - Fall 2026"),
+                (Is::Hidden, None, "Demography 1000 notes"),
+                (Is::Hidden, None, "DEMOSCI 61A Fall 2026"),
+                (Is::Hidden, None, "2026 S2 DEMO10001"),
+            ],
+            &[
+                "DEMOLOGY 7B homework",
+                "DEMO 3 homework",
+                "Demography 1002 homework",
+                "DEMOSCI 61B lab",
+                "DEMO10002 quiz",
+            ],
+            &[
+                "DEMOLOGY 7A homework",
+                "Demology 7A (Fall 2026)",
+                "DEMOLOGY 1D03 lab",
+                "DEMO 2 homework",
+                "Demography 1001A homework",
+                "Demography 1000 homework",
+                "DEMOSCI 61A lab",
+                "DEMO10001 quiz",
             ],
         ),
         // One course twice, and the folder's copy is hidden.
