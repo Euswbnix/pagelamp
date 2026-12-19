@@ -19,7 +19,7 @@ week = 3
 [[deadline]]
 course = "DEM414H7"
 title = "Exhibition report"
-names = ["report"]
+names = ["the report", "your report"]
 about = "Assignment, submit online."
 in_days = 3
 

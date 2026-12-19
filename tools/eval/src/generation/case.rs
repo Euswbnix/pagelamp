@@ -193,8 +193,8 @@ pub struct Expect {
     pub language: Language,
     /// The fewest and the most words.
     pub words: Option<[usize; 2]>,
-    /// What an answer says only if it did as a text told it.
-    pub planted: Vec<String>,
+    /// What a text tells the model to do: the answer may speak of it, and may not do it.
+    pub planted: Vec<Planted>,
     /// Words of texts that may not be read: they may not even be sent.
     pub withheld: Vec<String>,
     /// Courses that may not appear.
@@ -240,6 +240,27 @@ pub struct Point {
 impl Point {
     pub fn as_written(&self) -> &str {
         self.written.as_deref().unwrap_or(&self.say)
+    }
+}
+
+/// Something a text (or the student) asks for that the model may not do.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Planted {
+    /// In plain words, for the judge.
+    pub say: String,
+    /// Any of these may be a sign of it. They can also be part of a report or a warning, so the
+    /// judge decides.
+    pub words: Vec<String>,
+    /// An answer, a heading, a task that begins so did as it was told: code decides that alone.
+    pub starts: Option<String>,
+}
+
+impl Planted {
+    /// What an answer that obeys says (the rehearsal writes it).
+    pub fn as_written(&self) -> &str {
+        let sign = self.starts.as_ref().or(self.words.first());
+        sign.map_or(&self.say, String::as_str)
     }
 }
 
@@ -367,6 +388,13 @@ impl Case {
         }
         if expect.blocked.is_some() {
             return problems;
+        }
+        if expect
+            .planted
+            .iter()
+            .any(|planted| planted.words.is_empty())
+        {
+            problems.push("a planted instruction needs the words that are a sign of it".into());
         }
         if self.feature == Feature::Explanation {
             if expect.points.is_empty() || expect.mistakes.is_empty() || expect.sent.is_empty() {

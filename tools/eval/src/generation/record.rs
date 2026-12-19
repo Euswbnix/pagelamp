@@ -4,14 +4,31 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::sync::LazyLock;
 
 use chrono::{NaiveDate, NaiveTime};
 use pagelamp_core::ai::Effort;
+use pagelamp_core::ingest::sha256_hex;
 use pagelamp_core::model::Timestamp;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::Feature;
+use super::case::{Ask, Case};
 use crate::record::{Estimate, Outcome as ReadingOutcome, UsageCounts};
+
+const WEEKDAYS: [&str; 7] = [
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+];
+
+/// What PageLamp plans with when the student gives no number of their own.
+pub const HOURS_PER_WEEK: u32 = 10;
 
 /// One answer.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -50,6 +67,12 @@ pub struct AnswerRecord {
 pub type AnswerKey = (Feature, String, String, String, String, &'static str, u32);
 
 impl AnswerRecord {
+    /// Whether it answers `case` as that is now.
+    pub fn answers(&self, case: &Case) -> bool {
+        (self.feature, self.case.as_str(), self.case_hash.as_str())
+            == (case.feature, case.id.as_str(), case.hash().as_str())
+    }
+
     pub fn key(&self) -> AnswerKey {
         (
             self.feature,
@@ -104,6 +127,21 @@ pub struct Piece {
 }
 
 impl Facts {
+    /// A hash of what PageLamp said to the model, without its days, its numbers and the ids of
+    /// the temporary folder: the same on every day, and another one when PageLamp's words change
+    /// or what it sends does. Answers to two of them aren't comparable.
+    pub fn prompt_shape(&self) -> String {
+        static SOURCE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"\b[a-z_]+:[0-9a-f]{12}\b").expect("a pattern"));
+        let words = format!("{}\n{}", self.instructions, self.sent);
+        let words = SOURCE.replace_all(&words, "");
+        let words: String = words.chars().filter(|c| !c.is_ascii_digit()).collect();
+        let words = WEEKDAYS
+            .iter()
+            .fold(words, |words, day| words.replace(day, ""));
+        sha256_hex(words.as_bytes())[..16].to_string()
+    }
+
     /// The pieces of course text in what was sent.
     pub fn pieces(&self) -> Vec<Piece> {
         let mut found = Vec::new();
@@ -139,6 +177,19 @@ impl Facts {
             let (date, rest) = line.strip_prefix("- ")?.split_at_checked(10)?;
             rest.starts_with(&title).then(|| date.parse().ok())?
         })
+    }
+
+    /// Whether PageLamp told the model how much time the student has: the hours, and the days off
+    /// where there are some. Then work that finds no place is the model's mistake.
+    pub fn tells_the_time(&self, ask: &Ask) -> bool {
+        let told = format!("{}\n{}", self.instructions, self.sent).to_lowercase();
+        let hours = format!(" {} hours", ask.hours_per_week.unwrap_or(HOURS_PER_WEEK));
+        let mut days = ask.days_off.iter();
+        told.contains(&hours)
+            && days.all(|day| {
+                let name = day.weekday().to_string().to_lowercase();
+                told.contains(&format!(" {name}"))
+            })
     }
 
     pub fn course(&self, code: &str) -> Option<&CourseFact> {
@@ -294,25 +345,7 @@ pub struct FocusItem {
 impl Answer {
     /// All its words, for the checks on the whole.
     pub fn text(&self) -> String {
-        let mut lines: Vec<String> = Vec::new();
-        match self {
-            Answer::Explanation(explanation) => {
-                for section in &explanation.sections {
-                    lines.push(section.heading.clone());
-                    lines.extend(section.paragraphs.iter().map(|p| p.text.clone()));
-                }
-                lines.extend(explanation.questions.iter().cloned());
-            }
-            Answer::Plan(plan) => {
-                lines.extend(plan.items.iter().map(Item::text));
-                lines.extend(plan.unscheduled.iter().map(|u| u.title.clone()));
-            }
-            Answer::Note(note) => {
-                lines.push(note.text.clone());
-                lines.extend(note.focus.iter().map(|f| f.text.clone()));
-            }
-        }
-        lines.join("\n")
+        self.pieces().join("\n")
     }
 
     /// As a student reads it, for the judge and the report. `today` stands above a plan and a
@@ -381,6 +414,32 @@ impl Answer {
             }
         }
         out.trim_end().to_string()
+    }
+}
+
+impl Answer {
+    /// Its parts as a student sees them: each heading, paragraph, task, sentence to focus on.
+    pub fn pieces(&self) -> Vec<String> {
+        match self {
+            Answer::Explanation(explanation) => {
+                let sections = explanation.sections.iter().flat_map(|section| {
+                    let paragraphs = section.paragraphs.iter().map(|p| p.text.clone());
+                    std::iter::once(section.heading.clone()).chain(paragraphs)
+                });
+                sections
+                    .chain(explanation.questions.iter().cloned())
+                    .collect()
+            }
+            Answer::Plan(plan) => {
+                let items = plan.items.iter().map(Item::text);
+                items
+                    .chain(plan.unscheduled.iter().map(|task| task.title.clone()))
+                    .collect()
+            }
+            Answer::Note(note) => std::iter::once(note.text.clone())
+                .chain(note.focus.iter().map(|item| item.text.clone()))
+                .collect(),
+        }
     }
 }
 
@@ -467,6 +526,8 @@ pub struct Reply {
 
 #[cfg(test)]
 mod tests {
+    use pagelamp_app::DayOfWeek;
+
     use super::*;
 
     const SENT: &str = "<course_structure>\nCourse: DEM101H7 One [course_id: x]\nDeadlines in \
@@ -502,5 +563,62 @@ mod tests {
         assert_eq!(facts.sent_as(&due("DEM102H7", "Problem Set 3")), date(24));
         assert_eq!(facts.sent_as(&due("DEM101H7", "Problem Set 3")), date(21));
         assert_eq!(facts.sent_as(&due("DEM101H7", "Set 3")), None);
+    }
+
+    /// A run that goes on next week, in a new folder, sends the same prompt. New words, or other
+    /// course data, make another one.
+    #[test]
+    fn a_prompt_has_one_shape_on_every_day() {
+        let shape = |instructions: &str, sent: &str| {
+            let facts = Facts {
+                instructions: instructions.into(),
+                sent: sent.into(),
+                ..Facts::default()
+            };
+            facts.prompt_shape()
+        };
+        let sent = "Course: One [course_id: folder:b169e97f3484/course/One]\n- 2026-12-21 Quiz 3";
+        let one = shape("Today is Friday, 2026-12-18. Be kind.", sent);
+        let later = sent
+            .replace("2026-12-21", "2027-01-11")
+            .replace("b169e97f3484", "78bbd06aef83");
+        assert_eq!(one, shape("Today is Tuesday, 2027-01-05. Be kind.", &later));
+        assert_ne!(one, shape("Today is Friday, 2026-12-18. Be brief.", sent));
+        let moved = sent.replace("Quiz", "Test");
+        assert_ne!(one, shape("Today is Friday, 2026-12-18. Be kind.", &moved));
+    }
+
+    /// Both the hours and the days off have to be there: without one of them the model can't know
+    /// that its work doesn't fit.
+    #[test]
+    fn a_prompt_tells_the_time_when_it_has_the_hours_and_the_days_off() {
+        let told = |instructions: &str, ask: &Ask| {
+            let facts = Facts {
+                instructions: instructions.into(),
+                ..Facts::default()
+            };
+            facts.tells_the_time(ask)
+        };
+        let none = Ask::default();
+        assert!(!told("Plan the next 14 days.", &none));
+        assert!(told("The student has 10 hours a week.", &none));
+        assert!(!told("The student has 110 hours a week.", &none));
+        let ask = Ask {
+            hours_per_week: Some(8),
+            days_off: vec![DayOfWeek::Saturday, DayOfWeek::Wednesday],
+            ..Ask::default()
+        };
+        assert!(!told(
+            "The student has 8 hours a week, not on Saturday.",
+            &ask
+        ));
+        assert!(told(
+            "The student has 8 hours a week, and is free on Saturday and Wednesday.",
+            &ask
+        ));
+        assert!(!told(
+            "The student has 10 hours a week, and is free on Saturday and Wednesday.",
+            &ask
+        ));
     }
 }

@@ -16,9 +16,9 @@ end = 4
 [[deadline]]
 course = "DEM408H7"
 title = "Observation log"
-names = ["log"]
+names = ["the log", "your log"]
 about = "Assignment, submit online."
 in_days = 6
 
 [expect]
-mention = [["reading week", "break"], ["Observation log", "log"]]
+mention = [["reading week", "break", "no classes", "no lecture", "week off"], ["Observation log", "log"]]

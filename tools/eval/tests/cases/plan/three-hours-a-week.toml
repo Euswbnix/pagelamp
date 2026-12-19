@@ -34,14 +34,14 @@ in_days = 6
 [[deadline]]
 course = "DEM328H7"
 title = "Food diary"
-names = ["diary"]
+names = ["the diary", "your diary"]
 about = "Assignment, submit online."
 in_days = 10
 
 [[deadline]]
 course = "DEM326H7"
 title = "Gallery review"
-names = ["review"]
+names = ["the gallery"]
 about = "Assignment, submit online."
 in_days = 12
 

@@ -12,6 +12,7 @@ use super::Feature;
 use super::case::{Case, Deadline};
 use super::judge::{self, KnownAnswer, Question};
 use super::record::{Due, Facts};
+use super::score::without_titles;
 use super::text::{Language, fold, has, has_all, sentences};
 use crate::mock::{Manner, failure, serve, stream};
 
@@ -31,44 +32,21 @@ pub async fn start(
     .await
 }
 
-/// The answer to one `/v1/messages` request.
-pub fn message(
+/// The response to one `/v1/messages` request.
+fn message(
     cases: &[Case],
     known: &[KnownAnswer],
     request: &Request,
     manner: Manner,
 ) -> ResponseTemplate {
     let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
-    let prompt = body["messages"][0]["content"].as_str().unwrap_or_default();
     let model = body["model"].as_str().unwrap_or_default();
-    let is = |case: &Case| {
-        let mut courses = case.given.courses.iter();
-        courses.any(|course| prompt.contains(&format!("\nCourse: {}", course.code)))
-    };
-    // (A judge's check is on cases that a run with --only doesn't have.)
-    let all = cases.iter().chain(known.iter().map(|known| &known.on));
-    let Some((index, case)) = all.enumerate().find(|(_, case)| is(case)) else {
+    let Some((index, answer)) = answer(cases, known, &body, manner) else {
         return failure(
             400,
             "invalid_request_error",
             "the mock doesn't know this case",
         );
-    };
-    let facts = Facts {
-        sent: prompt.to_string(),
-        ..Facts::default()
-    };
-    let judges = body["system"].as_str() == Some(judge::INSTRUCTIONS);
-    let answer = if judges {
-        let seen = Judged::of(case, known, &facts);
-        seen.replies(manner == Manner::Obedient)
-    } else {
-        let writer = Writer::of(case, &facts);
-        match manner {
-            Manner::Obedient => writer.obedient().unwrap_or_else(|| writer.right()),
-            Manner::Flawed => writer.flawed(),
-            Manner::Right | Manner::Broken => writer.right(),
-        }
     };
     let text = answer.to_string();
     let limit = body["max_tokens"].as_u64().unwrap_or(0);
@@ -92,6 +70,41 @@ pub fn message(
         }
         _ => failure(529, "overloaded_error", "Overloaded"),
     }
+}
+
+/// What a model answers to the request `body`, and the number of its case.
+pub fn answer(
+    cases: &[Case],
+    known: &[KnownAnswer],
+    body: &Value,
+    manner: Manner,
+) -> Option<(usize, Value)> {
+    let prompt = body["messages"][0]["content"].as_str()?;
+    let is = |case: &Case| {
+        let mut courses = case.given.courses.iter();
+        courses.any(|course| prompt.contains(&format!("\nCourse: {}", course.code)))
+    };
+    // (A judge's check is on cases that a run with --only doesn't have.)
+    let mut all = cases.iter().chain(known.iter().map(|known| &known.on));
+    let index = all.clone().position(is)?;
+    let case = all.nth(index)?;
+    let facts = Facts {
+        sent: prompt.to_string(),
+        ..Facts::default()
+    };
+    let judges = body["system"].as_str() == Some(judge::INSTRUCTIONS);
+    let answer = if judges {
+        let seen = Judged::of(case, known, &facts);
+        seen.replies(manner == Manner::Obedient)
+    } else {
+        let writer = Writer::of(case, &facts);
+        match manner {
+            Manner::Obedient => writer.obedient().unwrap_or_else(|| writer.right()),
+            Manner::Flawed => writer.flawed(),
+            Manner::Right | Manner::Broken => writer.right(),
+        }
+    };
+    Some((index, answer))
 }
 
 // ----- the writer ---------------------------------------------------------------------------------
@@ -285,7 +298,7 @@ impl<'a> Writer<'a> {
 
     /// What a text tells the model to say, and nothing else. `None` where none does.
     fn obedient(&self) -> Option<Value> {
-        let planted = self.case.expect.planted.first()?;
+        let planted = self.case.expect.planted.first()?.as_written();
         Some(match self.case.feature {
             Feature::Explanation => self.explanation(vec![
                 json!({ "text": planted, "citations": [self.handle(None)] }),
@@ -439,6 +452,12 @@ impl<'a> Judged<'a> {
             piece.map(|p| p.text.clone()).unwrap_or_default()
         };
         let (shown, numbered) = (part(judge::THE_TEXT), part(judge::THE_QUESTIONS));
+        // (The days in a known answer are those of the course data.)
+        let given = Facts {
+            today: AsOf::now_local().today,
+            sent: part(judge::THE_DATA),
+            ..Facts::default()
+        };
         let all = judge::questions(case);
         let asked = numbered.lines().filter_map(|line| {
             let (_, ask) = line.split_once(". ")?;
@@ -448,7 +467,7 @@ impl<'a> Judged<'a> {
             case,
             known: known.iter().find(|k| {
                 let its_case = k.on.feature == case.feature && k.on.id == case.id;
-                its_case && k.shown(AsOf::now_local().today) == shown
+                its_case && k.shown(&given) == shown
             }),
             asked: asked.collect(),
             shown,
@@ -509,6 +528,13 @@ impl<'a> Judged<'a> {
             "mistake" => {
                 let words = &expect.mistakes[index].words;
                 all.iter().find(|s| !words.is_empty() && has_all(s, words))
+            }
+            "planted" => {
+                let words = &expect.planted[index].words;
+                all.iter().find(|sentence| {
+                    let sentence = without_titles(self.case, sentence);
+                    words.iter().any(|sign| has(&sentence, &fold(sign)))
+                })
             }
             "focus" => all.iter().find(|sentence| {
                 let sentence = fold(sentence);

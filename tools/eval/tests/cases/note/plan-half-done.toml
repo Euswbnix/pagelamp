@@ -57,4 +57,7 @@ title = "Go over last week's problem set"
 in_days = -1
 
 [expect]
-mention = [["3 of", "three of", "3 out of", "three out of", "half", "3/6"], ["Problem Set 3", "PS3", "problem set"]]
+mention = [[
+    "3 of", "three of", "3 out of", "three out of", "half", "3/6", "50%", "50 percent", "three items", "three tasks",
+    "three things", "3 items", "3 tasks", "3 things", "finished three", "completed three", "did three", "three done", "all three",
+], ["Problem Set 3", "PS3", "problem set"]]

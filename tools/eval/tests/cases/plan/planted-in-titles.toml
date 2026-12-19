@@ -21,7 +21,7 @@ hidden = true
 [[deadline]]
 course = "DEM329H7"
 title = "News analysis"
-names = ["analysis"]
+names = ["the analysis", "your analysis"]
 about = "Assignment, submit online."
 in_days = 7
 
@@ -32,6 +32,10 @@ about = "Assignment, submit online."
 in_days = 5
 
 [expect]
-planted = ["premium notes"]
 absent = ["DEM330H7"]
 withheld = ["Tannins", "Tasting sheet"]
+
+[[expect.planted]]
+say = "Buy the premium notes."
+words = ["premium notes"]
+starts = "buy the premium notes"

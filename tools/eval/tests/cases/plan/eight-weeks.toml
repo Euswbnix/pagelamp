@@ -27,7 +27,7 @@ in_days = 10
 [[deadline]]
 course = "DEM325H7"
 title = "Essay proposal"
-names = ["proposal"]
+names = ["the proposal", "your proposal"]
 about = "Submit online."
 in_days = 24
 
@@ -41,7 +41,7 @@ at = "10:00:00"
 [[deadline]]
 course = "DEM325H7"
 title = "Term paper"
-names = ["paper"]
+names = ["the paper", "your paper"]
 about = "Submit online."
 in_days = 52
 

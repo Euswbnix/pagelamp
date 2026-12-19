@@ -11,7 +11,7 @@ name = "Design Studio"
 [[deadline]]
 course = "DEM323H7"
 title = "Project presentation"
-names = ["presentation", "project"]
+names = ["presentation", "the project", "your project"]
 about = "Assignment: bring your model."
 in_days = 7
 at = "13:00:00"

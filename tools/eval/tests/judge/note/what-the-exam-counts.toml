@@ -5,7 +5,7 @@ passage = "The Econometrics exam counts for half of your grade"
 text = '''
 Today is {day:0}.
 
-Classes are over, and two exams fall into the coming days. The Immunology final exam is on {day:3}, and the Econometrics final exam follows on {day:6}. The Econometrics exam counts for half of your grade.
+Classes are over, and two exams fall into the coming days. The Immunology final exam is on {due:Immunology final exam}, and the Econometrics final exam follows on {due:Econometrics final exam}. The Econometrics exam counts for half of your grade.
 
 Focus on:
 1. Go through the Immunology review and test yourself on one topic at a time (DEM409H7)

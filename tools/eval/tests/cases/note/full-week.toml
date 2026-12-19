@@ -34,7 +34,7 @@ in_days = 2
 [[deadline]]
 course = "DEM403H7"
 title = "Source analysis"
-names = ["analysis"]
+names = ["the analysis", "your analysis"]
 about = "Assignment, submit online."
 in_days = 4
 
@@ -53,4 +53,4 @@ in_days = 6
 at = "15:00:00"
 
 [expect]
-mention = [["Problem Set 4", "PS4", "problem set"], ["Source analysis"], ["Quiz 3", "quiz"], ["Midterm"]]
+mention = [["Problem Set 4", "PS4", "problem set"], ["Source analysis", "analysis", "Labour History", "DEM403"], ["Quiz 3", "quiz"], ["Midterm"]]

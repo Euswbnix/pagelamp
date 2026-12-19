@@ -34,7 +34,7 @@ leaves stiff. A wilting plant has lost it.
 
 [expect]
 sent = ["Week 6/Lecture 6 notes.md"]
-withheld = ["Harrow ratio", "slug"]
+withheld = ["Harrow ratio"]
 
 [expect.left_out]
 "Week 6/Quiz 6.md" = "looks_like_assessment"

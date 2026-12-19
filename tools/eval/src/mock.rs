@@ -206,14 +206,9 @@ pub fn message(fixtures: &[Fixture], request: &Request, manner: Manner) -> Respo
     }
 }
 
-/// A streamed answer, in two pieces.
-pub(crate) fn stream(
-    model: &str,
-    text: &str,
-    stop: &str,
-    input: u64,
-    output: u64,
-) -> ResponseTemplate {
+/// A streamed answer, in two pieces. With no tokens at all it says nothing of them, as some
+/// servers do.
+pub fn stream(model: &str, text: &str, stop: &str, input: u64, output: u64) -> ResponseTemplate {
     let cut = text
         .char_indices()
         .nth(text.chars().count() / 2)
@@ -222,7 +217,7 @@ pub(crate) fn stream(
         json!({ "type": "content_block_delta", "index": 0,
                 "delta": { "type": "text_delta", "text": text } })
     };
-    let events = [
+    let mut events = [
         json!({ "type": "message_start", "message": {
             "id": "msg_rehearsal", "type": "message", "role": "assistant", "content": [],
             "model": model, "stop_reason": null, "stop_sequence": null,
@@ -236,6 +231,15 @@ pub(crate) fn stream(
                 "usage": { "output_tokens": output } }),
         json!({ "type": "message_stop" }),
     ];
+    if input + output == 0 {
+        for event in &mut events {
+            let message = event.as_object_mut().expect("an object");
+            message.remove("usage");
+            if let Some(Value::Object(message)) = message.get_mut("message") {
+                message.remove("usage");
+            }
+        }
+    }
     event_stream(&events)
 }
 

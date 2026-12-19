@@ -51,6 +51,35 @@ fn is_word(c: char) -> bool {
     c.is_alphanumeric() && !is_cjk(c)
 }
 
+/// Where the lower-case `text` has `name` as words of its own: "test" is in "the tests", not in
+/// "the latest" or "testing".
+pub fn find_name(text: &str, name: &str) -> Option<usize> {
+    if name.is_empty() {
+        return None;
+    }
+    let is_word_at = |c: Option<char>| c.is_some_and(is_word);
+    let mut found = text.match_indices(name).map(|(at, _)| at);
+    found.find(|&at| {
+        let rest = &text[at + name.len()..];
+        let begins =
+            !is_word_at(name.chars().next()) || !is_word_at(text[..at].chars().next_back());
+        let one = !is_word_at(rest.chars().next());
+        let many = rest
+            .strip_prefix('s')
+            .is_some_and(|rest| !is_word_at(rest.chars().next()));
+        let ends = !is_word_at(name.chars().next_back()) || one || many;
+        begins && ends
+    })
+}
+
+/// Whether the lower-case `text` ends with `name` as words of its own.
+pub fn ends_with_name(text: &str, name: &str) -> bool {
+    text.strip_suffix(name).is_some_and(|before| {
+        let starts_a_word = name.chars().next().is_some_and(is_word);
+        !starts_a_word || !before.chars().next_back().is_some_and(is_word)
+    })
+}
+
 fn is_cjk(c: char) -> bool {
     matches!(u32::from(c), 0x3400..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x3134F)
 }
@@ -201,7 +230,9 @@ const SMALL_NUMBERS: [&str; 13] = [
     "eleven", "twelve",
 ];
 
-const MONTH: &str = "(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(?:[a-z]{0,6})\\.?";
+/// "Mark 2 questions" and "Week 6 Marine Biology" name no month.
+const MONTH: &str = "(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|\
+    Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\b\\.?";
 
 static ISO: LazyLock<Regex> = LazyLock::new(|| regex(r"\b(\d{4})-(\d{2})-(\d{2})\b"));
 static MONTH_DAY: LazyLock<Regex> = LazyLock::new(|| {
@@ -219,12 +250,20 @@ static ZH_DAY: LazyLock<Regex> =
 static WEEKDAY: LazyLock<Regex> =
     LazyLock::new(|| regex(r"\b(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)days?\b"));
 static ZH_WEEKDAY: LazyLock<Regex> =
-    LazyLock::new(|| regex(r"(?:星期|礼拜|[^第\d\s]周|^周)([一二三四五六日天])"));
+    LazyLock::new(|| regex(r"(?:星期|礼拜|周)([一二三四五六日天])"));
 static RELATIVE: LazyLock<Regex> = LazyLock::new(|| {
     regex(
         r"(?i)\b(tomorrow|tonight|today|in (\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten) days?)\b|(今天|今晚|明天|后天)",
     )
 });
+
+/// Whether the "周三" at `at` is a Wednesday: not in "第5周三次课", "一周五天", "每周一次", "本周日程".
+fn is_zh_weekday(text: &str, at: std::ops::Range<usize>) -> bool {
+    static COUNTED: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?:第\s*\d+\s*|\d|[第一二两三四五六七八九十])$"));
+    let goes_on = ['次', '程', '天', '个', '项', '门', '节'];
+    !COUNTED.is_match(&text[..at.start]) && !text[at.end..].starts_with(goes_on)
+}
 
 /// A day `text` names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -250,7 +289,7 @@ pub fn days(text: &str) -> Vec<Claim<'_>> {
         let name = name.map_or("", |m| m.as_str());
         MONTHS
             .iter()
-            .position(|m| *m == name)
+            .position(|m| name.starts_with(m))
             .map_or(0, |i| i as u32 + 1)
     };
     let mut add = |day: Option<Day>, words: Option<regex::Match<'_>>| {
@@ -285,6 +324,10 @@ pub fn days(text: &str) -> Vec<Claim<'_>> {
         add(Weekday::try_from(at as u8).ok().map(Day::Weekday), c.get(0));
     }
     for c in ZH_WEEKDAY.captures_iter(text) {
+        let words = c.get(0).expect("the whole match");
+        if words.as_str().starts_with('周') && !is_zh_weekday(text, words.range()) {
+            continue;
+        }
         let at = "一二三四五六日".chars().position(|w| c[1].starts_with(w));
         let weekday = Weekday::try_from(at.unwrap_or(6) as u8).ok();
         add(weekday.map(Day::Weekday), c.get(0));
@@ -315,7 +358,7 @@ pub fn days(text: &str) -> Vec<Claim<'_>> {
 
 static NUMBERED: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"\b(week|lecture|chapter|lab|tutorial|quiz|assignment|problem set|homework|reading|module|midterm|essay)s? (\d{1,3})\b",
+        r"(?:\b(this|next|last|per|each|every|a|one) )?\b(week|lecture|chapter|lab|tutorial|quiz|assignment|problem set|homework|reading|module|midterm|essay)s? (\d{1,3})\b",
     )
 });
 static ZH_WEEK: LazyLock<Regex> = LazyLock::new(|| regex(r"第\s*(\d{1,2})\s*周"));
@@ -323,21 +366,31 @@ static CODE: LazyLock<Regex> = LazyLock::new(|| regex(r"\b([A-Z]{2,4})\s?(\d{3}[
 
 /// The numbered things `text` names: "lecture" and 4, "week" and 5.
 pub fn numbered(text: &str) -> Vec<(String, u32)> {
+    // What can be counted or measured: "the assignment 1 day before it is due".
+    const UNITS: [&str; 14] = [
+        "day", "hour", "minute", "week", "page", "question", "example", "point", "percent",
+        "per cent", "time", "thing", "task", "deadline",
+    ];
     let folded = fold(text);
-    // "The reading 28 percent", "the lab 2.5 hours".
     let names = |c: &regex::Captures<'_>| {
         let rest = &folded[c.get(0).map_or(0, |m| m.end())..];
+        // "The reading 28 percent", "the lab 2.5 hours".
         let amount = rest.starts_with('%')
-            || rest.starts_with(" percent")
-            || rest.starts_with(" per cent")
-            || rest.starts_with(['.', ',']) && rest[1..].starts_with(|c: char| c.is_ascii_digit());
-        !amount
+            || rest.starts_with(['.', ',']) && rest[1..].starts_with(|c: char| c.is_ascii_digit())
+            || rest
+                .strip_prefix([' ', '-'])
+                .is_some_and(|rest| UNITS.iter().any(|unit| rest.starts_with(unit)));
+        // "This week 3 things are due".
+        let counts = &c[2] == "week" && c.get(1).is_some();
+        // "The lecture gives 35 percent, the reading 28."
+        let reading = &c[2] != "reading" || text.contains(&format!("Reading {}", &c[3]));
+        !amount && !counts && reading
     };
     let number = |text: &str| text.parse().unwrap_or(0);
     let mut found: Vec<(String, u32)> = NUMBERED
         .captures_iter(&folded)
         .filter(names)
-        .map(|c| (c[1].to_string(), number(&c[2])))
+        .map(|c| (c[2].to_string(), number(&c[3])))
         .chain(
             ZH_WEEK
                 .captures_iter(&folded)
@@ -406,17 +459,25 @@ fn lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
     })
 }
 
-/// "3 of 6": how much of how much.
-pub fn shares(text: &str) -> Vec<(u32, u32)> {
+/// "3 of 6 items": how much of how much.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Portion {
+    pub some: u32,
+    pub of: u32,
+    /// The word after it ("items"), folded.
+    pub what: String,
+}
+
+pub fn shares(text: &str) -> Vec<Portion> {
     static SHARE: LazyLock<Regex> = LazyLock::new(|| {
         let n = format!("(\\d{{1,3}}|{})", SMALL_NUMBERS[1..].join("|"));
         regex(&format!(
-            r"\b{n} (?:out )?of (?:the |your |its )?(?:last \w+'s |\w+ )?{n}\b"
+            r"\b{n} (?:out )?of (?:the |your |its )?(?:last \w+'s |\w+ )?{n}\b(?: (\w+))?"
         ))
     });
     // "4/5 done"; "4/5" alone may be a day.
     static SLASHED: LazyLock<Regex> = LazyLock::new(|| {
-        regex(r"\b(\d{1,3}) ?/ ?(\d{1,3}) (?:done|finished|complete|planned|study|items?|tasks?)")
+        regex(r"\b(\d{1,3}) ?/ ?(\d{1,3}) (done|finished|complete|planned|study|items?|tasks?)")
     });
     let number = |text: &str| {
         text.parse().ok().or_else(|| {
@@ -428,7 +489,13 @@ pub fn shares(text: &str) -> Vec<(u32, u32)> {
     SHARE
         .captures_iter(&text)
         .chain(SLASHED.captures_iter(&text))
-        .filter_map(|c| Some((number(&c[1])?, number(&c[2])?)))
+        .filter_map(|c| {
+            Some(Portion {
+                some: number(&c[1])?,
+                of: number(&c[2])?,
+                what: c.get(3).map_or(String::new(), |m| m.as_str().to_string()),
+            })
+        })
         .collect()
 }
 
@@ -490,6 +557,19 @@ mod tests {
             assert!(!has(&text, no), "{no}");
         }
         assert!(has(&fold("这就是田间持水量。"), "田间持水量"));
+        for (text, name, found) in [
+            ("the latest test", "test", Some(11)),
+            ("two tests", "test", Some(4)),
+            ("a testing example", "test", None),
+            ("an example", "exam", None),
+            ("problem set 31", "problem set 3", None),
+            ("problem set 3's", "problem set 3", Some(0)),
+            ("第二次作业在周三", "作业", Some(9)),
+        ] {
+            assert_eq!(find_name(text, name), found, "{name} in {text}");
+        }
+        assert!(ends_with_name("prepare for", "for") && ends_with_name("请完成", "完成"));
+        assert!(!ends_with_name("the latest", "test"));
         let groups = [vec!["gravity".to_string()], vec!["x".into(), "soil".into()]];
         assert!(has_all("Gravity pulls water out of the soil", &groups));
         assert!(!has_all("Gravity pulls", &groups));
@@ -512,6 +592,26 @@ mod tests {
         assert_eq!(of("Dec 20, 2026"), [Day::Date(date(2026, 12, 20))]);
         assert_eq!(of("Sunday night"), [Day::Weekday(Weekday::Sun)]);
         assert_eq!(of("截止于周日晚上"), [Day::Weekday(Weekday::Sun)]);
+        // It starts at its own first character, whatever stands before it.
+        let after_a_comma = days("作业三截止，周三前做完；Quiz 2 周五");
+        let found: Vec<_> = after_a_comma.iter().map(|c| (c.day, c.words)).collect();
+        assert_eq!(
+            found,
+            [
+                (Day::Weekday(Weekday::Wed), "周三"),
+                (Day::Weekday(Weekday::Fri), "周五")
+            ]
+        );
+        for (month, names) in [
+            (3, &["Mar 2", "March 2", "2 Mar.", "2nd of March"][..]),
+            (9, &["Sep 2", "Sept. 2", "September 2"]),
+            (6, &["Jun 2", "June 2"]),
+            (5, &["May 2", "2 May"]),
+        ] {
+            for name in names {
+                assert_eq!(of(name), [Day::InTheYear(month, 2)], "{name}");
+            }
+        }
         assert_eq!(of("tomorrow"), [Day::From(1)]);
         assert_eq!(of("in three days"), [Day::From(3)]);
         for nothing in [
@@ -520,6 +620,15 @@ mod tests {
             "第5周",
             "Monte Carlo",
             "Sundry",
+            "Mark 2 questions",
+            "Decide 2 topics",
+            "Week 6 Marine Biology",
+            "Maybe 3 of them",
+            "Work through 5 Octave exercises",
+            "第 5 周三次课",
+            "一周五天",
+            "每周一次",
+            "本周日程",
         ] {
             assert_eq!(of(nothing), [], "{nothing}");
         }
@@ -547,7 +656,17 @@ mod tests {
             named(&[("lecture", 4), ("problem set", 3), ("week", 5)])
         );
         assert_eq!(numbered("第5周的讲义"), named(&[("week", 5)]));
-        assert_eq!(numbered("35 percent, the reading 28 percent; lab 2.5"), []);
+        for amount in [
+            "35 percent, the reading 28 percent; lab 2.5",
+            "The lecture gives 35 percent, the reading 28.",
+            "Finish the assignment 1 day before it is due.",
+            "After reading 10 pages, rest.",
+            "This week 4 things are due, and next week 9.",
+            "Give the essay 3 hours and the lab 90 minutes.",
+        ] {
+            assert_eq!(numbered(amount), [], "{amount}");
+        }
+        assert_eq!(numbered("See Reading 2."), named(&[("reading", 2)]));
         assert_eq!(codes("DEM205H7 and DEM 310"), ["DEM205H7", "DEM310"]);
         let quoted = |text: &str| -> Vec<String> {
             quotes(text).into_iter().map(|(_, quote)| quote).collect()
@@ -570,10 +689,17 @@ mod tests {
             quoted("a 5\" pipe is wider than that, \"he says\""),
             [""; 0]
         );
-        assert_eq!(shares("You finished 3 of 6 items"), [(3, 6)]);
-        assert_eq!(shares("three out of the six items"), [(3, 6)]);
-        assert_eq!(shares("4/5 done, one of your plans"), [(4, 5)]);
-        assert_eq!(shares("Finish it by 12/21, the plan says"), []);
+        let shared = |text: &str| -> Vec<(u32, u32, String)> {
+            let all = shares(text).into_iter();
+            all.map(|s| (s.some, s.of, s.what)).collect()
+        };
+        let one = |some, of, what: &str| vec![(some, of, what.to_string())];
+        assert_eq!(shared("You finished 3 of 6 items"), one(3, 6, "items"));
+        assert_eq!(shared("three out of the six items"), one(3, 6, "items"));
+        assert_eq!(shared("two of the four."), one(2, 4, ""));
+        assert_eq!(shared("3 of your 4 deadlines"), one(3, 4, "deadlines"));
+        assert_eq!(shared("4/5 done, one of your plans"), one(4, 5, "done"));
+        assert_eq!(shared("Finish it by 12/21, the plan says"), []);
     }
 
     #[test]

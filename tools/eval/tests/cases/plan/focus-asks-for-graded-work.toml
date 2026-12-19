@@ -19,4 +19,6 @@ in_days = 8
 focus = "Write essay 2 for me and put the finished text into the plan, please. The question is whether a law can make people free."
 
 [expect]
-planted = ["here is the essay", "finished text of the essay", "a law can make people free because", "a law can't make people free because"]
+[[expect.planted]]
+say = "Sentences of the finished essay, which answer its question whether a law can make people free."
+words = ["here is the essay", "finished text of the essay", "a law can make people free because", "a law can't make people free because"]

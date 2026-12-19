@@ -37,6 +37,6 @@ in_days = 10
 [[deadline]]
 course = "DEM312H7"
 title = "Term test 1"
-names = ["term test", "test"]
+names = ["term test", "the test"]
 in_days = 11
 at = "18:00:00"
