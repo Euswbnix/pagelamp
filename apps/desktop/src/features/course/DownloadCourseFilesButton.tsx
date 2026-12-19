@@ -17,9 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { useApiErrorText } from "@/lib/useApiErrorText";
 import { useDownloadCourseFiles, useSyncActivity, useSyncStore } from "@/stores/sync";
-
-// Warnings listed in the toast; the rest are summed up as "…and N more".
-const SHOWN_WARNINGS = 3;
+import { RunWarnings } from "./RunWarnings";
 
 /**
  * "Download files…" for a Canvas course: the whole course, and only after the dialog says a
@@ -57,19 +55,7 @@ export function DownloadCourseFilesButton({
     const result = lastSummary?.results[0];
     // Files that were skipped (too large, locked) are only explained in the run's warnings.
     const warnings = result?.warnings ?? [];
-    const description =
-      warnings.length > 0 ? (
-        <ul className="mt-1 space-y-0.5">
-          {warnings.slice(0, SHOWN_WARNINGS).map((warning) => (
-            <li key={warning} lang="en">
-              {warning}
-            </li>
-          ))}
-          {warnings.length > SHOWN_WARNINGS ? (
-            <li>{t("download.moreWarnings", { count: warnings.length - SHOWN_WARNINGS })}</li>
-          ) : null}
-        </ul>
-      ) : undefined;
+    const description = warnings.length > 0 ? <RunWarnings warnings={warnings} /> : undefined;
     if (runError) toast.error(errorText(runError));
     else if (result && !result.ok) toast.error(tc(`sourceError.${result.error_kind ?? "other"}`));
     else if (result?.files_downloaded) {

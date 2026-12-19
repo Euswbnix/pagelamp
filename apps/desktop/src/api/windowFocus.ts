@@ -13,8 +13,8 @@ const ASKED_ON_PURPOSE: readonly QueryKey[] = [
 
 /**
  * The AI app saves study plans (and the CLI may sync, choose another model or answer for a
- * course) while PageLamp's window is in the background, so refresh what they change when the
- * student comes back to the window. Queries refetch only if something shows them. Mount once, in
+ * course, set its dates or decide about the dates proposed for it) while PageLamp's window is in
+ * the background, so refresh what they change when the student comes back to the window. Queries refetch only if something shows them. Mount once, in
  * the app shell.
  */
 export function useRefreshOnWindowFocus() {
@@ -23,7 +23,16 @@ export function useRefreshOnWindowFocus() {
   useEffect(
     () =>
       api.onWindowFocus(() => {
-        for (const queryKey of [queryKeys.studyPlan(), queryKeys.courses(), queryKeys.status()]) {
+        for (const queryKey of [
+          queryKeys.studyPlan(),
+          queryKeys.courses(),
+          queryKeys.status(),
+          // Every open course's calendar with its proposals, the courses to read syllabi for, and
+          // the courses a course's dates also serve.
+          [...queryKeys.all, "course-calendar"],
+          [...queryKeys.all, "syllabus-offers"],
+          [...queryKeys.all, "session-courses"],
+        ]) {
           void client.invalidateQueries({ queryKey });
         }
         void client.invalidateQueries({

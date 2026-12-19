@@ -9,6 +9,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
 import { useApiErrorText } from "@/lib/useApiErrorText";
+import { RunWarnings } from "../RunWarnings";
+import { translateWithText } from "../timeline/evidence";
 import { useCandidateChoice } from "./useCandidateChoice";
 
 /**
@@ -51,6 +53,8 @@ export function SyllabusSources({ course }: { course: Course }) {
 
 function CandidateRow({ course, candidate }: { course: Course; candidate: CalendarCandidate }) {
   const { t } = useTranslation("proposals");
+  const { t: tc } = useTranslation();
+  const { t: tcourse } = useTranslation("course");
   const errorText = useApiErrorText();
   const download = useDownloadMaterialFiles();
   const { checked, toggle } = useCandidateChoice(course.id, candidate);
@@ -65,11 +69,32 @@ function CandidateRow({ course, candidate }: { course: Course; candidate: Calend
 
   async function downloadIt() {
     if (download.isPending) return;
+    // What the run says on its way: a failed one comes back without its warnings.
+    const said: string[] = [];
+    const named = (key: string) => translateWithText(t, key, {}, { title: candidate.title });
+    const withWarnings = (warnings: string[]) =>
+      warnings.length > 0 ? { description: <RunWarnings warnings={warnings} /> } : undefined;
     try {
-      await download.mutateAsync({ courseId: course.id, materialIds: [candidate.material_id] });
-      toast.success(t("sources.downloaded", { title: candidate.title }));
+      const result = await download.mutateAsync({
+        courseId: course.id,
+        materialIds: [candidate.material_id],
+        onEvent: (event) => {
+          if (event.type === "warning") said.push(event.message);
+        },
+      });
+      // A source that fails (access expired, no connection) and a file that was skipped aren't
+      // errors of the call.
+      if (!result.ok) {
+        toast.error(tc(`sourceError.${result.error_kind ?? "other"}`), withWarnings(said));
+      } else if (result.files_downloaded > 0) {
+        toast.success(named("sources.downloaded"), withWarnings(result.warnings));
+      } else if (result.warnings.length > 0) {
+        toast.warning(named("sources.notDownloaded"), withWarnings(result.warnings));
+      } else {
+        toast.warning(tcourse("download.doneNone"));
+      }
     } catch (error) {
-      toast.error(errorText(error));
+      toast.error(errorText(error), withWarnings(said));
     }
   }
 

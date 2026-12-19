@@ -156,6 +156,7 @@
     "downloadLabel": "Download {{title}} (counts as viewing in Canvas)",
     "downloading": "Downloading…",
     "downloaded": "{{title}} downloaded",
+    "notDownloaded": "{{title}} wasn't downloaded",
     "included": "Read by the scan and the AI",
     "excluded": "{{title}} is left out",
     "readded": "{{title}} is read again",

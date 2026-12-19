@@ -1460,6 +1460,7 @@
 "proposals.sources.listLabel" = "候选资料";
 "proposals.sources.none" = "还没找到课程大纲或课程安排。";
 "proposals.sources.noneToRead" = "PageLamp 里还没有这门课的课程大纲或课程安排，所以没有可以读取的内容。你可以在下面的“课程日期”中自己填写日期。";
+"proposals.sources.notDownloaded" = "%1$@ 没有下载";
 "proposals.sources.question.hint" = "不想读取的可以取消勾选。更改会立即保存，对扫描同样有效。";
 "proposals.sources.question.noLongerRead" = "不再读取：%1$@";
 "proposals.sources.question.none" = "没有勾选任何资料，所以没有可以读取的内容。";

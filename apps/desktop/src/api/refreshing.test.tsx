@@ -12,6 +12,8 @@ import {
   useSetCourseMaterialSharing,
 } from "./ai-queries";
 import { createMockApi } from "./mock";
+import { useCourseCalendar, useSyllabusReadingOffers } from "./proposalQueries";
+import { useSessionCourses } from "./queries";
 import { useRefreshOnWindowFocus } from "./windowFocus";
 
 // What a change or the student's return to the window asks again, and what it doesn't: Codex's
@@ -66,6 +68,32 @@ it("asks for the AI setup again when the window is back, but for Codex and the s
     for (const call of again) expect(call).toHaveBeenCalledTimes(1);
   });
   for (const call of not) expect(call).not.toHaveBeenCalled();
+});
+
+/** What the command line can change of a course's dates, beside the course itself. */
+function Dates() {
+  useRefreshOnWindowFocus();
+  const asked = [
+    useCourseCalendar(DEMO101),
+    useSyllabusReadingOffers(),
+    useSessionCourses(DEMO101),
+  ];
+  return <p>{asked.every((q) => q.isSuccess) ? "All shown" : "Loading"}</p>;
+}
+
+it("reads the proposed dates, the offers and the session's courses again when the window is back", async () => {
+  const api = createMockApi({ latencyMs: 0, syncStepMs: 0, scenario: "demo" });
+  renderWithProviders(<Dates />, { api });
+  await screen.findByText("All shown");
+  const again = [
+    vi.spyOn(api, "courseCalendar"),
+    vi.spyOn(api, "syllabusReadingOffers"),
+    vi.spyOn(api, "sessionCourses"),
+  ];
+  act(() => void window.dispatchEvent(new Event("focus")));
+  await waitFor(() => {
+    for (const call of again) expect(call).toHaveBeenCalledTimes(1);
+  });
 });
 
 it("has saved a sharing answer without waiting for Codex's status", async () => {

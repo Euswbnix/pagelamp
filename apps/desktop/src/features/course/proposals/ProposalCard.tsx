@@ -151,6 +151,12 @@ export function ProposalCard({
     onGone();
   }
 
+  function failed(error: unknown) {
+    toast.error(errorText(error));
+    // Decided elsewhere (the command line, a newer reading): the card goes away too.
+    if (toApiError(error).kind === "not_found") onGone();
+  }
+
   async function onAccept() {
     if (busy || held) return;
     try {
@@ -158,7 +164,7 @@ export function ProposalCard({
       onGone();
       toast.success(t("card.accepted"));
     } catch (error) {
-      toast.error(errorText(error));
+      failed(error);
     }
   }
 
@@ -169,7 +175,7 @@ export function ProposalCard({
       toast.success(t("card.dismissed"));
       onGone();
     } catch (error) {
-      toast.error(errorText(error));
+      failed(error);
     }
   }
 

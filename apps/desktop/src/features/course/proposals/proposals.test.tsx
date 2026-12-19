@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PageLampApi } from "@/api/client";
 import { ApiError } from "@/api/errors";
 import { createMockApi } from "@/api/mock";
-import type { CalendarCandidate, ProposedDate } from "@/api/types";
+import type { CalendarCandidate, ProposedDate, SourceSyncResult } from "@/api/types";
 import { brand } from "@/brand";
 import { addDays } from "@/features/courses/lib/plan";
 import { calendarToInput } from "@/lib/calendarInput";
@@ -54,6 +54,21 @@ describe("calendar proposal cards", () => {
     expect(
       screen.getByText("Found in the syllabus by PageLamp, confirmed by you"),
     ).toBeInTheDocument();
+  });
+
+  it("takes away a card that was decided elsewhere, and says so", async () => {
+    const { user, api, section } = await openProposals(UNLABELLED);
+    const view = await api.courseCalendar(UNLABELLED);
+    // As from the command line, while the page shows the card.
+    for (const { id } of view.proposals) await api.dismissCalendarProposal(id);
+    await user.click(within(section).getByRole("button", { name: "Accept" }));
+    expect(await screen.findByText("We couldn't find that.")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Proposed dates" })).toBeNull(),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Where this course is" })).toHaveFocus(),
+    );
   });
 
   it("asks the student to settle conflicts, then accepts with their choices", async () => {
@@ -406,6 +421,70 @@ describe("materials to read dates from", () => {
     await waitFor(() =>
       expect(within(list).getByRole("checkbox", { name: "Syllabus.pdf" })).toBeChecked(),
     );
+  });
+
+  describe("a download that brings nothing", () => {
+    const TOO_LARGE = "Skipped 'Syllabus.pdf': it is larger than 200 MB.";
+
+    /** Downloads the outline; the run ends with `end`, after saying `warnings` on its way. */
+    async function downloadEndsWith(end: Partial<SourceSyncResult>, warnings: string[] = []) {
+      const { user, api, section } = await openSources(UNLABELLED);
+      const run = api.downloadMaterialFiles.bind(api);
+      vi.spyOn(api, "downloadMaterialFiles").mockImplementation(async (course, _ids, onEvent) => {
+        const result = await run(course, ["no-such-file"], onEvent);
+        for (const message of warnings) {
+          onEvent({ type: "warning", source_id: result.source_id, message });
+        }
+        return { ...result, ...end };
+      });
+      const row = within(section).getByRole("list", { name: "Candidate materials" });
+      const name = "Download Syllabus.pdf (counts as viewing in Canvas)";
+      await user.click(within(row).getByRole("button", { name }));
+      return { again: () => within(row).findByRole("button", { name }) };
+    }
+    const toastOf = async (text: string) => {
+      const toast = (await screen.findByText(text)).closest("[data-sonner-toast]");
+      expect(screen.queryByText("Syllabus.pdf downloaded")).toBeNull();
+      return { type: toast?.getAttribute("data-type"), text: toast?.textContent };
+    };
+
+    it("says why when the source failed, with what it warned of on its way", async () => {
+      const { again } = await downloadEndsWith(
+        { ok: false, error: "401", error_kind: "auth_expired_or_revoked", warnings: [] },
+        [TOO_LARGE],
+      );
+      const { type, text } = await toastOf("Access expired");
+      expect(type).toBe("error");
+      expect(text).toContain(TOO_LARGE);
+      expect(await again()).not.toHaveAttribute("aria-disabled");
+    });
+
+    it("says that a skipped file wasn't downloaded, and why", async () => {
+      await downloadEndsWith({ files_downloaded: 0, warnings: [TOO_LARGE] }, [TOO_LARGE]);
+      const { type, text } = await toastOf("Syllabus.pdf wasn't downloaded");
+      expect(type).toBe("warning");
+      expect(text).toContain(TOO_LARGE);
+    });
+
+    it("says that there was nothing new when the run gives no reason", async () => {
+      await downloadEndsWith({ files_downloaded: 0, warnings: [] });
+      expect((await toastOf("No new files to download")).type).toBe("warning");
+    });
+  });
+
+  it("shows what a download that worked warned of", async () => {
+    const { user, api, section } = await openSources(UNLABELLED);
+    const run = api.downloadMaterialFiles.bind(api);
+    const kept = "Your earlier copy of 'Syllabus.pdf' was kept beside the new one.";
+    vi.spyOn(api, "downloadMaterialFiles").mockImplementation(async (...args) => ({
+      ...(await run(...args)),
+      warnings: [kept],
+    }));
+    await user.click(within(section).getByRole("button", { name: /^Download Syllabus\.pdf/ }));
+    const toast = (await screen.findByText("Syllabus.pdf downloaded")).closest(
+      "[data-sonner-toast]",
+    );
+    expect(toast).toHaveTextContent(kept);
   });
 
   it("leaves a candidate out at the student's request", async () => {

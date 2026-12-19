@@ -156,6 +156,7 @@
     "downloadLabel": "下载 {{title}}（在 Canvas 中算作查看）",
     "downloading": "正在下载…",
     "downloaded": "{{title}} 已下载",
+    "notDownloaded": "{{title}} 没有下载",
     "included": "扫描和 AI 会读取",
     "excluded": "已排除 {{title}}",
     "readded": "会重新读取 {{title}}",

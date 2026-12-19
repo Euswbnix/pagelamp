@@ -10,6 +10,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useApi } from "./context";
+import { toApiError } from "./errors";
 import { queryKeys } from "./queries";
 import type { CourseDatesInput, SyncEvent } from "./types";
 
@@ -23,6 +24,20 @@ export const proposalKeys = {
 function useInvalidateAll() {
   const client = useQueryClient();
   return () => client.invalidateQueries({ queryKey: queryKeys.all });
+}
+
+/**
+ * After a decision about a proposal. One that is no longer there was decided elsewhere (the
+ * command line, a newer reading), so what the page shows is old: it is read again then too.
+ */
+function useDecided() {
+  const invalidate = useInvalidateAll();
+  return {
+    onSuccess: invalidate,
+    onError: async (error: unknown) => {
+      if (toApiError(error).kind === "not_found") await invalidate();
+    },
+  };
 }
 
 export function useCourseCalendar(courseId: string) {
@@ -102,39 +117,39 @@ export function useScanCourseCalendar() {
 
 export function useAcceptCalendarProposal() {
   const api = useApi();
-  const invalidate = useInvalidateAll();
+  const decided = useDecided();
   return useMutation({
     mutationFn: (v: { proposalId: number; edits: CourseDatesInput | null }) =>
       api.acceptCalendarProposal(v.proposalId, v.edits),
-    onSuccess: invalidate,
+    ...decided,
   });
 }
 
 /** Accept a proposal with the dates saved in its form (the student's own). */
 export function useSaveProposalDates() {
   const api = useApi();
-  const invalidate = useInvalidateAll();
+  const decided = useDecided();
   return useMutation({
     mutationFn: (v: { proposalId: number; dates: CourseDatesInput }) =>
       api.saveProposalDates(v.proposalId, v.dates),
-    onSuccess: invalidate,
+    ...decided,
   });
 }
 
 export function useAcceptPassingProposals() {
   const api = useApi();
-  const invalidate = useInvalidateAll();
+  const decided = useDecided();
   return useMutation({
     mutationFn: (v: { proposalIds: number[] }) => api.acceptPassingProposals(v.proposalIds),
-    onSuccess: invalidate,
+    ...decided,
   });
 }
 
 export function useDismissCalendarProposal() {
   const api = useApi();
-  const invalidate = useInvalidateAll();
+  const decided = useDecided();
   return useMutation({
     mutationFn: (v: { proposalId: number }) => api.dismissCalendarProposal(v.proposalId),
-    onSuccess: invalidate,
+    ...decided,
   });
 }

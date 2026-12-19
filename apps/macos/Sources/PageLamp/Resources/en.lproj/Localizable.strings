@@ -1460,6 +1460,7 @@
 "proposals.sources.listLabel" = "Candidate materials";
 "proposals.sources.none" = "No outline or schedule found yet.";
 "proposals.sources.noneToRead" = "PageLamp has no outline or schedule of this course yet, so there is nothing to read. You can enter the dates yourself, under “Course dates” further down.";
+"proposals.sources.notDownloaded" = "%1$@ wasn't downloaded";
 "proposals.sources.question.hint" = "Untick any you don't want read. This is saved right away, for the scan too.";
 "proposals.sources.question.noLongerRead" = "No longer read: %1$@";
 "proposals.sources.question.none" = "Nothing is ticked, so there is nothing to read.";
