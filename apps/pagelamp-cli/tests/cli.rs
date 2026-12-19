@@ -705,7 +705,12 @@ fn one_date_keeps_the_other_and_a_policy_keeps_its_note() {
         ))
     };
     let saved = || {
-        let course = &json_out(&pagelamp(&home, &["--json", "courses"]))[0]["course"];
+        // (From mid-January 2027 its dates make it a past course.)
+        let courses = json_out(&pagelamp(&home, &["--json", "courses", "--all"]));
+        let course = (courses.as_array().unwrap().iter())
+            .map(|summary| &summary["course"])
+            .find(|course| course["code"] == "DEMO101")
+            .unwrap();
         (
             course["ai_policy"].clone(),
             course["ai_policy_note"].clone(),
