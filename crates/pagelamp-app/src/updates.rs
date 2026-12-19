@@ -346,10 +346,13 @@ impl App {
             }
             // 0.1 never recorded a version: for the desktop app it is an update if 0.1 left
             // data behind, as it was when this app opened the data dir (a new user's onboarding
-            // adds a source before the shell asks for its startup tasks). The Mac app never ran
-            // before: its first run, with nothing to show.
+            // adds a source before the shell asks for its startup tasks), and no disclosure was
+            // confirmed: 0.1 had no settings, so that one means a new user quit during the
+            // onboarding. The Mac app never ran before: its first run, with nothing to show.
             None => {
-                let upgrade = shell == Shell::Desktop && self.state.used_before_at_open;
+                let onboarding = store.setting_or_absent::<bool>(DISCLOSURE_KEY)?.is_some();
+                let upgrade =
+                    shell == Shell::Desktop && self.state.used_before_at_open && !onboarding;
                 (upgrade.then_some(all), None)
             }
         };

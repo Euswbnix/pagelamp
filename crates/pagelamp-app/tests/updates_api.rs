@@ -131,6 +131,28 @@ fn a_new_user_who_adds_a_source_before_startup_tasks_sees_no_whats_new() {
 }
 
 #[test]
+fn a_new_user_who_quits_during_the_first_run_screens_sees_no_whats_new() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = data_dir(&temp);
+    let courses = temp.path().join("Courses");
+    std::fs::create_dir_all(courses.join("DEMO101 Intro")).unwrap();
+    std::fs::write(courses.join("DEMO101 Intro/notes.txt"), "demo").unwrap();
+    {
+        let app = open(&data);
+        app.acknowledge_update_disclosure().unwrap();
+        app.add_folder_source(&courses, None, None).unwrap();
+    }
+    let tasks = open(&data)
+        .startup_tasks(at("2026-10-01T09:00:00Z"))
+        .unwrap();
+    assert_eq!((tasks.whats_new, tasks.updated_from), (None, None));
+    assert!(
+        tasks.update_check_due,
+        "the first screen explained the check"
+    );
+}
+
+#[test]
 fn the_same_version_again_shows_nothing() {
     let temp = tempfile::tempdir().unwrap();
     let data = data_dir(&temp);
