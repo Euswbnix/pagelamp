@@ -32,9 +32,9 @@ describe("≈ $x before Generate", () => {
       <GenerateButton request={reading(DEMO101)} onGenerate={onGenerate} />,
       { api },
     );
-    expect(await screen.findByText("≈ $0.04 at most")).toBeInTheDocument();
-    expect(generate()).toHaveAccessibleDescription("Estimated cost: ≈ $0.04 at most");
-    expect(screen.getByText("Up to 15K tokens in and 6K out")).toBeInTheDocument();
+    expect(await screen.findByText("≈ $0.06 at most")).toBeInTheDocument();
+    expect(generate()).toHaveAccessibleDescription("Estimated cost: ≈ $0.06 at most");
+    expect(screen.getByText("Up to 15K tokens in and 10K out")).toBeInTheDocument();
     await user.click(generate());
     expect(onGenerate).toHaveBeenCalledWith({ overrideBudget: false });
   });
@@ -45,7 +45,7 @@ describe("≈ $x before Generate", () => {
       <GenerateButton request={reading(DEMO101)} onGenerate={onGenerate} />,
       { scenario: "ai-budget" },
     );
-    expect(await screen.findByText("This would go over this month's budget.")).toBeInTheDocument();
+    expect(await screen.findByText("This could go over this month's budget.")).toBeInTheDocument();
     expect(generate()).toHaveAttribute("aria-disabled", "true");
     await user.click(generate());
     expect(onGenerate).not.toHaveBeenCalled();
@@ -61,7 +61,7 @@ describe("≈ $x before Generate", () => {
       { scenario: "ai-budget" },
     );
     const estimate = vi.spyOn(api, "estimateGeneration");
-    expect(await screen.findByText("This would go over this month's budget.")).toBeInTheDocument();
+    expect(await screen.findByText("This could go over this month's budget.")).toBeInTheDocument();
     await user.click(screen.getByLabelText("Go over the budget this time"));
     expect(generate()).not.toHaveAttribute("aria-disabled");
     await act(async () => {
@@ -399,7 +399,7 @@ describe("a model that a server on this computer may run in the cloud", () => {
     const unpriced = await screen.findByRole("button", { name: "Use it anyway" });
     await vi.waitFor(() => expect(unpriced).toHaveFocus());
     expect(unpriced).toHaveAccessibleDescription(
-      "Its cost can't be estimated and doesn't count toward your monthly budget. Its runs are still counted in tokens.",
+      "Its cost can't be estimated beforehand, so your monthly budget holds back none of its runs. It counts toward the budget only with OpenRouter, which says what it charged. Its tokens are always counted.",
     );
     expect(screen.getByText("May run in the cloud; no cost estimate")).toBeInTheDocument();
     expect(generate()).toHaveAttribute("aria-disabled", "true");

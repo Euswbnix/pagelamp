@@ -263,7 +263,7 @@ describe("Course → Explain: what the facade does", () => {
     await waitFor(() => expect(include).toHaveAttribute("aria-disabled", "true"));
     const includeTick = within(lineOf(include)).getByRole("checkbox", { name: TICK });
     expect(
-      within(lineOf(include)).getByText("This would go over this month's budget."),
+      within(lineOf(include)).getByText("This could go over this month's budget."),
     ).toBeInTheDocument();
     await user.click(include);
     expect(explain).toHaveBeenCalledTimes(1);

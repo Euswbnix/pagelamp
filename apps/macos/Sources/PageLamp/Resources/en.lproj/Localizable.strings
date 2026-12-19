@@ -43,7 +43,7 @@
 "ai.backend.turnOnCloud" = "Allow its cloud models";
 "ai.backend.whatsShared" = "What's shared";
 "ai.blocked.backend_disabled_in_this_build" = "This service isn't available in this version of PageLamp.";
-"ai.blocked.budget_reached" = "This would go over this month's budget.";
+"ai.blocked.budget_reached" = "This could go over this month's budget.";
 "ai.blocked.coding_plan_key" = "This key is from a coding plan, which PageLamp can't use.";
 "ai.blocked.course_ai_turned_off" = "You turned AI off for this course's materials.";
 "ai.blocked.course_hidden" = "This course is hidden.";
@@ -56,7 +56,7 @@
 "ai.blocked.no_model_chosen" = "Choose a model for this in Settings → AI models.";
 "ai.blocked.no_readable_materials" = "No materials PageLamp can read.";
 "ai.blocked.nothing_to_write" = "There's nothing to write about this week yet: no active course, no deadline in the next 7 days and no study plan item.";
-"ai.blocked.price_unknown_not_acknowledged" = "PageLamp has no price for this model, so its cost doesn't count toward your monthly budget. Confirm to use it.";
+"ai.blocked.price_unknown_not_acknowledged" = "PageLamp has no price for this model, so your monthly budget holds back none of its runs. Its cost counts toward the budget only with OpenRouter, which says what it charged. Confirm to use it.";
 "ai.blocked.source_choices_unreadable" = "PageLamp can't read which of this course's materials you left out, so it sends none of their text.";
 "ai.blocked.weekly_run_cap_reached" = "You've reached this week's run limit.";
 "ai.budget.amount" = "Budget in US dollars";
@@ -206,12 +206,12 @@
 "ai.estimate.label" = "Estimated cost:";
 "ai.estimate.lessThan" = "≈ less than %1$@";
 "ai.estimate.noPrice" = "No price for this model";
-"ai.estimate.overBudget" = "This would go over this month's budget.";
+"ai.estimate.overBudget" = "This could go over this month's budget.";
 "ai.estimate.overrideBudget" = "Go over the budget this time";
 "ai.estimate.readDisclosure" = "Read it now";
 "ai.estimate.upTo" = "≈ %1$@ at most";
 "ai.estimate.useUnpriced" = "Use it anyway";
-"ai.estimate.useUnpricedHint" = "Its cost can't be estimated and doesn't count toward your monthly budget. Its runs are still counted in tokens.";
+"ai.estimate.useUnpricedHint" = "Its cost can't be estimated beforehand, so your monthly budget holds back none of its runs. It counts toward the budget only with OpenRouter, which says what it charged. Its tokens are always counted.";
 "ai.features.badge.cloud" = "may run in the cloud";
 "ai.features.badge.noPrice" = "no price";
 "ai.features.badge.onDevice" = "on this computer";
@@ -229,7 +229,7 @@
 "ai.features.name.study_plan" = "Study plans";
 "ai.features.name.weekly_explanation" = "Weekly explanations";
 "ai.features.name.weekly_note" = "Weekly notes";
-"ai.features.noPriceNote" = "PageLamp has no price for %1$@, so its cost can't be estimated and doesn't count toward your monthly budget. You'll be asked to confirm before its first run.";
+"ai.features.noPriceNote" = "PageLamp has no price for %1$@, so its cost can't be estimated beforehand and your monthly budget holds back none of its runs. It counts toward the budget only with OpenRouter, which says what it charged. You'll be asked to confirm before its first run.";
 "ai.features.notSet" = "Not set";
 "ai.features.saved" = "Saved";
 "ai.features.test" = "Test";
@@ -254,7 +254,9 @@
 "ai.modelError.billing_or_quota" = "The provider says your account is out of credit or over its quota.";
 "ai.modelError.content_filtered" = "The provider's content filter stopped the answer.";
 "ai.modelError.context_too_long" = "This is too much text for the model.";
+"ai.modelError.cut_off" = "The model's answer got too long and was cut off. Try again, or choose another model.";
 "ai.modelError.invalid_request" = "The provider refused the request.";
+"ai.modelError.key_needs_workspace" = "This API key covers a whole organization. Create a key for one workspace in the Claude Console, then use that one here.";
 "ai.modelError.model_not_found" = "The provider doesn't offer this model (any more).";
 "ai.modelError.network" = "Couldn't reach the provider. Check your connection and the address.";
 "ai.modelError.not_signed_in" = "You're not signed in to this service.";
@@ -2075,7 +2077,7 @@
 "weeklyNote.settings.costCloudViaLocal" = "With %1$@ · %2$@, which may run in the cloud (no cost estimate).";
 "weeklyNote.settings.costKey" = "With %1$@ · %2$@: %3$@ each Monday, counted toward your monthly budget.";
 "weeklyNote.settings.costLocal" = "With %1$@ · %2$@, on this computer.";
-"weeklyNote.settings.costUnpriced" = "With %1$@ · %2$@. PageLamp has no price for this model, so its cost can't be estimated and doesn't count toward your monthly budget.";
+"weeklyNote.settings.costUnpriced" = "With %1$@ · %2$@. PageLamp has no price for this model, so its cost can't be estimated beforehand and your monthly budget holds back none of its runs. It counts toward the budget only with OpenRouter, which says what it charged.";
 "weeklyNote.settings.costWeekEmpty" = "With %1$@ · %2$@, counted toward your monthly budget (what it costs depends on the week).";
 "weeklyNote.settings.paused" = "Paused: the weekly note's model is no longer an API key or a model on this computer.";
 "weeklyNote.settings.prepare" = "Prepare my weekly note when I open PageLamp on Monday";

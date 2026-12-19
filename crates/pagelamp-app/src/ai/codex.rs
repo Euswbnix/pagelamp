@@ -15,19 +15,20 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use chrono::{Datelike, Duration, Local, TimeZone, Utc};
 use pagelamp_core::ai::{AiFeature, Effort, ModelErrorKind};
 use pagelamp_core::ai_gate::{GatedContext, assemble};
 use pagelamp_core::paths;
-use pagelamp_llm::CancellationToken;
 use pagelamp_llm::codex::{
     self, CodexError, CodexHome, Exec, ExecRequest, InstallError, InstallEvent, Runtime, Version,
     login,
 };
 use pagelamp_llm::suggest::SUGGESTED_FEATURES;
+use pagelamp_llm::{CancellationToken, MaySend, NextCall};
 
+use super::ledger::{Billing, RunLedger};
 use super::settings::{self, OutdatedSeen, WeeklyCap};
 use super::{
     AI_FEATURES, AdminVisibility, ChatGptPlanType, CodexLogin, CodexLoginMethod, CodexLoginState,
@@ -634,7 +635,10 @@ impl App {
         });
         let fallback = codex::pin().models.fallback.get(request.feature);
         let run_folder = super::run::run_folder_name(request.generation_id);
-        let (may_send, sent) = super::run::SentFlag::noting(request.may_send.clone(), cancel);
+        let ledger = RunLedger::new(self, request, Billing::Plan)?;
+        let before_call = ledger.before_call(request);
+        let nothing_yet = pagelamp_llm::Usage::default();
+        let may_send: MaySend = Arc::new(move || before_call(&nothing_yet) == NextCall::Send);
         let exec_request = ExecRequest {
             prompt: &request.prompt,
             model,
@@ -652,17 +656,9 @@ impl App {
             )
             .await
         };
-        let plan = super::run::Billing::Plan;
         match result {
             Ok(outcome) => {
-                let cost = self.record_run_usage(
-                    request.backend,
-                    &outcome.model,
-                    request.feature,
-                    outcome.usage,
-                    plan,
-                    "ok",
-                )?;
+                let cost = ledger.close(&outcome.model, &outcome.usage, "ok");
                 on_event(super::GenEvent::Usage { usage: cost.usage });
                 let json = match schema {
                     Some(_) => Some(serde_json::from_str(&outcome.text).map_err(|_| {
@@ -682,20 +678,19 @@ impl App {
                 })
             }
             Err(err) => {
-                if counts_as_run(&err, sent.get()) {
+                let nothing_sent = ledger.nothing_sent();
+                if counts_as_run(&err, nothing_sent.is_none()) {
                     let outcome = if matches!(err, CodexError::Cancelled) {
                         "cancelled"
                     } else {
                         "failed"
                     };
-                    self.record_run_usage(
-                        request.backend,
-                        model,
-                        request.feature,
-                        pagelamp_llm::Usage::default(),
-                        plan,
-                        outcome,
-                    )?;
+                    ledger.close(model, &pagelamp_llm::Usage::default(), outcome);
+                } else {
+                    ledger.take_back()?;
+                }
+                if let (CodexError::Cancelled, Some(why)) = (&err, nothing_sent) {
+                    return Err(why);
                 }
                 if let CodexError::Failed { kind } = err {
                     self.note_outdated(kind, &binary)?;

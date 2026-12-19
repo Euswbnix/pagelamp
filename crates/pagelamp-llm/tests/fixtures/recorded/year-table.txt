@@ -1,0 +1,97 @@
+<course_structure>
+Course: DEMO231 Measuring Things
+Today: 2026-12-18
+</course_structure>
+<course_material id="c1" title="Syllabus.html" locator="§ DEMO231 Measuring Things">
+DEMO231 Measuring Things
+
+A full-year course, 2026-27, on Tuesdays. No class in the reading weeks (October 26-30, 2026 and February 15-19, 2027).
+</course_material>
+<course_material id="c2" title="Syllabus.html" locator="§ Fall">
+Fall
+
+Week
+Tuesday
+Topic
+1
+Sep 8, 2026
+Why measure
+2
+Sep 15, 2026
+Length
+3
+Sep 22, 2026
+Weight
+4
+Sep 29, 2026
+Time
+5
+Oct 6, 2026
+Heat
+6
+Oct 13, 2026
+Electric units
+7
+Oct 20, 2026
+Maps and measures
+8
+Nov 3, 2026
+Error
+9
+Nov 10, 2026
+Averages
+10
+Nov 17, 2026
+Money as a measure
+11
+Nov 24, 2026
+The metre
+12
+Dec 1, 2026
+Review
+</course_material>
+<course_material id="c3" title="Syllabus.html" locator="§ Winter">
+Winter
+
+Week
+Tuesday
+Topic
+13
+Jan 12, 2027
+Measuring people
+14
+Jan 19, 2027
+Intelligence tests
+15
+Jan 26, 2027
+Height and health
+16
+Feb 2, 2027
+Measuring pain
+17
+Feb 9, 2027
+Measuring cities
+18
+Feb 23, 2027
+Noise maps
+19
+Mar 2, 2027
+Measuring the sea
+20
+Mar 9, 2027
+Measuring speed
+21
+Mar 16, 2027
+Very small things
+22
+Mar 23, 2027
+Very large things
+23
+Mar 30, 2027
+Measuring change
+24
+Apr 6, 2027
+Review and fair
+
+First class of the course: September 8, 2026. Last class before the winter break: December 1, 2026. First class of the winter half: January 12, 2027. Last class: Apr 6, 2027.
+</course_material>

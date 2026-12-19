@@ -7,18 +7,39 @@ pub(crate) mod ollama;
 pub(crate) mod openai_chat;
 pub(crate) mod openai_responses;
 
+use std::borrow::Cow;
+
 use pagelamp_core::ai::ModelErrorKind;
 use reqwest::header::HeaderMap;
 
 use crate::error::ModelError;
-use crate::profile::ProviderProfile;
-use crate::request::{GenerateRequest, JsonTier, StopReason, Usage};
+use crate::estimate::{cjk_tenths, count_tokens_upper, input_tokens};
+use crate::profile::{ProviderProfile, Wire};
+use crate::request::{GenerateRequest, JsonTier, OutputSpec, StopReason, Usage};
 use crate::sse::{Framing, RawEvent};
 
 /// The static repair instruction: sent after an answer that didn't match the format, with that
-/// answer as the model's own previous turn. No other text is ever added to a prompt.
+/// answer as the model's own previous turn. This and `FORMAT_INSTRUCTION` are all the text ever
+/// added to a prompt.
 pub(crate) const REPAIR_INSTRUCTION: &str = "Your previous answer did not match the required \
      JSON format. Reply again with only the JSON object, exactly in the required format.";
+
+/// Added to the instructions, with the schema after it, where the provider doesn't enforce the
+/// schema: the model would never see the format otherwise.
+pub(crate) const FORMAT_INSTRUCTION: &str = "Answer with one JSON object and nothing else: no \
+     explanation, no code fence. It must match this JSON schema:";
+
+/// The instructions to send for `req` at `tier`: the prompt's own, and below the native tier the
+/// answer's schema with them (built from its type: no course data).
+pub(crate) fn instructions(req: &GenerateRequest, tier: JsonTier) -> Cow<'_, str> {
+    let own = req.prompt.instructions();
+    match &req.output {
+        OutputSpec::Json { schema, .. } if tier != JsonTier::NativeSchema => {
+            Cow::Owned(format!("{own}\n\n{FORMAT_INSTRUCTION}\n{schema}"))
+        }
+        _ => Cow::Borrowed(own),
+    }
+}
 
 /// How to build one request body beyond the `GenerateRequest` itself.
 #[derive(Clone, Copy, Debug)]
@@ -27,6 +48,24 @@ pub(crate) struct BodyOptions<'a> {
     pub tier: JsonTier,
     /// The model's previous answer, when asking it to repair that answer.
     pub repair: Option<&'a str>,
+}
+
+/// The input tokens of the request for `req` with `options`, as estimated.
+pub(crate) fn request_tokens(wire: Wire, req: &GenerateRequest, options: BodyOptions<'_>) -> u64 {
+    let previous = options
+        .repair
+        .map_or(0, |text| count_tokens_upper(text, cjk_tenths(wire)));
+    input_tokens(wire, &req.prompt, &req.output) + previous
+}
+
+/// The output limit to send with it: the estimate counts with the same.
+pub(crate) fn output_limit(
+    req: &GenerateRequest,
+    profile: &ProviderProfile,
+    options: BodyOptions<'_>,
+) -> u32 {
+    let input = request_tokens(profile.wire, req, options);
+    profile.output_limit(&req.model, req.max_output_tokens, input)
 }
 
 /// One entry of a provider's model list.
@@ -43,7 +82,11 @@ pub(crate) struct ListedModel {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Step {
     Text(String),
+    /// Thinking the service shows: billed as output, and only counted.
+    Thinking(String),
     Usage(Usage),
+    /// What the provider says the call cost, in micro-dollars.
+    Cost(u64),
     /// The answer is complete.
     Done {
         stop: StopReason,
@@ -70,7 +113,7 @@ pub(crate) trait Dialect {
     ) -> serde_json::Value;
     fn on_event(state: &mut Self::State, event: &RawEvent) -> Result<Vec<Step>, ModelError>;
     /// The stream ended without a `Done` step: what it means (`None`: it broke off).
-    fn on_end(_state: &mut Self::State) -> Option<Step> {
+    fn on_end(_state: &mut Self::State) -> Option<Result<Step, ModelError>> {
         None
     }
     /// An error response (`status` ≥ 400) as a model error.

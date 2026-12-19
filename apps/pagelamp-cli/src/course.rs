@@ -396,6 +396,7 @@ pub async fn calendar(
             let options = ReadCalendarOptions {
                 override_budget: over_budget,
             };
+            stop_on_ctrl_c(app, &generation_id);
             let read = app
                 .read_course_calendar(course, &generation_id, options, |event| {
                     if let GenEvent::Started {
@@ -438,6 +439,22 @@ pub async fn calendar(
     }
     print_calendar_view(&view, course);
     Ok(())
+}
+
+/// Ctrl-C stops run `id` and waits for its end, so what it used is counted. A second one ends the
+/// process at once (then the run's estimate is counted).
+fn stop_on_ctrl_c(app: &App, id: &str) {
+    let (app, id) = (app.clone(), id.to_string());
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_err() {
+            return;
+        }
+        let _ = app.cancel_generation(&id); // (a run that ended is fine)
+        eprintln!("Stopping… Press Ctrl-C again to quit at once.");
+        if tokio::signal::ctrl_c().await.is_ok() {
+            std::process::exit(130);
+        }
+    });
 }
 
 /// `pagelamp course sharing <course>` without an answer: the one given so far, and what each
