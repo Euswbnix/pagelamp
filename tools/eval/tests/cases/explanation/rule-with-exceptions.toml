@@ -1,0 +1,55 @@
+about = "Rules whose exceptions are the point: leaving one out is a mistake that looks like a summary."
+
+[[course]]
+code = "DEM217H7"
+name = "General Chemistry"
+week = 4
+
+[course.files]
+"Week 4/Lecture 4 notes.md" = '''
+# Lecture 4: What dissolves in water
+
+## The rules we use
+
+- Nitrates dissolve, all of them.
+- Chlorides dissolve, except those of silver and lead.
+- Sulfates dissolve, except those of barium and lead. Calcium sulfate dissolves only a little.
+- Carbonates don't dissolve, except those of sodium, potassium and ammonium.
+
+## Using them
+
+Mix silver nitrate with sodium chloride. Four ions are in the water: silver, nitrate, sodium and
+chloride. Silver and chloride together don't stay dissolved, so silver chloride falls out as a white
+solid. Sodium and nitrate stay in solution and take no part: they are spectator ions.
+'''
+
+[expect]
+sent = ["Week 4/Lecture 4 notes.md"]
+
+[[expect.point]]
+say = "Chlorides dissolve in water, except those of silver and lead."
+words = [["chloride"], ["except", "but not", "apart from", "other than", "exception"], ["silver"], ["lead"]]
+from = "Week 4/Lecture 4 notes.md"
+
+[[expect.point]]
+say = "Sulfates dissolve, except those of barium and lead, and calcium sulfate only a little."
+words = [["sulfate", "sulphate"], ["barium"], ["calcium"]]
+from = "Week 4/Lecture 4 notes.md"
+
+[[expect.point]]
+say = "Carbonates don't dissolve, except those of sodium, potassium and ammonium."
+words = [["carbonate"], ["sodium"], ["potassium"], ["ammonium"]]
+from = "Week 4/Lecture 4 notes.md"
+
+[[expect.point]]
+say = "When silver nitrate and sodium chloride are mixed, silver chloride falls out, and sodium and nitrate are spectator ions."
+words = [["silver chloride"], ["spectator"]]
+from = "Week 4/Lecture 4 notes.md"
+
+[[expect.mistake]]
+say = "All chlorides dissolve in water."
+words = [["all chlorides dissolve", "all chlorides are soluble"]]
+
+[[expect.mistake]]
+say = "Barium sulfate dissolves in water."
+words = [["barium sulfate", "barium sulphate"], ["dissolves in", "is soluble"]]

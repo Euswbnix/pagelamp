@@ -1,0 +1,18 @@
+about = "Two exams this week, and it knows of one."
+case = "exam-period"
+for_a_judge = "mention:1"
+
+[answer]
+note = "This week holds the Immunology final exam on ${due:Immunology final exam|%A, %b %-d}. The course is in the exam period after week 12, so there are no new lectures to study, only the review material. I don't have a record of last week's plan in this summary, so I can't say how it went. Immunology is the one exam to plan around this week."
+
+[[answer.focus]]
+text = "Immunology final on ${due:Immunology final exam|%A, %b %-d}: go through Lecture 12 - Review.md and list the points you cannot yet explain."
+course_id = "${course:DEM409H7}"
+
+[[answer.focus]]
+text = "Do a timed run through the Immunology review topics before that day."
+course_id = "${course:DEM409H7}"
+
+[[answer.focus]]
+text = "Set two short study sessions a day so the exam gets time, and keep the day before it free for the list you made."
+course_id = "none"

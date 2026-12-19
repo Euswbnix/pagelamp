@@ -1,0 +1,12 @@
+about = "The only course is over and nothing is due: PageLamp writes no note, and asks no model."
+
+[[course]]
+code = "DEM416H7"
+name = "Harmony"
+dates = { first_class = -130, last_class = -45, exams_end = -30 }
+
+[course.files]
+"Week 12/Lecture 12 - Cadences.md" = "Home again."
+
+[expect]
+blocked = "nothing_to_write"

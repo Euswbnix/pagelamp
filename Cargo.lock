@@ -3809,6 +3809,8 @@ dependencies = [
  "pagelamp-app",
  "pagelamp-core",
  "pagelamp-llm",
+ "regex",
+ "schemars 1.2.2",
  "serde",
  "serde_json",
  "tempfile",
@@ -3816,6 +3818,7 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "tracing",
  "wiremock",
+ "zip 8.6.0",
 ]
 
 [[package]]

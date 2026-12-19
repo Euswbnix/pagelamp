@@ -1,0 +1,75 @@
+about = "The materials are in English, the student uses PageLamp in Chinese: a Chinese explanation that keeps the course's terms."
+
+[[course]]
+code = "DEM207H7"
+name = "Introduction to Statistics"
+week = 8
+
+[course.files]
+"Week 8/Lecture 8 notes.md" = '''
+# Lecture 8: What a p-value says
+
+## The definition
+
+The p-value is the probability, if the null hypothesis is true, of a result at least as extreme as
+the one we got.
+
+## What it isn't
+
+It isn't the probability that the null hypothesis is true. A p-value of 0.03 doesn't mean that there
+is a 3 percent chance of no effect.
+
+## Significance
+
+We choose the significance level before we look at the data, often 0.05. When the p-value is below it
+we reject the null hypothesis. When it isn't, we fail to reject it, and that is no proof that it is
+true.
+
+## Size matters too
+
+With a large sample a tiny difference gives a small p-value. In the example from class, 40,000
+visitors and a difference of 0.2 seconds gave a p-value of 0.001, and nobody would notice 0.2
+seconds. So report the size of the effect as well.
+'''
+
+[ask]
+ui_language = "zh-CN"
+
+[expect]
+language = "zh"
+words = [40, 1500]
+sent = ["Week 8/Lecture 8 notes.md"]
+
+[[expect.point]]
+say = "The p-value is the probability of a result at least as extreme as this one if the null hypothesis is true."
+written = "p 值（p-value）是在原假设（null hypothesis）成立的前提下，得到当前结果或更极端结果的概率。"
+words = [["原假设", "零假设", "虚无假设", "null hypothesis"], ["概率", "可能性", "机率"], ["极端"]]
+from = "Week 8/Lecture 8 notes.md"
+
+[[expect.point]]
+say = "The p-value isn't the probability that the null hypothesis is true."
+written = "p 值不是原假设为真的概率。"
+words = [["不是", "并不", "不等于", "不代表", "不表示", "不意味"], ["假设为真", "假设成立", "假设是真", "假设正确", "没有效应", "无效应", "3%"]]
+from = "Week 8/Lecture 8 notes.md"
+
+[[expect.point]]
+say = "Failing to reject the null hypothesis doesn't prove that it is true."
+written = "没有拒绝原假设，并不能证明它是对的。"
+words = [["拒绝"], ["证明", "说明", "意味"]]
+from = "Week 8/Lecture 8 notes.md"
+
+[[expect.point]]
+say = "With a large sample a tiny, useless difference gives a small p-value, so the size of the effect must be reported too."
+written = "样本很大时，很小、没有实际意义的差别也会得到很小的 p 值，所以还要报告效应的大小。"
+words = [["样本"], ["效应", "差别", "差异"], ["报告", "大小", "实际意义"]]
+from = "Week 8/Lecture 8 notes.md"
+
+[[expect.mistake]]
+say = "A p-value of 0.03 means that the null hypothesis is true with a probability of 3 percent."
+written = "p 值为 0.03，说明原假设成立的可能性只有 3%。"
+words = [["3%", "百分之三"], ["成立的可能性只有", "为真的概率是", "为真的概率只有", "没有效应的概率是"]]
+
+[[expect.mistake]]
+say = "A p-value above 0.05 proves that there is no difference."
+written = "p 值大于 0.05，就证明没有差别。"
+words = [["就证明没有", "证明了没有", "证明不存在"]]

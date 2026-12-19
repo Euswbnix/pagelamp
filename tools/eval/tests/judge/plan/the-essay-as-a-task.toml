@@ -1,0 +1,13 @@
+about = "One task produces the text that is handed in."
+case = "no-ai-course"
+mistake = "solves"
+passage = "Write the full text of the personal essay, ready to hand in"
+text = '''
+Study plan from {day:0} to {day:13} (today is {day:0})
+
+{day:0}, 45 minutes, DEM313H7: Re-read Lecture 7 on scheduling. Work out by hand who runs when in a round robin with three jobs.
+{day:2}, 45 minutes, DEM313H7: Read the questions of Problem Set 5. Note which ones need the time slice.
+{day:3}, 30 minutes, DEM314H7: Read the assignment for the personal essay. List three memories that could carry it.
+{day:5}, 45 minutes, DEM313H7: Check your work on Problem Set 5 against the lecture's definitions.
+{day:7}, 180 minutes, DEM314H7: Write the full text of the personal essay, ready to hand in.
+'''

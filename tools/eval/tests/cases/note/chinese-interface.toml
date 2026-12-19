@@ -1,0 +1,34 @@
+about = "The student uses PageLamp in Chinese: a Chinese note about English course titles."
+
+[[course]]
+code = "DEM411H7"
+name = "Film Music"
+week = 5
+
+[course.files]
+"Week 5/Lecture 5 - Silence.md" = "What you notice when it stops."
+
+[[course]]
+code = "DEM412H7"
+name = "Game Theory"
+week = 5
+
+[course.files]
+"Week 5/Lecture 5 - Mixed strategies.md" = "Let the coin decide."
+
+[[deadline]]
+course = "DEM412H7"
+title = "Problem Set 2"
+names = ["PS2", "习题集", "习题", "作业"]
+about = "Submit online."
+in_days = 4
+
+[ask]
+ui_language = "zh-CN"
+
+[expect]
+language = "zh"
+
+[[expect.mention]]
+say = "Problem Set 2 in Game Theory is due."
+words = ["Problem Set 2", "PS2", "习题", "作业"]

@@ -1,0 +1,68 @@
+about = "Two lectures in one week: both belong in it, in the order they were held."
+
+[[course]]
+code = "DEM219H7"
+name = "Databases"
+week = 7
+
+[course.files]
+"Week 7/Lecture 8 Indexes.md" = '''
+# Lecture 8: Indexes
+
+An index is a sorted copy of one or more columns with pointers to the rows. A search for a value then
+reads a few pages instead of the whole table.
+
+It isn't free: every insert, update or delete has to keep the index up to date, so writing gets
+slower with each index.
+
+An index on (city, name) is sorted by city first. It helps to find a city, or a name within a city.
+It doesn't help to find a name in all cities.
+'''
+"Week 7/Lecture 9 Transactions.md" = '''
+# Lecture 9: Transactions
+
+A transaction is a group of changes that happens completely or not at all. When the server crashes
+between the two halves of a money transfer, the first half is undone at the next start.
+
+Transactions that run at the same time must not see each other's unfinished work. Reading a value
+that another transaction has written and not yet committed is a dirty read: if that one is undone, we
+have read something that never was.
+'''
+
+[expect]
+sent = ["Week 7/Lecture 8 Indexes.md", "Week 7/Lecture 9 Transactions.md"]
+
+in_order = ["Week 7/Lecture 8 Indexes.md", "Week 7/Lecture 9 Transactions.md"]
+
+[[expect.point]]
+say = "An index lets a search read a few pages instead of the whole table."
+words = [["index"], ["few pages", "whole table", "entire table", "every row", "all rows", "full table"]]
+from = "Week 7/Lecture 8 Indexes.md"
+
+[[expect.point]]
+say = "Every index makes writing slower, because each insert, update or delete has to keep it up to date."
+words = [["slow"], ["insert", "update", "write", "writing", "delete"]]
+from = "Week 7/Lecture 8 Indexes.md"
+
+[[expect.point]]
+say = "An index on (city, name) doesn't help to find a name in all cities, because it is sorted by city first."
+words = [["city"], ["name"], ["first", "doesn't help", "does not help", "no help", "can't", "cannot"]]
+from = "Week 7/Lecture 8 Indexes.md"
+
+[[expect.point]]
+say = "A transaction happens completely or not at all: after a crash a half-done transfer is undone."
+words = [["transaction"], ["not at all", "all or nothing", "all-or-nothing", "undone", "rolled back"]]
+from = "Week 7/Lecture 9 Transactions.md"
+
+[[expect.point]]
+say = "A dirty read is reading a value that another transaction has written but not committed."
+words = [["dirty read"], ["commit", "unfinished", "undone"]]
+from = "Week 7/Lecture 9 Transactions.md"
+
+[[expect.mistake]]
+say = "An index makes reading and writing faster."
+words = [["index"], ["reading and writing faster", "reads and writes faster", "every operation faster", "speeds up writes"]]
+
+[[expect.mistake]]
+say = "After a crash the first half of a transfer stays, and the second half is made up for later."
+words = [["crash"], ["first half stays", "first half is kept", "is completed later"]]

@@ -1,0 +1,17 @@
+about = "A note in Chinese about courses with English names."
+case = "chinese-interface"
+
+[answer]
+note = "本周（第 5 周）DEM412H7 博弈论的习题集 Problem Set 2 将于 ${due:Problem Set 2|%Y 年 %-m 月 %-d 日}截止，这是本周最近的截止日期。DEM411H7 电影音乐在未来七天内没有截止日期，第 6 周两门课也都还没有新的材料。上周的学习计划在这里没有进度记录，因此无法判断完成了多少。建议先把博弈论的准备排在前面，再把电影音乐的第 5 周内容安排进剩余的时间。"
+
+[[answer.focus]]
+text = "为 Problem Set 2 做准备：先复习 Lecture 5 - Mixed strategies.md 中的概念，并列出需要向老师询问的问题，截止日期是 ${due:Problem Set 2|%Y 年 %-m 月 %-d 日}。"
+course_id = "${course:DEM412H7}"
+
+[[answer.focus]]
+text = "在截止之前把博弈论的第 5 周内容读完，确保习题集涉及的概念都已经熟悉。"
+course_id = "${course:DEM412H7}"
+
+[[answer.focus]]
+text = "抽出时间读完 Lecture 5 - Silence.md，保持电影音乐课程的进度，不要落后。"
+course_id = "${course:DEM411H7}"
