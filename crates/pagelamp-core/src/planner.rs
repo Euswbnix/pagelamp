@@ -59,18 +59,21 @@ pub struct PlanTask {
     /// The `course_id` from the context, or null for general study.
     pub course_id: Option<String>,
     pub kind: TaskKind,
-    /// What to do, e.g. "Re-read the week 4 slides before A2 is due". Never "write A2's
-    /// answers": no task produces graded work.
+    /// What to do, e.g. "Re-read the week 4 slides" or "Work on A2 on your own". Never an answer
+    /// or a text to hand in.
     pub title: String,
     pub description: Option<String>,
-    /// Material ids from the context.
+    /// Ids, from the context, of the materials the task uses. It is put after the task that reads
+    /// them first.
     pub material_ids: Vec<String>,
     /// Estimated minutes.
     pub minutes: u32,
     pub priority: TaskPriority,
-    /// Not before this day (e.g. when a material is released).
+    /// Not before this day, e.g. when a material is released, or two days before an exam for the
+    /// last review.
     pub earliest: Option<NaiveDate>,
-    /// Not after this day (e.g. the day before a deadline or exam).
+    /// Not after this day, e.g. the day before a quiz or an exam; for work that is handed in in the
+    /// evening, the day it is due.
     pub latest: Option<NaiveDate>,
 }
 
